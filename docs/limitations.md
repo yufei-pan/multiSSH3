@@ -813,8 +813,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
   line, and so does zsh 5.0.2. As in 6.47.
 - Why: on zsh 5.3 and later, 6.50's check (`_mssh_complete_keep_head`) writes nothing at the first TAB, where the start all the matches
   share would drop the words typed and zsh shows its list; zsh then starts its own menu at the next TAB. That menu's first match for df's
-  `/` goes in without the words typed; which of df's calls does it is not traced.
-- Revisit when: 6.51: find that call, and keep the words at that insert as the check does at the first TAB.
+  `/` goes in without the words typed; which of df's calls does it is not traced. The cut-back is zsh's own: stock zsh 5.5.1 to 5.9
+  writes `df ` for `df -<TAB>`.
+- Revisit when: 6.51: find that call, and keep the words at that insert as the check does at the first TAB. zsh 5.9.1 and later keep
+  df's words themselves (zsh's compadd no longer takes `-M` where `-U` is given).
 - Noted: 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the second TAB on `df /etc /` and moved to 6.51 on 2026-11-28.
 
 ### zsh before 5.3: TAB in a quoted command whose completion mixes matchers takes the quote off the line
