@@ -7823,7 +7823,8 @@ _mssh_complete_in_word() {
 				# (1. what the remote shell expands and this machine cannot: a $, a backtick, a brace, a parenthesis, and a pattern character
 				# unless the completion matches patterns itself (glob_complete), left in the directories typed once the escaped characters are
 				# taken off. The names of another directory would go in, so nothing is offered, as for a directory typed bare (limitations,
-				# "a directory the remote shell would read otherwise"). A < or > is no part of a word here: the split ends it there)
+				# "a directory the remote shell would read otherwise"). A < or > is no part of a word here: the split ends it there. Only * ?
+				# and [ : a # ^ or ~ inside a directory's name is plain text to the remote shell, and such a directory is offered, as in 6.49)
 				_mssh_complete_item=$PREFIX
 				if [[ $PREFIX == */* ]]; then
 					_mssh_complete_read=${${PREFIX%/*}//\\?}
@@ -8593,12 +8594,13 @@ _mssh_complete_keep_head() {
 	# prefixes do not pair: the words typed before the word at the cursor (df's calls in a quoted command, mssh h "df /etc - became
 	# mssh h "df ), or, where that start is shorter than the text typed, the opening quote (zsh puts the text typed back without it: a
 	# call with a matcher, then one without, mssh h "zzc /etc --col became mssh h zzc /etc --col). Stock zsh does both, with no mssh.
-	# Not where the word typed is a pattern that glob_complete replaces by its matches (compstate[pattern_match], a * ? [ ( | or < in the
-	# word): the text typed is then not kept, mssh h 'cat zz*x stayed zz*x. Only for the line it was registered for: zsh 5.5.1 to 5.9 keep it
-	# registered when a Ctrl-C drops the completion, and the next TAB, of any command, wrote nothing where several names share a start
+	# Not where the word typed is a pattern that glob_complete replaces by its matches (compstate[pattern_match], and a character of a zsh
+	# pattern in the word: * ? [ ( | < and with extended_glob ^ # ~): the text typed is then not kept, mssh h 'cat zz*x stayed zz*x. Only for
+	# the line it was registered for: zsh 5.5.1 to 5.9 keep it registered when a Ctrl-C drops the completion, and the next TAB, of any
+	# command, wrote nothing where several names share a start
 	emulate -L zsh
 	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
-		[[ -z $compstate[pattern_match] || $_mssh_complete_kept_word != *[\*\?\[\(\|\<]* ]] &&
+		[[ -z $compstate[pattern_match] || $_mssh_complete_kept_word != *[\*\?\[\(\|\<\^\#\~]* ]] &&
 		[[ $compstate[unambiguous] != "$_mssh_complete_kept_head"* || $_mssh_complete_kept_head$_mssh_complete_kept_word == "$compstate[unambiguous]"?* ]]; then
 		compstate[insert]=
 	fi
