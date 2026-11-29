@@ -2204,6 +2204,11 @@ def test_zsh_a_word_su_c_splits_gets_no_default_names_whether_su_is_typed_by_its
 	('mssh h "zzc zzd', 'compadd -f -- zzdir/a zzdir/b', [], 'mssh h "zzc zzdir/'),
 	('mssh h zzc zzd', 'compadd -f -- ff1 ff2', [], 'mssh h zzc zzdir/zzremote '),
 	('mssh h "zzc zzd', 'compadd -f -- ff1 ff2', [], 'mssh h "zzc zzdir/zzremote" '),
+	# (in a single-quoted command the history name, a whole command, closes the quote, as it did when it went in before the command's names;
+	# after compset -q zsh leaves it open after a name)
+	("mssh h 'zzc zzd", 'compadd zzother', [], "mssh h 'zzc zzdir/zzremote' "),
+	("mssh h 'zzc zzd", 'compadd -f -- ff1 ff2', [], "mssh h 'zzc zzdir/zzremote' "),
+	("mssh h 'zzc zzd", 'compadd zzdfoo', ['i\t'], "mssh h 'zzc zzdir/zzremote' "),
 ])
 def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_names_whatever_they_are(tmp_path, opener, typed, command, steps, expected):
 	# 6.48's first builds held the name back while the command's names were not known, and wrote the command's name alone where it was no

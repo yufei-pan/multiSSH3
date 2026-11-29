@@ -7548,6 +7548,7 @@ _mssh_complete_add_texts() {
 	local _mssh_complete_head=${(M)PREFIX##*[/[:blank:]]} _mssh_complete_read _mssh_complete_text _mssh_complete_word _mssh_complete_inq
 	local -a _mssh_complete_shown _mssh_complete_whole _mssh_complete_whole_shown _mssh_complete_bwords _mssh_complete_bshown
 	local -i _mssh_complete_at _mssh_complete_split=0 _mssh_complete_rc=1
+	local -a _mssh_complete_closeopts
 	if [[ $1 == first ]]; then
 		[[ $_mssh_complete_texts_last == */* ]] && return 0
 		# (the words typed before the word at the cursor, as the engine's words have them: a word that waits is a plain name up to its
@@ -7573,6 +7574,9 @@ _mssh_complete_add_texts() {
 			_mssh_complete_whole_shown+=("$_mssh_complete_listed[_mssh_complete_at]")
 		done
 		(( $#_mssh_complete_whole )) || return 1
+		# (in a single-quoted command, after compset -q, zsh leaves the quote open after a name, as for the command's own: a word here is a
+		# whole command, which zsh closed when it went in before them, 'zzc zzdir/zzremote' )
+		(( ${_mssh_complete_qcommand:-0} && ! _mssh_complete_dq )) && [[ $_mssh_complete_open == \' ]] && _mssh_complete_closeopts=(-S "' ")
 	elif (( _mssh_complete_texts_beside )); then
 		return 1
 	elif [[ $_mssh_complete_texts_last != */* ]]; then
@@ -7626,7 +7630,7 @@ _mssh_complete_add_texts() {
 		done
 		(( $#_mssh_complete_bwords )) && _mssh_complete_next_compadd -V mssh -l -d _mssh_complete_bshown -Q -- "${_mssh_complete_bwords[@]}" && _mssh_complete_rc=0
 	fi
-	_mssh_complete_next_compadd -V mssh -l -d _mssh_complete_whole_shown "${_mssh_complete_textopts[@]}" -- "${_mssh_complete_whole[@]}" && _mssh_complete_rc=0
+	_mssh_complete_next_compadd -V mssh -l -d _mssh_complete_whole_shown "${_mssh_complete_textopts[@]}" "${_mssh_complete_closeopts[@]}" -- "${_mssh_complete_whole[@]}" && _mssh_complete_rc=0
 	# (whether a word went in: zsh took it as a match, also where it is one already)
 	return $_mssh_complete_rc
 }
