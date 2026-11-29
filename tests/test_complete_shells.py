@@ -2198,13 +2198,19 @@ def test_zsh_a_word_su_c_splits_gets_no_default_names_whether_su_is_typed_by_its
 	# (no name at all from the command: the history name goes in whole)
 	('mssh h zzc zzd', "compadd -x 'a message'", [], 'mssh h zzc zzdir/zzremote '),
 	('mssh h "zzc zzd', "compadd -x 'a message'", [], 'mssh h "zzc zzdir/zzremote" '),
+	# (a file call that does not offer the directory itself takes the history name whole: as the directory beside zzdir/a and zzdir/b it
+	# was a second name, and TAB stopped at zzdir; beside names that match nothing it cost a TAB, zzdir/ first)
+	('mssh h zzc zzd', 'compadd -f -- zzdir/a zzdir/b', [], 'mssh h zzc zzdir/'),
+	('mssh h "zzc zzd', 'compadd -f -- zzdir/a zzdir/b', [], 'mssh h "zzc zzdir/'),
+	('mssh h zzc zzd', 'compadd -f -- ff1 ff2', [], 'mssh h zzc zzdir/zzremote '),
+	('mssh h "zzc zzd', 'compadd -f -- ff1 ff2', [], 'mssh h "zzc zzdir/zzremote" '),
 ])
 def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_names_whatever_they_are(tmp_path, opener, typed, command, steps, expected):
 	# 6.48's first builds held the name back while the command's names were not known, and wrote the command's name alone where it was no
 	# directory (a git branch, an image) or a plain word spelled like the directory: the history name was never offered ("mssh h zzc zzdir ").
-	# It waits for the command's first call with names: a call of no file names takes it whole, before its own names; a file call, as the
-	# directory, the same name as its own, where it went in (a call of compadd -f zzdir for zzdir/zz takes nothing, and the history name went
-	# in the call of its own after it: a build that took it there lost it)
+	# It waits for the command's first call with names: a file call that offers the directory takes it as that directory, the same name as its
+	# own, where it went in (a call of compadd -f zzdir for zzdir/zz takes nothing, and the history name went in the call of its own after it:
+	# a build that took it there lost it); any other call takes it whole, before its own names
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], history=['"zzc zzdir/zzremote"'], steps=steps, pre='mssh() { :; }',
 		extra='_zzc() {{ {} }}; compdef _zzc zzc'.format(command))
 	assert line == opener + expected, line

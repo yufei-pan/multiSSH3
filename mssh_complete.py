@@ -7530,7 +7530,8 @@ _mssh_complete_add_texts() {
 	# (_mssh_complete_compadd). $1 first: the words whole, before the completions' names, where the word at the cursor holds no /
 	# (_mssh_complete_texts_last: a / in an earlier word of a quoted command is none). A word whose next part is a directory here waits
 	# (_mssh_complete_texts_held): beside the directory, as a second name, it stopped TAB before the directory's /. The command's first
-	# call with names takes it, a file call as that directory, any other $1 held: whole, before that call's names. after: the words that
+	# call with names takes it, a file call that offers that directory as that directory, $1 held any other: whole, before that call's
+	# names (_mssh_complete_compadd gives the indexes). after: the words that
 	# waited for a call that never came, whole when nothing was added; in a word holding a /, the words no file call took (the
 	# command's file names: there each goes in part by part). Each word that starts with the text typed up to its last / or blank goes
 	# in as _files puts in its names, that text as typed in front (-p), the rest written for the quote open, -Q, and its matcher, so
@@ -7564,9 +7565,9 @@ _mssh_complete_add_texts() {
 		done
 		(( $#_mssh_complete_whole )) || return 1
 	elif [[ $1 == held ]]; then
-		# (in that call, less the words typed before the word at the cursor, which its IPREFIX holds)
+		# (in that call, the words of the indexes given after it, less the words typed before the word at the cursor, which its IPREFIX holds)
 		_mssh_complete_read=${_mssh_complete_texts_typed%"$_mssh_complete_texts_last"}
-		for _mssh_complete_at in $_mssh_complete_texts_held; do
+		for _mssh_complete_at in "${(@)argv[2,-1]}"; do
 			[[ $_mssh_complete_texts[_mssh_complete_at] == "$_mssh_complete_read"?* ]] || continue
 			_mssh_complete_whole+=("${_mssh_complete_texts[_mssh_complete_at]#"$_mssh_complete_read"}")
 			_mssh_complete_whole_shown+=("$_mssh_complete_listed[_mssh_complete_at]")
@@ -8200,10 +8201,22 @@ _mssh_complete_compadd() {
 	else
 		_mssh_complete_in=("${(@)argv[_mssh_complete_at,-1]}")
 	fi
-	# (mssh's words that wait, _mssh_complete_texts_held of _mssh: the command's first call with names takes them. One that adds no file
-	# names, whole, before its own names (_mssh_complete_add_texts held); a file call below. Taken once they went in)
-	if (( ! _mssh_complete_file && ! _mssh_complete_filter && $#_mssh_complete_in && ${#_mssh_complete_texts_held} && ! ${_mssh_complete_texts_beside-1} )); then
-		_mssh_complete_add_texts held && _mssh_complete_texts_beside=1
+	# (mssh's words that wait, _mssh_complete_texts_held of _mssh: the command's first call with names takes them. A file call that offers
+	# the directory a word's next part names, itself and with no descriptions to keep in step (-d), takes the word as that directory, the
+	# same match (below). Every other word goes in whole, before the call's own names (_mssh_complete_add_texts held): as the directory
+	# beside a call that offers no such name (compadd -f -- zzdir/a zzdir/b) it was a second name, which stopped TAB before the /, and
+	# beside a call of names that match nothing it cost a TAB. Taken once they went in)
+	local -a _mssh_complete_wholes
+	if (( ! _mssh_complete_filter && $#_mssh_complete_in && ${#_mssh_complete_texts_held} && ! ${_mssh_complete_texts_beside-1} )); then
+		_mssh_complete_value=${(M)_mssh_complete_texts_typed##*[/[:blank:]]}
+		for _mssh_complete_index in $_mssh_complete_texts_held; do
+			_mssh_complete_word=${${_mssh_complete_texts[_mssh_complete_index]#"$_mssh_complete_value"}%%/*}
+			(( _mssh_complete_file && ! _mssh_complete_shown_at && ${_mssh_complete_in[(Ie)$_mssh_complete_word]} )) &&
+				[[ -d $_mssh_complete_prefix$_mssh_complete_word ]] && continue
+			_mssh_complete_wholes+=($_mssh_complete_index)
+		done
+		(( $#_mssh_complete_wholes )) && _mssh_complete_add_texts held "${_mssh_complete_wholes[@]}" && _mssh_complete_took=1
+		(( ! _mssh_complete_file && _mssh_complete_took )) && _mssh_complete_texts_beside=1
 	fi
 	# (a value after a quote at an = that the command's completion split into words of its own (compset -q, as _gcc does for make
 	# CFLAGS="-O): its names reach here without the lead and the quote, and zsh would write them CFLAGS=-ggdb, the quote gone, and
@@ -8508,30 +8521,39 @@ _mssh_complete_compadd() {
 	# or blank, which the call's IPREFIX, PREFIX and -p stand for, part by part. zsh writes a directory's / only where the names left are
 	# equal in every field, cut the line back beside them where a name went in whole (mssh h "/.zzr), and wrote a start the history name
 	# lacks in a call of its own with a matcher of its own (_mssh_complete_add_texts after). So a directory part goes in as the call's own
-	# directory where it is one here, the same name (a word that waits, as that directory), any other with a / of its own, and the last part
-	# with the call's IPREFIX, PREFIX and -p, as 6.47 put the rest. They are written for the quote already (_mssh), or after compset -q the
-	# remote shell's text; a command typed as words has them as its names are, which start with the text typed as this shell reads it,
-	# and quoted here
+	# directory where the call offers it, the same name (a word that waits, as that directory), one that is none here with a / of its own,
+	# and the last part with the call's IPREFIX, PREFIX and -p, as 6.47 put the rest. A directory here that the call does not offer, a
+	# second name for it, stopped TAB before its /: there the rest goes in whole. They are written for the quote already (_mssh), or after
+	# compset -q the remote shell's text; a command typed as words has them as its names are, which start with the text typed as this shell
+	# reads it, and quoted here
 	if (( _mssh_complete_file && ! _mssh_complete_filter && $#_mssh_complete_in && ${_mssh_complete_delegating:-0} && ! ${_mssh_complete_texts_beside-1} )) &&
 		[[ -z ${_mssh_complete_lead-} || _mssh_complete_dq -eq 1 || ${_mssh_complete_qcommand:-0} -eq 1 ]] &&
 		[[ ${_mssh_complete_texts_last-} == */* || ${#_mssh_complete_texts_held} -gt 0 ]]; then
 		local _mssh_complete_head=${(M)_mssh_complete_texts_typed##*[/[:blank:]]} _mssh_complete_headread _mssh_complete_rest
 		local -a _mssh_complete_beside _mssh_complete_beside_shown _mssh_complete_here _mssh_complete_there
-		local -i _mssh_complete_raw=0
+		local -i _mssh_complete_raw=0 _mssh_complete_part
 		(( _mssh_complete_dq || ${_mssh_complete_qcommand:-0} )) || _mssh_complete_raw=1
 		_mssh_complete_headread=$_mssh_complete_head
 		(( _mssh_complete_raw )) && _mssh_complete_headread=${(Q)_mssh_complete_head}
 		for (( _mssh_complete_index = 1; _mssh_complete_index <= $#_mssh_complete_texts; _mssh_complete_index++ )); do
-			[[ $_mssh_complete_texts_last == */* ]] || (( ${_mssh_complete_texts_held[(Ie)$_mssh_complete_index]} )) || continue
+			[[ $_mssh_complete_texts_last == */* ]] ||
+				(( ${_mssh_complete_texts_held[(Ie)$_mssh_complete_index]} && ! ${_mssh_complete_wholes[(Ie)$_mssh_complete_index]} )) || continue
 			[[ $_mssh_complete_texts[_mssh_complete_index] == "$_mssh_complete_headread"?* ]] || continue
 			_mssh_complete_rest=${_mssh_complete_texts[_mssh_complete_index]#"$_mssh_complete_headread"}
 			_mssh_complete_word=$_mssh_complete_rest
+			_mssh_complete_part=0
 			if [[ $_mssh_complete_rest == [^/]##/* ]]; then
-				_mssh_complete_word=${_mssh_complete_rest%%/*}
-				# (with descriptions to keep in step, -d, the call's options do not take another name)
-				if (( ! _mssh_complete_shown_at )) && [[ $_mssh_complete_word == [[:alnum:]_.-]## && -d $_mssh_complete_prefix$_mssh_complete_word ]]; then
-					(( ${_mssh_complete_here[(Ie)$_mssh_complete_word]} )) || _mssh_complete_here+=("$_mssh_complete_word")
-					continue
+				_mssh_complete_value=${_mssh_complete_rest%%/*}
+				if [[ $_mssh_complete_value == [[:alnum:]_.-]## && -d $_mssh_complete_prefix$_mssh_complete_value ]]; then
+					# (a directory here: where the call offers it, with no descriptions to keep in step (-d), the call's own name; else the rest
+					# whole, as 6.47 put it, a second name for the directory stopping TAB before its /)
+					if (( ! _mssh_complete_shown_at && ${_mssh_complete_in[(Ie)$_mssh_complete_value]} )); then
+						(( ${_mssh_complete_here[(Ie)$_mssh_complete_value]} )) || _mssh_complete_here+=("$_mssh_complete_value")
+						continue
+					fi
+				else
+					_mssh_complete_word=$_mssh_complete_value
+					_mssh_complete_part=1
 				fi
 			fi
 			if (( _mssh_complete_raw )); then
@@ -8539,7 +8561,7 @@ _mssh_complete_compadd() {
 				_mssh_complete_word=$_mssh_complete_inq
 			fi
 			(( _mssh_complete_ticked )) && _mssh_complete_tick written "$_mssh_complete_word"
-			if [[ $_mssh_complete_rest == [^/]##/* ]]; then
+			if (( _mssh_complete_part )); then
 				(( ${_mssh_complete_there[(Ie)$_mssh_complete_word]} )) || _mssh_complete_there+=("$_mssh_complete_word")
 			else
 				_mssh_complete_beside+=("$_mssh_complete_word")
