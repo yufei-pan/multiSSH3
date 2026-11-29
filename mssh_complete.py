@@ -7576,7 +7576,7 @@ _mssh_complete_add_texts() {
 		(( $#_mssh_complete_whole )) || return 1
 		# (in a single-quoted command, after compset -q, zsh leaves the quote open after a name, as for the command's own: a word here is a
 		# whole command, which zsh closed when it went in before them, 'zzc zzdir/zzremote' )
-		(( ${_mssh_complete_qcommand:-0} && ! _mssh_complete_dq )) && [[ $_mssh_complete_open == \' ]] && _mssh_complete_closeopts=(-S "' ")
+		(( ${_mssh_complete_qcommand:-0} && ! _mssh_complete_dq )) && [[ $_mssh_complete_open == (\'|\$\') ]] && _mssh_complete_closeopts=(-S "' ")
 	elif (( _mssh_complete_texts_beside )); then
 		return 1
 	elif [[ $_mssh_complete_texts_last != */* ]]; then
@@ -8591,9 +8591,12 @@ _mssh_complete_keep_head() {
 	# whole line, its quote and IPREFIX in, cut at the anchors of its call's matcher, and drops what calls with other matchers or
 	# prefixes do not pair: the words typed before the word at the cursor (df's calls in a quoted command, mssh h "df /etc - became
 	# mssh h "df ), or, where that start is shorter than the text typed, the opening quote (zsh puts the text typed back without it: a
-	# call with a matcher, then one without, mssh h "zzc /etc --col became mssh h zzc /etc --col). Stock zsh does both, with no mssh
+	# call with a matcher, then one without, mssh h "zzc /etc --col became mssh h zzc /etc --col). Stock zsh does both, with no mssh.
+	# Not where the word typed is a pattern that glob_complete replaces by its matches (compstate[pattern_match], a * ? or [ in the word):
+	# the text typed is then not kept, mssh h 'cat zz*x stayed zz*x
 	emulate -L zsh
 	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} ]] && (( compstate[nmatches] > 1 )) &&
+		[[ -z $compstate[pattern_match] || $_mssh_complete_kept_word != *[\*\?\[]* ]] &&
 		[[ $compstate[unambiguous] != "$_mssh_complete_kept_head"* || $_mssh_complete_kept_head$_mssh_complete_kept_word == "$compstate[unambiguous]"?* ]]; then
 		compstate[insert]=
 	fi

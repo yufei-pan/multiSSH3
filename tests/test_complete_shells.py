@@ -2209,6 +2209,9 @@ def test_zsh_a_word_su_c_splits_gets_no_default_names_whether_su_is_typed_by_its
 	("mssh h 'zzc zzd", 'compadd zzother', [], "mssh h 'zzc zzdir/zzremote' "),
 	("mssh h 'zzc zzd", 'compadd -f -- ff1 ff2', [], "mssh h 'zzc zzdir/zzremote' "),
 	("mssh h 'zzc zzd", 'compadd zzdfoo', ['i\t'], "mssh h 'zzc zzdir/zzremote' "),
+	# (the same in a $' quote, which the remote shell reads as a single quote does at its end: the history name closes it too)
+	("mssh h $'zzc zzd", 'compadd zzother', [], "mssh h $'zzc zzdir/zzremote' "),
+	("mssh h $'zzc zzd", 'compadd -f -- ff1 ff2', [], "mssh h $'zzc zzdir/zzremote' "),
 ])
 def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_names_whatever_they_are(tmp_path, opener, typed, command, steps, expected):
 	# 6.48's first builds held the name back while the command's names were not known, and wrote the command's name alone where it was no
@@ -2285,6 +2288,20 @@ def test_zsh_a_history_name_is_offered_beside_a_command_s_names_after_a_slash_in
 	# the / test of mssh's own words looked at the whole quoted command, so a / in an earlier word left the history name out beside names that
 	# are no file names (mssh h "ls /etc --col<TAB> gave ls's --color=). It looks at the word at the cursor: the name goes in whole and first
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, history=[history], extra=extra, steps=steps, pre='mssh() { :; }')
+	assert line == opener + expected, line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, steps, expected', [
+	("mssh h 'cat zz*x", [], "mssh h 'cat zzax"),
+	("mssh h 'cat zz*x", ['\t'], "mssh h 'cat zzbx"),
+	('mssh h "echo $USER; cat zz*x', [], 'mssh h "echo $USER; cat zzax" '),
+	('mssh h "echo $USER; cat zz*x', ['\t'], 'mssh h "echo $USER; cat zzbx" '),
+], ids=['single-quote', 'single-quote-second', 'expansion', 'expansion-second'])
+def test_zsh_glob_complete_replaces_a_pattern_in_a_quoted_command_by_the_names_it_matches(tmp_path, opener, typed, steps, expected):
+	# with glob_complete a pattern typed in the word is replaced by its matches, one at a time, TAB after TAB (stock zsh, and 6.49). The check
+	# that keeps the words typed (the test below) took the pattern for text to keep and left zz*x on the line, on zsh 5.0.2 for good
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, files=['zzax', 'zzbx'], extra='setopt glob_complete', steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
 
 
