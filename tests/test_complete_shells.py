@@ -2256,22 +2256,29 @@ def test_zsh_a_make_target_spelled_like_a_directory_here_keeps_the_history_name_
 
 
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
-@pytest.mark.parametrize('typed, history, extra', [
+@pytest.mark.parametrize('typed, history, extra, expected, expected_5_0', [
 	# (a completion that adds names with a matcher, then makes a call that adds none or other names without one: a call of mssh's own with
-	# the history names, after those, took the quote off the line (6.48's first build); stock ps, df and rsync do the same)
-	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -x 'a message' }; compdef _zzc zzc"),
-	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- other }; compdef _zzc zzc"),
-	('mssh h "zzc /etc co_n', '"zzc /etc co_name_zz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- co_name co_number; compadd -- other }; compdef _zzc zzc"),
-	('mssh h "ps -C a/b --for', '"ps -C a/b --format=pid"', ''),
-	('mssh h "df /etc --out', '"df /etc --output=source"', ''),
-	('mssh h "rsync -a /etc/ --exc', '"rsync -a /etc/ --exclude=x"', ''),
+	# the history names, after those, took the quote off the line (6.48's first build); stock ps, df and rsync do the same. None: the line
+	# as typed)
+	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -x 'a message' }; compdef _zzc zzc",
+		None, None),
+	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- other }; compdef _zzc zzc",
+		None, None),
+	('mssh h "zzc /etc co_n', '"zzc /etc co_name_zz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- co_name co_number; compadd -- other }; compdef _zzc zzc",
+		None, None),
+	# (on zsh 5.0.2 ps and df offer the history name, whole; later ones list it and write what they share with the command's own names:
+	# for df --output, not --output=, for rsync --exclude)
+	pytest.param('mssh h "ps -C a/b --for', '"ps -C a/b --format=pid"', '', None, 'mssh h "ps -C a/b --format=pid" ', marks=GNU_TOOLS),
+	pytest.param('mssh h "df /etc --out', '"df /etc --output=source"', '', 'mssh h "df /etc --output', 'mssh h "df /etc --output=source" ', marks=GNU_TOOLS),
+	('mssh h "rsync -a /etc/ --exc', '"rsync -a /etc/ --exclude=x"', '', 'mssh h "rsync -a /etc/ --exclude', 'mssh h "rsync -a /etc/ --exclude'),
 ], ids=['matcher-message', 'matcher-names', 'matcher-prefix', 'ps', 'df', 'rsync'])
-def test_zsh_tab_keeps_what_was_typed_beside_a_history_name_after_a_slash_in_a_quoted_command(tmp_path, opener, typed, history, extra):
+def test_zsh_tab_keeps_what_was_typed_beside_a_history_name_after_a_slash_in_a_quoted_command(tmp_path, opener, typed, history, extra, expected, expected_5_0):
 	# TAB leaves the quote and the words typed on the line: with the names added in a call of their own after the command's, ps and rsync lost
 	# the quote (mssh h ps -C a/b --for) and df lost the words typed (mssh h "df ). The history name goes in whole and first, as the / is in an
 	# earlier word (6.47 to 6.49 left it out there)
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, history=[history], extra=extra, pre='mssh() { :; }')
-	assert line is not None and line.startswith(opener + typed), line
+	want = expected_5_0 if zsh_version() <= (5, 0) else expected
+	assert line == opener + (typed if want is None else want), line
 
 
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
@@ -2305,24 +2312,48 @@ def test_zsh_glob_complete_replaces_a_pattern_in_a_quoted_command_by_the_names_i
 	assert line == opener + expected, line
 
 
+ZZC_MIXED = "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- --colother }; compdef _zzc zzc"
+
+
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
-@pytest.mark.parametrize('typed, extra', [
-	('mssh h "df /etc -', ''),
-	('mssh h "df -h -', ''),
-	('mssh h "df /etc /', ''),
-	("mssh h 'df /etc -", ''),
+@pytest.mark.parametrize('typed, extra, listed, picked', [
+	# (listed: what the list that shows holds; picked: the line after the next TAB, on zsh 5.5.1 and later. zsh 5.0.2 lists nothing for df, and
+	# for a completion that mixes matchers starts no menu: its second TAB leaves the line as it is)
+	pytest.param('mssh h "df /etc -', '', '--output', 'mssh h "df /etc --all', marks=GNU_TOOLS),
+	pytest.param('mssh h "df -h -', '', '--output', 'mssh h "df -h --all', marks=GNU_TOOLS),
+	pytest.param('mssh h "df /etc /', '', '/dev', None, marks=GNU_TOOLS),
+	pytest.param("mssh h 'df /etc -", '', '--output', "mssh h 'df /etc --all", marks=GNU_TOOLS),
 	# (a call with a matcher, then one without: zsh put the text typed back without the opening quote)
-	('mssh h "zzc /etc --col', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- --colother }; compdef _zzc zzc"),
-	("mssh h 'zzc /etc --col", "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- --colother }; compdef _zzc zzc"),
-	('mssh h "echo $USER; zzc /etc --col', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- --colother }; compdef _zzc zzc"),
+	('mssh h "zzc /etc --col', ZZC_MIXED, '--colother', 'mssh h "zzc /etc --color'),
+	("mssh h 'zzc /etc --col", ZZC_MIXED, '--colother', "mssh h 'zzc /etc --color"),
+	('mssh h "echo $USER; zzc /etc --col', ZZC_MIXED, '--colother', 'mssh h "echo $USER; zzc /etc --color" '),
 ], ids=['df-dir', 'df-option', 'df-slash', 'df-single-quote', 'matcher', 'matcher-single-quote', 'matcher-expansion'])
-def test_zsh_tab_in_a_quoted_command_keeps_the_words_typed_and_the_quote(tmp_path, opener, typed, extra):
+def test_zsh_tab_in_a_quoted_command_keeps_the_words_typed_and_the_quote(tmp_path, opener, typed, extra, listed, picked):
 	# zsh writes the start all matches share, worked out from each one's whole line and cut at the anchors of its call's matcher, and drops
 	# what calls with other matchers or prefixes do not pair: df's calls took the words before the cursor off the line (mssh h "df /etc -<TAB>
 	# left mssh h "df ), and the start shorter than the text typed put that text back without its quote (mssh h zzc /etc --col). Stock zsh
-	# does both with no mssh. Nothing goes in there; the list shows (zsh 5.0.2 kept these lines already)
-	line, _ = review_line(tmp_path, 'zsh', opener + typed, extra=extra, pre='mssh() { :; }')
+	# does both with no mssh. Nothing goes in there; the list shows, and on zsh 5.5.1 and later the next TAB picks from it (zsh 5.0.2 kept
+	# these lines already). The list and the pick are what an emptied glue lacks: the line alone stays as typed there too
+	terminal = []
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, extra=extra, pre='mssh() { :; }', terminal=terminal)
 	assert line == opener + typed, line
+	new = zsh_version() > (5, 0)
+	if listed and (new or extra):
+		assert listed in terminal[0], terminal[0]
+	if picked:
+		(tmp_path / 'next').mkdir()
+		line, _ = review_line(tmp_path / 'next', 'zsh', opener + typed, extra=extra, pre='mssh() { :; }', steps=['\t'])
+		assert line == opener + (picked if new else typed), line
+
+
+@pytest.mark.parametrize('typed', ['mssh h zzc zz', "mssh h 'zzc zz"], ids=['words', 'single-quote'])
+def test_zsh_a_call_s_descriptions_are_what_the_list_shows(tmp_path, typed):
+	# a call that passes its names with descriptions (compadd -d) gets them in the list. Where no rule reads the names (a command typed as
+	# words or after compset -q), they go on as they came (zsh 5.0.2 takes seconds to loop over 40,000), and the descriptions go with them
+	terminal = []
+	review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', terminal=terminal,
+		extra="_zzc() { local -a descs; descs=('alpha one' 'beta two'); compadd -d descs -- zza zzb }; compdef _zzc zzc")
+	assert 'alpha one' in terminal[0] and 'beta two' in terminal[0], terminal[0]
 
 
 @pytest.mark.parametrize('typed, files, expected', [
