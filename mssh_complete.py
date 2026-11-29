@@ -8593,12 +8593,12 @@ _mssh_complete_keep_head() {
 	# prefixes do not pair: the words typed before the word at the cursor (df's calls in a quoted command, mssh h "df /etc - became
 	# mssh h "df ), or, where that start is shorter than the text typed, the opening quote (zsh puts the text typed back without it: a
 	# call with a matcher, then one without, mssh h "zzc /etc --col became mssh h zzc /etc --col). Stock zsh does both, with no mssh.
-	# Not where the word typed is a pattern that glob_complete replaces by its matches (compstate[pattern_match], a * ? or [ in the word):
-	# the text typed is then not kept, mssh h 'cat zz*x stayed zz*x. Only for the line it was registered for: zsh 5.5.1 to 5.9 keep it
+	# Not where the word typed is a pattern that glob_complete replaces by its matches (compstate[pattern_match], a * ? [ ( | or < in the
+	# word): the text typed is then not kept, mssh h 'cat zz*x stayed zz*x. Only for the line it was registered for: zsh 5.5.1 to 5.9 keep it
 	# registered when a Ctrl-C drops the completion, and the next TAB, of any command, wrote nothing where several names share a start
 	emulate -L zsh
 	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
-		[[ -z $compstate[pattern_match] || $_mssh_complete_kept_word != *[\*\?\[]* ]] &&
+		[[ -z $compstate[pattern_match] || $_mssh_complete_kept_word != *[\*\?\[\(\|\<]* ]] &&
 		[[ $compstate[unambiguous] != "$_mssh_complete_kept_head"* || $_mssh_complete_kept_head$_mssh_complete_kept_word == "$compstate[unambiguous]"?* ]]; then
 		compstate[insert]=
 	fi

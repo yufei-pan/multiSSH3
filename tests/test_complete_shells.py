@@ -2347,6 +2347,19 @@ def test_zsh_glob_complete_replaces_a_pattern_in_a_quoted_command_by_the_names_i
 	assert line == opener + expected, line
 
 
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, files, expected', [
+	("mssh h 'cat zz(a|b)x", ['zzax', 'zzbx'], "mssh h 'cat zzax"),
+	("mssh h 'cat zz<1-2>x", ['zz1x', 'zz2x'], "mssh h 'cat zz1x"),
+	('mssh h "echo $USER; cat zz(a|b)x', ['zzax', 'zzbx'], 'mssh h "echo $USER; cat zzax" '),
+	('mssh h "echo $USER; cat zz<1-2>x', ['zz1x', 'zz2x'], 'mssh h "echo $USER; cat zz1x" '),
+], ids=['group', 'range', 'expansion-group', 'expansion-range'])
+def test_zsh_glob_complete_replaces_a_group_or_a_range_in_a_quoted_command_by_the_names_it_matches(tmp_path, opener, typed, files, expected):
+	# a ( | or < in the word typed is a pattern too: the class of the check above left zz(a|b)x and zz<1-2>x on the line (6.49 wrote the first match)
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, files=files, extra='setopt glob_complete', pre='mssh() { :; }')
+	assert line == opener + expected, line
+
+
 ZZC_MIXED = "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- --colother }; compdef _zzc zzc"
 
 
