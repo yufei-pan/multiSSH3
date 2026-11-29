@@ -7531,9 +7531,9 @@ _mssh_complete_add_texts() {
 	# (_mssh_complete_texts_last: a / in an earlier word of a quoted command is none). A word whose next part is a directory here waits
 	# (_mssh_complete_texts_held): beside the directory, as a second name, it stopped TAB before the directory's /. The command's first
 	# call with names takes it, a file call that offers that directory as that directory, $1 held any other: whole, before that call's
-	# names (_mssh_complete_compadd gives the indexes). after: the words that
-	# waited for a call that never came, whole when nothing was added; in a word holding a /, the words no file call took (the
-	# command's file names: there each goes in part by part). Each word that starts with the text typed up to its last / or blank goes
+	# names (_mssh_complete_compadd gives the indexes). after: the words that waited for a call that never came, whole when nothing was
+	# added; in a word holding a /, the words no file call took (the command's file names: there each goes in part by part). Each word
+	# that starts with the text typed up to its last / or blank goes
 	# in as _files puts in its names, that text as typed in front (-p), the rest written for the quote open, -Q, and its matcher, so
 	# zsh finds what they and the command's names start with alike (whole beside a name of _files, which stands behind its directory,
 	# they shared nothing, and TAB cut the line back: mssh h cat ~/.zz became mssh h cat ). Not in a quoted command (the completion
