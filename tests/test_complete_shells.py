@@ -2346,6 +2346,33 @@ def test_zsh_tab_in_a_quoted_command_keeps_the_words_typed_and_the_quote(tmp_pat
 		assert line == opener + (picked if new else typed), line
 
 
+def test_zsh_a_ctrl_c_during_a_quoted_command_s_tab_leaves_the_next_tab_alone(tmp_path):
+	# the check that keeps the words typed stays registered when zsh drops the completion at a Ctrl-C (zsh 5.5.1 to 5.9), and it ran at the
+	# next TAB, of any command: with two names sharing a start it wrote nothing (echo zz stayed echo zz). The completion tells when it has
+	# reached the command's own call, where the check is registered
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	work = tmp_path / 'work'
+	work.mkdir()
+	for name in ('zzfile', 'zzfoo'):
+		(work / name).write_text('')
+	running = tmp_path / 'running'
+	extra = "_zzc() {{ compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; : > '{}'; sleep 60 }}; compdef _zzc zzc".format(running)
+	session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'\n{}".format(work, extra))
+	try:
+		session.send('mssh h "zzc /etc --col\t')
+		end = time.monotonic() + 60
+		while not running.exists() and time.monotonic() < end:
+			time.sleep(0.05)
+		assert running.exists()
+		session.send('\x03')
+		session.wait_idle()
+		line = session.line_after('\x15echo zz')
+	finally:
+		session.close()
+	assert line == 'echo zzf', line
+
+
 @pytest.mark.parametrize('typed', ['mssh h zzc zz', "mssh h 'zzc zz"], ids=['words', 'single-quote'])
 def test_zsh_a_call_s_descriptions_are_what_the_list_shows(tmp_path, typed):
 	# a call that passes its names with descriptions (compadd -d) gets them in the list. Where no rule reads the names (a command typed as

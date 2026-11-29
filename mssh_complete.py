@@ -7864,7 +7864,7 @@ _mssh_complete_in_word() {
 				# (what goes in must keep the words typed before the word at the cursor, and its quote: _mssh_complete_keep_head, once the
 				# completion system has decided)
 				if [[ -n $QIPREFIX$IPREFIX ]]; then
-					typeset -g _mssh_complete_kept_head=$QIPREFIX$IPREFIX _mssh_complete_kept_word=$PREFIX
+					typeset -g _mssh_complete_kept_head=$QIPREFIX$IPREFIX _mssh_complete_kept_word=$PREFIX _mssh_complete_kept_line=$CURSOR:$BUFFER
 					(( ${comppostfuncs[(Ie)_mssh_complete_keep_head]} )) || comppostfuncs+=(_mssh_complete_keep_head)
 				fi
 				_normal
@@ -8593,14 +8593,15 @@ _mssh_complete_keep_head() {
 	# mssh h "df ), or, where that start is shorter than the text typed, the opening quote (zsh puts the text typed back without it: a
 	# call with a matcher, then one without, mssh h "zzc /etc --col became mssh h zzc /etc --col). Stock zsh does both, with no mssh.
 	# Not where the word typed is a pattern that glob_complete replaces by its matches (compstate[pattern_match], a * ? or [ in the word):
-	# the text typed is then not kept, mssh h 'cat zz*x stayed zz*x
+	# the text typed is then not kept, mssh h 'cat zz*x stayed zz*x. Only for the line it was registered for: zsh 5.5.1 to 5.9 keep it
+	# registered when a Ctrl-C drops the completion, and the next TAB, of any command, wrote nothing where several names share a start
 	emulate -L zsh
-	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} ]] && (( compstate[nmatches] > 1 )) &&
+	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
 		[[ -z $compstate[pattern_match] || $_mssh_complete_kept_word != *[\*\?\[]* ]] &&
 		[[ $compstate[unambiguous] != "$_mssh_complete_kept_head"* || $_mssh_complete_kept_head$_mssh_complete_kept_word == "$compstate[unambiguous]"?* ]]; then
 		compstate[insert]=
 	fi
-	unset _mssh_complete_kept_head _mssh_complete_kept_word
+	unset _mssh_complete_kept_head _mssh_complete_kept_word _mssh_complete_kept_line
 }
 
 _mssh_complete_banged() {
