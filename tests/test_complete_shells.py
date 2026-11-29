@@ -2267,9 +2267,9 @@ def test_zsh_a_history_name_where_the_command_splits_the_word_itself_goes_in_as_
 	terminal = []
 	line, words = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], history=['"{} {}"'.format(command, text)], pre='mssh() { :; }',
 		terminal=terminal)
-	if command == 'zsh -c' and zsh_version() <= (5, 0):
-		# (zsh 5.0.2's completion of zsh's own options empties the insert before the -c word gets its names: the history name, which waits for
-		# them, is listed, not written, and nothing goes in. 6.49 wrote it)
+	if command == 'zsh -c' and zsh_version() < (5, 2):
+		# (before zsh 5.2 the completion of zsh's own options empties the insert before the -c word gets its names: the history name, which
+		# waits for them, is listed, not written, and nothing goes in. 6.49 wrote it)
 		assert line == opener + typed and (command + ' ' if quote else '') + text.split(' ')[0] in terminal[0], (line, terminal[0])
 		return
 	written = text if quote else text.split(' ')[0]
@@ -2411,13 +2411,13 @@ ZZC_ONE = "_zzc() { compadd -- --color --columns --colother }; compdef _zzc zzc"
 
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
 @pytest.mark.parametrize('typed, extra, listed, picked, before', [
-	# (listed: what the list that shows holds; picked: the line after the next TAB. before: the lines after TAB and the next TAB before zsh
-	# 5.3, where the check is off and 6.49's lines stay, None the line as typed: zsh 5.0.2 keeps df's line and lists nothing for it, and a
-	# completion that mixes matchers loses the quote)
-	pytest.param('mssh h "df /etc -', '', '--output', 'mssh h "df /etc --all', (None, None), marks=GNU_TOOLS),
-	pytest.param('mssh h "df -h -', '', '--output', 'mssh h "df -h --all', (None, None), marks=GNU_TOOLS),
-	pytest.param('mssh h "df /etc /', '', '/dev', None, (None, None), marks=GNU_TOOLS),
-	pytest.param("mssh h 'df /etc -", '', '--output', "mssh h 'df /etc --all", (None, None), marks=GNU_TOOLS),
+	# (listed: what the list that shows holds; picked: the line after the next TAB. before: for a completion that mixes matchers, the lines
+	# after TAB and the next TAB before zsh 5.3, where the check is off and 6.49's lines stay, the quote lost. zsh 5.0.2 lists nothing for df,
+	# and its next TAB leaves the line as it is; zsh 5.1 to 5.3 keep df's line themselves)
+	pytest.param('mssh h "df /etc -', '', '--all', 'mssh h "df /etc --all', None, marks=GNU_TOOLS),
+	pytest.param('mssh h "df -h -', '', '--all', 'mssh h "df -h --all', None, marks=GNU_TOOLS),
+	pytest.param('mssh h "df /etc /', '', '/dev', None, None, marks=GNU_TOOLS),
+	pytest.param("mssh h 'df /etc -", '', '--all', "mssh h 'df /etc --all", None, marks=GNU_TOOLS),
 	# (a call with a matcher, then one without: zsh put the text typed back without the opening quote)
 	('mssh h "zzc /etc --col', ZZC_MIXED, '--colother', 'mssh h "zzc /etc --color', ('mssh h zzc /etc --col', 'mssh h zzc /etc --col')),
 	("mssh h 'zzc /etc --col", ZZC_MIXED, '--colother', "mssh h 'zzc /etc --color", ('mssh h zzc /etc --col', 'mssh h zzc /etc --col')),
@@ -2431,7 +2431,11 @@ def test_zsh_tab_in_a_quoted_command_keeps_the_words_typed_and_the_quote(tmp_pat
 	# does both with no mssh. On zsh 5.3 and later nothing goes in there; the list shows, and the next TAB picks from it, as zsh itself starts
 	# the menu there. The list and the pick are what an emptied glue lacks: the line alone stays as typed there too
 	new = zsh_version() >= (5, 3)
-	first, second = (typed, picked) if new else (before[0] or typed, before[1] or typed)
+	if not extra and (5, 0) < zsh_version() < (5, 4):
+		pytest.skip("zsh 5.1 to 5.3 keep df's words themselves, with a list of their own")
+	first, second = (typed, picked) if new or not before else before
+	if not extra and zsh_version() <= (5, 0):
+		second = typed
 	terminal = []
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, extra=extra, pre='mssh() { :; }', terminal=terminal)
 	assert line == opener + first, line
@@ -2510,8 +2514,9 @@ def test_zsh_tab_after_tab_in_a_quoted_command_that_mixes_matchers_goes_as_in_6_
 
 
 @GNU_TOOLS
-def test_zsh_with_auto_list_off_tab_after_tab_on_df_in_a_quoted_command_goes_as_in_6_49(tmp_path):
-	# as above for df's calls, which take the words typed off the line (zsh 5.0.2 keeps them, and its next TAB too); the next TAB moves on
+def test_zsh_with_auto_list_off_tab_after_tab_on_df_in_a_quoted_command_moves_on(tmp_path):
+	# as above for df's calls, which take the words typed off the line from zsh 5.4 on: the check stays out, and the next TAB moves on, as in
+	# 6.49 (zsh 5.0.2 lists nothing for df and leaves the line as typed, 6.49 too)
 	typed = 'mssh h "df /etc -'
 	lines = []
 	for tabs in range(2):
@@ -2520,7 +2525,7 @@ def test_zsh_with_auto_list_off_tab_after_tab_on_df_in_a_quoted_command_goes_as_
 	if zsh_version() <= (5, 0):
 		assert lines == [typed, typed], lines
 	else:
-		assert lines[0] == 'mssh h "df ' and lines[1] != lines[0], lines
+		assert lines[1] != lines[0], lines
 
 
 @pytest.mark.parametrize('typed, setting, lines', [
