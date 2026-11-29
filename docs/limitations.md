@@ -681,7 +681,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   `rsync` lost the quote and `df` the typed words (6.48).
 - Revisit when: 6.51: such a word waits for the command's first call with names and goes in whole just before a call that adds no file
   names. A first try of it in 6.50 lost the closing quote in `'zzc feature/zz<TAB>` and `"zzc zzdi<TAB>`.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; moved to 6.49 on 2026-11-25 (6.48 fix round 1); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design); narrowed to the word at the cursor and moved to 6.51 on 2026-11-28.
+- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the word at the cursor and moved to 6.51 on 2026-11-28.
 
 ### zsh: no history name beside a directory a command gives with an option's text after a quote at the `=`
 - Kind: deferred (6.51)
@@ -694,7 +694,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   as words (`mssh h make CFLAGS=-Isub/zzhist`, `mssh h cat sub/zzremote`) is no issue: mssh records a command typed as words as one quoted
   command, so its history holds no such line.
 - Revisit when: 6.51: add history names beside a call with `-P` in a call of their own, with its `-P` and `-p`.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; narrowed and moved to 6.49 on 2026-11-23 (6.48 builder); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design); the clauses on a history entry typed as words closed (mssh never writes such a line) and the rest moved to 6.51 on 2026-11-28.
+- Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; the clauses on a history entry typed as words closed and the rest moved to 6.51 on 2026-11-28.
 
 ### zsh: in a directory typed with backslashes, no history names beside the local ones
 - Kind: deferred (6.51)
@@ -708,7 +708,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: 6.51: the engine reads zsh's word in its open quote as that quote does; inside backticks the glue sends the line read once
   more (`_mssh_complete_tick_read`), and the glue's double-quote reading of the engine's words and its heads compare the text the remote
   shell reads.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; moved to 6.49 on 2026-11-23 (6.48 builder); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design); moved to 6.51 on 2026-11-28 (the cause is in the engine).
+- Noted: 2026-11-16; moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
 
 ### zsh: a history name beside a directory stops TAB before its `/` in two cases
 - Kind: deferred (6.51)
@@ -725,7 +725,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: 6.51: (a) a word waits through the calls that add no file names, is taken by the first file call that offers its
   directory, and goes in whole when the completion ends, as it does for a command with no names; (b) the wait and the directory test read
   the directory's name as the glue writes it for the line, not only a plain name.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; moved to 6.49 on 2026-11-25 (6.48 design check); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design); narrowed to these two cases and moved to 6.51 on 2026-11-28.
+- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to these two cases and moved to 6.51 on 2026-11-28.
 
 ### zsh: TAB inside a command substitution expands a bare `!b` from history
 - Kind: known limitation
@@ -737,21 +737,23 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: zsh itself does it before any completion function runs (stock zsh 5.0.2, 5.5.1 and 5.9 do the same without `compinit`); the
   glue cannot get back what is gone.
 - Revisit when: zsh fixes it (a report to the zsh maintainers is drafted, not posted), or an operator needs `!` inside `$( )`.
-- Approved: 2026-11-16, chief's decision C61 (the user's desk session; not the user's words): "(a) approve it as a known limitation,
-  with an upstream zsh report drafted for you to send".
+- Approved: 2026-11-16, chief's decision C61.
 
 ### zsh 5.0.2: one TAB takes seconds when the command passes tens of thousands of names
 - Kind: deferred (6.51)
-- What the operator sees: in zsh 5.0.2 (EL7), in a double-quoted command, when a remote command's completion passes every name of a large
-  directory or list (`compadd -f -- *`, `compadd -a`), one TAB takes about 15 s at 40,000 names (`mssh h "zzc zzd<TAB>`, also in a
-  double-quoted command holding an expansion). Typed as words, or in a single-quoted command, it takes about 1.3 s (6.50; 6.49: 16 to 19 s).
-  `_files`, which passes only the matching names, takes about 1.5 s.
+- What the operator sees: in zsh 5.0.2 (EL7), when a remote command's completion passes every name of a large directory or list
+  (`compadd -f -- *`, `compadd -a`), one TAB takes about 15 s at 40,000 names in a double-quoted command (`mssh h "zzc zzd<TAB>`, also in
+  a double-quoted command holding an expansion), and 18 to 19 s typed as words or in a single-quoted command when one of the names is not
+  plain (40,000 `f*` and one `f x`; 6.49: 18 to 19 s). Typed as words or in a single-quoted command, outside backticks, with every name
+  plain (letters, digits and `_ . , : = + @ % / -`, no leading `~`), it takes about 1.3 s (6.50; 6.49: 16 to 19 s). `_files`, which
+  passes only the matching names, takes about 1.5 s.
 - Why: the glue's `compadd` wrapper reads each name the command passes in shell code, and zsh 5.0.2 appends to an array in time that grows
-  with its length (40,000 appends take 15 to 22 s). Since 6.50 the wrapper skips that loop where no rule reads anything of the names, a
-  command typed as words or after `compset -q`; in a double quote it still splits the names into directories and the others, which close
-  the quote.
-- Revisit when: 6.51: the same filter in the double-quote modes, with one glob for the directories among the names.
-- Noted: 2026-11-25, the user's standing rule that deferrals are noted, not asked (found by 6.48's last fix round); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design); narrowed to the double-quote modes and moved to 6.51 on 2026-11-28.
+  with its length (40,000 appends take about 15 s). Since 6.50 the wrapper skips that loop where no rule reads anything of the names: a
+  command typed as words or after `compset -q`, outside backticks, every name plain. One name that is not plain brings the loop back for
+  all of them, and in a double quote the loop splits the names into directories and the others, which close the quote.
+- Revisit when: 6.51: loop only over the names a rule reads (those that are not plain, and in a double quote the directories, found with
+  one glob), in every mode.
+- Noted: 2026-11-25; moved to 6.50 on 2026-11-26; narrowed and moved to 6.51 on 2026-11-28.
 
 ### zsh: a quote opened partway through a word of a double-quoted command holding an expansion
 - Kind: deferred (6.51)
@@ -763,7 +765,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: the glue reads a quote at the word's start into IPREFIX; one partway through needs the place in the typed text where the quote's
   reading starts.
 - Revisit when: 6.51: map the quote's place in the text read back to the text typed, and read the part before it as the double quote does.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; narrowed and moved to 6.49 on 2026-11-23 (6.48 builder); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design); moved to 6.51 on 2026-11-28.
+- Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
 
 ### zsh: compset -q writes outside its memory for a double-quoted word holding a backslash inside a quote of its own
 - Kind: known limitation
@@ -779,7 +781,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   the glue could turn it on or off. The report to the zsh maintainers is drafted (docs/progress/zsh-compset-q-report.md), not posted.
 - Revisit when: zsh fixes it: the glue's test (`_mssh_complete_qfault`) goes for the zsh versions with the fix.
 - Noted: 2026-11-17, as a deferral; the report is the user's to send.
-- Approved: 2026-11-25, chief's decision C247 (not the user's words).
+- Approved: 2026-11-25, chief's decision C247.
 
 ### zsh: no names for two words whose quoting the glue cannot read back the same at every level
 - Kind: known limitation
@@ -789,7 +791,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: 6.47's step back settled that such words get nothing, or the second-pass design that 6.48 built, never one more rule; these
   are the ones the second pass cannot take.
 - Revisit when: an operator needs names there.
-- Approved: 2026-11-25, chief's decision C247 (not the user's words).
+- Approved: 2026-11-25, chief's decision C247.
 
 ### zsh: the start two names share, written for a double quote, can end inside an escape
 - Kind: deferred (6.51)
@@ -801,7 +803,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   nothing, where it now completes `zz\\&y`.
 - Revisit when: 6.51: insert the written form of the start the names share (`zz`), and read a character typed after it that the remote
   shell reads otherwise (`&`, `$`) as part of the name, so that TAB after it completes.
-- Noted: 2026-11-23, the user's standing rule that deferrals are noted, not asked (found by the 6.48 builder); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design); moved to 6.51 on 2026-11-28.
+- Noted: 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
 
 ### zsh: in a quoted command, the second TAB on `df /etc /` takes the words before it off the line
 - Kind: deferred (6.51)
@@ -809,10 +811,22 @@ Ctrl-R or during TAB's query losing the line's first letter).
   (6.50; 6.49 wrote `mssh h "/` at once), and the next TAB writes `mssh h "/"`, the words before the `/` gone. With an expansion in the
   quote (`mssh h "echo $USER; df /etc /<TAB>`) the next TAB writes `mssh h /`, the quote gone too. A single-quoted command keeps its
   line, and so does zsh 5.0.2. As in 6.47.
-- Why: 6.50's check (`_mssh_complete_keep_head`) keeps the words where zsh would write the start all the matches share, the first TAB.
-  The next TAB inserts a match, and for df's `/` zsh writes it without the words typed; which of df's calls does it is not traced.
+- Why: on zsh 5.3 and later, 6.50's check (`_mssh_complete_keep_head`) writes nothing at the first TAB, where the start all the matches
+  share would drop the words typed and zsh shows its list; zsh then starts its own menu at the next TAB. That menu's first match for df's
+  `/` goes in without the words typed; which of df's calls does it is not traced.
 - Revisit when: 6.51: find that call, and keep the words at that insert as the check does at the first TAB.
-- Noted: 2026-11-25, the user's standing rule that deferrals are noted, not asked; moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design); narrowed to the second TAB on `df /etc /` and moved to 6.51 on 2026-11-28.
+- Noted: 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the second TAB on `df /etc /` and moved to 6.51 on 2026-11-28.
+
+### zsh before 5.3: TAB in a quoted command whose completion mixes matchers takes the quote off the line
+- Kind: deferred (6.51)
+- What the operator sees: in zsh before 5.3 (5.0.2 on EL7), in a quoted command whose completion adds names with a matcher and then
+  without one, TAB takes the opening quote off the line, as in 6.49 and as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives
+  `mssh h zzc /etc --col`, and the next TABs `--color`, `--colother`. zsh 5.3 and later keep the quote (6.50).
+- Why: zsh before 5.3 starts no menu by itself at the TAB after one that wrote nothing, so the check that keeps the quote on 5.3 and later
+  (`_mssh_complete_keep_head`) is off there: kept, the line stayed as typed TAB after TAB.
+- Revisit when: 6.51: before zsh 5.3, a TAB that finds the list of the same line still valid (`compstate[old_list]`) starts the menu
+  itself; with `_oldlist` among the completers a first try of it lost the quote one TAB later than 6.49, which is to settle first.
+- Noted: 2026-11-29.
 
 ### zsh: a name holding `!` in a double quote that the remote command opens in a quoted command is not offered
 - Kind: deferred (6.51)
@@ -823,7 +837,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   double quote keeps the backslash.
 - Revisit when: 6.51: put the `!` outside both quotes, as 6.48 does for a double-quoted command holding an expansion, so that the name is
   offered again (6.50 leaves such names out).
-- Noted: 2026-11-25, the user's standing rule that deferrals are noted, not asked (found by the 6.48 fix round's review); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design); its names left out on 2026-11-28 (6.50).
+- Noted: 2026-11-25; moved to 6.50 on 2026-11-26; its names left out in 6.50 on 2026-11-28.
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
@@ -834,4 +848,4 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: on bash 4.2 a timed read can lose a job's SIGCHLD, so the job stays a zombie, `kill -0` keeps finding it, and ble.sh waited for
   the next key, which cancelled TAB: 1 in 100 to 1000 of the no-answer tests' TABs failed. Not reported to ble.sh yet (its other `conditional-sync` report, a `timeout=` that expires early, is akinomyoga/ble.sh#745).
 - Revisit when: the ble.sh pin moves to a release with the fix: drop the `sed` and its `grep`.
-- Noted: 2026-11-07, the user's standing rule that deferrals are noted, not asked.
+- Noted: 2026-11-07.
