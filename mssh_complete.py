@@ -8359,7 +8359,7 @@ _mssh_complete_compadd() {
 	(( _mssh_complete_shown_at )) && _mssh_complete_shown=("${(@P)_mssh_complete_opts[_mssh_complete_shown_at]}")
 	# (where no rule below reads anything of the names, a command typed as words or after compset -q, outside backticks, and no name holds
 	# a character any rule reads, they go on as they came, with no loop: zsh 5.0.2 appends to an array in time that grows with its length,
-	# 22 s for 40,000 names; 5.5.1 and later take under a second)
+	# about 15 s for 40,000 names; 5.5.1 and later take under a second)
 	local -i _mssh_complete_count=$#_mssh_complete_in
 	if (( ! _mssh_complete_dq && ! _mssh_complete_ticked && ! _mssh_complete_banging && ! _mssh_complete_nested && ! _mssh_complete_listing && ! _mssh_complete_atcommand )) &&
 		[[ -z ${(M)_mssh_complete_in:#(\~*|*[^[:alnum:]_.,:=+@%/-]*)} ]]; then
