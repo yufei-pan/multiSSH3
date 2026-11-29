@@ -2119,20 +2119,44 @@ def test_zsh_a_quote_opened_in_a_double_quoted_command_holding_an_expansion_gets
 	assert not event and got and remote_shell_args(' '.join(got[1:])) == remote, (line, got)
 
 
-# (strict: the run reports when 6.49 gets this fixed)
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='limitations: "zsh: a history name beside a directory stops TAB before its `/`" (deferred, 6.49): TAB gives zzdir, not zzdir/')
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
 @pytest.mark.parametrize('typed, steps, expected', [
 	('mssh h cat zzd', [], 'mssh h cat zzdir/'),
 	('mssh h cat zzd', ['zz\t', 'r\t'], 'mssh h cat zzdir/zzremote '),
 	('mssh h "cat zzd', [], 'mssh h "cat zzdir/'),
+	("mssh h 'cat zzd", [], "mssh h 'cat zzdir/"),
+	('mssh h "echo $USER; cat zzd', [], 'mssh h "echo $USER; cat zzdir/'),
 ])
-def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash_deferred_to_6_49(tmp_path, opener, typed, steps, expected):
-	# with mssh h "cat zzdir/zzremote" in history and a directory zzdir here, the history name goes in whole beside the directory, whose / is
-	# a suffix: the two share only zzdir, and TAB stops before the /, so the next letters go in after zzdir (as in 6.46 and 6.47). 6.48's
-	# hold-back of the history name gave the line wanted here and was taken out again (its rounds' findings are in limitations: the entry)
+def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash(tmp_path, opener, typed, steps, expected):
+	# with mssh h "cat zzdir/zzremote" in history and a directory zzdir here, the history name went in whole beside the directory, whose / is
+	# a suffix: the two shared only zzdir, and TAB stopped before the /, so the next letters went in after zzdir (6.46 to 6.49; 6.48's hold-back
+	# of the history name was taken out again). It waits for the command's first call with names, _files's, which takes it as that directory,
+	# the same name as the command's: TAB writes zzdir/, and the history name's rest is offered there beside the local names
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], files=['zzdir/zzlocal'], history=['"cat zzdir/zzremote"'],
 		steps=steps, pre='mssh() { :; }')
+	assert line == opener + expected, line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, dirs, files, history, steps, expected', [
+	# (a local name sharing a start with the history name's next part: TAB stays at the directory typed, and the letter that picks the history
+	# name's part gives the name. 6.47 to 6.49 wrote zzdir/zz, which the history name does not start with, and zzdir/s<TAB> then wrote zzdirs/zz)
+	('mssh h cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], [], 'mssh h cat zzdir/'),
+	('mssh h cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], ['s\t'], 'mssh h cat zzdir/sub/zzremote '),
+	('mssh h "cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], [], 'mssh h "cat zzdir/'),
+	('mssh h "cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], ['s\t'], 'mssh h "cat zzdir/sub/zzremote" '),
+	("mssh h 'cat zzdir/", ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], ['s\t'], "mssh h 'cat zzdir/sub/zzremote' "),
+	# (two history names behind one part: it goes in once, with its /)
+	('mssh h cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/a"', '"cat zzdir/sub/b"'], ['s\t'], 'mssh h cat zzdir/sub/'),
+	# (a part that is a directory here goes in as the command's own: its / is written, zzdir/sub, not zzdir/sub with no /)
+	('mssh h cat zzdir/su', ['zzdir/sub'], ['zzdir/sub/zzlocal'], ['"cat zzdir/sub/zzremote"'], [], 'mssh h cat zzdir/sub/'),
+	('mssh h cat zzdir/su', ['zzdir/sub'], ['zzdir/sub/zzlocal'], ['"cat zzdir/sub/zzremote"'], ['zzr\t'], 'mssh h cat zzdir/sub/zzremote '),
+	('mssh h "cat zzdir/su', ['zzdir/sub'], ['zzdir/sub/zzlocal'], ['"cat zzdir/sub/zzremote"'], [], 'mssh h "cat zzdir/sub/'),
+])
+def test_zsh_tab_in_a_directory_writes_no_start_a_history_name_further_down_lacks(tmp_path, opener, typed, dirs, files, history, steps, expected):
+	# the history name's rest went in behind the directory typed, sub/zzremote, in a call of its own with a matcher that lets a typed part
+	# end at a /: zsh took sub/ as matched and wrote the zz both names have after it. Its parts go in the command's file call one at a time
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=dirs, files=files, history=history, steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
 
 
@@ -2165,14 +2189,22 @@ def test_zsh_a_word_su_c_splits_gets_no_default_names_whether_su_is_typed_by_its
 	('mssh h "zzc zzd', 'compadd zzdfoo zzdir', ['i\t', '/zz\t'], 'mssh h "zzc zzdir/zzremote" '),
 	('mssh h zzc zzd', 'compadd zzdir; compadd -f zzdir', ['/zz\t'], 'mssh h zzc zzdir/zzremote '),
 	('mssh h "zzc zzd', 'compadd zzdir; compadd -f zzdir', ['/zz\t'], 'mssh h "zzc zzdir/zzremote" '),
-	('mssh h zzc zzd', '_files; compadd zzdir', ['/zz\t'], 'mssh h zzc zzdir/zzremote '),
-	('mssh h "zzc zzd', '_files; compadd zzdir', ['/zz\t'], 'mssh h "zzc zzdir/zzremote" '),
+	# (file names, then the same name as a plain word: the file call takes the history name as the directory, and TAB writes what stock zsh
+	# writes for such a completion, the plain word with a space (6.47 to 6.49: zzdir). In the directory the history name is offered)
+	('mssh h zzc zzd', '_files; compadd zzdir', [], 'mssh h zzc zzdir '),
+	('mssh h "zzc zzd', '_files; compadd zzdir', [], 'mssh h "zzc zzdir" '),
+	('mssh h zzc zzdir/zz', '_files; compadd zzdir', [], 'mssh h zzc zzdir/zzremote '),
+	('mssh h "zzc zzdir/zz', '_files; compadd zzdir', [], 'mssh h "zzc zzdir/zzremote" '),
+	# (no name at all from the command: the history name goes in whole)
+	('mssh h zzc zzd', "compadd -x 'a message'", [], 'mssh h zzc zzdir/zzremote '),
+	('mssh h "zzc zzd', "compadd -x 'a message'", [], 'mssh h "zzc zzdir/zzremote" '),
 ])
 def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_names_whatever_they_are(tmp_path, opener, typed, command, steps, expected):
 	# 6.48's first builds held the name back while the command's names were not known, and wrote the command's name alone where it was no
 	# directory (a git branch, an image) or a plain word spelled like the directory: the history name was never offered ("mssh h zzc zzdir ").
-	# The hold is out (limitations: "zsh: a history name beside a directory stops TAB before its `/`", deferred, 6.49): these rows keep 6.47's
-	# lines, so that a fix of that entry that holds the name back again shows
+	# It waits for the command's first call with names: a call of no file names takes it whole, before its own names; a file call, as the
+	# directory, the same name as its own, where it went in (a call of compadd -f zzdir for zzdir/zz takes nothing, and the history name went
+	# in the call of its own after it: a build that took it there lost it)
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], history=['"zzc zzdir/zzremote"'], steps=steps, pre='mssh() { :; }',
 		extra='_zzc() {{ {} }}; compdef _zzc zzc'.format(command))
 	assert line == opener + expected, line
@@ -2180,15 +2212,16 @@ def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_
 
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
 @pytest.mark.parametrize('files, history, steps, expected', [
-	# (a local name sharing the start: TAB stays at zzd and the next TAB offers the history name in the menu, ahead of the local names)
-	(['zzdfile'], '"cat zzdir/zzremote"', ['\t'], 'mssh h cat zzdir/zzremote'),
-	# (a history name two levels down, where zzdir holds no sub: the third TAB reaches it)
-	(['zzdir/zzlocal'], '"cat zzdir/sub/zzremote"', ['\t', '\t'], 'mssh h cat zzdir/sub/zzremote'),
+	# (a local name sharing the start: TAB stays at zzd, and the menu offers zzdfile, then zzdir/, in which a letter and TAB give the history
+	# name's rest; 6.47 to 6.49 offered the whole name first in the menu, but TAB stopped at zzdir before the /)
+	(['zzdfile'], '"cat zzdir/zzremote"', ['\t', '\t', 'z\t'], 'mssh h cat zzdir/zzremote '),
+	# (a history name two levels down, where zzdir holds no sub: TAB writes zzdir/, the menu offers sub/ first, and in it the rest)
+	(['zzdir/zzlocal'], '"cat zzdir/sub/zzremote"', ['\t', '\t', 'z\t'], 'mssh h cat zzdir/sub/zzremote '),
 ])
-def test_zsh_tab_reaches_a_history_name_beside_a_directory_here_through_the_menu_as_in_6_47(tmp_path, opener, files, history, steps, expected):
-	# the history name stays in the list beside the local names, though TAB stops at zzdir before it (limitations: "zsh: a history name beside
-	# a directory stops TAB before its `/`", deferred, 6.49). 6.48's hold-back took it out of the list wherever another local name shared the
-	# start, and TAB never reached the name two levels down
+def test_zsh_tab_reaches_a_history_name_beside_a_directory_here_through_the_menu_part_by_part(tmp_path, opener, files, history, steps, expected):
+	# the history name's parts stay in the list beside the local names: the directory here as the command's own, a part with no directory
+	# here with its /. 6.48's hold-back took the name out of the list wherever another local name shared the start, and TAB never reached the
+	# name two levels down
 	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h cat zzd', dirs=['zzdir'], files=files, history=[history], steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
 
@@ -2220,11 +2253,62 @@ def test_zsh_a_make_target_spelled_like_a_directory_here_keeps_the_history_name_
 	('mssh h "rsync -a /etc/ --exc', '"rsync -a /etc/ --exclude=x"', ''),
 ], ids=['matcher-message', 'matcher-names', 'matcher-prefix', 'ps', 'df', 'rsync'])
 def test_zsh_tab_keeps_what_was_typed_beside_a_history_name_after_a_slash_in_a_quoted_command(tmp_path, opener, typed, history, extra):
-	# a history name beside a command's options is not offered there (the entry "zsh: in a quoted word holding a `/`, no history name beside a
-	# command's names that are no file names"), but TAB leaves the quote and the words typed on the line: with the names added in a call of
-	# their own, ps and rsync lost the quote (mssh h ps -C a/b --for) and df lost the words typed (mssh h "df )
+	# TAB leaves the quote and the words typed on the line: with the names added in a call of their own after the command's, ps and rsync lost
+	# the quote (mssh h ps -C a/b --for) and df lost the words typed (mssh h "df ). The history name goes in whole and first, as the / is in an
+	# earlier word (6.47 to 6.49 left it out there)
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, history=[history], extra=extra, pre='mssh() { :; }')
 	assert line is not None and line.startswith(opener + typed), line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, history, extra, steps, expected', [
+	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- other }; compdef _zzc zzc",
+		['z\t'], 'mssh h "zzc /etc --colzz" '),
+	("mssh h 'zzc /etc --col", '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- other }; compdef _zzc zzc",
+		['z\t'], "mssh h 'zzc /etc --colzz' "),
+	('mssh h "echo $USER; zzc /etc --col', '"echo $USER; zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns }; compdef _zzc zzc",
+		['z\t'], 'mssh h "echo $USER; zzc /etc --colzz" '),
+	pytest.param('mssh h "ls /etc --col', '"ls /etc --colzz"', '', ['z\t'], 'mssh h "ls /etc --colzz" ', marks=GNU_TOOLS),
+], ids=['matcher', 'single-quote', 'expansion', 'ls'])
+def test_zsh_a_history_name_is_offered_beside_a_command_s_names_after_a_slash_in_an_earlier_word(tmp_path, opener, typed, history, extra, steps, expected):
+	# the / test of mssh's own words looked at the whole quoted command, so a / in an earlier word left the history name out beside names that
+	# are no file names (mssh h "ls /etc --col<TAB> gave ls's --color=). It looks at the word at the cursor: the name goes in whole and first
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, history=[history], extra=extra, steps=steps, pre='mssh() { :; }')
+	assert line == opener + expected, line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, extra', [
+	('mssh h "df /etc -', ''),
+	('mssh h "df -h -', ''),
+	('mssh h "df /etc /', ''),
+	("mssh h 'df /etc -", ''),
+	# (a call with a matcher, then one without: zsh put the text typed back without the opening quote)
+	('mssh h "zzc /etc --col', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- --colother }; compdef _zzc zzc"),
+	("mssh h 'zzc /etc --col", "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- --colother }; compdef _zzc zzc"),
+	('mssh h "echo $USER; zzc /etc --col', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- --colother }; compdef _zzc zzc"),
+], ids=['df-dir', 'df-option', 'df-slash', 'df-single-quote', 'matcher', 'matcher-single-quote', 'matcher-expansion'])
+def test_zsh_tab_in_a_quoted_command_keeps_the_words_typed_and_the_quote(tmp_path, opener, typed, extra):
+	# zsh writes the start all matches share, worked out from each one's whole line and cut at the anchors of its call's matcher, and drops
+	# what calls with other matchers or prefixes do not pair: df's calls took the words before the cursor off the line (mssh h "df /etc -<TAB>
+	# left mssh h "df ), and the start shorter than the text typed put that text back without its quote (mssh h zzc /etc --col). Stock zsh
+	# does both with no mssh. Nothing goes in there; the list shows (zsh 5.0.2 kept these lines already)
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, extra=extra, pre='mssh() { :; }')
+	assert line == opener + typed, line
+
+
+@pytest.mark.parametrize('typed, files, expected', [
+	('mssh h "cat \\"zz', ['zz!x'], 'mssh h "cat \\"zz'),
+	("mssh h 'cat \"zz", ['zz!x'], "mssh h 'cat \"zz"),
+	# (beside such a name the others go in)
+	('mssh h "cat \\"zz', ['zz!x', 'zzplain'], 'mssh h "cat \\"zzplain\\" '),
+	("mssh h 'cat \"zz", ['zz!x', 'zzplain'], "mssh h 'cat \"zzplain\" "),
+])
+def test_zsh_a_name_holding_a_bang_is_not_offered_in_a_double_quote_the_remote_command_opens(tmp_path, typed, files, expected):
+	# with bang_hist on, zsh writes such a name for its own double quote after compset -q, \!: the remote shell's double quote keeps the
+	# backslash, and got zz\!x for zz!x (mssh h "cat \"zz<TAB> wrote \"zz\\\!x\")
+	line, _ = review_line(tmp_path, 'zsh', typed, files=files, pre='mssh() { :; }')
+	assert line == expected, line
 
 
 # typed, what review_line gets, then the line after TAB (or after the keys of steps)
