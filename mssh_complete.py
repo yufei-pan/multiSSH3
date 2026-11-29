@@ -7574,9 +7574,10 @@ _mssh_complete_add_texts() {
 			_mssh_complete_whole_shown+=("$_mssh_complete_listed[_mssh_complete_at]")
 		done
 		(( $#_mssh_complete_whole )) || return 1
-		# (in a single-quoted command, after compset -q, zsh leaves the quote open after a name, as for the command's own: a word here is a
-		# whole command, which zsh closed when it went in before them, 'zzc zzdir/zzremote' )
-		(( ${_mssh_complete_qcommand:-0} && ! _mssh_complete_dq )) && [[ $_mssh_complete_open == (\'|\$\') ]] && _mssh_complete_closeopts=(-S "' ")
+		# (in a single-quoted command, after compset -q, zsh writes a name as one word of the command's line, its blanks and operators
+		# escaped, and leaves the quote open after it. A word here is the rest of a command, which zsh wrote for the open quote and closed
+		# when it went in before the command's names ('zzc zzdir/x | wc -l' ): with -Q zsh writes it for the open quote alone, and -S closes it)
+		(( ${_mssh_complete_qcommand:-0} && ! _mssh_complete_dq )) && [[ $_mssh_complete_open == (\'|\$\') ]] && _mssh_complete_closeopts=(-Q -S "' ")
 	elif (( _mssh_complete_texts_beside )); then
 		return 1
 	elif [[ $_mssh_complete_texts_last != */* ]]; then

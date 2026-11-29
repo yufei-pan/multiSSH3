@@ -2225,6 +2225,41 @@ def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_
 
 
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('quote', ["'", "$'"])
+@pytest.mark.parametrize('text, remote', [
+	# (a history name that is a whole command: blanks and operators stay as they are, the remote shell reads them as typed)
+	('zzc zzdir/zz remote', ['zzc', 'zzdir/zz', 'remote']),
+	('zzc zzdir/x; zzc zzdir/y', ['zzc', 'zzdir/x']),
+	('zzc zzdir/x && zzc', ['zzc', 'zzdir/x']),
+	('zzc zzdir/x | wc -l', None),
+])
+@pytest.mark.parametrize('command, steps', [('compadd zzother', []), ('compadd zzdfoo', ['i\t'])], ids=['first-tab', 'step'])
+def test_zsh_a_history_name_with_blanks_or_operators_goes_in_a_single_quoted_command_as_typed(tmp_path, opener, quote, text, remote, command, steps):
+	# the name waits for the command's first call, after compset -q, where zsh wrote it as one word of the command's line, its blanks and
+	# operators escaped ('zzc zzdir/x\ \|\ wc\ -l', 6.49: 'zzc zzdir/x | wc -l'): the remote shell ran zzc with one argument
+	line, words = review_line(tmp_path, 'zsh', opener + 'mssh h ' + quote + 'zzc zzd', dirs=['zzdir'], history=['"' + text + '"'], steps=steps, pre='mssh() { :; }',
+		extra='_zzc() {{ {} }}; compdef _zzc zzc'.format(command))
+	assert line == opener + 'mssh h ' + quote + text + "' ", line
+	if not opener and remote:
+		assert words == remote, (line, words)
+
+
+@pytest.mark.parametrize('quote, text, written, remote', [
+	# (a ' or a \ in the name goes in as the quote open reads it: '\'' in a single quote, \' and \\ in $')
+	("'", "zzc zzdir/zz'q", "zzc zzdir/zz'\\''q", None),
+	("'", 'zzc zzdir/zz\\x', 'zzc zzdir/zz\\x', ['zzc', 'zzdir/zzx']),
+	("$'", "zzc zzdir/zz'q", "zzc zzdir/zz\\'q", None),
+	("$'", 'zzc zzdir/zz\\x', 'zzc zzdir/zz\\\\x', ['zzc', 'zzdir/zzx']),
+])
+def test_zsh_a_history_name_with_a_quote_or_a_backslash_goes_in_a_single_quoted_command_as_that_quote_reads_it(tmp_path, quote, text, written, remote):
+	line, words = review_line(tmp_path, 'zsh', 'mssh h ' + quote + 'zzc zzd', dirs=['zzdir'], history=['"' + text.replace('\\', '\\\\') + '"'],
+		pre='mssh() { :; }', extra='_zzc() { compadd zzother }; compdef _zzc zzc')
+	assert line == 'mssh h ' + quote + written + "' ", line
+	if remote:
+		assert words == remote, (line, words)
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
 @pytest.mark.parametrize('files, history, steps, expected', [
 	# (a local name sharing the start: TAB stays at zzd, and the menu offers zzdfile, then zzdir/, in which a letter and TAB give the history
 	# name's rest; 6.47 to 6.49 offered the whole name first in the menu, but TAB stopped at zzdir before the /)
