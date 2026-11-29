@@ -7284,6 +7284,9 @@ _mssh() {
 	# first call with names: _mssh_complete_add_texts)
 	local _mssh_complete_texts_last=
 	local -a _mssh_complete_texts_held
+	# (the word _normal is handed, as zsh's quote levels, QIPREFIX, IPREFIX and PREFIX: a word that waits goes in whole only in a call
+	# that sees the same, _mssh_complete_compadd)
+	local _mssh_complete_handed=
 	local _mssh_complete_dq_quote= _mssh_complete_dq_typed=
 	# (a quote the command opened in the word at the cursor, in a double-quoted command holding an expansion: ' or ", _mssh_complete_in_word)
 	local _mssh_complete_inner=
@@ -7869,6 +7872,7 @@ _mssh_complete_in_word() {
 					typeset -g _mssh_complete_kept_head=$QIPREFIX$IPREFIX _mssh_complete_kept_word=$PREFIX _mssh_complete_kept_line=$CURSOR:$BUFFER
 					(( ${comppostfuncs[(Ie)_mssh_complete_keep_head]} )) || comppostfuncs+=(_mssh_complete_keep_head)
 				fi
+				_mssh_complete_handed=$compstate[all_quotes]:$QIPREFIX$IPREFIX:$PREFIX
 				_normal
 				# _normal has done what zsh does for the remote command: without this, _dispatch goes on to the
 				# post-pattern completions (python-argcomplete's `#compdef -P *`), which add local file names
@@ -8211,7 +8215,10 @@ _mssh_complete_compadd() {
 	# the directory a word's next part names, itself and with no descriptions to keep in step (-d), takes the word as that directory, the
 	# same match (below). Every other word goes in whole, before the call's own names (_mssh_complete_add_texts held): as the directory
 	# beside a call that offers no such name (compadd -f -- zzdir/a zzdir/b) it was a second name, which stopped TAB before the /, and
-	# beside a call of names that match nothing it cost a TAB. Taken once they went in)
+	# beside a call of names that match nothing it cost a TAB. Taken once they went in. Only in a call that sees the word as _mssh
+	# handed it to _normal (_mssh_complete_handed): where the command splits the word itself (sh -c, su -c) zsh wrote it at the wrong
+	# quote level (in mssh h "sh -c zzd, the history name's blanks escaped: one remote word), and it waits for the end, as when no call
+	# came)
 	local -a _mssh_complete_wholes
 	if (( ! _mssh_complete_filter && $#_mssh_complete_in && ${#_mssh_complete_texts_held} && ! ${_mssh_complete_texts_beside-1} )); then
 		_mssh_complete_value=${(M)_mssh_complete_texts_typed##*[/[:blank:]]}
@@ -8221,7 +8228,7 @@ _mssh_complete_compadd() {
 				[[ -d $_mssh_complete_prefix$_mssh_complete_word ]] && continue
 			_mssh_complete_wholes+=($_mssh_complete_index)
 		done
-		(( $#_mssh_complete_wholes )) && _mssh_complete_add_texts held "${_mssh_complete_wholes[@]}" && _mssh_complete_took=1
+		(( $#_mssh_complete_wholes )) && [[ $compstate[all_quotes]:$QIPREFIX$IPREFIX:$PREFIX == "$_mssh_complete_handed" ]] && _mssh_complete_add_texts held "${_mssh_complete_wholes[@]}" && _mssh_complete_took=1
 		(( ! _mssh_complete_file && _mssh_complete_took )) && _mssh_complete_texts_beside=1
 	fi
 	# (a value after a quote at an = that the command's completion split into words of its own (compset -q, as _gcc does for make
@@ -8588,29 +8595,21 @@ _mssh_complete_compadd() {
 }
 
 _mssh_complete_keep_head() {
-	# comppostfuncs, after the completion system has decided what goes in (_mssh_complete_in_word): nothing goes in where the start all
-	# the matches share would take text typed off the line, and the list is shown as it is. zsh works that start out from each match's
-	# whole line, its quote and IPREFIX in, cut at the anchors of its call's matcher, and drops what calls with other matchers or
-	# prefixes do not pair: the words typed before the word at the cursor (df's calls in a quoted command, mssh h "df /etc - became
-	# mssh h "df ), or, where that start is shorter than the text typed, the opening quote (zsh puts the text typed back without it: a
-	# call with a matcher, then one without, mssh h "zzc /etc --col became mssh h zzc /etc --col). Stock zsh does both, with no mssh.
-	# Not where the word typed is a pattern that glob_complete replaces by its matches (compstate[pattern_match], and a character of a zsh
-	# pattern in the word: * ? [ ( | < and with extended_glob ^ # ~): the text typed is then not kept, mssh h 'cat zz*x stayed zz*x. Only for
-	# the line it was registered for: zsh 5.5.1 to 5.9 keep it registered when a Ctrl-C drops the completion, and the next TAB, of any
-	# command, wrote nothing where several names share a start
+	# comppostfuncs, after the completion system has decided what goes in and applied the menu styles (_mssh registers it with the
+	# line it is for, which the completion alone knows): nothing goes in where the start all the matches share would take text typed off
+	# the line. zsh works that start out from each match's whole line, its quote and IPREFIX in, cut at the anchors of its call's
+	# matcher, and drops what calls with other matchers or prefixes do not pair: the words typed before the word at the cursor (mssh h
+	# "df /etc - became mssh h "df ), or the opening quote (a call with a matcher, then one without: mssh h "zzc /etc --col became mssh h
+	# zzc /etc --col). Stock zsh does both, with no mssh. Only on zsh 5.3 and later, which start the menu themselves at the next TAB
+	# (before, the line stayed); only where no menu is to come or zsh shows the list (else zsh drops its track of the TAB, and the next
+	# one started nothing, for good); never for a pattern glob_complete replaces (compstate[pattern_match]). Only for its own line: a
+	# Ctrl-C can leave it registered (zsh 5.5.1 to 5.9)
 	emulate -L zsh
 	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
-		[[ -z $compstate[pattern_match] || $_mssh_complete_kept_word != *[\*\?\[\(\|\<\^\#\~]* ]] &&
+		[[ $compstate[insert] != automenu* || $compstate[list] == (list|autolist|ambiguous)* ]] &&
+		[[ -z $compstate[pattern_match] && $ZSH_VERSION != (4.*|5.[0-2](|.*)) ]] &&
 		[[ $compstate[unambiguous] != "$_mssh_complete_kept_head"* || $_mssh_complete_kept_head$_mssh_complete_kept_word == "$compstate[unambiguous]"?* ]]; then
-		# (zsh 5.0.2 starts no menu on the next TAB after that, where 5.5.1 and later do: a TAB at the line the check kept starts it, with the
-		# first match in, as that next TAB does there, when auto_menu is on: the insert then holds automenu)
-		if [[ $ZSH_VERSION == (4.*|5.0.*) && $compstate[insert] == automenu* && $CURSOR:$BUFFER == ${_mssh_complete_kept_prev-} ]]; then
-			compstate[insert]=automenu
-			unset _mssh_complete_kept_prev
-		else
-			[[ $ZSH_VERSION == (4.*|5.0.*) ]] && _mssh_complete_kept_prev=$CURSOR:$BUFFER
-			compstate[insert]=
-		fi
+		compstate[insert]=
 	fi
 	unset _mssh_complete_kept_head _mssh_complete_kept_word _mssh_complete_kept_line
 }
