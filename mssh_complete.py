@@ -8602,7 +8602,15 @@ _mssh_complete_keep_head() {
 	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
 		[[ -z $compstate[pattern_match] || $_mssh_complete_kept_word != *[\*\?\[\(\|\<\^\#\~]* ]] &&
 		[[ $compstate[unambiguous] != "$_mssh_complete_kept_head"* || $_mssh_complete_kept_head$_mssh_complete_kept_word == "$compstate[unambiguous]"?* ]]; then
-		compstate[insert]=
+		# (zsh 5.0.2 starts no menu on the next TAB after that, where 5.5.1 and later do: a TAB at the line the check kept starts it, with the
+		# first match in, as that next TAB does there, when auto_menu is on: the insert then holds automenu)
+		if [[ $ZSH_VERSION == (4.*|5.0.*) && $compstate[insert] == automenu* && $CURSOR:$BUFFER == ${_mssh_complete_kept_prev-} ]]; then
+			compstate[insert]=automenu
+			unset _mssh_complete_kept_prev
+		else
+			[[ $ZSH_VERSION == (4.*|5.0.*) ]] && _mssh_complete_kept_prev=$CURSOR:$BUFFER
+			compstate[insert]=
+		fi
 	fi
 	unset _mssh_complete_kept_head _mssh_complete_kept_word _mssh_complete_kept_line
 }

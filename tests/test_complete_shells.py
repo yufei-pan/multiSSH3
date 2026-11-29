@@ -2374,8 +2374,8 @@ ZZC_MIXED = "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd
 
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
 @pytest.mark.parametrize('typed, extra, listed, picked', [
-	# (listed: what the list that shows holds; picked: the line after the next TAB, on zsh 5.5.1 and later. zsh 5.0.2 lists nothing for df, and
-	# for a completion that mixes matchers starts no menu: its second TAB leaves the line as it is)
+	# (listed: what the list that shows holds; picked: the line after the next TAB, on zsh 5.5.1 and later, and for a completion that mixes
+	# matchers on zsh 5.0.2 too. zsh 5.0.2 lists nothing for df, and its second TAB leaves the line as it is)
 	pytest.param('mssh h "df /etc -', '', '--output', 'mssh h "df /etc --all', marks=GNU_TOOLS),
 	pytest.param('mssh h "df -h -', '', '--output', 'mssh h "df -h --all', marks=GNU_TOOLS),
 	pytest.param('mssh h "df /etc /', '', '/dev', None, marks=GNU_TOOLS),
@@ -2389,8 +2389,9 @@ def test_zsh_tab_in_a_quoted_command_keeps_the_words_typed_and_the_quote(tmp_pat
 	# zsh writes the start all matches share, worked out from each one's whole line and cut at the anchors of its call's matcher, and drops
 	# what calls with other matchers or prefixes do not pair: df's calls took the words before the cursor off the line (mssh h "df /etc -<TAB>
 	# left mssh h "df ), and the start shorter than the text typed put that text back without its quote (mssh h zzc /etc --col). Stock zsh
-	# does both with no mssh. Nothing goes in there; the list shows, and on zsh 5.5.1 and later the next TAB picks from it (zsh 5.0.2 kept
-	# these lines already). The list and the pick are what an emptied glue lacks: the line alone stays as typed there too
+	# does both with no mssh. Nothing goes in there; the list shows, and the next TAB picks from it (on zsh 5.0.2, which kept df's lines
+	# already, only for a completion that mixes matchers: it starts no menu by itself there, so the glue starts it). The list and the pick are
+	# what an emptied glue lacks: the line alone stays as typed there too
 	terminal = []
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, extra=extra, pre='mssh() { :; }', terminal=terminal)
 	assert line == opener + typed, line
@@ -2400,7 +2401,24 @@ def test_zsh_tab_in_a_quoted_command_keeps_the_words_typed_and_the_quote(tmp_pat
 	if picked:
 		(tmp_path / 'next').mkdir()
 		line, _ = review_line(tmp_path / 'next', 'zsh', opener + typed, extra=extra, pre='mssh() { :; }', steps=['\t'])
-		assert line == opener + (picked if new else typed), line
+		assert line == opener + (picked if new or extra else typed), line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('quote', ['"', "'"])
+def test_zsh_the_next_tab_of_a_quoted_command_s_kept_line_starts_no_menu_with_auto_menu_off(tmp_path, opener, quote):
+	# the menu that zsh 5.0.2 is given at the next TAB is the one auto_menu asks for: with the option off the line stays, as on 5.5.1 and later
+	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h ' + quote + 'zzc /etc --col', extra=ZZC_MIXED + '; unsetopt auto_menu', pre='mssh() { :; }', steps=['\t'])
+	assert line == opener + 'mssh h ' + quote + 'zzc /etc --col', line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('quote', ['"', "'"])
+def test_zsh_a_letter_typed_after_a_quoted_command_s_kept_line_is_not_the_next_tab_of_it(tmp_path, opener, quote):
+	# on zsh 5.0.2 a TAB at the line the check kept starts the menu; after a letter the line is another and the check keeps it again
+	# (mssh h "zzc /etc --col, then o and TAB, stays at --colo, as in 6.49)
+	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h ' + quote + 'zzc /etc --col', extra=ZZC_MIXED, pre='mssh() { :; }', steps=['o\t'])
+	assert line == opener + 'mssh h ' + quote + 'zzc /etc --colo', line
 
 
 def test_zsh_a_ctrl_c_during_a_quoted_command_s_tab_leaves_the_next_tab_alone(tmp_path):
