@@ -724,8 +724,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: deferred (6.51)
 - What the operator sees: in zsh 5.0.2 (EL7), in a quoted command, when a remote command's completion passes every name of a large
   directory or list (`compadd -f -- *`, `compadd -a`), one TAB takes about 15 s at 40,000 names (`mssh h "zzc zzd<TAB>`, also in a
-  double-quoted command holding an expansion), where zsh without mssh takes about 1 s. Typed as words it takes about 1.3 s (6.50; 6.49:
-  about 17 s), and zsh 5.5.1 to 5.9 take a few seconds. `_files`, which passes only the matching names, takes about 1.5 s.
+  double-quoted command holding an expansion), where zsh without mssh takes about 1 s; zsh 5.5.1 to 5.9 take about 3 s there. Typed as
+  words it takes about 1.3 s (6.50; 6.49: about 17 s). `_files`, which passes only the matching names, takes about 1.5 s.
 - Why: the glue's `compadd` wrapper reads each name the command passes in shell code, and zsh 5.0.2 appends to an array in time that grows
   with its length (22 s for 40,000 appends; 5.5.1 and later under 1 s). Since 6.50 the wrapper skips that loop where no rule reads
   anything of the names, a command typed as words or after `compset -q`; in a double quote it still splits the names into directories and
