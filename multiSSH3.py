@@ -42,10 +42,10 @@ from itertools import count, product
 from pprint import pformat
 
 
-version = '6.50'
+version = '6.51'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-11-28'
+COMMIT_DATE = '2026-11-30'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one

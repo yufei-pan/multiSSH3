@@ -698,26 +698,13 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; the clauses on a history entry typed as words closed and the rest moved to 6.51 on 2026-11-28.
 - Approved: chief's decision, 2026-11-30 (C302).
 
-### zsh: in a directory typed with backslashes, no history names beside the local ones
-- Kind: deferred (6.51)
-- What the operator sees: in zsh, in a word whose typed directory holds backslashes the way TAB writes them, mssh's history names are
-  not offered beside the local ones, which go in alone: inside backticks (`` `mssh h cat zzd\\\\\&x/zz<TAB> ``, the five backslashes TAB
-  writes there for `zzd&x`) and in a quoted command (`mssh h "cat zzd\\&x/zz<TAB>`). On the line and in `$( )`
-  (`mssh h cat zzd\\\&x/zz<TAB>`) they are offered. As in 6.47.
-- Why: the engine finds no history name for them. In a quoted command zsh's word is the text typed in the quote, which the engine reads
-  as a word of no quote (`zzd\\&x`, not the double quote's `zzd\&x`), and the text it parsed then does not end with zsh's word; inside
-  backticks it gets the line before the extra reading backticks get. The fix is in the engine and in each place the glue reads the head.
-- Revisit when: 6.51: the engine reads zsh's word in its open quote as that quote does; inside backticks the glue sends the line read once
-  more (`_mssh_complete_tick_read`), and the glue's double-quote reading of the engine's words and its heads compare the text the remote
-  shell reads.
-- Noted: 2026-11-16; moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
-
 ### zsh: a history name beside a directory stops TAB before its `/`
 - Kind: deferred (6.51)
 - What the operator sees: in zsh, with a directory `zzdir` here and `mssh h "cat zzdir/zzremote"` in history, `mssh h cat zzd<TAB>` gives
   `zzdir`, without the `/` the directory alone gets (`zzdir/`), and `zz<TAB>` after it finds nothing: type the `/` first. In a quoted
   command, inside backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46
-  to 6.49.
+  to 6.49; since 6.51 also for a directory TAB writes with backslashes in a double-quoted command (`mssh h "cat zzd\\&x`), where 6.50
+  offered no history name and wrote the `/` at the second TAB.
 - Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one, so the two share `zzdir`.
   Holding the history name back fixes it, but both ways tried (6.48's copy of the command's names, 6.50's wait for the command's first
   call) wrote a wrong line or lost the history name in some completions where 6.49 did not, so each was taken out.
@@ -739,22 +726,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: zsh fixes it (a report to the zsh maintainers is drafted, not posted), or an operator needs `!` inside `$( )`.
 - Approved: 2026-11-16, chief's decision C61 (the user's desk session; not the user's words): "(a) approve it as a known limitation,
   with an upstream zsh report drafted for you to send".
-
-### zsh 5.0.2: one TAB takes seconds when the command passes tens of thousands of names
-- Kind: deferred (6.51)
-- What the operator sees: in zsh 5.0.2 (EL7), when a remote command's completion passes every name of a large directory or list
-  (`compadd -f -- *`, `compadd -a`), one TAB takes about 15 s at 40,000 names in a double-quoted command (`mssh h "zzc zzd<TAB>`, also in
-  a double-quoted command holding an expansion), and 18 to 19 s typed as words or in a single-quoted command when one of the names is not
-  plain (40,000 `f*` and one `f x`; 6.49: 18 to 19 s). Typed as words or in a single-quoted command, outside backticks, with every name
-  plain (letters, digits and `_ . , : = + @ % / -`, no leading `~`), it takes 1.2 to 2 s (6.50; 6.49: 16 to 19 s). `_files`, which
-  passes only the matching names, takes about 1.5 s.
-- Why: the glue's `compadd` wrapper reads each name the command passes in shell code, and zsh 5.0.2 appends to an array in time that grows
-  with its length (40,000 appends take about 15 s). Since 6.50 the wrapper skips that loop where no rule reads anything of the names: a
-  command typed as words or after `compset -q`, outside backticks, every name plain. One name that is not plain brings the loop back for
-  all of them, and in a double quote the loop splits the names into directories and the others, which close the quote.
-- Revisit when: 6.51: loop only over the names a rule reads (those that are not plain, and in a double quote the directories, found with
-  one glob), in every mode.
-- Noted: 2026-11-25; moved to 6.50 on 2026-11-26; narrowed and moved to 6.51 on 2026-11-28.
 
 ### zsh: a quote opened partway through a word of a double-quoted command holding an expansion
 - Kind: known limitation
@@ -807,21 +778,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: 6.51: insert the written form of the start the names share (`zz`), and read a character typed after it that the remote
   shell reads otherwise (`&`, `$`) as part of the name, so that TAB after it completes.
 - Noted: 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
-
-### zsh: in a quoted command, the second TAB on `df /etc /` takes the words before it off the line
-- Kind: deferred (6.51)
-- What the operator sees: in zsh 5.4 to 5.9.0, in a double-quoted command, `mssh h "df /etc /<TAB>` lists df's names and keeps the line
-  (6.50; 6.49 wrote `mssh h "/` at once), and the next TAB writes `mssh h "/"`, the words before the `/` gone. With an expansion in the
-  quote (`mssh h "echo $USER; df /etc /<TAB>`) the next TAB writes `mssh h /`, the quote gone too. This is so where zsh shows its list; with
-  `auto_list` off, `bash_auto_list` or `glob_complete` 6.50 goes as 6.49. A single-quoted command keeps its line, and so does zsh before
-  5.4 (5.1 to 5.3 keep df's words themselves). As in 6.47.
-- Why: on zsh 5.3 and later, 6.50's check (`_mssh_complete_keep_head`) writes nothing at the first TAB, where the start all the matches
-  share would drop the words typed and zsh shows its list; zsh then starts its own menu at the next TAB. That menu's first match for df's
-  `/` goes in without the words typed; which of df's calls does it is not traced. The cut-back is zsh's own: stock zsh 5.4 to 5.9.0
-  writes `df ` for `df -<TAB>`.
-- Revisit when: 6.51: find that call, and keep the words at that insert as the check does at the first TAB. zsh 5.9.1 and later keep
-  df's words themselves (zsh's compadd no longer takes `-M` where `-U` is given).
-- Noted: 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the second TAB on `df /etc /` and moved to 6.51 on 2026-11-28.
 
 ### zsh before 5.3: TAB in a quoted command whose completion mixes matchers takes the quote off the line
 - Kind: deferred (6.51)

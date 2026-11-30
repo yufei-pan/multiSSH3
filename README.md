@@ -1390,6 +1390,16 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.51 from 6.50
+
+Run `mssh --completion install` again (zsh): the fixes below are in the new glue. What you may notice:
+
+- Fix (zsh 5.0.2): one TAB that passes tens of thousands of names in a double-quoted command, or beside one name that is not plain, takes 5 to 7 s at 40,000 names (6.50: 16 to 23 s).
+- Fix (zsh): history names are offered beside a word typed with backslashes in a quoted command or inside backticks: with a directory `zzd&x` here and `cat zzd\\&x/zzremote` in history, `mssh h "cat zzd\\&x/zzr<TAB>` gives `mssh h "cat zzd\\&x/zzremote" ` (6.50 offered none). In a double-quoted command holding an expansion the text typed stays as typed.
+- Change (zsh): in a double-quoted command, such a directory with a history name under it no longer gets its `/` at the second TAB, as a plain name does not ([limitations](docs/limitations.md#zsh-a-history-name-beside-a-directory-stops-tab-before-its-)); `/zz<TAB>` then offers both names, where 6.50 wrote `zzd\\&x//zz`.
+- Fix (zsh): in a quoted command, a command's mount points (df, umount) keep the words typed: `mssh h "df /etc /<TAB><TAB>` gives `mssh h "df /etc /"` (6.50 on zsh 5.4 to 5.9.0: `mssh h "/"`), and on zsh 5.0.2 `mssh h "umount /<TAB>` keeps its line (6.50: `mssh h "/`).
+- Known (zsh): four entries still deferred in [limitations](docs/limitations.md), among them a history name beside a directory that still stops TAB before its `/`.
+
 ## Upgrading to 6.50 from 6.49
 
 Run `mssh --completion install` again (zsh): the fixes below are in the new glue. What you may notice:
