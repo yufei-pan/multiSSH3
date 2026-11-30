@@ -667,47 +667,64 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
 
 ### zsh: in a quoted word holding a `/`, no history name beside a command's names that are no file names
-- Kind: deferred (6.50)
-- What the operator sees: in zsh, in a quoted command with a `/` in the word or in a word before it, and in a double-quoted word holding an
-  expansion or after a quote at an `=` with a `/` in the word, when the command's completion offers names that are no file names, mssh's
-  history names are not offered beside them: `mssh h "ls /etc --col<TAB>` gives `ls`'s `--color=`, not `--colzz` from history.
-  Beside file names, and beside a directory a command gives with an option's text,
-  see [the entry below](#zsh-no-history-name-beside-a-directory-a-command-gives-with-an-options-text-nor-from-a-command-typed-as-words).
-- Why: 6.47 puts them in the call that adds the command's file names, with its IPREFIX, PREFIX and `-p`. Put in the first call of any
-  kind whose PREFIX they start with, they made zsh drop the quote (`mssh h ls /etc --col`), so 6.47 keeps them to file names. 6.48 tried a
-  call of their own with the command's matcher: right for `ls`, but `ps` and `rsync` lost the quote and `df` lost the typed words (their
-  completions add names with other matchers and prefixes), so 6.48 took it out again.
-- Revisit when: 6.50, design first: whether history names can go in beside such names at all. 6.48's call of their own after the
-  command's names, with the command's matcher, took the quote off the line for `ps` and `rsync` and cut `df`'s line back.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; moved to 6.49 on 2026-11-25 (6.48 fix round 1); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
+- Kind: deferred (6.51)
+- What the operator sees: in zsh, in a quoted command whose word at the cursor holds a `/`, and in a double-quoted word holding an
+  expansion or after a quote at an `=` with a `/` in the word, when the command's completion offers names that are no file names,
+  mssh's history names are not offered beside them: with a completion offering `feature/a` and `feature/b` (a command's branches, say) and
+  `zzc feature/zz` in history, `mssh h "zzc feature/<TAB>` lists the command's names alone, and the history name comes only once the letters
+  typed match it alone (`z<TAB>`). A `/` in an earlier word does not stop them (6.50: `mssh h "ls /etc --col<TAB>` offers `--colzz` from history beside `ls`'s `--color=`), and beside file
+  names they are offered part by part. Beside a directory a command gives with an option's text,
+  see [the entry below](#zsh-no-history-name-beside-a-directory-a-command-gives-with-an-options-text-after-a-quote-at-the-).
+- Why: zsh works out the start all matches share from each match's whole line, cut at the anchors of its call's matcher, and drops what
+  calls with other matchers or prefixes do not pair: a history name goes in right whole and first with no matcher, or in the command's own
+  file call. Whole and first in a word holding a directory, zsh cut the line back; in a call of their own after the command's names, `ps` and
+  `rsync` lost the quote and `df` the typed words (6.48).
+- Revisit when: 6.51, with [the entry on a directory's `/`](#zsh-a-history-name-beside-a-directory-stops-tab-before-its-): such a word
+  waits and goes in whole from `_mssh`, after the command's calls. A wait inside the calls, tried in 6.50, lost the closing quote in
+  `'zzc feature/zz<TAB>` and `"zzc zzdi<TAB>`, and is out again.
+- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the word at the cursor and moved to 6.51 on 2026-11-28.
 
-### zsh: no history name beside a directory a command gives with an option's text, nor from a command typed as words
-- Kind: deferred (6.50)
-- What the operator sees: in zsh, beside a directory that the command's completion gives with an option's text, a history entry typed as
-  words is not offered: `mssh h make CFLAGS="-Isub/zz<TAB>`, `make CFLAGS=-Isub/zz<TAB>` and `"make CFLAGS=-Isub/zz<TAB>` with a directory
-  `sub/zzlocal` and `make CFLAGS=-Isub/zzhist` in history give `-Isub/zzlocal/` alone (as in 6.46). A history entry that is
-  a quoted argument (`"make CFLAGS=-Isub/zzhist"`) is offered in the last two, not after the quote at the `=`. Beside local file names in a
-  word holding a `/`, a history entry typed as words (`mssh h cat sub/zzremote`, `dd if=sub/zzremote`)
-  is not offered, on the line, in a quoted command, inside `$( )` and backticks (as in 6.46 and 6.47); one whose command was a quoted argument
-  (`mssh h "cat sub/zzremote"`) is.
-- Why: not traced; the engine returns no history name for a command typed as words there, and the glue adds none beside a call with `-P`.
-- Revisit when: 6.50: find why the engine leaves out a command typed as words beside local names, and add history names beside a call with
-  `-P` in a call of their own, with its `-P` and `-p`.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; narrowed and moved to 6.49 on 2026-11-23 (6.48 builder); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
+### zsh: no history name beside a directory a command gives with an option's text after a quote at the `=`
+- Kind: deferred (6.51)
+- What the operator sees: in zsh, beside a directory that the command's completion gives with an option's text after a quote at the `=`,
+  a history name is not offered: `mssh h make CFLAGS="-Isub/zz<TAB>` with a directory `sub/zzlocal` and `mssh h "make CFLAGS=-Isub/zzhist"`
+  in history gives `-Isub/zzlocal/` alone (as in 6.46). Without the quote at the `=` (`make CFLAGS=-Isub/zz<TAB>`,
+  `"make CFLAGS=-Isub/zz<TAB>`) it is offered.
+- Why: after a quote at the `=` the command's completion splits the value itself (compset -q), and the glue puts its names in the quote typed
+  in a call of their own (`_mssh_complete_add_split`): no file call is there for the history name's parts to go in. A history entry typed
+  as words (`mssh h make CFLAGS=-Isub/zzhist`, `mssh h cat sub/zzremote`) is no issue: mssh records a command typed as words as one quoted
+  command, so its history holds no such line.
+- Revisit when: 6.51: add history names beside a call with `-P` in a call of their own, with its `-P` and `-p`.
+- Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; the clauses on a history entry typed as words closed and the rest moved to 6.51 on 2026-11-28.
 
 ### zsh: in a directory typed with backslashes, no history names beside the local ones
-- Kind: deferred (6.50)
+- Kind: deferred (6.51)
 - What the operator sees: in zsh, in a word whose typed directory holds backslashes the way TAB writes them, mssh's history names are
   not offered beside the local ones, which go in alone: inside backticks (`` `mssh h cat zzd\\\\\&x/zz<TAB> ``, the five backslashes TAB
-  writes there for `zzd&x`) for any history entry, and in a quoted command (`mssh h "cat zzd\\&x/zz<TAB>`). On the line and in `$( )`
-  (`mssh h cat zzd\\\&x/zz<TAB>`) they are offered for a history entry whose command is a quoted argument (`mssh h "cat zzd\\&x/zzremote"`),
-  not for one typed as words ([the entry above](#zsh-no-history-name-beside-a-directory-a-command-gives-with-an-options-text-nor-from-a-command-typed-as-words)).
-  As in 6.47.
-- Why: the engine gets the word as typed, before the extra reading backticks get, and finds no history name starting with it; in a
-  quoted command the head typed and the names' head read differ in the backslashes.
-- Revisit when: 6.50: inside backticks, send the engine the line read once more (`_mssh_complete_tick_read`), and read the head the same
-  way in `_mssh_complete_add_texts`; in a quoted command read it as the double quote does.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; moved to 6.49 on 2026-11-23 (6.48 builder); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
+  writes there for `zzd&x`) and in a quoted command (`mssh h "cat zzd\\&x/zz<TAB>`). On the line and in `$( )`
+  (`mssh h cat zzd\\\&x/zz<TAB>`) they are offered. As in 6.47.
+- Why: the engine finds no history name for them. In a quoted command zsh's word is the text typed in the quote, which the engine reads
+  as a word of no quote (`zzd\\&x`, not the double quote's `zzd\&x`), and the text it parsed then does not end with zsh's word; inside
+  backticks it gets the line before the extra reading backticks get. The fix is in the engine and in each place the glue reads the head.
+- Revisit when: 6.51: the engine reads zsh's word in its open quote as that quote does; inside backticks the glue sends the line read once
+  more (`_mssh_complete_tick_read`), and the glue's double-quote reading of the engine's words and its heads compare the text the remote
+  shell reads.
+- Noted: 2026-11-16; moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
+
+### zsh: a history name beside a directory stops TAB before its `/`
+- Kind: deferred (6.51)
+- What the operator sees: in zsh, with a directory `zzdir` here and `mssh h "cat zzdir/zzremote"` in history, `mssh h cat zzd<TAB>` gives
+  `zzdir`, without the `/` the directory alone gets (`zzdir/`), and `zz<TAB>` after it finds nothing: type the `/` first. In a quoted
+  command, inside backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46
+  to 6.49.
+- Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one, so the two share `zzdir`.
+  Holding the history name back fixes it, but both ways tried (6.48's copy of the command's names, 6.50's wait for the command's first
+  call) wrote a wrong line or lost the history name in some completions where 6.49 did not, so each was taken out.
+- Revisit when: 6.51, design first: (a) no wait inside a command's call: the word waits in `_mssh`, a file call that offers its directory
+  takes it as that directory, and the other words go in from `_mssh` after the calls, once. The history name then comes after the command's
+  names in the menu (TAB TAB would pick a command's name), where 6.49 lists it first: a change to settle first. (b) Where the glue looks for
+  a directory of the history name here, it reads the name as written for the line, not only a plain name (letters, digits, `_`, `.`, `-`).
+- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-29.
 
 ### zsh: TAB inside a command substitution expands a bare `!b` from history
 - Kind: known limitation
@@ -722,42 +739,24 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: 2026-11-16, chief's decision C61 (the user's desk session; not the user's words): "(a) approve it as a known limitation,
   with an upstream zsh report drafted for you to send".
 
-### zsh: a history name beside a directory stops TAB before its `/`
-- Kind: deferred (6.50)
-- What the operator sees: in zsh, with a directory `zzdir` here and `mssh h "cat zzdir/zzremote"` in history, `mssh h cat zzd<TAB>` gives `zzdir`,
-  without the `/` the directory alone gets (`zzdir/`), and `zz<TAB>` after it finds nothing: type the `/` first. In a quoted command, inside
-  backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46 and 6.47.
-- Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one, so the two share `zzdir`. 6.48
-  held the history name back where the command's own names include the directory. That needed a copy in the glue of the names the command
-  adds and of which of two equal names zsh keeps, and each review found a completion where the copy and zsh differ; there TAB wrote the
-  command's name alone and the history name was no longer offered. So 6.48 took it out again.
-- Revisit when: 6.50, design first: a route with no copy of the command's names. One tried: where a history name goes in beside it, the
-  command's directory goes in with the `/` in its name, so zsh finds `zzdir/` shared and keeps the history name in the list. Open there: a
-  `/` typed after TAB doubles, a space typed after TAB keeps the `/`, and TAB then walks into
-  [the entry below](#zsh-tab-in-a-directory-can-write-a-start-that-a-history-name-further-down-lacks) for a history name two levels down.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; moved to 6.49 on 2026-11-25 (6.48 design check); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
-
-### zsh: TAB in a directory can write a start that a history name further down lacks
-- Kind: deferred (6.50)
-- What the operator sees: in zsh, with a file `zzdir/zzlocal` here and `mssh h "cat zzdir/sub/zzremote"` in history,
-  `mssh h cat zzdir/<TAB>` gives `zzdir/zz`, which the history name does not start with, and the next TAB gives `zzdir/zzlocal `:
-  the history name is offered again only when the `zz` is deleted (`zzdir/s<TAB>` gives it). In a quoted command the same. As in 6.47.
-- Why: not traced. The history name goes in as `sub/zzremote` behind the typed `zzdir/`, with a matcher that lets a typed part end
-  at a `/`; zsh seems to take `sub/` as matched and write the `zz` that both names have after it.
-- Revisit when: 6.50, with the entry above, whose fix makes TAB walk into this one.
-- Noted: 2026-11-25, the user's standing rule that deferrals are noted, not asked (found by 6.48's last fix round); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
-
 ### zsh 5.0.2: one TAB takes seconds when the command passes tens of thousands of names
-- Kind: deferred (6.50)
+- Kind: deferred (6.51)
 - What the operator sees: in zsh 5.0.2 (EL7), when a remote command's completion passes every name of a large directory or list
-  (`compadd -f -- *`, `compadd -a`), one TAB takes about 17 s at 40,000 names, where zsh without mssh takes about 1 s; zsh 5.5.1
-  to 5.9 take about 3 s. `_files`, which passes only the matching names, takes about 1.5 s. As in 6.47.
-- Why: not traced: the glue's `compadd` wrapper reads each name the command passes in shell code, which zsh 5.0.2 runs far slower.
-- Revisit when: 6.50: find where 5.0.2 spends the time in `_mssh_complete_compadd`'s loop over the names.
-- Noted: 2026-11-25, the user's standing rule that deferrals are noted, not asked (found by 6.48's last fix round); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
+  (`compadd -f -- *`, `compadd -a`), one TAB takes about 15 s at 40,000 names in a double-quoted command (`mssh h "zzc zzd<TAB>`, also in
+  a double-quoted command holding an expansion), and 18 to 19 s typed as words or in a single-quoted command when one of the names is not
+  plain (40,000 `f*` and one `f x`; 6.49: 18 to 19 s). Typed as words or in a single-quoted command, outside backticks, with every name
+  plain (letters, digits and `_ . , : = + @ % / -`, no leading `~`), it takes 1.2 to 2 s (6.50; 6.49: 16 to 19 s). `_files`, which
+  passes only the matching names, takes about 1.5 s.
+- Why: the glue's `compadd` wrapper reads each name the command passes in shell code, and zsh 5.0.2 appends to an array in time that grows
+  with its length (40,000 appends take about 15 s). Since 6.50 the wrapper skips that loop where no rule reads anything of the names: a
+  command typed as words or after `compset -q`, outside backticks, every name plain. One name that is not plain brings the loop back for
+  all of them, and in a double quote the loop splits the names into directories and the others, which close the quote.
+- Revisit when: 6.51: loop only over the names a rule reads (those that are not plain, and in a double quote the directories, found with
+  one glob), in every mode.
+- Noted: 2026-11-25; moved to 6.50 on 2026-11-26; narrowed and moved to 6.51 on 2026-11-28.
 
 ### zsh: a quote opened partway through a word of a double-quoted command holding an expansion
-- Kind: deferred (6.50)
+- Kind: deferred (6.51)
 - What the operator sees: in zsh, in a double-quoted command holding an expansion, a quote the command opens partway through the word at
   the cursor offers nothing (`mssh h "echo $USER zz'a b<TAB>`), and so does a `\"` quote holding a `$`, a backtick or a backslash, which the
   remote shell would read in it (`mssh h "echo $USER \"zz\\\$x`). So does the TAB after TAB wrote a name's start with its `!` outside the
@@ -765,8 +764,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   directory `zzd!x`. A quote opened at the word's start completes (6.48: `"echo $USER 'zz<TAB>`).
 - Why: the glue reads a quote at the word's start into IPREFIX; one partway through needs the place in the typed text where the quote's
   reading starts.
-- Revisit when: 6.50: map the quote's place in the text read back to the text typed, and read the part before it as the double quote does.
-- Noted: 2026-11-16, the user's standing rule that deferrals are noted, not asked; narrowed and moved to 6.49 on 2026-11-23 (6.48 builder); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
+- Revisit when: 6.51: map the quote's place in the text read back to the text typed, and read the part before it as the double quote does.
+- Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
 
 ### zsh: compset -q writes outside its memory for a double-quoted word holding a backslash inside a quote of its own
 - Kind: known limitation
@@ -795,32 +794,54 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: 2026-11-25, chief's decision C247 (not the user's words).
 
 ### zsh: the start two names share, written for a double quote, can end inside an escape
-- Kind: deferred (6.50)
-- What the operator sees: in zsh, in a double-quoted command holding an expansion, two names whose written words share a start that ends
-  inside an escape go in to that start: with files `zz$x` and `zz&y`, `mssh h "echo $USER zz<TAB>` gives `zz\\`, the remote shell's `zz\`.
-  The `&` typed next and a TAB complete `zz\\&y`, but a `$x` typed next is read by this shell as its variable. As in 6.46.
-- Why: zsh takes the start the words share as they are written (`-Q`), `zz\\\$x` and `zz\\&y`, not as the names they stand for.
-- Revisit when: 6.50: insert the written form of the start the names share (`zz`), as zsh does for the words it writes itself.
-- Noted: 2026-11-23, the user's standing rule that deferrals are noted, not asked (found by the 6.48 builder); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
+- Kind: deferred (6.51)
+- What the operator sees: in zsh, in a double-quoted command, two names whose written words share a start that ends inside an escape go in
+  to that start: with files `zz$x` and `zz&y`, `mssh h "echo $USER zz<TAB>` and `mssh h "cat zz<TAB>` give `zz\\`, the remote shell's
+  `zz\`. The `&` typed next and a TAB complete `zz\\&y`, but a `$x` typed next is read by this shell as its variable. As in 6.46.
+- Why: zsh takes the start the words share as they are written (`-Q`), `zz\\\$x` and `zz\\&y`, not as the names they stand for. Writing
+  nothing there (tried in 6.50) leaves `zz`, and the `&` typed next then ends the remote shell's word: TAB after it offers
+  nothing, where it now completes `zz\\&y`.
+- Revisit when: 6.51: insert the written form of the start the names share (`zz`), and read a character typed after it that the remote
+  shell reads otherwise (`&`, `$`) as part of the name, so that TAB after it completes.
+- Noted: 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
 
-### zsh: in a quoted command, TAB on a word of df can take the words before it off the line
-- Kind: deferred (6.50)
-- What the operator sees: in zsh 5.5.1 to 5.9, with or without history, `mssh h "df /etc -<TAB>` and `mssh h "df -h -<TAB>` leave
-  `mssh h "df `, and `mssh h "df /etc /<TAB>` leaves `mssh h "/` (as in 6.47; `'df` the same); with no history a lone `-` goes in
-  any shape there (`mssh h df -<TAB>` gives `mssh h df `), as zsh's own df completion does without mssh. zsh 5.0.2 keeps the line.
-- Why: not traced (found by the 6.48 fix round).
-- Revisit when: 6.50: find which of df's calls takes the words before the cursor off the line in a quoted command.
-- Noted: 2026-11-25, the user's standing rule that deferrals are noted, not asked; moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
+### zsh: in a quoted command, the second TAB on `df /etc /` takes the words before it off the line
+- Kind: deferred (6.51)
+- What the operator sees: in zsh 5.4 to 5.9.0, in a double-quoted command, `mssh h "df /etc /<TAB>` lists df's names and keeps the line
+  (6.50; 6.49 wrote `mssh h "/` at once), and the next TAB writes `mssh h "/"`, the words before the `/` gone. With an expansion in the
+  quote (`mssh h "echo $USER; df /etc /<TAB>`) the next TAB writes `mssh h /`, the quote gone too. This is so where zsh shows its list; with
+  `auto_list` off, `bash_auto_list` or `glob_complete` 6.50 goes as 6.49. A single-quoted command keeps its line, and so does zsh before
+  5.4 (5.1 to 5.3 keep df's words themselves). As in 6.47.
+- Why: on zsh 5.3 and later, 6.50's check (`_mssh_complete_keep_head`) writes nothing at the first TAB, where the start all the matches
+  share would drop the words typed and zsh shows its list; zsh then starts its own menu at the next TAB. That menu's first match for df's
+  `/` goes in without the words typed; which of df's calls does it is not traced. The cut-back is zsh's own: stock zsh 5.4 to 5.9.0
+  writes `df ` for `df -<TAB>`.
+- Revisit when: 6.51: find that call, and keep the words at that insert as the check does at the first TAB. zsh 5.9.1 and later keep
+  df's words themselves (zsh's compadd no longer takes `-M` where `-U` is given).
+- Noted: 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the second TAB on `df /etc /` and moved to 6.51 on 2026-11-28.
 
-### zsh: a name holding `!` in a double quote that the remote command opens in a quoted command reaches it with a backslash
-- Kind: deferred (6.50)
-- What the operator sees: in zsh with bang_hist on, `mssh h "cat \"zz<TAB>` with a file `zz!x` gives `\"zz\\\!x\"`, and
-  `mssh h 'cat "zz<TAB>` gives `"zz\!x"`: the remote shell gets `zz\!x`. As in 6.47. `setopt no_bang_hist` avoids it.
+### zsh before 5.3: TAB in a quoted command whose completion mixes matchers takes the quote off the line
+- Kind: deferred (6.51)
+- What the operator sees: in zsh before 5.3 (5.0.2 on EL7), in a quoted command whose completion adds names with a matcher and then
+  without one, TAB takes the opening quote off the line, as in 6.49 and as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives
+  `mssh h zzc /etc --col`, the second TAB leaves it, the third gives `--color` and the fourth `--colother` (with zsh's default options).
+  zsh 5.3 and later keep the quote (6.50).
+- Why: zsh before 5.3 starts no menu by itself at the TAB after one that wrote nothing, so the check that keeps the quote on 5.3 and later
+  (`_mssh_complete_keep_head`) is off there: kept, the line stayed as typed TAB after TAB.
+- Revisit when: 6.51: before zsh 5.3, a TAB that finds the list of the same line still valid (`compstate[old_list]`) starts the menu
+  itself; with `_oldlist` among the completers a first try of it lost the quote one TAB later than 6.49, which is to settle first.
+- Noted: 2026-11-29.
+
+### zsh: a name holding `!` in a double quote that the remote command opens in a quoted command is not offered
+- Kind: deferred (6.51)
+- What the operator sees: in zsh with bang_hist on, a name holding `!` is not offered in a double quote the remote command opens in a quoted
+  command: with files `zz!x` and `zzplain`, `mssh h "cat \"zz<TAB>` and `mssh h 'cat "zz<TAB>` offer `zzplain` alone. 6.47 to 6.49 wrote
+  `\"zz\\\!x\"` and `"zz\!x"`, and the remote shell got `zz\!x`. `setopt no_bang_hist` offers it.
 - Why: there zsh writes the word itself (`compset -q`), for its own double quote, where the `\!` is history's escape. The remote shell's
   double quote keeps the backslash.
-- Revisit when: 6.50: put the `!` outside both quotes, as 6.48 does for a double-quoted command holding an expansion, or offer nothing
-  there with bang_hist on.
-- Noted: 2026-11-25, the user's standing rule that deferrals are noted, not asked (found by the 6.48 fix round's review); moved to 6.50 on 2026-11-26 (6.49 became the bash glue's Ctrl-C design).
+- Revisit when: 6.51: put the `!` outside both quotes, as 6.48 does for a double-quoted command holding an expansion, so that the name is
+  offered again (6.50 leaves such names out).
+- Noted: 2026-11-25; moved to 6.50 on 2026-11-26; its names left out in 6.50 on 2026-11-28.
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
@@ -831,4 +852,4 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: on bash 4.2 a timed read can lose a job's SIGCHLD, so the job stays a zombie, `kill -0` keeps finding it, and ble.sh waited for
   the next key, which cancelled TAB: 1 in 100 to 1000 of the no-answer tests' TABs failed. Not reported to ble.sh yet (its other `conditional-sync` report, a `timeout=` that expires early, is akinomyoga/ble.sh#745).
 - Revisit when: the ble.sh pin moves to a release with the fix: drop the `sed` and its `grep`.
-- Noted: 2026-11-07, the user's standing rule that deferrals are noted, not asked.
+- Noted: 2026-11-07.

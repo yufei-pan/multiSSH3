@@ -2119,20 +2119,45 @@ def test_zsh_a_quote_opened_in_a_double_quoted_command_holding_an_expansion_gets
 	assert not event and got and remote_shell_args(' '.join(got[1:])) == remote, (line, got)
 
 
-# (strict: the run reports when 6.49 gets this fixed)
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='limitations: "zsh: a history name beside a directory stops TAB before its `/`" (deferred, 6.49): TAB gives zzdir, not zzdir/')
+# (strict: the run reports when 6.51 gets this fixed)
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='limitations: "zsh: a history name beside a directory stops TAB before its `/`" (deferred, 6.51): TAB gives zzdir, not zzdir/')
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
 @pytest.mark.parametrize('typed, steps, expected', [
 	('mssh h cat zzd', [], 'mssh h cat zzdir/'),
 	('mssh h cat zzd', ['zz\t', 'r\t'], 'mssh h cat zzdir/zzremote '),
 	('mssh h "cat zzd', [], 'mssh h "cat zzdir/'),
+	("mssh h 'cat zzd", [], "mssh h 'cat zzdir/"),
 ])
-def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash_deferred_to_6_49(tmp_path, opener, typed, steps, expected):
+def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash_deferred_to_6_51(tmp_path, opener, typed, steps, expected):
 	# with mssh h "cat zzdir/zzremote" in history and a directory zzdir here, the history name goes in whole beside the directory, whose / is
-	# a suffix: the two share only zzdir, and TAB stops before the /, so the next letters go in after zzdir (as in 6.46 and 6.47). 6.48's
-	# hold-back of the history name gave the line wanted here and was taken out again (its rounds' findings are in limitations: the entry)
+	# a suffix: the two share only zzdir, and TAB stops before the /, so the next letters go in after zzdir (as in 6.46 to 6.49). 6.48's
+	# hold-back of the history name gave the line wanted here and was taken out again, and so was 6.50's wait for the command's first call
+	# (its findings are in limitations: the entry)
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], files=['zzdir/zzlocal'], history=['"cat zzdir/zzremote"'],
 		steps=steps, pre='mssh() { :; }')
+	assert line == opener + expected, line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, dirs, files, history, steps, expected', [
+	# (a local name sharing a start with the history name's next part: TAB stays at the directory typed, and the letter that picks the history
+	# name's part gives the name. 6.47 to 6.49 wrote zzdir/zz, which the history name does not start with, and zzdir/s<TAB> then wrote zzdirs/zz)
+	('mssh h cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], [], 'mssh h cat zzdir/'),
+	('mssh h cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], ['s\t'], 'mssh h cat zzdir/sub/zzremote '),
+	('mssh h "cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], [], 'mssh h "cat zzdir/'),
+	('mssh h "cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], ['s\t'], 'mssh h "cat zzdir/sub/zzremote" '),
+	("mssh h 'cat zzdir/", ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/zzremote"'], ['s\t'], "mssh h 'cat zzdir/sub/zzremote' "),
+	# (two history names behind one part: it goes in once, with its /)
+	('mssh h cat zzdir/', ['zzdir'], ['zzdir/zzlocal'], ['"cat zzdir/sub/a"', '"cat zzdir/sub/b"'], ['s\t'], 'mssh h cat zzdir/sub/'),
+	# (a part that is a directory here goes in as the command's own: its / is written, zzdir/sub, not zzdir/sub with no /)
+	('mssh h cat zzdir/su', ['zzdir/sub'], ['zzdir/sub/zzlocal'], ['"cat zzdir/sub/zzremote"'], [], 'mssh h cat zzdir/sub/'),
+	('mssh h cat zzdir/su', ['zzdir/sub'], ['zzdir/sub/zzlocal'], ['"cat zzdir/sub/zzremote"'], ['zzr\t'], 'mssh h cat zzdir/sub/zzremote '),
+	('mssh h "cat zzdir/su', ['zzdir/sub'], ['zzdir/sub/zzlocal'], ['"cat zzdir/sub/zzremote"'], [], 'mssh h "cat zzdir/sub/'),
+])
+def test_zsh_tab_in_a_directory_writes_no_start_a_history_name_further_down_lacks(tmp_path, opener, typed, dirs, files, history, steps, expected):
+	# the history name's rest went in behind the directory typed, sub/zzremote, in a call of its own with a matcher that lets a typed part
+	# end at a /: zsh took sub/ as matched and wrote the zz both names have after it. Its parts go in the command's file call one at a time
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=dirs, files=files, history=history, steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
 
 
@@ -2165,17 +2190,96 @@ def test_zsh_a_word_su_c_splits_gets_no_default_names_whether_su_is_typed_by_its
 	('mssh h "zzc zzd', 'compadd zzdfoo zzdir', ['i\t', '/zz\t'], 'mssh h "zzc zzdir/zzremote" '),
 	('mssh h zzc zzd', 'compadd zzdir; compadd -f zzdir', ['/zz\t'], 'mssh h zzc zzdir/zzremote '),
 	('mssh h "zzc zzd', 'compadd zzdir; compadd -f zzdir', ['/zz\t'], 'mssh h "zzc zzdir/zzremote" '),
+	# (file names, then the same name as a plain word: the line stays at zzdir and /zz picks the history name, as with a plain word first)
 	('mssh h zzc zzd', '_files; compadd zzdir', ['/zz\t'], 'mssh h zzc zzdir/zzremote '),
 	('mssh h "zzc zzd', '_files; compadd zzdir', ['/zz\t'], 'mssh h "zzc zzdir/zzremote" '),
+	('mssh h zzc zzdir/zz', '_files; compadd zzdir', [], 'mssh h zzc zzdir/zzremote '),
+	('mssh h "zzc zzdir/zz', '_files; compadd zzdir', [], 'mssh h "zzc zzdir/zzremote" '),
+	# (no name at all from the command: the history name goes in whole)
+	('mssh h zzc zzd', "compadd -x 'a message'", [], 'mssh h zzc zzdir/zzremote '),
+	('mssh h "zzc zzd', "compadd -x 'a message'", [], 'mssh h "zzc zzdir/zzremote" '),
+	# (a file call that does not offer the directory itself: the names that start with zzdir/ share it with the history name, which goes in
+	# whole beside them; beside names that match nothing it goes in alone)
+	('mssh h zzc zzd', 'compadd -f -- zzdir/a zzdir/b', [], 'mssh h zzc zzdir/'),
+	('mssh h "zzc zzd', 'compadd -f -- zzdir/a zzdir/b', [], 'mssh h "zzc zzdir/'),
+	('mssh h zzc zzd', 'compadd -f -- ff1 ff2', [], 'mssh h zzc zzdir/zzremote '),
+	('mssh h "zzc zzd', 'compadd -f -- ff1 ff2', [], 'mssh h "zzc zzdir/zzremote" '),
+	# (in a single-quoted command the history name, a whole command, goes in whole and first and closes the quote; after compset -q zsh
+	# leaves it open after a name)
+	("mssh h 'zzc zzd", 'compadd zzother', [], "mssh h 'zzc zzdir/zzremote' "),
+	("mssh h 'zzc zzd", 'compadd -f -- ff1 ff2', [], "mssh h 'zzc zzdir/zzremote' "),
+	("mssh h 'zzc zzd", 'compadd zzdfoo', ['i\t'], "mssh h 'zzc zzdir/zzremote' "),
+	# (the same in a $' quote, which the remote shell reads as a single quote does at its end: the history name closes it too)
+	("mssh h $'zzc zzd", 'compadd zzother', [], "mssh h $'zzc zzdir/zzremote' "),
+	("mssh h $'zzc zzd", 'compadd -f -- ff1 ff2', [], "mssh h $'zzc zzdir/zzremote' "),
 ])
 def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_names_whatever_they_are(tmp_path, opener, typed, command, steps, expected):
 	# 6.48's first builds held the name back while the command's names were not known, and wrote the command's name alone where it was no
 	# directory (a git branch, an image) or a plain word spelled like the directory: the history name was never offered ("mssh h zzc zzdir ").
-	# The hold is out (limitations: "zsh: a history name beside a directory stops TAB before its `/`", deferred, 6.49): these rows keep 6.47's
-	# lines, so that a fix of that entry that holds the name back again shows
+	# The hold is out (limitations: "zsh: a history name beside a directory stops TAB before its `/`", deferred, 6.51; 6.50's wait for the
+	# command's first call is out too): these rows keep 6.49's lines, so that a fix of that entry that holds the name back again shows here
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], history=['"zzc zzdir/zzremote"'], steps=steps, pre='mssh() { :; }',
 		extra='_zzc() {{ {} }}; compdef _zzc zzc'.format(command))
 	assert line == opener + expected, line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('quote', ['"', "'", "$'"])
+@pytest.mark.parametrize('text, remote', [
+	# (a history name that is a whole command: blanks and operators stay as they are, the remote shell reads them as typed)
+	('zzc zzdir/zz remote', ['zzc', 'zzdir/zz', 'remote']),
+	('zzc zzdir/x; zzc zzdir/y', ['zzc', 'zzdir/x']),
+	('zzc zzdir/x && zzc', ['zzc', 'zzdir/x']),
+	('zzc zzdir/x | wc -l', None),
+])
+@pytest.mark.parametrize('command, steps', [('compadd zzother', []), ('compadd zzdfoo', ['i\t'])], ids=['first-tab', 'step'])
+def test_zsh_a_history_name_with_blanks_or_operators_goes_in_a_quoted_command_as_typed(tmp_path, opener, quote, text, remote, command, steps):
+	# the name goes in whole and first, as 6.49 wrote it ('zzc zzdir/x | wc -l' in a single-quoted command too): a wait for the command's
+	# first call, after compset -q, wrote it there as one word of the command's line, its blanks and operators escaped
+	# ('zzc zzdir/x\ \|\ wc\ -l'), and the remote shell ran zzc with one argument
+	line, words = review_line(tmp_path, 'zsh', opener + 'mssh h ' + quote + 'zzc zzd', dirs=['zzdir'], history=['"' + text + '"'], steps=steps, pre='mssh() { :; }',
+		extra='_zzc() {{ {} }}; compdef _zzc zzc'.format(command))
+	assert line == opener + 'mssh h ' + quote + text + ('" ' if quote == '"' else "' "), line
+	if not opener and remote:
+		assert words == remote, (line, words)
+
+
+@pytest.mark.parametrize('opener, command, inner', [pytest.param(opener, command, inner, marks=GNU_TOOLS if command == 'su -c' else (),
+	id='{}-{}-{}'.format(command.replace(' ', ''), {'': 'line', '$(': 'dollar-paren', '`': 'backtick'}[opener], 'a-name' if inner else 'no-name'))
+	# (a name of the inner call: for the shells, whose own word is a command; su -c and sudo sh -c complete it otherwise)
+	for command in ('sh -c', 'bash -c', 'zsh -c', 'su -c', 'sudo sh -c') for opener in (['', '$(', '`'] if command == 'sh -c' else [''])
+	for inner in ([False, True] if command in ('sh -c', 'bash -c', 'zsh -c') else [False])])
+@pytest.mark.parametrize('quote', ['"', "'", "$'", ''], ids=['double-quote', 'single-quote', 'dollar-quote', 'words'])
+@pytest.mark.parametrize('text', ['zzdir/zzremote', 'zzdir/x | wc -l'], ids=['plain', 'pipe'])
+def test_zsh_a_history_name_where_the_command_splits_the_word_itself_goes_in_as_in_6_49(tmp_path, opener, command, inner, quote, text):
+	# sh -c and the like split their word themselves (compset -q), and 6.49 puts the history name in whole and first: with no name of the
+	# command's own TAB writes it, with one (a command zzdcmd, which the inner call offers) it is the first of the menu, the next TAB (a
+	# wait for the command's names, 6.50's, wrote it at the wrong quote level, mssh h "sh -c zzdir/x\\\\\\ \\\\\\|..., one remote word, and
+	# after the command's name never offered it)
+	typed = 'mssh h ' + quote + command + ' zzd'
+	line, words = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], history=['"{} {}"'.format(command, text)], pre='mssh() { :; }',
+		extra='hash zzdcmd=/bin/true' if inner else '', steps=['\t'] if inner else [])
+	written = text if quote else text.split(' ')[0]
+	closer = {'': '', '"': '" '}.get(quote, "'") if inner else {'': ' ', '"': '" '}.get(quote, "' ")
+	assert line == opener + 'mssh h ' + quote + command + ' ' + written + closer, line
+	if not opener and (not quote or text == 'zzdir/zzremote'):
+		assert words == command.split() + [written], (line, words)
+
+
+@pytest.mark.parametrize('quote, text, written, remote', [
+	# (a ' or a \ in the name goes in as the quote open reads it: '\'' in a single quote, \' and \\ in $')
+	("'", "zzc zzdir/zz'q", "zzc zzdir/zz'\\''q", None),
+	("'", 'zzc zzdir/zz\\x', 'zzc zzdir/zz\\x', ['zzc', 'zzdir/zzx']),
+	("$'", "zzc zzdir/zz'q", "zzc zzdir/zz\\'q", None),
+	("$'", 'zzc zzdir/zz\\x', 'zzc zzdir/zz\\\\x', ['zzc', 'zzdir/zzx']),
+])
+def test_zsh_a_history_name_with_a_quote_or_a_backslash_goes_in_a_single_quoted_command_as_that_quote_reads_it(tmp_path, quote, text, written, remote):
+	# as 6.49 wrote it, whole and first
+	line, words = review_line(tmp_path, 'zsh', 'mssh h ' + quote + 'zzc zzd', dirs=['zzdir'], history=['"' + text.replace('\\', '\\\\') + '"'],
+		pre='mssh() { :; }', extra='_zzc() { compadd zzother }; compdef _zzc zzc')
+	assert line == 'mssh h ' + quote + written + "' ", line
+	if remote:
+		assert words == remote, (line, words)
 
 
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
@@ -2187,7 +2291,7 @@ def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_
 ])
 def test_zsh_tab_reaches_a_history_name_beside_a_directory_here_through_the_menu_as_in_6_47(tmp_path, opener, files, history, steps, expected):
 	# the history name stays in the list beside the local names, though TAB stops at zzdir before it (limitations: "zsh: a history name beside
-	# a directory stops TAB before its `/`", deferred, 6.49). 6.48's hold-back took it out of the list wherever another local name shared the
+	# a directory stops TAB before its `/`", deferred, 6.51). 6.48's hold-back took it out of the list wherever another local name shared the
 	# start, and TAB never reached the name two levels down
 	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h cat zzd', dirs=['zzdir'], files=files, history=[history], steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
@@ -2209,22 +2313,305 @@ def test_zsh_a_make_target_spelled_like_a_directory_here_keeps_the_history_name_
 
 
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
-@pytest.mark.parametrize('typed, history, extra', [
+@pytest.mark.parametrize('typed, history, extra, expected, expected_5_0', [
 	# (a completion that adds names with a matcher, then makes a call that adds none or other names without one: a call of mssh's own with
-	# the history names, after those, took the quote off the line (6.48's first build); stock ps, df and rsync do the same)
-	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -x 'a message' }; compdef _zzc zzc"),
-	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- other }; compdef _zzc zzc"),
-	('mssh h "zzc /etc co_n', '"zzc /etc co_name_zz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- co_name co_number; compadd -- other }; compdef _zzc zzc"),
-	('mssh h "ps -C a/b --for', '"ps -C a/b --format=pid"', ''),
-	('mssh h "df /etc --out', '"df /etc --output=source"', ''),
-	('mssh h "rsync -a /etc/ --exc', '"rsync -a /etc/ --exclude=x"', ''),
+	# the history names, after those, took the quote off the line (6.48's first build); stock ps, df and rsync do the same. None: the line
+	# as typed)
+	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -x 'a message' }; compdef _zzc zzc",
+		None, None),
+	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- other }; compdef _zzc zzc",
+		None, None),
+	('mssh h "zzc /etc co_n', '"zzc /etc co_name_zz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- co_name co_number; compadd -- other }; compdef _zzc zzc",
+		None, None),
+	# (on zsh 5.0.2 ps and df offer the history name, whole; later ones list it and write what they share with the command's own names:
+	# for df --output, not --output=, for rsync --exclude)
+	pytest.param('mssh h "ps -C a/b --for', '"ps -C a/b --format=pid"', '', None, 'mssh h "ps -C a/b --format=pid" ', marks=GNU_TOOLS),
+	pytest.param('mssh h "df /etc --out', '"df /etc --output=source"', '', 'mssh h "df /etc --output', 'mssh h "df /etc --output=source" ', marks=GNU_TOOLS),
+	('mssh h "rsync -a /etc/ --exc', '"rsync -a /etc/ --exclude=x"', '', 'mssh h "rsync -a /etc/ --exclude', 'mssh h "rsync -a /etc/ --exclude'),
 ], ids=['matcher-message', 'matcher-names', 'matcher-prefix', 'ps', 'df', 'rsync'])
-def test_zsh_tab_keeps_what_was_typed_beside_a_history_name_after_a_slash_in_a_quoted_command(tmp_path, opener, typed, history, extra):
-	# a history name beside a command's options is not offered there (the entry "zsh: in a quoted word holding a `/`, no history name beside a
-	# command's names that are no file names"), but TAB leaves the quote and the words typed on the line: with the names added in a call of
-	# their own, ps and rsync lost the quote (mssh h ps -C a/b --for) and df lost the words typed (mssh h "df )
+def test_zsh_tab_keeps_what_was_typed_beside_a_history_name_after_a_slash_in_a_quoted_command(tmp_path, opener, typed, history, extra, expected, expected_5_0):
+	# TAB leaves the quote and the words typed on the line: with the names added in a call of their own after the command's, ps and rsync lost
+	# the quote (mssh h ps -C a/b --for) and df lost the words typed (mssh h "df ). The history name goes in whole and first, as the / is in an
+	# earlier word (6.47 to 6.49 left it out there)
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, history=[history], extra=extra, pre='mssh() { :; }')
-	assert line is not None and line.startswith(opener + typed), line
+	want = expected_5_0 if zsh_version() <= (5, 0) else expected
+	assert line == opener + (typed if want is None else want), line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, history, extra, steps, expected', [
+	('mssh h "zzc /etc --col', '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- other }; compdef _zzc zzc",
+		['z\t'], 'mssh h "zzc /etc --colzz" '),
+	("mssh h 'zzc /etc --col", '"zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- other }; compdef _zzc zzc",
+		['z\t'], "mssh h 'zzc /etc --colzz' "),
+	('mssh h "echo $USER; zzc /etc --col', '"echo $USER; zzc /etc --colzz"', "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns }; compdef _zzc zzc",
+		['z\t'], 'mssh h "echo $USER; zzc /etc --colzz" '),
+	pytest.param('mssh h "ls /etc --col', '"ls /etc --colzz"', '', ['z\t'], 'mssh h "ls /etc --colzz" ', marks=GNU_TOOLS),
+], ids=['matcher', 'single-quote', 'expansion', 'ls'])
+def test_zsh_a_history_name_is_offered_beside_a_command_s_names_after_a_slash_in_an_earlier_word(tmp_path, opener, typed, history, extra, steps, expected):
+	# the / test of mssh's own words looked at the whole quoted command, so a / in an earlier word left the history name out beside names that
+	# are no file names (mssh h "ls /etc --col<TAB> gave ls's --color=). It looks at the word at the cursor: the name goes in whole and first
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, history=[history], extra=extra, steps=steps, pre='mssh() { :; }')
+	assert line == opener + expected, line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, steps, expected', [
+	("mssh h 'cat zz*x", [], "mssh h 'cat zzax"),
+	("mssh h 'cat zz*x", ['\t'], "mssh h 'cat zzbx"),
+	('mssh h "echo $USER; cat zz*x', [], 'mssh h "echo $USER; cat zzax" '),
+	('mssh h "echo $USER; cat zz*x', ['\t'], 'mssh h "echo $USER; cat zzbx" '),
+], ids=['single-quote', 'single-quote-second', 'expansion', 'expansion-second'])
+def test_zsh_glob_complete_replaces_a_pattern_in_a_quoted_command_by_the_names_it_matches(tmp_path, opener, typed, steps, expected):
+	# with glob_complete a pattern typed in the word is replaced by its matches, one at a time, TAB after TAB (stock zsh, and 6.49). The check
+	# that keeps the words typed (the test below) took the pattern for text to keep and left zz*x on the line, on zsh 5.0.2 for good
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, files=['zzax', 'zzbx'], extra='setopt glob_complete', steps=steps, pre='mssh() { :; }')
+	assert line == opener + expected, line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, files, steps, expected', [
+	("mssh h 'cat zz(a|b)x", ['zzax', 'zzbx'], [], "mssh h 'cat zzax"),
+	("mssh h 'cat zz<1-2>x", ['zz1x', 'zz2x'], [], "mssh h 'cat zz1x"),
+	('mssh h "echo $USER; cat zz(a|b)x', ['zzax', 'zzbx'], [], 'mssh h "echo $USER; cat zzax" '),
+	('mssh h "echo $USER; cat zz<1-2>x', ['zz1x', 'zz2x'], [], 'mssh h "echo $USER; cat zz1x" '),
+	# (extended_glob: zz#ax is a z, any number of z, then ax; zz^b is zz and then anything but b; zzax~zzbx, zzax except zzbx, which zsh's glob
+	# reads as zzax: TAB leaves it as typed, as 6.49 does)
+	("mssh h 'cat zz#ax", ['zzax', 'zzbx', 'zzzax', 'zax', 'zz1'], [], "mssh h 'cat zax"),
+	("mssh h 'cat zz#ax", ['zzax', 'zzbx', 'zzzax', 'zax', 'zz1'], ['\t'], "mssh h 'cat zzax"),
+	('mssh h "echo $USER; cat zz#ax', ['zzax', 'zzbx', 'zzzax', 'zax', 'zz1'], [], 'mssh h "echo $USER; cat zax" '),
+	("mssh h 'cat zz^b", ['zzax', 'zzbx', 'zzzax', 'zax', 'zz1'], [], "mssh h 'cat zz1"),
+	("mssh h 'cat zz^b", ['zzax', 'zzbx', 'zzzax', 'zax', 'zz1'], ['\t'], "mssh h 'cat zzax"),
+	('mssh h "echo $USER; cat zz^b', ['zzax', 'zzbx', 'zzzax', 'zax', 'zz1'], [], 'mssh h "echo $USER; cat zz1" '),
+	("mssh h 'cat zzax~zzbx", ['zzax', 'zzbx', 'zzzax', 'zax', 'zz1'], [], "mssh h 'cat zzax~zzbx"),
+], ids=['group', 'range', 'expansion-group', 'expansion-range', 'hash', 'hash-second', 'expansion-hash', 'hat', 'hat-second', 'expansion-hat', 'tilde'])
+def test_zsh_glob_complete_replaces_a_group_a_range_or_an_extended_glob_pattern_in_a_quoted_command_by_the_names_it_matches(tmp_path, opener, typed, files, steps, expected):
+	# a ( | < ^ or # in the word typed is a pattern too: the check above left zz(a|b)x, zz<1-2>x, zz#ax and zz^b on the line (6.49 wrote the first
+	# match, TAB after TAB). The check stays out wherever zsh matches the word as a pattern (compstate[pattern_match])
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, files=files, extra='setopt glob_complete extended_glob', steps=steps, pre='mssh() { :; }')
+	assert line == opener + expected, line
+
+
+ZZC_MIXED = "_zzc() { compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; compadd -- --colother }; compdef _zzc zzc"
+# (the same names with one matcher: zsh's own lines, TAB after TAB, in the option set of the moment)
+ZZC_ONE = "_zzc() { compadd -- --color --columns --colother }; compdef _zzc zzc"
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, extra, listed, picked, before', [
+	# (listed: what the list that shows holds; picked: the line after the next TAB. before: for a completion that mixes matchers, the lines
+	# after TAB and the next TAB before zsh 5.3, where the check is off and 6.49's lines stay, the quote lost. zsh 5.0.2 lists nothing for df,
+	# and its next TAB leaves the line as it is; zsh 5.1 to 5.3 keep df's line themselves)
+	pytest.param('mssh h "df /etc -', '', '--all', 'mssh h "df /etc --all', None, marks=GNU_TOOLS),
+	pytest.param('mssh h "df -h -', '', '--all', 'mssh h "df -h --all', None, marks=GNU_TOOLS),
+	pytest.param('mssh h "df /etc /', '', '/dev', None, None, marks=GNU_TOOLS),
+	pytest.param("mssh h 'df /etc -", '', '--all', "mssh h 'df /etc --all", None, marks=GNU_TOOLS),
+	# (a call with a matcher, then one without: zsh put the text typed back without the opening quote)
+	('mssh h "zzc /etc --col', ZZC_MIXED, '--colother', 'mssh h "zzc /etc --color', ('mssh h zzc /etc --col', 'mssh h zzc /etc --col')),
+	("mssh h 'zzc /etc --col", ZZC_MIXED, '--colother', "mssh h 'zzc /etc --color", ('mssh h zzc /etc --col', 'mssh h zzc /etc --col')),
+	('mssh h "echo $USER; zzc /etc --col', ZZC_MIXED, '--colother', 'mssh h "echo $USER; zzc /etc --color" ',
+		('mssh h "echo $USER; zzc /etc ', 'mssh h "echo $USER; zzc /etc ')),
+], ids=['df-dir', 'df-option', 'df-slash', 'df-single-quote', 'matcher', 'matcher-single-quote', 'matcher-expansion'])
+def test_zsh_tab_in_a_quoted_command_keeps_the_words_typed_and_the_quote(tmp_path, opener, typed, extra, listed, picked, before):
+	# zsh writes the start all matches share, worked out from each one's whole line and cut at the anchors of its call's matcher, and drops
+	# what calls with other matchers or prefixes do not pair: df's calls took the words before the cursor off the line (mssh h "df /etc -<TAB>
+	# left mssh h "df ), and the start shorter than the text typed put that text back without its quote (mssh h zzc /etc --col). Stock zsh
+	# does both with no mssh. On zsh 5.3 and later nothing goes in there; the list shows, and the next TAB picks from it, as zsh itself starts
+	# the menu there. The list and the pick are what an emptied glue lacks: the line alone stays as typed there too
+	new = zsh_version() >= (5, 3)
+	if not extra and (5, 0) < zsh_version() < (5, 4):
+		pytest.skip("zsh 5.1 to 5.3 keep df's words themselves, with a list of their own")
+	first, second = (typed, picked) if new or not before else before
+	if not extra and zsh_version() <= (5, 0):
+		second = typed
+	terminal = []
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, extra=extra, pre='mssh() { :; }', terminal=terminal)
+	assert line == opener + first, line
+	if listed and new:
+		assert listed in terminal[0], terminal[0]
+	if picked:
+		(tmp_path / 'next').mkdir()
+		line, _ = review_line(tmp_path / 'next', 'zsh', opener + typed, extra=extra, pre='mssh() { :; }', steps=['\t'])
+		assert line == opener + second, line
+
+
+# (option sets of an operator's .zshrc in which the check keeps the quote, TAB after TAB, on zsh 5.3 and later)
+KEPT_SETTINGS = [
+	('default', ''),
+	('no-auto-menu', 'unsetopt auto_menu'),
+	('no-auto-list-no-auto-menu', 'unsetopt auto_list auto_menu'),
+	('menu-complete', 'setopt menu_complete'),
+	('no-list-ambiguous', 'unsetopt list_ambiguous'),
+	('menu-select', "zstyle ':completion:*' menu select"),
+	('menu-yes-select', "zstyle ':completion:*' menu yes select"),
+	('menu-no', "zstyle ':completion:*' menu no"),
+	('extended-glob', 'setopt extended_glob'),
+	('rec-exact', 'setopt rec_exact'),
+	('complete-in-word', 'setopt complete_in_word'),
+	('always-to-end', 'setopt always_to_end'),
+	('oldlist', "zstyle ':completion:*' completer _oldlist _complete"),
+	('approximate', "zstyle ':completion:*' completer _complete _approximate"),
+	('matcher-list', "zstyle ':completion:*' matcher-list 'm:{[:lower:][:upper:]}={[:upper:][:lower:]}' 'r:|=*' 'l:|=* r:|=*'"),
+]
+
+
+@pytest.mark.parametrize('typed', ['mssh h "zzc /etc --col', "mssh h 'zzc /etc --col", 'mssh h "echo $USER; zzc /etc --col'],
+	ids=['double-quote', 'single-quote', 'expansion'])
+@pytest.mark.parametrize('setting', [setting for _, setting in KEPT_SETTINGS], ids=[name for name, _ in KEPT_SETTINGS])
+def test_zsh_tab_after_tab_in_a_quoted_command_that_mixes_matchers_goes_as_with_one_matcher_and_keeps_the_quote(tmp_path, typed, setting):
+	# on zsh 5.3 and later, TAB after TAB gives the lines the same names give with one matcher, in zsh's own order (the list, the menu), with
+	# the quote and the words typed kept. 6.49 lost the quote at the first TAB (mssh h zzc /etc --col)
+	if zsh_version() < (5, 3):
+		pytest.skip('before zsh 5.3 the check is off: 6.49 lines (test_zsh_before_5_3_...)')
+	head = typed[:typed.rindex(' ') + 1]
+	for tabs in range(4):
+		lines = []
+		for extra in (ZZC_MIXED, ZZC_ONE):
+			where = tmp_path / '{}-{}'.format(tabs, len(lines))
+			where.mkdir()
+			line, _ = review_line(where, 'zsh', typed, extra='; '.join(part for part in (extra, setting) if part), pre='mssh() { :; }',
+				steps=['\t'] * tabs)
+			lines.append(line)
+		assert lines[0] == lines[1] and lines[0].startswith(head), (tabs + 1, lines)
+
+
+@pytest.mark.parametrize('setting, typed, lines', [
+	('unsetopt auto_list', 'mssh h "zzc /etc --col',
+		['mssh h zzc /etc --col', 'mssh h zzc /etc --color', 'mssh h zzc /etc --colother', 'mssh h zzc /etc --columns']),
+	('unsetopt auto_list', 'mssh h "echo $USER; zzc /etc --col',
+		['mssh h "echo $USER; zzc /etc ', 'mssh h "echo $USER; zzc /etc --color" ', 'mssh h "echo $USER; zzc /etc --colother" ',
+		'mssh h "echo $USER; zzc /etc --columns" ']),
+	('setopt bash_auto_list', 'mssh h "zzc /etc --col',
+		['mssh h zzc /etc --col', 'mssh h zzc /etc --col', 'mssh h zzc /etc --col', 'mssh h zzc /etc --color']),
+	('setopt bash_auto_list', 'mssh h "echo $USER; zzc /etc --col',
+		['mssh h "echo $USER; zzc /etc ', 'mssh h "echo $USER; zzc /etc ', 'mssh h "echo $USER; zzc /etc ', 'mssh h "echo $USER; zzc /etc --color" ']),
+	('setopt glob_complete', 'mssh h "zzc /etc --col',
+		['mssh h zzc /etc --col', 'mssh h zzc /etc --col', 'mssh h zzc /etc --color', 'mssh h zzc /etc --colother']),
+	('setopt glob_complete', 'mssh h "echo $USER; zzc /etc --col',
+		['mssh h "echo $USER; zzc /etc ', 'mssh h "echo $USER; zzc /etc ', 'mssh h "echo $USER; zzc /etc --color" ',
+		'mssh h "echo $USER; zzc /etc --colother" ']),
+], ids=['no-auto-list', 'no-auto-list-expansion', 'bash-auto-list', 'bash-auto-list-expansion', 'glob-complete', 'glob-complete-expansion'])
+def test_zsh_tab_after_tab_in_a_quoted_command_that_mixes_matchers_goes_as_in_6_49_where_zsh_keeps_no_track_of_the_list(tmp_path, setting, typed, lines):
+	# with auto_list off (auto_menu on) or with bash_auto_list zsh keeps no track of a list it did not show, and with glob_complete it matches
+	# the word as a pattern: the check stays out, and TAB after TAB goes as in 6.49 and as stock zsh, the quote or the word typed lost (with
+	# auto_list off, a check that kept the line there kept it for good)
+	for tabs, want in enumerate(lines):
+		(tmp_path / str(tabs)).mkdir()
+		line, _ = review_line(tmp_path / str(tabs), 'zsh', typed, extra=ZZC_MIXED + '; ' + setting, pre='mssh() { :; }', steps=['\t'] * tabs)
+		assert line == want, (tabs + 1, line)
+
+
+@GNU_TOOLS
+def test_zsh_with_auto_list_off_tab_after_tab_on_df_in_a_quoted_command_goes_as_in_6_49(tmp_path):
+	# as above for df's calls, which take the words typed off the line from zsh 5.4 on: the check stays out, and TAB after TAB goes as in
+	# 6.49 and as stock zsh: the words typed gone at once, then the first name (zsh 5.0.2 lists nothing for df and leaves the line as typed;
+	# zsh 5.1 to 5.3 keep df's words themselves, and so does zsh 5.9.1 and later: its fix 52189 stops the cut-back of the words typed)
+	if (5, 0) < zsh_version() < (5, 4) or zsh_version(3) >= (5, 9, 1):
+		pytest.skip("zsh 5.1 to 5.3, and 5.9.1 and later, keep df's words themselves")
+	typed = 'mssh h "df /etc -'
+	lines = []
+	for tabs in range(2):
+		(tmp_path / str(tabs)).mkdir()
+		lines.append(review_line(tmp_path / str(tabs), 'zsh', typed, extra='unsetopt auto_list', pre='mssh() { :; }', steps=['\t'] * tabs)[0])
+	assert lines == ([typed, typed] if zsh_version() <= (5, 0) else ['mssh h "df ', 'mssh h "/"']), lines
+
+
+@pytest.mark.parametrize('typed, setting, lines', [
+	('mssh h "zzc /etc --col', '', ['mssh h zzc /etc --col', 'mssh h zzc /etc --col', 'mssh h zzc /etc --color', 'mssh h zzc /etc --colother']),
+	("mssh h 'zzc /etc --col", '', ['mssh h zzc /etc --col', 'mssh h zzc /etc --col', 'mssh h zzc /etc --color', 'mssh h zzc /etc --colother']),
+	('mssh h "echo $USER; zzc /etc --col', '',
+		['mssh h "echo $USER; zzc /etc ', 'mssh h "echo $USER; zzc /etc ', 'mssh h "echo $USER; zzc /etc --color" ', 'mssh h "echo $USER; zzc /etc --colother" ']),
+	('mssh h "zzc /etc --col', "zstyle ':completion:*' completer _oldlist _complete",
+		['mssh h zzc /etc --col', 'mssh h zzc /etc --col', 'mssh h zzc /etc --color', 'mssh h zzc /etc --colother']),
+], ids=['double-quote', 'single-quote', 'expansion', 'oldlist'])
+def test_zsh_before_5_3_tab_after_tab_in_a_quoted_command_that_mixes_matchers_goes_as_in_6_49(tmp_path, typed, setting, lines):
+	# before zsh 5.3 zsh starts no menu at the TAB after an emptied insert, so the check is off there: 6.49's lines, the quote lost
+	if zsh_version() >= (5, 3):
+		pytest.skip('zsh 5.3 and later keep the quote (the test above)')
+	for tabs, want in enumerate(lines):
+		(tmp_path / str(tabs)).mkdir()
+		line, _ = review_line(tmp_path / str(tabs), 'zsh', typed, extra='; '.join(part for part in (ZZC_MIXED, setting) if part), pre='mssh() { :; }',
+			steps=['\t'] * tabs)
+		assert line == want, (tabs + 1, line)
+
+
+@pytest.mark.parametrize('quote', ['"', "'"])
+@pytest.mark.parametrize('steps', [['\x15{typed}\t'], ['o\x7f\t'], ['\x03', '{typed}\t']], ids=['killed-and-typed-again', 'letter-taken-back', 'ctrl-c-and-typed-again'])
+def test_zsh_a_quoted_command_s_line_typed_again_after_tab_is_a_first_tab_again(tmp_path, quote, steps):
+	# TAB, then the same line again (killed and typed, a letter typed and taken back, a Ctrl-C and the line typed): the next TAB is the first
+	# TAB of that line, the line kept (zsh 5.3 and later) or 6.49's line (before); nothing of the earlier TAB is remembered
+	typed = 'mssh h ' + quote + 'zzc /etc --col'
+	line, _ = review_line(tmp_path, 'zsh', typed, extra=ZZC_MIXED, pre='mssh() { :; }', steps=[step.format(typed=typed) for step in steps])
+	assert line == (typed if zsh_version() >= (5, 3) else 'mssh h zzc /etc --col'), line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('quote', ['"', "'"])
+def test_zsh_the_next_tab_of_a_quoted_command_s_kept_line_starts_no_menu_with_auto_menu_off(tmp_path, opener, quote):
+	# the next TAB starts the menu only with auto_menu on: with the option off the line stays (zsh 5.3 and later; 6.49's line before, the quote
+	# lost)
+	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h ' + quote + 'zzc /etc --col', extra=ZZC_MIXED + '; unsetopt auto_menu', pre='mssh() { :; }', steps=['\t'])
+	assert line == opener + ('mssh h ' + quote if zsh_version() >= (5, 3) else 'mssh h ') + 'zzc /etc --col', line
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('quote', ['"', "'"])
+def test_zsh_a_letter_typed_after_a_quoted_command_s_kept_line_is_not_the_next_tab_of_it(tmp_path, opener, quote):
+	# after a letter the line is another, and its TAB a first TAB again: mssh h "zzc /etc --col, then o and TAB, stays at --colo with the quote
+	# (zsh 5.3 and later); 6.49 wrote mssh h zzc /etc --colo, the quote lost, which stays before zsh 5.3
+	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h ' + quote + 'zzc /etc --col', extra=ZZC_MIXED, pre='mssh() { :; }', steps=['o\t'])
+	assert line == opener + ('mssh h ' + quote if zsh_version() >= (5, 3) else 'mssh h ') + 'zzc /etc --colo', line
+
+
+def test_zsh_a_ctrl_c_during_a_quoted_command_s_tab_leaves_the_next_tab_alone(tmp_path):
+	# the check that keeps the words typed stays registered when zsh drops the completion at a Ctrl-C (zsh 5.5.1 to 5.9), and it ran at the
+	# next TAB, of any command: with two names sharing a start it wrote nothing (echo zz stayed echo zz). The completion tells when it has
+	# reached the command's own call, where the check is registered
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	work = tmp_path / 'work'
+	work.mkdir()
+	for name in ('zzfile', 'zzfoo'):
+		(work / name).write_text('')
+	running = tmp_path / 'running'
+	extra = "_zzc() {{ compadd -M 'r:|[_-]=* r:|=*' -- --color --columns; : > '{}'; sleep 60 }}; compdef _zzc zzc".format(running)
+	session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'\n{}".format(work, extra))
+	try:
+		session.send('mssh h "zzc /etc --col\t')
+		end = time.monotonic() + 60
+		while not running.exists() and time.monotonic() < end:
+			time.sleep(0.05)
+		assert running.exists()
+		session.send('\x03')
+		session.wait_idle()
+		line = session.line_after('\x15echo zz')
+	finally:
+		session.close()
+	assert line == 'echo zzf', line
+
+
+@pytest.mark.parametrize('typed', ['mssh h zzc zz', "mssh h 'zzc zz"], ids=['words', 'single-quote'])
+def test_zsh_a_call_s_descriptions_are_what_the_list_shows(tmp_path, typed):
+	# a call that passes its names with descriptions (compadd -d) gets them in the list. Where no rule reads the names (a command typed as
+	# words or after compset -q), they go on as they came (zsh 5.0.2 takes seconds to loop over 40,000), and the descriptions go with them
+	terminal = []
+	review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', terminal=terminal,
+		extra="_zzc() { local -a descs; descs=('alpha one' 'beta two'); compadd -d descs -- zza zzb }; compdef _zzc zzc")
+	assert 'alpha one' in terminal[0] and 'beta two' in terminal[0], terminal[0]
+
+
+@pytest.mark.parametrize('typed, files, expected', [
+	('mssh h "cat \\"zz', ['zz!x'], 'mssh h "cat \\"zz'),
+	("mssh h 'cat \"zz", ['zz!x'], "mssh h 'cat \"zz"),
+	# (beside such a name the others go in)
+	('mssh h "cat \\"zz', ['zz!x', 'zzplain'], 'mssh h "cat \\"zzplain\\" '),
+	("mssh h 'cat \"zz", ['zz!x', 'zzplain'], "mssh h 'cat \"zzplain\" "),
+])
+def test_zsh_a_name_holding_a_bang_is_not_offered_in_a_double_quote_the_remote_command_opens(tmp_path, typed, files, expected):
+	# with bang_hist on, zsh writes such a name for its own double quote after compset -q, \!: the remote shell's double quote keeps the
+	# backslash, and got zz\!x for zz!x (mssh h "cat \"zz<TAB> wrote \"zz\\\!x\")
+	line, _ = review_line(tmp_path, 'zsh', typed, files=files, pre='mssh() { :; }')
+	assert line == expected, line
 
 
 # typed, what review_line gets, then the line after TAB (or after the keys of steps)
