@@ -2661,6 +2661,39 @@ def test_zsh_a_name_holding_a_bang_is_not_offered_in_a_double_quote_the_remote_c
 	assert line == expected, line
 
 
+AMP_DIR = {'dirs': ['zzd&x'], 'files': ['zzd&x/zzlocal'], 'history': ['"cat zzd\\\\&x/zzremote"']}
+DOLLAR_DIR = {'dirs': ['zzd$x'], 'files': ['zzd$x/zzlocal'], 'history': ['"cat zzd\\\\\\$x/zzremote"']}
+
+
+@pytest.mark.parametrize('typed, given, expected', [
+	# (a directory typed with backslashes as TAB writes it: the history name beside the local one, and the next letter picks it)
+	('mssh h "cat zzd\\\\&x/zz', AMP_DIR, 'mssh h "cat zzd\\\\&x/zz'),
+	('mssh h "cat zzd\\\\&x/zzr', AMP_DIR, 'mssh h "cat zzd\\\\&x/zzremote" '),
+	('$(mssh h "cat zzd\\\\&x/zzr', AMP_DIR, '$(mssh h "cat zzd\\\\&x/zzremote" '),
+	('`mssh h "cat zzd\\\\\\&x/zzr', AMP_DIR, '`mssh h "cat zzd\\\\\\&x/zzremote" '),
+	('`mssh h cat zzd\\\\\\\\\\&x/zz', AMP_DIR, '`mssh h cat zzd\\\\\\\\\\&x/zz'),
+	('`mssh h cat zzd\\\\\\\\\\&x/zzr', AMP_DIR, '`mssh h cat zzd\\\\\\\\\\&x/zzremote '),
+	("`mssh h 'cat zzd\\\\\\$x/zz", DOLLAR_DIR, "`mssh h 'cat zzd\\\\\\$x/zz"),
+	("`mssh h 'cat zzd\\\\\\$x/zzr", DOLLAR_DIR, "`mssh h 'cat zzd\\\\\\$x/zzremote' "),
+	# (in a double quote holding an expansion the text typed stays as typed: the engine's word alone wrote \$USER)
+	('mssh h "echo $USER; cat zzd\\\\&x/zzr', dict(AMP_DIR, history=['"echo $USER; cat zzd\\\\&x/zzremote"']),
+		'mssh h "echo $USER; cat zzd\\\\&x/zzremote" '),
+	('`mssh h "echo $USER; cat zzd\\\\\\&x/zzr', dict(AMP_DIR, history=['"echo $USER; cat zzd\\\\&x/zzremote"']),
+		'`mssh h "echo $USER; cat zzd\\\\\\&x/zzremote" '),
+	# (any word typed with a backslash in a double-quoted command)
+	('mssh h "echo $USER \\$HOME zz', {'history': ['"echo $USER \\$HOME zzfoo"']}, 'mssh h "echo $USER \\$HOME zzfoo" '),
+	('`mssh h "echo $USER \\$HOME zz', {'history': ['"echo $USER \\$HOME zzfoo"']}, '`mssh h "echo $USER \\$HOME zzfoo" '),
+	('mssh h "grep a\\\\.b zz', {'files': ['zzfile'], 'history': ['"grep a\\\\.b zzfoo"']}, 'mssh h "grep a\\\\.b zzf'),
+], ids=['dq', 'dq-letter', 'dq-dollar-paren', 'dq-backtick', 'words-backtick', 'words-backtick-letter', 'single-quote-backtick',
+	'single-quote-backtick-letter', 'expansion', 'expansion-backtick', 'escaped-dollar', 'escaped-dollar-backtick', 'escaped-backslash'])
+def test_zsh_a_history_name_is_offered_beside_a_word_typed_with_backslashes_in_a_quote_or_inside_backticks(tmp_path, typed, given, expected):
+	# zsh's word in a quoted command is the text typed in the quote, which the engine read as a word of no quote (zzd\\&x, not the double
+	# quote's zzd\&x), and inside backticks the glue sent the line before the backticks' own reading: no history name was offered, and the
+	# local one went in alone (6.50)
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', **given)
+	assert line == expected, line
+
+
 # typed, what review_line gets, then the line after TAB (or after the keys of steps)
 SHAPES_PINNED = [
 	# (a history name behind a typed $HOME/ or ~/ keeps the text typed: 6.45 wrote \$HOME and \~, the remote host's)

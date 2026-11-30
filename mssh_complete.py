@@ -3193,6 +3193,11 @@ def _word_base(context, request):
 	word = _shell_word(request)
 	if word is None:
 		return ''
+	if not context.prefix.endswith(word) and request.shell == 'zsh' and context.open_quote:
+		# zsh's word in a quote it keeps open is the text typed in the quote: read as that quote does
+		tokens = lex(context.open_quote + request.word)
+		if len(tokens) == 1:
+			word = tokens[0].text
 	if not context.prefix.endswith(word):
 		return None
 	return context.prefix[:len(context.prefix) - len(word)]
@@ -7327,6 +7332,13 @@ _mssh() {
 		_mssh_complete_bang_typed=${_mssh_complete_word#\"}
 	fi
 	_mssh_complete_before="${(j: :)words[1,CURRENT-1]} $_mssh_complete_lead${_mssh_complete_open}$PREFIX"
+	# (inside backticks the command gets the line read once more: the engine is asked with the word so read)
+	local _mssh_complete_asked=$PREFIX
+	if (( _mssh_complete_ticked )) && [[ $PREFIX == *\\* ]]; then
+		_mssh_complete_tick_read "$PREFIX"
+		_mssh_complete_asked=$_mssh_complete_read
+		_mssh_complete_before="${(j: :)words[1,CURRENT-1]} $_mssh_complete_lead${_mssh_complete_open}$_mssh_complete_asked"
+	fi
 	_mssh_complete_after="$SUFFIX ${(j: :)words[CURRENT+1,-1]}"
 	_mssh_complete_read_locale
 	_mssh_complete_flags="nosort=1 icase=0 zas=$(( ${+functions[_zsh_autosuggest_start]} )) term=$TERM $_mssh_complete_locale"
@@ -7337,7 +7349,7 @@ _mssh() {
 		exec {_mssh_complete_qfd}< <(
 			trap '' INT
 			{
-				print -rn -- "MSSHC1"$'\0'"zsh"$'\0'"$ZSH_VERSION"$'\0'"$_mssh_complete_flags"$'\0'"$_mssh_complete_before"$'\0'"$_mssh_complete_after"$'\0'"$PREFIX"$'\0'
+				print -rn -- "MSSHC1"$'\0'"zsh"$'\0'"$ZSH_VERSION"$'\0'"$_mssh_complete_flags"$'\0'"$_mssh_complete_before"$'\0'"$_mssh_complete_after"$'\0'"$_mssh_complete_asked"$'\0'
 				fc -ln -${MSSH_COMPLETE_SHELL_HISTORY:-1000} 2>/dev/null
 			} | _mssh_complete_engine query 2>/dev/null
 		)
@@ -7457,6 +7469,16 @@ _mssh() {
 			if [[ $_mssh_complete_item == "$_mssh_complete_texts_read"* ]]; then
 				_mssh_complete_name=$PREFIX
 				_mssh_complete_item=${_mssh_complete_item[$#_mssh_complete_texts_read+1,-1]}
+			else
+				# (the engine answers for the text as the double quote reads it, zzd\&x/ for a typed zzd\\&x/, inside backticks read once
+				# more first: compared so, the text typed stays in front as typed. As typed, a word went in written anew, a $USER typed as \$USER)
+				_mssh_complete_read=$_mssh_complete_texts_read
+				(( _mssh_complete_ticked )) && _mssh_complete_tick_read "$_mssh_complete_read"
+				_mssh_complete_dq_read "$_mssh_complete_read"
+				if [[ $_mssh_complete_item == "$_mssh_complete_read"* ]]; then
+					_mssh_complete_name=$PREFIX
+					_mssh_complete_item=${_mssh_complete_item[$#_mssh_complete_read+1,-1]}
+				fi
 			fi
 			_mssh_complete_quote_in "$_mssh_complete_item"
 			_mssh_complete_texts[_mssh_complete_offset]=$_mssh_complete_name$_mssh_complete_inq
@@ -7554,9 +7576,11 @@ _mssh_complete_add_texts() {
 		# beside them nothing is cut back, and the directory typed stays as typed there too, a ~/ this shell's, as without TAB)
 		(( ! _mssh_complete_qcommand && ! _mssh_complete_dq )) && [[ -z $_mssh_complete_lead ]] &&
 			[[ _mssh_complete_delegating -eq 1 || $PREFIX != -*=* || compstate[nmatches] -eq _mssh_complete_matches ]] && _mssh_complete_split=1
-		# (a word zsh writes itself is the name, which starts with the text typed as this shell reads it; one of -Q with it as typed)
+		# (a word zsh writes itself is the name, which starts with the text typed as this shell reads it; one of -Q with it as typed;
+		# inside backticks the text typed is read once more first, as the engine's words are)
 		_mssh_complete_read=$_mssh_complete_head
-		(( _mssh_complete_dq )) || _mssh_complete_read=${(Q)_mssh_complete_head}
+		(( _mssh_complete_ticked )) && _mssh_complete_tick_read "$_mssh_complete_head"
+		(( _mssh_complete_dq )) || _mssh_complete_read=${(Q)_mssh_complete_read}
 		for (( _mssh_complete_at = 1; _mssh_complete_at <= $#_mssh_complete_texts; _mssh_complete_at++ )); do
 			_mssh_complete_text=$_mssh_complete_texts[_mssh_complete_at]
 			if (( _mssh_complete_split )) && [[ -n $_mssh_complete_head && $_mssh_complete_text == "$_mssh_complete_read"* ]]; then
@@ -8492,7 +8516,13 @@ _mssh_complete_compadd() {
 		local -i _mssh_complete_raw=0 _mssh_complete_part
 		(( _mssh_complete_dq || ${_mssh_complete_qcommand:-0} )) || _mssh_complete_raw=1
 		_mssh_complete_headread=$_mssh_complete_head
-		(( _mssh_complete_raw )) && _mssh_complete_headread=${(Q)_mssh_complete_head}
+		# (inside backticks the engine's words start with the text typed read once more: _mssh)
+		if (( _mssh_complete_ticked )); then
+			local _mssh_complete_read
+			_mssh_complete_tick_read "$_mssh_complete_head"
+			_mssh_complete_headread=$_mssh_complete_read
+		fi
+		(( _mssh_complete_raw )) && _mssh_complete_headread=${(Q)_mssh_complete_headread}
 		for (( _mssh_complete_index = 1; _mssh_complete_index <= $#_mssh_complete_texts; _mssh_complete_index++ )); do
 			[[ $_mssh_complete_texts[_mssh_complete_index] == "$_mssh_complete_headread"?* ]] || continue
 			_mssh_complete_rest=${_mssh_complete_texts[_mssh_complete_index]#"$_mssh_complete_headread"}
