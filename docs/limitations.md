@@ -685,7 +685,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the word at the cursor and moved to 6.51 on 2026-11-28.
 
 ### zsh: no history name beside a directory a command gives with an option's text after a quote at the `=`
-- Kind: deferred (6.51)
+- Kind: known limitation
 - What the operator sees: in zsh, beside a directory that the command's completion gives with an option's text after a quote at the `=`,
   a history name is not offered: `mssh h make CFLAGS="-Isub/zz<TAB>` with a directory `sub/zzlocal` and `mssh h "make CFLAGS=-Isub/zzhist"`
   in history gives `-Isub/zzlocal/` alone (as in 6.46). Without the quote at the `=` (`make CFLAGS=-Isub/zz<TAB>`,
@@ -694,8 +694,9 @@ Ctrl-R or during TAB's query losing the line's first letter).
   in a call of their own (`_mssh_complete_add_split`): no file call is there for the history name's parts to go in. A history entry typed
   as words (`mssh h make CFLAGS=-Isub/zzhist`, `mssh h cat sub/zzremote`) is no issue: mssh records a command typed as words as one quoted
   command, so its history holds no such line.
-- Revisit when: 6.51: add history names beside a call with `-P` in a call of their own, with its `-P` and `-p`.
+- Revisit when: an operator asks: the history names would go beside such a call in a call of their own, with its `-P` and `-p`.
 - Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; the clauses on a history entry typed as words closed and the rest moved to 6.51 on 2026-11-28.
+- Approved: chief's decision, 2026-11-30 (C302).
 
 ### zsh: in a directory typed with backslashes, no history names beside the local ones
 - Kind: deferred (6.51)
@@ -756,7 +757,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-25; moved to 6.50 on 2026-11-26; narrowed and moved to 6.51 on 2026-11-28.
 
 ### zsh: a quote opened partway through a word of a double-quoted command holding an expansion
-- Kind: deferred (6.51)
+- Kind: known limitation
 - What the operator sees: in zsh, in a double-quoted command holding an expansion, a quote the command opens partway through the word at
   the cursor offers nothing (`mssh h "echo $USER zz'a b<TAB>`), and so does a `\"` quote holding a `$`, a backtick or a backslash, which the
   remote shell would read in it (`mssh h "echo $USER \"zz\\\$x`). So does the TAB after TAB wrote a name's start with its `!` outside the
@@ -764,8 +765,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
   directory `zzd!x`. A quote opened at the word's start completes (6.48: `"echo $USER 'zz<TAB>`).
 - Why: the glue reads a quote at the word's start into IPREFIX; one partway through needs the place in the typed text where the quote's
   reading starts.
-- Revisit when: 6.51: map the quote's place in the text read back to the text typed, and read the part before it as the double quote does.
+- Revisit when: an operator asks: the fix maps the quote's place in the text read back to the text typed, a layer of its own in the
+  glue's double-quote reading.
 - Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
+- Approved: chief's decision, 2026-11-30 (C301).
 
 ### zsh: compset -q writes outside its memory for a double-quoted word holding a backslash inside a quote of its own
 - Kind: known limitation
@@ -832,16 +835,31 @@ Ctrl-R or during TAB's query losing the line's first letter).
   itself; with `_oldlist` among the completers a first try of it lost the quote one TAB later than 6.49, which is to settle first.
 - Noted: 2026-11-29.
 
+### zsh: with `auto_list` off, `bash_auto_list` or `glob_complete`, TAB in a quoted command whose completion mixes matchers takes the quote off
+- Kind: known limitation
+- What the operator sees: in zsh 5.3 and later, with `auto_list` off and `auto_menu` on, with `bash_auto_list`, or with `glob_complete`,
+  in a quoted command whose completion adds names with a matcher and then without one, TAB takes the opening quote (or the words typed)
+  off the line, as 6.49 did and as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives `mssh h zzc /etc --col...`. With the other
+  option sets tried, 6.50 keeps the quote.
+- Why: zsh keeps no track of the list there: with `auto_list` off, a TAB that writes nothing leaves the next TAB starting nothing (an
+  earlier 6.50 build kept the line as typed for good that way), and with `glob_complete` a pattern may replace the word. Each try to cover
+  them added state that the reviews found faults in. The cause is zsh's own; a report to the zsh maintainers is drafted
+  (docs/progress/zsh-mixed-matcher-quote-report.md), not posted.
+- Revisit when: zsh changes this, or an operator asks.
+- Noted: 2026-11-29.
+- Approved: chief's decision, 2026-11-30 (C304).
+
 ### zsh: a name holding `!` in a double quote that the remote command opens in a quoted command is not offered
-- Kind: deferred (6.51)
+- Kind: known limitation
 - What the operator sees: in zsh with bang_hist on, a name holding `!` is not offered in a double quote the remote command opens in a quoted
   command: with files `zz!x` and `zzplain`, `mssh h "cat \"zz<TAB>` and `mssh h 'cat "zz<TAB>` offer `zzplain` alone. 6.47 to 6.49 wrote
   `\"zz\\\!x\"` and `"zz\!x"`, and the remote shell got `zz\!x`. `setopt no_bang_hist` offers it.
 - Why: there zsh writes the word itself (`compset -q`), for its own double quote, where the `\!` is history's escape. The remote shell's
   double quote keeps the backslash.
-- Revisit when: 6.51: put the `!` outside both quotes, as 6.48 does for a double-quoted command holding an expansion, so that the name is
-  offered again (6.50 leaves such names out).
+- Revisit when: an operator needs such names there: the `!` would go outside both quotes, as 6.48 does for a double-quoted command
+  holding an expansion.
 - Noted: 2026-11-25; moved to 6.50 on 2026-11-26; its names left out in 6.50 on 2026-11-28.
+- Approved: chief's decision, 2026-11-30 (C303).
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
