@@ -8304,6 +8304,10 @@ _mssh_complete_compadd() {
 		(( _mssh_complete_shown_at )) && _mssh_complete_kept=("${(@)_mssh_complete_shown[1,$#_mssh_complete_in]}")
 		_mssh_complete_count=0
 	fi
+	# (each array of the loop gets its names through a chunk, appended whole every 200 names and once after the loop: zsh 5.0.2 appends
+	# to an array in time that grows with its length, and 40,000 names took 15 s one by one, 1.15 s through chunks of 200, 1.23 and 1.34 s
+	# through chunks of 50 and 1000. 200 is the square root of 40,000, the size measured)
+	local -a _mssh_complete_out_chunk _mssh_complete_kept_chunk _mssh_complete_changed_chunk _mssh_complete_dirs_chunk _mssh_complete_closing_chunk
 	for (( _mssh_complete_index = 1; _mssh_complete_index <= _mssh_complete_count; _mssh_complete_index++ )); do
 		_mssh_complete_word=$_mssh_complete_in[_mssh_complete_index]
 		_mssh_complete_name=$_mssh_complete_word
@@ -8370,7 +8374,7 @@ _mssh_complete_compadd() {
 			# (a directory whose word changed: zsh's mark looks for the word as written and finds no directory: its / here, quote open)
 			if (( _mssh_complete_file && ! _mssh_complete_shown_at )) && [[ $_mssh_complete_word != "$_mssh_complete_name" && -d $_mssh_complete_prefix$_mssh_complete_name ]]; then
 				(( _mssh_complete_ticked )) && _mssh_complete_tick $_mssh_complete_tickas "$_mssh_complete_word"
-				_mssh_complete_dirs+=("$_mssh_complete_word")
+				{ _mssh_complete_dirs_chunk+=("$_mssh_complete_word"); (( $#_mssh_complete_dirs_chunk == 200 )) && { _mssh_complete_dirs+=("${_mssh_complete_dirs_chunk[@]}"); _mssh_complete_dirs_chunk=() } }
 				continue
 			fi
 		fi
@@ -8395,9 +8399,9 @@ _mssh_complete_compadd() {
 				if (( ! _mssh_complete_filter && ! _mssh_complete_shown_at )); then
 					(( _mssh_complete_ticked )) && _mssh_complete_tick $_mssh_complete_tickas "$_mssh_complete_word"
 					if (( _mssh_complete_file )) && [[ -d $_mssh_complete_prefix$_mssh_complete_name ]]; then
-						_mssh_complete_dirs+=("$_mssh_complete_word")
+						{ _mssh_complete_dirs_chunk+=("$_mssh_complete_word"); (( $#_mssh_complete_dirs_chunk == 200 )) && { _mssh_complete_dirs+=("${_mssh_complete_dirs_chunk[@]}"); _mssh_complete_dirs_chunk=() } }
 					else
-						_mssh_complete_changed+=("$_mssh_complete_word")
+						{ _mssh_complete_changed_chunk+=("$_mssh_complete_word"); (( $#_mssh_complete_changed_chunk == 200 )) && { _mssh_complete_changed+=("${_mssh_complete_changed_chunk[@]}"); _mssh_complete_changed_chunk=() } }
 					fi
 					continue
 				fi
@@ -8405,7 +8409,7 @@ _mssh_complete_compadd() {
 		fi
 		if (( _mssh_complete_dq && ! _mssh_complete_suffixed && ! _mssh_complete_filter && ! _mssh_complete_shown_at )) && [[ ! -d $_mssh_complete_prefix$_mssh_complete_name ]]; then
 			(( _mssh_complete_ticked )) && _mssh_complete_tick $_mssh_complete_tickas "$_mssh_complete_word"
-			_mssh_complete_closing+=("$_mssh_complete_word")
+			{ _mssh_complete_closing_chunk+=("$_mssh_complete_word"); (( $#_mssh_complete_closing_chunk == 200 )) && { _mssh_complete_closing+=("${_mssh_complete_closing_chunk[@]}"); _mssh_complete_closing_chunk=() } }
 			continue
 		fi
 		# (inside backticks, a word the second reading would change goes in written for it, without -f, as a changed word above)
@@ -8414,9 +8418,9 @@ _mssh_complete_compadd() {
 			_mssh_complete_tick $_mssh_complete_tickas "$_mssh_complete_word"
 			if (( ! _mssh_complete_shown_at )) && [[ $_mssh_complete_word != "$_mssh_complete_value" ]]; then
 				if (( _mssh_complete_file )) && [[ -d $_mssh_complete_prefix$_mssh_complete_name ]]; then
-					_mssh_complete_dirs+=("$_mssh_complete_word")
+					{ _mssh_complete_dirs_chunk+=("$_mssh_complete_word"); (( $#_mssh_complete_dirs_chunk == 200 )) && { _mssh_complete_dirs+=("${_mssh_complete_dirs_chunk[@]}"); _mssh_complete_dirs_chunk=() } }
 				else
-					_mssh_complete_changed+=("$_mssh_complete_word")
+					{ _mssh_complete_changed_chunk+=("$_mssh_complete_word"); (( $#_mssh_complete_changed_chunk == 200 )) && { _mssh_complete_changed+=("${_mssh_complete_changed_chunk[@]}"); _mssh_complete_changed_chunk=() } }
 				fi
 				continue
 			fi
@@ -8424,15 +8428,20 @@ _mssh_complete_compadd() {
 		# (with bang_hist, a word holding a ! goes in written here, the ! outside the double quote, without -f, as a changed word above)
 		if (( _mssh_complete_banging && ! _mssh_complete_filter && ! _mssh_complete_shown_at )) && [[ $_mssh_complete_word == *\!* ]]; then
 			if (( _mssh_complete_file )) && [[ -d $_mssh_complete_prefix$_mssh_complete_name ]]; then
-				_mssh_complete_dirs+=("$_mssh_complete_word")
+				{ _mssh_complete_dirs_chunk+=("$_mssh_complete_word"); (( $#_mssh_complete_dirs_chunk == 200 )) && { _mssh_complete_dirs+=("${_mssh_complete_dirs_chunk[@]}"); _mssh_complete_dirs_chunk=() } }
 			else
-				_mssh_complete_changed+=("$_mssh_complete_word")
+				{ _mssh_complete_changed_chunk+=("$_mssh_complete_word"); (( $#_mssh_complete_changed_chunk == 200 )) && { _mssh_complete_changed+=("${_mssh_complete_changed_chunk[@]}"); _mssh_complete_changed_chunk=() } }
 			fi
 			continue
 		fi
-		_mssh_complete_out+=("$_mssh_complete_word")
-		(( _mssh_complete_shown_at )) && _mssh_complete_kept+=("$_mssh_complete_shown[_mssh_complete_index]")
+		{ _mssh_complete_out_chunk+=("$_mssh_complete_word"); (( $#_mssh_complete_out_chunk == 200 )) && { _mssh_complete_out+=("${_mssh_complete_out_chunk[@]}"); _mssh_complete_out_chunk=() } }
+		(( _mssh_complete_shown_at )) && { _mssh_complete_kept_chunk+=("$_mssh_complete_shown[_mssh_complete_index]"); (( $#_mssh_complete_kept_chunk == 200 )) && { _mssh_complete_kept+=("${_mssh_complete_kept_chunk[@]}"); _mssh_complete_kept_chunk=() } }
 	done
+	_mssh_complete_out+=("${_mssh_complete_out_chunk[@]}")
+	_mssh_complete_kept+=("${_mssh_complete_kept_chunk[@]}")
+	_mssh_complete_changed+=("${_mssh_complete_changed_chunk[@]}")
+	_mssh_complete_dirs+=("${_mssh_complete_dirs_chunk[@]}")
+	_mssh_complete_closing+=("${_mssh_complete_closing_chunk[@]}")
 	if (( _mssh_complete_banging )); then
 		# (words zsh would write for the double quote are written here, with a ! outside it)
 		if (( ! _mssh_complete_quoted && ! _mssh_complete_dq )); then

@@ -2600,6 +2600,53 @@ def test_zsh_a_call_s_descriptions_are_what_the_list_shows(tmp_path, typed):
 	assert 'alpha one' in terminal[0] and 'beta two' in terminal[0], terminal[0]
 
 
+@pytest.mark.parametrize('typed, odd, expected', [
+	('mssh h "zzc zzd', False, 'mssh h "zzc zzdir/zzremote" '),
+	('mssh h "echo $USER; zzc zzd', False, 'mssh h "echo $USER; zzc zzdir/'),
+	('mssh h zzc zzd', True, 'mssh h zzc zzdir/zzremote '),
+	("mssh h 'zzc zzd", True, "mssh h 'zzc zzdir/zzremote' "),
+], ids=['double-quote', 'expansion', 'words-one-not-plain', 'single-quote-one-not-plain'])
+def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, odd, expected):
+	# where a rule reads the names a command passes (a double quote, one name not plain), the compadd wrapper loops over them, and zsh 5.0.2
+	# appends to an array in time that grows with its length: one TAB over 40,000 names took 16 to 23 s in 6.50 (the whole test), 5 to 7 s
+	# with the loop's chunks. zsh 5.3 and later take a few seconds either way
+	if zsh_version() >= (5, 3):
+		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
+	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\th\t' + command for command in ('"zzc zzdir/zzremote"', '"make zzdir/zzremote"')])
+	build_index(env)
+	work = tmp_path / 'work'
+	(work / 'zzdir').mkdir(parents=True)
+	for name in ['f{:05d}'.format(index) for index in range(40000)] + (['f x'] if odd else []):
+		(work / name).write_text('')
+	session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'\n_zzc() {{ compadd -f -- f* }}; compdef _zzc zzc".format(work))
+	try:
+		started = time.monotonic()
+		line = session.line_after(typed)
+		took = time.monotonic() - started
+	finally:
+		session.close()
+	assert line == expected, line
+	assert took < 12, took
+
+
+@pytest.mark.parametrize('count', [199, 200, 201, 401])
+@pytest.mark.parametrize('typed', ['mssh h zzc zz', 'mssh h "zzc zz', "mssh h 'zzc zz"], ids=['words', 'double-quote', 'single-quote'])
+def test_zsh_every_name_of_a_long_list_reaches_the_list(tmp_path, count, typed):
+	# the compadd wrapper's loop gets its names to zsh through chunks of 200 (zsh 5.0.2's appends, above): each name is listed, at a chunk's
+	# edges too. Plain names, names and directories written anew (&) and names with descriptions, each call with one name that is not plain,
+	# which the loop reads
+	numbers = ['{:03d}'.format(index) for index in range(1, count + 1)]
+	words = ' '.join('zzw' + number for number in numbers)
+	descriptions = ' '.join('zzs{}-desc'.format(number) for number in numbers)
+	extra = ("LISTMAX=100000; _zzc() {{ local -a descs; descs=({} 'odd one'); compadd -d descs -- {} 'zzw odd'; compadd -f -- zz[pad]* }}; "
+		"compdef _zzc zzc").format(descriptions, words)
+	terminal = []
+	review_line(tmp_path, 'zsh', typed, files=['zzp' + number for number in numbers] + ['zza&q' + number for number in numbers] + ['zzp odd'],
+		dirs=['zzd&r' + number for number in numbers], extra=extra, pre='mssh() { :; }', terminal=terminal)
+	missing = [mark + number for number in numbers for mark in 'pqrs' if mark + number not in terminal[0]]
+	assert not missing, missing
+
+
 @pytest.mark.parametrize('typed, files, expected', [
 	('mssh h "cat \\"zz', ['zz!x'], 'mssh h "cat \\"zz'),
 	("mssh h 'cat \"zz", ['zz!x'], "mssh h 'cat \"zz"),
