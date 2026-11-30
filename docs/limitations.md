@@ -718,18 +718,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
   command, inside backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46
   to 6.49.
 - Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one, so the two share `zzdir`.
-  6.48 held the history name back where the command's own names include the directory. That needed a copy in the glue of the names the
-  command adds and of which of two equal names zsh keeps, and each review found a completion where the copy and zsh differ; there TAB
-  wrote the command's name alone and the history name was no longer offered. So 6.48 took it out again. 6.50 tried a wait with no such
-  copy: the word waits for the command's first call with names, which takes it as its directory (a file call that offers it) or puts it
-  in whole before its own names. That wait had five findings, each fix feeding the next: the closing quote lost at a single-quoted
-  command's call, and after a `$'` quote; the name's blanks and operators escaped as one word in a single-quoted command; the name at
-  the wrong quote level where the command splits the word itself (`sh -c`, `su -c`); and, with a guard for that, `mssh h "sh -c zzd<TAB>`
-  with a command that offers a name (`zzdcmd`) never offering the history name, which 6.49 offers. So 6.50 took it out.
+  Holding the history name back fixes it, but both ways tried (6.48's copy of the command's names, 6.50's wait for the command's first
+  call) wrote a wrong line or lost the history name in some completions where 6.49 did not, so each was taken out.
 - Revisit when: 6.51, design first: (a) no wait inside a command's call: the word waits in `_mssh`, a file call that offers its directory
   takes it as that directory, and the other words go in from `_mssh` after the calls, once. The history name then comes after the command's
-  names in the menu, where 6.49 lists it first (TAB TAB picks a command's name there), a change to settle first. (b) The directory test
-  reads the name as the glue writes it for the line, not only a plain name (letters, digits, `_`, `.`, `-`).
+  names in the menu (TAB TAB would pick a command's name), where 6.49 lists it first: a change to settle first. (b) Where the glue looks for
+  a directory of the history name here, it reads the name as written for the line, not only a plain name (letters, digits, `_`, `.`, `-`).
 - Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-29.
 
 ### zsh: TAB inside a command substitution expands a bare `!b` from history
