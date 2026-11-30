@@ -2505,9 +2505,9 @@ def test_zsh_tab_after_tab_in_a_quoted_command_that_mixes_matchers_goes_as_in_6_
 def test_zsh_with_auto_list_off_tab_after_tab_on_df_in_a_quoted_command_goes_as_in_6_49(tmp_path):
 	# as above for df's calls, which take the words typed off the line from zsh 5.4 on: the check stays out, and TAB after TAB goes as in
 	# 6.49 and as stock zsh: the words typed gone at once, then the first name (zsh 5.0.2 lists nothing for df and leaves the line as typed;
-	# zsh 5.1 to 5.3 keep df's words themselves)
-	if (5, 0) < zsh_version() < (5, 4):
-		pytest.skip("zsh 5.1 to 5.3 keep df's words themselves, with a list of their own")
+	# zsh 5.1 to 5.3 keep df's words themselves, and so does zsh 5.9.1 and later: its fix 52189 stops the cut-back of the words typed)
+	if (5, 0) < zsh_version() < (5, 4) or zsh_version(3) >= (5, 9, 1):
+		pytest.skip("zsh 5.1 to 5.3, and 5.9.1 and later, keep df's words themselves")
 	typed = 'mssh h "df /etc -'
 	lines = []
 	for tabs in range(2):

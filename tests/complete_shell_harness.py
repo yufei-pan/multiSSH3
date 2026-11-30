@@ -78,10 +78,10 @@ GNU_TOOLS = pytest.mark.skipif(not _gnu_userland(), reason="this machine's ls, c
 # /etc/hostname and /etc/os-release (macOS: no user bin, root is /var/root, /etc has hosts and no os-release)
 LINUX_FILES = pytest.mark.skipif(not sys.platform.startswith('linux'), reason="the row names the users and files of a Linux system")
 
-def zsh_version():
-	'''zsh's version as (major, minor).'''
+def zsh_version(parts=2):
+	'''zsh's version as (major, minor), or with parts=3 (major, minor, patch) for a row that differs between 5.9 and 5.9.1.'''
 	output = subprocess.run([require_shell('zsh'), '-fc', 'print -r -- $ZSH_VERSION'], stdout=subprocess.PIPE, timeout=30).stdout
-	return tuple(int(part) for part in re.findall(r'\d+', output.decode('ascii', 'replace'))[:2])
+	return tuple(int(part) for part in re.findall(r'\d+', output.decode('ascii', 'replace'))[:parts])
 
 def require_zsh_5_3():
 	'''Skip the test before zsh 5.3: the glue's own grey text and warnings are not set up there.'''
