@@ -8069,7 +8069,7 @@ _mssh_complete_compadd() {
 	local -i _mssh_complete_at=1 _mssh_complete_char _mssh_complete_quoted=0 _mssh_complete_arrays=0 _mssh_complete_filter=0
 	local -i _mssh_complete_plain=0 _mssh_complete_file=0 _mssh_complete_shown_at=0 _mssh_complete_shown_bare=0 _mssh_complete_hidden_at=0 _mssh_complete_index
 	local -i _mssh_complete_hidden_bare=0 _mssh_complete_rc=1 _mssh_complete_keys=0 _mssh_complete_suffixed=0 _mssh_complete_listing=0 _mssh_complete_atcommand=0
-	local -i _mssh_complete_at_equals=0 _mssh_complete_took=0
+	local -i _mssh_complete_at_equals=0 _mssh_complete_took=0 _mssh_complete_unmatched=0 _mssh_complete_ipre_given=0
 	[[ $curcontext == *:-command-:* ]] && _mssh_complete_atcommand=1
 	# (how the words of this call reach the line: written for it already, with -Q, or raw, which zsh writes: _mssh_complete_tick)
 	local _mssh_complete_tickas=raw
@@ -8110,6 +8110,7 @@ _mssh_complete_compadd() {
 					_mssh_complete_hidden_at=$#_mssh_complete_opts
 					_mssh_complete_hidden_bare=$#_mssh_complete_bare
 				fi
+				[[ $_mssh_complete_letter == [iI] ]] && _mssh_complete_ipre_given=1
 				case $_mssh_complete_letter in
 					(D) _mssh_complete_filter=1 ;;
 					(S) _mssh_complete_suffixed=1 ;;
@@ -8120,6 +8121,7 @@ _mssh_complete_compadd() {
 			fi
 			case $_mssh_complete_letter in
 				(Q) _mssh_complete_quoted=1 ;;
+				(U) _mssh_complete_unmatched=1 ;;
 				(a) _mssh_complete_arrays=1; continue ;;
 				(k) _mssh_complete_keys=1; continue ;;
 				(f) _mssh_complete_file=1 ;;
@@ -8318,6 +8320,20 @@ _mssh_complete_compadd() {
 		fi
 	fi
 	(( _mssh_complete_shown_at )) && _mssh_complete_shown=("${(@P)_mssh_complete_opts[_mssh_complete_shown_at]}")
+	# (a call with -U, whose words replace the word on the line unmatched, gets the text typed before that word back in front: zsh puts
+	# IPREFIX before a match only where it matched (compcore.c), and in a quoted command IPREFIX holds the words typed before the cursor,
+	# and the quote where zsh keeps none: df's last call (_canonical_paths, compadd -Q -U) wrote mssh h "/" for mssh h "df /etc /. Not
+	# where the call gives -i or -I itself, nor for a filter; a call that stores (-O, -A) went on above)
+	if (( _mssh_complete_unmatched && ! _mssh_complete_ipre_given && ! _mssh_complete_filter )); then
+		if [[ -n $IPREFIX ]]; then
+			_mssh_complete_opts+=(-i "$IPREFIX")
+			_mssh_complete_bare+=(-i "$IPREFIX")
+		fi
+		if [[ -n $ISUFFIX ]]; then
+			_mssh_complete_opts+=(-I "$ISUFFIX")
+			_mssh_complete_bare+=(-I "$ISUFFIX")
+		fi
+	fi
 	# (where no rule below reads anything of the names, a command typed as words or after compset -q, outside backticks, and no name holds
 	# a character any rule reads, they go on as they came, with no loop: zsh 5.0.2 appends to an array in time that grows with its length,
 	# about 15 s for 40,000 names; 5.5.1 and later take under a second)

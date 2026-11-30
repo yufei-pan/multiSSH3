@@ -2502,10 +2502,12 @@ def test_zsh_tab_after_tab_in_a_quoted_command_that_mixes_matchers_goes_as_in_6_
 
 
 @GNU_TOOLS
-def test_zsh_with_auto_list_off_tab_after_tab_on_df_in_a_quoted_command_goes_as_in_6_49(tmp_path):
-	# as above for df's calls, which take the words typed off the line from zsh 5.4 on: the check stays out, and TAB after TAB goes as in
-	# 6.49 and as stock zsh: the words typed gone at once, then the first name (zsh 5.0.2 lists nothing for df and leaves the line as typed;
-	# zsh 5.1 to 5.3 keep df's words themselves, and so does zsh 5.9.1 and later: its fix 52189 stops the cut-back of the words typed)
+def test_zsh_with_auto_list_off_tab_after_tab_on_df_in_a_quoted_command_goes_as_stock_zsh_and_keeps_df(tmp_path):
+	# as above for df's calls, which take the words typed off the line from zsh 5.4 on: the check stays out, and TAB after TAB goes as
+	# stock zsh: the words typed gone at once, then the first name, behind df: 6.50 wrote mssh h "/", the -U call's words without the text
+	# typed before them (test_zsh_tab_after_tab_on_a_call_whose_words_are_unmatched_keeps_the_words_typed). zsh 5.0.2 lists nothing for df
+	# and leaves the line as typed; zsh 5.1 to 5.3 keep df's words themselves, and so does zsh 5.9.1 and later: its fix 52189 stops the
+	# cut-back of the words typed
 	if (5, 0) < zsh_version() < (5, 4) or zsh_version(3) >= (5, 9, 1):
 		pytest.skip("zsh 5.1 to 5.3, and 5.9.1 and later, keep df's words themselves")
 	typed = 'mssh h "df /etc -'
@@ -2513,7 +2515,27 @@ def test_zsh_with_auto_list_off_tab_after_tab_on_df_in_a_quoted_command_goes_as_
 	for tabs in range(2):
 		(tmp_path / str(tabs)).mkdir()
 		lines.append(review_line(tmp_path / str(tabs), 'zsh', typed, extra='unsetopt auto_list', pre='mssh() { :; }', steps=['\t'] * tabs)[0])
-	assert lines == ([typed, typed] if zsh_version() <= (5, 0) else ['mssh h "df ', 'mssh h "/"']), lines
+	assert lines == ([typed, typed] if zsh_version() <= (5, 0) else ['mssh h "df ', 'mssh h "df /"']), lines
+
+
+@GNU_TOOLS
+@pytest.mark.parametrize('typed, picked', [
+	('mssh h "df /etc /', 'mssh h "df /etc /"'),
+	('mssh h "echo $USER; df /etc /', 'mssh h "echo $USER; df /etc /'),
+	('mssh h "umount /', 'mssh h "umount /"'),
+], ids=['df', 'df-expansion', 'umount'])
+def test_zsh_tab_after_tab_on_a_call_whose_words_are_unmatched_keeps_the_words_typed(tmp_path, typed, picked):
+	# df's and umount's mount points come from a call with -U (words zsh does not match: compadd -U), and zsh put the text typed before the
+	# word back in front of a match only where it matched: the second TAB wrote mssh h "/" (mssh h / with an expansion, the quote gone too;
+	# zsh 5.4 to 5.9.0), and on zsh 5.0.2 umount's first TAB wrote mssh h "/ (6.50). The first TAB keeps the line, the next picks the first
+	# mount point, /, behind the words typed
+	if 'df ' in typed and zsh_version() < (5, 4):
+		pytest.skip("zsh before 5.4 gives df's line as before: 5.0.2 completes files there, 5.1 to 5.3 keep df's words themselves")
+	lines = []
+	for tabs in range(2):
+		(tmp_path / str(tabs)).mkdir()
+		lines.append(review_line(tmp_path / str(tabs), 'zsh', typed, pre='mssh() { :; }', steps=['\t'] * tabs)[0])
+	assert lines == [typed, picked], lines
 
 
 @pytest.mark.parametrize('typed, setting, lines', [
