@@ -2217,7 +2217,7 @@ def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_
 	# 6.48's first builds held the name back while the command's names were not known, and wrote the command's name alone where it was no
 	# directory (a git branch, an image) or a plain word spelled like the directory: the history name was never offered ("mssh h zzc zzdir ").
 	# The hold is out (limitations: "zsh: a history name beside a directory stops TAB before its `/`", deferred, 6.51; 6.50's wait for the
-	# command's first call is out too): these rows keep 6.47's lines, so that a fix of that entry that holds the name back again shows
+	# command's first call is out too): these rows keep 6.49's lines, so that a fix of that entry that holds the name back again shows here
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], history=['"zzc zzdir/zzremote"'], steps=steps, pre='mssh() { :; }',
 		extra='_zzc() {{ {} }}; compdef _zzc zzc'.format(command))
 	assert line == opener + expected, line
