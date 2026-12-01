@@ -7538,6 +7538,14 @@ _mssh() {
 			_mssh_complete_in_word names
 		fi
 		(( $#_mssh_complete_split )) && _mssh_complete_add_split
+		# (in a word holding a /, where the command's completion offered nothing, zsh's default file names first: mssh's history names then
+		# stand beside them part by part (_mssh_complete_compadd), where in a call of their own they hid them and went in whole. nodefault
+		# only spares the call below a second _default where this one found nothing)
+		if (( _mssh_complete_delegating && ${#_mssh_complete_texts} && compstate[nmatches] == _mssh_complete_matches && ! _mssh_complete_nodefault )) &&
+			[[ $_mssh_complete_texts_last == */* ]]; then
+			_mssh_complete_in_word default "$@"
+			_mssh_complete_nodefault=1
+		fi
 		(( ${#_mssh_complete_texts} )) && _mssh_complete_add_texts after
 		# nothing offered: what zsh offers for a command it has no completion for, file names (bash's
 		# -o default), unless the engine said there is nothing to offer here (nodefault: a password)

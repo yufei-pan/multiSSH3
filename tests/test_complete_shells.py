@@ -2834,7 +2834,37 @@ def test_zsh_a_file_under_a_directory_named_with_a_mark_stands_beside_the_histor
 	assert 'zzlocal' in shown and 'zzremote' in shown, shown
 
 
-KILL_PS ="ps() { print -l '  PID TTY          TIME CMD' ' 4242 pts/0    00:00:00 zzsleep' ' 4311 pts/0    00:00:00 other' }"
+# a completion that offers nothing, and history names in the directory typed, in another and with no /
+OFFERS_NOTHING = dict(extra='_zzn() { return 1 }; compdef _zzn zzn', dirs=['zzdir'], files=['zzdir/zzlocal'],
+	history=['"zzn zzdir/zzremote"', '"zzn zzother/zzremote"', '"zzn zzword"', '"echo $USER; zzn zzdir/zzremote"'])
+
+
+@pytest.mark.parametrize('typed', ['mssh h zzn zzdir/zz', 'mssh h "zzn zzdir/zz', "mssh h 'zzn zzdir/zz", 'mssh h "echo $USER; zzn zzdir/zz'],
+	ids=['words', 'double-quote', 'single-quote', 'expansion'])
+def test_zsh_where_a_completion_offers_nothing_the_default_file_names_stand_beside_the_history_names(tmp_path, typed):
+	# in a word holding a /, the history name went in whole in a call of its own and hid zsh's default file names, which come only where
+	# nothing else does (6.50, 6.51): mssh h "zzn zzdir/zz<TAB> gave zzdir/zzremote" and zzlocal was out of reach
+	line, _, shown = zsh_listed(tmp_path, typed, ['zzlocal', 'zzremote'], typed, pre='mssh() { :; }', **OFFERS_NOTHING)
+	assert line == typed, line
+	assert 'zzlocal' in shown and 'zzremote' in shown, shown
+
+
+@pytest.mark.parametrize('typed, steps, expected, remote', [
+	('mssh h "zzn zzdir/zz', ['l\t'], 'mssh h "zzn zzdir/zzlocal', ['zzn', 'zzdir/zzlocal']),
+	('mssh h "zzn zzdir/zz', ['r\t'], 'mssh h "zzn zzdir/zzremote" ', ['zzn', 'zzdir/zzremote']),
+	# (no local name in the directory typed, and a word with no /: the history name whole, as before)
+	('mssh h "zzn zzother/zz', [], 'mssh h "zzn zzother/zzremote" ', ['zzn', 'zzother/zzremote']),
+	('mssh h "zzn zzw', [], 'mssh h "zzn zzword" ', ['zzn', 'zzword']),
+], ids=['local', 'history', 'no-local-name', 'no-slash'])
+def test_zsh_where_a_completion_offers_nothing_each_name_is_reached(tmp_path, typed, steps, expected, remote):
+	line, got = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', steps=steps, **OFFERS_NOTHING)
+	if line == expected + '" ' and zsh_version() < (5, 3):
+		# (zsh before 5.3 closes the quote after the one name left)
+		line = expected
+	assert line == expected and got == remote, (line, got)
+
+
+KILL_PS = "ps() { print -l '  PID TTY          TIME CMD' ' 4242 pts/0    00:00:00 zzsleep' ' 4311 pts/0    00:00:00 other' }"
 
 
 @pytest.mark.parametrize('typed, expected', [
