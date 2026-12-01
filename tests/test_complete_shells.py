@@ -2753,17 +2753,25 @@ def test_zsh_inside_backticks_a_directory_tab_wrote_with_backslashes_gets_its_hi
 KILL_PS = "ps() { print -l '  PID TTY          TIME CMD' ' 4242 pts/0    00:00:00 zzsleep' ' 4311 pts/0    00:00:00 other' }"
 
 
+def top_pids(quote):
+	"""The typed line and the line after TAB for top's pids in a quote. zsh's _top takes a list of pids on Linux (-p 1,zzsl: _sequence -s ,
+	_pids puts the 1, into IPREFIX and the pid goes in with its comma), and one pid on macOS, where top has no -p but -pid (_pids alone)"""
+	if sys.platform == 'darwin':
+		return 'mssh h {}top -pid zzsl'.format(quote), 'mssh h {}top -pid 4242'.format(quote)
+	return 'mssh h {}top -p 1,zzsl'.format(quote), 'mssh h {}top -p 1,4242,'.format(quote)
+
+
 @pytest.mark.parametrize('typed, expected', [
 	('mssh h "kill zzsl', 'mssh h "kill 4242'),
 	('$(mssh h "kill zzsl', '$(mssh h "kill 4242'),
 	('`mssh h "kill zzsl', '`mssh h "kill 4242'),
 	("mssh h 'kill zzsl", "mssh h 'kill 4242"),
 	('mssh h "echo $USER; kill zzsl', 'mssh h "echo $USER; kill 4242'),
-	('mssh h "top -p 1,zzsl', 'mssh h "top -p 1,4242,'),
-	("mssh h 'top -p 1,zzsl", "mssh h 'top -p 1,4242,"),
+	top_pids('"'),
+	top_pids("'"),
 ], ids=['double-quote', 'dollar-paren', 'backtick', 'single-quote', 'expansion', 'top-double-quote', 'top-single-quote'])
 def test_zsh_a_call_that_puts_the_words_typed_back_itself_gets_them_once(tmp_path, typed, expected):
-	# _pids (kill, top -p) calls compadd -P "$IPREFIX" -S "$ISUFFIX" -U (zsh 5.1 and later) and the glue added -i "$IPREFIX" to it: mssh h
+	# _pids (kill, top -p, macOS's top -pid) calls compadd -P "$IPREFIX" -S "$ISUFFIX" -U (zsh 5.1 and later) and the glue added -i "$IPREFIX" to it: mssh h
 	# "kill zzsl<TAB> wrote kill kill 4242, and with an expansion typed in front the whole text twice (zsh 5.0.2's _pids gives -U alone: there the
 	# words go in once, as for df, where 6.50 wrote mssh h "4242)
 	if 'top' in typed and zsh_version() < (5, 1):
