@@ -626,8 +626,9 @@ def skipping(engine):
 @pytest.mark.parametrize('options, message', [
 	('', 'node05: will be skipped — unreachable in a recent mssh run'),
 	('-nsu ', 'node05: unreachable in a recent mssh run'),
-	# --script skips unreachable hosts whatever else is given
-	('--script -nsu ', 'node05: will be skipped — unreachable in a recent mssh run'),
+	# --script leaves the setting as it is (6.50 and earlier skipped whatever else was given)
+	('--script ', 'node05: will be skipped — unreachable in a recent mssh run'),
+	('--script -nsu ', 'node05: unreachable in a recent mssh run'),
 ])
 def test_a_host_that_failed_in_a_recent_run(skipping, options, message):
 	unavailable(skipping, 'node05')
@@ -637,6 +638,9 @@ def test_a_host_that_failed_in_a_recent_run(skipping, options, message):
 def test_when_skipping_is_off_by_default_only_su_skips(skipping):
 	skipping.flag_defaults['skip_unreachable'] = False
 	unavailable(skipping, 'node05')
+	# --script leaves the setting as it is
+	assert warnings(skipping, 'mssh --script node05 uptime')[0][0][2] == 'node05: unreachable in a recent mssh run'
+	assert warnings(skipping, 'mssh --script -su node05 uptime')[0][0][2] == 'node05: will be skipped — unreachable in a recent mssh run'
 	assert warnings(skipping, 'mssh node05 uptime')[0][0][2] == 'node05: unreachable in a recent mssh run'
 	assert warnings(skipping, 'mssh -su node05 uptime')[0][0][2] == 'node05: will be skipped — unreachable in a recent mssh run'
 
@@ -926,7 +930,8 @@ def no_effect(skipping):
 
 
 @pytest.mark.parametrize('line, expected', [
-	('mssh --script -nsu node01 true', [('-nsu', 'options', '-nsu does nothing: --script skips unreachable hosts anyway')]),
+	# 6.50 and earlier: -nsu with --script did nothing; since 6.51 it does
+	('mssh --script -nsu node01 true', []),
 	('mssh -iu admin node01 true', [('-iu', 'options', '-iu does nothing: only used with --ipmi')]),
 	('mssh -M -iu admin node01 true', []),
 	('mssh -iu admin --generate_config_file node01 true', []),
@@ -941,6 +946,13 @@ def test_settings_used_by_default_are_not_flagged(no_effect):
 	# the mssh config turns --ipmi on
 	no_effect.flag_defaults['ipmi'] = True
 	assert warnings(no_effect, 'mssh -iu admin node01 true')[0] == []
+
+
+def test_a_with_entry_flags_its_option_when_another_one_is_on_the_line(no_effect):
+	# the kind has no entry in mssh since 6.51 (--script no longer makes -nsu do nothing): proved with an entry of its own
+	no_effect.no_effect = [('--no_skip_unreachable', 'with', ('--script',), 'a reason')]
+	assert warnings(no_effect, 'mssh --script -nsu node01 true')[0] == [('-nsu', 'options', '-nsu does nothing: a reason')]
+	assert warnings(no_effect, 'mssh -nsu node01 true')[0] == []
 
 
 # mssh parses its options among its positionals (parse_intermixed_args): in an unquoted remote command,

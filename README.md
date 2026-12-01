@@ -827,12 +827,12 @@ mssh -f ./data/ allServers /tmp/data/
 - Note: a host whose command hits `-t, --timeout` before printing anything is considered unreachable: mssh cannot tell a host that never answers from a command that is quiet from the start. A host that printed something answered, so it is not.
 - By default mssh set this to true to speed up operations on large host lists with some unreachable hosts.
 - Unreachable hosts will be tried again when their timeout expires.
-- A skipped host is not run and counts as a failed host: it shows return code 255 ( what ssh returns when it cannot connect ) with a line saying it was skipped, and the summary lists it after `failed_hosts:` as `Skipped N hosts unreachable in a recent run, without trying them: ...`. So mssh does not exit 0 or print `Success` when it skipped a host.
+- A skipped host is not run and does not count towards the exit code: its output shows return code 255 ( what ssh returns when it cannot connect ) and a line saying it was skipped, and the summary ( not shown with `--error_only` or `--script` ) names it as `Skipped N hosts unreachable in a recent run, without trying them: ...`. With nothing else failed mssh exits 0, and says `Every host that was tried returned 0.` or `No host was tried.` rather than `All hosts returned 0.`. A script that wants hosts unreachable in an earlier run to fail passes `-a, --no_skip_unreachable`, which tries them.
 - mssh stores the current run unreachable hosts in memory and if `skip_unreachable` is true, it will store them in `unavailable_hosts.csv` in mssh's private runtime directory: `$XDG_RUNTIME_DIR/multiSSH3`, else `/run/user/<uid>/multiSSH3`, `/dev/shm/multiSSH3-<uid>`, or a `multiSSH3-<uid>` folder in the system temp folder (the first that only you can write to, or could make). mssh reads them back from that one only, not from a later place an older session left them in. Reading sets that directory up as writing does (mode 0700, created when missing), so the two cannot disagree ([limitations](docs/limitations.md#reading-msshs-runtime-state-may-create-its-directory)). If none can be used, they are only kept for the current run.
 - To force mssh to not use unreachable hosts from previous runs, you can use `-a, -nsu, --no_skip_unreachable` to set `skip_unreachable` to false.
 
 ### `-a, -nsu, --no_skip_unreachable` | not _`DEFAULT_SKIP_UNREACHABLE`_
-- Do not skip unreachable hosts.
+- Do not skip unreachable hosts: mssh tries those it found unreachable in earlier runs, and a failure counts in the exit code as any other. `--script` takes it too.
 - This forms an mutually exclusive pair with `-x, -su, --skip_unreachable`.
 - This option sets `skip_unreachable` to false.
 
@@ -887,7 +887,8 @@ mssh -f ./data/ allServers /tmp/data/
 - A line records the command so that replaying it (the Ctrl-R picker, `mssh-complete`) runs it the same way: the hosts as typed and every option that changes what runs, where, or what is shown; a flag when it is on, an option with a value when the value is not the default (the config files' `DEFAULT_*`). `-T`, `-uk` (or `-k` with a folder), `--script` and `-s PATH` are recorded as the timeout, key file and options they chose, `--config_file` and `--host_file` with their absolute paths. Not recorded: `-ip` (and with it the other IPMI options, see `-ip`), and `--generate_config_file`, `--store_config_file` and `--add_control_master_config`, which do something besides the run. The `> mssh ...` line mssh prints at start lists the same options.
 
 ### `--script` | False
-- Script mode, syntatic sugar for `-SCRIPT` or `--no_watch --skip_unreachable --no_env --no_history --greppable --error_only`.
+- Script mode, short for `--no_watch --no_env --no_history --greppable --error_only`. `-SCRIPT` is the same plus `-T, --use_script_timeout`, which `--script` leaves out.
+- It leaves the unreachable-hosts setting as it is: the default ( `DEFAULT_SKIP_UNREACHABLE`, on unless a config file turns it off ), `-x, --skip_unreachable` or `-a, --no_skip_unreachable`. Hosts skipped as unreachable do not count in the exit code ( see [Exit Codes](#exit-codes) ); with `-a` they are tried and a failure counts.
 - Useful when using mssh in shell scripts.
 
 ### `-e, --encoding ENCODING` | _`DEFAULT_ENCODING`_
@@ -931,10 +932,11 @@ mssh -f ./data/ allServers /tmp/data/
 
 ## Exit Codes
 
-mssh exits with the number of failed hosts, so `0` means every host ran the command and returned 0. A failed host is one that:
-- returned non-zero ( counted once, however many commands or `-r, --repeat` runs it failed ),
-- was skipped because it was unreachable in a recent run ( see `-x, --skip_unreachable` ),
+mssh exits with the number of failed hosts, so `0` means no host failed. A failed host is one that:
+- ran and returned non-zero ( counted once, however many commands or `-r, --repeat` runs it failed ),
 - or is a host name that does not resolve, or a host you gave that names no host ( like `node[10-1]` ).
+
+A host skipped because it was unreachable in a recent run ( see `-x, --skip_unreachable` ) was not run and does not count: its own output says so, the summary names it in a `Skipped ...` line ( not shown with `--error_only` or `--script` ), and mssh exits 0 if nothing else failed. To have such a host fail, pass `-a, --no_skip_unreachable`: mssh tries it, and a failure counts as any other.
 
 The count stops at 255, as an exit status only has 8 bits. `-Z, --return_zero` makes it 0. When no host is left to run on ( every host you gave is one of the last kind ), mssh stops with `Exiting: no hosts to run on` and the same count. If `-X, --skip_hosts` excludes every host, nothing runs, mssh warns and exits 0.
 
@@ -1082,7 +1084,7 @@ options:
                         Do not record the command to history. Default: False
   -hf, --history_file HISTORY_FILE
                         The file to store the history. (default: ~/.mssh_history)
-  --script              Run the command in script mode, short for -SCRIPT or --no_watch --skip_unreachable --no_env --no_history --greppable --error_only
+  --script              Script mode, short for --no_watch --no_env --no_history --greppable --error_only (-SCRIPT also sets -T, --use_script_timeout). It leaves --skip_unreachable and --no_skip_unreachable as given.
   -e, --encoding ENCODING
                         The encoding to use for the output. (default: utf-8)
   -dt, --diff_display_threshold DIFF_DISPLAY_THRESHOLD
@@ -1166,7 +1168,7 @@ class Host:
 		self.skipped = False # True when mssh did not run the command: the host was unreachable in a recent run
 ```
 
-A host skipped because it was unreachable in a recent run ( see `-x, --skip_unreachable` ) is in the returned list without being run: its `skipped` is `True`, its `returncode` is 255 and its `stderr` says why. `start_run_on_hosts()` does not start it.
+A host skipped because it was unreachable in a recent run ( see `-x, --skip_unreachable` ) is in the returned list without being run: its `skipped` is `True`, its `returncode` is 255 and its `stderr` says why. `start_run_on_hosts()` does not start it. The `mssh` command's exit code does not count it ( see [Exit Codes](#exit-codes) ).
 
 ### Example:
 
@@ -1390,6 +1392,14 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.51 from 6.50
+
+The glue is unchanged: nothing to install again. What you may notice:
+
+- Fix: the exit code leaves out hosts skipped as unreachable, as before 6.32 (6.32 to 6.50 counted them). `mssh h1,h2 'install'` with `h1` unreachable in a recent run exits 0 when `h2` returned 0, where 6.32 to 6.50 exited 1 and broke scripts under `set -e`. The summary's `Skipped N hosts unreachable in a recent run, without trying them: ...` line stays, also when no host failed ( as before, the summary is not shown with `--error_only` or `--script` ), and each skipped host's output still shows return code 255 and why. `Complete. All hosts returned 0.` is now `Complete. Every host that was tried returned 0.` or `Complete. No host was tried.` when hosts were skipped. A script that wants hosts unreachable in an earlier run to fail passes `-a, --no_skip_unreachable`, which tries them; a failure then counts as always. A host that really failed in another command or `-r` run still counts once. `run_command_on_hosts()` returns the skipped hosts as in 6.32 to 6.50.
+- Change: `--script` no longer forces `--skip_unreachable`. It takes the setting as it is (the default, `DEFAULT_SKIP_UNREACHABLE` in a config file, `-x` or `-a`): `--script -a` tries the hosts found unreachable in earlier runs and a failure counts, and a config file that turns skipping off now applies to `--script` too. `--script` sets `--no_watch --no_env --no_history --greppable --error_only`, nothing else; `-SCRIPT` adds `-T`. The completion no longer says `-a` does nothing with `--script`, and `--script` alone no longer marks a host as `will be skipped` when your setting does not skip.
+- Known: with several commands or `-r`, a host unreachable in the first and skipped in a later one is named after `failed_hosts:` and in the `Skipped ...` line, as in 6.50; it counts once ([limitations](docs/limitations.md#the-summarys-skipped-line-can-name-a-host-that-failed-earlier-in-the-same-run), deferred to 6.52).
+
 ## Upgrading to 6.50 from 6.49
 
 Run `mssh --completion install` again (zsh): the fixes below are in the new glue. What you may notice:
@@ -1399,7 +1409,7 @@ Run `mssh --completion install` again (zsh): the fixes below are in the new glue
 - Fix (zsh 5.3 and later): in a quoted command, TAB keeps the quote and the words typed that zsh itself would drop, where zsh shows its list, and the next TAB picks from it: `mssh h "df /etc -<TAB><TAB>` gives `mssh h "df /etc --all` (6.49 on zsh 5.4 to 5.9.0: `mssh h "df `).
 - Fix (zsh 5.0.2): one TAB that passes tens of thousands of plain names, with a command typed as words or in a single-quoted command, outside backticks, takes 1.2 to 2 s at 40,000 names (6.49: 16 to 19 s).
 - Change (zsh): with bang_hist on, a name holding `!` is not offered in a double quote the remote command opens in a quoted command (`mssh h "cat \"zz<TAB>`); 6.49 wrote `\"zz\\\!x\"` for it, which the remote shell got as `zz\!x`.
-- Known (zsh): the entries deferred to 6.51 in [limitations](docs/limitations.md), among them a history name beside a directory that still stops TAB before its `/`, and zsh 5.0.2's TAB time with tens of thousands of names in a double-quoted command.
+- Known (zsh): the entries deferred to 6.52 in [limitations](docs/limitations.md), among them a history name beside a directory that still stops TAB before its `/`, and zsh 5.0.2's TAB time with tens of thousands of names in a double-quoted command.
 
 ## Upgrading to 6.49 from 6.48
 

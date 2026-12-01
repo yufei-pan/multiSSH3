@@ -33,11 +33,16 @@ def built(processed, argv):
 	return attempt.action, attempt.argv
 
 
-def test_no_skip_unreachable_does_nothing_with_script(ipmi_definitions):
-	assert ENTRIES['--no_skip_unreachable'][1:3] == ('with', ('--script',))
-	assert vars(ipmi_definitions(['node1', 'true', '--script', '-nsu'])) == vars(ipmi_definitions(['node1', 'true', '--script']))
-	# without --script it does something
-	assert ipmi_definitions(['node1', 'true', '-nsu']).skip_unreachable is False
+def test_no_skip_unreachable_does_something_with_script(ipmi_definitions, monkeypatch):
+	# 6.50 and earlier: --script set skip_unreachable whatever else was given, so -nsu did nothing with it
+	assert '--no_skip_unreachable' not in ENTRIES
+	assert ipmi_definitions(['node1', 'true', '--script', '-nsu']).skip_unreachable is False
+	assert ipmi_definitions(['node1', 'true', '--script', '-su']).skip_unreachable is True
+	# --script alone takes the setting as it is: mssh ships it on, and a config file can turn it off (DEFAULT_SKIP_UNREACHABLE)
+	assert ipmi_definitions(['node1', 'true', '--script']).skip_unreachable is True
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_SKIP_UNREACHABLE', False)
+	assert ipmi_definitions(['node1', 'true', '--script']).skip_unreachable is False
+	assert ipmi_definitions(['node1', 'true', '--script', '-su']).skip_unreachable is True
 
 
 @pytest.mark.parametrize('setting', IPMI_SETTINGS)
