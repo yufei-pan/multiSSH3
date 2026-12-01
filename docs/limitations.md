@@ -834,6 +834,17 @@ Ctrl-R or during TAB's query losing the line's first letter).
   less that text, with `-i` of it.
 - Noted: 2026-11-30.
 
+### zsh: on a rare TAB the list is not drawn
+- Kind: deferred (6.52)
+- What the operator sees: in zsh, very rarely, a TAB that should list names draws no list; the line stays right, and the next TAB lists
+  them. Seen once in a whole run of the test suite; not seen in 6,680 runs of that test's rows on a loaded machine. As in 6.50.
+- Why: the glue asks the engine in a process substitution. When that subshell ends while zsh writes the list, its SIGCHLD interrupts
+  the write, and zsh does not write it again (zsh handles SIGCHLD without SA_RESTART, and drops a terminal write that was interrupted).
+  Any background job that ends at that moment does the same in stock zsh.
+- Revisit when: 6.52: the glue waits for the query's subshell before it returns, if that costs a TAB little (measured first); otherwise
+  the test runs such a row once more and names the race.
+- Noted: 2026-11-30.
+
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
 - What the operator sees: nothing from mssh; the test matrix's centos7 image (bash 4.2) runs a ble.sh whose `conditional-sync` sends its own
