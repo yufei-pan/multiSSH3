@@ -2119,8 +2119,8 @@ def test_zsh_a_quote_opened_in_a_double_quoted_command_holding_an_expansion_gets
 	assert not event and got and remote_shell_args(' '.join(got[1:])) == remote, (line, got)
 
 
-# (strict: the run reports when 6.51 gets this fixed)
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='limitations: "zsh: a history name beside a directory stops TAB before its `/`" (deferred, 6.51): TAB gives zzdir, not zzdir/')
+# (strict: the run reports when it gets fixed)
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='limitations: "zsh: a history name beside a directory stops TAB before its `/`": TAB gives zzdir, not zzdir/')
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
 @pytest.mark.parametrize('typed, steps, expected', [
 	('mssh h cat zzd', [], 'mssh h cat zzdir/'),
@@ -2128,7 +2128,7 @@ def test_zsh_a_quote_opened_in_a_double_quoted_command_holding_an_expansion_gets
 	('mssh h "cat zzd', [], 'mssh h "cat zzdir/'),
 	("mssh h 'cat zzd", [], "mssh h 'cat zzdir/"),
 ])
-def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash_deferred_to_6_51(tmp_path, opener, typed, steps, expected):
+def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash(tmp_path, opener, typed, steps, expected):
 	# with mssh h "cat zzdir/zzremote" in history and a directory zzdir here, the history name goes in whole beside the directory, whose / is
 	# a suffix: the two share only zzdir, and TAB stops before the /, so the next letters go in after zzdir (as in 6.46 to 6.49). 6.48's
 	# hold-back of the history name gave the line wanted here and was taken out again, and so was 6.50's wait for the command's first call
@@ -2216,7 +2216,7 @@ def test_zsh_a_word_su_c_splits_gets_no_default_names_whether_su_is_typed_by_its
 def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_names_whatever_they_are(tmp_path, opener, typed, command, steps, expected):
 	# 6.48's first builds held the name back while the command's names were not known, and wrote the command's name alone where it was no
 	# directory (a git branch, an image) or a plain word spelled like the directory: the history name was never offered ("mssh h zzc zzdir ").
-	# The hold is out (limitations: "zsh: a history name beside a directory stops TAB before its `/`", deferred, 6.51; 6.50's wait for the
+	# The hold is out (limitations: "zsh: a history name beside a directory stops TAB before its `/`"; 6.50's wait for the
 	# command's first call is out too): these rows keep 6.49's lines, so that a fix of that entry that holds the name back again shows here
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], history=['"zzc zzdir/zzremote"'], steps=steps, pre='mssh() { :; }',
 		extra='_zzc() {{ {} }}; compdef _zzc zzc'.format(command))
@@ -2291,7 +2291,7 @@ def test_zsh_a_history_name_with_a_quote_or_a_backslash_goes_in_a_single_quoted_
 ])
 def test_zsh_tab_reaches_a_history_name_beside_a_directory_here_through_the_menu_as_in_6_47(tmp_path, opener, files, history, steps, expected):
 	# the history name stays in the list beside the local names, though TAB stops at zzdir before it (limitations: "zsh: a history name beside
-	# a directory stops TAB before its `/`", deferred, 6.51). 6.48's hold-back took it out of the list wherever another local name shared the
+	# a directory stops TAB before its `/`"). 6.48's hold-back took it out of the list wherever another local name shared the
 	# start, and TAB never reached the name two levels down
 	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h cat zzd', dirs=['zzdir'], files=files, history=[history], steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
@@ -2641,16 +2641,18 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\th\t' + command for command in ('"zzc zzdir/zzremote"', '"make zzdir/zzremote"')])
 	build_index(env)
 	work = tmp_path / 'work'
-	(work / 'zzdir').mkdir(parents=True)
-	for name in ['f{:05d}'.format(index) for index in range(40000)] + (['f x'] if odd else []):
-		(work / name).write_text('')
-	session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'\n_zzc() {{ compadd -f -- f* }}; compdef _zzc zzc".format(work))
+	session = None
 	try:
+		(work / 'zzdir').mkdir(parents=True)
+		for name in ['f{:05d}'.format(index) for index in range(40000)] + (['f x'] if odd else []):
+			(work / name).write_text('')
+		session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'\n_zzc() {{ compadd -f -- f* }}; compdef _zzc zzc".format(work))
 		started = time.monotonic()
 		line = session.line_after(typed)
 		took = time.monotonic() - started
 	finally:
-		session.close()
+		if session is not None:
+			session.close()
 		shutil.rmtree(str(work), ignore_errors=True)
 	assert line == expected, line
 	assert took < 12, took
@@ -2772,17 +2774,19 @@ def test_zsh_a_call_that_puts_the_words_typed_back_itself_gets_them_once(tmp_pat
 @pytest.mark.parametrize('typed, expected', [
 	('mssh h wget bookmark:foo', 'mssh h wget http://example.com/x '),
 	("mssh h 'wget bookmark:foo", "mssh h 'wget http://example.com/x"),
-	# (in a double quote the line is 6.50's, wget and the URL one word (wget\\ http://...): a known fault of its own; the words go in once)
+	# (in a double quote the line is 6.50's, wget and the URL one word (wget\\ http://...), the entry in limitations: "zsh: in a double-quoted
+	# command, a bookmark URL goes in as one word with the command"; the words go in once, and no bookmark: is put back)
 	('mssh h "wget bookmark:foo', None),
 ], ids=['words', 'single-quote', 'double-quote'])
 def test_zsh_a_call_whose_words_start_with_the_words_typed_gets_them_once(tmp_path, typed, expected):
-	# _urls puts the text typed before the word in front of a bookmark's URL itself (compadd -U - "$ipre..."), and the glue's -i added it again:
-	# mssh h wget bookmark:http://example.com/x. In a double quote the text typed is wget, and the line was wget wget...
+	# _urls puts the text typed before the word in front of a bookmark's URL itself (compadd -U - "$ipre..."), and the glue's -i added it again
+	# (6.51's first build): mssh h wget bookmark:http://example.com/x, and in a double quote, where the text typed is wget, mssh h "wget
+	# bookmark:wget\\ http://example.com/x (the bookmark: added back, and wget twice)
 	setup = ("mkdir -p $HOME/zzurls/bookmark; print -r -- http://example.com/x > $HOME/zzurls/bookmark/foo; "
 		"zstyle ':completion:*' urls $HOME/zzurls")
 	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', extra=setup)
 	if expected is None:
-		assert line.count('wget') == 1 and 'http://example.com/x' in line, line
+		assert line.count('wget') == 1 and 'bookmark:' not in line and 'http://example.com/x' in line, line
 	else:
 		assert line == expected, line
 

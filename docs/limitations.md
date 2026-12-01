@@ -819,6 +819,21 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-25; moved to 6.50 on 2026-11-26; its names left out in 6.50 on 2026-11-28.
 - Approved: chief's decision, 2026-11-30 (C303).
 
+### zsh: in a double-quoted command, a bookmark URL goes in as one word with the command
+- Kind: deferred (6.52)
+- What the operator sees: in zsh, with a `urls` style that names a directory holding a bookmark `bookmark/foo` (the line
+  `http://example.com/x`), `mssh h "wget bookmark:foo<TAB>` writes `mssh h "wget\\ http://example.com/x`: the command and the URL as one
+  word, which the remote shell runs as a command of that name. `curl` and `sudo wget` do the same, and with an expansion typed first
+  (`mssh h "echo $USER; wget bookmark:foo<TAB>`) the whole line is written as one escaped word. Typed as words (inside backticks too) and
+  in single quotes the URL goes in right (`mssh h wget http://example.com/x`). As in 6.50; 6.51 does not change it.
+- Why: `_urls` puts the text typed before the word, `wget `, in front of each URL itself (`compadd -U`), and the glue writes the names of
+  a double-quoted command as one word of the quote, a blank escaped. 6.51's rule for a `-U` call (the text typed goes in once) leaves a
+  call alone whose words start with that text, so this line stays 6.50's; the fix is one more rule in that part of the compadd wrapper,
+  with tests of its own.
+- Revisit when: 6.52, as its first change in the compadd wrapper: a `-U` word that starts with the text handed to the command goes in
+  less that text, with `-i` of it.
+- Noted: 2026-11-30.
+
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
 - What the operator sees: nothing from mssh; the test matrix's centos7 image (bash 4.2) runs a ble.sh whose `conditional-sync` sends its own

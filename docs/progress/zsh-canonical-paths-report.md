@@ -36,6 +36,6 @@ Seen on zsh 5.0.2, 5.9 and master fcfdef8b62c7.
 A possible fix: pass the ignored prefix and suffix in that call, `compadd $__gopts -Q -U -i "$IPREFIX" -I "$ISUFFIX" -a matches`,
 or put IPREFIX in front of each match as `_path_files` does. Read in the source of 5.9 and master, not run: `_pids` (`-P "$IPREFIX" -S "$ISUFFIX" -U`
 since 5.1), `_urls` (`"$ipre..."`), `_dates`, `_email_addresses`, `_sep_parts` and `_perl` put IPREFIX back themselves, and `_xinput`,
-`_setxkbmap`, `_mpc` and `_todo.sh` call `compadd -U` without it.
+`_setxkbmap`, `_mpc`, `_todo.sh` and `_pgrep` (`pgrep -f` on 5.9 and master: `_describe ... -U`) call `compadd -U` without it.
 
 Thank you for zsh.
