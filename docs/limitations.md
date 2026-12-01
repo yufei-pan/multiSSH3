@@ -845,6 +845,18 @@ Ctrl-R or during TAB's query losing the line's first letter).
   the test runs such a row once more and names the race.
 - Noted: 2026-11-30.
 
+### zsh 5.0.2: a file under a directory named with a parenthesis or a semicolon gets the history name first
+- Kind: deferred (6.52)
+- What the operator sees: on zsh 5.0.2 only, in a double-quoted command, with a file `zzd(x/zzlocal` here and `cat zzd\\(x/zzremote`
+  in history, `mssh h "cat zzd<TAB>` writes `zzd\\(x`, and then `/zz<TAB>` writes the history name and closes the quote; `zzl<TAB>`
+  completes the local file. 6.50 wrote the local file there and offered no history name. zsh 5.5.1 and 5.9 list both, and so does
+  zsh 5.0.2 where the name under the directory is a directory. The same for a directory named with `;`.
+- Why: zsh 5.0.2's own completion for the command offers no local name in such a directory inside a double quote, and mssh asks zsh's
+  default file names only when nothing else was offered; 6.51 offers the history name there, so the default names are not asked.
+- Revisit when: 6.52: where the command's completion offered nothing, zsh's default file names are asked before history names go in
+  alone, so both are listed.
+- Noted: 2026-12-01.
+
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
 - What the operator sees: nothing from mssh; the test matrix's centos7 image (bash 4.2) runs a ble.sh whose `conditional-sync` sends its own

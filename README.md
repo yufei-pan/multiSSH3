@@ -1400,6 +1400,7 @@ Run `mssh --completion install` again (zsh): the fixes below are in the new glue
 - Fix (zsh): in a quoted command, a command's mount points (df, umount) keep the words typed: `mssh h "df /etc /<TAB><TAB>` gives `mssh h "df /etc /"` (6.50 on zsh 5.4 and later: `mssh h "/"`), and on zsh 5.0.2 `mssh h "umount /<TAB>` keeps its line (6.50: `mssh h "/`).
 - Known (zsh): four entries still open in [limitations](docs/limitations.md) (proposed as known limitations, waiting for an answer), among them a history name beside a directory that still stops TAB before its `/`.
 - Known (zsh, deferred to 6.52): in a double-quoted command, `mssh h "wget bookmark:foo<TAB>` with a `urls` bookmark writes the command and the URL as one word (`mssh h "wget\\ http://example.com/x`), as in 6.50 ([limitations](docs/limitations.md#zsh-in-a-double-quoted-command-a-bookmark-url-goes-in-as-one-word-with-the-command)).
+- Known (zsh 5.0.2, deferred to 6.52): in a double-quoted command, a file under a directory named with `(` or `;` with a history name beside it: `/zz<TAB>` writes the history name, where 6.50 wrote the local file; `zzl<TAB>` completes the file ([limitations](docs/limitations.md#zsh-502-a-file-under-a-directory-named-with-a-parenthesis-or-a-semicolon-gets-the-history-name-first)).
 
 ## Upgrading to 6.50 from 6.49
 
