@@ -708,7 +708,9 @@ Ctrl-R or during TAB's query losing the line's first letter).
   command, inside backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46
   to 6.50; since 6.51 also for a directory TAB writes with backslashes in a double-quoted command (`mssh h "cat zzd\\&x`), where 6.50
   offered no history name and wrote the `/` at the second TAB; since 6.52 also for one named with `(`, `;` or `|` (`zzd\\(x`), in a
-  single-quoted command too, where 6.51 wrote the history name whole and closed the quote.
+  single-quoted command too, where 6.51 wrote the history name whole and closed the quote. Behind a `/` typed in the word, a directory
+  the command's completion offers gets its `/` (6.50; since 6.52 also one named with `+`, `@`, `,`, `:`, `=` or `%`: `cat zzdir/zz+<TAB>`
+  gives `zzdir/zz+dir/`).
 - Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one, so the two share `zzdir`.
   Holding the history name back fixes it, but both ways tried (6.48's copy of the command's names, 6.50's wait for the command's first
   call) wrote a wrong line or lost the history name in some completions where 6.49 did not, so each was taken out.

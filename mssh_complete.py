@@ -8579,9 +8579,10 @@ _mssh_complete_compadd() {
 			_mssh_complete_part=0
 			if [[ $_mssh_complete_rest == [^/]##/* ]]; then
 				_mssh_complete_value=${_mssh_complete_rest%%/*}
-				if [[ $_mssh_complete_value == [[:alnum:]_.-]## && -d $_mssh_complete_prefix$_mssh_complete_value ]]; then
-					# (a directory here: where the call offers it, with no descriptions to keep in step (-d), the call's own name; else the rest
-					# whole, as 6.47 put it, a second name for the directory stopping TAB before its /)
+				if [[ $_mssh_complete_value == [[:alnum:]_.,:=+@%-]## && -d $_mssh_complete_prefix$_mssh_complete_value ]]; then
+					# (a directory here, named with the characters no rule reads (as above, where the names go on as they came): where the call
+					# offers it, with no descriptions to keep in step (-d), the call's own name; else the rest whole, as 6.47 put it, a second name
+					# for the directory stopping TAB before its /)
 					if (( ! _mssh_complete_shown_at && ${_mssh_complete_in[(Ie)$_mssh_complete_value]} )); then
 						(( ${_mssh_complete_here[(Ie)$_mssh_complete_value]} )) || _mssh_complete_here+=("$_mssh_complete_value")
 						continue

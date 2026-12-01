@@ -2219,6 +2219,17 @@ def test_zsh_tab_in_a_directory_writes_no_start_a_history_name_further_down_lack
 	assert line == opener + expected, line
 
 
+@pytest.mark.parametrize('char', list('+@,:=%'))
+@pytest.mark.parametrize('opener', ['', '"'], ids=['words', 'double-quote'])
+def test_zsh_a_directory_part_named_with_a_sign_no_rule_reads_gets_its_slash_beside_a_history_name(tmp_path, char, opener):
+	# the history name's part went in as the call's own directory only for a name of letters, digits, _, . and -: zzdir/zz+dir, a second name
+	# beside the call's, stopped TAB before its / (6.50, 6.51)
+	name = 'zz{}dir'.format(char)
+	line, _ = review_line(tmp_path, 'zsh', 'mssh h {}cat zzdir/zz{}'.format(opener, char), pre='mssh() { :; }', dirs=['zzdir/' + name],
+		files=['zzdir/{}/zzlocal'.format(name)], history=['"cat zzdir/{}/zzremote"'.format(name)])
+	assert line == 'mssh h {}cat zzdir/{}/'.format(opener, name), line
+
+
 @GNU_TOOLS
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
 @pytest.mark.parametrize('command', ['su', '/bin/su', './su'])
