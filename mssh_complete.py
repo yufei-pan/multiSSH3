@@ -747,9 +747,9 @@ def _segment_start(text):
 	'''Where the last pipeline segment of a command string starts. text is the dequoted word (the remote command as mssh gets it, with the
 	remote shell's own backslashes and quotes still in it). A mark behind a backslash is part of a word, as the remote shell reads it: TAB
 	writes zz;1 as zz\\;1. Where the escaped mark is a word of its own (ssh n2 ls \\| sha1sum: ssh hands the | to a shell of its own) it
-	still starts a command. A & that ends a word, before a blank, is the shell's background operator and ends a command, as does a & right
-	behind an escaped & (cat zz\\&&systemctl); a & inside a word is part of it, as a typed a&b/ or a URL's ?a=1&b=2 always was, and in
-	>& and <& it is none. The text is walked once, a backslash taking the next character; quotes are not read.'''
+	still starts a command. An escaped & and then a & (cat zz\\&&systemctl rest) is a name ending in & and then the shell's background
+	operator, which ends a command, as 6.51 read it by its search for &&. No other & ends one: a typed a&b/ or a URL's ?a=1&b=2 is one
+	word, as the glue has always read it. The text is walked once, a backslash taking the next character; quotes are not read.'''
 	start = at = 0
 	while at < len(text):
 		if text[at] == '\\':
@@ -772,8 +772,6 @@ def _segment_start(text):
 				break
 		else:
 			at += 1
-			if text[at - 1] == '&' and text[at:at + 1].isspace() and text[at - 2:at - 1] not in ('<', '>'):
-				start = at
 	return start
 
 def parse_context(before, after, spec):

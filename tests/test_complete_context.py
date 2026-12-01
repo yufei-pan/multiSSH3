@@ -338,30 +338,21 @@ def test_a_quoted_command_s_escaped_mark_that_is_a_word_of_its_own_starts_a_comm
 @pytest.mark.parametrize('before, words, index, prefix', [
 	# an escaped & and then the background & (6.51 read the && of them as a mark, by accident; 6.52 as first built read no mark: rest was cat's argument)
 	('mssh grp "cat zz\\\\&&systemctl rest', ['systemctl', 'rest'], 1, 'cat zz\\&&systemctl '),
-	# a & that ends a word puts the command in the background, as the shell reads it: the next word is a command's name (6.50 and 6.51
-	# took zz for sleep's argument)
-	('mssh grp "sleep 9 & zz', ['zz'], 0, 'sleep 9 & '),
-	('mssh grp "sleep 9& zz', ['zz'], 0, 'sleep 9& '),
-	('mssh grp "ls |& sha1s', ['sha1s'], 0, 'ls |& '),
-	('mssh grp "a &&& b', ['b'], 0, 'a &&& '),
-	# not an operator: a redirection's &
-	('mssh grp "ls 2>&1 zz', ['ls', '2>&1', 'zz'], 2, 'ls 2>&1 '),
-	('mssh grp "ls >&2 zz', ['ls', '>&2', 'zz'], 2, 'ls >&2 '),
-	('mssh grp "ls >& f zz', ['ls', '>&', 'f', 'zz'], 3, 'ls >& f '),
-	('mssh grp "ls <&3 zz', ['ls', '<&3', 'zz'], 2, 'ls <&3 '),
-	('mssh grp "ls &>f zz', ['ls', '&>f', 'zz'], 2, 'ls &>f '),
-	('mssh grp "ls &>>f zz', ['ls', '&>>f', 'zz'], 2, 'ls &>>f '),
-	# not an operator: a & inside a word, as a typed directory a&b/ or a URL's ?a=1&b=2 always was (the glue writes a&b/ as the remote shell's
-	# word, a\&b/), one that starts a word, and one at the end of the text (the word at the cursor)
+	('mssh grp "cat zz\\\\&& systemctl rest', ['systemctl', 'rest'], 1, 'cat zz\\&& systemctl '),
+	# no other & ends a command, as in 6.51: a & inside a word (a typed directory a&b/, which the glue writes as the remote shell's word a\&b/,
+	# a URL's ?a=1&b=2), before a blank, behind a redirection's > or <, and an escaped & alone (a rule that read any lone &, or one before a
+	# blank, broke the first, and a quoted 'a & b')
 	('mssh grp "cat a&b/zz', ['cat', 'a&b/zz'], 1, 'cat '),
 	("mssh grp \"curl 'http://x/?a=1&b=2' zz", ['curl', "'http://x/?a=1&b=2'", 'zz'], 2, "curl 'http://x/?a=1&b=2' "),
-	('mssh grp "sleep 9 &zz', ['sleep', '9', '&zz'], 2, 'sleep 9 '),
-	('mssh grp "sleep 9 &', ['sleep', '9', '&'], 2, 'sleep 9 '),
-	# an escaped & is part of the word
+	("mssh grp \"echo 'a & b' zz", ['echo', "'a & b'", 'zz'], 2, "echo 'a & b' "),
+	('mssh grp "sleep 9 & zz', ['sleep', '9', '&', 'zz'], 3, 'sleep 9 & '),
+	('mssh grp "ls 2>&1 zz', ['ls', '2>&1', 'zz'], 2, 'ls 2>&1 '),
+	('mssh grp "ls >& f zz', ['ls', '>&', 'f', 'zz'], 3, 'ls >& f '),
+	('mssh grp "ls &>f zz', ['ls', '&>f', 'zz'], 2, 'ls &>f '),
 	('mssh grp "cat zz\\\\& zz', ['cat', 'zz\\&', 'zz'], 2, 'cat zz\\& '),
-], ids=['escaped-then-background', 'blanks', 'glued', 'pipe-and', 'three', 'two-gt-and', 'gt-and', 'gt-and-blank', 'lt-and', 'and-gt', 'and-gt-gt',
-	'inside-a-word', 'url', 'starts-a-word', 'at-the-end', 'escaped'])
-def test_a_quoted_command_s_ampersand_ends_a_command_where_it_ends_a_word(before, words, index, prefix):
+], ids=['escaped-then-background', 'escaped-then-background-blank', 'inside-a-word', 'url', 'quoted-blank', 'blank', 'two-gt-and', 'gt-and-blank', 'and-gt',
+	'escaped'])
+def test_a_quoted_command_s_ampersand_ends_a_command_only_behind_an_escaped_ampersand(before, words, index, prefix):
 	context = mc.parse_context(before, '', SPEC)
 	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
 
