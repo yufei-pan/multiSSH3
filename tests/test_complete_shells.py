@@ -2632,10 +2632,10 @@ def test_zsh_a_call_s_descriptions_are_what_the_list_shows(tmp_path, typed):
 def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, odd, expected):
 	# where a rule reads the names a command passes (a double quote, one name not plain), the compadd wrapper loops over them, and zsh 5.0.2
 	# appends to an array in time that grows with its length. took is the one TAB: from the key to the settled line, with neither the
-	# session's start nor the 40,000 files' creation in it. On these four rows 6.50 took 15.6 to 16.8 s (the runs of this test) and 16.6 to
-	# 23.1 s (the design's runs); with the loop's chunks of 200 they take 1.7 to 3.0 s (this test, run alone, zsh 5.0.2). The 12 s line sits
-	# between the two, so a slow machine stays under it and the loop one name at a time does not. zsh 5.3 and later take a few seconds
-	# either way. The 40,000 files go when the row ends
+	# session's start nor the 40,000 files' creation in it. On these four rows 6.50 took 15.6 to 16.8 s (this test) and 16.6 to 23.1 s (one
+	# TAB timed on its own, on a loaded machine); with the loop's chunks of 200 they take 1.7 to 3.0 s (this test, run alone, zsh 5.0.2).
+	# The 12 s line sits between the two, so a slow machine stays under it and the loop one name at a time does not. zsh 5.3 and later
+	# take a few seconds either way. The 40,000 files go when the row ends
 	if zsh_version() >= (5, 3):
 		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
 	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\th\t' + command for command in ('"zzc zzdir/zzremote"', '"make zzdir/zzremote"')])
