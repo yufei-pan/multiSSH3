@@ -2,10 +2,11 @@
 
 A draft for the user to send to zsh-workers@zsh.org (posting it is the user's own word). Found in the design pass of multiSSH3 6.51
 (its zsh completion glue keeps the words typed before the cursor of a quoted command in IPREFIX, and df's mount points then took them
-off the line), then cut down to stock zsh with no multiSSH3. Checked 2026-11-30 in Docker as a user that is not root, in `zsh -f -i`
-with `compinit`, the keys sent through a pty, on the repo's test images (Debian 13 zsh 5.9, CentOS 7 zsh 5.0.2) and on zsh built
-from the project's own git, master at fcfdef8b62c7 (2026-11-25, which reports itself as 5.9.999.3-test). **It reproduces on all
-three.** Not checked: the zsh-workers archive and the bug tracker for the same report (no search was made from here).
+off the line), then cut down to stock zsh with no multiSSH3. Checked 2026-11-30 in Docker as the user nobody (uid 65534), with no
+network: each case's lines typed into `zsh -f -i` after `compinit -u`, TAB sent through a pty, on the repo's test images (Debian 13
+zsh 5.9, CentOS 7 zsh 5.0.2) and on zsh built from the project's own git, master at fcfdef8b62c7 (2026-11-25, which reports itself as
+5.9.999.3-test). **It reproduces on all three.** Not checked: the zsh-workers archive and the bug tracker for the same report (no search
+was made from here).
 
 ---
 
@@ -36,6 +37,7 @@ Seen on zsh 5.0.2, 5.9 and master fcfdef8b62c7.
 A possible fix: pass the ignored prefix and suffix in that call, `compadd $__gopts -Q -U -i "$IPREFIX" -I "$ISUFFIX" -a matches`,
 or put IPREFIX in front of each match as `_path_files` does. Read in the source of 5.9 and master, not run: `_pids` (`-P "$IPREFIX" -S "$ISUFFIX" -U`
 since 5.1), `_urls` (`"$ipre..."`), `_dates`, `_email_addresses`, `_sep_parts` and `_perl` put IPREFIX back themselves, and `_xinput`,
-`_setxkbmap`, `_mpc`, `_todo.sh` and `_pgrep` (`pgrep -f` on 5.9 and master: `_describe ... -U`) call `compadd -U` without it.
+`_setxkbmap` (master only: 5.9's has no `-U`), `_mpc`, `_todo.sh` and `_pgrep` (`pgrep -f` on 5.9 and master: `_describe ... -U`) call
+`compadd -U` without it.
 
 Thank you for zsh.

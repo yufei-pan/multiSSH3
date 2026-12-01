@@ -836,8 +836,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### zsh: on a rare TAB the list is not drawn
 - Kind: deferred (6.52)
-- What the operator sees: in zsh, very rarely, a TAB that should list names draws no list; the line stays right, and the next TAB lists
-  them. Seen once in a whole run of the test suite; not seen in 6,680 runs of that test's rows on a loaded machine. As in 6.50.
+- What the operator sees: in zsh, very rarely, a TAB that should list names draws no list; the line stays right, and the next TAB goes
+  on as usual. Seen once in a whole run of the test suite; not seen in 6,680 runs of that test's rows on a loaded machine. As in 6.50.
 - Why: the glue asks the engine in a process substitution. When that subshell ends while zsh writes the list, its SIGCHLD interrupts
   the write, and zsh does not write it again (zsh handles SIGCHLD without SA_RESTART, and drops a terminal write that was interrupted).
   Any background job that ends at that moment does the same in stock zsh.
