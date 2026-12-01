@@ -2119,7 +2119,7 @@ def test_zsh_a_quote_opened_in_a_double_quoted_command_holding_an_expansion_gets
 	assert not event and got and remote_shell_args(' '.join(got[1:])) == remote, (line, got)
 
 
-# (strict: the run reports when 6.51 gets this fixed)
+# (strict: the run reports when 6.52 gets this fixed)
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason='limitations: "zsh: a history name beside a directory stops TAB before its `/`" (deferred, 6.51): TAB gives zzdir, not zzdir/')
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
 @pytest.mark.parametrize('typed, steps, expected', [
@@ -2216,7 +2216,7 @@ def test_zsh_a_word_su_c_splits_gets_no_default_names_whether_su_is_typed_by_its
 def test_zsh_a_history_name_in_a_directory_here_is_offered_beside_the_command_s_names_whatever_they_are(tmp_path, opener, typed, command, steps, expected):
 	# 6.48's first builds held the name back while the command's names were not known, and wrote the command's name alone where it was no
 	# directory (a git branch, an image) or a plain word spelled like the directory: the history name was never offered ("mssh h zzc zzdir ").
-	# The hold is out (limitations: "zsh: a history name beside a directory stops TAB before its `/`", deferred, 6.51; 6.50's wait for the
+	# The hold is out (limitations: "zsh: a history name beside a directory stops TAB before its `/`", deferred, 6.52; 6.50's wait for the
 	# command's first call is out too): these rows keep 6.49's lines, so that a fix of that entry that holds the name back again shows here
 	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], history=['"zzc zzdir/zzremote"'], steps=steps, pre='mssh() { :; }',
 		extra='_zzc() {{ {} }}; compdef _zzc zzc'.format(command))
@@ -2291,7 +2291,7 @@ def test_zsh_a_history_name_with_a_quote_or_a_backslash_goes_in_a_single_quoted_
 ])
 def test_zsh_tab_reaches_a_history_name_beside_a_directory_here_through_the_menu_as_in_6_47(tmp_path, opener, files, history, steps, expected):
 	# the history name stays in the list beside the local names, though TAB stops at zzdir before it (limitations: "zsh: a history name beside
-	# a directory stops TAB before its `/`", deferred, 6.51). 6.48's hold-back took it out of the list wherever another local name shared the
+	# a directory stops TAB before its `/`", deferred, 6.52). 6.48's hold-back took it out of the list wherever another local name shared the
 	# start, and TAB never reached the name two levels down
 	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h cat zzd', dirs=['zzdir'], files=files, history=[history], steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
