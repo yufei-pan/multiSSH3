@@ -744,12 +744,21 @@ class Context(object):
 _PIPELINE_MARKS = ('||', '&&', '|', ';', '$(', '`', '(')
 
 def _segment_start(text):
-	'''Where the last pipeline segment of a command string starts. A mark behind a backslash is part of a word, as the remote shell
-	reads it: TAB writes zz;1 as zz\\;1 (the text is walked once, a backslash taking the next character; quotes are not read).'''
+	'''Where the last pipeline segment of a command string starts; text is the remote command as the word holds it, dequoted once. A mark
+	behind a backslash is part of a word, as the remote shell reads it: TAB writes zz;1 as zz\\;1. Where the escaped mark is a word of its
+	own (ssh n2 ls \\| sha1sum: ssh hands the | to a shell of its own) it still starts a command. A lone & is the shell's background
+	operator and ends a command (in 2>&1, >&, <& and &> it is none). The text is walked once, a backslash taking the next character;
+	quotes are not read.'''
 	start = at = 0
 	while at < len(text):
 		if text[at] == '\\':
-			at += 2
+			end = at
+			while text[end:end + 2] in ('\\|', '\\;'):
+				end += 2
+			if end > at and (end == len(text) or text[end].isspace()) and (at == 0 or text[at - 1].isspace()):
+				start = at = end
+			else:
+				at += 2
 			continue
 		for mark in _PIPELINE_MARKS:
 			if text.startswith(mark, at):
@@ -758,6 +767,8 @@ def _segment_start(text):
 				break
 		else:
 			at += 1
+			if text[at - 1] == '&' and text[at:at + 1] != '>' and text[at - 2:at - 1] not in ('<', '>'):
+				start = at
 	return start
 
 def parse_context(before, after, spec):

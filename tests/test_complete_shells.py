@@ -3930,6 +3930,30 @@ def test_fish_a_quoted_command_s_name_holding_a_mark_gets_file_names(setup, tmp_
 	assert sorted(found) == [['ls', 'zz;1'], ['ls', 'zz;2']], found
 
 
+@pytest.mark.parametrize('shell, bash_completion', [
+	('readline', False), pytest.param('readline', True, marks=needs_bash_completion), ('ble', False),
+	pytest.param('ble', True, marks=needs_bash_completion), ('zsh', False)],
+	ids=['readline', 'readline-bash-completion', 'ble', 'ble-bash-completion', 'zsh'])
+@pytest.mark.parametrize('typed', ['mssh h "ssh n2 ls \\\\| zzlocalf', 'mssh h "ssh n2 true \\\\; zzlocalf', 'mssh h "watch ls \\\\| zzlocalf'],
+	ids=['ssh-pipe', 'ssh-semicolon', 'watch-pipe'])
+def test_a_quoted_command_after_an_escaped_mark_that_is_a_word_of_its_own_gets_command_names(tmp_path, shell, bash_completion, typed):
+	# ssh, watch and sudo hand the escaped | or ; to a shell of their own, which starts a command there: 6.50 and 6.51 completed it (a
+	# function here, as the remote host may have one), 6.52 as first built read the mark as part of a word and offered nothing
+	line, got = review_line(tmp_path, shell, typed, extra='zzlocalfn() { :; }' if shell != 'zsh' else 'zzlocalfn() { : }', bash_completion=bash_completion)
+	assert line == typed + 'n" ' or (shell == 'zsh' and line == typed + 'n'), line
+	assert got[-1] == 'zzlocalfn', got
+
+
+def test_fish_a_quoted_command_after_an_escaped_mark_that_is_a_word_of_its_own_gets_command_names(setup, tmp_path):
+	env, home = setup
+	work = tmp_path / 'work'
+	work.mkdir()
+	glue = home / 'with-function.fish'
+	glue.write_text(glue_file(home, 'fish').read_text() + '\nfunction zzlocalfn; end\n')
+	found = [remote_shell_args(text) for text, _ in fish_complete(env, glue, 'mssh h "ssh n2 ls \\\\| zzlocalf', cwd=work)]
+	assert found == [['ssh', 'n2', 'ls', '|', 'zzlocalfn']], found
+
+
 def test_bash_a_glob_gets_no_names_quoted_for_this_shell_alone(tmp_path):
 	# readline's bashdefault put in the names zz?b matches quoted for this shell alone: zz\;b, and the remote shell ran b
 	line, got = review_line(tmp_path, 'readline', 'mssh h cat zz?b', files=['zz;b'])
