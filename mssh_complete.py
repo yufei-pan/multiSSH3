@@ -7288,6 +7288,9 @@ _mssh() {
 	# (the word at the cursor of the text typed, as the remote shell splits it: _mssh_complete_add_texts)
 	local _mssh_complete_texts_last=
 	local _mssh_complete_dq_quote= _mssh_complete_dq_typed=
+	# (1 where the loop below has written mssh's names as the double quote reads them: _mssh_complete_dq does not say, a quote at an =
+	# clears it before the command's completion runs, and the compadd wrapper reads this one)
+	local -i _mssh_complete_dq_ran=0
 	# (a quote the command opened in the word at the cursor, in a double-quoted command holding an expansion: ' or ", _mssh_complete_in_word)
 	local _mssh_complete_inner=
 	# (a word of a quoted command that the command's completion splits itself, or that holds an escaped blank: 1 after the first pass, 2
@@ -7463,6 +7466,7 @@ _mssh() {
 		[[ $_mssh_complete_read == *[[:space:]] && $_mssh_complete_texts_last != *[[:space:]] ]] && _mssh_complete_texts_last=
 	fi
 	if (( _mssh_complete_dq )); then
+		_mssh_complete_dq_ran=1
 		for (( _mssh_complete_offset = 1; _mssh_complete_offset <= $#_mssh_complete_texts; _mssh_complete_offset++ )); do
 			_mssh_complete_item=$_mssh_complete_texts[_mssh_complete_offset]
 			_mssh_complete_name=
@@ -7766,6 +7770,7 @@ _mssh_complete_in_word() {
 					_mssh_complete_bang=$_mssh_complete_was_bang
 					_mssh_complete_textopts=()
 					_mssh_complete_texts=("${_mssh_complete_was_texts[@]}")
+					_mssh_complete_dq_ran=0
 				fi
 				# (a quote the command opens at the start of the word at the cursor, in a double-quoted command holding an expansion,
 				# "echo $USER 'zz: into IPREFIX, and the completion reads the text after it as the remote shell does inside it. The names go in
@@ -8042,8 +8047,6 @@ _mssh_complete_compadd() {
 	# (the names (#m) sets stay this function's: stock zsh leaves none in the shell)
 	local MATCH MBEGIN MEND
 	local -i _mssh_complete_dq=${_mssh_complete_dq:-0} _mssh_complete_ticked=${_mssh_complete_ticked:-0}
-	# (_mssh's own double-quote flag: this call can set _mssh_complete_dq for itself below, which is no loop of _mssh)
-	local -i _mssh_complete_dq_loop=$_mssh_complete_dq
 	local _mssh_complete_open=${_mssh_complete_open-}
 	# (a compset -q of the command's own, _gcc's for make CFLAGS=, _cmdstring's for sh -c, where zsh keeps the quote of a quoted command
 	# and the glue split it (_mssh_complete_qkept): QIPREFIX has grown since the split. zsh then holds two quote levels, the command's and
@@ -8331,9 +8334,9 @@ _mssh_complete_compadd() {
 	# IPREFIX before a match only where it matched (compcore.c), and in a quoted command IPREFIX holds the words typed before the cursor,
 	# and the quote where zsh keeps none: df's last call (_canonical_paths, compadd -Q -U) wrote mssh h "/" for mssh h "df /etc /. Not
 	# where the call gives -i or -I itself, nor for a filter; a call that stores (-O, -A) went on above. Nor where its words or its -P or
-	# -p value start with the text handed to the command: stock functions that put it back themselves (_pids, _urls: kill zzsl wrote
-	# kill kill 4242 with it put in twice). The text handed, not IPREFIX as it is now: a call's compset -P has grown that, and _urls takes
-	# IPREFIX once, before its compset)
+	# -p value start with the text handed to the command: stock functions that put it back themselves (_pids: kill zzsl wrote kill kill
+	# 4242; _urls: wget bookmark:foo wrote bookmark:http://..., its bookmark: put in twice). The text handed, not IPREFIX as it is now: a
+	# call's compset -P has grown that, and _urls takes IPREFIX once, before its compset)
 	if (( _mssh_complete_unmatched && ! _mssh_complete_ipre_given && ! _mssh_complete_filter )); then
 		if [[ -n ${_mssh_complete_handed-} && ${_mssh_complete_in[1]-} != "$_mssh_complete_handed"* ]]; then
 			_mssh_complete_opts+=(-i "$_mssh_complete_handed")
@@ -8543,8 +8546,8 @@ _mssh_complete_compadd() {
 		(( _mssh_complete_dq || ${_mssh_complete_qcommand:-0} )) || _mssh_complete_raw=1
 		_mssh_complete_headread=$_mssh_complete_head
 		# (inside backticks the engine's words start with the text typed read once more: _mssh; not where _mssh's double-quote loop ran: its
-		# names start with the text typed as typed, `mssh h "cat zzd\\&x/zz<TAB> beside a history name)
-		if (( _mssh_complete_ticked && ! _mssh_complete_dq_loop )); then
+		# names start with the text typed as typed, `mssh h "cat zzd\\&x/zz<TAB> and `mssh h dd if="zzd\\&x/zz<TAB> beside a history name)
+		if (( _mssh_complete_ticked && ! ${_mssh_complete_dq_ran:-0} )); then
 			local _mssh_complete_read
 			_mssh_complete_tick_read "$_mssh_complete_head"
 			_mssh_complete_headread=$_mssh_complete_read

@@ -2728,12 +2728,19 @@ def test_zsh_a_history_name_is_offered_beside_a_word_typed_with_backslashes_in_a
 		'`mssh h "echo $USER; cat zzd\\\\\\&x/zz'),
 	('`mssh h "echo $USER; cat zzd', dict(AMP_DIR, history=['"echo $USER; cat zzd\\\\&x/zzremote"']), ['/zz\t', 'r\t'],
 		'`mssh h "echo $USER; cat zzd\\\\\\&x/zzremote" '),
-], ids=['dq-zz', 'dq-letter', 'expansion-zz', 'expansion-letter'])
+	# (a quote at an =, whose lead the glue takes off the word: the loop's flag was cleared before the command's completion ran)
+	('`mssh h dd if="zzd', dict(AMP_DIR, history=['"dd if=zzd\\\\&x/zzremote"']), ['/zz\t'], '`mssh h dd if="zzd\\\\\\&x/zz'),
+	('`mssh h sort --output="zzd', dict(AMP_DIR, history=['"sort --output=zzd\\\\&x/zzremote"']), ['/zz\t'], '`mssh h sort --output="zzd\\\\\\&x/zz'),
+], ids=['dq-zz', 'dq-letter', 'expansion-zz', 'expansion-letter', 'dd-zz', 'sort-zz'])
 def test_zsh_inside_backticks_a_directory_tab_wrote_with_backslashes_gets_its_history_name_beside_the_local_one(tmp_path, typed, given, steps, expected):
 	# the names of the next TAB start with the text typed (the double quote's loop of the glue), and the head's second reading inside
-	# backticks cut them off: zzlocal alone went in, and an r after it made zzlocalr. The line without backticks stays at the start both share
-	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', steps=steps, **given)
+	# backticks cut them off: zzlocal alone went in, and an r after it made zzlocalr. The line without backticks stays at the start both
+	# share, with both names listed (after a quote at an =, `mssh h dd if="zzd<TAB>/zz<TAB> wrote zzlocal" and closed the quote)
+	terminal = []
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', steps=steps, terminal=terminal, **given)
 	assert line == expected, line
+	if expected.endswith('/zz'):
+		assert 'zzlocal' in terminal[0] and 'zzremote' in terminal[0], terminal[0]
 
 
 KILL_PS = "ps() { print -l '  PID TTY          TIME CMD' ' 4242 pts/0    00:00:00 zzsleep' ' 4311 pts/0    00:00:00 other' }"
