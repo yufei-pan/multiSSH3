@@ -34,6 +34,8 @@ The same with `_umountable` in place of `_canonical_paths` (`zzp a=/pro<TAB>` gi
 Seen on zsh 5.0.2, 5.9 and master fcfdef8b62c7.
 
 A possible fix: pass the ignored prefix and suffix in that call, `compadd $__gopts -Q -U -i "$IPREFIX" -I "$ISUFFIX" -a matches`,
-or put IPREFIX in front of each match as `_path_files` does. I have not checked other completion functions that call `compadd -U`.
+or put IPREFIX in front of each match as `_path_files` does. Read in the source of 5.9 and master, not run: `_pids` (`-P "$IPREFIX" -S "$ISUFFIX" -U`
+since 5.1), `_urls` (`"$ipre..."`), `_dates`, `_email_addresses`, `_sep_parts` and `_perl` put IPREFIX back themselves, and `_xinput`,
+`_setxkbmap`, `_mpc` and `_todo.sh` call `compadd -U` without it.
 
 Thank you for zsh.

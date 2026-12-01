@@ -667,7 +667,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
 
 ### zsh: in a quoted word holding a `/`, no history name beside a command's names that are no file names
-- Kind: deferred (6.51)
+- Kind: open: proposed as a known limitation, waiting for the user's answer (6.51's design found no route without new trades)
 - What the operator sees: in zsh, in a quoted command whose word at the cursor holds a `/`, and in a double-quoted word holding an
   expansion or after a quote at an `=` with a `/` in the word, when the command's completion offers names that are no file names,
   mssh's history names are not offered beside them: with a completion offering `feature/a` and `feature/b` (a command's branches, say) and
@@ -679,10 +679,11 @@ Ctrl-R or during TAB's query losing the line's first letter).
   calls with other matchers or prefixes do not pair: a history name goes in right whole and first with no matcher, or in the command's own
   file call. Whole and first in a word holding a directory, zsh cut the line back; in a call of their own after the command's names, `ps` and
   `rsync` lost the quote and `df` the typed words (6.48).
-- Revisit when: 6.51, with [the entry on a directory's `/`](#zsh-a-history-name-beside-a-directory-stops-tab-before-its-): such a word
-  waits and goes in whole from `_mssh`, after the command's calls. A wait inside the calls, tried in 6.50, lost the closing quote in
-  `'zzc feature/zz<TAB>` and `"zzc zzdi<TAB>`, and is out again.
-- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the word at the cursor and moved to 6.51 on 2026-11-28.
+- Revisit when: zsh pairs calls with different matchers, or an operator asks, with [the entry on a directory's `/`](#zsh-a-history-name-beside-a-directory-stops-tab-before-its-).
+  The word added after the command's calls takes the typed `/` off the line where a call's matcher is anchored at `/` (30 of 260 rows on zsh
+  5.0.2, 6 of 36 on 5.9 with some options); a wait inside the calls, tried in 6.50, lost the closing quote in `'zzc feature/zz<TAB>` and
+  `"zzc zzdi<TAB>`, and is out again.
+- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the word at the cursor and moved to 6.51 on 2026-11-28; no route without new trades found in 6.51's design, 2026-11-30.
 
 ### zsh: no history name beside a directory a command gives with an option's text after a quote at the `=`
 - Kind: known limitation
@@ -699,20 +700,20 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: chief's decision, 2026-11-30 (C302).
 
 ### zsh: a history name beside a directory stops TAB before its `/`
-- Kind: deferred (6.51)
+- Kind: open: proposed as a known limitation, waiting for the user's answer (6.51's design found no route without new trades)
 - What the operator sees: in zsh, with a directory `zzdir` here and `mssh h "cat zzdir/zzremote"` in history, `mssh h cat zzd<TAB>` gives
   `zzdir`, without the `/` the directory alone gets (`zzdir/`), and `zz<TAB>` after it finds nothing: type the `/` first. In a quoted
   command, inside backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46
-  to 6.49; since 6.51 also for a directory TAB writes with backslashes in a double-quoted command (`mssh h "cat zzd\\&x`), where 6.50
+  to 6.50; since 6.51 also for a directory TAB writes with backslashes in a double-quoted command (`mssh h "cat zzd\\&x`), where 6.50
   offered no history name and wrote the `/` at the second TAB.
 - Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one, so the two share `zzdir`.
   Holding the history name back fixes it, but both ways tried (6.48's copy of the command's names, 6.50's wait for the command's first
   call) wrote a wrong line or lost the history name in some completions where 6.49 did not, so each was taken out.
-- Revisit when: 6.51, design first: (a) no wait inside a command's call: the word waits in `_mssh`, a file call that offers its directory
-  takes it as that directory, and the other words go in from `_mssh` after the calls, once. The history name then comes after the command's
-  names in the menu (TAB TAB would pick a command's name), where 6.49 lists it first: a change to settle first. (b) Where the glue looks for
-  a directory of the history name here, it reads the name as written for the line, not only a plain name (letters, digits, `_`, `.`, `-`).
-- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-29.
+- Revisit when: zsh pairs calls with different matchers, or an operator asks. 6.51's design found no wait that is not worse: one after
+  the command's calls takes the opening quote off a quoted command where a completion's calls carry matchers (160 of 384 rows on zsh 5.0.2,
+  80 on 5.9 under some options), and typed as words it costs the history name a TAB, a `zzdir ` with a blank where a completion gives the
+  name as a file and as a word, or a wider put-back of zsh's insert before 5.3.
+- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-29; no route without new trades found in 6.51's design, 2026-11-30.
 
 ### zsh: TAB inside a command substitution expands a bare `!b` from history
 - Kind: known limitation
@@ -768,28 +769,29 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: 2026-11-25, chief's decision C247 (not the user's words).
 
 ### zsh: the start two names share, written for a double quote, can end inside an escape
-- Kind: deferred (6.51)
+- Kind: open: proposed as a known limitation, waiting for the user's answer (6.51's design found no route without new trades)
 - What the operator sees: in zsh, in a double-quoted command, two names whose written words share a start that ends inside an escape go in
   to that start: with files `zz$x` and `zz&y`, `mssh h "echo $USER zz<TAB>` and `mssh h "cat zz<TAB>` give `zz\\`, the remote shell's
   `zz\`. The `&` typed next and a TAB complete `zz\\&y`, but a `$x` typed next is read by this shell as its variable. As in 6.46.
 - Why: zsh takes the start the words share as they are written (`-Q`), `zz\\\$x` and `zz\\&y`, not as the names they stand for. Writing
   nothing there (tried in 6.50) leaves `zz`, and the `&` typed next then ends the remote shell's word: TAB after it offers
   nothing, where it now completes `zz\\&y`.
-- Revisit when: 6.51: insert the written form of the start the names share (`zz`), and read a character typed after it that the remote
-  shell reads otherwise (`&`, `$`) as part of the name, so that TAB after it completes.
-- Noted: 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
+- Revisit when: an operator hits it with real names. A completion function cannot shorten what zsh inserts, only stop it, and stopping it
+  leaves `zz`, after which a typed `&` ends the remote word.
+- Noted: 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28; no route without new trades found in 6.51's design, 2026-11-30.
 
 ### zsh before 5.3: TAB in a quoted command whose completion mixes matchers takes the quote off the line
-- Kind: deferred (6.51)
+- Kind: open: proposed as a known limitation, waiting for the user's answer (6.51's design found no route without new trades)
 - What the operator sees: in zsh before 5.3 (5.0.2 on EL7), in a quoted command whose completion adds names with a matcher and then
   without one, TAB takes the opening quote off the line, as in 6.49 and as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives
   `mssh h zzc /etc --col`, the second TAB leaves it, the third gives `--color` and the fourth `--colother` (with zsh's default options).
   zsh 5.3 and later keep the quote (6.50).
 - Why: zsh before 5.3 starts no menu by itself at the TAB after one that wrote nothing, so the check that keeps the quote on 5.3 and later
   (`_mssh_complete_keep_head`) is off there: kept, the line stayed as typed TAB after TAB.
-- Revisit when: 6.51: before zsh 5.3, a TAB that finds the list of the same line still valid (`compstate[old_list]`) starts the menu
-  itself; with `_oldlist` among the completers a first try of it lost the quote one TAB later than 6.49, which is to settle first.
-- Noted: 2026-11-29.
+- Revisit when: an operator on zsh before 5.3 asks. A TAB that finds the list of the same line still valid (`compstate[old_list]`) could
+  start the menu itself, but with `_oldlist` among the completers a first try lost the quote one TAB later than 6.49, and it adds a
+  second, version-gated path to the check that keeps the quote.
+- Noted: 2026-11-29; no route without new trades found in 6.51's design, 2026-11-30.
 
 ### zsh: with `auto_list` off, `bash_auto_list` or `glob_complete`, TAB in a quoted command whose completion mixes matchers takes the quote off
 - Kind: known limitation
