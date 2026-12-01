@@ -853,7 +853,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   zsh 5.0.2 where the name under the directory is a directory. The same for a directory named with `;` or `|`. This is `/zz<TAB>` only;
   a second TAB in its place writes the history name on zsh 5.9, 5.5.1 and 5.0.2: [the entry below](#zsh-in-a-double-quoted-command-the-second-tab-after-a-directory-named-with-a-parenthesis-a-semicolon-or-a-pipe-writes-the-history-name).
 - Why: mssh's engine takes the `(`, `;` or `|` behind the backslash for the start of a new command ([the approved entry on such names](#a-name-holding---or--in-a-quoted-command-cannot-be-continued)),
-  so zsh completes the word as a command's name. zsh 5.9 and 5.5.1 still offer the local file there; zsh 5.0.2 offers no local name,
+  so zsh completes the word as a command's name. zsh 5.9 and 5.5.1 still offer the local file there; zsh 5.0.2 offers no local file,
   and the history name, which 6.51 offers there, goes in alone.
 - Revisit when: 6.52: the engine takes a mark behind a backslash as part of the name, so the word is completed as a file name and
   both names are listed.
