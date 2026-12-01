@@ -7288,8 +7288,8 @@ _mssh() {
 	# (the word at the cursor of the text typed, as the remote shell splits it: _mssh_complete_add_texts)
 	local _mssh_complete_texts_last=
 	local _mssh_complete_dq_quote= _mssh_complete_dq_typed=
-	# (1 where the loop below has written mssh's names as the double quote reads them: _mssh_complete_dq does not say, a quote at an =
-	# clears it before the command's completion runs, and the compadd wrapper reads this one)
+	# (1 where the loop below has written mssh's names for the double quote, the text typed in front as typed: _mssh_complete_dq does not
+	# say, a quote at an = clears it before the command's completion runs, and the compadd wrapper reads this one)
 	local -i _mssh_complete_dq_ran=0
 	# (a quote the command opened in the word at the cursor, in a double-quoted command holding an expansion: ' or ", _mssh_complete_in_word)
 	local _mssh_complete_inner=
@@ -8335,8 +8335,9 @@ _mssh_complete_compadd() {
 	# and the quote where zsh keeps none: df's last call (_canonical_paths, compadd -Q -U) wrote mssh h "/" for mssh h "df /etc /. Not
 	# where the call gives -i or -I itself, nor for a filter; a call that stores (-O, -A) went on above. Nor where its words or its -P or
 	# -p value start with the text handed to the command: stock functions that put it back themselves (_pids: kill zzsl wrote kill kill
-	# 4242; _urls: wget bookmark:foo wrote bookmark:http://..., its bookmark: put in twice). The text handed, not IPREFIX as it is now: a
-	# call's compset -P has grown that, and _urls takes IPREFIX once, before its compset)
+	# 4242; _urls: wget bookmark:foo wrote wget bookmark:http://... as words, and in a double quote wget bookmark:wget\\ http://..., wget
+	# twice). The text handed, not IPREFIX as it is now: a call's compset -P has grown that, and _urls takes IPREFIX once, before its
+	# compset)
 	if (( _mssh_complete_unmatched && ! _mssh_complete_ipre_given && ! _mssh_complete_filter )); then
 		if [[ -n ${_mssh_complete_handed-} && ${_mssh_complete_in[1]-} != "$_mssh_complete_handed"* ]]; then
 			_mssh_complete_opts+=(-i "$_mssh_complete_handed")
