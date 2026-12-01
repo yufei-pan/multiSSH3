@@ -8341,13 +8341,15 @@ _mssh_complete_compadd() {
 	# (a call with -U, whose words replace the word on the line unmatched, gets the text typed before that word back in front: zsh puts
 	# IPREFIX before a match only where it matched (compcore.c), and in a quoted command IPREFIX holds the words typed before the cursor,
 	# and the quote where zsh keeps none: df's last call (_canonical_paths, compadd -Q -U) wrote mssh h "/" for mssh h "df /etc /. Not
-	# where the call gives -i or -I itself, nor for a filter; a call that stores (-O, -A) went on above. Nor where its words or its -P or
-	# -p value start with the text handed to the command: stock functions that put it back themselves (_pids: kill zzsl wrote kill kill
-	# 4242; _urls: wget bookmark:foo wrote wget bookmark:http://... as words, and in a double quote wget bookmark:wget\\ http://..., wget
-	# twice). The text handed, not IPREFIX as it is now: a call's compset -P has grown that, and _urls takes IPREFIX once, before its
-	# compset)
+	# where the call gives -i or -I itself, nor for a filter; a call that stores (-O, -A) went on above. Nor where its -P or -p value starts
+	# with the text handed to the command: stock functions that put it back themselves (_pids: kill zzsl wrote kill kill 4242). Words that
+	# start with that text (_urls' bookmarks: wget bookmark:foo wrote wget bookmark:http://... as words, and in a double quote wget
+	# bookmark:wget\\ http://..., wget twice) go in less it, the text with -i as for every other call: in a double quote the words were one
+	# word of the quote, wget\\ http://.... The text handed, not IPREFIX as it is now: a call's compset -P has grown that, and _urls takes
+	# IPREFIX once, before its compset)
 	if (( _mssh_complete_unmatched && ! _mssh_complete_ipre_given && ! _mssh_complete_filter )); then
-		if [[ -n ${_mssh_complete_handed-} && ${_mssh_complete_in[1]-} != "$_mssh_complete_handed"* ]]; then
+		if [[ -n ${_mssh_complete_handed-} ]]; then
+			[[ ${_mssh_complete_in[1]-} == "$_mssh_complete_handed"* ]] && _mssh_complete_in=("${(@)_mssh_complete_in#"$_mssh_complete_handed"}")
 			_mssh_complete_opts+=(-i "$_mssh_complete_handed")
 			_mssh_complete_bare+=(-i "$_mssh_complete_handed")
 		fi

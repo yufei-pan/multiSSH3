@@ -2860,24 +2860,29 @@ def test_zsh_a_call_that_puts_the_words_typed_back_itself_gets_them_once(tmp_pat
 		assert line == expected, line
 
 
-@pytest.mark.parametrize('typed, expected', [
-	('mssh h wget bookmark:foo', 'mssh h wget http://example.com/x '),
-	("mssh h 'wget bookmark:foo", "mssh h 'wget http://example.com/x"),
-	# (in a double quote the line is 6.50's, wget and the URL one word (wget\\ http://...), the entry in limitations: "zsh: in a double-quoted
-	# command, a bookmark URL goes in as one word with the command"; the words go in once, and no bookmark: is put back)
-	('mssh h "wget bookmark:foo', None),
-], ids=['words', 'single-quote', 'double-quote'])
-def test_zsh_a_call_whose_words_start_with_the_words_typed_gets_them_once(tmp_path, typed, expected):
+@pytest.mark.parametrize('typed, expected, remote', [
+	('mssh h wget bookmark:foo', 'mssh h wget http://example.com/x ', ['wget', 'http://example.com/x']),
+	("mssh h 'wget bookmark:foo", "mssh h 'wget http://example.com/x", ['wget', 'http://example.com/x']),
+	# (in a double quote the command and the URL went in as one word, wget\\ http://..., which the remote shell runs as a command of that
+	# name (6.50, 6.51): the words go in less the text handed, which goes in with -i)
+	('mssh h "wget bookmark:foo', 'mssh h "wget http://example.com/x', ['wget', 'http://example.com/x']),
+	('mssh h "curl bookmark:foo', 'mssh h "curl http://example.com/x', ['curl', 'http://example.com/x']),
+	('mssh h "sudo wget bookmark:foo', 'mssh h "sudo wget http://example.com/x', ['sudo', 'wget', 'http://example.com/x']),
+	('$(mssh h "wget bookmark:foo', '$(mssh h "wget http://example.com/x', None),
+	('`mssh h "wget bookmark:foo', '`mssh h "wget http://example.com/x', None),
+	# (with an expansion typed first the whole line went in as one escaped word)
+	('mssh h "echo $USER; wget bookmark:foo', 'mssh h "echo $USER; wget http://example.com/x" ', None),
+], ids=['words', 'single-quote', 'double-quote', 'curl', 'sudo', 'dollar-paren', 'backtick', 'expansion'])
+def test_zsh_a_call_whose_words_start_with_the_words_typed_gets_them_once(tmp_path, typed, expected, remote):
 	# _urls puts the text typed before the word in front of a bookmark's URL itself (compadd -U - "$ipre..."; in a double quote that is wget),
 	# and the glue's -i "$IPREFIX" added it again (6.51's first build): in a double quote mssh h "wget bookmark:wget\\ http://example.com/x
 	# (wget twice), and as words mssh h wget bookmark:http://example.com/x (the bookmark: that _urls moved into IPREFIX, added back)
 	setup = ("mkdir -p $HOME/zzurls/bookmark; print -r -- http://example.com/x > $HOME/zzurls/bookmark/foo; "
 		"zstyle ':completion:*' urls $HOME/zzurls")
-	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', extra=setup)
-	if expected is None:
-		assert line.count('wget') == 1 and 'bookmark:' not in line and 'http://example.com/x' in line, line
-	else:
-		assert line == expected, line
+	line, got = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', extra=setup)
+	assert line == expected, line
+	if remote is not None:
+		assert got == remote, got
 
 
 # typed, what review_line gets, then the line after TAB (or after the keys of steps)
