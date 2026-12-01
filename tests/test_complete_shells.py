@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -928,6 +929,59 @@ def review_line(tmp_path, shell, typed, files=(), extra='', dirs=(), home_files=
 	return line, output.stdout.decode('utf-8', 'surrogateescape').split('\0')[:-1] if output else None
 
 
+class ZshListNotDrawn(UserWarning):
+	'''A row run once more where zsh drew no list and the line was right (zsh_drawn).'''
+
+
+def zsh_drawn(run, listed, expected=None):
+	'''run(again) -> (line, remote words, what zsh wrote to the terminal), again False for the first run: its result, or, where the line is
+	right (expected: the line, a tuple of lines, or None for any) and a name of listed is missing from that text, the result of one more
+	run (again True), with a ZshListNotDrawn warning. zsh draws its list in one terminal write and drops it when a signal cuts it (its
+	SIGCHLD handler has no SA_RESTART): the SIGCHLD of the glue's query subshell, or of any background job, now and then lands there. The
+	line stays right and the next TAB goes on (limitations: "zsh: on a rare TAB the list is not drawn"). A list missing again fails the row.'''
+	result = run(False)
+	right = expected is None or result[0] in (expected if isinstance(expected, tuple) else (expected,))
+	missing = [name for name in listed if name not in result[2]]
+	if right and missing:
+		warnings.warn(ZshListNotDrawn('zsh drew no list ({} missing; a signal cut its terminal write, limitations: "zsh: on a rare TAB the '
+			'list is not drawn"): the row runs once more'.format(', '.join(missing[:3]))))
+		result = run(True)
+	return result
+
+
+def zsh_listed(tmp_path, typed, listed, expected=None, **given):
+	'''review_line in zsh with what it wrote to the terminal, through zsh_drawn: (line, remote words, that text). The first run is in
+	tmp_path, one more in tmp_path / 'again'.'''
+	def run(again):
+		where = tmp_path / 'again' if again else tmp_path
+		where.mkdir(exist_ok=True)
+		terminal = []
+		line, got = review_line(where, 'zsh', typed, terminal=terminal, **given)
+		return line, got, terminal[0]
+	return zsh_drawn(run, listed, expected)
+
+
+@pytest.mark.parametrize('first, ran, rerun', [
+	# (no list drawn and the line right: once more, with a warning)
+	(('mssh h "cat zz', None, '\r\nmssh h "cat zz'), ('mssh h "cat zz', None, 'zzlocal  zzremote'), True),
+	# (a wrong line, or the list drawn: no second run)
+	(('mssh h "cat zzlocal', None, '\r\n'), None, False),
+	(('mssh h "cat zz', None, 'zzlocal  zzremote'), None, False),
+], ids=['no-list', 'wrong-line', 'listed'])
+def test_a_zsh_row_runs_once_more_where_zsh_drew_no_list(first, ran, rerun):
+	runs = []
+	def run(again):
+		runs.append(again)
+		return ran if again else first
+	if rerun:
+		with pytest.warns(ZshListNotDrawn, match='rare TAB'):
+			result = zsh_drawn(run, ['zzlocal', 'zzremote'], 'mssh h "cat zz')
+	else:
+		result = zsh_drawn(run, ['zzlocal', 'zzremote'], 'mssh h "cat zz')
+	assert runs == ([False, True] if rerun else [False])
+	assert result == (ran if rerun else first)
+
+
 @pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
 @pytest.mark.parametrize('name, typed', [('zzs$v', 'zzs'), ('Outer$Inner.class', 'Out'), ('zzc`x', 'zzc')])
 def test_a_local_file_name_holding_a_dollar_or_a_backtick_reaches_the_remote_shell_as_it_is_named(tmp_path, shell, name, typed):
@@ -1617,21 +1671,25 @@ def test_zsh_inside_backticks_a_history_name_keeps_the_expansion_typed(tmp_path)
 @pytest.mark.parametrize('names, tabs', [(('zzgood2', 'zzgood1', 'zzgoodamp\\\\&b'), 2), (('zzgood', 'zzhgood', 'zzamp\\\\&b'), 1)], ids=['second-tab', 'first-tab'])
 def test_zsh_inside_backticks_the_list_shows_the_names_it_offers(tmp_path, names, tabs):
 	# (every name is listed, as in $( ): 6.45 left a name that needs quoting out of the words and the list)
-	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\th\t"cat {}"'.format(name) for name in names])
-	build_index(env)
-	session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }')
-	try:
-		session.send('`mssh h cat zz')
-		session.wait_idle(40)
-		for _ in range(tabs):
-			start = len(session.output)
-			session.send('\t')
+	def run(again):
+		where = tmp_path / 'again' if again else tmp_path
+		where.mkdir(exist_ok=True)
+		env, home = make_home(where, ['1790000000\t/x/multiSSH3.py\t-su\th\t"cat {}"'.format(name) for name in names])
+		build_index(env)
+		session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }')
+		try:
+			session.send('`mssh h cat zz')
 			session.wait_idle(40)
-		session.read_for(0.5)
-		shown = session.output[start:].decode('utf-8', 'replace')
-		assert 'zzgood' in shown and 'amp' in shown, shown
-	finally:
-		session.close()
+			for _ in range(tabs):
+				start = len(session.output)
+				session.send('\t')
+				session.wait_idle(40)
+			session.read_for(0.5)
+			return None, None, session.output[start:].decode('utf-8', 'replace')
+		finally:
+			session.close()
+	shown = zsh_drawn(run, ['zzgood', 'amp'])[2]
+	assert 'zzgood' in shown and 'amp' in shown, shown
 
 
 def test_zsh_inside_backticks_counts_the_backticks_before_the_cursor(tmp_path):
@@ -2424,11 +2482,10 @@ def test_zsh_tab_in_a_quoted_command_keeps_the_words_typed_and_the_quote(tmp_pat
 	first, second = (typed, picked) if new or not before else before
 	if not extra and zsh_version() <= (5, 0):
 		second = typed
-	terminal = []
-	line, _ = review_line(tmp_path, 'zsh', opener + typed, extra=extra, pre='mssh() { :; }', terminal=terminal)
+	line, _, shown = zsh_listed(tmp_path, opener + typed, [listed] if listed and new else [], opener + first, extra=extra, pre='mssh() { :; }')
 	assert line == opener + first, line
 	if listed and new:
-		assert listed in terminal[0], terminal[0]
+		assert listed in shown, shown
 	if picked:
 		(tmp_path / 'next').mkdir()
 		line, _ = review_line(tmp_path / 'next', 'zsh', opener + typed, extra=extra, pre='mssh() { :; }', steps=['\t'])
@@ -2617,10 +2674,9 @@ def test_zsh_a_ctrl_c_during_a_quoted_command_s_tab_leaves_the_next_tab_alone(tm
 def test_zsh_a_call_s_descriptions_are_what_the_list_shows(tmp_path, typed):
 	# a call that passes its names with descriptions (compadd -d) gets them in the list. Where no rule reads the names (a command typed as
 	# words or after compset -q), they go on as they came (zsh 5.0.2 takes seconds to loop over 40,000), and the descriptions go with them
-	terminal = []
-	review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', terminal=terminal,
-		extra="_zzc() { local -a descs; descs=('alpha one' 'beta two'); compadd -d descs -- zza zzb }; compdef _zzc zzc")
-	assert 'alpha one' in terminal[0] and 'beta two' in terminal[0], terminal[0]
+	shown = zsh_listed(tmp_path, typed, ['alpha one', 'beta two'], pre='mssh() { :; }',
+		extra="_zzc() { local -a descs; descs=('alpha one' 'beta two'); compadd -d descs -- zza zzb }; compdef _zzc zzc")[2]
+	assert 'alpha one' in shown and 'beta two' in shown, shown
 
 
 @pytest.mark.parametrize('typed, odd, expected', [
@@ -2669,10 +2725,10 @@ def test_zsh_every_name_of_a_long_list_reaches_the_list(tmp_path, count, typed):
 	descriptions = ' '.join('zzs{}-desc'.format(number) for number in numbers)
 	extra = ("LISTMAX=100000; _zzc() {{ local -a descs; descs=({} 'odd one'); compadd -d descs -- {} 'zzw odd'; compadd -f -- zz[pad]* }}; "
 		"compdef _zzc zzc").format(descriptions, words)
-	terminal = []
-	review_line(tmp_path, 'zsh', typed, files=['zzp' + number for number in numbers] + ['zza&q' + number for number in numbers] + ['zzp odd'],
-		dirs=['zzd&r' + number for number in numbers], extra=extra, pre='mssh() { :; }', terminal=terminal)
-	missing = [mark + number for number in numbers for mark in 'pqrs' if mark + number not in terminal[0]]
+	names = [mark + number for number in numbers for mark in 'pqrs']
+	shown = zsh_listed(tmp_path, typed, names, files=['zzp' + number for number in numbers] + ['zza&q' + number for number in numbers] + ['zzp odd'],
+		dirs=['zzd&r' + number for number in numbers], extra=extra, pre='mssh() { :; }')[2]
+	missing = [name for name in names if name not in shown]
 	assert not missing, missing
 
 
@@ -2743,11 +2799,10 @@ def test_zsh_inside_backticks_a_directory_tab_wrote_with_backslashes_gets_its_hi
 	# the names of the next TAB start with the text typed (the double quote's loop of the glue), and the head's second reading inside
 	# backticks cut them off: zzlocal alone went in, and an r after it made zzlocalr. The line without backticks stays at the start both
 	# share, with both names listed (after a quote at an =, `mssh h dd if="zzd<TAB>/zz<TAB> wrote zzlocal" and closed the quote)
-	terminal = []
-	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', steps=steps, terminal=terminal, **given)
+	listed = ['zzlocal', 'zzremote'] if expected.endswith('/zz') else []
+	line, _, shown = zsh_listed(tmp_path, typed, listed, expected, pre='mssh() { :; }', steps=steps, **given)
 	assert line == expected, line
-	if expected.endswith('/zz'):
-		assert 'zzlocal' in terminal[0] and 'zzremote' in terminal[0], terminal[0]
+	assert not [name for name in listed if name not in shown], shown
 
 
 KILL_PS = "ps() { print -l '  PID TTY          TIME CMD' ' 4242 pts/0    00:00:00 zzsleep' ' 4311 pts/0    00:00:00 other' }"

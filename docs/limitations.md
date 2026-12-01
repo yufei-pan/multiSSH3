@@ -835,15 +835,17 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-30.
 
 ### zsh: on a rare TAB the list is not drawn
-- Kind: deferred (6.52)
+- Kind: open: proposed as a known limitation, waiting for the user's answer (6.52's design found that a wait narrows the race and does not close it)
 - What the operator sees: in zsh, very rarely, a TAB that should list names draws no list; the line stays right, and the next TAB goes
-  on as usual. Seen once in a whole run of the test suite; not seen in 6,680 runs of that test's rows on a loaded machine. As in 6.50.
+  on as usual. Seen once in a whole run of the test suite; not seen in 6,680 runs of that test's rows on a loaded machine. As in 6.50,
+  and as stock zsh does when any background job ends while it draws.
 - Why: the glue asks the engine in a process substitution. When that subshell ends while zsh writes the list, its SIGCHLD interrupts
   the write, and zsh does not write it again (zsh handles SIGCHLD without SA_RESTART, and drops a terminal write that was interrupted).
-  Any background job that ends at that moment does the same in stock zsh.
-- Revisit when: 6.52: the glue waits for the query's subshell before it returns, if that costs a TAB little (measured first); otherwise
-  the test runs such a row once more and names the race.
-- Noted: 2026-11-30.
+  zsh cannot wait for that subshell (`$!` stays 0 for it). Reading the answer to the pipe's end costs every TAB 4 to 7 ms (at a load
+  average of 20 to 143; about 2.3 ms in a short quiet sample) and only moves the query's signal away from the draw: mssh's grey-text
+  queries and any other child still end at their own times. The tests run such a row once more, with a warning that names this race.
+- Revisit when: an operator reports it, or zsh writes a terminal write again that a signal cut.
+- Noted: 2026-11-30; the wait measured by 6.52's design, 2026-12-01.
 
 ### zsh 5.0.2: a file under a directory named with a parenthesis, a semicolon or a pipe gets the history name first
 - Kind: deferred (6.52)
