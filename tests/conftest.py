@@ -57,6 +57,19 @@ def pytest_configure(config):
 		raise pytest.UsageError("the tests expect mssh's built-in defaults, but {} changes them: "
 			"move it aside while the tests run".format(" and ".join(found)))
 
+
+def pytest_terminal_summary(terminalreporter):
+	# a test that passed only on a helper's rerun (test_complete_shells.py, zsh_drawn: its ZshListNotDrawn warning) gets a RERUN line, as
+	# tests/shells/run_matrix.sh prints one for each test that passed only on its own rerun: CI turns every RERUN line into an annotation
+	# (.github/rerun-warnings.sh). The warnings reach this process from xdist's workers too
+	tests = []
+	for report in terminalreporter.stats.get("warnings", ()):
+		if "ZshListNotDrawn" in report.message and report.nodeid not in tests:
+			tests.append(report.nodeid)
+	for test in tests:
+		terminalreporter.write_line("RERUN " + test)
+
+
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 MULTISSH3_PY = PACKAGE_ROOT / "multiSSH3.py"
 

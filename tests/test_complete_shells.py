@@ -874,7 +874,7 @@ REMOTE_HOME = '/zzremote-home'
 
 
 def review_line(tmp_path, shell, typed, files=(), extra='', dirs=(), home_files=(), home_dirs=(), steps=(), executables=(),
-		bash_completion=False, engine=ENGINE, history=(), keys='\t', pre='', terminal=None, environment=None):
+		bash_completion=False, engine=ENGINE, history=(), keys='\t', pre='', terminal=None, environment=None, read_remote=True):
 	"""The line after TAB at the end of typed (then the keys of each of steps, the last one's line), and the words the remote
 	shell gets for it (the line read by this shell, its open quote closed, then mssh's command read by sh with HOME at
 	REMOTE_HOME, as a remote shell has its own), in a new session of shell (readline: bash, ble, zsh; bash and ble.sh with
@@ -882,7 +882,8 @@ def review_line(tmp_path, shell, typed, files=(), extra='', dirs=(), home_files=
 	zzhplain, home_files and home_dirs; extra runs after the glue; engine: the glue's engine command; history: commands of
 	mssh's history (for the host h; one holding a tab is a line of the history file); keys: the key pressed after typed (TAB); pre runs before the glue;
 	terminal: a list that gets what the shell wrote to the terminal from the first key on (an error printed over the prompt shows only there);
-	environment: variables the session's shell gets besides the test's own."""
+	environment: variables the session's shell gets besides the test's own; read_remote: whether the remote words are read (False for a line whose
+	remote command has a command of its own that sh would run: the words come back None)."""
 	# (a history entry holding a tab is a whole line of the history file)
 	env, home = make_home(tmp_path, [command if '\t' in command else '1790000000\t/x/multiSSH3.py\t-su\th\t' + command for command in history])
 	build_index(env)
@@ -925,26 +926,32 @@ def review_line(tmp_path, shell, typed, files=(), extra='', dirs=(), home_files=
 		session.close()
 	local = local_words('zsh' if shell == 'zsh' else 'bash', line, home) if line else None
 	output = subprocess.run(['sh', '-c', SH_READ_WORDS, 'sh', ' '.join(local[2:])],
-		stdout=subprocess.PIPE, timeout=30, env=line_env(HOME=REMOTE_HOME), cwd='/') if local else None
+		stdout=subprocess.PIPE, timeout=30, env=line_env(HOME=REMOTE_HOME), cwd='/') if local and read_remote else None
 	return line, output.stdout.decode('utf-8', 'surrogateescape').split('\0')[:-1] if output else None
 
 
 class ZshListNotDrawn(UserWarning):
-	'''A row run once more where zsh drew no list and the line was right (zsh_drawn).'''
+	'''A row run once more where a listed name was missing from what zsh wrote and the line was right (zsh_drawn). tests/conftest.py
+	prints a RERUN line for each test that raised it, which CI turns into a warning annotation of its own.'''
 
 
 def zsh_drawn(run, listed, expected=None):
-	'''run(again) -> (line, remote words, what zsh wrote to the terminal), again False for the first run: its result, or, where the line is
-	right (expected: the line, a tuple of lines, or None for any) and a name of listed is missing from that text, the result of one more
-	run (again True), with a ZshListNotDrawn warning. zsh draws its list in one terminal write and drops it when a signal cuts it (its
-	SIGCHLD handler has no SA_RESTART): the SIGCHLD of the glue's query subshell, or of any background job, now and then lands there. The
-	line stays right and the next TAB goes on (limitations: "zsh: on a rare TAB the list is not drawn"). A list missing again fails the row.'''
+	'''run(again) -> (line, remote words, what zsh wrote to the terminal), again False for the first run: its result, or, where a name of
+	listed is missing from that text and the line is right (expected: the line, a tuple of lines, or None for any line: then only the
+	names are checked), the result of one more run (again True), with a ZshListNotDrawn warning. A name still missing fails the row.
+	Measured, under strace: a short list leaves zsh in one 59-byte write; with a SIGCHLD sent every 0.1 ms that write was cut (ERESTARTSYS)
+	and not repeated in 4 of 100 runs; the SIGCHLD of the glue's query subshell comes a median 6 ms before that write, in 2 of 50 runs
+	at or after it. From zsh's source: its SIGCHLD handler has no SA_RESTART. Inferred, never reproduced: that the one loss seen in a
+	whole suite run was that signal landing in the write, and that a cut can drop part of a long list (how many writes the long-list
+	row's list takes was not counted). The line stays right and the next TAB goes on (limitations, open entry "zsh: on a rare TAB the
+	list is not drawn").'''
 	result = run(False)
 	right = expected is None or result[0] in (expected if isinstance(expected, tuple) else (expected,))
 	missing = [name for name in listed if name not in result[2]]
 	if right and missing:
-		warnings.warn(ZshListNotDrawn('zsh drew no list ({} missing; a signal cut its terminal write, limitations: "zsh: on a rare TAB the '
-			'list is not drawn"): the row runs once more'.format(', '.join(missing[:3]))))
+		warnings.warn(ZshListNotDrawn('a listed name was missing from what zsh wrote ({}{}): probably a signal cut its list (inferred, not '
+			'measured for this run; limitations: "zsh: on a rare TAB the list is not drawn"): the row runs once more'.format(
+			', '.join(missing[:3]), ' and more' if len(missing) > 3 else '')))
 		result = run(True)
 	return result
 
@@ -962,24 +969,49 @@ def zsh_listed(tmp_path, typed, listed, expected=None, **given):
 
 
 @pytest.mark.parametrize('first, ran, rerun', [
-	# (no list drawn and the line right: once more, with a warning)
+	# (a listed name missing and the line right: once more, with a warning that says so; no list at all, or part of one)
 	(('mssh h "cat zz', None, '\r\nmssh h "cat zz'), ('mssh h "cat zz', None, 'zzlocal  zzremote'), True),
-	# (a wrong line, or the list drawn: no second run)
+	(('mssh h "cat zz', None, 'zzlocal'), ('mssh h "cat zz', None, 'zzlocal  zzremote'), True),
+	# (a wrong line: no second run)
 	(('mssh h "cat zzlocal', None, '\r\n'), None, False),
+	# (a clean row: the list drawn, no second run and no warning)
 	(('mssh h "cat zz', None, 'zzlocal  zzremote'), None, False),
-], ids=['no-list', 'wrong-line', 'listed'])
-def test_a_zsh_row_runs_once_more_where_zsh_drew_no_list(first, ran, rerun):
+], ids=['no-list', 'one-name-missing', 'wrong-line', 'listed'])
+def test_a_zsh_row_runs_once_more_where_a_listed_name_is_missing(first, ran, rerun):
 	runs = []
 	def run(again):
 		runs.append(again)
 		return ran if again else first
 	if rerun:
-		with pytest.warns(ZshListNotDrawn, match='rare TAB'):
+		with pytest.warns(ZshListNotDrawn, match='a listed name was missing'):
 			result = zsh_drawn(run, ['zzlocal', 'zzremote'], 'mssh h "cat zz')
 	else:
-		result = zsh_drawn(run, ['zzlocal', 'zzremote'], 'mssh h "cat zz')
+		with warnings.catch_warnings():
+			warnings.simplefilter('error')
+			result = zsh_drawn(run, ['zzlocal', 'zzremote'], 'mssh h "cat zz')
 	assert runs == ([False, True] if rerun else [False])
 	assert result == (ran if rerun else first)
+
+
+def test_a_rerun_shows_as_a_rerun_line_of_the_test_run():
+	# (conftest.py: CI turns each RERUN line into a warning annotation, .github/rerun-warnings.sh)
+	import conftest
+
+	class Report(object):
+		def __init__(self, nodeid, message):
+			self.nodeid, self.message = nodeid, message
+
+	class Reporter(object):
+		stats = {'warnings': [Report('t.py::a', 'x.py:1: ZshListNotDrawn: a listed name was missing'), Report('t.py::b', 'x.py:2: DeprecationWarning: y'),
+			Report('t.py::a', 'x.py:3: ZshListNotDrawn: again')]}
+		lines = []
+
+		def write_line(self, line):
+			self.lines.append(line)
+
+	reporter = Reporter()
+	conftest.pytest_terminal_summary(reporter)
+	assert reporter.lines == ['RERUN t.py::a']
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
@@ -2826,13 +2858,25 @@ def mark_dir(mark):
 def test_zsh_the_second_tab_after_a_directory_named_with_a_mark_lists_both_names(tmp_path, mark, opener):
 	# the engine took the mark behind the backslash for the start of a command, zsh completed the word as a command's name, and the history
 	# name, the one match there, went in whole and closed the quote (6.51; 6.50 in a single quote too, and in a double quote the directory
-	# and its /). Now the line of a directory named with &: both names listed, no / (limitations: "zsh: a history name beside a directory
+	# and its /). Now the line a directory named with & gets: both names listed, no / (limitations: "zsh: a history name beside a directory
 	# stops TAB before its /")
 	expected = 'mssh h {}cat zzd{}{}x'.format(opener, '\\\\' if opener == '"' else '\\', mark)
+	name = expected[len('mssh h "cat '):]
 	line, _, shown = zsh_listed(tmp_path, 'mssh h {}cat zzd'.format(opener), ['zzremote'], expected, pre='mssh() { :; }', steps=['\t'],
 		**mark_dir(mark))
 	assert line == expected, line
-	assert 'zzremote' in shown, shown
+	# (the history name is listed as the whole command, the directory on a line of its own)
+	assert 'zzremote' in shown and re.search(r'\n' + re.escape(name), shown), shown
+
+
+@pytest.mark.parametrize('mark', [';', '|'], ids=['semicolon', 'pipe'])
+def test_zsh_a_quoted_command_s_name_holding_a_mark_behind_a_backslash_lists_its_names(tmp_path, mark):
+	# (6.50 and 6.51: the mark behind the backslash started a command, and zsh offered command names; bash and fish have their rows beside
+	# the engine's: test_bash_a_quoted_command_s_name_holding_a_mark_is_continued)
+	typed = 'mssh h "ls zz\\\\' + mark
+	line, got, shown = zsh_listed(tmp_path, typed, ['zz\\\\{}1'.format(mark), 'zz\\\\{}2'.format(mark)], typed, pre='mssh() { :; }',
+		files=['zz{}1'.format(mark), 'zz{}2'.format(mark)])
+	assert line == typed and got == ['ls', 'zz' + mark], (line, got)
 
 
 @pytest.mark.parametrize('mark', ['(', ';', '|'], ids=['paren', 'semicolon', 'pipe'])
@@ -2863,15 +2907,13 @@ def test_zsh_where_a_completion_offers_nothing_the_default_file_names_stand_besi
 @pytest.mark.parametrize('typed, steps, expected, remote', [
 	('mssh h "zzn zzdir/zz', ['l\t'], 'mssh h "zzn zzdir/zzlocal', ['zzn', 'zzdir/zzlocal']),
 	('mssh h "zzn zzdir/zz', ['r\t'], 'mssh h "zzn zzdir/zzremote" ', ['zzn', 'zzdir/zzremote']),
-	# (no local name in the directory typed, and a word with no /: the history name whole, as before)
+	# (no local name in the directory typed: the history name whole, as before)
 	('mssh h "zzn zzother/zz', [], 'mssh h "zzn zzother/zzremote" ', ['zzn', 'zzother/zzremote']),
+	# (a word with no /: the history name whole, as before)
 	('mssh h "zzn zzw', [], 'mssh h "zzn zzword" ', ['zzn', 'zzword']),
 ], ids=['local', 'history', 'no-local-name', 'no-slash'])
 def test_zsh_where_a_completion_offers_nothing_each_name_is_reached(tmp_path, typed, steps, expected, remote):
 	line, got = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', steps=steps, **OFFERS_NOTHING)
-	if line == expected + '" ' and zsh_version() < (5, 3):
-		# (zsh before 5.3 closes the quote after the one name left)
-		line = expected
 	assert line == expected and got == remote, (line, got)
 
 
@@ -2920,7 +2962,7 @@ def test_zsh_a_call_whose_words_start_with_the_words_typed_gets_them_once(tmp_pa
 	# (wget twice), and as words mssh h wget bookmark:http://example.com/x (the bookmark: that _urls moved into IPREFIX, added back)
 	setup = ("mkdir -p $HOME/zzurls/bookmark; print -r -- http://example.com/x > $HOME/zzurls/bookmark/foo; "
 		"zstyle ':completion:*' urls $HOME/zzurls")
-	line, got = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', extra=setup)
+	line, got = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', extra=setup, read_remote=remote is not None)
 	assert line == expected, line
 	if remote is not None:
 		assert got == remote, got
@@ -3928,6 +3970,33 @@ def test_fish_a_quoted_command_s_name_holding_a_mark_gets_file_names(setup, tmp_
 		(work / name).write_text('')
 	found = [remote_shell_args(text) for text, _ in fish_complete(env, glue_file(home, 'fish'), 'mssh h "ls zz\\\\;', cwd=work)]
 	assert sorted(found) == [['ls', 'zz;1'], ['ls', 'zz;2']], found
+
+
+@pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+def test_bash_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_no_names(tmp_path, shell, bash_completion):
+	# what stays of the approved entry (limitations, "a word after a ;, | or ( inside a quote of a quoted command gets no names"): the engine
+	# reads backslashes but not quotes, so the ; of 'a;b' ends a command and zz is a command's name: nothing goes in
+	typed = 'mssh h "grep \'a;b\' zz'
+	line, got = review_line(tmp_path, shell, typed, files=['zzfile'], bash_completion=bash_completion)
+	assert line == typed, line
+
+
+def test_fish_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_no_names(setup, tmp_path):
+	env, home = setup
+	work = tmp_path / 'work'
+	work.mkdir()
+	(work / 'zzfile').write_text('')
+	found = fish_complete(env, glue_file(home, 'fish'), 'mssh h "grep \'a;b\' zz', cwd=work)
+	assert found == [], found
+
+
+def test_zsh_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names(tmp_path):
+	# (the entry: zsh completes it, from its default file names where the command's names give none)
+	typed = 'mssh h "grep \'a;b\' zz'
+	line, got = review_line(tmp_path, 'zsh', typed, files=['zzfile'], pre='mssh() { :; }')
+	assert line == typed + 'file', line
+	assert got == ['grep', 'a;b', 'zzfile'], got
 
 
 @pytest.mark.parametrize('shell, bash_completion', [
