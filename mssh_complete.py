@@ -744,11 +744,11 @@ class Context(object):
 _PIPELINE_MARKS = ('||', '&&', '|', ';', '$(', '`', '(')
 
 def _segment_start(text):
-	'''Where the last pipeline segment of a command string starts; text is the remote command as the word holds it, dequoted once. A mark
-	behind a backslash is part of a word, as the remote shell reads it: TAB writes zz;1 as zz\\;1. Where the escaped mark is a word of its
-	own (ssh n2 ls \\| sha1sum: ssh hands the | to a shell of its own) it still starts a command. A lone & is the shell's background
-	operator and ends a command (in 2>&1, >&, <& and &> it is none). The text is walked once, a backslash taking the next character;
-	quotes are not read.'''
+	'''Where the last pipeline segment of a command string starts. text is the dequoted word (the remote command as mssh gets it, with the
+	remote shell's own backslashes and quotes still in it). A mark behind a backslash is part of a word, as the remote shell reads it: TAB
+	writes zz;1 as zz\\;1. Where the escaped mark is a word of its own (ssh n2 ls \\| sha1sum: ssh hands the | to a shell of its own) it
+	still starts a command. A lone & is the shell's background operator and ends a command (in 2>&1, >&, <& and &> it is none). The text
+	is walked once, a backslash taking the next character; quotes are not read.'''
 	start = at = 0
 	while at < len(text):
 		if text[at] == '\\':
