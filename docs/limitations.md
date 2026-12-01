@@ -469,9 +469,10 @@ each entry).
 - Narrowed: 2026-12-01 (6.52), to a mark inside a quote of the remote command's own: the engine now reads a backslash before
   the mark. Before, fish offered wrong words there (command names behind the mark, `ls zz\;sha1sum`), and 6.51 made zsh write
   the history name whole and close the quote.
-- Proposed: 2026-12-01 (6.52), the same for a `&`: the engine now reads a lone `&` as the shell's background operator, so one
-  inside such a quote (`mssh h "curl 'http://x/?a=1&b=2' zz<TAB>`) ends the command for TAB too, where 6.51 completed `zz` as a
-  file name. The approval above does not cover it: waiting for the user's answer.
+- Proposed: 2026-12-01 (6.52), the same for a `&` before a blank: the engine now reads such a `&` as the shell's background operator,
+  so one inside such a quote (`mssh h "echo 'a & b' zz<TAB>`) ends the command for TAB too, where 6.51 completed `zz` as a file
+  name (a `&` inside a word, as in a URL's `?a=1&b=2`, stays part of it). The approval above does not cover it: waiting for the
+  user's answer.
 
 ### With an engine older than the glue, quoted arguments behave as in 6.40
 - Kind: known limitation
