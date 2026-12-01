@@ -1408,7 +1408,7 @@ Run `mssh --completion install` again (zsh): the fixes below are in the new glue
 - Fix (zsh 5.3 and later): in a quoted command, TAB keeps the quote and the words typed that zsh itself would drop, where zsh shows its list, and the next TAB picks from it: `mssh h "df /etc -<TAB><TAB>` gives `mssh h "df /etc --all` (6.49 on zsh 5.4 to 5.9.0: `mssh h "df `).
 - Fix (zsh 5.0.2): one TAB that passes tens of thousands of plain names, with a command typed as words or in a single-quoted command, outside backticks, takes 1.2 to 2 s at 40,000 names (6.49: 16 to 19 s).
 - Change (zsh): with bang_hist on, a name holding `!` is not offered in a double quote the remote command opens in a quoted command (`mssh h "cat \"zz<TAB>`); 6.49 wrote `\"zz\\\!x\"` for it, which the remote shell got as `zz\!x`.
-- Known (zsh): the entries deferred to 6.51 in [limitations](docs/limitations.md), among them a history name beside a directory that still stops TAB before its `/`, and zsh 5.0.2's TAB time with tens of thousands of names in a double-quoted command.
+- Known (zsh): the entries deferred to 6.52 in [limitations](docs/limitations.md), among them a history name beside a directory that still stops TAB before its `/`, and zsh 5.0.2's TAB time with tens of thousands of names in a double-quoted command.
 
 ## Upgrading to 6.49 from 6.48
 
