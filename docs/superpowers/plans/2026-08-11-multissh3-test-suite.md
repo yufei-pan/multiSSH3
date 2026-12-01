@@ -66,7 +66,7 @@
 - [ ] **Step 1: Rename the legacy directory**
 
 ```bash
-cd /mnt/klein/work/cas/multiSSH3
+cd <cas checkout>/multiSSH3
 git mv test test_legacy
 ```
 
@@ -1017,7 +1017,7 @@ EOF
 - [ ] **Step 1: Run the full suite**
 
 ```bash
-cd /mnt/klein/work/cas/multiSSH3
+cd <cas checkout>/multiSSH3
 python -m pytest tests/ -v
 ```
 
