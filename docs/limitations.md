@@ -467,8 +467,8 @@ each entry).
 - Revisit when: an operator works with such quotes in quoted commands.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
 - Narrowed: 2026-12-01 (6.52), to a mark inside a quote of the remote command's own: the engine now reads a backslash before
-  the mark. Before, fish offered wrong words there (command names behind the mark, `ls zz\;sha1sum`), and 6.51 made zsh write
-  the history name whole and close the quote.
+  a mark inside a word (where TAB writes it), and as 6.51 did at a word's edge. Before, fish offered wrong words there (command
+  names behind the mark, `ls zz\;sha1sum`), and 6.51 made zsh write the history name whole and close the quote.
 
 ### With an engine older than the glue, quoted arguments behave as in 6.40
 - Kind: known limitation

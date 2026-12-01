@@ -312,25 +312,50 @@ def test_a_quoted_command_s_mark_behind_a_backslash_starts_no_command(before, wo
 
 
 @pytest.mark.parametrize('before, words, index, prefix', [
-	# a command behind ssh, watch or sudo: they hand the escaped | or ; to a shell of their own, which reads it (6.51 did, as every mark)
+	# an escaped | ; ( or backtick at the edge of a word (a blank or the start before it, or a blank after it) is read as 6.51 read it: a mark
+	# that starts a command. ssh (also under sudo) or watch hands the text to a shell of its own, and a backslash there is how an operator is written
 	('mssh grp "ssh n2 ls \\\\| sha1s', ['sha1s'], 0, 'ssh n2 ls \\| '),
 	('mssh grp "ssh n2 true \\\\; sha1s', ['sha1s'], 0, 'ssh n2 true \\; '),
 	('mssh grp "watch ls \\\\| sha1s', ['sha1s'], 0, 'watch ls \\| '),
 	('mssh grp "sudo ssh n2 ls \\\\|\\\\| sha1s', ['sha1s'], 0, 'sudo ssh n2 ls \\|\\| '),
 	('mssh grp "\\\\| sha1s', ['sha1s'], 0, '\\| '),
 	("mssh grp 'ssh n2 ls \\| sha1s", ['sha1s'], 0, 'ssh n2 ls \\| '),
-	# and find's -exec ... \; goes back to 6.51's reading: -exec is taken for the command's name (the entry on a mark in a quote says so)
+	# the mark glued to the word before it (a ; is usually typed so), behind it, and a run of them glued to the word after it
+	('mssh grp "ssh n2 cd /tmp\\\\; sha1s', ['sha1s'], 0, 'ssh n2 cd /tmp\\; '),
+	('mssh grp "ssh n2 ls\\\\| sha1s', ['sha1s'], 0, 'ssh n2 ls\\| '),
+	('mssh grp "ssh n2 ls \\\\|sha1s', ['sha1s'], 0, 'ssh n2 ls \\|'),
+	('mssh grp "ssh n2 ls \\\\|\\\\|sha1s', ['sha1s'], 0, 'ssh n2 ls \\|\\|'),
+	# a backtick inside a backtick (single and double quotes, the double quote's own escapes first) and after ssh's echo
+	("mssh grp 'echo `echo \\`sha1s", ['sha1s'], 0, 'echo `echo \\`'),
+	('mssh grp "echo \\`echo \\\\\\`sha1s', ['sha1s'], 0, 'echo `echo \\`'),
+	("mssh grp 'ssh n2 echo \\`sha1s", ['sha1s'], 0, 'ssh n2 echo \\`'),
+	# and find's -exec ... \; goes back to 6.51's reading, which no limitations entry covers: -exec is taken for the command's name
 	('mssh grp "find . -exec ls {} \\\\; -exec sha1s', ['-exec', 'sha1s'], 1, 'find . -exec ls {} \\; -exec '),
-	# the mark at the end of the text: the word at the cursor is the mark, as in 6.51
+	# a mark behind a blank at the end of the text: a command starts after it, so the word at the cursor is empty
 	('mssh grp "ssh n2 ls \\\\|', [''], 0, 'ssh n2 ls \\|'),
-	# a mark that is part of a word stays part of it, glued to the word before or after it too
-	('mssh grp "ssh n2 ls \\\\|sha1s', ['ssh', 'n2', 'ls', '\\|sha1s'], 3, 'ssh n2 ls '),
+	# the same reading where TAB's own writer put the mark at a word's edge: a name that starts with a mark, one that ends with one before
+	# another word (a name of the word's other side is then the command's)
+	('mssh grp "ls \\\\;1 zz', ['1', 'zz'], 1, 'ls \\;1 '),
+	('mssh grp "\\\\;1 zz', ['1', 'zz'], 1, '\\;1 '),
+	('mssh grp "ls zz\\\\; zz2', ['zz2'], 0, 'ls zz\\; '),
+	('mssh grp "ls zz\\\\( zz2', ['zz2'], 0, 'ls zz\\( '),
+	("mssh grp 'cat \\`x1", ['x1'], 0, 'cat \\`'),
+	('mssh grp "cut -d\\\\| -f1 zz', ['-f1', 'zz'], 1, 'cut -d\\| -f1 '),
+	('mssh grp "sort -t\\\\| zz', ['zz'], 0, 'sort -t\\| '),
+	# a mark inside a word stays part of it (6.52): glued to a character on both sides, or after one at the end of the text
 	('mssh grp "ls zz\\\\;1 --al', ['ls', 'zz\\;1', '--al'], 2, 'ls zz\\;1 '),
 	('mssh grp "grep \'a\\\\|b\' zz', ['grep', "'a\\|b'", 'zz'], 2, "grep 'a\\|b' "),
-], ids=['pipe', 'semi', 'watch', 'sudo-two', 'first-word', 'single-quoted', 'find-exec', 'at-the-end', 'glued-after', 'inside-a-word',
-	'inside-a-quote'])
-def test_a_quoted_command_s_escaped_mark_that_is_a_word_of_its_own_starts_a_command(before, words, index, prefix):
-	# (6.52 as first built read every escaped mark as part of a word: ssh n2 ls \| sha1s got no command names, as ls zz\;1 had to get none)
+	("mssh grp 'ls zz\\`x1 zz", ['ls', 'zz\\`x1', 'zz'], 2, 'ls zz\\`x1 '),
+	('mssh grp "ls a\\\\|\\\\|b zz', ['ls', 'a\\|\\|b', 'zz'], 2, 'ls a\\|\\|b '),
+	('mssh grp "ls zz\\\\|', ['ls', 'zz\\|'], 1, 'ls '),
+	("mssh grp 'ls zz\\$\\(x", ['ls', 'zz\\$\\(x'], 1, 'ls '),
+], ids=['pipe', 'semi', 'watch', 'sudo-two', 'first-word', 'single-quoted', 'glued-before-semi', 'glued-before-pipe', 'glued-after',
+	'run-glued-after', 'nested-backtick-single', 'nested-backtick-double', 'ssh-backtick', 'find-exec', 'at-the-end', 'name-starts-with-a-mark', 'first-word-starts-with-a-mark',
+	'name-ends-before-a-word', 'paren-ends-before-a-word', 'backtick-name-starts', 'cut-d', 'sort-t', 'inside-a-word', 'inside-a-quote',
+	'backtick-inside-a-word', 'run-inside-a-word', 'ends-the-text', 'dollar-paren-name'])
+def test_a_quoted_command_s_escaped_mark_at_the_edge_of_a_word_starts_a_command(before, words, index, prefix):
+	# (6.52 as first built read an escaped mark behind a blank, or glued to ssh's word before it, as part of a name: ssh n2 ls \| sha1s got
+	# no command names, as ls zz\;1 had to get none; the rule is the word's inside, where TAB writes it, and 6.51's reading elsewhere)
 	context = mc.parse_context(before, '', SPEC)
 	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
 
@@ -339,6 +364,8 @@ def test_a_quoted_command_s_escaped_mark_that_is_a_word_of_its_own_starts_a_comm
 	# an escaped & and then the background & (6.51 read the && of them as a mark, by accident; 6.52 as first built read no mark: rest was cat's argument)
 	('mssh grp "cat zz\\\\&&systemctl rest', ['systemctl', 'rest'], 1, 'cat zz\\&&systemctl '),
 	('mssh grp "cat zz\\\\&& systemctl rest', ['systemctl', 'rest'], 1, 'cat zz\\&& systemctl '),
+	# (a third & after them: the two & of the shell's own mark are the last two, as 6.51 read it)
+	('mssh grp "cat zzx\\\\&&&zzf', ['zzf'], 0, 'cat zzx\\&&&'),
 	# no other & ends a command, as in 6.51: a & inside a word (a typed directory a&b/, which the glue writes as the remote shell's word a\&b/,
 	# a URL's ?a=1&b=2), before a blank, behind a redirection's > or <, and an escaped & alone (a rule that read any lone &, or one before a
 	# blank, broke the first, and a quoted 'a & b')
@@ -350,7 +377,7 @@ def test_a_quoted_command_s_escaped_mark_that_is_a_word_of_its_own_starts_a_comm
 	('mssh grp "ls >& f zz', ['ls', '>&', 'f', 'zz'], 3, 'ls >& f '),
 	('mssh grp "ls &>f zz', ['ls', '&>f', 'zz'], 2, 'ls &>f '),
 	('mssh grp "cat zz\\\\& zz', ['cat', 'zz\\&', 'zz'], 2, 'cat zz\\& '),
-], ids=['escaped-then-background', 'escaped-then-background-blank', 'inside-a-word', 'url', 'quoted-blank', 'blank', 'two-gt-and', 'gt-and-blank', 'and-gt',
+], ids=['escaped-then-background', 'escaped-then-background-blank', 'escaped-then-two', 'inside-a-word', 'url', 'quoted-blank', 'blank', 'two-gt-and', 'gt-and-blank', 'and-gt',
 	'escaped'])
 def test_a_quoted_command_s_ampersand_ends_a_command_only_behind_an_escaped_ampersand(before, words, index, prefix):
 	context = mc.parse_context(before, '', SPEC)

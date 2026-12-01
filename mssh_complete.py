@@ -742,28 +742,36 @@ class Context(object):
 		return self.prefix[self.value_start:]
 
 _PIPELINE_MARKS = ('||', '&&', '|', ';', '$(', '`', '(')
+# the marks of one character that a backslash in front of them can escape (a tuple: "in" of an empty string must be False). $( needs no
+# entry: \$\( is an escaped ( behind an escaped $, and in \$( the ( is a mark of its own
+_ESCAPABLE_MARKS = ('|', ';', '(', '`')
 
 def _segment_start(text):
 	'''Where the last pipeline segment of a command string starts. text is the dequoted word (the remote command as mssh gets it, with the
-	remote shell's own backslashes and quotes still in it). A mark behind a backslash is part of a word, as the remote shell reads it: TAB
-	writes zz;1 as zz\\;1. Where the escaped mark is a word of its own (ssh n2 ls \\| sha1sum: ssh hands the | to a shell of its own) it
-	still starts a command. An escaped & and then a & (cat zz\\&&systemctl rest) is a name ending in & and then the shell's background
-	operator, which ends a command, as 6.51 read it by its search for &&. No other & ends one: a typed a&b/ or a URL's ?a=1&b=2 is one
-	word, as the glue has always read it. The text is walked once, a backslash taking the next character; quotes are not read.'''
+	remote shell's own backslashes and quotes still in it; quotes are not read). A | ; ( or backtick behind a backslash (a run of such pairs
+	is one) stays in a name only inside a word, where TAB writes it (zz;1 as zz\\;1): a character that is not a blank in front of the
+	backslash, and a character or the text's end behind the mark. Anywhere else (a blank or the text's start in front, or a blank behind) it is
+	read as 6.51 read it, as a mark that starts a command: ssh (also under sudo) and watch hand the text to a shell of their own, where a
+	backslash is how an operator is written for it (ssh n2 ls \\| sha1sum, ssh n2 cd /tmp\\; sha1sum, echo `echo \\`sha1sum), and this walk
+	cannot tell which shell a backslash is for. An escaped & and then a & (cat zz\\&&systemctl rest, but not cat zz\\&&&ls) is a name ending
+	in & and then the shell's background operator, which ends a command, as 6.51 read it by its search for &&. No other & ends one: a typed
+	a&b/ or a URL's ?a=1&b=2 is one word, as the glue has always read it. Any other backslash takes the next character with it.'''
 	start = at = 0
 	while at < len(text):
 		if text[at] == '\\':
-			if text.startswith('\\&&', at):
+			if text.startswith('\\&&', at) and not text.startswith('\\&&&', at):
 				at += 3
 				start = at
 				continue
 			end = at
-			while text[end:end + 2] in ('\\|', '\\;'):
+			while text[end:end + 1] == '\\' and text[end + 1:end + 2] in _ESCAPABLE_MARKS:
 				end += 2
-			if end > at and (end == len(text) or text[end].isspace()) and (at == 0 or text[at - 1].isspace()):
-				start = at = end
-			else:
+			if end == at:
 				at += 2
+			elif at and not text[at - 1].isspace() and (end == len(text) or not text[end].isspace()):
+				at = end
+			else:
+				start = at = end
 			continue
 		for mark in _PIPELINE_MARKS:
 			if text.startswith(mark, at):
