@@ -2527,8 +2527,9 @@ def test_zsh_with_auto_list_off_tab_after_tab_on_df_in_a_quoted_command_goes_as_
 def test_zsh_tab_after_tab_on_a_call_whose_words_are_unmatched_keeps_the_words_typed(tmp_path, typed, picked):
 	# df's and umount's mount points come from a call with -U (words zsh does not match: compadd -U), and zsh put the text typed before the
 	# word back in front of a match only where it matched: the second TAB wrote mssh h "/" (mssh h / with an expansion, the quote gone too;
-	# zsh 5.4 to 5.9.0), and on zsh 5.0.2 umount's first TAB wrote mssh h "/ (6.50). The first TAB keeps the line, the next picks the first
-	# mount point, /, behind the words typed
+	# zsh 5.4 and later, the development source too), and on zsh 5.0.2 umount's first TAB wrote mssh h "/ (6.50). The first TAB keeps the
+	# line, the next picks the first mount point, /, behind the words typed. With an expansion typed in front that pick is / too, which is the
+	# text typed there (the line stays as it was; a third TAB gives /dev)
 	if 'df ' in typed and zsh_version() < (5, 4):
 		pytest.skip("zsh before 5.4 gives df's line as before: 5.0.2 completes files there, 5.1 to 5.3 keep df's words themselves")
 	lines = []
@@ -2630,8 +2631,11 @@ def test_zsh_a_call_s_descriptions_are_what_the_list_shows(tmp_path, typed):
 ], ids=['double-quote', 'expansion', 'words-one-not-plain', 'single-quote-one-not-plain'])
 def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, odd, expected):
 	# where a rule reads the names a command passes (a double quote, one name not plain), the compadd wrapper loops over them, and zsh 5.0.2
-	# appends to an array in time that grows with its length: one TAB over 40,000 names took 16 to 23 s in 6.50 (the whole test), 5 to 7 s
-	# with the loop's chunks. zsh 5.3 and later take a few seconds either way
+	# appends to an array in time that grows with its length. took is the one TAB: from the key to the settled line, with neither the
+	# session's start nor the 40,000 files' creation in it. On these four rows 6.50 took 15.6 to 16.8 s (the runs of this test) and 16.6 to
+	# 23.1 s (the design's runs); with the loop's chunks of 200 they take 1.7 to 3.0 s (this test, run alone, zsh 5.0.2). The 12 s line sits
+	# between the two, so a slow machine stays under it and the loop one name at a time does not. zsh 5.3 and later take a few seconds
+	# either way. The 40,000 files go when the row ends
 	if zsh_version() >= (5, 3):
 		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
 	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\th\t' + command for command in ('"zzc zzdir/zzremote"', '"make zzdir/zzremote"')])
@@ -2647,6 +2651,7 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 		took = time.monotonic() - started
 	finally:
 		session.close()
+		shutil.rmtree(str(work), ignore_errors=True)
 	assert line == expected, line
 	assert took < 12, took
 
@@ -2714,6 +2719,65 @@ def test_zsh_a_history_name_is_offered_beside_a_word_typed_with_backslashes_in_a
 	# local one went in alone (6.50)
 	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', **given)
 	assert line == expected, line
+
+
+@pytest.mark.parametrize('typed, given, steps, expected', [
+	('`mssh h "cat zzd', AMP_DIR, ['/zz\t'], '`mssh h "cat zzd\\\\\\&x/zz'),
+	('`mssh h "cat zzd', AMP_DIR, ['/zz\t', 'r\t'], '`mssh h "cat zzd\\\\\\&x/zzremote" '),
+	('`mssh h "echo $USER; cat zzd', dict(AMP_DIR, history=['"echo $USER; cat zzd\\\\&x/zzremote"']), ['/zz\t'],
+		'`mssh h "echo $USER; cat zzd\\\\\\&x/zz'),
+	('`mssh h "echo $USER; cat zzd', dict(AMP_DIR, history=['"echo $USER; cat zzd\\\\&x/zzremote"']), ['/zz\t', 'r\t'],
+		'`mssh h "echo $USER; cat zzd\\\\\\&x/zzremote" '),
+], ids=['dq-zz', 'dq-letter', 'expansion-zz', 'expansion-letter'])
+def test_zsh_inside_backticks_a_directory_tab_wrote_with_backslashes_gets_its_history_name_beside_the_local_one(tmp_path, typed, given, steps, expected):
+	# the names of the next TAB start with the text typed (the double quote's loop of the glue), and the head's second reading inside
+	# backticks cut them off: zzlocal alone went in, and an r after it made zzlocalr. The line without backticks stays at the start both share
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', steps=steps, **given)
+	assert line == expected, line
+
+
+KILL_PS = "ps() { print -l '  PID TTY          TIME CMD' ' 4242 pts/0    00:00:00 zzsleep' ' 4311 pts/0    00:00:00 other' }"
+
+
+@pytest.mark.parametrize('typed, expected', [
+	('mssh h "kill zzsl', 'mssh h "kill 4242'),
+	('$(mssh h "kill zzsl', '$(mssh h "kill 4242'),
+	('`mssh h "kill zzsl', '`mssh h "kill 4242'),
+	("mssh h 'kill zzsl", "mssh h 'kill 4242"),
+	('mssh h "echo $USER; kill zzsl', 'mssh h "echo $USER; kill 4242'),
+	('mssh h "top -p 1,zzsl', 'mssh h "top -p 1,4242,'),
+	("mssh h 'top -p 1,zzsl", "mssh h 'top -p 1,4242,"),
+], ids=['double-quote', 'dollar-paren', 'backtick', 'single-quote', 'expansion', 'top-double-quote', 'top-single-quote'])
+def test_zsh_a_call_that_puts_the_words_typed_back_itself_gets_them_once(tmp_path, typed, expected):
+	# _pids (kill, top -p) calls compadd -P "$IPREFIX" -S "$ISUFFIX" -U (zsh 5.1 and later) and the glue added -i "$IPREFIX" to it: mssh h
+	# "kill zzsl<TAB> wrote kill kill 4242, and with an expansion typed in front the whole text twice (zsh 5.0.2's _pids gives -U alone: there the
+	# words go in once, as for df, where 6.50 wrote mssh h "4242)
+	if 'top' in typed and zsh_version() < (5, 1):
+		pytest.skip("zsh before 5.1 completes nothing for top -p")
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', extra=KILL_PS)
+	if 'USER' in typed:
+		# (zsh 5.0.2 closes the quote there)
+		assert line in (expected, expected + '" '), line
+	else:
+		assert line == expected, line
+
+
+@pytest.mark.parametrize('typed, expected', [
+	('mssh h wget bookmark:foo', 'mssh h wget http://example.com/x '),
+	("mssh h 'wget bookmark:foo", "mssh h 'wget http://example.com/x"),
+	# (in a double quote the line is 6.50's, wget and the URL one word (wget\\ http://...): a known fault of its own; the words go in once)
+	('mssh h "wget bookmark:foo', None),
+], ids=['words', 'single-quote', 'double-quote'])
+def test_zsh_a_call_whose_words_start_with_the_words_typed_gets_them_once(tmp_path, typed, expected):
+	# _urls puts the text typed before the word in front of a bookmark's URL itself (compadd -U - "$ipre..."), and the glue's -i added it again:
+	# mssh h wget bookmark:http://example.com/x. In a double quote the text typed is wget, and the line was wget wget...
+	setup = ("mkdir -p $HOME/zzurls/bookmark; print -r -- http://example.com/x > $HOME/zzurls/bookmark/foo; "
+		"zstyle ':completion:*' urls $HOME/zzurls")
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', extra=setup)
+	if expected is None:
+		assert line.count('wget') == 1 and 'http://example.com/x' in line, line
+	else:
+		assert line == expected, line
 
 
 # typed, what review_line gets, then the line after TAB (or after the keys of steps)

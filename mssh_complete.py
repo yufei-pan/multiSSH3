@@ -7854,6 +7854,8 @@ _mssh_complete_in_word() {
 					typeset -g _mssh_complete_kept_head=$QIPREFIX$IPREFIX _mssh_complete_kept_word=$PREFIX _mssh_complete_kept_line=$CURSOR:$BUFFER
 					(( ${comppostfuncs[(Ie)_mssh_complete_keep_head]} )) || comppostfuncs+=(_mssh_complete_keep_head)
 				fi
+				# (the text the command is handed before its word: a call with -U that gives none of it back gets it, _mssh_complete_compadd)
+				local _mssh_complete_handed=$IPREFIX
 				_normal
 				# _normal has done what zsh does for the remote command: without this, _dispatch goes on to the
 				# post-pattern completions (python-argcomplete's `#compdef -P *`), which add local file names
@@ -8040,6 +8042,8 @@ _mssh_complete_compadd() {
 	# (the names (#m) sets stay this function's: stock zsh leaves none in the shell)
 	local MATCH MBEGIN MEND
 	local -i _mssh_complete_dq=${_mssh_complete_dq:-0} _mssh_complete_ticked=${_mssh_complete_ticked:-0}
+	# (_mssh's own double-quote flag: this call can set _mssh_complete_dq for itself below, which is no loop of _mssh)
+	local -i _mssh_complete_dq_loop=$_mssh_complete_dq
 	local _mssh_complete_open=${_mssh_complete_open-}
 	# (a compset -q of the command's own, _gcc's for make CFLAGS=, _cmdstring's for sh -c, where zsh keeps the quote of a quoted command
 	# and the glue split it (_mssh_complete_qkept): QIPREFIX has grown since the split. zsh then holds two quote levels, the command's and
@@ -8111,6 +8115,9 @@ _mssh_complete_compadd() {
 					_mssh_complete_hidden_bare=$#_mssh_complete_bare
 				fi
 				[[ $_mssh_complete_letter == [iI] ]] && _mssh_complete_ipre_given=1
+				# (a -P or -p value that starts with the text handed to the command puts it back itself: _pids, kill's and top -p's
+				# pids, zsh 5.1 and later, -P "$IPREFIX" -S "$ISUFFIX" -U)
+				[[ $_mssh_complete_letter == [Pp] && -n ${_mssh_complete_handed-} && $_mssh_complete_value == "$_mssh_complete_handed"* ]] && _mssh_complete_ipre_given=1
 				case $_mssh_complete_letter in
 					(D) _mssh_complete_filter=1 ;;
 					(S) _mssh_complete_suffixed=1 ;;
@@ -8323,11 +8330,14 @@ _mssh_complete_compadd() {
 	# (a call with -U, whose words replace the word on the line unmatched, gets the text typed before that word back in front: zsh puts
 	# IPREFIX before a match only where it matched (compcore.c), and in a quoted command IPREFIX holds the words typed before the cursor,
 	# and the quote where zsh keeps none: df's last call (_canonical_paths, compadd -Q -U) wrote mssh h "/" for mssh h "df /etc /. Not
-	# where the call gives -i or -I itself, nor for a filter; a call that stores (-O, -A) went on above)
+	# where the call gives -i or -I itself, nor for a filter; a call that stores (-O, -A) went on above. Nor where its words or its -P or
+	# -p value start with the text handed to the command: stock functions that put it back themselves (_pids, _urls: kill zzsl wrote
+	# kill kill 4242 with it put in twice). The text handed, not IPREFIX as it is now: a call's compset -P has grown that, and _urls takes
+	# IPREFIX once, before its compset)
 	if (( _mssh_complete_unmatched && ! _mssh_complete_ipre_given && ! _mssh_complete_filter )); then
-		if [[ -n $IPREFIX ]]; then
-			_mssh_complete_opts+=(-i "$IPREFIX")
-			_mssh_complete_bare+=(-i "$IPREFIX")
+		if [[ -n ${_mssh_complete_handed-} && ${_mssh_complete_in[1]-} != "$_mssh_complete_handed"* ]]; then
+			_mssh_complete_opts+=(-i "$_mssh_complete_handed")
+			_mssh_complete_bare+=(-i "$_mssh_complete_handed")
 		fi
 		if [[ -n $ISUFFIX ]]; then
 			_mssh_complete_opts+=(-I "$ISUFFIX")
@@ -8532,8 +8542,9 @@ _mssh_complete_compadd() {
 		local -i _mssh_complete_raw=0 _mssh_complete_part
 		(( _mssh_complete_dq || ${_mssh_complete_qcommand:-0} )) || _mssh_complete_raw=1
 		_mssh_complete_headread=$_mssh_complete_head
-		# (inside backticks the engine's words start with the text typed read once more: _mssh)
-		if (( _mssh_complete_ticked )); then
+		# (inside backticks the engine's words start with the text typed read once more: _mssh; not where _mssh's double-quote loop ran: its
+		# names start with the text typed as typed, `mssh h "cat zzd\\&x/zz<TAB> beside a history name)
+		if (( _mssh_complete_ticked && ! _mssh_complete_dq_loop )); then
 			local _mssh_complete_read
 			_mssh_complete_tick_read "$_mssh_complete_head"
 			_mssh_complete_headread=$_mssh_complete_read
