@@ -862,7 +862,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: deferred (6.52)
 - What the operator sees: in zsh, in a double-quoted command, with a directory `zzd(x` here and `cat zzd\\(x/zzremote` in history,
   `mssh h "cat zzd<TAB>` writes `zzd\\(x`, and the second TAB writes the history name whole and closes the quote
-  (`mssh h "cat zzd\\(x/zzremote" `), where 6.50 wrote `zzd\\(x/`. The same for a directory named with `;` or `|`, whether a file or a
+  (`mssh h "cat zzd\\(x/zzremote" `), where 6.50 wrote the directory and its `/` (`zzd\\(x/`). The same for a directory named with `;` or `|`, whether a file or a
   directory is under it, with `ls` as with `cat`, on zsh 5.9, 5.5.1 and 5.0.2. Typing `/zzl` and TAB in place of the second TAB still
   completes the local name (on zsh 5.0.2, with a file under the directory, `/zz<TAB>` writes the history name:
   [the entry above](#zsh-502-a-file-under-a-directory-named-with-a-parenthesis-a-semicolon-or-a-pipe-gets-the-history-name-first)).
@@ -870,8 +870,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   TAB writes with backslashes (`&`, `<`, `*`, a blank) get a list and no `/` at the second TAB:
   [the entry on a directory's `/`](#zsh-a-history-name-beside-a-directory-stops-tab-before-its-).
 - Why: at the second TAB zsh writes the history name whole and draws no list, as for one match. 6.50's glue offered no history name for
-  a word typed with backslashes in a double quote, so what it wrote was zsh's own `zzd\\(x/`. Why the local directory is not offered
-  beside the history name for these three characters, as it is for `&` and the others, is not traced yet: 6.52 starts by tracing it.
+  a word typed with backslashes in a double quote, so what it wrote was zsh's own `zzd\\(x/`. Why the local directory is not among the
+  matches for these three characters is not traced yet: 6.52 starts by tracing it.
 - Revisit when: 6.52, design first: the changes planned for that part (zsh's default file names asked first where the command's
   completion offered nothing, and a wider test for a directory here) leave this line as 6.51 writes it, in the prototype of both and in
   the reserve route (zsh's `fake-files` style).
