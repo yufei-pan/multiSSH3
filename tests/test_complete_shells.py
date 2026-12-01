@@ -2805,7 +2805,36 @@ def test_zsh_inside_backticks_a_directory_tab_wrote_with_backslashes_gets_its_hi
 	assert not [name for name in listed if name not in shown], shown
 
 
-KILL_PS = "ps() { print -l '  PID TTY          TIME CMD' ' 4242 pts/0    00:00:00 zzsleep' ' 4311 pts/0    00:00:00 other' }"
+def mark_dir(mark):
+	'''A directory here named with the remote shell's mark, a file in it, and a history name beside that file.'''
+	return {'files': ['zzd{}x/zzlocal'.format(mark)], 'history': ['"cat zzd\\\\{}x/zzremote"'.format(mark)]}
+
+
+@pytest.mark.parametrize('mark', ['(', ';', '|'], ids=['paren', 'semicolon', 'pipe'])
+@pytest.mark.parametrize('opener', ['"', "'"], ids=['double-quote', 'single-quote'])
+def test_zsh_the_second_tab_after_a_directory_named_with_a_mark_lists_both_names(tmp_path, mark, opener):
+	# the engine took the mark behind the backslash for the start of a command, zsh completed the word as a command's name, and the history
+	# name, the one match there, went in whole and closed the quote (6.51; 6.50 in a single quote too, and in a double quote the directory
+	# and its /). Now the line of a directory named with &: both names listed, no / (limitations: "zsh: a history name beside a directory
+	# stops TAB before its /")
+	expected = 'mssh h {}cat zzd{}{}x'.format(opener, '\\\\' if opener == '"' else '\\', mark)
+	line, _, shown = zsh_listed(tmp_path, 'mssh h {}cat zzd'.format(opener), ['zzremote'], expected, pre='mssh() { :; }', steps=['\t'],
+		**mark_dir(mark))
+	assert line == expected, line
+	assert 'zzremote' in shown, shown
+
+
+@pytest.mark.parametrize('mark', ['(', ';', '|'], ids=['paren', 'semicolon', 'pipe'])
+def test_zsh_a_file_under_a_directory_named_with_a_mark_stands_beside_the_history_name(tmp_path, mark):
+	# zsh 5.0.2 wrote the history name alone there (6.51): at a command's place it offers no local name
+	expected = 'mssh h "cat zzd\\\\{}x/zz'.format(mark)
+	line, _, shown = zsh_listed(tmp_path, 'mssh h "cat zzd', ['zzlocal', 'zzremote'], expected, pre='mssh() { :; }', steps=['/zz\t'],
+		**mark_dir(mark))
+	assert line == expected, line
+	assert 'zzlocal' in shown and 'zzremote' in shown, shown
+
+
+KILL_PS ="ps() { print -l '  PID TTY          TIME CMD' ' 4242 pts/0    00:00:00 zzsleep' ' 4311 pts/0    00:00:00 other' }"
 
 
 @pytest.mark.parametrize('typed, expected', [
@@ -3821,6 +3850,38 @@ def test_a_quoted_command_s_word_holding_the_remote_shell_s_quoting_completes(tm
 		assert line == typed + 'n1', line
 	else:
 		assert line.endswith(typed.split()[2][0] + ' '), line
+
+
+@pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('typed, files, completed, remote', [
+	('mssh h "ls zz\\\\;1', ['zz;1', 'zz;2'], 'mssh h "ls zz\\\\;1" ', ['ls', 'zz;1']),
+	('mssh h "ls zzd\\\\|x/zz', ['zzd|x/zzlocal'], 'mssh h "ls zzd\\\\|x/zzlocal" ', ['ls', 'zzd|x/zzlocal']),
+	("mssh h 'ls zz\\(1", ['zz(1', 'zz(2'], "mssh h 'ls zz\\(1' ", ['ls', 'zz(1']),
+	# (the command's first word: a script here)
+	('mssh h "./zz\\\\(', ['zz(1'], 'mssh h "./zz\\\\(1" ', ['./zz(1']),
+], ids=['semicolon', 'pipe-directory', 'paren-single-quote', 'paren-first-word'])
+def test_bash_a_quoted_command_s_name_holding_a_mark_is_continued(tmp_path, shell, bash_completion, typed, files, completed, remote):
+	# (6.51; limitations, the entry on a ;, | or ( in a quoted command, narrowed in 6.52) the engine took the mark behind the backslash for
+	# the start of a command, and the word as TAB itself writes it got nothing more
+	scripts = files if './' in typed else ()
+	line, got = review_line(tmp_path, shell, typed, files=() if scripts else files, executables=scripts, bash_completion=bash_completion)
+	if shell == 'ble' and bash_version() < (4, 3) and 'zzd' in typed:
+		# (ble.sh before bash 4.3 offers nothing inside a directory whose name the remote shell needs quoted)
+		assert line == typed, line
+		return
+	assert line == completed and got == remote, (line, got)
+
+
+def test_fish_a_quoted_command_s_name_holding_a_mark_gets_file_names(setup, tmp_path):
+	# fish offered command names glued behind the mark (ls zz\;sha1sum): the engine read the word as a command's name
+	env, home = setup
+	work = tmp_path / 'work'
+	work.mkdir()
+	for name in ('zz;1', 'zz;2'):
+		(work / name).write_text('')
+	found = [remote_shell_args(text) for text, _ in fish_complete(env, glue_file(home, 'fish'), 'mssh h "ls zz\\\\;', cwd=work)]
+	assert sorted(found) == [['ls', 'zz;1'], ['ls', 'zz;2']], found
 
 
 def test_bash_a_glob_gets_no_names_quoted_for_this_shell_alone(tmp_path):

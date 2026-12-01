@@ -289,6 +289,28 @@ def test_quoted_command_delegates_its_last_segment():
 	assert (context.command_words, context.command_word_index, context.command_prefix) == (['gre'], 0, 'cat x | ')
 
 
+@pytest.mark.parametrize('before, words, index, prefix', [
+	('mssh grp "cat zzd\\\\(x', ['cat', 'zzd\\(x'], 1, 'cat '),
+	('mssh grp "cat zzd\\\\;x/zz', ['cat', 'zzd\\;x/zz'], 1, 'cat '),
+	('mssh grp "ls zz\\\\|', ['ls', 'zz\\|'], 1, 'ls '),
+	("mssh grp 'ls zz\\;1", ['ls', 'zz\\;1'], 1, 'ls '),
+	('mssh grp "./zz\\\\(', ['./zz\\('], 0, ''),
+	# a real mark after an escaped one, and an escaped backslash before a real mark: the mark counts
+	('mssh grp "cat zz\\\\;1; ls zz', ['ls', 'zz'], 1, 'cat zz\\;1; ls '),
+	('mssh grp "echo a\\\\\\\\; ls zz', ['ls', 'zz'], 1, 'echo a\\\\; ls '),
+	('mssh grp "echo a\\\\\\\\|gre', ['gre'], 0, 'echo a\\\\|'),
+	# as before: every mark, and one inside a quote of the remote command's own, which is not read (limitations: what stays of the entry)
+	('mssh grp "a && b || c; (d; echo \\$(e f', ['e', 'f'], 1, 'a && b || c; (d; echo $(e '),
+	('mssh grp "grep \'a;b\' zz', ["b' zz"], 0, "grep 'a;"),
+], ids=['paren', 'semi-dir', 'pipe', 'single-quote', 'first-word', 'real-after-escaped', 'escaped-backslash-semi',
+	'escaped-backslash-pipe', 'every-mark', 'mark-in-a-quote'])
+def test_a_quoted_command_s_mark_behind_a_backslash_starts_no_command(before, words, index, prefix):
+	# (6.51; limitations, the entry on a ;, | or ( in a quoted command, narrowed in 6.52) zzd\(x, as TAB writes zzd(x, was read as a command
+	# zzd\( and then a command x, and the word at the cursor was completed as a command's name (zsh, fish: command names behind the mark)
+	context = mc.parse_context(before, '', SPEC)
+	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
+
+
 def test_unquoted_command_words_are_one_command():
 	context = mc.parse_context('mssh grp systemctl rest', ' x', SPEC)
 	assert (context.command_words, context.command_word_index, context.command_prefix) == (['systemctl', 'rest'], 1, '')

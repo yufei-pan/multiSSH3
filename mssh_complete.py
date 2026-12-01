@@ -744,12 +744,20 @@ class Context(object):
 _PIPELINE_MARKS = ('||', '&&', '|', ';', '$(', '`', '(')
 
 def _segment_start(text):
-	'''Where the last pipeline segment of a command string starts.'''
-	start = 0
-	for mark in _PIPELINE_MARKS:
-		at = text.rfind(mark)
-		if at >= 0 and at + len(mark) > start:
-			start = at + len(mark)
+	'''Where the last pipeline segment of a command string starts. A mark behind a backslash is part of a word, as the remote shell
+	reads it: TAB writes zz;1 as zz\\;1 (the text is walked once, a backslash taking the next character; quotes are not read).'''
+	start = at = 0
+	while at < len(text):
+		if text[at] == '\\':
+			at += 2
+			continue
+		for mark in _PIPELINE_MARKS:
+			if text.startswith(mark, at):
+				at += len(mark)
+				start = at
+				break
+		else:
+			at += 1
 	return start
 
 def parse_context(before, after, spec):

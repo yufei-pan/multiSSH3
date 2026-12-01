@@ -456,17 +456,19 @@ each entry).
 - Revisit when: an operator types such expansions in a remote command.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
 
-### A name holding `;`, `|` or `(` in a quoted command cannot be continued
+### bash, ble.sh and fish: a word after a `;`, `|` or `(` inside a quote of a quoted command gets no names
 - Kind: known limitation
-- What the operator sees: in a quoted command, a word holding the remote shell's `;`, `|` or `(` quoted for it
-  (`mssh h "ls zz\\;<TAB>`, as TAB itself writes the common start of `zz;1` and `zz;2`) gets nothing more. A single
-  name still completes from before the `;` (`mssh h "ls zz<TAB>`), and in a command typed as words such names complete.
-  Nothing wrong goes in.
-- Why: the engine finds the last part of a quoted command (after a `;`, `|`, `&&`, `(` ...) without reading the remote
-  shell's quoting, so it takes the quoted `;` for the end of a command; reading it would take a lexer of the remote
-  shell's syntax.
-- Revisit when: an operator works with such names in quoted commands.
+- What the operator sees: in a quoted command, a word after a `;`, `|` or `(` inside a quote the remote command opens
+  (`mssh h "grep 'a;b' zz<TAB>`) gets nothing in bash, ble.sh and fish; zsh completes it. Nothing wrong goes in. A name
+  holding such a mark written with a backslash, as TAB itself writes it (`mssh h "ls zz\\;<TAB>`), completes (6.52).
+- Why: the engine finds the last part of a quoted command (after a `;`, `|`, `&&`, `(` ...) reading the remote shell's
+  backslashes but not its quotes, so it takes the quoted `;` for the end of a command; reading the quotes would take a
+  lexer of the remote shell's syntax (in a double quote `$(` still starts a command).
+- Revisit when: an operator works with such quotes in quoted commands.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
+- Narrowed: 2026-12-01 (6.52), to a mark inside a quote of the remote command's own: the engine now reads a backslash before
+  the mark. Before, fish offered wrong words there (command names behind the mark, `ls zz\;sha1sum`), and 6.51 made zsh write
+  the history name whole and close the quote.
 
 ### With an engine older than the glue, quoted arguments behave as in 6.40
 - Kind: known limitation
@@ -705,7 +707,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   `zzdir`, without the `/` the directory alone gets (`zzdir/`), and `zz<TAB>` after it finds nothing: type the `/` first. In a quoted
   command, inside backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46
   to 6.50; since 6.51 also for a directory TAB writes with backslashes in a double-quoted command (`mssh h "cat zzd\\&x`), where 6.50
-  offered no history name and wrote the `/` at the second TAB.
+  offered no history name and wrote the `/` at the second TAB; since 6.52 also for one named with `(`, `;` or `|` (`zzd\\(x`), in a
+  single-quoted command too, where 6.51 wrote the history name whole and closed the quote.
 - Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one, so the two share `zzdir`.
   Holding the history name back fixes it, but both ways tried (6.48's copy of the command's names, 6.50's wait for the command's first
   call) wrote a wrong line or lost the history name in some completions where 6.49 did not, so each was taken out.
@@ -846,39 +849,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
   queries and any other child still end at their own times. The tests run such a row once more, with a warning that names this race.
 - Revisit when: an operator reports it, or zsh writes a terminal write again that a signal cut.
 - Noted: 2026-11-30; the wait measured by 6.52's design, 2026-12-01.
-
-### zsh 5.0.2: a file under a directory named with a parenthesis, a semicolon or a pipe gets the history name first
-- Kind: deferred (6.52)
-- What the operator sees: on zsh 5.0.2 only, in a double-quoted command, with a file `zzd(x/zzlocal` here and `cat zzd\\(x/zzremote`
-  in history, `mssh h "cat zzd<TAB>` writes `zzd\\(x`, and then `/zz<TAB>` writes the history name and closes the quote; `zzl<TAB>`
-  completes the local file. 6.50 wrote the local file there and offered no history name. zsh 5.5.1 and 5.9 list both, and so does
-  zsh 5.0.2 where the name under the directory is a directory. The same for a directory named with `;` or `|`. This is `/zz<TAB>` only;
-  a second TAB in its place writes the history name on zsh 5.9, 5.5.1 and 5.0.2: [the entry below](#zsh-in-a-double-quoted-command-the-second-tab-after-a-directory-named-with-a-parenthesis-a-semicolon-or-a-pipe-writes-the-history-name).
-- Why: mssh's engine takes the `(`, `;` or `|` behind the backslash for the start of a new command ([the approved entry on such names](#a-name-holding---or--in-a-quoted-command-cannot-be-continued)),
-  so zsh completes the word as a command's name. zsh 5.9 and 5.5.1 still offer the local file there; zsh 5.0.2 offers no local name,
-  and the history name, which 6.51 offers there, goes in alone.
-- Revisit when: 6.52: the engine takes a mark behind a backslash as part of the name, so the word is completed as a file name and
-  both names are listed.
-- Noted: 2026-12-01.
-
-### zsh: in a double-quoted command, the second TAB after a directory named with a parenthesis, a semicolon or a pipe writes the history name
-- Kind: deferred (6.52)
-- What the operator sees: in zsh, in a double-quoted command, with a directory `zzd(x` here and `cat zzd\\(x/zzremote` in history,
-  `mssh h "cat zzd<TAB>` writes `zzd\\(x`, and the second TAB writes the history name whole and closes the quote
-  (`mssh h "cat zzd\\(x/zzremote" `), where 6.50 wrote the directory and its `/` (`zzd\\(x/`). The same for a directory named with `;` or `|`, whether a file or a
-  directory is under it, with `ls` as with `cat`, on zsh 5.9, 5.5.1 and 5.0.2. Typing `/zzl` and TAB in place of the second TAB still
-  completes the local name (on zsh 5.0.2, with a file under the directory, `/zz<TAB>` writes the history name:
-  [the entry above](#zsh-502-a-file-under-a-directory-named-with-a-parenthesis-a-semicolon-or-a-pipe-gets-the-history-name-first)).
-  In a single-quoted command 6.50 already wrote the history name whole there, and typed as words both names are listed. Other names that
-  TAB writes with backslashes (`&`, `<`, `*`, a blank) get a list and no `/` at the second TAB:
-  [the entry on a directory's `/`](#zsh-a-history-name-beside-a-directory-stops-tab-before-its-).
-- Why: mssh's engine takes the `(`, `;` or `|` behind the backslash for the start of a new command ([the approved entry on such names](#a-name-holding---or--in-a-quoted-command-cannot-be-continued)),
-  so zsh completes the word as a command's name: no local directory is among the matches, and the history name, which 6.51 offers
-  there, is the one match, which zsh writes whole. 6.50's glue offered no history name for a word typed with backslashes in a double
-  quote, so what it wrote was zsh's own `zzd\\(x/`.
-- Revisit when: 6.52: the engine takes a mark behind a backslash as part of the name; the second TAB then lists both names and writes
-  no `/`, as for a directory named with `&` (the entry on a directory's `/`).
-- Noted: 2026-12-01.
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
