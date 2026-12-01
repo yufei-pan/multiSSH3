@@ -42,10 +42,10 @@ from itertools import count, product
 from pprint import pformat
 
 
-version = '6.50'
+version = '6.51'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-11-28'
+COMMIT_DATE = '2026-12-01'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -6765,7 +6765,9 @@ _SKIPPED_HOST_RETURN_CODE = 255
 
 def _mark_skipped_unreachable(host, expiry, this_run_only=False):
 	'''
-	Mark host as not run because it was unreachable in a recent run, which counts as a failure.
+	Mark host as not run because it was unreachable in a recent run (with -a, in an earlier command of this run).
+
+	The host keeps return code 255 for library callers, who check it; main() leaves such hosts out of the exit code.
 
 	Args:
 		host (Host): The host, not started
@@ -6819,7 +6821,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		gather_mode (bool): Gather files from hosts (pull mode). Default: False.
 		username (str or None): Username for SSH/IPMI. Default: DEFAULT_USERNAME.
 		extraargs (str or list or None): Extra args for SSH/SCP/rsync. Default: DEFAULT_EXTRA_ARGS.
-		skip_unreachable (bool): Skip hosts marked as unreachable (they fail with 255). Default: DEFAULT_SKIP_UNREACHABLE.
+		skip_unreachable (bool): Skip hosts marked as unreachable (each is returned, not run, with return code 255). Default: DEFAULT_SKIP_UNREACHABLE.
 		no_env (bool): Do not load environment variables from shell. Default: DEFAULT_NO_ENV.
 		greppable (bool): Output in greppable table format. Default: DEFAULT_GREPPABLE_MODE.
 		will_update_unreachable_hosts (bool): Update global unreachable hosts file. Default: _DEFAULT_UPDATE_UNREACHABLE_HOSTS.
@@ -7041,7 +7043,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if __DEBUG_MODE:
 			eprint(f"Files: {file!r}")
 	def new_host(host, command):
-		'''The Host running command on host: skipped (not run, a failure) if it was unreachable in a recent run.'''
+		'''The Host running command on host: skipped (not run, return code 255) if it was unreachable in a recent run.'''
 		if file_sync:
 			command, files = os.path.dirname(command) + os.path.sep, [command]
 		else:
@@ -7352,12 +7354,11 @@ def _positive_int(value):
 
 # Option combinations main() ignores, for the warnings mssh-complete shows while a line is typed
 # (it reads them through its index). Each entry is (option, kind, others, why):
-#   'with': the option does nothing when one of others is on the line
+#   'with': the option does nothing when one of others is on the line (no entry has it since 6.51)
 #   'without': the option does nothing unless one of others is on the line or on by default
 # tests/test_option_no_effect.py proves every entry.
 _IPMI_OR_STORED = ('--ipmi', '--store_config_file', '--generate_config_file')
 OPTION_NO_EFFECT = (
-	('--no_skip_unreachable', 'with', ('--script',), '--script skips unreachable hosts anyway'),
 	('--ipmi_interface_ip_prefix', 'without', _IPMI_OR_STORED, 'only used with --ipmi'),
 	('--ipmi_username', 'without', _IPMI_OR_STORED, 'only used with --ipmi'),
 	('--ipmi_password', 'without', _IPMI_OR_STORED, 'only used with --ipmi'),
@@ -7542,7 +7543,7 @@ def get_parser():
 	parser.add_argument('-ci','--copy_id', action='store_true', help='Copy the ssh id to the hosts')
 	parser.add_argument('-I','-nh','--no_history', action='store_true', help=_plain_help(f'Do not record the command to history. Default: {DEFAULT_NO_HISTORY}'), default=DEFAULT_NO_HISTORY)
 	parser.add_argument('-hf','--history_file', type=str, help=_plain_help(f'The file to store the history. (default: {DEFAULT_HISTORY_FILE})'), default=DEFAULT_HISTORY_FILE)
-	parser.add_argument('--script', action='store_true', help='Run the command in script mode, short for -SCRIPT or --no_watch --skip_unreachable --no_env --no_history --greppable --error_only')
+	parser.add_argument('--script', action='store_true', help='Script mode, short for --no_watch --no_env --no_history --greppable --error_only (-SCRIPT also sets -T, --use_script_timeout). It leaves --skip_unreachable and --no_skip_unreachable as given.')
 	parser.add_argument('-e','--encoding', type=_text_encoding, help=_plain_help(f'The encoding to use for the output. (default: {DEFAULT_ENCODING})'), default=DEFAULT_ENCODING)
 	parser.add_argument('-dt','--diff_display_threshold', type=float, help=_plain_help(f'The threshold of lines to display the diff when files differ. {{0-1}} Set to 0 to always display the diff. Set to 1 to disable diff. (Only merge same) (default: {DEFAULT_DIFF_DISPLAY_THRESHOLD})'), default=DEFAULT_DIFF_DISPLAY_THRESHOLD)
 	parser.add_argument('--force_truecolor', action='store_true', help=_plain_help(f'Force truecolor output even when not in a truecolor terminal. (default: {FORCE_TRUECOLOR})'), default=FORCE_TRUECOLOR)
@@ -7764,7 +7765,6 @@ def process_args(args = None):
 		parser.error("argument -r/--repeat: {}".format(exc))
 	if args.script:
 		args.no_watch = True
-		args.skip_unreachable = True
 		args.no_env = True
 		args.no_history = True
 		args.greppable = True
@@ -8260,7 +8260,10 @@ def main(args = None):
 	# between runs, a long --repeat loop must not hold every run's output
 	failedHostNames = set()
 	succeededHosts = set()
-	# hosts not run because they were unreachable in a recent run, they are failed hosts too
+	# hosts not run because they were unreachable in a recent run (or, with -a, in an earlier command of
+	# this run). They are told in the summary but are neither failed nor succeeded: a script that wants
+	# them to fail passes -a, which tries them. A host that really failed in another command or run
+	# counts through that result
 	skippedHostNames = set()
 	# failed hosts whose server dropped the connection before login: they get a hint
 	droppedHostNames = set()
@@ -8280,10 +8283,10 @@ def main(args = None):
 		if not __global_suppress_printout: 
 			eprint(f"Running the {i+1}/{args.repeat} time") if args.repeat > 1 else None
 		for host in run_command_on_hosts(**runArgs,called=False):
-			if host.returncode and host.returncode != 0:
+			if host.skipped:
+				skippedHostNames.add(host.name)
+			elif host.returncode and host.returncode != 0:
 				failedHostNames.add(host.name)
-				if host.skipped:
-					skippedHostNames.add(host.name)
 				if getattr(host, 'dropped_before_login', False):
 					droppedHostNames.add(host.name)
 			else:
@@ -8293,21 +8296,23 @@ def main(args = None):
 	__failedHosts |= failedHostNames
 	succeededHosts -= __failedHosts
 	# sort the failed hosts and succeeded hosts
-	if __mainReturnCode > 0:
-		if not __global_suppress_printout: 
+	if not __global_suppress_printout:
+		if __mainReturnCode > 0:
 			eprint(f'Complete. Failed hosts (Return Code not 0) count: {__mainReturnCode}')
 			eprint(f'failed_hosts: {_summary_host_list(__failedHosts)}')
-			if skippedHostNames:
-				eprint('Skipped {} unreachable in a recent run, without trying {}: {}'.format(
-					'1 host' if len(skippedHostNames) == 1 else '{} hosts'.format(len(skippedHostNames)),
-					'it' if len(skippedHostNames) == 1 else 'them',
-					_summary_host_list(skippedHostNames)))
-			if droppedHostNames:
-				eprint(_dropped_login_hint(len(droppedHostNames), args.max_connections))
-	else:
-		if not __global_suppress_printout: 
+		elif not skippedHostNames:
 			eprint('Complete. All hosts returned 0.')
-	
+		else:
+			# skipped hosts are not failed, but "all hosts returned 0" would not be true
+			eprint('Complete. Every host that was tried returned 0.' if succeededHosts else 'Complete. No host was tried.')
+		if skippedHostNames:
+			eprint('Skipped {} unreachable in a recent run, without trying {}: {}'.format(
+				'1 host' if len(skippedHostNames) == 1 else '{} hosts'.format(len(skippedHostNames)),
+				'it' if len(skippedHostNames) == 1 else 'them',
+				_summary_host_list(skippedHostNames)))
+		if droppedHostNames:
+			eprint(_dropped_login_hint(len(droppedHostNames), args.max_connections))
+
 	if args.success_hosts and not __global_suppress_printout:
 		eprint(f'succeeded_hosts: {_summary_host_list(succeededHosts)}')
 
