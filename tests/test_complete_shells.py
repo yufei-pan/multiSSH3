@@ -1002,8 +1002,11 @@ def test_a_rerun_shows_as_a_rerun_line_of_the_test_run():
 			self.nodeid, self.message = nodeid, message
 
 	class Reporter(object):
+		# (t.py::a passed and raised the warning twice; b passed with another warning; c raised the warning and failed, as a row does whose
+		# rerun missed a name too: no RERUN line for it)
 		stats = {'warnings': [Report('t.py::a', 'x.py:1: ZshListNotDrawn: a listed name was missing'), Report('t.py::b', 'x.py:2: DeprecationWarning: y'),
-			Report('t.py::a', 'x.py:3: ZshListNotDrawn: again')]}
+			Report('t.py::a', 'x.py:3: ZshListNotDrawn: again'), Report('t.py::c', 'x.py:4: ZshListNotDrawn: a listed name was missing')],
+			'passed': [Report('t.py::a', ''), Report('t.py::b', '')], 'failed': [Report('t.py::c', '')]}
 		lines = []
 
 		def write_line(self, line):
@@ -1012,6 +1015,15 @@ def test_a_rerun_shows_as_a_rerun_line_of_the_test_run():
 	reporter = Reporter()
 	conftest.pytest_terminal_summary(reporter)
 	assert reporter.lines == ['RERUN t.py::a']
+
+
+def test_the_rerun_annotation_script_writes_one_warning_per_rerun_line(tmp_path):
+	# (a test id may hold a backslash sequence or a %: printf, not echo, which dash lets read \n; GitHub's %25 for a %)
+	log = tmp_path / 'pytest.log'
+	log.write_text('...\nRERUN t.py::a\nRERUN t.py::b[x\\ny%z]\n1 passed\n')
+	script = Path(__file__).resolve().parents[1] / '.github' / 'rerun-warnings.sh'
+	out = subprocess.run(['sh', str(script), str(log)], stdout=subprocess.PIPE, timeout=30).stdout.decode()
+	assert out == ('::warning title=Passed only on the rerun::t.py::a\n::warning title=Passed only on the rerun::t.py::b[x\\ny%25z]\n'), out
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
