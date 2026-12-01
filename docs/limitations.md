@@ -852,10 +852,11 @@ Ctrl-R or during TAB's query losing the line's first letter).
   completes the local file. 6.50 wrote the local file there and offered no history name. zsh 5.5.1 and 5.9 list both, and so does
   zsh 5.0.2 where the name under the directory is a directory. The same for a directory named with `;` or `|`. This is `/zz<TAB>` only;
   a second TAB in its place writes the history name on zsh 5.9, 5.5.1 and 5.0.2: [the entry below](#zsh-in-a-double-quoted-command-the-second-tab-after-a-directory-named-with-a-parenthesis-a-semicolon-or-a-pipe-writes-the-history-name).
-- Why: zsh 5.0.2's own completion for the command offers no local name in such a directory inside a double quote, and mssh asks zsh's
-  default file names only when nothing else was offered; 6.51 offers the history name there, so the default names are not asked.
-- Revisit when: 6.52: where the command's completion offered nothing, zsh's default file names are asked before history names go in
-  alone, so both are listed.
+- Why: mssh's engine takes the `(`, `;` or `|` behind the backslash for the start of a new command ([the approved entry on such names](#a-name-holding---or--in-a-quoted-command-cannot-be-continued)),
+  so zsh completes the word as a command's name. zsh 5.9 and 5.5.1 still offer the local file there; zsh 5.0.2 offers no local name,
+  and the history name, which 6.51 offers there, goes in alone.
+- Revisit when: 6.52: the engine takes a mark behind a backslash as part of the name, so the word is completed as a file name and
+  both names are listed.
 - Noted: 2026-12-01.
 
 ### zsh: in a double-quoted command, the second TAB after a directory named with a parenthesis, a semicolon or a pipe writes the history name
@@ -869,12 +870,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
   In a single-quoted command 6.50 already wrote the history name whole there, and typed as words both names are listed. Other names that
   TAB writes with backslashes (`&`, `<`, `*`, a blank) get a list and no `/` at the second TAB:
   [the entry on a directory's `/`](#zsh-a-history-name-beside-a-directory-stops-tab-before-its-).
-- Why: at the second TAB zsh writes the history name whole and draws no list, as for one match. 6.50's glue offered no history name for
-  a word typed with backslashes in a double quote, so what it wrote was zsh's own `zzd\\(x/`. Why the local directory is not among the
-  matches for these three characters is not traced yet: 6.52 starts by tracing it.
-- Revisit when: 6.52, design first: the changes planned for that part (zsh's default file names asked first where the command's
-  completion offered nothing, and a wider test for a directory here) leave this line as 6.51 writes it, in the prototype of both and in
-  the reserve route (zsh's `fake-files` style).
+- Why: mssh's engine takes the `(`, `;` or `|` behind the backslash for the start of a new command ([the approved entry on such names](#a-name-holding---or--in-a-quoted-command-cannot-be-continued)),
+  so zsh completes the word as a command's name: no local directory is among the matches, and the history name, which 6.51 offers
+  there, is the one match, which zsh writes whole. 6.50's glue offered no history name for a word typed with backslashes in a double
+  quote, so what it wrote was zsh's own `zzd\\(x/`.
+- Revisit when: 6.52: the engine takes a mark behind a backslash as part of the name; the second TAB then lists both names and writes
+  no `/`, as for a directory named with `&` (the entry on a directory's `/`).
 - Noted: 2026-12-01.
 
 ### The centos7 test image patches ble.sh's conditional-sync
