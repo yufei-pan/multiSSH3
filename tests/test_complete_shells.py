@@ -4008,7 +4008,7 @@ def test_zsh_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names
 def test_a_quoted_command_after_an_escaped_mark_that_is_a_word_of_its_own_gets_command_names(tmp_path, shell, bash_completion, typed):
 	# ssh, watch and sudo hand the escaped | or ; to a shell of their own, which starts a command there: 6.50 and 6.51 completed it (a
 	# function here, as the remote host may have one), 6.52 as first built read the mark as part of a word and offered nothing
-	line, got = review_line(tmp_path, shell, typed, extra='zzlocalfn() { :; }' if shell != 'zsh' else 'zzlocalfn() { : }', bash_completion=bash_completion)
+	line, got = review_line(tmp_path, shell, typed, extra='zzlocalfn() { :; }', bash_completion=bash_completion)
 	assert line == typed + 'n" ' or (shell == 'zsh' and line == typed + 'n'), line
 	assert got[-1] == 'zzlocalfn', got
 
