@@ -425,7 +425,14 @@ def test_bash_a_command_ended_by_ctrl_c_after_the_picker_or_the_editor_gets_the_
 @pytest.mark.parametrize('option', ['set -e', 'set -u', 'set -o pipefail', 'shopt -s nocasematch'])
 def test_bash_shell_options_do_not_break_ctrl_r_or_the_editor(home, option):
 	env, home = home
-	session = bash_session(home, dict(env, MSSH_COMPLETE_EDITOR='1'), glue_file(home, 'bash'), extra=FAKE_MSSH + '\n' + option)
+	# never ready in time, below: with MSSH_COMPLETE_START_TIMEOUT at 0 the picker and the editor never claim the terminal, so
+	# START_SCRIPT's `sleep 0` claims it first however loaded the machine (the engine claims about 20 ms after it starts, and won
+	# once when the load held the sleeper back that long)
+	engine = home / 'engine'
+	engine.write_text('#!/bin/sh\n[ -z "$MSSH_COMPLETE_CLAIM" ] || [ "$MSSH_COMPLETE_START_TIMEOUT" != 0 ] || exec sleep 60\nexec {} "$@"\n'.format(
+		' '.join(shlex.quote(part) for part in ENGINE)))
+	engine.chmod(0o755)
+	session = bash_session(home, dict(env, MSSH_COMPLETE_EDITOR='1'), glue_file(home, 'bash', command=[str(engine)]), extra=FAKE_MSSH + '\n' + option)
 	try:
 		# a path to mssh: space is a space, Ctrl-R the picker
 		session.send('/x/mssh gpu[01-16] \x12')
