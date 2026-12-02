@@ -1394,6 +1394,16 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.53 from 6.52
+
+The glue is unchanged: nothing to install again. What you may notice:
+
+- Fix: a remote command's own ssh that cannot connect keeps its line in the default output: `mssh nodes 'ssh far uptime'` with `far` down shows `ssh: connect to host far port 22: Connection timed out`, where 6.52 showed `SSH connection timed out! (port 22: Connection timed out)` without `far` and merged it with the hosts mssh itself could not reach.
+- Fix: ssh's warnings before its connect error (an `Unsupported option` in the ssh config, an identity file it cannot read) no longer keep a host that could not be reached off the unreachable list: later runs skip it for a while, as without the warning (6.52 tried it on every run).
+- Change: a file copy (`-f`) that cannot connect shows the summary too, with scp's or rsync's own line after it, so such hosts merge into one block (6.52 showed ssh's line, host name and all).
+- Change: ssh's `Network is unreachable` (no route from this machine: offline, or an IPv6 address without IPv6) shows as `Cannot find host! (port 22: Network is unreachable)`, and such hosts merge into one block (6.52 showed ssh's line). It still does not put a host on the unreachable list: the connect fails at once, so every run tries it and a failure counts.
+- Fix: with several commands or `-r`, a host skipped as unreachable in a recent run in some of them and run in the others, where it returned 0, is named as `Skipped N hosts unreachable in a recent run in some commands or repeats, and tried them in the others: ...`; 6.51 and 6.52 named it on the `..., without trying them: ...` line, which keeps its form for hosts never tried. The summary's first line and the exit code are as in 6.52.
+
 ## Upgrading to 6.52 from 6.51
 
 Run `mssh --completion install` again (zsh): most of the zsh changes below are in the new glue. What you may notice:
