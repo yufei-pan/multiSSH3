@@ -8298,8 +8298,9 @@ def main(args = None):
 	__mainReturnCode += len(failedHostNames - __failedHosts)
 	__failedHosts |= failedHostNames
 	succeededHosts -= __failedHosts
-	# the skipped line names only hosts with no other result in this run
-	skippedHostNames -= __failedHosts | succeededHosts
+	# a host that failed in the run is named after failed_hosts: only. One skipped in one repeat and run in a
+	# later one (an interval longer than its time on the list) stays in the skipped line: not every host returned 0
+	skippedHostNames -= __failedHosts
 	# sort the failed hosts and succeeded hosts
 	if not __global_suppress_printout:
 		if __mainReturnCode > 0:
