@@ -1407,6 +1407,7 @@ Run `mssh --completion install` again (zsh): most of the zsh changes below are i
 - Fix (zsh): behind a `/` typed in the word, a history name's directory part named with `+`, `@`, `,`, `:`, `=` or `%` gets its `/`: with `zzdir/zz+dir` here, `mssh h cat zzdir/zz+<TAB>` gives `zzdir/zz+dir/` (6.51 stopped before the `/`).
 - Change (zsh): in a word holding a `/`, where the command's own completion offers nothing, zsh's file names come beside mssh's history names: `mssh h "zzn zzdir/zz<TAB>` lists `zzlocal` and `zzremote`, and the next letter picks either; 6.50 and 6.51 wrote the history name whole there, and the local file was out of reach.
 - Fix: with several commands or `-r`, a host that failed and was then skipped as unreachable is named in the summary after `failed_hosts:` only, not also in the `Skipped ...` line (6.51: both). The exit code counts as in 6.51.
+- Fix (macOS): a host whose ssh cannot connect with macOS's own words, `Operation timed out` or `Host is down`, goes on the unreachable list, as one with `No route to host` or `Connection timed out` does, and later runs skip it for a while (6.51 tried it on every run unless `-t, --timeout` ran out first).
 - Known (zsh): five entries open in [limitations](docs/limitations.md) (proposed as known limitations, waiting for an answer), among them a history name beside a directory that still stops TAB before its `/`, and the rare TAB that draws no list ([limitations](docs/limitations.md#zsh-on-a-rare-tab-the-list-is-not-drawn)).
 
 ## Upgrading to 6.51 from 6.50

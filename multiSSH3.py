@@ -6205,10 +6205,13 @@ def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), n
 	return clean
 
 
-# reasons in ssh's connect error that mean nothing answered (Connection refused: the host did)
-_SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out')
-# older OpenSSH's message when a ProxyJump host cannot reach the target
-_SSH_JUMP_UNREACHABLE = re.compile(r'channel \d+: open failed: connect failed: (?:No route to host|Connection timed out)')
+# reasons in ssh's connect error that mean nothing answered (Connection refused: the host did). They are
+# the system's words for connect()'s error: macOS says Operation timed out where Linux says Connection
+# timed out, and Host is down (EHOSTDOWN) for an address on its own network that does not answer. Only
+# the reason of ssh's own line counts, whole: curl's "Operation timed out after 5000 milliseconds" does not
+_SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out', 'Operation timed out', 'Host is down')
+# older OpenSSH's message when a ProxyJump host cannot reach the target, in the jump host's system's words
+_SSH_JUMP_UNREACHABLE = re.compile(r'channel \d+: open failed: connect failed: (?:{})'.format('|'.join(map(re.escape, _SSH_UNREACHABLE_REASONS))))
 # OpenSSH 8.2+ when ssh's ConnectTimeout runs out after the host took the connection but before its
 # sshd said a word; the next line names the address (UNKNOWN through a ProxyJump)
 _SSH_BANNER_TIMEOUT = 'Connection timed out during banner exchange'
