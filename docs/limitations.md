@@ -159,7 +159,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   makes ssh wait the whole ConnectTimeout (30 s by default) and print only its last error, `Network is unreachable` (`Cannot find
   host! (port 22: Network is unreachable)` in the default output). That reason does not put a host on the unreachable list, so
   such a host is tried, and waited out, on every run, as in every version. Workaround: `AddressFamily inet` in the ssh config for
-  such hosts, or `-ea -4` for a command: ssh then fails with `Connection timed out`, and the host goes on the list.
+  such hosts, or `-ea -4`: ssh then gives the IPv4 address's error, and the host goes on the list.
 - Why: `Network is unreachable` is about this machine's routes, not the host: an IPv6-only name fails with it at once, so a skip
   saves no wait, and after a moment offline every host would be skipped once the network is back. ssh does not say that an
   address before the last one timed out.
