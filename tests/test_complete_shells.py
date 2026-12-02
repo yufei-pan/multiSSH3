@@ -1876,8 +1876,8 @@ def test_zsh_a_history_name_beside_the_command_s_own_names_loses_nothing_typed(t
 	('mssh h sort --output=/zzremote/a', [], ['/zzremote/a1', '/zzremote/a2'], (), 'mssh h sort --output=/zzremote/a'),
 	# (the directory is here too, holding none of them: one TAB on from the first)
 	('mssh h sort --output=zzdir/s', ['zzdir', 'zzdir/sub'], ['zzdir/sub/a', 'zzdir/sub/b'], ('\t',), 'mssh h sort --output=zzdir/sub/'),
-	# (in $( and inside backticks too; there each name is written for the level the backticks read before the one call: a $ gets two more
-	# backslashes)
+	# (in $( and inside backticks too; inside backticks each name is written for the level they read before the one call: a $ gets two
+	# more backslashes)
 	('$(mssh h sort --output=zzdir/s', ['zzdir'], ['zzdir/sub/a', 'zzdir/sub/b'], (), '$(mssh h sort --output=zzdir/sub/'),
 	('`mssh h sort --output=zzdir/s', ['zzdir'], ['zzdir/s\\$v/a', 'zzdir/s\\$v/b'], (), '`mssh h sort --output=zzdir/s\\\\\\$v/'),
 ])
@@ -4467,9 +4467,9 @@ def test_ble_second_try_offers_no_underscore_function_of_bash_completion(tmp_pat
 		terminal = []
 		started = time.monotonic()
 		line, got = review_line(tmp_path / str(number), 'ble', typed, bash_completion=True, terminal=terminal)
-		# (no words: no line came back, or bash could not read it. The time and the end of what ble.sh drew tell which; one TAB's draw is
+		# (no words: no line came back, or bash could not read it. The call's time and the end of what ble.sh drew tell which; one TAB's draw is
 		# about 700 to 1500 characters. A text, as pytest cuts any other message at 240)
-		assert got, '{!r}: line {!r} after {:.1f} s, ble.sh drew last: {!r}'.format(typed, line, time.monotonic() - started, terminal[0][-1500:])
+		assert got, '{!r}: line {!r}, the call took {:.1f} s, ble.sh drew last: {!r}'.format(typed, line, time.monotonic() - started, terminal[0][-1500:])
 		name = got[-1]
 		assert not name.startswith(('_comp', '_filedir', '_ble', '_mssh_complete', 'ble-', 'ble/')), line
 		assert name not in ('quote', 'dequote', 'quote_readline', 'ble', 'bleopt', 'blehook'), line
