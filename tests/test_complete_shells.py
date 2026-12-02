@@ -1876,12 +1876,19 @@ def test_zsh_a_history_name_beside_the_command_s_own_names_loses_nothing_typed(t
 	('mssh h sort --output=/zzremote/a', [], ['/zzremote/a1', '/zzremote/a2'], (), 'mssh h sort --output=/zzremote/a'),
 	# (the directory is here too, holding none of them: one TAB on from the first)
 	('mssh h sort --output=zzdir/s', ['zzdir', 'zzdir/sub'], ['zzdir/sub/a', 'zzdir/sub/b'], ('\t',), 'mssh h sort --output=zzdir/sub/'),
+	# (in $( and inside backticks too; there each name is written for the level the backticks read before the one call: a $ gets two more
+	# backslashes)
+	('$(mssh h sort --output=zzdir/s', ['zzdir'], ['zzdir/sub/a', 'zzdir/sub/b'], (), '$(mssh h sort --output=zzdir/sub/'),
+	('`mssh h sort --output=zzdir/s', ['zzdir'], ['zzdir/s\\$v/a', 'zzdir/s\\$v/b'], (), '`mssh h sort --output=zzdir/s\\\\\\$v/'),
 ])
 def test_zsh_two_names_of_history_after_a_long_option_s_equals_sign_keep_the_word_typed(tmp_path, typed, dirs, names, steps, expected):
-	line, remote = review_line(tmp_path, 'zsh', typed, history=['"sort --output={}"'.format(name) for name in names], dirs=dirs, files=['zzdir/zzlocal'] if 'zzdir' in dirs else [],
-		steps=steps, pre='mssh() { :; }')
+	listed = ['--output=' + name for name in names] if expected == typed else []
+	line, remote, shown = zsh_listed(tmp_path, typed, listed, expected, history=['"sort --output={}"'.format(name) for name in names], dirs=dirs,
+		files=['zzdir/zzlocal'] if 'zzdir' in dirs else [], steps=steps, pre='mssh() { :; }')
 	assert line == expected, line
-	assert remote == ['sort', expected.split()[-1]], remote
+	# (the words of a line in $( or backticks are not read: its substitution is open)
+	assert not expected.startswith('mssh ') or remote == ['sort', expected.split()[-1]], remote
+	assert not [name for name in listed if name not in shown], shown
 
 
 @pytest.mark.parametrize('more, expected', [('h', 'mssh h sort --output="zzhist.txt" '), ('p', 'mssh h sort --output="zzplain" ')], ids=['history', 'command'])
@@ -2767,9 +2774,10 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 	# appends to an array in time that grows with its length. took is the one TAB: from the key to the settled line, with neither the
 	# session's start nor the 40,000 files' creation in it. On these four rows, with a processor to themselves (zsh 5.0.2), 6.50 and 6.51
 	# take 14.5 to 16.8 s, and with the loop's chunks of 200 1.7 to 3.0 s; the 12 s line sits between the two. The TAB is the work of one
-	# zsh, so its time grows with the load: held to a quarter of a processor (about what each task gets at a load average of four times the
-	# processors) the chunks take 7.3 to 12.0 s, and at a load average over 100 on 32 threads two rows went over the line. zsh 5.3 and later
-	# take a few seconds either way. The 40,000 files go when the row ends
+	# zsh, so its time grows with the load: held to a quarter of a processor the chunks take 7.28 to 12.01 s (one row just over the line),
+	# with 8 workers held to 2 processors three rows took 16.6 to 20.7 s, and at a load average of 107 to 135 on 32 threads two went over: a
+	# load past about three times the processors can put these rows over the line. zsh 5.3 and later take a few seconds either way. The
+	# 40,000 files go when the row ends
 	if zsh_version() >= (5, 3):
 		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
 	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\th\t' + command for command in ('"zzc zzdir/zzremote"', '"make zzdir/zzremote"')])
@@ -4452,7 +4460,12 @@ def test_ble_second_try_offers_no_underscore_function_of_bash_completion(tmp_pat
 		pytest.skip('bash-completion is not installed')
 	for number, typed in enumerate(('mssh h sudo "amb', 'mssh h sudo "dqt', 'mssh h sudo "qte')):
 		(tmp_path / str(number)).mkdir()
-		line, got = review_line(tmp_path / str(number), 'ble', typed, bash_completion=True)
+		terminal = []
+		started = time.monotonic()
+		line, got = review_line(tmp_path / str(number), 'ble', typed, bash_completion=True, terminal=terminal)
+		# (no words: no line came back, or bash could not read it. The time and the end of what ble.sh drew tell which; one TAB's draw is
+		# about 700 to 1500 characters. A text, as pytest cuts any other message at 240)
+		assert got, '{!r}: line {!r} after {:.1f} s, ble.sh drew last: {!r}'.format(typed, line, time.monotonic() - started, terminal[0][-1500:])
 		name = got[-1]
 		assert not name.startswith(('_comp', '_filedir', '_ble', '_mssh_complete', 'ble-', 'ble/')), line
 		assert name not in ('quote', 'dequote', 'quote_readline', 'ble', 'bleopt', 'blehook'), line
