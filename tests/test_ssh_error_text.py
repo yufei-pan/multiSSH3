@@ -300,7 +300,7 @@ def test_an_address_unlike_the_name_gets_the_summary_in_the_default_output(fake_
 		lines = ["ssh: connect to host {} port 22: Connection timed out".format(address)] + ([copier_line] if copier_line else [])
 		host = _failed_host(fake_host, "root@pnode{}".format(number), 255, *lines)
 		host.files = files
-		# as the command's build sets it for -pre 172.20.0, the names being 10.9.0.98 and 10.9.0.99
+		# as the command's build sets it for -pre 172.20.0 (the stub gives host.ip the name, pnode1 or pnode2)
 		host.address = address
 		hosts.append(host)
 	unavailable = {}
@@ -350,7 +350,8 @@ def test_a_host_ssh_could_not_reach_and_a_remote_ssh_with_the_same_line_keep_the
 
 def test_network_is_unreachable_is_summarized_but_does_not_put_the_host_on_the_unreachable_list(fake_host, monkeypatch):
 	# this machine has no route there: with it offline for a moment, every host would be skipped for 600 s once the network is back
-	# (an IPv6-only name fails at once; a name whose IPv4 address does not answer waits out ConnectTimeout, then ssh prints this)
+	# (an IPv6-only name fails at once; a name whose IPv4 address does not answer and whose IPv6 address has no route waits out
+	# ConnectTimeout, then ssh prints this)
 	_names_only(monkeypatch)
 	host = _failed_host(fake_host, "node1", 255, "ssh: connect to host node1 port 22: Network is unreachable")
 

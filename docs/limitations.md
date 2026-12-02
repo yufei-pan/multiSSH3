@@ -144,9 +144,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: `mssh root@node 'echo starting >&2; ssh node uptime'`, where the name `node` times out from inside
   node, puts node on the unreachable list: later runs skip it for `-uhe` seconds (600 by default). 6.52 and 6.51 did not. The
-  one-line shape (`mssh node 'ssh node uptime'`) and one that printed on stdout first were listed in every version. It needs the
-  remote ssh to name the very name or address mssh connected to, fail with a reason that means nothing answered, and end the
-  command with 255. `-a, --no_skip_unreachable` tries listed hosts.
+  one-line shape (`mssh node 'ssh node uptime'`) and one that printed on stdout first put node on the list in 6.51 and 6.52 too.
+  It needs the remote ssh to name the very name or address mssh connected to, fail with a reason that means nothing answered, and
+  end the command with 255. `-a, --no_skip_unreachable` tries listed hosts.
 - Why: ssh prints its warnings before its connect error (an `Unsupported option` in the ssh config, an identity file it cannot
   read), and since 6.53 they no longer keep a host that could not be reached off the list; mssh cannot tell such warnings from a
   remote command's own lines on stderr.
@@ -157,9 +157,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: a name with an IPv4 address that does not answer and an IPv6 address this machine has no route to
   makes ssh wait the whole ConnectTimeout (30 s by default) and print only its last error, `Network is unreachable` (`Cannot find
-  host! (port 22: Network is unreachable)` in the default output). That reason does not put a host on the unreachable list, so
-  such a host is tried, and waited out, on every run, as in every version. Workaround: `AddressFamily inet` in the ssh config for
-  such hosts, or `-ea -4`: ssh then gives the IPv4 address's error, and the host goes on the list.
+  host! (port 22: Network is unreachable)` in the default output), as glibc gives ssh an address with no route last, whatever
+  `/etc/gai.conf` prefers. That reason does not put a host on the unreachable list, so such a host is tried, and waited out, on
+  every run, as in every version. Workaround: `AddressFamily inet` in the ssh config for such hosts, or `-ea -4`: ssh then gives
+  the IPv4 address's error, and the host goes on the list.
 - Why: `Network is unreachable` is about this machine's routes, not the host: an IPv6-only name fails with it at once, so a skip
   saves no wait, and after a moment offline every host would be skipped once the network is back. ssh does not say that an
   address before the last one timed out.
