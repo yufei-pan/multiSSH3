@@ -369,7 +369,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`mssh h "echo 'a & b' zzf<TAB>`, where `zzf` is echo's argument) or inside a typed name (`mssh h "cat a&b/zz<TAB>` for a
   directory `a&b` here); telling them apart takes a reader for the remote command's quotes, the lexer that
   [the entry on names holding `;`, `|` or `(`](#a-name-holding---or--in-a-quoted-command-cannot-be-continued) leaves out. A rule
-  without one (any lone `&`, or a `&` before a blank) splits one of those two.
+  without one (any lone `&`, or a `&` before a blank) splits one or both of those.
 - Revisit when: an operator asks, or the engine comes to read the remote command's quotes.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
