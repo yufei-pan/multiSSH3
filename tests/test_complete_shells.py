@@ -2774,10 +2774,11 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 	# appends to an array in time that grows with its length. took is the CPU time of the one TAB, zsh's own and its children's, the
 	# engine's among them (its query runs in a process substitution zsh does not wait for: zsh has reaped it once it is idle with no child,
 	# which both reads wait for), with neither the session's start nor the 40,000 files' creation in it. The time on the clock grew with
-	# the load and put rows over the line (a quarter of a processor: 7.4 to 13.0 s; 8 workers on 2 processors: 16.6 to 20.7 s); the CPU
-	# time does not (a quarter of a processor: 1.7 to 3.2 s). On these four rows 6.51 takes 14.5 to 16.6 s of CPU time (6.50 as long),
-	# and with the loop's chunks of 200 1.7 to 3.3 s; the 12 s line sits between the two. zsh 5.3 and later take a few seconds either
-	# way. The 40,000 files go when the row ends
+	# the load and put rows over the line (a quarter of a processor: 7.4 to 13.0 s; 8 workers on 2 processors: 16.6 to 20.7 s). The CPU
+	# time grows far less: with the loop's chunks of 200 it is 1.7 to 3.3 s alone, 1.7 to 3.2 s on a quarter of a processor and 1.9 to
+	# 5.0 s as eight copies on 2 processors; 6.51's glue (6.50's as long) takes 14.5 to 16.6 s alone and 20.6 to 27.9 s as eight copies
+	# on 2 processors. The 12 s line sits between the two. zsh 5.3 and later take a few seconds either way. The 40,000 files go when the
+	# row ends
 	if zsh_version() >= (5, 3):
 		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
 	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\th\t' + command for command in ('"zzc zzdir/zzremote"', '"make zzdir/zzremote"')])
