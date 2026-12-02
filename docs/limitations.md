@@ -140,16 +140,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-10-28, the user chose "10 ms redraw (Recommended)".
 
-### The summary's skipped line can name a host that failed earlier in the same run
-- Kind: deferred (6.52)
-- What the operator sees: with several commands or `-r, --repeat`, a host that was unreachable in the
-  first and skipped in a later one is listed after `failed_hosts:` and also in `Skipped 1 host unreachable
-  in a recent run, without trying it: ...`, though it was tried. The exit code counts it once, as a failed
-  host. 6.50 printed the same lines.
-- Why: the summary names every host with a skipped result.
-- Revisit when: 6.52: that line names only hosts with no other result in the run.
-- Noted: 2026-12-01, from 6.51's final review.
-
 ## Autocomplete
 
 ### Older glue files draw the Ctrl-R menu and warnings in ASCII

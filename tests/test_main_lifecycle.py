@@ -815,6 +815,8 @@ def test_a_host_unreachable_in_the_first_of_two_commands_counts_once_when_skippe
 	assert code == 1
 	assert "Failed hosts (Return Code not 0) count: 1" in err
 	assert "failed_hosts: web1" in err
+	# (6.51 also named it in the Skipped line, though it was tried)
+	assert "Skipped" not in err
 
 
 def test_a_host_that_fails_in_one_repeat_and_is_skipped_in_the_next_counts_once(monkeypatch, tmp_path, capsys):
@@ -827,7 +829,19 @@ def test_a_host_that_fails_in_one_repeat_and_is_skipped_in_the_next_counts_once(
 	assert code == 1
 	assert "Failed hosts (Return Code not 0) count: 1" in err
 	assert "failed_hosts: web1" in err
-	assert "Skipped 1 host unreachable in a recent run, without trying it: web1" in err
+	assert "Skipped" not in err
+
+
+def test_the_skipped_line_names_only_hosts_with_no_other_result_in_the_run(monkeypatch, tmp_path, capsys):
+	# db1 was unreachable in an earlier run and is skipped in both repeats; web1 fails in the first and is skipped in the second
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["db1"], ["--repeat", "2", "web1,db1,app1", "systemctl restart x"],
+		fail={"web1": (255, _NO_ROUTE.format("web1"))})
+
+	err = capsys.readouterr().err
+	assert sorted(ran) == ["app1", "app1", "web1"]
+	assert code == 1
+	assert "failed_hosts: web1" in err
+	assert "Skipped 1 host unreachable in a recent run, without trying it: db1" in err
 
 
 def _main_recording_runs(monkeypatch, tmp_path, argv):

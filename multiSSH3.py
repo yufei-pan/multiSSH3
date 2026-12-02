@@ -8260,10 +8260,10 @@ def main(args = None):
 	# between runs, a long --repeat loop must not hold every run's output
 	failedHostNames = set()
 	succeededHosts = set()
-	# hosts not run because they were found unreachable in a recent run, or in an earlier command or
-	# repeat of this one. They are named in the summary but are neither failed nor succeeded: a script
+	# hosts not run because they were found unreachable in a recent run, or in an earlier command of
+	# this one (without -a also in an earlier repeat). They are neither failed nor succeeded: a script
 	# that wants hosts from an earlier run to fail passes -a, which tries them. A host skipped after it
-	# failed in this run counts through that failure
+	# failed in this run counts, and is named, through that failure
 	skippedHostNames = set()
 	# failed hosts whose server dropped the connection before login: they get a hint
 	droppedHostNames = set()
@@ -8295,6 +8295,8 @@ def main(args = None):
 	__mainReturnCode += len(failedHostNames - __failedHosts)
 	__failedHosts |= failedHostNames
 	succeededHosts -= __failedHosts
+	# the skipped line names only hosts with no other result in this run
+	skippedHostNames -= __failedHosts | succeededHosts
 	# sort the failed hosts and succeeded hosts
 	if not __global_suppress_printout:
 		if __mainReturnCode > 0:
