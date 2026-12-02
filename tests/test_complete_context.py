@@ -319,6 +319,7 @@ def test_a_quoted_command_s_mark_behind_a_backslash_starts_no_command(before, wo
 	('mssh grp "watch ls \\\\| sha1s', ['sha1s'], 0, 'watch ls \\| '),
 	('mssh grp "sudo ssh n2 ls \\\\|\\\\| sha1s', ['sha1s'], 0, 'sudo ssh n2 ls \\|\\| '),
 	('mssh grp "\\\\| sha1s', ['sha1s'], 0, '\\| '),
+	('mssh grp "ssh n2 \\\\( sha1s', ['sha1s'], 0, 'ssh n2 \\( '),
 	("mssh grp 'ssh n2 ls \\| sha1s", ['sha1s'], 0, 'ssh n2 ls \\| '),
 	# the mark glued to the word before it (a ; is usually typed so), behind it, and a run of them glued to the word after it
 	('mssh grp "ssh n2 cd /tmp\\\\; sha1s', ['sha1s'], 0, 'ssh n2 cd /tmp\\; '),
@@ -349,7 +350,7 @@ def test_a_quoted_command_s_mark_behind_a_backslash_starts_no_command(before, wo
 	('mssh grp "ls a\\\\|\\\\|b zz', ['ls', 'a\\|\\|b', 'zz'], 2, 'ls a\\|\\|b '),
 	('mssh grp "ls zz\\\\|', ['ls', 'zz\\|'], 1, 'ls '),
 	("mssh grp 'ls zz\\$\\(x", ['ls', 'zz\\$\\(x'], 1, 'ls '),
-], ids=['pipe', 'semi', 'watch', 'sudo-two', 'first-word', 'single-quoted', 'glued-before-semi', 'glued-before-pipe', 'glued-after',
+], ids=['pipe', 'semi', 'watch', 'sudo-two', 'first-word', 'paren-after-a-blank', 'single-quoted', 'glued-before-semi', 'glued-before-pipe', 'glued-after',
 	'run-glued-after', 'nested-backtick-single', 'nested-backtick-double', 'ssh-backtick', 'find-exec', 'at-the-end', 'name-starts-with-a-mark', 'first-word-starts-with-a-mark',
 	'name-ends-before-a-word', 'paren-ends-before-a-word', 'backtick-name-starts', 'cut-d', 'sort-t', 'inside-a-word', 'inside-a-quote',
 	'backtick-inside-a-word', 'run-inside-a-word', 'ends-the-text', 'dollar-paren-name'])

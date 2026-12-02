@@ -932,7 +932,7 @@ def review_line(tmp_path, shell, typed, files=(), extra='', dirs=(), home_files=
 
 class ZshListNotDrawn(UserWarning):
 	'''A row run once more where a listed name was missing from what zsh wrote and the line was right (zsh_drawn). tests/conftest.py
-	prints a RERUN line for each test that raised it, which CI turns into a warning annotation of its own.'''
+	prints a RERUN line for each test that passed after raising it, which CI turns into a warning annotation of its own.'''
 
 
 def zsh_drawn(run, listed, expected=None):
@@ -4019,7 +4019,7 @@ EDGE_ROWS = [
 	# (a ; typed behind the word before it is the usual way, a | as well)
 	('glued-before-semicolon', 'mssh h "ssh n2 cd /tmp\\\\; zzlocalf', 'zzlocalfn'),
 	('glued-before-pipe', 'mssh h "ssh n2 ls\\\\| zzlocalf', 'zzlocalfn'),
-	# (an escaped & and the shell's own &&; with a third & the last two are the shell's: 6.50 read both so)
+	# (an escaped & and then the shell's background &; with a third & the last two are the shell's &&: 6.50 read both so)
 	('escaped-and-background', 'mssh h "cat zzx\\\\&&zzlocalf', None),
 	('escaped-and-two', 'mssh h "cat zzx\\\\&&&zzlocalf', None),
 ]
@@ -4029,7 +4029,7 @@ EDGE_ROWS_BASH = [
 	# (a backtick inside a backtick, in single and in double quotes, and ssh's escaped backtick)
 	('nested-backtick-single', "mssh h 'echo `echo \\`zzlocalf", None),
 	('nested-backtick-double', 'mssh h "echo \\`echo \\\\\\`zzlocalf', None),
-	('ssh-backtick', "mssh h 'ssh n2 echo \\`zzlocalf", None),
+	('ssh-backtick', "mssh h 'ssh n2 echo \\`zzlocalf", '`zzlocalfn'),
 	# (the mark inside a word, as TAB writes a name's: bash, ble.sh and fish complete the engine's words, which read it as a mark, as in
 	# 6.50; zsh reads it as the name's, and agrees with its own words there)
 	('inside-a-word-pipe', 'mssh h "ssh n2 ls\\\\|zzlocalf', 'ls|zzlocalfn'),
