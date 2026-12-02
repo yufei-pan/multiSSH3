@@ -829,12 +829,12 @@ mssh -f ./data/ allServers /tmp/data/
 - Note: a host whose command hits `-t, --timeout` before printing anything is considered unreachable: mssh cannot tell a host that never answers from a command that is quiet from the start. A host that printed something answered, so it is not.
 - By default mssh set this to true to speed up operations on large host lists with some unreachable hosts.
 - Unreachable hosts will be tried again when their timeout expires.
-- A skipped host is not run and counts as a failed host: it shows return code 255 ( what ssh returns when it cannot connect ) with a line saying it was skipped, and the summary lists it after `failed_hosts:` as `Skipped N hosts unreachable in a recent run, without trying them: ...`. So mssh does not exit 0 or print `Success` when it skipped a host.
+- A skipped host is not run and does not count towards the exit code: its output shows return code 255 ( what ssh returns when it cannot connect ) and a line saying it was skipped, and the summary ( not shown with `--error_only` or `--script` ) names it as `Skipped N hosts unreachable in a recent run, without trying them: ...`. With nothing else failed mssh exits 0, and says `Every host that was tried returned 0.` or `No host was tried.` rather than `All hosts returned 0.`. A script that wants hosts unreachable in an earlier run to fail passes `-a, --no_skip_unreachable`, which tries them.
 - mssh stores the current run unreachable hosts in memory and if `skip_unreachable` is true, it will store them in `unavailable_hosts.csv` in mssh's private runtime directory: `$XDG_RUNTIME_DIR/multiSSH3`, else `/run/user/<uid>/multiSSH3`, `/dev/shm/multiSSH3-<uid>`, or a `multiSSH3-<uid>` folder in the system temp folder (the first that only you can write to, or could make). mssh reads them back from that one only, not from a later place an older session left them in. Reading sets that directory up as writing does (mode 0700, created when missing), so the two cannot disagree ([limitations](docs/limitations.md#reading-msshs-runtime-state-may-create-its-directory)). If none can be used, they are only kept for the current run.
 - To force mssh to not use unreachable hosts from previous runs, you can use `-a, -nsu, --no_skip_unreachable` to set `skip_unreachable` to false.
 
 ### `-a, -nsu, --no_skip_unreachable` | not _`DEFAULT_SKIP_UNREACHABLE`_
-- Do not skip unreachable hosts.
+- Do not skip unreachable hosts: mssh tries those it found unreachable in earlier runs, and a failure counts in the exit code as any other. `--script` takes it too.
 - This forms an mutually exclusive pair with `-x, -su, --skip_unreachable`.
 - This option sets `skip_unreachable` to false.
 
@@ -889,7 +889,8 @@ mssh -f ./data/ allServers /tmp/data/
 - A line records the command so that replaying it (the Ctrl-R picker, `mssh-complete`) runs it the same way: the hosts as typed and every option that changes what runs, where, or what is shown; a flag when it is on, an option with a value when the value is not the default (the config files' `DEFAULT_*`). `-T`, `-uk` (or `-k` with a folder), `--script` and `-s PATH` are recorded as the timeout, key file and options they chose, `--config_file` and `--host_file` with their absolute paths. Not recorded: `-ip` (and with it the other IPMI options, see `-ip`), and `--generate_config_file`, `--store_config_file` and `--add_control_master_config`, which do something besides the run. The `> mssh ...` line mssh prints at start lists the same options.
 
 ### `--script` | False
-- Script mode, syntatic sugar for `-SCRIPT` or `--no_watch --skip_unreachable --no_env --no_history --greppable --error_only`.
+- Script mode, short for `--no_watch --no_env --no_history --greppable --error_only`. `-SCRIPT` is the same plus `-T, --use_script_timeout`, which `--script` leaves out.
+- It leaves the unreachable-hosts setting as it is: the default ( `DEFAULT_SKIP_UNREACHABLE`, on unless a config file turns it off ), `-x, --skip_unreachable` or `-a, --no_skip_unreachable`. Hosts skipped as unreachable do not count in the exit code ( see [Exit Codes](#exit-codes) ); with `-a` they are tried and a failure counts.
 - Useful when using mssh in shell scripts.
 
 ### `-e, --encoding ENCODING` | _`DEFAULT_ENCODING`_
@@ -933,10 +934,11 @@ mssh -f ./data/ allServers /tmp/data/
 
 ## Exit Codes
 
-mssh exits with the number of failed hosts, so `0` means every host ran the command and returned 0. A failed host is one that:
-- returned non-zero ( counted once, however many commands or `-r, --repeat` runs it failed ),
-- was skipped because it was unreachable in a recent run ( see `-x, --skip_unreachable` ),
+mssh exits with the number of failed hosts, so `0` means no host failed. A failed host is one that:
+- ran and returned non-zero ( counted once, however many commands or `-r, --repeat` runs it failed ),
 - or is a host name that does not resolve, or a host you gave that names no host ( like `node[10-1]` ).
+
+A host skipped because it was unreachable in a recent run ( see `-x, --skip_unreachable` ) was not run and does not count: its own output says so, the summary names it in a `Skipped ...` line ( not shown with `--error_only` or `--script` ), and mssh exits 0 if nothing else failed. To have such a host fail, pass `-a, --no_skip_unreachable`: mssh tries it, and a failure counts as any other.
 
 The count stops at 255, as an exit status only has 8 bits. `-Z, --return_zero` makes it 0. When no host is left to run on ( every host you gave is one of the last kind ), mssh stops with `Exiting: no hosts to run on` and the same count. If `-X, --skip_hosts` excludes every host, nothing runs, mssh warns and exits 0.
 
@@ -1084,7 +1086,7 @@ options:
                         Do not record the command to history. Default: False
   -hf, --history_file HISTORY_FILE
                         The file to store the history. (default: ~/.mssh_history)
-  --script              Run the command in script mode, short for -SCRIPT or --no_watch --skip_unreachable --no_env --no_history --greppable --error_only
+  --script              Script mode, short for --no_watch --no_env --no_history --greppable --error_only (-SCRIPT also sets -T, --use_script_timeout). It leaves --skip_unreachable and --no_skip_unreachable as given.
   -e, --encoding ENCODING
                         The encoding to use for the output. (default: utf-8)
   -dt, --diff_display_threshold DIFF_DISPLAY_THRESHOLD
@@ -1168,7 +1170,7 @@ class Host:
 		self.skipped = False # True when mssh did not run the command: the host was unreachable in a recent run
 ```
 
-A host skipped because it was unreachable in a recent run ( see `-x, --skip_unreachable` ) is in the returned list without being run: its `skipped` is `True`, its `returncode` is 255 and its `stderr` says why. `start_run_on_hosts()` does not start it.
+A host skipped because it was unreachable in a recent run ( see `-x, --skip_unreachable` ) is in the returned list without being run: its `skipped` is `True`, its `returncode` is 255 and its `stderr` says why. `start_run_on_hosts()` does not start it. The `mssh` command's exit code does not count it ( see [Exit Codes](#exit-codes) ).
 
 ### Example:
 
@@ -1394,10 +1396,13 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.52 from 6.51
 
-The first two fixes are the engine's and need no install; the rest needs `mssh --completion install` again (zsh). What you may notice:
+The first fix is the engine's and needs no install; the rest needs `mssh --completion install` again (zsh). What you may notice:
 
 - Fix (bash, ble.sh, fish): in a quoted command, a name holding `;`, `|` or `(`, written with a backslash as TAB writes it, completes: `mssh h "ls zz\\;1<TAB>` gives `mssh h "ls zz\\;1" `, `mssh h "ls zzd\\|x/zz<TAB>` the name inside that directory, and `mssh h "./zz\\(<TAB>` the script (with ble.sh on bash before 4.3, EL7's, no name inside a directory whose name needs quoting: [limitations](docs/limitations.md#blesh-before-bash-43-names-inside-a-directory-that-changes-are-left-out)). The engine took the mark behind the backslash for the start of a new command: bash and ble.sh offered nothing more, and fish offered command names behind the mark (`ls zz\;sha1sum`). A `;`, `|` or `(` inside a quote the remote command opens (`mssh h "grep 'a;b' zz<TAB>`) still ends the command for TAB ([limitations](docs/limitations.md#bash-blesh-and-fish-a-word-after-a---or--inside-a-quote-of-a-quoted-command-gets-no-names)). The backslash keeps a `;`, `|`, `(` or backtick in a name only inside a word, where TAB writes it: behind a character that is not a blank, and before a character or the end of the line. Anywhere else (a blank before it, or a blank after it) it is read as a mark, as in 6.50 and 6.51, since `ssh` (also under `sudo`) or `watch` hands the text to a shell of its own, where a backslash is how an operator is written there: `mssh h "ssh n2 ls \\| sha1s<TAB>` and `mssh h "ssh n2 cd /tmp\\; sha1s<TAB>` complete command names. So a name that starts with such a mark or ends with one before another word, and fish's names after `cut -d\\| -f1 zz` or `sort -t\\| zz`, are read as in 6.51, and the `\\;` of `find . -exec ls {} \\; -exec ...`, which `find` itself does not read that way, makes TAB take `-exec` for a command's name.
-- Fix (zsh): in a quoted command, with a directory here named with `(`, `;` or `|` and a history name under it, the second TAB lists both names and still writes no `/` after the directory, as for a directory named with `&` ([limitations](docs/limitations.md#zsh-a-history-name-beside-a-directory-stops-tab-before-its-), an open entry); 6.51 wrote the history name whole and closed the quote. 6.50 wrote the directory and its `/` and offered no history name in a double-quoted command, and the history name whole in a single-quoted one. On zsh 5.0.2, `/zz<TAB>` under such a directory lists the local file beside the history name (6.51: the history name alone).
+- Fix (zsh 5.0.2): one TAB that passes tens of thousands of names in a double-quoted command, or beside one name that is not plain, takes 1.7 to 3.0 s at 40,000 names, and 3.0 to 5.8 s on a 32-thread machine under a load average of 32 to 176 (6.50 and 6.51: 16 to 23 s, at a load average of 19).
+- Fix (zsh): history names are offered beside a word typed with backslashes in a quoted command or inside backticks: with a directory `zzd&x` here and `cat zzd\\&x/zzremote` in history, `mssh h "cat zzd\\&x/zzr<TAB>` gives `mssh h "cat zzd\\&x/zzremote" ` (6.51 offered none). In a double-quoted command holding an expansion the text typed stays as typed. Outside backticks, no history name beside a word the command's own completion splits itself at an escaped blank (a `CFLAGS=` value, `sh -c`'s string): the local name goes in alone there, as in 6.51, and the history name comes after one more letter.
+- Change (zsh): in a quoted command, a directory TAB writes with backslashes (`zzd\\&x`, `zzd\\(x`) with a history name under it no longer gets its `/` at the second TAB: both names are listed, as for a plain name ([limitations](docs/limitations.md#zsh-a-history-name-beside-a-directory-stops-tab-before-its-), an open entry); type the `/`. 6.51 wrote the directory and its `/` there in a double-quoted command and offered no history name, and in a single-quoted command wrote the history name whole for a directory named with `(`, `;` or `|`. `/zz<TAB>` under it offers both names, where 6.51 wrote `zzd\\&x//zz`, and on zsh 5.0.2 the local file alone under a directory named with `(`, `;` or `|`.
+- Fix (zsh): in a quoted command, a command's mount points (df, umount) keep the words typed: `mssh h "df /etc /<TAB><TAB>` gives `mssh h "df /etc /"` (6.51 on zsh 5.4 and later: `mssh h "/"`), and on zsh 5.0.2 `mssh h "umount /<TAB>` keeps its line (6.51: `mssh h "/`).
 - Fix (zsh): in a double-quoted command, a `urls` bookmark goes in as the command's words: `mssh h "wget bookmark:foo<TAB>` gives `mssh h "wget http://example.com/x` (6.50 and 6.51: `wget\\ http://...`, one word, which the remote shell runs as a command of that name), with `curl` and `sudo wget` too, and with an expansion typed first.
 - Fix (zsh): behind a `/` typed in the word, a history name's directory part named with `+`, `@`, `,`, `:`, `=` or `%` gets its `/`: with `zzdir/zz+dir` here, `mssh h cat zzdir/zz+<TAB>` gives `zzdir/zz+dir/` (6.51 stopped before the `/`).
 - Change (zsh): in a word holding a `/`, where the command's own completion offers nothing, zsh's file names come beside mssh's history names: `mssh h "zzn zzdir/zz<TAB>` lists `zzlocal` and `zzremote`, and the next letter picks either; 6.50 and 6.51 wrote the history name whole there, and the local file was out of reach.
@@ -1405,15 +1410,11 @@ The first two fixes are the engine's and need no install; the rest needs `mssh -
 
 ## Upgrading to 6.51 from 6.50
 
-Run `mssh --completion install` again (zsh): the fixes below are in the new glue. What you may notice:
+The glue is unchanged: nothing to install again. What you may notice:
 
-- Fix (zsh 5.0.2): one TAB that passes tens of thousands of names in a double-quoted command, or beside one name that is not plain, takes 1.7 to 3.0 s at 40,000 names, and 3.0 to 5.8 s on a 32-thread machine under a load average of 32 to 176 (6.50: 16 to 23 s, at a load average of 19).
-- Fix (zsh): history names are offered beside a word typed with backslashes in a quoted command or inside backticks: with a directory `zzd&x` here and `cat zzd\\&x/zzremote` in history, `mssh h "cat zzd\\&x/zzr<TAB>` gives `mssh h "cat zzd\\&x/zzremote" ` (6.50 offered none). In a double-quoted command holding an expansion the text typed stays as typed. Outside backticks, no history name beside a word the command's own completion splits itself at an escaped blank (a `CFLAGS=` value, `sh -c`'s string): the local name goes in alone there, as in 6.50, and the history name comes after one more letter.
-- Change (zsh): in a double-quoted command, a directory TAB writes with backslashes (`zzd\\&x`) with a history name under it no longer gets its `/` at the second TAB, as a plain name does not ([limitations](docs/limitations.md#zsh-a-history-name-beside-a-directory-stops-tab-before-its-)); `/zz<TAB>` then offers both names, where 6.50 wrote `zzd\\&x//zz`. For a directory named with `(`, `;` or `|` the second TAB writes the history name whole and closes the quote, where 6.50 wrote the directory and its `/` (`zzd\\(x/`) (fixed in 6.52: both names are listed).
-- Fix (zsh): in a quoted command, a command's mount points (df, umount) keep the words typed: `mssh h "df /etc /<TAB><TAB>` gives `mssh h "df /etc /"` (6.50 on zsh 5.4 and later: `mssh h "/"`), and on zsh 5.0.2 `mssh h "umount /<TAB>` keeps its line (6.50: `mssh h "/`).
-- Known (zsh): four entries still open in [limitations](docs/limitations.md) (proposed as known limitations, waiting for an answer), among them a history name beside a directory that still stops TAB before its `/`.
-- Known (zsh, fixed in 6.52): in a double-quoted command, `mssh h "wget bookmark:foo<TAB>` with a `urls` bookmark writes the command and the URL as one word (`mssh h "wget\\ http://example.com/x`), as in 6.50.
-- Known (zsh 5.0.2, fixed in 6.52): in a double-quoted command, a file under a directory named with `(`, `;` or `|` with a history name beside it: `/zz<TAB>` writes the history name, where 6.50 wrote the local file; `zzl<TAB>` completes the file.
+- Fix: the exit code leaves out hosts skipped as unreachable, as before 6.32 (6.32 to 6.50 counted them). `mssh h1,h2 'install'` with `h1` unreachable in a recent run exits 0 when `h2` returned 0, where 6.32 to 6.50 exited 1 and broke scripts under `set -e`. The summary's `Skipped N hosts unreachable in a recent run, without trying them: ...` line stays, also when no host failed ( as before, the summary is not shown with `--error_only` or `--script` ), and each skipped host's output still shows return code 255 and why. `Complete. All hosts returned 0.` is now `Complete. Every host that was tried returned 0.` or `Complete. No host was tried.` when hosts were skipped. A script that wants hosts unreachable in an earlier run to fail passes `-a, --no_skip_unreachable`, which tries them; a failure then counts as always. A host that really failed in another command or `-r` run still counts once. `run_command_on_hosts()` returns the skipped hosts as in 6.32 to 6.50.
+- Change: `--script` no longer forces `--skip_unreachable`. It takes the setting as it is (the default, `DEFAULT_SKIP_UNREACHABLE` in a config file, `-x` or `-a`): `--script -a` tries the hosts found unreachable in earlier runs and a failure counts, and a config file that turns skipping off now applies to `--script` too. `--script` sets `--no_watch --no_env --no_history --greppable --error_only`, nothing else; `-SCRIPT` adds `-T`. The completion no longer says `-a` does nothing with `--script`, and `--script` alone no longer marks a host as `will be skipped` when your setting does not skip.
+- Known: with several commands or `-r`, a host unreachable in the first and skipped in a later one is named after `failed_hosts:` and in the `Skipped ...` line, as in 6.50; it counts once ([limitations](docs/limitations.md#the-summarys-skipped-line-can-name-a-host-that-failed-earlier-in-the-same-run), deferred to 6.52).
 
 ## Upgrading to 6.50 from 6.49
 
@@ -1424,7 +1425,7 @@ Run `mssh --completion install` again (zsh): the fixes below are in the new glue
 - Fix (zsh 5.3 and later): in a quoted command, TAB keeps the quote and the words typed that zsh itself would drop, where zsh shows its list, and the next TAB picks from it: `mssh h "df /etc -<TAB><TAB>` gives `mssh h "df /etc --all` (6.49 on zsh 5.4 to 5.9.0: `mssh h "df `).
 - Fix (zsh 5.0.2): one TAB that passes tens of thousands of plain names, with a command typed as words or in a single-quoted command, outside backticks, takes 1.2 to 2 s at 40,000 names (6.49: 16 to 19 s).
 - Change (zsh): with bang_hist on, a name holding `!` is not offered in a double quote the remote command opens in a quoted command (`mssh h "cat \"zz<TAB>`); 6.49 wrote `\"zz\\\!x\"` for it, which the remote shell got as `zz\!x`.
-- Known (zsh): the entries deferred to 6.51 in [limitations](docs/limitations.md), among them a history name beside a directory that still stops TAB before its `/`, and zsh 5.0.2's TAB time with tens of thousands of names in a double-quoted command.
+- Known (zsh): the entries deferred to 6.52 in [limitations](docs/limitations.md), among them a history name beside a directory that still stops TAB before its `/`, and zsh 5.0.2's TAB time with tens of thousands of names in a double-quoted command.
 
 ## Upgrading to 6.49 from 6.48
 

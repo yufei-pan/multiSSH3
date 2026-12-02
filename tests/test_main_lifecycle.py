@@ -675,8 +675,13 @@ def test_ctrl_c_during_the_first_command_skips_the_next(monkeypatch):
 	assert ran == ["first"]
 
 
-def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv):
-	'''Run main(argv) with unreachable cached as recently unreachable; returns (exit code, hosts run on).'''
+def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv, fail=None):
+	'''
+	Run main(argv) with unreachable cached as recently unreachable; returns (exit code, hosts run on).
+
+	Commands succeed, except on the hosts fail maps to (return code, stderr line) for each command run.
+	'''
+	fail = fail or {}
 	path = tmp_path / "unavailable.csv"
 	expiry = int(multiSSH3.time.monotonic() + 300)
 	path.write_text("#boot_id,boot-a\n" + "".join("{},{}\n".format(name, expiry) for name in unreachable))
@@ -688,36 +693,141 @@ def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv):
 	monkeypatch.setattr(multiSSH3, "__failedHosts", set())
 	ran = []
 
-	def succeed(host, sem, timeout=60, passwds=None, **kwargs):
+	def run(host, sem, timeout=60, passwds=None, **kwargs):
 		ran.append(host.name)
-		host.stdout.append("ok")
-		host.returncode = 0
+		code, line = fail.get(host.name, (0, None))
+		if line:
+			host.stderr.append(line)
+			host.output.append(line)
+		else:
+			host.stdout.append("ok")
+		host.returncode = code
 
-	monkeypatch.setattr(multiSSH3, "run_command", succeed)
+	monkeypatch.setattr(multiSSH3, "run_command", run)
 	with pytest.raises(SystemExit) as exc_info:
 		multiSSH3.main(argv + ["--no_watch", "--no_history", "-ef", str(tmp_path / "none.env")])
 	return exc_info.value.code, ran
 
 
-def test_main_fails_when_a_host_is_skipped_as_unreachable(monkeypatch, tmp_path, capsys):
+_NO_ROUTE = "ssh: connect to host {} port 22: No route to host"
+
+
+def test_main_does_not_count_a_host_skipped_as_unreachable(monkeypatch, tmp_path, capsys):
+	# 6.32 to 6.50 counted it: `mssh h1,h2 'install'` then exited 1 with nothing wrong, and broke scripts under set -e
 	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["web1"], ["web1,app1", "systemctl restart x"])
 
 	err = capsys.readouterr().err
 	assert ran == ["app1"]
-	assert code == 1
-	assert "All hosts returned 0" not in err
-	assert "failed_hosts: web1" in err
+	assert code == 0
+	assert "failed_hosts" not in err and "Failed hosts" not in err
 	assert "Skipped 1 host unreachable in a recent run, without trying it: web1" in err
+	# not said as if every host ran
+	assert "All hosts returned 0" not in err
+	assert "Complete. Every host that was tried returned 0." in err
 
 
-def test_script_mode_does_not_report_success_when_hosts_were_skipped(monkeypatch, tmp_path, capsys):
+def test_main_exits_0_when_every_host_is_skipped_as_unreachable(monkeypatch, tmp_path, capsys):
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["web1", "app1"], ["web1,app1", "deploy --now"])
+
+	captured = capsys.readouterr()
+	assert ran == []
+	assert code == 0
+	assert "Skipped 2 hosts unreachable in a recent run, without trying them: app1,web1" in captured.err
+	assert "Complete. No host was tried." in captured.err
+	assert "All hosts returned 0" not in captured.err and "failed_hosts" not in captured.err
+	# each host still shows its line, as the other results do
+	assert "Skipped: unreachable in a recent run" in captured.out and "RETURN CODE: 255" in captured.out
+
+
+def test_script_mode_exits_0_and_shows_the_skipped_lines_when_hosts_were_skipped(monkeypatch, tmp_path, capsys):
 	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["web1", "app1"], ["--script", "web1,app1", "deploy --now"])
 
 	out = capsys.readouterr().out
 	assert ran == []
-	assert code == 2
+	assert code == 0
 	assert "Success" not in out
-	assert "rc: 255" in out and "unreachable" in out
+	assert out.count("rc: 255") == 2 and out.count("Skipped: unreachable in a recent run") == 2
+
+
+def test_error_only_exits_0_and_shows_the_skipped_lines_when_hosts_were_skipped(monkeypatch, tmp_path, capsys):
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["web1", "app1"], ["--error_only", "web1,app1", "deploy --now"])
+
+	out = capsys.readouterr().out
+	assert ran == []
+	assert code == 0
+	assert "Success" not in out
+	assert "Skipped: unreachable in a recent run" in out and "RETURN CODE: 255" in out
+
+
+def test_script_mode_with_no_skip_unreachable_tries_the_cached_host_and_its_failure_counts(monkeypatch, tmp_path, capsys):
+	# 6.50 and earlier: --script skipped it whatever else was given
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["web1"], ["--script", "-a", "web1,app1", "deploy --now"],
+		fail={"web1": (255, _NO_ROUTE.format("web1"))})
+
+	out = capsys.readouterr().out
+	assert sorted(ran) == ["app1", "web1"]
+	assert code == 1
+	assert "web1" in out and "No route to host" in out and "Skipped" not in out
+
+
+def test_script_mode_takes_the_skip_setting_of_the_config(monkeypatch, tmp_path, capsys):
+	# DEFAULT_SKIP_UNREACHABLE false in a config file: --script tries the cached host as -a does
+	monkeypatch.setattr(multiSSH3, "DEFAULT_SKIP_UNREACHABLE", False)
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["web1"], ["--script", "web1,app1", "deploy --now"],
+		fail={"web1": (255, _NO_ROUTE.format("web1"))})
+
+	assert sorted(ran) == ["app1", "web1"]
+	assert code == 1
+	assert "Skipped" not in capsys.readouterr().out
+
+
+def test_a_host_that_fails_beside_a_skipped_one_exits_1_and_only_it_is_failed(monkeypatch, tmp_path, capsys):
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["web1"], ["web1,app1", "systemctl restart x"],
+		fail={"app1": (3, "restart failed")})
+
+	err = capsys.readouterr().err
+	assert ran == ["app1"]
+	assert code == 1
+	assert "Failed hosts (Return Code not 0) count: 1" in err
+	assert "failed_hosts: app1" in err
+	assert "Skipped 1 host unreachable in a recent run, without trying it: web1" in err
+
+
+def test_no_skip_unreachable_tries_the_cached_host_and_its_failure_counts(monkeypatch, tmp_path, capsys):
+	# what a script that wants unreachable hosts to fail asks for
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["web1"], ["-a", "web1,app1", "systemctl restart x"],
+		fail={"web1": (255, _NO_ROUTE.format("web1"))})
+
+	err = capsys.readouterr().err
+	assert sorted(ran) == ["app1", "web1"]
+	assert code == 1
+	assert "failed_hosts: web1" in err
+	assert "Skipped" not in err
+
+
+def test_a_host_unreachable_in_the_first_of_two_commands_counts_once_when_skipped_in_the_second(monkeypatch, tmp_path, capsys):
+	# with -a the first command tries it; the second skips it (found unreachable by this run), its failure already counts
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, [], ["-a", "web1,app1", "echo first", "echo second"],
+		fail={"web1": (255, _NO_ROUTE.format("web1"))})
+
+	err = capsys.readouterr().err
+	assert sorted(ran) == ["app1", "app1", "web1"]
+	assert code == 1
+	assert "Failed hosts (Return Code not 0) count: 1" in err
+	assert "failed_hosts: web1" in err
+
+
+def test_a_host_that_fails_in_one_repeat_and_is_skipped_in_the_next_counts_once(monkeypatch, tmp_path, capsys):
+	# run 1 finds web1 unreachable and caches it, run 2 skips it
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, [], ["--repeat", "2", "web1,app1", "systemctl restart x"],
+		fail={"web1": (255, _NO_ROUTE.format("web1"))})
+
+	err = capsys.readouterr().err
+	assert sorted(ran) == ["app1", "app1", "web1"]
+	assert code == 1
+	assert "Failed hosts (Return Code not 0) count: 1" in err
+	assert "failed_hosts: web1" in err
+	assert "Skipped 1 host unreachable in a recent run, without trying it: web1" in err
 
 
 def _main_recording_runs(monkeypatch, tmp_path, argv):

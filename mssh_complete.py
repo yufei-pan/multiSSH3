@@ -3660,8 +3660,8 @@ class Engine(object):
 		(whether unreachable hosts are skipped, the ping expiry in seconds, whether the line names
 		its own lookup files, the user -u gives or '') for the options of a line.
 
-		Skipping: the last of -su / -nsu on the line, else the mssh config's default; --script
-		always skips (process_args); --ipmi never does (mssh reaches the host's BMC). Ping expiry:
+		Skipping: the last of -su / -nsu on the line, else the mssh config's default (--script leaves it as it is, since 6.51);
+		--ipmi never skips (mssh reaches the host's BMC). Ping expiry:
 		$MSSH_COMPLETE_PING_TTL, else mssh's unreachable host expiry (-uhe on the line, else its
 		default). Lookup files: --env_file(s), --host_file, --config_file. User: the last -u on the
 		line, else the mssh config's default (_line_user).
@@ -3687,7 +3687,7 @@ class Engine(object):
 					user = value
 		def flag(dest):
 			return flags.get(dest, self.flag_defaults.get(dest, False))
-		skipping = (flag('script') or flag('skip_unreachable')) and not flag('ipmi')
+		skipping = flag('skip_unreachable') and not flag('ipmi')
 		ttl = os.environ.get('MSSH_COMPLETE_PING_TTL', '')
 		if _is_digits(ttl) and int(ttl) > 0:
 			expiry = int(ttl)

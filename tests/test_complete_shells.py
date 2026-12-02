@@ -2870,7 +2870,7 @@ def mark_dir(mark):
 @pytest.mark.parametrize('opener', ['"', "'"], ids=['double-quote', 'single-quote'])
 def test_zsh_the_second_tab_after_a_directory_named_with_a_mark_lists_both_names(tmp_path, mark, opener):
 	# the engine took the mark behind the backslash for the start of a command, zsh completed the word as a command's name, and the history
-	# name, the one match there, went in whole and closed the quote (6.51; 6.50 in a single quote too, and in a double quote the directory
+	# name, the one match there, went in whole and closed the quote (the zsh work as first built; 6.50 in a single quote too, and in a double quote the directory
 	# and its /). Now the line a directory named with & gets: both names listed, no / (limitations: "zsh: a history name beside a directory
 	# stops TAB before its /")
 	expected = 'mssh h {}cat zzd{}{}x'.format(opener, '\\\\' if opener == '"' else '\\', mark)
@@ -2896,7 +2896,7 @@ def test_zsh_a_quoted_command_s_name_holding_a_mark_behind_a_backslash_lists_its
 
 @pytest.mark.parametrize('mark', ['(', ';', '|'], ids=['paren', 'semicolon', 'pipe'])
 def test_zsh_a_file_under_a_directory_named_with_a_mark_stands_beside_the_history_name(tmp_path, mark):
-	# zsh 5.0.2 wrote the history name alone there (6.51): at a command's place it offers no local name
+	# zsh 5.0.2 wrote the history name alone there (the zsh work as first built): at a command's place it offers no local name
 	expected = 'mssh h "cat zzd\\\\{}x/zz'.format(mark)
 	line, _, shown = zsh_listed(tmp_path, 'mssh h "cat zzd', ['zzlocal', 'zzremote'], expected, pre='mssh() { :; }', steps=['/zz\t'],
 		**mark_dir(mark))

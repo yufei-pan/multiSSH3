@@ -8,6 +8,10 @@ git: the release tag zsh-5.9.2 and master at fcfdef8b62c7 (2026-11-25, `zsh-5.9.
 5.9.999.3-test). **It reproduces on all six, the development source included**, so the report is still current. Not checked: the
 zsh-workers archive and the bug tracker for the same report (no search was made from here).
 
+2026-12-01: the user approved the mail below without its `compset -q` variation (cut here; a zsh developer had answered an
+earlier report that `compset -q` is broken in general). Sent by the user, 2026-12-01 01:09 PST, to zsh-workers@zsh.org, Message-ID <179611614465.3274750.5693240548528380403@zopyr.us>
+(the agent's send had been refused by Claude Code's classifier).
+
 ---
 
 Subject: compadd: with two calls, the first using a -M matcher with an anchor, TAB removes the opening quote of the word
@@ -37,11 +41,6 @@ Variations (the line left after TAB, from a pty):
     zzq "-<TAB>               zzq "         (the typed - is gone; expected zzq "-colo)
     zzq '-c<TAB>              zzq -c        (a single quote goes the same way)
     zzq -c<TAB>               zzq -c        (no quote: nothing is inserted, but nothing is lost)
-
-With `compset -q` first, a quoted argument becomes several words:
-
-    % _zzq() { compset -q; compadd -M 'r:|-=*' -- -color; compadd -- -colother }
-    % zzq "a b -c<TAB>        zzq a b -c    (expected zzq "a b -colo)
 
 Seen alike, every time, on zsh 5.0.2, 5.5.1, 5.8, 5.9, 5.9.2 and on master fcfdef8b62c7.
 
