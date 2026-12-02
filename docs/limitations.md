@@ -156,10 +156,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   unreachable`, and whether such a host belongs on the list (its connect fails at once).
 - Noted: 2026-12-02.
 
-### With -r, a host skipped in one repeat and tried in a later one stays on the Skipped line
+### With -r, a host skipped in one repeat and run without failing in a later one stays on the Skipped line
 - Kind: deferred (6.53)
 - What the operator sees: with `-r` and an interval longer than what is left of a host's time on the unreachable
-  list (600 s by default, `-uhe`), a host skipped in one repeat and run in a later one stays on the summary's
+  list (600 s by default, `-uhe`), a host skipped in one repeat and run without failing in a later one stays on the summary's
   `Skipped N hosts unreachable in a recent run, without trying them: ...` line, though it was tried; with `-w` it
   is under `succeeded_hosts:` too. The exit code is right, and with nothing failed the summary says
   `Complete. Every host that was tried returned 0.`. As in 6.51.
