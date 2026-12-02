@@ -223,8 +223,9 @@ def _names_only(monkeypatch):
 @pytest.mark.parametrize("reason", ["Connection timed out", "Operation timed out", "No route to host", "Host is down",
 	"Connection refused", "Network is unreachable"])
 def test_a_remote_command_s_own_ssh_that_cannot_connect_is_shown_as_printed(fake_host, monkeypatch, reason):
-	# mssh node1 'ssh far uptime' with far down: mssh's ssh connected, the remote one names the host it could not reach. 6.52 showed
-	# the summary without far and merged it with the hosts mssh could not reach
+	# mssh node1 'ssh far uptime' with far down: mssh's ssh connected, the remote one names the host it could not reach. For every
+	# reason but Network is unreachable (shown as printed), 6.52 showed the summary without far and merged it with the hosts mssh
+	# could not reach
 	_names_only(monkeypatch)
 	line = "ssh: connect to host far port 22: " + reason
 	host = _failed_host(fake_host, "node1", 255, line)
@@ -315,8 +316,8 @@ def test_an_address_unlike_the_name_gets_the_summary_in_the_default_output(fake_
 
 
 def test_network_is_unreachable_is_summarized_but_does_not_put_the_host_on_the_unreachable_list(fake_host, monkeypatch):
-	# the connect fails at once, so a skip saves no wait; and with this machine offline for a moment every host would be skipped
-	# for 600 s once the network is back
+	# this machine has no route there: with it offline for a moment, every host would be skipped for 600 s once the network is back
+	# (an IPv6-only name fails at once; a name whose IPv4 address does not answer waits out ConnectTimeout, then ssh prints this)
 	_names_only(monkeypatch)
 	host = _failed_host(fake_host, "node1", 255, "ssh: connect to host node1 port 22: Network is unreachable")
 

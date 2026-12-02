@@ -6214,8 +6214,9 @@ def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), n
 # the system's words for connect()'s error: macOS says Operation timed out where Linux says Connection
 # timed out, and Host is down (EHOSTDOWN) for an address on its own network that does not answer. Only
 # the reason of ssh's own line counts, whole: curl's "Operation timed out after 5000 milliseconds" does not.
-# Network is unreachable is not one: this machine has no route to that network (it is offline, or has no IPv6),
-# the connect fails at once, so a skip saves no wait, and the hosts would still be skipped once the route is back
+# Network is unreachable is not one: this machine has no route to that network (it is offline, or has no IPv6), and
+# after a moment offline every host would still be skipped once the route is back. An IPv6-only name fails at once;
+# a name whose IPv4 address does not answer waits out ConnectTimeout first, and ssh prints only its last error, this one
 _SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out', 'Operation timed out', 'Host is down')
 # older OpenSSH's message when a ProxyJump host cannot reach the target, in the jump host's system's words
 _SSH_JUMP_UNREACHABLE = re.compile(r'channel \d+: open failed: connect failed: (?:{})'.format('|'.join(map(re.escape, _SSH_UNREACHABLE_REASONS))))

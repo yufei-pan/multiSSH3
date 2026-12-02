@@ -140,6 +140,41 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-10-28, the user chose "10 ms redraw (Recommended)".
 
+### A remote command's own ssh to the host's own name, after a line on stderr, puts the host on the unreachable list
+- Kind: known limitation
+- What the operator sees: `mssh root@node 'echo starting >&2; ssh node uptime'`, where the name `node` times out from inside
+  node, puts node on the unreachable list: later runs skip it for `-uhe` seconds (600 by default). 6.52 and 6.51 did not. The
+  one-line shape (`mssh node 'ssh node uptime'`) and one that printed on stdout first were listed in every version. It needs the
+  remote ssh to name the very name or address mssh connected to, fail with a reason that means nothing answered, and end the
+  command with 255. `-a, --no_skip_unreachable` tries listed hosts.
+- Why: ssh prints its warnings before its connect error (an `Unsupported option` in the ssh config, an identity file it cannot
+  read), and since 6.53 they no longer keep a host that could not be reached off the list; mssh cannot tell such warnings from a
+  remote command's own lines on stderr.
+- Revisit when: someone hits it.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
+
+### A dual-stack host that is down is waited out on every run
+- Kind: known limitation
+- What the operator sees: a name with an IPv4 address that does not answer and an IPv6 address this machine has no route to
+  makes ssh wait the whole ConnectTimeout (30 s by default) and print only its last error, `Network is unreachable` (`Cannot find
+  host! (port 22: Network is unreachable)` in the default output). That reason does not put a host on the unreachable list, so
+  such a host is tried, and waited out, on every run, as in every version. Workaround: `AddressFamily inet` in the ssh config for
+  such hosts, or `-ea -4` for a command: ssh then fails with `Connection timed out`, and the host goes on the list.
+- Why: `Network is unreachable` is about this machine's routes, not the host: an IPv6-only name fails with it at once, so a skip
+  saves no wait, and after a moment offline every host would be skipped once the network is back. ssh does not say that an
+  address before the last one timed out.
+- Revisit when: someone hits it.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
+
+### A warning before ssh's banner timeout or a jump host's connect error keeps the host off the unreachable list
+- Kind: deferred (6.54)
+- What the operator sees: with one of ssh's warnings first (an `Unsupported option` in the ssh config, an identity file it cannot
+  read), a host whose sshd never answered within ConnectTimeout (`Connection timed out during banner exchange`), or that an older
+  OpenSSH's ProxyJump host could not reach (`channel 0: open failed: connect failed: No route to host`), is not put on the
+  unreachable list, and every run tries it, as in 6.52. ssh's `ssh: connect to host ...` line is read past such warnings since 6.53.
+- Why: these two shapes are still read from the first line on stderr.
+- Revisit when: 6.54: read them past ssh's warnings by the same rule as the connect line.
+
 ## Autocomplete
 
 ### Older glue files draw the Ctrl-R menu and warnings in ASCII
@@ -851,3 +886,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
   the next key, which cancelled TAB: 1 in 100 to 1000 of the no-answer tests' TABs failed. Not reported to ble.sh yet (its other `conditional-sync` report, a `timeout=` that expires early, is akinomyoga/ble.sh#745).
 - Revisit when: the ble.sh pin moves to a release with the fix: drop the `sed` and its `grep`.
 - Noted: 2026-11-07.
+
+### The no-answer test's slow ble.sh row failed once under load, cause not found
+- Kind: deferred (6.54), tests only
+- What the operator sees: nothing from mssh. `test_no_answer_offers_file_names_only_where_they_are_right[slow-ble]`
+  (`tests/test_complete_shells.py`) failed once in a centos7 matrix run under heavy load: no line came after the first TAB. Its
+  failing step (a fresh home, ble.sh, an engine that sleeps 5 s, the first TAB) ran 280 more times at 16 and 24 runnable tasks on
+  2 processors and drew its line every time, so load alone does not explain it. The nearest known cause is the entry above (same
+  image, tests and symptom), not shown for this run.
+- Why: the row says only that no line came.
+- Revisit when: 6.54: have the row report the time, the shell's state and what ble.sh drew when no line comes.
+- Noted: 2026-12-02.
