@@ -466,19 +466,21 @@ each entry).
 - Revisit when: an operator types such expansions in a remote command.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
 
-### bash, ble.sh and fish: a word after a `;`, `|` or `(` inside a quote of a quoted command gets no names
+### A name holding `;`, `|` or `(` in a quoted command cannot be continued
 - Kind: known limitation
-- What the operator sees: in a quoted command, a word after a `;`, `|` or `(` inside a quote the remote command opens
-  (`mssh h "grep 'a;b' zz<TAB>`) gets nothing in bash, ble.sh and fish; zsh completes it. Nothing wrong goes in. A name
-  holding such a mark written with a backslash, as TAB itself writes it (`mssh h "ls zz\\;<TAB>`), completes (6.52).
-- Why: the engine finds the last part of a quoted command (after a `;`, `|`, `&&`, `(` ...) reading the remote shell's
-  backslashes but not its quotes, so it takes the quoted `;` for the end of a command; reading the quotes would take a
-  lexer of the remote shell's syntax (in a double quote `$(` still starts a command).
-- Revisit when: an operator works with such quotes in quoted commands.
+- What the operator sees: in a quoted command, a word holding the remote shell's `;`, `|` or `(` quoted for it
+  (`mssh h "ls zz\\;<TAB>`, as TAB itself writes the common start of `zz;1` and `zz;2`) gets nothing more. A single
+  name still completes from before the `;` (`mssh h "ls zz<TAB>`), and in a command typed as words such names complete.
+  Nothing wrong goes in.
+- Why: the engine finds the last part of a quoted command (after a `;`, `|`, `&&`, `(` ...) without reading the remote
+  shell's quoting, so it takes the quoted `;` for the end of a command; reading it would take a lexer of the remote
+  shell's syntax.
+- Revisit when: an operator works with such names in quoted commands.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
-- Narrowed: 2026-12-01 (6.52), to a mark inside a quote of the remote command's own: the engine now reads a backslash before
-  a mark inside a word (where TAB writes it), and as 6.51 did at a word's edge. Before, fish offered wrong words there (command
-  names behind the mark, `ls zz\;sha1sum`), and 6.51 made zsh write the history name whole and close the quote.
+- Narrowed: 2026-12-01 (6.52), for zsh only: zsh reads its own words, and the engine now reads a backslash before a mark
+  inside a word as zsh does, so there such names complete, beside history names too. bash, ble.sh and fish complete the engine's
+  words, where the same text may be an operator written for the shell `ssh` or `watch` starts (`mssh h "ssh n2 ls\\|sha1s<TAB>`
+  completes `sha1sum`), and nothing in it tells which: there the engine reads it as before.
 
 ### With an engine older than the glue, quoted arguments behave as in 6.40
 - Kind: known limitation

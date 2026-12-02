@@ -2884,8 +2884,8 @@ def test_zsh_the_second_tab_after_a_directory_named_with_a_mark_lists_both_names
 
 @pytest.mark.parametrize('mark', [';', '|'], ids=['semicolon', 'pipe'])
 def test_zsh_a_quoted_command_s_name_holding_a_mark_behind_a_backslash_lists_its_names(tmp_path, mark):
-	# (6.50 and 6.51: the mark behind the backslash started a command, and zsh offered command names; bash and fish have their rows beside
-	# the engine's: test_bash_a_quoted_command_s_name_holding_a_mark_is_continued)
+	# (6.50 and 6.51: the mark behind the backslash started a command, and zsh offered command names; bash, ble.sh and fish read it so still:
+	# test_bash_a_quoted_command_s_name_holding_a_mark_gets_nothing_more)
 	typed = 'mssh h "ls zz\\\\' + mark
 	listed = ['zz\\\\{}1'.format(mark), 'zz\\\\{}2'.format(mark)]
 	line, got, shown = zsh_listed(tmp_path, typed, listed, typed, pre='mssh() { :; }', files=['zz{}1'.format(mark), 'zz{}2'.format(mark)])
@@ -3965,42 +3965,27 @@ def test_a_quoted_command_s_word_holding_the_remote_shell_s_quoting_completes(tm
 
 @pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
-@pytest.mark.parametrize('typed, files, completed, remote', [
-	('mssh h "ls zz\\\\;1', ['zz;1', 'zz;2'], 'mssh h "ls zz\\\\;1" ', ['ls', 'zz;1']),
-	('mssh h "ls zzd\\\\|x/zz', ['zzd|x/zzlocal'], 'mssh h "ls zzd\\\\|x/zzlocal" ', ['ls', 'zzd|x/zzlocal']),
-	("mssh h 'ls zz\\(1", ['zz(1', 'zz(2'], "mssh h 'ls zz\\(1' ", ['ls', 'zz(1']),
+@pytest.mark.parametrize('typed, files', [
+	('mssh h "ls zz\\\\;1', ['zz;1', 'zz;2']),
+	('mssh h "ls zzd\\\\|x/zz', ['zzd|x/zzlocal']),
+	("mssh h 'ls zz\\(1", ['zz(1', 'zz(2']),
 	# (the command's first word: a script here)
-	('mssh h "./zz\\\\(', ['zz(1'], 'mssh h "./zz\\\\(1" ', ['./zz(1']),
+	('mssh h "./zz\\\\(', ['zz(1']),
 ], ids=['semicolon', 'pipe-directory', 'paren-single-quote', 'paren-first-word'])
-def test_bash_a_quoted_command_s_name_holding_a_mark_is_continued(tmp_path, shell, bash_completion, typed, files, completed, remote):
-	# (6.51; limitations, the entry on a ;, | or ( in a quoted command, narrowed in 6.52) the engine took the mark behind the backslash for
-	# the start of a command, and the word as TAB itself writes it got nothing more
+def test_bash_a_quoted_command_s_name_holding_a_mark_gets_nothing_more(tmp_path, shell, bash_completion, typed, files):
+	# the approved entry on a ;, | or ( in a quoted command: the engine takes the mark behind the backslash for the start of a command, as
+	# in 6.50 (6.52 as first built read it as the name's, and lost ssh n2 ls\|sha1s, below: the engine cannot tell the two apart). zsh,
+	# which reads its own words, completes such names: test_zsh_a_quoted_command_s_name_holding_a_mark_behind_a_backslash_lists_its_names
 	scripts = files if './' in typed else ()
 	line, got = review_line(tmp_path, shell, typed, files=() if scripts else files, executables=scripts, bash_completion=bash_completion)
-	if shell == 'ble' and bash_version() < (4, 3) and 'zzd' in typed:
-		# (ble.sh before bash 4.3 offers nothing inside a directory whose name the remote shell needs quoted)
-		assert line == typed, line
-		return
-	assert line == completed and got == remote, (line, got)
-
-
-@pytest.mark.parametrize('mark', [';', '|', '('], ids=['semicolon', 'pipe', 'paren'])
-def test_fish_a_quoted_command_s_name_holding_a_mark_gets_file_names(setup, tmp_path, mark):
-	# fish offered command names glued behind the mark (ls zz\;sha1sum): the engine read the word as a command's name
-	env, home = setup
-	work = tmp_path / 'work'
-	work.mkdir()
-	for number in ('1', '2'):
-		(work / ('zz' + mark + number)).write_text('')
-	found = [remote_shell_args(text) for text, _ in fish_complete(env, glue_file(home, 'fish'), 'mssh h "ls zz\\\\' + mark, cwd=work)]
-	assert sorted(found) == [['ls', 'zz' + mark + '1'], ['ls', 'zz' + mark + '2']], found
+	assert line == typed, line
 
 
 @pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
 def test_bash_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_no_names(tmp_path, shell, bash_completion):
-	# what stays of the approved entry (limitations, "a word after a ;, | or ( inside a quote of a quoted command gets no names"): the engine
-	# reads backslashes but not quotes, so the ; of 'a;b' ends a command and zz is a command's name: nothing goes in
+	# the approved entry (limitations, "a name holding ;, | or ( in a quoted command cannot be continued"): the engine reads no quote of
+	# the remote command's own, so the ; of 'a;b' ends a command and zz is a command's name: nothing goes in
 	typed = 'mssh h "grep \'a;b\' zz'
 	line, got = review_line(tmp_path, shell, typed, files=['zzfile'], bash_completion=bash_completion)
 	assert line == typed, line
@@ -4026,7 +4011,7 @@ def test_zsh_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names
 # An escaped | ; ( or backtick at a word's edge, and an escaped & before the shell's own &&: the text after it is a command's, where a command
 # name is completed (6.50 and 6.51 did, and 6.52 as first built did not). Each row is (id, the line typed, the last word the remote shell gets
 # for the completed line, or None where sh would run something and its words are not read). EDGE_ROWS complete in every shell; EDGE_ROWS_BASH
-# in bash, ble.sh and fish, not in zsh (it reads the line itself and offers nothing, as in 6.51), the double-quoted nested backtick not in fish.
+# in bash, ble.sh and fish, not in zsh (it reads the line itself and offers nothing, as in 6.50), the double-quoted nested backtick not in fish.
 EDGE_ROWS = [
 	('ssh-pipe', 'mssh h "ssh n2 ls \\\\| zzlocalf', 'zzlocalfn'),
 	('ssh-semicolon', 'mssh h "ssh n2 true \\\\; zzlocalf', 'zzlocalfn'),
@@ -4034,7 +4019,7 @@ EDGE_ROWS = [
 	# (a ; typed behind the word before it is the usual way, a | as well)
 	('glued-before-semicolon', 'mssh h "ssh n2 cd /tmp\\\\; zzlocalf', 'zzlocalfn'),
 	('glued-before-pipe', 'mssh h "ssh n2 ls\\\\| zzlocalf', 'zzlocalfn'),
-	# (an escaped & and the shell's own &&; with a third & the last two are the shell's: 6.51 read both so)
+	# (an escaped & and the shell's own &&; with a third & the last two are the shell's: 6.50 read both so)
 	('escaped-and-background', 'mssh h "cat zzx\\\\&&zzlocalf', None),
 	('escaped-and-two', 'mssh h "cat zzx\\\\&&&zzlocalf', None),
 ]
@@ -4045,6 +4030,10 @@ EDGE_ROWS_BASH = [
 	('nested-backtick-single', "mssh h 'echo `echo \\`zzlocalf", None),
 	('nested-backtick-double', 'mssh h "echo \\`echo \\\\\\`zzlocalf', None),
 	('ssh-backtick', "mssh h 'ssh n2 echo \\`zzlocalf", None),
+	# (the mark inside a word, as TAB writes a name's: bash, ble.sh and fish complete the engine's words, which read it as a mark, as in
+	# 6.50; zsh reads it as the name's, and agrees with its own words there)
+	('inside-a-word-pipe', 'mssh h "ssh n2 ls\\\\|zzlocalf', 'ls|zzlocalfn'),
+	('inside-a-word-semicolon', 'mssh h "ssh n2 cd /tmp\\\\;zzlocalf', '/tmp;zzlocalfn'),
 ]
 BASH_SHELLS = [('readline', False), pytest.param('readline', True, marks=needs_bash_completion), ('ble', False),
 	pytest.param('ble', True, marks=needs_bash_completion)]

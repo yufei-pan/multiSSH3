@@ -746,16 +746,29 @@ _PIPELINE_MARKS = ('||', '&&', '|', ';', '$(', '`', '(')
 # entry: \$\( is an escaped ( behind an escaped $, and in \$( the ( is a mark of its own
 _ESCAPABLE_MARKS = ('|', ';', '(', '`')
 
-def _segment_start(text):
+def _segment_start(text, shell=None):
 	'''Where the last pipeline segment of a command string starts. text is the dequoted word (the remote command as mssh gets it, with the
-	remote shell's own backslashes and quotes still in it; quotes are not read). A | ; ( or backtick behind a backslash (a run of such pairs
-	is one) stays in a name only inside a word, where TAB writes it (zz;1 as zz\\;1): a character that is not a blank in front of the
-	backslash, and a character or the text's end behind the mark. Anywhere else (a blank or the text's start in front, or a blank behind) it is
-	read as 6.51 read it, as a mark that starts a command: ssh (also under sudo) and watch hand the text to a shell of their own, where a
-	backslash is how an operator is written for it (ssh n2 ls \\| sha1sum, ssh n2 cd /tmp\\; sha1sum, echo `echo \\`sha1sum), and this walk
-	cannot tell which shell a backslash is for. An escaped & and then a & (cat zz\\&&systemctl rest, but not cat zz\\&&&ls) is a name ending
-	in & and then the shell's background operator, which ends a command, as 6.51 read it by its search for &&. No other & ends one: a typed
-	a&b/ or a URL's ?a=1&b=2 is one word, as the glue has always read it. Any other backslash takes the next character with it.'''
+	remote shell's own backslashes and quotes still in it; quotes are not read).
+
+	For every shell but zsh (and mssh's own editor) a plain search for the last mark, which reads no backslash, as in 6.50: those glues
+	complete the engine's words, where a start inside a word works (ssh n2 ls\\|sha1s completes sha1sum), and a mark behind a backslash may
+	be a name's (ls zz\\;1) or an operator written for another shell (ssh n2 cd /tmp\\;sha1s): nothing here tells which.
+
+	For zsh, whose glue takes only where the word starts and completes zsh's own words, which read the backslash, a walk that agrees with
+	them. A | ; ( or backtick behind a backslash (a run of such pairs is one) stays in a name only inside a word, where TAB writes it (zz;1 as
+	zz\\;1): a character that is not a blank in front of the backslash, and a character or the text's end behind the mark. Anywhere else (a
+	blank or the text's start in front, or a blank behind) it is read as 6.50 read it, as a mark that starts a command: ssh (also under
+	sudo) and watch hand the text to a shell of their own, where a backslash is how an operator is written for it (ssh n2 ls \\| sha1sum,
+	ssh n2 cd /tmp\\; sha1sum, echo `echo \\`sha1sum). An escaped & and then a & (cat zz\\&&systemctl rest; also cat zz\\&&&ls, through the
+	&& of the last two) ends a command, as 6.50 read it by its search for &&. No other & ends one: a typed a&b/ or a URL's ?a=1&b=2 is one
+	word, as the glue has always read it. Any other backslash takes the next character with it.'''
+	if shell != 'zsh':
+		start = 0
+		for mark in _PIPELINE_MARKS:
+			at = text.rfind(mark)
+			if at >= 0 and at + len(mark) > start:
+				start = at + len(mark)
+		return start
 	start = at = 0
 	while at < len(text):
 		if text[at] == '\\':
@@ -782,7 +795,7 @@ def _segment_start(text):
 			at += 1
 	return start
 
-def parse_context(before, after, spec):
+def parse_context(before, after, spec, shell=None):
 	'''
 	What the cursor completes in an mssh command line, with the rest of the line as features.
 
@@ -790,6 +803,7 @@ def parse_context(before, after, spec):
 		before (str): The line up to the cursor, starting with the program name
 		after (str): The line after the cursor
 		spec (ParserSpec): The mssh options
+		shell (str): The shell that asks ('zsh' reads a quoted command's backslashes as zsh does: _segment_start)
 
 	Returns:
 		Context, or None when the cursor is on the program name
@@ -834,7 +848,7 @@ def parse_context(before, after, spec):
 		if whole:
 			# the words as the remote shell's text, as for a command typed as words (mssh's words): the glue reads the current
 			# one as the remote shell does (zz\&a names zz&a)
-			start = _segment_start(prefix)
+			start = _segment_start(prefix, shell)
 			segment = split_at_cursor(prefix[start:], '')
 			command_words = [token.raw for token in segment.before] + [segment.current.raw]
 			command_word_index = len(segment.before)
@@ -3319,7 +3333,7 @@ class Engine(object):
 		diag = request.flags.get('diag') == '1'
 		if ghost or diag:
 			# grey text and warnings come without candidates
-			response = Response(parse_context(request.before, request.after, self.spec))
+			response = Response(parse_context(request.before, request.after, self.spec, request.shell))
 			if ghost:
 				response.ghost = self.suggest(request, deadline)
 			if diag:
@@ -3331,7 +3345,7 @@ class Engine(object):
 				except Exception as e:
 					_debug(lambda: 'diagnostics failed: {!r}'.format(e))
 			return response
-		context = parse_context(request.before, request.after, self.spec)
+		context = parse_context(request.before, request.after, self.spec, request.shell)
 		response = Response(context)
 		if context is None:
 			return response
@@ -3784,7 +3798,7 @@ class Engine(object):
 		tokens = lex(request.before)
 		if not tokens or os.path.basename(tokens[0].text) not in MSSH_NAMES:
 			return None
-		context = parse_context(request.before, request.after, self.spec)
+		context = parse_context(request.before, request.after, self.spec, request.shell)
 		if context is None or (context.slot == SLOT_VALUE and context.option.dest in PASSWORD_DESTS):
 			return None
 		if context.slot == SLOT_COMMAND and not context.quoted and context.mode == 'plain' and context.command_words:
@@ -5126,7 +5140,7 @@ def picker_items(request, engine, history_lines, now=None):
 			slot items replace (None when nothing can be framed: the slot tab is empty)
 	'''
 	now = time.time() if now is None else now
-	context = parse_context(request.before, request.after, engine.spec)
+	context = parse_context(request.before, request.after, engine.spec, request.shell)
 	name = 'mssh'
 	tokens = lex(request.before)
 	if tokens and os.path.basename(tokens[0].text) in MSSH_NAMES:
@@ -10537,7 +10551,7 @@ def _cmd_pick():
 		return 2
 	if outcome != 'choose':
 		return 1
-	line, cursor = apply_pick(request, picker, word, parse_context(request.before, request.after, engine.spec))
+	line, cursor = apply_pick(request, picker, word, parse_context(request.before, request.after, engine.spec, request.shell))
 	try:
 		sys.stdout.buffer.write('MSSHC1\nL {}\t{}\nE\n'.format(cursor, line).encode('utf-8', 'surrogateescape'))
 		sys.stdout.buffer.flush()
@@ -10650,7 +10664,7 @@ def _cmd_edit(args):
 		outcome = picker.run(term, prompt + text, prompt + text[:cursor])
 		if outcome != 'choose':
 			return None
-		return apply_pick(request, picker, word, parse_context(request.before, request.after, engine.spec))
+		return apply_pick(request, picker, word, parse_context(request.before, request.after, engine.spec, request.shell))
 
 	def diagnose(text, cursor):
 		return engine.diagnose(Request('bash', text[:cursor], text[cursor:], ''))
