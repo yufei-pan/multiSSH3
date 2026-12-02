@@ -944,8 +944,8 @@ def zsh_drawn(run, listed, expected=None):
 	and not repeated in 4 of 100 runs; the SIGCHLD of the glue's query subshell comes a median 6 ms before that write, in 2 of 50 runs
 	at or after it. From zsh's source: its SIGCHLD handler has no SA_RESTART. Inferred, never reproduced: that the one loss seen in a
 	whole suite run was that signal landing in the write, and that a cut can drop part of a long list (how many writes the long-list
-	row's list takes was not counted). The line stays right and the next TAB goes on (limitations, open entry "zsh: on a rare TAB the
-	list is not drawn").'''
+	row's list takes was not counted). The line stays right and the next TAB goes on (limitations, known limitation "zsh: on a rare TAB
+	the list is not drawn").'''
 	result = run(False)
 	right = expected is None or result[0] in (expected if isinstance(expected, tuple) else (expected,))
 	missing = [name for name in listed if name not in result[2]]

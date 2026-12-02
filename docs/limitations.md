@@ -365,6 +365,21 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: a program that embeds `mssh_complete.main()` hits it.
 - Approved: 2026-10-29, the user chose "Known limitation (Recommended)".
 
+### In a quoted command, a word after a background `&` is completed as the command's argument
+- Kind: known limitation
+- What the operator sees: in every shell, in a quoted command, the word after a `&` that sends a command to the background is
+  completed as one more argument of that command, where the remote shell runs it as a new command: with a file `tailog` here,
+  `mssh h "sleep 9 & tai<TAB>` completes `tailog`, not `tail`. After `&&`, `||`, `|` and `;` command names come
+  (`mssh h "sleep 9 && tai<TAB>` offers `tail`). As in 6.50 and 6.51.
+- Why: the engine finds where a quoted command's last command starts by a search for the marks that end one, which reads none of the
+  remote command's quotes. A `&` that ends a command looks the same as one inside the remote command's own quote
+  (`mssh h "echo 'a & b' zzf<TAB>`, where `zzf` is echo's argument) or inside a typed name (`mssh h "cat a&b/zz<TAB>` for a
+  directory `a&b` here); telling them apart takes a reader for the remote command's quotes, the lexer that
+  [the entry on names holding `;`, `|` or `(`](#a-name-holding---or--in-a-quoted-command-cannot-be-continued) leaves out. A rule
+  without one (any lone `&`, or a `&` before a blank) splits one or both of those.
+- Revisit when: an operator asks, or the engine comes to read the remote command's quotes.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
+
 ## Deferred to the change after 6.40
 
 Found while confirming and reviewing 6.40's items (the user's words are in each entry).
@@ -494,9 +509,11 @@ each entry).
 ### A name holding `;`, `|` or `(` in a quoted command cannot be continued
 - Kind: known limitation
 - What the operator sees: in a quoted command, a word holding the remote shell's `;`, `|` or `(` quoted for it
-  (`mssh h "ls zz\\;<TAB>`, as TAB itself writes the common start of `zz;1` and `zz;2`) gets nothing more. A single
-  name still completes from before the `;` (`mssh h "ls zz<TAB>`), and in a command typed as words such names complete.
-  Nothing wrong goes in.
+  (`mssh h "ls zz\\;<TAB>`, as TAB itself writes the common start of `zz;1` and `zz;2`) is not continued with those names: bash,
+  ble.sh and fish complete command names behind the mark instead. `mssh h "ls zz\\;sha1<TAB>` completes `sha1sum` there, and the
+  remote shell reads the word as one name that is not there (`zz;sha1sum`), so no second command runs; an empty word after the mark
+  lists every command name (ble.sh's second TAB puts the first one in). A single name still completes from before the `;`
+  (`mssh h "ls zz<TAB>`), and in a command typed as words such names complete. zsh completes such names (6.52).
 - Why: the engine finds the last part of a quoted command (after a `;`, `|`, `&&`, `(` ...) without reading the remote
   shell's quoting, so it takes the quoted `;` for the end of a command; reading it would take a lexer of the remote
   shell's syntax.
@@ -506,6 +523,8 @@ each entry).
   inside a word as zsh does, so there such names complete, beside history names too. bash, ble.sh and fish complete the engine's
   words, where the same text may be an operator written for the shell `ssh` or `watch` starts (`mssh h "ssh n2 ls\\|sha1s<TAB>`
   completes `sha1sum`), and nothing in it tells which: there the engine reads it as before.
+- Corrected: 2026-12-02, the user chose "Keep it, text corrected (Recommended)": the approval stands as narrowed above, and the text
+  says what bash, ble.sh and fish put in behind the mark (it said the word gets nothing more and nothing wrong goes in).
 
 ### With an engine older than the glue, quoted arguments behave as in 6.40
 - Kind: known limitation
@@ -706,7 +725,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
 
 ### zsh: in a quoted word holding a `/`, no history name beside a command's names that are no file names
-- Kind: open: proposed as a known limitation, waiting for the user's answer (6.52's zsh design found no route without new trades)
+- Kind: known limitation
 - What the operator sees: in zsh, in a quoted command whose word at the cursor holds a `/`, and in a double-quoted word holding an
   expansion or after a quote at an `=` with a `/` in the word, when the command's completion offers names that are no file names,
   mssh's history names are not offered beside them: with a completion offering `feature/a` and `feature/b` (a command's branches, say) and
@@ -723,6 +742,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   5.0.2, 6 of 36 on 5.9 with some options); a wait inside the calls, tried in 6.50, lost the closing quote in `'zzc feature/zz<TAB>` and
   `"zzc zzdi<TAB>`, and is out again.
 - Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the word at the cursor and moved to 6.51 on 2026-11-28; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
 ### zsh: no history name beside a directory a command gives with an option's text after a quote at the `=`
 - Kind: known limitation
@@ -739,7 +759,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: chief's decision, 2026-11-30 (C302).
 
 ### zsh: a history name beside a directory stops TAB before its `/`
-- Kind: open: proposed as a known limitation, waiting for the user's answer (6.52's zsh design found no route without new trades)
+- Kind: known limitation
 - What the operator sees: in zsh, with a directory `zzdir` here and `mssh h "cat zzdir/zzremote"` in history, `mssh h cat zzd<TAB>` gives
   `zzdir`, without the `/` the directory alone gets (`zzdir/`), and `zz<TAB>` after it finds nothing: type the `/` first. In a quoted
   command, inside backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46
@@ -756,6 +776,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   80 on 5.9 under some options), and typed as words it costs the history name a TAB, a `zzdir ` with a blank where a completion gives the
   name as a file and as a word, or a wider put-back of zsh's insert before 5.3.
 - Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-29; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
 ### zsh: TAB inside a command substitution expands a bare `!b` from history
 - Kind: known limitation
@@ -811,7 +832,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: 2026-11-25, chief's decision C247 (not the user's words).
 
 ### zsh: the start two names share, written for a double quote, can end inside an escape
-- Kind: open: proposed as a known limitation, waiting for the user's answer (6.52's zsh design found no route without new trades)
+- Kind: known limitation
 - What the operator sees: in zsh, in a double-quoted command, two names whose written words share a start that ends inside an escape go in
   to that start: with files `zz$x` and `zz&y`, `mssh h "echo $USER zz<TAB>` and `mssh h "cat zz<TAB>` give `zz\\`, the remote shell's
   `zz\`. The `&` typed next and a TAB complete `zz\\&y`, but a `$x` typed next is read by this shell as its variable. As in 6.46.
@@ -821,9 +842,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: an operator hits it with real names. A completion function cannot shorten what zsh inserts, only stop it, and stopping it
   leaves `zz`, after which a typed `&` ends the remote word.
 - Noted: 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
 ### zsh before 5.3: TAB in a quoted command whose completion mixes matchers takes the quote off the line
-- Kind: open: proposed as a known limitation, waiting for the user's answer (6.52's zsh design found no route without new trades)
+- Kind: known limitation
 - What the operator sees: in zsh before 5.3 (5.0.2 on EL7), in a quoted command whose completion adds names with a matcher and then
   without one, TAB takes the opening quote off the line, as in 6.49 and as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives
   `mssh h zzc /etc --col`, the second TAB leaves it, the third gives `--color` and the fourth `--colother` (with zsh's default options).
@@ -834,6 +856,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   start the menu itself, but with `_oldlist` among the completers a first try lost the quote one TAB later than 6.49, and it adds a
   second, version-gated path to the check that keeps the quote.
 - Noted: 2026-11-29; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
 ### zsh: with `auto_list` off, `bash_auto_list` or `glob_complete`, TAB in a quoted command whose completion mixes matchers takes the quote off
 - Kind: known limitation
@@ -862,7 +885,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: chief's decision, 2026-11-30 (C303).
 
 ### zsh: on a rare TAB the list is not drawn
-- Kind: open: proposed as a known limitation, waiting for the user's answer (6.52's design found that a wait narrows the race and does not close it)
+- Kind: known limitation
 - What the operator sees: in zsh, very rarely, a TAB that should list names draws no list; the line stays right, and the next TAB goes
   on as usual. Seen once in a whole run of the test suite; not seen in 6,680 runs of that test's rows on a loaded machine. As in 6.50.
   A background job that ends while stock zsh draws would cut the write the same way (read from zsh's source, not measured).
@@ -875,6 +898,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   queries and any other child still end at their own times. The tests run such a row once more, with a warning that names this race, and CI shows each such test in an annotation.
 - Revisit when: an operator reports it, or zsh repeats a terminal write that a signal cut.
 - Noted: 2026-11-30; the wait measured by 6.52's design, 2026-12-01.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
