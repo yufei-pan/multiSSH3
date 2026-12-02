@@ -1195,6 +1195,7 @@ class Host:
 		self.gatherMode = gatherMode # whether the host is in gather mode
 		self.extraargs = extraargs # extra arguments to be passed to ssh
 		self.resolvedName = None # the resolved IP address of the host
+		self.address = None # the name or address ssh connects to (-pre changes it), set when the command is built
 		# also store a globally unique integer i from 0
 		self.i = i if i != -1 else _get_i()
 		self.uuid = uuid if uuid is not ... else uuid4()
@@ -1241,6 +1242,8 @@ class Host:
 			ip=self.ip
 		)
 		newHost.returncode = self.returncode
+		# the default output prints copies: it names the host in ssh's connect error by this address
+		newHost.address = self.address
 		newHost.output = self.output.copy()
 		newHost.stdout = self.stdout.copy()
 		newHost.stderr = self.stderr.copy()

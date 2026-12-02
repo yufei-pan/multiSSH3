@@ -284,6 +284,36 @@ def test_the_summary_and_the_unreachable_list_give_one_answer(fake_host, monkeyp
 	assert ("connect to host" in text) is not unreachable
 
 
+@pytest.mark.parametrize("files, copier_line", [(None, None), (["f.txt"], "scp: Connection closed")])
+def test_an_address_unlike_the_name_gets_the_summary_in_the_default_output(fake_host, monkeypatch, tmp_path, capsys, files, copier_line):
+	# mssh -pre 172.20.0 root@pnode1,root@pnode2 true with both down: ssh names the address -pre gives it, not the name. The default
+	# output prints copies of the hosts; a copy without the address showed ssh's line, a block for each host, while the list took both
+	_names_only(monkeypatch)
+	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda: (120, 30))
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
+	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", lambda *args, **kwargs: [])
+	hosts = []
+	for number, address in ((1, "172.20.0.98"), (2, "172.20.0.99")):
+		lines = ["ssh: connect to host {} port 22: Connection timed out".format(address)] + ([copier_line] if copier_line else [])
+		host = _failed_host(fake_host, "root@pnode{}".format(number), 255, *lines)
+		host.files = files
+		# as the command's build sets it for -pre 172.20.0, the names being 10.9.0.98 and 10.9.0.99
+		host.address = address
+		hosts.append(host)
+	unavailable = {}
+
+	multiSSH3.processRunOnHosts(timeout=1, password=None, max_connections=1, hosts=hosts, return_unfinished=False,
+		no_watch=True, json=False, no_output=False, greppable=False, unavailableHosts=unavailable,
+		will_update_unreachable_hosts=True, pre_merge=True)
+
+	lines = capsys.readouterr().out.splitlines()
+	assert set(unavailable) == {"root@pnode1", "root@pnode2"}
+	assert lines.count(" SSH connection timed out! (port 22: Connection timed out)") == 1
+	assert not [line for line in lines if "connect to host" in line]
+
+
 def test_network_is_unreachable_is_summarized_but_does_not_put_the_host_on_the_unreachable_list(fake_host, monkeypatch):
 	# the connect fails at once, so a skip saves no wait; and with this machine offline for a moment every host would be skipped
 	# for 600 s once the network is back
