@@ -2744,9 +2744,10 @@ def test_zsh_a_call_s_descriptions_are_what_the_list_shows(tmp_path, typed):
 def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, odd, expected):
 	# where a rule reads the names a command passes (a double quote, one name not plain), the compadd wrapper loops over them, and zsh 5.0.2
 	# appends to an array in time that grows with its length. took is the one TAB: from the key to the settled line, with neither the
-	# session's start nor the 40,000 files' creation in it. On these four rows 6.50 took 15.6 to 16.8 s (this test) and 16.6 to 23.1 s (one
-	# TAB timed on its own, on a loaded machine); with the loop's chunks of 200 they take 1.7 to 3.0 s (this test, run alone, zsh 5.0.2).
-	# The 12 s line sits between the two, so a slow machine stays under it and the loop one name at a time does not. zsh 5.3 and later
+	# session's start nor the 40,000 files' creation in it. On these four rows, with a processor to themselves (zsh 5.0.2), 6.50 and 6.51
+	# take 14.5 to 16.8 s, and with the loop's chunks of 200 1.7 to 3.0 s; the 12 s line sits between the two. The TAB is the work of one
+	# zsh, so its time grows with the load: held to a quarter of a processor (about what each task gets at a load average of four times the
+	# processors) the chunks take 7.3 to 12.0 s, and at a load average over 100 on 32 threads two rows went over the line. zsh 5.3 and later
 	# take a few seconds either way. The 40,000 files go when the row ends
 	if zsh_version() >= (5, 3):
 		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
@@ -2861,6 +2862,19 @@ def test_zsh_inside_backticks_a_directory_tab_wrote_with_backslashes_gets_its_hi
 	assert not [name for name in listed if name not in shown], shown
 
 
+@pytest.mark.parametrize('typed, history, expected', [
+	('mssh h "make CFLAGS=-O2\\\\ -Isub/zz', '"make CFLAGS=-O2\\\\ -Isub/zzremote"', 'mssh h "make CFLAGS=-O2\\\\ -Isub/zzlocal/'),
+	('mssh h "make CFLAGS=-O2\\\\ -Isub/zzr', '"make CFLAGS=-O2\\\\ -Isub/zzremote"', 'mssh h "make CFLAGS=-O2\\\\ -Isub/zzremote" '),
+	('mssh h "sh -c ls\\\\ sub/zz', '"sh -c ls\\\\ sub/zzremote"', 'mssh h "sh -c ls\\\\ sub/zzlocal/'),
+	('mssh h "sh -c ls\\\\ sub/zzr', '"sh -c ls\\\\ sub/zzremote"', 'mssh h "sh -c ls\\\\ sub/zzremote" '),
+], ids=['make-zz', 'make-letter', 'sh-c-zz', 'sh-c-letter'])
+def test_zsh_outside_backticks_a_value_split_at_an_escaped_blank_gets_its_history_name_after_one_more_letter(tmp_path, typed, history, expected):
+	# (README, Upgrading to 6.52) in a double-quoted command, without the backticks above: the local name goes in alone, as in 6.51, and the
+	# history name after one more letter (6.51: nothing then)
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', dirs=['sub/zzlocal'], history=[history])
+	assert line == expected, line
+
+
 def mark_dir(mark):
 	'''A directory here named with the remote shell's mark, a file in it, and a history name beside that file.'''
 	return {'files': ['zzd{}x/zzlocal'.format(mark)], 'history': ['"cat zzd\\\\{}x/zzremote"'.format(mark)]}
@@ -2891,6 +2905,17 @@ def test_zsh_a_quoted_command_s_name_holding_a_mark_behind_a_backslash_lists_its
 	line, got, shown = zsh_listed(tmp_path, typed, listed, typed, pre='mssh() { :; }', files=['zz{}1'.format(mark), 'zz{}2'.format(mark)])
 	assert line == typed and got == ['ls', 'zz' + mark], (line, got)
 	# (zsh_drawn runs the row once more where a name is missing, and leaves the check to this row)
+	assert not [name for name in listed if name not in shown], shown
+
+
+@pytest.mark.parametrize('typed', ['mssh h "zzc zz\\\\;1 --zzal', "mssh h 'zzc zz\\;1 --zzal"], ids=['double-quote', 'single-quote'])
+def test_zsh_an_option_after_a_name_holding_a_mark_behind_a_backslash_gets_the_command_s_options(tmp_path, typed):
+	# (README, Upgrading to 6.52: mssh h "ls zz\\;1 --al<TAB> lists ls's options; a command of the test's own, as BSD ls has no --all)
+	# 6.50 and 6.51 read the ; as the start of a command 1, and --zzal got nothing
+	listed = ['--zzall', '--zzalmost-all']
+	line, _, shown = zsh_listed(tmp_path, typed, listed, typed, pre='mssh() { :; }', files=['zz;1', 'zz;2'],
+		extra="_zzc() { compadd -- --zzall --zzalmost-all }; compdef _zzc zzc")
+	assert line == typed, line
 	assert not [name for name in listed if name not in shown], shown
 
 
@@ -3974,7 +3999,8 @@ def test_a_quoted_command_s_word_holding_the_remote_shell_s_quoting_completes(tm
 ], ids=['semicolon', 'pipe-directory', 'paren-single-quote', 'paren-first-word'])
 def test_bash_a_quoted_command_s_name_holding_a_mark_gets_nothing_more(tmp_path, shell, bash_completion, typed, files):
 	# the approved entry on a ;, | or ( in a quoted command: the engine takes the mark behind the backslash for the start of a command, as
-	# in 6.50 (6.52 as first built read it as the name's, and lost ssh n2 ls\|sha1s, below: the engine cannot tell the two apart). zsh,
+	# in 6.50 (6.52 as first built read it as the name's, and lost the command name of ssh n2 ls\|zzlocalf, EDGE_ROWS_BASH's inside-a-word
+	# rows below: the engine cannot tell the two apart). zsh,
 	# which reads its own words, completes such names: test_zsh_a_quoted_command_s_name_holding_a_mark_behind_a_backslash_lists_its_names
 	scripts = files if './' in typed else ()
 	line, got = review_line(tmp_path, shell, typed, files=() if scripts else files, executables=scripts, bash_completion=bash_completion)
