@@ -363,7 +363,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: in every shell, in a quoted command, the word after a `&` that sends a command to the background is
   completed as one more argument of that command, where the remote shell runs it as a new command: with a file `tailog` here,
   `mssh h "sleep 9 & tai<TAB>` completes `tailog`, not `tail`. After `&&`, `||`, `|` and `;` command names come
-  (`mssh h "sleep 9 && tai<TAB>` offers `tail`). As in every version so far.
+  (`mssh h "sleep 9 && tai<TAB>` offers `tail`). As in 6.50 and 6.51.
 - Why: the engine finds where a quoted command's last command starts by a search for the marks that end one, which reads none of the
   remote command's quotes. A `&` that ends a command looks the same as one inside the remote command's own quote
   (`mssh h "echo 'a & b' zzf<TAB>`, where `zzf` is echo's argument) or inside a typed name (`mssh h "cat a&b/zz<TAB>` for a
