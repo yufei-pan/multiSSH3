@@ -5614,7 +5614,7 @@ def _merged_output_pieces(pieces_by_hostname, merge_groups, remaining_hostnames,
 
 def pre_merge_hosts(hosts):
 	'''
-	Merge hosts with identical outputs.
+	Merge hosts with identical outputs, and the same stderr in the default output (_displayed_stderr).
 
 	Note: After merging, the surviving host's `.name` is rewritten to a comma-joined
 	`compact_hostnames_local(...)` summary of the group (e.g. `node[1-3]`). Callers that need
@@ -5622,9 +5622,11 @@ def pre_merge_hosts(hosts):
 	intentional for compact human-readable summaries.
 	'''
 	output_groups = defaultdict(list)
-	# Group hosts by their output identity
+	# the output shows a group as its first host. ssh's one line can be shown two ways: as the summary for a host ssh
+	# could not connect to, and as printed for a remote command's own ssh to that host (mssh far,node 'ssh far uptime').
+	# Hashes, as get_output_hash: a tuple of each host's lines would be kept until the groups are made
 	for host in hosts:
-		identity = host.get_output_hash()
+		identity = (host.get_output_hash(), hash(tuple(_displayed_stderr(host))))
 		output_groups[identity].append(host)
 	for group in output_groups.values():
 		group[0].name = ','.join(compact_hostnames_local(host.name for host in group))

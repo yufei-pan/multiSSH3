@@ -315,6 +315,39 @@ def test_an_address_unlike_the_name_gets_the_summary_in_the_default_output(fake_
 	assert not [line for line in lines if "connect to host" in line]
 
 
+@pytest.mark.parametrize("order", [("root@far", "root@node"), ("root@node", "root@far")], ids=["far-first", "node-first"])
+def test_a_host_ssh_could_not_reach_and_a_remote_ssh_with_the_same_line_keep_their_own_lines(fake_host, monkeypatch, tmp_path, capsys, order):
+	# mssh root@far,root@node 'ssh far uptime' with far down: both print ssh's line for far and exit 255. The default output merged
+	# the two and showed the line as the first host's (in mssh, a set's order, which changes from run to run): far first, the summary
+	# for node too (not on the list, its own ssh connected); node first, ssh's line for far (on the list)
+	_names_only(monkeypatch)
+	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda: (120, 30))
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
+	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", lambda *args, **kwargs: [])
+	hosts = []
+	for name in order:
+		host = _failed_host(fake_host, name, 255, "ssh: connect to host far port 22: Connection timed out")
+		host.address = name.split("@")[-1]
+		hosts.append(host)
+	unavailable = {}
+
+	multiSSH3.processRunOnHosts(timeout=1, password=None, max_connections=1, hosts=hosts, return_unfinished=False,
+		no_watch=True, json=False, no_output=False, greppable=False, unavailableHosts=unavailable,
+		will_update_unreachable_hosts=True, pre_merge=True)
+
+	blocks = {}
+	for block in capsys.readouterr().out.split("─" * 10):
+		lines = [line.strip("─") for line in block.splitlines() if line.strip("─")]
+		if lines:
+			blocks[lines[0]] = lines
+	assert set(unavailable) == {"root@far"}
+	assert set(blocks) == {"■ root@far", "■ root@node"}
+	assert " SSH connection timed out! (port 22: Connection timed out)" in blocks["■ root@far"]
+	assert " ssh: connect to host far port 22: Connection timed out" in blocks["■ root@node"]
+
+
 def test_network_is_unreachable_is_summarized_but_does_not_put_the_host_on_the_unreachable_list(fake_host, monkeypatch):
 	# this machine has no route there: with it offline for a moment, every host would be skipped for 600 s once the network is back
 	# (an IPv6-only name fails at once; a name whose IPv4 address does not answer waits out ConnectTimeout, then ssh prints this)
