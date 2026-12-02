@@ -5630,11 +5630,14 @@ def pre_merge_hosts(hosts):
 	return hosts
 
 _SSH_CONNECT_ERROR = re.compile(r'ssh: connect to host (\S+) port (\S+): (.+)')
-# ssh's reason: the summary the pretty output shows for it
+# ssh's reason: the summary the pretty output shows for it (macOS's words for the last two: Operation timed
+# out, and Host is down for an address on its own network that does not answer)
 _SSH_CONNECT_ERROR_SUMMARIES = {
 	'Connection refused': 'SSH not reachable!',
 	'Connection timed out': 'SSH connection timed out!',
+	'Operation timed out': 'SSH connection timed out!',
 	'No route to host': 'Cannot find host!',
+	'Host is down': 'Cannot find host!',
 }
 
 def _ssh_connect_error(line):
