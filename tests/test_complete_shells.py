@@ -2771,13 +2771,13 @@ def test_zsh_a_call_s_descriptions_are_what_the_list_shows(tmp_path, typed):
 ], ids=['double-quote', 'expansion', 'words-one-not-plain', 'single-quote-one-not-plain'])
 def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, odd, expected):
 	# where a rule reads the names a command passes (a double quote, one name not plain), the compadd wrapper loops over them, and zsh 5.0.2
-	# appends to an array in time that grows with its length. took is the one TAB: from the key to the settled line, with neither the
-	# session's start nor the 40,000 files' creation in it. On these four rows, with a processor to themselves (zsh 5.0.2), 6.50 and 6.51
-	# take 14.5 to 16.8 s, and with the loop's chunks of 200 1.7 to 3.0 s; the 12 s line sits between the two. The TAB is the work of one
-	# zsh, so its time grows with the load: held to a quarter of a processor the chunks take 7.28 to 12.01 s (one row just over the line),
-	# with 8 workers held to 2 processors three rows took 16.6 to 20.7 s, and at a load average of 107 to 135 on 32 threads two went over: a
-	# load past about three times the processors can put these rows over the line. zsh 5.3 and later take a few seconds either way. The
-	# 40,000 files go when the row ends
+	# appends to an array in time that grows with its length. took is the CPU time of the one TAB, zsh's own and its children's, the
+	# engine's among them (its query runs in a process substitution zsh does not wait for: zsh has reaped it once it is idle with no child,
+	# which both reads wait for), with neither the session's start nor the 40,000 files' creation in it. The time on the clock grew with
+	# the load and put rows over the line (a quarter of a processor: 7.4 to 13.0 s; 8 workers on 2 processors: 16.6 to 20.7 s); the CPU
+	# time does not (a quarter of a processor: 1.7 to 3.2 s). On these four rows 6.51 takes 14.5 to 16.6 s of CPU time (6.50 as long),
+	# and with the loop's chunks of 200 1.7 to 3.3 s; the 12 s line sits between the two. zsh 5.3 and later take a few seconds either
+	# way. The 40,000 files go when the row ends
 	if zsh_version() >= (5, 3):
 		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
 	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\th\t' + command for command in ('"zzc zzdir/zzremote"', '"make zzdir/zzremote"')])
@@ -2789,9 +2789,12 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 		for name in ['f{:05d}'.format(index) for index in range(40000)] + (['f x'] if odd else []):
 			(work / name).write_text('')
 		session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'\n_zzc() {{ compadd -f -- f* }}; compdef _zzc zzc".format(work))
-		started = time.monotonic()
+		assert session.wait_idle(60), 'zsh did not settle after its start'
+		started = session.cpu_seconds()
+		assert started is not None, 'no /proc to read the CPU time from'
 		line = session.line_after(typed)
-		took = time.monotonic() - started
+		assert session.wait_idle(60), 'zsh did not settle after the TAB'
+		took = session.cpu_seconds() - started
 	finally:
 		if session is not None:
 			session.close()

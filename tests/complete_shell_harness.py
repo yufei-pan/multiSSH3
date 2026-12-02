@@ -288,6 +288,18 @@ class Session(object):
 		# (ps marks a process asleep for over 20 s I: still asleep)
 		return 'S' if mine[0][2][0] == 'I' else mine[0][2][0], mine[0][3], any(len(row) == 4 and row[1] == str(self.pid) for row in rows)
 
+	def cpu_seconds(self):
+		'''
+		The CPU time the shell has used, with that of the children it has reaped (their own children's included): utime, stime,
+		cutime and cstime from /proc, in seconds. None where there is no /proc (macOS).
+		'''
+		try:
+			with open('/proc/{}/stat'.format(self.pid)) as f:
+				fields = f.read().rsplit(')', 1)[1].split()
+			return sum(int(field) for field in fields[11:15]) / os.sysconf('SC_CLK_TCK')
+		except (OSError, IndexError, ValueError):
+			return None
+
 	def wait_idle(self, timeout=10.0, window=0.2):
 		'''
 		Wait until the shell has done with what was typed: asleep (not running, not waiting for the CPU, which
