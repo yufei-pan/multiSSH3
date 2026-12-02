@@ -1863,6 +1863,27 @@ def test_zsh_a_history_name_beside_the_command_s_own_names_loses_nothing_typed(t
 	assert line == expected, line
 
 
+@pytest.mark.parametrize('typed, dirs, names, steps, expected', [
+	# two names of history under a directory that only the remote host has: what they share goes in. sort's completion (any with its long
+	# options through _arguments) first makes a call with a matcher of its own, the part before the = as its prefix and words that match
+	# nothing; the two names then went in as a call each, zsh worked out an empty start from them, and TAB wrote it over the word
+	# (mssh h sort --output=zzdir/s became mssh h sort ): the names go in as one call
+	('mssh h sort --output=zzdir/s', ['zzdir'], ['zzdir/sub/a', 'zzdir/sub/b'], (), 'mssh h sort --output=zzdir/sub/'),
+	('mssh h sort --output=zzdir/s', ['zzdir'], ['zzdir/sub/a', 'zzdir/sub/b', 'zzdir/sub/c'], (), 'mssh h sort --output=zzdir/sub/'),
+	('mssh h sort --output=zzdir/s', ['zzdir'], ['zzdir/sub/a', 'zzdir/sub2/b'], (), 'mssh h sort --output=zzdir/sub'),
+	# (the directory typed whole, here nowhere: the line stays and both names are listed)
+	('mssh h sort --output=/zzremote/', [], ['/zzremote/a', '/zzremote/b'], (), 'mssh h sort --output=/zzremote/'),
+	('mssh h sort --output=/zzremote/a', [], ['/zzremote/a1', '/zzremote/a2'], (), 'mssh h sort --output=/zzremote/a'),
+	# (the directory is here too, holding none of them: one TAB on from the first)
+	('mssh h sort --output=zzdir/s', ['zzdir', 'zzdir/sub'], ['zzdir/sub/a', 'zzdir/sub/b'], ('\t',), 'mssh h sort --output=zzdir/sub/'),
+])
+def test_zsh_two_names_of_history_after_a_long_option_s_equals_sign_keep_the_word_typed(tmp_path, typed, dirs, names, steps, expected):
+	line, remote = review_line(tmp_path, 'zsh', typed, history=['"sort --output={}"'.format(name) for name in names], dirs=dirs, files=['zzdir/zzlocal'] if 'zzdir' in dirs else [],
+		steps=steps, pre='mssh() { :; }')
+	assert line == expected, line
+	assert remote == ['sort', expected.split()[-1]], remote
+
+
 @pytest.mark.parametrize('more, expected', [('h', 'mssh h sort --output="zzhist.txt" '), ('p', 'mssh h sort --output="zzplain" ')], ids=['history', 'command'])
 def test_zsh_either_name_beside_the_other_can_be_picked_after_a_quote_at_an_equals_sign(tmp_path, more, expected):
 	# the next letter picks one, the quote kept and closed either way

@@ -7618,7 +7618,7 @@ _mssh_complete_add_texts() {
 		PREFIX=$_mssh_complete_value
 	fi
 	local _mssh_complete_head=${(M)PREFIX##*[/[:blank:]]} _mssh_complete_read _mssh_complete_text _mssh_complete_word _mssh_complete_inq
-	local -a _mssh_complete_shown _mssh_complete_whole _mssh_complete_whole_shown _mssh_complete_bwords _mssh_complete_bshown
+	local -a _mssh_complete_shown _mssh_complete_behind _mssh_complete_whole _mssh_complete_whole_shown _mssh_complete_bwords _mssh_complete_bshown
 	local -i _mssh_complete_at _mssh_complete_split=0
 	if [[ $1 == first ]]; then
 		[[ $_mssh_complete_texts_last == */* ]] && return 0
@@ -7646,13 +7646,16 @@ _mssh_complete_add_texts() {
 					_mssh_complete_text=$_mssh_complete_inq
 				fi
 				(( _mssh_complete_ticked )) && _mssh_complete_tick written "$_mssh_complete_text" && _mssh_complete_text=$_mssh_complete_word
-				_mssh_complete_shown=("$_mssh_complete_listed[_mssh_complete_at]")
-				_mssh_complete_next_compadd -V mssh -l -d _mssh_complete_shown -Q "${_mssh_complete_textopts[@]}" -M 'r:|/=* r:|=*' -p "$_mssh_complete_head" -- "$_mssh_complete_text"
+				_mssh_complete_behind+=("$_mssh_complete_text")
+				_mssh_complete_shown+=("$_mssh_complete_listed[_mssh_complete_at]")
 			else
 				_mssh_complete_whole+=("$_mssh_complete_text")
 				_mssh_complete_whole_shown+=("$_mssh_complete_listed[_mssh_complete_at]")
 			fi
 		done
+		# (in one call: as a call each, after a call of the command's that adds no name but has a matcher of its own and the option's name
+		# for its prefix (_arguments' for --output=zzdir/s, sort's, ls's, grep's), they left zsh an empty start, and TAB wrote it over the word)
+		(( $#_mssh_complete_behind )) && _mssh_complete_next_compadd -V mssh -l -d _mssh_complete_shown -Q "${_mssh_complete_textopts[@]}" -M 'r:|/=* r:|=*' -p "$_mssh_complete_head" -- "${_mssh_complete_behind[@]}"
 		(( $#_mssh_complete_whole && compstate[nmatches] == _mssh_complete_matches )) || return 0
 	fi
 	if (( _mssh_complete_ticked )); then
