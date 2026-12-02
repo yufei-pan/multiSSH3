@@ -140,22 +140,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-10-28, the user chose "10 ms redraw (Recommended)".
 
-### A remote command's own ssh that cannot connect is shown without the host it names
-- Kind: deferred (6.53)
-- What the operator sees: a host whose remote command runs an ssh of its own, which cannot connect and exits 255
-  with its connect line last (`mssh nodes 'ssh far uptime'`: `ssh: connect to host far port 22: Connection timed
-  out`, or macOS's words since 6.52), shows as `SSH connection timed out! (port 22: Connection timed out)`, without
-  `far`, and merges into the block of hosts mssh itself could not reach. Linux's words have done so since the
-  summary came in. The unreachable list is not fooled (it checks the host named), and `--json` and `--greppable`
-  keep ssh's line. ssh's `Network is unreachable` is shown as printed and is no unreachable reason, as in every
-  version.
-- Why: the display reads only the reason of the last line, where the unreachable list also checks the host the
-  line names. Found in 6.52's review, after 6.52 gave macOS's words the summary too; rare, and as old as the
-  summary on Linux.
-- Revisit when: 6.53: the display checks the host named, as the list does. Weigh a summary for `Network is
-  unreachable`, and whether such a host belongs on the list (its connect fails at once).
-- Noted: 2026-12-02.
-
 ### With -r, a host skipped in one repeat and tried in a later one stays on the Skipped line
 - Kind: deferred (6.53)
 - What the operator sees: with `-r` and an interval longer than what is left of a host's time on the unreachable

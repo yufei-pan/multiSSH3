@@ -5630,14 +5630,15 @@ def pre_merge_hosts(hosts):
 	return hosts
 
 _SSH_CONNECT_ERROR = re.compile(r'ssh: connect to host (\S+) port (\S+): (.+)')
-# ssh's reason: the summary the pretty output shows for it (macOS's words for the last two: Operation timed
-# out, and Host is down for an address on its own network that does not answer)
+# ssh's reason: the summary the pretty output shows for it (macOS's words: Operation timed out, and Host is down
+# for an address on its own network that does not answer; Network is unreachable: this machine has no route there)
 _SSH_CONNECT_ERROR_SUMMARIES = {
 	'Connection refused': 'SSH not reachable!',
 	'Connection timed out': 'SSH connection timed out!',
 	'Operation timed out': 'SSH connection timed out!',
 	'No route to host': 'Cannot find host!',
 	'Host is down': 'Cannot find host!',
+	'Network is unreachable': 'Cannot find host!',
 }
 
 def _ssh_connect_error(line):
@@ -5653,18 +5654,16 @@ def _displayed_stderr(host):
 	'''
 	The stderr lines the pretty output shows for host.
 
-	When ssh could not connect (it exits 255 right after saying why), its line is shown as a summary
+	When ssh could not connect to the host (_ssh_connect_failure), its line is shown as a summary
 	without the host name, so unreachable hosts merge into one block: "SSH connection timed out!
 	(port 22: Connection timed out)". host.stderr keeps ssh's line for JSON and greppable output.
 	'''
-	if host.returncode != 255 or not host.stderr:
+	failure = _ssh_connect_failure(host)
+	if not failure or failure[2] not in _SSH_CONNECT_ERROR_SUMMARIES:
 		return host.stderr
-	connect_error = _ssh_connect_error(host.stderr[-1])
-	if not connect_error or connect_error[2] not in _SSH_CONNECT_ERROR_SUMMARIES:
-		return host.stderr
-	_address, port, reason = connect_error
+	index, port, reason = failure
 	summary = '{} (port {}: {})'.format(_SSH_CONNECT_ERROR_SUMMARIES[reason], port, reason)
-	return host.stderr[:-1] + [summary]
+	return host.stderr[:index] + [summary] + host.stderr[index + 1:]
 
 def get_host_raw_output(hosts, terminal_width):
 	'''
@@ -6211,7 +6210,9 @@ def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), n
 # reasons in ssh's connect error that mean nothing answered (Connection refused: the host did). They are
 # the system's words for connect()'s error: macOS says Operation timed out where Linux says Connection
 # timed out, and Host is down (EHOSTDOWN) for an address on its own network that does not answer. Only
-# the reason of ssh's own line counts, whole: curl's "Operation timed out after 5000 milliseconds" does not
+# the reason of ssh's own line counts, whole: curl's "Operation timed out after 5000 milliseconds" does not.
+# Network is unreachable is not one: this machine has no route to that network (it is offline, or has no IPv6),
+# the connect fails at once, so a skip saves no wait, and the hosts would still be skipped once the route is back
 _SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out', 'Operation timed out', 'Host is down')
 # older OpenSSH's message when a ProxyJump host cannot reach the target, in the jump host's system's words
 _SSH_JUMP_UNREACHABLE = re.compile(r'channel \d+: open failed: connect failed: (?:{})'.format('|'.join(map(re.escape, _SSH_UNREACHABLE_REASONS))))
@@ -6255,26 +6256,48 @@ def _connect_error_names_host(host, connect_host):
 	config = _ssh_config_values(address)
 	return bool(config) and config.get('hostname', '').lower() == connect_host
 
+def _ssh_connect_failure(host):
+	'''
+	Why ssh could not connect to the host mssh had it connect to: (index, port, reason) of ssh's own
+	"ssh: connect to host HOST port PORT: REASON" line in host.stderr, or None. The pretty output's
+	summary and the unreachable list both ask this.
+
+	ssh exits 255 after that line, and so do scp and rsync running it (scp's legacy protocol exits with 1),
+	which print lines of their own after it; ssh's warnings about its config or key come before it. A remote
+	command's lines come only once ssh connected: so the first such line of the last run counts, and only
+	when it names that host (a remote command's own ssh that could not reach another host names that one).
+	'''
+	if host.returncode != 255 and not (host.files and host.returncode == 1):
+		return None
+	stderr = _last_run_stderr(host)
+	start = len(host.stderr) - len(stderr)
+	for index, line in enumerate(stderr):
+		connect_error = _ssh_connect_error(line)
+		if connect_error:
+			connect_host, port, reason = connect_error
+			return (start + index, port, reason) if _connect_error_names_host(host, connect_host) else None
+	return None
+
 def _found_unreachable(host):
 	'''
 	Whether a finished host's run shows it to be unreachable, so later runs skip it for a while.
 
-	ssh, and scp / rsync running it, exit with 255 and print the connect error first when the host
-	cannot be reached, or that its sshd never answered within ssh's ConnectTimeout (scp's legacy
-	protocol exits with 1); a remote command printing the same words (curl: ... No route to host)
-	did reach its host, and so did one whose own ssh could not reach another host, as ssh's error
-	names that host. A command stopped by the timeout (-t) counts too if nothing at all came
-	back before it: a host that never answers looks like that, but so does a command that was
-	quiet from the start, which mssh cannot tell apart. Output means the host answered.
+	ssh, and scp / rsync running it, exit with 255 when the host cannot be reached (_ssh_connect_failure),
+	or when its sshd never answered within ssh's ConnectTimeout (scp's legacy protocol exits with 1); a
+	remote command printing the same words (curl: ... No route to host) did reach its host, and so did
+	one whose own ssh could not reach another host, as ssh's error names that host. A command stopped
+	by the timeout (-t) counts too if nothing at all came back before it: a host that never answers
+	looks like that, but so does a command that was quiet from the start, which mssh cannot tell apart.
+	Output means the host answered.
 	'''
+	failure = _ssh_connect_failure(host)
+	if failure:
+		return failure[2] in _SSH_UNREACHABLE_REASONS
 	stderr = _last_run_stderr(host)
 	# scp's legacy protocol (the default before OpenSSH 9.0, and scp -O) exits with 1, not 255
 	ssh_failed = host.returncode == 255 or (bool(host.files) and host.returncode == 1)
 	if ssh_failed and stderr:
 		first_line = stderr[0].strip()
-		connect_error = _ssh_connect_error(first_line)
-		if connect_error and connect_error[2] in _SSH_UNREACHABLE_REASONS:
-			return _connect_error_names_host(host, connect_error[0])
 		if _SSH_JUMP_UNREACHABLE.fullmatch(first_line):
 			return True
 		if first_line == _SSH_BANNER_TIMEOUT and len(stderr) > 1:
