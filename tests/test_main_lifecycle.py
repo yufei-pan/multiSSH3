@@ -675,16 +675,19 @@ def test_ctrl_c_during_the_first_command_skips_the_next(monkeypatch):
 	assert ran == ["first"]
 
 
-def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv, fail=None):
+def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv, fail=None, after_run=None):
 	'''
 	Run main(argv) with unreachable cached as recently unreachable; returns (exit code, hosts run on).
 
-	Commands succeed, except on the hosts fail maps to (return code, stderr line) for each command run.
+	unreachable is a list of names (300 s left on the list each) or a dict of names to the seconds they have left. Commands
+	succeed, except on the hosts fail maps to (return code, stderr line) for each command run. after_run(host) is called once
+	a host's command has run.
 	'''
 	fail = fail or {}
 	path = tmp_path / "unavailable.csv"
-	expiry = int(multiSSH3.time.monotonic() + 300)
-	path.write_text("#boot_id,boot-a\n" + "".join("{},{}\n".format(name, expiry) for name in unreachable))
+	left = unreachable if isinstance(unreachable, dict) else dict.fromkeys(unreachable, 300)
+	path.write_text("#boot_id,boot-a\n" + "".join("{},{}\n".format(name, int(multiSSH3.time.monotonic() + seconds))
+		for name, seconds in left.items()))
 	monkeypatch.setattr(multiSSH3, "_get_boot_id", lambda: "boot-a")
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(path))
@@ -702,6 +705,8 @@ def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv, fail
 		else:
 			host.stdout.append("ok")
 		host.returncode = code
+		if after_run:
+			after_run(host)
 
 	monkeypatch.setattr(multiSSH3, "run_command", run)
 	with pytest.raises(SystemExit) as exc_info:
@@ -844,20 +849,32 @@ def test_the_skipped_line_leaves_out_only_a_host_that_failed_in_the_run(monkeypa
 	assert "Skipped 1 host unreachable in a recent run, without trying it: db1" in err
 
 
-def test_a_host_skipped_in_one_repeat_and_run_in_a_later_one_stays_in_the_skipped_line(monkeypatch, tmp_path, capsys):
-	# an interval longer than what is left of db1's time on the list: run 1 skips it, run 2 tries it (it returns 0). Not every host
-	# returned 0 in every run, as 6.51 said; the clock moves on by the interval, without the wait
+def _clock_moved_by_the_interval(monkeypatch, interval):
+	'''
+	time.monotonic moves on by interval at each sleep of interval seconds (an -i), without the wait; returns the list whose only
+	item is how far it moved, for a test to move it too.
+	'''
 	now, real_sleep = multiSSH3.time.monotonic, multiSSH3.time.sleep
-	slept = [0]
+	moved = [0]
 
 	def sleep(seconds):
-		if seconds == 400:
-			slept[0] += seconds
+		if seconds == interval:
+			moved[0] += seconds
 		else:
 			real_sleep(seconds)
 
-	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: now() + slept[0])
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: now() + moved[0])
 	monkeypatch.setattr(multiSSH3.time, "sleep", sleep)
+	return moved
+
+
+_TRIED_IN_THE_OTHERS = "Skipped 1 host unreachable in a recent run in some commands or repeats, and tried it in the others: "
+
+
+def test_a_host_skipped_in_one_repeat_and_run_in_a_later_one_is_named_as_tried_in_the_others(monkeypatch, tmp_path, capsys):
+	# an interval longer than what is left of db1's time on the list: run 1 skips it, run 2 tries it (it returns 0). 6.51 and 6.52
+	# named it "without trying it"; not every host returned 0 in every run, so the first line stays
+	_clock_moved_by_the_interval(monkeypatch, 400)
 	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["db1"], ["--repeat", "2", "--interval", "400", "db1,app1", "true"])
 
 	err = capsys.readouterr().err
@@ -865,7 +882,41 @@ def test_a_host_skipped_in_one_repeat_and_run_in_a_later_one_stays_in_the_skippe
 	assert code == 0
 	assert "All hosts returned 0" not in err
 	assert "Complete. Every host that was tried returned 0." in err
-	assert "Skipped 1 host unreachable in a recent run, without trying it: db1" in err
+	assert _TRIED_IN_THE_OTHERS + "db1" in err.splitlines()
+	assert "without trying" not in err
+
+
+def test_the_skipped_line_keeps_its_form_beside_a_host_tried_in_another_repeat(monkeypatch, tmp_path, capsys):
+	# web1 has 900 s left on the list, more than both runs: never tried. db1 has 300 s: tried in run 2
+	_clock_moved_by_the_interval(monkeypatch, 400)
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, {"db1": 300, "web1": 900},
+		["--repeat", "2", "--interval", "400", "-w", "web1,db1,app1", "true"])
+
+	err = capsys.readouterr().err
+	assert sorted(ran) == ["app1", "app1", "db1"], ran
+	assert code == 0
+	lines = err.splitlines()
+	assert "Complete. Every host that was tried returned 0." in lines
+	assert "Skipped 1 host unreachable in a recent run, without trying it: web1" in lines
+	assert _TRIED_IN_THE_OTHERS + "db1" in lines
+	assert "succeeded_hosts: app1,db1" in lines
+
+
+def test_a_host_skipped_in_one_command_and_run_in_the_next_is_named_as_tried_in_the_others(monkeypatch, tmp_path, capsys):
+	# the first command runs longer than what is left of db1's time on the list: the clock moves on by 400 s as app1 runs it
+	moved = _clock_moved_by_the_interval(monkeypatch, 400)
+
+	def after_run(host):
+		if host.command == "sleep 400":
+			moved[0] += 400
+
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["db1"], ["db1,app1", "sleep 400", "true"], after_run=after_run)
+
+	err = capsys.readouterr().err
+	assert code == 0
+	assert ran[0] == "app1" and sorted(ran[1:]) == ["app1", "db1"], ran
+	assert _TRIED_IN_THE_OTHERS + "db1" in err.splitlines()
+	assert "without trying" not in err
 
 
 def _main_recording_runs(monkeypatch, tmp_path, argv):

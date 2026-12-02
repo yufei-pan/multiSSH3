@@ -140,18 +140,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-10-28, the user chose "10 ms redraw (Recommended)".
 
-### With -r, a host skipped in one repeat and tried in a later one stays on the Skipped line
-- Kind: deferred (6.53)
-- What the operator sees: with `-r` and an interval longer than what is left of a host's time on the unreachable
-  list (600 s by default, `-uhe`), a host skipped in one repeat and run in a later one stays on the summary's
-  `Skipped N hosts unreachable in a recent run, without trying them: ...` line, though it was tried; with `-w` it
-  is under `succeeded_hosts:` too. The exit code is right, and with nothing failed the summary says
-  `Complete. Every host that was tried returned 0.`. As in 6.51.
-- Why: the line is 6.51's text, documented under `-x, --skip_unreachable` in the README, and scripts may read it:
-  new words want a look at the whole line, not a patch in 6.52.
-- Revisit when: 6.53: weigh the wording (scripts may read the line).
-- Noted: 2026-12-02.
-
 ## Autocomplete
 
 ### Older glue files draw the Ctrl-R menu and warnings in ASCII

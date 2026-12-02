@@ -8324,9 +8324,11 @@ def main(args = None):
 	__mainReturnCode += len(failedHostNames - __failedHosts)
 	__failedHosts |= failedHostNames
 	succeededHosts -= __failedHosts
-	# a host that failed in the run is named after failed_hosts: only. One skipped in one repeat and run in a
-	# later one (an interval longer than its time on the list) stays in the skipped line: not every host returned 0
+	# a host that failed in the run is named after failed_hosts: only
 	skippedHostNames -= __failedHosts
+	# skipped in some commands or repeats and run in others (its time on the list ran out between them), where it returned 0:
+	# a line of its own, so the skipped line's "without trying" stays true of the hosts it names
+	partlySkippedHostNames = skippedHostNames & succeededHosts
 	# sort the failed hosts and succeeded hosts
 	if not __global_suppress_printout:
 		if __mainReturnCode > 0:
@@ -8337,11 +8339,12 @@ def main(args = None):
 		else:
 			# skipped hosts are not failed, but "all hosts returned 0" would not be true
 			eprint('Complete. Every host that was tried returned 0.' if succeededHosts else 'Complete. No host was tried.')
-		if skippedHostNames:
-			eprint('Skipped {} unreachable in a recent run, without trying {}: {}'.format(
-				'1 host' if len(skippedHostNames) == 1 else '{} hosts'.format(len(skippedHostNames)),
-				'it' if len(skippedHostNames) == 1 else 'them',
-				_summary_host_list(skippedHostNames)))
+		for names, words in ((skippedHostNames - partlySkippedHostNames, ', without trying {}'),
+			(partlySkippedHostNames, ' in some commands or repeats, and tried {} in the others')):
+			if names:
+				eprint('Skipped {} unreachable in a recent run{}: {}'.format(
+					'1 host' if len(names) == 1 else '{} hosts'.format(len(names)),
+					words.format('it' if len(names) == 1 else 'them'), _summary_host_list(names)))
 		if droppedHostNames:
 			eprint(_dropped_login_hint(len(droppedHostNames), args.max_connections))
 
