@@ -42,7 +42,7 @@ from itertools import count, product
 from pprint import pformat
 
 
-version = '6.51'
+version = '6.52'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-01'
@@ -5630,11 +5630,14 @@ def pre_merge_hosts(hosts):
 	return hosts
 
 _SSH_CONNECT_ERROR = re.compile(r'ssh: connect to host (\S+) port (\S+): (.+)')
-# ssh's reason: the summary the pretty output shows for it
+# ssh's reason: the summary the pretty output shows for it (macOS's words for the last two: Operation timed
+# out, and Host is down for an address on its own network that does not answer)
 _SSH_CONNECT_ERROR_SUMMARIES = {
 	'Connection refused': 'SSH not reachable!',
 	'Connection timed out': 'SSH connection timed out!',
+	'Operation timed out': 'SSH connection timed out!',
 	'No route to host': 'Cannot find host!',
+	'Host is down': 'Cannot find host!',
 }
 
 def _ssh_connect_error(line):
@@ -6205,10 +6208,13 @@ def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), n
 	return clean
 
 
-# reasons in ssh's connect error that mean nothing answered (Connection refused: the host did)
-_SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out')
-# older OpenSSH's message when a ProxyJump host cannot reach the target
-_SSH_JUMP_UNREACHABLE = re.compile(r'channel \d+: open failed: connect failed: (?:No route to host|Connection timed out)')
+# reasons in ssh's connect error that mean nothing answered (Connection refused: the host did). They are
+# the system's words for connect()'s error: macOS says Operation timed out where Linux says Connection
+# timed out, and Host is down (EHOSTDOWN) for an address on its own network that does not answer. Only
+# the reason of ssh's own line counts, whole: curl's "Operation timed out after 5000 milliseconds" does not
+_SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out', 'Operation timed out', 'Host is down')
+# older OpenSSH's message when a ProxyJump host cannot reach the target, in the jump host's system's words
+_SSH_JUMP_UNREACHABLE = re.compile(r'channel \d+: open failed: connect failed: (?:{})'.format('|'.join(map(re.escape, _SSH_UNREACHABLE_REASONS))))
 # OpenSSH 8.2+ when ssh's ConnectTimeout runs out after the host took the connection but before its
 # sshd said a word; the next line names the address (UNKNOWN through a ProxyJump)
 _SSH_BANNER_TIMEOUT = 'Connection timed out during banner exchange'
@@ -8260,10 +8266,10 @@ def main(args = None):
 	# between runs, a long --repeat loop must not hold every run's output
 	failedHostNames = set()
 	succeededHosts = set()
-	# hosts not run because they were found unreachable in a recent run, or in an earlier command or
-	# repeat of this one. They are named in the summary but are neither failed nor succeeded: a script
+	# hosts not run because they were found unreachable in a recent run, or in an earlier command of
+	# this one (without -a also in an earlier repeat). They are neither failed nor succeeded: a script
 	# that wants hosts from an earlier run to fail passes -a, which tries them. A host skipped after it
-	# failed in this run counts through that failure
+	# failed in this run counts, and is named, through that failure
 	skippedHostNames = set()
 	# failed hosts whose server dropped the connection before login: they get a hint
 	droppedHostNames = set()
@@ -8295,6 +8301,9 @@ def main(args = None):
 	__mainReturnCode += len(failedHostNames - __failedHosts)
 	__failedHosts |= failedHostNames
 	succeededHosts -= __failedHosts
+	# a host that failed in the run is named after failed_hosts: only. One skipped in one repeat and run in a
+	# later one (an interval longer than its time on the list) stays in the skipped line: not every host returned 0
+	skippedHostNames -= __failedHosts
 	# sort the failed hosts and succeeded hosts
 	if not __global_suppress_printout:
 		if __mainReturnCode > 0:

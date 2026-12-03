@@ -815,6 +815,8 @@ def test_a_host_unreachable_in_the_first_of_two_commands_counts_once_when_skippe
 	assert code == 1
 	assert "Failed hosts (Return Code not 0) count: 1" in err
 	assert "failed_hosts: web1" in err
+	# (6.51 also named it in the Skipped line, though it was tried)
+	assert "Skipped" not in err
 
 
 def test_a_host_that_fails_in_one_repeat_and_is_skipped_in_the_next_counts_once(monkeypatch, tmp_path, capsys):
@@ -827,7 +829,43 @@ def test_a_host_that_fails_in_one_repeat_and_is_skipped_in_the_next_counts_once(
 	assert code == 1
 	assert "Failed hosts (Return Code not 0) count: 1" in err
 	assert "failed_hosts: web1" in err
-	assert "Skipped 1 host unreachable in a recent run, without trying it: web1" in err
+	assert "Skipped" not in err
+
+
+def test_the_skipped_line_leaves_out_only_a_host_that_failed_in_the_run(monkeypatch, tmp_path, capsys):
+	# db1 was unreachable in an earlier run and is skipped in both repeats; web1 fails in the first and is skipped in the second
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["db1"], ["--repeat", "2", "web1,db1,app1", "systemctl restart x"],
+		fail={"web1": (255, _NO_ROUTE.format("web1"))})
+
+	err = capsys.readouterr().err
+	assert sorted(ran) == ["app1", "app1", "web1"]
+	assert code == 1
+	assert "failed_hosts: web1" in err
+	assert "Skipped 1 host unreachable in a recent run, without trying it: db1" in err
+
+
+def test_a_host_skipped_in_one_repeat_and_run_in_a_later_one_stays_in_the_skipped_line(monkeypatch, tmp_path, capsys):
+	# an interval longer than what is left of db1's time on the list: run 1 skips it, run 2 tries it (it returns 0). Not every host
+	# returned 0 in every run, as 6.51 said; the clock moves on by the interval, without the wait
+	now, real_sleep = multiSSH3.time.monotonic, multiSSH3.time.sleep
+	slept = [0]
+
+	def sleep(seconds):
+		if seconds == 400:
+			slept[0] += seconds
+		else:
+			real_sleep(seconds)
+
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: now() + slept[0])
+	monkeypatch.setattr(multiSSH3.time, "sleep", sleep)
+	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["db1"], ["--repeat", "2", "--interval", "400", "db1,app1", "true"])
+
+	err = capsys.readouterr().err
+	assert ran[0] == "app1" and sorted(ran[1:]) == ["app1", "db1"], ran
+	assert code == 0
+	assert "All hosts returned 0" not in err
+	assert "Complete. Every host that was tried returned 0." in err
+	assert "Skipped 1 host unreachable in a recent run, without trying it: db1" in err
 
 
 def _main_recording_runs(monkeypatch, tmp_path, argv):

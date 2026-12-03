@@ -30,7 +30,12 @@ jobs:
           [ -z "$insecure" ] || sudo chmod g-w,o-w $insecure
           zsh -c 'autoload -Uz compaudit && compaudit'
       - run: python -m pip install "pytest<9"
-      - run: python -m pytest -q
+      # a test that passed only on the zsh list helper's rerun is named in a warning, as the matrix job names its own (the job stays green)
+      - run: |
+          python -m pytest -q 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+          code=${PIPESTATUS[0]}
+          sh .github/rerun-warnings.sh "$RUNNER_TEMP/pytest.log"
+          exit "$code"
   # setup-python no longer ships 3.6, the oldest Python multiSSH3 supports: it runs in a container
   pytest-py36:
     runs-on: ubuntu-24.04
@@ -39,7 +44,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python -m pip install "pytest<7.1"
-      - run: python -m pytest -q -p no:cacheprovider
+      # bash: a step of a container job with no shell runs as sh -e, which is dash in this image, and dash cannot read ${PIPESTATUS[0]}
+      - shell: bash -e {0}
+        run: |
+          python -m pytest -q -p no:cacheprovider 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+          code=${PIPESTATUS[0]}
+          sh .github/rerun-warnings.sh "$RUNNER_TEMP/pytest.log"
+          exit "$code"
   # CentOS 7's final packages (bash 4.2, zsh 5.0.2) with ble.sh, the oldest shells mssh's completion supports. By the local
   # matrix's own script: the image built, then the autocomplete tests in it, as nobody, capped, all shells required
   complete-centos7:
@@ -47,16 +58,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Exit 3 is a test that failed and passed on the script's rerun: the job stays green and names each one in a warning. Exit 1
-      # (a failure on the rerun too, or a run that died) stays red.
+      # Exit 3 is a test that failed and passed on the script's rerun: the job stays green and names each one in a warning, as it names
+      # a test the zsh list helper ran again (a RERUN line of the pytest output, whatever the exit). Exit 1 (a failure on the rerun
+      # too, or a run that died) stays red.
       - run: |
           # (tee, so a job killed at its timeout has shown what ran; the script's own status is the first of the pipeline's)
           tests/shells/run_matrix.sh centos7 2>&1 | tee "$RUNNER_TEMP/matrix.log"
           code=${PIPESTATUS[0]}
-          if [ "$code" -eq 3 ]; then
-            sed -n 's/^RERUN //p' "$RUNNER_TEMP/matrix.log" | sed 's/%/%25/g' | while IFS= read -r test; do
-              echo "::warning title=Passed only on the rerun::$test"
-            done
-            code=0
-          fi
+          sh .github/rerun-warnings.sh "$RUNNER_TEMP/matrix.log"
+          [ "$code" -ne 3 ] || code=0
           exit "$code"

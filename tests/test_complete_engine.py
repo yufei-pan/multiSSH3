@@ -259,6 +259,14 @@ def test_no_candidate_puts_a_bang_inside_double_quotes_where_the_shell_would_exp
 	assert texts(query('mssh h "ech', word='"ech', shell='fish', knowledges=[knowledge], flags={'insert': '1'})) == ['echo hi!', 'echo y']
 
 
+def test_zsh_s_word_in_a_double_quote_it_keeps_is_read_as_that_quote_reads_it():
+	# zsh's word in a double quote it keeps open is the text typed in the quote: the remote shell's zzd\&x typed zzd\\&x. Read as a word of
+	# no quote it was no end of the word parsed, and nothing was offered (6.50)
+	knowledge = memory([line(NOW, '-su', 'h', '"cat zzd\\\\&x/zzremote"')])
+	typed = 'cat zzd\\\\&x/zz'
+	assert texts(query('mssh h "' + typed, word=typed, shell='zsh', knowledges=[knowledge])) == ['cat zzd\\&x/zzremote']
+
+
 def _bash_expands_history_in(line):
 	"""Whether interactive bash would change line by history expansion (! events), with an event to find."""
 	import shutil

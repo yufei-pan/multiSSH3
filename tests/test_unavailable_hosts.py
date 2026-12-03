@@ -467,6 +467,11 @@ def _unreachable_after_run(monkeypatch, tmp_path, host, cached=(), ssh_config_ho
 	("web1", "ssh: connect to host web1.corp.example port 22: Connection timed out"),  # CanonicalizeHostname
 	# a ProxyJump host that cannot reach the target (older OpenSSH prints this)
 	("web1", "channel 0: open failed: connect failed: No route to host"),
+	# macOS's words (6.51 and earlier tried such a host again on every run), and a macOS jump host's
+	("web1", "ssh: connect to host 10.0.0.5 port 22: Operation timed out"),
+	("web1", "ssh: connect to host web1 port 2222: Host is down"),
+	("web1", "channel 0: open failed: connect failed: Operation timed out"),
+	("web1", "channel 1: open failed: connect failed: Host is down"),
 ])
 def test_ssh_failing_to_connect_marks_the_host_unreachable(fake_host, monkeypatch, tmp_path, name, line):
 	host = fake_host(name, "true", ip="10.0.0.5")
@@ -511,6 +516,12 @@ def test_ssh_naming_the_host_itself_needs_no_ssh_config_lookup(fake_host, monkey
 	(7, "curl: (7) Failed to connect to repo.example port 443: No route to host"),
 	(255, "rsync: failed to connect to mirror.example: Connection timed out (110)"),
 	(1, "ssh: connect to host other-host port 22: No route to host"),
+	# macOS's words in a remote command's own lines (curl says Operation timed out on Linux too), also when the command exits 255
+	(28, "curl: (28) Operation timed out after 5001 milliseconds with 0 bytes received"),
+	(255, "curl: (28) Operation timed out after 5001 milliseconds with 0 bytes received"),
+	(255, "curl: (7) Failed to connect to 10.0.0.9 port 80 after 3 ms: Host is down"),
+	(255, "ssh: connect to host other-host port 22: Operation timed out"),
+	(255, "ssh: connect to host mock-a port 22: Operation timed out after 5001 milliseconds"),
 	# ssh reached the host but could not log in
 	(255, "Permission denied (publickey)."),
 ])

@@ -186,6 +186,9 @@ def test_remote_connect_errors_are_shown_as_printed(fake_host, monkeypatch, retu
 	("Connection refused", "SSH not reachable! (port 2222: Connection refused)"),
 	("Connection timed out", "SSH connection timed out! (port 2222: Connection timed out)"),
 	("No route to host", "Cannot find host! (port 2222: No route to host)"),
+	# macOS's words for the same two (6.51 showed ssh's line, host name and all)
+	("Operation timed out", "SSH connection timed out! (port 2222: Operation timed out)"),
+	("Host is down", "Cannot find host! (port 2222: Host is down)"),
 ])
 def test_ssh_connect_errors_are_summarized_with_port_and_reason(fake_host, monkeypatch, reason, summary):
 	ssh_line = "ssh: connect to host node1 port 2222: " + reason

@@ -289,6 +289,118 @@ def test_quoted_command_delegates_its_last_segment():
 	assert (context.command_words, context.command_word_index, context.command_prefix) == (['gre'], 0, 'cat x | ')
 
 
+@pytest.mark.parametrize('before, words, index, prefix', [
+	('mssh grp "cat zzd\\\\(x', ['cat', 'zzd\\(x'], 1, 'cat '),
+	('mssh grp "cat zzd\\\\;x/zz', ['cat', 'zzd\\;x/zz'], 1, 'cat '),
+	('mssh grp "ls zz\\\\|', ['ls', 'zz\\|'], 1, 'ls '),
+	("mssh grp 'ls zz\\;1", ['ls', 'zz\\;1'], 1, 'ls '),
+	('mssh grp "./zz\\\\(', ['./zz\\('], 0, ''),
+	# a real mark after an escaped one, and an escaped backslash before a real mark: the mark counts
+	('mssh grp "cat zz\\\\;1; ls zz', ['ls', 'zz'], 1, 'cat zz\\;1; ls '),
+	('mssh grp "echo a\\\\\\\\; ls zz', ['ls', 'zz'], 1, 'echo a\\\\; ls '),
+	('mssh grp "echo a\\\\\\\\|gre', ['gre'], 0, 'echo a\\\\|'),
+	# as before: every mark, and one inside a quote of the remote command's own, which is not read (limitations: the approved entry)
+	('mssh grp "a && b || c; (d; echo \\$(e f', ['e', 'f'], 1, 'a && b || c; (d; echo $(e '),
+	('mssh grp "grep \'a;b\' zz', ["b' zz"], 0, "grep 'a;"),
+], ids=['paren', 'semi-dir', 'pipe', 'single-quote', 'first-word', 'real-after-escaped', 'escaped-backslash-semi',
+	'escaped-backslash-pipe', 'every-mark', 'mark-in-a-quote'])
+def test_a_quoted_command_s_mark_behind_a_backslash_starts_no_command(before, words, index, prefix):
+	# zsh (6.52; limitations, the entry on a ;, | or ( in a quoted command, narrowed for zsh) zzd\(x, as TAB writes zzd(x, was read as a
+	# command zzd\( and then a command x, and zsh, which counts its own words, completed the word at the cursor as a command's name
+	context = mc.parse_context(before, '', SPEC, 'zsh')
+	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
+
+
+@pytest.mark.parametrize('before, words, index, prefix', [
+	# zsh: an escaped | ; ( or backtick at the edge of a word (a blank or the start before it, or a blank after it) is read as 6.50 read it: a
+	# mark that starts a command. ssh (also under sudo) or watch hands the text to a shell of its own, and a backslash there is how an operator is written
+	('mssh grp "ssh n2 ls \\\\| sha1s', ['sha1s'], 0, 'ssh n2 ls \\| '),
+	('mssh grp "ssh n2 true \\\\; sha1s', ['sha1s'], 0, 'ssh n2 true \\; '),
+	('mssh grp "watch ls \\\\| sha1s', ['sha1s'], 0, 'watch ls \\| '),
+	('mssh grp "sudo ssh n2 ls \\\\|\\\\| sha1s', ['sha1s'], 0, 'sudo ssh n2 ls \\|\\| '),
+	('mssh grp "\\\\| sha1s', ['sha1s'], 0, '\\| '),
+	('mssh grp "ssh n2 \\\\( sha1s', ['sha1s'], 0, 'ssh n2 \\( '),
+	("mssh grp 'ssh n2 ls \\| sha1s", ['sha1s'], 0, 'ssh n2 ls \\| '),
+	# the mark glued to the word before it (a ; is usually typed so), behind it, and a run of them glued to the word after it
+	('mssh grp "ssh n2 cd /tmp\\\\; sha1s', ['sha1s'], 0, 'ssh n2 cd /tmp\\; '),
+	('mssh grp "ssh n2 ls\\\\| sha1s', ['sha1s'], 0, 'ssh n2 ls\\| '),
+	('mssh grp "ssh n2 ls \\\\|sha1s', ['sha1s'], 0, 'ssh n2 ls \\|'),
+	('mssh grp "ssh n2 ls \\\\|\\\\|sha1s', ['sha1s'], 0, 'ssh n2 ls \\|\\|'),
+	# a backtick inside a backtick (single and double quotes, the double quote's own escapes first) and after ssh's echo
+	("mssh grp 'echo `echo \\`sha1s", ['sha1s'], 0, 'echo `echo \\`'),
+	('mssh grp "echo \\`echo \\\\\\`sha1s', ['sha1s'], 0, 'echo `echo \\`'),
+	("mssh grp 'ssh n2 echo \\`sha1s", ['sha1s'], 0, 'ssh n2 echo \\`'),
+	# and find's -exec ... \; goes back to 6.50's reading, which no limitations entry covers: -exec is taken for the command's name
+	('mssh grp "find . -exec ls {} \\\\; -exec sha1s', ['-exec', 'sha1s'], 1, 'find . -exec ls {} \\; -exec '),
+	# a mark behind a blank at the end of the text: a command starts after it, so the word at the cursor is empty
+	('mssh grp "ssh n2 ls \\\\|', [''], 0, 'ssh n2 ls \\|'),
+	# the same reading where TAB's own writer put the mark at a word's edge: a name that starts with a mark, one that ends with one before
+	# another word (a name of the word's other side is then the command's)
+	('mssh grp "ls \\\\;1 zz', ['1', 'zz'], 1, 'ls \\;1 '),
+	('mssh grp "\\\\;1 zz', ['1', 'zz'], 1, '\\;1 '),
+	('mssh grp "ls zz\\\\; zz2', ['zz2'], 0, 'ls zz\\; '),
+	('mssh grp "ls zz\\\\( zz2', ['zz2'], 0, 'ls zz\\( '),
+	("mssh grp 'cat \\`x1", ['x1'], 0, 'cat \\`'),
+	('mssh grp "cut -d\\\\| -f1 zz', ['-f1', 'zz'], 1, 'cut -d\\| -f1 '),
+	('mssh grp "sort -t\\\\| zz', ['zz'], 0, 'sort -t\\| '),
+	# a mark inside a word stays part of it (6.52): glued to a character on both sides, or after one at the end of the text
+	('mssh grp "ls zz\\\\;1 --al', ['ls', 'zz\\;1', '--al'], 2, 'ls zz\\;1 '),
+	('mssh grp "grep \'a\\\\|b\' zz', ['grep', "'a\\|b'", 'zz'], 2, "grep 'a\\|b' "),
+	("mssh grp 'ls zz\\`x1 zz", ['ls', 'zz\\`x1', 'zz'], 2, 'ls zz\\`x1 '),
+	('mssh grp "ls a\\\\|\\\\|b zz', ['ls', 'a\\|\\|b', 'zz'], 2, 'ls a\\|\\|b '),
+	('mssh grp "ls zz\\\\|', ['ls', 'zz\\|'], 1, 'ls '),
+	("mssh grp 'ls zz\\$\\(x", ['ls', 'zz\\$\\(x'], 1, 'ls '),
+], ids=['pipe', 'semi', 'watch', 'sudo-two', 'first-word', 'paren-after-a-blank', 'single-quoted', 'glued-before-semi', 'glued-before-pipe', 'glued-after',
+	'run-glued-after', 'nested-backtick-single', 'nested-backtick-double', 'ssh-backtick', 'find-exec', 'at-the-end', 'name-starts-with-a-mark', 'first-word-starts-with-a-mark',
+	'name-ends-before-a-word', 'paren-ends-before-a-word', 'backtick-name-starts', 'cut-d', 'sort-t', 'inside-a-word', 'inside-a-quote',
+	'backtick-inside-a-word', 'run-inside-a-word', 'ends-the-text', 'dollar-paren-name'])
+def test_a_quoted_command_s_escaped_mark_at_the_edge_of_a_word_starts_a_command(before, words, index, prefix):
+	# (6.52 as first built read an escaped mark behind a blank, or glued to ssh's word before it, as part of a name: ssh n2 ls \| sha1s got
+	# no command names, as ls zz\;1 had to get none; the rule is the word's inside, where TAB writes it, and 6.50's reading elsewhere)
+	context = mc.parse_context(before, '', SPEC, 'zsh')
+	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
+
+
+@pytest.mark.parametrize('before, words, index, prefix', [
+	# zsh: an escaped & and then the background & (6.50 read the && of them as a mark, by accident; 6.52 as first built read no mark: rest was cat's argument)
+	('mssh grp "cat zz\\\\&&systemctl rest', ['systemctl', 'rest'], 1, 'cat zz\\&&systemctl '),
+	('mssh grp "cat zz\\\\&& systemctl rest', ['systemctl', 'rest'], 1, 'cat zz\\&& systemctl '),
+	# (a third & after them: the two & of the shell's own mark are the last two, as 6.50 read it)
+	('mssh grp "cat zzx\\\\&&&zzf', ['zzf'], 0, 'cat zzx\\&&&'),
+	# no other & ends a command, as in 6.50: a & inside a word (a typed directory a&b/, which the glue writes as the remote shell's word a\&b/,
+	# a URL's ?a=1&b=2), before a blank, behind a redirection's > or <, and an escaped & alone (a rule that read any lone &, or one before a
+	# blank, broke the first, and a quoted 'a & b')
+	('mssh grp "cat a&b/zz', ['cat', 'a&b/zz'], 1, 'cat '),
+	("mssh grp \"curl 'http://x/?a=1&b=2' zz", ['curl', "'http://x/?a=1&b=2'", 'zz'], 2, "curl 'http://x/?a=1&b=2' "),
+	("mssh grp \"echo 'a & b' zz", ['echo', "'a & b'", 'zz'], 2, "echo 'a & b' "),
+	('mssh grp "sleep 9 & zz', ['sleep', '9', '&', 'zz'], 3, 'sleep 9 & '),
+	('mssh grp "ls 2>&1 zz', ['ls', '2>&1', 'zz'], 2, 'ls 2>&1 '),
+	('mssh grp "ls >& f zz', ['ls', '>&', 'f', 'zz'], 3, 'ls >& f '),
+	('mssh grp "ls &>f zz', ['ls', '&>f', 'zz'], 2, 'ls &>f '),
+	('mssh grp "cat zz\\\\& zz', ['cat', 'zz\\&', 'zz'], 2, 'cat zz\\& '),
+], ids=['escaped-then-background', 'escaped-then-background-blank', 'escaped-then-two', 'inside-a-word', 'url', 'quoted-blank', 'blank', 'two-gt-and', 'gt-and-blank', 'and-gt',
+	'escaped'])
+def test_a_quoted_command_s_ampersand_ends_a_command_only_behind_an_escaped_ampersand(before, words, index, prefix):
+	context = mc.parse_context(before, '', SPEC, 'zsh')
+	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
+
+
+@pytest.mark.parametrize('shell', ['bash', 'fish', None], ids=['bash', 'fish', 'editor'])
+@pytest.mark.parametrize('before, words, index, prefix', [
+	('mssh grp "cat zzd\\\\(x', ['x'], 0, 'cat zzd\\('),
+	('mssh grp "ls zz\\\\;1 --al', ['1', '--al'], 1, 'ls zz\\;1 '),
+	('mssh grp "ssh n2 ls\\\\|sha1s', ['sha1s'], 0, 'ssh n2 ls\\|'),
+	('mssh grp "ssh n2 cd /tmp\\\\;sha1s', ['sha1s'], 0, 'ssh n2 cd /tmp\\;'),
+	("mssh grp 'echo zz\\`x1", ['x1'], 0, 'echo zz\\`'),
+], ids=['paren', 'semicolon-option', 'ssh-pipe', 'ssh-semicolon', 'backtick'])
+def test_a_quoted_command_s_mark_behind_a_backslash_starts_a_command_for_every_shell_but_zsh(shell, before, words, index, prefix):
+	# bash, ble.sh and fish complete the engine's words, where a start inside a word works: ssh n2 ls\|sha1s completes sha1sum. The engine
+	# cannot tell that mark, an operator for the shell ssh starts, from the one TAB writes in ls zz\;1, so these read every mark as 6.50 did
+	# (limitations: the approved entry on a ;, | or ( in a quoted command); zsh reads its own words, and the engine agrees with them (above)
+	context = mc.parse_context(before, '', SPEC, shell)
+	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
+
+
 def test_unquoted_command_words_are_one_command():
 	context = mc.parse_context('mssh grp systemctl rest', ' x', SPEC)
 	assert (context.command_words, context.command_word_index, context.command_prefix) == (['systemctl', 'rest'], 1, '')
