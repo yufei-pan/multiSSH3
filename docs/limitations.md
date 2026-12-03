@@ -144,7 +144,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: `mssh root@node 'echo starting >&2; ssh node uptime'`, where the name `node` times out from inside
   node, puts node on the unreachable list: later runs skip it for `-uhe` seconds (600 by default). 6.52 and 6.51 did not. The
-  one-line shape (`mssh node 'ssh node uptime'`) and one that printed on stdout first put node on the list in 6.51 and 6.52 too.
+  one-line shape (`mssh node 'ssh node uptime'`) and one that printed on stdout first put node on the list in 6.52 too, and in 6.51 with
+  Linux's reasons (6.51 did not read macOS's).
   It needs the remote ssh to name the very name or address mssh connected to, fail with a reason that means nothing answered, and
   end the command with 255. `-a, --no_skip_unreachable` tries listed hosts.
 - Why: ssh prints its warnings before its connect error (an `Unsupported option` in the ssh config, an identity file it cannot

@@ -6874,7 +6874,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		unavailable_host_expiry (int): Seconds to keep hosts marked as unavailable. Default: DEFAULT_UNAVAILABLE_HOST_EXPIRY.
 		no_history (bool): Do not record command history. Default: True.
 		history_file (str): File to store command history. Default: DEFAULT_HISTORY_FILE.
-		pre_merge_hosts (bool): In the printed default output, show hosts with identical outputs once (json and greppable output list every host). Default: not called.
+		pre_merge_hosts (bool): In the printed default output, show hosts it would show the same once (json and greppable output list every host). Default: not called.
 		no_output (bool): If True, do not print output after execution. Default: called.
 
 	Returns:

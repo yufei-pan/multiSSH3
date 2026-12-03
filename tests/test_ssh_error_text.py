@@ -300,7 +300,8 @@ def test_an_address_unlike_the_name_gets_the_summary_in_the_default_output(fake_
 		lines = ["ssh: connect to host {} port 22: Connection timed out".format(address)] + ([copier_line] if copier_line else [])
 		host = _failed_host(fake_host, "root@pnode{}".format(number), 255, *lines)
 		host.files = files
-		# as the command's build sets it for -pre 172.20.0 (the stub gives host.ip the name, pnode1 or pnode2)
+		# set by hand, as the command's build would for -pre 172.20.0 and the IPs 172.20.0.98 and .99 (the stub
+		# gives host.ip the name, pnode1 or pnode2, from which the build would make 172.20.0)
 		host.address = address
 		hosts.append(host)
 	unavailable = {}
