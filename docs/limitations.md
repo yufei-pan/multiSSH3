@@ -183,10 +183,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### With OpenSSH 7.4 (EL7), a host whose sshd hangs is waited out on every run
 - Kind: deferred (6.55)
-- What the operator sees: with OpenSSH 7.4 as mssh's ssh, a host that takes the connection but whose sshd never answers (through a
-  ProxyJump, also a host that does not answer at all) fails with `Connection timed out during banner exchange` alone, naming no
-  address. That does not put it on the unreachable list, so every run tries it and waits out ConnectTimeout (30 s by default), as
-  in every version. OpenSSH 8.0 (its connect line), 9.9 and 10.0 (the address on the next line) name the host, and it is listed.
+- What the operator sees: with OpenSSH 7.4 as mssh's ssh, a host that takes the connection but whose sshd never answers fails
+  with `Connection timed out during banner exchange`, naming no address; through a ProxyJump, so does a host that does not answer
+  at all. That does not put it on the unreachable list, so every run tries it and waits out ConnectTimeout (30 s by default), as
+  since 6.32. Without a ProxyJump, OpenSSH 8.0 (its connect line), 9.9 and 10.0 (the address on the next line) name the host, and
+  it is listed.
 - Why: the line names no host, and a remote command's own 7.4 ssh to a hung host prints it the same, even as the first line
   (`mssh nodes 'ssh storage df'`): listing it would skip every node that ran such a command for `-uhe` seconds, with exit 0.
 - Revisit when: 6.55's design check of reading ssh's own lines apart from the remote command's.
@@ -197,7 +198,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   connect failed: No route to host`) or `far` does not answer through it (`Connection timed out during banner exchange`, then
   `Connection to UNKNOWN port 65535 timed out`), puts node on the unreachable list when that is the first line on stderr: later
   runs skip it for `-uhe` seconds (600 by default), and their exit code does not count it. `-a, --no_skip_unreachable` tries
-  listed hosts. As in every version since 6.32. After another line on stderr the host is not listed.
+  listed hosts. As in earlier versions. After another line on stderr the host is not listed.
 - Why: through a ProxyJump ssh names no host, and mssh's own ssh to a host behind one that cannot be reached prints the same
   lines; as the first line they count, so that such a host is listed.
 - Revisit when: 6.55's design check of reading ssh's own lines apart from the remote command's.
