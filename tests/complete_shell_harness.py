@@ -288,6 +288,30 @@ class Session(object):
 		# (ps marks a process asleep for over 20 s I: still asleep)
 		return 'S' if mine[0][2][0] == 'I' else mine[0][2][0], mine[0][3], any(len(row) == 4 and row[1] == str(self.pid) for row in rows)
 
+	def state(self):
+		'''
+		What the shell is doing, as a text for a failure message: its state (S asleep, R running), its own CPU time, and each child's
+		pid, name and state (Z: one the shell has not reaped, as bash 4.2 can leave a job whose SIGCHLD it lost). From /proc; where
+		there is none (macOS), what _busy says.
+		'''
+		try:
+			with open('/proc/{}/stat'.format(self.pid)) as f:
+				fields = f.read().rsplit(')', 1)[1].split()
+			with open('/proc/{}/task/{}/children'.format(self.pid, self.pid)) as f:
+				children = f.read().split()
+		except (OSError, IndexError):
+			return '(state, CPU ticks, a child) {}'.format(self._busy())
+		described = []
+		for child in children:
+			try:
+				with open('/proc/{}/stat'.format(child)) as f:
+					name, _, rest = f.read().partition('(')[2].rpartition(')')
+				described.append('{} {} {}'.format(child, name, rest.split()[0]))
+			except (OSError, IndexError):
+				described.append(child + ' gone')
+		return 'state {}, {:.2f} s of CPU, children: {}'.format(fields[0], (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK'),
+			', '.join(described) or 'none')
+
 	def cpu_seconds(self):
 		'''
 		The CPU time the shell has used, with that of the children it has reaped (their own children's included): utime, stime,

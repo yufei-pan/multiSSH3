@@ -5793,16 +5793,28 @@ def no_answer_session(shell, home, env, engine):
 	return (bash_session if shell == 'bash' else zsh_session)(home, env, glue_file(home, shell if shell == 'zsh' else 'bash', [str(stand_in)]))
 
 
+def unexpected_line(session, typed, line, started):
+	'''
+	What happened when the line after typed and TAB is not the one expected (line None: no line came): the time the call took,
+	what the shell is doing, and the end of what it drew (one TAB's draw is about 700 to 1500 characters). A text, as pytest cuts
+	any other message at 240.
+	'''
+	return '{!r}: line {!r}, the call took {:.1f} s, the shell: {}; it drew last: {!r}'.format(typed, line, time.monotonic() - started,
+		session.state(), session.output[-1500:].decode('utf-8', 'replace'))
+
+
 @pytest.mark.parametrize('shell', ['bash', 'ble', 'zsh'])
 @pytest.mark.parametrize('engine', ['sleep 5', 'exit 1', r"printf 'MSSHC9\nE\n\0'"], ids=['slow', 'failing', 'other-protocol'])
 def test_no_answer_offers_file_names_only_where_they_are_right(setup, shell, engine):
+	# (slow-ble failed once under load with no line after its first TAB, and its assert said only that: each one now says what
+	# the shell was doing then)
 	env, home = setup
 	session = no_answer_session(shell, home, env, engine)
 	try:
-		for typed in NO_ANSWER_NOTHING:
-			assert session.line_after(typed) == typed
-		for typed, line in NO_ANSWER_NAMES:
-			assert session.line_after(typed) == line
+		for typed, expected in [(typed, typed) for typed in NO_ANSWER_NOTHING] + NO_ANSWER_NAMES:
+			started = time.monotonic()
+			line = session.line_after(typed)
+			assert line == expected, unexpected_line(session, typed, line, started)
 		assert b'_mssh' not in session.output
 	finally:
 		session.close()
