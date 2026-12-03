@@ -42,7 +42,7 @@ from itertools import count, product
 from pprint import pformat
 
 
-version = '6.53'
+version = '6.54'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-02'
@@ -6221,12 +6221,14 @@ def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), n
 # name whose IPv4 address does not answer and whose IPv6 address has no route waits out ConnectTimeout first, and ssh
 # prints only its last error, this one (glibc puts an address with no route last, whatever gai.conf prefers)
 _SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out', 'Operation timed out', 'Host is down')
-# older OpenSSH's message when a ProxyJump host cannot reach the target, in the jump host's system's words
+# ssh's message when a ProxyJump host cannot reach the target, in the jump host's system's words (OpenSSH 7.4 and 10.0
+# alike); it names no host
 _SSH_JUMP_UNREACHABLE = re.compile(r'channel \d+: open failed: connect failed: (?:{})'.format('|'.join(map(re.escape, _SSH_UNREACHABLE_REASONS))))
-# OpenSSH 8.2+ when ssh's ConnectTimeout runs out after the host took the connection but before its
-# sshd said a word; the next line names the address (UNKNOWN through a ProxyJump)
+# when ssh's ConnectTimeout runs out after the host took the connection but before its sshd said a word. OpenSSH
+# 9.9 and 10.0 name the address on the next line (UNKNOWN through a ProxyJump); 8.0 (EL8) prints its connect line
+# instead, and 7.4 (EL7) this line alone
 _SSH_BANNER_TIMEOUT = 'Connection timed out during banner exchange'
-_SSH_TIMED_OUT_ADDRESS = re.compile(r'Connection to (\S+) port \S+ timed out')
+_SSH_TIMED_OUT_ADDRESS = re.compile(r'Connection to (\S+) port (\S+) timed out')
 
 def _last_run_stderr(host):
 	'''
@@ -6266,13 +6268,15 @@ def _connect_error_names_host(host, connect_host):
 def _ssh_connect_failure(host):
 	'''
 	Why ssh could not connect to the host mssh had it connect to: (index, port, reason) of ssh's own
-	"ssh: connect to host HOST port PORT: REASON" line in host.stderr, or None. The pretty output's
-	summary and the unreachable list both ask this.
+	line in host.stderr, or None. The pretty output's summary and the unreachable list both ask this.
 
-	ssh exits 255 after that line, and so do scp and rsync running it (scp's legacy protocol exits with 1),
-	which print lines of their own after it; ssh's warnings about its config or key come before it. A remote
-	command's lines come only once ssh connected: so the first such line of the last run counts, and only
-	when it names that host (a remote command's own ssh that could not reach another host names that one).
+	The line is "ssh: connect to host HOST port PORT: REASON", or "Connection timed out during banner
+	exchange" (the reason) with "Connection to HOST port PORT timed out" after it: the host took the
+	connection and its sshd never answered within ConnectTimeout. ssh exits 255 after it, and so do scp
+	and rsync running it (scp's legacy protocol exits with 1), which print lines of their own after it;
+	ssh's warnings about its config or key come before it. A remote command's lines come only once ssh
+	connected: so the first such line of the last run counts, and only when it names that host (a remote
+	command's own ssh that could not reach another host names that one).
 	'''
 	if host.returncode != 255 and not (host.files and host.returncode == 1):
 		return None
@@ -6280,6 +6284,9 @@ def _ssh_connect_failure(host):
 	start = len(host.stderr) - len(stderr)
 	for index, line in enumerate(stderr):
 		connect_error = _ssh_connect_error(line)
+		if not connect_error and line.strip() == _SSH_BANNER_TIMEOUT and index + 1 < len(stderr):
+			timed_out = _SSH_TIMED_OUT_ADDRESS.fullmatch(stderr[index + 1].strip())
+			connect_error = timed_out and timed_out.groups() + (_SSH_BANNER_TIMEOUT,)
 		if connect_error:
 			connect_host, port, reason = connect_error
 			return (start + index, port, reason) if _connect_error_names_host(host, connect_host) else None
@@ -6292,26 +6299,28 @@ def _found_unreachable(host):
 	ssh, and scp / rsync running it, exit with 255 when the host cannot be reached (_ssh_connect_failure),
 	or when its sshd never answered within ssh's ConnectTimeout (scp's legacy protocol exits with 1); a
 	remote command printing the same words (curl: ... No route to host) did reach its host, and so did
-	one whose own ssh could not reach another host, as ssh's error names that host. A command stopped
-	by the timeout (-t) counts too if nothing at all came back before it: a host that never answers
-	looks like that, but so does a command that was quiet from the start, which mssh cannot tell apart.
-	Output means the host answered.
+	one whose own ssh could not reach another host when ssh's error names that host. Through a ProxyJump
+	ssh's error names no host, so it counts only as the run's first line, whoever printed it. A command
+	stopped by the timeout (-t) counts too if nothing at all came back before it: a host that never
+	answers looks like that, but so does a command that was quiet from the start, which mssh cannot tell
+	apart. Output means the host answered.
 	'''
 	failure = _ssh_connect_failure(host)
 	if failure:
-		return failure[2] in _SSH_UNREACHABLE_REASONS
+		return failure[2] in _SSH_UNREACHABLE_REASONS or failure[2] == _SSH_BANNER_TIMEOUT
 	stderr = _last_run_stderr(host)
 	# scp's legacy protocol (the default before OpenSSH 9.0, and scp -O) exits with 1, not 255
 	ssh_failed = host.returncode == 255 or (bool(host.files) and host.returncode == 1)
 	if ssh_failed and stderr:
+		# through a ProxyJump ssh names no host, and a remote command's own ssh through one prints the same lines: they
+		# count only as the run's first line. After a line on stderr (one of ssh's warnings, or the remote command's)
+		# nothing tells whose they are
 		first_line = stderr[0].strip()
 		if _SSH_JUMP_UNREACHABLE.fullmatch(first_line):
 			return True
 		if first_line == _SSH_BANNER_TIMEOUT and len(stderr) > 1:
 			timed_out = _SSH_TIMED_OUT_ADDRESS.fullmatch(stderr[1].strip())
-			if timed_out:
-				# a remote command's own ssh names the address it tried
-				return timed_out.group(1) == 'UNKNOWN' or _connect_error_names_host(host, timed_out.group(1))
+			return bool(timed_out) and timed_out.group(1) == 'UNKNOWN'
 	if host.returncode != 124 or host.stdout or not stderr:
 		return False
 	# a stderr line before the timeout's means the host answered, lines after it come from stopping the command

@@ -454,7 +454,7 @@ mssh will replace some magic strings in the command string with host specific va
 
 ### When a Host Does Not Answer
 mssh has ssh, scp, rsync's ssh and ssh-copy-id give up on a host that takes the connection but never answers (an overloaded or hung sshd), or that stops answering while its command runs (it went off the network):
-- `-o ConnectTimeout=30`: when connecting and sshd's first words take longer than 30 s, the host fails with `Connection timed out during banner exchange` (older OpenSSH: `ssh: connect to host ... Connection timed out`), return code 255, and counts as unreachable. A file copy takes twice as long, mssh tries scp after rsync failed.
+- `-o ConnectTimeout=30`: when connecting and sshd's first words take longer than 30 s, the host fails with `Connection timed out during banner exchange` and its address on the next line (OpenSSH 8.0: `ssh: connect to host ... Connection timed out`), return code 255, and counts as unreachable. OpenSSH 7.4 (EL7) prints the first line alone, which does not count: such a host is tried on every run. A file copy takes twice as long, mssh tries scp after rsync failed.
 - `-o ServerAliveInterval=15 -o ServerAliveCountMax=4`: after about 60 s without an answer from a connected host, it fails with `Timeout, server ... not responding.`, return code 255. A command that prints nothing for a long time is not affected: sshd answers the keepalives.
 
 Change the values with `DEFAULT_SSH_CONNECT_TIMEOUT`, `DEFAULT_SSH_SERVER_ALIVE_INTERVAL` and `DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX` in the config file; 0 leaves the option to ssh (without a keepalive interval, mssh does not pass its count either).
@@ -1394,12 +1394,19 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.54 from 6.53
+
+The glue is unchanged: nothing to install again. What you may notice:
+
+- Fix: after one of ssh's warnings (an `Unsupported option` in the ssh config, an identity file it cannot read), a host whose sshd never answers goes on the unreachable list when ssh's banner timeout names its address (`Connection to ADDRESS port 22 timed out`, as OpenSSH 9.9 and 10.0 print it); 6.53 waited it out on every run. EL8's OpenSSH 8.0 prints a connect line instead, read so since 6.53; with EL7's 7.4 nothing changes.
+- Known: after a line on stderr, a remote command's own ssh whose banner timeout names the host's own address now lists the host too ([limitations](docs/limitations.md#a-remote-commands-own-ssh-to-the-hosts-own-name-after-a-line-on-stderr-puts-the-host-on-the-unreachable-list)). Deferred to 6.55: on EL7 (OpenSSH 7.4) a host whose sshd hangs is still waited out on every run ([limitations](docs/limitations.md#with-openssh-74-el7-a-host-whose-sshd-hangs-is-waited-out-on-every-run)), and two ProxyJump cases ([after a warning](docs/limitations.md#after-a-warning-a-host-behind-a-proxyjump-that-does-not-answer-or-that-the-jump-host-cannot-reach-stays-off-the-unreachable-list), [a remote command's own](docs/limitations.md#a-remote-commands-own-ssh-through-a-proxyjump-that-fails-first-on-stderr-puts-the-host-on-the-unreachable-list)).
+
 ## Upgrading to 6.53 from 6.52
 
 The glue is unchanged: nothing to install again. What you may notice:
 
 - Fix: a remote command's own ssh that cannot connect keeps its line in the default output: `mssh nodes 'ssh far uptime'` with `far` down shows `ssh: connect to host far port 22: Connection timed out`, where 6.52 showed `SSH connection timed out! (port 22: Connection timed out)` without `far` and merged it with the hosts mssh itself could not reach.
-- Fix: ssh's warnings before its connect error (an `Unsupported option` in the ssh config, an identity file it cannot read) no longer keep a host off the unreachable list when the connect error means nothing answered (a timeout, no route): later runs skip it for a while, as without the warning (6.52 tried it on every run). After such a warning, a banner timeout or an older ProxyJump host's connect error still keeps the host off the list, until 6.54 ([limitations](docs/limitations.md#a-warning-before-sshs-banner-timeout-or-a-jump-hosts-connect-error-keeps-the-host-off-the-unreachable-list)).
+- Fix: ssh's warnings before its connect error (an `Unsupported option` in the ssh config, an identity file it cannot read) no longer keep a host off the unreachable list when the connect error means nothing answered (a timeout, no route): later runs skip it for a while, as without the warning (6.52 tried it on every run). After such a warning, a banner timeout or a ProxyJump host's connect error still keeps the host off the list (fixed in 6.54 for a banner timeout that names the host's address).
 - Change: a file copy (`-f`) that cannot connect shows the summary too, with scp's or rsync's own line after it, so such hosts merge into one block (6.52 showed ssh's line, host name and all).
 - Change: ssh's `Network is unreachable` (no route from this machine: offline, or an IPv6 address without IPv6) shows as `Cannot find host! (port 22: Network is unreachable)`, and such hosts merge into one block (6.52 showed ssh's line). It still does not put a host on the unreachable list, so every run tries it and a failure counts.
 - Fix: with several commands or `-r`, a host skipped as unreachable in a recent run in some of them and run in the others, where it returned 0, is named as `Skipped N hosts unreachable in a recent run in some commands or repeats, and tried them in the others: ...` (`1 host ...` and `tried it` for one); 6.51 and 6.52 named it on the `..., without trying them: ...` line, which keeps its form for hosts never tried. The summary's first line and the exit code are as in 6.52.

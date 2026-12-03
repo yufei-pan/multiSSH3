@@ -360,3 +360,21 @@ def test_network_is_unreachable_is_summarized_but_does_not_put_the_host_on_the_u
 
 	assert " Cannot find host! (port 22: Network is unreachable)" in text.splitlines()
 	assert multiSSH3._found_unreachable(host) is False
+
+
+@pytest.mark.parametrize("address, unreachable", [("10.0.0.5", True), ("172.20.0.12", False)], ids=["the-host", "another-host"])
+def test_a_banner_timeout_after_a_warning_is_shown_as_printed_and_listed_when_it_names_the_host(fake_host, monkeypatch, address, unreachable):
+	# the host took the connection and its sshd never answered (OpenSSH 10.0's lines): the unreachable list reads it past ssh's
+	# warning when it names the host (6.53 only as the first line), and the default output shows it as printed either way, as a
+	# remote command's own ssh to another host (172.20.0.12) prints it too
+	_names_only(monkeypatch)
+	lines = ["Warning: Identity file /home/u/.ssh/gone not accessible: No such file or directory.",
+		"Connection timed out during banner exchange", "Connection to {} port 22 timed out".format(address)]
+	host = fake_host("node1", "cmd", ip="10.0.0.5")
+	host.returncode = 255
+	host.stderr = list(lines)
+
+	text = _pretty([host.copy()], monkeypatch).splitlines()
+
+	assert [line for line in text if line[1:] in lines] == [" " + line for line in lines]
+	assert multiSSH3._found_unreachable(host) is unreachable
