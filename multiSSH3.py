@@ -6225,7 +6225,8 @@ _SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out', 'Operati
 # alike); it names no host
 _SSH_JUMP_UNREACHABLE = re.compile(r'channel \d+: open failed: connect failed: (?:{})'.format('|'.join(map(re.escape, _SSH_UNREACHABLE_REASONS))))
 # when ssh's ConnectTimeout runs out after the host took the connection but before its sshd said a word. OpenSSH
-# 8.2+ names the address on the next line (UNKNOWN through a ProxyJump); 7.4 (EL7) prints this line alone
+# 9.9 and 10.0 name the address on the next line (UNKNOWN through a ProxyJump); 8.0 (EL8) prints its connect line
+# instead, and 7.4 (EL7) this line alone
 _SSH_BANNER_TIMEOUT = 'Connection timed out during banner exchange'
 _SSH_TIMED_OUT_ADDRESS = re.compile(r'Connection to (\S+) port (\S+) timed out')
 
@@ -6298,10 +6299,11 @@ def _found_unreachable(host):
 	ssh, and scp / rsync running it, exit with 255 when the host cannot be reached (_ssh_connect_failure),
 	or when its sshd never answered within ssh's ConnectTimeout (scp's legacy protocol exits with 1); a
 	remote command printing the same words (curl: ... No route to host) did reach its host, and so did
-	one whose own ssh could not reach another host, as ssh's error names that host. A command stopped
-	by the timeout (-t) counts too if nothing at all came back before it: a host that never answers
-	looks like that, but so does a command that was quiet from the start, which mssh cannot tell apart.
-	Output means the host answered.
+	one whose own ssh could not reach another host when ssh's error names that host. Through a ProxyJump
+	ssh's error names no host, so it counts only as the run's first line, whoever printed it. A command
+	stopped by the timeout (-t) counts too if nothing at all came back before it: a host that never
+	answers looks like that, but so does a command that was quiet from the start, which mssh cannot tell
+	apart. Output means the host answered.
 	'''
 	failure = _ssh_connect_failure(host)
 	if failure:

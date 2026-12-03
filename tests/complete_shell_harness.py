@@ -300,7 +300,7 @@ class Session(object):
 			with open('/proc/{}/task/{}/children'.format(self.pid, self.pid)) as f:
 				children = f.read().split()
 		except (OSError, IndexError):
-			return '(state, CPU ticks, a child) {}'.format(self._busy())
+			return '(state, CPU time, any child) {}'.format(self._busy())
 		described = []
 		for child in children:
 			try:

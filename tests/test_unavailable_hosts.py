@@ -465,7 +465,7 @@ def _unreachable_after_run(monkeypatch, tmp_path, host, cached=(), ssh_config_ho
 	("root@Web1", "ssh: connect to host web1 port 22: No route to host"),  # ssh lowercases the name
 	("web1", "ssh: connect to host 10.0.0.5 port 2222: Connection timed out"),
 	("web1", "ssh: connect to host web1.corp.example port 22: Connection timed out"),  # CanonicalizeHostname
-	# a ProxyJump host that cannot reach the target (older OpenSSH prints this)
+	# a ProxyJump host that cannot reach the target (OpenSSH 7.4 and 10.0 print this)
 	("web1", "channel 0: open failed: connect failed: No route to host"),
 	# macOS's words (6.51 and earlier tried such a host again on every run), and a macOS jump host's
 	("web1", "ssh: connect to host 10.0.0.5 port 22: Operation timed out"),
@@ -559,6 +559,10 @@ def test_a_host_whose_sshd_never_answered_is_unreachable(fake_host, monkeypatch,
 	# the remote command's own ssh gave up on another host
 	["Connection timed out during banner exchange", "Connection to 10.9.9.9 port 22 timed out"],
 	["Connection timed out during banner exchange"],
+	# then a connect line naming the host: a remote command's own ssh too, as mssh's own ssh would have named its host first, so
+	# the search for ssh's own line ends at the pair (6.53 searched on past it and listed the host)
+	["Connection timed out during banner exchange", "Connection to 10.9.9.9 port 22 timed out",
+		"ssh: connect to host web1 port 22: Connection timed out"],
 ])
 def test_a_banner_timeout_not_naming_the_host_does_not_mark_it(fake_host, monkeypatch, tmp_path, stderr):
 	host = fake_host("web1", "ssh other true", ip="10.0.0.5")
@@ -569,7 +573,7 @@ def test_a_banner_timeout_not_naming_the_host_does_not_mark_it(fake_host, monkey
 
 
 @pytest.mark.parametrize("returncode, files, stderr", [
-	# ssh's warnings come before its banner timeout (OpenSSH 10.0's lines): a key it cannot read, an option it no longer knows
+	# ssh's warnings come before its banner timeout (OpenSSH 10.0's lines): a key it cannot read, an option it no longer supports
 	(255, None, ["Warning: Identity file /home/u/.ssh/gone not accessible: No such file or directory.",
 		"Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out"]),
 	(255, None, ['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"',
@@ -595,7 +599,9 @@ def test_a_warning_before_a_banner_timeout_naming_the_host_does_not_keep_it_off_
 	["Warning: Identity file /nokey not accessible: No such file or directory.", "Connection timed out during banner exchange",
 		"Connection to 172.20.0.12 port 22 timed out"],
 	["starting", "Connection timed out during banner exchange", "Connection to 172.20.0.12 port 22 timed out"],
-	# through a ProxyJump ssh names no host: after another line nothing tells mssh's own ssh from a remote command's own
+	# through a ProxyJump ssh names no host: after another line nothing tells mssh's own ssh from a remote command's own. These two
+	# pin the safe side of lines that cannot be told apart, not the rule (docs/limitations.md: "After a warning, a host behind a
+	# ProxyJump ...", deferred to 6.55)
 	["Warning: Identity file /nokey not accessible: No such file or directory.", "channel 0: open failed: connect failed: No route to host",
 		"stdio forwarding failed", "Connection closed by UNKNOWN port 65535"],
 	["Warning: Identity file /nokey not accessible: No such file or directory.", "Connection timed out during banner exchange",
