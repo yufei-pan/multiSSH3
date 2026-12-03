@@ -168,15 +168,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
-### A warning before ssh's banner timeout or a jump host's connect error keeps the host off the unreachable list
-- Kind: deferred (6.54)
-- What the operator sees: with one of ssh's warnings first (an `Unsupported option` in the ssh config, an identity file it cannot
-  read), a host whose sshd never answered within ConnectTimeout (`Connection timed out during banner exchange`), or that an older
-  OpenSSH's ProxyJump host could not reach (`channel 0: open failed: connect failed: No route to host`), is not put on the
-  unreachable list, and every run tries it, as in 6.52. ssh's `ssh: connect to host ...` line is read past such warnings since 6.53.
-- Why: these two shapes are still read from the first line on stderr.
-- Revisit when: 6.54: read them past ssh's warnings by the same rule as the connect line.
-
 ## Autocomplete
 
 ### Older glue files draw the Ctrl-R menu and warnings in ASCII
@@ -912,14 +903,3 @@ Ctrl-R or during TAB's query losing the line's first letter).
   the next key, which cancelled TAB: 1 in 100 to 1000 of the no-answer tests' TABs failed. Not reported to ble.sh yet (its other `conditional-sync` report, a `timeout=` that expires early, is akinomyoga/ble.sh#745).
 - Revisit when: the ble.sh pin moves to a release with the fix: drop the `sed` and its `grep`.
 - Noted: 2026-11-07.
-
-### The no-answer test's slow ble.sh row failed once under load, cause not found
-- Kind: deferred (6.54), tests only
-- What the operator sees: nothing from mssh. `test_no_answer_offers_file_names_only_where_they_are_right[slow-ble]`
-  (`tests/test_complete_shells.py`) failed once in a centos7 matrix run under heavy load: no line came after the first TAB. Its
-  failing step (a fresh home, ble.sh, an engine that sleeps 5 s, the first TAB) ran 280 more times at 16 and 24 runnable tasks on
-  2 processors and drew its line every time, so load alone does not explain it. The nearest known cause is the entry above (same
-  image, tests and symptom), not shown for this run.
-- Why: the row says only that no line came.
-- Revisit when: 6.54: have the row report the time, the shell's state and what ble.sh drew when no line comes.
-- Noted: 2026-12-02.
