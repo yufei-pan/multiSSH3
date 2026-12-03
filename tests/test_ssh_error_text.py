@@ -166,6 +166,7 @@ def _pretty(hosts, monkeypatch):
 
 @pytest.mark.parametrize("returncode, line", [
 	(28, "curl: (28) Failed to connect to 10.255.255.1 port 80 after 130000 ms: Connection timed out"),
+	(255, "curl: (7) Failed to connect to 10.0.0.9 port 80 after 2 ms: Network is unreachable"),
 	(7, "curl: (7) Failed to connect to 10.0.0.9 port 80 after 3 ms: No route to host"),
 	(255, "nc: connect to 10.0.0.9 port 80 (tcp) failed: Connection timed out"),
 	# a remote script's own ssh: mssh's ssh connected, so it did not exit 255
@@ -189,6 +190,8 @@ def test_remote_connect_errors_are_shown_as_printed(fake_host, monkeypatch, retu
 	# macOS's words for the same two (6.51 showed ssh's line, host name and all)
 	("Operation timed out", "SSH connection timed out! (port 2222: Operation timed out)"),
 	("Host is down", "Cannot find host! (port 2222: Host is down)"),
+	# no route to the host's network from here (offline, or an IPv6 address without IPv6): 6.52 showed ssh's line
+	("Network is unreachable", "Cannot find host! (port 2222: Network is unreachable)"),
 ])
 def test_ssh_connect_errors_are_summarized_with_port_and_reason(fake_host, monkeypatch, reason, summary):
 	ssh_line = "ssh: connect to host node1 port 2222: " + reason
@@ -209,3 +212,151 @@ def test_unreachable_hosts_merge_into_one_block(fake_host, monkeypatch):
 	text = _pretty(hosts, monkeypatch)
 
 	assert text.count("SSH connection timed out! (port 22: Connection timed out)") == 1
+
+
+def _names_only(monkeypatch):
+	# ssh -G stubbed (the Docker test images have no ssh): the ssh config gives every name itself as its HostName
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
+	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: {"hostname": hostname.lower()})
+
+
+@pytest.mark.parametrize("reason", ["Connection timed out", "Operation timed out", "No route to host", "Host is down",
+	"Connection refused", "Network is unreachable"])
+def test_a_remote_command_s_own_ssh_that_cannot_connect_is_shown_as_printed(fake_host, monkeypatch, reason):
+	# mssh node1 'ssh far uptime' with far down: mssh's ssh connected, the remote one names the host it could not reach. For every
+	# reason but Network is unreachable (shown as printed), 6.52 showed the summary without far and merged it with the hosts mssh
+	# could not reach
+	_names_only(monkeypatch)
+	line = "ssh: connect to host far port 22: " + reason
+	host = _failed_host(fake_host, "node1", 255, line)
+
+	text = _pretty([host], monkeypatch)
+
+	assert " " + line in text.splitlines()
+	assert "SSH connection timed out!" not in text and "Cannot find host!" not in text and "SSH not reachable!" not in text
+
+
+@pytest.mark.parametrize("returncode, copier_line", [
+	(255, "scp: Connection closed"),
+	(255, "rsync: connection unexpectedly closed (0 bytes received so far) [sender]"),
+	# scp's legacy protocol (scp -O, and before OpenSSH 9.0)
+	(1, "lost connection"),
+])
+def test_a_file_copy_that_cannot_connect_is_summarized_and_keeps_the_copier_s_line(fake_host, monkeypatch, returncode, copier_line):
+	# scp and rsync print their own line after ssh's: 6.52 showed ssh's line, host name and all, so each host was a block of its own
+	_names_only(monkeypatch)
+	hosts = []
+	for name in ("node1", "node2"):
+		host = _failed_host(fake_host, name, returncode, "ssh: connect to host {} port 22: Connection timed out".format(name), copier_line)
+		host.files = ["f.txt"]
+		hosts.append(host)
+
+	text = _pretty(hosts, monkeypatch)
+
+	lines = text.splitlines()
+	assert lines.count(" SSH connection timed out! (port 22: Connection timed out)") == 1
+	assert lines.index(" " + copier_line) == lines.index(" SSH connection timed out! (port 22: Connection timed out)") + 1
+	assert "connect to host node" not in text
+
+
+@pytest.mark.parametrize("stderr, unreachable", [
+	(["ssh: connect to host node1 port 22: Connection timed out"], True),
+	# ssh's own warnings come before its connect error (a config option it no longer knows, a key it cannot read)
+	(['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"', "ssh: connect to host node1 port 22: Connection timed out"], True),
+	(["Warning: Identity file /home/u/.ssh/gone not accessible: No such file or directory.",
+		"ssh: connect to host node1 port 22: No route to host"], True),
+	(["ssh: connect to host node1 port 22: Connection timed out", "scp: Connection closed"], True),
+	# a remote command's own ssh
+	(["ssh: connect to host far port 22: Connection timed out"], False),
+	(["ssh: connect to host far port 22: Connection timed out", "backup failed"], False),
+])
+def test_the_summary_and_the_unreachable_list_give_one_answer(fake_host, monkeypatch, stderr, unreachable):
+	# a host whose line is summarized as unreachable is the one the unreachable list takes. In 6.52 the summary read the last line
+	# whatever host it named, the list the first line: a warning first kept the host off the list, a copier's line after it kept the
+	# summary off, and a remote command's own ssh got the summary
+	_names_only(monkeypatch)
+	host = _failed_host(fake_host, "node1", 255, *stderr)
+	host.files = ["f.txt"] if stderr[-1] == "scp: Connection closed" else None
+
+	text = _pretty([host.copy()], monkeypatch)
+
+	assert multiSSH3._found_unreachable(host) is unreachable
+	assert ("SSH connection timed out!" in text or "Cannot find host!" in text) is unreachable
+	assert ("connect to host" in text) is not unreachable
+
+
+@pytest.mark.parametrize("files, copier_line", [(None, None), (["f.txt"], "scp: Connection closed")])
+def test_an_address_unlike_the_name_gets_the_summary_in_the_default_output(fake_host, monkeypatch, tmp_path, capsys, files, copier_line):
+	# mssh -pre 172.20.0 root@pnode1,root@pnode2 true with both down: ssh names the address -pre gives it, not the name. The default
+	# output prints copies of the hosts; a copy without the address showed ssh's line, a block for each host, while the list took both
+	_names_only(monkeypatch)
+	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda: (120, 30))
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
+	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", lambda *args, **kwargs: [])
+	hosts = []
+	for number, address in ((1, "172.20.0.98"), (2, "172.20.0.99")):
+		lines = ["ssh: connect to host {} port 22: Connection timed out".format(address)] + ([copier_line] if copier_line else [])
+		host = _failed_host(fake_host, "root@pnode{}".format(number), 255, *lines)
+		host.files = files
+		# set by hand, as the command's build would for -pre 172.20.0 and the IPs 172.20.0.98 and .99 (the stub
+		# gives host.ip the name, pnode1 or pnode2, from which the build would make 172.20.0)
+		host.address = address
+		hosts.append(host)
+	unavailable = {}
+
+	multiSSH3.processRunOnHosts(timeout=1, password=None, max_connections=1, hosts=hosts, return_unfinished=False,
+		no_watch=True, json=False, no_output=False, greppable=False, unavailableHosts=unavailable,
+		will_update_unreachable_hosts=True, pre_merge=True)
+
+	lines = capsys.readouterr().out.splitlines()
+	assert set(unavailable) == {"root@pnode1", "root@pnode2"}
+	assert lines.count(" SSH connection timed out! (port 22: Connection timed out)") == 1
+	assert not [line for line in lines if "connect to host" in line]
+
+
+@pytest.mark.parametrize("order", [("root@far", "root@node"), ("root@node", "root@far")], ids=["far-first", "node-first"])
+def test_a_host_ssh_could_not_reach_and_a_remote_ssh_with_the_same_line_keep_their_own_lines(fake_host, monkeypatch, tmp_path, capsys, order):
+	# mssh root@far,root@node 'ssh far uptime' with far down: both print ssh's line for far and exit 255. The default output merged
+	# the two and showed the line as the first host's (in mssh, a set's order, which changes from run to run): far first, the summary
+	# for node too (not on the list, its own ssh connected); node first, ssh's line for far (on the list)
+	_names_only(monkeypatch)
+	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda: (120, 30))
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
+	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", lambda *args, **kwargs: [])
+	hosts = []
+	for name in order:
+		host = _failed_host(fake_host, name, 255, "ssh: connect to host far port 22: Connection timed out")
+		host.address = name.split("@")[-1]
+		hosts.append(host)
+	unavailable = {}
+
+	multiSSH3.processRunOnHosts(timeout=1, password=None, max_connections=1, hosts=hosts, return_unfinished=False,
+		no_watch=True, json=False, no_output=False, greppable=False, unavailableHosts=unavailable,
+		will_update_unreachable_hosts=True, pre_merge=True)
+
+	blocks = {}
+	for block in capsys.readouterr().out.split("─" * 10):
+		lines = [line.strip("─") for line in block.splitlines() if line.strip("─")]
+		if lines:
+			blocks[lines[0]] = lines
+	assert set(unavailable) == {"root@far"}
+	assert set(blocks) == {"■ root@far", "■ root@node"}
+	assert " SSH connection timed out! (port 22: Connection timed out)" in blocks["■ root@far"]
+	assert " ssh: connect to host far port 22: Connection timed out" in blocks["■ root@node"]
+
+
+def test_network_is_unreachable_is_summarized_but_does_not_put_the_host_on_the_unreachable_list(fake_host, monkeypatch):
+	# this machine has no route there: with it offline for a moment, every host would be skipped for 600 s once the network is back
+	# (an IPv6-only name fails at once; a name whose IPv4 address does not answer and whose IPv6 address has no route waits out
+	# ConnectTimeout, then ssh prints this)
+	_names_only(monkeypatch)
+	host = _failed_host(fake_host, "node1", 255, "ssh: connect to host node1 port 22: Network is unreachable")
+
+	text = _pretty([host.copy()], monkeypatch)
+
+	assert " Cannot find host! (port 22: Network is unreachable)" in text.splitlines()
+	assert multiSSH3._found_unreachable(host) is False
