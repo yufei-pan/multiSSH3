@@ -313,7 +313,10 @@ after `-E` in the argv it gets, its `stderr` bytes to the stderr pipe.
 - tests/conftest.py, `no_machine_state` (220-240): reset the folder's state to None for each test (each test has its own
   runtime directory).
 - Every other test that fakes `Popen` writes ssh's lines to stderr, as 6.54's ssh did; they still pass (the log then holds
-  only the byte). Run the whole suite to find any other that pins ssh's argv.
+  only the byte). Run the whole suite to find any other that pins ssh's argv. (The build found more: tests that set a host's
+  stderr to ssh's connect or banner line by hand, or stub `run_command` to append it, give it `ssh_lines` (test_main_lifecycle,
+  test_runtime_branch_matrix, test_ssh_timeouts); tests that compare ssh's argv drop or name the `-E` pair (test_ipmi_logins,
+  test_runtime_branch_matrix); the run_command golden (test_run_command_characterization) names the file `SSH_LOG`.)
 
 ### New rows
 - The rule table: every shape of the design check's runs, on each client (7.4, 8.0, 9.2, 10.0), as (kind, exit code, stderr,
