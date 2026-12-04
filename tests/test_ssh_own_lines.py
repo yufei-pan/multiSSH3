@@ -71,9 +71,15 @@ def _as_6_54(shape):
 	return None
 
 
+def _words(command):
+	"""A shape's command line as its words: the captured lines join the argv with spaces, and keep -o ProxyCommand's value,
+	the only one with spaces in them (ssh -W %h:%p root@node7), as one word."""
+	return re.findall(r"ProxyCommand=ssh -W \S+ \S+|\S+", command)
+
+
 def _remote_command(shape):
 	"""The words ssh ran on the host in a command's shape (after the options and the host)."""
-	words = shape["command"].split()
+	words = _words(shape["command"])
 	index = 1
 	while words[index].startswith("-"):
 		index += 1 if words[index] == "-v" else 2
@@ -82,7 +88,7 @@ def _remote_command(shape):
 
 def _target(shape):
 	"""The host mssh would have connected to in the shape, as user@name, and its address (for the hosts 6.54 judged by name)."""
-	words = shape["command"].split()
+	words = _words(shape["command"])
 	if words[0] == "ssh":
 		target = words[len(words) - len(_remote_command(shape)) - 1]
 	else:
@@ -114,6 +120,14 @@ def test_every_client_s_shapes_are_read():
 	# 10.0; and on 7.4 and 10.0 a host with a login banner and 6 shapes through a failing jump host (5 copies, 1 command).
 	# 7.4 and 10.0: 45 + 3 + 2 + 1 + 6; 8.0: 45 + 3; 9.2: 45 + 2
 	assert {client: len(_shapes(client)) for client in CLIENTS} == {"7.4": 57, "8.0": 48, "9.2": 47, "10.0": 57}
+
+
+@pytest.mark.parametrize("client", ["7.4", "10.0"])
+def test_a_proxy_command_s_value_is_one_word_of_the_shape(client):
+	shape = next(shape for name, _, shape in SHAPES if name == client and "ProxyCommand=" in shape["command"])
+
+	assert _remote_command(shape) == ["true"]
+	assert _target(dict(shape, client=client)) == ("root@farnr", "172.20.0.99")
 
 
 @pytest.mark.parametrize("client, shape", [(client, shape) for client, _, shape in SHAPES],
@@ -483,17 +497,53 @@ def test_each_try_reads_its_own_lines(fake_host, monkeypatch):
 	assert host.returncode == 0
 
 
+class Clock:
+	"""mssh's clocks in a run against a fake ssh, moved only by the fake (time.sleep returns at once): time.monotonic, and
+	time.time at the same moments on the wall clock, so a log's mtime set by write() is where -t finds ssh's last write."""
+	def __init__(self, monkeypatch):
+		self.now = 0.0
+		self.wall = multiSSH3.time.time()
+		monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: self.now)
+		monkeypatch.setattr(multiSSH3.time, "time", lambda: self.wall + self.now)
+		monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
+
+	def write(self, path, data, at):
+		"""data appended to path, as written at at on this clock"""
+		with open(path, "ab") as handle:
+			handle.write(data)
+		os.utime(path, (self.wall + at, self.wall + at))
+
+
 class QuietSsh(FakeSsh):
-	"""An ssh whose command prints nothing until mssh stops it (-t): it logs before at its start, and after as it is stopped."""
-	def __init__(self, argv, before=b"", after=b""):
-		super().__init__(argv, log=before)
+	"""An ssh whose command prints nothing. Each poll comes 0.5 s after the last on the clock; it logs each of logs ((at, bytes))
+	once at has come, ends by itself with 0 at ends (None: it does not), and logs after as mssh stops it (-t). At 60 s on the
+	clock, ten times the longest run here, it gives up with 99: a run mssh never stops fails rather than hangs."""
+	def __init__(self, argv, clock, logs=(), after=b"", ends=None):
+		super().__init__(argv)
 		words = [str(word) for word in argv]
 		self.log = words[words.index("-E") + 1]
-		self.after = after
+		self.clock, self.logs, self.after, self.ends = clock, list(logs), after, ends
 		self.returncode = None
+		self.stopped_at = None
+		self._log_due()
+
+	def _log_due(self):
+		while self.logs and self.logs[0][0] <= self.clock.now:
+			at, data = self.logs.pop(0)
+			self.clock.write(self.log, data, at)
+
+	def poll(self):
+		if self.returncode is None:
+			self.clock.now += 0.5
+			self._log_due()
+			if self.ends is not None and self.clock.now >= self.ends:
+				self.returncode = 0
+			elif self.clock.now >= 60:
+				self.returncode = 99
+		return self.returncode
 
 	def send_signal(self, sig):
-		pass
+		self.stopped_at = self.clock.now
 
 	def terminate(self):
 		with open(self.log, "ab") as handle:
@@ -501,18 +551,67 @@ class QuietSsh(FakeSsh):
 		self.returncode = -15
 
 
-def _timed_out(fake_host, monkeypatch, before=b"", after=b""):
-	"""run_command for a host whose ssh is quiet until -t (1 s) stops it."""
+def _quiet_run(fake_host, monkeypatch, timeout, **quiet):
+	"""run_command under -t timeout for a host whose ssh is a QuietSsh (quiet: its keywords); returns the host and the ssh."""
 	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
-	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
-	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: QuietSsh(argv, before, after))
+	clock = Clock(monkeypatch)
+	started = []
+
+	def popen(argv, **kwargs):
+		started.append(QuietSsh(argv, clock, **quiet))
+		return started[-1]
+
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
 	host = fake_host("node1", "sleep 100", ip="10.0.0.7")
 	host.interactive_stdin = False
-	# the command starts at 0 and is silent from then on (as tests/test_stopped_commands.py's)
-	ticks = iter([0.0, 2.0])
-	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: next(ticks, 2.0))
-	multiSSH3.run_command(host, threading.Semaphore(1), 1)
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout)
+	return host, started[0]
+
+
+def _timed_out(fake_host, monkeypatch, before=b"", after=b""):
+	"""run_command for a host whose ssh logs before at its start and is then quiet until -t (1 s) stops it."""
+	host, _ = _quiet_run(fake_host, monkeypatch, 1, logs=[(0.0, before)] if before else [], after=after)
 	return host
+
+
+# the key exchange's notice: ssh logs it on every login with mssh's own host key options, and mssh hides it
+NOTICE = b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\n"
+
+
+def test_ssh_s_writes_to_its_log_count_as_output_for_t(fake_host, monkeypatch):
+	# a host slow to answer: ssh logs the notice at 2.2 s, and the command ends by itself at 4.5 s, more than -t (3 s) after the
+	# start but not after ssh's write, as 6.54 timed ssh's lines on stderr
+	host, _ = _quiet_run(fake_host, monkeypatch, 3, logs=[(2.2, NOTICE)], ends=4.5)
+
+	assert host.returncode == 0 and "Timeout!" not in host.stderr
+
+
+def test_t_stops_a_command_quiet_since_ssh_s_last_write(fake_host, monkeypatch):
+	host, ssh = _quiet_run(fake_host, monkeypatch, 3, logs=[(2.2, NOTICE)])
+
+	# -t (3 s) after ssh's write at 2.2 s, not after the start: each poll moves the clock 0.5 s, the stop's own included
+	assert host.returncode == 124 and 5.2 < ssh.stopped_at <= 6.2
+	# the notice is no answer, as in 6.54 for a host that hangs after login
+	assert host.ssh_logged_before_timeout is False and multiSSH3._found_unreachable(host) is True
+
+
+def test_ssh_s_last_write_on_the_monotonic_clock(monkeypatch, tmp_path):
+	clock = Clock(monkeypatch)
+	log = str(tmp_path / "ssh.log")
+	# mssh's first byte, before the try
+	clock.write(log, b"\n", 0.0)
+	offset = os.stat(log).st_size
+	clock.now = 10.0
+
+	# nothing written in this try
+	assert multiSSH3._ssh_log_written(log, offset) == float("-inf")
+	clock.write(log, NOTICE, 7.5)
+	assert multiSSH3._ssh_log_written(log, offset) == pytest.approx(7.5, abs=0.001)
+	# the wall clock set back since: the write is not later than now
+	clock.write(log, b"debug1: x\r\n", 12.0)
+	assert multiSSH3._ssh_log_written(log, offset) == 10.0
+	os.unlink(log)
+	assert multiSSH3._ssh_log_written(log, offset) == float("-inf")
 
 
 @pytest.mark.parametrize("before", [
@@ -525,8 +624,11 @@ def _timed_out(fake_host, monkeypatch, before=b"", after=b""):
 def test_a_line_ssh_logged_before_the_timeout_is_the_host_s_answer(fake_host, monkeypatch, before):
 	# as 6.54 counted ssh's line on stderr before the timeout's; the line is shown after mssh's Timeout! lines now
 	host = _timed_out(fake_host, monkeypatch, before=before)
+	own = [line for line in before.decode().splitlines() if not IGNORED.search(line)]
 
-	assert host.returncode == 124 and host.stderr[0] == "Timeout!" and host.ssh_logged_before_timeout is True
+	assert host.returncode == 124 and host.ssh_logged_before_timeout is True
+	assert host.stderr == ["Timeout!", "No output for 1 s, so ssh was stopped: the command may still run on the host."] + own
+	assert host.stderr[host.ssh_lines] == own
 	assert multiSSH3._found_unreachable(host) is False
 	# a copy, as the default output prints it
 	assert multiSSH3._found_unreachable(host.copy()) is False

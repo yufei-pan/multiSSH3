@@ -4056,13 +4056,27 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				# Monitor the subprocess and terminate it after the timeout
 				host.lastUpdateTime = time.monotonic()
 				timeoutLineAppended = False
+				countdown_after = max(1, timeout // 2)
+				# -t: ssh's last write to its log in this try, and when mssh last looked there (see below)
+				ssh_wrote = looked = host.lastUpdateTime
 				# how long to wait for the process once its output ended (see below)
 				sleep_interval = 1.0e-4
 				timed_out = False
 				stopped_by_ctrl_c = False
 				while proc.poll() is None:  # while the process is still running
 					if timeout > 0:
-						if time.monotonic() - host.lastUpdateTime > timeout:
+						now = time.monotonic()
+						last = max(host.lastUpdateTime, ssh_wrote)
+						# ssh writes its own lines to its log, not to the pipes the readers time: they are output too, as
+						# 6.54's reader timed them on stderr (the key exchange's "Permanently added" among them). The log is
+						# looked at once as each limit is passed, the countdown's and the stop's
+						limit = timeout if now - last > timeout else countdown_after if now - last > countdown_after else None
+						if ssh_log and limit is not None and looked < last + limit:
+							looked = now
+							ssh_wrote = max(ssh_wrote, _ssh_log_written(ssh_log, log_offset))
+							last = max(host.lastUpdateTime, ssh_wrote)
+						idle = now - last
+						if idle > timeout:
 							timed_out = True
 							# before ssh is stopped: what it logs from then on is about the stop
 							host.ssh_logged_before_timeout = bool(ssh_log) and _ssh_logged_since(ssh_log, log_offset)
@@ -4072,8 +4086,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 							_report(host, stopped)
 							_stop_command(proc)
 							break
-						elif time.monotonic() - host.lastUpdateTime >  max(1, timeout // 2):
-							timeoutLine = f'Timeout in [{timeout - int(time.monotonic() - host.lastUpdateTime)}] seconds!'
+						elif idle > countdown_after:
+							timeoutLine = f'Timeout in [{timeout - int(idle)}] seconds!'
 							if host.output and not host.output[-1].strip().startswith(timeoutLine):
 								# remove last line if it is a countdown
 								if host.output and timeoutLineAppended and host.output[-1].strip().endswith('] seconds!') and host.output[-1].strip().startswith('Timeout in ['):
@@ -6378,6 +6392,20 @@ def _ssh_logged_since(path, offset):
 		return False
 	return any(line.strip() and not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line) for line in data.decode('utf-8', 'replace').splitlines())
 
+def _ssh_log_written(path, offset):
+	'''
+	When ssh last wrote to its log, on time.monotonic()'s clock, if it wrote past offset (in this try); -inf if not. -t counts
+	any write as output, ignored notices included, as 6.54's reader timed every chunk ssh printed on stderr.
+	'''
+	try:
+		stat = os.stat(path)
+	except OSError:
+		return float('-inf')
+	if stat.st_size <= offset:
+		return float('-inf')
+	# the file's time is on the wall clock: as long before now on the monotonic one, and not after now (a wall clock set back)
+	return time.monotonic() - max(0.0, time.time() - stat.st_mtime)
+
 
 def _get_boot_id():
 	'''
@@ -6546,7 +6574,8 @@ def _ssh_connect_failure(host):
 def _ssh_never_spoke(host):
 	'''
 	Whether ssh's own lines of the host's last run say the connection ended before the host said a word (_SSH_NEVER_SPOKE): no
-	remote command ran, and the other lines of the run are a ProxyJump child's, about the jump host and its way to the host.
+	remote command ran, so through a jump host the other lines of the run are its ProxyJump child's, about the jump host and its
+	way to the host.
 	'''
 	own = _ssh_own_lines(host)
 	return bool(own) and any(_SSH_NEVER_SPOKE.fullmatch(line.strip()) for line in host.stderr[own[0]:own[1]])

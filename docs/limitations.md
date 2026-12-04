@@ -163,23 +163,42 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: 6.55 moved the unreachable list to ssh's own lines; the retry's rule and the note's were left as they were, so they
   behave as before.
 - Revisit when: 6.56: count a drop only from ssh's own lines, and a ProxyJump child's lines on stderr only where ssh's own say
-  the host never spoke; then close that known limitation. The note reads ssh's own lines too, without the host's name.
+  the host never spoke; then close that known limitation. The note will read ssh's own lines too, without the host's name.
 
-### On Apple's Python 3.9, the unreachable list does not carry over between runs
+### A failed `--copy_id` takes its host off the unreachable list
 - Kind: deferred (6.56)
-- What the operator sees: run with the Mac's own `python3` (Apple's 3.9.6), a host that does not answer is listed, but the next
-  run tries it again, waits out its timeout and counts it toward the exit code, as if the list were empty. Python 3.11 on the
-  same Mac, and Linux, carry the list over. 6.54 and earlier do the same.
-- Why: the list stores each expiry in `time.monotonic()` seconds, and that Python's monotonic clock starts near 0 in each process
-  (0.011 and 0.004 in two runs), so the next run reads the expiry as further away than `unavailable_host_expiry` and drops the
-  file as left from an earlier boot.
+- What the operator sees: `--copy_id -p` (ssh-copy-id under sshpass) to a host that does not answer fails, and the host is not
+  put on the unreachable list; one already on it is taken off, so the next command waits out its connect timeout (30 s by
+  default) again. As in 6.54.
+- Why: ssh-copy-id exits 1 after ssh's connect error, and mssh does not judge its runs; the list is written from every host of
+  the run, and one not found unreachable is taken off it.
+- Revisit when: 6.56: a host whose run is not judged leaves the list as it is.
+
+### Under `-t`, ssh's warning about a missing identity file keeps a down host off the unreachable list
+- Kind: deferred (6.56)
+- What the operator sees: with an identity file that does not exist (`-ea '-i ~/.ssh/missing'`, or an `IdentityFile` in the ssh
+  config), a host that does not answer before `-t` stops its command is not put on the unreachable list, and the next run waits
+  it out again. As in 6.54.
+- Why: ssh prints `Warning: Identity file ... not accessible` to stderr while it reads its options, before mssh's `Timeout!`,
+  and the `-t` rule reads `Timeout!` only as the first line of the host's stderr.
+- Revisit when: 6.56: the rule reads `Timeout!` among mssh's own lines, not as stderr's first.
+
+### On Python 3.7 to 3.9 on macOS, the unreachable list does not carry over between runs
+- Kind: deferred (6.56)
+- What the operator sees: run with Python 3.7 to 3.9 on macOS (Apple's own `python3`, 3.9.6, among them), a host that does not
+  answer is listed, but the next run tries it again, waits out its timeout and counts it toward the exit code, as if the list
+  were empty. Python 3.10 and later on a Mac, and Linux, carry the list over. 6.54 and earlier do the same.
+- Why: the list stores each expiry in `time.monotonic()` seconds, and CPython 3.7 to 3.9 on macOS count that clock from the
+  process's start (Apple's 3.9.6 gave 0.011 and 0.004 in two runs; CPython's `pytime.c` subtracts the process's first reading
+  there in 3.7 to 3.9, not in 3.6 or 3.10). So the next run reads the expiry as further away than
+  `unavailable_host_expiry` and drops the file as stale: macOS has no boot id to compare, and that bound is the only check.
 - Revisit when: 6.56: store the expiry on the wall clock (`time.time()`), keeping the bound that drops an entry further away
   than `unavailable_host_expiry`, which may also remove the boot id the file records.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: open: proposed as a known limitation, waiting for the user's answer
 - What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in
-  mssh's runtime directory, a few bytes a host it was running unless `-v`, and later runs do not remove it. A normal exit and
+  mssh's runtime directory, a few bytes per host it was running unless `-v`, and later runs do not remove it. A normal exit and
   Ctrl-C should remove it; neither, nor `ssh -E` itself, is tested on Windows.
 - Why: Python has no `fcntl` there, so the folder has no lock that tells a running mssh's folder from a killed one's. Windows
   refuses to delete a file another process holds open, which could serve, untested without a Windows host.
