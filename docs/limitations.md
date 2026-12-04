@@ -165,6 +165,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: 6.56: count a drop only from ssh's own lines, and a ProxyJump child's lines on stderr only where ssh's own say
   the host never spoke; then close that known limitation. The note reads ssh's own lines too, without the host's name.
 
+### On Apple's Python 3.9, the unreachable list does not carry over between runs
+- Kind: deferred (6.56)
+- What the operator sees: run with the Mac's own `python3` (Apple's 3.9.6), a host that does not answer is listed, but the next
+  run tries it again, waits out its timeout and counts it toward the exit code, as if the list were empty. Python 3.11 on the
+  same Mac, and Linux, carry the list over. 6.54 and earlier do the same.
+- Why: the list stores each expiry in `time.monotonic()` seconds, and that Python's monotonic clock starts near 0 in each process
+  (0.011 and 0.004 in two runs), so the next run reads the expiry as further away than `unavailable_host_expiry` and drops the
+  file as left from an earlier boot.
+- Revisit when: 6.56: store the expiry on the wall clock (`time.time()`), keeping the bound that drops an entry further away
+  than `unavailable_host_expiry`, which may also remove the boot id the file records.
+
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: open: proposed as a known limitation, waiting for the user's answer
 - What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in

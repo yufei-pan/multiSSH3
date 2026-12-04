@@ -1404,6 +1404,7 @@ The glue is unchanged: nothing to install again. What you may notice:
 - Change: a remote command's own ssh never puts the host on the unreachable list, whatever it prints: `mssh node 'ssh node uptime'` (listed since 6.51), `mssh node 'echo starting >&2; ssh node uptime'` and `mssh node 'ssh -J jump far true'` no longer do.
 - Change: a file copy through a ProxyJump host that is down or has no route puts the host on the unreachable list: a copy's lines are all ssh's (6.54 looked for the host's name in them, and the jump host's line names the jump host). The default output shows that line as printed, as 6.54 did.
 - Without mssh's runtime directory, or when a host's file cannot be made (too many open files, a full filesystem), ssh runs without `-E`: its lines are shown where it printed them, and that command's host is not put on the unreachable list. With your own `-E` or `-q` in `-ea`, mssh sees none of ssh's lines, as before; with `-y`, mssh passes no `-E` (ssh refuses the two together) and sees none either.
+- Known: on Apple's own Python 3.9 (the Mac's `python3`), the unreachable list does not carry over between runs, as in 6.54 and earlier: a host that does not answer is tried again every run. Python 3.11 on a Mac keeps it. Deferred to 6.56.
 
 ## Upgrading to 6.54 from 6.53
 
