@@ -170,9 +170,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: `--copy_id -p` (ssh-copy-id under sshpass) to a host that does not answer fails, and the host is not
   put on the unreachable list; one already on it is taken off, so the next command waits out its connect timeout (30 s by
   default) again. As in 6.54.
-- Why: the rule reads ssh's own lines at exit 255 (or a copy's scp at 1); ssh-copy-id exits 1, and its connect line starts with
-  its own name (`/usr/bin/ssh-copy-id: ERROR: ssh: connect to host ...`), so the host is not found unreachable; the list is
-  written from every host of the run, and one not found unreachable is taken off it.
+- Why: the rule reads ssh's own lines, from the file `-E` gives ssh; `--copy_id -p` runs ssh-copy-id through a shell under
+  sshpass with no such file, so nothing is read and the host is not found unreachable; the list is written from every host of
+  the run, and one not found unreachable is taken off it.
 - Revisit when: 6.56: a `--copy_id` run leaves the list as it is.
 
 ### On EL7, an rsync copy that mssh does not retry with scp can go unlisted when its connect fails
@@ -198,9 +198,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (6.56)
 - What the operator sees: run with Python 3.7 to 3.9 on macOS (Apple's own `python3`, 3.9.6, among them), a host that does not
   answer is listed, but the next run tries it again, waits out its timeout and counts it toward the exit code, as if the list
-  were empty. Python 3.10 and later on a Mac, and Linux, carry the list over. 6.54 and earlier do the same.
+  were empty. Python 3.10 and later on a Mac, and Linux, carry the list over. 6.54 does the same.
 - Why: the list stores each expiry in `time.monotonic()` seconds, and CPython 3.7 to 3.9 on macOS count that clock from the
-  process's start (Apple's 3.9.6 gave 0.011 and 0.004 in two runs; CPython's `pytime.c` subtracts the process's first reading
+  process's start (Apple's 3.9.6 gave 0.004 to 0.011 in four runs; CPython's `pytime.c` subtracts the process's first reading
   there in 3.7 to 3.9, not in 3.6 or 3.10). So the next run reads the expiry as further away than
   `unavailable_host_expiry` and drops the file as stale: macOS has no boot id to compare, and that bound is the only check.
 - Revisit when: 6.56: store the expiry on the wall clock (`time.time()`), keeping the bound that drops an entry further away
