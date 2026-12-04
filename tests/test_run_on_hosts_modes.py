@@ -265,7 +265,7 @@ def test_oneonone_skip_hosts_are_left_out_before_pairing(monkeypatch, tmp_path):
 
 
 def test_oneonone_unreachable_host_keeps_its_command_slot(monkeypatch, tmp_path):
-	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {"mock-a": int(multiSSH3.time.monotonic() + 100)})
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {"mock-a": int(multiSSH3.time.time() + 100)})
 
 	hosts = _oneonone(monkeypatch, tmp_path, "mock-a,mock-b", ["ca", "cb"], skip_unreachable=True)
 

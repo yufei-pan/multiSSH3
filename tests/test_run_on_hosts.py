@@ -68,7 +68,7 @@ def test_skipped_unreachable_host_message_goes_to_stderr(monkeypatch, tmp_path, 
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname)
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
 	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda **kwargs: None)
-	multiSSH3.__globalUnavailableHosts["127.0.0.9"] = int(multiSSH3.time.monotonic() + 300)
+	multiSSH3.__globalUnavailableHosts["127.0.0.9"] = int(multiSSH3.time.time() + 300)
 
 	multiSSH3.run_command_on_hosts(hosts="127.0.0.9", commands=commands, no_watch=True, json=True,
 		no_history=True, called=False, skip_unreachable=True)
