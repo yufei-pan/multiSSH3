@@ -416,12 +416,13 @@ def finish_run(host, returncode, stderr=(), own=None, stdout=()):
 	"""
 	Leave host as a finished run of mssh's does: stderr the lines on ssh's stderr (a command's: the remote command's, or a
 	ProxyJump child's; a copy's: scp's or rsync's, which are ssh's own), own the lines ssh wrote to its log (-E), which mssh
-	appends after them and keeps the place of (host.ssh_lines). own None: no log was read (a copy, or ssh run without -E).
+	appends after them and keeps the place of (host.ssh_lines). own None: no log was read (a copy, or ssh run without -E). A
+	copy ran: its host.ssh_lines is set, empty, as mssh sets it (a copy that never started has none).
 	"""
 	host.returncode = returncode
 	host.stdout = list(stdout)
 	host.stderr = list(stderr) + list(own or ())
-	host.ssh_lines = None if own is None else slice(len(stderr), len(stderr) + len(own))
+	host.ssh_lines = None if own is None and not host.files else slice(len(stderr), len(stderr) + len(own or ()))
 	return host
 
 

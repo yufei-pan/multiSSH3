@@ -42,7 +42,7 @@ def test_write_unavailable_hosts_is_canonical_and_removes_available(tmp_path, mo
 	)
 
 	assert result == {"a-host": 170}
-	# when it was written first, on the wall clock (no boot id: the wall clock does not restart at boot)
+	# first the write's time on the wall clock (no boot id: the wall clock does not restart at boot)
 	assert path.read_text() == "#written,100\na-host,170\n"
 	assert list(tmp_path.iterdir()) == [path]
 
@@ -182,7 +182,7 @@ def test_a_clock_set_back_since_the_write_shortens_each_host_to_the_time_it_had_
 	path.write_text("#written,1000\nhost-a,1300\nhost-b,1150\n")
 
 	assert multiSSH3._read_unavailable_hosts_file(str(path), now=now) == expected
-	# nothing is stale now: the reader never removes the file
+	# the reader never removes the file, an entry whose time ran out included
 	assert path.exists()
 
 
@@ -200,6 +200,17 @@ def test_write_unavailable_hosts_records_when_it_was_written(tmp_path):
 
 	assert path.read_text() == "#written,100\na,200\n"
 	assert multiSSH3._read_unavailable_hosts_file(str(path), now=100) == {"a": 200}
+
+
+def test_the_written_line_is_the_wall_clock_s_time_of_the_write(tmp_path, monkeypatch):
+	# as processRunOnHosts writes it, with no now: time.time(), not time.monotonic() (whose 0 after the boot would never shift)
+	path = tmp_path / "unavailable.csv"
+	monkeypatch.setattr(multiSSH3.time, "time", lambda: 100.7)
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 5.0)
+
+	multiSSH3._write_unavailable_hosts_file(str(path), {"a": 200})
+
+	assert path.read_text() == "#written,100\na,200\n"
 
 
 def test_the_list_is_on_the_wall_clock_whatever_time_monotonic_says(fake_host, tmp_path, monkeypatch):
@@ -640,10 +651,116 @@ def test_6_55_s_list_is_read_by_its_own_rule(tmp_path, monkeypatch):
 	boot = _boot_id()
 	path.write_text("#boot_id,{}\nlive,1300\npast,999\nbad,x\n".format(boot))
 
-	assert multiSSH3._read_6_55_unavailable_hosts(str(path)) == ({"live": 1800000300} if boot else {})
+	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == ({"live": 1800000300} if boot else {})
 	path.write_text("live,1300\n")
-	assert multiSSH3._read_6_55_unavailable_hosts(str(path)) == {}
-	assert multiSSH3._read_6_55_unavailable_hosts(str(tmp_path / "none.csv")) == {}
+	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == ({} if boot else {"live": 1800000300})
+	assert multiSSH3._read_6_55_unavailable_hosts(str(tmp_path / "none.csv"), 600) == {}
+
+
+@needs_boot_id
+@pytest.mark.parametrize("first", [["-a"], ["-ci"]], ids=["-a", "copy_id"])
+def test_a_host_this_mssh_took_off_does_not_come_back_from_6_55_s_list(monkeypatch, capsys, first):
+	# 6.55 listed mock-a; the first run here reads that, tries mock-a under -a (or copies the id to it, on the terminal), finds it
+	# up and takes it off. The next plain run reads only this mssh's list, where it is off (it came back from 6.55's, skipped
+	# with exit 0)
+	_6_55_list(_boot_id(), ["mock-a"])
+	monkeypatch.setattr(multiSSH3.os, "system", lambda command: 0)
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(multiSSH3._binPaths, **{"ssh-copy-id": "/bin/ssh-copy-id"}))
+
+	assert _main_ran(monkeypatch, first + ["mock-a", "true"]) == (0, ["mock-a"])
+	assert _main_ran(monkeypatch, ["mock-a", "true"]) == (0, ["mock-a"])
+	assert "Skipping unavailable host" not in capsys.readouterr().err
+
+
+@needs_boot_id
+def test_a_list_of_its_own_with_no_live_host_is_this_mssh_s_list(monkeypatch):
+	# its file is there (its last run listed none): 6.55's beside it is not read
+	_6_55_list(_boot_id(), ["mock-a"])
+	with open(multiSSH3._unavailable_hosts_file_path(), "w") as handle:
+		handle.write("#written,{}\n".format(int(multiSSH3.time.time())))
+
+	code, ran = _main_ran(monkeypatch, ["mock-a,mock-b", "true"])
+
+	assert code == 0 and sorted(ran) == ["mock-a", "mock-b"]
+
+
+def _no_boot_id(monkeypatch):
+	'''The system has no boot id (macOS): its file cannot be opened.'''
+	import builtins
+	real_open = builtins.open
+
+	def no_boot_id(file, *args, **kwargs):
+		if file == "/proc/sys/kernel/random/boot_id":
+			raise FileNotFoundError(2, "No such file or directory", file)
+		return real_open(file, *args, **kwargs)
+
+	monkeypatch.setattr(builtins, "open", no_boot_id)
+
+
+@pytest.mark.parametrize("text, max_ttl, expected", [
+	# what 6.55's next run kept: the live entries, each with the time it had left
+	("live,1300\npast,999\n", 600, {"live": 1800000300}),
+	# an entry more than -uhe away can only come from a clock that started again: 6.55 dropped the file, nothing comes
+	("live,1300\nfar,1700\n", 600, {}),
+	("live,1300\nfar,1700\n", 3600, {"live": 1800000300, "far": 1800000700}),
+	("live,1300\nfar,1700\n", 0, {"live": 1800000300, "far": 1800000700}),
+	# the file's boot id says nothing where the system has none (6.55 did not read it there)
+	("#boot_id,x\nlive,1300\n", 600, {"live": 1800000300}),
+])
+def test_without_a_boot_id_6_55_s_list_is_read_by_6_55_s_rule_there(tmp_path, monkeypatch, text, max_ttl, expected):
+	_no_boot_id(monkeypatch)
+	monkeypatch.setattr(multiSSH3, "_MONOTONIC_FROM_PROCESS_START", False)
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 1000.0)
+	monkeypatch.setattr(multiSSH3.time, "time", lambda: 1800000000.0)
+	path = tmp_path / "unavailable_hosts.csv"
+	path.write_text(text)
+
+	assert multiSSH3._read_6_55_unavailable_hosts(str(path), max_ttl) == expected
+
+
+@pytest.mark.parametrize("written_at, read_at, from_process_start", [
+	# 6.55 on a clock counting from the boot (3.10 and later on macOS: 86400 s up), this one from its own start (3.7 to 3.9)
+	(86400.0, 0.011, True),
+	# the other way round: 6.55's entry (5 s into its run) is far behind this clock, so it is past
+	(5.0, 86400.0, False),
+])
+def test_without_a_boot_id_an_entry_of_another_kind_of_clock_is_not_live(tmp_path, monkeypatch, written_at, read_at,
+		from_process_start):
+	# even under a -uhe long enough for 6.55's rule to keep it
+	_no_boot_id(monkeypatch)
+	monkeypatch.setattr(multiSSH3, "_MONOTONIC_FROM_PROCESS_START", from_process_start)
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: read_at)
+	path = tmp_path / "unavailable_hosts.csv"
+	path.write_text("node1,{}\n".format(int(written_at + 600)))
+
+	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 10 ** 8) == {}
+
+
+@pytest.mark.parametrize("text, expected", [
+	# a line int() cannot read though isdigit() takes it: skipped, the rest read
+	("#boot_id,{boot}\nsquared,1²\nlive,1300\n", {"live": 1800000300}),
+	# a byte the locale cannot decode: a warning, nothing read, and the run goes on (6.55 warned too)
+	(b"#boot_id,{boot}\nlive,1300\n\xff\xfejunk\n", {}),
+])
+def test_a_6_55_list_that_cannot_be_read_gives_a_warning_not_a_traceback(tmp_path, monkeypatch, capsys, text, expected):
+	monkeypatch.setattr(multiSSH3, "_MONOTONIC_FROM_PROCESS_START", False)
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 1000.0)
+	monkeypatch.setattr(multiSSH3.time, "time", lambda: 1800000000.0)
+	path = tmp_path / "unavailable_hosts.csv"
+	boot = _boot_id() or "none"
+	if isinstance(text, bytes):
+		import locale
+		try:
+			b"\xff\xfe".decode(locale.getpreferredencoding(False))
+			pytest.skip("this locale's encoding decodes every byte")
+		except UnicodeDecodeError:
+			pass
+		path.write_bytes(text.replace(b"{boot}", boot.encode()))
+	else:
+		path.write_text(text.format(boot=boot), encoding="utf-8")
+
+	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == expected
+	assert ("Warning: Unable to read unavailable hosts from" in capsys.readouterr().err) is (expected == {})
 
 
 def _unreachable_after_run(monkeypatch, tmp_path, host, cached=()):
@@ -828,17 +945,16 @@ def test_a_host_that_stopped_answering_during_its_command_is_not_unreachable(fak
 	# scp's legacy protocol (the default before OpenSSH 9.0, and scp -O) exits 1 when ssh cannot connect; mssh falls back to scp
 	# after rsync failed, so scp's result is the host's
 	(1, ["lost connection"]),
-	# rsync exits 255, or 12 when it notices the closed stream first (EL7's rsync 3.1.2 does either, by a race), where mssh does
-	# not retry it with scp (6.55 listed only the 255)
+	# rsync exits 255, or 12 for the same failed connect (EL7's rsync 3.1.2 pushing to a down host: 12 in 2 of 30 runs), for
+	# any rsync, where mssh does not retry it with scp: the copy is one scp cannot make as rsync would (6.55 listed only the 255)
 	(255, ["rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
 		"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]"]),
 	(12, ["rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
 		"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [sender=3.1.2]"]),
 ])
 def test_file_copy_that_could_not_connect_marks_the_host_unreachable(fake_host, monkeypatch, tmp_path, returncode, tool_lines):
-	host = fake_host("mock-a", "/tmp/", files=["f.txt"])
-	host.returncode = returncode
-	host.stderr = ["ssh: connect to host mock-a port 22: No route to host"] + tool_lines
+	host = finish_run(fake_host("mock-a", "/tmp/", files=["f.txt"]), returncode,
+		["ssh: connect to host mock-a port 22: No route to host"] + tool_lines)
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"mock-a"}
 
@@ -853,10 +969,9 @@ def test_command_exiting_1_after_ssh_connect_words_does_not_mark_the_host(fake_h
 
 def test_a_copy_exiting_12_without_ssh_s_connect_line_is_not_unreachable(fake_host, monkeypatch, tmp_path):
 	# rsync could not start on the host (its shell's "not found" is rsync's 12 too): ssh connected
-	host = fake_host("mock-a", "/tmp/", files=["f.txt"])
-	host.returncode = 12
-	host.stderr = ["bash: rsync: command not found", "rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
-		"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [sender=3.1.2]"]
+	host = finish_run(fake_host("mock-a", "/tmp/", files=["f.txt"]), 12, ["bash: rsync: command not found",
+		"rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
+		"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [sender=3.1.2]"])
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
 
@@ -885,6 +1000,8 @@ def test_debug_lines_do_not_hide_an_unreachable_host(fake_host, monkeypatch, tmp
 
 @pytest.mark.parametrize("debug", [False, True])
 @pytest.mark.parametrize("own", [
+	# today's rule, deferred to 6.57 (docs/limitations.md: a warning ssh logs while it reads its config keeps a down host off
+	# the list): the fix there turns this row
 	['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"'],
 	# -v's lines
 	["OpenSSH_10.0p2 Debian-7, OpenSSL 3.5.1 1 Jul 2025", "debug1: Reading configuration data /etc/ssh/ssh_config"],
@@ -934,9 +1051,12 @@ def _not_started(host):
 	(lambda fake_host: _not_started(fake_host("mock-a", "true")), True),
 	# ssh's own lines say it connected (the command failed by itself)
 	(lambda fake_host: finish_run(fake_host("mock-a", "false"), 1, [], []), False),
-	# a copy's lines are ssh's own: one that never started still takes the host off, as in 6.55
-	(lambda fake_host: _not_started(fake_host("mock-a", "/tmp/", files=["f.txt"])), False),
-], ids=["copy-id-failed", "copy-id-ok", "ipmitool-failed", "no-log", "not-started", "own-lines", "copy-not-started"])
+	# a copy that never started, as a command (6.55 took the host off)
+	(lambda fake_host: _not_started(fake_host("mock-a", "/tmp/", files=["f.txt"])), True),
+	# a copy that ran: its lines are ssh's own, which say it connected
+	(lambda fake_host: finish_run(fake_host("mock-a", "/tmp/", files=["f.txt"]), 23,
+		["rsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1196) [sender=3.1.2]"]), False),
+], ids=["copy-id-failed", "copy-id-ok", "ipmitool-failed", "no-log", "not-started", "own-lines", "copy-not-started", "copy-ran"])
 def test_a_run_mssh_cannot_read_leaves_the_host_s_entry_as_it_was(fake_host, monkeypatch, tmp_path, make, kept):
 	host = make(fake_host)
 
@@ -959,6 +1079,26 @@ def test_ssh_connect_error_splits_only_ssh_own_line():
 		"web1", "22", "No route to host")
 	assert multiSSH3._ssh_connect_error("curl: (7) Failed to connect to repo.example port 443: No route to host") is None
 	assert multiSSH3._ssh_connect_error("remote says ssh: connect to host web1 port 22: No route to host") is None
+
+def test_under_a_an_entry_a_command_left_as_it_was_does_not_skip_the_host_in_the_next(monkeypatch, tmp_path):
+	# -a tries the hosts earlier runs listed. A command that leaves mock-a's entry as it was (mssh read none of its ssh's lines: an
+	# -y in -ea) is no find of this run: the next command tries mock-a too, and its failure counts
+	path = _cache_unreachable(monkeypatch, tmp_path, "mock-a")
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname)
+	ran = []
+
+	def unread(host, sem, timeout=60, passwds=None, **kwargs):
+		ran.append(host.command)
+		host.returncode = 1
+
+	monkeypatch.setattr(multiSSH3, "run_command", unread)
+
+	hosts = multiSSH3.run_command_on_hosts(hosts="mock-a", commands=["first", "second"], skip_unreachable=False,
+		no_watch=True, no_output=True, no_history=True, called=False)
+
+	assert ran == ["first", "second"] and [host.skipped for host in hosts] == [False, False]
+	assert "mock-a" in multiSSH3._read_unavailable_hosts_file(str(path))
+
 
 def test_with_no_skip_unreachable_a_host_is_skipped_after_an_earlier_command_without_an_a_hint(monkeypatch, tmp_path):
 	# -a only stops using earlier runs: within one run a host found unreachable is still skipped

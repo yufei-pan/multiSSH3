@@ -284,10 +284,11 @@ def test_ssh_s_identity_warning_before_a_drop_does_not_stop_the_retry(monkeypatc
 	assert len(argvs) == 2 and host.returncode == 0
 
 
-def test_a_child_s_lines_without_ssh_saying_the_host_never_spoke_are_not_a_drop(monkeypatch):
+@pytest.mark.parametrize("log", [b"", b"Connection to node1 closed by remote host.\r\n"], ids=["nothing", "closed-after-login"])
+def test_a_child_s_lines_without_ssh_saying_the_host_never_spoke_are_not_a_drop(monkeypatch, log):
 	# a jump host's reset on stderr, while ssh's own lines say nothing of the kind: they may be a remote command's own ssh's
 	stderr, _ = SPLIT_DROPS["bastion-reset"]
-	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255, b"Connection to node1 closed by remote host.\r\n"), OK])
+	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255, log), OK])
 
 	assert len(argvs) == 1 and host.returncode == 255 and host.dropped_before_login is False
 
@@ -318,7 +319,8 @@ def test_legacy_scp_naming_no_host_is_tried_again(monkeypatch):
 
 
 def test_with_sshpass_dropped_before_login_is_tried_again(monkeypatch):
-	host, argvs, _ = run(monkeypatch, [drop(JUMP_RESET_10), OK], passwds="pw")
+	# a drop whose lines are only in ssh's log: the retry needs the command under sshpass to keep it
+	host, argvs, _ = run(monkeypatch, [drop(DIRECT_CLOSED_10), OK], passwds="pw")
 
 	assert len(argvs) == 2 and argvs[0][0] == "/bin/sshpass"
 	assert host.returncode == 0

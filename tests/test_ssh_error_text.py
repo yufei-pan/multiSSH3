@@ -258,7 +258,8 @@ def test_a_file_copy_that_cannot_connect_is_summarized_and_keeps_the_copier_s_li
 		None, True),
 	(["Warning: Identity file /home/u/.ssh/gone not accessible: No such file or directory."],
 		["ssh: connect to host node1 port 22: No route to host"], None, True),
-	(["ssh: connect to host node1 port 22: Connection timed out", "scp: Connection closed"], None, ["f.txt"], True),
+	# a copy has no log: its ssh_lines (set, empty) only say it ran
+	(["ssh: connect to host node1 port 22: Connection timed out", "scp: Connection closed"], [], ["f.txt"], True),
 	# a remote command's own ssh
 	(["ssh: connect to host far port 22: Connection timed out"], [], None, False),
 	(["ssh: connect to host far port 22: Connection timed out", "backup failed"], [], None, False),
@@ -291,8 +292,9 @@ def test_an_address_unlike_the_name_gets_the_summary_in_the_default_output(fake_
 	for number, address in ((1, "172.20.0.98"), (2, "172.20.0.99")):
 		line = "ssh: connect to host {} port 22: Connection timed out".format(address)
 		if files:
+			# a copy has no log: its ssh_lines (set, empty) only say it ran
 			host = _failed_host(fake_host, "root@pnode{}".format(number), 255, line, copier_line)
-			host.files, host.ssh_lines = files, None
+			host.files = files
 		else:
 			host = _failed_host(fake_host, "root@pnode{}".format(number), 255, own=[line])
 		hosts.append(host)

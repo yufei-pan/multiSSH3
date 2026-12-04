@@ -1217,7 +1217,7 @@ class Host:
 		self.skipped = False # True when mssh did not run the command: the host was unreachable in a recent run
 		self.dropped_before_login = False # the last try ended with the server dropping ssh's connection before login (sshd MaxStartups?)
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
-		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice), None when mssh could not read them apart
+		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice; a copy's says it ran), None when mssh could not read them apart or it did not run
 		self.quiet_until_timeout = False # -t stopped the last try of mssh's own ssh, scp or rsync before anything came back (see _came_back)
 
 	def __iter__(self):
@@ -3038,7 +3038,8 @@ _COPY_TOOL_DROP_LINES = {
 		r'|rsync error: (?:unexplained error \(code 255\)|error in rsync protocol data stream \(code 12\)) at io\.c\(\d+\) \[\w+=[^\]]*\]'),
 }
 # the exit codes of a run whose ssh failed, by the program mssh ran: ssh exits 255; scp's legacy protocol (before OpenSSH 9.0,
-# and scp -O) 1; rsync 255, or 12 when it notices the closed stream first (EL7's rsync 3.1.2 does either, by a race)
+# and scp -O) 1; rsync 255, or 12 for the same failure (EL7's rsync 3.1.2 pushing to a down host gave 12 in 2 of 30 runs, 255 in
+# the others; in the captures, 3.1.2 gave 12 for a connect timeout and 3.5.0 for a jump host that refused)
 _SSH_FAILED_RETURN_CODES = {'ssh': (255,), 'scp': (255, 1), 'rsync': (255, 12)}
 
 _LoginDrop = namedtuple('_LoginDrop', ['banners', 'drops', 'nothing_received'])
@@ -3391,23 +3392,34 @@ def _ssh_logs_to_syslog(words):
 	'''Whether -ea's words give ssh its -y (log to syslog), alone or among other flags (-vy), not as an option's value (-l y).'''
 	return any(letter == 'y' for letter, _ in _ssh_flags(words))
 
+def _ssh_expanded_path(path):
+	'''path as ssh expands its ~: ~ and ~/ from the passwd entry, not $HOME (sudo -E, containers); ~user/ as os.path.expanduser.'''
+	if pwd is not None and (path == '~' or path.startswith('~/')):
+		try:
+			return pwd.getpwuid(os.getuid()).pw_dir + path[1:]
+		except KeyError:
+			# no passwd entry: ssh refuses to run at all
+			pass
+	return os.path.expanduser(path)
+
 def _missing_identity_files(words):
 	'''
 	How many "Warning: Identity file ... not accessible" lines ssh prints for words: one per -i whose file it cannot stat, on
-	stderr, first, as it reads its options (with -E too: the log opens after). scp and rsync's ssh print them alike. ssh expands
-	a ~ from the passwd entry, this from $HOME: where the two differ the count can be off, and _after_identity_warnings still
-	skips only lines that read so.
+	stderr, first, as it reads its options (with -E too: the log opens after). scp and rsync's ssh print them alike, but a copy
+	skips them all (_after_identity_warnings): legacy scp runs one ssh per remote source.
 	'''
-	return sum(1 for letter, value in _ssh_flags(words) if letter == 'i' and not os.path.exists(os.path.expanduser(value)))
+	return sum(1 for letter, value in _ssh_flags(words) if letter == 'i' and not os.path.exists(_ssh_expanded_path(value)))
 
 def _after_identity_warnings(lines, count):
 	'''
-	A try's stderr lines without ssh's warnings for the -i files it cannot stat (count, _missing_identity_files): ssh prints them
-	first, before anything of the host's can arrive. A line that does not read so ends them: a remote command's own copy of the
-	warning comes after them and stays.
+	A try's stderr lines without ssh's warnings for the -i files it cannot stat (count, _missing_identity_files; None: every one
+	there, for a copy, whose stderr holds nothing of the host's before ssh's lines): ssh prints them first, before anything of the
+	host's can arrive. A line that does not read so ends them: a remote command's own copy of the warning comes after them and
+	stays.
 	'''
+	limit = len(lines) if count is None else min(count, len(lines))
 	skip = 0
-	while skip < min(count, len(lines)) and lines[skip].startswith('Warning: Identity file '):
+	while skip < limit and lines[skip].startswith('Warning: Identity file '):
 		skip += 1
 	return lines[skip:]
 
@@ -3646,7 +3658,8 @@ class _CommandLine(list):
 	They carry the passwords sshpass -e and ipmitool -E read: ps shows every process's command line
 	to every user of the machine, its environment only to the same user and root. ssh_log is the file
 	the command's ssh writes its own messages to (its -E), or None. identity_warnings is how many
-	warnings for -i files it cannot stat its ssh prints first on stderr (_missing_identity_files).
+	warnings for -i files it cannot stat its ssh prints first on stderr (_missing_identity_files),
+	None for a copy: every such warning first is ssh's (_after_identity_warnings).
 	'''
 	def __init__(self, argv, env=None, ssh_log=None, identity_warnings=0):
 		super().__init__(argv)
@@ -3911,8 +3924,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 						destination = _scp_shell_quoted(destination, keep_globs=False)
 					fileArgs = sources + [f'{remoteName}:{destination}']
 				if useScp:
-					# scp passes -i to its ssh, which warns for a file it cannot stat as for a command
-					formatedCMD = _CommandLine(scpOptions +['--']+fileArgs, identity_warnings=_missing_identity_files(sshLocalExtraArgs + extraargs))
+					# scp passes -i to its ssh, which warns for a file it cannot stat as for a command; legacy scp (OpenSSH 7.4's,
+					# scp -O) runs one ssh per remote source, each warning again: all of them first are ssh's
+					formatedCMD = _CommandLine(scpOptions +['--']+fileArgs, identity_warnings=None)
 				else:
 					# no --inplace: rsync writes a new file and renames it over the old one, so a running
 					# binary can be replaced and no reader sees a file half written. A copy that is stopped
@@ -3933,9 +3947,8 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 					# -ea's ssh options go to ssh, after mssh's own as for a command
 					ssh_words, rsync_words = _ssh_options_in(extraargs)
 					rsh = ' '.join([rsyncLocalExtraArgs[1]] + [shlex.quote(word) for word in ssh_words] + timeoutOptions)
-					# only those words reach rsync's ssh
-					formatedCMD = _CommandLine(formatedCMD + ['--rsh', rsh] + rsync_words +['--']+fileArgs,
-						identity_warnings=_missing_identity_files(sshLocalExtraArgs + ssh_words))
+					# only those words reach rsync's ssh, whose -i warnings come first as scp's do
+					formatedCMD = _CommandLine(formatedCMD + ['--rsh', rsh] + rsync_words +['--']+fileArgs, identity_warnings=None)
 			else:
 				# ssh writes its own messages to a file of mssh's, the remote command's lines stay on stderr. Before -ea's
 				# words: ssh takes the last -E, so an operator's own wins (mssh then sees none of ssh's lines). ssh refuses
@@ -4213,7 +4226,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				kept = [line for line in host.stderr[:count] if not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line)]
 				own = [line for line in log_lines or () if not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line)]
 				host.stderr[:count] = kept + own
-				if log_lines is not None and not retry_after_login_drop:
+				# a copy has no log: its lines are all ssh's (_ssh_own_lines), and this records that it ran
+				if (log_lines is not None or host.files) and not retry_after_login_drop:
 					host.ssh_lines = slice(len(kept), len(kept) + len(own))
 				if not retry_after_login_drop:
 					host.returncode = returncode
@@ -6200,7 +6214,8 @@ _SHM_DIR = '/dev/shm'
 
 def runtime_dir(create=True):
 	'''
-	mssh's private directory for state that must not outlive a reboot, or None to run without it.
+	mssh's private directory for its state between runs (the unreachable list, ssh's logs, mssh_complete's files), or None to run
+	without it.
 
 	Reading and writing set it up alike, so a read never finds a later place (an older session's
 	state, or this machine's own when $XDG_RUNTIME_DIR is set to a new directory). create is ignored:
@@ -6210,7 +6225,8 @@ def runtime_dir(create=True):
 	1. $XDG_RUNTIME_DIR/multiSSH3, when $XDG_RUNTIME_DIR is ours and only we can write to it
 	2. /run/user/<uid>/multiSSH3, the same place when su, sudo -u or cron leave $XDG_RUNTIME_DIR unset
 	3. /dev/shm/multiSSH3-<uid>: tmpfs, so local and cleared at reboot, and there without a login session
-	4. <tempdir>/multiSSH3-<uid>: may survive a reboot, so state with a time in it carries the boot id
+	4. <tempdir>/multiSSH3-<uid>: may survive a reboot. The unreachable list's times are on the wall clock, which a reboot does
+	   not start again; mssh_complete's host states carry the boot id
 	The home directory is avoided so mssh keeps working when it is full or read-only.
 	mssh_complete.cache_dir picks the same directory.
 	'''
@@ -6234,7 +6250,7 @@ def runtime_dir(create=True):
 
 # the unreachable list's file in mssh's runtime directory: hosts with when each stops being skipped, on the wall clock, after a
 # line saying when it was written. The name says the format: 6.55 and earlier keep theirs (on the monotonic clock) under the old
-# name and never read this one; this mssh reads theirs only while its own list is empty (_read_6_55_unavailable_hosts)
+# name and never read this one; this mssh reads theirs only where it has no file of its own yet (_read_6_55_unavailable_hosts)
 _UNAVAILABLE_HOSTS_FILE = 'unavailable_hosts.v2.csv'
 _UNAVAILABLE_HOSTS_FILE_6_55 = 'unavailable_hosts.csv'
 
@@ -6494,26 +6510,45 @@ def _read_unavailable_hosts_file(path, now=None):
 	shift = max(0, written - current_time) if written is not None else 0
 	return {host: int(expiry - shift) for host, expiry in entries.items() if expiry - shift > current_time}
 
-def _read_6_55_unavailable_hosts(path):
+# CPython 3.7 to 3.9 on macOS count time.monotonic() from the process's first call (pytime.c subtracts a "time zero" from
+# mach_absolute_time(); 3.6 and 3.10 to 3.14 do not): there a time.monotonic() another process wrote means nothing
+_MONOTONIC_FROM_PROCESS_START = sys.platform == 'darwin' and (3, 7) <= sys.version_info[:2] < (3, 10)
+
+def _read_6_55_unavailable_hosts(path, max_ttl):
 	'''
-	6.55's unreachable list (_UNAVAILABLE_HOSTS_FILE_6_55), on the wall clock: read where this mssh has no list of its own, so the
-	hosts 6.55 listed stay skipped across the upgrade (a skipped host does not count toward the exit code: 6.51). By 6.55's rule:
-	its time.monotonic() expiries count only in the boot whose id the file records, so a file of another boot, or where there is
-	no boot id (macOS), gives nothing; each host keeps the time it had left. The file is never written or removed: a 6.55 beside
-	this mssh keeps its own.
+	6.55's unreachable list (_UNAVAILABLE_HOSTS_FILE_6_55), on the wall clock: read once, by the first run that finds no list of
+	its own, so the hosts 6.55 listed stay skipped across the upgrade (a skipped host does not count toward the exit code: 6.51).
+	What 6.55's next run would have kept: its time.monotonic() expiries count in the boot whose id the file records; where the
+	system has no boot id (macOS), unless one lies more than max_ttl (this run's -uhe) away, which only a clock that has since
+	started again gives (6.55 then dropped the file). Each host keeps the time it had left. Nothing where this Python's clock
+	counts from the process's start (_MONOTONIC_FROM_PROCESS_START). The file is never written or removed: a 6.55 beside this
+	mssh keeps its own.
 	'''
 	try:
 		with open('/proc/sys/kernel/random/boot_id') as handle:
 			boot_id = handle.read().strip()
+	except OSError:
+		boot_id = None
+	try:
 		with open(path) as handle:
 			lines = [line.strip().split(',') for line in handle]
-	except OSError:
+	except FileNotFoundError:
 		return {}
-	if not boot_id or ['#boot_id', boot_id] not in lines:
+	except (OSError, ValueError) as exc:
+		# a byte the locale cannot decode: 6.55 warned and went on too
+		eprint("Warning: Unable to read unavailable hosts from {!r}: {}".format(path, exc))
 		return {}
 	now_wall, now_monotonic = time.time(), time.monotonic()
-	return {parts[0]: int(now_wall + int(parts[1]) - now_monotonic) for parts in lines
-		if len(parts) == 2 and parts[0] and parts[0][0] != '#' and parts[1].isdigit() and int(parts[1]) > now_monotonic}
+	entries = {parts[0]: int(parts[1]) for parts in lines
+		if len(parts) == 2 and parts[0] and parts[0][0] != '#' and parts[1].isdecimal()}
+	if boot_id:
+		if ['#boot_id', boot_id] not in lines:
+			return {}
+	elif _MONOTONIC_FROM_PROCESS_START:
+		return {}
+	elif max_ttl and max_ttl > 0 and any(expiry - now_monotonic > max_ttl for expiry in entries.values()):
+		return {}
+	return {host: int(now_wall + expiry - now_monotonic) for host, expiry in entries.items() if expiry > now_monotonic}
 
 
 def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), now=None):
@@ -6590,14 +6625,15 @@ def _last_run_stderr(host):
 def _ssh_own_lines(host):
 	'''
 	Where ssh's own lines of the host's last run are in host.stderr, as (start, stop, run_start), run_start where that run's
-	lines begin; None when mssh cannot tell. A command's ssh wrote them to a file of mssh's (-E): they follow the command's
-	lines (host.ssh_lines). scp and rsync run no remote command of the operator's: their stderr is ssh's.
+	lines begin; None when mssh cannot tell, or the run never started (host.ssh_lines is None). A command's ssh wrote them to a
+	file of mssh's (-E): they follow the command's lines (host.ssh_lines). scp and rsync run no remote command of the
+	operator's: their stderr is ssh's.
 	'''
+	if host.ssh_lines is None:
+		return None
 	run_start = len(host.stderr) - len(_last_run_stderr(host))
 	if host.files:
 		return run_start, len(host.stderr), run_start
-	if host.ssh_lines is None:
-		return None
 	return host.ssh_lines.start, host.ssh_lines.stop, run_start
 
 def _ssh_failed(host):
@@ -6664,6 +6700,37 @@ def _found_unreachable(host):
 				return reason in _SSH_UNREACHABLE_REASONS
 		return False
 	return host.returncode == 124 and host.quiet_until_timeout
+
+def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
+	'''
+	Put what the finished hosts' runs show on the unreachable list, and write it: a host found unreachable (_found_unreachable)
+	is listed for unavailable_host_expiry seconds; one that answered (0), or whose ssh's own lines say it is not unreachable,
+	comes off. Any other run leaves the host's entry as it was: mssh read none of its ssh's lines (ssh-copy-id, ipmitool, an ssh
+	without its log, a run that never started). unavailableHosts is the run's own: the shared list, or under -a a dict of what
+	this run found, which an entry of an earlier run left as it was does not join.
+	'''
+	global __globalUnavailableHosts
+	availableHosts = set()
+	for host in hosts:
+		if _found_unreachable(host):
+			unavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
+			__globalUnavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
+		elif host.returncode == 0 or _ssh_own_lines(host) is not None:
+			# it answered, or ssh's own lines say it is not unreachable
+			availableHosts.add(host.name)
+			unavailableHosts.pop(host.name, None)
+			__globalUnavailableHosts.pop(host.name, None)
+	unavailable_to_persist = dict(__globalUnavailableHosts)
+	unavailable_to_persist.update(unavailableHosts)
+	canonical_unavailable = _write_unavailable_hosts_file(_unavailable_hosts_file_path(), unavailable_to_persist, availableHosts)
+	own = {name: canonical_unavailable[name] for name in unavailableHosts if name in canonical_unavailable}
+	__globalUnavailableHosts.clear()
+	__globalUnavailableHosts.update(canonical_unavailable)
+	if unavailableHosts is not __globalUnavailableHosts:
+		unavailableHosts.clear()
+		unavailableHosts.update(own)
+	if __DEBUG_MODE:
+		print(f'Unreachable hosts: {unavailableHosts}')
 
 def _stream_is_terminal(stream):
 	'''True when stream is an open terminal: False when it is redirected, closed, or None (its fd was closed at start).'''
@@ -6742,33 +6809,8 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 				worker.join(0.1)
 		for thread in threads:
 			thread.join(timeout=3)
-		# update the unavailable hosts and global unavailable hosts
 		if will_update_unreachable_hosts:
-			availableHosts = set()
-			for host in hosts:
-				if _found_unreachable(host):
-					unavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
-					__globalUnavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
-				elif host.returncode == 0 or _ssh_own_lines(host) is not None:
-					# it answered, or ssh's own lines say it is not unreachable
-					availableHosts.add(host.name)
-					if host.name in unavailableHosts:
-						del unavailableHosts[host.name]
-					if host.name in __globalUnavailableHosts:
-						del __globalUnavailableHosts[host.name]
-				# else mssh read none of the run's ssh lines (ssh-copy-id under --copy_id -p, ipmitool, an ssh without its log, a
-				# command that never started): the host's entry stays as it was
-			unavailable_to_persist = dict(__globalUnavailableHosts)
-			unavailable_to_persist.update(unavailableHosts)
-			canonical_unavailable = _write_unavailable_hosts_file(
-				_unavailable_hosts_file_path(), unavailable_to_persist, availableHosts
-			)
-			unavailableHosts.clear()
-			unavailableHosts.update(canonical_unavailable)
-			__globalUnavailableHosts.clear()
-			__globalUnavailableHosts.update(canonical_unavailable)
-			if __DEBUG_MODE:
-				print(f'Unreachable hosts: {unavailableHosts}')
+			_update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry)
 		hosts = skipped_hosts + hosts
 		# the note names each host: merged ones go by their group's name, and OpenSSH 7.4's denial names no host, so hosts with it merge
 		ran = hosts
@@ -7270,11 +7312,13 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	unavailable_path = _unavailable_hosts_file_path()
 	if unavailable_path:
 		read_from = unavailable_path
-		loaded_unavailable = _read_unavailable_hosts_file(unavailable_path) if os.path.exists(unavailable_path) else {}
-		if not loaded_unavailable:
-			# after an upgrade from 6.55, its list (this run writes them to ours, as any list it read)
+		if os.path.exists(unavailable_path):
+			loaded_unavailable = _read_unavailable_hosts_file(unavailable_path)
+		else:
+			# the first run after an upgrade from 6.55 reads its list, once: this run writes them to ours, as any list it read, and
+			# from then on ours is the list (a host this mssh takes off stays off)
 			read_from = os.path.join(os.path.dirname(unavailable_path), _UNAVAILABLE_HOSTS_FILE_6_55)
-			loaded_unavailable = _read_6_55_unavailable_hosts(read_from)
+			loaded_unavailable = _read_6_55_unavailable_hosts(read_from, unavailable_host_expiry)
 		__globalUnavailableHosts.update(loaded_unavailable)
 		if loaded_unavailable and not __global_suppress_printout:
 			eprint("Read unavailable hosts from the file {}".format(read_from))
@@ -7384,6 +7428,9 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 						eprint('Ctrl C caught, not copying the id to the other hosts')
 						_emo = True
 						break
+			if copied and will_update_unreachable_hosts:
+				# as for the copies under -p (processRunOnHosts): one that succeeded takes its host off the list
+				_update_unreachable_list(copied, unavailableHosts, unavailable_host_expiry)
 			if hosts:
 				run(hosts)
 				copied += hosts

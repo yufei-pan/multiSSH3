@@ -222,7 +222,8 @@ def test_a_direct_copy_s_connect_line_gets_the_summary(fake_host):
 	assert multiSSH3._displayed_stderr(host) == ["SSH not reachable! (port 22: Connection refused)", "lost connection"]
 
 
-# EL7's rsync 3.1.2 exits 12 or 255 for the same failed connect, by a race (OpenSSH 7.4's capture, "rsync, connect timeout")
+# EL7's rsync 3.1.2 after ssh's connect timeout (OpenSSH 7.4's capture, "rsync, connect timeout"): 12 there, and in 2 of 30
+# pushes to a down host; 255 in the other 28
 RSYNC_12 = ["ssh: connect to host far port 22: Connection timed out",
 	"rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
 	"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [sender=3.1.2]"]
@@ -254,6 +255,16 @@ def test_an_rsync_copy_mssh_does_not_retry_with_scp_is_listed_from_its_12(fake_h
 	assert len(argvs) == 1 and argvs[0][0] == "/usr/bin/rsync" and host.returncode == 12
 	assert "Not trying scp" in host.stderr[-1]
 	assert set(unavailable) == {"far"}
+
+
+def test_a_copy_that_ran_is_read_one_that_never_started_is_not(fake_host, monkeypatch):
+	# a copy has no log: all its lines are ssh's, scp's or rsync's (the list reads them), and the run records that it ran
+	host, argvs = _run(fake_host, monkeypatch, [dict(returncode=0)], command="/tmp/x", files=["f.txt"])
+	assert len(argvs) == 1 and host.ssh_lines is not None and multiSSH3._ssh_own_lines(host) is not None
+	# Ctrl C while it waited for its turn: nothing ran, nothing to read (the unreachable list keeps its entry as it was)
+	monkeypatch.setattr(multiSSH3, "_emo", True)
+	host, argvs = _run(fake_host, monkeypatch, [], command="/tmp/x", files=["f.txt"])
+	assert argvs == [] and host.returncode == 130 and multiSSH3._ssh_own_lines(host) is None
 
 
 def test_copies_keep_the_slice_where_ssh_s_lines_are(fake_host):
@@ -332,6 +343,7 @@ def test_ssh_s_options_as_its_getopt_reads_them():
 	# ssh stats the file: one there, a directory, or one it cannot read gets no warning
 	(["-i", "THERE"], 0),
 	(["-i", "DIR"], 0),
+	(["-i", "UNREADABLE"], 0),
 	# a config's IdentityFile, also given with -o, prints nothing
 	(["-o", "IdentityFile=/missing"], 0),
 	(["-oIdentityFile=/missing"], 0),
@@ -344,9 +356,39 @@ def test_ssh_s_options_as_its_getopt_reads_them():
 def test_the_identity_warnings_ssh_will_print_are_counted(tmp_path, words, count):
 	there = tmp_path / "key"
 	there.write_text("x")
-	words = [str(there) if word == "THERE" else str(tmp_path) if word == "DIR" else word for word in words]
+	unreadable = tmp_path / "unreadable"
+	unreadable.write_text("x")
+	unreadable.chmod(0)
+	if "UNREADABLE" in words and os.access(str(unreadable), os.R_OK):
+		pytest.skip("this user reads a file of mode 000 (root)")
+	named = {"THERE": str(there), "DIR": str(tmp_path), "UNREADABLE": str(unreadable)}
+	words = [named.get(word, word) for word in words]
 
 	assert multiSSH3._missing_identity_files(words) == count
+
+
+@pytest.mark.skipif(multiSSH3.pwd is None, reason="no passwd entries (Windows): ~ is $HOME")
+@pytest.mark.parametrize("in_home, in_passwd_home, count", [
+	# sudo -E, a container: the key in $HOME only; ssh looks in the passwd entry's home and warns (OpenSSH 7.4 and 10.0)
+	(True, False, 1),
+	(False, True, 0),
+	(True, True, 0),
+])
+def test_a_tilde_is_the_passwd_entry_s_home_as_ssh_expands_it(tmp_path, monkeypatch, in_home, in_passwd_home, count):
+	home, passwd_home = tmp_path / "home", tmp_path / "passwd_home"
+	for folder, has_key in ((home, in_home), (passwd_home, in_passwd_home)):
+		folder.mkdir()
+		if has_key:
+			(folder / "key").write_text("x")
+	monkeypatch.setenv("HOME", str(home))
+	entry = multiSSH3.pwd.getpwuid(os.getuid())
+	fake_pwd = type("pwd", (), {"getpwuid": staticmethod(lambda uid: type("entry", (), {"pw_dir": str(passwd_home)})())})
+	monkeypatch.setattr(multiSSH3, "pwd", fake_pwd)
+
+	assert multiSSH3._missing_identity_files(["-i", "~/key"]) == count
+	assert multiSSH3._missing_identity_files(["-i~/key", "-i", "~"]) == count
+	# ~user is that user's home, as os.path.expanduser has it
+	assert multiSSH3._ssh_expanded_path("~{}/key".format(entry.pw_name)) == os.path.join(entry.pw_dir, "key")
 
 
 @pytest.mark.parametrize("lines, count, kept", [
@@ -356,6 +398,10 @@ def test_the_identity_warnings_ssh_will_print_are_counted(tmp_path, words, count
 	# two counted, one printed: the remote command's own copy after it stays
 	([MISSING_KEY.decode().strip(), "err", MISSING_KEY.decode().strip()], 2, ["err", MISSING_KEY.decode().strip()]),
 	([MISSING_KEY.decode().strip()], 0, [MISSING_KEY.decode().strip()]),
+	# a copy (None): every one first, as legacy scp prints one per remote source it pulls (OpenSSH 7.4, scp -O)
+	([MISSING_KEY.decode().strip(), MISSING_KEY.decode().strip(), "lost connection"], None, ["lost connection"]),
+	([MISSING_KEY.decode().strip(), "scp: /x: No such file or directory", MISSING_KEY.decode().strip()], None,
+		["scp: /x: No such file or directory", MISSING_KEY.decode().strip()]),
 ])
 def test_ssh_s_identity_warnings_are_skipped_only_first_and_by_count(lines, count, kept):
 	assert multiSSH3._after_identity_warnings(lines, count) == kept
@@ -367,11 +413,11 @@ def test_ssh_s_identity_warnings_are_skipped_only_first_and_by_count(lines, coun
 	(dict(command="uptime", identity_file="/nonexistent/k", extraargs="-i /nonexistent/i"), None, 2),
 	(dict(command="uptime", identity_file="/nonexistent/k"), "pw", 1),
 	(dict(command="uptime"), None, 0),
-	(dict(command="/dest/", files=["/src/a"], scp=True, identity_file="/nonexistent/k", extraargs="-i /nonexistent/i"), None, 2),
-	# rsync's ssh gets only -ea's ssh options in the form rsync cannot have (-i KEY, as two words)
-	(dict(command="/dest/", files=["/src/a"], identity_file="/nonexistent/k", extraargs="-i /nonexistent/i"), None, 2),
-	(dict(command="/dest/", files=["/src/a"], extraargs="-i/nonexistent/i"), None, 0),
-	(dict(command="/dest/", files=["/src/a"], identity_file="/nonexistent/k"), "pw", 1),
+	# a copy: None, every warning first is ssh's (legacy scp prints one per remote source it pulls), with or without an -i
+	(dict(command="/dest/", files=["/src/a"], scp=True, identity_file="/nonexistent/k", extraargs="-i /nonexistent/i"), None, None),
+	(dict(command="/dest/", files=["/src/a"], identity_file="/nonexistent/k", extraargs="-i /nonexistent/i"), None, None),
+	(dict(command="/dest/", files=["/src/a"], extraargs="-i/nonexistent/i"), None, None),
+	(dict(command="/dest/", files=["/src/a"], identity_file="/nonexistent/k"), "pw", None),
 	(dict(command="ssh-copy-id node1", shell=True, identity_file="/nonexistent/k"), None, 0),
 ], ids=["ssh-k", "ssh-ea", "ssh-both", "sshpass", "none", "scp", "rsync", "rsync-attached", "rsync-sshpass", "shell"])
 def test_each_command_line_carries_its_count(fake_host, bins, kwargs, passwds, count):
@@ -599,7 +645,8 @@ def test_each_try_reads_its_own_lines(fake_host, monkeypatch):
 
 class Clock:
 	"""mssh's clocks in a run against a fake ssh, moved only by the fake (time.sleep returns at once): time.monotonic, and
-	time.time at the same moments on the wall clock, so a log's mtime set by write() is where -t finds ssh's last write."""
+	time.time at the same moments on the wall clock. -t counts the log's growth (its size); write() also sets the log's mtime to
+	the write's moment, where 6.55's -t looked for ssh's last write, so the tests fail on that rule too."""
 	def __init__(self, monkeypatch):
 		self.now = 0.0
 		self.wall = multiSSH3.time.time()
@@ -847,13 +894,15 @@ def test_under_t_mssh_s_k_naming_a_missing_key_is_counted(fake_host, monkeypatch
 	assert host.returncode == 124 and multiSSH3._found_unreachable(host) is True
 
 
-@pytest.mark.parametrize("kwargs", [
-	dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], identity_file="/nonexistent/i_key")),
-	dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True, identity_file="/nonexistent/i_key")),
-], ids=["rsync", "scp"])
-def test_under_t_a_copy_whose_ssh_warned_of_a_missing_key_is_listed(fake_host, monkeypatch, kwargs):
+@pytest.mark.parametrize("kwargs, warnings", [
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], identity_file="/nonexistent/i_key")), 1),
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True, identity_file="/nonexistent/i_key")), 1),
+	# legacy scp (OpenSSH 7.4's, scp -O) pulling two sources runs ssh once for each, which warns each time
+	(dict(command="/tmp/", host_kwargs=dict(files=["/a", "/b"], scp=True, gatherMode=True, identity_file="/nonexistent/i_key")), 2),
+], ids=["rsync", "scp", "scp-pull"])
+def test_under_t_a_copy_whose_ssh_warned_of_a_missing_key_is_listed(fake_host, monkeypatch, kwargs, warnings):
 	# rsync's and scp's ssh print the warning as ssh does; nothing else came back (6.55: the warning kept the host off the list)
-	host, _ = _quiet_run(fake_host, monkeypatch, 1, stderr=MISSING_KEY, **kwargs)
+	host, _ = _quiet_run(fake_host, monkeypatch, 1, stderr=MISSING_KEY * warnings, **kwargs)
 
 	assert host.returncode == 124 and multiSSH3._found_unreachable(host) is True
 
