@@ -175,9 +175,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   written from every host of the run, and one not found unreachable is taken off it.
 - Revisit when: 6.56: a `--copy_id` run leaves the list as it is.
 
-### An rsync copy that mssh does not retry with scp is not listed when its connect fails
+### On EL7, an rsync copy that mssh does not retry with scp can go unlisted when its connect fails
 - Kind: deferred (6.56)
-- What the operator sees: on EL7 (rsync 3.1.2), a file copy whose connect times out exits 12, not 255. mssh retries such a copy
+- What the operator sees: on EL7 (rsync 3.1.2), a file copy whose connect times out can exit 12, not 255 (newer rsync exits 255). mssh retries such a copy
   with scp, whose failure lists the host; where mssh does not retry it (`Not trying scp`: a push whose `dir/` entries add up to
   more than 1 MiB of names, or a gather with a trailing-slash source and several sources or a local target that exists), rsync's
   12 stands and the host is not put on the unreachable list, so the next run waits it out again. As in 6.54.
