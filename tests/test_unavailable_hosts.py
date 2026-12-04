@@ -210,9 +210,12 @@ def test_the_list_is_on_the_wall_clock_whatever_time_monotonic_says(fake_host, t
 	host = fake_host("node1", "true")
 	host.returncode, host.quiet_until_timeout = 124, True
 	path = _cache_unreachable(monkeypatch, tmp_path)
+	start_run_on_hosts = multiSSH3.start_run_on_hosts
 	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", lambda *args, **kwargs: [])
 	multiSSH3.processRunOnHosts(timeout=1, password=None, max_connections=1, hosts=[host], return_unfinished=False, no_watch=True,
 		json=False, no_output=True, greppable=False, unavailableHosts={}, will_update_unreachable_hosts=True, pre_merge=False)
+	# the next run starts its hosts (were node1 not skipped, its command would run and the test fail, not wait)
+	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", start_run_on_hosts)
 	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 0.011)
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	ran = _record_runs(monkeypatch)
