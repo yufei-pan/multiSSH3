@@ -207,13 +207,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   than `unavailable_host_expiry`, which may also remove the boot id the file records.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
-- Kind: open: proposed as a known limitation, waiting for the user's answer
+- Kind: known limitation
 - What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in
   mssh's runtime directory, a few bytes per host it was running unless `-v`, and later runs do not remove it. A normal exit and
   Ctrl-C should remove it; neither, nor `ssh -E` itself, is tested on Windows.
 - Why: Python has no `fcntl` there, so the folder has no lock that tells a running mssh's folder from a killed one's. Windows
   refuses to delete a file another process holds open, which could serve, untested without a Windows host.
 - Revisit when: a Windows operator reports it.
+- Approved: chief's decision 2026-12-04 (C430), option (a): a few small files per killed run, Windows only, and no Windows machine tests mssh.
 
 ## Autocomplete
 
