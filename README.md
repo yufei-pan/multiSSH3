@@ -1398,7 +1398,7 @@ __DEBUG_MODE = False
 
 The glue is unchanged: nothing to install again. What you may notice:
 
-- Change: the unreachable list is `unavailable_hosts.v2.csv`, its times on the wall clock: it carries over between runs on every Python, Apple's `python3` (3.9) included. Hosts 6.55 listed are tried once more. An older mssh on the same machine keeps its own `unavailable_hosts.csv`; neither reads the other's. A clock set back after a run holds no host longer.
+- Change: the unreachable list is `unavailable_hosts.v2.csv`, its times on the wall clock: it carries over between runs on every Python, Apple's `python3` (3.9) included. Hosts 6.55 listed stay listed across the upgrade on the same boot (Linux): 6.56 reads 6.55's `unavailable_hosts.csv` while it has no list of its own, and never writes it, so an older mssh on the same machine keeps its own. A clock set back after a run holds no host longer.
 - Fix: a failed `--copy_id` leaves the unreachable list as it is (6.55 took the host off); one that succeeded takes it off. A failed IPMI run and a host that never started leave it too.
 - Fix: under `-t`, ssh's warning that an `-i` file is missing (`-k`, `-ea '-i ...'`) no longer keeps a down host off the unreachable list; a command that printed part of a line before going quiet is no longer listed (it answered; 6.55 skipped it the next run with exit 0); IPMI and `--copy_id` runs stopped by `-t` list nothing.
 - Change: `-t` counts ssh's own lines as they are written, no longer by the wall clock: a clock step no longer moves the stop, and the countdown starts again at each line.

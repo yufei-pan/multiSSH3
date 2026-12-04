@@ -79,7 +79,7 @@ stdout, was never listed.
 | `_found_unreachable` | 6583-6613 | `_ssh_failed` in the never-spoke branch; the `-t` branch reads the state | 4, 5 |
 | `processRunOnHosts`, the list update | 6693-6715 | three outcomes; `time.time()`; the note gets the hosts before they merge (build) | 2, 3, 1 |
 | `_mark_skipped_unreachable` | 7097-7120 | `time.time()` | 2 |
-| `run_command_on_hosts`, reading the list | 7212-7217 | no `max_ttl` | 2 |
+| `run_command_on_hosts`, reading the list | 7212-7217 | no `max_ttl`; 6.55's list of this boot where it has none of its own (`_read_6_55_unavailable_hosts`, the main session's change) | 2 |
 | `new_host` | 7384 | `time.time()` | 2 |
 | `_displayed_stderr` | 5729-5743 | unchanged; it asks `_ssh_connect_failure`, so rsync's 12 gets the summary too | 5 |
 
@@ -331,10 +331,16 @@ with a newer one on the same machine. Read from the old code (6427-6468):
   newer one's file (`stale = exceeds_ttl`); alternating runs of the two would wipe each other's lists;
 - a file that kept `#boot_id` (same boot): the old reader keeps the entries as monotonic expiries about 55 years away, skips those
   hosts with exit 0 and writes them back on every run: the worse error, for good.
-A new name, `unavailable_hosts.v2.csv` (as `complete-index.v1.nsv` names its format), keeps each version on its own file: neither
-reads the other's. The old reader is never taught the new format and the new one never reads the old file (the repo's lesson
-"Bump a cache's format version with every change, and never teach the reader old caches"). Hosts 6.55 listed are tried once more
-after the upgrade. The boot id goes: the wall clock does not restart at boot; where the runtime directory survives a reboot (the
+A new name, `unavailable_hosts.v2.csv` (as `complete-index.v1.nsv` names its format), keeps each version on its own file: the
+old reader is never taught the new format. One way only, the new one imports the old list where it has none of its own (the main
+session's change to Call 2, 2026-12-04: renamed alone, the first 6.56 run after an upgrade would try every host 6.55 listed, wait
+each out and count it toward the exit code, and fail a `set -eu` script, which the user's 6.51 words forbid; this is a list a
+script's exit code rests on, not a cache, so the repo's cache lesson does not stand in the way): when `unavailable_hosts.v2.csv`
+does not exist or holds no live entry, `_read_6_55_unavailable_hosts` reads `unavailable_hosts.csv` by 6.55's rule (its boot id
+must match the current boot, else nothing: another boot, or macOS, which has none), takes each entry with time left onto the wall
+clock (`now_wall + expiry_mono - now_mono`), and the run writes them to its own list at its end as usual. The old file is never
+written or removed: a 6.55 beside 6.56 keeps reading its own. So hosts 6.55 listed stay listed across the upgrade on the same
+boot. The boot id goes: the wall clock does not restart at boot; where the runtime directory survives a reboot (the
 temp folder) each host keeps its time left. An mssh_complete engine still running from before the upgrade reads the old file
 (display only) until its shell ends.
 
@@ -437,8 +443,9 @@ root. Rows take real lines from tests/data/ssh_own_lines (OpenSSH 7.4, 8.0, 9.2,
   unreachable (removed); `run_command_on_hosts(copy_id=True, password=...)` with a stand-in sh exiting 1 and a command: the
   entry stays and the command skips the host.
 - Item 2: the reader and writer with `#written`; a clock 100 s before the write (entries shortened by 100 s), after it (as
-  written); a 3600 s entry read where `-uhe` is 600 (kept, its own expiry); no boot id written; an old `unavailable_hosts.csv`
-  beside it is not read. A forced per-process monotonic clock: (unit) the write under `time.monotonic` = 0.004, the read under
+  written); a 3600 s entry read where `-uhe` is 600 (kept, its own expiry); no boot id written; the import: a 6.55 file of this
+  boot and no list of 6.56's: the first 6.56 run skips its host (exit 0) and its own list holds it; a 6.55 file of another boot
+  gives nothing; beside a list of 6.56's own, 6.55's is not read; the old file is left as it was in each. A forced per-process monotonic clock: (unit) the write under `time.monotonic` = 0.004, the read under
   0.011: the entry carries over; (end to end, before and after) two subprocesses with a `sitecustomize.py` on `PYTHONPATH` that
   makes `time.monotonic()` start near 0 in each process, sharing one `XDG_RUNTIME_DIR`, and a stand-in ssh first in `PATH` that
   writes `ssh: connect to host 10.0.0.7 port 22: Connection timed out` to the file after `-E` and exits 255: run 1 lists the host,
@@ -469,8 +476,8 @@ mssh as uid 65534. Each case twice on one fresh list (exit, return code, the lis
    lines before (the command ran again 3 times), 1 after. The note: `-k` a key node10 and node7 do not take, both hosts at once:
    after, the `Note:` line names both from the 7.4 client and the 10.0 client; before, from the 10.0 client only.
 6. Item 2: the end-to-end two-process run with the forced clock on Python 3.6.8 and 3.13; old and new side by side on one runtime
-   directory (6.55, 6.56, 6.55 in turn, a down host each): both files present, each version skips the host it listed, neither
-   deletes the other's file.
+   directory (6.55, 6.56, 6.55, 6.56 in turn, a down host): both files present, 6.56's first run skips the host 6.55 listed
+   (the import), each version skips the host after, neither deletes the other's file.
 7. Every other row: exit codes, lists, Skipped lines and output as 6.55's, apart from the changes above.
 
 ### The test Mac (the main session runs it)
@@ -482,7 +489,7 @@ and `v311` on Python 3.11, `pytest<9`, `TMPDIR` and `XDG_RUNTIME_DIR` under the 
    `Skipping unavailable host` and the Skipped line on both Pythons; 6.55 on 3.9.6 tries again. The list file holds `#written`
    and epoch seconds.
 3. Old beside new on 3.11, one runtime directory: 6.55, then 6.56, then 6.55 to 192.0.2.1: `unavailable_hosts.csv` and
-   `unavailable_hosts.v2.csv` both there; each skips on its second run.
+   `unavailable_hosts.v2.csv` both there; each skips on its second run (macOS has no boot id: 6.56 imports nothing there, and its first run tries the host).
 4. `python -m pytest -q -p no:cacheprovider --basetemp=<folder>/bt tests/test_unavailable_hosts.py tests/test_ssh_own_lines.py
    tests/test_login_drop_retry.py tests/test_complete_diagnose.py` on 3.9.6 and 3.11.
 5. The whole suite on 3.11 inside `caffeinate -i -s`; `pmset -g log` shows no Sleep inside it.
@@ -491,8 +498,9 @@ and `v311` on Python 3.11, `pytest<9`, `TMPDIR` and `XDG_RUNTIME_DIR` under the 
 ## Docs
 - README, "Upgrading to 6.56 from 6.55" (above 1397), guarantees only:
   - Change: the unreachable list is `unavailable_hosts.v2.csv`, its times on the wall clock; it carries over between runs on
-    every Python, Apple's `python3` (3.9) included. Hosts 6.55 listed are tried once more. An older mssh on the same machine keeps
-    its own `unavailable_hosts.csv`; neither reads the other's. A clock set back after a run shortens no host's time left.
+    every Python, Apple's `python3` (3.9) included. Hosts 6.55 listed stay listed across the upgrade on the same boot: 6.56 reads
+    6.55's `unavailable_hosts.csv` while it has no list of its own, and never writes it, so an older mssh on the same machine keeps
+    its own. A clock set back after a run holds no host longer.
   - Fix: a failed `--copy_id` leaves the list as it is (6.55 took the host off); one that succeeded takes it off. A failed IPMI
     run and a host that never started leave it too.
   - Fix: under `-t`, ssh's warning that an `-i` file is missing (`-k`, `-ea '-i ...'`) no longer keeps a down host off the list;
@@ -528,7 +536,8 @@ and `v311` on Python 3.11, `pytest<9`, `TMPDIR` and `XDG_RUNTIME_DIR` under the 
     on some platforms per process); the boot id patched the boot case, and the `-uhe` bound guessed at the rest and broke mixed
     expiries where it applied.
   - Lesson: a time another process reads is on the wall clock, with a rule for a clock set back since the write; and a format
-    whose meaning changes takes a new name while older versions may run beside it, so neither reads the other's.
+    whose meaning changes takes a new name while older versions may run beside it, so the old reader never reads the new file;
+    where an exit code rests on the old file's state, the new version imports it once, by the old rule, and never writes it.
   And its one line in docs/lessons.md. A LESSONS.md line in agent-rules is the main session's call (the first half reads as one
   that would change a design in an unrelated repo).
 - Versions: multiSSH3 `'6.56'`, mssh_complete `'0.26'`.
@@ -547,8 +556,8 @@ and `v311` on Python 3.11, `pytest<9`, `TMPDIR` and `XDG_RUNTIME_DIR` under the 
 1. The login drop without a log keeps 6.54's reading, so the approved entry is narrowed to that case, not closed as the entry's
    plan said. The other choice: no retry without the log (the entry closes; a real bastion drop is then not retried there).
 2. Item 2 drops the `-uhe` bound the entry's plan kept (it would break mixed expiries on Linux) and uses the file's write time
-   against a clock set back; it renames the file (`unavailable_hosts.v2.csv`), so 6.55's listed hosts are tried once more after
-   the upgrade, and the boot id goes.
+   against a clock set back; it renames the file (`unavailable_hosts.v2.csv`), and the boot id goes. Changed by the main session
+   on 2026-12-04: 6.56 imports 6.55's list of the same boot where it has none of its own, so 6.55's listed hosts stay listed.
 3. Item 3 reaches past `--copy_id`: any run mssh cannot read leaves the entry (ipmitool, no log, never started); a run that
    returned 0 still takes the host off.
 4. Item 4 goes past the `-i` warning: a partial line counts as an answer (a fix of a wrong listing in 6.54 and 6.55), and only

@@ -6233,9 +6233,10 @@ def runtime_dir(create=True):
 	return None
 
 # the unreachable list's file in mssh's runtime directory: hosts with when each stops being skipped, on the wall clock, after a
-# line saying when it was written. The name says the format: an older mssh beside this one (unavailable_hosts.csv, on the
-# monotonic clock) keeps its own file, and neither reads the other's
+# line saying when it was written. The name says the format: 6.55 and earlier keep theirs (on the monotonic clock) under the old
+# name and never read this one; this mssh reads theirs only while its own list is empty (_read_6_55_unavailable_hosts)
 _UNAVAILABLE_HOSTS_FILE = 'unavailable_hosts.v2.csv'
+_UNAVAILABLE_HOSTS_FILE_6_55 = 'unavailable_hosts.csv'
 
 def _unavailable_hosts_file_path(create=True):
 	'''
@@ -6492,6 +6493,27 @@ def _read_unavailable_hosts_file(path, now=None):
 		eprint("Warning: Unable to read unavailable hosts from {!r}: {}".format(path, exc))
 	shift = max(0, written - current_time) if written is not None else 0
 	return {host: int(expiry - shift) for host, expiry in entries.items() if expiry - shift > current_time}
+
+def _read_6_55_unavailable_hosts(path):
+	'''
+	6.55's unreachable list (_UNAVAILABLE_HOSTS_FILE_6_55), on the wall clock: read where this mssh has no list of its own, so the
+	hosts 6.55 listed stay skipped across the upgrade (a skipped host does not count toward the exit code: 6.51). By 6.55's rule:
+	its time.monotonic() expiries count only in the boot whose id the file records, so a file of another boot, or where there is
+	no boot id (macOS), gives nothing; each host keeps the time it had left. The file is never written or removed: a 6.55 beside
+	this mssh keeps its own.
+	'''
+	try:
+		with open('/proc/sys/kernel/random/boot_id') as handle:
+			boot_id = handle.read().strip()
+		with open(path) as handle:
+			lines = [line.strip().split(',') for line in handle]
+	except OSError:
+		return {}
+	if not boot_id or ['#boot_id', boot_id] not in lines:
+		return {}
+	now_wall, now_monotonic = time.time(), time.monotonic()
+	return {parts[0]: int(now_wall + int(parts[1]) - now_monotonic) for parts in lines
+		if len(parts) == 2 and parts[0] and parts[0][0] != '#' and parts[1].isdigit() and int(parts[1]) > now_monotonic}
 
 
 def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), now=None):
@@ -7246,11 +7268,16 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if error_only:
 		__global_suppress_printout = True
 	unavailable_path = _unavailable_hosts_file_path()
-	if unavailable_path and os.path.exists(unavailable_path):
-		loaded_unavailable = _read_unavailable_hosts_file(unavailable_path)
+	if unavailable_path:
+		read_from = unavailable_path
+		loaded_unavailable = _read_unavailable_hosts_file(unavailable_path) if os.path.exists(unavailable_path) else {}
+		if not loaded_unavailable:
+			# after an upgrade from 6.55, its list (this run writes them to ours, as any list it read)
+			read_from = os.path.join(os.path.dirname(unavailable_path), _UNAVAILABLE_HOSTS_FILE_6_55)
+			loaded_unavailable = _read_6_55_unavailable_hosts(read_from)
 		__globalUnavailableHosts.update(loaded_unavailable)
 		if loaded_unavailable and not __global_suppress_printout:
-			eprint("Read unavailable hosts from the file {}".format(unavailable_path))
+			eprint("Read unavailable hosts from the file {}".format(read_from))
 	max_connections = _normalize_max_connections(max_connections)
 	commands = format_commands(commands)
 	this_run_only = False
