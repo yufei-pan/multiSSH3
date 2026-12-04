@@ -77,7 +77,7 @@ stdout, was never listed.
 | `_read_unavailable_hosts_file`, `_write_unavailable_hosts_file` | 6427-6499 | rewritten (below) | 2 |
 | `_ssh_connect_failure` | 6553-6572 | its gate becomes `_ssh_failed(host)` | 5 |
 | `_found_unreachable` | 6583-6613 | `_ssh_failed` in the never-spoke branch; the `-t` branch reads the state | 4, 5 |
-| `processRunOnHosts`, the list update | 6693-6715 | three outcomes; `time.time()` | 2, 3 |
+| `processRunOnHosts`, the list update | 6693-6715 | three outcomes; `time.time()`; the note gets the hosts before they merge (build) | 2, 3, 1 |
 | `_mark_skipped_unreachable` | 7097-7120 | `time.time()` | 2 |
 | `run_command_on_hosts`, reading the list | 7212-7217 | no `max_ttl` | 2 |
 | `new_host` | 7384 | `time.time()` | 2 |
@@ -260,7 +260,9 @@ The rest (the retry, `dropped_lines`, the Ctrl-C path) is unchanged. Shapes, as 
 ### The password note (`_note_unasked_passwords`, 5993-6024)
 OpenSSH 7.4 logs `Permission denied (publickey,password).` with no `user@host:` (the 7.4 captures, "login refused"), so the
 note's regex never matched on EL7: 6.54 and 6.55 never printed the note there. It also missed names whose ssh config sets
-`HostName`, and `-pre` (ssh names the address it used). The note now reads ssh's own lines, without the host's name:
+`HostName`, and `-pre` (ssh names the address it used). The note now reads ssh's own lines, without the host's name, and
+`processRunOnHosts` gives it the hosts before the default output merges them (the build's addition: 7.4's denials read alike,
+so their hosts merge under one group name such as `node7,node10`, which the note would name as one host):
 ```python
 # ssh's own last word when no login method worked: "Permission denied (publickey,password)." (OpenSSH 7.4), from 8.0 on after the
 # user and the name it connected to ("bob@node1: Permission denied (...)."). (keep 6.55's linear-time paragraph)
@@ -398,8 +400,9 @@ root. Rows take real lines from tests/data/ssh_own_lines (OpenSSH 7.4, 8.0, 9.2,
   718-729) set `quiet_until_timeout` instead, or run the real loop (below); the boot id rows (165-204) become the `#written` rows;
   rows that read or write the file use the new name and `time.time()`; 507-536 and 620-636 gain rsync's 12.
 - tests/test_ssh_own_lines.py: `_as_6_54` loses the rsync 12 exception; the clock rows (581-651) assert the same stops through
-  `_ssh_log_size` (the `QuietSsh` stand-in moves the clock 0.5 s per poll, so a write at 2.2 s is seen at 2.5 s and the stop
-  stays in 5.2 to 6.2 s); `test_ssh_s_last_write_on_the_monotonic_clock` (598-614) goes with `_ssh_log_written`;
+  `_ssh_log_size` (the `QuietSsh` stand-in moves the clock 0.5 s per poll, so a write at 2.2 s is seen at 2.5 s, the stop comes
+  on the turn at 6.0 s and the stand-in sees it on its next poll, 6.5 s: the bound is 5.2 to 6.5 s, where 6.55's mapped mtime
+  gave 6.0 s; the build's correction); `test_ssh_s_last_write_on_the_monotonic_clock` (598-614) goes with `_ssh_log_written`;
   `ssh_logged_before_timeout` assertions read `quiet_until_timeout` (inverted).
 - tests/test_login_drop_retry.py: each shape (15-30) in its real place: stderr | log, as listed under item 1 (4-tuples, which the
   `run()` helper already writes to the `-E` file).

@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import multiSSH3
+from conftest import finish_run
 
 ROOT = str(Path(multiSSH3.__file__).resolve().parent)
 
@@ -271,17 +272,24 @@ def test_ssh_asks_for_passwords_where_something_answers(fake_host, monkeypatch, 
 	assert not any("NumberOfPasswordPrompts" in str(arg) for arg in argv)
 
 
-def _run_and_note(fake_host, monkeypatch, capsys, stderr_by_host, password=None, use_terminal=False, no_output=False):
-	'''Run hosts whose ssh printed stderr_by_host[name], with the default output; return mssh's stderr.'''
+def _run_and_note(fake_host, monkeypatch, capsys, stderr_by_host, password=None, use_terminal=False, no_output=False, files=None):
+	'''
+	Run hosts whose ssh printed stderr_by_host[name], with the default output; return mssh's stderr. A list is ssh's own lines (from
+	its log); a tuple (stderr, own) the lines on stderr and ssh's own after them, own None for an ssh run without its log. With
+	files, the hosts are copies, whose stderr is ssh's (and scp's) own.
+	'''
 	def fake_start(hosts, **kwargs):
 		for host in hosts:
-			host.stderr = list(stderr_by_host[host.name])
-			host.returncode = 255
+			lines = stderr_by_host[host.name]
+			stderr, own = ([], lines) if isinstance(lines, list) else lines
+			if files:
+				stderr, own = list(stderr) + list(own or ()), None
+			finish_run(host, 255, stderr, own)
 			# the case under test, whatever processRunOnHosts decided for this many hosts
 			host.use_terminal = use_terminal
 		return []
 
-	hosts = [fake_host(name, "hostname") for name in stderr_by_host]
+	hosts = [fake_host(name, "/tmp/" if files else "hostname", files=files) for name in stderr_by_host]
 	monkeypatch.setitem(multiSSH3._binPaths, "sshpass", "sshpass")
 	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", fake_start)
 	multiSSH3.processRunOnHosts(timeout=5, password=password, max_connections=4, hosts=hosts,
@@ -308,7 +316,30 @@ def test_a_note_says_why_ssh_did_not_ask_for_the_password(fake_host, monkeypatch
 	assert "-p" in notes[0] and "-nw -m 1" in notes[0]
 
 
-@pytest.mark.parametrize("case", ["terminal", "sshpass", "publickey_only", "other_host", "no_output"])
+@pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")
+@pytest.mark.parametrize("files", [None, ["f.txt"]], ids=["command", "copy"])
+def test_the_note_reads_openssh_7_4_s_denial_which_names_no_host(fake_host, monkeypatch, capsys, files):
+	# EL7: "Permission denied (publickey,password)." alone (6.55 looked for the host's name in the line, and never noted it). The
+	# hosts' lines are the same, so the default output merges them: the note still names each
+	err = _run_and_note(fake_host, monkeypatch, capsys, {
+		"node10": ["Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password)."],
+		"node7": ["Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password)."],
+	}, files=files)
+	notes = [line for line in err.splitlines() if line.startswith("Note:")]
+
+	assert len(notes) == 1
+	assert " of {}:".format(",".join(multiSSH3.compact_hostnames(["node10", "node7"]))) in notes[0], notes
+
+
+@pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")
+def test_the_note_takes_ssh_s_own_denial_whatever_name_it_gives(fake_host, monkeypatch, capsys):
+	# the ssh config's HostName (or -pre's address): ssh names the host it connected to, not the name mssh was given
+	err = _run_and_note(fake_host, monkeypatch, capsys, {"bob@db": _denied("bob", "db-primary.corp.example")})
+
+	assert "ssh could not ask for the password (or key passphrase) of bob@db:" in err
+
+
+@pytest.mark.parametrize("case", ["terminal", "sshpass", "publickey_only", "on_stderr", "no_log", "copy_through_jump", "no_output"])
 def test_no_note_unless_ssh_wanted_a_password_it_could_not_ask_for(fake_host, monkeypatch, capsys, case):
 	stderr = {"bob@node1": _denied("bob", "node1")}
 	kwargs = {}
@@ -318,9 +349,17 @@ def test_no_note_unless_ssh_wanted_a_password_it_could_not_ask_for(fake_host, mo
 		kwargs["password"] = "wrong"  # sshpass answered: the password was wrong
 	elif case == "publickey_only":
 		stderr = {"bob@node1": _denied("bob", "node1", "publickey")}  # no password would have helped
-	elif case == "other_host":
-		# an ssh run by the command (or a jump host) failed, not the one mssh started for node1
-		stderr = {"bob@node1": _denied("bob", "elsewhere")}
+	elif case == "on_stderr":
+		# an ssh run by the command failed, not the one mssh started for node1: its lines are on stderr, not in ssh's log
+		stderr = {"bob@node1": (_denied("bob", "elsewhere"), [])}
+	elif case == "no_log":
+		# ssh ran without its log: its lines are not told from the command's
+		stderr = {"bob@node1": (_denied("bob", "node1"), None)}
+	elif case == "copy_through_jump":
+		# a copy's lines hold the ProxyJump child's: ssh's own say the host never spoke, so the denial is the jump host's
+		stderr = {"bob@node1": (["bob@jump: Permission denied (publickey,password).",
+			"kex_exchange_identification: Connection closed by remote host", "lost connection"], None)}
+		kwargs["files"] = ["f.txt"]
 	else:
 		kwargs["no_output"] = True
 	assert "Note:" not in _run_and_note(fake_host, monkeypatch, capsys, stderr, **kwargs)
@@ -412,9 +451,8 @@ def test_the_note_reads_hostile_remote_output_in_linear_time(fake_host):
 		started = time.perf_counter()
 		multiSSH3._SSH_PERMISSION_DENIED.fullmatch(line)
 		assert time.perf_counter() - started < 0.05, line[:20]
-	host = fake_host("bob@node1", "true")
-	host.stderr = lines
-	host.returncode = 255
+	# ssh's own lines can quote the server too (a disconnect message, -v's version string): the note reads them
+	host = finish_run(fake_host("bob@node1", "true"), 255, [], lines)
 	started = time.perf_counter()
 	multiSSH3._note_unasked_passwords([host], None)
 	assert time.perf_counter() - started < 0.1

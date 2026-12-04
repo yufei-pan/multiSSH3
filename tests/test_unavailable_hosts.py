@@ -1,10 +1,12 @@
 import os
 import stat
+import subprocess
+import sys
 
 import pytest
 
 import multiSSH3
-from conftest import finish_run
+from conftest import MULTISSH3_PY, finish_run
 
 
 def test_read_unavailable_hosts_discards_malformed_and_expired(tmp_path):
@@ -32,7 +34,6 @@ def test_read_unavailable_hosts_io_failure_returns_empty_and_warns(
 
 def test_write_unavailable_hosts_is_canonical_and_removes_available(tmp_path, monkeypatch):
 	path = tmp_path / "unavailable.csv"
-	monkeypatch.setattr(multiSSH3, "_get_boot_id", lambda: None)
 	result = multiSSH3._write_unavailable_hosts_file(
 		str(path),
 		{"z-host": 180, "a-host": 170, "expired": 90},
@@ -41,7 +42,8 @@ def test_write_unavailable_hosts_is_canonical_and_removes_available(tmp_path, mo
 	)
 
 	assert result == {"a-host": 170}
-	assert path.read_text() == "a-host,170\n"
+	# when it was written first, on the wall clock (no boot id: the wall clock does not restart at boot)
+	assert path.read_text() == "#written,100\na-host,170\n"
 	assert list(tmp_path.iterdir()) == [path]
 
 
@@ -71,6 +73,8 @@ def test_process_run_marks_timeout_unavailable(tmp_path, fake_host, monkeypatch)
 	host = fake_host("mock-a", "true")
 	host.returncode = 124
 	host.stderr = ["Timeout!"]
+	# -t stopped mssh's own ssh before anything came back (the monitor says so as it stops it)
+	host.quiet_until_timeout = True
 	unavailable = {}
 	monkeypatch.setattr(multiSSH3.tempfile, "gettempdir", lambda: str(tmp_path))
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
@@ -103,7 +107,9 @@ def test_process_run_marks_timeout_unavailable_when_late_stderr_follows_marker(
 	path = tmp_path / "unavailable.csv"
 	host = fake_host("mock-a", "true")
 	host.returncode = 124
+	# printed as mssh stopped the command: the state was taken before
 	host.stderr = ["Timeout!", "late child stderr"]
+	host.quiet_until_timeout = True
 	unavailable = {}
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(path))
@@ -131,9 +137,8 @@ def test_run_on_hosts_without_skipping_preserves_unrelated_unavailable_records(
 	tmp_path, monkeypatch
 ):
 	path = tmp_path / "unavailable.csv"
-	expiry = int(multiSSH3.time.monotonic() + 1000)
-	path.write_text("#boot_id,boot-a\navailable-now,{}\nstill-down,{}\n".format(expiry, expiry))
-	monkeypatch.setattr(multiSSH3, "_get_boot_id", lambda: "boot-a")
+	expiry = int(multiSSH3.time.time() + 1000)
+	path.write_text("#written,{}\navailable-now,{}\nstill-down,{}\n".format(int(multiSSH3.time.time()), expiry, expiry))
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(path))
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname)
@@ -162,42 +167,138 @@ def test_run_on_hosts_without_skipping_preserves_unrelated_unavailable_records(
 	assert multiSSH3.__globalUnavailableHosts == {"still-down": expiry}
 
 
-def test_read_unavailable_hosts_removes_file_from_previous_boot(tmp_path, monkeypatch):
+@pytest.mark.parametrize("now, expected", [
+	# the clock set back 100 s since the write: each host keeps the time it had left then (300 s, 150 s), not 100 s more
+	(900, {"host-a": 1200, "host-b": 1050}),
+	# set back further than a host had left: it still keeps what it had left
+	(800, {"host-a": 1100, "host-b": 950}),
+	# at and after the write, as written, until each runs out
+	(1000, {"host-a": 1300, "host-b": 1150}),
+	(1100, {"host-a": 1300, "host-b": 1150}),
+	(1200, {"host-a": 1300}),
+])
+def test_a_clock_set_back_since_the_write_shortens_each_host_to_the_time_it_had_left(tmp_path, now, expected):
 	path = tmp_path / "unavailable.csv"
-	path.write_text("#boot_id,old-boot\nhost-a,150\n")
-	monkeypatch.setattr(multiSSH3, "_get_boot_id", lambda: "new-boot")
+	path.write_text("#written,1000\nhost-a,1300\nhost-b,1150\n")
 
-	assert multiSSH3._read_unavailable_hosts_file(str(path), now=100, max_ttl=600) == {}
-	assert not path.exists()
+	assert multiSSH3._read_unavailable_hosts_file(str(path), now=now) == expected
+	# nothing is stale now: the reader never removes the file
+	assert path.exists()
 
 
-def test_read_unavailable_hosts_trusts_matching_boot_id_over_ttl(tmp_path, monkeypatch):
+def test_without_its_written_line_entries_are_read_as_written(tmp_path):
 	path = tmp_path / "unavailable.csv"
-	path.write_text("#boot_id,boot-a\nhost-a,100000\n")
-	monkeypatch.setattr(multiSSH3, "_get_boot_id", lambda: "boot-a")
-
-	assert multiSSH3._read_unavailable_hosts_file(str(path), now=100, max_ttl=600) == {"host-a": 100000}
-
-
-def test_read_unavailable_hosts_without_boot_id_drops_file_beyond_ttl(tmp_path, monkeypatch):
-	path = tmp_path / "unavailable.csv"
-	monkeypatch.setattr(multiSSH3, "_get_boot_id", lambda: None)
-	path.write_text("host-a,150\n")
-	assert multiSSH3._read_unavailable_hosts_file(str(path), now=100, max_ttl=600) == {"host-a": 150}
-
 	path.write_text("host-a,150\nhost-b,100000\n")
-	assert multiSSH3._read_unavailable_hosts_file(str(path), now=100, max_ttl=600) == {}
-	assert not path.exists()
+
+	assert multiSSH3._read_unavailable_hosts_file(str(path), now=100) == {"host-a": 150, "host-b": 100000}
 
 
-def test_write_unavailable_hosts_records_boot_id(tmp_path, monkeypatch):
+def test_write_unavailable_hosts_records_when_it_was_written(tmp_path):
 	path = tmp_path / "unavailable.csv"
-	monkeypatch.setattr(multiSSH3, "_get_boot_id", lambda: "boot-a")
 
-	multiSSH3._write_unavailable_hosts_file(str(path), {"a": 200}, now=100)
+	multiSSH3._write_unavailable_hosts_file(str(path), {"a": 200}, now=100.7)
 
-	assert path.read_text() == "#boot_id,boot-a\na,200\n"
-	assert multiSSH3._read_unavailable_hosts_file(str(path), now=100, max_ttl=600) == {"a": 200}
+	assert path.read_text() == "#written,100\na,200\n"
+	assert multiSSH3._read_unavailable_hosts_file(str(path), now=100) == {"a": 200}
+
+
+def test_the_list_is_on_the_wall_clock_whatever_time_monotonic_says(fake_host, tmp_path, monkeypatch):
+	# CPython 3.7 to 3.9 on macOS count time.monotonic() from each process's start (Apple's python3 3.9.6 gave 0.004 to 0.011):
+	# a run listing a host 5 s into its run (after a 5 s connect timeout) and the next reading the list 0.011 s into its own carry
+	# it over (without a boot id, 6.55 took 605 on that clock for further away than -uhe, and dropped the list)
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 5.0)
+	host = fake_host("node1", "true")
+	host.returncode, host.quiet_until_timeout = 124, True
+	path = _cache_unreachable(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", lambda *args, **kwargs: [])
+	multiSSH3.processRunOnHosts(timeout=1, password=None, max_connections=1, hosts=[host], return_unfinished=False, no_watch=True,
+		json=False, no_output=True, greppable=False, unavailableHosts={}, will_update_unreachable_hosts=True, pre_merge=False)
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 0.011)
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+	ran = _record_runs(monkeypatch)
+
+	hosts = multiSSH3.run_command_on_hosts(hosts="node1", commands=["true"], no_watch=True, no_output=True, no_history=True,
+		called=True)
+
+	assert ran == [] and hosts[0].skipped is True
+	assert 590 < multiSSH3._read_unavailable_hosts_file(str(path))["node1"] - multiSSH3.time.time() <= 600
+
+
+def test_mssh_complete_reads_the_list_mssh_writes_by_the_same_rule(tmp_path, monkeypatch):
+	import mssh_complete as mc
+	# one name in both modules: mssh_complete's queries read the list without importing multiSSH3
+	assert mc.UNAVAILABLE_NAME == os.path.basename(multiSSH3._unavailable_hosts_file_path())
+	path = str(tmp_path / mc.UNAVAILABLE_NAME)
+	wall = multiSSH3.time.time()
+	multiSSH3._write_unavailable_hosts_file(path, {"node1": int(wall + 300), "root@node2": int(wall + 50)}, now=wall)
+	# at the write, after it (node2's time ran out), with the clock set back 100 s (each keeps its time left), long after
+	for now, expected in [(wall, {"node1", "root@node2"}), (wall + 100, {"node1"}), (wall - 100, {"node1", "root@node2"}),
+			(wall + 400, set())]:
+		monkeypatch.setattr(mc.time, "time", lambda now=now: now)
+		assert mc.read_unavailable(str(tmp_path)) == frozenset(expected), now - wall
+		assert set(multiSSH3._read_unavailable_hosts_file(path)) == expected, now - wall
+
+
+# a process whose time.monotonic() counts from its own start, as CPython 3.7 to 3.9 on macOS count it (plus MONO_AT seconds, as if
+# that far into its run), on a system with no boot id (macOS has none)
+_PER_PROCESS_CLOCK = (
+	"import builtins, os, time\n"
+	"_real = time.monotonic\n"
+	"_start = _real()\n"
+	"_at = float(os.environ.get('MONO_AT', '0.004'))\n"
+	"time.monotonic = lambda: _real() - _start + _at\n"
+	"_open = builtins.open\n"
+	"def _no_boot_id(file, *args, **kwargs):\n"
+	"	if file == '/proc/sys/kernel/random/boot_id':\n"
+	"		raise FileNotFoundError(2, 'No such file or directory', file)\n"
+	"	return _open(file, *args, **kwargs)\n"
+	"builtins.open = _no_boot_id\n"
+)
+# an ssh whose connect times out: its line to the file after -E, as OpenSSH writes it, and 255
+_TIMED_OUT_SSH = (
+	"#!/bin/sh\n"
+	"while [ $# -gt 0 ]; do\n"
+	"	if [ \"$1\" = -E ]; then printf 'ssh: connect to host 10.0.0.7 port 22: Connection timed out\\r\\n' >> \"$2\"; fi\n"
+	"	shift\n"
+	"done\n"
+	"exit 255\n"
+)
+# seconds: a bound only, each run ends at once (the stand-in ssh exits at once)
+_RUN_WAIT = 60
+
+
+def test_the_list_carries_over_between_processes_with_a_clock_of_their_own(tmp_path):
+	site = tmp_path / "site"
+	site.mkdir()
+	(site / "sitecustomize.py").write_text(_PER_PROCESS_CLOCK)
+	bin_dir = tmp_path / "bin"
+	bin_dir.mkdir()
+	(bin_dir / "ssh").write_text(_TIMED_OUT_SSH)
+	(bin_dir / "ssh").chmod(0o755)
+	(tmp_path / "home").mkdir()
+	run_dir = tmp_path / "run"
+	run_dir.mkdir(mode=0o700)
+	env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ.get("PATH", ""), PYTHONPATH=str(site),
+		HOME=str(tmp_path / "home"), XDG_RUNTIME_DIR=str(run_dir), PYTHONDONTWRITEBYTECODE="1")
+
+	def mssh(at):
+		return subprocess.run([sys.executable, str(MULTISSH3_PY), "--no_history", "-nw", "-ef", "/dev/null", "10.0.0.7", "true"],
+			stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=dict(env, MONO_AT=at), timeout=_RUN_WAIT)
+
+	clock = subprocess.run([sys.executable, "-c", "import time; print(time.monotonic())"], stdout=subprocess.PIPE,
+		universal_newlines=True, env=dict(env, MONO_AT="0.004"), timeout=_RUN_WAIT, check=True)
+	# the condition holds: this process's clock started near 0
+	assert float(clock.stdout) < 1
+	# run 1 lists the host 5 s into its run, as after waiting out a 5 s connect timeout
+	first = mssh("5")
+	assert first.returncode == 1, first.stderr
+	# run 2 reads the list 0.004 s into its own run: the host is skipped and the run exits 0
+	second = mssh("0.004")
+
+	assert second.returncode == 0, second.stdout + second.stderr
+	assert "Skipping unavailable host: 10.0.0.7" in second.stderr
+	assert any(line.startswith("Skipped 1 ") and "10.0.0.7" in line for line in second.stderr.splitlines()), second.stderr
+	assert sorted(os.listdir(str(run_dir / "multiSSH3"))) == ["unavailable_hosts.v2.csv"]
 
 
 posix_only = pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
@@ -260,6 +361,7 @@ def test_process_run_without_cache_location_keeps_state_in_memory(fake_host, mon
 	host = fake_host("mock-a", "true")
 	host.returncode = 124
 	host.stderr = ["Timeout!"]
+	host.quiet_until_timeout = True
 	unavailable = {}
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: None)
@@ -336,12 +438,11 @@ def test_run_without_updating_the_cache_sets_up_the_directory_but_writes_no_file
 	assert list(temp_dir.iterdir()) == []
 
 
-def _cache_unreachable(monkeypatch, tmp_path, *names):
-	'''Use a cache file in tmp_path that lists names as unreachable for 300 more seconds.'''
+def _cache_unreachable(monkeypatch, tmp_path, *names, left=300):
+	'''Use a cache file in tmp_path that lists names as unreachable for left (300) more seconds.'''
 	path = tmp_path / "unavailable.csv"
-	expiry = int(multiSSH3.time.monotonic() + 300)
-	path.write_text("#boot_id,boot-a\n" + "".join("{},{}\n".format(name, expiry) for name in names))
-	monkeypatch.setattr(multiSSH3, "_get_boot_id", lambda: "boot-a")
+	now = multiSSH3.time.time()
+	path.write_text("#written,{}\n".format(int(now)) + "".join("{},{}\n".format(name, int(now + left)) for name in names))
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(path))
 	return path
@@ -440,9 +541,48 @@ def test_skipped_host_is_printed_with_the_failures(monkeypatch, tmp_path, capsys
 	assert "mock-b" not in out
 
 
+def test_a_longer_expiry_than_this_run_s_is_kept(monkeypatch, tmp_path):
+	# README: different -uhe for different runs, each host expires at its own time. 6.55 without a boot id (macOS) dropped the
+	# whole list when an entry was further away than this run's -uhe
+	path = _cache_unreachable(monkeypatch, tmp_path, "mock-a", left=3600)
+	ran = _record_runs(monkeypatch)
+
+	multiSSH3.run_command_on_hosts(hosts="mock-a,mock-b", commands=["true"], unavailable_host_expiry=600, no_watch=True,
+		no_output=True, no_history=True, called=True)
+
+	assert ran == ["mock-b"]
+	assert 3500 < multiSSH3._read_unavailable_hosts_file(str(path))["mock-a"] - multiSSH3.time.time() <= 3600
+
+
+def test_an_older_mssh_s_list_beside_it_is_not_read(monkeypatch):
+	# 6.55 and earlier keep unavailable_hosts.csv (monotonic seconds, a boot id) in the same runtime directory: neither version
+	# reads the other's file, and this one leaves that file as it is
+	path = multiSSH3._unavailable_hosts_file_path()
+	assert os.path.basename(path) == "unavailable_hosts.v2.csv"
+	try:
+		with open("/proc/sys/kernel/random/boot_id") as handle:
+			boot = "#boot_id,{}\n".format(handle.read().strip())
+	except OSError:
+		boot = ""
+	old = os.path.join(os.path.dirname(path), "unavailable_hosts.csv")
+	text = boot + "mock-a,{}\n".format(int(multiSSH3.time.monotonic() + 300))
+	with open(old, "w") as handle:
+		handle.write(text)
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+	ran = _record_runs(monkeypatch)
+
+	multiSSH3.run_command_on_hosts(hosts="mock-a,mock-b", commands=["true"], no_watch=True, no_output=True, no_history=True,
+		called=True)
+
+	assert sorted(ran) == ["mock-a", "mock-b"]
+	with open(old) as handle:
+		assert handle.read() == text
+
+
 def _unreachable_after_run(monkeypatch, tmp_path, host, cached=()):
 	'''Let processRunOnHosts record a finished host; returns the hosts it then counts as unreachable.'''
-	expiry = int(multiSSH3.time.monotonic() + 300)
+	tmp_path.mkdir(parents=True, exist_ok=True)
+	expiry = int(multiSSH3.time.time() + 300)
 	unavailable = {name: expiry for name in cached}
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", dict(unavailable))
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
@@ -617,25 +757,45 @@ def test_a_host_that_stopped_answering_during_its_command_is_not_unreachable(fak
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["web1"]) == set()
 
-def test_file_copy_that_could_not_connect_marks_the_host_unreachable(fake_host, monkeypatch, tmp_path):
-	# scp's legacy protocol (the default before OpenSSH 9.0, and scp -O) exits 1 when ssh cannot
-	# connect; mssh falls back to scp after rsync failed, so scp's result is the host's
+@pytest.mark.parametrize("returncode, tool_lines", [
+	# scp's legacy protocol (the default before OpenSSH 9.0, and scp -O) exits 1 when ssh cannot connect; mssh falls back to scp
+	# after rsync failed, so scp's result is the host's
+	(1, ["lost connection"]),
+	# rsync exits 255, or 12 when it notices the closed stream first (EL7's rsync 3.1.2 does either, by a race), where mssh does
+	# not retry it with scp (6.55 listed only the 255)
+	(255, ["rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
+		"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]"]),
+	(12, ["rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
+		"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [sender=3.1.2]"]),
+])
+def test_file_copy_that_could_not_connect_marks_the_host_unreachable(fake_host, monkeypatch, tmp_path, returncode, tool_lines):
 	host = fake_host("mock-a", "/tmp/", files=["f.txt"])
-	host.returncode = 1
-	host.stderr = ["ssh: connect to host mock-a port 22: No route to host", "lost connection"]
+	host.returncode = returncode
+	host.stderr = ["ssh: connect to host mock-a port 22: No route to host"] + tool_lines
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"mock-a"}
 
 
-def test_command_exiting_1_after_ssh_connect_words_does_not_mark_the_host(fake_host, monkeypatch, tmp_path):
-	# only a file copy's scp exits 1 for a connect failure, a command's ssh exits 255
-	host = finish_run(fake_host("mock-a", "true"), 1, [], ["ssh: connect to host mock-a port 22: No route to host"])
+@pytest.mark.parametrize("returncode", [1, 12])
+def test_command_exiting_1_after_ssh_connect_words_does_not_mark_the_host(fake_host, monkeypatch, tmp_path, returncode):
+	# only a file copy's scp exits 1 and its rsync 12 for a connect failure, a command's ssh exits 255
+	host = finish_run(fake_host("mock-a", "true"), returncode, [], ["ssh: connect to host mock-a port 22: No route to host"])
+
+	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
+
+
+def test_a_copy_exiting_12_without_ssh_s_connect_line_is_not_unreachable(fake_host, monkeypatch, tmp_path):
+	# rsync could not start on the host (its shell's "not found" is rsync's 12 too): ssh connected
+	host = fake_host("mock-a", "/tmp/", files=["f.txt"])
+	host.returncode = 12
+	host.stderr = ["bash: rsync: command not found", "rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
+		"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [sender=3.1.2]"]
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
 
 
 @pytest.mark.parametrize("returncode, files, stderr, own", [
-	(124, None, ["Resolved name: mock-a", "Running command: ssh -- mock-a sleep 9", "Timeout!"], []),
+	# (-t under --debug: tests/test_ssh_own_lines.py, through the run's own loop)
 	(255, None, ["Resolved name: mock-a", "Running command: ssh -- mock-a true"],
 		["ssh: connect to host mock-a port 22: No route to host"]),
 	(255, None, ["Resolved name: mock-a", "Running command: ssh -- mock-a true",
@@ -656,14 +816,7 @@ def test_debug_lines_do_not_hide_an_unreachable_host(fake_host, monkeypatch, tmp
 	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"mock-a"}
 
 
-def test_debug_lines_do_not_count_as_the_command_printing(fake_host, monkeypatch, tmp_path):
-	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", True)
-	host = finish_run(fake_host("mock-a", "true"), 124, ["Resolved name: mock-a", "Running command: ssh -- mock-a make",
-		"make: warning: jobserver unavailable", "Timeout!"], [])
-
-	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
-
-
+@pytest.mark.parametrize("debug", [False, True])
 @pytest.mark.parametrize("own", [
 	['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"'],
 	# -v's lines
@@ -672,21 +825,65 @@ def test_debug_lines_do_not_count_as_the_command_printing(fake_host, monkeypatch
 	["Warning: remote port forwarding failed for listen port 22"],
 	["X11 forwarding request failed on channel 0"],
 ])
-def test_a_line_ssh_logged_before_a_timeout_counts_as_the_host_s_answer(fake_host, monkeypatch, tmp_path, own):
-	# -t stopped the command: ssh's own lines come after mssh's Timeout! lines now, and count as in 6.54 when ssh logged them
-	# before the timeout (the run says so)
-	timed_out = ["Timeout!", "No output for 5 s, so ssh was stopped: the command may still run on the host."]
+def test_under_t_the_verdict_reads_what_the_run_recorded_at_the_timeout(fake_host, monkeypatch, tmp_path, own, debug):
+	# whatever lines the host's stderr holds after the timeout (ssh's own, logged before or as it was stopped; --debug's), the
+	# verdict reads only whether anything came back before it (the run records it as it stops ssh: tests/test_ssh_own_lines.py)
+	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", debug)
+	before = ["Resolved name: mock-a", "Running command: ssh -- mock-a true"] if debug else []
+	timed_out = before + ["Timeout!", "No output for 5 s, so ssh was stopped: the command may still run on the host."]
 	host = finish_run(fake_host("mock-a", "true"), 124, timed_out, own)
-	host.ssh_logged_before_timeout = True
-	(tmp_path / "before").mkdir()
+	(tmp_path / "answered").mkdir()
 
-	assert _unreachable_after_run(monkeypatch, tmp_path / "before", host, cached=["mock-a"]) == set()
+	assert _unreachable_after_run(monkeypatch, tmp_path / "answered", host, cached=["mock-a"]) == set()
 
-	# logged as ssh was stopped, they do not
 	host = finish_run(fake_host("mock-a", "true"), 124, timed_out, own)
-	(tmp_path / "after").mkdir()
+	host.quiet_until_timeout = True
+	(tmp_path / "quiet").mkdir()
 
-	assert _unreachable_after_run(monkeypatch, tmp_path / "after", host) == {"mock-a"}
+	assert _unreachable_after_run(monkeypatch, tmp_path / "quiet", host) == {"mock-a"}
+	# a copy, as the default output prints it
+	assert multiSSH3._found_unreachable(host.copy()) is True
+
+
+def _not_started(host):
+	host.returncode = 130
+	host.stderr = ["Not started: Ctrl C"]
+	return host
+
+
+@pytest.mark.parametrize("make, kept", [
+	# ssh-copy-id (--copy_id -p runs it in a shell host) failed on its connect error: mssh read none of its ssh's lines
+	(lambda fake_host: finish_run(fake_host("mock-a", "ssh-copy-id mock-a", shell=True), 1,
+		["/usr/bin/ssh-copy-id: ERROR: ssh: connect to host mock-a port 22: Connection timed out"]), True),
+	# one that succeeded shows the host answered
+	(lambda fake_host: finish_run(fake_host("mock-a", "ssh-copy-id mock-a", shell=True), 0), False),
+	# a failed ipmitool run says nothing of the host's ssh
+	(lambda fake_host: finish_run(fake_host("mock-a", "power status", ipmi=True), 1,
+		["Error: Unable to establish IPMI v2 / RMCP+ session"]), True),
+	# an ssh without its log (no file could be made): its lines are not read apart from the command's
+	(lambda fake_host: finish_run(fake_host("mock-a", "true"), 255, ["ssh: connect to host mock-a port 22: Connection timed out"]),
+		True),
+	# a command that never started (Ctrl C while it waited for its turn)
+	(lambda fake_host: _not_started(fake_host("mock-a", "true")), True),
+	# ssh's own lines say it connected (the command failed by itself)
+	(lambda fake_host: finish_run(fake_host("mock-a", "false"), 1, [], []), False),
+	# a copy's lines are ssh's own: one that never started still takes the host off, as in 6.55
+	(lambda fake_host: _not_started(fake_host("mock-a", "/tmp/", files=["f.txt"])), False),
+], ids=["copy-id-failed", "copy-id-ok", "ipmitool-failed", "no-log", "not-started", "own-lines", "copy-not-started"])
+def test_a_run_mssh_cannot_read_leaves_the_host_s_entry_as_it_was(fake_host, monkeypatch, tmp_path, make, kept):
+	host = make(fake_host)
+
+	assert _unreachable_after_run(monkeypatch, tmp_path / "listed", host, cached=["mock-a"]) == ({"mock-a"} if kept else set())
+	# an unlisted host stays unlisted: such a run is not judged
+	host = make(fake_host)
+	assert _unreachable_after_run(monkeypatch, tmp_path / "unlisted", host) == set()
+
+
+def test_a_command_that_exits_124_by_itself_is_not_unreachable(fake_host, monkeypatch, tmp_path):
+	# timeout(1)'s code, from the remote command: mssh did not stop it
+	host = finish_run(fake_host("mock-a", "timeout 5 make"), 124, [], [])
+
+	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
 
 
 def test_ssh_connect_error_splits_only_ssh_own_line():
@@ -720,10 +917,7 @@ def test_with_no_skip_unreachable_a_host_is_skipped_after_an_earlier_command_wit
 	([], ["make: warning: jobserver unavailable", "Timeout!"]),
 ])
 def test_host_that_printed_before_timing_out_is_not_unreachable(fake_host, monkeypatch, tmp_path, stdout, stderr):
-	# it answered, the command was just quiet for longer than -t
-	host = fake_host("mock-a", "true")
-	host.returncode = 124
-	host.stdout = stdout
-	host.stderr = stderr
+	# it answered, the command was just quiet for longer than -t (the run recorded that something came back); ssh logged nothing
+	host = finish_run(fake_host("mock-a", "true"), 124, stderr, [], stdout)
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()

@@ -608,11 +608,11 @@ def test_diag_requests_answer_with_w_records(engine, monkeypatch):
 	assert '\nR ' not in mc.format_response(mc.Response(None), nul=False).decode()
 
 
-def unavailable(engine, *hosts, boot='boot-a', left=300):
-	'''mssh's unavailable_hosts.csv, as a run that failed on hosts writes it.'''
-	expiry = int(mc.time.monotonic()) + left
-	with open(os.path.join(engine.directory, 'unavailable_hosts.csv'), 'w') as f:
-		f.write('#boot_id,{}\n'.format(boot) + ''.join('{},{}\n'.format(host, expiry) for host in hosts))
+def unavailable(engine, *hosts, left=300, written_ago=0):
+	'''mssh's unreachable list, as a run that failed on hosts writes it, written_ago seconds ago with left seconds to go then.'''
+	written = int(mc.time.time()) - written_ago
+	with open(os.path.join(engine.directory, mc.UNAVAILABLE_NAME), 'w') as f:
+		f.write('#written,{}\n'.format(written) + ''.join('{},{}\n'.format(host, written + left) for host in hosts))
 
 
 @pytest.fixture
@@ -658,10 +658,16 @@ def test_with_ipmi_on_by_default_unreachable_hosts_are_not_skipped(skipping):
 	assert warnings(skipping, 'mssh node05 power on')[0][0][2] == 'node05: unreachable in a recent mssh run'
 
 
-@pytest.mark.parametrize('boot, left', [('boot-b', 300), ('boot-a', -5)], ids=['another_boot', 'expired'])
-def test_old_failures_are_forgotten(skipping, boot, left):
-	unavailable(skipping, 'node05', boot=boot, left=left)
+@pytest.mark.parametrize('left, written_ago', [(-5, 0), (300, 400)], ids=['expired', 'ran_out_since'])
+def test_old_failures_are_forgotten(skipping, left, written_ago):
+	unavailable(skipping, 'node05', left=left, written_ago=written_ago)
 	assert warnings(skipping, 'mssh node05 uptime')[0] == []
+
+
+def test_a_clock_set_back_since_the_run_keeps_the_failure_for_its_time_left(skipping):
+	# written 400 s ahead of the clock now (set back since), 300 s to go then: still 300 s to go, as mssh reads it
+	unavailable(skipping, 'node05', left=300, written_ago=-400)
+	assert warnings(skipping, 'mssh node05 uptime')[0] == [('node05', 'unreachable', 'node05: will be skipped — unreachable in a recent mssh run')]
 
 
 def pinged(engine, host, ping, pinged_ago, answered_ago=None):
@@ -870,8 +876,7 @@ def test_warnings_follow_what_mssh_skips(skipping, monkeypatch, tmp_path, line):
 	# mssh itself (run_command_on_hosts, nothing started) decides which hosts it skips for each recorded name
 	monkeypatch.setattr(multiSSH3, '_resolve_dns', lambda hostname: '10.9.9.9')
 	monkeypatch.setattr(multiSSH3, '_env_files', [str(tmp_path / 'none.env')])
-	monkeypatch.setattr(multiSSH3, '_get_boot_id', lambda: 'boot-a')
-	monkeypatch.setattr(multiSSH3, '_unavailable_hosts_file_path', lambda create=True: os.path.join(skipping.directory, 'unavailable_hosts.csv'))
+	monkeypatch.setattr(multiSSH3, '_unavailable_hosts_file_path', lambda create=True: os.path.join(skipping.directory, mc.UNAVAILABLE_NAME))
 	monkeypatch.setenv('dbs', 'postgres@node04,node05')
 	multiSSH3.getIP.cache_clear()
 	# the index as build_index makes it

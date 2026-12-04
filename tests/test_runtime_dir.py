@@ -51,7 +51,7 @@ def test_the_first_usable_place_wins_in_both_modules(places, missing, expected):
 	directory = multiSSH3.runtime_dir()
 	assert directory == str(places[expected])
 	assert mc.cache_dir() == directory
-	assert multiSSH3._unavailable_hosts_file_path() == os.path.join(directory, 'unavailable_hosts.csv')
+	assert multiSSH3._unavailable_hosts_file_path() == os.path.join(directory, 'unavailable_hosts.v2.csv')
 
 
 @posix_only
@@ -84,9 +84,9 @@ def test_reading_goes_where_a_write_goes(places, holding):
 	# a later place's state (an older session's, or this machine's own while a test or a script sets
 	# $XDG_RUNTIME_DIR to a new directory) is not read: the place a write goes to is set up, and read
 	places[holding].mkdir(mode=0o700)
-	(places[holding] / 'unavailable_hosts.csv').write_text('#boot_id,x\n')
+	(places[holding] / 'unavailable_hosts.v2.csv').write_text('#written,0\n')
 
-	assert multiSSH3._unavailable_hosts_file_path() == os.path.join(str(places['xdg']), 'unavailable_hosts.csv')
+	assert multiSSH3._unavailable_hosts_file_path() == os.path.join(str(places['xdg']), 'unavailable_hosts.v2.csv')
 	assert places['xdg'].is_dir() and places['xdg'].stat().st_mode & 0o777 == 0o700
 	# callers written for 6.38 still pass create
 	assert multiSSH3.runtime_dir(create=False) == mc.cache_dir() == str(places['xdg'])

@@ -686,9 +686,9 @@ def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv, fail
 	fail = fail or {}
 	path = tmp_path / "unavailable.csv"
 	left = unreachable if isinstance(unreachable, dict) else dict.fromkeys(unreachable, 300)
-	path.write_text("#boot_id,boot-a\n" + "".join("{},{}\n".format(name, int(multiSSH3.time.monotonic() + seconds))
+	now = multiSSH3.time.time()
+	path.write_text("#written,{}\n".format(int(now)) + "".join("{},{}\n".format(name, int(now + seconds))
 		for name, seconds in left.items()))
-	monkeypatch.setattr(multiSSH3, "_get_boot_id", lambda: "boot-a")
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(path))
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname.split("@")[-1])
@@ -706,6 +706,8 @@ def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv, fail
 			host.output.append(line)
 		else:
 			host.stdout.append("ok")
+			# ssh logged nothing (its log was read)
+			host.ssh_lines = slice(len(host.stderr), len(host.stderr))
 		host.returncode = code
 		if after_run:
 			after_run(host)
@@ -853,10 +855,10 @@ def test_the_skipped_line_leaves_out_only_a_host_that_failed_in_the_run(monkeypa
 
 def _clock_moved_by_the_interval(monkeypatch, interval):
 	'''
-	time.monotonic moves on by interval at each sleep of interval seconds (an -i), without the wait; returns the list whose only
-	item is how far it moved, for a test to move it too.
+	time.monotonic and time.time (the unreachable list's clock) move on by interval at each sleep of interval seconds (an -i),
+	without the wait; returns the list whose only item is how far they moved, for a test to move them too.
 	'''
-	now, real_sleep = multiSSH3.time.monotonic, multiSSH3.time.sleep
+	now, wall, real_sleep = multiSSH3.time.monotonic, multiSSH3.time.time, multiSSH3.time.sleep
 	moved = [0]
 
 	def sleep(seconds):
@@ -866,6 +868,7 @@ def _clock_moved_by_the_interval(monkeypatch, interval):
 			real_sleep(seconds)
 
 	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: now() + moved[0])
+	monkeypatch.setattr(multiSSH3.time, "time", lambda: wall() + moved[0])
 	monkeypatch.setattr(multiSSH3.time, "sleep", sleep)
 	return moved
 
