@@ -19,17 +19,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone needs per-host timeouts from the ssh config.
 - Approved: 2026-10-24, the user chose "Always pass, after -ea (Recommended)".
 
-### A remote command's own ssh turned away before login is run again
+### Without its ssh log, a remote command's own ssh turned away before login is run again
 - Kind: known limitation
-- What the operator sees: a remote command that prints nothing, then runs ssh to another host that sshd's
-  `MaxStartups` turns away before login, is run again, up to 3 times, as if mssh's own connection had been
-  dropped. Only a command that printed nothing on stdout and whose stderr holds only those lines; it harms
-  only if what ran before that ssh cannot run twice.
-- Why: telling the two apart took 55 lines matching the address in ssh's line against the host's addresses
-  and `ssh -G`, and it left OpenSSH 8.0's drops (RHEL 8), which name no address, without a retry. They are
-  retried now.
+- What the operator sees: where ssh runs without its log (no usable runtime directory, or a host's file could not
+  be made), a remote command that prints nothing, then runs ssh to another host that sshd's `MaxStartups` turns
+  away before login, is run again, up to 3 times, as if mssh's own connection had been dropped. Only a command
+  that printed nothing on stdout and whose stderr holds only those lines; it harms only if what ran before that
+  ssh cannot run twice. With the log (6.56), the drop is read from ssh's own lines and such a command runs once.
+- Why: there ssh's lines and the command's share stderr, and not retrying would leave a real drop at a bastion
+  failing. (Telling the two apart by the address in ssh's line took 55 lines and left OpenSSH 8.0's drops, which
+  name no address, without a retry.)
 - Revisit when: someone hits it.
 - Approved: 2026-10-24, the user chose "Drop the check (Recommended)".
+- Narrowed: 2026-12-04 (6.56), to runs without ssh's log: a smaller form of what was approved, taken with the 6.56 plan.
 
 ### A gather retried with scp puts a directory named without a slash one level up
 - Kind: known limitation
@@ -154,57 +156,22 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
-### The login drop's retry reads a remote command's lines with ssh's own
-- Kind: deferred (6.56)
-- What the operator sees: as in "A remote command's own ssh turned away before login is run again" above. Since 6.55 ssh writes
-  its own lines to a file of mssh's (`ssh -E`), but the retry still reads them together with the remote command's, as in 6.54.
-  So does the note that ssh could not ask for a password (`_note_unasked_passwords`): it finds ssh's `Permission denied` line
-  by the host's name in it, among the remote command's lines too.
-- Why: 6.55 moved the unreachable list to ssh's own lines; the retry's rule and the note's were left as they were, so they
-  behave as before.
-- Revisit when: 6.56: count a drop only from ssh's own lines, and a ProxyJump child's lines on stderr only where ssh's own say
-  the host never spoke; then close that known limitation. The note will read ssh's own lines too, without the host's name.
+### Under `-t`, a warning ssh logs while it reads its config keeps a down host off the unreachable list
+- Kind: deferred (6.57)
+- What the operator sees: with `-t` shorter than ssh's connect timeout, a host that does not answer is not put on the unreachable
+  list when ssh logged a warning while reading its config (`FILE line N: Unsupported option "..."`, common on EL7 with a config
+  written for newer OpenSSH): every run waits it out until `-t` stops it. As in 6.55; README counts "a warning" as an answer.
+- Why: under `-t` a line ssh logged before the stop is the host's answer, as 6.54 read ssh's lines on stderr; ssh writes a
+  config warning before it connects.
+- Revisit when: 6.57: ssh's own lines of that form (`FILE line N: `, written while it reads its config) do not count.
 
-### A failed `--copy_id` takes its host off the unreachable list
-- Kind: deferred (6.56)
-- What the operator sees: `--copy_id -p` (ssh-copy-id under sshpass) to a host that does not answer fails, and the host is not
-  put on the unreachable list; one already on it is taken off, so the next command waits out its connect timeout (30 s by
-  default) again. As in 6.54.
-- Why: the rule reads ssh's own lines, from the file `-E` gives ssh; `--copy_id -p` runs ssh-copy-id through a shell under
-  sshpass with no such file, so nothing is read and the host is not found unreachable; the list is written from every host of
-  the run, and one not found unreachable is taken off it.
-- Revisit when: 6.56: a `--copy_id` run leaves the list as it is.
-
-### On EL7, an rsync copy that mssh does not retry with scp can go unlisted when its connect fails
-- Kind: deferred (6.56)
-- What the operator sees: on EL7 (rsync 3.1.2), a file copy whose connect times out can exit 12, not 255 (newer rsync exits 255). mssh retries such a copy
-  with scp, whose failure lists the host; where mssh does not retry it (`Not trying scp`: a push whose `dir/` entries add up to
-  more than 1 MiB of names, or a gather with a trailing-slash source and several sources or a local target that exists), rsync's
-  12 stands and the host is not put on the unreachable list, so the next run waits it out again. As in 6.54.
-- Why: the rule reads a connect failure at exit 255, or 1 for a copy's scp; rsync's 12 is its own code for a protocol stream
-  that ended, whatever ended it.
-- Revisit when: 6.56: an rsync exit 12 with ssh's connect line and no bytes received counts as the connect failure.
-
-### Under `-t`, ssh's warning about a missing identity file keeps a down host off the unreachable list
-- Kind: deferred (6.56)
-- What the operator sees: with an identity file that does not exist given as `-i` (`-ea '-i ~/.ssh/missing'`, or mssh's own `-k`
-  naming it), a host that does not answer before `-t` stops its command is not put on the unreachable list, and the next run
-  waits it out again. As in 6.54. A missing `IdentityFile` in the ssh config prints nothing and is not affected.
-- Why: for `-i` ssh prints `Warning: Identity file ... not accessible` to stderr while it reads its options, before mssh's `Timeout!`,
-  and the `-t` rule reads `Timeout!` only as the first line of the host's stderr.
-- Revisit when: 6.56: the rule reads `Timeout!` among mssh's own lines, not as stderr's first.
-
-### On Python 3.7 to 3.9 on macOS, the unreachable list does not carry over between runs
-- Kind: deferred (6.56)
-- What the operator sees: run with Python 3.7 to 3.9 on macOS (Apple's own `python3`, 3.9.6, among them), a host that does not
-  answer is listed, but the next run tries it again, waits out its timeout and counts it toward the exit code, as if the list
-  were empty. Python 3.10 and later on a Mac, and Linux, carry the list over. 6.54 does the same.
-- Why: the list stores each expiry in `time.monotonic()` seconds, and CPython 3.7 to 3.9 on macOS count that clock from the
-  process's start (Apple's 3.9.6 gave 0.004 to 0.011 in four runs; CPython's `pytime.c` subtracts the process's first reading
-  there in 3.7 to 3.9, not in 3.6 or 3.10). So the next run reads the expiry as further away than
-  `unavailable_host_expiry` and drops the file as stale: macOS has no boot id to compare, and that bound is the only check.
-- Revisit when: 6.56: store the expiry on the wall clock (`time.time()`), keeping the bound that drops an entry further away
-  than `unavailable_host_expiry`, which may also remove the boot id the file records.
+### A file copy to a host that does not answer waits out the connect timeout twice
+- Kind: deferred (6.57)
+- What the operator sees: a file copy to a host that does not answer waits out ssh's connect timeout (30 s by default) twice on
+  the run that lists it, rsync's ssh and then scp's (README: "A file copy takes twice as long").
+- Why: mssh retries a failed rsync with scp for an rsync that could not run on the host; it does so also when rsync's ssh could
+  not connect, where scp's ssh fails the same way.
+- Revisit when: 6.57: no scp retry when ssh's own lines say it could not connect (`_ssh_connect_failure`).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
