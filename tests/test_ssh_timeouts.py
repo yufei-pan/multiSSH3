@@ -217,10 +217,11 @@ def _unreachable_after(monkeypatch, tmp_path, host):
 
 
 def test_a_host_whose_sshd_never_answered_is_unreachable(fake_host, monkeypatch, tmp_path):
-	# ConnectTimeout: the host took the connection but sshd never said a word
+	# ConnectTimeout: the host took the connection but sshd never said a word (ssh's own lines, from its log)
 	host = fake_host("mock-a", "true", ip="10.0.0.5")
 	host.returncode = 255
 	host.stderr = ["Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out"]
+	host.ssh_lines = slice(0, 2)
 
 	assert _unreachable_after(monkeypatch, tmp_path, host) == {"mock-a"}
 
@@ -231,5 +232,7 @@ def test_a_host_that_stopped_answering_during_its_command_is_not_unreachable(fak
 	host.returncode = 255
 	host.stderr = ["Warning: Permanently added 'mock-a' (ED25519) to the list of known hosts.",
 		"Timeout, server mock-a not responding."]
+	# ssh's own lines, from its log
+	host.ssh_lines = slice(0, 2)
 
 	assert _unreachable_after(monkeypatch, tmp_path, host) == set()

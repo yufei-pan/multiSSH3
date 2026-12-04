@@ -18,6 +18,8 @@ def test_entries_name_real_options():
 def ipmi_definitions(monkeypatch):
 	'''process_args with each call starting from the same DEFAULT_IPMI_DEFINITIONS.'''
 	saved = [dict(definition) for definition in multiSSH3.DEFAULT_IPMI_DEFINITIONS]
+	# each build of a new host gets a file of its own for ssh's lines (ssh -E): the builds compared here would differ by its name
+	monkeypatch.setattr(multiSSH3, '_ssh_log_file', lambda host: None)
 
 	def processed(argv):
 		monkeypatch.setattr(multiSSH3, 'DEFAULT_IPMI_DEFINITIONS', [dict(definition) for definition in saved])

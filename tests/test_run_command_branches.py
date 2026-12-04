@@ -908,7 +908,8 @@ def test_run_command_waits_for_running_commands_when_out_of_processes(fake_host,
 	multiSSH3.run_command(host, sem, timeout=5, retry_limit=1)
 
 	assert host.returncode == 0
-	running = "Running command: " + " ".join(multiSSH3._build_command(fake_host("mock-a", "true"), None, ...).argv)
+	# the host's own command line: its file for ssh's lines (ssh -E) is kept across its builds
+	running = "Running command: " + " ".join(multiSSH3._build_command(host, None, ...).argv)
 	assert host.output == [running, "Warning: Too many processes or threads. retrying...", running,
 		"Command finished with return code 0"]
 

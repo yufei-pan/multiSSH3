@@ -4,4 +4,4 @@
 include README.md
 include LICENSE
 include pytest.ini
-recursive-include tests *.py *.json *.sh Dockerfile.*
+recursive-include tests *.py *.json *.txt *.sh Dockerfile.*

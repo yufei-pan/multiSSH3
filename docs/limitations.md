@@ -140,22 +140,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-10-28, the user chose "10 ms redraw (Recommended)".
 
-### A remote command's own ssh to the host's own name, after a line on stderr, puts the host on the unreachable list
-- Kind: known limitation
-- What the operator sees: `mssh root@node 'echo starting >&2; ssh node uptime'`, where the name `node` times out from inside
-  node, puts node on the unreachable list: later runs skip it for `-uhe` seconds (600 by default). 6.52 and 6.51 did not. The
-  one-line shape (`mssh node 'ssh node uptime'`) and one that printed on stdout first put node on the list in 6.52 too, and in 6.51 with
-  Linux's reasons (6.51 did not read macOS's).
-  It needs the remote ssh to name the very name or address mssh connected to, fail with a reason that means nothing answered, and
-  end the command with 255. Since 6.54 a banner timeout naming that address (`Connection timed out during banner exchange`, then
-  `Connection to ADDRESS port PORT timed out`, as OpenSSH 9.9 and 10.0 print it) does the same. `-a, --no_skip_unreachable` tries
-  listed hosts.
-- Why: ssh prints its warnings before its connect error (an `Unsupported option` in the ssh config, an identity file it cannot
-  read), and since 6.53 they no longer keep a host that could not be reached off the list; mssh cannot tell such warnings from a
-  remote command's own lines on stderr.
-- Revisit when: someone hits it.
-- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
-
 ### A dual-stack host that is down is waited out on every run
 - Kind: known limitation
 - What the operator sees: a name with an IPv4 address that does not answer and an IPv6 address this machine has no route to
@@ -170,38 +154,66 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
-### After a warning, a host behind a ProxyJump that does not answer or that the jump host cannot reach stays off the unreachable list
-- Kind: deferred (6.55)
-- What the operator sees: with one of ssh's warnings first (an `Unsupported option` in the ssh config, an identity file it cannot
-  read), a host behind a ProxyJump that does not answer (`Connection timed out during banner exchange`, then `Connection to UNKNOWN
-  port 65535 timed out`) or that the jump host cannot reach (`channel 0: open failed: connect failed: No route to host`) is not put
-  on the unreachable list, and every run tries it again (one that does not answer waits out ConnectTimeout, 30 s by default).
-  Without the warning it is listed.
-- Why: through a ProxyJump these lines name no host, and a remote command's own ssh through one prints the same, so they count
-  only as the first line on stderr: after another line nothing tells whose they are.
-- Revisit when: 6.55's design check of reading ssh's own lines apart from the remote command's.
+### The login drop's retry reads a remote command's lines with ssh's own
+- Kind: deferred (6.56)
+- What the operator sees: as in "A remote command's own ssh turned away before login is run again" above. Since 6.55 ssh writes
+  its own lines to a file of mssh's (`ssh -E`), but the retry still reads them together with the remote command's, as in 6.54.
+  So does the note that ssh could not ask for a password (`_note_unasked_passwords`): it finds ssh's `Permission denied` line
+  by the host's name in it, among the remote command's lines too.
+- Why: 6.55 moved the unreachable list to ssh's own lines; the retry's rule and the note's were left as they were, so they
+  behave as before.
+- Revisit when: 6.56: count a drop only from ssh's own lines, and a ProxyJump child's lines on stderr only where ssh's own say
+  the host never spoke; then close that known limitation. The note will read ssh's own lines too, without the host's name.
 
-### With OpenSSH 7.4 (EL7), a host whose sshd hangs is waited out on every run
-- Kind: deferred (6.55)
-- What the operator sees: with OpenSSH 7.4 as mssh's ssh, a host that takes the connection but whose sshd never answers fails
-  with `Connection timed out during banner exchange`, naming no address; through a ProxyJump, so does a host that does not answer
-  at all. That does not put it on the unreachable list, so every run tries it and waits out ConnectTimeout (30 s by default), as
-  since 6.32. Without a ProxyJump, OpenSSH 8.0 (its connect line), 9.9 and 10.0 (the address on the next line) name the host, and
-  it is listed.
-- Why: the line names no host, and a remote command's own 7.4 ssh to a hung host prints it the same, even as the first line
-  (`mssh nodes 'ssh storage df'`): listing it would skip every node that ran such a command for `-uhe` seconds, with exit 0.
-- Revisit when: 6.55's design check of reading ssh's own lines apart from the remote command's.
+### A failed `--copy_id` takes its host off the unreachable list
+- Kind: deferred (6.56)
+- What the operator sees: `--copy_id -p` (ssh-copy-id under sshpass) to a host that does not answer fails, and the host is not
+  put on the unreachable list; one already on it is taken off, so the next command waits out its connect timeout (30 s by
+  default) again. As in 6.54.
+- Why: the rule reads ssh's own lines, from the file `-E` gives ssh; `--copy_id -p` runs ssh-copy-id through a shell under
+  sshpass with no such file, so nothing is read and the host is not found unreachable; the list is written from every host of
+  the run, and one not found unreachable is taken off it.
+- Revisit when: 6.56: a `--copy_id` run leaves the list as it is.
 
-### A remote command's own ssh through a ProxyJump that fails first on stderr puts the host on the unreachable list
-- Kind: deferred (6.55)
-- What the operator sees: `mssh node 'ssh -J jump far true'`, where the jump host cannot reach `far` (`channel 0: open failed:
-  connect failed: No route to host`) or `far` does not answer through it (`Connection timed out during banner exchange`, then
-  `Connection to UNKNOWN port 65535 timed out`), puts node on the unreachable list when that is the first line on stderr: later
-  runs skip it for `-uhe` seconds (600 by default), and their exit code does not count it. `-a, --no_skip_unreachable` tries
-  listed hosts. As in earlier versions. After another line on stderr the host is not listed.
-- Why: through a ProxyJump ssh names no host, and mssh's own ssh to a host behind one that cannot be reached prints the same
-  lines; as the first line they count, so that such a host is listed.
-- Revisit when: 6.55's design check of reading ssh's own lines apart from the remote command's.
+### On EL7, an rsync copy that mssh does not retry with scp can go unlisted when its connect fails
+- Kind: deferred (6.56)
+- What the operator sees: on EL7 (rsync 3.1.2), a file copy whose connect times out can exit 12, not 255 (newer rsync exits 255). mssh retries such a copy
+  with scp, whose failure lists the host; where mssh does not retry it (`Not trying scp`: a push whose `dir/` entries add up to
+  more than 1 MiB of names, or a gather with a trailing-slash source and several sources or a local target that exists), rsync's
+  12 stands and the host is not put on the unreachable list, so the next run waits it out again. As in 6.54.
+- Why: the rule reads a connect failure at exit 255, or 1 for a copy's scp; rsync's 12 is its own code for a protocol stream
+  that ended, whatever ended it.
+- Revisit when: 6.56: an rsync exit 12 with ssh's connect line and no bytes received counts as the connect failure.
+
+### Under `-t`, ssh's warning about a missing identity file keeps a down host off the unreachable list
+- Kind: deferred (6.56)
+- What the operator sees: with an identity file that does not exist given as `-i` (`-ea '-i ~/.ssh/missing'`, or mssh's own `-k`
+  naming it), a host that does not answer before `-t` stops its command is not put on the unreachable list, and the next run
+  waits it out again. As in 6.54. A missing `IdentityFile` in the ssh config prints nothing and is not affected.
+- Why: for `-i` ssh prints `Warning: Identity file ... not accessible` to stderr while it reads its options, before mssh's `Timeout!`,
+  and the `-t` rule reads `Timeout!` only as the first line of the host's stderr.
+- Revisit when: 6.56: the rule reads `Timeout!` among mssh's own lines, not as stderr's first.
+
+### On Python 3.7 to 3.9 on macOS, the unreachable list does not carry over between runs
+- Kind: deferred (6.56)
+- What the operator sees: run with Python 3.7 to 3.9 on macOS (Apple's own `python3`, 3.9.6, among them), a host that does not
+  answer is listed, but the next run tries it again, waits out its timeout and counts it toward the exit code, as if the list
+  were empty. Python 3.10 and later on a Mac, and Linux, carry the list over. 6.54 does the same.
+- Why: the list stores each expiry in `time.monotonic()` seconds, and CPython 3.7 to 3.9 on macOS count that clock from the
+  process's start (Apple's 3.9.6 gave 0.004 to 0.011 in four runs; CPython's `pytime.c` subtracts the process's first reading
+  there in 3.7 to 3.9, not in 3.6 or 3.10). So the next run reads the expiry as further away than
+  `unavailable_host_expiry` and drops the file as stale: macOS has no boot id to compare, and that bound is the only check.
+- Revisit when: 6.56: store the expiry on the wall clock (`time.time()`), keeping the bound that drops an entry further away
+  than `unavailable_host_expiry`, which may also remove the boot id the file records.
+
+### On Windows, a killed mssh leaves its folder of ssh's logs
+- Kind: open: proposed as a known limitation, waiting for the user's answer
+- What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in
+  mssh's runtime directory, a few bytes per host it was running unless `-v`, and later runs do not remove it. A normal exit and
+  Ctrl-C should remove it; neither, nor `ssh -E` itself, is tested on Windows.
+- Why: Python has no `fcntl` there, so the folder has no lock that tells a running mssh's folder from a killed one's. Windows
+  refuses to delete a file another process holds open, which could serve, untested without a Windows host.
+- Revisit when: a Windows operator reports it.
 
 ## Autocomplete
 
