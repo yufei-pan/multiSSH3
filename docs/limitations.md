@@ -170,16 +170,27 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: `--copy_id -p` (ssh-copy-id under sshpass) to a host that does not answer fails, and the host is not
   put on the unreachable list; one already on it is taken off, so the next command waits out its connect timeout (30 s by
   default) again. As in 6.54.
-- Why: ssh-copy-id exits 1 after ssh's connect error, and mssh does not judge its runs; the list is written from every host of
-  the run, and one not found unreachable is taken off it.
-- Revisit when: 6.56: a host whose run is not judged leaves the list as it is.
+- Why: the rule reads ssh's own lines at exit 255 (or a copy's scp at 1); ssh-copy-id exits 1, and its connect line starts with
+  its own name (`/usr/bin/ssh-copy-id: ERROR: ssh: connect to host ...`), so the host is not found unreachable; the list is
+  written from every host of the run, and one not found unreachable is taken off it.
+- Revisit when: 6.56: a `--copy_id` run leaves the list as it is.
+
+### An rsync copy that mssh does not retry with scp is not listed when its connect fails
+- Kind: deferred (6.56)
+- What the operator sees: on EL7 (rsync 3.1.2), a file copy whose connect times out exits 12, not 255. mssh retries such a copy
+  with scp, whose failure lists the host; where mssh does not retry it (`Not trying scp`: a push whose `dir/` entries add up to
+  more than 1 MiB of names, or a gather with a trailing-slash source and several sources or a local target that exists), rsync's
+  12 stands and the host is not put on the unreachable list, so the next run waits it out again. As in 6.54.
+- Why: the rule reads a connect failure at exit 255, or 1 for a copy's scp; rsync's 12 is its own code for a protocol stream
+  that ended, whatever ended it.
+- Revisit when: 6.56: an rsync exit 12 with ssh's connect line and no bytes received counts as the connect failure.
 
 ### Under `-t`, ssh's warning about a missing identity file keeps a down host off the unreachable list
 - Kind: deferred (6.56)
-- What the operator sees: with an identity file that does not exist (`-ea '-i ~/.ssh/missing'`, or an `IdentityFile` in the ssh
-  config), a host that does not answer before `-t` stops its command is not put on the unreachable list, and the next run waits
-  it out again. As in 6.54.
-- Why: ssh prints `Warning: Identity file ... not accessible` to stderr while it reads its options, before mssh's `Timeout!`,
+- What the operator sees: with an identity file that does not exist given as `-i` (`-ea '-i ~/.ssh/missing'`, or mssh's own `-k`
+  naming it), a host that does not answer before `-t` stops its command is not put on the unreachable list, and the next run
+  waits it out again. As in 6.54. A missing `IdentityFile` in the ssh config prints nothing and is not affected.
+- Why: for `-i` ssh prints `Warning: Identity file ... not accessible` to stderr while it reads its options, before mssh's `Timeout!`,
   and the `-t` rule reads `Timeout!` only as the first line of the host's stderr.
 - Revisit when: 6.56: the rule reads `Timeout!` among mssh's own lines, not as stderr's first.
 
