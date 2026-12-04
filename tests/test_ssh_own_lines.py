@@ -407,7 +407,7 @@ def test_a_tilde_is_the_passwd_entry_s_home_as_ssh_expands_it(tmp_path, monkeypa
 	([MISSING_KEY.decode().strip(), "scp: /x: No such file or directory", MISSING_KEY.decode().strip()], None,
 		["scp: /x: No such file or directory"]),
 ])
-def test_ssh_s_identity_warnings_are_skipped_only_first_and_by_count(lines, count, kept):
+def test_ssh_s_identity_warnings_are_skipped_first_by_count_or_all_for_a_copy(lines, count, kept):
 	assert multiSSH3._after_identity_warnings(lines, count) == kept
 
 
@@ -417,7 +417,7 @@ def test_ssh_s_identity_warnings_are_skipped_only_first_and_by_count(lines, coun
 	(dict(command="uptime", identity_file="/nonexistent/k", extraargs="-i /nonexistent/i"), None, 2),
 	(dict(command="uptime", identity_file="/nonexistent/k"), "pw", 1),
 	(dict(command="uptime"), None, 0),
-	# a copy: None, every warning first is ssh's (legacy scp prints one per remote source it pulls), with or without an -i
+	# a copy: None, every such warning is a local ssh's (legacy scp prints one per remote source it pulls), with or without an -i
 	(dict(command="/dest/", files=["/src/a"], scp=True, identity_file="/nonexistent/k", extraargs="-i /nonexistent/i"), None, None),
 	(dict(command="/dest/", files=["/src/a"], identity_file="/nonexistent/k", extraargs="-i /nonexistent/i"), None, None),
 	(dict(command="/dest/", files=["/src/a"], extraargs="-i/nonexistent/i"), None, None),
