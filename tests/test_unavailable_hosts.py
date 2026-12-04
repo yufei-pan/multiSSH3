@@ -664,12 +664,29 @@ def test_debug_lines_do_not_count_as_the_command_printing(fake_host, monkeypatch
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
 
 
-def test_a_config_warning_logged_after_a_timeout_does_not_count_as_the_host_s_answer(fake_host, monkeypatch, tmp_path):
-	# -t stopped a host that sent nothing: ssh's own warning comes after mssh's Timeout! lines now (6.54 took it for an answer)
-	host = finish_run(fake_host("mock-a", "true"), 124, ["Timeout!", "No output for 5 s, so ssh was stopped: the command may still run on the host."],
-		['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"'])
+@pytest.mark.parametrize("own", [
+	['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"'],
+	# -v's lines
+	["OpenSSH_10.0p2 Debian-7, OpenSSL 3.5.1 1 Jul 2025", "debug1: Reading configuration data /etc/ssh/ssh_config"],
+	# after login: a forward the host refused, an X11 request it turned down
+	["Warning: remote port forwarding failed for listen port 22"],
+	["X11 forwarding request failed on channel 0"],
+])
+def test_a_line_ssh_logged_before_a_timeout_counts_as_the_host_s_answer(fake_host, monkeypatch, tmp_path, own):
+	# -t stopped the command: ssh's own lines come after mssh's Timeout! lines now, and count as in 6.54 when ssh logged them
+	# before the timeout (the run says so)
+	timed_out = ["Timeout!", "No output for 5 s, so ssh was stopped: the command may still run on the host."]
+	host = finish_run(fake_host("mock-a", "true"), 124, timed_out, own)
+	host.ssh_logged_before_timeout = True
+	(tmp_path / "before").mkdir()
 
-	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"mock-a"}
+	assert _unreachable_after_run(monkeypatch, tmp_path / "before", host, cached=["mock-a"]) == set()
+
+	# logged as ssh was stopped, they do not
+	host = finish_run(fake_host("mock-a", "true"), 124, timed_out, own)
+	(tmp_path / "after").mkdir()
+
+	assert _unreachable_after_run(monkeypatch, tmp_path / "after", host) == {"mock-a"}
 
 
 def test_ssh_connect_error_splits_only_ssh_own_line():

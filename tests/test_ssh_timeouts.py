@@ -232,5 +232,7 @@ def test_a_host_that_stopped_answering_during_its_command_is_not_unreachable(fak
 	host.returncode = 255
 	host.stderr = ["Warning: Permanently added 'mock-a' (ED25519) to the list of known hosts.",
 		"Timeout, server mock-a not responding."]
+	# ssh's own lines, from its log
+	host.ssh_lines = slice(0, 2)
 
 	assert _unreachable_after(monkeypatch, tmp_path, host) == set()

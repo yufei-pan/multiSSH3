@@ -220,7 +220,7 @@
 --- [cmd,list] the jump host does not answer, ssh's defaults (mssh's ConnectTimeout ends first): ssh -E /home/matrix/elog -o ConnectTimeout=3 -J root@192.0.2.2 root@node10 true
   -E log | Connection timed out during banner exchange
   exit 255
---- [cmd,no] the jump host has no route (the child names the jump host; as 6.54): ssh -E /home/matrix/elog -o ConnectTimeout=20 -J root@farnr root@node10 true
+--- [cmd,list] the jump host has no route (the ProxyJump child names the jump host): ssh -E /home/matrix/elog -o ConnectTimeout=20 -J root@farnr root@node10 true
   stderr | ssh: connect to host farnr port 22: No route to host
   -E log | ssh_exchange_identification: Connection closed by remote host
   exit 255

@@ -158,15 +158,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (6.56)
 - What the operator sees: as in "A remote command's own ssh turned away before login is run again" above. Since 6.55 ssh writes
   its own lines to a file of mssh's (`ssh -E`), but the retry still reads them together with the remote command's, as in 6.54.
-- Why: 6.55 moved the unreachable list to ssh's own lines; the retry's rule was left as it was, so it behaves as before.
+  So does the note that ssh could not ask for a password (`_note_unasked_passwords`): it finds ssh's `Permission denied` line
+  by the host's name in it, among the remote command's lines too.
+- Why: 6.55 moved the unreachable list to ssh's own lines; the retry's rule and the note's were left as they were, so they
+  behave as before.
 - Revisit when: 6.56: count a drop only from ssh's own lines, and a ProxyJump child's lines on stderr only where ssh's own say
-  the host never spoke; then close that known limitation.
+  the host never spoke; then close that known limitation. The note reads ssh's own lines too, without the host's name.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: open: proposed as a known limitation, waiting for the user's answer
 - What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in
-  mssh's runtime directory, a few bytes per host it was running, and later runs do not remove it. A normal exit and Ctrl-C
-  remove it.
+  mssh's runtime directory, a few bytes a host it was running unless `-v`, and later runs do not remove it. A normal exit and
+  Ctrl-C should remove it; neither, nor `ssh -E` itself, is tested on Windows.
 - Why: Python has no `fcntl` there, so the folder has no lock that tells a running mssh's folder from a killed one's. Windows
   refuses to delete a file another process holds open, which could serve, untested without a Windows host.
 - Revisit when: a Windows operator reports it.

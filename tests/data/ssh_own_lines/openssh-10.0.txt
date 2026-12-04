@@ -228,7 +228,7 @@
   -E log | Connection timed out during banner exchange
   -E log | Connection to UNKNOWN port 65535 timed out
   exit 255
---- [cmd,no] the jump host has no route (the child names the jump host; as 6.54): ssh -E /nonexistent/elog -o ConnectTimeout=20 -J root@farnr root@node10 true
+--- [cmd,list] the jump host has no route (the ProxyJump child names the jump host): ssh -E /nonexistent/elog -o ConnectTimeout=20 -J root@farnr root@node10 true
   stderr | ssh: connect to host farnr port 22: No route to host
   -E log | Connection closed by UNKNOWN port 65535
   exit 255

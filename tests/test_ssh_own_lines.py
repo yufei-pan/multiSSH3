@@ -64,10 +64,6 @@ SHAPES = [(client, number, shape) for client in CLIENTS for number, shape in enu
 
 def _as_6_54(shape):
 	"""Why a shape the design check wants listed is not, as in 6.54; None for the others."""
-	if shape["kind"] == "cmd" and shape["label"] == "the jump host is down (its connect times out)":
-		# only with a ConnectTimeout for the jump host in the ssh config: with ssh's defaults mssh's own ends first, and the
-		# banner timeout lists the host
-		return "the ProxyJump child's connect line names the jump host, and is the child's"
 	if shape["command"].startswith("ssh-copy-id"):
 		return "mssh does not judge ssh-copy-id, which prefixes ssh's line and exits 1"
 	if shape["kind"] == "copy" and shape["exit"] == 12:
@@ -113,8 +109,10 @@ def _finished(fake_host, client, shape):
 
 
 def test_every_client_s_shapes_are_read():
-	# the design check's 45 shapes on each client, its 3 more on 7.4, 8.0 and 10.0, a host with a login banner, a name with two
-	# addresses, and the copies through a failing jump host
+	# the design check's 45 shapes on every client; its 3 more on 7.4, 8.0 and 10.0 (a jump host that does not answer under ssh's
+	# defaults, a host that stops answering, a jump host with no route); a name with two addresses and its -v run on 7.4, 9.2 and
+	# 10.0; and on 7.4 and 10.0 a host with a login banner and 6 shapes through a failing jump host (5 copies, 1 command).
+	# 7.4 and 10.0: 45 + 3 + 2 + 1 + 6; 8.0: 45 + 3; 9.2: 45 + 2
 	assert {client: len(_shapes(client)) for client in CLIENTS} == {"7.4": 57, "8.0": 48, "9.2": 47, "10.0": 57}
 
 
@@ -153,13 +151,22 @@ def test_the_same_lines_on_stderr_and_as_ssh_s_own_get_two_answers(fake_host):
 
 @pytest.mark.parametrize("reason, listed", [("No route to host", True), ("Connection timed out", True), ("Host is down", True),
 	("Operation timed out", True), ("Connection refused", False), ("Network is unreachable", False)])
-def test_a_jump_line_counts_by_its_reason_once_ssh_says_the_host_never_spoke(fake_host, reason, listed):
-	stderr = ["channel 0: open failed: connect failed: " + reason, "stdio forwarding failed"]
+@pytest.mark.parametrize("jump_line", [
+	# the jump host could not reach the host
+	["channel 0: open failed: connect failed: {}", "stdio forwarding failed"],
+	# the ProxyJump child could not reach the jump host (it names the jump host)
+	["ssh: connect to host jump port 22: {}"],
+], ids=["jump-to-host", "child-to-jump"])
+def test_a_jump_line_counts_by_its_reason_once_ssh_says_the_host_never_spoke(fake_host, reason, listed, jump_line):
+	stderr = [line.format(reason) for line in jump_line]
 	for never_spoke in ("ssh_exchange_identification: Connection closed by remote host",
 			"kex_exchange_identification: Connection closed by remote host", "Connection closed by UNKNOWN port 65535"):
 		assert multiSSH3._found_unreachable(finish_run(fake_host("far", "true"), 255, stderr, [never_spoke])) is listed
 	# without a line of ssh's own saying so, a remote command may have printed it
 	assert multiSSH3._found_unreachable(finish_run(fake_host("far", "true"), 255, stderr, [])) is False
+	# nor does a command's own ssh through a jump host, which leaves the same lines on stderr
+	assert multiSSH3._found_unreachable(finish_run(fake_host("node10", "ssh -J jump far true"), 255,
+		stderr + ["Connection closed by UNKNOWN port 65535"], [])) is False
 
 
 def test_without_ssh_s_own_lines_nothing_counts(fake_host):
@@ -179,15 +186,26 @@ def test_the_verdict_asks_no_ssh_config(fake_host, monkeypatch):
 	assert multiSSH3._found_unreachable(host) is True
 
 
-def test_copies_through_a_jump_host_that_refuses_get_the_summary(fake_host, monkeypatch):
-	# scp's stderr is read whole, as ssh's own: the jump host's refusal is summarized for the target, and not listed
+@pytest.mark.parametrize("reason, listed", [("Connection refused", False), ("Connection timed out", True), ("No route to host", True)])
+def test_a_copy_through_a_jump_host_shows_the_jump_host_s_line_as_printed(fake_host, monkeypatch, reason, listed):
+	# scp's stderr is read whole, as ssh's own, and the connect line is the jump host's (ssh says the host never spoke): shown
+	# as printed it names the jump host, where the summary read as the target refusing or timing out (OpenSSH 7.4's and 10.0's
+	# lines). Listed as a direct connection's would be
 	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
 	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda: (120, 30))
-	stderr = ["ssh: connect to host node10 port 2223: Connection refused", "Connection closed by UNKNOWN port 65535", "scp: Connection closed"]
-	host = finish_run(fake_host("node7", "/tmp/x", files=["f.txt"]), 255, stderr)
+	for never_spoke in ("ssh_exchange_identification: Connection closed by remote host", "Connection closed by UNKNOWN port 65535"):
+		stderr = ["ssh: connect to host node10 port 2223: " + reason, never_spoke, "scp: Connection closed"]
+		host = finish_run(fake_host("node7", "/tmp/x", files=["f.txt"]), 255, stderr)
 
-	assert multiSSH3._found_unreachable(host) is False
-	assert multiSSH3._displayed_stderr(host)[0] == "SSH not reachable! (port 2223: Connection refused)"
+		assert multiSSH3._found_unreachable(host) is listed
+		assert multiSSH3._displayed_stderr(host) == stderr
+
+
+def test_a_direct_copy_s_connect_line_gets_the_summary(fake_host):
+	stderr = ["ssh: connect to host node7 port 22: Connection refused", "lost connection"]
+	host = finish_run(fake_host("node7", "/tmp/x", files=["f.txt"]), 1, stderr)
+
+	assert multiSSH3._displayed_stderr(host) == ["SSH not reachable! (port 22: Connection refused)", "lost connection"]
 
 
 def test_copies_keep_the_slice_where_ssh_s_lines_are(fake_host):
@@ -235,6 +253,18 @@ def test_ssh_writes_its_own_lines_to_a_file_of_the_host_s(fake_host, bins):
 	# an -E of the operator's comes after mssh's, and ssh takes the last one
 	assert argv.index("/tmp/operator.log") > argv.index(host.ssh_log)
 	assert argv[-3:] == ["--", "node1", "uptime"]
+
+
+@pytest.mark.parametrize("extraargs, logged", [
+	# ssh refuses -y (log to syslog) beside -E ("Can't specify both -y and -E", OpenSSH 7.4 to 10.0): mssh passes none
+	("-y", False), ("-vy", False), ("-p 2222 -Cy", False), (["-o", "ConnectTimeout=5", "-y"], False),
+	# a y that is an option's value is no -y
+	("-l y", True), ("-ly", True), ("-o y", True), ("-p 2222", True),
+])
+def test_an_y_in_extraargs_gets_no_file(fake_host, bins, extraargs, logged):
+	host, argv = _argv(fake_host, "uptime", extraargs=extraargs)
+
+	assert ("-E" in argv) is logged and (host.ssh_log is not None) is logged and (argv.ssh_log is not None) is logged
 
 
 def test_under_sshpass_and_for_ssh_ipmitool(fake_host, bins):
@@ -316,6 +346,52 @@ def test_without_a_file_ssh_runs_without_E(fake_host, bins, monkeypatch, failure
 	if failure == "first byte":
 		# nothing left behind in the folder
 		assert os.listdir(_log_folder()) == ["lock"]
+
+
+@pytest.mark.parametrize("failure", ["mkdtemp", "lock", "mkstemp", "first byte"])
+def test_a_file_that_could_not_be_made_is_tried_again_at_the_next_build(fake_host, bins, monkeypatch, failure):
+	# too many open files is a moment's state (a high -m with a low fd limit): one host runs without -E, not the rest of the run
+	def fail(*args, **kwargs):
+		raise OSError(errno.EMFILE, "Too many open files")
+
+	real_open = os.open
+
+	def open_but_the_lock(path, *args, **kwargs):
+		if os.path.basename(str(path)) == "lock":
+			fail()
+		return real_open(path, *args, **kwargs)
+
+	if failure == "first byte":
+		multiSSH3._ssh_log_folder()
+	with monkeypatch.context() as patch:
+		if failure == "mkdtemp":
+			patch.setattr(multiSSH3.tempfile, "mkdtemp", fail)
+		elif failure == "lock":
+			patch.setattr(multiSSH3.os, "open", open_but_the_lock)
+		elif failure == "mkstemp":
+			patch.setattr(multiSSH3.tempfile, "mkstemp", fail)
+		else:
+			patch.setattr(multiSSH3.os, "write", fail)
+		first, first_argv = _argv(fake_host, "uptime")
+	assert "-E" not in first_argv and first.ssh_log is None
+
+	second, second_argv = _argv(fake_host, "uptime")
+	# the same host's next build (a retry) too
+	again = multiSSH3._build_command(first, None, ...).argv
+
+	assert second_argv[1:3] == ["-E", second.ssh_log] and os.path.dirname(second.ssh_log) == _log_folder()
+	assert again[1:3] == ["-E", first.ssh_log] and first.ssh_log != second.ssh_log
+
+
+def test_without_a_runtime_dir_the_answer_holds_for_the_process(fake_host, bins, monkeypatch):
+	asked = []
+	monkeypatch.setattr(multiSSH3, "runtime_dir", lambda create=True: asked.append(1))
+
+	for _ in range(3):
+		host, argv = _argv(fake_host, "uptime")
+		assert "-E" not in argv and host.ssh_log is None
+
+	assert len(asked) == 1
 
 
 def test_a_host_run_without_a_file_shows_ssh_s_line_as_printed(fake_host, bins, monkeypatch):
@@ -405,6 +481,71 @@ def test_each_try_reads_its_own_lines(fake_host, monkeypatch):
 	assert host.stderr.count("Connection closed by 10.0.0.7 port 22") == 1
 	assert host.stderr[-1] == "second try" and host.ssh_lines == slice(len(host.stderr) - 1, len(host.stderr))
 	assert host.returncode == 0
+
+
+class QuietSsh(FakeSsh):
+	"""An ssh whose command prints nothing until mssh stops it (-t): it logs before at its start, and after as it is stopped."""
+	def __init__(self, argv, before=b"", after=b""):
+		super().__init__(argv, log=before)
+		words = [str(word) for word in argv]
+		self.log = words[words.index("-E") + 1]
+		self.after = after
+		self.returncode = None
+
+	def send_signal(self, sig):
+		pass
+
+	def terminate(self):
+		with open(self.log, "ab") as handle:
+			handle.write(self.after)
+		self.returncode = -15
+
+
+def _timed_out(fake_host, monkeypatch, before=b"", after=b""):
+	"""run_command for a host whose ssh is quiet until -t (1 s) stops it."""
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: QuietSsh(argv, before, after))
+	host = fake_host("node1", "sleep 100", ip="10.0.0.7")
+	host.interactive_stdin = False
+	# the command starts at 0 and is silent from then on (as tests/test_stopped_commands.py's)
+	ticks = iter([0.0, 2.0])
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: next(ticks, 2.0))
+	multiSSH3.run_command(host, threading.Semaphore(1), 1)
+	return host
+
+
+@pytest.mark.parametrize("before", [
+	b'/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"\r\n',
+	# -v (OpenSSH 7.4's first line)
+	b"OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017\r\ndebug1: Reading configuration data /etc/ssh/ssh_config\r\n",
+	# after login, a forward the host refused (or X11 forwarding request failed on channel 0)
+	b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\nWarning: remote port forwarding failed for listen port 22\r\n",
+], ids=["config-warning", "-v", "after-login"])
+def test_a_line_ssh_logged_before_the_timeout_is_the_host_s_answer(fake_host, monkeypatch, before):
+	# as 6.54 counted ssh's line on stderr before the timeout's; the line is shown after mssh's Timeout! lines now
+	host = _timed_out(fake_host, monkeypatch, before=before)
+
+	assert host.returncode == 124 and host.stderr[0] == "Timeout!" and host.ssh_logged_before_timeout is True
+	assert multiSSH3._found_unreachable(host) is False
+	# a copy, as the default output prints it
+	assert multiSSH3._found_unreachable(host.copy()) is False
+
+
+@pytest.mark.parametrize("before, after", [
+	(b"", b""),
+	# the notice mssh hides, on every login with mssh's own host key options: 6.54 left it out before it looked
+	(b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\n", b""),
+	# logged as ssh is stopped
+	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n"),
+], ids=["nothing", "ignored-notice", "after-the-timeout"])
+def test_nothing_ssh_logged_before_the_timeout_leaves_the_host_unreachable(fake_host, monkeypatch, before, after):
+	host = _timed_out(fake_host, monkeypatch, before=before, after=after)
+
+	assert host.returncode == 124 and host.ssh_logged_before_timeout is False
+	assert multiSSH3._found_unreachable(host) is True
+	# a copy, as the default output prints it
+	assert multiSSH3._found_unreachable(host.copy()) is True
 
 
 def test_a_file_that_cannot_be_read_says_so(fake_host, monkeypatch):
