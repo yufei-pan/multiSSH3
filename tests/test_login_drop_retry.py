@@ -319,7 +319,7 @@ def test_legacy_scp_naming_no_host_is_tried_again(monkeypatch):
 
 
 def test_with_sshpass_dropped_before_login_is_tried_again(monkeypatch):
-	# a drop whose lines are only in ssh's log: the retry needs the command under sshpass to keep it
+	# a drop whose lines are only in ssh's log: the first try reads its drop there, which the command under sshpass must keep
 	host, argvs, _ = run(monkeypatch, [drop(DIRECT_CLOSED_10), OK], passwds="pw")
 
 	assert len(argvs) == 2 and argvs[0][0] == "/bin/sshpass"
@@ -449,6 +449,18 @@ def test_scp_dropped_before_login_is_tried_again(monkeypatch, scp_line):
 		command="/dest/", files=["/src/a"], scp=True)
 
 	assert [argv[0] for argv in argvs] == ["/bin/scp", "/bin/scp"]
+	assert host.returncode == 0
+
+
+def test_legacy_scp_pulling_two_sources_with_a_missing_key_is_tried_again(monkeypatch):
+	# OpenSSH 7.4's scp (and scp -O) runs one ssh per remote source: with -k naming a missing key, each warns, the second after the
+	# first source's drop (captured with 7.4, both turned away before login). Every such warning of a copy's is ssh's
+	warning = b"Warning: Identity file /nonexistent/k not accessible: No such file or directory.\n"
+	stderr = (warning + b"ssh_exchange_identification: read: Connection reset by peer\r\n") * 2
+	host, argvs, _ = run(monkeypatch, [(b"", stderr, 1), OK], ssh_config=DIRECT_CONFIG, command="/dest/", files=["/src/a", "/src/b"],
+		scp=True, gatherMode=True, identity_file="/nonexistent/k")
+
+	assert len(argvs) == 2 and argvs[0][0] == "/bin/scp"
 	assert host.returncode == 0
 
 

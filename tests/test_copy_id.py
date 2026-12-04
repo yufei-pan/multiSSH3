@@ -178,9 +178,10 @@ def test_copy_id_ctrl_c_on_the_terminal_stops_before_the_next_host(monkeypatch, 
 
 @pytest.mark.parametrize("copy_result, kept", [
 	# ssh-copy-id failed on its connect error: mssh reads none of its ssh's lines, so a listed host stays listed and the command
-	# after it skips the host (6.55 took it off the list and the command waited out its connect timeout again)
+	# after it skips the host (6.55 with -p took it off the list and the command waited out its connect timeout again)
 	((b"", b"/usr/bin/ssh-copy-id: ERROR: ssh: connect to host mock-a port 22: Connection timed out\r\n", 1), True),
-	# one that succeeded shows the host answered: it comes off the list and the command runs on it, as in 6.55
+	# one that succeeded shows the host answered: it comes off the list and the command runs on it, as 6.55 did with -p (it never
+	# updated the list for a typed copy)
 	(OK, False),
 ], ids=["failed", "succeeded"])
 @pytest.mark.parametrize("typed", [False, True], ids=["sshpass", "typed"])

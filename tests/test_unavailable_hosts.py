@@ -643,17 +643,20 @@ def test_beside_its_own_list_6_55_s_is_not_read(monkeypatch):
 		assert handle.read() == text
 
 
+@needs_boot_id
 def test_6_55_s_list_is_read_by_its_own_rule(tmp_path, monkeypatch):
-	# the boot id must match; an entry past its time is dropped, the others keep their time left on the wall clock
+	# the boot id must match; an entry past its time is dropped, the others keep their time left on the wall clock. Where the
+	# system has no boot id, the rows below (test_without_a_boot_id_...) give 6.55's rule there
 	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 1000.0)
 	monkeypatch.setattr(multiSSH3.time, "time", lambda: 1800000000.0)
 	path = tmp_path / "unavailable_hosts.csv"
-	boot = _boot_id()
-	path.write_text("#boot_id,{}\nlive,1300\npast,999\nbad,x\n".format(boot))
+	path.write_text("#boot_id,{}\nlive,1300\npast,999\nbad,x\n".format(_boot_id()))
 
-	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == ({"live": 1800000300} if boot else {})
+	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == {"live": 1800000300}
+	# no #boot_id line on a system with one: only a 6.55 that could not read /proc wrote it; nothing comes (6.55 kept it within
+	# -uhe): those hosts are tried, the safe error
 	path.write_text("live,1300\n")
-	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == ({} if boot else {"live": 1800000300})
+	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == {}
 	assert multiSSH3._read_6_55_unavailable_hosts(str(tmp_path / "none.csv"), 600) == {}
 
 
@@ -946,7 +949,8 @@ def test_a_host_that_stopped_answering_during_its_command_is_not_unreachable(fak
 	# after rsync failed, so scp's result is the host's
 	(1, ["lost connection"]),
 	# rsync exits 255, or 12 for the same failed connect (EL7's rsync 3.1.2 pushing to a down host: 12 in 2 of 30 runs), for
-	# any rsync, where mssh does not retry it with scp: the copy is one scp cannot make as rsync would (6.55 listed only the 255)
+	# any rsync: this judges the rsync run, the host's result where mssh does not try scp after it (a copy scp cannot make as
+	# rsync would) (6.55 listed only the 255)
 	(255, ["rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
 		"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]"]),
 	(12, ["rsync: connection unexpectedly closed (0 bytes received so far) [sender]",

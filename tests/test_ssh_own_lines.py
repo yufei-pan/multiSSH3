@@ -398,10 +398,14 @@ def test_a_tilde_is_the_passwd_entry_s_home_as_ssh_expands_it(tmp_path, monkeypa
 	# two counted, one printed: the remote command's own copy after it stays
 	([MISSING_KEY.decode().strip(), "err", MISSING_KEY.decode().strip()], 2, ["err", MISSING_KEY.decode().strip()]),
 	([MISSING_KEY.decode().strip()], 0, [MISSING_KEY.decode().strip()]),
-	# a copy (None): every one first, as legacy scp prints one per remote source it pulls (OpenSSH 7.4, scp -O)
+	# a copy (None): every one, wherever it comes. Legacy scp (OpenSSH 7.4, scp -O) runs one ssh per remote source it pulls, each
+	# warning again after the earlier sources' lines (7.4, two sources, each turned away before login)
 	([MISSING_KEY.decode().strip(), MISSING_KEY.decode().strip(), "lost connection"], None, ["lost connection"]),
+	([MISSING_KEY.decode().strip(), "ssh_exchange_identification: read: Connection reset by peer", MISSING_KEY.decode().strip(),
+		"ssh_exchange_identification: read: Connection reset by peer"], None,
+		["ssh_exchange_identification: read: Connection reset by peer"] * 2),
 	([MISSING_KEY.decode().strip(), "scp: /x: No such file or directory", MISSING_KEY.decode().strip()], None,
-		["scp: /x: No such file or directory", MISSING_KEY.decode().strip()]),
+		["scp: /x: No such file or directory"]),
 ])
 def test_ssh_s_identity_warnings_are_skipped_only_first_and_by_count(lines, count, kept):
 	assert multiSSH3._after_identity_warnings(lines, count) == kept
