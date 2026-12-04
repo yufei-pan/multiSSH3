@@ -163,23 +163,27 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: with `-t` shorter than ssh's connect timeout, a host that does not answer is not put on the unreachable
   list when ssh logged a warning while reading its config (`FILE line N: Unsupported option "..."`, common on EL7 with a config
   written for newer OpenSSH): every run waits it out until `-t` stops it. As in 6.55; README counts "a warning" as an answer. The
-  same when a ProxyCommand's own ssh warns that its `-i` file is missing (`-ea '-o ProxyCommand=ssh -i ~/gone -W %h:%p jump'`).
+  same for a command when a ProxyCommand's own ssh warns that its `-i` file is missing (`-ea "-o 'ProxyCommand=ssh -i ~/gone -W
+  %h:%p jump'"`: one quoted word, as `-ea` is split as a shell splits it and a bare `-i` is mssh's own ssh's, whose warning mssh
+  skips). A copy skips every such warning.
 - Why: under `-t` a line ssh logged before the stop is the host's answer, as 6.54 read ssh's lines on stderr; ssh writes a
-  config warning before it connects. A ProxyCommand's lines come on stderr, as a remote command's do, and mssh skips only the
-  `-i` warnings of its own ssh.
+  config warning before it connects. A ProxyCommand's lines come on stderr, as a remote command's do, and for a command mssh
+  skips only the `-i` warnings of its own ssh.
 - Revisit when: 6.57: ssh's own lines of that form (`FILE line N: `, written while it reads its config) do not count; for the
   ProxyCommand's warning, measure first what tells it from a remote command's own.
 
-### Without ssh's log, a command's run leaves the unreachable list as it is
+### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
 - Kind: deferred (6.57)
-- What the operator sees: where mssh's ssh runs without its log (`-y` in `-ea`, as ssh refuses `-E` beside it, or a host whose
-  log file mssh cannot make: too many open files, a full filesystem), a host that cannot be reached is not put on the unreachable
-  list (6.55 listed it from ssh's line on stderr), so each run waits it out; and a listed host whose command exits non-zero under
-  `-a` keeps its entry (6.55 took it off), so later runs skip it, with exit 0, until the entry runs out.
+- What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
+  it; your own `-E` or `-q` in `-ea`, which leave mssh's log empty; a host whose log file mssh cannot make: too many open files,
+  a full filesystem), a host that cannot be reached is not put on the unreachable list, so each run waits it out, as in 6.55.
+  Under `-a`, a listed host whose command exits non-zero keeps its entry with `-y` or no log file (6.55 took it off), so later
+  runs skip it, with exit 0, until the entry runs out; with `-E` or `-q` the entry comes off, as in 6.55.
 - Why: without the log, ssh's lines and the remote command's share stderr, and since 6.55 a remote command's own ssh never puts
-  its host on the list.
-- Revisit when: 6.57. Plan: where mssh ran plain ssh (no sshpass), an exit code other than 255, 124, 130 or -1 proves the host
-  answered, and its entry comes off; for listing such a host, measure first.
+  its host on the list. An empty log reads as ssh saying nothing against the host.
+- Revisit when: 6.57. Plan: one rule for a run whose ssh lines mssh did not see (no log, or an empty one): where mssh ran plain
+  ssh (no sshpass), an exit code other than 255, 124, 130 or -1 proves the host answered, and its entry comes off; for listing
+  such a host, measure first.
 
 ### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
 - Kind: deferred (6.57)
@@ -198,6 +202,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: mssh retries a failed rsync with scp for an rsync that could not run on the host; it does so also when rsync's ssh could
   not connect, where scp's ssh fails the same way.
 - Revisit when: 6.57: no scp retry when ssh's own lines say it could not connect (`_ssh_connect_failure`).
+
+### `--copy_id` tries a host on the unreachable list
+- Kind: deferred (6.57)
+- What the operator sees: `mssh -ci node1 'uptime'` with `node1` on the unreachable list and still down: the copy of the key waits
+  out ssh's connect timeout and its failure counts toward the exit code, while `node1`'s command is skipped. As in every version
+  since 6.51.
+- Why: the copies of keys run before the hosts are built, and never look at the list.
+- Revisit when: 6.57: a copy of keys skips a listed host as a command does (unless `-a`), and a skipped copy does not count.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
