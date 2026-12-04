@@ -414,7 +414,8 @@ root. Rows take real lines from tests/data/ssh_own_lines (OpenSSH 7.4, 8.0, 9.2,
   `run()` helper already writes to the `-E` file).
 - tests/test_ssh_timeouts.py:219-238, tests/test_command_terminal.py:405-422 (the note's linear-time test sets `ssh_lines`),
   tests/test_complete_diagnose.py:612-615 and 873-874, tests/test_main_lifecycle.py:689-691, tests/test_runtime_dir.py:54 and 87-89,
-  tests/test_harness_smoke.py:137: the new name, the wall clock, no boot id.
+  tests/test_harness_smoke.py:137: the new name, the wall clock, no boot id. The build found two more: tests/test_run_on_hosts.py:71 and
+  tests/test_run_on_hosts_modes.py:268 set __globalUnavailableHosts with monotonic expiries (CI's first run failed them).
 - Run the whole suite for any other test that pins `_LOGIN_DROP_RETURN_CODES`, `_get_boot_id` or the old file name.
 
 ### New rows
