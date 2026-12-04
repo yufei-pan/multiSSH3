@@ -25,7 +25,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   be made), a remote command that prints nothing, then runs ssh to another host that sshd's `MaxStartups` turns
   away before login, is run again, up to 3 times, as if mssh's own connection had been dropped. Only a command
   that printed nothing on stdout and whose stderr holds only those lines; it harms only if what ran before that
-  ssh cannot run twice. With the log (6.56), the drop is read from ssh's own lines and such a command runs once.
+  ssh cannot run twice. It needs `SSH_STRICT_HOST_KEY_CHECKING` and a known host key: with mssh's default host key
+  options ssh prints a notice on every login, a line of another kind, and the command is not run again. With the log
+  (6.56), the drop is read from ssh's own lines and such a command runs once.
 - Why: there ssh's lines and the command's share stderr, and not retrying would leave a real drop at a bastion
   failing. (Telling the two apart by the address in ssh's line took 55 lines and left OpenSSH 8.0's drops, which
   name no address, without a retry.)
