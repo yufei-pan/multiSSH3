@@ -223,6 +223,7 @@ def test_a_drop_whose_lines_ssh_logs_is_tried_again(monkeypatch, shape):
 @pytest.mark.parametrize("shape", sorted(SPLIT_DROPS))
 def test_a_drop_whose_lines_ssh_logs_is_noted_at_the_end(monkeypatch, shape):
 	stderr, log = SPLIT_DROPS[shape]
+	# 4 tries: the first and _LOGIN_DROP_RETRIES (3) more
 	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255, log)] * 4)
 
 	assert len(argvs) == 4 and host.returncode == 255 and host.dropped_before_login is True

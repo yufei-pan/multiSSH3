@@ -132,7 +132,8 @@ def test_a_remote_command_s_own_ssh_never_lists_the_host(fake_host, client):
 	# every shape where the remote command ran an ssh of its own (to another host, to its own name, through a jump host),
 	# whatever it printed and in what place: F1 and D3 (6.54 listed node for those) among them
 	shapes = [shape for shape in _shapes(client) if shape["kind"] == "cmd" and "ssh" in _remote_command(shape)]
-	assert len(shapes) >= 9
+	# 9 on each client: 6 on a direct connection, 1 through a jump host, 2 as a client of a shared connection
+	assert len(shapes) == 9
 	for shape in shapes:
 		assert multiSSH3._found_unreachable(_finished(fake_host, client, shape)) is False, shape["label"]
 
@@ -446,8 +447,10 @@ def test_a_host_s_file_goes_when_it_ends(fake_host, monkeypatch):
 
 #%% the folder
 
+# seconds: a bound only, the child ends at once (it imports multiSSH3 and makes its folder in well under a second)
+_CHILD_WAIT = 30
 _CHILD = (
-	"import sys, time\n"
+	"import sys\n"
 	"sys.path.insert(0, sys.argv[1])\n"
 	"import multiSSH3\n"
 	"print(multiSSH3._ssh_log_folder(), flush=True)\n"
@@ -465,7 +468,7 @@ def _child(wait=True):
 
 def _end(process):
 	process.stdin.close()
-	process.wait(timeout=30)
+	process.wait(timeout=_CHILD_WAIT)
 	process.stdout.close()
 
 
@@ -492,7 +495,7 @@ def test_a_killed_process_s_folder_is_removed_by_the_next_and_a_running_one_s_ke
 		with open(os.path.join(killed_folder, "tmp1.log"), "w") as handle:
 			handle.write("\nssh's line\n")
 		killed.send_signal(signal.SIGKILL)
-		killed.wait(timeout=30)
+		killed.wait(timeout=_CHILD_WAIT)
 		assert os.path.isdir(killed_folder)
 		# a folder made this instant, before its lock: empty, it goes; one with files but no lock is not ours to guess at
 		os.mkdir(os.path.join(parent, "ssh-log.empty"))
@@ -514,7 +517,7 @@ def test_a_killed_process_s_folder_is_removed_by_the_next_and_a_running_one_s_ke
 
 def test_a_process_removes_its_folder_at_exit():
 	process, folder = _child(wait=False)
-	process.wait(timeout=30)
+	process.wait(timeout=_CHILD_WAIT)
 	process.stdout.close()
 	process.stdin.close()
 
