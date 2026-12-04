@@ -25,7 +25,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   be made), a remote command that prints nothing, then runs ssh to another host that sshd's `MaxStartups` turns
   away before login, is run again, up to 3 times, as if mssh's own connection had been dropped. Only a command
   that printed nothing on stdout and whose stderr holds only those lines; it harms only if what ran before that
-  ssh cannot run twice. It needs `SSH_STRICT_HOST_KEY_CHECKING` and a known host key: with mssh's default host key
+  ssh cannot run twice. It needs `SSH_STRICT_HOST_KEY_CHECKING` set to true and a known host key: with mssh's default host key
   options ssh prints a notice on every login, a line of another kind, and the command is not run again. With the log
   (6.56), the drop is read from ssh's own lines and such a command runs once.
 - Why: there ssh's lines and the command's share stderr, and not retrying would leave a real drop at a bastion
@@ -162,10 +162,34 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (6.57)
 - What the operator sees: with `-t` shorter than ssh's connect timeout, a host that does not answer is not put on the unreachable
   list when ssh logged a warning while reading its config (`FILE line N: Unsupported option "..."`, common on EL7 with a config
-  written for newer OpenSSH): every run waits it out until `-t` stops it. As in 6.55; README counts "a warning" as an answer.
+  written for newer OpenSSH): every run waits it out until `-t` stops it. As in 6.55; README counts "a warning" as an answer. The
+  same when a ProxyCommand's own ssh warns that its `-i` file is missing (`-ea '-o ProxyCommand=ssh -i ~/gone -W %h:%p jump'`).
 - Why: under `-t` a line ssh logged before the stop is the host's answer, as 6.54 read ssh's lines on stderr; ssh writes a
-  config warning before it connects.
-- Revisit when: 6.57: ssh's own lines of that form (`FILE line N: `, written while it reads its config) do not count.
+  config warning before it connects. A ProxyCommand's lines come on stderr, as a remote command's do, and mssh skips only the
+  `-i` warnings of its own ssh.
+- Revisit when: 6.57: ssh's own lines of that form (`FILE line N: `, written while it reads its config) do not count; for the
+  ProxyCommand's warning, measure first what tells it from a remote command's own.
+
+### Without ssh's log, a command's run leaves the unreachable list as it is
+- Kind: deferred (6.57)
+- What the operator sees: where mssh's ssh runs without its log (`-y` in `-ea`, as ssh refuses `-E` beside it, or a host whose
+  log file mssh cannot make: too many open files, a full filesystem), a host that cannot be reached is not put on the unreachable
+  list (6.55 listed it from ssh's line on stderr), so each run waits it out; and a listed host whose command exits non-zero under
+  `-a` keeps its entry (6.55 took it off), so later runs skip it, with exit 0, until the entry runs out.
+- Why: without the log, ssh's lines and the remote command's share stderr, and since 6.55 a remote command's own ssh never puts
+  its host on the list.
+- Revisit when: 6.57. Plan: where mssh ran plain ssh (no sshpass), an exit code other than 255, 124, 130 or -1 proves the host
+  answered, and its entry comes off; for listing such a host, measure first.
+
+### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
+- Kind: deferred (6.57)
+- What the operator sees: `mssh -t 5 node 'sleep 20'` with `node` up: nothing comes back for 5 s, mssh stops the command and
+  lists `node`, and later runs skip it, with exit 0, until the entry runs out (600 s by default). As in 6.55 and every version
+  with `-t`; README says so under `-x, --skip_unreachable`.
+- Why: with mssh's default options ssh logs nothing on a login, so mssh cannot tell a host that never answers from a command
+  quiet from the start.
+- Revisit when: 6.57. Plan: tell a login from a silent connect by ssh's own log (for example its "Authenticated to" line at a
+  higher LogLevel), measured on OpenSSH 7.4 and 10.0 first.
 
 ### A file copy to a host that does not answer waits out the connect timeout twice
 - Kind: deferred (6.57)
