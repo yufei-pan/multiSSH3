@@ -4,6 +4,7 @@ import stat
 import pytest
 
 import multiSSH3
+from conftest import finish_run
 
 
 def test_read_unavailable_hosts_discards_malformed_and_expired(tmp_path):
@@ -439,16 +440,8 @@ def test_skipped_host_is_printed_with_the_failures(monkeypatch, tmp_path, capsys
 	assert "mock-b" not in out
 
 
-def _unreachable_after_run(monkeypatch, tmp_path, host, cached=(), ssh_config_hostnames=None):
-	'''
-	Let processRunOnHosts record a finished host; returns the hosts it then counts as unreachable.
-
-	ssh_config_hostnames maps names to the HostName ssh -G gives them (default: the name itself).
-	'''
-	hostnames = ssh_config_hostnames or {}
-	# ssh -G is stubbed: the test does not need an installed ssh (the Docker test images have none)
-	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
-	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: {"hostname": hostnames.get(hostname, hostname.lower())})
+def _unreachable_after_run(monkeypatch, tmp_path, host, cached=()):
+	'''Let processRunOnHosts record a finished host; returns the hosts it then counts as unreachable.'''
 	expiry = int(multiSSH3.time.monotonic() + 300)
 	unavailable = {name: expiry for name in cached}
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", dict(unavailable))
@@ -462,53 +455,53 @@ def _unreachable_after_run(monkeypatch, tmp_path, host, cached=(), ssh_config_ho
 
 @pytest.mark.parametrize("name, line", [
 	("web1", "ssh: connect to host web1 port 22: No route to host"),
-	("root@Web1", "ssh: connect to host web1 port 22: No route to host"),  # ssh lowercases the name
+	("root@Web1", "ssh: connect to host web1 port 22: No route to host"),
+	# whatever host ssh's own line names (an address, the ssh config's HostName, a canonicalized name): it is ssh's own
 	("web1", "ssh: connect to host 10.0.0.5 port 2222: Connection timed out"),
-	("web1", "ssh: connect to host web1.corp.example port 22: Connection timed out"),  # CanonicalizeHostname
-	# a ProxyJump host that cannot reach the target (OpenSSH 7.4 and 10.0 print this)
-	("web1", "channel 0: open failed: connect failed: No route to host"),
-	# macOS's words (6.51 and earlier tried such a host again on every run), and a macOS jump host's
+	("web1", "ssh: connect to host web1.corp.example port 22: Connection timed out"),
+	("db", "ssh: connect to host db-primary.corp.example port 22: No route to host"),
+	# macOS's words (6.51 and earlier tried such a host again on every run)
 	("web1", "ssh: connect to host 10.0.0.5 port 22: Operation timed out"),
 	("web1", "ssh: connect to host web1 port 2222: Host is down"),
-	("web1", "channel 0: open failed: connect failed: Operation timed out"),
-	("web1", "channel 1: open failed: connect failed: Host is down"),
 ])
 def test_ssh_failing_to_connect_marks_the_host_unreachable(fake_host, monkeypatch, tmp_path, name, line):
-	host = fake_host(name, "true", ip="10.0.0.5")
-	host.returncode = 255
-	host.stderr = [line]
+	host = finish_run(fake_host(name, "true", ip="10.0.0.5"), 255, [], [line])
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {name}
 
 
-def test_ssh_failing_to_connect_to_the_ssh_config_hostname_marks_the_host_unreachable(fake_host, monkeypatch, tmp_path):
-	host = fake_host("db", "true", ip="10.0.0.9")
-	host.returncode = 255
-	host.stderr = ["ssh: connect to host db-primary.corp.example port 22: No route to host"]
+@pytest.mark.parametrize("line", [
+	# a ProxyJump host that cannot reach the target (OpenSSH 7.4 to 10.0 print this), and a macOS jump host's words
+	"channel 0: open failed: connect failed: No route to host",
+	"channel 0: open failed: connect failed: Operation timed out",
+	"channel 1: open failed: connect failed: Host is down",
+])
+@pytest.mark.parametrize("never_spoke", [
+	"ssh_exchange_identification: Connection closed by remote host",  # OpenSSH 7.4
+	"kex_exchange_identification: Connection closed by remote host",  # 8.0
+	"Connection closed by UNKNOWN port 65535",  # 10.0
+])
+def test_a_jump_host_that_cannot_reach_the_host_marks_it_unreachable(fake_host, monkeypatch, tmp_path, line, never_spoke):
+	# the jump host's line is on stderr (ProxyJump's child prints it there), ssh's own says the host never spoke
+	host = finish_run(fake_host("web1", "true", ip="10.0.0.5"), 255, [line, "stdio forwarding failed"], [never_spoke])
 
-	assert _unreachable_after_run(monkeypatch, tmp_path, host,
-		ssh_config_hostnames={"db": "db-primary.corp.example"}) == {"db"}
+	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"web1"}
 
 
 def test_remote_ssh_failing_to_reach_another_host_does_not_mark_the_host(fake_host, monkeypatch, tmp_path):
-	# mssh hostA 'ssh backup ...' with backup down: the remote ssh exits 255 with its own error
-	host = fake_host("hosta", "ssh backup tar c /data", ip="10.0.0.7")
-	host.returncode = 255
-	host.stderr = ["ssh: connect to host backup port 22: No route to host"]
+	# mssh hostA 'ssh backup ...' with backup down: the remote ssh exits 255 with its own error, on stderr
+	host = finish_run(fake_host("hosta", "ssh backup tar c /data", ip="10.0.0.7"), 255, ["ssh: connect to host backup port 22: No route to host"], [])
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["hosta"]) == set()
 
 
-def test_ssh_naming_the_host_itself_needs_no_ssh_config_lookup(fake_host, monkeypatch, tmp_path):
-	looked_up = []
-	host = fake_host("web1", "true", ip="10.0.0.5")
-	host.returncode = 255
-	host.stderr = ["ssh: connect to host web1 port 22: No route to host"]
+def test_the_verdict_asks_no_ssh_config(fake_host, monkeypatch, tmp_path):
+	# 6.54 asked ssh -G for the HostName a connect line might name: no host name is compared now
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
+	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: pytest.fail("asked ssh -G for " + hostname))
+	host = finish_run(fake_host("db", "true", ip="10.0.0.9"), 255, [], ["ssh: connect to host db-primary.corp.example port 22: No route to host"])
 
-	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"web1"}
-	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: looked_up.append(hostname))
-	multiSSH3._found_unreachable(host)
-	assert looked_up == []
+	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"db"}
 
 
 @pytest.mark.parametrize("returncode, line", [
@@ -528,67 +521,58 @@ def test_ssh_naming_the_host_itself_needs_no_ssh_config_lookup(fake_host, monkey
 def test_remote_errors_mentioning_routes_or_timeouts_do_not_mark_the_host_unreachable(
 	fake_host, monkeypatch, tmp_path, returncode, line
 ):
-	host = fake_host("mock-a", "true")
-	host.returncode = returncode
-	host.stderr = [line]
+	host = finish_run(fake_host("mock-a", "true"), returncode, [line], [])
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
 
 
-
-
-
-@pytest.mark.parametrize("returncode, files, stderr", [
-	(255, None, ["Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out"]),
+@pytest.mark.parametrize("returncode, files, stderr, own", [
+	(255, None, [], ["Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out"]),
+	# OpenSSH 7.4 (EL7) prints the first line alone: 6.54 could not tell it from a remote command's, and waited such a host out
+	(255, None, [], ["Connection timed out during banner exchange"]),
 	# through a ProxyJump ssh has no address for the far end
-	(255, None, ["Connection timed out during banner exchange", "Connection to UNKNOWN port 65535 timed out"]),
-	# legacy-protocol scp exits with 1
-	(1, ["f.txt"], ["Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out",
-		"lost connection"]),
+	(255, None, [], ["Connection timed out during banner exchange", "Connection to UNKNOWN port 65535 timed out"]),
+	# legacy-protocol scp exits with 1; a copy's stderr is ssh's own
+	(1, ["f.txt"], ["Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out", "lost connection"], None),
 ])
-def test_a_host_whose_sshd_never_answered_is_unreachable(fake_host, monkeypatch, tmp_path, returncode, files, stderr):
+def test_a_host_whose_sshd_never_answered_is_unreachable(fake_host, monkeypatch, tmp_path, returncode, files, stderr, own):
 	# ssh's ConnectTimeout ran out after the host took the connection, before its sshd said a word
-	host = fake_host("web1", "/tmp/" if files else "true", files=files, ip="10.0.0.5")
-	host.returncode = returncode
-	host.stderr = stderr
+	host = finish_run(fake_host("web1", "/tmp/" if files else "true", files=files, ip="10.0.0.5"), returncode, stderr, own)
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"web1"}
 
 
-@pytest.mark.parametrize("stderr", [
+@pytest.mark.parametrize("lines", [
 	# the remote command's own ssh gave up on another host
 	["Connection timed out during banner exchange", "Connection to 10.9.9.9 port 22 timed out"],
 	["Connection timed out during banner exchange"],
-	# then a connect line naming the host: a remote command's own ssh too, as mssh's own ssh would have named its host first, so
-	# the search for ssh's own line ends at the pair (6.53 searched on past it and listed the host)
 	["Connection timed out during banner exchange", "Connection to 10.9.9.9 port 22 timed out",
 		"ssh: connect to host web1 port 22: Connection timed out"],
 ])
-def test_a_banner_timeout_not_naming_the_host_does_not_mark_it(fake_host, monkeypatch, tmp_path, stderr):
-	host = fake_host("web1", "ssh other true", ip="10.0.0.5")
-	host.returncode = 255
-	host.stderr = stderr
+def test_a_banner_timeout_counts_only_as_ssh_s_own(fake_host, monkeypatch, tmp_path, lines):
+	# the same lines on stderr are a remote command's own ssh's, whatever host they name; logged by mssh's own ssh they say
+	# its host never answered (6.54 judged them by the address they name)
+	remote = finish_run(fake_host("web1", "ssh other true", ip="10.0.0.5"), 255, lines, [])
+	assert _unreachable_after_run(monkeypatch, tmp_path, remote, cached=["web1"]) == set()
 
-	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["web1"]) == set()
+	own = finish_run(fake_host("web1", "true", ip="10.0.0.5"), 255, [], lines)
+	assert _unreachable_after_run(monkeypatch, tmp_path, own) == {"web1"}
 
 
-@pytest.mark.parametrize("returncode, files, stderr", [
-	# ssh's warnings come before its banner timeout (OpenSSH 10.0's lines): a key it cannot read, an option it no longer supports
-	(255, None, ["Warning: Identity file /home/u/.ssh/gone not accessible: No such file or directory.",
-		"Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out"]),
-	(255, None, ['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"',
+@pytest.mark.parametrize("returncode, files, stderr, own", [
+	# ssh's warnings come before its banner timeout (OpenSSH 10.0's lines): an identity file it cannot read stays on stderr
+	# with -E, an option it no longer supports goes to its log
+	(255, None, ["Warning: Identity file /home/u/.ssh/gone not accessible: No such file or directory."],
+		["Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out"]),
+	(255, None, [], ['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"',
 		"Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out"]),
 	# legacy-protocol scp exits with 1, after a line of its own
 	(1, ["f.txt"], ['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"',
-		"Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out", "lost connection"]),
+		"Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out", "lost connection"], None),
 ])
-def test_a_warning_before_a_banner_timeout_naming_the_host_does_not_keep_it_off_the_list(fake_host, monkeypatch, tmp_path, returncode, files,
-	stderr):
-	# read past the warnings by the connect line's rule: 6.53 read this shape from the first line only, so such a host was tried,
-	# and waited out, on every run
-	host = fake_host("web1", "/tmp/" if files else "true", files=files, ip="10.0.0.5")
-	host.returncode = returncode
-	host.stderr = stderr
+def test_a_warning_before_a_banner_timeout_does_not_keep_the_host_off_the_list(fake_host, monkeypatch, tmp_path, returncode, files,
+	stderr, own):
+	host = finish_run(fake_host("web1", "/tmp/" if files else "true", files=files, ip="10.0.0.5"), returncode, stderr, own)
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"web1"}
 
@@ -599,27 +583,37 @@ def test_a_warning_before_a_banner_timeout_naming_the_host_does_not_keep_it_off_
 	["Warning: Identity file /nokey not accessible: No such file or directory.", "Connection timed out during banner exchange",
 		"Connection to 172.20.0.12 port 22 timed out"],
 	["starting", "Connection timed out during banner exchange", "Connection to 172.20.0.12 port 22 timed out"],
-	# through a ProxyJump ssh names no host: after another line nothing tells mssh's own ssh from a remote command's own. These two
-	# pin the safe side of lines that cannot be told apart, not the rule (docs/limitations.md: "After a warning, a host behind a
-	# ProxyJump ...", deferred to 6.55)
+	# a remote command's own ssh through a ProxyJump: through a jump host ssh names no host
 	["Warning: Identity file /nokey not accessible: No such file or directory.", "channel 0: open failed: connect failed: No route to host",
 		"stdio forwarding failed", "Connection closed by UNKNOWN port 65535"],
 	["Warning: Identity file /nokey not accessible: No such file or directory.", "Connection timed out during banner exchange",
 		"Connection to UNKNOWN port 65535 timed out"],
 ])
-def test_after_another_line_a_banner_timeout_or_jump_error_not_naming_the_host_does_not_mark_it(fake_host, monkeypatch, tmp_path, stderr):
-	host = fake_host("node10", "ssh silent true", ip="172.20.0.10")
-	host.returncode = 255
-	host.stderr = stderr
+def test_a_remote_command_s_own_ssh_does_not_mark_the_host(fake_host, monkeypatch, tmp_path, stderr):
+	host = finish_run(fake_host("node10", "ssh silent true", ip="172.20.0.10"), 255, stderr, [])
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["node10"]) == set()
 
 
+@pytest.mark.parametrize("stderr, own", [
+	# mssh's own ssh through a ProxyJump, after one of ssh's warnings (OpenSSH 10.0's lines): the jump host's lines and the
+	# warning on stderr, ssh's own in its log. 6.54 could not tell these from a remote command's own (deferred to 6.55)
+	(["Warning: Identity file /nokey not accessible: No such file or directory.", "channel 0: open failed: connect failed: No route to host",
+		"stdio forwarding failed"], ["Connection closed by UNKNOWN port 65535"]),
+	(["Warning: Identity file /nokey not accessible: No such file or directory."],
+		["Connection timed out during banner exchange", "Connection to UNKNOWN port 65535 timed out"]),
+	([], ['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"', "Connection timed out during banner exchange",
+		"Connection to UNKNOWN port 65535 timed out"]),
+])
+def test_after_a_warning_a_host_behind_a_proxyjump_that_cannot_be_reached_is_marked(fake_host, monkeypatch, tmp_path, stderr, own):
+	host = finish_run(fake_host("far", "true", ip="192.0.2.1"), 255, stderr, own)
+
+	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"far"}
+
+
 def test_a_host_that_stopped_answering_during_its_command_is_not_unreachable(fake_host, monkeypatch, tmp_path):
-	# ssh's ServerAlive*: it answered, ran the command for a while, then went away
-	host = fake_host("web1", "sleep 100", ip="10.0.0.5")
-	host.returncode = 255
-	host.stderr = ["Timeout, server web1 not responding."]
+	# ssh's ServerAlive*: it answered, ran the command for a while, then went away (ssh logs this line)
+	host = finish_run(fake_host("web1", "sleep 100", ip="10.0.0.5"), 255, [], ["Timeout, server web1 not responding."])
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["web1"]) == set()
 
@@ -635,45 +629,48 @@ def test_file_copy_that_could_not_connect_marks_the_host_unreachable(fake_host, 
 
 def test_command_exiting_1_after_ssh_connect_words_does_not_mark_the_host(fake_host, monkeypatch, tmp_path):
 	# only a file copy's scp exits 1 for a connect failure, a command's ssh exits 255
-	host = fake_host("mock-a", "true")
-	host.returncode = 1
-	host.stderr = ["ssh: connect to host mock-a port 22: No route to host"]
+	host = finish_run(fake_host("mock-a", "true"), 1, [], ["ssh: connect to host mock-a port 22: No route to host"])
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
 
 
-@pytest.mark.parametrize("returncode, files, stderr", [
-	(124, None, ["Resolved name: mock-a", "Running command: ssh -- mock-a sleep 9", "Timeout!"]),
+@pytest.mark.parametrize("returncode, files, stderr, own", [
+	(124, None, ["Resolved name: mock-a", "Running command: ssh -- mock-a sleep 9", "Timeout!"], []),
+	(255, None, ["Resolved name: mock-a", "Running command: ssh -- mock-a true"],
+		["ssh: connect to host mock-a port 22: No route to host"]),
 	(255, None, ["Resolved name: mock-a", "Running command: ssh -- mock-a true",
-		"ssh: connect to host mock-a port 22: No route to host"]),
-	(255, None, ["Resolved name: mock-a", "Running command: ssh -- mock-a true",
-		"Warning: Identity file /home/u/.ssh/gone not accessible: No such file or directory.",
-		"Connection timed out during banner exchange", "Connection to mock-a port 22 timed out"]),
+		"Warning: Identity file /home/u/.ssh/gone not accessible: No such file or directory."],
+		["Connection timed out during banner exchange", "Connection to mock-a port 22 timed out"]),
 	# --debug keeps the failed rsync attempt's lines before scp's
 	(1, ["f.txt"], ["Resolved name: mock-a", "Running command: rsync -ahlX f.txt mock-a:/tmp/",
 		"ssh: connect to host mock-a port 22: No route to host", "rsync: connection unexpectedly closed",
 		"Rsync connection failed! Trying SCP connection...", "Resolved name: mock-a",
 		"Running command: scp -rp f.txt mock-a:/tmp/", "ssh: connect to host mock-a port 22: No route to host",
-		"lost connection"]),
+		"lost connection"], None),
 ])
-def test_debug_lines_do_not_hide_an_unreachable_host(fake_host, monkeypatch, tmp_path, returncode, files, stderr):
+def test_debug_lines_do_not_hide_an_unreachable_host(fake_host, monkeypatch, tmp_path, returncode, files, stderr, own):
 	# with --debug mssh writes its own lines to stderr before the command's
 	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", True)
-	host = fake_host("mock-a", "/tmp/" if files else "true", files=files)
-	host.returncode = returncode
-	host.stderr = stderr
+	host = finish_run(fake_host("mock-a", "/tmp/" if files else "true", files=files), returncode, stderr, own)
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"mock-a"}
 
 
 def test_debug_lines_do_not_count_as_the_command_printing(fake_host, monkeypatch, tmp_path):
 	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", True)
-	host = fake_host("mock-a", "true")
-	host.returncode = 124
-	host.stderr = ["Resolved name: mock-a", "Running command: ssh -- mock-a make", "make: warning: jobserver unavailable",
-		"Timeout!"]
+	host = finish_run(fake_host("mock-a", "true"), 124, ["Resolved name: mock-a", "Running command: ssh -- mock-a make",
+		"make: warning: jobserver unavailable", "Timeout!"], [])
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
+
+
+def test_a_config_warning_logged_after_a_timeout_does_not_count_as_the_host_s_answer(fake_host, monkeypatch, tmp_path):
+	# -t stopped a host that sent nothing: ssh's own warning comes after mssh's Timeout! lines now (6.54 took it for an answer)
+	host = finish_run(fake_host("mock-a", "true"), 124, ["Timeout!", "No output for 5 s, so ssh was stopped: the command may still run on the host."],
+		['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"'])
+
+	assert _unreachable_after_run(monkeypatch, tmp_path, host) == {"mock-a"}
+
 
 def test_ssh_connect_error_splits_only_ssh_own_line():
 	# the same helper as patch/ssh-error-text's, so the two merge into one
@@ -689,8 +686,8 @@ def test_with_no_skip_unreachable_a_host_is_skipped_after_an_earlier_command_wit
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname)
 
 	def unreachable(host, sem, timeout=60, passwds=None, **kwargs):
-		host.stderr.append("ssh: connect to host mock-a port 22: No route to host")
-		host.returncode = 255
+		# ssh's own line, from its log
+		finish_run(host, 255, [], ["ssh: connect to host mock-a port 22: No route to host"])
 
 	monkeypatch.setattr(multiSSH3, "run_command", unreachable)
 

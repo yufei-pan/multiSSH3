@@ -237,7 +237,14 @@ def no_machine_state(tmp_path_factory):
 		patch.setenv("XDG_RUNTIME_DIR", str(runtime))
 		patch.setattr(tempfile, "tempdir", str(machine / "tmp"))
 		patch.setattr(socket, "getaddrinfo", getaddrinfo_without_dns)
-		yield
+		# the folder of ssh's logs (ssh -E) is made in this runtime dir, once per process: each test makes its own, and the
+		# folder and its lock go with the test
+		multiSSH3._ssh_log_state = None
+		try:
+			yield
+		finally:
+			multiSSH3._remove_ssh_log_folder()
+			multiSSH3._ssh_log_state = None
 
 
 @pytest.fixture(autouse=True)
@@ -403,6 +410,19 @@ def hosts_for_run(local_ssh_hosts, ssh_mode):
 	if ssh_mode == "live":
 		return list(local_ssh_hosts)
 	return ["mock-a", "mock-b"]
+
+
+def finish_run(host, returncode, stderr=(), own=None, stdout=()):
+	"""
+	Leave host as a finished run of mssh's does: stderr the lines on ssh's stderr (a command's: the remote command's, or a
+	ProxyJump child's; a copy's: scp's or rsync's, which are ssh's own), own the lines ssh wrote to its log (-E), which mssh
+	appends after them and keeps the place of (host.ssh_lines). own None: no log was read (a copy, or ssh run without -E).
+	"""
+	host.returncode = returncode
+	host.stdout = list(stdout)
+	host.stderr = list(stderr) + list(own or ())
+	host.ssh_lines = None if own is None else slice(len(stderr), len(stderr) + len(own))
+	return host
 
 
 @pytest.fixture

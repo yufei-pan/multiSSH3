@@ -200,8 +200,15 @@ def run_scenario(monkeypatch, scenario):
 
 	multiSSH3.run_command(host, threading.Semaphore(1), 30, scenario.get("passwds"), **kwargs)
 
-	return {"argvs": argvs, "envs": envs, "returncode": host.returncode, "output": _without_traceback_frames(host.output),
-		"stdout": host.stdout, "stderr": _without_traceback_frames(host.stderr), "sleeps": sleeps, "command": host.command, "address": getattr(host, "address", None),
+	# the file ssh writes its own lines to (ssh -E) has a new name each run
+	log = host.ssh_log
+
+	def named(lines):
+		return [line.replace(log, "SSH_LOG") if log and isinstance(line, str) else line for line in lines]
+
+	return {"argvs": [named(argv) for argv in argvs], "envs": envs, "returncode": host.returncode,
+		"output": named(_without_traceback_frames(host.output)), "stdout": host.stdout, "stderr": named(_without_traceback_frames(host.stderr)),
+		"sleeps": sleeps, "command": host.command, "address": getattr(host, "address", None),
 		"resolvedName": host.resolvedName, "name": host.name, "scp": host.scp, "shell": host.shell}
 
 

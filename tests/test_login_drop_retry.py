@@ -60,7 +60,12 @@ def run(monkeypatch, results, ssh_config=JUMP_CONFIG, retry_limit=..., passwds=N
 
 	def popen(argv, **kwargs):
 		argvs.append(list(argv))
-		return FakeProc(*results.pop(0))
+		result = results.pop(0)
+		if len(result) == 4:
+			# the lines ssh logs (-E), to the file its argv names
+			with open(argv[argv.index("-E") + 1], "ab") as log:
+				log.write(result[3])
+		return FakeProc(*result[:3])
 
 	def sleep(seconds):
 		# the wait must not hold a connection slot
@@ -192,6 +197,43 @@ def test_dropped_before_login_naming_the_host_is_tried_again(monkeypatch, stderr
 
 	assert len(argvs) == 2
 	assert host.returncode == 0
+
+
+# the same drops as ssh -E splits them: a ProxyJump child's lines stay on stderr, ssh's own go to its log
+SPLIT_DROPS = {
+	"bastion-reset": (JUMP_RESET_10[:JUMP_RESET_10.index(b"Connection closed")], b"Connection closed by UNKNOWN port 65535\r\n"),
+	"bastion-closed": (b"Connection closed by 10.0.0.240 port 22\r\n", b"Connection closed by UNKNOWN port 65535\r\n"),
+	"target-closed": (b"", TARGET_BEHIND_JUMP_CLOSED_10),
+	"closed": (b"", DIRECT_CLOSED_10),
+	"reset": (b"", DIRECT_RESET_10),
+	"openssh-8.0": (b"kex_exchange_identification: read: Connection reset by peer\r\n",
+		b"kex_exchange_identification: Connection closed by remote host\r\n"),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(SPLIT_DROPS))
+def test_a_drop_whose_lines_ssh_logs_is_tried_again(monkeypatch, shape):
+	stderr, log = SPLIT_DROPS[shape]
+	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255, log), OK])
+
+	assert len(argvs) == 2 and argvs[0] == argvs[1]
+	assert host.returncode == 0 and host.stderr == [] and host.dropped_before_login is False
+
+
+@pytest.mark.parametrize("shape", sorted(SPLIT_DROPS))
+def test_a_drop_whose_lines_ssh_logs_is_noted_at_the_end(monkeypatch, shape):
+	stderr, log = SPLIT_DROPS[shape]
+	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255, log)] * 4)
+
+	assert len(argvs) == 4 and host.returncode == 255 and host.dropped_before_login is True
+	# the last try's lines, ssh's own after the jump host's: each try reads its own lines of the file
+	assert host.stderr == (stderr + log).decode().replace("\r\n", "\n").splitlines()
+
+
+def test_a_session_that_died_after_login_in_ssh_s_log_is_not_tried_again(monkeypatch):
+	host, argvs, sleeps = run(monkeypatch, [(b"", b"", 255, CLOSED_AFTER_LOGIN), OK], ssh_config=DIRECT_CONFIG)
+
+	assert len(argvs) == 1 and host.returncode == 255 and sleeps == []
 
 
 def test_openssh_8_0_naming_no_host_is_tried_again(monkeypatch):

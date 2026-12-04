@@ -52,10 +52,18 @@ class _Run(list):
 		self.password = env.get('IPMI_PASSWORD')
 
 
+def _without_ssh_log(argv):
+	'''argv without the -E FILE mssh gives ssh (the file ssh writes its own lines to has a new name each run).'''
+	argv = list(argv)
+	if argv[1:2] == ['-E']:
+		del argv[1:3]
+	return argv
+
+
 def _login(argv):
 	'''(user, password, args) of an ipmitool command line run through sh -c, else the argv.'''
 	if argv[:2] != ['/bin/sh', '-c']:
-		return tuple(argv)
+		return tuple(_without_ssh_log(argv))
 	words = shlex.split(argv[2])
 	user = words[words.index('-U') + 1]
 	rest = words[words.index('-E') + 1:]
@@ -260,7 +268,7 @@ def test_ssh_fallback_runs_once_after_every_login_failed(monkeypatch):
 def test_without_local_ipmitool_ssh_runs_once(monkeypatch):
 	# every definition turns into the same ssh login when ipmitool is not installed here
 	config = {'DEFAULT_IPMI_DEFINITIONS': [{'username': 'u1', 'password': 'p1'}, {'username': 'u2', 'password': 'p2'}]}
-	assert commands_run(monkeypatch, config, bins=('sh', 'ssh')) == [SSH_FALLBACK]
+	assert [_without_ssh_log(run) for run in commands_run(monkeypatch, config, bins=('sh', 'ssh'))] == [SSH_FALLBACK]
 
 
 def _stored_definitions(monkeypatch, tmp_path, config, argv):
@@ -362,7 +370,7 @@ def test_end_to_end_definitions_only(tmp_path):
 	runs = _mssh_ipmi_run(tmp_path, {'DEFAULT_IPMI_DEFINITIONS': [{'username': 'u1', 'password': 'p1'}, {'username': 'u2', 'password': 'p2'}]})
 	assert _ipmitool_logins(runs) == [('u1', 'p1'), ('u2', 'p2')]
 	# then ipmitool on the host over ssh, once
-	assert [run for run in runs if run[0] == 'ssh'] == [['ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null',
+	assert [_without_ssh_log(run) for run in runs if run[0] == 'ssh'] == [['ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null',
 		'-o', 'ConnectTimeout=30', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '--', '127.0.0.1', 'ipmitool power status']]
 
 

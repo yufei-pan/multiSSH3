@@ -46,7 +46,7 @@ def test_run_command_debug_ssh_ipmitool_preserves_auth_argv(fake_host, monkeypat
 	)
 
 	assert calls == [[
-		"sshpass", "-e", "ssh", "-i", "/tmp/id_ed25519",
+		"sshpass", "-e", "ssh", "-E", host.ssh_log, "-i", "/tmp/id_ed25519",
 		"-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
 		"--", "bmc-user@mock-a", "ipmitool power status",
 	]]
@@ -126,6 +126,8 @@ def test_generate_output_plain_formats_connection_refused(fake_host, monkeypatch
 	host = fake_host("mock-a", "true")
 	host.returncode = 255
 	host.stderr = ["ssh: connect to host mock-a port 22: Connection refused"]
+	# ssh's own line, from its log (ssh -E)
+	host.ssh_lines = slice(0, 1)
 	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
 	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda: (120, 30))
 

@@ -4,6 +4,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -17,7 +19,7 @@
   ],
   "name": "node1",
   "output": [
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- 192.168.1.7 echo 10.0.0.7 192.168.1.7",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- 192.168.1.7 echo 10.0.0.7 192.168.1.7",
    "ok",
    "Command finished with return code 0"
   ],
@@ -60,6 +62,8 @@
    ],
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -83,7 +87,7 @@
    "Command finished with return code 1",
    "IPMI connection failed! Trying next ipmi definition...",
    "Sleeping for 5 seconds...",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 ipmitool power status",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 ipmitool power status",
    "ok",
    "Command finished with return code 0"
   ],
@@ -109,6 +113,8 @@
    ],
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -132,7 +138,7 @@
    "Command finished with return code 1",
    "IPMI connection failed! Trying next ipmi definition...",
    "Error: Failed to sleep for soon seconds! invalid literal for int() with base 10: 'soon'",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 ipmitool power status",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 ipmitool power status",
    "ok",
    "Command finished with return code 0"
   ],
@@ -221,6 +227,8 @@
     "/bin/sshpass",
     "-e",
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -239,7 +247,7 @@
    "Ipmitool not found on the local machine! Trying ipmitool on the remote machine...",
    "Warning:-u SSH_USERNAME bob is provided in the host name! Using the username from the ipmi definition if provided: bob",
    "Warning: -p SSH_PASSWORD is provided! Using the password from the ipmi definition if provided.",
-   "Running command: /bin/sshpass -e /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- bob@node1 ipmitool power on",
+   "Running command: /bin/sshpass -e /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- bob@node1 ipmitool power on",
    "ok",
    "Command finished with return code 0"
   ],
@@ -263,6 +271,8 @@
    ],
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -286,7 +296,7 @@
    "Command finished with return code 1",
    "IPMI connection failed! Trying next ipmi definition...",
    "Skipping IPMI lockout wait; the controller was not reached.",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 ipmitool power status",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 ipmitool power status",
    "ok",
    "Command finished with return code 0"
   ],
@@ -367,6 +377,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -381,7 +393,7 @@
   "name": "localhost",
   "output": [
    "shell not found on the local machine! Using ssh localhost instead...",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- localhost echo hi",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- localhost echo hi",
    "ok",
    "Command finished with return code 0"
   ],
@@ -438,6 +450,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -451,7 +465,7 @@
   ],
   "name": "node1",
   "output": [
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
    "[Errno 2] No such file or directory",
    "Traceback (most recent call last):",
    "FileNotFoundError: [Errno 2] No such file or directory",
@@ -883,6 +897,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "-o",
@@ -898,7 +914,7 @@
   ],
   "name": "node1",
   "output": [
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o 5 -- node1 whoami tester",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o 5 -- node1 whoami tester",
    "ok",
    "Command finished with return code 0"
   ],
@@ -917,6 +933,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -930,7 +948,7 @@
   ],
   "name": "node1",
   "output": [
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 false",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 false",
    "Warning: Permanently added 'node1'",
    "real error",
    "Command finished with return code 3"
@@ -952,6 +970,8 @@
     "/bin/sshpass",
     "-e",
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -969,7 +989,7 @@
   "output": [
    "Warning:-u SSH_USERNAME alice is provided in the host name! Using the username from the ipmi definition if provided: bmcuser",
    "Warning: -p SSH_PASSWORD is provided! Using the password from the ipmi definition if provided.",
-   "Running command: /bin/sshpass -e /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- bmcuser@node1 ipmitool power status",
+   "Running command: /bin/sshpass -e /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- bmcuser@node1 ipmitool power status",
    "ok",
    "Command finished with return code 0"
   ],
@@ -988,6 +1008,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "-i",
@@ -1005,7 +1027,7 @@
   ],
   "name": "alice@node1",
   "output": [
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i /home/tester/.ssh/id_x -p 2222 -- alice@node1 echo node1 alice 7 uuid-7 10.0.0.7 alice@node1",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i /home/tester/.ssh/id_x -p 2222 -- alice@node1 echo node1 alice 7 uuid-7 10.0.0.7 alice@node1",
    "ok",
    "Command finished with return code 0"
   ],
@@ -1026,6 +1048,8 @@
     "/bin/sshpass",
     "-e",
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1041,7 +1065,7 @@
   ],
   "name": "node1",
   "output": [
-   "Running command: /bin/sshpass -e /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
+   "Running command: /bin/sshpass -e /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
    "ok",
    "Command finished with return code 0"
   ],
@@ -1060,6 +1084,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1075,7 +1101,7 @@
   "output": [
    "Warning: sshpass is not available. Please install sshpass to use password authentication.",
    "Please provide password via live input or use ssh key authentication.",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
    "ok",
    "Command finished with return code 0"
   ],
@@ -1094,6 +1120,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1109,7 +1137,7 @@
   "output": [
    "Warning: sshpass is not available. Please install sshpass to use password authentication.",
    "Please provide password via live input or use ssh key authentication.",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
    "ok",
    "Command finished with return code 0"
   ],
@@ -1121,7 +1149,7 @@
   "stderr": [
    "Resolved name: node1",
    "Warning: sshpass is not available. Please install sshpass to use password authentication.",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime"
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime"
   ],
   "stdout": [
    "ok"
@@ -1132,6 +1160,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "--",
     "node1",
     "true"
@@ -1143,7 +1173,7 @@
   ],
   "name": "node1",
   "output": [
-   "Running command: /bin/ssh -- node1 true",
+   "Running command: /bin/ssh -E SSH_LOG -- node1 true",
    "ok",
    "Command finished with return code 0"
   ],
@@ -1162,6 +1192,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1170,6 +1202,8 @@
    ],
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1178,6 +1212,8 @@
    ],
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1193,11 +1229,11 @@
   ],
   "name": "node1",
   "output": [
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
    "Warning: Too many open files. retrying...",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
    "Warning: Too many open files. retrying...",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
    "Error: Retry limit reached after too many open files!"
   ],
   "resolvedName": "node1",
@@ -1218,6 +1254,8 @@
   "argvs": [
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1226,6 +1264,8 @@
    ],
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1234,6 +1274,8 @@
    ],
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1249,11 +1291,11 @@
   ],
   "name": "node1",
   "output": [
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
    "Warning: Too many open files. retrying...",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
    "Warning: Too many open files. retrying...",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 true",
    "ok",
    "Command finished with return code 0"
   ],
@@ -1349,6 +1391,8 @@
    ],
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1380,7 +1424,7 @@
    "unauthorized name",
    "Command finished with return code 1",
    "IPMI connection failed! Trying next ipmi definition...",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- nodeA1 ipmitool power status",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- nodeA1 ipmitool power status",
    "Error: Unable to establish IPMI v2 / RMCP+ session",
    "unauthorized name",
    "Command finished with return code 1",
@@ -1412,6 +1456,8 @@
    ],
    [
     "/bin/ssh",
+    "-E",
+    "SSH_LOG",
     "-o StrictHostKeyChecking=no",
     "-o UserKnownHostsFile=/dev/null",
     "--",
@@ -1443,7 +1489,7 @@
    "unauthorized name",
    "Command finished with return code 1",
    "IPMI connection failed! Trying next ipmi definition...",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- nodeA1 ipmitool power status",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- nodeA1 ipmitool power status",
    "Error: Unable to establish IPMI v2 / RMCP+ session",
    "unauthorized name",
    "Command finished with return code 1",
@@ -1467,7 +1513,7 @@
    "unauthorized name",
    "IPMI connection failed! Trying next ipmi definition...",
    "Resolved name: nodeA1",
-   "Running command: /bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- nodeA1 ipmitool power status",
+   "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- nodeA1 ipmitool power status",
    "Error: Unable to establish IPMI v2 / RMCP+ session",
    "unauthorized name",
    "IPMI connection failed! Trying next ipmi definition...",

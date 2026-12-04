@@ -1,0 +1,612 @@
+"""
+ssh's own lines apart from a remote command's (6.55): mssh runs ssh -E FILE, ssh writes its own messages to that file of
+mssh's, the remote command's lines stay on stderr, and mssh appends ssh's after them (host.ssh_lines says where).
+
+- Which hosts go on the unreachable list, judged on the lines real OpenSSH clients printed (tests/data/ssh_own_lines:
+  7.4 as on EL7, 8.0 as on EL8, 9.2 and 10.0 as on Debian 12 and 13, captured against real sshd hosts in containers).
+- The command lines that get -E, and those that do not.
+- The folder the files go in (one per mssh process, in its runtime directory, held by a flock, removed at exit, a killed
+  one's removed by the next mssh), and a host's file.
+- How a run reads the file: after the command's lines, from where the try started, and what happens when it cannot.
+"""
+import errno
+import io
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+
+import pytest
+
+import multiSSH3
+from conftest import PACKAGE_ROOT, finish_run
+
+try:
+	import fcntl
+except ImportError:
+	fcntl = None
+
+DATA = PACKAGE_ROOT / "tests" / "data" / "ssh_own_lines"
+CLIENTS = ("7.4", "8.0", "9.2", "10.0")
+IGNORED = getattr(multiSSH3, "__ERROR_MESSAGES_TO_IGNORE_REGEX")
+posix_only = pytest.mark.skipif(fcntl is None, reason="the folder's lock is a flock: POSIX only")
+
+
+#%% the rule, on real ssh lines
+
+def _shapes(client):
+	"""The captured shapes of one client: kind (cmd, copy), want (the design check's answer: listed or not), label, the
+	stdout, stderr and log (-E) lines, and the exit code."""
+	shapes = []
+	shape = None
+	for line in (DATA / "openssh-{}.txt".format(client)).read_text().splitlines():
+		header = re.match(r"--- \[(cmd|copy),(list|no)\] (.*?): ((?:ssh|scp|rsync|ssh-copy-id) .*)$", line)
+		if header:
+			shape = {"kind": header.group(1), "want": header.group(2) == "list", "label": header.group(3),
+				"command": header.group(4), "stdout": [], "stderr": [], "log": []}
+			continue
+		part = re.match(r"  (stdout|stderr|-E log) \| (.*)$", line)
+		if part:
+			shape["log" if part.group(1) == "-E log" else part.group(1)].append(part.group(2))
+			continue
+		code = re.match(r"  exit (\d+)$", line)
+		if code:
+			shape["exit"] = int(code.group(1))
+			shapes.append(shape)
+	return shapes
+
+
+SHAPES = [(client, number, shape) for client in CLIENTS for number, shape in enumerate(_shapes(client))]
+
+
+def _as_6_54(shape):
+	"""Why a shape the design check wants listed is not, as in 6.54; None for the others."""
+	if shape["kind"] == "cmd" and shape["label"] == "the jump host is down (its connect times out)":
+		# only with a ConnectTimeout for the jump host in the ssh config: with ssh's defaults mssh's own ends first, and the
+		# banner timeout lists the host
+		return "the ProxyJump child's connect line names the jump host, and is the child's"
+	if shape["command"].startswith("ssh-copy-id"):
+		return "mssh does not judge ssh-copy-id, which prefixes ssh's line and exits 1"
+	if shape["kind"] == "copy" and shape["exit"] == 12:
+		return "rsync exits 12 when it notices the closed stream first; mssh then tries scp, whose lines count"
+	return None
+
+
+def _remote_command(shape):
+	"""The words ssh ran on the host in a command's shape (after the options and the host)."""
+	words = shape["command"].split()
+	index = 1
+	while words[index].startswith("-"):
+		index += 1 if words[index] == "-v" else 2
+	return words[index + 1:]
+
+
+def _target(shape):
+	"""The host mssh would have connected to in the shape, as user@name, and its address (for the hosts 6.54 judged by name)."""
+	words = shape["command"].split()
+	if words[0] == "ssh":
+		target = words[len(words) - len(_remote_command(shape)) - 1]
+	else:
+		target = words[-1].split(":")[0]
+	name = target.split("@")[-1]
+	subnet = "172.26.55." if shape.get("client") == "9.2" else "172.20.0."
+	addresses = {"node10": subnet + "10", "node7": subnet + "11", "silent": subnet + "12", "farnr": subnet + "99",
+		"far": "192.0.2.1", "multi": "172.26.55.10"}
+	return target, addresses.get(name, name)
+
+
+def _finished(fake_host, client, shape):
+	"""The host as mssh's run leaves it for the shape's lines: ssh's ignored notices filtered out as a run does."""
+	shape = dict(shape, client=client)
+	name, address = _target(shape)
+	stderr = [line for line in shape["stderr"] if not IGNORED.search(line)]
+	if shape["command"].startswith("ssh-copy-id"):
+		# --copy_id runs ssh-copy-id in a shell host
+		return finish_run(fake_host(name, shape["command"], shell=True, ip=address), shape["exit"], stderr)
+	if shape["kind"] == "copy":
+		return finish_run(fake_host(name, "/tmp/x", files=["f.txt"], ip=address), shape["exit"], stderr, stdout=shape["stdout"])
+	own = [line for line in shape["log"] if not IGNORED.search(line)]
+	return finish_run(fake_host(name, "true", ip=address), shape["exit"], stderr, own, shape["stdout"])
+
+
+def test_every_client_s_shapes_are_read():
+	# the design check's 45 shapes on each client, its 3 more on 7.4, 8.0 and 10.0, a host with a login banner, a name with two
+	# addresses, and the copies through a failing jump host
+	assert {client: len(_shapes(client)) for client in CLIENTS} == {"7.4": 57, "8.0": 48, "9.2": 47, "10.0": 57}
+
+
+@pytest.mark.parametrize("client, shape", [(client, shape) for client, _, shape in SHAPES],
+	ids=["{}-{:02d}".format(client, number) for client, number, _ in SHAPES])
+def test_the_unreachable_list_on_real_ssh_lines(fake_host, client, shape):
+	host = _finished(fake_host, client, shape)
+	expected = shape["want"] and not _as_6_54(shape)
+
+	assert multiSSH3._found_unreachable(host) is expected, "{} ({})".format(shape["label"], _as_6_54(shape) or "as designed")
+
+
+@pytest.mark.parametrize("client", CLIENTS)
+def test_a_remote_command_s_own_ssh_never_lists_the_host(fake_host, client):
+	# every shape where the remote command ran an ssh of its own (to another host, to its own name, through a jump host),
+	# whatever it printed and in what place: F1 and D3 (6.54 listed node for those) among them
+	shapes = [shape for shape in _shapes(client) if shape["kind"] == "cmd" and "ssh" in _remote_command(shape)]
+	assert len(shapes) >= 9
+	for shape in shapes:
+		assert multiSSH3._found_unreachable(_finished(fake_host, client, shape)) is False, shape["label"]
+
+
+def test_the_same_lines_on_stderr_and_as_ssh_s_own_get_two_answers(fake_host):
+	# a remote command's own ssh prints what mssh's own ssh logs: only ssh's own lines count. OpenSSH 7.4's lone banner line
+	# (EL7: a host whose sshd hangs), and a jump host's no route after a warning (OpenSSH 10.0)
+	banner = ["Connection timed out during banner exchange"]
+	assert multiSSH3._found_unreachable(finish_run(fake_host("node7", "true"), 255, [], banner)) is True
+	assert multiSSH3._found_unreachable(finish_run(fake_host("node7", "ssh silent true"), 255, banner, [])) is False
+	jump = ["Warning: Identity file /nokey not accessible: No such file or directory.",
+		"channel 0: open failed: connect failed: No route to host", "stdio forwarding failed"]
+	never_spoke = ["Connection closed by UNKNOWN port 65535"]
+	assert multiSSH3._found_unreachable(finish_run(fake_host("farnr", "true"), 255, jump, never_spoke)) is True
+	assert multiSSH3._found_unreachable(finish_run(fake_host("node10", "ssh -J node7 farnr true"), 255, jump + never_spoke, [])) is False
+
+
+@pytest.mark.parametrize("reason, listed", [("No route to host", True), ("Connection timed out", True), ("Host is down", True),
+	("Operation timed out", True), ("Connection refused", False), ("Network is unreachable", False)])
+def test_a_jump_line_counts_by_its_reason_once_ssh_says_the_host_never_spoke(fake_host, reason, listed):
+	stderr = ["channel 0: open failed: connect failed: " + reason, "stdio forwarding failed"]
+	for never_spoke in ("ssh_exchange_identification: Connection closed by remote host",
+			"kex_exchange_identification: Connection closed by remote host", "Connection closed by UNKNOWN port 65535"):
+		assert multiSSH3._found_unreachable(finish_run(fake_host("far", "true"), 255, stderr, [never_spoke])) is listed
+	# without a line of ssh's own saying so, a remote command may have printed it
+	assert multiSSH3._found_unreachable(finish_run(fake_host("far", "true"), 255, stderr, [])) is False
+
+
+def test_without_ssh_s_own_lines_nothing_counts(fake_host):
+	# a host whose ssh ran without -E (no file could be made): its connect line is on stderr, shown as printed, never listed
+	line = "ssh: connect to host node1 port 22: Connection timed out"
+	host = finish_run(fake_host("node1", "true"), 255, [line])
+
+	assert multiSSH3._found_unreachable(host) is False
+	assert multiSSH3._displayed_stderr(host) == [line]
+
+
+def test_the_verdict_asks_no_ssh_config(fake_host, monkeypatch):
+	# 6.54 asked ssh -G for a HostName the connect line might name; no host name is compared now
+	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: pytest.fail("asked ssh -G for " + hostname))
+	host = finish_run(fake_host("db", "true"), 255, [], ["ssh: connect to host db-primary.corp.example port 22: No route to host"])
+
+	assert multiSSH3._found_unreachable(host) is True
+
+
+def test_copies_through_a_jump_host_that_refuses_get_the_summary(fake_host, monkeypatch):
+	# scp's stderr is read whole, as ssh's own: the jump host's refusal is summarized for the target, and not listed
+	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda: (120, 30))
+	stderr = ["ssh: connect to host node10 port 2223: Connection refused", "Connection closed by UNKNOWN port 65535", "scp: Connection closed"]
+	host = finish_run(fake_host("node7", "/tmp/x", files=["f.txt"]), 255, stderr)
+
+	assert multiSSH3._found_unreachable(host) is False
+	assert multiSSH3._displayed_stderr(host)[0] == "SSH not reachable! (port 2223: Connection refused)"
+
+
+def test_copies_keep_the_slice_where_ssh_s_lines_are(fake_host):
+	host = finish_run(fake_host("node1", "true"), 255, ["err"], ["ssh: connect to host node1 port 22: No route to host"])
+
+	copied = host.copy()
+
+	assert copied.ssh_lines == slice(1, 2)
+	assert multiSSH3._found_unreachable(copied) is True
+
+
+#%% the command lines
+
+BINS = {"ssh": "/usr/bin/ssh", "scp": "/usr/bin/scp", "rsync": "/usr/bin/rsync", "sshpass": "/usr/bin/sshpass", "sh": "/bin/sh",
+	"ipmitool": "/usr/bin/ipmitool", "redfishtool": "/usr/bin/redfishtool"}
+
+
+@pytest.fixture
+def bins(monkeypatch):
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+
+
+def _argv(fake_host, *args, passwds=None, definitions=..., **kwargs):
+	host = fake_host("node1", *args, ip="10.0.0.7", **kwargs)
+	attempt = multiSSH3._build_command(host, passwds, definitions)
+	assert attempt.action == "run"
+	return host, attempt.argv
+
+
+def _log_folder():
+	return multiSSH3._ssh_log_state[1]
+
+
+def test_ssh_writes_its_own_lines_to_a_file_of_the_host_s(fake_host, bins):
+	host, argv = _argv(fake_host, "uptime", extraargs="-p 2222 -E /tmp/operator.log")
+
+	assert argv[:3] == ["/usr/bin/ssh", "-E", host.ssh_log]
+	assert argv.ssh_log == host.ssh_log
+	assert os.path.dirname(host.ssh_log) == _log_folder()
+	assert os.path.basename(_log_folder()).startswith("ssh-log.")
+	assert os.path.dirname(_log_folder()) == multiSSH3.runtime_dir()
+	# the file holds mssh's first byte: a full filesystem fails that, not ssh's line
+	with open(host.ssh_log, "rb") as handle:
+		assert handle.read() == b"\n"
+	# an -E of the operator's comes after mssh's, and ssh takes the last one
+	assert argv.index("/tmp/operator.log") > argv.index(host.ssh_log)
+	assert argv[-3:] == ["--", "node1", "uptime"]
+
+
+def test_under_sshpass_and_for_ssh_ipmitool(fake_host, bins):
+	host, argv = _argv(fake_host, "uptime", passwds="pw")
+	assert argv[:5] == ["/usr/bin/sshpass", "-e", "/usr/bin/ssh", "-E", host.ssh_log] and argv.ssh_log == host.ssh_log
+	definition = dict(multiSSH3.get_default_ipmi_definition(), ipmi_method="ssh_ipmitool")
+	host, argv = _argv(fake_host, "power status", ipmi=True, definitions=[definition])
+	assert host.ssh_log and host.ssh_log in argv and argv[0] in ("/usr/bin/ssh", "/usr/bin/sshpass")
+
+
+@pytest.mark.parametrize("kwargs", [
+	dict(command="/dest/", files=["/src/a"]),
+	dict(command="/dest/", files=["/src/a"], scp=True),
+	dict(command="/local/", files=["/remote/a"], gatherMode=True),
+	dict(command="ssh-copy-id node1", shell=True),
+	dict(command="power status", ipmi=True, definitions=[dict(multiSSH3.get_default_ipmi_definition(), ipmi_method="ipmitool")]),
+	dict(command="Systems", ipmi=True, definitions=[dict(multiSSH3.get_default_ipmi_definition(), ipmi_method="redfish")]),
+], ids=["rsync", "scp", "rsync-gather", "copy-id", "ipmitool", "redfishtool"])
+def test_no_other_command_gets_a_file(fake_host, bins, kwargs):
+	kwargs = dict(kwargs)
+	host, argv = _argv(fake_host, kwargs.pop("command"), **kwargs)
+
+	assert "-E" not in [str(word) for word in argv] and host.ssh_log is None
+	assert getattr(argv, "ssh_log", None) is None
+
+
+def test_a_host_s_builds_share_its_file(fake_host, bins):
+	# a login drop's retry and the IPMI repeat check compare command lines: a host's every build names the same file
+	host = fake_host("node1", "uptime", ip="10.0.0.7")
+	first = multiSSH3._build_command(host, None, ...).argv
+	second = multiSSH3._build_command(host, None, ...).argv
+
+	assert first == second and first.ssh_log == second.ssh_log == host.ssh_log
+	assert multiSSH3._build_command(fake_host("node2", "uptime"), None, ...).argv.ssh_log != host.ssh_log
+
+
+def test_the_ipmi_repeat_check_still_skips_a_repeated_ssh_ipmitool_attempt(fake_host, bins, monkeypatch):
+	definition = dict(multiSSH3.get_default_ipmi_definition(), ipmi_method="ssh_ipmitool", retry_lockout_time=-1)
+	monkeypatch.setattr(multiSSH3, "DEFAULT_IPMI_DEFINITIONS", [dict(definition), dict(definition)])
+	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
+	runs = []
+
+	def popen(argv, **kwargs):
+		runs.append(list(argv))
+		return FakeSsh(argv, stderr=b"Error: Unable to establish IPMI v2 / RMCP+ session\n", returncode=1)
+
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
+	host = fake_host("node1", "power status", ipmi=True, ip="10.0.0.7")
+	host.interactive_stdin = False
+
+	multiSSH3.run_command(host, threading.Semaphore(1), 5)
+
+	assert len([argv for argv in runs if "-E" in argv]) == 1
+
+
+#%% where no file can be made: ssh runs as before, its lines where it printed them
+
+@pytest.mark.parametrize("failure", ["no runtime dir", "mkdtemp", "mkstemp", "first byte"])
+def test_without_a_file_ssh_runs_without_E(fake_host, bins, monkeypatch, failure):
+	def fail(*args, **kwargs):
+		raise OSError(errno.ENOSPC, "No space left on device")
+
+	if failure == "first byte":
+		# the folder first: the failing write only for the host's file
+		multiSSH3._ssh_log_folder()
+	# os and tempfile are everyone's: failing only while the command is built
+	with monkeypatch.context() as patch:
+		if failure == "no runtime dir":
+			patch.setattr(multiSSH3, "runtime_dir", lambda create=True: None)
+		elif failure == "mkdtemp":
+			patch.setattr(multiSSH3.tempfile, "mkdtemp", fail)
+		elif failure == "mkstemp":
+			patch.setattr(multiSSH3.tempfile, "mkstemp", fail)
+		else:
+			patch.setattr(multiSSH3.os, "write", fail)
+		host, argv = _argv(fake_host, "uptime")
+
+	assert "-E" not in argv and host.ssh_log is None and argv.ssh_log is None
+	if failure == "first byte":
+		# nothing left behind in the folder
+		assert os.listdir(_log_folder()) == ["lock"]
+
+
+def test_a_host_run_without_a_file_shows_ssh_s_line_as_printed(fake_host, bins, monkeypatch):
+	monkeypatch.setattr(multiSSH3, "runtime_dir", lambda create=True: None)
+	line = b"ssh: connect to host node1 port 22: Connection timed out\r\n"
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: FakeSsh(argv, stderr=line, returncode=255))
+	host = fake_host("node1", "uptime", ip="10.0.0.7")
+	host.interactive_stdin = False
+
+	multiSSH3.run_command(host, threading.Semaphore(1), 5)
+
+	assert host.stderr == ["ssh: connect to host node1 port 22: Connection timed out"] and host.ssh_lines is None
+	assert multiSSH3._found_unreachable(host) is False
+	assert multiSSH3._displayed_stderr(host) == host.stderr
+
+
+#%% a run reads the file
+
+class FakeSsh:
+	"""A finished ssh: its stdout and stderr, and the lines it wrote to the file after -E in its argv (log)."""
+	def __init__(self, argv, stdout=b"", stderr=b"", returncode=0, log=b""):
+		words = [str(word) for word in argv]
+		if log and "-E" in words:
+			with open(words[words.index("-E") + 1], "ab") as handle:
+				handle.write(log)
+		self.stdout = io.BytesIO(stdout)
+		self.stderr = io.BytesIO(stderr)
+		self.stdin = io.BytesIO()
+		self.returncode = returncode
+
+	def poll(self):
+		return self.returncode
+
+	def communicate(self, *args, **kwargs):
+		return b"", b""
+
+
+def _run(fake_host, monkeypatch, results, debug=False, **host_kwargs):
+	"""run_command for one host against fake ssh runs, one result (dict of FakeSsh's) per process started."""
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", debug)
+	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
+	results = list(results)
+	argvs = []
+
+	def popen(argv, **kwargs):
+		argvs.append(list(argv))
+		return FakeSsh(argv, **results.pop(0))
+
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
+	host = fake_host(host_kwargs.pop("name", "node1"), host_kwargs.pop("command", "uptime"), ip="10.0.0.7", **host_kwargs)
+	host.interactive_stdin = False
+	multiSSH3.run_command(host, threading.Semaphore(1), 5)
+	return host, argvs
+
+
+def test_ssh_s_lines_come_after_the_command_s(fake_host, monkeypatch):
+	host, _ = _run(fake_host, monkeypatch, [dict(stdout=b"out\n", stderr=b"err 1\nKilled by signal 1.\nerr 2\n", returncode=3,
+		log=b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\n"
+			b'/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"\r\n')])
+
+	# the ignored notices go from both
+	assert host.stderr == ["err 1", "err 2", '/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"']
+	assert host.ssh_lines == slice(2, 3)
+	assert host.stdout == ["out"] and host.returncode == 3
+	# the TUI shows ssh's lines at the end of the try, before its last line
+	finished = host.output.index("Command finished with return code 3")
+	assert host.output.index('/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"') == finished - 1
+
+
+def test_a_run_that_could_not_connect_is_listed_from_ssh_s_lines(fake_host, monkeypatch):
+	host, _ = _run(fake_host, monkeypatch, [dict(stderr=b"Warning: Identity file /nokey not accessible: No such file or directory.\n",
+		returncode=255, log=b"Connection timed out during banner exchange\r\n")])
+
+	assert host.stderr == ["Warning: Identity file /nokey not accessible: No such file or directory.",
+		"Connection timed out during banner exchange"]
+	assert multiSSH3._found_unreachable(host) is True
+
+
+def test_each_try_reads_its_own_lines(fake_host, monkeypatch):
+	# with --debug a dropped try's lines stay: the retry reads the file from where it started, not those lines again
+	dropped = b"Connection closed by 10.0.0.7 port 22\r\n"
+	host, argvs = _run(fake_host, monkeypatch, [dict(returncode=255, log=dropped), dict(stdout=b"ok\n", log=b"second try\r\n")],
+		debug=True)
+
+	assert len(argvs) == 2 and argvs[0] == argvs[1]
+	assert host.stderr.count("Connection closed by 10.0.0.7 port 22") == 1
+	assert host.stderr[-1] == "second try" and host.ssh_lines == slice(len(host.stderr) - 1, len(host.stderr))
+	assert host.returncode == 0
+
+
+def test_a_file_that_cannot_be_read_says_so(fake_host, monkeypatch):
+	def gone(argv, **kwargs):
+		os.unlink(argv[argv.index("-E") + 1])
+		return FakeSsh(argv, stderr=b"ssh: connect to host node1 port 22: Connection timed out\r\n", returncode=255)
+
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", gone)
+	host = fake_host("node1", "uptime", ip="10.0.0.7")
+	host.interactive_stdin = False
+
+	multiSSH3.run_command(host, threading.Semaphore(1), 5)
+
+	assert host.stderr[0] == "ssh: connect to host node1 port 22: Connection timed out"
+	assert host.stderr[1].startswith("Warning: mssh could not read ssh's own lines from {}: ".format(host.ssh_log))
+	assert host.ssh_lines is None and multiSSH3._found_unreachable(host) is False
+
+
+def test_a_host_s_file_goes_when_it_ends(fake_host, monkeypatch):
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: FakeSsh(argv, log=b"line\r\n"))
+	host = fake_host("node1", "uptime", ip="10.0.0.7")
+	host.interactive_stdin = False
+	files = []
+	real = multiSSH3.run_command
+
+	def run_command(host, *args, **kwargs):
+		real(host, *args, **kwargs)
+		files.append(host.ssh_log)
+		assert os.path.exists(host.ssh_log)
+
+	monkeypatch.setattr(multiSSH3, "run_command", run_command)
+
+	multiSSH3._run_command_thread(host, threading.Semaphore(1), 5, None)
+
+	assert files[0] and not os.path.exists(files[0]) and host.ssh_log is None
+	assert host.stderr == ["line"] and host.returncode == 0
+
+
+#%% the folder
+
+_CHILD = (
+	"import sys, time\n"
+	"sys.path.insert(0, sys.argv[1])\n"
+	"import multiSSH3\n"
+	"print(multiSSH3._ssh_log_folder(), flush=True)\n"
+	"if sys.argv[2] == 'wait':\n"
+	"	sys.stdin.read()\n"
+)
+
+
+def _child(wait=True):
+	"""An mssh process (python importing multiSSH3) that made its folder: (process, folder)."""
+	process = subprocess.Popen([sys.executable, "-c", _CHILD, str(PACKAGE_ROOT), "wait" if wait else "exit"], stdin=subprocess.PIPE,
+		stdout=subprocess.PIPE, universal_newlines=True)
+	return process, process.stdout.readline().strip()
+
+
+def _end(process):
+	process.stdin.close()
+	process.wait(timeout=30)
+	process.stdout.close()
+
+
+@posix_only
+def test_the_folder_is_held_while_its_process_runs():
+	folder = multiSSH3._ssh_log_folder()
+	other = os.open(os.path.join(folder, "lock"), os.O_RDONLY)
+	try:
+		with pytest.raises(OSError):
+			fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+	finally:
+		os.close(other)
+	assert oct(os.stat(folder).st_mode & 0o777) == oct(0o700)
+	assert multiSSH3._ssh_log_folder() == folder
+
+
+@posix_only
+def test_a_killed_process_s_folder_is_removed_by_the_next_and_a_running_one_s_kept():
+	killed, killed_folder = _child()
+	running, running_folder = _child()
+	parent = multiSSH3.runtime_dir()
+	assert os.path.dirname(killed_folder) == os.path.dirname(running_folder) == parent
+	try:
+		with open(os.path.join(killed_folder, "tmp1.log"), "w") as handle:
+			handle.write("\nssh's line\n")
+		killed.send_signal(signal.SIGKILL)
+		killed.wait(timeout=30)
+		assert os.path.isdir(killed_folder)
+		# a folder made this instant, before its lock: empty, it goes; one with files but no lock is not ours to guess at
+		os.mkdir(os.path.join(parent, "ssh-log.empty"))
+		os.mkdir(os.path.join(parent, "ssh-log.nolock"))
+		with open(os.path.join(parent, "ssh-log.nolock", "tmp2.log"), "w") as handle:
+			handle.write("\n")
+
+		mine = multiSSH3._ssh_log_folder()
+
+		assert sorted(name for name in os.listdir(parent) if name.startswith("ssh-log.")) == sorted(
+			os.path.basename(folder) for folder in (running_folder, mine, os.path.join(parent, "ssh-log.nolock")))
+	finally:
+		_end(running)
+		killed.stdout.close()
+		killed.stdin.close()
+	# the running one removed its own at exit
+	assert not os.path.exists(running_folder)
+
+
+def test_a_process_removes_its_folder_at_exit():
+	process, folder = _child(wait=False)
+	process.wait(timeout=30)
+	process.stdout.close()
+	process.stdin.close()
+
+	assert folder and folder != "None" and not os.path.exists(folder)
+
+
+def test_the_exit_function_removes_the_folder_with_its_files_and_lock(fake_host, bins):
+	host, _ = _argv(fake_host, "uptime")
+	folder = _log_folder()
+
+	multiSSH3._remove_ssh_log_folder()
+
+	assert not os.path.exists(folder) and not os.path.exists(host.ssh_log)
+	# later in the process: no folder, ssh runs without -E
+	assert multiSSH3._ssh_log_folder() is None
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+# Python 3.12+ warns of fork() in a process with threads: the child here only calls the exit function
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_a_forked_child_leaves_its_parent_s_folder():
+	folder = multiSSH3._ssh_log_folder()
+	pid = os.fork()
+	if pid == 0:
+		try:
+			multiSSH3._remove_ssh_log_folder()
+		finally:
+			os._exit(0)
+	os.waitpid(pid, 0)
+
+	assert os.path.isdir(folder) and os.path.exists(os.path.join(folder, "lock"))
+
+
+@posix_only
+def test_a_sweep_that_takes_the_empty_folder_before_its_lock_ends_with_another(monkeypatch):
+	parent = multiSSH3.runtime_dir()
+	made = []
+	real = tempfile.mkdtemp
+
+	def mkdtemp(*args, **kwargs):
+		folder = real(*args, **kwargs)
+		made.append(folder)
+		if len(made) == 1:
+			# another mssh's sweep, in the moment between the folder's making and its lock's
+			multiSSH3._sweep_ssh_log_folders(parent)
+		return folder
+
+	monkeypatch.setattr(multiSSH3.tempfile, "mkdtemp", mkdtemp)
+
+	folder = multiSSH3._ssh_log_folder()
+
+	assert len(made) == 2 and folder == made[1] and not os.path.exists(made[0])
+	assert os.path.exists(os.path.join(folder, "lock"))
+
+
+@posix_only
+def test_a_sweep_that_takes_the_lock_before_its_maker_ends_with_another(monkeypatch):
+	parent = multiSSH3.runtime_dir()
+	swept = []
+
+	class SweepFirst:
+		LOCK_EX, LOCK_NB = fcntl.LOCK_EX, fcntl.LOCK_NB
+
+		def flock(self, fd, operation):
+			if not swept:
+				# another mssh's sweep takes the lock file between its making and its maker's flock, and removes the folder
+				swept.append(sorted(os.listdir(parent)))
+				multiSSH3._sweep_ssh_log_folders(parent)
+			return fcntl.flock(fd, operation)
+
+	monkeypatch.setattr(multiSSH3, "fcntl", SweepFirst())
+
+	folder = multiSSH3._ssh_log_folder()
+
+	assert len(swept[0]) == 1 and os.path.basename(folder) != swept[0][0]
+	assert sorted(os.listdir(parent)) == [os.path.basename(folder)]
+	other = os.open(os.path.join(folder, "lock"), os.O_RDONLY)
+	try:
+		with pytest.raises(OSError):
+			fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+	finally:
+		os.close(other)
+
+
+def test_without_fcntl_the_folder_has_no_lock_and_no_sweep(monkeypatch):
+	# Windows: a killed mssh's folder stays; a normal exit removes it
+	monkeypatch.setattr(multiSSH3, "fcntl", None)
+	parent = multiSSH3.runtime_dir()
+	os.mkdir(os.path.join(parent, "ssh-log.left"))
+
+	folder = multiSSH3._ssh_log_folder()
+
+	assert os.listdir(folder) == [] and os.path.isdir(os.path.join(parent, "ssh-log.left"))
+	multiSSH3._remove_ssh_log_folder()
+	assert not os.path.exists(folder)

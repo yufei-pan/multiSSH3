@@ -700,7 +700,9 @@ def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv, fail
 		ran.append(host.name)
 		code, line = fail.get(host.name, (0, None))
 		if line:
+			# ssh's own line, from its log (ssh -E)
 			host.stderr.append(line)
+			host.ssh_lines = slice(len(host.stderr) - 1, len(host.stderr))
 			host.output.append(line)
 		else:
 			host.stdout.append("ok")

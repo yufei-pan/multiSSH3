@@ -1,0 +1,302 @@
+# OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017
+--- [cmd,list] banner timeout: ssh -E /home/matrix/elog -o ConnectTimeout=3 silent true
+  -E log | Connection timed out during banner exchange
+  exit 255
+--- [cmd,list] banner timeout, -i file missing: ssh -E /home/matrix/elog -i /home/matrix/nokey -o ConnectTimeout=3 silent true
+  stderr | Warning: Identity file /home/matrix/nokey not accessible: No such file or directory.
+  -E log | Connection timed out during banner exchange
+  exit 255
+--- [cmd,list] banner timeout, config warning: ssh -E /home/matrix/elog -o ConnectTimeout=3 silent true
+  -E log | Connection timed out during banner exchange
+  exit 255
+--- [cmd,list] connect timeout: ssh -E /home/matrix/elog -o ConnectTimeout=3 far true
+  -E log | ssh: connect to host far port 22: Connection timed out
+  exit 255
+--- [cmd,list] no route to host: ssh -E /home/matrix/elog -o ConnectTimeout=20 farnr true
+  -E log | ssh: connect to host farnr port 22: No route to host
+  exit 255
+--- [cmd,no] connection refused: ssh -E /home/matrix/elog -o ConnectTimeout=3 -p 2223 node10 true
+  -E log | ssh: connect to host node10 port 2223: Connection refused
+  exit 255
+--- [cmd,no] login refused: ssh -E /home/matrix/elog -o IdentitiesOnly=yes -i /home/matrix/otherkey root@node10 true
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  -E log | Permission denied (publickey,password).
+  exit 255
+--- [cmd,no] the command's own lines and exit code: ssh -E /home/matrix/elog root@node10 echo out; echo err >&2; exit 3
+  stdout | out
+  stderr | err
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 3
+--- [cmd,no] the command exits with 255 and says nothing: ssh -E /home/matrix/elog root@node10 exit 255
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 255
+--- [cmd,no] remote node10: its own ssh, banner timeout: ssh -E /home/matrix/elog root@node10 ssh -o ConnectTimeout=3 silent true
+  stderr | Connection timed out during banner exchange
+  stderr | Connection to 172.20.0.12 port 22 timed out
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 255
+--- [cmd,no] remote node7 (7.4): its own ssh, banner timeout, the first line: ssh -E /home/matrix/elog root@node7 ssh -o ConnectTimeout=3 silent true
+  stderr | Connection timed out during banner exchange
+  -E log | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  exit 255
+--- [cmd,no] remote node10: its own ssh to its own name, port 2222, after a line (F1): ssh -E /home/matrix/elog root@node10 echo starting >&2; ssh -p 2222 -o ConnectTimeout=3 node10 true
+  stderr | starting
+  stderr | Connection timed out during banner exchange
+  stderr | Connection to 172.20.0.10 port 2222 timed out
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 255
+--- [cmd,no] remote node10: its own ssh to its own name, connect refused, the first line: ssh -E /home/matrix/elog root@node10 ssh -p 2223 -o ConnectTimeout=3 node10 true
+  stderr | ssh: connect to host node10 port 2223: Connection refused
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 255
+--- [cmd,no] remote node10: connect timeout to far: ssh -E /home/matrix/elog root@node10 ssh -o ConnectTimeout=3 far true
+  stderr | ssh: connect to host far port 22: Connection timed out
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 255
+--- [cmd,no] remote node10: its own ssh through a jump to an unused address, the first line (D3): ssh -E /home/matrix/elog root@node10 ssh -o ConnectTimeout=20 -J root@node7 farnr true
+  stderr | Warning: Permanently added 'node7' (ED25519) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: No route to host
+  stderr | stdio forwarding failed
+  stderr | Connection closed by UNKNOWN port 65535
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 255
+--- [cmd,list] jump node7 to an unused address: ssh -E /home/matrix/elog -o ConnectTimeout=20 -J root@node7 root@farnr true
+  stderr | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: No route to host
+  stderr | stdio forwarding failed
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
+--- [cmd,list] jump node7 to an unused address, -i file missing (D1): ssh -E /home/matrix/elog -i /home/matrix/nokey -o ConnectTimeout=20 -J root@node7 root@farnr true
+  stderr | Warning: Identity file /home/matrix/nokey not accessible: No such file or directory.
+  stderr | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: No route to host
+  stderr | stdio forwarding failed
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
+--- [cmd,list] jump node10 to an unused address: ssh -E /home/matrix/elog -o ConnectTimeout=20 -J root@node10 root@farnr true
+  stderr | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: No route to host
+  stderr | stdio forwarding failed
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
+--- [cmd,list] ProxyCommand ssh -W through node7 to an unused address: ssh -E /home/matrix/elog -o ConnectTimeout=20 -o ProxyCommand=ssh -W %h:%p root@node7 root@farnr true
+  stderr | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: No route to host
+  stderr | stdio forwarding failed
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
+--- [cmd,list] jump node7 to a silent sshd: ssh -E /home/matrix/elog -o ConnectTimeout=3 -J root@node7 root@silent true
+  stderr | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  stderr | Killed by signal 1.
+  -E log | Connection timed out during banner exchange
+  exit 255
+--- [cmd,list] jump node10 to a silent sshd, -i file missing (D1): ssh -E /home/matrix/elog -i /home/matrix/nokey -o ConnectTimeout=3 -J root@node10 root@silent true
+  stderr | Warning: Identity file /home/matrix/nokey not accessible: No such file or directory.
+  stderr | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  stderr | Killed by signal 1.
+  -E log | Connection timed out during banner exchange
+  exit 255
+--- [cmd,list] the jump host is down (its connect times out): ssh -E /home/matrix/elog -o ConnectTimeout=20 -J root@far root@node10 true
+  stderr | ssh: connect to host far port 22: Connection timed out
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
+--- [cmd,no] the jump host refuses the connection: ssh -E /home/matrix/elog -o ConnectTimeout=20 -J root@node10:2223 root@node7 true
+  stderr | ssh: connect to host node10 port 2223: Connection refused
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
+--- [cmd,no] the jump host refuses the login: ssh -E /home/matrix/elog -o ConnectTimeout=20 -J nouser@node10 root@node7 true
+  stderr | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  stderr | Permission denied (publickey,password).
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
+--- [cmd,no] jump node7, the target refuses the connection: ssh -E /home/matrix/elog -o ConnectTimeout=20 -J root@node7 -p 2223 root@node10 true
+  stderr | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: Connection refused
+  stderr | stdio forwarding failed
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
+--- [cmd,no] jump node7 to node10 works; the command prints a jump error and exits 255: ssh -E /home/matrix/elog -J root@node7 root@node10 echo "channel 0: open failed: connect failed: No route to host" >&2; echo "stdio forwarding failed" >&2; exit 255
+  stderr | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: No route to host
+  stderr | stdio forwarding failed
+  stderr | Killed by signal 1.
+  -E log | Warning: Permanently added 'node10' (ECDSA) to the list of known hosts.
+  exit 255
+--- [cmd,no] jump node7 to node10 works; its own ssh through a jump to an unused address: ssh -E /home/matrix/elog -J root@node7 root@node10 ssh -o ConnectTimeout=20 -J root@node7 farnr true
+  stderr | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  stderr | Warning: Permanently added 'node7' (ED25519) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: No route to host
+  stderr | stdio forwarding failed
+  stderr | Connection closed by UNKNOWN port 65535
+  stderr | Killed by signal 1.
+  -E log | Warning: Permanently added 'node10' (ECDSA) to the list of known hosts.
+  exit 255
+--- [copy,list] scp, banner timeout: scp -o ConnectTimeout=3 /home/matrix/f.txt root@silent:/tmp/x
+  stderr | Connection timed out during banner exchange
+  stderr | lost connection
+  exit 1
+--- [copy,list] scp, connect timeout: scp -o ConnectTimeout=3 /home/matrix/f.txt root@far:/tmp/x
+  stderr | ssh: connect to host far port 22: Connection timed out
+  stderr | lost connection
+  exit 1
+--- [copy,list] scp through jump node7 to an unused address: scp -o ConnectTimeout=20 -o ProxyJump=root@node7 /home/matrix/f.txt root@farnr:/tmp/x
+  stderr | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: No route to host
+  stderr | stdio forwarding failed
+  stderr | ssh_exchange_identification: Connection closed by remote host
+  stderr | lost connection
+  exit 1
+--- [copy,no] scp, connection refused: scp -o ConnectTimeout=3 -P 2223 /home/matrix/f.txt root@node10:/tmp/x
+  stderr | ssh: connect to host node10 port 2223: Connection refused
+  stderr | lost connection
+  exit 1
+--- [copy,no] scp to node10, a directory that is not there: scp -o ConnectTimeout=3 /home/matrix/f.txt root@node10:/nodir/x
+  stderr | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  stderr | scp: /nodir/x: No such file or directory
+  exit 1
+--- [copy,list] rsync, banner timeout: rsync -a --rsh ssh -o ConnectTimeout=3 /home/matrix/f.txt root@silent:/tmp/x
+  stderr | Connection timed out during banner exchange
+  stderr | rsync: connection unexpectedly closed (0 bytes received so far) [sender]
+  stderr | rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]
+  exit 255
+--- [copy,list] rsync, connect timeout: rsync -a --rsh ssh -o ConnectTimeout=3 /home/matrix/f.txt root@far:/tmp/x
+  stderr | ssh: connect to host far port 22: Connection timed out
+  stderr | rsync: connection unexpectedly closed (0 bytes received so far) [sender]
+  stderr | rsync error: error in rsync protocol data stream (code 12) at io.c(226) [sender=3.1.2]
+  exit 12
+--- [copy,list] rsync through jump node7 to an unused address: rsync -a --rsh ssh -o ConnectTimeout=20 -J root@node7 /home/matrix/f.txt root@farnr:/tmp/x
+  stderr | Warning: Permanently added 'node7,172.20.0.11' (ECDSA) to the list of known hosts.
+  stderr | channel 0: open failed: connect failed: No route to host
+  stderr | stdio forwarding failed
+  stderr | ssh_exchange_identification: Connection closed by remote host
+  stderr | rsync: connection unexpectedly closed (0 bytes received so far) [sender]
+  stderr | rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]
+  exit 255
+--- [copy,no] rsync to node10: rsync -a --rsh ssh -o ConnectTimeout=3 /home/matrix/f.txt root@node10:/tmp/x
+  stderr | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 0
+--- [copy,list] ssh-copy-id, connect timeout: ssh-copy-id -i /home/matrix/.ssh/id_ed25519.pub -o ConnectTimeout=3 root@far
+  stderr | /usr/bin/ssh-copy-id: INFO: Source of key(s) to be installed: "/home/matrix/.ssh/id_ed25519.pub"
+  stderr | /usr/bin/ssh-copy-id: INFO: attempting to log in with the new key(s), to filter out any that are already installed
+  stderr | 
+  stderr | /usr/bin/ssh-copy-id: ERROR: ssh: connect to host far port 22: Connection timed out
+  stderr | 
+  exit 1
+--- [copy,list] ssh-copy-id, banner timeout: ssh-copy-id -i /home/matrix/.ssh/id_ed25519.pub -o ConnectTimeout=3 root@silent
+  stderr | /usr/bin/ssh-copy-id: INFO: Source of key(s) to be installed: "/home/matrix/.ssh/id_ed25519.pub"
+  stderr | /usr/bin/ssh-copy-id: INFO: attempting to log in with the new key(s), to filter out any that are already installed
+  stderr | 
+  stderr | /usr/bin/ssh-copy-id: ERROR: Connection timed out during banner exchange
+  stderr | 
+  exit 1
+--- [cmd,no] sharing, the first connection (it becomes the master): ssh -E /home/matrix/elog root@node10 echo out; echo err >&2; exit 3
+  stdout | out
+  stderr | err
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 3
+--- [cmd,no] sharing, a client of the master: the command's own lines: ssh -E /home/matrix/elog root@node10 echo out; echo err >&2; exit 3
+  stdout | out
+  stderr | err
+  exit 3
+--- [cmd,no] sharing, a client of the master: remote node10's own ssh, connect timeout to far: ssh -E /home/matrix/elog root@node10 ssh -o ConnectTimeout=3 far true
+  stderr | ssh: connect to host far port 22: Connection timed out
+  exit 255
+--- [cmd,no] sharing, a client of the master: its own ssh to its own name after a line (F1): ssh -E /home/matrix/elog root@node10 echo starting >&2; ssh -p 2222 -o ConnectTimeout=3 node10 true
+  stderr | starting
+  stderr | Connection timed out during banner exchange
+  stderr | Connection to 172.20.0.10 port 2222 timed out
+  exit 255
+--- [cmd,list] sharing, connect timeout: ssh -E /home/matrix/elog -o ConnectTimeout=3 far true
+  -E log | ssh: connect to host far port 22: Connection timed out
+  exit 255
+--- [cmd,list] sharing, banner timeout: ssh -E /home/matrix/elog -o ConnectTimeout=3 silent true
+  -E log | Connection timed out during banner exchange
+  exit 255
+--- [cmd,no] sharing, the master was killed (its socket is left): the command's own lines: ssh -E /home/matrix/elog root@node10 echo out; echo err >&2; exit 3
+  stdout | out
+  stderr | err
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  exit 3
+--- [cmd,list] the jump host does not answer, ssh's defaults (mssh's ConnectTimeout ends first): ssh -E /home/matrix/elog -o ConnectTimeout=3 -J root@192.0.2.2 root@node10 true
+  -E log | Connection timed out during banner exchange
+  exit 255
+--- [cmd,no] the jump host has no route (the child names the jump host; as 6.54): ssh -E /home/matrix/elog -o ConnectTimeout=20 -J root@farnr root@node10 true
+  stderr | ssh: connect to host farnr port 22: No route to host
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
+--- [cmd,no] the host stops answering while the command runs: ssh -E /home/matrix/elog -o ServerAliveInterval=1 -o ServerAliveCountMax=2 root@node10 echo err >&2; kill -STOP $PPID; sleep 20
+  stderr | err
+  -E log | Warning: Permanently added 'node10,172.20.0.10' (ECDSA) to the list of known hosts.
+  -E log | Timeout, server node10 not responding.
+  exit 255
+--- [cmd,no] a host with a login banner; the command's own lines: ssh -E /home/matrix/elog root@172.20.0.13 'echo out; echo err >&2; exit 3'
+  stdout | out
+  stderr | 13.8
+  stderr | err
+  -E log | Warning: Permanently added '172.20.0.13' (ECDSA) to the list of known hosts.
+  exit 3
+--- [cmd,list] a name with two addresses: the first refuses, the second never answers: ssh -E /home/matrix/elog -o ConnectTimeout=3 -p 2225 multi true
+  -E log | Connection timed out during banner exchange
+  exit 255
+--- [cmd,list] the same name, -v: which addresses ssh tried (the log's connect lines follow): ssh -E /home/matrix/elog -v -o ConnectTimeout=3 -p 2225 multi true
+  -E log | OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017
+  -E log | debug1: Reading configuration data /home/matrix/.ssh/config
+  -E log | debug1: /home/matrix/.ssh/config line 1: Applying options for *
+  -E log | debug1: Reading configuration data /etc/ssh/ssh_config
+  -E log | debug1: /etc/ssh/ssh_config line 58: Applying options for *
+  -E log | debug1: Connecting to multi [172.26.55.10] port 2225.
+  -E log | debug1: connect to address 172.26.55.10 port 2225: Connection refused
+  -E log | debug1: Connecting to multi [172.26.55.12] port 2225.
+  -E log | debug1: fd 4 clearing O_NONBLOCK
+  -E log | debug1: Connection established.
+  -E log | debug1: key_load_public: No such file or directory
+  -E log | debug1: identity file /home/matrix/.ssh/id_rsa type -1
+  -E log | debug1: key_load_public: No such file or directory
+  -E log | debug1: identity file /home/matrix/.ssh/id_rsa-cert type -1
+  -E log | debug1: key_load_public: No such file or directory
+  -E log | debug1: identity file /home/matrix/.ssh/id_dsa type -1
+  -E log | debug1: key_load_public: No such file or directory
+  -E log | debug1: identity file /home/matrix/.ssh/id_dsa-cert type -1
+  -E log | debug1: key_load_public: No such file or directory
+  -E log | debug1: identity file /home/matrix/.ssh/id_ecdsa type -1
+  -E log | debug1: key_load_public: No such file or directory
+  -E log | debug1: identity file /home/matrix/.ssh/id_ecdsa-cert type -1
+  -E log | debug1: key_load_public: No such file or directory
+  -E log | debug1: identity file /home/matrix/.ssh/id_ed25519 type -1
+  -E log | debug1: key_load_public: No such file or directory
+  -E log | debug1: identity file /home/matrix/.ssh/id_ed25519-cert type -1
+  -E log | debug1: Enabling compatibility mode for protocol 2.0
+  -E log | debug1: Local version string SSH-2.0-OpenSSH_7.4
+  -E log | Connection timed out during banner exchange
+  exit 255
+--- [copy,list] scp, the jump host is down (its connect times out): scp -o ConnectTimeout=20 -o ProxyJump=root@far /home/matrix/f.txt root@node10:/tmp/x
+  stderr | ssh: connect to host far port 22: Connection timed out
+  stderr | ssh_exchange_identification: Connection closed by remote host
+  stderr | lost connection
+  exit 1
+--- [copy,no] scp, the jump host refuses the connection: scp -o ConnectTimeout=20 -o ProxyJump=root@node10:2223 /home/matrix/f.txt root@node7:/tmp/x
+  stderr | ssh: connect to host node10 port 2223: Connection refused
+  stderr | ssh_exchange_identification: Connection closed by remote host
+  stderr | lost connection
+  exit 1
+--- [copy,list] scp, the jump host has no route: scp -o ConnectTimeout=20 -o ProxyJump=root@farnr /home/matrix/f.txt root@node10:/tmp/x
+  stderr | ssh: connect to host farnr port 22: No route to host
+  stderr | ssh_exchange_identification: Connection closed by remote host
+  stderr | lost connection
+  exit 1
+--- [copy,list] rsync, the jump host is down (its connect times out): rsync -a --rsh ssh -o ConnectTimeout=20 -J root@far /home/matrix/f.txt root@node10:/tmp/x
+  stderr | ssh: connect to host far port 22: Connection timed out
+  stderr | ssh_exchange_identification: Connection closed by remote host
+  stderr | rsync: connection unexpectedly closed (0 bytes received so far) [sender]
+  stderr | rsync error: error in rsync protocol data stream (code 12) at io.c(226) [sender=3.1.2]
+  exit 12
+--- [copy,no] rsync, the jump host refuses the connection: rsync -a --rsh ssh -o ConnectTimeout=20 -J root@node10:2223 /home/matrix/f.txt root@node7:/tmp/x
+  stderr | ssh: connect to host node10 port 2223: Connection refused
+  stderr | ssh_exchange_identification: Connection closed by remote host
+  stderr | rsync: connection unexpectedly closed (0 bytes received so far) [sender]
+  stderr | rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]
+  exit 255
+--- [cmd,no] a command, the jump host refuses the connection: ssh -E /home/matrix/elog -o ConnectTimeout=20 -J root@node10:2223 root@node7 true
+  stderr | ssh: connect to host node10 port 2223: Connection refused
+  -E log | ssh_exchange_identification: Connection closed by remote host
+  exit 255
