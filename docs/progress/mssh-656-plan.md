@@ -90,10 +90,11 @@ Nothing else reads these: `_LOGIN_DROP_RETURN_CODES`, `_get_boot_id`, `_ssh_log_
 no reader outside the places above and the tests listed below; `unavailable_hosts.csv` is named in multiSSH3.py (6190),
 mssh_complete.py (2355 and docstrings), README (833) and five test files.
 
-## Item 4: `-t` reads state, and ssh's identity warnings are not an answer
+## Item 4: `-t` reads state (and, superseded, ssh's identity warnings are not an answer)
 
-> After the build, the design check's change C took the identity-warning half out of 6.56 again: ssh's `-i` warning is an
-> answer under `-t`, as in 6.55. Leaving it out is 6.57's, in the config-warning deferral (docs/limitations.md).
+> After the build, the design check's change C undid the identity-warning half: in 6.56, as in 6.55, ssh's `-i` warning is an
+> answer under `-t`, and what this item says of that half below is superseded. Leaving the warning out is 6.57's, in the
+> config-warning deferral (docs/limitations.md).
 
 ### The count, at build
 ```python
@@ -154,6 +155,9 @@ def _after_identity_warnings(lines, count):
 ```
 
 ### The state, at the timeout
+> Superseded in part (the note under item 4's heading): 6.56's `_came_back` takes no `identity_warnings`, and the `-i` warnings
+> count as an answer.
+
 ```python
 def _came_back(host, stdout_start, stderr_start, identity_warnings, ssh_log=None, log_offset=0):
 	'''
@@ -206,6 +210,9 @@ What an operator sees change: under `-t`, a down host is listed after ssh's `-i`
 missing file), for commands and copies; a command that printed part of a line is not listed; an IPMI or `--copy_id` run stopped
 by `-t` lists nothing (read from the code, not run: 6.55 lists a quiet ipmitool run under the node's name, and the next ssh run
 skips the node).
+
+> Not so for IPMI: 6.55 never listed an `--ipmi` run stopped by `-t` either (the end of the definitions gives 1); only
+> `--copy_id` changed. The `-i` warning half is superseded (the note under item 4's heading).
 
 ## Item 6: take it. `-t` looks at the log's size each turn
 The clock maps the log's mtime (wall clock) onto `time.monotonic()` once per threshold. A step of the wall clock inside a try
@@ -305,6 +312,9 @@ jump host too. Where mssh retries with scp, scp's result decides, as before. tes
 "rsync exits 12" exception: those shapes are listed now.
 
 ## Item 3: a run mssh cannot read leaves the list as it is
+> As built, not every such run: an ssh without its log takes the host off, as in 6.55 (7249d83), and so does a failed ipmitool,
+> through the `ssh_ipmitool` after it (docs/limitations.md).
+
 `processRunOnHosts` (6693-6705):
 ```python
 for host in hosts:
@@ -322,6 +332,8 @@ for host in hosts:
   why this is not "a `--copy_id` run does not update the list" (the entry's words).
 - Also new: a failed ipmitool run, and a command stopped before it started (`Not started: Ctrl C`), no longer take a listed host
   off. A copy that never started still does (`_ssh_own_lines` answers for every copy), as in 6.55.
+  > As built: a failed ipmitool still takes the host off (through `ssh_ipmitool`), and a copy that never started leaves the entry,
+  > as a command does; one whose rsync ran before a retry that never started takes it off, as in 6.55.
 - `--copy_id` without `-p` never reaches `processRunOnHosts` (it runs through `os.system`): the list stays, as before. Hosts
   listed are still tried by `--copy_id` (they are built outside `new_host`), as before.
 
@@ -500,6 +512,9 @@ and `v311` on Python 3.11, `pytest<9`, `TMPDIR` and `XDG_RUNTIME_DIR` under the 
 6. Remove the folder, stop the listener; nothing left running.
 
 ## Docs
+> The README as built supersedes this draft where they differ: a failed ipmitool or `ssh_ipmitool` run still takes the host off,
+> only `--copy_id` changed under `-t`, and the `-i` warning half went with change C.
+
 - README, "Upgrading to 6.56 from 6.55" (above 1397), guarantees only:
   - Change: the unreachable list is `unavailable_hosts.v2.csv`, its times on the wall clock; it carries over between runs on
     every Python, Apple's `python3` (3.9) included. Hosts 6.55 listed stay listed across the upgrade on the same boot: 6.56 reads
@@ -563,7 +578,8 @@ and `v311` on Python 3.11, `pytest<9`, `TMPDIR` and `XDG_RUNTIME_DIR` under the 
    against a clock set back; it renames the file (`unavailable_hosts.v2.csv`), and the boot id goes. Changed by the main session
    on 2026-12-04: 6.56 imports 6.55's list of the same boot where it has none of its own, so 6.55's listed hosts stay listed.
 3. Item 3 reaches past `--copy_id`: any run mssh cannot read leaves the entry (ipmitool, no log, never started); a run that
-   returned 0 still takes the host off.
+   returned 0 still takes the host off. (As built, a failed ipmitool and a run without its log take the host off: the notes
+   under item 3.)
 4. Item 4 goes past the `-i` warning: a partial line counts as an answer (a fix of a wrong listing in 6.54 and 6.55), and only
    mssh's own ssh, scp and rsync are judged under `-t` (a quiet ipmitool or ssh-copy-id run lists nothing).
 5. Item 5 drops the entry's "no bytes received" condition.

@@ -215,11 +215,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (6.57)
 - What the operator sees: `mssh --ipmi node1 'power status'` where ipmitool fails: mssh then runs ipmitool on the host through
   its own ssh (`ssh_ipmitool`), and when that fails too the run ends with `Error: Exhausted all matching ipmi definitions!` and
-  takes `node1` off the unreachable list, also when that ssh could not connect, so the next command waits `node1` out again. As
-  in 6.55. A redfishtool run that fails leaves the list as it is.
+  takes `node1` off the unreachable list, also when that ssh could not connect, so the next command waits `node1` out again.
+  `-im ssh_ipmitool`, and `--ipmi` with no ipmitool on this machine (which runs `ssh_ipmitool` at once), do the same, also when
+  `-t` stops that ssh before anything came back. As in 6.55. A failed `--ipmi` run that ran only redfishtool leaves the list as
+  it is.
 - Why: the list reads the last try, the `ssh_ipmitool` run's, whose return code and lines the end of the definitions replaces.
-- Revisit when: 6.57: once the definitions run out, the `ssh_ipmitool` run's own ssh lines decide, as for a command (a connect
-  failure lists the host).
+- Revisit when: 6.57, after a design check of how a host's tries (the IPMI definitions, the scp and xattr retries of a copy)
+  leave their verdict for the list, which may settle this plan: once the definitions run out, the `ssh_ipmitool` run's own ssh
+  lines decide, as for a command (a connect failure lists the host).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
