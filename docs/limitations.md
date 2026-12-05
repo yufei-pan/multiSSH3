@@ -163,10 +163,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
 - Kind: known limitation
 - What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
-  it; your own `-E`, `-q` or `-o LogLevel=QUIET` in `-ea`, which leave mssh's log empty; a host whose log file mssh cannot make:
-  too many open files, a full filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped
-  it first, so each run waits it out, as in 6.55. A file copy to such a host with `-o LogLevel=QUIET` in `-ea` waits out the
-  connect timeout twice on every run, rsync's and then scp's. A key copy with no command (`--copy_id` alone) never puts a down
+  it; your own `-E`, `-q` or `-o LogLevel=QUIET` in `-ea`, or `LogLevel QUIET` in your ssh config (`~/.ssh/config`,
+  `/etc/ssh/ssh_config`), which leave mssh's log empty; a host whose log file mssh cannot make: too many open files, a full
+  filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped it first, so each run waits
+  it out, as in 6.55. A file copy to such a host with `-o LogLevel=QUIET` in `-ea`, or `LogLevel QUIET` in your ssh config,
+  waits out the connect timeout twice on every run, rsync's and then scp's. A key copy with no command (`--copy_id` alone) never puts a down
   host on the list, so each such run waits it out; a copy followed by a command does list it where mssh sees that command's ssh
   lines.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
@@ -176,7 +177,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   unless ssh's line says so, and mssh does not read ssh-copy-id's lines, which mix its ssh's with its own.
 - Revisit when: someone runs with those options and minds the wait.
 - Approved: 2026-12-05, the user's answer: "2. kl" (the option: known limitation).
-- Widened: 2026-12-05, chief's decision C444 (a widening of the user's same-day approval)
+- Widened: 2026-12-05, chief's decision C444 (a widening of the user's same-day approval); 2026-12-05, chief's decision C445
+  (`LogLevel QUIET` in the ssh config named beside the `-ea` form)
 
 ### Between two tries of a host, mssh can stop waiting for it
 - Kind: deferred (6.58)
@@ -188,7 +190,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: each try sets the host's return code as it ends, and run_command clears it again for the next try.
 - Revisit when: 6.58: run_command sets the host's return code once, when it returns.
 
-### On a copy, ssh's options in `-ea` that take no value go to rsync
+### On a copy, ssh's options in `-ea` that take no value, but `-4` and `-6`, go to rsync
 - Kind: deferred (6.58)
 - What the operator sees: in a file copy over rsync, an ssh option in `-ea` that takes no value (`DEFAULT_EXTRA_ARGS` too, which
   applies to copies as well) goes to rsync, which reads it as an option of its own, as in every version; `-4` and `-6`, as words
@@ -200,8 +202,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   stay rsync's: `-ea '-e none'` (ssh's "no escape character") replaces the ssh rsync runs, rsync exits 14, and scp copies. scp
   standing in for rsync gets only the ssh words rsync's ssh gets, so ssh's other flags (`-C`, `-q`, `-v`) no longer reach it, where
   6.56 gave scp every word.
-- Why: mssh tells ssh's words from rsync's by the ssh options that take a value, and `-4` and `-6` (README, "For a file copy with
-  rsync"); rsync has most of ssh's other letters as options of its own (rsync 3.5.0's and 3.1.2's `--help`, and a local copy
+- Why: mssh tells ssh's words from rsync's by the ssh options that take a value, and by `-4` and `-6` written alone (README, "For
+  a file copy with rsync"); rsync has most of ssh's other letters as options of its own (rsync 3.5.0's and 3.1.2's `--help`, and a local copy
   with each letter).
 - Revisit when: 6.58's design.
 
