@@ -112,14 +112,7 @@ def _copy_with_results(fake_host, monkeypatch, results, files, command="/dest/",
 	(11, b"rsync: [receiver] write failed on \"/dest/a\": No space left on device (28)\n"),
 	(5, b"@ERROR: auth failed on module data\n"),
 	(12, b"rsync: connection unexpectedly closed (4521 bytes received so far) [sender]\n"),
-	# the host's ssh session killed midway, no keepalive line (rsync 3.5.0, OpenSSH 10.0): a push says only that it could not
-	# write, a gather how much it had read (6.56 tried scp, which copied everything again)
-	(255, b"rsync: [sender] write error: Broken pipe (32)\n"
-		b"rsync error: unexplained error (code 255) at io.c(949) [sender=3.5.0]\n"),
-	(255, b"rsync: connection unexpectedly closed (7976008 bytes received so far) [receiver]\n"
-		b"rsync error: unexplained error (code 255) at io.c(232) [receiver=3.5.0]\n"
-		b"rsync: connection unexpectedly closed (46094 bytes received so far) [generator]\n"),
-], ids=["vanished", "partial", "disk_full", "auth", "dropped_midway", "push_lost_midway_255", "gather_lost_midway_255"])
+], ids=["vanished", "partial", "disk_full", "auth", "dropped_midway"])
 def test_rsync_error_stands_without_scp_retry(fake_host, monkeypatch, returncode, stderr):
 	# rsync ran and reported on its copy: scp would copy everything again (nested, for a src/ directory)
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode)], ["/src/a"])
@@ -127,6 +120,27 @@ def test_rsync_error_stands_without_scp_retry(fake_host, monkeypatch, returncode
 	assert [argv[0] for argv in calls] == ["rsync"]
 	assert host.returncode == returncode
 	assert host.scp is False
+
+
+@pytest.mark.parametrize("gather, stderr", [
+	# a push says only that it could not write (rsync 3.5.0 with OpenSSH 10.0; EL7's 3.1.2 the same at io.c(827))
+	(False, b"rsync: [sender] write error: Broken pipe (32)\n"
+		b"rsync error: unexplained error (code 255) at io.c(949) [sender=3.5.0]\n"),
+	# a gather how much it had read (EL7's rsync 3.1.2; 3.5.0's killed gather exits 12, as dropped_midway above)
+	(True, b"rsync: connection unexpectedly closed (5875086 bytes received so far) [receiver]\n"
+		b"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [receiver=3.1.2]\n"
+		b"rsync: connection unexpectedly closed (44859 bytes received so far) [generator]\n"
+		b"rsync error: unexplained error (code 255) at io.c(226) [generator=3.1.2]\n"),
+], ids=["push_lost_midway_255", "gather_lost_midway_255"])
+def test_rsync_whose_session_was_lost_midway_is_retried_with_scp(fake_host, monkeypatch, gather, stderr):
+	# the host's ssh session killed midway while the host stayed up, no keepalive line: scp copies everything again and the copy
+	# ends with scp's result, as in 6.56
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=255), FakeProc()], ["/src/a"],
+		gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp"]
+	assert host.returncode == 0 and host.scp is True
+	assert "Rsync connection failed! Trying SCP connection..." in host.output
 
 
 @pytest.mark.parametrize("returncode,stderr", [

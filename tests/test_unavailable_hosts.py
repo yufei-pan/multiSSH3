@@ -520,9 +520,13 @@ def test_ipmi_tries_a_host_on_the_list(monkeypatch, tmp_path, capsys):
 		no_output=True, no_history=True, called=True)
 
 	assert sorted(ran) == ["mock-a", "mock-b"] and not any(host.skipped for host in hosts)
-	assert "Skipping unavailable host" not in capsys.readouterr().err
 	# the run's own try told: it answered
 	assert "mock-a" not in multiSSH3._read_unavailable_hosts_file(str(path))
+	# a library call prints no skip line at all; the command line's run would print it for a host it skipped
+	_cache_unreachable(monkeypatch, tmp_path, "mock-a")
+	code, ran = _main_ran(monkeypatch, ["--ipmi", "mock-a,mock-b", "power status"])
+	assert code == 0 and sorted(ran) == ["mock-a", "mock-b"]
+	assert "Skipping unavailable host" not in capsys.readouterr().err
 
 
 def test_skipped_host_is_printed_with_the_failures(monkeypatch, tmp_path, capsys):

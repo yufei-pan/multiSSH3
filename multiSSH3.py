@@ -3250,30 +3250,26 @@ _RSYNC_OPTION_MARKERS = (
 def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0)):
 	'''Return why a failed rsync is worth retrying with scp, or None when rsync's result stands.
 
-	scp helps only when rsync copied nothing: the host has no rsync (127, or its shell's "not found",
+	scp helps when rsync copied nothing: the host has no rsync (127, or its shell's "not found",
 	which rsync reports as 12), an rsync here or there turned down mssh's options (1 or 2, e.g. an
-	rsync older than 3.1), ssh failed before the rsync there said a word (rsync exits 255 after "0
-	bytes received so far"), or the host never answered rsync (that line with another code). Those
-	are rsync's own words, which are not translated, unlike the shell's.
+	rsync older than 3.1), ssh failed (rsync exits 255), or the host never answered rsync ("0 bytes
+	received so far": rsync's own words, which are not translated, unlike the shell's). A 255 is
+	also a connection lost midway with no keepalive line (a killed session, a reset): scp is tried
+	and copies everything again, as in 6.56. Where ssh's line says it could not connect or lost the
+	host (its keepalive line), the caller does not try scp (_rsync_ssh_failed).
 	Any other failure is rsync's verdict on a copy it made (23 partial transfer, 24 files vanished,
-	a connection lost midway: 255 after "N bytes received so far" with N > 0, or after "write error:
-	Broken pipe" from a push, ...), and scp would copy everything again.
+	...), and scp would copy everything again.
 
 	line_starts holds where the failed attempt's lines begin in host.output, host.stdout
 	and host.stderr, so messages left over from earlier attempts are not considered.
 	'''
-	lines = host.stderr[line_starts[2]:]
-	text = '\n'.join(str(line) for line in lines).lower()
+	text = '\n'.join(str(line) for line in host.stderr[line_starts[2]:]).lower()
 	if host.returncode == 127 or any(marker in text for marker in _RSYNC_MISSING_MARKERS):
 		return 'Rsync is not available on the host!'
 	if host.returncode in (1, 2) and any(marker in text for marker in _RSYNC_OPTION_MARKERS):
 		return 'Rsync turned down its options!'
 	if host.returncode == 255:
-		# how much rsync read from the rsync there before the connection closed (_COPY_TOOL_DROP_LINES): nothing, where ssh failed
-		# first. A push that lost the host midway says only "write error: Broken pipe" (rsync 3.5.0, its session killed)
-		matches = (_COPY_TOOL_DROP_LINES['rsync'].fullmatch(str(line).strip()) for line in lines)
-		received = [int(match.group(1)) for match in matches if match and match.group(1)]
-		return 'Rsync connection failed!' if received and not any(received) else None
+		return 'Rsync connection failed!'
 	if '(0 bytes received so far)' in text:
 		return 'Rsync could not start on the host!'
 	return None
@@ -4515,8 +4511,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 
 	Builds the command (_build_command), runs it (_execute_command) and retries on failure: the
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
-	scp when rsync could not run on the host and its ssh reached it (see _rsync_failure_scp_reason,
-	_rsync_ssh_failed). A gather copies again,
+	scp when rsync could not run on the host or lost its session, unless its ssh said it could not
+	reach the host or lost it (see _rsync_failure_scp_reason, _rsync_ssh_failed). A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
 	of retry_limit.
 
