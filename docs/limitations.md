@@ -191,12 +191,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### On a copy, ssh's options in `-ea` that take no value go to rsync
 - Kind: deferred (6.58)
 - What the operator sees: in a file copy over rsync, an ssh option in `-ea` that takes no value (`DEFAULT_EXTRA_ARGS` too, which
-  applies to copies as well) goes to rsync, which reads it as an option of its own, as in every version; ssh gets none of them.
-  `-C` (ssh's compression) is rsync's `--cvs-exclude`: the copy leaves out `*.o`, `*.so`, `core`, `*.bak`, `.git/`, `tags` and
-  the rest of CVS's list, with exit 0. `-n` is `--dry-run`: nothing is copied, with exit 0, as with `-V` on rsync 3.5.0 (its
-  version). `-T`, `-f` and `-M` take the next word as their value (`--` when last); `-A`, `-k`, `-K` and `-x` change what rsync
-  keeps or follows; `-G`, `-Y` and `-N` (and `-V` on EL7's rsync 3.1.2) make rsync on Linux refuse its options, and scp copies
-  without them. `-ea -4`, the dual-stack entry's workaround, does not reach a copy's ssh.
+  applies to copies as well) goes to rsync, which reads it as an option of its own, as in every version; on EL7's rsync 3.1.2
+  ssh gets none of them (rsync 3.5.0 passes `-4` and `-6` on to the ssh it runs). `-C` (ssh's compression) is rsync's
+  `--cvs-exclude`: the copy leaves out `*.o`, `*.so`, `core`, `*.bak`, `.git/`, `tags` and the rest of CVS's list, with exit 0.
+  `-n` is `--dry-run`: nothing is copied, with exit 0, as `-V` does on rsync 3.5.0, which prints its version and copies nothing.
+  `-T`, `-f` and `-M` take the next word as their value (`--` when last); `-A`, `-k`, `-K` and `-x` change what rsync keeps or
+  follows; `-G`, `-Y` and `-N` (and `-V` on EL7's rsync 3.1.2) make rsync on Linux refuse its options, and scp copies without
+  them. `-ea -4`, the dual-stack entry's workaround, does not reach a copy's ssh on EL7's rsync 3.1.2. `-e` and `-B`, which take
+  a value in both, stay rsync's: `-ea '-e none'` (ssh's "no escape character") replaces the ssh rsync runs, rsync exits 14, and
+  scp copies.
 - Why: mssh tells ssh's words from rsync's by the ssh options that take a value (README, "For a file copy with rsync"); rsync has
   most of ssh's other letters as options of its own (rsync 3.5.0's and 3.1.2's `--help`, and a local copy with each letter).
 - Revisit when: 6.58's design.
