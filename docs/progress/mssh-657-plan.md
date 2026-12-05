@@ -274,6 +274,11 @@ Everything else in this plan is the same under each option. The point has two pl
   connection), D3.
 
 ## Part 4: no scp retry after rsync's ssh could not connect, or lost the host
+Changed by the step-back design check after the second fix round (built in 245fc94): the keepalive clause below is dropped (it
+saved nothing over two runs, and failed a copy whose host stalled and answered again, which 6.56 finished with scp). The call is
+`if not reason or host.unreachable or _ssh_connect_failure(host): return`; `_rsync_ssh_failed` and `_SSH_SERVER_NOT_RESPONDING`
+are gone. The text below is the plan as first written.
+
 At 4577-4579, after `reason = _rsync_failure_scp_reason(...)`:
 ```python
 if not reason or _rsync_ssh_failed(host, attempt_line_starts):
