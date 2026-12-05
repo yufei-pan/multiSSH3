@@ -18,7 +18,13 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - part 4b folded in: the scp retry takes only `-ea`'s ssh words, where 6.56 gave it rsync's options too and scp failed at once (measured; the plan's D1);
   - D2 (between two tries the host's return code is set for a moment) is checked by the build: fixed if real and small, else deferred.
 
-  State: the build b657 is next, in the plan's order. The `-t` point is built as (a) first, and (b) or (c) adds to it once the user answers.
+  State: built (b657, 2026-12-05, feat/657 188f6b4 and 29d3b95), with the `-t` point as (a); (b) or (c) adds to it once the user answers.
+  - CI's command passed at first runs: 3.14 6887, 3.11 6875, and the 3.6 job 4347, with no RERUN line.
+  - The 38 cases of the design check give the route's column.
+  - Part 8's real runs with OpenSSH 7.4 and 10.0 match the question's table.
+  - D2 is real (forced only; never seen in 40 natural runs): the host is printed without its code and counted as succeeded, and mssh exits while scp still copies. The fix needs `run_command` and five helpers to carry the try's code, so it is deferred to 6.58 with an entry.
+
+  Next: the final review fr657 (running), then fixes, and merge once the `-t` answer is built.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
 - **Under `-t`, ssh decides (R1): mssh gives ssh a ConnectTimeout just under `-t`, and `-t` itself lists nothing** (the silence rule and every text rule under it go). The user's answer of 2026-12-05 (Questions): "we can let ssh decide if that will not cause harmful regression". It reverses their `--help` note of 2024, "Timedout Hosts are considered unreachable". State: in the plan (p657). The design check dc657b and the plan checked each cost below, with real OpenSSH 10.0 and 7.4:
   - under R1 as answered, costs 1 to 3 each turn a rerun's exit code from 0 to 1 for their case;
