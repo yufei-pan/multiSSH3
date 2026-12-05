@@ -158,42 +158,40 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
-### Under `-t`, a warning ssh logs while it reads its config keeps a down host off the unreachable list
+### Under `-t`, a warning ssh gives while it reads its config or options keeps a down host off the unreachable list
 - Kind: deferred (6.57)
 - What the operator sees: with `-t` shorter than ssh's connect timeout, a host that does not answer is not put on the unreachable
-  list when ssh logged a warning while reading its config (`FILE line N: Unsupported option "..."`, common on EL7 with a config
-  written for newer OpenSSH): every run waits it out until `-t` stops it. As in 6.55; README counts "a warning" as an answer. The
-  same for a command when a ProxyCommand's own ssh warns that its `-i` file is missing (`-ea "-o 'ProxyCommand=ssh -i ~/gone -W
-  %h:%p jump'"`: one quoted word, as `-ea` is split as a shell splits it and a bare `-i` is mssh's own ssh's, whose warning mssh
-  skips). A copy skips every such warning.
-- Why: under `-t` a line ssh logged before the stop is the host's answer, as 6.54 read ssh's lines on stderr; ssh writes a
-  config warning before it connects. A ProxyCommand's lines come on stderr, as a remote command's do, and for a command mssh
-  skips only the `-i` warnings of its own ssh.
-- Revisit when: 6.57: ssh's own lines of that form (`FILE line N: `, written while it reads its config) do not count; for the
-  ProxyCommand's warning, measure first what tells it from a remote command's own.
+  list when ssh warned while reading its config or options: `FILE line N: Unsupported option "..."` (common on EL7 with a config
+  written for newer OpenSSH), or `Warning: Identity file ... not accessible` for a missing `-i` file (`-k`, `-ea '-i ...'`), for
+  a command and for a copy. Every run waits it out until `-t` stops it. As in 6.55; README counts "a warning" as an answer.
+- Why: under `-t` a line ssh wrote before the stop is the host's answer, as 6.54 read ssh's lines on stderr; ssh writes these
+  warnings before it connects. Not counting the `-i` warning (6.56's build) also listed an up host whose command stayed quiet
+  past `-t`, which 6.55 did not.
+- Revisit when: 6.57 redesigns the `-t` verdict in place of a rule for these lines: ssh gets a connect timeout shorter than `-t`,
+  and whether `-t` then lists nothing, or only a host from which nothing at all came back, is the user's choice, asked before 6.57
+  builds it.
 
 ### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
 - Kind: deferred (6.57)
 - What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
   it; your own `-E` or `-q` in `-ea`, which leave mssh's log empty; a host whose log file mssh cannot make: too many open files,
-  a full filesystem), a host that cannot be reached is not put on the unreachable list, so each run waits it out, as in 6.55.
-  Under `-a`, a listed host whose command exits non-zero keeps its entry with `-y` or no log file (6.55 took it off), so later
-  runs skip it, with exit 0, until the entry runs out; with `-E` or `-q` the entry comes off, as in 6.55.
-- Why: without the log, ssh's lines and the remote command's share stderr, and since 6.55 a remote command's own ssh never puts
-  its host on the list. An empty log reads as ssh saying nothing against the host.
-- Revisit when: 6.57. Plan: one rule for a run whose ssh lines mssh did not see (no log, or an empty one): where mssh ran plain
-  ssh (no sshpass), an exit code other than 255, 124, 130 or -1 proves the host answered, and its entry comes off; for listing
-  such a host, measure first.
+  a full filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped it first, so each run
+  waits it out, as in 6.55.
+- Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
+  file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
+  command's own ssh never puts its host on the list.
+- Revisit when: 6.57: for listing such a host, measure first.
 
 ### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
 - Kind: deferred (6.57)
 - What the operator sees: `mssh -t 5 node 'sleep 20'` with `node` up: nothing comes back for 5 s, mssh stops the command and
   lists `node`, and later runs skip it, with exit 0, until the entry runs out (600 s by default). As in 6.55 and every version
   with `-t`; README says so under `-x, --skip_unreachable`.
-- Why: with mssh's default options ssh logs nothing on a login, so mssh cannot tell a host that never answers from a command
-  quiet from the start.
-- Revisit when: 6.57. Plan: tell a login from a silent connect by ssh's own log (for example its "Authenticated to" line at a
-  higher LogLevel), measured on OpenSSH 7.4 and 10.0 first.
+- Why: on a login with mssh's default options ssh logs only its notice that it added the host's key, which mssh hides and does
+  not count as an answer, so mssh cannot tell a host that never answers from a command quiet from the start.
+- Revisit when: 6.57 redesigns the `-t` verdict in place of a rule for ssh's login lines: ssh gets a connect timeout shorter than
+  `-t`, and whether `-t` then lists nothing, or only a host from which nothing at all came back, is the user's choice, asked
+  before 6.57 builds it.
 
 ### A file copy to a host that does not answer waits out the connect timeout twice
 - Kind: deferred (6.57)
