@@ -47,10 +47,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.56'
+version = '6.57'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-04'
+COMMIT_DATE = '2026-12-05'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one

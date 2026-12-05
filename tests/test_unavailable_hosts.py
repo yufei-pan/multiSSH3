@@ -1051,8 +1051,8 @@ def _not_started(host):
 		["/usr/bin/ssh-copy-id: ERROR: ssh: connect to host mock-a port 22: Connection timed out"]), True),
 	# one that succeeded shows the host answered
 	(lambda fake_host: finish_run(fake_host("mock-a", "ssh-copy-id mock-a", shell=True), 0), False),
-	# an --ipmi run whose last try ran here (redfishtool, or ipmitool with no ssh_ipmitool after it) says nothing of the host's
-	# ssh. A failed ipmitool is otherwise followed by ssh_ipmitool, mssh's own ssh, which takes the host off (docs/limitations.md)
+	# an --ipmi run whose tries all ran here (redfishtool, or ipmitool with no ssh_ipmitool after it) says nothing of the host's
+	# ssh. A failed ipmitool is otherwise followed by ssh_ipmitool, mssh's own ssh, whose try decides (tests/test_unreachable_verdict.py)
 	(lambda fake_host: finish_run(fake_host("mock-a", "power status", ipmi=True), 1,
 		["Error: Unable to establish IPMI v2 / RMCP+ session"]), True),
 	# an ssh without its log (-y, or no file could be made): its lines are not read apart from the command's, but mssh's own ssh
