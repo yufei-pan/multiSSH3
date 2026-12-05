@@ -172,15 +172,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   builds it.
 
 ### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
-- Kind: deferred (6.57)
+- Kind: known limitation
 - What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
   it; your own `-E` or `-q` in `-ea`, which leave mssh's log empty; a host whose log file mssh cannot make: too many open files,
   a full filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped it first, so each run
   waits it out, as in 6.55.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
   file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
-  command's own ssh never puts its host on the list.
-- Revisit when: 6.57: for listing such a host, measure first.
+  command's own ssh never puts its host on the list. Reading ssh's lines from the stream they share with the command's, as before
+  6.55, could list a host for the command's own lines, the worse error.
+- Revisit when: someone runs with those options and minds the wait.
+- Approved: 2026-12-05, the user's answer: "2. kl" (the option: known limitation).
 
 ### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
 - Kind: deferred (6.57)
