@@ -311,6 +311,15 @@ def _rsync_ssh_failed(host, line_starts=(0, 0, 0)):
   where `useScp and scp_like_rsync`, scp gets `_ssh_options_in(extraargs)[0]` in place of `extraargs` for `_scp_port_option`
   (3913): two lines and one test.
 
+  Taken back out after the fifth re-review's step back (2026-12-05): scp standing in for rsync gets 6.56's words again
+  (`_scp_port_option(extraargs)`, as plain `--scp`). Every review round found a gap in this rewrite of `-ea` for scp: ssh's `-l`
+  and `-S`, then `-4` and `-6`. Then 6.58's design check found that dropping rsync's words turned `-ea --dry-run` into a real
+  copy, and fix round 5 gave them back, which ended 4b's purpose. The fifth re-review found `-P` mapped to an ssh_config keyword
+  OpenSSH 7.4 lacks, the new word order, and dropped words. Without the rewrite, the scp retry equals 6.56 by construction
+  (measured on both stacks). What stays of 4b: `-4` and `-6` reach rsync's ssh (`_ssh_options_in`), and scp gets them as written.
+  The gain given up (ssh's `-l`, `-J`, `-S` on the scp retry, through their `-o` spelling) is a 6.58 matter if the user picks
+  no scp retry when `-ea` holds a word for rsync.
+
 ## Part 5: `--copy_id` skips a host on the list
 The copies run before the hosts are built (7414-7457), from `targetHostDic`, with `unavailableHosts` already chosen (7341: the
 shared list, or `{}` under `-a`, so `-a` tries every host).
