@@ -24,13 +24,23 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - Part 8's real runs with OpenSSH 7.4 and 10.0 match the question's table.
   - D2 is real (forced only; never seen in 40 natural runs): the host is printed without its code and counted as succeeded, and mssh exits while scp still copies. The fix needs `run_command` and five helpers to carry the try's code, so it is deferred to 6.58 with an entry.
 
-  Next: the final review fr657 (running), then fixes, and merge once the `-t` answer is built.
+  The final review fr657 (Fable high, with 11 second opinions, 2026-12-05): release after fixes, and not as (a) until the user sees its findings. Parts 1, 4, 4b, 5 and 6 hold in real runs and tests. R1's shorter connect timeout (part 2) has measured costs under every option, so those went into the question:
+  - an up host whose sshd greets in the last second before `-t` is listed and skipped (1.5 s under `-t 2`);
+  - a down host whose IPv6 has no route is no longer listed under `-t`, nor one with `-y`, `-E` or `-q`;
+  - under (a), a down name with two addresses is never listed either.
+
+  The fixes that do not wait on the answer (scratchpad fr657):
+  - tests: an scp-only word in the scp test; verdicts computed from a try, not set by hand; a test of the last try that told; `--ipmi` not skipping a listed host; a lost `true`;
+  - code: ssh's `-l` and `-S` kept out of scp's words; a copy that lost its host mid-transfer with no keepalive line not copied again by scp (rsync's byte count); `Host.copy()`'s unused field;
+  - wording in help, README, lessons and limitations: where the shorter timeout applies, which of ssh's failures list a host, `-p` needing sshpass, the copy_id narrowing at `-t 1`, `LogLevel=QUIET`.
+
+  Next: that fix round, then the `-t` answer built (with (b) or (c), part 2 taken back out), a re-review, and the merge.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
 - **Under `-t`, ssh decides (R1): mssh gives ssh a ConnectTimeout just under `-t`, and `-t` itself lists nothing** (the silence rule and every text rule under it go). The user's answer of 2026-12-05 (Questions): "we can let ssh decide if that will not cause harmful regression". It reverses their `--help` note of 2024, "Timedout Hosts are considered unreachable". State: in the plan (p657). The design check dc657b and the plan checked each cost below, with real OpenSSH 10.0 and 7.4:
   - under R1 as answered, costs 1 to 3 each turn a rerun's exit code from 0 to 1 for their case;
   - cost 4 (255 against 124) changes no exit code and no skip.
 
-  So costs 1 to 3 go to the user in one question with three options (Questions, "which hosts may still be listed"). The probe lp657 found the login sign behind option (c). The main session recommends (b): keep listing a host that sent nothing at all back before `-t`, as plain state. The `-t` point waits on that answer. The user's condition: before it ships, each of R1's costs is shown to hurt no HPC script. A cost that does comes back to them as a question with its case, not as a Call to confirm. The costs to show:
+  So costs 1 to 3 go to the user in one question with three options (Questions, "which hosts may still be listed"). The probe lp657 found the login sign behind option (c). The final review fr657 measured more costs of R1, among them a working host listed and skipped, so the question was rewritten. The main session now recommends (b): keep 6.56's `-t` results, read as plain state, with ssh's connect timeout as it is. The `-t` point waits on that answer. The user's condition: before it ships, each of R1's costs is shown to hurt no HPC script. A cost that does comes back to them as a question with its case, not as a Call to confirm. The costs to show:
   - a host hung after its banner or during login is waited out for `-t` and counted on every run (6.56 lists it, and later runs skip it with exit 0);
   - `-t 1` lists nothing;
   - nothing is listed under `-t` with the operator's own longer ConnectTimeout in `-ea`, or with `-y`, `-E` or `-q`;
@@ -66,41 +76,70 @@ The user's rulings on how the cas repos are worked, one line each; a line change
 - macOS (2026-11-11): tests run on the user's own always-on Mac, as a standard user made for them, never with sudo.
 
 ## Questions waiting for the user
-- **6.57: under `-t`, which hosts may still be listed? R1 as you answered it turns some reruns from exit 0 to exit 1.** (Written 2026-12-05 by the main session, from the design check dc657b, the probe lp657 and the 6.57 plan p657, all with real OpenSSH 10.0 and 7.4. Your answer on R1 sends these cases to you. The 6.57 build goes on meanwhile, with the `-t` rule at one point that waits on this answer.)
+- **6.57: under `-t`, which hosts may still be listed? R1 as you answered it fails your condition: it turns reruns from exit 0 to exit 1, and in one case it skips a working host.** (Written 2026-12-05 by the main session, rewritten at about 04:10 PST from 6.57's final review fr657 and its second opinions. Its sources are the design check dc657b, the probe lp657 and the plan p657, all with real OpenSSH 10.0 and 7.4. Your answer on R1 sends these cases to you. 6.57 is built with R1; its other parts do not depend on this answer.)
 
-  **What changes.** R1 gives ssh a connect timeout 1 s shorter than `-t`, so ssh itself ends a down host and lists it. Some hosts are never ended by ssh. They print nothing, so `-t` stops them, and under R1 `-t` lists nothing. Such a host is never listed. Every run waits out `-t` on it (with `-T` or `-SCRIPT`, 50 s a run) and counts it as failed, so a `set -e` script fails on every rerun until the node is fixed or left out. 6.56 lists these hosts, and later runs skip them with exit 0. The cases:
-  - **A node that hangs at login.** Typical causes: `authorized_keys` on a hung NFS home, sssd or LDAP stuck in PAM, an sshd that says its banner and then nothing, a PAM session or login shell stuck on a hung filesystem. ssh's connect timeout does not end these (measured: a banner and then nothing ran on past `ConnectTimeout=5`).
-  - **A down host with `-t 1`, or with your own `ConnectTimeout` in `-ea` that is not shorter than `-t`.** ssh takes whole seconds, so no timeout fits under `-t 1`.
-  - **A down host with `-y`, `-E` or `-q` in `-ea`.** ssh's shorter timeout ends it first, and mssh cannot read why. As planned this holds under every option, so your known limitation of today ("2. kl") would cover `-t` too. Under (b) or (c), mssh could keep its 30 s for such runs and keep 6.56's result (a few lines, not yet measured).
+  **What R1 does.** It gives ssh a connect timeout 1 s shorter than `-t`, so that ssh itself ends a down host and lists it, and `-t` lists nothing. Measured, it changes these cases from 6.56:
+  - **A working host is skipped.** An up host whose sshd greets late (in the last second before `-t`: 1.5 s under `-t 2`, 4.5 s under `-t 5`) is cut off by ssh's shorter timeout and listed. The next run skips it with exit 0. 6.56 ran it both times. Under `-t 2` one lost packet is enough.
+  - **Down hosts that ssh does not end before `-t`** are never listed again. Every run waits them out and counts them as failed (with `-T` or `-SCRIPT`, 50 s a run), and a `set -e` script fails on every rerun. These are:
+    - a node that takes the connection and then hangs at login: keys on a hung NFS home, sssd or LDAP stuck, a banner and then nothing, or a PAM session or shell start stuck on a hung filesystem;
+    - a name with two addresses, both down: ssh gives each address the whole timeout;
+    - a down host with `-t 1`, or with your own `ConnectTimeout` not shorter than `-t`.
+  - **Down hosts that ssh ends but mssh cannot read** are never listed again either: one whose IPv6 address has no route (ssh's last word is `Network is unreachable`), and any with `-y`, `-E` or `-q` in `-ea`.
+  - **The gain:** an up host whose command is quiet past `-t` is no longer listed. 6.56 lists it, and later runs skip it with exit 0 for up to 10 minutes.
 
-  **What a script sees, run 1 / run 2.** mssh's exit code counts failed hosts, and a skipped host counts 0. Expected from the plan and the runs so far; the build measures every row with real OpenSSH 7.4 and 10.0.
+  **What a script sees, run 1 / run 2.** The exit code counts failed hosts; a skipped host counts 0. The 6.56 and (a) columns were measured, on 6.56 and on the 6.57 build. The (b) and (c) columns are by design: the build measures them once you pick.
 
   | Case | 6.56 | (a) R1 | (b) | (c) |
   |---|---|---|---|---|
   | Down host, `-t 5` | 1 / 0 | 1 / 0 | 1 / 0 | 1 / 0 |
+  | Up host whose sshd greets late, `-t 2` | 0 / 0 | 1 / 0, skipped though up | 0 / 0 | 0 / 0 |
+  | Node that hangs at login | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 0 before its login is accepted, 1 / 1 after |
+  | Down name with two addresses, also `-SCRIPT` | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 0 |
   | Down host, `-t 1` or your own longer ConnectTimeout | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 0 |
-  | Down host, `-y`, `-E` or `-q` | 1 / 0 | 1 / 1 | 1 / 1 | 1 / 1 |
-  | Node that hangs before its login is accepted (keys on a hung home, PAM account, banner then nothing) | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 0 (commands, rsync copies) |
-  | Node that hangs after its login is accepted (PAM session, shell start) | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 1 |
+  | Down host whose IPv6 has no route | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 0 |
+  | Down host, `-y`, `-E` or `-q` | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 0 |
   | Up host whose command is quiet past `-t` | 1 / 0, skipped though up | 1 / 1, tried | 1 / 0, skipped though up | 1 / 1, tried |
 
   **Options:**
-  - **(b) keep listing a host that sent nothing at all back before `-t` (recommended).** This is 6.56's rule, kept as plain state, about 8 lines. No text from ssh is read, and that text is where every review round of 6.53 to 6.56 found problems. ssh still lists a down host by its own reason. It keeps your `--help` note of 2024, "Timedout Hosts are considered unreachable".
-    - Cost: an up host whose command stays quiet past `-t` is still listed, and later runs skip it with exit 0 for up to 10 minutes, as in every version. Run 1 shows that host's failure. That case becomes a known limitation.
-  - **(c) list a host that `-t` stopped before ssh logged in.** mssh gives ssh a `LocalCommand` that marks the login in mssh's runtime directory; ssh runs it after authentication and before the command. Measured on OpenSSH 10.0 and 7.4: the mark never came for a hang in authentication, in PAM's account step or after the banner, and always came on a normal login and with a quiet command. A quiet command is never listed. Costs:
-    - about 70 lines and 20 tests, and one `ssh -G` per host and run under `-t`;
-    - no mark for scp copies (scp's ssh never runs LocalCommand) or for hosts whose ssh shares connections (`ControlMaster`, which mssh's `--add_control_master_config` sets up): those hosts get (a);
-    - a node that hangs after its login is accepted is not listed. This includes a root login whose profile scripts touch a hung `/apps` or `/home`;
-    - a `LocalCommand` of your own (ssh config or `-ea`) does not run under `-t`.
-  - **(a) R1 as answered:** `-t` lists nothing, with the table's (a) column.
+  - **(b) keep 6.56's `-t` results: a host that sent nothing at all back before `-t` is listed, and ssh's connect timeout stays as it is (recommended).**
+    - Every row is as 6.56. What 6.57 changes is how mssh reads it: plain state (did any byte come back on the command's stdout or stderr), no text rules. Those rules are where every review round of 6.53 to 6.56 found problems.
+    - It keeps your `--help` note of 2024, "Timedout Hosts are considered unreachable".
+    - Costs, both as in 6.56, each becoming a known limitation with your answer:
+      - an up host whose command stays quiet past `-t` is listed, and skipped by later runs for up to 10 minutes (run 1 shows its failure);
+      - a down host given a missing `-i` file is not listed under `-t`, because ssh prints that warning on stderr.
+  - **(c) as (b), but a host is listed only if `-t` stopped it before ssh logged in.** mssh gives ssh a `LocalCommand` that marks the login. ssh runs it after authentication and before the command: on OpenSSH 10.0 and 7.4 it never ran for a hang during authentication or after the banner, and always ran on a normal login.
+    - A quiet command is not listed.
+    - Costs:
+      - about 70 lines and 20 tests;
+      - a node that hangs after its login is accepted is waited out and counted on every run (common for a root login whose profile scripts touch a hung `/apps` or `/home`);
+      - scp copies and connections that ssh shares (`ControlMaster`, which mssh can set up) get no mark, so they keep (b)'s rule;
+      - your own `LocalCommand` does not run under `-t`.
+  - **(a) R1 as answered:** the (a) column, with its connect timeout under `-t`.
 
-  **What waits on it:** the `-t` point of 6.57's build. Part B's route, the shorter connect timeout, the copy, `--copy_id` and `--ipmi` go on without it.
+  **What waits on it:** the `-t` part of 6.57 (with (b) or (c), the shorter connect timeout is taken back out) and its merge. The other parts of 6.57 do not wait.
 
   **Your words it touches:**
-  - 2026-12-05, "we can let ssh decide if that will not cause harmful regression": (b) and (c) keep a rule of mssh's where ssh cannot decide.
+  - 2026-12-05, "we can let ssh decide if that will not cause harmful regression": by the runs above, R1 does cause such regressions, so (b) and (c) keep 6.56's results where ssh cannot decide.
   - 2026-12-01, "return code shall not be tallied if the node is already in unreachable list".
-  - Your `--help` note of 2024, "Timedout Hosts are considered unreachable": (b) keeps it, (c) keeps it for nodes stuck before login, and (a) reverses it.
-  - 2026-12-05, "2. kl": as planned, it widens to `-t` under every option.
+  - Your `--help` note of 2024, "Timedout Hosts are considered unreachable": (b) keeps it, (c) keeps it for hosts stopped before login, and (a) reverses it.
+- **6.57: three small cases of mssh not seeing why ssh failed: known limitations, as a widening of your "2. kl"?** (Written 2026-12-05 by the main session, from 6.57's final review's second opinions, measured; chief may decide them. Only their texts in 6.57 wait on the answer.)
+
+  What the operator sees:
+  1. With ssh's errors silenced by your own `-ea` (`-o LogLevel=QUIET`, which is the same as `-q`), a file copy to a down host still waits out the connect timeout twice, rsync's and then scp's. 6.57 waits once otherwise; 6.56 waited twice always.
+  2. A key copy with no command (`--copy_id` alone) never puts a down host on the list, so each such run waits it out (30 s). The same in 6.56, where a failed `--copy_id` became a run that tells nothing (6.56's Calls to confirm, (1)). A copy followed by a command does list the host.
+  3. The approved "without ssh's own lines" entry gets `-o LogLevel=QUIET` named beside `-q`.
+
+  Why not fix: in each case mssh has no line of ssh's own to read. Reading the shared stream instead is the worse error your "2. kl" already weighed.
+
+  Revisit when: someone runs with those options, or with key copies alone against down hosts, and minds the wait.
+
+  Did you ask for it: no.
+
+  Options:
+  - **known limitations, written into the approved entry (recommended: each needs your own silencing of ssh or a key copy alone, and nothing is listed wrongly);**
+  - leave them open findings.
+
+  Your words it touches: 2026-12-05, "2. kl" (this widens it).
 - Answered 2026-12-05, the user's answer (about 00:25 PST, relayed by chief; theirs, not chief's): "we can let ssh decide if that will not cause harmful regression". So R1, on that condition (the R1 row under 6.57: each of R1's costs is shown to hurt no HPC script before it ships; one that does comes back to the user as a question with its case, not as a Call to confirm). The question as asked: **6.57: under `-t`, should mssh stop judging a host by its silence, and let ssh's own connect timeout list down hosts? (R1 or R1b)** (Written 2026-12-04 by the main session, from the design check dc656 after 6.56's step back; nothing in 6.56 waits on it; 6.57's `-t` part waits.) Background: every review round of 6.53 to 6.56 found problems in the `-t` verdict (a host is listed when it prints nothing before `-t` stops it), which reads ssh's text to tell an answer from silence (warnings for a missing key, config warnings, host-key notices, partial lines). That verdict dates from 2024, when mssh gave ssh no ConnectTimeout; since 2026-10-13 it does, so ssh's own connect or banner line already lists a down host whenever `-t` is longer than ssh's timeout (30 s by default). Options: **(R1, recommended by the design check) under `-t`, mssh gives ssh a ConnectTimeout just under `-t`, and `-t` itself lists nothing**: a down host is still listed (after `-t` minus 1 s, by ssh's own line), and a host that answered but stayed quiet is never listed; it removes the silence rule and every text rule under it, and closes three 6.57 deferrals. Costs: a host hung after its banner or during login is waited out for `-t` and counted on every run (ssh's timeout does not end it); `-t 1` lists nothing; with your own longer ConnectTimeout in `-ea`, or `-y`, `-E`, `-q`, nothing is listed under `-t`; a down host under `-t` shows ssh's line and 255 where it showed `Timeout!` and 124. / (R1b) the same ConnectTimeout, and keep the silence rule as plain state (no text rules): hung hosts stay listed, and a host that answered but stayed quiet past `-t` stays listed and skipped by later runs with exit 0 (as in every version). Your words it touches: your `--help` note of 2024, "Timedout Hosts are considered unreachable" (today: "Hosts that time out before printing anything are considered unreachable"); R1 reverses it. Also, 6.56 (main session's call, in its Calls to confirm): ssh's warning that an `-i` file is missing no longer counts as an answer under `-t` only from 6.57 on (it is taken out of 6.56's verdict, because counting it listed a host that answered).
 - Answered 2026-12-05, the user's answer (about 00:25 PST, relayed by chief; theirs, not chief's): "2. kl" (the option: known limitation; written in docs/limitations.md, Closed below). The question as asked: **6.57: a host that cannot be reached is never listed when mssh cannot see ssh's own lines (`-y`, your own `-E` or `-q` in `-ea`, or no log file): a known limitation?** (Written 2026-12-04 by the main session, from dc656; the entry is deferred (6.57) in 6.56's texts until you answer.) What the operator sees (6.55 the same): with those options, a down host is waited out (ConnectTimeout, 30 s) and counted on every run, as before 6.51's list existed. Why not fix: the fix would read ssh's lines from the stream they share with the remote command's, which 6.55 took out because the command's own lines could list a host wrongly (the worse error). Revisit when: someone runs with those options and minds the wait. Options: **known limitation (recommended)** / design a route in 6.57. Your words it touches: 2026-12-01, "return code shall not be tallied if the node is already in unreachable list" (such a host never gets on the list).
 - **Calls to confirm from 6.56 (2026-12-04; no answer needed unless you would reverse one):** (1) a run mssh cannot read leaves a listed host's entry as it was (a failed `--copy_id`, a failed redfishtool run, a command or copy that never started), where 6.55 took the host off: the plan of 6.55's `--copy_id` deferral, taken as by design after a second opinion of the third re-review read it as a finding (the host stays skipped until its entry runs out; `-a` tries it); undo: "a run that says nothing takes the host off, as 6.55"; (2) without ssh's log (`-y`, your own `-E` or `-q`, no log file) a run of mssh's own ssh moves the entry as in 6.55 (the design check dc656), so the plan's "a run mssh cannot read leaves the list as it is" holds only for runs that are not mssh's own ssh; (3) ssh's warning for a missing `-i` file still counts as an answer under `-t` (as 6.55): counting it out listed an up host whose command stayed quiet past `-t`, so that 6.56 item is folded into the 6.57 config-warning deferral; (4) 6.56 reads 6.55's list only where no 6.56 file exists, by 6.55's own rule, and nothing on a Python whose clock counts from the process's start (Apple's 3.9); (5) the config-warning and no-log entries were retitled, so their anchors changed (only 6.56's own README linked them); (6) a failed `--ipmi` run that ran mssh's own ssh (`-im ssh_ipmitool`, or the `ssh_ipmitool` mssh tries after a failed ipmitool) takes the host off and never lists it, also where that ssh could not connect (as 6.55): a 6.57 deferral, found by the fourth fix round; (7) the fourth fix round's reset of a try's state before a retry that never starts was taken back out (under `-a` it kept a listed host that answered, skipped by the next run with exit 0), and part B's leftover state goes to a design check before 6.57 rather than a fifth patch (the step-back rule); (8) `Host.ssh_lines` (new in 6.56) is an empty slice where mssh's own ssh ran without its log, None where it says nothing of the host's ssh; (9) two rare cases worse than 6.55, from part B's cause, ship and go to the design check rather than a patch (the release gate read as a whole: 6.56 makes the list more tolerable elsewhere): under `-a`, a listed host whose copy's rsync reached it keeps its entry when the scp retry cannot start for lack of processes, threads or open files until its retries run out; and an `--ipmi` run whose last try was redfishtool leaves a listed host's entry also after an `ssh_ipmitool` try reached the host (a config with an ipmitool definition before a redfish one and no ipmitool on this machine); both found by the fifth re-read's second opinions and checked in the code, not run; undo: "fix them in 6.56".
