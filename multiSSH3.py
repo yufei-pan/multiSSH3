@@ -1217,7 +1217,7 @@ class Host:
 		self.skipped = False # True when mssh did not run the command: the host was unreachable in a recent run
 		self.dropped_before_login = False # the last try ended with the server dropping ssh's connection before login (sshd MaxStartups?)
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
-		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started (a retry that never starts keeps the try before's)
+		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started (a retry that mssh's exit or a Ctrl C stops before it starts keeps the try before's)
 		self.quiet_until_timeout = False # -t stopped the last try of mssh's own ssh, scp or rsync before anything came back (see _came_back)
 
 	def __iter__(self):
@@ -6635,7 +6635,7 @@ def _ssh_own_lines(host):
 	'''
 	Where ssh's own lines of the host's last run are in host.stderr, as (start, stop, run_start), run_start where that run's
 	lines begin; None when the run was not mssh's own ssh, scp or rsync (ssh-copy-id, ipmitool or redfishtool run here) or never
-	started (host.ssh_lines is None). A command's ssh wrote them to a file of mssh's (-E): they follow the command's lines
+	started at all (host.ssh_lines is None). A command's ssh wrote them to a file of mssh's (-E): they follow the command's lines
 	(host.ssh_lines), and are none without that file. scp and rsync run no remote command of the operator's: their stderr is ssh's.
 	'''
 	if host.ssh_lines is None:
@@ -6715,7 +6715,7 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 	Put what the finished hosts' runs show on the unreachable list, and write it: a host found unreachable (_found_unreachable)
 	is listed for unavailable_host_expiry seconds; one that answered (0), or whose run of mssh's own ssh, scp or rsync did not
 	show it unreachable (without ssh's log too, as in 6.55), comes off. Any other run leaves the host's entry as it was: it says
-	nothing of the host's ssh (ssh-copy-id, ipmitool or redfishtool run here), or never started. unavailableHosts is the run's
+	nothing of the host's ssh (ssh-copy-id, ipmitool or redfishtool run here), or never started at all. unavailableHosts is the run's
 	own: the shared list, or under -a a dict of what this run found, which an entry of an earlier run left as it was does not join.
 	'''
 	global __globalUnavailableHosts
