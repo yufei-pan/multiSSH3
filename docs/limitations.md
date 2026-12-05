@@ -167,12 +167,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   too many open files, a full filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped
   it first, so each run waits it out, as in 6.55. A file copy to such a host with `-o LogLevel=QUIET` in `-ea` waits out the
   connect timeout twice on every run, rsync's and then scp's. A key copy with no command (`--copy_id` alone) never puts a down
-  host on the list, so each such run waits it out; a copy followed by a command does list it.
+  host on the list, so each such run waits it out; a copy followed by a command does list it where mssh sees that command's ssh
+  lines.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
   file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
   command's own ssh never puts its host on the list. Reading ssh's lines from the stream they share with the command's, as before
-  6.55, could list a host for the command's own lines, the worse error. A copy tries scp after rsync's ssh failed unless its line
-  says it could not connect, and mssh does not read ssh-copy-id's lines, which mix its ssh's with its own.
+  6.55, could list a host for the command's own lines, the worse error. A copy whose rsync's ssh could not connect tries scp
+  unless ssh's line says so, and mssh does not read ssh-copy-id's lines, which mix its ssh's with its own.
 - Revisit when: someone runs with those options and minds the wait.
 - Approved: 2026-12-05, the user's answer: "2. kl" (the option: known limitation).
 - Widened: 2026-12-05, chief's decision C444 (a widening of the user's same-day approval)
@@ -186,6 +187,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   small source; a forced 0.3 s gap and a 4 s scp ended the wait at 3.1 s.
 - Why: each try sets the host's return code as it ends, and run_command clears it again for the next try.
 - Revisit when: 6.58: run_command sets the host's return code once, when it returns.
+
+### On a copy, ssh's options in `-ea` that take no value go to rsync
+- Kind: deferred (6.58)
+- What the operator sees: in a file copy over rsync, an ssh option in `-ea` that takes no value (`DEFAULT_EXTRA_ARGS` too, which
+  applies to copies as well) goes to rsync, which reads it as an option of its own, as in every version; ssh gets none of them.
+  `-C` (ssh's compression) is rsync's `--cvs-exclude`: the copy leaves out `*.o`, `*.so`, `core`, `*.bak`, `.git/`, `tags` and
+  the rest of CVS's list, with exit 0. `-n` is `--dry-run`: nothing is copied, with exit 0, as with `-V` on rsync 3.5.0 (its
+  version). `-T`, `-f` and `-M` take the next word as their value (`--` when last); `-A`, `-k`, `-K` and `-x` change what rsync
+  keeps or follows; `-G`, `-Y` and `-N` (and `-V` on EL7's rsync 3.1.2) make rsync on Linux refuse its options, and scp copies
+  without them. `-ea -4`, the dual-stack entry's workaround, does not reach a copy's ssh.
+- Why: mssh tells ssh's words from rsync's by the ssh options that take a value (README, "For a file copy with rsync"); rsync has
+  most of ssh's other letters as options of its own (rsync 3.5.0's and 3.1.2's `--help`, and a local copy with each letter).
+- Revisit when: 6.58's design.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
