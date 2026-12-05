@@ -71,9 +71,13 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - Wording: a code comment, a test's rows and name, README :458. One finding judged wrong (a jump host's refusal means it reached the host).
   - Main session's call: part 4b's two findings (fr657's `-l`/`-S`, this one) are gaps in one word mapping, each closed by one rule, so no design check.
 
-  Fix round 4 (f657d, Opus) is running: `-4` and `-6` on a copy go to rsync's ssh and to scp, with the texts, and the wording (brief: scratchpad f657d/brief.md).
+  Fix round 4 (f657d, 2026-12-05, feat/657 529024a and 7f636b3): every item fixed.
+  - On a copy, `-4` and `-6` in `-ea`, as words of their own, go to rsync's ssh and to scp standing in for rsync. Clusters (`-4v`) and ssh's other flags stay with the 6.58 deferral, whose entry now says the scp retry gets only rsync's ssh words.
+  - Real runs, a down dual-stack name with `-ea -4`: EL7's OpenSSH 7.4 with rsync 3.1.2 lists the host on run 1 (5.1 s) and run 2 skips it with exit 0, where a83c395 waited 5.1 s on every run and never listed it; OpenSSH 10.0 with rsync 3.5.0 as before (listed).
+  - 16 new test cases, all failing on a83c395. The lessons entry on the scp retry is extended with the API change. The wording items are done: the comment, the keepalive rows in a test of their own, README :458, and one line in Upgrading to 6.57.
+  - CI's command passed at first runs: 3.14 6908, 3.11 6896, the 3.6 job 4368.
 
-  Next: f657d, its re-review, then the `-t` answer built (with (b) or (c), part 2 taken back out), a re-review, and the merge.
+  Next: its re-review, then the `-t` answer built (with (b) or (c), part 2 taken back out), a re-review, and the merge.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
 - **Under `-t`, ssh decides (R1): mssh gives ssh a ConnectTimeout just under `-t`, and `-t` itself lists nothing** (the silence rule and every text rule under it go). The user's answer of 2026-12-05 (Questions): "we can let ssh decide if that will not cause harmful regression". It reverses their `--help` note of 2024, "Timedout Hosts are considered unreachable". State: in the plan (p657). The design check dc657b and the plan checked each cost below, with real OpenSSH 10.0 and 7.4:
   - under R1 as answered, costs 1 to 3 each turn a rerun's exit code from 0 to 1 for their case;
