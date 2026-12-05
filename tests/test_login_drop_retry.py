@@ -435,8 +435,7 @@ def test_rsync_is_tried_again_after_openssh_8_0_drops_too(monkeypatch):
 
 
 def test_rsync_that_received_data_falls_back_to_scp_as_before(monkeypatch):
-	# not rsync again, which may have logged in: the connection was lost midway with no keepalive line, and scp copies everything
-	# again, as in 6.56
+	# not rsync again, which may have logged in: the connection was lost midway, and scp copies everything again, as in 6.56
 	stderr = b"rsync: connection unexpectedly closed (1234 bytes received so far) [sender]\n"
 	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255), OK], command="/dest/", files=["/src/a"])
 

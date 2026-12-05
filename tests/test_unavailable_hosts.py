@@ -580,6 +580,8 @@ def _main_ran(monkeypatch, argv):
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	monkeypatch.setattr(multiSSH3, "__mainReturnCode", 0)
 	monkeypatch.setattr(multiSSH3, "__failedHosts", set())
+	# a library call earlier in the test (called=True) leaves it set, and main() never clears it: the run would print no skip line
+	monkeypatch.setattr(multiSSH3, "__global_suppress_printout", False)
 	ran = _record_runs(monkeypatch)
 	with pytest.raises(SystemExit) as exc_info:
 		multiSSH3.main(argv + ["--no_watch", "--no_history", "-ef", "/dev/null"])

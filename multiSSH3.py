@@ -3250,13 +3250,12 @@ _RSYNC_OPTION_MARKERS = (
 def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0)):
 	'''Return why a failed rsync is worth retrying with scp, or None when rsync's result stands.
 
-	scp helps when rsync copied nothing: the host has no rsync (127, or its shell's "not found",
-	which rsync reports as 12), an rsync here or there turned down mssh's options (1 or 2, e.g. an
-	rsync older than 3.1), ssh failed (rsync exits 255), or the host never answered rsync ("0 bytes
-	received so far": rsync's own words, which are not translated, unlike the shell's). A 255 is
-	also a connection lost midway with no keepalive line (a killed session, a reset): scp is tried
-	and copies everything again, as in 6.56. Where ssh's line says it could not connect or lost the
-	host (its keepalive line), the caller does not try scp (_rsync_ssh_failed).
+	scp may get past these failures: the host has no rsync (127, or its shell's "not found", which rsync
+	reports as 12), an rsync here or there turned down mssh's options (1 or 2, e.g. an rsync older
+	than 3.1), ssh failed (rsync exits 255, also for a session lost midway: scp then copies
+	everything again, as in 6.56), or the host never answered rsync ("0 bytes received so far":
+	rsync's own words, which are not translated, unlike the shell's). The caller does not try scp
+	where rsync's ssh could not connect, as ssh's line or the try's verdict says.
 	Any other failure is rsync's verdict on a copy it made (23 partial transfer, 24 files vanished,
 	...), and scp would copy everything again.
 
@@ -3273,17 +3272,6 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0)):
 	if '(0 bytes received so far)' in text:
 		return 'Rsync could not start on the host!'
 	return None
-
-# ssh's own line when ServerAlive* found the host stopped answering (clientloop.c, the same in OpenSSH 7.4 and 10.0)
-_SSH_SERVER_NOT_RESPONDING = re.compile(r'Timeout, server \S+ not responding\.')
-
-def _rsync_ssh_failed(host, line_starts=(0, 0, 0)):
-	'''
-	Whether rsync's ssh could not reach the host, or lost it: scp's ssh would fail the same way, after its own connect timeout. The
-	try's verdict (it found the host unreachable), any connect line of ssh's (refused, no route from here), or ssh's keepalive line.
-	'''
-	return bool(host.unreachable or _ssh_connect_failure(host)
-		or any(_SSH_SERVER_NOT_RESPONDING.fullmatch(str(line).strip()) for line in host.stderr[line_starts[2]:]))
 
 def _rsync_xattr_error(host, line_starts=(0, 0, 0)):
 	'''Return the failed attempt's first complaint about extended attributes, or None.'''
@@ -4511,8 +4499,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 
 	Builds the command (_build_command), runs it (_execute_command) and retries on failure: the
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
-	scp when rsync could not run on the host or lost its session, unless its ssh said it could not
-	reach the host or lost it (see _rsync_failure_scp_reason, _rsync_ssh_failed). A gather copies again,
+	scp when rsync could not run on the host or its ssh failed, but not where rsync's ssh could not
+	connect, as ssh's line or the try's verdict says (see _rsync_failure_scp_reason). A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
 	of retry_limit.
 
@@ -4628,12 +4616,13 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 			rsync_xattrs = False
 			retry_limit -= 1
 			continue
-		# rsync could not run on the host: try scp, if it can copy what rsync would have. Not after a
-		# gather copied links again: the destination may hold links rsync made, which scp writes through.
-		# Not when rsync's ssh could not reach the host, or lost it: scp's would wait out the same timeout
+		# rsync could not run on the host, or its ssh failed: try scp, if it can copy what rsync would
+		# have. Not after a gather copied links again: the destination may hold links rsync made, which
+		# scp writes through. Not where rsync's ssh could not connect, as ssh's line or the try's verdict
+		# says: scp's would wait out the same connect timeout
 		elif host.files and not host.scp and not useScp and host.returncode != 0 and gather_links is None:
 			reason = _rsync_failure_scp_reason(host, attempt_line_starts)
-			if not reason or _rsync_ssh_failed(host, attempt_line_starts):
+			if not reason or host.unreachable or _ssh_connect_failure(host):
 				return
 			problem = _scp_cannot_copy_like_rsync(host)
 			if problem:

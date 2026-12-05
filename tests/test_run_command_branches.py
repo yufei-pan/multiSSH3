@@ -122,19 +122,27 @@ def test_rsync_error_stands_without_scp_retry(fake_host, monkeypatch, returncode
 	assert host.scp is False
 
 
+# rsync 3.5.0 and EL7's 3.1.2 after a host stopped answering (ServerAlive*): ssh's line first, then rsync's
+SERVER_NOT_RESPONDING = b"Timeout, server mock-a not responding.\n"
+# a push says only that it could not write (rsync 3.5.0 with OpenSSH 10.0; EL7's 3.1.2 the same at io.c(827))
+PUSH_BROKEN_PIPE_255 = (b"rsync: [sender] write error: Broken pipe (32)\n"
+	b"rsync error: unexplained error (code 255) at io.c(949) [sender=3.5.0]\n")
+
+
 @pytest.mark.parametrize("gather, stderr", [
-	# a push says only that it could not write (rsync 3.5.0 with OpenSSH 10.0; EL7's 3.1.2 the same at io.c(827))
-	(False, b"rsync: [sender] write error: Broken pipe (32)\n"
-		b"rsync error: unexplained error (code 255) at io.c(949) [sender=3.5.0]\n"),
+	(False, PUSH_BROKEN_PIPE_255),
 	# a gather how much it had read (EL7's rsync 3.1.2; 3.5.0's killed gather exits 12, as dropped_midway above)
 	(True, b"rsync: connection unexpectedly closed (5875086 bytes received so far) [receiver]\n"
 		b"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [receiver=3.1.2]\n"
 		b"rsync: connection unexpectedly closed (44859 bytes received so far) [generator]\n"
 		b"rsync error: unexplained error (code 255) at io.c(226) [generator=3.1.2]\n"),
-], ids=["push_lost_midway_255", "gather_lost_midway_255"])
+	# ssh's keepalive line, then rsync's 255 (3.5.0; a push gives 255 or 10 by a race, and its 10 stands, as in 6.56)
+	(False, SERVER_NOT_RESPONDING + PUSH_BROKEN_PIPE_255),
+	(True, SERVER_NOT_RESPONDING + b"rsync: connection unexpectedly closed (7806803 bytes received so far) [receiver]\n"),
+], ids=["push_lost_midway_255", "gather_lost_midway_255", "push_keepalive_255", "gather_keepalive_255"])
 def test_rsync_whose_session_was_lost_midway_is_retried_with_scp(fake_host, monkeypatch, gather, stderr):
-	# the host's ssh session killed midway while the host stayed up, no keepalive line: scp copies everything again and the copy
-	# ends with scp's result, as in 6.56
+	# the host's ssh session killed midway, or the host stopped answering for a while (ssh's keepalive line), and rsync exited
+	# 255: scp copies everything again and the copy ends with scp's result, as in 6.56
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=255), FakeProc()], ["/src/a"],
 		gatherMode=gather)
 
@@ -173,8 +181,6 @@ def test_rsync_that_never_ran_is_retried_with_scp(fake_host, monkeypatch, return
 
 
 RSYNC_CLOSED = b"rsync: connection unexpectedly closed (0 bytes received so far) [sender]\n"
-# rsync 3.5.0 and EL7's 3.1.2 after a host stopped answering (ServerAlive*): ssh's line first, then rsync's
-SERVER_NOT_RESPONDING = b"Timeout, server mock-a not responding.\n"
 
 
 @pytest.mark.parametrize("returncode, stderr", [
@@ -189,12 +195,12 @@ SERVER_NOT_RESPONDING = b"Timeout, server mock-a not responding.\n"
 		b"ssh_exchange_identification: Connection closed by remote host\r\n" + RSYNC_CLOSED),
 	(255, b"channel 0: open failed: connect failed: Connection timed out\r\nstdio forwarding failed\r\n"
 		b"Connection closed by UNKNOWN port 65535\r\n" + RSYNC_CLOSED),
-	# the host stopped answering midway: a gather's rsync 3.5.0 exits 255, 3.1.2 12 or 255, a push's 10
-	(255, SERVER_NOT_RESPONDING + b"rsync: connection unexpectedly closed (7806803 bytes received so far) [receiver]\n"),
+	# the host stopped answering midway (ssh's keepalive line): rsync's 12 or 10 is its own code, which stands, as in 6.56 (its
+	# 255 is tried with scp, above)
 	(12, SERVER_NOT_RESPONDING + b"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [receiver=3.1.2]\n"),
 	(10, SERVER_NOT_RESPONDING + b"rsync error: error in socket IO (code 10) at io.c(785) [sender=3.1.2]\n"),
-], ids=["timed-out", "refused", "no-route", "timed-out-12", "banner", "jump-7.4", "jump-10.0", "lost-255", "lost-12", "lost-10"])
-def test_rsync_whose_ssh_could_not_reach_the_host_or_lost_it_is_not_retried_with_scp(fake_host, monkeypatch, returncode, stderr):
+], ids=["timed-out", "refused", "no-route", "timed-out-12", "banner", "jump-7.4", "jump-10.0", "lost-12", "lost-10"])
+def test_rsync_whose_ssh_could_not_reach_the_host_is_not_retried_with_scp(fake_host, monkeypatch, returncode, stderr):
 	# scp's ssh would fail the same way, after its own connect timeout: the copy fails once, with rsync's lines and code
 	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: pytest.fail("asked whether scp can stand in"))
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode)], ["/src/a"])
