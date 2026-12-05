@@ -163,17 +163,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
 - Kind: known limitation
 - What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
-  it; your own `-E` or `-q` in `-ea`, which leave mssh's log empty; a host whose log file mssh cannot make: too many open files,
-  a full filesystem), a host that cannot be reached is not put on the unreachable list, under `-t` too, where ssh's own shorter
-  connect timeout ends it first, so each run waits it out, as in 6.55.
+  it; your own `-E`, `-q` or `-o LogLevel=QUIET` in `-ea`, which leave mssh's log empty; a host whose log file mssh cannot make:
+  too many open files, a full filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped
+  it first, so each run waits it out, as in 6.55. A file copy to such a host with `-o LogLevel=QUIET` in `-ea` waits out the
+  connect timeout twice on every run, rsync's and then scp's. A key copy with no command (`--copy_id` alone) never puts a down
+  host on the list, so each such run waits it out; a copy followed by a command does list it.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
   file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
   command's own ssh never puts its host on the list. Reading ssh's lines from the stream they share with the command's, as before
-  6.55, could list a host for the command's own lines, the worse error.
+  6.55, could list a host for the command's own lines, the worse error. A copy tries scp after rsync's ssh failed unless its line
+  says it could not connect, and mssh does not read ssh-copy-id's lines, which mix its ssh's with its own.
 - Revisit when: someone runs with those options and minds the wait.
 - Approved: 2026-12-05, the user's answer: "2. kl" (the option: known limitation).
-- Widened: 2026-12-05 (6.57), to runs under `-t` (6.56 listed such a host when `-t` stopped it before anything came back); asked
-  with 6.57's `-t` rule.
+- Widened: 2026-12-05, chief's decision C444 (a widening of the user's same-day approval)
 
 ### Between two tries of a host, mssh can stop waiting for it
 - Kind: deferred (6.58)
