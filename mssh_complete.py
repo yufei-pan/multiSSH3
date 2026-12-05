@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.25'
+version = '0.26'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -1641,7 +1641,7 @@ _SHM_DIR = '/dev/shm'
 
 def cache_dir():
 	'''
-	mssh's private runtime directory, where unavailable_hosts.csv and the index live, or None.
+	mssh's private runtime directory, where mssh's unreachable list (UNAVAILABLE_NAME) and the index live, or None.
 
 	Exactly as multiSSH3.runtime_dir picks it: $XDG_RUNTIME_DIR/multiSSH3 when that runtime dir
 	is ours, /run/user/<uid>/multiSSH3, /dev/shm/multiSSH3-<uid>, then <tempdir>/multiSSH3-<uid>.
@@ -2230,6 +2230,8 @@ def load_for_query(directory, now, deadline=None):
 
 #%% ------------ Host state ----------------
 HOST_STATE_NAME = 'host-state.tsv'
+# mssh's unreachable list in its runtime directory, as multiSSH3._UNAVAILABLE_HOSTS_FILE names it (read_unavailable)
+UNAVAILABLE_NAME = 'unavailable_hosts.v2.csv'
 PROBE_QUEUE_NAME = 'probe-queue'
 PROBE_LOCK_NAME = 'probe.lock'
 VALIDITY_FRESH = 600.0  # seconds a valid / invalid answer stays fresh
@@ -2348,29 +2350,28 @@ def write_host_states(directory, states):
 
 def read_unavailable(directory):
 	'''
-	The hosts mssh's unavailable_hosts.csv lists now: failed in a recent run of this boot, their
-	expiry (time.monotonic() seconds) not passed.
+	The hosts mssh's unreachable list (UNAVAILABLE_NAME) holds now: failed in a recent run, the time each stops being skipped
+	(time.time() seconds) not passed. The rule of multiSSH3._read_unavailable_hosts_file, which queries do not import: with the
+	clock now before the time the file says it was written (set back since), each host keeps the time it had left then.
 	'''
 	try:
-		with open(os.path.join(directory, 'unavailable_hosts.csv'), encoding='utf-8', errors='replace') as f:
+		with open(os.path.join(directory, UNAVAILABLE_NAME), encoding='utf-8', errors='replace') as f:
 			lines = f.read().split('\n')
 	except OSError:
 		return frozenset()
-	now = time.monotonic()
+	now = time.time()
 	written = None
-	hosts = set()
+	entries = {}
 	for line in lines:
 		fields = line.strip().split(',')
-		if len(fields) != 2:
+		if len(fields) != 2 or not fields[0] or not _is_digits(fields[1]):
 			continue
-		if fields[0] == '#boot_id':
-			written = fields[1]
-		elif fields[0] and _is_digits(fields[1]) and int(fields[1]) > now:
-			hosts.add(fields[0])
-	current = boot_id()
-	if current and written and current != written:
-		return frozenset()
-	return frozenset(hosts)
+		if fields[0] == '#written':
+			written = int(fields[1])
+		else:
+			entries[fields[0]] = int(fields[1])
+	shift = max(0, written - now) if written is not None else 0
+	return frozenset(host for host, expiry in entries.items() if expiry - shift > now)
 
 def _queueable(host):
 	return bool(host) and '\t' not in host and not _has_control(host)
@@ -2727,7 +2728,7 @@ def _host_parts(token):
 
 def _run_name(host, typed_user, line_user, own_user=''):
 	'''
-	The name mssh gives a host in this run: what it records a failure under in unavailable_hosts.csv
+	The name mssh gives a host in this run: what it records a failure under in its unreachable list
 	and looks up to skip the host. The user typed with the host, else -u (line_user), else none.
 	own_user: the user an alias member is written with. -u does not replace it, a user typed with the
 	alias does (for root@dbs with dbs=postgres@db1 mssh runs root@db1).

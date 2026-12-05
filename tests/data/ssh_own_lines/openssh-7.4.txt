@@ -300,3 +300,9 @@
   stderr | ssh: connect to host node10 port 2223: Connection refused
   -E log | ssh_exchange_identification: Connection closed by remote host
   exit 255
+--- [copy,no] legacy scp pull of two sources, -i file missing, both turned away before login (sshd MaxStartups): scp -rp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=3 -i /nonexistent/key -- root@drop:/etc/hostname root@drop:/etc/os-release /home/matrix/d/
+  stderr | Warning: Identity file /nonexistent/key not accessible: No such file or directory.
+  stderr | ssh_exchange_identification: read: Connection reset by peer
+  stderr | Warning: Identity file /nonexistent/key not accessible: No such file or directory.
+  stderr | ssh_exchange_identification: read: Connection reset by peer
+  exit 1

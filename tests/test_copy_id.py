@@ -174,3 +174,34 @@ def test_copy_id_ctrl_c_on_the_terminal_stops_before_the_next_host(monkeypatch, 
 	assert len(typed) == 1
 	assert [host.returncode for host in hosts] == [-signal.SIGINT]
 	assert "Ctrl C" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("copy_result, kept", [
+	# ssh-copy-id failed on its connect error: mssh reads none of its ssh's lines, so a listed host stays listed and the command
+	# after it skips the host (6.55 with -p took it off the list and the command waited out its connect timeout again)
+	((b"", b"/usr/bin/ssh-copy-id: ERROR: ssh: connect to host mock-a port 22: Connection timed out\r\n", 1), True),
+	# one that succeeded shows the host answered: it comes off the list and the command runs on it, as 6.55 did with -p (it never
+	# updated the list for a typed copy)
+	(OK, False),
+], ids=["failed", "succeeded"])
+@pytest.mark.parametrize("typed", [False, True], ids=["sshpass", "typed"])
+def test_a_copy_id_run_leaves_the_unreachable_list_as_it_was_unless_it_answered(monkeypatch, tmp_path, copy_result, kept, typed):
+	# with -p under sshpass, or without it on the terminal (os.system): the same list update
+	argvs = _fake_tools(monkeypatch, tmp_path, results={"mock-a": copy_result})
+	typed_lines = []
+	# os.system's wait status: exit status 1 is 256
+	monkeypatch.setattr(multiSSH3.os, "system", lambda command: typed_lines.append(command) or copy_result[2] * 256)
+	path = tmp_path / "unavailable.csv"
+	now = multiSSH3.time.time()
+	path.write_text("#written,{}\nmock-a,{}\n".format(int(now), int(now + 300)))
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+
+	hosts = _run(hosts="mock-a", commands=["true"], copy_id=True, password=None if typed else "pw", will_update_unreachable_hosts=True)
+
+	# --copy_id tries a listed host: it is built for ssh-copy-id, not skipped
+	assert len(typed_lines if typed else _copy_id_lines(argvs)) == 1
+	commands = [argv for argv in argvs if argv[0] != "/bin/sh"]
+	assert len(commands) == (0 if kept else 1)
+	# the command's hosts
+	assert [(host.name, host.skipped) for host in hosts] == [("mock-a", kept)]
+	assert ("mock-a" in multiSSH3._read_unavailable_hosts_file(str(path))) is kept

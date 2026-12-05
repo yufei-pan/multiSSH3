@@ -19,17 +19,21 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone needs per-host timeouts from the ssh config.
 - Approved: 2026-10-24, the user chose "Always pass, after -ea (Recommended)".
 
-### A remote command's own ssh turned away before login is run again
+### Without its ssh log, a remote command's own ssh turned away before login is run again
 - Kind: known limitation
-- What the operator sees: a remote command that prints nothing, then runs ssh to another host that sshd's
-  `MaxStartups` turns away before login, is run again, up to 3 times, as if mssh's own connection had been
-  dropped. Only a command that printed nothing on stdout and whose stderr holds only those lines; it harms
-  only if what ran before that ssh cannot run twice.
-- Why: telling the two apart took 55 lines matching the address in ssh's line against the host's addresses
-  and `ssh -G`, and it left OpenSSH 8.0's drops (RHEL 8), which name no address, without a retry. They are
-  retried now.
+- What the operator sees: where ssh runs without its log (no usable runtime directory, or a host's file could not
+  be made), a remote command that prints nothing, then runs ssh to another host that sshd's `MaxStartups` turns
+  away before login, is run again, up to 3 times, as if mssh's own connection had been dropped. Only a command
+  that printed nothing on stdout and whose stderr holds only those lines; it harms only if what ran before that
+  ssh cannot run twice. It needs `SSH_STRICT_HOST_KEY_CHECKING` set to true and a known host key: with mssh's default host key
+  options ssh prints a notice on every login, a line of another kind, and the command is not run again. With the log
+  (6.56), the drop is read from ssh's own lines and such a command runs once.
+- Why: there ssh's lines and the command's share stderr, and not retrying would leave a real drop at a bastion
+  failing. (Telling the two apart by the address in ssh's line took 55 lines and left OpenSSH 8.0's drops, which
+  name no address, without a retry.)
 - Revisit when: someone hits it.
 - Approved: 2026-10-24, the user chose "Drop the check (Recommended)".
+- Narrowed: 2026-12-04 (6.56), to runs without ssh's log: a smaller form of what was approved, taken with the 6.56 plan.
 
 ### A gather retried with scp puts a directory named without a slash one level up
 - Kind: known limitation
@@ -154,57 +158,72 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
-### The login drop's retry reads a remote command's lines with ssh's own
-- Kind: deferred (6.56)
-- What the operator sees: as in "A remote command's own ssh turned away before login is run again" above. Since 6.55 ssh writes
-  its own lines to a file of mssh's (`ssh -E`), but the retry still reads them together with the remote command's, as in 6.54.
-  So does the note that ssh could not ask for a password (`_note_unasked_passwords`): it finds ssh's `Permission denied` line
-  by the host's name in it, among the remote command's lines too.
-- Why: 6.55 moved the unreachable list to ssh's own lines; the retry's rule and the note's were left as they were, so they
-  behave as before.
-- Revisit when: 6.56: count a drop only from ssh's own lines, and a ProxyJump child's lines on stderr only where ssh's own say
-  the host never spoke; then close that known limitation. The note will read ssh's own lines too, without the host's name.
+### Under `-t`, a warning ssh gives while it reads its config or options keeps a down host off the unreachable list
+- Kind: deferred (6.57)
+- What the operator sees: with `-t` shorter than ssh's connect timeout, a host that does not answer is not put on the unreachable
+  list when ssh warned while reading its config or options: `FILE line N: Unsupported option "..."` (common on EL7 with a config
+  written for newer OpenSSH), or `Warning: Identity file ... not accessible` for a missing `-i` file (`-k`, `-ea '-i ...'`), for
+  a command and for a copy. Every run waits it out until `-t` stops it. As in 6.55; README counts "a warning" as an answer.
+- Why: under `-t` a line ssh wrote before the stop is the host's answer, as 6.54 read ssh's lines on stderr; ssh writes these
+  warnings before it connects. Not counting the `-i` warning (6.56's build) also listed an up host whose command stayed quiet
+  past `-t`, which 6.55 did not.
+- Revisit when: 6.57 redesigns the `-t` verdict in place of a rule for these lines: ssh gets a connect timeout shorter than `-t`,
+  and whether `-t` then lists nothing, or only a host from which nothing at all came back, is the user's choice, asked before 6.57
+  builds it.
 
-### A failed `--copy_id` takes its host off the unreachable list
-- Kind: deferred (6.56)
-- What the operator sees: `--copy_id -p` (ssh-copy-id under sshpass) to a host that does not answer fails, and the host is not
-  put on the unreachable list; one already on it is taken off, so the next command waits out its connect timeout (30 s by
-  default) again. As in 6.54.
-- Why: the rule reads ssh's own lines, from the file `-E` gives ssh; `--copy_id -p` runs ssh-copy-id through a shell under
-  sshpass with no such file, so nothing is read and the host is not found unreachable; the list is written from every host of
-  the run, and one not found unreachable is taken off it.
-- Revisit when: 6.56: a `--copy_id` run leaves the list as it is.
+### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
+- Kind: deferred (6.57)
+- What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
+  it; your own `-E` or `-q` in `-ea`, which leave mssh's log empty; a host whose log file mssh cannot make: too many open files,
+  a full filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped it first, so each run
+  waits it out, as in 6.55.
+- Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
+  file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
+  command's own ssh never puts its host on the list.
+- Revisit when: 6.57: for listing such a host, measure first.
 
-### On EL7, an rsync copy that mssh does not retry with scp can go unlisted when its connect fails
-- Kind: deferred (6.56)
-- What the operator sees: on EL7 (rsync 3.1.2), a file copy whose connect times out can exit 12, not 255 (newer rsync exits 255). mssh retries such a copy
-  with scp, whose failure lists the host; where mssh does not retry it (`Not trying scp`: a push whose `dir/` entries add up to
-  more than 1 MiB of names, or a gather with a trailing-slash source and several sources or a local target that exists), rsync's
-  12 stands and the host is not put on the unreachable list, so the next run waits it out again. As in 6.54.
-- Why: the rule reads a connect failure at exit 255, or 1 for a copy's scp; rsync's 12 is its own code for a protocol stream
-  that ended, whatever ended it.
-- Revisit when: 6.56: an rsync exit 12 with ssh's connect line and no bytes received counts as the connect failure.
+### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
+- Kind: deferred (6.57)
+- What the operator sees: `mssh -t 5 node 'sleep 20'` with `node` up: nothing comes back for 5 s, mssh stops the command and
+  lists `node`, and later runs skip it, with exit 0, until the entry runs out (600 s by default). As in 6.55 and every version
+  with `-t`; README says so under `-x, --skip_unreachable`.
+- Why: on a login with mssh's default options ssh logs only its notice that it added the host's key, which mssh hides and does
+  not count as an answer, so mssh cannot tell a host that never answers from a command quiet from the start.
+- Revisit when: 6.57 redesigns the `-t` verdict in place of a rule for ssh's login lines: ssh gets a connect timeout shorter than
+  `-t`, and whether `-t` then lists nothing, or only a host from which nothing at all came back, is the user's choice, asked
+  before 6.57 builds it.
 
-### Under `-t`, ssh's warning about a missing identity file keeps a down host off the unreachable list
-- Kind: deferred (6.56)
-- What the operator sees: with an identity file that does not exist given as `-i` (`-ea '-i ~/.ssh/missing'`, or mssh's own `-k`
-  naming it), a host that does not answer before `-t` stops its command is not put on the unreachable list, and the next run
-  waits it out again. As in 6.54. A missing `IdentityFile` in the ssh config prints nothing and is not affected.
-- Why: for `-i` ssh prints `Warning: Identity file ... not accessible` to stderr while it reads its options, before mssh's `Timeout!`,
-  and the `-t` rule reads `Timeout!` only as the first line of the host's stderr.
-- Revisit when: 6.56: the rule reads `Timeout!` among mssh's own lines, not as stderr's first.
+### A file copy to a host that does not answer waits out the connect timeout twice
+- Kind: deferred (6.57)
+- What the operator sees: a file copy to a host that does not answer waits out ssh's connect timeout (30 s by default) twice on
+  the run that lists it, rsync's ssh and then scp's (README: "A file copy takes twice as long"). A copy whose host stops
+  answering waits out the keepalives twice where rsync then exits 255 (rsync 3.5.0 did; EL7's 3.1.2 exits 10, not retried).
+- Why: mssh retries a failed rsync with scp for an rsync that could not run on the host; it does so also when rsync's ssh could
+  not connect, or lost the host, where scp's ssh fails the same way.
+- Revisit when: 6.57: no scp retry when ssh's own lines say it could not connect (`_ssh_connect_failure`) or that the host stopped
+  answering (`Timeout, server ... not responding.`).
 
-### On Python 3.7 to 3.9 on macOS, the unreachable list does not carry over between runs
-- Kind: deferred (6.56)
-- What the operator sees: run with Python 3.7 to 3.9 on macOS (Apple's own `python3`, 3.9.6, among them), a host that does not
-  answer is listed, but the next run tries it again, waits out its timeout and counts it toward the exit code, as if the list
-  were empty. Python 3.10 and later on a Mac, and Linux, carry the list over. 6.54 does the same.
-- Why: the list stores each expiry in `time.monotonic()` seconds, and CPython 3.7 to 3.9 on macOS count that clock from the
-  process's start (Apple's 3.9.6 gave 0.004 to 0.011 in four runs; CPython's `pytime.c` subtracts the process's first reading
-  there in 3.7 to 3.9, not in 3.6 or 3.10). So the next run reads the expiry as further away than
-  `unavailable_host_expiry` and drops the file as stale: macOS has no boot id to compare, and that bound is the only check.
-- Revisit when: 6.56: store the expiry on the wall clock (`time.time()`), keeping the bound that drops an entry further away
-  than `unavailable_host_expiry`, which may also remove the boot id the file records.
+### `--copy_id` tries a host on the unreachable list
+- Kind: deferred (6.57)
+- What the operator sees: `mssh -ci node1 'uptime'` with `node1` on the unreachable list and still down: the copy of the key waits
+  out ssh's connect timeout and its failure counts toward the exit code, while `node1`'s command is skipped. As in every version
+  since 6.51.
+- Why: the copies of keys run before the hosts are built, and never look at the list.
+- Revisit when: 6.57: a copy of keys skips a listed host as a command does (unless `-a`), and a skipped copy does not count.
+
+### An `--ipmi` run whose ipmitool fails takes the host off the unreachable list
+- Kind: deferred (6.57)
+- What the operator sees: `mssh --ipmi node1 'power status'` where ipmitool fails: mssh then runs ipmitool on the host through
+  its own ssh (`ssh_ipmitool`), and when that fails too the run ends with `Error: Exhausted all matching ipmi definitions!` and
+  takes `node1` off the unreachable list, also when that ssh could not connect, so the next command waits `node1` out again.
+  `-im ssh_ipmitool`, and `--ipmi` with no ipmitool on this machine (which runs `ssh_ipmitool` in its place), do the same where
+  that run is the last try, also when `-t` stops that ssh before anything came back. As in 6.55. A failed `--ipmi` run whose
+  last try was redfishtool leaves the list as it is (6.55 took the host off), also after an `ssh_ipmitool` try that reached the
+  host.
+- Why: the list reads the last try, the `ssh_ipmitool` run's, whose return code and lines the end of the definitions replaces.
+- Revisit when: 6.57, after a design check of how a host's tries (the IPMI definitions, the scp and xattr retries of a copy)
+  leave their verdict for the list, which may settle this plan: once the definitions run out, the `ssh_ipmitool` run's own ssh
+  lines decide, as for a command (a host that does not answer is listed).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation

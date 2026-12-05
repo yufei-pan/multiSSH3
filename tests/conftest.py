@@ -417,11 +417,15 @@ def finish_run(host, returncode, stderr=(), own=None, stdout=()):
 	Leave host as a finished run of mssh's does: stderr the lines on ssh's stderr (a command's: the remote command's, or a
 	ProxyJump child's; a copy's: scp's or rsync's, which are ssh's own), own the lines ssh wrote to its log (-E), which mssh
 	appends after them and keeps the place of (host.ssh_lines). own None: no log was read (a copy, or ssh run without -E).
+	As mssh sets it, host.ssh_lines is set (empty without a log) where mssh's own ssh, scp or rsync ran, and None for
+	ssh-copy-id (a shell host) and an IPMI host, which stands for ipmitool or redfishtool run here: those say nothing of the
+	host's ssh (a run that never started has none either). An ssh_ipmitool try sets them as a command does, but its run ends on
+	the end of the IPMI definitions (return code 1), which this cannot stand for: run it through run_command.
 	"""
 	host.returncode = returncode
 	host.stdout = list(stdout)
 	host.stderr = list(stderr) + list(own or ())
-	host.ssh_lines = None if own is None else slice(len(stderr), len(stderr) + len(own))
+	host.ssh_lines = None if host.shell or host.ipmi else slice(len(stderr), len(stderr) + len(own or ()))
 	return host
 
 

@@ -134,7 +134,7 @@ def test_mssh_started_by_a_test_never_reads_the_real_runtime_dir(tmp_path):
 		stdout=subprocess.PIPE, universal_newlines=True, check=True, cwd=os.path.dirname(os.path.abspath(multiSSH3.__file__)),
 		env=dict(os.environ, XDG_RUNTIME_DIR=str(runtime)))
 
-	assert child.stdout.strip() == str(runtime / "multiSSH3" / "unavailable_hosts.csv")
+	assert child.stdout.strip() == str(runtime / "multiSSH3" / "unavailable_hosts.v2.csv")
 
 
 def test_the_tests_never_see_this_machine_s_host_names():

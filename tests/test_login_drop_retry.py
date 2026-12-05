@@ -3,7 +3,9 @@ A connection the server drops before login (sshd's MaxStartups turning away conn
 once, often at a ProxyJump bastion) is noted, and the run ends with a hint. It is tried again when
 nothing can have logged in; nothing that may have logged in is.
 
-The stderr lines are what OpenSSH 10.0 and 8.0 clients printed in the real-ssh Docker harness.
+The stderr lines are what OpenSSH 10.0 and 8.0 clients printed in the real-ssh Docker harness. A copy
+(scp, rsync) prints them all on stderr; a command's ssh writes its own to its log (-E) and a ProxyJump
+child's stay on stderr (drop(), from SPLIT_DROPS): the drop is read from ssh's own lines.
 """
 import io
 import threading
@@ -28,7 +30,31 @@ JUMP_RESET_80 = b"kex_exchange_identification: read: Connection reset by peer\r\
 # the session died after login (OpenSSH 10.0 and 8.0 alike)
 CLOSED_AFTER_LOGIN = b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\nConnection to node1 closed by remote host.\r\n"
 OK = (b"node1\n", b"", 0)
-BINS = {"ssh": "/bin/ssh", "scp": "/bin/scp", "rsync": "/bin/rsync", "sshpass": "/bin/sshpass", "sh": "/bin/sh", "ipmitool": "/bin/ipmitool"}
+# the same drops as ssh -E splits them for a command: a ProxyJump child's lines stay on stderr, ssh's own go to its log
+SPLIT_DROPS = {
+	"bastion-reset": (JUMP_RESET_10[:JUMP_RESET_10.index(b"Connection closed")], b"Connection closed by UNKNOWN port 65535\r\n"),
+	"bastion-closed": (b"Connection closed by 10.0.0.240 port 22\r\n", b"Connection closed by UNKNOWN port 65535\r\n"),
+	"target-closed": (b"", TARGET_BEHIND_JUMP_CLOSED_10),
+	"closed": (b"", DIRECT_CLOSED_10),
+	"reset": (b"", DIRECT_RESET_10),
+	"openssh-8.0": (b"kex_exchange_identification: read: Connection reset by peer\r\n",
+		b"kex_exchange_identification: Connection closed by remote host\r\n"),
+	# OpenSSH 7.4 (EL7) through the bastion: ssh_ in place of kex_
+	"openssh-7.4": (b"ssh_exchange_identification: read: Connection reset by peer\r\n",
+		b"ssh_exchange_identification: Connection closed by remote host\r\n"),
+}
+SHAPES = {JUMP_RESET_10: "bastion-reset", JUMP_CLOSED_10: "bastion-closed", TARGET_BEHIND_JUMP_CLOSED_10: "target-closed",
+	DIRECT_CLOSED_10: "closed", DIRECT_RESET_10: "reset", JUMP_RESET_80: "openssh-8.0"}
+
+
+def drop(shape, returncode=255, stdout=b"", before=b""):
+	"""A command's run (stdout, stderr, exit code, log) dropped as shape (its lines as a copy prints them), each line in the place
+	ssh -E puts it; before: lines on stderr ahead of them."""
+	stderr, log = SPLIT_DROPS[SHAPES[shape]]
+	return (stdout, before + stderr, returncode, log)
+
+
+BINS ={"ssh": "/bin/ssh", "scp": "/bin/scp", "rsync": "/bin/rsync", "sshpass": "/bin/sshpass", "sh": "/bin/sh", "ipmitool": "/bin/ipmitool"}
 JUMP_CONFIG = {"hostname": "node1", "port": "22", "proxyjump": "root@bastion", "proxycommand": "none"}
 DIRECT_CONFIG = {"hostname": "node1", "port": "22", "proxyjump": "none", "proxycommand": "none"}
 
@@ -86,19 +112,19 @@ def run(monkeypatch, results, ssh_config=JUMP_CONFIG, retry_limit=..., passwds=N
 @pytest.mark.parametrize("stderr", [JUMP_RESET_10, JUMP_CLOSED_10, TARGET_BEHIND_JUMP_CLOSED_10, DIRECT_CLOSED_10,
 	DIRECT_RESET_10, JUMP_RESET_80], ids=["bastion-reset", "bastion-closed", "target-closed", "closed", "reset", "openssh-8.0"])
 def test_a_host_still_dropped_at_the_end_is_noted(monkeypatch, stderr):
-	host, _, _ = run(monkeypatch, [(b"", stderr, 255)] * 4)
+	host, _, _ = run(monkeypatch, [drop(stderr)] * 4)
 
 	assert host.returncode == 255
 	assert host.dropped_before_login is True
 
 
 @pytest.mark.parametrize("result", [
-	(b"", CLOSED_AFTER_LOGIN, 255),
+	(b"", b"", 255, CLOSED_AFTER_LOGIN),
 	# a reset alone can come after login too
-	(b"", b"Connection reset by 10.0.0.7 port 22\r\n", 255),
-	(b"partial\n", JUMP_RESET_10, 255),
-	(b"", JUMP_RESET_10, 1),
-	(b"", b"Welcome to node1\r\n" + JUMP_RESET_10, 255),
+	(b"", b"", 255, b"Connection reset by 10.0.0.7 port 22\r\n"),
+	drop(JUMP_RESET_10, stdout=b"partial\n"),
+	drop(JUMP_RESET_10, returncode=1),
+	drop(JUMP_RESET_10, before=b"Welcome to node1\r\n"),
 ], ids=["closed-after-login", "reset-alone", "stdout", "rc-1", "other-line"])
 def test_other_failures_are_not_noted(monkeypatch, result):
 	host, _, _ = run(monkeypatch, [result, OK])
@@ -108,7 +134,7 @@ def test_other_failures_are_not_noted(monkeypatch, result):
 
 
 def test_dropped_host_is_not_marked_unreachable(tmp_path, monkeypatch):
-	host, _, _ = run(monkeypatch, [(b"", JUMP_RESET_10, 255)] * 4)
+	host, _, _ = run(monkeypatch, [drop(JUMP_RESET_10)] * 4)
 	assert host.returncode == 255
 	path = tmp_path / "unavailable.csv"
 	unavailable = {}
@@ -179,7 +205,7 @@ def test_no_hint_for_other_failures(monkeypatch, capsys):
 @pytest.mark.parametrize("stderr", [JUMP_RESET_10, JUMP_CLOSED_10, TARGET_BEHIND_JUMP_CLOSED_10],
 	ids=["bastion-reset", "bastion-closed", "target-closed"])
 def test_dropped_before_login_through_a_jump_host_is_tried_again(monkeypatch, stderr):
-	host, argvs, sleeps = run(monkeypatch, [(b"", stderr, 255), OK])
+	host, argvs, sleeps = run(monkeypatch, [drop(stderr), OK])
 
 	assert len(argvs) == 2 and argvs[0] == argvs[1]
 	assert host.returncode == 0
@@ -193,22 +219,10 @@ def test_dropped_before_login_through_a_jump_host_is_tried_again(monkeypatch, st
 
 @pytest.mark.parametrize("stderr", [DIRECT_CLOSED_10, DIRECT_RESET_10], ids=["closed", "reset"])
 def test_dropped_before_login_naming_the_host_is_tried_again(monkeypatch, stderr):
-	host, argvs, sleeps = run(monkeypatch, [(b"", stderr, 255), OK], ssh_config=DIRECT_CONFIG)
+	host, argvs, sleeps = run(monkeypatch, [drop(stderr), OK], ssh_config=DIRECT_CONFIG)
 
 	assert len(argvs) == 2
 	assert host.returncode == 0
-
-
-# the same drops as ssh -E splits them: a ProxyJump child's lines stay on stderr, ssh's own go to its log
-SPLIT_DROPS = {
-	"bastion-reset": (JUMP_RESET_10[:JUMP_RESET_10.index(b"Connection closed")], b"Connection closed by UNKNOWN port 65535\r\n"),
-	"bastion-closed": (b"Connection closed by 10.0.0.240 port 22\r\n", b"Connection closed by UNKNOWN port 65535\r\n"),
-	"target-closed": (b"", TARGET_BEHIND_JUMP_CLOSED_10),
-	"closed": (b"", DIRECT_CLOSED_10),
-	"reset": (b"", DIRECT_RESET_10),
-	"openssh-8.0": (b"kex_exchange_identification: read: Connection reset by peer\r\n",
-		b"kex_exchange_identification: Connection closed by remote host\r\n"),
-}
 
 
 @pytest.mark.parametrize("shape", sorted(SPLIT_DROPS))
@@ -237,8 +251,57 @@ def test_a_session_that_died_after_login_in_ssh_s_log_is_not_tried_again(monkeyp
 	assert len(argvs) == 1 and host.returncode == 255 and sleeps == []
 
 
+@pytest.mark.parametrize("stderr", [JUMP_RESET_10, JUMP_CLOSED_10, DIRECT_CLOSED_10, DIRECT_RESET_10, JUMP_RESET_80],
+	ids=["bastion-reset", "bastion-closed", "closed", "reset", "openssh-8.0"])
+@pytest.mark.parametrize("log", [b"", b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\n"],
+	ids=["log-empty", "log-notice"])
+def test_a_remote_command_s_own_ssh_turned_away_is_not_run_again(monkeypatch, stderr, log):
+	# mssh node 'echo x >> count; ssh other true', other's sshd turning ssh away before login: the drop's lines are on stderr, the
+	# remote command's own; ssh's log holds at most the key exchange's notice of mssh's own login (6.55 ran the command again, up
+	# to 3 times)
+	host, argvs, sleeps = run(monkeypatch, [(b"", stderr, 255, log), OK], ssh_config=DIRECT_CONFIG)
+
+	assert len(argvs) == 1 and sleeps == []
+	assert host.returncode == 255 and host.dropped_before_login is False
+
+
+@pytest.mark.parametrize("stderr", [JUMP_RESET_10, DIRECT_CLOSED_10, JUMP_RESET_80], ids=["bastion-reset", "closed", "openssh-8.0"])
+def test_without_ssh_s_log_a_drop_on_stderr_is_tried_again_as_before(monkeypatch, stderr):
+	# no file could be made (no runtime directory, a full filesystem): ssh's lines and the command's share stderr, read as in 6.54
+	monkeypatch.setattr(multiSSH3, "_ssh_log_file", lambda host: None)
+	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255), OK])
+
+	assert len(argvs) == 2 and "-E" not in argvs[0]
+	assert host.returncode == 0
+
+
+@pytest.mark.parametrize("shape", [JUMP_RESET_10, JUMP_CLOSED_10, DIRECT_CLOSED_10, DIRECT_RESET_10, JUMP_RESET_80])
+def test_ssh_s_identity_warning_before_a_drop_does_not_stop_the_retry(monkeypatch, shape):
+	# -k (or -ea '-i ...') naming a missing key: ssh warns first on stderr (6.55 read the warning as a line of another kind)
+	warning = b"Warning: Identity file /nonexistent/k not accessible: No such file or directory.\r\n"
+	host, argvs, _ = run(monkeypatch, [drop(shape, before=warning), OK], identity_file="/nonexistent/k")
+
+	assert len(argvs) == 2 and host.returncode == 0
+
+
+@pytest.mark.parametrize("log", [b"", b"Connection to node1 closed by remote host.\r\n"], ids=["nothing", "closed-after-login"])
+def test_a_child_s_lines_without_ssh_saying_the_host_never_spoke_are_not_a_drop(monkeypatch, log):
+	# a jump host's reset on stderr, while ssh's own lines say nothing of the kind: they may be a remote command's own ssh's
+	stderr, _ = SPLIT_DROPS["bastion-reset"]
+	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255, log), OK])
+
+	assert len(argvs) == 1 and host.returncode == 255 and host.dropped_before_login is False
+
+
+def test_openssh_7_4_through_a_bastion_is_tried_again(monkeypatch):
+	stderr, log = SPLIT_DROPS["openssh-7.4"]
+	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255, log), OK])
+
+	assert len(argvs) == 2 and host.returncode == 0
+
+
 def test_openssh_8_0_naming_no_host_is_tried_again(monkeypatch):
-	host, argvs, _ = run(monkeypatch, [(b"", JUMP_RESET_80, 255), OK])
+	host, argvs, _ = run(monkeypatch, [drop(JUMP_RESET_80), OK])
 
 	assert len(argvs) == 2
 	assert host.returncode == 0
@@ -256,14 +319,15 @@ def test_legacy_scp_naming_no_host_is_tried_again(monkeypatch):
 
 
 def test_with_sshpass_dropped_before_login_is_tried_again(monkeypatch):
-	host, argvs, _ = run(monkeypatch, [(b"", JUMP_RESET_10, 255), OK], passwds="pw")
+	# a drop whose lines are only in ssh's log: the first try reads its drop there, which the command under sshpass must keep
+	host, argvs, _ = run(monkeypatch, [drop(DIRECT_CLOSED_10), OK], passwds="pw")
 
 	assert len(argvs) == 2 and argvs[0][0] == "/bin/sshpass"
 	assert host.returncode == 0
 
 
 def test_tries_again_at_most_three_times_then_reports_the_drop(monkeypatch):
-	host, argvs, sleeps = run(monkeypatch, [(b"", JUMP_RESET_10, 255)] * 5)
+	host, argvs, sleeps = run(monkeypatch, [drop(JUMP_RESET_10)] * 5)
 
 	assert len(argvs) == 4
 	assert host.returncode == 255
@@ -276,14 +340,14 @@ def test_tries_again_at_most_three_times_then_reports_the_drop(monkeypatch):
 
 
 def test_tries_again_within_the_retry_limit(monkeypatch):
-	host, argvs, _ = run(monkeypatch, [(b"", JUMP_RESET_10, 255)] * 5, retry_limit=1)
+	host, argvs, _ = run(monkeypatch, [drop(JUMP_RESET_10)] * 5, retry_limit=1)
 
 	assert len(argvs) == 2
 	assert host.returncode == 255
 
 
 def test_debug_keeps_every_try_in_stderr(monkeypatch):
-	host, argvs, _ = run(monkeypatch, [(b"", JUMP_RESET_10, 255), OK], debug=True)
+	host, argvs, _ = run(monkeypatch, [drop(JUMP_RESET_10), OK], debug=True)
 
 	assert host.returncode == 0
 	assert sum(line.startswith("Running command: ") for line in host.stderr) == 2
@@ -293,16 +357,16 @@ def test_debug_keeps_every_try_in_stderr(monkeypatch):
 
 @pytest.mark.parametrize("result", [
 	# the session died after login
-	(b"", CLOSED_AFTER_LOGIN, 255),
+	(b"", b"", 255, CLOSED_AFTER_LOGIN),
 	# a reset can come after login too: only the banner exchange line before it shows it did not
-	(b"", b"Connection reset by 10.0.0.7 port 22\r\n", 255),
+	(b"", b"", 255, b"Connection reset by 10.0.0.7 port 22\r\n"),
 	# something ran: it printed
-	(b"partial\n", JUMP_RESET_10, 255),
+	drop(JUMP_RESET_10, stdout=b"partial\n"),
 	# not ssh's own failure
-	(b"", JUMP_RESET_10, 1),
+	drop(JUMP_RESET_10, returncode=1),
 	# a line that is not about the dropped connection
-	(b"", b"Welcome to node1\r\n" + JUMP_RESET_10, 255),
-	(b"", b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\nConnection closed by 10.0.0.7 port 22\r\n", 255),
+	drop(JUMP_RESET_10, before=b"Welcome to node1\r\n"),
+	(b"", b"", 255, b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\nConnection closed by 10.0.0.7 port 22\r\n"),
 ], ids=["closed-after-login", "reset-without-banner", "stdout", "rc-1", "other-line", "after-host-key"])
 def test_anything_that_may_have_logged_in_is_not_tried_again(monkeypatch, result):
 	host, argvs, sleeps = run(monkeypatch, [result, OK], ssh_config=DIRECT_CONFIG)
@@ -388,6 +452,19 @@ def test_scp_dropped_before_login_is_tried_again(monkeypatch, scp_line):
 	assert host.returncode == 0
 
 
+def test_legacy_scp_pulling_two_sources_with_a_missing_key_is_tried_again(monkeypatch):
+	# OpenSSH 7.4's scp (and scp -O) runs one ssh per remote source: with -k naming a missing key, each warns, the second after the
+	# first source's drop (as 7.4 printed it, both turned away before login: a pull prints no "lost connection", a push does; the
+	# pull is the last shape in tests/data/ssh_own_lines/openssh-7.4.txt). Every such warning of a copy's is ssh's
+	warning = b"Warning: Identity file /nonexistent/key not accessible: No such file or directory.\n"
+	stderr = (warning + b"ssh_exchange_identification: read: Connection reset by peer\r\n") * 2
+	host, argvs, _ = run(monkeypatch, [(b"", stderr, 1), OK], ssh_config=DIRECT_CONFIG, command="/dest/", files=["/src/a", "/src/b"],
+		scp=True, gatherMode=True, identity_file="/nonexistent/key")
+
+	assert len(argvs) == 2 and argvs[0][0] == "/bin/scp"
+	assert host.returncode == 0
+
+
 def test_legacy_scp_naming_the_host_is_tried_again(monkeypatch):
 	# scp -O (the legacy protocol) with an OpenSSH that names the address
 	stderr = DIRECT_CLOSED_10 + b"lost connection\n"
@@ -418,7 +495,7 @@ def test_ssh_ipmitool_dropped_before_login_is_tried_again(monkeypatch):
 	definition = multiSSH3.get_default_ipmi_definition()
 	definition.update(ipmi_method="ssh_ipmitool")
 	monkeypatch.setattr(multiSSH3, "DEFAULT_IPMI_DEFINITIONS", [definition])
-	host, argvs, _ = run(monkeypatch, [(b"", JUMP_RESET_10, 255), OK], ipmi=True, command="power status")
+	host, argvs, _ = run(monkeypatch, [drop(JUMP_RESET_10), OK], ipmi=True, command="power status")
 
 	assert len(argvs) == 2 and argvs[0] == argvs[1] and "/bin/ssh" in argvs[0]
 	assert host.returncode == 0
