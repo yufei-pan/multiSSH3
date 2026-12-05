@@ -195,15 +195,27 @@ RSYNC_CLOSED = b"rsync: connection unexpectedly closed (0 bytes received so far)
 		b"ssh_exchange_identification: Connection closed by remote host\r\n" + RSYNC_CLOSED),
 	(255, b"channel 0: open failed: connect failed: Connection timed out\r\nstdio forwarding failed\r\n"
 		b"Connection closed by UNKNOWN port 65535\r\n" + RSYNC_CLOSED),
-	# the host stopped answering midway (ssh's keepalive line): rsync's 12 or 10 is its own code, which stands, as in 6.56 (its
-	# 255 is tried with scp, above)
-	(12, SERVER_NOT_RESPONDING + b"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [receiver=3.1.2]\n"),
-	(10, SERVER_NOT_RESPONDING + b"rsync error: error in socket IO (code 10) at io.c(785) [sender=3.1.2]\n"),
-], ids=["timed-out", "refused", "no-route", "timed-out-12", "banner", "jump-7.4", "jump-10.0", "lost-12", "lost-10"])
+], ids=["timed-out", "refused", "no-route", "timed-out-12", "banner", "jump-7.4", "jump-10.0"])
 def test_rsync_whose_ssh_could_not_reach_the_host_is_not_retried_with_scp(fake_host, monkeypatch, returncode, stderr):
-	# scp's ssh would fail the same way, after its own connect timeout: the copy fails once, with rsync's lines and code
+	# scp's ssh would fail the same way: the copy fails once, with rsync's lines and code
 	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: pytest.fail("asked whether scp can stand in"))
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode)], ["/src/a"])
+
+	assert [argv[0] for argv in calls] == ["rsync"]
+	assert host.returncode == returncode and host.scp is False
+	assert not any("Trying SCP" in line for line in host.output)
+
+
+@pytest.mark.parametrize("gather, returncode, stderr", [
+	(True, 12, SERVER_NOT_RESPONDING + b"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [receiver=3.1.2]\n"),
+	(False, 10, SERVER_NOT_RESPONDING + b"rsync error: error in socket IO (code 10) at io.c(785) [sender=3.1.2]\n"),
+], ids=["lost-12", "lost-10"])
+def test_rsync_s_own_code_after_ssh_s_keepalive_line_stands_without_scp(fake_host, monkeypatch, gather, returncode, stderr):
+	# ssh reached the host, which then stopped answering (ssh's keepalive line), and rsync gave its own 12 or 10: that code stands,
+	# with no scp, as in 6.56 (its 255 is tried with scp, above)
+	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: pytest.fail("asked whether scp can stand in"))
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode)], ["/src/a"],
+		gatherMode=gather)
 
 	assert [argv[0] for argv in calls] == ["rsync"]
 	assert host.returncode == returncode and host.scp is False
@@ -508,8 +520,11 @@ MSSH_SSH_OPTIONS = ["ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile
 	(["-o", "ConnectTimeout=5", "--delete"], ["-o", "ConnectTimeout=5"], ["--delete"]),
 	# as shlex.split gives it (-ea "-o 'ProxyCommand=ssh -W %h:%p bastion'"): one word in ssh's argv
 	(["-o", "ProxyCommand=ssh -W %h:%p bastion"], ["-o", "ProxyCommand=ssh -W %h:%p bastion"], []),
+	# EL7's rsync 3.1.2 kept them, and its ssh tried an IPv6 address with no route last: "Network is unreachable", not listed
+	("-4", ["-4"], []),
+	("-6 --delete", ["-6"], ["--delete"]),
 ], ids=["o", "o_attached", "p", "p_attached", "i", "J", "F", "l", "c", "mixed", "delete", "itemize", "perms", "progress",
-	"bwlimit", "list", "value_with_spaces"])
+	"bwlimit", "list", "value_with_spaces", "ipv4", "ipv6"])
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_rsync_hands_ssh_options_from_extraargs_to_ssh(fake_host, monkeypatch, extraargs, ssh_words, rsync_words, gather):
 	# rsync read -ea "-o ConnectTimeout=5" as --owner and a file to copy named ConnectTimeout=5
@@ -524,6 +539,45 @@ def test_rsync_hands_ssh_options_from_extraargs_to_ssh(fake_host, monkeypatch, e
 	argv = calls[0]
 	assert _rsync_split(argv[argv.index("--rsh") + 1]) == MSSH_SSH_OPTIONS + ssh_words
 	assert argv[argv.index("--rsh") + 2:argv.index("--")] == rsync_words
+
+
+@pytest.mark.parametrize("words,ssh_words,rest", [
+	(["-4"], ["-4"], []),
+	(["-6"], ["-6"], []),
+	(["-4", "-o", "ConnectTimeout=5", "-p", "2222"], ["-4", "-o", "ConnectTimeout=5", "-p", "2222"], []),
+	(["-i", "/k/id", "-6", "-oName=x"], ["-i", "/k/id", "-6", "-oName=x"], []),
+	(["--delete", "-4", "--bwlimit=1000", "-6"], ["-4", "-6"], ["--delete", "--bwlimit=1000"]),
+	# a cluster, and ssh's other flags, stay rsync's (the 6.58 deferral)
+	(["-4v", "-C", "-6"], ["-6"], ["-4v", "-C"]),
+], ids=["ipv4", "ipv6", "beside_value_options", "between_value_options", "beside_long_options", "cluster"])
+def test_ssh_options_in_gives_ssh_its_address_family(words, ssh_words, rest):
+	# -ea -4, the dual-stack workaround, went to rsync: EL7's rsync 3.1.2 kept it, and the down host was never listed
+	assert multiSSH3._ssh_options_in(words) == (ssh_words, rest)
+
+
+@pytest.mark.parametrize("words,scp_words", [
+	(["-4"], ["-4"]),
+	(["-6"], ["-6"]),
+	(["-4", "-l", "admin", "-p", "2222"], ["-4", "-o", "User=admin", "-p", "2222"]),
+	(["--bwlimit=1000", "-o", "ConnectTimeout=5", "-6"], ["-o", "ConnectTimeout=5", "-6"]),
+], ids=["ipv4", "ipv6", "beside_value_options", "beside_long_options"])
+def test_ssh_options_for_scp_keep_the_address_family(words, scp_words):
+	# scp reads -4 and -6 as ssh does; 6.56 gave scp every word, and a down dual-stack host was listed after its scp retry
+	assert multiSSH3._ssh_options_for_scp(words) == scp_words
+
+
+@pytest.mark.parametrize("flag", ["-4", "-6"])
+def test_a_copy_gives_its_ssh_and_scp_the_address_family(fake_host, monkeypatch, flag):
+	# rsync could not run on the host: its ssh and scp's both got the flag, rsync did not
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
+		["/src/a"], extraargs=f"{flag} --bwlimit=2000 -p 2222")
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp"] and host.returncode == 0
+	rsync = calls[0]
+	assert flag in _rsync_split(rsync[rsync.index("--rsh") + 1])
+	assert rsync[rsync.index("--rsh") + 2:rsync.index("--")] == ["--bwlimit=2000"]
+	scp = calls[1][:calls[1].index("--")]
+	assert flag in scp and scp[scp.index("-P") + 1] == "2222" and "--bwlimit=2000" not in scp
 
 
 @pytest.mark.parametrize("extraargs,scp_words", [

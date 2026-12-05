@@ -3343,6 +3343,9 @@ _SSH_OPTIONS_WITH_VALUE = frozenset('BbcDEeFIiJLlmOoPpQRSWw')
 # owner, -p perms, -i itemize, ...) and took the value for a file to copy; -e and -B take a value in
 # rsync as well and stay rsync's
 _SSH_OPTIONS_FOR_RSYNC = _SSH_OPTIONS_WITH_VALUE - frozenset('Be')
+# ssh's address family, written as a word of its own, is ssh's in a copy too: rsync's -4 and -6 are for the sockets it opens
+# itself (an rsync daemon's), and EL7's rsync 3.1.2 does not pass them on to its ssh
+_SSH_ADDRESS_FAMILY_FLAGS = frozenset(('-4', '-6'))
 
 def _ssh_options_in(words):
 	'''
@@ -3352,6 +3355,7 @@ def _ssh_options_in(words):
 	that does not start with -, or is attached as -oName=value or -pPORT: rsync has no such forms.
 	rsync read "-o ConnectTimeout=5" as --owner and a file to copy named ConnectTimeout=5, and
 	"-i ~/.ssh/id_ed25519" as --itemize-changes and the private key, which it copied to the hosts.
+	-4 and -6, as words of their own, are ssh's too: rsync 3.1.2 kept them, and its ssh tried every address.
 	'''
 	ssh_words, rest = [], []
 	i = 0
@@ -3362,7 +3366,7 @@ def _ssh_options_in(words):
 			ssh_words += [word, str(words[i + 1])]
 			i += 2
 			continue
-		if (letter == 'o' and '=' in word) or (letter == 'p' and word[2:].isdigit()):
+		if (letter == 'o' and '=' in word) or (letter == 'p' and word[2:].isdigit()) or word in _SSH_ADDRESS_FAMILY_FLAGS:
 			ssh_words.append(word)
 		else:
 			rest.append(word)
@@ -3378,16 +3382,16 @@ _SCP_SSH_KEYWORDS = {'b': 'BindAddress', 'I': 'PKCS11Provider', 'J': 'ProxyJump'
 def _ssh_options_for_scp(words):
 	'''
 	-ea's ssh options (_ssh_options_in) for scp standing in for rsync, so that its ssh gets what rsync's got: the ones scp reads as
-	ssh does as they are, the others as -o with their ssh_config keyword (-l USER as -o User=USER). Those with no keyword (-E, -O,
-	-Q) are left out, as are forwardings, which scp clears (-D, -L, -R, -W, -w).
+	ssh does as they are (-4 and -6 too), the others as -o with their ssh_config keyword (-l USER as -o User=USER). Those with no
+	keyword (-E, -O, -Q) are left out, as are forwardings, which scp clears (-D, -L, -R, -W, -w).
 	'''
 	ssh_words = _ssh_options_in(words)[0]
 	out = []
 	i = 0
 	while i < len(ssh_words):
 		word = ssh_words[i]
-		if len(word) > 2:
-			# -oName=value, -pPORT
+		if len(word) > 2 or word in _SSH_ADDRESS_FAMILY_FLAGS:
+			# -oName=value, -pPORT, -4, -6
 			out.append(word)
 			i += 1
 			continue
@@ -4619,7 +4623,7 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 		# rsync could not run on the host, or its ssh failed: try scp, if it can copy what rsync would
 		# have. Not after a gather copied links again: the destination may hold links rsync made, which
 		# scp writes through. Not where rsync's ssh could not connect, as ssh's line or the try's verdict
-		# says: scp's would wait out the same connect timeout
+		# says: scp's ssh would fail the same way
 		elif host.files and not host.scp and not useScp and host.returncode != 0 and gather_links is None:
 			reason = _rsync_failure_scp_reason(host, attempt_line_starts)
 			if not reason or host.unreachable or _ssh_connect_failure(host):
