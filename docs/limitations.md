@@ -200,8 +200,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   value (`--` when last); `-A`, `-k`, `-K` and `-x` change what rsync keeps or follows; `-G`, `-Y` and `-N` (and `-V` on EL7's
   rsync 3.1.2) make rsync on Linux refuse its options. `-e` and `-B`, which take a value in both, stay rsync's: `-ea '-e none'`
   (ssh's "no escape character") replaces the ssh rsync runs, and rsync exits 14. scp standing in for rsync gets these words as
-  they are, as in 6.56: it passes `-C`, `-q` and `-v` to its ssh, and refuses one it does not have (`-n`, `-G`, `-e`), with exit 1
-  and nothing copied.
+  they are, as in 6.56: it refuses one it does not have (`-n`, `-G`, `-e`), with exit 1 and nothing copied, and reads one it has
+  as its own: `-C` as compression (it copies what `--cvs-exclude` leaves out), `-q` and `-v` for its ssh, and on OpenSSH 8.0 and
+  later `-T`, which makes rsync's temporary directory one more file to copy.
 - Why: mssh tells ssh's words from rsync's by the ssh options that take a value, and by `-4` and `-6` written alone (README, "For
   a file copy with rsync"); rsync has most of ssh's other letters as options of its own (rsync 3.5.0's and 3.1.2's `--help`, and a local copy
   with each letter).

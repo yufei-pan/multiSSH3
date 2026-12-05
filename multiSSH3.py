@@ -3373,38 +3373,6 @@ def _ssh_options_in(words):
 		i += 1
 	return ssh_words, rest
 
-# scp reads ssh's -c, -F, -i and -o as ssh does and hands them to its ssh; -p PORT becomes scp's -P (_scp_port_option)
-_SCP_READS_AS_SSH = frozenset('cFiop')
-# ssh's options that scp reads otherwise (-l its bandwidth limit, -S its ssh program, -P its port) or not at all (OpenSSH 7.4's scp
-# has no -J), as the ssh_config keyword that sets the same (ssh_config(5); checked with ssh -G, OpenSSH 10.0)
-_SCP_SSH_KEYWORDS = {'b': 'BindAddress', 'I': 'PKCS11Provider', 'J': 'ProxyJump', 'l': 'User', 'm': 'MACs', 'P': 'Tag', 'S': 'ControlPath'}
-
-def _scp_words_like_rsync(words):
-	'''
-	-ea's words for scp standing in for rsync. First its ssh options (_ssh_options_in), so that scp's ssh gets what rsync's got: the
-	ones scp reads as ssh does as they are (-4 and -6 too, -p PORT as -P PORT), the others as -o with their ssh_config keyword (-l
-	USER as -o User=USER). Those with no keyword (-E, -O, -Q) are left out, as are forwardings, which scp clears (-D, -L, -R, -W,
-	-w). Then the words left for rsync, as they are, as 6.56 gave them: scp takes one it has as its own and refuses the others
-	(--dry-run, --exclude), so it never copies without them.
-	'''
-	ssh_words, rsync_words = _ssh_options_in(words)
-	out = []
-	i = 0
-	while i < len(ssh_words):
-		word = ssh_words[i]
-		if len(word) > 2 or word in _SSH_ADDRESS_FAMILY_FLAGS:
-			# -oName=value, -pPORT, -4, -6
-			out.append(word)
-			i += 1
-			continue
-		letter, value = word[1], ssh_words[i + 1]
-		i += 2
-		if letter in _SCP_READS_AS_SSH:
-			out += [word, value]
-		elif letter in _SCP_SSH_KEYWORDS:
-			out += ['-o', f'{_SCP_SSH_KEYWORDS[letter]}={value}']
-	return _scp_port_option(out) + rsync_words
-
 def _ssh_flags(words):
 	'''
 	ssh's options in words as ssh's getopt reads them, up to "--": (letter, value) for each, value None for a flag (-v), the value
@@ -3953,8 +3921,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				remoteName = host.resolvedName
 				if ':' in host.address and not host.address.startswith('['):
 					remoteName = f'{username}@[{host.address}]' if username else f'[{host.address}]'
-				scpWords = _scp_words_like_rsync(extraargs) if scp_like_rsync else _scp_port_option(extraargs)
-				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + scpWords + timeoutOptions if useScp else []
+				# -ea as written, also where scp stands in for rsync: a word of rsync's that scp does not have makes it refuse (its
+				# usage text, nothing copied), where a rewrite of the words for scp dropped or misread some
+				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_port_option(extraargs) + timeoutOptions if useScp else []
 				if host.gatherMode:
 					sources = gather_links or host.files
 					if useScp:
