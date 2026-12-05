@@ -196,10 +196,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### A file copy to a host that does not answer waits out the connect timeout twice
 - Kind: deferred (6.57)
 - What the operator sees: a file copy to a host that does not answer waits out ssh's connect timeout (30 s by default) twice on
-  the run that lists it, rsync's ssh and then scp's (README: "A file copy takes twice as long").
+  the run that lists it, rsync's ssh and then scp's (README: "A file copy takes twice as long"). A copy whose host stops
+  answering waits out the keepalives twice where rsync then exits 255 (rsync 3.5.0 did; EL7's 3.1.2 exits 10, not retried).
 - Why: mssh retries a failed rsync with scp for an rsync that could not run on the host; it does so also when rsync's ssh could
-  not connect, where scp's ssh fails the same way.
-- Revisit when: 6.57: no scp retry when ssh's own lines say it could not connect (`_ssh_connect_failure`).
+  not connect, or lost the host, where scp's ssh fails the same way.
+- Revisit when: 6.57: no scp retry when ssh's own lines say it could not connect (`_ssh_connect_failure`) or that the host stopped
+  answering (`Timeout, server ... not responding.`).
 
 ### `--copy_id` tries a host on the unreachable list
 - Kind: deferred (6.57)

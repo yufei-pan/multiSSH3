@@ -92,6 +92,9 @@ mssh_complete.py (2355 and docstrings), README (833) and five test files.
 
 ## Item 4: `-t` reads state, and ssh's identity warnings are not an answer
 
+> After the build, the design check's change C took the identity-warning half out of 6.56 again: ssh's `-i` warning is an
+> answer under `-t`, as in 6.55. Leaving it out is 6.57's, in the config-warning deferral (docs/limitations.md).
+
 ### The count, at build
 ```python
 def _ssh_flags(words):
