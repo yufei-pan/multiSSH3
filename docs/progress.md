@@ -53,7 +53,15 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
     - the `--ipmi` test still cannot see its skip line (an earlier library call in it turns printing off);
     - wording: the deferral entry (rsync 3.5.0 passes `-4` and `-6` to its ssh), the README's ssh options on a copy (`-e` and `-B` stay rsync's), the lessons entry, README :457 and :1395.
 
-  Next: dc657c, then one fix round (part 4 per the check, the test, the wording), its re-review, then the `-t` answer built (with (b) or (c), part 2 taken back out), a re-review, and the merge.
+  The design check dc657c (Fable high, 2026-12-05) measured 6.56, 233681d and three prototypes on EL7's 7.4/3.1.2 and OpenSSH 10.0/rsync 3.5.0:
+  - Part 4 keeps no state of its own once its keepalive clause goes.
+  - That clause gains nothing: the wait moves to the next run, and it loses the copy 6.56 finished. It goes.
+  - The connect clause stays: one connect wait less on the run that lists a down host, and on every run for a dual-stack name. Its cost (a live host that misses one connect on a copy is listed, as a command is) went to Questions.
+  - The 6.56 deferral stays closed.
+
+  Fix round 3 (f657c, Opus) is running on that, the test line and the wording (brief: scratchpad f657c/brief.md).
+
+  Next: f657c, its re-review, then the `-t` answer built (with (b) or (c), part 2 taken back out), a re-review, and the merge.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
 - **Under `-t`, ssh decides (R1): mssh gives ssh a ConnectTimeout just under `-t`, and `-t` itself lists nothing** (the silence rule and every text rule under it go). The user's answer of 2026-12-05 (Questions): "we can let ssh decide if that will not cause harmful regression". It reverses their `--help` note of 2024, "Timedout Hosts are considered unreachable". State: in the plan (p657). The design check dc657b and the plan checked each cost below, with real OpenSSH 10.0 and 7.4:
   - under R1 as answered, costs 1 to 3 each turn a rerun's exit code from 0 to 1 for their case;
@@ -95,6 +103,21 @@ The user's rulings on how the cas repos are worked, one line each; a line change
 - macOS (2026-11-11): tests run on the user's own always-on Mac, as a standard user made for them, never with sudo.
 
 ## Questions waiting for the user
+- **6.57: after rsync's ssh could not connect, may a file copy end there, as a command does, without the scp retry?** (Written 2026-12-05 by the main session, from the step-back design check dc657c, measured on EL7's OpenSSH 7.4 with rsync 3.1.2 and on OpenSSH 10.0 with rsync 3.5.0; chief may decide it. 6.57 is being built with option 1; nothing else waits on it, and 6.57's merge waits on the `-t` question anyway.)
+  - What the operator sees with option 1:
+    - A copy to a host that does not answer at connect fails once, waits out the connect timeout once (30 s by default), and lists the host. 6.56 waited it out twice, rsync's ssh and then scp's (measured 5.1 s against 10.1 s with a 5 s timeout).
+    - A dual-stack name whose IPv6 has no route saves that second wait on every run.
+    - The cost: a live host that misses one connect on a copy (its sshd greets after the timeout, then is back seconds later) fails the copy with 255 and is listed. The next run skips it with exit 0 while it is up. 6.56 finished that copy with scp, rc 0, and did not list it.
+    - A command in the same case is listed and skipped the same way, in 6.56 too: option 1 gives a copy one connect try, as a command has.
+  - Why: a connect failure nearly always means a down host, and the wait saved does not move to the next run, since the try has already listed the host. The case it loses needs a host back within seconds after a full connect timeout. The README already says a copy "fails once" there.
+  - Revisit when: an operator's copies hit hosts that miss one connect and come back at once.
+  - Did you ask for it: no. It is the plan for the agents' 6.56 deferral "A file copy to a host that does not answer waits out the connect timeout twice".
+  - Options:
+    - **(1) yes: one connect try for a copy, as for a command (recommended: the common case, a down host, waits once; the rare case it loses ends as a command's does in every version);**
+    - (2) no: take the no-scp rule out (6.56 everywhere). The deferral then becomes a known limitation for you to approve: a copy to a host that does not answer waits out the connect timeout twice on the run that lists it, and on every run for a dual-stack name.
+  - Your words it touches:
+    - the release gate (2026-11-09), "releasing a new version gate is only if it does not make an existing issue worse": option 1 makes the rare case above worse than 6.56;
+    - 2026-12-01, "return code shall not be tallied if the node is already in unreachable list": with option 1, that host's next run counts 0 while it is up.
 - **6.57: under `-t`, which hosts may still be listed? R1 as you answered it fails your condition: it turns reruns from exit 0 to exit 1, and in one case it skips a working host.** (With the user as U242, sent by chief 2026-12-05 about 04:02 PST, recommended (b) by the main session and by chief. Written 2026-12-05 by the main session, rewritten at about 04:00 PST from 6.57's final review fr657 and its second opinions. Its sources are the design check dc657b, the probe lp657 and the plan p657, all with real OpenSSH 10.0 and 7.4. Your answer on R1 sends these cases to you. 6.57 is built with R1; its other parts do not depend on this answer.)
 
   **What R1 does.** It gives ssh a connect timeout 1 s shorter than `-t`, so that ssh itself ends a down host and lists it, and `-t` lists nothing. Measured, it changes these cases from 6.56:
