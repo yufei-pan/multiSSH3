@@ -269,23 +269,25 @@ def test_a_copy_that_ran_is_read_one_that_never_started_is_not(fake_host, monkey
 	assert argvs == [] and host.returncode == 130 and multiSSH3._ssh_own_lines(host) is None
 
 
-@pytest.mark.parametrize("flag, returncode", [("_stopping", -1), ("_emo", 130)], ids=["exiting", "ctrl-c"])
-def test_a_retry_that_never_starts_keeps_nothing_of_the_try_before(fake_host, monkeypatch, tmp_path, flag, returncode):
-	# run_command's scp retry after rsync (or its copy without -X) runs on the same host, which carries the first try's state.
-	# mssh exiting, or a Ctrl C, before the retry starts: it never started, so the host's entry stays (6.55 took it off)
-	host = fake_host("node1", "/tmp/x", files=["f.txt"], ip="10.0.0.7")
-	host.ssh_lines, host.dropped_before_login, host.quiet_until_timeout = slice(0, 2), True, True
-	monkeypatch.setattr(multiSSH3, flag, True)
+def test_a_copy_whose_rsync_reached_the_host_comes_off_the_list_when_the_scp_retry_never_starts(fake_host, monkeypatch, tmp_path):
+	# under -a, a host an earlier run listed is up: its shell answers that it has no rsync (127). The first Ctrl C comes before
+	# run_command's scp retry starts: the retry keeps the rsync try's state, so the host's entry comes off, as in 6.55
+	monkeypatch.setattr(multiSSH3, "_emo", False)
 
-	stop, _, _ = multiSSH3._execute_command(host, ["/usr/bin/scp", "f.txt", "node1:/tmp/x"], threading.Semaphore(1), 0, 5, tool="scp")
+	def ctrl_c_before_scp(host):
+		multiSSH3._emo = True
+		return None
 
-	assert stop is True and host.returncode == returncode
-	assert host.ssh_lines is None and host.dropped_before_login is False and host.quiet_until_timeout is False
+	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", ctrl_c_before_scp)
+	host, argvs = _run(fake_host, monkeypatch, [dict(returncode=127, stderr=b"bash: rsync: command not found\n")], command="/tmp/x",
+		files=["f.txt"])
+
+	assert len(argvs) == 1 and argvs[0][0] == "/usr/bin/rsync" and host.returncode == 130
 	listed = {"node1": int(multiSSH3.time.time() + 300)}
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", dict(listed))
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
 	multiSSH3._update_unreachable_list([host], listed, 300)
-	assert set(listed) == {"node1"}
+	assert listed == {}
 
 
 def test_copies_keep_the_slice_where_ssh_s_lines_are(fake_host):
@@ -982,8 +984,9 @@ def test_under_t_a_shell_host_quiet_until_the_stop_is_not_listed(fake_host, monk
 
 
 def test_under_t_a_command_that_is_not_mssh_s_own_ssh_is_not_judged(fake_host, monkeypatch):
-	# ipmitool (tool None): quiet until the stop, it says nothing of the host's ssh (6.55 listed the node under its name). Run
-	# once, without run_command's fallback to ssh_ipmitool, which is mssh's own ssh
+	# ipmitool (tool None): quiet until the stop, it says nothing of the host's ssh (6.55's rule lists such a try on its own; a whole
+	# --ipmi run ended on the end of the definitions, return code 1, in 6.55 too). Run once, without run_command's fallback to
+	# ssh_ipmitool, which is mssh's own ssh
 	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
 	clock = Clock(monkeypatch)
 	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: QuietSsh(argv, clock))

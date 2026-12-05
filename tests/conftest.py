@@ -419,7 +419,8 @@ def finish_run(host, returncode, stderr=(), own=None, stdout=()):
 	appends after them and keeps the place of (host.ssh_lines). own None: no log was read (a copy, or ssh run without -E).
 	As mssh sets it, host.ssh_lines is set (empty without a log) where mssh's own ssh, scp or rsync ran, and None for
 	ssh-copy-id (a shell host) and an IPMI host, which stands for ipmitool or redfishtool run here: those say nothing of the
-	host's ssh (a run that never started has none either). -im ssh_ipmitool is mssh's own ssh: give it a plain host.
+	host's ssh (a run that never started has none either). An ssh_ipmitool try sets them as a command does, but its run ends on
+	the end of the IPMI definitions (return code 1), which this cannot stand for: run it through run_command.
 	"""
 	host.returncode = returncode
 	host.stdout = list(stdout)

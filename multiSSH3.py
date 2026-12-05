@@ -1217,7 +1217,7 @@ class Host:
 		self.skipped = False # True when mssh did not run the command: the host was unreachable in a recent run
 		self.dropped_before_login = False # the last try ended with the server dropping ssh's connection before login (sshd MaxStartups?)
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
-		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started
+		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started (a retry that never starts keeps the try before's)
 		self.quiet_until_timeout = False # -t stopped the last try of mssh's own ssh, scp or rsync before anything came back (see _came_back)
 
 	def __iter__(self):
@@ -4035,8 +4035,9 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 			None for local commands (ssh-copy-id) and ipmitool or redfishtool run here, which are never tried again for a dropped login
 
 	Returns:
-		tuple: (stop, retry_limit, attempt_line_starts). stop is True when the retries ran out
-			and run_command must not try anything else.
+		tuple: (stop, retry_limit, attempt_line_starts). stop is True when the retries ran out, mssh is exiting,
+			or Ctrl C came before the try started or while it waited to retry a dropped login: run_command must not try
+			anything else.
 	'''
 	# where this attempt's lines start, earlier ipmi attempts must not affect the lockout decision
 	attempt_line_starts = (len(host.output), len(host.stdout), len(host.stderr))
@@ -4051,10 +4052,6 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 		lines_before = (len(host.output), len(host.stderr))
 		give_streams = []
 		with sem:
-			# this try's state, also for a try that does not start: run_command's scp or xattr retry runs on the same host
-			host.dropped_before_login = False
-			host.ssh_lines = None
-			host.quiet_until_timeout = False
 			if _stopping:
 				# mssh is exiting (SIGTERM, SIGHUP, a second Ctrl C): a host waiting for its turn does not start
 				host.output.append('Not started: mssh is exiting')
@@ -4071,6 +4068,11 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				_note(host, shown)
 				# this try's lines, to tell whether the server dropped the connection before login
 				run_stdout_start, run_stderr_start = len(host.stdout), len(host.stderr)
+				# reset here, not before the returns above: a retry that never starts (scp after rsync) keeps the try before's
+				# state, so a host whose rsync reached it still comes off the unreachable list
+				host.dropped_before_login = False
+				host.ssh_lines = None
+				host.quiet_until_timeout = False
 				# without the TUI nobody can type, an open stdin pipe would leave commands reading it waiting forever
 				# read once: the TUI can end (clearing the flag) at any time, a pipe must always get a writer that closes it
 				interactive_stdin = host.interactive_stdin

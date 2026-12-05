@@ -1050,7 +1050,8 @@ def _not_started(host):
 		["/usr/bin/ssh-copy-id: ERROR: ssh: connect to host mock-a port 22: Connection timed out"]), True),
 	# one that succeeded shows the host answered
 	(lambda fake_host: finish_run(fake_host("mock-a", "ssh-copy-id mock-a", shell=True), 0), False),
-	# a failed ipmitool run here says nothing of the host's ssh (-im ssh_ipmitool is mssh's own ssh, judged as a command)
+	# an --ipmi run whose last try ran here (redfishtool, or ipmitool with no ssh_ipmitool after it) says nothing of the host's
+	# ssh. A failed ipmitool is otherwise followed by ssh_ipmitool, mssh's own ssh, which takes the host off (docs/limitations.md)
 	(lambda fake_host: finish_run(fake_host("mock-a", "power status", ipmi=True), 1,
 		["Error: Unable to establish IPMI v2 / RMCP+ session"]), True),
 	# an ssh without its log (-y, or no file could be made): its lines are not read apart from the command's, but mssh's own ssh
@@ -1066,12 +1067,13 @@ def _not_started(host):
 	# a copy that ran: its lines are ssh's own, which say it connected
 	(lambda fake_host: finish_run(fake_host("mock-a", "/tmp/", files=["f.txt"]), 23,
 		["rsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1196) [sender=3.1.2]"]), False),
-], ids=["copy-id-failed", "copy-id-ok", "ipmitool-failed", "no-log", "not-started", "own-lines", "copy-not-started", "copy-ran"])
-def test_a_run_mssh_cannot_read_leaves_the_host_s_entry_as_it_was(fake_host, monkeypatch, tmp_path, make, kept):
+], ids=["copy-id-failed", "copy-id-ok", "ipmi-ran-here-failed", "no-log", "not-started", "own-lines", "copy-not-started",
+	"copy-ran"])
+def test_which_runs_leave_a_listed_host_s_entry_and_which_take_it_off(fake_host, monkeypatch, tmp_path, make, kept):
 	host = make(fake_host)
 
 	assert _unreachable_after_run(monkeypatch, tmp_path / "listed", host, cached=["mock-a"]) == ({"mock-a"} if kept else set())
-	# an unlisted host stays unlisted: such a run is not judged
+	# an unlisted host stays unlisted: none of these runs shows it unreachable
 	host = make(fake_host)
 	assert _unreachable_after_run(monkeypatch, tmp_path / "unlisted", host) == set()
 
@@ -1091,8 +1093,8 @@ def test_ssh_connect_error_splits_only_ssh_own_line():
 	assert multiSSH3._ssh_connect_error("remote says ssh: connect to host web1 port 22: No route to host") is None
 
 def test_under_a_an_entry_a_command_left_as_it_was_does_not_skip_the_host_in_the_next(monkeypatch, tmp_path):
-	# -a tries the hosts earlier runs listed. A run that leaves mock-a's entry as it was (one that says nothing of the host's ssh: a
-	# failed ipmitool run here or ssh-copy-id run) is no find of this run: the next command tries mock-a too, and its failure counts
+	# -a tries the hosts earlier runs listed. A run that leaves mock-a's entry as it was (here a stub that fails and leaves no ssh
+	# lines, as ssh-copy-id does) is no find of this run: the next command tries mock-a too, and its failure counts
 	path = _cache_unreachable(monkeypatch, tmp_path, "mock-a")
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname)
 	ran = []
