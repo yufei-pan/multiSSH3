@@ -1020,7 +1020,7 @@ options:
   -G, -gm, --gather_mode
                         Gather files from the hosts instead of sending files to the hosts. Will send remote files specified in <FILE> to local path specified in <COMMANDS>  (default: False)
   -t, --timeout TIMEOUT
-                        Idle timeout in seconds: stop a host's command after this long without output. Set default value via DEFAULT_CLI_TIMEOUT in config file. Use 0 for disabling timeout. (default: 0)
+                        Idle timeout in seconds: stop a host's command after this long without output; ssh's connect timeout is set 1 s below it. Set default value via DEFAULT_CLI_TIMEOUT in config file. Use 0 for disabling timeout. (default: 0)
   -T, --use_script_timeout
                         Use shortened timeout suitable to use in a script. Set value via DEFAULT_TIMEOUT field in config file. (current: 50)
   -r, --repeat REPEAT   Repeat the command for a number of times (default: 1)
@@ -1067,9 +1067,9 @@ options:
   -P, -g, --greppable, --table
                         Output in greppable table. (default: False)
   -x, -su, --skip_unreachable
-                        Skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: True)
+                        Skip unreachable hosts. Note: Hosts ssh cannot connect to are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: True)
   -a, -nsu, --no_skip_unreachable
-                        Do not skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: False)
+                        Do not skip unreachable hosts. Note: Hosts ssh cannot connect to are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: False)
   -uhe, --unavailable_host_expiry UNAVAILABLE_HOST_EXPIRY
                         Time in seconds to expire the unavailable hosts (default: 600)
   -X, -sh, --skip_hosts SKIP_HOSTS

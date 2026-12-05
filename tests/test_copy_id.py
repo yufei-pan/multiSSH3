@@ -3,6 +3,7 @@
 each command line and ends it as the test says, os.system stands for the runs on the terminal.
 """
 import io
+import json
 import os
 import signal
 
@@ -176,32 +177,99 @@ def test_copy_id_ctrl_c_on_the_terminal_stops_before_the_next_host(monkeypatch, 
 	assert "Ctrl C" in capsys.readouterr().err
 
 
+def _listed(tmp_path, *names):
+	"""The unreachable list (_fake_tools' file) with names on it, 300 s left each."""
+	path = tmp_path / "unavailable.csv"
+	now = multiSSH3.time.time()
+	path.write_text("#written,{}\n".format(int(now)) + "".join("{},{}\n".format(name, int(now + 300)) for name in names))
+	return path
+
+
 @pytest.mark.parametrize("copy_result, kept", [
-	# ssh-copy-id failed on its connect error: mssh reads none of its ssh's lines, so a listed host stays listed and the command
-	# after it skips the host (6.55 with -p took it off the list and the command waited out its connect timeout again)
+	# ssh-copy-id failed on its connect error: mssh reads none of its ssh's lines, so a listed host stays listed (6.55 with -p took
+	# it off the list)
 	((b"", b"/usr/bin/ssh-copy-id: ERROR: ssh: connect to host mock-a port 22: Connection timed out\r\n", 1), True),
-	# one that succeeded shows the host answered: it comes off the list and the command runs on it, as 6.55 did with -p (it never
-	# updated the list for a typed copy)
+	# one that succeeded shows the host answered: it comes off the list, as 6.55 did with -p (it never updated the list for a typed
+	# copy)
 	(OK, False),
 ], ids=["failed", "succeeded"])
 @pytest.mark.parametrize("typed", [False, True], ids=["sshpass", "typed"])
 def test_a_copy_id_run_leaves_the_unreachable_list_as_it_was_unless_it_answered(monkeypatch, tmp_path, copy_result, kept, typed):
-	# with -p under sshpass, or without it on the terminal (os.system): the same list update
+	# with -p under sshpass, or without it on the terminal (os.system): the same list update. -a tries a listed host (without it
+	# the copy is skipped, as the command is)
 	argvs = _fake_tools(monkeypatch, tmp_path, results={"mock-a": copy_result})
 	typed_lines = []
 	# os.system's wait status: exit status 1 is 256
 	monkeypatch.setattr(multiSSH3.os, "system", lambda command: typed_lines.append(command) or copy_result[2] * 256)
-	path = tmp_path / "unavailable.csv"
-	now = multiSSH3.time.time()
-	path.write_text("#written,{}\nmock-a,{}\n".format(int(now), int(now + 300)))
+	path = _listed(tmp_path, "mock-a")
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 
-	hosts = _run(hosts="mock-a", commands=["true"], copy_id=True, password=None if typed else "pw", will_update_unreachable_hosts=True)
+	hosts = _run(hosts="mock-a", copy_id=True, password=None if typed else "pw", skip_unreachable=False,
+		will_update_unreachable_hosts=True)
 
-	# --copy_id tries a listed host: it is built for ssh-copy-id, not skipped
 	assert len(typed_lines if typed else _copy_id_lines(argvs)) == 1
-	commands = [argv for argv in argvs if argv[0] != "/bin/sh"]
-	assert len(commands) == (0 if kept else 1)
-	# the command's hosts
-	assert [(host.name, host.skipped) for host in hosts] == [("mock-a", kept)]
+	assert [(host.name, host.skipped, host.returncode) for host in hosts] == [("mock-a", False, copy_result[2])]
 	assert ("mock-a" in multiSSH3._read_unavailable_hosts_file(str(path))) is kept
+
+
+@pytest.mark.parametrize("command", [[], ["hostname"]], ids=["copy-alone", "with-a-command"])
+@pytest.mark.parametrize("typed", [False, True], ids=["sshpass", "typed"])
+def test_copy_id_skips_a_host_on_the_unreachable_list_as_a_command_does(monkeypatch, tmp_path, capsys, typed, command):
+	# 6.56 copied the key to it: the copy waited out ssh's connect timeout and its failure counted, while its command was skipped
+	argvs = _fake_tools(monkeypatch, tmp_path, bins={k: v for k, v in BINS.items() if k != "sshpass"} if typed else BINS)
+	typed_lines = []
+	monkeypatch.setattr(multiSSH3.os, "system", lambda line: typed_lines.append(line) or 0)
+	path = _listed(tmp_path, "mock-a")
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+
+	code = _main(*(["-ci"] + ([] if typed else ["-p", "pw"]) + ["mock-[a-b]"] + command))
+
+	err = capsys.readouterr().err
+	copies = typed_lines if typed else _copy_id_lines(argvs)
+	assert [line.split()[-1] for line in copies] == ["mock-b"]
+	assert "Skipping unavailable host: mock-a" in err
+	assert not any(line.startswith("> ") and line.endswith("mock-a") for line in err.splitlines())
+	# not counted: mssh's exit code is the count of failed hosts, and a skipped host is none
+	assert code == 0
+	assert "Skipped 1 host unreachable in a recent run, without trying it: mock-a" in err
+	# the list keeps its entry: a skipped copy tells nothing of the host
+	assert "mock-a" in multiSSH3._read_unavailable_hosts_file(str(path))
+	assert [argv[-2] for argv in argvs if argv[0] != "/bin/sh"] == (["mock-b"] if command else [])
+
+
+def test_a_skipped_copy_id_is_returned_to_library_callers_as_a_skipped_command_is(monkeypatch, tmp_path):
+	_fake_tools(monkeypatch, tmp_path)
+	_listed(tmp_path, "mock-a")
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+
+	hosts = _run(hosts="mock-[a-b]", copy_id=True, password="pw")
+
+	skipped = next(host for host in hosts if host.name == "mock-a")
+	assert skipped.skipped is True and skipped.returncode == 255 and "/bin/ssh-copy-id " in skipped.command
+	assert skipped.stderr[0].startswith("Skipped: unreachable in a recent run, not tried again for another ")
+	assert [(host.name, host.returncode, host.skipped) for host in hosts if host.name != "mock-a"] == [("mock-b", 0, False)]
+
+
+def test_a_skipped_copy_id_has_its_entry_in_json_output(monkeypatch, tmp_path, capsys):
+	_fake_tools(monkeypatch, tmp_path)
+	_listed(tmp_path, "mock-a")
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+
+	code = _main("-ci", "-p", "pw", "-j", "mock-[a-b]")
+
+	entries = {entry["name"]: entry for entry in json.loads(capsys.readouterr().out)}
+	assert code == 0 and sorted(entries) == ["mock-a", "mock-b"]
+	assert entries["mock-a"]["returncode"] == 255
+	assert entries["mock-a"]["stderr"][0].startswith("Skipped: unreachable in a recent run, not tried again for another ")
+	assert entries["mock-b"]["returncode"] == 0
+
+
+def test_with_a_the_copy_id_tries_a_listed_host(monkeypatch, tmp_path, capsys):
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	_listed(tmp_path, "mock-a")
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+
+	code = _main("-ci", "-a", "-p", "pw", "mock-[a-b]")
+
+	assert code == 0 and sorted(line.split()[-1] for line in _copy_id_lines(argvs)) == ["mock-a", "mock-b"]
+	assert "Skipping unavailable host" not in capsys.readouterr().err

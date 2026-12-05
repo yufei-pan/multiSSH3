@@ -293,8 +293,7 @@ def test_an_address_unlike_the_name_gets_the_summary_in_the_default_output(fake_
 		line = "ssh: connect to host {} port 22: Connection timed out".format(address)
 		if files:
 			# a copy has no log: its ssh_lines (set, empty) only say it ran
-			host = _failed_host(fake_host, "root@pnode{}".format(number), 255, line, copier_line)
-			host.files = files
+			host = finish_run(fake_host("root@pnode{}".format(number), "/tmp/", files=files), 255, [line, copier_line])
 		else:
 			host = _failed_host(fake_host, "root@pnode{}".format(number), 255, own=[line])
 		hosts.append(host)

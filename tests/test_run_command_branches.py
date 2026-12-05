@@ -72,7 +72,7 @@ def test_run_command_gather_mode_scp(fake_host, monkeypatch):
 		return FakeProc()
 
 	_patch_popen(monkeypatch, fake_popen)
-	multiSSH3.run_command(host, sem, timeout=5)
+	multiSSH3.run_command(host, sem, timeout=0)
 	assert gather_calls[0] == [
 		"scp", "-rp",
 		"-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null",
@@ -132,14 +132,15 @@ def test_rsync_error_stands_without_scp_retry(fake_host, monkeypatch, returncode
 	(12, b"bash: rsync: Befehl nicht gefunden.\n"
 		b"rsync: connection unexpectedly closed (0 bytes received so far) [sender]\n"),
 	(127, b"rsync error: remote command not found (code 127) at io.c(232) [sender=3.2.7]\n"),
-	(255, b"ssh: connect to host mock-a port 22: Connection refused\n"
-		b"rsync: connection unexpectedly closed (0 bytes received so far) [sender]\n"),
+	# rsync's 255 with no line of ssh's: the host's side never started
+	(255, b"rsync: connection unexpectedly closed (0 bytes received so far) [sender]\n"
+		b"rsync error: unexplained error (code 255) at io.c(232) [sender=3.2.7]\n"),
 	# an rsync older than mssh's options (--info is 3.1, -X 3.0): macOS's stock 2.6.9, openrsync
 	(1, b"rsync: --info=name: unknown option\n"
 		b"rsync error: syntax or usage error (code 1) at /BuildRoot/Library/Caches/com.apple.xbs/Sources/rsync/rsync-55/rsync/main.c(1337) [client=2.6.9]\n"),
 	(1, b"rsync: unrecognized option `--info=name'\nusage: rsync [-0aBCcDEgHIJKkLlmnOoPpRrStuVvWx] [-e program] [--del] source ... directory\n"),
 	(2, b"rsync: -ahlX: unknown option\n"),
-], ids=["bash", "dash", "zsh", "tcsh", "fish", "windows", "localized", "code127", "ssh_failed", "rsync_2.6.9", "openrsync", "code2"])
+], ids=["bash", "dash", "zsh", "tcsh", "fish", "windows", "localized", "code127", "rsync_255", "rsync_2.6.9", "openrsync", "code2"])
 def test_rsync_that_never_ran_is_retried_with_scp(fake_host, monkeypatch, returncode, stderr):
 	host, calls = _copy_with_results(fake_host, monkeypatch,
 		[FakeProc(stderr=stderr, returncode=returncode), FakeProc()], ["/src/a"])
@@ -148,6 +149,57 @@ def test_rsync_that_never_ran_is_retried_with_scp(fake_host, monkeypatch, return
 	assert calls[1][-3:] == ["--", "/src/a", "mock-a:/dest/"]
 	assert host.returncode == 0
 	assert host.scp is True
+
+
+RSYNC_CLOSED = b"rsync: connection unexpectedly closed (0 bytes received so far) [sender]\n"
+# rsync 3.5.0 and EL7's 3.1.2 after a host stopped answering (ServerAlive*): ssh's line first, then rsync's
+SERVER_NOT_RESPONDING = b"Timeout, server mock-a not responding.\n"
+
+
+@pytest.mark.parametrize("returncode, stderr", [
+	(255, b"ssh: connect to host mock-a port 22: Connection timed out\r\n" + RSYNC_CLOSED),
+	(255, b"ssh: connect to host mock-a port 22: Connection refused\r\n" + RSYNC_CLOSED),
+	(255, b"ssh: connect to host mock-a port 22: No route to host\r\n" + RSYNC_CLOSED),
+	# EL7's rsync 3.1.2 exits 12 after ssh's connect timeout in a few runs
+	(12, b"ssh: connect to host mock-a port 22: Connection timed out\r\n" + RSYNC_CLOSED),
+	(255, b"Connection timed out during banner exchange\r\n" + RSYNC_CLOSED),
+	# through a ProxyJump: the jump host could not reach the host, and ssh says the host never spoke (OpenSSH 7.4, 10.0)
+	(255, b"channel 0: open failed: connect failed: No route to host\r\nstdio forwarding failed\r\n"
+		b"ssh_exchange_identification: Connection closed by remote host\r\n" + RSYNC_CLOSED),
+	(255, b"channel 0: open failed: connect failed: Connection timed out\r\nstdio forwarding failed\r\n"
+		b"Connection closed by UNKNOWN port 65535\r\n" + RSYNC_CLOSED),
+	# the host stopped answering midway: a gather's rsync 3.5.0 exits 255, 3.1.2 12 or 255, a push's 10
+	(255, SERVER_NOT_RESPONDING + b"rsync: connection unexpectedly closed (7806803 bytes received so far) [receiver]\n"),
+	(12, SERVER_NOT_RESPONDING + b"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [receiver=3.1.2]\n"),
+	(10, SERVER_NOT_RESPONDING + b"rsync error: error in socket IO (code 10) at io.c(785) [sender=3.1.2]\n"),
+], ids=["timed-out", "refused", "no-route", "timed-out-12", "banner", "jump-7.4", "jump-10.0", "lost-255", "lost-12", "lost-10"])
+def test_rsync_whose_ssh_could_not_reach_the_host_or_lost_it_is_not_retried_with_scp(fake_host, monkeypatch, returncode, stderr):
+	# scp's ssh would fail the same way, after its own connect timeout: the copy fails once, with rsync's lines and code
+	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: pytest.fail("asked whether scp can stand in"))
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode)], ["/src/a"])
+
+	assert [argv[0] for argv in calls] == ["rsync"]
+	assert host.returncode == returncode and host.scp is False
+	assert not any("Trying SCP" in line for line in host.output)
+
+
+def test_scp_standing_in_for_rsync_gets_only_extraargs_ssh_words(fake_host, monkeypatch):
+	# -ea written for rsync: its own options (--bwlimit) stopped scp at once with its usage text (OpenSSH 7.4 and 10.0)
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
+		["/src/a"], extraargs="--bwlimit=2000 -p 2222 -o Compression=yes")
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp"] and host.returncode == 0
+	assert "--bwlimit=2000" in calls[0]
+	scp = calls[1][:calls[1].index("--")]
+	assert "--bwlimit=2000" not in scp
+	assert scp[scp.index("-P") + 1] == "2222" and scp[scp.index("-o", scp.index("-P")) + 1] == "Compression=yes"
+
+
+def test_scp_the_operator_picked_still_gets_every_extraargs_word(fake_host, monkeypatch):
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], scp=True, extraargs="-l 800 -p 2222")
+
+	scp = calls[0][:calls[0].index("--")]
+	assert scp[0] == "scp" and scp[scp.index("-l") + 1] == "800" and scp[scp.index("-P") + 1] == "2222"
 
 
 # what rsync -X says when the destination (NFSv3, vfat, ...) keeps no extended attributes; the data is copied
@@ -375,7 +427,7 @@ def test_rsync_rsh_is_the_configured_ssh_with_each_argument_intact(fake_host, mo
 	# run alone on the terminal: no NumberOfPasswordPrompts=0 (no-tty-prompts) among the words checked here
 	host.use_terminal = True
 
-	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=0)
 
 	rsh = calls[0][calls[0].index("--rsh") + 1]
 	assert _rsync_split(rsh) == ["/opt/open ssh/bin/ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null",
@@ -909,7 +961,7 @@ def test_run_command_waits_for_running_commands_when_out_of_processes(fake_host,
 
 	assert host.returncode == 0
 	# the host's own command line: its file for ssh's lines (ssh -E) is kept across its builds
-	running = "Running command: " + " ".join(multiSSH3._build_command(host, None, ...).argv)
+	running = "Running command: " + " ".join(multiSSH3._build_command(host, None, ..., timeout=5).argv)
 	assert host.output == [running, "Warning: Too many processes or threads. retrying...", running,
 		"Command finished with return code 0"]
 

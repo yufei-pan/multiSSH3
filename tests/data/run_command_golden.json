@@ -1358,9 +1358,10 @@
    "Running command: /bin/rsync -ahlX --partial-dir=.rsync-partial --info=name --rsh /bin/ssh '-o StrictHostKeyChecking=no' '-o UserKnownHostsFile=/dev/null' -- /src/a node1:/dest/",
    "Warning: Too many open files. retrying...",
    "Running command: /bin/rsync -ahlX --partial-dir=.rsync-partial --info=name --rsh /bin/ssh '-o StrictHostKeyChecking=no' '-o UserKnownHostsFile=/dev/null' -- /src/a node1:/dest/",
-   "ssh: connect to host node1 port 22: Connection refused",
-   "Command finished with return code 255",
-   "Rsync connection failed! Trying SCP connection...",
+   "bash: rsync: command not found",
+   "rsync: connection unexpectedly closed (0 bytes received so far) [sender]",
+   "Command finished with return code 12",
+   "Rsync is not available on the host! Trying SCP connection...",
    "Running command: /bin/scp -rp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- /src/a node1:/dest/",
    "Error: Retry limit reached after too many open files!"
   ],

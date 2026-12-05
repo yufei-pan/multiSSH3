@@ -141,7 +141,8 @@ SCENARIOS = {
 		host=dict(name="node1", command="true"), bins=bins("ssh"), retry_limit=2, results=[EMFILE] * 5),
 	"too_many_open_files_with_rsync_fallback": dict(
 		host=dict(name="node1", command="/dest/", files=["/src/a"]), bins=bins("ssh", "rsync", "scp"),
-		retry_limit=2, results=[EMFILE, (b"", b"ssh: connect to host node1 port 22: Connection refused\n", 255), EMFILE, EMFILE]),
+		retry_limit=2, results=[EMFILE, (b"", b"bash: rsync: command not found\n"
+			b"rsync: connection unexpectedly closed (0 bytes received so far) [sender]\n", 12), EMFILE, EMFILE]),
 	"other_os_error": dict(
 		host=dict(name="node1", command="true"), bins=bins("ssh"),
 		results=[OSError(errno.ENOENT, "No such file or directory")]),

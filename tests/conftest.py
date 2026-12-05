@@ -420,12 +420,18 @@ def finish_run(host, returncode, stderr=(), own=None, stdout=()):
 	As mssh sets it, host.ssh_lines is set (empty without a log) where mssh's own ssh, scp or rsync ran, and None for
 	ssh-copy-id (a shell host) and an IPMI host, which stands for ipmitool or redfishtool run here: those say nothing of the
 	host's ssh (a run that never started has none either). An ssh_ipmitool try sets them as a command does, but its run ends on
-	the end of the IPMI definitions (return code 1), which this cannot stand for: run it through run_command.
+	the end of the IPMI definitions (return code 1), which this cannot stand for: run it through run_command. host.unreachable
+	is what the try showed, as the try's end sets it: _found_unreachable where host.ssh_lines is set, else False for return code
+	0 (else None: such a try tells nothing).
 	"""
 	host.returncode = returncode
 	host.stdout = list(stdout)
 	host.stderr = list(stderr) + list(own or ())
 	host.ssh_lines = None if host.shell or host.ipmi else slice(len(stderr), len(stderr) + len(own or ()))
+	if host.ssh_lines is not None:
+		host.unreachable = multiSSH3._found_unreachable(host)
+	elif returncode == 0:
+		host.unreachable = False
 	return host
 
 
