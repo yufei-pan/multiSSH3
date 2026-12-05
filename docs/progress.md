@@ -83,7 +83,15 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - Wording, five items from a second opinion and one from the re-review: the deferral entry's heading and Why, README :458 and :1405, and the lesson's sentence. One item was judged wrong. The main session applied them with C445's texts (feat/657 584d482); they are re-read with the re-review after the `-t` build.
   - Main session's call: the lesson stays in this repo's lessons, not the shared file, since no unrelated repo's design is known to change by it.
 
-  Next: the `-t` answer (U242) built (with (b) or (c), part 2 taken back out), a re-review that also re-reads 584d482, and the merge. U243 (the copy's one connect try) is with the user; 6.57 is built with option 1.
+  6.58's design check dc658 (Fable high, 2026-12-05) found one more 6.57 finding in part 4b, worse than 6.56, measured on both stacks:
+  - On a host without rsync, scp standing in for rsync got none of `-ea`'s words for rsync. `-ea --dry-run` or `-n` copied every file with exit 0, and `--exclude` or `--delete` were ignored; 6.56's scp refused them (exit 1, nothing copied).
+  - Main session's call: scp gets the words left for rsync as they are, as in 6.56, beside the translated ssh words. Nothing is then worse than 6.56.
+  - The design check preferred no scp retry when `-ea` holds any word for rsync. That fails a lone `-q`, `-v` or `-C` on a host without rsync where 6.56 copied, so it joins 6.58's question rather than 6.57.
+  - Part 4b has now had four findings. The design check answered the step back: the state the findings needed is the dropped words, which this fix removes.
+
+  Fix round 5 (f657e, Opus) is running (brief: scratchpad f657e/brief.md).
+
+  Next: f657e, its re-review (which also re-reads 584d482), the `-t` answer (U242) built (with (b) or (c), part 2 taken back out), a re-review, and the merge. U243 (the copy's one connect try) is with the user; 6.57 is built with option 1.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
 - **Under `-t`, ssh decides (R1): mssh gives ssh a ConnectTimeout just under `-t`, and `-t` itself lists nothing** (the silence rule and every text rule under it go). The user's answer of 2026-12-05 (Questions): "we can let ssh decide if that will not cause harmful regression". It reverses their `--help` note of 2024, "Timedout Hosts are considered unreachable". State: in the plan (p657). The design check dc657b and the plan checked each cost below, with real OpenSSH 10.0 and 7.4:
   - under R1 as answered, costs 1 to 3 each turn a rerun's exit code from 0 to 1 for their case;
@@ -103,9 +111,18 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 - **An `--ipmi` run whose ipmitool fails takes the host off the unreachable list** (deferred (6.57); as 6.55: a failed `ssh_ipmitool` try that ends the run takes it off, also where its ssh could not connect). State: settled by part B's route (dc657b). The last try that showed the host's ssh decides: a connect failure of `ssh_ipmitool` lists the host wherever it comes in the chain, and a later try that returns 0 takes it off. In the plan. From: 6.56's fourth fix round, a deferral, not asked.
 
 ### mssh 6.58 (design started 2026-12-05 while 6.57 waits on the user's answers; built after 6.57 merges)
-- **Design check dc658 of the two 6.58 deferrals** (Fable high, on feat/657 584d482, read only). It answers, for each deferral, whether the part or state behind it is needed, and the simplest route, with options for the user where one changes an API. State: running (brief: scratchpad dc658/brief.md). From: the deferral rule (2026-11-05), and CLAUDE.md's "go on with work that doesn't wait on it".
-- **On a copy, ssh's options in `-ea` that take no value, but `-4` and `-6`, go to rsync** (deferred (6.58), docs/limitations.md; in every version). mssh guesses from a word's shape whether it is ssh's or rsync's; rsync reads ssh's `-C` as `--cvs-exclude` and `-n` as `--dry-run`. State: in the design check. From: 6.57's re-reviews (rr657, rr657d), a deferral, not asked.
-- **Between two tries of a host, mssh can stop waiting for it** (deferred (6.58), docs/limitations.md; D2 of 6.57's plan). Between rsync's try and scp's, the host's return code is set for a moment; a long gap on the last host running lets mssh print and count it early. State: in the design check (the entry's plan: run_command sets the code once, when it returns). From: 6.57's plan and build, a deferral, not asked.
+- **Design check dc658 of the two 6.58 deferrals** (Fable high, 2026-12-05, on feat/657 584d482): done (scratchpad dc658/handback.md). Measured on EL7's OpenSSH 7.4 with rsync 3.1.2 and on OpenSSH 10.0 with rsync 3.5.0. Its 6.57 finding is in the 6.57 row. From: the deferral rule (2026-11-05), and CLAUDE.md's "go on with work that doesn't wait on it".
+- **On a copy, ssh's options in `-ea` that take no value, but `-4` and `-6`, go to rsync** (deferred (6.58), docs/limitations.md; in every version). mssh guesses from a word's shape whether it is ssh's or rsync's; rsync reads ssh's `-C` as `--cvs-exclude` and `-n` as `--dry-run`.
+  - dc658: the split by grammar is sound. Only a lone letter both programs have is ambiguous, and no rule of mssh's can settle it.
+  - Every one of ssh's flags has an `-o Keyword=value` spelling that reaches ssh on every route; measured on both stacks.
+  - Giving ssh the flags breaks 7 of 23 copies and turns `-ea '-n --delete'` into a real copy. Making `-ea` all ssh's on a copy breaks every script with `-ea --delete`.
+  - Recommended: a known limitation, with a README sentence naming the `-o` spelling, and no code change. With the user's answer (Questions); it also carries the scp side (no scp retry when `-ea` holds a word for rsync).
+  - State: waits on that answer. From: 6.57's re-reviews (rr657, rr657d), a deferral, not asked.
+- **Between two tries of a host, mssh can stop waiting for it** (deferred (6.58), docs/limitations.md; D2 of 6.57's plan). Between rsync's try and scp's, the host's return code is set for a moment.
+  - dc658 saw it without forcing on 6.57: on EL7, a push of 25,020 entries to a host without rsync ended early in 1 of 40 runs. mssh exited 0 with no return code while 2 scp still copied (28,734 of 125,000 files there).
+  - Route (fix at source, no question): the try's code travels as a value. `_execute_command` returns it, `run_command` sets `host.returncode` once, three helpers take the code as an argument, and the seven resets go.
+  - The prototype (+48/-42) ended early in 0 of 40 runs. The unreachable list's verdicts are unchanged.
+  - State: planned for 6.58's build, after 6.57 merges. From: 6.57's plan and build, a deferral, not asked.
 
 ### Autocomplete roadmap: parts after SP3 (docs/superpowers/specs/2026-10-11-mssh-autocomplete-sp1-design.md "Roadmap (decided)"; docs/superpowers/specs/2026-10-12-mssh-autocomplete-sp3-design.md "Out of scope")
 - **Remote probing: completing remote paths and commands from the remote host.** State: not started; no spec or plan (the SP3 spec calls it "a later sub-project"). Where: bound by SP3's principle 6, "Never reach a host with credentials" (no ssh session, no connection to any port; `ssh -G` only). The completion of a remote command's names from this machine's own completions (6.40 to 6.46) is not this part. From: the SP1 spec's "Roadmap (decided)".
@@ -130,6 +147,27 @@ The user's rulings on how the cas repos are worked, one line each; a line change
 - macOS (2026-11-11): tests run on the user's own always-on Mac, as a standard user made for them, never with sudo.
 
 ## Questions waiting for the user
+- **6.58: on a copy, a lone short flag in `-ea` is rsync's: a known limitation?** (Written 2026-12-05 by the main session, from the design check dc658, measured on EL7's OpenSSH 7.4 with rsync 3.1.2 and on OpenSSH 10.0 with rsync 3.5.0; chief may decide it. Only 6.58's text for the entry waits on it; 6.57 does not.)
+  - What the operator sees, as in every version: `-ea -C`, or a `DEFAULT_EXTRA_ARGS` of `-C` written for commands, on a copy over rsync leaves out `*.o`, `*.so`, `core`, `*.bak` and `.git/` with exit 0 (2 of 7 test files arrived). `-ea -n` copies nothing with exit 0. Each side has a spelling that reads one way on every route: ssh's as `-o Keyword=value` (`-o Compression=yes` reached ssh on commands, rsync's ssh, scp standing in and `--scp`, 7 of 7 files), rsync's by its long name.
+  - Why not fix: a lone letter both programs have (`-C -n -A -q -v -x -K`) means one thing to one writer and another to the next, and no rule of mssh's can tell which was meant. Giving ssh the flags on a copy breaks 7 of ssh's 23 flags (`-f -n -s -V` exit 12, `-G -tt` exit 2, `-N` hangs on EL7), turns a script's `-ea '-n --delete'` dry run into a real copy, and makes `-ea '-C --delete'` delete more. Making `-ea` all ssh's on a copy fails every script with `-ea --delete` or `--bwlimit` (README's own example) until rewritten.
+  - Revisit when: an operator needs a lone ssh flag on copies and the `-o` spelling does not serve.
+  - Did you ask for it: no (6.57's reviews found it; it is the 6.58 deferral "On a copy, ssh's options in `-ea` that take no value, but `-4` and `-6`, go to rsync").
+  - Options:
+    - **(1) known limitation: on a copy a lone short flag is rsync's, and the README's `-ea` paragraph names the `-o Keyword=value` spelling for ssh (recommended: no script changes, and the right spelling works everywhere);**
+    - (2) ssh's flags go to ssh on a copy, at the costs above;
+    - (3) `-ea` is all ssh's on a copy, with a new option for rsync's words (an API change; scripts rewritten).
+  - What waits on it: the entry's text in 6.58.
+  - Your words it touches: 2026-12-02, "mainly going to be used in scripts"; the release gate (2026-11-09), for (2) and (3).
+- **6.58: no scp retry when `-ea` holds a word for rsync?** (Written 2026-12-05 by the main session, from the design check dc658; chief may decide only if it judges you would pick it nine times in ten, since it makes one case worse than 6.56.)
+  - What the operator sees today (6.56, and 6.57 after its fifth fix round): on a host without rsync, scp stands in and reads `-ea`'s words for rsync as its own. An option scp lacks (`--dry-run`, `-n`, `--exclude`, `--delete`, `--bwlimit`) stops it with scp's usage text, exit 1, nothing copied. One scp has under another meaning is taken as scp's: `-C` copies every file compressed (rsync would have left out the CVS files). By reading, not run, rsync's `-T DIR` on OpenSSH 8.0 and later may make scp take DIR for one more file to copy.
+  - The change: when `-ea` holds any word for rsync, scp is not tried. rsync's code stands, with "Not trying scp: -ea has options for rsync (...)", through the check that already refuses scp where it cannot copy as rsync would. The prototype was measured on both stacks: `--dry-run` and `--exclude` give rsync's code (127 on EL7, 12 on 10.0) and copy nothing; `-ea '-o Compression=yes -p 2223'` still goes to scp, 7 of 7.
+  - The cost: a lone `-q`, `-v` or `-C` in `-ea` on a host without rsync fails where 6.56 copied.
+  - Did you ask for it: no.
+  - Options:
+    - **(a) no scp retry when `-ea` holds a word for rsync (recommended by the design check and the main session: scp never misreads a word, and the failure names the word);**
+    - (b) keep 6.56's reading (scp refuses or misreads), as a known limitation.
+  - What waits on it: 6.58's build of the retry.
+  - Your words it touches: the release gate (2026-11-09), "releasing a new version gate is only if it does not make an existing issue worse": (a) makes the lone-flag case worse than 6.56.
 - **6.57: after rsync's ssh could not connect, may a file copy end there, as a command does, without the scp retry?** (With the user as U243, sent by chief 2026-12-05 about 12:14 PST, recommended (1) by the main session. Chief did not decide it: option 1 makes one case worse than 6.56, against the letter of the release gate, and it is the same kind of case as the `-t` question. Written 2026-12-05 by the main session, from the step-back design check dc657c, measured on EL7's OpenSSH 7.4 with rsync 3.1.2 and on OpenSSH 10.0 with rsync 3.5.0. 6.57 is being built with option 1; nothing else waits on it, and 6.57's merge waits on the `-t` question anyway.)
   - What the operator sees with option 1:
     - A copy to a host that does not answer at connect fails once, waits out the connect timeout once (30 s by default), and lists the host. 6.56 waited it out twice, rsync's ssh and then scp's (measured 5.1 s against 10.1 s with a 5 s timeout).
