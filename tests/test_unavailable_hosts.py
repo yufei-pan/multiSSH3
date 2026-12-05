@@ -1,3 +1,4 @@
+import locale
 import os
 import stat
 import subprocess
@@ -751,16 +752,20 @@ def test_a_6_55_list_that_cannot_be_read_gives_a_warning_not_a_traceback(tmp_pat
 	monkeypatch.setattr(multiSSH3.time, "time", lambda: 1800000000.0)
 	path = tmp_path / "unavailable_hosts.csv"
 	boot = _boot_id() or "none"
+	# mssh reads the file in the locale's encoding
+	encoding = locale.getpreferredencoding(False)
 	if isinstance(text, bytes):
-		import locale
 		try:
-			b"\xff\xfe".decode(locale.getpreferredencoding(False))
+			b"\xff\xfe".decode(encoding)
 			pytest.skip("this locale's encoding decodes every byte")
 		except UnicodeDecodeError:
 			pass
 		path.write_bytes(text.replace(b"{boot}", boot.encode()))
 	else:
-		path.write_text(text.format(boot=boot), encoding="utf-8")
+		try:
+			path.write_bytes(text.format(boot=boot).encode(encoding))
+		except UnicodeEncodeError:
+			pytest.skip("this locale's encoding has no such digit (ASCII: Python 3.6 under the C locale)")
 
 	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == expected
 	assert ("Warning: Unable to read unavailable hosts from" in capsys.readouterr().err) is (expected == {})
@@ -1048,9 +1053,10 @@ def _not_started(host):
 	# a failed ipmitool run says nothing of the host's ssh
 	(lambda fake_host: finish_run(fake_host("mock-a", "power status", ipmi=True), 1,
 		["Error: Unable to establish IPMI v2 / RMCP+ session"]), True),
-	# an ssh without its log (no file could be made): its lines are not read apart from the command's
+	# an ssh without its log (-y, or no file could be made): its lines are not read apart from the command's, but mssh's own ssh
+	# ran, so a host it does not find unreachable comes off, as in 6.55
 	(lambda fake_host: finish_run(fake_host("mock-a", "true"), 255, ["ssh: connect to host mock-a port 22: Connection timed out"]),
-		True),
+		False),
 	# a command that never started (Ctrl C while it waited for its turn)
 	(lambda fake_host: _not_started(fake_host("mock-a", "true")), True),
 	# ssh's own lines say it connected (the command failed by itself)
@@ -1085,8 +1091,8 @@ def test_ssh_connect_error_splits_only_ssh_own_line():
 	assert multiSSH3._ssh_connect_error("remote says ssh: connect to host web1 port 22: No route to host") is None
 
 def test_under_a_an_entry_a_command_left_as_it_was_does_not_skip_the_host_in_the_next(monkeypatch, tmp_path):
-	# -a tries the hosts earlier runs listed. A command that leaves mock-a's entry as it was (mssh read none of its ssh's lines: an
-	# -y in -ea) is no find of this run: the next command tries mock-a too, and its failure counts
+	# -a tries the hosts earlier runs listed. A run that leaves mock-a's entry as it was (one that says nothing of the host's ssh: a
+	# failed ipmitool or ssh-copy-id run) is no find of this run: the next command tries mock-a too, and its failure counts
 	path = _cache_unreachable(monkeypatch, tmp_path, "mock-a")
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname)
 	ran = []

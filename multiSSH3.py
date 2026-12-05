@@ -1217,7 +1217,7 @@ class Host:
 		self.skipped = False # True when mssh did not run the command: the host was unreachable in a recent run
 		self.dropped_before_login = False # the last try ended with the server dropping ssh's connection before login (sshd MaxStartups?)
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
-		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice; a copy's says it ran), None when mssh could not read them apart or it did not run
+		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), set when mssh's own ssh, scp or rsync ran; None for ipmitool, ssh-copy-id and a run that never started
 		self.quiet_until_timeout = False # -t stopped the last try of mssh's own ssh, scp or rsync before anything came back (see _came_back)
 
 	def __iter__(self):
@@ -4135,8 +4135,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 							timed_out = True
 							# before ssh is stopped: what it prints from then on is about the stop. Only mssh's own ssh, scp and
 							# rsync to the host (tool): ipmitool and ssh-copy-id say nothing of the host's ssh
-							host.quiet_until_timeout = bool(tool) and not _came_back(host, run_stdout_start, run_stderr_start,
-								getattr(formatedCMD, 'identity_warnings', 0), ssh_log, log_offset if ssh_log else 0)
+							host.quiet_until_timeout = bool(tool) and not _came_back(host, run_stdout_start, run_stderr_start, ssh_log,
+								log_offset if ssh_log else 0)
 							_report(host, 'Timeout!')
 							# -t counts the time since the last output, not since the start
 							stopped = f'No output for {timeout} s, so {_stopped_command_note(formatedCMD)}.'
@@ -4229,8 +4229,9 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				kept = [line for line in host.stderr[:count] if not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line)]
 				own = [line for line in log_lines or () if not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line)]
 				host.stderr[:count] = kept + own
-				# a copy has no log: its lines are all ssh's (_ssh_own_lines), and this records that it ran
-				if (log_lines is not None or host.files) and not retry_after_login_drop:
+				# mssh's own ssh, scp or rsync ran: where its own lines are, none without its log (a copy has none: its lines are
+				# all ssh's, _ssh_own_lines). ipmitool and ssh-copy-id say nothing of the host's ssh, and leave it None
+				if tool and not retry_after_login_drop:
 					host.ssh_lines = slice(len(kept), len(kept) + len(own))
 				if not retry_after_login_drop:
 					host.returncode = returncode
@@ -6475,16 +6476,16 @@ def _ssh_log_size(path):
 	except OSError:
 		return -1
 
-def _came_back(host, stdout_start, stderr_start, identity_warnings, ssh_log=None, log_offset=0):
+def _came_back(host, stdout_start, stderr_start, ssh_log=None, log_offset=0):
 	'''
 	Whether anything came back in the host's running try: a line on stdout, part of a line on either stream (held in the reader's
-	buffer), a stderr line other than ssh's -i warnings (_after_identity_warnings) and the notices mssh hides
-	(ERROR_MESSAGES_TO_IGNORE), or a line ssh logged that is not one of those notices (_ssh_logged_since).
+	buffer), a stderr line other than the notices mssh hides (ERROR_MESSAGES_TO_IGNORE; ssh's warning for an -i file it cannot
+	stat counts, as in 6.55), or a line ssh logged that is not one of those notices (_ssh_logged_since).
 	'''
 	# getvalue(), not tell(): after a \r the reader's place is 0 while its bytes stay (dd status=progress ends its lines with \r)
 	if len(host.stdout) > stdout_start or host.stdout_buffer.getvalue() or host.stderr_buffer.getvalue():
 		return True
-	if any(not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line) for line in _after_identity_warnings(host.stderr[stderr_start:], identity_warnings)):
+	if any(not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line) for line in host.stderr[stderr_start:]):
 		return True
 	return bool(ssh_log) and _ssh_logged_since(ssh_log, log_offset)
 
@@ -6630,9 +6631,9 @@ def _last_run_stderr(host):
 def _ssh_own_lines(host):
 	'''
 	Where ssh's own lines of the host's last run are in host.stderr, as (start, stop, run_start), run_start where that run's
-	lines begin; None when mssh cannot tell, or the run never started (host.ssh_lines is None). A command's ssh wrote them to a
-	file of mssh's (-E): they follow the command's lines (host.ssh_lines). scp and rsync run no remote command of the
-	operator's: their stderr is ssh's.
+	lines begin; None when the run was not mssh's own ssh, scp or rsync (ipmitool, ssh-copy-id) or never started (host.ssh_lines
+	is None). A command's ssh wrote them to a file of mssh's (-E): they follow the command's lines (host.ssh_lines), and are none
+	without that file. scp and rsync run no remote command of the operator's: their stderr is ssh's.
 	'''
 	if host.ssh_lines is None:
 		return None
@@ -6709,10 +6710,10 @@ def _found_unreachable(host):
 def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 	'''
 	Put what the finished hosts' runs show on the unreachable list, and write it: a host found unreachable (_found_unreachable)
-	is listed for unavailable_host_expiry seconds; one that answered (0), or whose ssh's own lines say it is not unreachable,
-	comes off. Any other run leaves the host's entry as it was: mssh read none of its ssh's lines (ssh-copy-id, ipmitool, an ssh
-	without its log, a run that never started). unavailableHosts is the run's own: the shared list, or under -a a dict of what
-	this run found, which an entry of an earlier run left as it was does not join.
+	is listed for unavailable_host_expiry seconds; one that answered (0), or whose run of mssh's own ssh, scp or rsync did not
+	show it unreachable (without ssh's log too, as in 6.55), comes off. Any other run leaves the host's entry as it was: it says
+	nothing of the host's ssh (ssh-copy-id, ipmitool), or never started. unavailableHosts is the run's own: the shared list, or
+	under -a a dict of what this run found, which an entry of an earlier run left as it was does not join.
 	'''
 	global __globalUnavailableHosts
 	availableHosts = set()
@@ -6721,7 +6722,7 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 			unavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
 			__globalUnavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
 		elif host.returncode == 0 or _ssh_own_lines(host) is not None:
-			# it answered, or ssh's own lines say it is not unreachable
+			# it answered, or mssh's own ssh, scp or rsync ran and did not show it unreachable
 			availableHosts.add(host.name)
 			unavailableHosts.pop(host.name, None)
 			__globalUnavailableHosts.pop(host.name, None)
