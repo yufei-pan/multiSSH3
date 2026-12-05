@@ -9,6 +9,9 @@ import pytest
 import multiSSH3
 from conftest import MULTISSH3_PY, finish_run
 
+# ssh's own line, in its log, when its connect timeout ended a try
+CONNECT_TIMED_OUT = "ssh: connect to host mock-a port 22: Connection timed out"
+
 
 def test_read_unavailable_hosts_discards_malformed_and_expired(tmp_path):
 	path = tmp_path / "unavailable.csv"
@@ -71,11 +74,8 @@ def test_write_unavailable_hosts_error_is_shown_with_debug(tmp_path, monkeypatch
 
 def test_process_run_marks_timeout_unavailable(tmp_path, fake_host, monkeypatch):
 	path = tmp_path / "unavailable.csv"
-	host = fake_host("mock-a", "true")
-	host.returncode = 255
-	host.stderr = ["ssh: connect to host mock-a port 22: Connection timed out"]
-	# ssh's own connect timeout ended it: the try's end found it unreachable (it says so as the try ends)
-	host.unreachable = True
+	# ssh's own connect timeout ended the try, and its line in ssh's log says so
+	host = finish_run(fake_host("mock-a", "true"), 255, own=[CONNECT_TIMED_OUT])
 	unavailable = {}
 	monkeypatch.setattr(multiSSH3.tempfile, "gettempdir", lambda: str(tmp_path))
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
@@ -100,38 +100,6 @@ def test_process_run_marks_timeout_unavailable(tmp_path, fake_host, monkeypatch)
 	assert "mock-a" in unavailable
 	assert multiSSH3._read_unavailable_hosts_file(str(path)) == unavailable
 	assert multiSSH3.__globalUnavailableHosts == unavailable
-
-
-def test_process_run_marks_timeout_unavailable_when_late_stderr_follows_marker(
-	tmp_path, fake_host, monkeypatch
-):
-	path = tmp_path / "unavailable.csv"
-	host = fake_host("mock-a", "true")
-	host.returncode = 255
-	# lines after the try's: the verdict was taken as the try ended
-	host.stderr = ["ssh: connect to host mock-a port 22: Connection timed out", "late child stderr"]
-	host.unreachable = True
-	unavailable = {}
-	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
-	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(path))
-	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", lambda *args, **kwargs: [])
-
-	multiSSH3.processRunOnHosts(
-		timeout=1,
-		password=None,
-		max_connections=1,
-		hosts=[host],
-		return_unfinished=False,
-		no_watch=True,
-		json=False,
-		no_output=True,
-		greppable=False,
-		unavailableHosts=unavailable,
-		will_update_unreachable_hosts=True,
-		pre_merge=False,
-	)
-
-	assert set(unavailable) == {"mock-a"}
 
 
 def test_run_on_hosts_without_skipping_preserves_unrelated_unavailable_records(
@@ -221,8 +189,7 @@ def test_the_list_is_on_the_wall_clock_whatever_time_monotonic_says(fake_host, t
 	# a run listing a host 5 s into its run (after a 5 s connect timeout) and the next reading the list 0.011 s into its own carry
 	# it over (without a boot id, 6.55 took 605 on that clock for further away than -uhe, and dropped the list)
 	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 5.0)
-	host = fake_host("node1", "true")
-	host.returncode, host.unreachable = 255, True
+	host = finish_run(fake_host("node1", "true"), 255, own=["ssh: connect to host node1 port 22: Connection timed out"])
 	path = _cache_unreachable(monkeypatch, tmp_path)
 	start_run_on_hosts = multiSSH3.start_run_on_hosts
 	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", lambda *args, **kwargs: [])
@@ -375,10 +342,7 @@ def test_cache_refuses_temp_dir_someone_else_controls(cache_dirs, monkeypatch, p
 
 
 def test_process_run_without_cache_location_keeps_state_in_memory(fake_host, monkeypatch):
-	host = fake_host("mock-a", "true")
-	host.returncode = 255
-	host.stderr = ["ssh: connect to host mock-a port 22: Connection timed out"]
-	host.unreachable = True
+	host = finish_run(fake_host("mock-a", "true"), 255, own=[CONNECT_TIMED_OUT])
 	unavailable = {}
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: None)
@@ -547,6 +511,20 @@ def test_skip_hosts_leaves_out_a_host_that_is_also_unreachable(monkeypatch, tmp_
 	assert [host.name for host in hosts] == ["mock-b"]
 
 
+def test_ipmi_tries_a_host_on_the_list(monkeypatch, tmp_path, capsys):
+	# the list is of hosts whose ssh could not be reached: --ipmi reaches the host's BMC (ipmitool, redfishtool) first
+	path = _cache_unreachable(monkeypatch, tmp_path, "mock-a")
+	ran = _record_runs(monkeypatch)
+
+	hosts = multiSSH3.run_command_on_hosts(hosts="mock-a,mock-b", commands=["power status"], ipmi=True, no_watch=True,
+		no_output=True, no_history=True, called=True)
+
+	assert sorted(ran) == ["mock-a", "mock-b"] and not any(host.skipped for host in hosts)
+	assert "Skipping unavailable host" not in capsys.readouterr().err
+	# the run's own try told: it answered
+	assert "mock-a" not in multiSSH3._read_unavailable_hosts_file(str(path))
+
+
 def test_skipped_host_is_printed_with_the_failures(monkeypatch, tmp_path, capsys):
 	_cache_unreachable(monkeypatch, tmp_path, "mock-a")
 	_record_runs(monkeypatch)
@@ -671,7 +649,7 @@ def test_6_55_s_list_is_read_by_its_own_rule(tmp_path, monkeypatch):
 def test_a_host_this_mssh_took_off_does_not_come_back_from_6_55_s_list(monkeypatch, capsys, first, ran):
 	# 6.55 listed mock-a; the first run here reads that, tries mock-a under -a (a command, or a copy of the id on the terminal),
 	# finds it up and takes it off. The next plain run reads only this mssh's list, where it is off (it came back from 6.55's,
-	# skipped with exit 0)
+	# skipped with exit 0). The copy runs alone: a command after it would take mock-a off by itself under -a
 	_6_55_list(_boot_id(), ["mock-a"])
 	monkeypatch.setattr(multiSSH3.os, "system", lambda command: 0)
 	monkeypatch.setattr(multiSSH3, "_binPaths", dict(multiSSH3._binPaths, **{"ssh-copy-id": "/bin/ssh-copy-id"}))
@@ -1015,8 +993,7 @@ def test_debug_lines_do_not_hide_an_unreachable_host(fake_host, monkeypatch, tmp
 @pytest.mark.parametrize("debug", [False, True])
 @pytest.mark.parametrize("own", [
 	[],
-	# a warning ssh logs while it reads its config (6.56 kept a down host off the list for it; ssh's own shorter connect timeout
-	# lists such a host now, the warning before its line)
+	# a warning ssh logs while it reads its config
 	['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"'],
 	# -v's lines
 	["OpenSSH_10.0p2 Debian-7, OpenSSL 3.5.1 1 Jul 2025", "debug1: Reading configuration data /etc/ssh/ssh_config"],
@@ -1025,9 +1002,9 @@ def test_debug_lines_do_not_hide_an_unreachable_host(fake_host, monkeypatch, tmp
 	["X11 forwarding request failed on channel 0"],
 ])
 def test_under_t_a_try_t_stopped_takes_a_listed_host_off(fake_host, monkeypatch, tmp_path, own, debug):
-	# -t lists nothing: whatever lines the host's stderr holds after the stop (ssh's own, logged before or as it was stopped;
-	# --debug's), the try did not show the host unreachable (ssh's own connect timeout, shorter than -t, ends a host that does
-	# not answer: tests/test_ssh_timeouts.py)
+	# a try -t stopped (124) is judged by its code, not by the lines it left (ssh's own, logged before or as it was stopped;
+	# --debug's): it did not show the host unreachable, and a listed host comes off. 6.56 did the same where anything came back
+	# before the stop; a try quiet until the stop is tests/test_unreachable_verdict.py's test_a_command_t_stopped_comes_off
 	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", debug)
 	before = ["Resolved name: mock-a", "Running command: ssh -- mock-a true"] if debug else []
 	timed_out = before + ["Timeout!", "No output for 5 s, so ssh was stopped: the command may still run on the host."]

@@ -903,8 +903,9 @@ def _comes_off(monkeypatch, tmp_path, host):
 	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n"),
 ], ids=["nothing", "ignored-notice", "config-warning", "-v", "after-login", "after-the-timeout"])
 def test_under_t_whatever_ssh_logged_a_try_t_stopped_is_not_listed(fake_host, monkeypatch, tmp_path, before, after):
-	# -t lists nothing, and judges no line: ssh's own connect timeout, shorter than -t, ends a host that does not answer, and its
-	# line lists it. ssh's lines are shown after mssh's Timeout! lines
+	# -t lists nothing, and judges no line. At -t 1, as here, ssh's connect timeout stays 30 s and -t stops a host that does not
+	# answer too; from -t 2 it is 1 s shorter than -t, ends such a host first, and its line lists it (tests/test_ssh_timeouts.py).
+	# ssh's lines are shown after mssh's Timeout! lines
 	host = _timed_out(fake_host, monkeypatch, before=before, after=after)
 	own = [line for line in (before + after).decode().splitlines() if not IGNORED.search(line)]
 
@@ -934,9 +935,9 @@ def test_under_t_whatever_ssh_logged_a_try_t_stopped_is_not_listed(fake_host, mo
 ], ids=["quiet", "stdout-line", "stdout-partial", "stderr-line", "stderr-partial", "ignored-notice", "-ea-i", "-k"])
 def test_under_t_whatever_came_back_a_try_t_stopped_is_not_listed(fake_host, monkeypatch, tmp_path, host_kwargs, stdout, stderr,
 	debug):
-	# -t judges nothing of what came back (a host that does not answer is ended by ssh's own shorter connect timeout): a quiet
-	# command, or a host that hangs after taking the connection, is stopped and counted on every run. --debug writes mssh's own
-	# lines to stderr before the try's
+	# -t judges nothing of what came back: a quiet command, or a host that hangs after taking the connection, is stopped and counted
+	# on every run (at -t 1, as here, a host that does not answer too; from -t 2 ssh's own shorter connect timeout ends that one
+	# first). --debug writes mssh's own lines to stderr before the try's
 	host, _ = _quiet_run(fake_host, monkeypatch, 1, host_kwargs=host_kwargs, debug=debug, stdout=stdout, stderr=stderr)
 
 	assert host.returncode == 124
@@ -953,7 +954,8 @@ def test_under_t_whatever_came_back_a_try_t_stopped_is_not_listed(fake_host, mon
 	(dict(command="/tmp/", host_kwargs=dict(files=["/a", "/b"], scp=True, gatherMode=True, identity_file="/nonexistent/i_key")), 2),
 ], ids=["rsync", "scp", "rsync-warned", "scp-warned", "scp-pull-warned"])
 def test_under_t_a_copy_t_stopped_is_not_listed(fake_host, monkeypatch, tmp_path, kwargs, warnings):
-	# as a command: rsync's and scp's ssh get the same shorter connect timeout, whose line lists a host that does not answer
+	# as a command (at -t 1, as here, -t stops the copy; from -t 2 rsync's and scp's ssh get the same shorter connect timeout as a
+	# command's, whose line lists a host that does not answer)
 	host, _ = _quiet_run(fake_host, monkeypatch, 1, stderr=MISSING_KEY * warnings, **kwargs)
 
 	assert host.returncode == 124 and host.unreachable is False and multiSSH3._found_unreachable(host) is False

@@ -310,6 +310,16 @@ def test_no_ipmitool_here_and_ssh_ipmitool_could_not_connect_is_listed(fake_host
 	assert outcome == "LIST" and programs == ["ssh"]
 
 
+def test_ssh_ipmitool_that_could_not_connect_then_one_that_reached_the_host_comes_off(fake_host, monkeypatch, tmp_path):
+	# two ssh_ipmitool definitions (two logins, by key): the first try found the host unreachable, the second, of mssh's own ssh too,
+	# reached it and failed there. The last try that told decides, not any try that found it unreachable
+	definitions = [dict(_definition("ssh_ipmitool"), username=user, password=None) for user in ("admin", "root")]
+	outcome, programs, host = run(monkeypatch, tmp_path, fake_host, [fake(returncode=255, log=CONNECT), fake(returncode=1, stderr=NO_DEVICE)],
+		definitions, command="power status", ipmi=True)
+
+	assert outcome == "OFF" and programs == ["ssh", "ssh"] and host.returncode == 1
+
+
 def test_redfishtool_alone_failing_keeps_the_entry(fake_host, monkeypatch, tmp_path):
 	outcome, _, _ = ipmi(monkeypatch, tmp_path, fake_host, [fake(returncode=1, stderr=REDFISH_FAIL)], ["redfish"], command="Systems")
 

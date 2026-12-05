@@ -1256,11 +1256,9 @@ class Host:
 			ip=self.ip
 		)
 		newHost.returncode = self.returncode
-		# the default output prints copies of the hosts as they ran: the address ssh connected to, where ssh's own lines are, and
-		# what the tries showed
+		# the default output prints copies of the hosts as they ran: the address ssh connected to, and where ssh's own lines are
 		newHost.address = self.address
 		newHost.ssh_lines = self.ssh_lines
-		newHost.unreachable = self.unreachable
 		newHost.output = self.output.copy()
 		newHost.stdout = self.stdout.copy()
 		newHost.stderr = self.stderr.copy()
@@ -3254,21 +3252,28 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0)):
 
 	scp helps only when rsync copied nothing: the host has no rsync (127, or its shell's "not found",
 	which rsync reports as 12), an rsync here or there turned down mssh's options (1 or 2, e.g. an
-	rsync older than 3.1), ssh failed (rsync exits 255), or the host never answered rsync ("0 bytes
-	received so far": rsync's own words, which are not translated, unlike the shell's).
+	rsync older than 3.1), ssh failed before the rsync there said a word (rsync exits 255 after "0
+	bytes received so far"), or the host never answered rsync (that line with another code). Those
+	are rsync's own words, which are not translated, unlike the shell's.
 	Any other failure is rsync's verdict on a copy it made (23 partial transfer, 24 files vanished,
-	a connection lost midway, ...), and scp would copy everything again.
+	a connection lost midway: 255 after "N bytes received so far" with N > 0, or after "write error:
+	Broken pipe" from a push, ...), and scp would copy everything again.
 
 	line_starts holds where the failed attempt's lines begin in host.output, host.stdout
 	and host.stderr, so messages left over from earlier attempts are not considered.
 	'''
-	text = '\n'.join(str(line) for line in host.stderr[line_starts[2]:]).lower()
+	lines = host.stderr[line_starts[2]:]
+	text = '\n'.join(str(line) for line in lines).lower()
 	if host.returncode == 127 or any(marker in text for marker in _RSYNC_MISSING_MARKERS):
 		return 'Rsync is not available on the host!'
 	if host.returncode in (1, 2) and any(marker in text for marker in _RSYNC_OPTION_MARKERS):
 		return 'Rsync turned down its options!'
 	if host.returncode == 255:
-		return 'Rsync connection failed!'
+		# how much rsync read from the rsync there before the connection closed (_COPY_TOOL_DROP_LINES): nothing, where ssh failed
+		# first. A push that lost the host midway says only "write error: Broken pipe" (rsync 3.5.0, its session killed)
+		matches = (_COPY_TOOL_DROP_LINES['rsync'].fullmatch(str(line).strip()) for line in lines)
+		received = [int(match.group(1)) for match in matches if match and match.group(1)]
+		return 'Rsync connection failed!' if received and not any(received) else None
 	if '(0 bytes received so far)' in text:
 		return 'Rsync could not start on the host!'
 	return None
@@ -3379,6 +3384,36 @@ def _ssh_options_in(words):
 			rest.append(word)
 		i += 1
 	return ssh_words, rest
+
+# scp reads ssh's -c, -F, -i and -o as ssh does and hands them to its ssh; -p PORT becomes scp's -P (_scp_port_option)
+_SCP_READS_AS_SSH = frozenset('cFiop')
+# ssh's options that scp reads otherwise (-l its bandwidth limit, -S its ssh program, -P its port) or not at all (OpenSSH 7.4's scp
+# has no -J), as the ssh_config keyword that sets the same (ssh_config(5); checked with ssh -G, OpenSSH 10.0)
+_SCP_SSH_KEYWORDS = {'b': 'BindAddress', 'I': 'PKCS11Provider', 'J': 'ProxyJump', 'l': 'User', 'm': 'MACs', 'P': 'Tag', 'S': 'ControlPath'}
+
+def _ssh_options_for_scp(words):
+	'''
+	-ea's ssh options (_ssh_options_in) for scp standing in for rsync, so that its ssh gets what rsync's got: the ones scp reads as
+	ssh does as they are, the others as -o with their ssh_config keyword (-l USER as -o User=USER). Those with no keyword (-E, -O,
+	-Q) are left out, as are forwardings, which scp clears (-D, -L, -R, -W, -w).
+	'''
+	ssh_words = _ssh_options_in(words)[0]
+	out = []
+	i = 0
+	while i < len(ssh_words):
+		word = ssh_words[i]
+		if len(word) > 2:
+			# -oName=value, -pPORT
+			out.append(word)
+			i += 1
+			continue
+		letter, value = word[1], ssh_words[i + 1]
+		i += 2
+		if letter in _SCP_READS_AS_SSH:
+			out += [word, value]
+		elif letter in _SCP_SSH_KEYWORDS:
+			out += ['-o', f'{_SCP_SSH_KEYWORDS[letter]}={value}']
+	return out
 
 def _ssh_flags(words):
 	'''
@@ -3928,8 +3963,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				remoteName = host.resolvedName
 				if ':' in host.address and not host.address.startswith('['):
 					remoteName = f'{username}@[{host.address}]' if username else f'[{host.address}]'
-				# scp standing in for rsync gets only -ea's ssh words: the rest were written for rsync (--bwlimit), which scp refuses
-				scpWords = _ssh_options_in(extraargs)[0] if scp_like_rsync else extraargs
+				# scp standing in for rsync gets only -ea's ssh words, as scp reads them: the rest were written for rsync (--bwlimit),
+				# which scp refuses
+				scpWords = _ssh_options_for_scp(extraargs) if scp_like_rsync else extraargs
 				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_port_option(scpWords) + timeoutOptions if useScp else []
 				if host.gatherMode:
 					sources = gather_links or host.files

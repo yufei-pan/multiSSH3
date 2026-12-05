@@ -112,7 +112,14 @@ def _copy_with_results(fake_host, monkeypatch, results, files, command="/dest/",
 	(11, b"rsync: [receiver] write failed on \"/dest/a\": No space left on device (28)\n"),
 	(5, b"@ERROR: auth failed on module data\n"),
 	(12, b"rsync: connection unexpectedly closed (4521 bytes received so far) [sender]\n"),
-], ids=["vanished", "partial", "disk_full", "auth", "dropped_midway"])
+	# the host's ssh session killed midway, no keepalive line (rsync 3.5.0, OpenSSH 10.0): a push says only that it could not
+	# write, a gather how much it had read (6.56 tried scp, which copied everything again)
+	(255, b"rsync: [sender] write error: Broken pipe (32)\n"
+		b"rsync error: unexplained error (code 255) at io.c(949) [sender=3.5.0]\n"),
+	(255, b"rsync: connection unexpectedly closed (7976008 bytes received so far) [receiver]\n"
+		b"rsync error: unexplained error (code 255) at io.c(232) [receiver=3.5.0]\n"
+		b"rsync: connection unexpectedly closed (46094 bytes received so far) [generator]\n"),
+], ids=["vanished", "partial", "disk_full", "auth", "dropped_midway", "push_lost_midway_255", "gather_lost_midway_255"])
 def test_rsync_error_stands_without_scp_retry(fake_host, monkeypatch, returncode, stderr):
 	# rsync ran and reported on its copy: scp would copy everything again (nested, for a src/ directory)
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode)], ["/src/a"])
@@ -195,11 +202,35 @@ def test_scp_standing_in_for_rsync_gets_only_extraargs_ssh_words(fake_host, monk
 	assert scp[scp.index("-P") + 1] == "2222" and scp[scp.index("-o", scp.index("-P")) + 1] == "Compression=yes"
 
 
+def test_scp_standing_in_for_rsync_gets_ssh_s_options_as_scp_reads_them(fake_host, monkeypatch):
+	# scp reads -l as its bandwidth limit, -S as its ssh program and -P as its port, has no -b, -I, -m or -E (OpenSSH 7.4 no -J),
+	# and -O is its legacy protocol: those failed it at once, or worse. rsync's ssh got them all
+	extraargs = ("-l admin -S /run/ctl -E /tmp/ssh.log -J jump -b 10.0.0.1 -m hmac-sha2-256 -I /lib/p11.so -P tag1 -O check"
+		" -L 8080:db:80 -i /k/id -F /k/config -c aes128-ctr -o Compression=yes -p 2222")
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
+		["/src/a"], extraargs=extraargs)
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp"] and host.returncode == 0
+	rsh = calls[0][calls[0].index("--rsh") + 1]
+	assert "-l admin" in rsh and "-S /run/ctl" in rsh and "-O check" in rsh
+	scp = calls[1][:calls[1].index("--")]
+	words = scp[scp.index("-rp") + 1:]
+	assert words[words.index("-i"):words.index("-o", words.index("-i"))] == ["-i", "/k/id", "-F", "/k/config", "-c", "aes128-ctr"]
+	options = [words[index + 1] for index, word in enumerate(words) if word == "-o"]
+	assert options[:8] == ["User=admin", "ControlPath=/run/ctl", "ProxyJump=jump", "BindAddress=10.0.0.1", "MACs=hmac-sha2-256",
+		"PKCS11Provider=/lib/p11.so", "Tag=tag1", "Compression=yes"]
+	assert words[words.index("-P") + 1] == "2222"
+	for gone in ("-l", "-S", "-E", "-J", "-b", "-m", "-I", "-O", "check", "-L", "8080:db:80", "/tmp/ssh.log"):
+		assert gone not in words
+
+
 def test_scp_the_operator_picked_still_gets_every_extraargs_word(fake_host, monkeypatch):
-	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], scp=True, extraargs="-l 800 -p 2222")
+	# scp's own options as well as ssh's: -O (scp's legacy protocol) and -3 are scp's alone
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], scp=True, extraargs="-l 800 -p 2222 -O -3")
 
 	scp = calls[0][:calls[0].index("--")]
 	assert scp[0] == "scp" and scp[scp.index("-l") + 1] == "800" and scp[scp.index("-P") + 1] == "2222"
+	assert "-O" in scp and "-3" in scp
 
 
 # what rsync -X says when the destination (NFSv3, vfat, ...) keeps no extended attributes; the data is copied
