@@ -198,10 +198,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `core`, `*.bak`, `.git/`, `tags` and the rest of CVS's list, with exit 0. `-n` is `--dry-run`: nothing is copied, with exit 0,
   as `-V` does on rsync 3.5.0, which prints its version and copies nothing. `-T`, `-f` and `-M` take the next word as their
   value (`--` when last); `-A`, `-k`, `-K` and `-x` change what rsync keeps or follows; `-G`, `-Y` and `-N` (and `-V` on EL7's
-  rsync 3.1.2) make rsync on Linux refuse its options, and scp copies without them. `-e` and `-B`, which take a value in both,
-  stay rsync's: `-ea '-e none'` (ssh's "no escape character") replaces the ssh rsync runs, rsync exits 14, and scp copies. scp
-  standing in for rsync gets only the ssh words rsync's ssh gets, so ssh's other flags (`-C`, `-q`, `-v`) no longer reach it, where
-  6.56 gave scp every word.
+  rsync 3.1.2) make rsync on Linux refuse its options. `-e` and `-B`, which take a value in both, stay rsync's: `-ea '-e none'`
+  (ssh's "no escape character") replaces the ssh rsync runs, and rsync exits 14. scp standing in for rsync gets these words as
+  they are, as in 6.56: it passes `-C`, `-q` and `-v` to its ssh, and refuses one it does not have (`-n`, `-G`, `-e`), with exit 1
+  and nothing copied.
 - Why: mssh tells ssh's words from rsync's by the ssh options that take a value, and by `-4` and `-6` written alone (README, "For
   a file copy with rsync"); rsync has most of ssh's other letters as options of its own (rsync 3.5.0's and 3.1.2's `--help`, and a local copy
   with each letter).

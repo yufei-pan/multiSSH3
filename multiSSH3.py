@@ -3379,13 +3379,15 @@ _SCP_READS_AS_SSH = frozenset('cFiop')
 # has no -J), as the ssh_config keyword that sets the same (ssh_config(5); checked with ssh -G, OpenSSH 10.0)
 _SCP_SSH_KEYWORDS = {'b': 'BindAddress', 'I': 'PKCS11Provider', 'J': 'ProxyJump', 'l': 'User', 'm': 'MACs', 'P': 'Tag', 'S': 'ControlPath'}
 
-def _ssh_options_for_scp(words):
+def _scp_words_like_rsync(words):
 	'''
-	-ea's ssh options (_ssh_options_in) for scp standing in for rsync, so that its ssh gets what rsync's got: the ones scp reads as
-	ssh does as they are (-4 and -6 too), the others as -o with their ssh_config keyword (-l USER as -o User=USER). Those with no
-	keyword (-E, -O, -Q) are left out, as are forwardings, which scp clears (-D, -L, -R, -W, -w).
+	-ea's words for scp standing in for rsync. First its ssh options (_ssh_options_in), so that scp's ssh gets what rsync's got: the
+	ones scp reads as ssh does as they are (-4 and -6 too, -p PORT as -P PORT), the others as -o with their ssh_config keyword (-l
+	USER as -o User=USER). Those with no keyword (-E, -O, -Q) are left out, as are forwardings, which scp clears (-D, -L, -R, -W,
+	-w). Then the words left for rsync, as they are, as 6.56 gave them: scp takes one it has as its own and refuses the others
+	(--dry-run, --exclude), so it never copies without them.
 	'''
-	ssh_words = _ssh_options_in(words)[0]
+	ssh_words, rsync_words = _ssh_options_in(words)
 	out = []
 	i = 0
 	while i < len(ssh_words):
@@ -3401,7 +3403,7 @@ def _ssh_options_for_scp(words):
 			out += [word, value]
 		elif letter in _SCP_SSH_KEYWORDS:
 			out += ['-o', f'{_SCP_SSH_KEYWORDS[letter]}={value}']
-	return out
+	return _scp_port_option(out) + rsync_words
 
 def _ssh_flags(words):
 	'''
@@ -3951,10 +3953,8 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				remoteName = host.resolvedName
 				if ':' in host.address and not host.address.startswith('['):
 					remoteName = f'{username}@[{host.address}]' if username else f'[{host.address}]'
-				# scp standing in for rsync gets only -ea's ssh words, as scp reads them: the rest were written for rsync (--bwlimit),
-				# which scp refuses
-				scpWords = _ssh_options_for_scp(extraargs) if scp_like_rsync else extraargs
-				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_port_option(scpWords) + timeoutOptions if useScp else []
+				scpWords = _scp_words_like_rsync(extraargs) if scp_like_rsync else _scp_port_option(extraargs)
+				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + scpWords + timeoutOptions if useScp else []
 				if host.gatherMode:
 					sources = gather_links or host.files
 					if useScp:

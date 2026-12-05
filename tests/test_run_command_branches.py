@@ -222,16 +222,23 @@ def test_rsync_s_own_code_after_ssh_s_keepalive_line_stands_without_scp(fake_hos
 	assert not any("Trying SCP" in line for line in host.output)
 
 
-def test_scp_standing_in_for_rsync_gets_only_extraargs_ssh_words(fake_host, monkeypatch):
-	# -ea written for rsync: its own options (--bwlimit) stopped scp at once with its usage text (OpenSSH 7.4 and 10.0)
+@pytest.mark.parametrize("rsync_words", [["--dry-run"], ["-n"], ["--exclude=*.o", "--delete"], ["--bwlimit=2000"]],
+	ids=["dry_run", "n", "exclude_delete", "bwlimit"])
+def test_scp_standing_in_for_rsync_gets_extraargs_rsync_words_as_they_are(fake_host, monkeypatch, rsync_words):
+	# a copy without them is a dry run turned into a real copy, or excluded files copied: scp refuses them (OpenSSH 7.4 and 10.0,
+	# its usage text, exit 1, nothing copied), as in 6.56. scp gets ssh's words first, as it reads them
+	extraargs = " ".join(rsync_words[:1] + ["-l", "admin", "-p", "2222", "-o", "Compression=yes"] + rsync_words[1:])
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
-		["/src/a"], extraargs="--bwlimit=2000 -p 2222 -o Compression=yes")
+		["/src/a"], extraargs=extraargs)
 
-	assert [argv[0] for argv in calls] == ["rsync", "scp"] and host.returncode == 0
-	assert "--bwlimit=2000" in calls[0]
+	assert [argv[0] for argv in calls] == ["rsync", "scp"]
+	rsync = calls[0]
+	assert rsync[rsync.index("--rsh") + 2:rsync.index("--")] == rsync_words
 	scp = calls[1][:calls[1].index("--")]
-	assert "--bwlimit=2000" not in scp
-	assert scp[scp.index("-P") + 1] == "2222" and scp[scp.index("-o", scp.index("-P")) + 1] == "Compression=yes"
+	start = scp.index("User=admin") - 1
+	words = ["-o", "User=admin", "-P", "2222", "-o", "Compression=yes"] + rsync_words
+	assert scp[start:start + len(words)] == words
+	assert scp[start + len(words):] == multiSSH3._ssh_timeout_options(5)
 
 
 def test_scp_standing_in_for_rsync_gets_ssh_s_options_as_scp_reads_them(fake_host, monkeypatch):
@@ -558,12 +565,14 @@ def test_ssh_options_in_gives_ssh_its_address_family(words, ssh_words, rest):
 @pytest.mark.parametrize("words,scp_words", [
 	(["-4"], ["-4"]),
 	(["-6"], ["-6"]),
-	(["-4", "-l", "admin", "-p", "2222"], ["-4", "-o", "User=admin", "-p", "2222"]),
-	(["--bwlimit=1000", "-o", "ConnectTimeout=5", "-6"], ["-o", "ConnectTimeout=5", "-6"]),
-], ids=["ipv4", "ipv6", "beside_value_options", "beside_long_options"])
-def test_ssh_options_for_scp_keep_the_address_family(words, scp_words):
+	(["-4", "-l", "admin", "-p", "2222"], ["-4", "-o", "User=admin", "-P", "2222"]),
+	(["--bwlimit=1000", "-o", "ConnectTimeout=5", "-6"], ["-o", "ConnectTimeout=5", "-6", "--bwlimit=1000"]),
+	# rsync's -p (--perms) on its own is scp's -p, as in 6.56: no port
+	(["-p", "-o", "ConnectTimeout=5"], ["-o", "ConnectTimeout=5", "-p"]),
+], ids=["ipv4", "ipv6", "beside_value_options", "beside_long_options", "lone_p"])
+def test_scp_words_like_rsync_keep_the_address_family(words, scp_words):
 	# scp reads -4 and -6 as ssh does; 6.56 gave scp every word, and a down dual-stack host was listed after its scp retry
-	assert multiSSH3._ssh_options_for_scp(words) == scp_words
+	assert multiSSH3._scp_words_like_rsync(words) == scp_words
 
 
 @pytest.mark.parametrize("flag", ["-4", "-6"])
@@ -577,7 +586,7 @@ def test_a_copy_gives_its_ssh_and_scp_the_address_family(fake_host, monkeypatch,
 	assert flag in _rsync_split(rsync[rsync.index("--rsh") + 1])
 	assert rsync[rsync.index("--rsh") + 2:rsync.index("--")] == ["--bwlimit=2000"]
 	scp = calls[1][:calls[1].index("--")]
-	assert flag in scp and scp[scp.index("-P") + 1] == "2222" and "--bwlimit=2000" not in scp
+	assert flag in scp and scp[scp.index("-P") + 1] == "2222" and "--bwlimit=2000" in scp
 
 
 @pytest.mark.parametrize("extraargs,scp_words", [
