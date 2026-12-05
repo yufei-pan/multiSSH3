@@ -1217,7 +1217,7 @@ class Host:
 		self.skipped = False # True when mssh did not run the command: the host was unreachable in a recent run
 		self.dropped_before_login = False # the last try ended with the server dropping ssh's connection before login (sshd MaxStartups?)
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
-		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), set when mssh's own ssh, scp or rsync ran; None for ipmitool, ssh-copy-id and a run that never started
+		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started
 		self.quiet_until_timeout = False # -t stopped the last try of mssh's own ssh, scp or rsync before anything came back (see _came_back)
 
 	def __iter__(self):
@@ -4032,7 +4032,7 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 		retry_limit (int): Retries left
 		passwords (tuple): The passwords in formatedCMD, shown as *** (configured ones are anyway)
 		tool (str): 'ssh', 'scp' or 'rsync' when the command is mssh's own connection to the host,
-			None for local and IPMI commands, which are never tried again for a dropped login
+			None for local commands (ssh-copy-id) and ipmitool or redfishtool run here, which are never tried again for a dropped login
 
 	Returns:
 		tuple: (stop, retry_limit, attempt_line_starts). stop is True when the retries ran out
@@ -4051,6 +4051,10 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 		lines_before = (len(host.output), len(host.stderr))
 		give_streams = []
 		with sem:
+			# this try's state, also for a try that does not start: run_command's scp or xattr retry runs on the same host
+			host.dropped_before_login = False
+			host.ssh_lines = None
+			host.quiet_until_timeout = False
 			if _stopping:
 				# mssh is exiting (SIGTERM, SIGHUP, a second Ctrl C): a host waiting for its turn does not start
 				host.output.append('Not started: mssh is exiting')
@@ -4067,9 +4071,6 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				_note(host, shown)
 				# this try's lines, to tell whether the server dropped the connection before login
 				run_stdout_start, run_stderr_start = len(host.stdout), len(host.stderr)
-				host.dropped_before_login = False
-				host.ssh_lines = None
-				host.quiet_until_timeout = False
 				# without the TUI nobody can type, an open stdin pipe would leave commands reading it waiting forever
 				# read once: the TUI can end (clearing the flag) at any time, a pipe must always get a writer that closes it
 				interactive_stdin = host.interactive_stdin
@@ -4134,7 +4135,7 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						if idle > timeout:
 							timed_out = True
 							# before ssh is stopped: what it prints from then on is about the stop. Only mssh's own ssh, scp and
-							# rsync to the host (tool): ipmitool and ssh-copy-id say nothing of the host's ssh
+							# rsync to the host (tool): ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh
 							host.quiet_until_timeout = bool(tool) and not _came_back(host, run_stdout_start, run_stderr_start, ssh_log,
 								log_offset if ssh_log else 0)
 							_report(host, 'Timeout!')
@@ -4230,7 +4231,7 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				own = [line for line in log_lines or () if not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line)]
 				host.stderr[:count] = kept + own
 				# mssh's own ssh, scp or rsync ran: where its own lines are, none without its log (a copy has none: its lines are
-				# all ssh's, _ssh_own_lines). ipmitool and ssh-copy-id say nothing of the host's ssh, and leave it None
+				# all ssh's, _ssh_own_lines). ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh: None
 				if tool and not retry_after_login_drop:
 					host.ssh_lines = slice(len(kept), len(kept) + len(own))
 				if not retry_after_login_drop:
@@ -6631,9 +6632,9 @@ def _last_run_stderr(host):
 def _ssh_own_lines(host):
 	'''
 	Where ssh's own lines of the host's last run are in host.stderr, as (start, stop, run_start), run_start where that run's
-	lines begin; None when the run was not mssh's own ssh, scp or rsync (ipmitool, ssh-copy-id) or never started (host.ssh_lines
-	is None). A command's ssh wrote them to a file of mssh's (-E): they follow the command's lines (host.ssh_lines), and are none
-	without that file. scp and rsync run no remote command of the operator's: their stderr is ssh's.
+	lines begin; None when the run was not mssh's own ssh, scp or rsync (ssh-copy-id, ipmitool or redfishtool run here) or never
+	started (host.ssh_lines is None). A command's ssh wrote them to a file of mssh's (-E): they follow the command's lines
+	(host.ssh_lines), and are none without that file. scp and rsync run no remote command of the operator's: their stderr is ssh's.
 	'''
 	if host.ssh_lines is None:
 		return None
@@ -6712,8 +6713,8 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 	Put what the finished hosts' runs show on the unreachable list, and write it: a host found unreachable (_found_unreachable)
 	is listed for unavailable_host_expiry seconds; one that answered (0), or whose run of mssh's own ssh, scp or rsync did not
 	show it unreachable (without ssh's log too, as in 6.55), comes off. Any other run leaves the host's entry as it was: it says
-	nothing of the host's ssh (ssh-copy-id, ipmitool), or never started. unavailableHosts is the run's own: the shared list, or
-	under -a a dict of what this run found, which an entry of an earlier run left as it was does not join.
+	nothing of the host's ssh (ssh-copy-id, ipmitool or redfishtool run here), or never started. unavailableHosts is the run's
+	own: the shared list, or under -a a dict of what this run found, which an entry of an earlier run left as it was does not join.
 	'''
 	global __globalUnavailableHosts
 	availableHosts = set()

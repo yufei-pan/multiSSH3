@@ -92,7 +92,8 @@ def _target(shape):
 	if words[0] == "ssh":
 		target = words[len(words) - len(_remote_command(shape)) - 1]
 	else:
-		target = words[-1].split(":")[0]
+		# a push's destination, a pull's last source, ssh-copy-id's last word
+		target = next((word for word in reversed(words) if ":" in word), words[-1]).split(":")[0]
 	name = target.split("@")[-1]
 	subnet = "172.26.55." if shape.get("client") == "9.2" else "172.20.0."
 	addresses = {"node10": subnet + "10", "node7": subnet + "11", "silent": subnet + "12", "farnr": subnet + "99",
@@ -117,9 +118,10 @@ def _finished(fake_host, client, shape):
 def test_every_client_s_shapes_are_read():
 	# the design check's 45 shapes on every client; its 3 more on 7.4, 8.0 and 10.0 (a jump host that does not answer under ssh's
 	# defaults, a host that stops answering, a jump host with no route); a name with two addresses and its -v run on 7.4, 9.2 and
-	# 10.0; and on 7.4 and 10.0 a host with a login banner and 6 shapes through a failing jump host (5 copies, 1 command).
-	# 7.4 and 10.0: 45 + 3 + 2 + 1 + 6; 8.0: 45 + 3; 9.2: 45 + 2
-	assert {client: len(_shapes(client)) for client in CLIENTS} == {"7.4": 57, "8.0": 48, "9.2": 47, "10.0": 57}
+	# 10.0; and on 7.4 and 10.0 a host with a login banner and 6 shapes through a failing jump host (5 copies, 1 command); on 7.4
+	# a legacy scp pull that sshd turned away before login. 7.4: 45 + 3 + 2 + 1 + 6 + 1; 10.0: 45 + 3 + 2 + 1 + 6; 8.0: 45 + 3;
+	# 9.2: 45 + 2
+	assert {client: len(_shapes(client)) for client in CLIENTS} == {"7.4": 58, "8.0": 48, "9.2": 47, "10.0": 57}
 
 
 @pytest.mark.parametrize("client", ["7.4", "10.0"])
@@ -265,6 +267,25 @@ def test_a_copy_that_ran_is_read_one_that_never_started_is_not(fake_host, monkey
 	monkeypatch.setattr(multiSSH3, "_emo", True)
 	host, argvs = _run(fake_host, monkeypatch, [], command="/tmp/x", files=["f.txt"])
 	assert argvs == [] and host.returncode == 130 and multiSSH3._ssh_own_lines(host) is None
+
+
+@pytest.mark.parametrize("flag, returncode", [("_stopping", -1), ("_emo", 130)], ids=["exiting", "ctrl-c"])
+def test_a_retry_that_never_starts_keeps_nothing_of_the_try_before(fake_host, monkeypatch, tmp_path, flag, returncode):
+	# run_command's scp retry after rsync (or its copy without -X) runs on the same host, which carries the first try's state.
+	# mssh exiting, or a Ctrl C, before the retry starts: it never started, so the host's entry stays (6.55 took it off)
+	host = fake_host("node1", "/tmp/x", files=["f.txt"], ip="10.0.0.7")
+	host.ssh_lines, host.dropped_before_login, host.quiet_until_timeout = slice(0, 2), True, True
+	monkeypatch.setattr(multiSSH3, flag, True)
+
+	stop, _, _ = multiSSH3._execute_command(host, ["/usr/bin/scp", "f.txt", "node1:/tmp/x"], threading.Semaphore(1), 0, 5, tool="scp")
+
+	assert stop is True and host.returncode == returncode
+	assert host.ssh_lines is None and host.dropped_before_login is False and host.quiet_until_timeout is False
+	listed = {"node1": int(multiSSH3.time.time() + 300)}
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", dict(listed))
+	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
+	multiSSH3._update_unreachable_list([host], listed, 300)
+	assert set(listed) == {"node1"}
 
 
 def test_copies_keep_the_slice_where_ssh_s_lines_are(fake_host):
@@ -942,6 +963,17 @@ def test_under_t_a_copy_whose_ssh_warned_of_a_missing_key_is_not_listed(fake_hos
 	assert host.returncode == 124 and multiSSH3._found_unreachable(host) is False
 
 
+@pytest.mark.parametrize("kwargs", [
+	dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"])),
+	dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True)),
+], ids=["rsync", "scp"])
+def test_under_t_a_copy_quiet_until_the_stop_is_listed(fake_host, monkeypatch, kwargs):
+	# nothing came back from rsync or scp before -t stopped it: judged as a quiet command is
+	host, _ = _quiet_run(fake_host, monkeypatch, 1, **kwargs)
+
+	assert host.returncode == 124 and host.quiet_until_timeout is True and multiSSH3._found_unreachable(host) is True
+
+
 def test_under_t_a_shell_host_quiet_until_the_stop_is_not_listed(fake_host, monkeypatch):
 	# ssh-copy-id in a shell host (--copy_id -p): not mssh's own ssh, it says nothing of the host's (6.55 listed it)
 	host, _ = _quiet_run(fake_host, monkeypatch, 1, command="ssh-copy-id node1", host_kwargs=dict(shell=True))
@@ -962,6 +994,28 @@ def test_under_t_a_command_that_is_not_mssh_s_own_ssh_is_not_judged(fake_host, m
 	multiSSH3._execute_command(host, argv, threading.Semaphore(1), 1, 5, tool=None)
 
 	assert host.returncode == 124 and host.quiet_until_timeout is False and multiSSH3._found_unreachable(host) is False
+
+
+@pytest.mark.parametrize("method, command, program", [("ipmitool", "power status", "ipmitool"), ("redfish", "Systems", "redfishtool")])
+def test_run_command_gives_ipmitool_or_redfishtool_run_here_no_ssh_lines(fake_host, monkeypatch, method, command, program):
+	# run_command's tool for them is None: they say nothing of the host's ssh. One that succeeds, so run_command's fallback to
+	# ssh_ipmitool (mssh's own ssh, which has them) does not run after it
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	argvs = []
+
+	def popen(argv, **kwargs):
+		argvs.append([str(word) for word in argv])
+		return FakeSsh(argv, stdout=b"ok\n")
+
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
+	host = fake_host("node1", command, ipmi=True, ip="10.0.0.7")
+	host.interactive_stdin = False
+
+	multiSSH3.run_command(host, threading.Semaphore(1), 5,
+		ipmi_definitions_list=[dict(multiSSH3.get_default_ipmi_definition(), ipmi_method=method)])
+
+	assert len(argvs) == 1 and argvs[0][-1].startswith(program + " ") and host.returncode == 0
+	assert host.ssh_lines is None
 
 
 def test_a_command_exiting_124_by_itself_is_not_listed(fake_host, monkeypatch):

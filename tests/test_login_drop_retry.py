@@ -454,8 +454,8 @@ def test_scp_dropped_before_login_is_tried_again(monkeypatch, scp_line):
 
 def test_legacy_scp_pulling_two_sources_with_a_missing_key_is_tried_again(monkeypatch):
 	# OpenSSH 7.4's scp (and scp -O) runs one ssh per remote source: with -k naming a missing key, each warns, the second after the
-	# first source's drop (as 7.4 printed it, both turned away before login: a pull prints no "lost connection", a push does).
-	# Every such warning of a copy's is ssh's
+	# first source's drop (as 7.4 printed it, both turned away before login: a pull prints no "lost connection", a push does; the
+	# pull is the last shape in tests/data/ssh_own_lines/openssh-7.4.txt). Every such warning of a copy's is ssh's
 	warning = b"Warning: Identity file /nonexistent/k not accessible: No such file or directory.\n"
 	stderr = (warning + b"ssh_exchange_identification: read: Connection reset by peer\r\n") * 2
 	host, argvs, _ = run(monkeypatch, [(b"", stderr, 1), OK], ssh_config=DIRECT_CONFIG, command="/dest/", files=["/src/a", "/src/b"],

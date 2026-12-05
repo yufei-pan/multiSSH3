@@ -1050,7 +1050,7 @@ def _not_started(host):
 		["/usr/bin/ssh-copy-id: ERROR: ssh: connect to host mock-a port 22: Connection timed out"]), True),
 	# one that succeeded shows the host answered
 	(lambda fake_host: finish_run(fake_host("mock-a", "ssh-copy-id mock-a", shell=True), 0), False),
-	# a failed ipmitool run says nothing of the host's ssh
+	# a failed ipmitool run here says nothing of the host's ssh (-im ssh_ipmitool is mssh's own ssh, judged as a command)
 	(lambda fake_host: finish_run(fake_host("mock-a", "power status", ipmi=True), 1,
 		["Error: Unable to establish IPMI v2 / RMCP+ session"]), True),
 	# an ssh without its log (-y, or no file could be made): its lines are not read apart from the command's, but mssh's own ssh
@@ -1092,7 +1092,7 @@ def test_ssh_connect_error_splits_only_ssh_own_line():
 
 def test_under_a_an_entry_a_command_left_as_it_was_does_not_skip_the_host_in_the_next(monkeypatch, tmp_path):
 	# -a tries the hosts earlier runs listed. A run that leaves mock-a's entry as it was (one that says nothing of the host's ssh: a
-	# failed ipmitool or ssh-copy-id run) is no find of this run: the next command tries mock-a too, and its failure counts
+	# failed ipmitool run here or ssh-copy-id run) is no find of this run: the next command tries mock-a too, and its failure counts
 	path = _cache_unreachable(monkeypatch, tmp_path, "mock-a")
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname)
 	ran = []
