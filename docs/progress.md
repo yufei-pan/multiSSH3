@@ -9,7 +9,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 ## Open work
 
 ### mssh 6.56 (released 2026-12-05; Closed below)
-- **6.56's push, GitHub release, main's CI and full gate.** State: released to PyPI (tag v6.56, the merge cfdd601; wheel 31ec501d and sdist c101b0a4 match the build); pushed on chief's OK (C443, 2026-12-05; the leak check: IPv4 test addresses in tests and the plan only); GitHub release v6.56; main's CI running (run 47498486574); the full gate M656g running on v6.56 (every CI Python in Docker, the centos7 job, EL7 on Python 3.11, the Mac on 3.9.6 and 3.11, and real runs with the real ssh client) before cas-toolbox pins it. From: the release flow; the Monday roll-up's gate (cas/CLAUDE.md).
+- **6.56's push, GitHub release, main's CI and full gate.** State: released to PyPI (tag v6.56, the merge cfdd601; wheel 31ec501d and sdist c101b0a4 match the build); pushed on chief's OK (C443, 2026-12-05; the leak check: IPv4 test addresses in tests and the plan only); GitHub release v6.56; main's CI green in all six jobs (run 47498486574, 2026-12-05); the full gate M656g running on v6.56 (every CI Python in Docker, the centos7 job, EL7 on Python 3.11, the Mac on 3.9.6 and 3.11, and real runs with the real ssh client) before cas-toolbox pins it. From: the release flow; the Monday roll-up's gate (cas/CLAUDE.md).
 
 ### mssh 6.57 (started 2026-12-05, after 6.56's release)
 - **Plan and build of 6.57.** The plan p657 is written (2026-12-05, feat/657 4e6dee0, docs/progress/mssh-657-plan.md) and covers every row below:
