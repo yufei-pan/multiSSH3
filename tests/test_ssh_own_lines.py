@@ -977,7 +977,7 @@ def test_under_t_a_copy_quiet_until_the_stop_is_listed(fake_host, monkeypatch, k
 
 
 def test_under_t_a_shell_host_quiet_until_the_stop_is_not_listed(fake_host, monkeypatch):
-	# ssh-copy-id in a shell host (--copy_id -p): not mssh's own ssh, it says nothing of the host's (6.55 listed it)
+	# ssh-copy-id in a shell host (--copy_id -p): not mssh's own ssh, it says nothing of the host's (6.55 listed such a quiet run; the real ssh-copy-id writes a line before it connects)
 	host, _ = _quiet_run(fake_host, monkeypatch, 1, command="ssh-copy-id node1", host_kwargs=dict(shell=True))
 
 	assert host.returncode == 124 and host.quiet_until_timeout is False and multiSSH3._found_unreachable(host) is False

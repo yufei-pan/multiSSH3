@@ -211,8 +211,9 @@ missing file), for commands and copies; a command that printed part of a line is
 by `-t` lists nothing (read from the code, not run: 6.55 lists a quiet ipmitool run under the node's name, and the next ssh run
 skips the node).
 
-> Not so for IPMI: 6.55 never listed an `--ipmi` run stopped by `-t` either (the end of the definitions gives 1); only
-> `--copy_id` changed. The `-i` warning half is superseded (the note under item 4's heading).
+> Not so for IPMI: 6.55 never listed an `--ipmi` run stopped by `-t` either (the end of the definitions gives 1),
+> nor a real `--copy_id -p` run (ssh-copy-id writes a line before it connects, and 6.55 listed only a run whose stderr began
+> with `Timeout!`): with the real tools, nothing changed here. The `-i` warning half is superseded (the note under item 4's heading).
 
 ## Item 6: take it. `-t` looks at the log's size each turn
 The clock maps the log's mtime (wall clock) onto `time.monotonic()` once per threshold. A step of the wall clock inside a try
@@ -336,6 +337,7 @@ for host in hosts:
   > as a command does; one whose rsync ran before a retry that never started takes it off, as in 6.55.
 - `--copy_id` without `-p` never reaches `processRunOnHosts` (it runs through `os.system`): the list stays, as before. Hosts
   listed are still tried by `--copy_id` (they are built outside `new_host`), as before.
+  > As built, a typed `--copy_id` (without `-p`) that succeeds takes the host off too, as the README says.
 
 ## Item 2: the list on the wall clock, in a file of its own name
 
@@ -513,7 +515,7 @@ and `v311` on Python 3.11, `pytest<9`, `TMPDIR` and `XDG_RUNTIME_DIR` under the 
 
 ## Docs
 > The README as built supersedes this draft where they differ: a failed ipmitool or `ssh_ipmitool` run still takes the host off,
-> only `--copy_id` changed under `-t`, and the `-i` warning half went with change C.
+> nothing changed under `-t` for IPMI and real `--copy_id` runs, and the `-i` warning half went with change C.
 
 - README, "Upgrading to 6.56 from 6.55" (above 1397), guarantees only:
   - Change: the unreachable list is `unavailable_hosts.v2.csv`, its times on the wall clock; it carries over between runs on

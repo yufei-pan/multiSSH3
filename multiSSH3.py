@@ -4068,8 +4068,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				_note(host, shown)
 				# this try's lines, to tell whether the server dropped the connection before login
 				run_stdout_start, run_stderr_start = len(host.stdout), len(host.stderr)
-				# reset here, not before the returns above: a retry that never starts (scp after rsync) keeps the try before's
-				# state, so a host whose rsync reached it still comes off the unreachable list
+				# reset here, not before the returns above: a retry that mssh's exit or a Ctrl C stops before it starts (scp after
+				# rsync) keeps the try before's state, so a host whose rsync reached it still comes off the unreachable list
 				host.dropped_before_login = False
 				host.ssh_lines = None
 				host.quiet_until_timeout = False
