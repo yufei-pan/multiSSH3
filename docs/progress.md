@@ -148,15 +148,24 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 
   U242 answered 2026-12-05 at 19:57 PST, the user's answer (Questions): option (b). 6.57 no longer waits on the user.
 
-  The build of (b) (t657b, Opus) is running (brief: scratchpad t657b/brief.md): part 2 out, the quiet state at T and E, texts, tests, and real runs on both stacks against v6.56.
+  The build of (b) (t657b, 2026-12-05, feat/657 abc5612, 9a83d01 and 4f57d1d): part 2 out, the quiet state at T and E, texts, tests.
+  - `_ssh_timeout_options`, `_copy_id_command` and `_build_command` are byte-identical to v6.56 again (checked by the main session).
+  - CI's command passed at first runs: 3.14 6939, 3.11 6927, the 3.6 job 4399, with no RERUN line.
+  - Real runs on both stacks, head against v6.56: every row of the question's table is 6.56's. Where ssh's log was 6.56's only answer, a command's down host is now listed (`-ea -v`; a config warning on OpenSSH 10.0).
+  - Two rows worse than 6.56, both from ssh's `Warning: Permanently added` notice, which mssh's default `UserKnownHostsFile=/dev/null` makes ssh print on every connection. A copy's ssh and a ProxyJump child write it to stderr, and the build counted it as an answer. An rsync push whose login hangs, under `-t 5`, gives 1 / 1, not listed (6.56: 1 / 0, listed): the table's hung-login row for a copy. `-J` to a down host whose jump child prints the notice gives 1 / 1 (6.56: 1 / 0).
+  - Main session's call (a reading of the user's answer, against the option's wording "any byte", "no text rules"): under `-t`, a stderr line that mssh hides from its output (`ERROR_MESSAGES_TO_IGNORE`) is not an answer, as in 6.56. ssh's own log still does not count. Why: the user picked "Keep 6.56's results", and this is mssh's one existing list of lines that are not the host's output. Undo: "any byte counts under -t".
+  - Its other Calls to confirm, for the re-review:
+    - the proposed entry retitled for stderr warnings before ssh connects;
+    - Upgrading says what was measured;
+    - the lessons entry kept;
+    - README's runtime-directory bullet gets 6.56's sentence back;
+    - two tests back to 6.56's form.
 
-  Next: t657b; then a re-review of f657g, f657h and t657b together (brief drafted: scratchpad rr657g); the two questions for chief (Questions) written into the texts; CI, the notes, the merge and the release.
+  Fix round 9 (f657i, Opus, running; brief scratchpad f657i/brief.md): the call above, with tests, texts, and real runs on both stacks against v6.56. At the same time the re-review rr657g (Opus, with six second opinions) reads fix rounds 7 and 8 and t657b at 4f57d1d, in a read-only worktree, and judges the call.
+
+  Next: f657i and rr657g; triage and a fix round if needed; the two questions for chief (Questions) written into the texts; CI, the notes, the merge and the release.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
-- **Under `-t`, a host that sent nothing back before `-t` is listed, read as plain state (option (b)): no text rules, and ssh's connect timeout as it is** (the plan's part 3 (b); part 2 taken back out). The user's answer of 2026-12-05, 19:57 PST (Questions): "Keep 6.56's results (Recommended)". It keeps their `--help` note of 2024, "Timedout Hosts are considered unreachable". State: to build on feat/657 after fix round 8 (f657h):
-  - part 2 out: the clamp in `_ssh_timeout_options`, its timeout plumbing, its tests and texts, and the copy_id entry's narrowing;
-  - at T and E in `_execute_command`, the quiet state of the plan's (b);
-  - the `-t`, `-x` and `-a` help and README as (b) says;
-  - the known limitation for a quiet command (the user's pick), and the missing-`-i` entry once its question is answered (Questions).
+- **Under `-t`, a host that sent nothing back before `-t` is listed, read as plain state (option (b)): no text rules, and ssh's connect timeout as it is** (the plan's part 3 (b); part 2 taken back out). The user's answer of 2026-12-05, 19:57 PST (Questions): "Keep 6.56's results (Recommended)". It keeps their `--help` note of 2024, "Timedout Hosts are considered unreachable". State: built (t657b, feat/657 abc5612 to 4f57d1d; the 6.57 row above): part 2 out, the quiet state at T and E, the help and README, the known limitation for a quiet command, and the stderr-warning entry proposed (Questions). Fix round 9 (f657i) is running: the notices mssh hides are not an answer, as in 6.56.
 
   History, R1 as first answered: mssh gives ssh a ConnectTimeout just under `-t`, and `-t` itself lists nothing (the silence rule and every text rule under it go). The user's answer of 2026-12-05 (Questions): "we can let ssh decide if that will not cause harmful regression". It reversed their `--help` note of 2024. State then: in the plan (p657). The design check dc657b and the plan checked each cost below, with real OpenSSH 10.0 and 7.4:
   - under R1 as answered, costs 1 to 3 each turn a rerun's exit code from 0 to 1 for their case;
@@ -281,6 +290,7 @@ The user's rulings on how the cas repos are worked, one line each; a line change
 - **6.57: does option (b)'s second cost need its own approval as a known limitation? Under `-t`, a down host whose ssh prints a warning on stderr while reading its options or config (a missing `-i` file, for one) is not listed.** (Written 2026-12-05 about 20:00 PST by the main session. Chief may decide it, as it decided C444. Only that entry's text waits on it; the build of (b) goes on.)
   - What the operator sees, as in 6.55 and 6.56: under `-t` shorter than ssh's connect timeout (30 s by default), such a host is waited out for `-t` and counted on every run. ssh's warning is a byte on the command's stderr, and under (b) any byte counts as an answer. With `-t` over 30 s, ssh's own connect line lists it.
   - Why ask: the question U242 listed this as (b)'s second cost ("each becoming a known limitation with your answer"), but chief's relay of the option's text as the user saw it names only the first (a quiet command listed). The 6.57 deferral entry said it would close with part 2's shorter connect timeout, and (b) takes part 2 back out.
+  - Measured by the build (t657b, both stacks): the missing `-i` warning gives 1 / 1, not listed, as in 6.56. A copy's config warning (OpenSSH 10.0 only; 7.4 prints none for those options) does the same, also as in 6.56. A command's config warning goes to ssh's log, and its down host is now listed. The entry is in docs/limitations.md on feat/657 with the kind "open: proposed", titled "Under `-t`, a warning ssh prints on stderr before it connects keeps a down host off the unreachable list". Fix round 9 takes the jump host's notice out of it.
   - Why not fix: telling ssh's warning from the remote command's first output means reading text, the rules (b) removes. Part 2 would close it, at the cost the user declined with (b) (a working host whose sshd greets late is listed).
   - Revisit when: an operator under `-t` with such a warning minds the wait.
   - Did you ask for it: no (6.55's and 6.56's reviews).
