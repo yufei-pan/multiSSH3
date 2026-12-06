@@ -286,8 +286,8 @@ def test_rsync_that_is_on_the_host_is_retried_with_scp_whatever_extraargs_holds(
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_scp_standing_in_after_rsync_s_ssh_failed_gets_the_port_of_a_bundle(fake_host, monkeypatch, gather):
 	# -ea '-vp 2222': rsync's ssh gets the bundle, and scp the same port as its own -P. Read as scp's -v -p, 2222 was a source:
-	# OpenSSH 7.4's scp connected to port 22, 10.0's failed on stat local "2222", and a host up on 2222 that missed one connect
-	# was listed, so later runs skipped it with exit 0
+	# scp connected to port 22 (OpenSSH 10.0's failed a push on stat local "2222" first), and where port 22 did not answer, a
+	# host up on 2222 that missed one connect was listed, so later runs skipped it with exit 0
 	extraargs = "-o ConnectTimeout=3 -vp 2222"
 	failed = FakeProc(stderr=BANNER_TIMEOUT + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n",
 		returncode=255)
