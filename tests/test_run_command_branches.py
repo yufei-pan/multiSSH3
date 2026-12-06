@@ -499,7 +499,8 @@ MSSH_SSH_OPTIONS = ["ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile
 	("-F /home/u/ssh_config", ["-F", "/home/u/ssh_config"], []),
 	("-l root", ["-l", "root"], []),
 	("-c aes128-ctr", ["-c", "aes128-ctr"], []),
-	# every other letter of ssh's that takes a value; rsync has most of them as its own (-O check: --omit-dir-times and a file)
+	# every other letter of ssh's that takes a value: rsync has most of them as options of its own, and would read -O check as
+	# --omit-dir-times and a file to copy named check
 	("-b 10.0.0.1", ["-b", "10.0.0.1"], []),
 	("-D 1080", ["-D", "1080"], []),
 	("-E /tmp/ssh.log", ["-E", "/tmp/ssh.log"], []),
