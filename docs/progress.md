@@ -138,15 +138,19 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 
   U243 decided 2026-12-05 about 17:26 PST, chief's decision C463 (not the user's words): option (2). The no-scp rule after rsync's connect failure comes out, and a copy keeps 6.56's scp retry everywhere. The double connect wait becomes a known limitation (Questions). `-4`/`-6` keep reaching rsync's ssh. The plan's part 4 says so (27ac68c).
 
-  Fix round 8 (f657h, Opus) is running on C463 (brief: scratchpad f657h/brief.md):
-  - the clause back to 6.56's, with its tests and a `-P 2223` test;
-  - the known limitation's entry;
-  - README :457, :636 and :1405, the no-log entry's sentences (fix round 7's "its copy waits once" among them), and the lessons entry renamed for `-4`/`-6`;
-  - real runs on both stacks.
+  Fix round 8 (f657h, 2026-12-05, feat/657 70d3eba and b59e973): C463 built.
+  - The scp retry's check is 6.56's again (`if not reason: return`); only comments and docstrings changed besides (checked by the main session).
+  - Tests: 11 changed tests fail on 27ac68c's module at the scp assertion. A new test: rsync's line names host 2223, scp returns 0, and the host comes off the list.
+  - Texts: the known limitation "A file copy to a host that does not answer waits out the connect timeout twice", approved by C463; README :457, :636 and :1405; the no-log entry; the lessons entry renamed "on a copy, -4 and -6 in -ea go to rsync's ssh", with a new lesson; nothing added to the shared LESSONS.md.
+  - Real runs, head against v6.56, on both stacks, the same in each: a down host waited out twice (6.1 s with a 3 s timeout), listed, and skipped by run 2 with exit 0. `-ea '-P 2223'` to a host without rsync on EL7: 3 of 3 copied on both runs, not listed. `-ea -4` to a down dual-stack name: listed on run 1. The one difference: `-4` reaches rsync's ssh.
+  - CI's command passed at first runs: 3.14 6934, 3.11 6922, the 3.6 job 4394, with no RERUN line.
+  - Its Calls to confirm: 6.56's deferral entry also named a copy whose host stops answering midway, waited out twice where rsync exits 255. C463 names only the connect wait, so it is left out of the new entry: a question for chief (Questions). README :457 brings back 6.56's clause on rsync's exit 12 for a copy scp cannot make as rsync would.
 
   U242 answered 2026-12-05 at 19:57 PST, the user's answer (Questions): option (b). 6.57 no longer waits on the user.
 
-  Next: f657h; then the build of (b) (the `-t` row below), with part 2 taken back out; then a re-review of f657g, f657h and the build together; CI, the notes, the merge and the release.
+  The build of (b) (t657b, Opus) is running (brief: scratchpad t657b/brief.md): part 2 out, the quiet state at T and E, texts, tests, and real runs on both stacks against v6.56.
+
+  Next: t657b; then a re-review of f657g, f657h and t657b together (brief drafted: scratchpad rr657g); the two questions for chief (Questions) written into the texts; CI, the notes, the merge and the release.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
 - **Under `-t`, a host that sent nothing back before `-t` is listed, read as plain state (option (b)): no text rules, and ssh's connect timeout as it is** (the plan's part 3 (b); part 2 taken back out). The user's answer of 2026-12-05, 19:57 PST (Questions): "Keep 6.56's results (Recommended)". It keeps their `--help` note of 2024, "Timedout Hosts are considered unreachable". State: to build on feat/657 after fix round 8 (f657h):
   - part 2 out: the clamp in `_ssh_timeout_options`, its timeout plumbing, its tests and texts, and the copy_id entry's narrowing;
@@ -265,6 +269,15 @@ The user's rulings on how the cas repos are worked, one line each; a line change
   - Your words it touches:
     - the release gate (2026-11-09), "releasing a new version gate is only if it does not make an existing issue worse": option 1 makes both cases above worse than 6.56;
     - 2026-12-01, "return code shall not be tallied if the node is already in unreachable list": with option 1, those working hosts' later runs count 0 with nothing done.
+- **6.57: widen C463's entry to a copy whose host stops answering midway?** (Written 2026-12-05 about 20:55 PST by the main session, from fix round 8's Calls to confirm. Chief may decide it, as it decided C463. Only that entry's text waits on it.)
+  - What the operator sees, as in 6.56: a copy whose host stops answering partway through waits out ssh's keepalives (`ServerAliveInterval` times `ServerAliveCountMax`). Where rsync then exits 255 (rsync 3.5.0 did in the plan's runs; EL7's 3.1.2 exits 10 or 12, not retried), mssh tries scp, whose ssh waits out its connect timeout too if the host stays down. The host is then listed, and later runs skip it.
+  - Why not fix: the design check dc657c measured the clause that skipped scp after ssh's keepalive line. The wait only moved to the next run, and the clause lost the copy 6.56 finished for a host that stalled and answered again. It was taken out in fix round 3 (the main session's call on the check's answer). 6.56's deferral entry named this case beside the connect wait, and C463's text names only the connect wait.
+  - Revisit when: as C463's entry.
+  - Did you ask for it: no.
+  - Options:
+    - **widen C463's entry to it (recommended: the same cause and the same cost, time on the run that lists the host, and 6.56 does the same);**
+    - leave it an open finding (a deferral with no plan to fix it).
+  - Your words it touches: none (C463 is chief's decision).
 - **6.57: does option (b)'s second cost need its own approval as a known limitation? Under `-t`, a down host whose ssh prints a warning on stderr while reading its options or config (a missing `-i` file, for one) is not listed.** (Written 2026-12-05 about 20:00 PST by the main session. Chief may decide it, as it decided C444. Only that entry's text waits on it; the build of (b) goes on.)
   - What the operator sees, as in 6.55 and 6.56: under `-t` shorter than ssh's connect timeout (30 s by default), such a host is waited out for `-t` and counted on every run. ssh's warning is a byte on the command's stderr, and under (b) any byte counts as an answer. With `-t` over 30 s, ssh's own connect line lists it.
   - Why ask: the question U242 listed this as (b)'s second cost ("each becoming a known limitation with your answer"), but chief's relay of the option's text as the user saw it names only the first (a quiet command listed). The 6.57 deferral entry said it would close with part 2's shorter connect timeout, and (b) takes part 2 back out.
