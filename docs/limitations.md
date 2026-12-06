@@ -315,7 +315,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   6.57. Written `-vp 2222` or `-p 2222`, the port reaches rsync's ssh and scp.
 - Why: every review round of 6.58 found a gap in one of mssh's readers of `-ea` after a fix to another, so 6.58 patches none
   of them further. A design check for 6.59 found that one reading of `-ea` by ssh's own option grammar can give every route its
-  words (rsync's ssh, rsync, scp, ssh-copy-id); built in 6.59, it fixes this entry and the two below.
+  words (rsync's ssh, rsync, scp, ssh-copy-id); built in 6.59, it fixes this entry and the three below.
 - Revisit when: 6.59 (one reading of `-ea` for every route).
 
 ### `--copy_id` leaves out ssh's `-p`, `-J` and `-o` written behind ssh's flags (`-vp 2222`)
@@ -343,9 +343,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### On a copy, scp's `-P PORT` in `-ea` is not the port for rsync's ssh
 - Kind: deferred (6.59)
 - What the operator sees: on a copy, `-ea '-P 2222'` (scp's spelling of the port) goes to rsync's ssh, which does not read it as
-  the port: OpenSSH 7.4 takes 2222 for the host name and waits out its connect timeout, and 10.0 connects to port 22. The copy is
-  then made by scp standing in, which reads `-P` as its port. Where that connect misses once, a working host is listed, and the
-  next run skips it with exit 0 (measured on OpenSSH 7.4 and 10.0). As in 6.57. Written `-p 2222`, the port reaches every route.
+  the port: OpenSSH 7.4 takes 2222 for the host name and waits out its connect timeout, and 10.0 connects to port 22, where
+  rsync copies if that port takes the login (perhaps to another machine than the one on 2222). Where rsync's ssh fails, scp
+  stands in and reads `-P` as its port; where that connect misses once, a working host is listed, and the next run skips it with
+  exit 0 (measured on OpenSSH 7.4 and 10.0). As in 6.57. Written `-p 2222`, the port reaches every route.
 - Why: as for [the attached port](#on-a-copy-sshs-port-attached-behind-its-flags--vp2222-reaches-neither-rsyncs-ssh-nor-scp):
   6.59's one reading of `-ea` makes `-P PORT` the port on every route of a copy (a lone `-P` stays rsync's `--partial
   --progress`).
