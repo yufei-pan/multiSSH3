@@ -222,8 +222,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   on the unreachable list when ssh warned while reading its options or config: `Warning: Identity file ... not accessible` for a
   missing `-i` file (`-k`, `-ea '-i ...'`), on stderr, or `FILE line N: Unsupported option "..."` (OpenSSH 10.0 on
   `RSAAuthentication` or `CompressionLevel`, which 7.4 still takes), in ssh's log for a command and on stderr for a copy. The same
-  goes for ssh's debug lines (`-ea -v` on a command, or `LogLevel DEBUG` in the ssh config), which ssh writes before the connect
-  fails (measured with `-ea -v` on OpenSSH 7.4 and 10.0). Each run waits it out until `-t` stops it, and counts it, as in
+  goes for ssh's debug lines (`-ea -v` on a command or an `--scp` copy, or `LogLevel DEBUG` in the ssh config), which ssh writes
+  before the connect fails (measured with `-ea -v` on a command, on OpenSSH 7.4 and 10.0). Each run waits it out until `-t` stops it, and counts it, as in
   6.56 (and in 6.55 for the `-i` warning). With `-t` longer than ssh's own timeouts, ssh's line lists it.
 - Why: under `-t` a line ssh wrote before the stop is an answer unless mssh hides it from its output (`ERROR_MESSAGES_TO_IGNORE`),
   as in 6.56; telling these lines from the host's first answer means rules on ssh's text. A connect timeout shorter than `-t`
