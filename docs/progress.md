@@ -210,7 +210,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 
   Chief's decision C491 (05:22 PST, Questions): the ipmitool case widens C479's entry; written in a820987 and the notes.
 
-  The last short re-read rr657j (launched 2026-12-06 about 05:24 PST at 408e065, told of a820987): the edits since b0c72d2 and the notes, a real run of the ipmitool case on HEAD, v6.56 and v6.55, and the changed tests on 3.11 and 3.14.
+  The last short re-read rr657j (launched 2026-12-06 about 05:21 PST at 408e065, told of a820987): the edits since b0c72d2 and the notes, a real run of the ipmitool case on HEAD, v6.56 and v6.55, and the changed tests on 3.11 and 3.14.
 
   Next: rr657j's report; CI, the merge and the release.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
