@@ -9,7 +9,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 ## Open work
 
 ### mssh 6.57's full gate (for the Monday roll-up pin, 2026-12-07)
-- **6.57 passes the full gate before cas-toolbox pins it** (cas/CLAUDE.md, the roll-up rule): every Python in CI and the 3.6 job, serial, in Docker; the centos7 shell job; EL7 on Python 3.11; the Mac; main's last CI run green. State: not started; runs after the release push and main's CI. From: the standing decision on tests (2026-11-12) and chief's words of 2026-12-06: "Monday's roll-up takes 6.57 only if it is released and gated in time".
+- **6.57 passes the full gate before cas-toolbox pins it** (cas/CLAUDE.md, the roll-up rule): every Python in CI and the 3.6 job, serial, in Docker; the centos7 shell job; EL7 on Python 3.11; the Mac; main's last CI run green. State: running (M657, launched 2026-12-06 about 05:41 PST at v6.57, brief scratchpad gate50/brief-m657.md); main's CI run 47656546553 on 2570f6c watched. From: the standing decision on tests (2026-11-12) and chief's words of 2026-12-06: "Monday's roll-up takes 6.57 only if it is released and gated in time".
 
 ### mssh 6.58 (design started 2026-12-05; the build b658 started 2026-12-06 about 05:09 PST on feat/658 from 6.57's code at b0c72d2, brief scratchpad b658/brief.md: the four rows below; 6.57's last docs are merged in as they land)
 - **Design check dc658 of the two 6.58 deferrals** (2026-12-05, on feat/657 584d482): done (scratchpad dc658/handback.md). Measured on EL7's OpenSSH 7.4 with rsync 3.1.2 and on OpenSSH 10.0 with rsync 3.5.0. Its 6.57 finding is in the 6.57 row. From: the deferral rule (2026-11-05), and CLAUDE.md's "go on with work that doesn't wait on it".
@@ -275,7 +275,7 @@ The user's rulings on how the cas repos are worked, one line each; a line change
 - None else now. Decided 2026-11-15, a chief's decision (not the user's words): draft the ble.sh report on bash 4.2's lost SIGCHLD in `conditional-sync`; posting it stays the user's word, so the draft comes here as a question when it exists.
 
 ## Closed
-- 6.57 (tag v6.57, the merge of feat/657 45c6524, released 2026-12-06): each try's verdict for the unreachable list set where the try ends; `--copy_id` skips a listed host; an `ssh_ipmitool` try that cannot connect lists its host; `-4` and `-6` in `-ea` reach rsync's ssh on a copy; under `-t`, 6.56's results through 6.56's reading, but for the `--ipmi` chain below. The rows' history, every round: docs/progress/mssh-657-log.md.
+- 6.57 (tag v6.57, the merge of feat/657 45c6524, released 2026-12-06 to PyPI; main, the tag and the GitHub release pushed with chief's OK, C498): each try's verdict for the unreachable list set where the try ends; `--copy_id` skips a listed host; an `ssh_ipmitool` try that cannot connect lists its host; `-4` and `-6` in `-ea` reach rsync's ssh on a copy; under `-t`, 6.56's results through 6.56's reading, but for the `--ipmi` chain below. The rows' history, every round: docs/progress/mssh-657-log.md.
 - 6.57: part B's route (one verdict per try, kept), released in 6.57.
 - 6.57: under `-t`, a host that sent nothing back before `-t` is listed, read as 6.56 read it (the user's answer of 2026-12-05, "Keep 6.56's results (Recommended)"); R1's shorter connect timeout built and taken back out.
 - 6.57: under `-t`, a warning ssh gives while it reads its config or options keeps a down host off the list: a known limitation (chief's decision C480), widened to ssh's debug lines (C483).
