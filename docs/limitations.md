@@ -279,8 +279,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   options, as macOS's rsync 2.6.9 does) or whose ssh failed (rsync's 255) is tried again with scp, which gets `-ea` as written,
   words for rsync included, as in 6.57. scp refuses rsync's long options (`--delete`, `--dry-run`, `--exclude=...`): the copy
   fails with scp's usage text (exit 1), and a host that does not answer is then not put on the unreachable list, so each run
-  waits it out. scp reads `-C`, `-q` and `-v` as its own: `-C` copies the files rsync's `--cvs-exclude` leaves out, with exit 0.
-  On a host without rsync, such words keep scp from standing in (README, `-f`).
+  waits it out. scp reads `-C`, `-q` and `-v` as its own: `-C` copies the files rsync's `--cvs-exclude` leaves out, with exit 0,
+  and with `-q` scp's ssh says nothing, so a host that does not answer is not listed either. On a host without rsync, such words
+  keep scp from standing in (README, `-f`).
 - Why: keeping scp away for these reasons too fails copies scp makes (an old rsync that turned down mssh's options, with a lone
   `-q` or `-v` in `-ea`; rsync's own refusal of an ssh value attached to its option, `-iKEY`) and, after rsync's ssh failed,
   lists a working host that missed one connect, which later runs skip with exit 0 and nothing copied (both seen in 6.58's first
