@@ -223,8 +223,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   on the unreachable list when ssh warned while reading its options or config: `Warning: Identity file ... not accessible` for a
   missing `-i` file (`-k`, `-ea '-i ...'`), on stderr, or `FILE line N: Unsupported option "..."` (OpenSSH 10.0 on
   `RSAAuthentication` or `CompressionLevel`, which 7.4 still takes), in ssh's log for a command and on stderr for a copy. The same
-  goes for ssh's debug lines (`-ea -v` on a command, or `LogLevel DEBUG` in the ssh config), which ssh writes before the connect
-  fails (measured with `-ea -v` on OpenSSH 7.4 and 10.0). Each run waits it out until `-t` stops it, and counts it, as in
+  goes for ssh's debug lines (`-ea -v` on a command or an `--scp` copy, or `LogLevel DEBUG` in the ssh config), which ssh writes
+  before the connect fails (measured with `-ea -v` on a command, on OpenSSH 7.4 and 10.0). Each run waits it out until `-t` stops it, and counts it, as in
   6.56 (and in 6.55 for the `-i` warning). With `-t` longer than ssh's own timeouts, ssh's line lists it.
 - Why: under `-t` a line ssh wrote before the stop is an answer unless mssh hides it from its output (`ERROR_MESSAGES_TO_IGNORE`),
   as in 6.56; telling these lines from the host's first answer means rules on ssh's text. A connect timeout shorter than `-t`
@@ -240,14 +240,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   through its own ssh (`ssh_ipmitool`; also `-im ssh_ipmitool`, or no ipmitool here). If `node1` does not answer and `-t`
   (shorter than ssh's 30 s connect timeout) stops that ssh before anything came back, `node1` is not listed (one a command listed
   comes off), and each such run waits it out and counts it, as in 6.55 and 6.56; README says so under `-x, --skip_unreachable`.
-  Where a redfishtool definition follows that try and fails, a listed `node1` comes off too, as in 6.55; 6.56 kept it listed. A
-  command without `--ipmi` lists it, and so does an `ssh_ipmitool` try whose ssh says it could not connect.
+  Where a later definition run here (ipmitool or redfishtool) follows that try and fails, a listed `node1` comes off too, as in
+  6.55. 6.56 kept it listed after a failed redfishtool, and after a failed ipmitool only where mssh skipped that ipmitool's own
+  ssh retry as a repeat of the first try (`admin@node1` with the definition's user `admin`); where the retry ran, it was the
+  last try, quiet too, and 6.56 took the host off as well. A command without `--ipmi` lists it, and so does an `ssh_ipmitool`
+  try whose ssh says it could not connect.
 - Why: ipmitool on the host can stay quiet past `-t` when its BMC is wedged; listing would make every later command skip a node
   whose ssh works.
 - Revisit when: an operator's `--ipmi` runs under `-t` keep waiting on down hosts.
 - Approved: 2026-12-05, chief's decision C479
 - Widened: 2026-12-06, the user's answer "yeah kl": a quiet `ssh_ipmitool` try followed by a failed redfishtool definition takes a
   listed host off (6.56 kept it).
+- Widened: 2026-12-06, chief's decision C491: the same with a failed ipmitool definition run here in redfishtool's place (6.56
+  kept the host listed only where mssh skipped that ipmitool's ssh retry as a repeat of the first try).
 
 ### On a copy, a lone flag in `-ea` is rsync's, and scp reads `-l` and `-S` as its own
 - Kind: known limitation

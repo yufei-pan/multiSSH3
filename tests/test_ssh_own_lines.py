@@ -905,8 +905,8 @@ def _comes_off(monkeypatch, tmp_path, host):
 	# logged as ssh is stopped
 	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n", True),
 ], ids=["nothing", "ignored-notice", "config-warning", "-v", "verbose", "after-login", "after-the-timeout"])
-def test_under_t_a_line_ssh_logged_before_the_stop_but_a_hidden_notice_is_an_answer(fake_host, monkeypatch, tmp_path, before, after,
-	listed):
+def test_under_t_a_line_ssh_logged_before_the_stop_other_than_a_hidden_notice_is_an_answer(fake_host, monkeypatch, tmp_path, before,
+	after, listed):
 	# as in 6.56, which counted ssh's log as 6.54 counted ssh's lines on stderr: a line ssh logged since the try started and before
 	# the stop, other than the notices mssh hides, is an answer. ssh's lines are shown after mssh's Timeout! lines
 	host = _timed_out(fake_host, monkeypatch, before=before, after=after)
