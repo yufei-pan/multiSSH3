@@ -167,7 +167,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`~/.ssh/config`, `/etc/ssh/ssh_config`), which leave mssh's log empty; a host whose log file mssh cannot make: too many open files, a full
   filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped it first, so each run waits
   it out, as in 6.55. A file copy to such a host with `LogLevel` `QUIET` or `FATAL`, in `-ea` or in your ssh config,
-  waits out the connect timeout twice on every run, rsync's and then scp's. A key copy with no command (`--copy_id` alone) never puts a down
+  waits out the connect timeout twice on every run, rsync's and then scp's. `FATAL` hides ssh's connect line, but OpenSSH 7.4
+  still prints its banner timeout: there a host whose sshd never answers is listed, and its copy waits once. A key copy with no command (`--copy_id` alone) never puts a down
   host on the list, so each such run waits it out; a copy followed by a command does list it where mssh sees that command's ssh
   lines.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
@@ -203,7 +204,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (ssh's "no escape character") replaces the ssh rsync runs, and rsync exits 14. scp standing in for rsync gets these words as
   they are, as in 6.56: it refuses one it does not have (`-n`, `-G`, `-e`), with exit 1 and nothing copied, and reads one it has
   as its own: `-C` as compression (it copies what `--cvs-exclude` leaves out), `-q` and `-v` for its ssh, and on OpenSSH 8.0 and
-  later `-T`, which makes rsync's temporary directory one more file to copy.
+  later `-T`, which makes rsync's temporary directory one more source, copied whole.
 - Why: mssh tells ssh's words from rsync's by the ssh options that take a value, and by `-4` and `-6` written alone (README, "For
   a file copy with rsync"); rsync has most of ssh's other letters as options of its own (rsync 3.5.0's and 3.1.2's `--help`, and a local copy
   with each letter).
