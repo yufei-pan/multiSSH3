@@ -283,13 +283,36 @@ def test_rsync_that_is_on_the_host_is_retried_with_scp_whatever_extraargs_holds(
 	assert host.returncode == 0 and host.scp is True and host.unreachable is False
 
 
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_scp_standing_in_after_rsync_s_ssh_failed_gets_the_port_of_a_bundle(fake_host, monkeypatch, gather):
+	# -ea '-vp 2222': rsync's ssh gets the bundle, and scp the same port as its own -P. Read as scp's -v -p, 2222 was a source:
+	# OpenSSH 7.4's scp connected to port 22, 10.0's failed on stat local "2222", and a host up on 2222 that missed one connect
+	# was listed, so later runs skipped it with exit 0
+	extraargs = "-o ConnectTimeout=3 -vp 2222"
+	failed = FakeProc(stderr=BANNER_TIMEOUT + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n",
+		returncode=255)
+	host, calls = _copy_with_results(fake_host, monkeypatch, [failed, FakeProc()], ["/src/a"], extraargs=extraargs,
+		gatherMode=gather)
+	_, plain = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True, gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp"]
+	ssh = _rsync_split(calls[0][calls[0].index("--rsh") + 1])
+	assert ssh[ssh.index("-vp"):ssh.index("-vp") + 2] == ["-vp", "2222"]
+	scp = calls[1][:calls[1].index("--")]
+	assert scp[scp.index("-vP"):scp.index("-vP") + 2] == ["-vP", "2222"] and "-vp" not in scp
+	assert scp == plain[0][:plain[0].index("--")]
+	assert host.returncode == 0 and host.scp is True and host.unreachable is False
+
+
 @pytest.mark.parametrize("extraargs, kept", [
 	("-l admin -p 2222 -o Compression=yes", ["-l", "admin", "-P", "2222", "-o", "Compression=yes"]),
 	("-oCompression=yes -p2223 -4", ["-oCompression=yes", "-P2223", "-4"]),
 	# scp's own port, which 6.56's scp retry copied through. ssh reads -P otherwise (measured): OpenSSH 7.4 as a flag and the
 	# port as the host name, 10.0 as a tag
 	("-P 2223", ["-P", "2223"]),
-], ids=["ssh_words", "attached", "P"])
+	# ssh's -p behind ssh's flags, which rsync's ssh gets as a bundle: scp read -vp 2222 as -v -p and 2222 as a source
+	("-vp 2222", ["-vP", "2222"]),
+], ids=["ssh_words", "attached", "P", "bundled_port"])
 def test_scp_standing_in_for_rsync_gets_extraargs_as_plain_scp_does(fake_host, monkeypatch, extraargs, kept):
 	# -ea holds only words rsync gave its ssh: scp stands in, and gets them as plain --scp does, as in 6.56. Guards that the
 	# retry keeps every word as written: -P must stay scp's port, not become an ssh_config Tag
@@ -731,7 +754,7 @@ def test_ssh_options_in_gives_ssh_its_address_family(words, ssh_words, rest):
 	(["-vi", "/k/id"], ["-vi", "/k/id"], []),
 	(["-qi", "/k/id", "--delete"], ["-qi", "/k/id"], ["--delete"]),
 	(["-4Cvp", "2222"], ["-4Cvp", "2222"], []),
-	# rsync's own bundles stay rsync's: ssh's grammar would read -rlptgoD as -l ptgoD
+	# rsync's own bundles stay rsync's: ssh would read -lptgoD as -l ptgoD
 	(["-rlptgoD"], [], ["-rlptgoD"]),
 	(["-av"], [], ["-av"]),
 	(["-avz", "/extra"], [], ["-avz", "/extra"]),
@@ -742,7 +765,7 @@ def test_ssh_options_in_gives_ssh_its_address_family(words, ssh_words, rest):
 	(["-vB", "4096"], [], ["-vB", "4096"]),
 ], ids=["vi", "qi", "four_flags", "rlptgoD", "av", "avz", "rlo", "no_value", "attached", "B"])
 def test_ssh_options_in_gives_ssh_its_flags_bundled_with_an_option_and_its_value(words, ssh_words, rest):
-	# -ea '-vi ~/.ssh/id_ed25519' went to rsync, which read --verbose, --itemize-changes and the private key as a file to copy,
+	# -ea '-vi /home/u/.ssh/id_ed25519' went to rsync, which read --verbose, --itemize-changes and the private key as a file to copy,
 	# and copied it to the hosts
 	assert multiSSH3._ssh_options_in(words) == (ssh_words, rest)
 
@@ -777,7 +800,10 @@ def test_a_copy_gives_its_ssh_and_scp_the_address_family(fake_host, monkeypatch,
 	("-P 2222", ["-P", "2222"]),
 	("-o ConnectTimeout=5 -J root@bastion", ["-o", "ConnectTimeout=5", "-J", "root@bastion"]),
 	("-l 8192", ["-l", "8192"]),  # scp's bandwidth limit
-], ids=["p", "p_attached", "P", "o_J", "limit"])
+	# behind ssh's flags, as rsync's ssh gets it: the port stays the port
+	("-vp 2222", ["-vP", "2222"]),
+	("-4Cvp 2222", ["-4CvP", "2222"]),
+], ids=["p", "p_attached", "P", "o_J", "limit", "bundled_p", "four_flags_p"])
 def test_scp_gets_ssh_options_from_extraargs_its_way(fake_host, monkeypatch, extraargs, scp_words):
 	# a host run alone on the terminal: no NumberOfPasswordPrompts=0 (no-tty-prompts) among the words checked here
 	monkeypatch.setattr(multiSSH3, "_ssh_cannot_ask", lambda host, passwds: False)

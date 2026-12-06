@@ -3368,9 +3368,9 @@ def _ssh_options_in(words):
 	An option is ssh's when it takes a value in ssh and its value follows as the next word, one
 	that does not start with -, alone or last behind ssh's flags (-vi KEY, as ssh reads it), or is
 	attached as -oName=value or -pPORT: rsync has no such forms. rsync read "-o ConnectTimeout=5" as
-	--owner and a file to copy named ConnectTimeout=5, and "-i ~/.ssh/id_ed25519" (or "-vi ...") as
+	--owner and a file to copy named ConnectTimeout=5, and "-i /home/u/.ssh/id_ed25519" (or "-vi ...") as
 	--itemize-changes and the private key, which it copied to the hosts. Another attached value
-	(-iKEY, -lroot) stays rsync's: ssh's grammar would read rsync's own bundles (-rlptgoD as -l ptgoD).
+	(-iKEY, -lroot) stays rsync's: ssh's grammar would read rsync's own bundles (-lptgoD as -l ptgoD).
 	-4 and -6, as words of their own, are ssh's too: EL7's rsync 3.1.2 takes them as its own and does not pass them to its
 	ssh, which tried every address.
 	'''
@@ -3456,13 +3456,18 @@ def _after_identity_warnings(lines, count):
 	return lines[skip:]
 
 def _scp_port_option(words):
-	'''Return -ea's words for scp: ssh's -p PORT becomes -P PORT (scp's -p keeps file times).'''
+	'''
+	Return -ea's words for scp: ssh's -p PORT becomes -P PORT (scp's -p keeps file times), also last behind ssh's flags (-vp PORT
+	becomes -vP PORT), the bundle _ssh_options_in gives rsync's ssh. Every other word stays as written.
+	'''
 	out = []
 	i = 0
 	while i < len(words):
 		word = str(words[i])
-		if word == '-p' and i + 1 < len(words) and str(words[i + 1]).isdigit():
-			out += ['-P', str(words[i + 1])]
+		letters = word[1:] if word.startswith('-') and not word.startswith('--') else ''
+		if (letters.endswith('p') and all(letter in _SSH_FLAGS for letter in letters[:-1])
+				and i + 1 < len(words) and str(words[i + 1]).isdigit()):
+			out += [word[:-1] + 'P', str(words[i + 1])]
 			i += 2
 			continue
 		out.append('-P' + word[2:] if word.startswith('-p') and word[2:].isdigit() else word)
@@ -4629,9 +4634,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			reason = _rsync_failure_scp_reason(host, attempt_line_starts, returncode)
 			if not reason:
 				return returncode
-			# on a host without rsync, -ea's words for rsync (_ssh_options_in) keep scp from standing in: it would refuse one it
-			# does not have (--dry-run, --exclude) or read one it has as its own (-C, -q, -v). For the other reasons rsync is
-			# there, and scp stands in with -ea as written, as in 6.57: refusing it lists a working host that missed one connect
+			# where rsync's run shows it is not on the host, -ea's words for rsync (_ssh_options_in) keep scp from standing in: it
+			# would refuse one it does not have (--dry-run, --exclude) or read one it has as its own (-C, -q, -v). The other
+			# reasons say nothing of that (rsync could not run, or its ssh failed), and scp stands in with -ea as written, as in
+			# 6.57: refusing it lists a working host that missed one connect
 			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1] if reason == _RSYNC_MISSING_REASON else []
 			if for_rsync:
 				problem = f"-ea has options for rsync ({' '.join(for_rsync)}), which scp does not read as rsync does."
