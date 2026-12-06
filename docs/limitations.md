@@ -163,10 +163,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
 - Kind: known limitation
 - What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
-  it; your own `-E`, `-q` or `-o LogLevel=QUIET` in `-ea`, or `LogLevel QUIET` in your ssh config (`~/.ssh/config`,
-  `/etc/ssh/ssh_config`), which leave mssh's log empty; a host whose log file mssh cannot make: too many open files, a full
+  it; your own `-E`, `-q`, or `-o LogLevel=QUIET` or `FATAL` in `-ea`, or `LogLevel QUIET` or `FATAL` in your ssh config
+  (`~/.ssh/config`, `/etc/ssh/ssh_config`), which leave mssh's log empty; a host whose log file mssh cannot make: too many open files, a full
   filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped it first, so each run waits
-  it out, as in 6.55. A file copy to such a host with `-o LogLevel=QUIET` in `-ea`, or `LogLevel QUIET` in your ssh config,
+  it out, as in 6.55. A file copy to such a host with `LogLevel` `QUIET` or `FATAL`, in `-ea` or in your ssh config,
   waits out the connect timeout twice on every run, rsync's and then scp's. A key copy with no command (`--copy_id` alone) never puts a down
   host on the list, so each such run waits it out; a copy followed by a command does list it where mssh sees that command's ssh
   lines.
@@ -178,7 +178,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone runs with those options and minds the wait.
 - Approved: 2026-12-05, the user's answer: "2. kl" (the option: known limitation).
 - Widened: 2026-12-05, chief's decision C444 (a widening of the user's same-day approval); 2026-12-05, chief's decision C445
-  (`LogLevel QUIET` in the ssh config named beside the `-ea` form)
+  (`LogLevel QUIET` in the ssh config named beside the `-ea` form); 2026-12-05, chief's decision C448 (`LogLevel FATAL`, which
+  hides ssh's connect line too, named beside `QUIET`)
 
 ### Between two tries of a host, mssh can stop waiting for it
 - Kind: deferred (6.58)
