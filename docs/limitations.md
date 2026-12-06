@@ -343,13 +343,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### On a copy, scp's `-P PORT` in `-ea` is not the port for rsync's ssh
 - Kind: deferred (6.59)
 - What the operator sees: on a copy, `-ea '-P 2222'` (scp's spelling of the port) goes to rsync's ssh, which does not read it as
-  the port: OpenSSH 7.4 takes 2222 for the host name and waits out its connect timeout, and 10.0 connects to port 22, where
+  the port: OpenSSH 7.4 takes 2222 for the host name and cannot connect there (at once where that name has no route, else after
+  its connect timeout), and 10.0 connects to port 22, where
   rsync copies if that port takes the login (perhaps to another machine than the one on 2222). Where rsync's ssh fails, scp
   stands in and reads `-P` as its port; where that connect misses once, a working host is listed, and the next run skips it with
   exit 0 (measured on OpenSSH 7.4 and 10.0). As in 6.57. Written `-p 2222`, the port reaches every route.
 - Why: as for [the attached port](#on-a-copy-sshs-port-attached-behind-its-flags--vp2222-reaches-neither-rsyncs-ssh-nor-scp):
-  6.59's one reading of `-ea` makes `-P PORT` the port on every route of a copy (a lone `-P` stays rsync's `--partial
-  --progress`).
+  6.59's one reading of `-ea` makes `-P PORT` the port on every route of a copy (a `-P` with no port after it stays
+  rsync's `--partial --progress`).
 - Revisit when: 6.59 (one reading of `-ea` for every route).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
