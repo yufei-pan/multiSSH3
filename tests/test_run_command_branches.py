@@ -199,13 +199,14 @@ RSYNC_CLOSED = b"rsync: connection unexpectedly closed (0 bytes received so far)
 def test_rsync_whose_ssh_could_not_reach_the_host_is_retried_with_scp(fake_host, monkeypatch, returncode, stderr):
 	# as in 6.56: ssh's line can name another host than the one meant (OpenSSH 7.4 reads -ea '-P 2223' as a host named 2223),
 	# where scp gets through. A host that does not answer waits out scp's connect timeout too (docs/limitations.md), and the
-	# copy ends with scp's lines and code
+	# copy ends with scp's lines and code (1: legacy scp's, OpenSSH before 9.0)
 	scp_stderr = stderr.split(b"\r\n")[0] + b"\r\nlost connection\n"
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode),
-		FakeProc(stderr=scp_stderr, returncode=255)], ["/src/a"])
+		FakeProc(stderr=scp_stderr, returncode=1)], ["/src/a"])
 
 	assert [argv[0] for argv in calls] == ["rsync", "scp"]
-	assert host.returncode == 255 and host.scp is True
+	assert host.returncode == 1 and host.scp is True
+	assert host.stderr == scp_stderr.decode().replace("\r\n", "\n").splitlines()
 	assert any(line.endswith("! Trying SCP connection...") for line in host.output)
 
 
@@ -236,7 +237,8 @@ def test_rsync_s_own_code_after_ssh_s_keepalive_line_stands_without_scp(fake_hos
 ], ids=["dry_run", "n", "exclude_delete", "bwlimit", "P"])
 def test_scp_standing_in_for_rsync_gets_extraargs_as_plain_scp_does(fake_host, monkeypatch, extraargs, kept):
 	# scp refuses a word of rsync's it does not have (OpenSSH 7.4 and 10.0: its usage text, exit 1, nothing copied), as in 6.56.
-	# Without them a dry run became a real copy, or excluded files were copied; rewritten for scp, -P became an ssh_config Tag
+	# An earlier 6.57 build rewrote -ea for scp, taken out before release: without these words a dry run became a real copy, or
+	# excluded files were copied, and -P became an ssh_config Tag
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
 		["/src/a"], extraargs=extraargs)
 	_, plain = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True)
@@ -502,8 +504,8 @@ MSSH_SSH_OPTIONS = ["ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile
 	("-F /home/u/ssh_config", ["-F", "/home/u/ssh_config"], []),
 	("-l root", ["-l", "root"], []),
 	("-c aes128-ctr", ["-c", "aes128-ctr"], []),
-	# every other letter of ssh's that takes a value: rsync has most of them as options of its own, and would read -O check as
-	# --omit-dir-times and a file to copy named check
+	# every other letter of ssh's that takes a value, but -B and -e (below): rsync has most of them as options of its own, and
+	# would read -O check as --omit-dir-times and a file to copy named check
 	("-b 10.0.0.1", ["-b", "10.0.0.1"], []),
 	("-D 1080", ["-D", "1080"], []),
 	("-E /tmp/ssh.log", ["-E", "/tmp/ssh.log"], []),
@@ -524,6 +526,9 @@ MSSH_SSH_OPTIONS = ["ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile
 	("-p --delete", [], ["-p", "--delete"]),
 	("-P", [], ["-P"]),
 	("--bwlimit=1000 -z", [], ["--bwlimit=1000", "-z"]),
+	# ssh's -B and -e take a value in rsync too (--block-size, --rsh), and stay rsync's (the 6.58 deferral)
+	("-B 4096", [], ["-B", "4096"]),
+	("-e none", [], ["-e", "none"]),
 	(["-o", "ConnectTimeout=5", "--delete"], ["-o", "ConnectTimeout=5"], ["--delete"]),
 	# as shlex.split gives it (-ea "-o 'ProxyCommand=ssh -W %h:%p bastion'"): one word in ssh's argv
 	(["-o", "ProxyCommand=ssh -W %h:%p bastion"], ["-o", "ProxyCommand=ssh -W %h:%p bastion"], []),
@@ -532,7 +537,7 @@ MSSH_SSH_OPTIONS = ["ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile
 	("-4", ["-4"], []),
 	("-6 --delete", ["-6"], ["--delete"]),
 ], ids=["o", "o_attached", "p", "p_attached", "i", "J", "F", "l", "c", "b", "D", "E", "I", "L", "m", "O", "P", "Q", "R", "S",
-	"W", "w", "mixed", "delete", "itemize", "perms", "progress", "bwlimit", "list", "value_with_spaces", "ipv4", "ipv6"])
+	"W", "w", "mixed", "delete", "itemize", "perms", "progress", "bwlimit", "B", "e", "list", "value_with_spaces", "ipv4", "ipv6"])
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_rsync_hands_ssh_options_from_extraargs_to_ssh(fake_host, monkeypatch, extraargs, ssh_words, rsync_words, gather):
 	# rsync read -ea "-o ConnectTimeout=5" as --owner and a file to copy named ConnectTimeout=5

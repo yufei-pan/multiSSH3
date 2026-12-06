@@ -241,8 +241,9 @@ def test_an_rsync_copy_exiting_12_after_ssh_s_connect_line_is_listed_and_summari
 	assert multiSSH3._found_unreachable(host) is False
 
 
-def test_an_rsync_copy_mssh_does_not_retry_with_scp_is_listed_from_its_12(fake_host, monkeypatch, tmp_path):
-	# a gather with a trailing-slash source and several sources, a push of many dir/ entries: scp cannot copy them as rsync would
+def test_an_rsync_copy_scp_cannot_make_as_rsync_would_is_listed_from_its_12(fake_host, monkeypatch, tmp_path):
+	# a gather with a trailing-slash source and several sources, a push of many dir/ entries: scp cannot copy them as rsync would,
+	# and rsync's code and lines stand
 	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: "a source ends with /")
 	stderr = "".join(line + "\n" for line in RSYNC_12).encode()
 	host, argvs = _run(fake_host, monkeypatch, [dict(stderr=stderr, returncode=12)], name="far", command="/tmp/x", files=["f.txt"])
@@ -255,7 +256,7 @@ def test_an_rsync_copy_mssh_does_not_retry_with_scp_is_listed_from_its_12(fake_h
 		json=False, no_output=True, greppable=False, unavailableHosts=unavailable, will_update_unreachable_hosts=True, pre_merge=False)
 
 	assert len(argvs) == 1 and argvs[0][0] == "/usr/bin/rsync" and host.returncode == 12
-	assert "Not trying scp" in host.stderr[-1]
+	assert host.stderr == RSYNC_12 + ["Rsync could not start on the host! Not trying scp: a source ends with /"]
 	assert set(unavailable) == {"far"}
 
 
@@ -841,8 +842,7 @@ def test_t_stops_a_command_quiet_since_ssh_s_last_write(fake_host, monkeypatch):
 	host, ssh = _quiet_run(fake_host, monkeypatch, 3, logs=[(2.2, NOTICE)])
 
 	assert host.returncode == 124 and STOP_AFTER_WRITE[0] < ssh.stopped_at <= STOP_AFTER_WRITE[1]
-	# ssh's log moves the clock but is no answer: nothing came back on stdout or stderr, so the host is listed (as in 6.56, which
-	# did not count the notice)
+	# the notice moves the clock but is no answer (mssh hides it), so the host is listed, as in 6.56
 	assert host.unreachable is True
 
 
@@ -890,30 +890,55 @@ def _comes_off(monkeypatch, tmp_path, host):
 	return host.name not in listed
 
 
-@pytest.mark.parametrize("before, after", [
-	(b"", b""),
-	# the notice mssh hides, on every login with mssh's own host key options
-	(NOTICE, b""),
-	(b'/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"\r\n', b""),
+@pytest.mark.parametrize("before, after, listed", [
+	(b"", b"", True),
+	# the notice mssh hides, on every login with mssh's own host key options, alone in the log
+	(NOTICE, b"", True),
+	(b'/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"\r\n', b"", False),
 	# -v (OpenSSH 7.4's first line)
-	(b"OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017\r\ndebug1: Reading configuration data /etc/ssh/ssh_config\r\n", b""),
+	(b"OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017\r\ndebug1: Reading configuration data /etc/ssh/ssh_config\r\n", b"", False),
+	# LogLevel VERBOSE, on every login: an up host whose command is quiet past -t
+	(NOTICE + b'Authenticated to node1 ([10.0.0.7]:22) using "publickey".\r\n', b"", False),
 	# after login, a forward the host refused (or X11 forwarding request failed on channel 0)
-	(NOTICE + b"Warning: remote port forwarding failed for listen port 22\r\n", b""),
+	(NOTICE + b"Warning: remote port forwarding failed for listen port 22\r\n", b"", False),
 	# logged as ssh is stopped
-	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n"),
-], ids=["nothing", "ignored-notice", "config-warning", "-v", "after-login", "after-the-timeout"])
-def test_under_t_a_line_only_in_ssh_s_log_is_no_answer(fake_host, monkeypatch, tmp_path, before, after):
-	# ssh's log is not read for -t: what ssh logged (a config warning, -v, a forward refused after login) is no answer (6.56 counted
-	# a line ssh logged before the stop, but the notices mssh hides). ssh's lines are shown after mssh's Timeout! lines
+	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n", True),
+], ids=["nothing", "ignored-notice", "config-warning", "-v", "verbose", "after-login", "after-the-timeout"])
+def test_under_t_a_line_ssh_logged_before_the_stop_is_an_answer(fake_host, monkeypatch, tmp_path, before, after, listed):
+	# as in 6.56, which counted ssh's log as 6.54 counted ssh's lines on stderr: a line ssh logged since the try started, but the
+	# notices mssh hides, is an answer. ssh's lines are shown after mssh's Timeout! lines
 	host = _timed_out(fake_host, monkeypatch, before=before, after=after)
 	own = [line for line in (before + after).decode().splitlines() if not IGNORED.search(line)]
 
 	assert host.returncode == 124
 	assert host.stderr == ["Timeout!", "No output for 1 s, so ssh was stopped: the command may still run on the host."] + own
 	assert host.stderr[host.ssh_lines] == own
-	assert host.unreachable is True
-	# a listed host stays listed
-	assert _comes_off(monkeypatch, tmp_path, host) is False
+	assert host.unreachable is listed
+	assert _comes_off(monkeypatch, tmp_path, host) is not listed
+
+
+def test_under_t_a_line_an_earlier_try_logged_is_no_answer(fake_host, monkeypatch):
+	# the host's log is kept across its tries, and read from where the try started, as in 6.56: the first try's login was dropped
+	# (a line in the log), the retry is quiet until -t stops it
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	clock = Clock(monkeypatch)
+	tries = [lambda argv: FakeSsh(argv, returncode=255, log=b"Connection closed by 10.0.0.7 port 22\r\n"),
+		lambda argv: QuietSsh(argv, clock)]
+	started = []
+
+	def popen(argv, **kwargs):
+		started.append(tries.pop(0)(argv))
+		return started[-1]
+
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
+	host = fake_host("node1", "sleep 100", ip="10.0.0.7")
+	host.interactive_stdin = False
+	try:
+		multiSSH3.run_command(host, threading.Semaphore(1), 1)
+	finally:
+		started[-1].close()
+
+	assert len(started) == 2 and host.returncode == 124 and host.unreachable is True
 
 
 # a ProxyJump child's notice about the jump host, on the try's stderr (the child writes no -E log of mssh's)
@@ -946,8 +971,8 @@ JUMP_NOTICE = b"Warning: Permanently added 'jump' (ED25519) to the list of known
 	"stderr-partial", "ignored-notice-partial", "ignored-notice-then-line", "stdout-byte-and-notice", "-ea-i", "-k", "-k-and-notice"])
 def test_under_t_a_try_is_listed_when_nothing_came_back_before_the_stop(fake_host, monkeypatch, tmp_path, host_kwargs, stdout,
 	stderr, listed, debug):
-	# read from the try's state: any byte on its stdout, part of a line on either stream, or a whole stderr line other than the
-	# notices mssh hides is an answer. --debug writes mssh's own lines to stderr before the try's
+	# as in 6.56: a byte on its stdout, part of a line on either stream, or a stderr line other than the notices mssh hides is an
+	# answer (ssh's log: above). --debug writes mssh's own lines to stderr before the try's
 	host, _ = _quiet_run(fake_host, monkeypatch, 1, host_kwargs=host_kwargs, debug=debug, stdout=stdout, stderr=stderr)
 
 	assert host.returncode == 124

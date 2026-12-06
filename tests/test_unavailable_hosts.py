@@ -998,7 +998,6 @@ def test_debug_lines_do_not_hide_an_unreachable_host(fake_host, monkeypatch, tmp
 
 @pytest.mark.parametrize("debug", [False, True])
 @pytest.mark.parametrize("own", [
-	[],
 	# a warning ssh logs while it reads its config
 	['/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"'],
 	# -v's lines
@@ -1007,25 +1006,20 @@ def test_debug_lines_do_not_hide_an_unreachable_host(fake_host, monkeypatch, tmp
 	["Warning: remote port forwarding failed for listen port 22"],
 	["X11 forwarding request failed on channel 0"],
 ])
-def test_under_t_the_verdict_reads_what_the_run_recorded_at_the_timeout(fake_host, monkeypatch, tmp_path, own, debug):
-	# whatever lines the host's stderr holds after the timeout (ssh's own, logged before or as it was stopped; --debug's), the
-	# list reads only what the try's end recorded: whether anything came back on its stdout or stderr before the stop
-	# (tests/test_ssh_own_lines.py)
-	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", debug)
-	before = ["Resolved name: mock-a", "Running command: ssh -- mock-a true"] if debug else []
-	timed_out = before + ["Timeout!", "No output for 5 s, so ssh was stopped: the command may still run on the host."]
-	host = finish_run(fake_host("mock-a", "true"), 124, timed_out, own)
-	(tmp_path / "answered").mkdir()
+def test_under_t_the_list_reads_what_the_try_recorded_at_the_stop(fake_host, monkeypatch, tmp_path, own, debug):
+	# the same lines end up in the host's stderr (ssh's own, after mssh's Timeout! lines; --debug's before them), logged by ssh
+	# before -t stopped it or as it was stopped: the list reads what the try recorded at the stop. A line ssh logged before it is
+	# an answer, as in 6.56 (tests/test_ssh_own_lines.py has the rows)
+	from test_ssh_own_lines import _quiet_run
+	logged = "".join(line + "\r\n" for line in own).encode()
+	answered, _ = _quiet_run(fake_host, monkeypatch, 1, name="mock-a", command="true", debug=debug, logs=[(0.0, logged)])
+	stopped, _ = _quiet_run(fake_host, monkeypatch, 1, name="mock-a", command="true", debug=debug, after=logged)
 
-	assert host.unreachable is False
-	assert _unreachable_after_run(monkeypatch, tmp_path / "answered", host, cached=["mock-a"]) == set()
-
-	host = finish_run(fake_host("mock-a", "true"), 124, timed_out, own)
-	# nothing came back before the stop, as the try's end records it
-	host.unreachable = True
-	(tmp_path / "quiet").mkdir()
-
-	assert _unreachable_after_run(monkeypatch, tmp_path / "quiet", host) == {"mock-a"}
+	assert answered.returncode == stopped.returncode == 124
+	assert answered.stderr[answered.ssh_lines] == stopped.stderr[stopped.ssh_lines] == own
+	assert answered.unreachable is False and stopped.unreachable is True
+	assert _unreachable_after_run(monkeypatch, tmp_path / "answered", answered, cached=["mock-a"]) == set()
+	assert _unreachable_after_run(monkeypatch, tmp_path / "stopped", stopped) == {"mock-a"}
 
 
 def _not_started(host):

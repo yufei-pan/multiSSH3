@@ -3249,9 +3249,11 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0)):
 	than 3.1), ssh failed (rsync exits 255, also for a session lost midway: scp then copies
 	everything again, as in 6.56), or the host never answered rsync ("0 bytes received so far":
 	rsync's own words, which are not translated, unlike the shell's). That includes rsync's ssh not
-	reaching the host: scp's ssh then waits out its own connect timeout, but ssh's line can name
-	another host than the one meant (OpenSSH 7.4 reads -ea '-P 2223' as a host named 2223), where scp
-	gets through.
+	reaching the host where its connect line ended the try (255): scp's ssh then waits out its own
+	connect timeout, but ssh's line can name another host than the one meant (OpenSSH 7.4 reads
+	-ea '-P 2223' as a host named 2223), where scp gets through. Under a -t shorter than the connect
+	timeout, -t stops rsync first (124, rsync's line says only that it got the signal) and scp is not
+	tried, as in 6.56.
 	Any other failure is rsync's verdict on a copy it made (23 partial transfer, 24 files vanished,
 	...), and scp would copy everything again.
 
@@ -4145,16 +4147,12 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						idle = now - max(host.lastUpdateTime, ssh_wrote)
 						if idle > timeout:
 							timed_out = True
-							# before ssh is stopped (what it prints from then on is about the stop): nothing came back on the try's
-							# stdout or stderr, part of a line included, but the notices mssh hides (ERROR_MESSAGES_TO_IGNORE: a copy's
-							# or a ProxyJump child's "Permanently added", as in 6.56). A host that never answers looks like that, but so
-							# does a command quiet from the start: both are listed as the try ends. ssh's own log does not count. Only
-							# mssh's own ssh, scp and rsync to the host (tool), not --ipmi (ipmitool on the host may be quiet long):
-							# ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh. getvalue(), not tell():
-							# after a \r the reader's place is 0 while its bytes stay
-							quiet = (bool(tool) and not host.ipmi and len(host.stdout) == run_stdout_start
-								and not host.stdout_buffer.getvalue() and not host.stderr_buffer.getvalue()
-								and all(__ERROR_MESSAGES_TO_IGNORE_REGEX.search(line) for line in host.stderr[run_stderr_start:]))
+							# before ssh is stopped (what it prints from then on is about the stop): nothing came back (_came_back, as in
+							# 6.56). A host that never answers looks like that, but so does a command quiet from the start: both are
+							# listed as the try ends. Only mssh's own ssh, scp and rsync to the host (tool), not --ipmi (ipmitool on the
+							# host may be quiet long): ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh
+							quiet = bool(tool) and not host.ipmi and not _came_back(host, run_stdout_start, run_stderr_start, ssh_log,
+								log_offset if ssh_log else 0)
 							_report(host, 'Timeout!')
 							# -t counts the time since the last output, not since the start
 							stopped = f'No output for {timeout} s, so {_stopped_command_note(formatedCMD)}.'
@@ -6485,12 +6483,38 @@ def _read_ssh_log(host, path, offset):
 	__handle_reading_stream(io.BytesIO(data), lines, host, io.BytesIO())
 	return lines
 
+def _ssh_logged_since(path, offset):
+	'''
+	Whether ssh logged a line since offset that is not one of the ignored notices: -t asks before it stops ssh, as 6.54 counted
+	a line of ssh's on stderr before the timeout's as the host's answer (ssh's "Permanently added" notice on every login does not).
+	'''
+	try:
+		with open(path, 'rb') as handle:
+			handle.seek(offset)
+			data = handle.read()
+	except OSError:
+		return False
+	return any(line.strip() and not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line) for line in data.decode('utf-8', 'replace').splitlines())
+
 def _ssh_log_size(path):
 	'''The size of ssh's log, -1 when it cannot be looked at: -t counts its growth as output (any write, ignored notices too).'''
 	try:
 		return os.stat(path).st_size
 	except OSError:
 		return -1
+
+def _came_back(host, stdout_start, stderr_start, ssh_log=None, log_offset=0):
+	'''
+	Whether anything came back in the host's running try: a line on stdout, part of a line on either stream (held in the reader's
+	buffer), a stderr line other than the notices mssh hides (ERROR_MESSAGES_TO_IGNORE; ssh's warning for an -i file it cannot
+	stat counts, as in 6.55), or a line ssh logged that is not one of those notices (_ssh_logged_since).
+	'''
+	# getvalue(), not tell(): after a \r the reader's place is 0 while its bytes stay (dd status=progress ends its lines with \r)
+	if len(host.stdout) > stdout_start or host.stdout_buffer.getvalue() or host.stderr_buffer.getvalue():
+		return True
+	if any(not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line) for line in host.stderr[stderr_start:]):
+		return True
+	return bool(ssh_log) and _ssh_logged_since(ssh_log, log_offset)
 
 def _read_unavailable_hosts_file(path, now=None):
 	'''
@@ -6692,8 +6716,7 @@ def _found_unreachable(host, returncode=...):
 	out in the banner exchange (_ssh_connect_failure); or they say the connection ended before the host said a word, and a
 	ProxyJump child's line says the jump host could not reach the host, or the child could not reach the jump host, for such a
 	reason. A remote command's lines, its own ssh's included, never count: they are not ssh's own. A try -t stopped before
-	anything but the notices mssh hides came back on its stdout or stderr is listed too, by the try's end itself
-	(_execute_command).
+	anything came back (_came_back) is listed too, by the try's end itself (_execute_command).
 	'''
 	failure = _ssh_connect_failure(host, returncode)
 	if failure:

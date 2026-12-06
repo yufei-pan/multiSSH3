@@ -7,9 +7,8 @@ listed before and once not:
   OFF   it is not, listed before or not
   KEEP  its entry is as it was
 The last try that told decides, wherever it sits in the run; a try that never started, or a failed ssh-copy-id, ipmitool or
-redfishtool run here, tells nothing; a try of mssh's own ssh, scp or rsync that -t stopped before anything but the notices mssh
-hides came back on its stdout or stderr lists the host (not under --ipmi: tests/test_ssh_own_lines.py has the rows for what came
-back).
+redfishtool run here, tells nothing; a try of mssh's own ssh, scp or rsync that -t stopped before anything came back lists the
+host, as in 6.56 (not under --ipmi: tests/test_ssh_own_lines.py has the rows for what came back).
 """
 import errno
 import os

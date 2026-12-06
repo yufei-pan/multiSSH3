@@ -288,7 +288,7 @@ def test_under_t_the_retry_after_a_dropped_login_gets_the_settings_timeouts(fake
 
 @pytest.mark.parametrize("password", ["", "pw"])
 def test_under_t_a_copy_id_run_gets_the_settings_timeouts(monkeypatch, tmp_path, password):
-	# with -p the copies run under -t, as commands do
+	# with -p the copies run under -t, as commands do; a copy that asks for the password on the terminal has no -t
 	if password:
 		monkeypatch.setitem(multiSSH3._binPaths, "sshpass", "sshpass")
 
