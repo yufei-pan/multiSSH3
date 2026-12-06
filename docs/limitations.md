@@ -201,8 +201,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: `mssh -t 5 node 'sleep 20'` with `node` up: nothing comes back for 5 s, mssh stops the command (run 1
   shows `Timeout!` and return code 124) and lists `node`, and later runs skip it, with exit 0, until the entry runs out (600 s by
-  default; `-a` tries it). As in 6.55, 6.56 and every version with `-t`; README says so under `-x, --skip_unreachable`. A copy
-  whose login hangs after ssh's notice that it added the host's key is not listed: the notice is a byte on the copy's stderr.
+  default; `-a` tries it). As in 6.55, 6.56 and every version with `-t`; README says so under `-x, --skip_unreachable`.
 - Why: silence cannot tell a host that never answered from a command quiet from the start. Telling them apart needs ssh's text,
   the rules every review round of 6.53 to 6.56 found wrong, or a connect timeout shorter than `-t`, which lists a working host
   whose sshd greets late (6.57's build measured one greeting 1.5 s after the connect under `-t 2`, listed and skipped by the next
@@ -215,16 +214,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Under `-t`, a warning ssh prints on stderr before it connects keeps a down host off the unreachable list
 - Kind: open: proposed as a known limitation, waiting for the user's answer
 - What the operator sees: with `-t` shorter than ssh's connect timeout (30 s by default), a host that does not answer is not put
-  on the unreachable list when a line came on the try's stderr before ssh connected: ssh's `Warning: Identity file ... not
-  accessible` for a missing `-i` file (`-k`, `-ea '-i ...'`); a ProxyJump child's notice that it added the jump host's key (on
-  every run with `UserKnownHostsFile /dev/null` for the jump host; OpenSSH 7.4 also on the first run after it first sees the jump
-  host's address); and, for a copy, whose ssh writes all its lines there, a warning while ssh reads its config (`FILE line N:
-  Unsupported option "..."`: OpenSSH 10.0 on `RSAAuthentication` or `CompressionLevel`, which 7.4 still takes). Each run waits it
-  out until `-t` stops it, and counts it. The `-i` warning and the copy's config warning did the same in 6.55 and 6.56; 6.56 hid
-  the jump child's notice, and listed such a host. With `-t` longer than ssh's own timeouts, ssh's line lists it.
-- Why: under `-t` any byte on the try's stdout or stderr is an answer; telling these lines from the remote command's first output
-  means reading text, the rules 6.57 took out. A connect timeout shorter than `-t` lists a host with the `-i` warning by ssh's own
-  line (measured on 6.57's first build), at the cost the user declined (a working host whose sshd greets late is listed).
+  on the unreachable list when a line mssh does not hide came on the try's stderr before ssh connected: ssh's `Warning: Identity
+  file ... not accessible` for a missing `-i` file (`-k`, `-ea '-i ...'`), and, for a copy, whose ssh writes all its lines
+  there, a warning while ssh reads its config (`FILE line N: Unsupported option "..."`: OpenSSH 10.0 on `RSAAuthentication` or
+  `CompressionLevel`, which 7.4 still takes). Each run waits it out until `-t` stops it, and counts it, as in 6.55 and 6.56.
+  With `-t` longer than ssh's own timeouts, ssh's line lists it.
+- Why: under `-t` a stderr line is an answer unless mssh hides it from its output (`ERROR_MESSAGES_TO_IGNORE`, as in 6.56);
+  telling these warnings from the remote command's first output means more rules on ssh's text. A connect timeout shorter than
+  `-t` lists a host with the `-i` warning by ssh's own line (measured on 6.57's first build), at the cost the user declined (a
+  working host whose sshd greets late is listed).
 - Revisit when: an operator under `-t` with such a warning minds the wait.
 
 ### Between two tries of a host, mssh can stop waiting for it

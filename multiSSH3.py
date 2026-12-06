@@ -4145,15 +4145,16 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						idle = now - max(host.lastUpdateTime, ssh_wrote)
 						if idle > timeout:
 							timed_out = True
-							# before ssh is stopped (what it prints from then on is about the stop): nothing at all came back on the
-							# try's stdout or stderr, part of a line included. A host that never answers looks like that, but so does a
-							# command quiet from the start: both are listed as the try ends. State only, no line is read: any byte
-							# counts, ssh's own log does not. Only mssh's own ssh, scp and rsync to the host (tool), not --ipmi (ipmitool
-							# on the host may be quiet long): ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the
-							# host's ssh. getvalue(), not tell(): after a \r the reader's place is 0 while its bytes stay
+							# before ssh is stopped (what it prints from then on is about the stop): nothing came back on the try's
+							# stdout or stderr, part of a line included, but the notices mssh hides (ERROR_MESSAGES_TO_IGNORE: a copy's
+							# or a ProxyJump child's "Permanently added", as in 6.56). A host that never answers looks like that, but so
+							# does a command quiet from the start: both are listed as the try ends. ssh's own log does not count. Only
+							# mssh's own ssh, scp and rsync to the host (tool), not --ipmi (ipmitool on the host may be quiet long):
+							# ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh. getvalue(), not tell():
+							# after a \r the reader's place is 0 while its bytes stay
 							quiet = (bool(tool) and not host.ipmi and len(host.stdout) == run_stdout_start
-								and len(host.stderr) == run_stderr_start and not host.stdout_buffer.getvalue()
-								and not host.stderr_buffer.getvalue())
+								and not host.stdout_buffer.getvalue() and not host.stderr_buffer.getvalue()
+								and all(__ERROR_MESSAGES_TO_IGNORE_REGEX.search(line) for line in host.stderr[run_stderr_start:]))
 							_report(host, 'Timeout!')
 							# -t counts the time since the last output, not since the start
 							stopped = f'No output for {timeout} s, so {_stopped_command_note(formatedCMD)}.'
@@ -6691,7 +6692,8 @@ def _found_unreachable(host, returncode=...):
 	out in the banner exchange (_ssh_connect_failure); or they say the connection ended before the host said a word, and a
 	ProxyJump child's line says the jump host could not reach the host, or the child could not reach the jump host, for such a
 	reason. A remote command's lines, its own ssh's included, never count: they are not ssh's own. A try -t stopped before
-	anything came back on its stdout or stderr is listed too, by the try's end itself (_execute_command): not from lines.
+	anything but the notices mssh hides came back on its stdout or stderr is listed too, by the try's end itself
+	(_execute_command).
 	'''
 	failure = _ssh_connect_failure(host, returncode)
 	if failure:

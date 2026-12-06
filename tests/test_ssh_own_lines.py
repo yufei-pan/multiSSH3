@@ -903,9 +903,8 @@ def _comes_off(monkeypatch, tmp_path, host):
 	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n"),
 ], ids=["nothing", "ignored-notice", "config-warning", "-v", "after-login", "after-the-timeout"])
 def test_under_t_a_line_only_in_ssh_s_log_is_no_answer(fake_host, monkeypatch, tmp_path, before, after):
-	# no line is read: what ssh logged (a config warning, -v, a forward refused after login) is no answer, only a byte on the try's
-	# stdout or stderr is (6.56 counted a line ssh logged before the stop, but the notices mssh hides). ssh's lines are shown after
-	# mssh's Timeout! lines
+	# ssh's log is not read for -t: what ssh logged (a config warning, -v, a forward refused after login) is no answer (6.56 counted
+	# a line ssh logged before the stop, but the notices mssh hides). ssh's lines are shown after mssh's Timeout! lines
 	host = _timed_out(fake_host, monkeypatch, before=before, after=after)
 	own = [line for line in (before + after).decode().splitlines() if not IGNORED.search(line)]
 
@@ -917,10 +916,17 @@ def test_under_t_a_line_only_in_ssh_s_log_is_no_answer(fake_host, monkeypatch, t
 	assert _comes_off(monkeypatch, tmp_path, host) is False
 
 
+# a ProxyJump child's notice about the jump host, on the try's stderr (the child writes no -E log of mssh's)
+JUMP_NOTICE = b"Warning: Permanently added 'jump' (ED25519) to the list of known hosts.\r\n"
+
+
 @pytest.mark.parametrize("debug", [False, True])
 @pytest.mark.parametrize("host_kwargs, stdout, stderr, listed", [
-	# nothing at all came back: a host that never answers, or a command quiet from the start
+	# nothing came back: a host that never answers, or a command quiet from the start
 	(dict(), b"", b"", True),
+	# a notice mssh hides is no answer, as in 6.56: a down host behind a jump host whose own ssh printed it
+	(dict(), b"", JUMP_NOTICE, True),
+	(dict(), b"", JUMP_NOTICE * 2, True),
 	# a byte, a line, or part of one held by the reader until the stop: it answered
 	(dict(), b".", b"", False),
 	(dict(), b"", b".", False),
@@ -928,17 +934,20 @@ def test_under_t_a_line_only_in_ssh_s_log_is_no_answer(fake_host, monkeypatch, t
 	(dict(), b"working... ", b"", False),
 	(dict(), b"", b"make: warning: jobserver unavailable\n", False),
 	(dict(), b"", b"waiting for the lock... ", False),
-	# a notice mssh hides is a byte on stderr too (6.56 did not count it: a ProxyJump child's about the jump host)
-	(dict(), b"", b"Warning: Permanently added 'jump' (ED25519) to the list of known hosts.\r\n", False),
+	# part of a line counts whatever it holds, as in 6.56, and a stderr line mssh does not hide counts beside a notice
+	(dict(), b"", JUMP_NOTICE.rstrip(), False),
+	(dict(), b"", JUMP_NOTICE + b"make: warning: jobserver unavailable\n", False),
+	(dict(), b".", JUMP_NOTICE, False),
 	# ssh's own warning for the -i it was given (-ea, or mssh's -k naming a missing key), on stderr before anything of the host's
 	(dict(extraargs="-o ConnectTimeout=30 -4i /nonexistent/i_key"), b"", MISSING_KEY, False),
 	(dict(identity_file="/nonexistent/i_key"), b"", MISSING_KEY, False),
-], ids=["quiet", "stdout-byte", "stderr-byte", "stdout-line", "stdout-partial", "stderr-line", "stderr-partial", "ignored-notice",
-	"-ea-i", "-k"])
+	(dict(identity_file="/nonexistent/i_key"), b"", MISSING_KEY + JUMP_NOTICE, False),
+], ids=["quiet", "ignored-notice", "ignored-notices", "stdout-byte", "stderr-byte", "stdout-line", "stdout-partial", "stderr-line",
+	"stderr-partial", "ignored-notice-partial", "ignored-notice-then-line", "stdout-byte-and-notice", "-ea-i", "-k", "-k-and-notice"])
 def test_under_t_a_try_is_listed_when_nothing_came_back_before_the_stop(fake_host, monkeypatch, tmp_path, host_kwargs, stdout,
 	stderr, listed, debug):
-	# state only, no line is read: any byte on the try's stdout or stderr is an answer. --debug writes mssh's own lines to stderr
-	# before the try's
+	# read from the try's state: any byte on its stdout, part of a line on either stream, or a whole stderr line other than the
+	# notices mssh hides is an answer. --debug writes mssh's own lines to stderr before the try's
 	host, _ = _quiet_run(fake_host, monkeypatch, 1, host_kwargs=host_kwargs, debug=debug, stdout=stdout, stderr=stderr)
 
 	assert host.returncode == 124
@@ -946,18 +955,34 @@ def test_under_t_a_try_is_listed_when_nothing_came_back_before_the_stop(fake_hos
 	assert _comes_off(monkeypatch, tmp_path, host) is not listed
 
 
+@pytest.mark.parametrize("own_list", [False, True])
+def test_under_t_a_line_the_operator_has_mssh_hide_is_no_answer(fake_host, monkeypatch, tmp_path, own_list):
+	# the one list of lines mssh hides decides, the operator's own (ERROR_MESSAGES_TO_IGNORE or __ERROR_MESSAGES_TO_IGNORE_REGEX,
+	# compiled into the same regex) as the built-in one
+	if own_list:
+		builtin = getattr(multiSSH3, "__ERROR_MESSAGES_TO_IGNORE_REGEX").pattern
+		monkeypatch.setattr(multiSSH3, "__ERROR_MESSAGES_TO_IGNORE_REGEX", re.compile(builtin + "|^site banner: "))
+	host, _ = _quiet_run(fake_host, monkeypatch, 1, stderr=b"site banner: maintenance at 18:00\n")
+
+	assert host.returncode == 124
+	assert ("site banner: maintenance at 18:00" in host.stderr) is not own_list
+	assert host.unreachable is own_list
+	assert _comes_off(monkeypatch, tmp_path, host) is not own_list
+
+
 @pytest.mark.parametrize("kwargs, stderr, listed", [
 	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"])), b"", True),
 	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True)), b"", True),
-	# a copy's ssh writes on its stderr (no log): its notice on every login with mssh's own host key options is a byte there, so a
-	# copy whose login hangs after it is not listed (6.56 listed it)
-	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"])), NOTICE, False),
+	# a copy's ssh writes on its stderr (no log): its notice on every login with mssh's own host key options is hidden and no
+	# answer, so a copy whose login hangs after it is listed, as in 6.56
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"])), NOTICE, True),
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True)), NOTICE, True),
 	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], identity_file="/nonexistent/i_key")), MISSING_KEY, False),
 	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True, identity_file="/nonexistent/i_key")), MISSING_KEY, False),
 	# legacy scp (OpenSSH 7.4's, scp -O) pulling two sources runs ssh once for each, which warns each time
 	(dict(command="/tmp/", host_kwargs=dict(files=["/a", "/b"], scp=True, gatherMode=True, identity_file="/nonexistent/i_key")),
 		MISSING_KEY * 2, False),
-], ids=["rsync", "scp", "rsync-notice", "rsync-warned", "scp-warned", "scp-pull-warned"])
+], ids=["rsync", "scp", "rsync-notice", "scp-notice", "rsync-warned", "scp-warned", "scp-pull-warned"])
 def test_under_t_a_copy_is_judged_as_a_command(fake_host, monkeypatch, tmp_path, kwargs, stderr, listed):
 	host, _ = _quiet_run(fake_host, monkeypatch, 1, stderr=stderr, **kwargs)
 

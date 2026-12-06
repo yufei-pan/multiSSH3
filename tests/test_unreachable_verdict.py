@@ -7,8 +7,9 @@ listed before and once not:
   OFF   it is not, listed before or not
   KEEP  its entry is as it was
 The last try that told decides, wherever it sits in the run; a try that never started, or a failed ssh-copy-id, ipmitool or
-redfishtool run here, tells nothing; a try of mssh's own ssh, scp or rsync that -t stopped before anything came back on its
-stdout or stderr lists the host (not under --ipmi: tests/test_ssh_own_lines.py has the rows for what came back).
+redfishtool run here, tells nothing; a try of mssh's own ssh, scp or rsync that -t stopped before anything but the notices mssh
+hides came back on its stdout or stderr lists the host (not under --ipmi: tests/test_ssh_own_lines.py has the rows for what came
+back).
 """
 import errno
 import os
@@ -316,6 +317,14 @@ def test_a_copy_that_never_started_keeps_the_entry(fake_host, monkeypatch, tmp_p
 
 def test_a_copy_t_stopped_before_anything_came_back_is_listed(fake_host, monkeypatch, tmp_path):
 	outcome, programs, host = copy(monkeypatch, tmp_path, fake_host, [quiet()], timeout=1)
+
+	assert outcome == "LIST" and programs == ["rsync"] and host.returncode == 124
+
+
+def test_a_copy_whose_login_hangs_after_ssh_s_notice_is_listed(fake_host, monkeypatch, tmp_path):
+	# rsync's ssh prints its notice on stderr (a copy has no log of ssh's): hidden, it is no answer, as in 6.56
+	notice = b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\n"
+	outcome, programs, host = copy(monkeypatch, tmp_path, fake_host, [quiet(stderr=notice)], timeout=1)
 
 	assert outcome == "LIST" and programs == ["rsync"] and host.returncode == 124
 
