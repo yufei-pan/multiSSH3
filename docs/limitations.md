@@ -167,8 +167,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   entry below](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). Under a `-t`
   shorter than the connect timeout, `-t` stops rsync first: the host is listed after one wait, and scp is not tried. A copy whose
   host stops answering midway waits out ssh's keepalives (`ServerAliveInterval` times `ServerAliveCountMax`, 60 s by default);
-  where rsync then exits 255 (rsync 3.5.0; EL7's 3.1.2 exits 10 or 12, not retried), scp's connect timeout follows if the host
-  stays down, and the host is then listed. As in 6.56.
+  where rsync then exits 255 (a push may exit 10 and a gather 12 instead, by a race and rsync's version; those are not retried),
+  scp's connect timeout follows if the host stays down, and the host is then listed. As in 6.56.
 - Why: mssh tries scp after rsync's ssh failed, as in 6.56, also when ssh's line says it could not connect. That line can name
   another host than the one meant (OpenSSH 7.4 reads `-ea '-P 2223'` as a host named 2223 and times out, where scp reads `-P` as
   its port and copies), and a live host can miss one connect: skipping scp there listed a working host, which later runs skipped
@@ -181,16 +181,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
   it; your own `-E`, `-q`, or `-o LogLevel=QUIET` or `FATAL` in `-ea`, or `LogLevel QUIET` or `FATAL` in your ssh config
-  (`~/.ssh/config`, `/etc/ssh/ssh_config`), which leave mssh's log empty; a host whose log file mssh cannot make: too many open files, a full
-  filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped it first, so each run waits
-  it out, as in 6.55. A file copy to such a host with `LogLevel` `QUIET` or `FATAL`, in `-ea` or in your ssh config,
-  waits out the connect timeout twice, rsync's and then scp's, on every run: every copy to a host that does not answer waits
-  twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
-  and this host is never listed unless `-t` stopped it first. Under `FATAL`, OpenSSH 7.4 still prints the banner timeout of a host
-  that takes the connection and never sends its banner, which is listed; a host that does not answer at connect prints nothing,
-  and is not listed unless `-t` stopped it first. A key copy with no command (`--copy_id` alone) never puts a down
-  host on the list, so each such run waits it out; a copy followed by a command does list it where mssh sees that command's ssh
-  lines.
+  (`~/.ssh/config`, `/etc/ssh/ssh_config`), which leave mssh's log empty (`FATAL` keeps only ssh's fatal lines, below); a host
+  whose log file mssh cannot make: too many open files, a full filesystem), a host that cannot be reached is not put on the
+  unreachable list unless `-t` stopped it first, so each run waits it out, as in 6.55. A file copy to such a host with `LogLevel`
+  `QUIET` or `FATAL`, in `-ea` or in your ssh config, waits out the connect timeout twice, rsync's and then scp's, on every run:
+  every copy to a host that does not answer waits twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
+  and with these settings a host that does not answer at connect prints nothing, so it is never listed unless `-t` stopped it
+  first. Under `FATAL`, OpenSSH 7.4 still prints the banner timeout of a host that takes the connection and never sends its
+  banner, which is listed. A key copy with no command (`--copy_id` alone) never puts a down host on the list, so each such run
+  waits it out; a copy followed by a command does list it where mssh sees that command's ssh lines.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
   file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
   command's own ssh never puts its host on the list. Reading ssh's lines from the stream they share with the command's, as before
@@ -222,15 +221,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: with `-t` shorter than ssh's connect timeout (30 s by default), a host that does not answer is not put
   on the unreachable list when ssh warned while reading its options or config: `Warning: Identity file ... not accessible` for a
   missing `-i` file (`-k`, `-ea '-i ...'`), on stderr, or `FILE line N: Unsupported option "..."` (OpenSSH 10.0 on
-  `RSAAuthentication` or `CompressionLevel`, which 7.4 still takes), in ssh's log for a command and on stderr for a copy. Each run
-  waits it out until `-t` stops it, and counts it, as in 6.56 (and in 6.55 for the `-i` warning). With `-t` longer than ssh's
-  own timeouts, ssh's line lists it.
+  `RSAAuthentication` or `CompressionLevel`, which 7.4 still takes), in ssh's log for a command and on stderr for a copy. The same
+  goes for ssh's debug lines (`-ea -v` on a command, or `LogLevel DEBUG` in the ssh config), which ssh writes before the connect
+  fails (measured with `-ea -v` on OpenSSH 7.4 and 10.0). Each run waits it out until `-t` stops it, and counts it, as in
+  6.56 (and in 6.55 for the `-i` warning). With `-t` longer than ssh's own timeouts, ssh's line lists it.
 - Why: under `-t` a line ssh wrote before the stop is an answer unless mssh hides it from its output (`ERROR_MESSAGES_TO_IGNORE`),
-  as in 6.56; telling these warnings from the host's first answer means rules on ssh's text. A connect timeout shorter than `-t`
+  as in 6.56; telling these lines from the host's first answer means rules on ssh's text. A connect timeout shorter than `-t`
   lists a host with the `-i` warning by ssh's own line (measured on 6.57's first build), at the cost the user declined (a working
   host whose sshd greets late is listed).
-- Revisit when: an operator under `-t` with such a warning minds the wait.
+- Revisit when: an operator under `-t` with such a warning or ssh's debug lines minds the wait.
 - Approved: 2026-12-05, chief's decision C480 (a widening under the user's answer "Keep 6.56's results (Recommended)")
+- Widened: 2026-12-06, chief's decision C483: ssh's debug lines (`-v`, `LogLevel DEBUG`).
 
 ### Under `-t`, an `--ipmi` run whose `ssh_ipmitool` try `-t` stops before anything came back leaves the host off the unreachable list
 - Kind: known limitation
@@ -253,6 +254,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   small source; a forced 0.3 s gap and a 4 s scp ended the wait at 3.1 s.
 - Why: each try sets the host's return code as it ends, and run_command clears it again for the next try.
 - Revisit when: 6.58: run_command sets the host's return code once, when it returns.
+
+### A try's last line that ends in `\r` is not shown, and carries over to the host's next try
+- Kind: deferred (6.58)
+- What the operator sees: a try of a host whose stdout or stderr ends with `\r` and no `\n` after it (a progress line cut short)
+  does not show that line, and when another try of the host follows in the same run (scp standing in for rsync, the next `--ipmi`
+  definition, a retry after a dropped login), its first line on that stream shows the old bytes under its own: `abc\r`, then `x`,
+  shows `xbc`. Under `-t`, a next try that sends nothing before the stop counts as one that answered, so the host is not listed.
+  As in 6.56.
+- Why: the host's stream buffers carry over between its tries, and a line that ends in `\r` at the end of the output is never
+  flushed (after the `\r` the reader's place is back at the line's start).
+- Revisit when: 6.58's build.
+- Plan (6.58): reset the try's stream buffers at its start, and flush a line that ends in `\r` at the end of the output.
 
 ### On a copy, ssh's options in `-ea` that take no value, but `-4` and `-6`, go to rsync
 - Kind: deferred (6.58)

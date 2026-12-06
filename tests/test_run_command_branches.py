@@ -237,8 +237,8 @@ def test_rsync_s_own_code_after_ssh_s_keepalive_line_stands_without_scp(fake_hos
 ], ids=["dry_run", "n", "exclude_delete", "bwlimit", "P"])
 def test_scp_standing_in_for_rsync_gets_extraargs_as_plain_scp_does(fake_host, monkeypatch, extraargs, kept):
 	# scp refuses a word of rsync's it does not have (OpenSSH 7.4 and 10.0: its usage text, exit 1, nothing copied), as in 6.56.
-	# An earlier 6.57 build rewrote -ea for scp, taken out before release: without these words a dry run became a real copy, or
-	# excluded files were copied, and -P became an ssh_config Tag
+	# Guards that the retry keeps every word, as written: dropping them makes a dry run a real copy or copies excluded files, and
+	# -P must stay scp's port, not become an ssh_config Tag
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
 		["/src/a"], extraargs=extraargs)
 	_, plain = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True)

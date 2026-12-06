@@ -241,7 +241,8 @@ def test_an_rsync_copy_exiting_12_after_ssh_s_connect_line_is_listed_and_summari
 	assert multiSSH3._found_unreachable(host) is False
 
 
-def test_an_rsync_copy_scp_cannot_make_as_rsync_would_is_listed_from_its_12(fake_host, monkeypatch, tmp_path):
+def test_an_rsync_copy_scp_cannot_make_as_rsync_would_is_not_retried_with_scp_and_is_listed_from_its_12(fake_host, monkeypatch,
+	tmp_path):
 	# a gather with a trailing-slash source and several sources, a push of many dir/ entries: scp cannot copy them as rsync would,
 	# and rsync's code and lines stand
 	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: "a source ends with /")
@@ -904,9 +905,10 @@ def _comes_off(monkeypatch, tmp_path, host):
 	# logged as ssh is stopped
 	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n", True),
 ], ids=["nothing", "ignored-notice", "config-warning", "-v", "verbose", "after-login", "after-the-timeout"])
-def test_under_t_a_line_ssh_logged_before_the_stop_is_an_answer(fake_host, monkeypatch, tmp_path, before, after, listed):
-	# as in 6.56, which counted ssh's log as 6.54 counted ssh's lines on stderr: a line ssh logged since the try started, but the
-	# notices mssh hides, is an answer. ssh's lines are shown after mssh's Timeout! lines
+def test_under_t_a_line_ssh_logged_before_the_stop_but_a_hidden_notice_is_an_answer(fake_host, monkeypatch, tmp_path, before, after,
+	listed):
+	# as in 6.56, which counted ssh's log as 6.54 counted ssh's lines on stderr: a line ssh logged since the try started and before
+	# the stop, other than the notices mssh hides, is an answer. ssh's lines are shown after mssh's Timeout! lines
 	host = _timed_out(fake_host, monkeypatch, before=before, after=after)
 	own = [line for line in (before + after).decode().splitlines() if not IGNORED.search(line)]
 
@@ -949,7 +951,8 @@ JUMP_NOTICE = b"Warning: Permanently added 'jump' (ED25519) to the list of known
 @pytest.mark.parametrize("host_kwargs, stdout, stderr, listed", [
 	# nothing came back: a host that never answers, or a command quiet from the start
 	(dict(), b"", b"", True),
-	# a notice mssh hides is no answer, as in 6.56: a down host behind a jump host whose own ssh printed it
+	# a notice mssh hides is no answer, as in 6.56: a down host behind a jump host, with the ProxyJump child's notice about the
+	# jump host (JUMP_NOTICE)
 	(dict(), b"", JUMP_NOTICE, True),
 	(dict(), b"", JUMP_NOTICE * 2, True),
 	# a byte, a line, or part of one held by the reader until the stop: it answered
