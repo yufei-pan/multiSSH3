@@ -222,15 +222,16 @@ def test_rsync_s_own_code_after_ssh_s_keepalive_line_stands_without_scp(fake_hos
 	assert not any("Trying SCP" in line for line in host.output)
 
 
-@pytest.mark.parametrize("extraargs", [
-	"--dry-run -l admin -p 2222 -o Compression=yes",
-	"-n -l admin -p 2222 -o Compression=yes",
-	"--exclude=*.o -l admin -p 2222 -o Compression=yes --delete",
-	"--bwlimit=2000 -l admin -p 2222 -o Compression=yes",
-	# scp's own port, which 6.56's scp retry copied through (ssh reads -P otherwise: a flag in OpenSSH 7.4, a tag in 9.4)
-	"-P 2223",
+@pytest.mark.parametrize("extraargs, kept", [
+	("--dry-run -l admin -p 2222 -o Compression=yes", ["--dry-run"]),
+	("-n -l admin -p 2222 -o Compression=yes", ["-n"]),
+	("--exclude=*.o -l admin -p 2222 -o Compression=yes --delete", ["--exclude=*.o", "--delete"]),
+	("--bwlimit=2000 -l admin -p 2222 -o Compression=yes", ["--bwlimit=2000"]),
+	# scp's own port, which 6.56's scp retry copied through. ssh reads -P otherwise (measured): OpenSSH 7.4 as a flag and the
+	# port as the host name, 10.0 as a tag
+	("-P 2223", ["-P", "2223"]),
 ], ids=["dry_run", "n", "exclude_delete", "bwlimit", "P"])
-def test_scp_standing_in_for_rsync_gets_extraargs_as_plain_scp_does(fake_host, monkeypatch, extraargs):
+def test_scp_standing_in_for_rsync_gets_extraargs_as_plain_scp_does(fake_host, monkeypatch, extraargs, kept):
 	# scp refuses a word of rsync's it does not have (OpenSSH 7.4 and 10.0: its usage text, exit 1, nothing copied), as in 6.56.
 	# Without them a dry run became a real copy, or excluded files were copied; rewritten for scp, -P became an ssh_config Tag
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
@@ -238,7 +239,10 @@ def test_scp_standing_in_for_rsync_gets_extraargs_as_plain_scp_does(fake_host, m
 	_, plain = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True)
 
 	assert [argv[0] for argv in calls] == ["rsync", "scp"] and [argv[0] for argv in plain] == ["scp"]
-	assert calls[1][:calls[1].index("--")] == plain[0][:plain[0].index("--")]
+	scp = calls[1][:calls[1].index("--")]
+	# the row's words themselves, in the order written: a change that dropped them for plain --scp too still differs here
+	assert [word for word in scp if word in kept] == kept
+	assert scp == plain[0][:plain[0].index("--")]
 
 
 def test_scp_the_operator_picked_still_gets_every_extraargs_word(fake_host, monkeypatch):
@@ -495,6 +499,20 @@ MSSH_SSH_OPTIONS = ["ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile
 	("-F /home/u/ssh_config", ["-F", "/home/u/ssh_config"], []),
 	("-l root", ["-l", "root"], []),
 	("-c aes128-ctr", ["-c", "aes128-ctr"], []),
+	# every other letter of ssh's that takes a value; rsync has most of them as its own (-O check: --omit-dir-times and a file)
+	("-b 10.0.0.1", ["-b", "10.0.0.1"], []),
+	("-D 1080", ["-D", "1080"], []),
+	("-E /tmp/ssh.log", ["-E", "/tmp/ssh.log"], []),
+	("-I /usr/lib64/opensc-pkcs11.so", ["-I", "/usr/lib64/opensc-pkcs11.so"], []),
+	("-L 8080:db:80", ["-L", "8080:db:80"], []),
+	("-m hmac-sha2-256", ["-m", "hmac-sha2-256"], []),
+	("-O check", ["-O", "check"], []),
+	("-P tag1", ["-P", "tag1"], []),
+	("-Q cipher", ["-Q", "cipher"], []),
+	("-R 9090:localhost:90", ["-R", "9090:localhost:90"], []),
+	("-S /run/ctl", ["-S", "/run/ctl"], []),
+	("-W db:22", ["-W", "db:22"], []),
+	("-w 0:1", ["-w", "0:1"], []),
 	("--delete -o ConnectTimeout=5 -z", ["-o", "ConnectTimeout=5"], ["--delete", "-z"]),
 	# rsync's own options stay rsync's
 	("--delete", [], ["--delete"]),
@@ -505,11 +523,12 @@ MSSH_SSH_OPTIONS = ["ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile
 	(["-o", "ConnectTimeout=5", "--delete"], ["-o", "ConnectTimeout=5"], ["--delete"]),
 	# as shlex.split gives it (-ea "-o 'ProxyCommand=ssh -W %h:%p bastion'"): one word in ssh's argv
 	(["-o", "ProxyCommand=ssh -W %h:%p bastion"], ["-o", "ProxyCommand=ssh -W %h:%p bastion"], []),
-	# EL7's rsync 3.1.2 kept them, and its ssh tried an IPv6 address with no route last: "Network is unreachable", not listed
+	# EL7's rsync 3.1.2 took them as its own, and its ssh tried an IPv6 address with no route last: "Network is unreachable",
+	# not listed
 	("-4", ["-4"], []),
 	("-6 --delete", ["-6"], ["--delete"]),
-], ids=["o", "o_attached", "p", "p_attached", "i", "J", "F", "l", "c", "mixed", "delete", "itemize", "perms", "progress",
-	"bwlimit", "list", "value_with_spaces", "ipv4", "ipv6"])
+], ids=["o", "o_attached", "p", "p_attached", "i", "J", "F", "l", "c", "b", "D", "E", "I", "L", "m", "O", "P", "Q", "R", "S",
+	"W", "w", "mixed", "delete", "itemize", "perms", "progress", "bwlimit", "list", "value_with_spaces", "ipv4", "ipv6"])
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_rsync_hands_ssh_options_from_extraargs_to_ssh(fake_host, monkeypatch, extraargs, ssh_words, rsync_words, gather):
 	# rsync read -ea "-o ConnectTimeout=5" as --owner and a file to copy named ConnectTimeout=5
@@ -536,13 +555,14 @@ def test_rsync_hands_ssh_options_from_extraargs_to_ssh(fake_host, monkeypatch, e
 	(["-4v", "-C", "-6"], ["-6"], ["-4v", "-C"]),
 ], ids=["ipv4", "ipv6", "beside_value_options", "between_value_options", "beside_long_options", "cluster"])
 def test_ssh_options_in_gives_ssh_its_address_family(words, ssh_words, rest):
-	# -ea -4, the dual-stack workaround, went to rsync: EL7's rsync 3.1.2 kept it, and the down host was never listed
+	# -ea -4, the dual-stack workaround, went to rsync: EL7's rsync 3.1.2 took it as its own, and the down host was never listed
 	assert multiSSH3._ssh_options_in(words) == (ssh_words, rest)
 
 
 @pytest.mark.parametrize("flag", ["-4", "-6"])
 def test_a_copy_gives_its_ssh_and_scp_the_address_family(fake_host, monkeypatch, flag):
-	# rsync could not run on the host: its ssh got the flag, rsync did not; scp got -ea as written (reads -4 and -6 as ssh does)
+	# rsync could not run on the host: its ssh got the flag, rsync did not; scp got -ea as plain --scp gets it (it reads -4 and
+	# -6 as ssh does)
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
 		["/src/a"], extraargs=f"{flag} --bwlimit=2000 -p 2222")
 

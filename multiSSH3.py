@@ -3343,8 +3343,8 @@ _SSH_OPTIONS_WITH_VALUE = frozenset('BbcDEeFIiJLlmOoPpQRSWw')
 # owner, -p perms, -i itemize, ...) and took the value for a file to copy; -e and -B take a value in
 # rsync as well and stay rsync's
 _SSH_OPTIONS_FOR_RSYNC = _SSH_OPTIONS_WITH_VALUE - frozenset('Be')
-# ssh's address family, written as a word of its own, is ssh's in a copy too: rsync's -4 and -6 are for the sockets it opens
-# itself (an rsync daemon's), and EL7's rsync 3.1.2 does not pass them on to its ssh
+# ssh's address family, written as a word of its own, is ssh's in a copy too: EL7's rsync 3.1.2 uses -4 and -6 for the sockets
+# it opens itself (an rsync daemon's) and does not pass them on to its ssh (3.5.0 does)
 _SSH_ADDRESS_FAMILY_FLAGS = frozenset(('-4', '-6'))
 
 def _ssh_options_in(words):
@@ -3355,7 +3355,8 @@ def _ssh_options_in(words):
 	that does not start with -, or is attached as -oName=value or -pPORT: rsync has no such forms.
 	rsync read "-o ConnectTimeout=5" as --owner and a file to copy named ConnectTimeout=5, and
 	"-i ~/.ssh/id_ed25519" as --itemize-changes and the private key, which it copied to the hosts.
-	-4 and -6, as words of their own, are ssh's too: rsync 3.1.2 kept them, and its ssh tried every address.
+	-4 and -6, as words of their own, are ssh's too: EL7's rsync 3.1.2 takes them as its own and does not pass them to its
+	ssh, which tried every address.
 	'''
 	ssh_words, rest = [], []
 	i = 0
@@ -3921,8 +3922,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				remoteName = host.resolvedName
 				if ':' in host.address and not host.address.startswith('['):
 					remoteName = f'{username}@[{host.address}]' if username else f'[{host.address}]'
-				# -ea as written, also where scp stands in for rsync: a word of rsync's that scp does not have makes it refuse (its
-				# usage text, nothing copied), where a rewrite of the words for scp dropped or misread some
+				# -ea as plain --scp gets it (ssh's -p PORT as scp's -P PORT), also where scp stands in for rsync: a word of rsync's
+				# that scp does not have makes it refuse (its usage text, nothing copied), where a rewrite of the words for scp
+				# dropped or misread some
 				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_port_option(extraargs) + timeoutOptions if useScp else []
 				if host.gatherMode:
 					sources = gather_links or host.files
