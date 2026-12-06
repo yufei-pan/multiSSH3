@@ -240,7 +240,7 @@ Everything else in this plan is the same under each option. The point has two pl
 - Limitations: the "printed nothing until `-t`" deferral closes. A hung host, if the user keeps (a) knowing it, is a known
   limitation with their words.
 
-### (b) silence as plain state: no text
+### (b) silence as plain state: no text (as first built; superseded by fix rounds 9 and 10, above)
 - T: `quiet = bool(tool) and not host.ipmi and len(host.stdout) == run_stdout_start and len(host.stderr) == run_stderr_start and
   not host.stdout_buffer.getvalue() and not host.stderr_buffer.getvalue()` (before `_stop_command`: what comes after is about the
   stop). No line is read: ssh's log does not count, and every byte on the try's stdout or stderr does, ssh's `-i` warning and a
