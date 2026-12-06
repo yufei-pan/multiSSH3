@@ -132,6 +132,25 @@ def test_reader_shows_an_unfinished_last_line_that_ends_in_cr(data, line):
 	assert host.stdout_buffer.getvalue() == b"" and host.output_buffer.getvalue() == b""
 
 
+def test_a_reader_keeps_the_line_buffers_it_started_with():
+	# a reader of an earlier try, given up while busy, reads on after the host's next try started with new buffers: its unfinished
+	# line stays in its own, not in the one the TUI shows under the next try
+	host = multiSSH3.Host("h", "cmd", ip="127.0.0.1")
+	seen = []
+
+	class NextTryStarts(ChunkedPipe):
+		def read1(self, size):
+			if self.pos == 4:
+				host.stdout_buffer, host.stderr_buffer, host.output_buffer = io.BytesIO(), io.BytesIO(), io.BytesIO()
+			elif self.pos > 4:
+				seen.append(host.output_buffer.getvalue())
+			return super().read1(size)
+
+	multiSSH3.__handle_reading_stream(NextTryStarts(b"old\nunfinished", [4]), host.stdout, host, host.stdout_buffer)
+
+	assert host.stdout == ["old", "unfinished"] and seen == [b"", b"", b""]
+
+
 TOKENS = [b"a"] * 12 + [b"\n", b"\n", b"\r", b"\x08", b"\x0c", b"\x1e", b"\xff", b"\x85",
 	"é".encode(), "中".encode(), " ".encode(), " ".encode()]
 

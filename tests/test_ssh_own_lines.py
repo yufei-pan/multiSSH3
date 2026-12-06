@@ -1073,6 +1073,20 @@ def test_a_try_starts_with_no_unfinished_line(fake_host, monkeypatch):
 	assert host.stdout == ["x"] and host.returncode == 0
 
 
+def test_a_try_starts_with_three_empty_line_buffers(fake_host, monkeypatch):
+	# stdout's, stderr's, and the one the TUI shows as the host's unfinished line: what an earlier try left in any of them is not
+	# this try's, which here prints nothing
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: FakeSsh(argv))
+	host = fake_host("node1", "true", ip="10.0.0.7")
+	host.interactive_stdin = False
+	for buffer in (host.stdout_buffer, host.stderr_buffer, host.output_buffer):
+		buffer.write(b"abc")
+	multiSSH3.run_command(host, threading.Semaphore(1), 5)
+
+	assert host.stdout == [] and host.stderr == [] and host.output_buffer.getvalue() == b"" and host.returncode == 0
+
+
 def test_under_t_a_quiet_try_after_one_whose_output_ended_in_cr_is_listed(fake_host, monkeypatch):
 	# scp, standing in for rsync, quiet until -t stops it: nothing came back in its try, and the host is listed as any such try
 	# lists it (6.57 took rsync's \r line, left in the reader's buffer, for scp's answer)

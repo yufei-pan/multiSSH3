@@ -165,8 +165,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   on every run: a down name whose IPv6 address has no route from here (`-ea -4` lists it, as [the dual-stack
   entry](#a-dual-stack-host-that-is-down-is-waited-out-on-every-run) says), and one where mssh sees none of ssh's lines ([the
   entry below](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). Under a `-t`
-  shorter than the connect timeout, `-t` stops rsync first: the host is listed after one wait, and scp is not tried; nor is it
-  where `-ea` holds a word for rsync (README, `-ea`). A copy whose host stops answering midway waits out ssh's keepalives (`ServerAliveInterval` times `ServerAliveCountMax`, 60 s by default);
+  shorter than the connect timeout, `-t` stops rsync first: the host is listed after one wait, and scp is not tried. A copy whose
+  host stops answering midway waits out ssh's keepalives (`ServerAliveInterval` times `ServerAliveCountMax`, 60 s by default);
   where rsync then exits 255 (a push may exit 10 and a gather 12 instead, by a race and rsync's version; those are not retried),
   scp's connect timeout follows if the host stays down, and the host is then listed. As in 6.56.
 - Why: mssh tries scp after rsync's ssh failed, as in 6.56, also when ssh's line says it could not connect. That line can name
@@ -176,7 +176,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator minds the wait, and mssh can tell that a connect line of rsync's ssh is about the host scp would reach.
 - Approved: 2026-12-05, chief's decision C463 (the question U243, option 2).
 - Widened: 2026-12-05, chief's decision C481: a copy whose host stops answering midway.
-- Narrowed: 2026-12-06 (6.58), a copy whose `-ea` holds a word for rsync waits once: a smaller form of what was approved.
 
 ### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
 - Kind: known limitation
@@ -259,7 +258,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: on a copy by rsync, a flag of ssh's written alone in `-ea` (or in `DEFAULT_EXTRA_ARGS`, which copies get
   too), but `-4` and `-6`, goes to rsync, which reads it as its own, as in every version: `-C` is rsync's `--cvs-exclude` (the
   copy leaves out `*.o`, `*.so`, `core`, `*.bak`, `.git/` and the rest of CVS's list, with exit 0), `-n` its `--dry-run`
-  (nothing is copied, with exit 0). On a host where rsync could not run, such a word also keeps scp from standing in. A copy by
+  (nothing is copied, with exit 0). On a host without rsync, such a word also keeps scp from standing in. Where rsync is on the
+  host but could not run, or its ssh failed, scp still stands in and reads such a word as its own (`-C` as compression, `-q` and
+  `-v` for its ssh) or refuses it (`-n`), as in 6.57 ([the deferral
+  below](#where-rsync-is-on-the-host-but-could-not-run-or-its-ssh-failed-scp-gets-every-word-of--ea)). A copy by
   scp (`--scp`, or standing in for rsync) gets `-ea` as written, but ssh's `-p PORT` as `-P PORT`, and scp reads ssh's `-l USER`
   as its bandwidth limit and `-S` as the program it connects with; OpenSSH 7.4's scp has no `-J`. So `-ea '-l admin'`, or
   `-ea '-J HOST'` on 7.4, makes scp print its usage text and copy nothing (exit 1). ssh's options written as `-o Keyword=value`
@@ -270,6 +272,23 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator needs a lone ssh flag on copies and the `-o` spelling does not serve.
 - Approved: 2026-12-05, chief's decision C449
 - Widened: 2026-12-05, chief's decision C464: scp's `-l`, `-S` and OpenSSH 7.4's missing `-J`
+
+### Where rsync is on the host but could not run, or its ssh failed, scp gets every word of `-ea`
+- Kind: deferred (6.59)
+- What the operator sees: a copy whose rsync is on the host but could not run there (it could not start, or turned down its
+  options, as macOS's rsync 2.6.9 does) or whose ssh failed (rsync's 255) is tried again with scp, which gets `-ea` as written,
+  words for rsync included, as in 6.57. scp refuses rsync's long options (`--delete`, `--dry-run`, `--exclude=...`): the copy
+  fails with scp's usage text (exit 1), and a host that does not answer is then not put on the unreachable list, so each run
+  waits it out. scp reads `-C`, `-q` and `-v` as its own: `-C` copies the files rsync's `--cvs-exclude` leaves out, with exit 0.
+  On a host without rsync, such words keep scp from standing in (README, `-f`).
+- Why: keeping scp away for these reasons too fails copies scp makes (an old rsync that turned down mssh's options, with a lone
+  `-q` or `-v` in `-ea`; rsync's own refusal of an ssh value attached to its option, `-iKEY`) and, after rsync's ssh failed,
+  lists a working host that missed one connect, which later runs skip with exit 0 and nothing copied (both seen in 6.58's first
+  build). The user's answer of 2026-12-05 named a host without rsync.
+- Revisit when: 6.59.
+- Plan (6.59): ask whether the rule extends to these reasons, with the trade: extended, copies scp makes with such a word fail,
+  and a working host that misses one connect is listed and skipped with exit 0; as now, scp's usage text stands in place of
+  rsync's reason, a host that does not answer is waited out on every run, and `-C` copies what rsync would leave out.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation

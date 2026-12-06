@@ -2743,11 +2743,13 @@ def __handle_reading_stream(stream,target, host,buffer:io.BytesIO):
 	except (LookupError, TypeError):
 		# not an encoding (set_global_with_args takes args.encoding as it is): the decode fails as it did before
 		bulk_encoding = False
+	# the try's own, as buffer is: each try gets new ones, and a reader of an earlier try given up while busy writes on into its own
+	output_buffer = host.output_buffer
 	def add_line():
 		line = _share_line(buffer.getvalue().decode(_encoding,errors='backslashreplace'))
 		target.append(line)
 		host.output.append(line)
-		for line_buffer in (buffer, host.output_buffer):
+		for line_buffer in (buffer, output_buffer):
 			line_buffer.seek(0)
 			line_buffer.truncate(0)
 	def add_bytes(data):
@@ -2756,11 +2758,11 @@ def __handle_reading_stream(stream,target, host,buffer:io.BytesIO):
 			if index % 2 == 0:
 				if part:
 					buffer.write(part)
-					host.output_buffer.write(part)
+					output_buffer.write(part)
 			elif part == b'\n':
 				add_line()
 			else:
-				for line_buffer in (buffer, host.output_buffer):
+				for line_buffer in (buffer, output_buffer):
 					if part == b'\r':
 						line_buffer.seek(0)
 					elif line_buffer.tell() > 0:
@@ -3246,6 +3248,8 @@ _RSYNC_OPTION_MARKERS = (
 	'invalid option',
 	'syntax or usage error',
 )
+# the reason for a host without rsync, the one reason where -ea's words for rsync keep scp from standing in (_run_tries)
+_RSYNC_MISSING_REASON = 'Rsync is not available on the host!'
 
 def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	'''Return why a failed rsync is worth retrying with scp, or None when rsync's result stands.
@@ -3271,7 +3275,7 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 		returncode = host.returncode
 	text = '\n'.join(str(line) for line in host.stderr[line_starts[2]:]).lower()
 	if returncode == 127 or any(marker in text for marker in _RSYNC_MISSING_MARKERS):
-		return 'Rsync is not available on the host!'
+		return _RSYNC_MISSING_REASON
 	if returncode in (1, 2) and any(marker in text for marker in _RSYNC_OPTION_MARKERS):
 		return 'Rsync turned down its options!'
 	if returncode == 255:
@@ -3346,6 +3350,9 @@ def _rsync_link_sources(files):
 
 # the ssh options that take a value (ssh(1)): a word after one of them is its value, not an option
 _SSH_OPTIONS_WITH_VALUE = frozenset('BbcDEeFIiJLlmOoPpQRSWw')
+# ssh's options that take no value (ssh's getopt string in OpenSSH 7.4 and 10.0; 7.4's -P, a no-op, is 10.0's tag, which takes
+# one): they may come before one that takes a value in the same word (-vi KEY)
+_SSH_FLAGS = frozenset('1246ACGKMNTVXYafgknqstvxy')
 # those -ea gives ssh in a copy over rsync. rsync has most of these letters as options without one (-o
 # owner, -p perms, -i itemize, ...) and took the value for a file to copy; -e and -B take a value in
 # rsync as well and stay rsync's
@@ -3359,9 +3366,11 @@ def _ssh_options_in(words):
 	Split -ea's words into (ssh's options, the rest) for a copy that rsync runs over ssh.
 
 	An option is ssh's when it takes a value in ssh and its value follows as the next word, one
-	that does not start with -, or is attached as -oName=value or -pPORT: rsync has no such forms.
-	rsync read "-o ConnectTimeout=5" as --owner and a file to copy named ConnectTimeout=5, and
-	"-i ~/.ssh/id_ed25519" as --itemize-changes and the private key, which it copied to the hosts.
+	that does not start with -, alone or last behind ssh's flags (-vi KEY, as ssh reads it), or is
+	attached as -oName=value or -pPORT: rsync has no such forms. rsync read "-o ConnectTimeout=5" as
+	--owner and a file to copy named ConnectTimeout=5, and "-i ~/.ssh/id_ed25519" (or "-vi ...") as
+	--itemize-changes and the private key, which it copied to the hosts. Another attached value
+	(-iKEY, -lroot) stays rsync's: ssh's grammar would read rsync's own bundles (-rlptgoD as -l ptgoD).
 	-4 and -6, as words of their own, are ssh's too: EL7's rsync 3.1.2 takes them as its own and does not pass them to its
 	ssh, which tried every address.
 	'''
@@ -3369,11 +3378,13 @@ def _ssh_options_in(words):
 	i = 0
 	while i < len(words):
 		word = str(words[i])
-		letter = word[1:2] if word.startswith('-') and not word.startswith('--') else ''
-		if letter in _SSH_OPTIONS_FOR_RSYNC and len(word) == 2 and i + 1 < len(words) and not str(words[i + 1]).startswith('-'):
+		letters = word[1:] if word.startswith('-') and not word.startswith('--') else ''
+		if (letters and letters[-1] in _SSH_OPTIONS_FOR_RSYNC and all(letter in _SSH_FLAGS for letter in letters[:-1])
+				and i + 1 < len(words) and not str(words[i + 1]).startswith('-')):
 			ssh_words += [word, str(words[i + 1])]
 			i += 2
 			continue
+		letter = letters[:1]
 		if (letter == 'o' and '=' in word) or (letter == 'p' and word[2:].isdigit()) or word in _SSH_ADDRESS_FAMILY_FLAGS:
 			ssh_words.append(word)
 		else:
@@ -3556,11 +3567,6 @@ _SCP_ARGV_BUDGET = 1 << 20
 
 def _scp_cannot_copy_like_rsync(host):
 	'''Return why scp cannot copy host.files as rsync would have, or None when it can.'''
-	# -ea's words that rsync got (_ssh_options_in): scp refuses one it does not have (--dry-run, --exclude) and reads one it has
-	# as its own (-C, -q, -v), so it would copy otherwise than asked
-	for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1]
-	if for_rsync:
-		return f"-ea has options for rsync ({' '.join(for_rsync)}), which scp does not read as rsync does."
 	if host.gatherMode:
 		# a remote dir/ cannot be listed from here; scp copies it whole, which is only its contents
 		# when scp creates the local destination as that copy
@@ -3936,9 +3942,8 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				remoteName = host.resolvedName
 				if ':' in host.address and not host.address.startswith('['):
 					remoteName = f'{username}@[{host.address}]' if username else f'[{host.address}]'
-				# -ea as plain --scp gets it (ssh's -p PORT as scp's -P PORT), also where scp stands in for rsync, which it does
-				# only when -ea holds no word for rsync (_scp_cannot_copy_like_rsync): a rewrite of the words for scp dropped or
-				# misread some
+				# -ea as plain --scp gets it (ssh's -p PORT as scp's -P PORT), also where scp stands in for rsync (on a host without
+				# rsync only when -ea holds no word for rsync: _run_tries): a rewrite of the words for scp dropped or misread some
 				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_port_option(extraargs) + timeoutOptions if useScp else []
 				if host.gatherMode:
 					sources = gather_links or host.files
@@ -4100,7 +4105,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				host.dropped_before_login = False
 				host.ssh_lines = None
 				# the try's unfinished lines start empty: what an earlier try left there is not this try's output, nor its
-				# answer under -t (_came_back). New ones: a reader of an earlier try given up while busy still holds the old
+				# answer under -t (_came_back). New ones: a reader of an earlier try given up while busy writes on into the old
+				# ones, which it took when it started (a complete line of its still goes to host.output, as in 6.57)
 				host.stdout_buffer, host.stderr_buffer, host.output_buffer = io.BytesIO(), io.BytesIO(), io.BytesIO()
 				# without the TUI nobody can type, an open stdin pipe would leave commands reading it waiting forever
 				# read once: the TUI can end (clearing the flag) at any time, a pipe must always get a writer that closes it
@@ -4623,7 +4629,14 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			reason = _rsync_failure_scp_reason(host, attempt_line_starts, returncode)
 			if not reason:
 				return returncode
-			problem = _scp_cannot_copy_like_rsync(host)
+			# on a host without rsync, -ea's words for rsync (_ssh_options_in) keep scp from standing in: it would refuse one it
+			# does not have (--dry-run, --exclude) or read one it has as its own (-C, -q, -v). For the other reasons rsync is
+			# there, and scp stands in with -ea as written, as in 6.57: refusing it lists a working host that missed one connect
+			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1] if reason == _RSYNC_MISSING_REASON else []
+			if for_rsync:
+				problem = f"-ea has options for rsync ({' '.join(for_rsync)}), which scp does not read as rsync does."
+			else:
+				problem = _scp_cannot_copy_like_rsync(host)
 			if problem:
 				_report(host, f'{reason} Not trying scp: {problem}')
 				return returncode

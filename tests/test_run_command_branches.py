@@ -245,9 +245,42 @@ def test_rsync_s_code_stands_without_scp_where_extraargs_has_words_for_rsync(fak
 		extraargs=extraargs, gatherMode=gather)
 
 	assert [argv[0] for argv in calls] == ["rsync"]
-	assert host.returncode == 12 and host.scp is False
+	assert host.returncode == 12 and host.scp is False and host.unreachable is False
 	assert host.stderr[-1] == ("Rsync is not available on the host! Not trying scp: -ea has options for rsync (%s), which scp does "
 		"not read as rsync does." % for_rsync)
+
+
+# rsync 3.1.2 and 3.5.0 after ssh's banner timeout (a host that took the connection and sent nothing): 255, or 12 in 5 of 20 runs
+BANNER_TIMEOUT = b"Connection timed out during banner exchange\r\n" + RSYNC_CLOSED
+
+
+@pytest.mark.parametrize("returncode, stderr, extraargs, reason", [
+	(255, BANNER_TIMEOUT + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n", "-o ConnectTimeout=3 -q",
+		"Rsync connection failed!"),
+	(12, BANNER_TIMEOUT + b"rsync error: error in rsync protocol data stream (code 12) at io.c(232) [sender=3.5.0]\n",
+		"-o ConnectTimeout=3 -C --delete", "Rsync could not start on the host!"),
+	# an rsync older than mssh's options (macOS's 2.6.9)
+	(1, b"rsync: --info=name: unknown option\nrsync error: syntax or usage error (code 1) at main.c(1337) [client=2.6.9]\n", "-v",
+		"Rsync turned down its options!"),
+	# an ssh value attached to its option is rsync's, whose own client refuses it (3.1.2 and 3.5.0); scp reads it as ssh does
+	(1, b"rsync: -i/tmp/key: unknown option\nrsync error: syntax or usage error (code 1) at main.c(1886) [client=3.5.0]\n",
+		"-v -i/tmp/key", "Rsync turned down its options!"),
+], ids=["ssh_failed_255", "never_started_12", "old_rsync", "attached_key"])
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_rsync_that_is_on_the_host_is_retried_with_scp_whatever_extraargs_holds(fake_host, monkeypatch, returncode, stderr,
+		extraargs, reason, gather):
+	# rsync is on the host but could not run there, or its ssh failed: scp stands in with -ea as written, as in 6.57. A working
+	# host that missed one connect is copied and not listed; 6.58's first build refused scp here, listed it, and later runs
+	# skipped it with exit 0. Only on a host without rsync do -ea's words for rsync keep scp away (above)
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode), FakeProc()],
+		["/src/a"], extraargs=extraargs, gatherMode=gather)
+	_, plain = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True, gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp"]
+	scp = calls[1][:calls[1].index("--")]
+	assert scp == plain[0][:plain[0].index("--")] and all(word in scp for word in extraargs.split())
+	assert reason + " Trying SCP connection..." in host.output
+	assert host.returncode == 0 and host.scp is True and host.unreachable is False
 
 
 @pytest.mark.parametrize("extraargs, kept", [
@@ -273,12 +306,14 @@ def test_scp_standing_in_for_rsync_gets_extraargs_as_plain_scp_does(fake_host, m
 
 
 def test_scp_the_operator_picked_still_gets_every_extraargs_word(fake_host, monkeypatch):
-	# scp's own options as well as ssh's: -O (scp's legacy protocol) and -3 are scp's alone
-	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], scp=True, extraargs="-l 800 -p 2222 -O -3")
+	# scp's own options as well as ssh's: -O (scp's legacy protocol) and -3 are scp's alone. rsync's words too: scp refuses them
+	# (its usage text, exit 1, nothing copied), where dropping them made a dry run a real copy, or copied excluded files
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], scp=True,
+		extraargs="-l 800 -p 2222 -O -3 --dry-run -n --exclude=*.o --delete")
 
 	scp = calls[0][:calls[0].index("--")]
 	assert scp[0] == "scp" and scp[scp.index("-l") + 1] == "800" and scp[scp.index("-P") + 1] == "2222"
-	assert "-O" in scp and "-3" in scp
+	assert scp[scp.index("-O"):scp.index("-O") + 6] == ["-O", "-3", "--dry-run", "-n", "--exclude=*.o", "--delete"]
 
 
 # what rsync -X says when the destination (NFSv3, vfat, ...) keeps no extended attributes; the data is copied
@@ -362,6 +397,53 @@ def test_a_host_gets_its_return_code_once_its_last_try_ended(fake_host, monkeypa
 
 	assert [str(argv[0]) for argv in calls] == programs
 	assert written == [final]
+
+
+def test_the_ipmi_lockout_wait_is_decided_by_the_try_s_own_code(fake_host, monkeypatch):
+	# a definition whose try ended with 124 (a timeout's code) and no line that says whether the BMC was reached: the controller
+	# was not, and the next login does not wait out retry_lockout_time. The host itself has no code until its run ends
+	monkeypatch.setitem(multiSSH3._binPaths, "ipmitool", "ipmitool")
+	monkeypatch.setitem(multiSSH3._binPaths, "sh", "/bin/sh")
+	tries = [FakeProc(returncode=124), FakeProc(stdout=b"Chassis Power is on\n")]
+	_patch_popen(monkeypatch, lambda argv, **kwargs: tries.pop(0))
+	sleeps = []
+	monkeypatch.setattr(multiSSH3.time, "sleep", sleeps.append)
+	definitions = _ipmi_logins(2)
+	for definition in definitions:
+		definition["retry_lockout_time"] = 5
+	host = fake_host("127.0.0.1", "power status", ipmi=True)
+	host.interactive_stdin = False
+
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5, ipmi_definitions_list=definitions)
+
+	assert host.returncode == 0 and 5 not in sleeps
+	assert "Skipping IPMI lockout wait; the controller was not reached." in host.output
+
+
+@pytest.mark.parametrize("error", [ValueError("no such thing"), OSError(errno.ENOENT, "No such file or directory")],
+	ids=["unexpected", "os_error"])
+def test_a_try_that_raised_ends_the_host_with_minus_1(fake_host, monkeypatch, error):
+	def popen(argv, **kwargs):
+		raise error
+
+	_patch_popen(monkeypatch, popen)
+	host = fake_host("mock-a", "uptime")
+	host.interactive_stdin = False
+
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
+
+	assert host.returncode == -1 and str(error) in host.stderr
+
+
+def test_a_host_that_waited_for_its_turn_while_mssh_was_exiting_ends_with_minus_1(fake_host, monkeypatch):
+	# SIGTERM, SIGHUP or a second Ctrl C: a host still waiting for a connection slot does not start
+	_patch_popen(monkeypatch, lambda argv, **kwargs: pytest.fail("started"))
+	monkeypatch.setattr(multiSSH3, "_stopping", True)
+	host = fake_host("mock-a", "uptime")
+
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
+
+	assert host.returncode == -1 and host.output[-1] == "Not started: mssh is exiting"
 
 
 def test_scp_retry_copies_the_contents_of_a_trailing_slash_directory(fake_host, monkeypatch, tmp_path):
@@ -643,6 +725,35 @@ def test_rsync_hands_ssh_options_from_extraargs_to_ssh(fake_host, monkeypatch, e
 def test_ssh_options_in_gives_ssh_its_address_family(words, ssh_words, rest):
 	# -ea -4, the dual-stack workaround, went to rsync: EL7's rsync 3.1.2 took it as its own, and the down host was never listed
 	assert multiSSH3._ssh_options_in(words) == (ssh_words, rest)
+
+
+@pytest.mark.parametrize("words,ssh_words,rest", [
+	(["-vi", "/k/id"], ["-vi", "/k/id"], []),
+	(["-qi", "/k/id", "--delete"], ["-qi", "/k/id"], ["--delete"]),
+	(["-4Cvp", "2222"], ["-4Cvp", "2222"], []),
+	# rsync's own bundles stay rsync's: ssh's grammar would read -rlptgoD as -l ptgoD
+	(["-rlptgoD"], [], ["-rlptgoD"]),
+	(["-av"], [], ["-av"]),
+	(["-avz", "/extra"], [], ["-avz", "/extra"]),
+	(["-rlo", "/extra"], [], ["-rlo", "/extra"]),
+	# no value follows, or it is attached: rsync's (README)
+	(["-vi", "--delete"], [], ["-vi", "--delete"]),
+	(["-i/k/id"], [], ["-i/k/id"]),
+	(["-vB", "4096"], [], ["-vB", "4096"]),
+], ids=["vi", "qi", "four_flags", "rlptgoD", "av", "avz", "rlo", "no_value", "attached", "B"])
+def test_ssh_options_in_gives_ssh_its_flags_bundled_with_an_option_and_its_value(words, ssh_words, rest):
+	# -ea '-vi ~/.ssh/id_ed25519' went to rsync, which read --verbose, --itemize-changes and the private key as a file to copy,
+	# and copied it to the hosts
+	assert multiSSH3._ssh_options_in(words) == (ssh_words, rest)
+
+
+def test_a_copy_gives_rsync_s_ssh_a_key_after_ssh_s_flags(fake_host, monkeypatch):
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs="-vi /home/u/.ssh/id_ed25519")
+
+	rsync = calls[0]
+	ssh = _rsync_split(rsync[rsync.index("--rsh") + 1])
+	assert ssh[ssh.index("-vi"):ssh.index("-vi") + 2] == ["-vi", "/home/u/.ssh/id_ed25519"]
+	assert rsync[rsync.index("--rsh") + 2:] == ["--", "/src/a", "mock-a:/dest/"]
 
 
 @pytest.mark.parametrize("flag", ["-4", "-6"])
