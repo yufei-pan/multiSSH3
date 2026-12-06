@@ -160,6 +160,20 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
+### A file copy to a host that does not answer waits out the connect timeout twice
+- Kind: known limitation
+- What the operator sees: a file copy to a host that does not answer waits out ssh's connect timeout (30 s by default) twice,
+  rsync's ssh and then scp's, on the run that lists the host; later runs skip it. A host that is not listed is waited out twice
+  on every run: a down name whose IPv6 address has no route from here (`-ea -4` lists it, as [the dual-stack
+  entry](#a-dual-stack-host-that-is-down-is-waited-out-on-every-run) says), and one where mssh sees none of ssh's lines ([the
+  entry below](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)).
+- Why: mssh tries scp after rsync's ssh failed, as in 6.56, also when ssh's line says it could not connect. That line can name
+  another host than the one meant (OpenSSH 7.4 reads `-ea '-P 2223'` as a host named 2223 and times out, where scp reads `-P` as
+  its port and copies), and a live host can miss one connect: skipping scp there listed a working host, which later runs skipped
+  with exit 0 and nothing copied.
+- Revisit when: an operator minds the wait, and mssh can tell that a connect line of rsync's ssh is about the host scp would reach.
+- Approved: 2026-12-05, chief's decision C463 (the question U243, option 2).
+
 ### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
 - Kind: known limitation
 - What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
@@ -167,15 +181,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`~/.ssh/config`, `/etc/ssh/ssh_config`), which leave mssh's log empty; a host whose log file mssh cannot make: too many open files, a full
   filesystem), a host that cannot be reached is not put on the unreachable list unless `-t` stopped it first, so each run waits
   it out, as in 6.55. A file copy to such a host with `LogLevel` `QUIET` or `FATAL`, in `-ea` or in your ssh config,
-  waits out the connect timeout twice on every run, rsync's and then scp's. `FATAL` hides ssh's connect line, but OpenSSH 7.4
-  still prints its banner timeout: there a host whose sshd never answers is listed, and its copy waits once. A key copy with no command (`--copy_id` alone) never puts a down
+  waits out the connect timeout twice, rsync's and then scp's, on every run: every copy to a host that does not answer waits
+  twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
+  and this host is never listed. `FATAL` hides ssh's connect line, but OpenSSH 7.4 still prints its banner timeout: there a host
+  whose sshd never answers is listed. A key copy with no command (`--copy_id` alone) never puts a down
   host on the list, so each such run waits it out; a copy followed by a command does list it where mssh sees that command's ssh
   lines.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
   file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
   command's own ssh never puts its host on the list. Reading ssh's lines from the stream they share with the command's, as before
   6.55, could list a host for the command's own lines, the worse error. A copy whose rsync's ssh could not connect tries scp
-  unless ssh's line says so, and mssh does not read ssh-copy-id's lines, which mix its ssh's with its own.
+  ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)), and mssh does not read
+  ssh-copy-id's lines, which mix its ssh's with its own.
 - Revisit when: someone runs with those options and minds the wait.
 - Approved: 2026-12-05, the user's answer: "2. kl" (the option: known limitation).
 - Widened: 2026-12-05, chief's decision C444 (a widening of the user's same-day approval); 2026-12-05, chief's decision C445
