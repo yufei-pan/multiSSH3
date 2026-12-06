@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.58'
+version = '6.59'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-06'
@@ -3262,8 +3262,8 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	never answered rsync ("0 bytes received so far": rsync's own words, which are not translated,
 	unlike the shell's). That includes rsync's ssh not reaching the host where its connect line ended
 	the try (255): scp's ssh then waits out its own connect timeout, but ssh's line can name another
-	host than the one meant (OpenSSH 7.4 reads -ea '-P 2223' as a host named 2223), where scp gets
-	through. Under a -t shorter than the connect
+	host than the one meant (OpenSSH 7.4 read -ea '-P 2223', which 6.58 gave rsync's ssh as written, as a
+	host named 2223), where scp gets through. Under a -t shorter than the connect
 	timeout, -t stops rsync first (124, rsync's line says only that it got the signal) and scp is not
 	tried, as in 6.56.
 	Any other failure is rsync's verdict on a copy it made (23 partial transfer, 24 files vanished,
@@ -3363,35 +3363,61 @@ _SSH_OPTIONS_FOR_RSYNC = _SSH_OPTIONS_WITH_VALUE - frozenset('Be')
 # it opens itself (an rsync daemon's) and does not pass them on to its ssh (3.5.0 does)
 _SSH_ADDRESS_FAMILY_FLAGS = frozenset(('-4', '-6'))
 
+def _ssh_word(word):
+	'''
+	One word as ssh's getopt reads it: (its flags, the option after them that takes a value or '', that value where it is
+	attached or ''): -vi reads ('v', 'i', ''), -oName=x ('', 'o', 'Name=x'), -4C ('4C', '', ''). None for a word that is no
+	option. Every reading of -ea by ssh's grammar starts here.
+	'''
+	if len(word) < 2 or word[0] != '-':
+		return None
+	for position, letter in enumerate(word[1:], 2):
+		if letter in _SSH_OPTIONS_WITH_VALUE:
+			return word[1:position - 1], letter, word[position:]
+	return word[1:], '', ''
+
+def _ssh_options_read(words):
+	'''
+	-ea's words read once for the programs that take ssh's options from them beside rsync's or scp's own (rsync's ssh, scp,
+	ssh-copy-id): (words, flags, letter, value, copy) for each word in turn, with the word after it where that is its value.
+
+	A word is read by ssh's grammar (_ssh_word) where it is made of ssh's flags with, last, at most one option that takes a value;
+	letter is None for any other word (a long option, rsync's -avz, no option). The value is the rest of the word, or the next
+	word where it does not start with -: none of ssh's values does, and rsync's -avc --delete is no cipher. copy says whether
+	the word is surely ssh's on a copy by rsync (_ssh_options_in): an option with its value as the next word, but -B and -e (rsync
+	has them, taking a value), -oName=value, -pPORT, or -4 and -6 alone. rsync takes ssh's other attached values as flags of its
+	own (-Jhost, -lroot, -iKEY), and ssh's lone flags as its own (-C, -n, -v: docs/limitations.md). -P DIGITS, scp's spelling
+	of the port, is ssh's -p DIGITS here (-vP 2222 too), the port on every route: OpenSSH 7.4's ssh took 2222 for the host's
+	name, and 10.0's for a tag.
+	'''
+	index = 0
+	while index < len(words):
+		word = str(words[index])
+		index += 1
+		read = None if word.startswith('--') else _ssh_word(word)
+		if not read or not all(flag in _SSH_FLAGS for flag in read[0]):
+			yield [word], '', None, None, False
+			continue
+		flags, letter, value = read
+		after = str(words[index]) if index < len(words) else None
+		if letter == 'P' and not value and after is not None and after.isdigit():
+			word, letter = '-' + flags + 'p', 'p'
+		if letter and not value and after is not None and not after.startswith('-'):
+			index += 1
+			yield [word, after], flags, letter, after, letter in _SSH_OPTIONS_FOR_RSYNC
+			continue
+		copy = (letter == 'o' and '=' in value) or (letter == 'p' and value.isdigit()) or word in _SSH_ADDRESS_FAMILY_FLAGS
+		yield [word], flags, letter, value or None, copy
+
 def _ssh_options_in(words):
 	'''
-	Split -ea's words into (ssh's options, the rest) for a copy that rsync runs over ssh.
-
-	An option is ssh's when it takes a value in ssh and its value follows as the next word, one
-	that does not start with -, alone or last behind ssh's flags (-vi KEY, as ssh reads it), or is
-	attached as -oName=value or -pPORT: rsync has no such forms. rsync read "-o ConnectTimeout=5" as
-	--owner and a file to copy named ConnectTimeout=5, and "-i /home/u/.ssh/id_ed25519" (or "-vi ...") as
-	--itemize-changes and the private key, which it copied to the hosts. Another attached value
-	(-iKEY, -lroot) stays rsync's: ssh's grammar would read rsync's own bundles (-lptgoD as -l ptgoD).
-	-4 and -6, as words of their own, are ssh's too: EL7's rsync 3.1.2 takes them as its own and does not pass them to its
-	ssh, which tried every address.
+	Split -ea's words into (ssh's options, the rest) for a copy that rsync runs over ssh: the words _ssh_options_read finds
+	surely ssh's go to rsync's ssh (rsync read "-o ConnectTimeout=5" as --owner and a file to copy, and "-vi KEY" as
+	--itemize-changes and the private key, which it copied to the hosts), every other word to rsync.
 	'''
 	ssh_words, rest = [], []
-	i = 0
-	while i < len(words):
-		word = str(words[i])
-		letters = word[1:] if word.startswith('-') and not word.startswith('--') else ''
-		if (letters and letters[-1] in _SSH_OPTIONS_FOR_RSYNC and all(letter in _SSH_FLAGS for letter in letters[:-1])
-				and i + 1 < len(words) and not str(words[i + 1]).startswith('-')):
-			ssh_words += [word, str(words[i + 1])]
-			i += 2
-			continue
-		letter = letters[:1]
-		if (letter == 'o' and '=' in word) or (letter == 'p' and word[2:].isdigit()) or word in _SSH_ADDRESS_FAMILY_FLAGS:
-			ssh_words.append(word)
-		else:
-			rest.append(word)
-		i += 1
+	for item, _, _, _, copy in _ssh_options_read(words):
+		(ssh_words if copy else rest).extend(item)
 	return ssh_words, rest
 
 def _ssh_flags(words):
@@ -3406,18 +3432,18 @@ def _ssh_flags(words):
 		index += 1
 		if word == '--':
 			return
-		if len(word) < 2 or word[0] != '-':
+		read = _ssh_word(word)
+		if not read:
 			continue
-		for position, letter in enumerate(word[1:], 2):
-			if letter in _SSH_OPTIONS_WITH_VALUE:
-				# the rest of the word is its value, or the next word is
-				if position < len(word):
-					yield letter, word[position:]
-				elif index < len(words):
-					yield letter, str(words[index])
-					index += 1
-				break
-			yield letter, None
+		flags, letter, attached = read
+		for flag in flags:
+			yield flag, None
+		# the rest of the word is its value, or the next word is
+		if attached:
+			yield letter, attached
+		elif letter and index < len(words):
+			yield letter, str(words[index])
+			index += 1
 
 def _ssh_logs_to_syslog(words):
 	'''Whether -ea's words give ssh its -y (log to syslog), alone or among other flags (-vy), not as an option's value (-l y).'''
@@ -3457,23 +3483,22 @@ def _after_identity_warnings(lines, count):
 		skip += 1
 	return lines[skip:]
 
-def _scp_port_option(words):
+def _scp_extra_args(words):
 	'''
-	Return -ea's words for scp: ssh's -p PORT becomes -P PORT (scp's -p keeps file times), also last behind ssh's flags (-vp PORT
-	becomes -vP PORT), the bundle _ssh_options_in gives rsync's ssh, and -pPORT becomes -PPORT. Every other word stays as written.
+	-ea's words for scp (--scp, or standing in for rsync): the words a copy by rsync gives its ssh (_ssh_options_read) in scp's
+	spelling, every other word as written. ssh's -p is scp's -P (scp's -p keeps file times: -vp2222 as -vP2222), and -E FILE and
+	-y are left out: scp has neither, and refused the copy.
 	'''
 	out = []
-	i = 0
-	while i < len(words):
-		word = str(words[i])
-		letters = word[1:] if word.startswith('-') and not word.startswith('--') else ''
-		if (letters.endswith('p') and all(letter in _SSH_FLAGS for letter in letters[:-1])
-				and i + 1 < len(words) and str(words[i + 1]).isdigit()):
-			out += [word[:-1] + 'P', str(words[i + 1])]
-			i += 2
-			continue
-		out.append('-P' + word[2:] if word.startswith('-p') and word[2:].isdigit() else word)
-		i += 1
+	for item, flags, letter, _, copy in _ssh_options_read(words):
+		if copy:
+			kept = flags.replace('y', '')
+			if letter == 'E':
+				item = ['-' + kept] if kept else []
+			else:
+				# the word as read, its flags and option rewritten: what follows them is its attached value
+				item = ['-' + kept + ('P' if letter == 'p' else letter) + item[0][len(flags) + 2:]] + item[1:]
+		out += item
 	return out
 
 # what a POSIX shell reads specially in a word, glob characters and a leading ~ aside
@@ -3949,10 +3974,10 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				remoteName = host.resolvedName
 				if ':' in host.address and not host.address.startswith('['):
 					remoteName = f'{username}@[{host.address}]' if username else f'[{host.address}]'
-				# -ea as plain --scp gets it (ssh's -p PORT as scp's -P PORT), also where scp stands in for rsync (where rsync's run
-				# shows it is not on the host, only when -ea holds no word for rsync: _run_tries): a rewrite of the words for scp
-				# dropped or misread some
-				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_port_option(extraargs) + timeoutOptions if useScp else []
+				# -ea as plain --scp gets it (ssh's words in scp's spelling: _scp_extra_args), also where scp stands in for rsync (where
+				# rsync's run shows it is not on the host, only when -ea holds no word for rsync: _run_tries): a rewrite of rsync's words
+				# for scp dropped or misread some
+				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_extra_args(extraargs) + timeoutOptions if useScp else []
 				if host.gatherMode:
 					sources = gather_links or host.files
 					if useScp:
@@ -4434,7 +4459,8 @@ def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0), returncode=...):
 
 def _copy_id_extra_args(extraargs):
 	'''
-	The words of -ea that every ssh-copy-id takes, read as ssh reads them: -o and -p, and ssh's -J as
+	The words of -ea that every ssh-copy-id takes, read as a copy's ssh gets them (_ssh_options_read), its attached values
+	included (-Jhost; a copy gives those to rsync): -o and -p, also behind ssh's flags (-vp 2222), and ssh's -J as
 	-o ProxyJump=. ssh-copy-id's -i names the key to install, so ssh's -i (a key to log in with) is
 	left out, as is -F (the ssh-copy-id of OpenSSH 7.4 and 8.0 fails on it: "invalid option") and every word
 	ssh-copy-id has no option for (ssh's flags, rsync's options).
@@ -4442,23 +4468,11 @@ def _copy_id_extra_args(extraargs):
 	# as a shell splits them: -ea "-o ProxyCommand='ssh -W %h:%p bastion'" is two words
 	words = _split_extra_args(extraargs) if isinstance(extraargs, str) else [str(word) for word in extraargs or ()]
 	taken = []
-	index = 0
-	while index < len(words):
-		word = words[index]
-		index += 1
-		if len(word) < 2 or word[0] != '-' or word[1] not in _SSH_OPTIONS_WITH_VALUE:
-			continue
-		# -p 2222 or -p2222
-		value = word[2:]
-		if not value and index < len(words):
-			value = words[index]
-			index += 1
-		if not value:
-			continue
-		if word[1] == 'J':
+	for _, _, letter, value, _ in _ssh_options_read(words):
+		if letter == 'J' and value:
 			taken += ['-o', 'ProxyJump=' + value]
-		elif word[1] in 'op':
-			taken += ['-' + word[1], value]
+		elif letter in ('o', 'p') and value:
+			taken += ['-' + letter, value]
 	return taken
 
 def _copy_id_command(host, identity_file=None, extraargs=None):
@@ -7928,7 +7942,7 @@ _PASSED_ON_HINTS = {
 # the letters of the options needing a value of their own, by where -ea / -ia pass them: ssh (scp's and
 # rsync's -e read the same), and ipmitool
 _PASSED_ON_BARE_VALUE_LETTERS = {
-	'extraargs': frozenset('BbcDEeFIiJLlmOoPpQRSWw'),
+	'extraargs': _SSH_OPTIONS_WITH_VALUE,
 	'ipmi_args': frozenset('AbBCdefHIklLmNoOpPRtTUyz'),
 }
 

@@ -92,6 +92,27 @@ def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 		"-o ProxyJump=admin@jump {} mock-a".format(os.path.expanduser("~/my key"), HOST_KEY_OPTIONS, TIMEOUT_OPTIONS)]
 
 
+@pytest.mark.parametrize("extraargs, taken", [
+	("-vp 2222", "-p 2222"),
+	("-4p 2222", "-p 2222"),
+	("-vp2222", "-p 2222"),
+	("-vo Port=2222", "-o Port=2222"),
+	("-voPort=2222", "-o Port=2222"),
+	("-vJ admin@jump", "-o ProxyJump=admin@jump"),
+	# as 6.58 took them: alone, attached, and after a bundle of rsync's (-P has no value there: ssh's values never start with -)
+	("-Jadmin@jump -p2222", "-o ProxyJump=admin@jump -p 2222"),
+	("-avzP -p 2222 --delete", "-p 2222"),
+], ids=["vp", "4p", "vp_attached", "vo", "vo_attached", "vJ", "attached", "rsync_bundle"])
+def test_copy_id_takes_ssh_s_p_j_and_o_behind_its_flags(monkeypatch, tmp_path, extraargs, taken):
+	# 6.58 left them out behind ssh's flags: ssh-copy-id went to port 22, or straight to the host, and failed (with -vp 2222:
+	# exit 1, the key not installed)
+	argvs = _fake_tools(monkeypatch, tmp_path)
+
+	_run(hosts="mock-a", commands=["true"], copy_id=True, password="pw", extraargs=extraargs)
+
+	assert _copy_id_lines(argvs) == ["/bin/sshpass -e /bin/ssh-copy-id {} {} {} mock-a".format(HOST_KEY_OPTIONS, taken, TIMEOUT_OPTIONS)]
+
+
 def test_copy_id_without_password_asks_on_the_terminal_with_the_same_options(monkeypatch, tmp_path):
 	argvs = _fake_tools(monkeypatch, tmp_path, bins={k: v for k, v in BINS.items() if k != "sshpass"})
 	typed = []

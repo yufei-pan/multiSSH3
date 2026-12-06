@@ -816,6 +816,126 @@ def test_scp_gets_ssh_options_from_extraargs_its_way(fake_host, monkeypatch, ext
 	assert argv[argv.index("-o UserKnownHostsFile=/dev/null") + 1:argv.index("--")] == scp_words
 
 
+# rsync's 255 after its ssh missed one connect (a working host's sshd that never sent its banner): scp stands in
+MISSED_CONNECT = BANNER_TIMEOUT + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n"
+# the same with ssh's lines in -ea's -E FILE or in syslog (-y): rsync's own lines only
+MISSED_CONNECT_UNSEEN = RSYNC_CLOSED + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n"
+
+
+def _copy_routes(fake_host, monkeypatch, extraargs, returncode, stderr, gather=False):
+	'''
+	-ea's words on every route of one copy to mock-a, mssh's own options left out: (rsync's ssh's, rsync's, the scp's that stands
+	in after rsync ended with returncode and stderr, plain --scp's).
+	'''
+	monkeypatch.setattr(multiSSH3, "_ssh_cannot_ask", lambda host, passwds: False)
+	monkeypatch.setattr(multiSSH3, "DEFAULT_SSH_CONNECT_TIMEOUT", 0)
+	monkeypatch.setattr(multiSSH3, "DEFAULT_SSH_SERVER_ALIVE_INTERVAL", 0)
+	host, (rsync, scp) = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode), FakeProc()],
+		["/src/a"], extraargs=extraargs, gatherMode=gather)
+	_, (plain,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True, gatherMode=gather)
+	assert (rsync[0], scp[0], plain[0], host.returncode) == ("rsync", "scp", "scp", 0)
+	ssh = _rsync_split(rsync[rsync.index("--rsh") + 1])
+	assert ssh[:len(MSSH_SSH_OPTIONS)] == MSSH_SSH_OPTIONS
+	# scp -rp and the host key options come first
+	return (ssh[len(MSSH_SSH_OPTIONS):], rsync[rsync.index("--rsh") + 2:rsync.index("--")], scp[4:scp.index("--")],
+		plain[4:plain.index("--")])
+
+
+@pytest.mark.parametrize("extraargs, scp_words", [
+	("-vp2222", ["-vP2222"]),
+	("-4Cvp2222", ["-4CvP2222"]),
+	("-voPort=2222", ["-voPort=2222"]),
+], ids=["vp", "four_flags", "vo"])
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_ssh_s_port_attached_behind_its_flags_reaches_every_route_of_a_copy(fake_host, monkeypatch, extraargs, scp_words, gather):
+	# ssh reads each word as its port; rsync turns it down (3.1.2 and 3.5.0: unknown option). 6.58 gave it to rsync, and scp
+	# read -vp2222 as -v -p and a run of -2 and connected to port 22: where that port did not answer, a working host on 2222 that
+	# missed one connect was listed, and later runs skipped it with exit 0 (OpenSSH 7.4 and 10.0)
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT, gather)
+
+	assert (ssh, rsync) == ([extraargs], [])
+	assert scp == plain == scp_words
+
+
+@pytest.mark.parametrize("extraargs, ssh_words, scp_words", [
+	("-E /tmp/ssh.log -p 2222", ["-E", "/tmp/ssh.log", "-p", "2222"], ["-P", "2222"]),
+	("-vE /tmp/ssh.log", ["-vE", "/tmp/ssh.log"], ["-v"]),
+	("-yi /k/id -p 2222", ["-yi", "/k/id", "-p", "2222"], ["-i", "/k/id", "-P", "2222"]),
+	("-vyp 2222", ["-vyp", "2222"], ["-vP", "2222"]),
+], ids=["E", "vE", "yi", "vyp"])
+@pytest.mark.parametrize("returncode, stderr", [(255, MISSED_CONNECT_UNSEEN), (12, RSYNC_MISSING_BASH)],
+	ids=["missed_connect", "no_rsync"])
+def test_scp_gets_ssh_s_words_without_e_and_y(fake_host, monkeypatch, extraargs, ssh_words, scp_words, returncode, stderr):
+	# scp has neither -E nor -y: 6.58 gave them to it, also with --scp, and it printed its usage text and copied nothing (exit 1).
+	# Without them scp's ssh's own lines reach mssh, so a host that never answers is listed. rsync's ssh still gets them
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, returncode, stderr)
+
+	assert (ssh, rsync) == (ssh_words, [])
+	assert scp == plain == scp_words
+
+
+@pytest.mark.parametrize("extraargs, ssh_words, rsync_words, scp_words, copy_id_words", [
+	("-P 2222", ["-p", "2222"], [], ["-P", "2222"], ["-p", "2222"]),
+	("-vP 2222 --delete", ["-vp", "2222"], ["--delete"], ["-vP", "2222", "--delete"], ["-p", "2222"]),
+	# no port after it: rsync's --partial --progress, as in 6.58
+	("-P", [], ["-P"], ["-P"], []),
+	("-P --delete", [], ["-P", "--delete"], ["-P", "--delete"], []),
+	# no digits: OpenSSH 10.0's tag for rsync's ssh, as in 6.58
+	("-P tag1", ["-P", "tag1"], [], ["-P", "tag1"], []),
+], ids=["P", "vP", "partial", "partial_delete", "tag"])
+def test_scp_s_port_in_extraargs_is_the_port_on_every_route_of_a_copy(fake_host, monkeypatch, extraargs, ssh_words, rsync_words,
+		scp_words, copy_id_words):
+	# 6.58 gave -P 2222 to rsync's ssh, which read it otherwise (OpenSSH 7.4: a host named 2222; 10.0: port 22): scp copied only
+	# after that ssh failed, and where scp's connect missed once, a working host was listed (measured on both). ssh-copy-id got
+	# no port
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT)
+
+	assert (ssh, rsync) == (ssh_words, rsync_words)
+	assert scp == plain == scp_words
+	assert multiSSH3._copy_id_extra_args(extraargs) == copy_id_words
+
+
+@pytest.mark.parametrize("extraargs, ssh_words, rsync_words, scp_words, copy_id_words", [
+	# ssh's options with their values, alone or behind ssh's flags: ssh's on every route, in each program's spelling
+	("-p 2222 -o ConnectTimeout=5", ["-p", "2222", "-o", "ConnectTimeout=5"], [], ["-P", "2222", "-o", "ConnectTimeout=5"],
+		["-p", "2222", "-o", "ConnectTimeout=5"]),
+	("-vp 2222", ["-vp", "2222"], [], ["-vP", "2222"], ["-p", "2222"]),
+	("-vp2222", ["-vp2222"], [], ["-vP2222"], ["-p", "2222"]),
+	("-voPort=2222", ["-voPort=2222"], [], ["-voPort=2222"], ["-o", "Port=2222"]),
+	("-vJ admin@jump", ["-vJ", "admin@jump"], [], ["-vJ", "admin@jump"], ["-o", "ProxyJump=admin@jump"]),
+	("-vi /k/id -l admin", ["-vi", "/k/id", "-l", "admin"], [], ["-vi", "/k/id", "-l", "admin"], []),
+	("-E /tmp/log -yi /k/id", ["-E", "/tmp/log", "-yi", "/k/id"], [], ["-i", "/k/id"], []),
+	("-P 2222", ["-p", "2222"], [], ["-P", "2222"], ["-p", "2222"]),
+	("-4 -6", ["-4", "-6"], [], ["-4", "-6"], []),
+	# rsync's: long options, lone flags, a bundle with a letter ssh has no flag for, an option with no value after it, an
+	# attached value (rsync takes -Jhost as flags; ssh-copy-id runs no rsync); scp gets them as written
+	("--delete -C -n", [], ["--delete", "-C", "-n"], ["--delete", "-C", "-n"], []),
+	("-avzP -p 2222", ["-p", "2222"], ["-avzP"], ["-avzP", "-P", "2222"], ["-p", "2222"]),
+	("-avc -p 2222", ["-p", "2222"], ["-avc"], ["-avc", "-P", "2222"], ["-p", "2222"]),
+	("-Jhost -lroot -iKEY", [], ["-Jhost", "-lroot", "-iKEY"], ["-Jhost", "-lroot", "-iKEY"], ["-o", "ProxyJump=host"]),
+	("-B 4096 -e none", [], ["-B", "4096", "-e", "none"], ["-B", "4096", "-e", "none"], []),
+], ids=["alone", "vp", "vp_attached", "vo_attached", "vJ", "vi_l", "E_yi", "P", "family", "rsync", "avzP", "avc", "attached",
+	"B_e"])
+def test_every_route_takes_its_words_of_extraargs_from_one_reading(extraargs, ssh_words, rsync_words, scp_words, copy_id_words):
+	words = multiSSH3._split_extra_args(extraargs)
+
+	assert multiSSH3._ssh_options_in(words) == (ssh_words, rsync_words)
+	assert multiSSH3._scp_extra_args(words) == scp_words
+	assert multiSSH3._copy_id_extra_args(extraargs) == copy_id_words
+
+
+def test_no_route_reads_extraargs_on_its_own(monkeypatch):
+	# a reading that takes "-Z 7" for ssh's port and "-x" for rsync's: every route follows it, and none reads the words again
+	def reading(words):
+		yield ["-Z", "7"], "", "p", "7", True
+		yield ["-x"], "", None, None, False
+	monkeypatch.setattr(multiSSH3, "_ssh_options_read", reading)
+
+	assert multiSSH3._ssh_options_in(["-p", "2222"]) == (["-Z", "7"], ["-x"])
+	assert multiSSH3._scp_extra_args(["-p", "2222"]) == ["-P", "7", "-x"]
+	assert multiSSH3._copy_id_extra_args("-p 2222") == ["-p", "7"]
+
+
 def test_ssh_command_gets_extraargs_as_given(fake_host, monkeypatch):
 	# a host run alone on the terminal: no NumberOfPasswordPrompts=0 (no-tty-prompts) among the words checked here
 	monkeypatch.setattr(multiSSH3, "_ssh_cannot_ask", lambda host, passwds: False)
