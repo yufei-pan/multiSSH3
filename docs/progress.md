@@ -24,7 +24,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - Part 8's real runs with OpenSSH 7.4 and 10.0 match the question's table.
   - D2 is real (forced only; never seen in 40 natural runs): the host is printed without its code and counted as succeeded, and mssh exits while scp still copies. The fix needs `run_command` and five helpers to carry the try's code, so it is deferred to 6.58 with an entry.
 
-  The final review fr657 (Fable high, with 11 second opinions, 2026-12-05): release after fixes, and not as (a) until the user sees its findings. Parts 1, 4, 4b, 5 and 6 hold in real runs and tests. R1's shorter connect timeout (part 2) has measured costs under every option, so those went into the question:
+  The final review fr657 (with 11 second opinions, 2026-12-05): release after fixes, and not as (a) until the user sees its findings. Parts 1, 4, 4b, 5 and 6 hold in real runs and tests. R1's shorter connect timeout (part 2) has measured costs under every option, so those went into the question:
   - an up host whose sshd greets in the last second before `-t` is listed and skipped (1.5 s under `-t 2`);
   - a down host whose IPv6 has no route is no longer listed under `-t`, nor one with `-y`, `-E` or `-q`;
   - under (a), a down name with two addresses is never listed either.
@@ -38,7 +38,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - a copy whose ssh session dies midway while the host stays up fails with 255, where 6.56 copied it all again with scp;
   - with `-E` in `-ea`, a copy to a down host waits twice on run 1 and is then listed (6.56 waited once and never listed it).
 
-  The re-review rr657 (Opus, with three second opinions, 2026-12-05) said release this round, with one wording gap (`LogLevel QUIET` set in the ssh config; Questions). Its second opinions found a test that cannot see the message it checks, five wording gaps, and one call on round 1's 255 rule. The main session's call, against the re-review's view: round 1's rule after rsync's 255 comes back out. It turned a copy whose ssh session died midway while the host stayed up from rc 0 (6.56 finished it with scp) into rc 255. A host that really dies midway usually gives ssh's keepalive line, which already skips scp. Undo: "no scp after a midway loss (fix round 1's rule)". Also found, in every version: ssh's flags with no value in `-ea` (`-C`, `-n`) reach rsync as rsync's own options on a copy. It becomes a deferral to 6.58.
+  The re-review rr657 (with three second opinions, 2026-12-05) said release this round, with one wording gap (`LogLevel QUIET` set in the ssh config; Questions). Its second opinions found a test that cannot see the message it checks, five wording gaps, and one call on round 1's 255 rule. The main session's call, against the re-review's view: round 1's rule after rsync's 255 comes back out. It turned a copy whose ssh session died midway while the host stayed up from rc 0 (6.56 finished it with scp) into rc 255. A host that really dies midway usually gives ssh's keepalive line, which already skips scp. Undo: "no scp after a midway loss (fix round 1's rule)". Also found, in every version: ssh's flags with no value in `-ea` (`-C`, `-n`) reach rsync as rsync's own options on a copy. It becomes a deferral to 6.58.
 
   Fix round 2 (f657b, 2026-12-05, feat/657 5bf4cb2 and 233681d): every item fixed.
   - After rsync's 255, scp is tried as in 6.56, unless ssh's connect line or keepalive line was seen. A real push whose session was killed midway ends with scp's copy, rc 0, where round 1 gave 255.
@@ -46,14 +46,14 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - The `--ipmi` test now sees the skip line, and the wording items are done.
   - CI's command passed at first runs: 3.14 6891, 3.11 6879, the 3.6 job 4351.
 
-  The re-review rr657b (Opus, with three second opinions, 2026-12-05): fix first. Nothing in round 2 is worse than round 1 or 6.56.
+  The re-review rr657b (with three second opinions, 2026-12-05): fix first. Nothing in round 2 is worse than round 1 or 6.56.
   - The step back: the behaviour findings of every round land in part 4, the scp retry. Its latest: after ssh's keepalive line, a copy whose host stalls and then answers again fails with 255, where 6.56 finished it with scp. For a host that stays down, that clause saves nothing over two runs. A second opinion adds a live host whose connect timed out once.
-  - So no fix round on part 4 until a fresh design check (dc657c, Fable high) answers whether part 4, each of its two clauses, is needed (RULES).
+  - So no fix round on part 4 until a fresh design check (dc657c) answers whether part 4, each of its two clauses, is needed (RULES).
   - Also found:
     - the `--ipmi` test still cannot see its skip line (an earlier library call in it turns printing off);
     - wording: the deferral entry (rsync 3.5.0 passes `-4` and `-6` to its ssh), the README's ssh options on a copy (`-e` and `-B` stay rsync's), the lessons entry, README :457 and :1395.
 
-  The design check dc657c (Fable high, 2026-12-05) measured 6.56, 233681d and three prototypes on EL7's 7.4/3.1.2 and OpenSSH 10.0/rsync 3.5.0:
+  The design check dc657c (2026-12-05) measured 6.56, 233681d and three prototypes on EL7's 7.4/3.1.2 and OpenSSH 10.0/rsync 3.5.0:
   - Part 4 keeps no state of its own once its keepalive clause goes.
   - That clause gains nothing: the wait moves to the next run, and it loses the copy 6.56 finished. It goes.
   - The connect clause stays: one connect wait less on the run that lists a down host, and on every run for a dual-stack name. Its cost (a live host that misses one connect on a copy is listed, as a command is) went to Questions.
@@ -65,7 +65,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - The wording items are done; the plan's part 4 says what changed (4b0aa8d).
   - CI's command passed at first runs: 3.14 6892, 3.11 6880, the 3.6 job 4352.
 
-  The re-review rr657c (Opus, with three second opinions, 2026-12-05): fix first, one small item that round 3 did not cause.
+  The re-review rr657c (with three second opinions, 2026-12-05): fix first, one small item that round 3 did not cause.
   - Part 4 now holds the design check's answer and keeps no state of its own. Real runs: a stalled-then-back copy ends with scp's copy, rc 0; a host gone for good is listed and skipped by the next run; a connect timeout waits once and lists the host.
   - One behaviour finding, worse than 6.56, in part 4b (the words scp gets): with `-ea -4` (the approved dual-stack entry's workaround), on EL7's rsync 3.1.2 a copy to a down dual-stack host is never listed, where 6.56's scp retry got `-4` and listed it. `-4` and `-6` reach neither rsync's ssh nor scp.
   - Wording: a code comment, a test's rows and name, README :458. One finding judged wrong (a jump host's refusal means it reached the host).
@@ -77,13 +77,13 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - 16 new test cases, all failing on a83c395. The lessons entry on the scp retry is extended with the API change. The wording items are done: the comment, the keepalive rows in a test of their own, README :458, and one line in Upgrading to 6.57.
   - CI's command passed at first runs: 3.14 6908, 3.11 6896, the 3.6 job 4368.
 
-  The re-review rr657d (Opus, with two second opinions, 2026-12-05): release this round, with no behaviour or test finding.
+  The re-review rr657d (with two second opinions, 2026-12-05): release this round, with no behaviour or test finding.
   - Its own runs: only a lone `-4` or `-6` moved (17 inputs, head against a83c395). On EL7 a push and a gather with `-ea -4` list the down dual-stack host on run 1, and run 2 skips it with exit 0.
   - The step back: no finding in part 4b this round. Guessing from a word's shape which program it is for is the question for 6.58's deferral design.
   - Wording, five items from a second opinion and one from the re-review: the deferral entry's heading and Why, README :458 and :1405, and the lesson's sentence. One item was judged wrong. The main session applied them with C445's texts (feat/657 584d482); they are re-read with the re-review after the `-t` build.
   - Main session's call: the lesson stays in this repo's lessons, not the shared file, since no unrelated repo's design is known to change by it.
 
-  6.58's design check dc658 (Fable high, 2026-12-05) found one more 6.57 finding in part 4b, worse than 6.56, measured on both stacks:
+  6.58's design check dc658 (2026-12-05) found one more 6.57 finding in part 4b, worse than 6.56, measured on both stacks:
   - On a host without rsync, scp standing in for rsync got none of `-ea`'s words for rsync. `-ea --dry-run` or `-n` copied every file with exit 0, and `--exclude` or `--delete` were ignored; 6.56's scp refused them (exit 1, nothing copied).
   - Main session's call: scp gets the words left for rsync as they are, as in 6.56, beside the translated ssh words. Nothing is then worse than 6.56.
   - The design check preferred no scp retry when `-ea` holds any word for rsync. That fails a lone `-q`, `-v` or `-C` on a host without rsync where 6.56 copied, so it joins 6.58's question rather than 6.57.
@@ -97,7 +97,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - Its Calls to confirm: the rename; ssh's words now come before rsync's on scp's argv (6.56 kept the order as written); `-T DIR` on OpenSSH 10.0 (the 6.58 question).
   - Verified by the main session in the code and runs.
 
-  The re-review rr657e (Opus, with three second opinions, 2026-12-05): release this round by its own reading. Its runs on both stacks confirm the fix, and its re-read of 584d482 found the wording right. But part 4b had findings again:
+  The re-review rr657e (with three second opinions, 2026-12-05): release this round by its own reading. Its runs on both stacks confirm the fix, and its re-read of 584d482 found the wording right. But part 4b had findings again:
   - ssh's `-P` mapped to `-o Tag=`, which OpenSSH 7.4 and 8.0 reject;
   - ssh's words first on scp's argv: `-ea '-T DIR -p PORT'` on OpenSSH 8.0 and later copies DIR's files, where 6.56 copied nothing;
   - `-E`, `-O`, `-Q` dropped silently, against the new lesson.
@@ -115,7 +115,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - CI's command passed at first runs: 3.14 6907, 3.11 6895, the 3.6 job 4367.
   - Verified by the main session in the code and runs. C448's texts were written by the main session (10d703a).
 
-  The re-review rr657f (Opus, with three second opinions, 2026-12-05) said release this round for the code and tests.
+  The re-review rr657f (with three second opinions, 2026-12-05) said release this round for the code and tests.
   - Its checks: 220 argv builds (55 `-ea` rows, push and gather) matched 6.56's scp retry and plain `--scp`; rsync differs only where `-4` or `-6` is a word of its own. The new test fails on 584d482 and ed59c9d, and its real runs agree.
   - The step back: part 4b's findings are wording only. Nothing is left of it for a script but `-4`/`-6` reaching rsync's ssh.
   - One behaviour finding, in U243's text, not in the code: on EL7 with a default route, `-ea '-P 2223'` on a copy lists the working host, and later runs skip it with exit 0. U243 is corrected, and the main session now recommends (2) (Questions).
@@ -168,9 +168,9 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - CI's command passed at first runs: 3.14 6953, 3.11 6941, the 3.6 job 4413, with no RERUN line.
   - The main session's plan note (d4b399a): the user's answer (b) and the two calls at part 3, part 4's heading after C463.
 
-  The re-review rr657g (Opus, with six second opinions, 2026-12-05) read fix rounds 7 and 8 and t657b at 4f57d1d, beside fix round 9: release after fix round 9. Triage: scratchpad rr657g/triage.md.
+  The re-review rr657g (with six second opinions, 2026-12-05) read fix rounds 7 and 8 and t657b at 4f57d1d, beside fix round 9: release after fix round 9. Triage: scratchpad rr657g/triage.md.
   - Part 4 is 6.56's code but `-4`/`-6`. The `-t` check is 6.56's stderr rule once fix round 9 lands. The call is right, it says, and it also lists J2 on EL7 (OpenSSH 7.4's per-address notice).
-  - Wording only from the Opus review: README :457 (`QUIET`/`FATAL` "not listed", false under `-t`), and sentences fix round 9's call makes wrong.
+  - Wording only from the main review: README :457 (`QUIET`/`FATAL` "not listed", false under `-t`), and sentences fix round 9's call makes wrong.
   - Two second opinions found the one difference left from 6.56: ssh's `-E` log (commands only) is not read at the stop. It cuts both ways:
     - a down host with `-v`, `LogLevel VERBOSE` or OpenSSH 10.0's config warnings is now listed (6.56 waited it out on every run);
     - an up host whose command is quiet past `-t` after ssh logged a line (`-v`; `LogLevel VERBOSE`, which logs "Authenticated to ..." on every login; a forward refused after login) is now listed and skipped with exit 0, where 6.56 kept it off.
@@ -187,7 +187,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - CI's command passed at first runs: 3.14 6957, 3.11 6945, the 3.6 job 4417, with no RERUN line.
   - Its Calls to confirm: the `-v` case on a down host is left to the question for chief (Questions); README's `-x` note names `-v`'s lines as an answer, as 6.56's did; C463's midway exit codes come from 6.56's entry.
 
-  The re-read rr657h (Opus, with five second opinions, 2026-12-06, at 4605741): release, with no finding. Triage: scratchpad rr657h/triage.md.
+  The re-read rr657h (with five second opinions, 2026-12-06, at 4605741): release, with no finding. Triage: scratchpad rr657h/triage.md.
   - The step back: for a script, nothing of the `-t` part differs from 6.56. `_came_back` and `_ssh_logged_since` are 6.56's; `not host.ipmi` gives 6.56's result too (6.56 reset a failed `--ipmi` try's code). A try `-t` stopped quiet is always the host's last try. Its own real runs (scp, gathers, two commands, `-r 2`, sshpass) matched v6.56 on both stacks.
   - Tests: 12 rows fail on 774560d's module and 20 on 4f57d1d's; a mutant reading the log from 0 fails only the earlier-try test.
   - The second opinions found wording only, plus:
@@ -203,7 +203,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - Tests at each commit, first runs: the changed files and the README's on 3.14 (621 passed) and 3.11 (626); the whole suite on 3.11 at 4918129, 6945 passed, 456 skipped, 13 xfailed, no RERUN line.
   - The main session: the plan's (b) heading marked as superseded (3f57390); README's Upgrading gives the `--ipmi` chain its own Change line, out of the Fix line, after a side note (b0c72d2); the notes updated (C483, the chain, the `\r` deferral, the counts).
 
-  The short re-read rr657i (Opus, with two second opinions, launched 2026-12-06 about 05:08 PST at b0c72d2; brief scratchpad rr657i/brief.md): fix round 11's diff and the notes, each sentence against the code, and the README's tests.
+  The short re-read rr657i (with two second opinions, launched 2026-12-06 about 05:08 PST at b0c72d2; brief scratchpad rr657i/brief.md): fix round 11's diff and the notes, each sentence against the code, and the README's tests.
 
   Next: rr657i's report; CI, the merge and the release.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
@@ -227,7 +227,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 - **An `--ipmi` run whose ipmitool fails takes the host off the unreachable list** (deferred (6.57); as 6.55: a failed `ssh_ipmitool` try that ends the run takes it off, also where its ssh could not connect). State: settled by part B's route (dc657b), but for its `-t` half: under `-t` a quiet `ssh_ipmitool` try leaves the host off, as 6.55 and 6.56, a known limitation by chief's decision C479 (2026-12-05; entry in fix round 10). The last try that showed the host's ssh decides: a connect failure of `ssh_ipmitool` lists the host wherever it comes in the chain, and a later try that returns 0 takes it off. In the plan. From: 6.56's fourth fix round, a deferral, not asked.
 
 ### mssh 6.58 (design started 2026-12-05; the build b658 started 2026-12-06 about 05:09 PST on feat/658 from 6.57's code at b0c72d2, brief scratchpad b658/brief.md: the four rows below; 6.57's last docs are merged in as they land)
-- **Design check dc658 of the two 6.58 deferrals** (Fable high, 2026-12-05, on feat/657 584d482): done (scratchpad dc658/handback.md). Measured on EL7's OpenSSH 7.4 with rsync 3.1.2 and on OpenSSH 10.0 with rsync 3.5.0. Its 6.57 finding is in the 6.57 row. From: the deferral rule (2026-11-05), and CLAUDE.md's "go on with work that doesn't wait on it".
+- **Design check dc658 of the two 6.58 deferrals** (2026-12-05, on feat/657 584d482): done (scratchpad dc658/handback.md). Measured on EL7's OpenSSH 7.4 with rsync 3.1.2 and on OpenSSH 10.0 with rsync 3.5.0. Its 6.57 finding is in the 6.57 row. From: the deferral rule (2026-11-05), and CLAUDE.md's "go on with work that doesn't wait on it".
 - **On a copy, ssh's options in `-ea` that take no value, but `-4` and `-6`, go to rsync** (deferred (6.58), docs/limitations.md; in every version). mssh guesses from a word's shape whether it is ssh's or rsync's; rsync reads ssh's `-C` as `--cvs-exclude` and `-n` as `--dry-run`.
   - dc658: the split by grammar is sound. Only a lone letter both programs have is ambiguous, and no rule of mssh's can settle it.
   - Every one of ssh's flags has an `-o Keyword=value` spelling that reaches ssh on every route; measured on both stacks.
