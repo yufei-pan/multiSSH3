@@ -841,8 +841,8 @@ def test_t_stops_a_command_quiet_since_ssh_s_last_write(fake_host, monkeypatch):
 	host, ssh = _quiet_run(fake_host, monkeypatch, 3, logs=[(2.2, NOTICE)])
 
 	assert host.returncode == 124 and STOP_AFTER_WRITE[0] < ssh.stopped_at <= STOP_AFTER_WRITE[1]
-	# ssh's log moves the clock but is no answer: nothing came back on stdout or stderr, so the host is listed (as in 6.54, where
-	# the notice reached stderr and was hidden, for a host that hangs after login)
+	# ssh's log moves the clock but is no answer: nothing came back on stdout or stderr, so the host is listed (as in 6.56, which
+	# did not count the notice)
 	assert host.unreachable is True
 
 
