@@ -242,9 +242,8 @@ def test_an_rsync_copy_exiting_12_after_ssh_s_connect_line_is_listed_and_summari
 
 
 def test_an_rsync_copy_mssh_does_not_retry_with_scp_is_listed_from_its_12(fake_host, monkeypatch, tmp_path):
-	# rsync's ssh could not connect: scp's would wait out the same timeout, so mssh does not try it (6.56 tried it where scp could
-	# copy as rsync would), and the copy ends with rsync's lines and code
-	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: pytest.fail("asked whether scp can stand in"))
+	# a gather with a trailing-slash source and several sources, a push of many dir/ entries: scp cannot copy them as rsync would
+	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: "a source ends with /")
 	stderr = "".join(line + "\n" for line in RSYNC_12).encode()
 	host, argvs = _run(fake_host, monkeypatch, [dict(stderr=stderr, returncode=12)], name="far", command="/tmp/x", files=["f.txt"])
 	unavailable = {}
@@ -256,7 +255,7 @@ def test_an_rsync_copy_mssh_does_not_retry_with_scp_is_listed_from_its_12(fake_h
 		json=False, no_output=True, greppable=False, unavailableHosts=unavailable, will_update_unreachable_hosts=True, pre_merge=False)
 
 	assert len(argvs) == 1 and argvs[0][0] == "/usr/bin/rsync" and host.returncode == 12
-	assert host.stderr == RSYNC_12
+	assert "Not trying scp" in host.stderr[-1]
 	assert set(unavailable) == {"far"}
 
 

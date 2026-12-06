@@ -212,12 +212,22 @@ def test_a_copy_whose_scp_login_was_dropped_comes_off_on_ctrl_c_in_the_wait(fake
 
 #%% the copy chain
 
-def test_a_copy_whose_rsync_could_not_connect_is_listed_and_not_tried_with_scp(fake_host, monkeypatch, tmp_path):
-	# scp's ssh would wait out the same connect timeout (6.56 tried scp, and waited twice)
+def test_a_copy_whose_rsync_and_scp_could_not_connect_is_listed(fake_host, monkeypatch, tmp_path):
+	# as in 6.56, scp is tried after rsync's ssh could not connect, and waits out its own connect timeout (docs/limitations.md)
 	outcome, programs, host = copy(monkeypatch, tmp_path, fake_host, [fake(returncode=255, stderr=CONNECT + RSYNC_CLOSED),
 		fake(returncode=255, stderr=CONNECT)], before=scp_can)
 
-	assert outcome == "LIST" and programs == ["rsync"] and host.returncode == 255
+	assert outcome == "LIST" and programs == ["rsync", "scp"] and host.returncode == 255
+
+
+def test_a_copy_whose_rsync_s_ssh_line_names_another_host_comes_off_when_scp_copies(fake_host, monkeypatch, tmp_path):
+	# -ea '-P 2223' on OpenSSH 7.4 with a default route: rsync's ssh takes -P as a flag and 2223 as the host name, and times out;
+	# the rsync try finds the host unreachable. scp reads -P 2223 as its port and copies: the host comes off (measured, as in 6.56)
+	outcome, programs, host = copy(monkeypatch, tmp_path, fake_host,
+		[fake(returncode=255, stderr=b"ssh: connect to host 2223 port 22: Connection timed out\r\n" + RSYNC_CLOSED), fake(returncode=0)],
+		before=scp_can, extraargs="-P 2223")
+
+	assert outcome == "OFF" and programs == ["rsync", "scp"] and host.returncode == 0
 
 
 def test_a_copy_whose_rsync_reached_the_host_comes_off_when_ctrl_c_comes_before_scp(fake_host, monkeypatch, tmp_path):
@@ -226,13 +236,18 @@ def test_a_copy_whose_rsync_reached_the_host_comes_off_when_ctrl_c_comes_before_
 	assert outcome == "OFF" and programs == ["rsync"]
 
 
-def test_a_copy_whose_rsync_could_not_connect_is_listed_whatever_comes_after(fake_host, monkeypatch, tmp_path):
-	# Ctrl C, or no open files for another process: no scp try either way
-	for before, makers in ((ctrl_c_before_scp, [fake(returncode=255, stderr=CONNECT + RSYNC_CLOSED)]),
-			(scp_can, [fake(returncode=255, stderr=CONNECT + RSYNC_CLOSED), no_files, no_files])):
-		outcome, programs, _ = copy(monkeypatch, tmp_path, fake_host, makers, before=before)
+def test_a_copy_whose_rsync_could_not_connect_is_listed_when_its_scp_retry_never_starts(fake_host, monkeypatch, tmp_path):
+	# Ctrl C before scp starts, or no open files for scp: the retry tells nothing, the rsync try's verdict stands
+	outcome, programs, _ = copy(monkeypatch, tmp_path, fake_host, [fake(returncode=255, stderr=CONNECT + RSYNC_CLOSED)],
+		before=ctrl_c_before_scp)
 
-		assert outcome == "LIST" and programs == ["rsync"]
+	assert outcome == "LIST" and programs == ["rsync"]
+	outcome, programs, host = copy(monkeypatch, tmp_path, fake_host, [fake(returncode=255, stderr=CONNECT + RSYNC_CLOSED), no_files],
+		before=scp_can)
+
+	# (programs lists every scp that could not start)
+	assert outcome == "LIST" and programs[0] == "rsync" and set(programs[1:]) == {"scp"}
+	assert "Error: Retry limit reached after too many open files!" in host.stderr
 
 
 def test_a_copy_whose_rsync_reached_the_host_comes_off_when_scp_cannot_start(fake_host, monkeypatch, tmp_path):

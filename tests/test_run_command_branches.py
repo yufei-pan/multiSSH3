@@ -196,14 +196,17 @@ RSYNC_CLOSED = b"rsync: connection unexpectedly closed (0 bytes received so far)
 	(255, b"channel 0: open failed: connect failed: Connection timed out\r\nstdio forwarding failed\r\n"
 		b"Connection closed by UNKNOWN port 65535\r\n" + RSYNC_CLOSED),
 ], ids=["timed-out", "refused", "no-route", "timed-out-12", "banner", "jump-7.4", "jump-10.0"])
-def test_rsync_whose_ssh_could_not_reach_the_host_is_not_retried_with_scp(fake_host, monkeypatch, returncode, stderr):
-	# scp's ssh would fail the same way: the copy fails once, with rsync's lines and code
-	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: pytest.fail("asked whether scp can stand in"))
-	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode)], ["/src/a"])
+def test_rsync_whose_ssh_could_not_reach_the_host_is_retried_with_scp(fake_host, monkeypatch, returncode, stderr):
+	# as in 6.56: ssh's line can name another host than the one meant (OpenSSH 7.4 reads -ea '-P 2223' as a host named 2223),
+	# where scp gets through. A host that does not answer waits out scp's connect timeout too (docs/limitations.md), and the
+	# copy ends with scp's lines and code
+	scp_stderr = stderr.split(b"\r\n")[0] + b"\r\nlost connection\n"
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode),
+		FakeProc(stderr=scp_stderr, returncode=255)], ["/src/a"])
 
-	assert [argv[0] for argv in calls] == ["rsync"]
-	assert host.returncode == returncode and host.scp is False
-	assert not any("Trying SCP" in line for line in host.output)
+	assert [argv[0] for argv in calls] == ["rsync", "scp"]
+	assert host.returncode == 255 and host.scp is True
+	assert any(line.endswith("! Trying SCP connection...") for line in host.output)
 
 
 @pytest.mark.parametrize("gather, returncode, stderr", [
