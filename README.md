@@ -1401,7 +1401,7 @@ __DEBUG_MODE = False
 
 The glue is unchanged: nothing to install again. What you may notice:
 
-- Fix: rsync, rsync's ssh, scp and `ssh-copy-id` take their words of `-ea` from one reading by ssh's option grammar. On a copy, ssh's port or `-oName=value` attached behind its flags (`-vp2222`, `-voPort=2222`) goes to rsync's ssh, and to scp as `-vP2222`: 6.58 gave it to rsync, which turned it down, and scp connected to port 22, where a working host that missed one connect was listed.
+- Fix: rsync, rsync's ssh, scp and `ssh-copy-id` take their words of `-ea` from one reading by ssh's option grammar. On a copy, ssh's port or `-oName=value` attached behind its flags (`-vp2222`, `-voPort=2222`) goes to rsync's ssh, and to scp in its spelling (`-vP2222`): 6.58 gave it to rsync, which turned it down, and scp connected to port 22, where a working host that missed one connect was listed.
 - Fix: `--copy_id` gives `ssh-copy-id` ssh's `-p`, `-o` and `-J` behind ssh's flags too (`-vp 2222`, `-vo Port=2222`, `-vJ HOST`): 6.58 left them out, and the key copy went to port 22 or straight to the host.
 - Fix: scp (`--scp`, or standing in for rsync) gets no `-E FILE` and no `-y`, which it does not have: 6.58 gave them to it, and it printed its usage text and copied nothing. rsync's ssh still gets them; where its host does not answer, scp's ssh's line now lists it.
 - Change: on a copy, `-P PORT` (scp's spelling of the port) is the port on every route: rsync's ssh gets `-p PORT`, scp `-P PORT`, `ssh-copy-id` `-p PORT`. 6.58 gave rsync's ssh `-P PORT`, which it read otherwise (OpenSSH 7.4: a host named PORT; 10.0: port 22). A `-P` with no digits after it stays rsync's (`--partial --progress`).
