@@ -319,7 +319,7 @@ def _ipmi_logins(user_count):
 
 
 @pytest.mark.parametrize("tries, kwargs, programs, final", [
-	# scp standing in for rsync on a host without rsync (dc658 saw None -> 12 -> None -> 0 on 6.57)
+	# scp standing in for rsync on a host without rsync (6.57: None -> 12 -> None -> 0)
 	([FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()], {}, ["rsync", "scp"], 0),
 	([FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc(stderr=b"scp: /dest/: Permission denied\n", returncode=1)], {},
 		["rsync", "scp"], 1),
