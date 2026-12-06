@@ -3556,6 +3556,11 @@ _SCP_ARGV_BUDGET = 1 << 20
 
 def _scp_cannot_copy_like_rsync(host):
 	'''Return why scp cannot copy host.files as rsync would have, or None when it can.'''
+	# -ea's words that rsync got (_ssh_options_in): scp refuses one it does not have (--dry-run, --exclude) and reads one it has
+	# as its own (-C, -q, -v), so it would copy otherwise than asked
+	for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1]
+	if for_rsync:
+		return f"-ea has options for rsync ({' '.join(for_rsync)}), which scp does not read as rsync does."
 	if host.gatherMode:
 		# a remote dir/ cannot be listed from here; scp copies it whole, which is only its contents
 		# when scp creates the local destination as that copy
@@ -3722,6 +3727,14 @@ def _split_extra_args(text):
 	except ValueError:
 		return text.split()
 
+def _extra_args_words(extraargs):
+	'''-ea's words as every try of a host takes them: a string split as a shell would (_split_extra_args), a list as given.'''
+	if extraargs and isinstance(extraargs, str):
+		return _split_extra_args(extraargs)
+	if extraargs and isinstance(extraargs, list):
+		return [str(arg) for arg in extraargs]
+	return []
+
 def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, rsync_xattrs=True, gather_links=None):
 	'''
 	Build the command line for one attempt to run host.command, without running it.
@@ -3802,12 +3815,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 		# hosts reachable only through the ssh config have no local IP: use the address ssh connects to
 		host.command = replace_magic_strings(host.command,['#IP#'],str(host.ip) if host.ip else host.address,case_sensitive=False)
 		formatedCMD = []
-		if host.extraargs and isinstance(host.extraargs, str):
-			extraargs = _split_extra_args(host.extraargs)
-		elif host.extraargs and isinstance(host.extraargs, list):
-			extraargs = [str(arg) for arg in host.extraargs]
-		else:
-			extraargs = []
+		extraargs = _extra_args_words(host.extraargs)
 		if not ip_prefix:
 			ip_prefix = host.interface_ip_prefix
 		if ip_prefix:
@@ -3928,9 +3936,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				remoteName = host.resolvedName
 				if ':' in host.address and not host.address.startswith('['):
 					remoteName = f'{username}@[{host.address}]' if username else f'[{host.address}]'
-				# -ea as plain --scp gets it (ssh's -p PORT as scp's -P PORT), also where scp stands in for rsync: a word of rsync's
-				# that scp does not have makes it refuse (its usage text, nothing copied), where a rewrite of the words for scp
-				# dropped or misread some
+				# -ea as plain --scp gets it (ssh's -p PORT as scp's -P PORT), also where scp stands in for rsync, which it does
+				# only when -ea holds no word for rsync (_scp_cannot_copy_like_rsync): a rewrite of the words for scp dropped or
+				# misread some
 				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_port_option(extraargs) + timeoutOptions if useScp else []
 				if host.gatherMode:
 					sources = gather_links or host.files

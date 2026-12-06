@@ -226,28 +226,50 @@ def test_rsync_s_own_code_after_ssh_s_keepalive_line_stands_without_scp(fake_hos
 	assert not any("Trying SCP" in line for line in host.output)
 
 
+@pytest.mark.parametrize("extraargs, for_rsync", [
+	("--dry-run -l admin -p 2222 -o Compression=yes", "--dry-run"),
+	("-n -l admin -p 2222 -o Compression=yes", "-n"),
+	("--exclude=*.o -l admin -p 2222 -o Compression=yes --delete", "--exclude=*.o --delete"),
+	("--bwlimit=2000 -l admin -p 2222 -o Compression=yes", "--bwlimit=2000"),
+	# ssh's flags that rsync has too are rsync's on a copy (docs/limitations.md); scp would read them as its own
+	("-C", "-C"),
+	("-q", "-q"),
+	("-v -o Compression=yes", "-v"),
+	(["-n", "-p", "2222"], "-n"),
+], ids=["dry_run", "n", "exclude_delete", "bwlimit", "C", "q", "v", "list"])
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_rsync_s_code_stands_without_scp_where_extraargs_has_words_for_rsync(fake_host, monkeypatch, extraargs, for_rsync, gather):
+	# 6.58: scp would refuse such a word (its usage text, nothing copied) or copy otherwise than asked: a dry run's -n is no word
+	# of scp's, and -C copies what rsync's --cvs-exclude leaves out. rsync's own code stands, and the line names the words
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12)], ["/src/a"],
+		extraargs=extraargs, gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync"]
+	assert host.returncode == 12 and host.scp is False
+	assert host.stderr[-1] == ("Rsync is not available on the host! Not trying scp: -ea has options for rsync (%s), which scp does "
+		"not read as rsync does." % for_rsync)
+
+
 @pytest.mark.parametrize("extraargs, kept", [
-	("--dry-run -l admin -p 2222 -o Compression=yes", ["--dry-run"]),
-	("-n -l admin -p 2222 -o Compression=yes", ["-n"]),
-	("--exclude=*.o -l admin -p 2222 -o Compression=yes --delete", ["--exclude=*.o", "--delete"]),
-	("--bwlimit=2000 -l admin -p 2222 -o Compression=yes", ["--bwlimit=2000"]),
+	("-l admin -p 2222 -o Compression=yes", ["-l", "admin", "-P", "2222", "-o", "Compression=yes"]),
+	("-oCompression=yes -p2223 -4", ["-oCompression=yes", "-P2223", "-4"]),
 	# scp's own port, which 6.56's scp retry copied through. ssh reads -P otherwise (measured): OpenSSH 7.4 as a flag and the
 	# port as the host name, 10.0 as a tag
 	("-P 2223", ["-P", "2223"]),
-], ids=["dry_run", "n", "exclude_delete", "bwlimit", "P"])
+], ids=["ssh_words", "attached", "P"])
 def test_scp_standing_in_for_rsync_gets_extraargs_as_plain_scp_does(fake_host, monkeypatch, extraargs, kept):
-	# scp refuses a word of rsync's it does not have (OpenSSH 7.4 and 10.0: its usage text, exit 1, nothing copied), as in 6.56.
-	# Guards that the retry keeps every word, as written: dropping them makes a dry run a real copy or copies excluded files, and
-	# -P must stay scp's port, not become an ssh_config Tag
+	# -ea holds only words rsync gave its ssh: scp stands in, and gets them as plain --scp does, as in 6.56. Guards that the
+	# retry keeps every word as written: -P must stay scp's port, not become an ssh_config Tag
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
 		["/src/a"], extraargs=extraargs)
 	_, plain = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True)
 
 	assert [argv[0] for argv in calls] == ["rsync", "scp"] and [argv[0] for argv in plain] == ["scp"]
 	scp = calls[1][:calls[1].index("--")]
-	# the row's words themselves, in the order written: a change that dropped them for plain --scp too still differs here
-	assert [word for word in scp if word in kept] == kept
+	# the row's words themselves, together, in the order written: a change that dropped them for plain --scp too still differs here
+	assert any(scp[at:at + len(kept)] == kept for at in range(len(scp)))
 	assert scp == plain[0][:plain[0].index("--")]
+	assert host.returncode == 0 and host.scp is True
 
 
 def test_scp_the_operator_picked_still_gets_every_extraargs_word(fake_host, monkeypatch):
@@ -626,16 +648,16 @@ def test_ssh_options_in_gives_ssh_its_address_family(words, ssh_words, rest):
 @pytest.mark.parametrize("flag", ["-4", "-6"])
 def test_a_copy_gives_its_ssh_and_scp_the_address_family(fake_host, monkeypatch, flag):
 	# rsync could not run on the host: its ssh got the flag, rsync did not; scp got -ea as plain --scp gets it (it reads -4 and
-	# -6 as ssh does)
+	# -6 as ssh does). No word for rsync in -ea: with one, scp is not tried
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
-		["/src/a"], extraargs=f"{flag} --bwlimit=2000 -p 2222")
+		["/src/a"], extraargs=f"{flag} -p 2222")
 
 	assert [argv[0] for argv in calls] == ["rsync", "scp"] and host.returncode == 0
 	rsync = calls[0]
 	assert flag in _rsync_split(rsync[rsync.index("--rsh") + 1])
-	assert rsync[rsync.index("--rsh") + 2:rsync.index("--")] == ["--bwlimit=2000"]
+	assert rsync[rsync.index("--rsh") + 2:rsync.index("--")] == []
 	scp = calls[1][:calls[1].index("--")]
-	assert scp[scp.index(flag):scp.index(flag) + 4] == [flag, "--bwlimit=2000", "-P", "2222"]
+	assert scp[scp.index(flag):scp.index(flag) + 3] == [flag, "-P", "2222"]
 
 
 @pytest.mark.parametrize("extraargs,scp_words", [
