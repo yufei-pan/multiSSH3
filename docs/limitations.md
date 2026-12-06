@@ -248,28 +248,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Widened: 2026-12-06, the user's answer "yeah kl": a quiet `ssh_ipmitool` try followed by a failed redfishtool definition takes a
   listed host off (6.56 kept it).
 
-### Between two tries of a host, mssh can stop waiting for it
-- Kind: deferred (6.58)
-- What the operator sees: between two tries of a host (rsync's and the scp standing in for it, two `--ipmi` definitions) its
-  return code is set for a moment. Where that moment is long (the scp retry first lists a slow source directory) and the host is
-  the last one running, mssh stops waiting, gives its thread 3 s more, and then prints and counts the host as it is: with rsync's
-  code, or with none (counted as succeeded), and it exits while scp may still be copying. Not seen in 40 runs of a copy with a
-  small source; a forced 0.3 s gap and a 4 s scp ended the wait at 3.1 s.
-- Why: each try sets the host's return code as it ends, and run_command clears it again for the next try.
-- Revisit when: 6.58: run_command sets the host's return code once, when it returns.
-
-### A try's last line that ends in `\r` is not shown, and carries over to the host's next try
-- Kind: deferred (6.58)
-- What the operator sees: a try of a host whose stdout or stderr ends with `\r` and no `\n` after it (a progress line cut short)
-  does not show that line, and when another try of the host follows in the same run (scp standing in for rsync, the next `--ipmi`
-  definition, a retry after a dropped login), its first line on that stream shows the old bytes under its own: `abc\r`, then `x`,
-  shows `xbc`. Under `-t`, a next try that sends nothing before the stop counts as one that answered, so the host is not listed.
-  As in 6.56.
-- Why: the host's stream buffers carry over between its tries, and a line that ends in `\r` at the end of the output is never
-  flushed (after the `\r` the reader's place is back at the line's start).
-- Revisit when: 6.58's build.
-- Plan (6.58): reset the try's stream buffers at its start, and flush a line that ends in `\r` at the end of the output.
-
 ### On a copy, ssh's options in `-ea` that take no value, but `-4` and `-6`, go to rsync
 - Kind: deferred (6.58)
 - What the operator sees: in a file copy over rsync, an ssh option in `-ea` that takes no value (`DEFAULT_EXTRA_ARGS` too, which

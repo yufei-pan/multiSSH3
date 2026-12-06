@@ -1395,6 +1395,13 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.58 from 6.57
+
+The glue is unchanged: nothing to install again. What you may notice:
+
+- Fix: a host gets its return code once, when its last try ended. Between two tries (rsync's and the scp standing in for it, rsync again without `-X`, two `--ipmi` definitions) it stays `None`, so mssh waits for the host, and a program polling `host.returncode` no longer sees a try's code before the host is finished (6.57 set it for a moment: a run could end with scp still copying).
+- Fix: output that ends in a line cut short by `\r` (a progress line) shows that line, and the host's next try (scp standing in for rsync, the next `--ipmi` definition, a retry after a dropped login) starts with lines of its own: 6.57 showed neither, but the old bytes under the next try's first line (`abc\r`, then `x`, showed `xbc`). Under `-t`, a command's or copy's next try that sends nothing before the stop puts the host on the unreachable list, as such a try does after any other (6.57 took the old bytes for an answer).
+
 ## Upgrading to 6.57 from 6.56
 
 The glue is unchanged: nothing to install again. What you may notice:

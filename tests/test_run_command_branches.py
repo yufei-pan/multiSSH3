@@ -287,6 +287,61 @@ def test_rsync_without_xattrs_keeps_its_other_errors(fake_host, monkeypatch):
 	assert host.returncode == 23
 
 
+def _ipmi_logins(user_count):
+	definitions = []
+	for index in range(user_count):
+		definition = multiSSH3.get_default_ipmi_definition()
+		definition["username"] = "u%d" % index
+		definitions.append(definition)
+	return definitions
+
+
+@pytest.mark.parametrize("tries, kwargs, programs, final", [
+	# scp standing in for rsync on a host without rsync (dc658 saw None -> 12 -> None -> 0 on 6.57)
+	([FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()], {}, ["rsync", "scp"], 0),
+	([FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc(stderr=b"scp: /dest/: Permission denied\n", returncode=1)], {},
+		["rsync", "scp"], 1),
+	# rsync again without -X
+	([FakeProc(stderr=RSYNC_XATTRS_UNSUPPORTED, returncode=23), FakeProc()], {}, ["rsync", "rsync"], 0),
+	# the next --ipmi definition: ipmitool here for each login, then ssh_ipmitool
+	([FakeProc(stderr=b"Could not open socket!\n", returncode=1), FakeProc(stderr=b"Could not open socket!\n", returncode=1),
+		FakeProc(stdout=b"Chassis Power is on\n")], {"ipmi": True}, ["/bin/sh", "/bin/sh", "ssh"], 0),
+], ids=["scp_retry", "scp_retry_fails", "xattrs", "ipmi"])
+def test_a_host_gets_its_return_code_once_its_last_try_ended(fake_host, monkeypatch, tries, kwargs, programs, final):
+	# mssh's wait, the TUI and a program polling host.returncode take a host with one as finished: between two tries it stays
+	# None. Every value it takes is recorded (6.57 set each try's code, then cleared it for the next try)
+	monkeypatch.setitem(multiSSH3._binPaths, "rsync", "rsync")
+	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
+	monkeypatch.setitem(multiSSH3._binPaths, "ipmitool", "ipmitool")
+	monkeypatch.setitem(multiSSH3._binPaths, "sh", "/bin/sh")
+	tries = list(tries)
+	calls = []
+
+	def fake_popen(argv, **popen_kwargs):
+		calls.append(argv)
+		return tries.pop(0)
+
+	_patch_popen(monkeypatch, fake_popen)
+	ipmi = kwargs.get("ipmi", False)
+	if ipmi:
+		host = fake_host("127.0.0.1", "power status", ipmi=True)
+	else:
+		host = fake_host("mock-a", "/dest/", files=["/src/a"])
+	written = []
+
+	class Recorded(multiSSH3.Host):
+		def __setattr__(self, name, value):
+			if name == "returncode":
+				written.append(value)
+			super().__setattr__(name, value)
+
+	host.__class__ = Recorded
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5, **({"ipmi_definitions_list": _ipmi_logins(2)} if ipmi else {}))
+
+	assert [str(argv[0]) for argv in calls] == programs
+	assert written == [final]
+
+
 def test_scp_retry_copies_the_contents_of_a_trailing_slash_directory(fake_host, monkeypatch, tmp_path):
 	# rsync puts the contents of src/ into /dest/, scp src/ would make /dest/src
 	src = tmp_path / "src"

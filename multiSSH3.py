@@ -2792,8 +2792,9 @@ def __handle_reading_stream(stream,target, host,buffer:io.BytesIO):
 			add_bytes(chunk)
 	except ValueError:
 		pass
-	if buffer.tell() > 0:
-		# if there is still some data in the buffer, we add it to the target
+	# the output's unfinished last line, also one that ends in \r (a progress line cut short): after the \r the place is
+	# back at the line's start, and the bytes stay
+	if buffer.getvalue():
 		add_line()
 
 def _encode_typed_line(chars):
@@ -3139,13 +3140,17 @@ def _report(host, line):
 	host.output.append(line)
 	host.stderr.append(line)
 
-def _record_host_exception(host, exc):
-	'''Record an exception raised while running the host's command as a failure. Call from an except block.'''
+def _note_host_exception(host, exc):
+	'''Add the lines of an exception raised while running the host's command to its output. Call from an except block.'''
 	import traceback
 	host.stderr.extend(str(exc).split('\n'))
 	host.output.extend(str(exc).split('\n'))
 	host.stderr.extend(traceback.format_exc().split('\n'))
 	host.output.extend(traceback.format_exc().split('\n'))
+
+def _record_host_exception(host, exc):
+	'''Record an exception that ends the host's run as its failure (-1). Call from an except block.'''
+	_note_host_exception(host, exc)
 	host.returncode = -1
 
 def _stopped_command_note(formatedCMD):
@@ -3170,7 +3175,7 @@ def _stopped_command_note(formatedCMD):
 		return 'ssh-copy-id was stopped: the key may not be installed'
 	return f'{name} was stopped'
 
-def _ipmi_failure_should_wait(host, line_starts=(0, 0, 0)):
+def _ipmi_failure_should_wait(host, line_starts=(0, 0, 0), returncode=...):
 	'''Return True when the next IPMI password should wait out retry_lockout_time.
 
 	The wait protects a controller that actually rejected a login. Timeouts, routing
@@ -3179,6 +3184,7 @@ def _ipmi_failure_should_wait(host, line_starts=(0, 0, 0)):
 
 	line_starts holds where the failed attempt's lines begin in host.output, host.stdout
 	and host.stderr, so messages left over from earlier attempts are not considered.
+	returncode: the failed attempt's code (the host gets one only when its run ends); without it, host.returncode.
 	'''
 	chunks = []
 	for attr, start in zip(('output', 'stdout', 'stderr'), line_starts):
@@ -3217,7 +3223,7 @@ def _ipmi_failure_should_wait(host, line_starts=(0, 0, 0)):
 	)
 	if any(marker in text for marker in no_contact_markers):
 		return False
-	return getattr(host, 'returncode', None) != 124
+	return (getattr(host, 'returncode', None) if returncode is ... else returncode) != 124
 
 # how a host without rsync answers: its shell's "not found" (bash and tcsh, dash / busybox / ksh, zsh,
 # fish, mksh, a missing --rsync-path, Windows cmd and PowerShell), or rsync's words for exit code 127
@@ -3241,7 +3247,7 @@ _RSYNC_OPTION_MARKERS = (
 	'syntax or usage error',
 )
 
-def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0)):
+def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	'''Return why a failed rsync is worth retrying with scp, or None when rsync's result stands.
 
 	scp may get past these failures: the host has no rsync (127, or its shell's "not found", which rsync
@@ -3259,13 +3265,16 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0)):
 
 	line_starts holds where the failed attempt's lines begin in host.output, host.stdout
 	and host.stderr, so messages left over from earlier attempts are not considered.
+	returncode: rsync's code (the host gets one only when its run ends); without it, host.returncode.
 	'''
+	if returncode is ...:
+		returncode = host.returncode
 	text = '\n'.join(str(line) for line in host.stderr[line_starts[2]:]).lower()
-	if host.returncode == 127 or any(marker in text for marker in _RSYNC_MISSING_MARKERS):
+	if returncode == 127 or any(marker in text for marker in _RSYNC_MISSING_MARKERS):
 		return 'Rsync is not available on the host!'
-	if host.returncode in (1, 2) and any(marker in text for marker in _RSYNC_OPTION_MARKERS):
+	if returncode in (1, 2) and any(marker in text for marker in _RSYNC_OPTION_MARKERS):
 		return 'Rsync turned down its options!'
-	if host.returncode == 255:
+	if returncode == 255:
 		return 'Rsync connection failed!'
 	if '(0 bytes received so far)' in text:
 		return 'Rsync could not start on the host!'
@@ -4047,9 +4056,10 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 			None for local commands (ssh-copy-id) and ipmitool or redfishtool run here, which are never tried again for a dropped login
 
 	Returns:
-		tuple: (stop, retry_limit, attempt_line_starts). stop is True when the retries ran out, mssh is exiting,
-			or Ctrl C came before the try started or while it waited to retry a dropped login: run_command must not try
-			anything else.
+		tuple: (stop, retry_limit, attempt_line_starts, returncode). returncode is the try's code; the host itself gets
+			one only from run_command, when its run ends (a host with one is finished). stop is True when the retries ran
+			out, mssh is exiting, or Ctrl C came before the try started or while it waited to retry a dropped login:
+			run_command must not try anything else, and returncode is the code the host ends with.
 	'''
 	# where this attempt's lines start, earlier ipmi attempts must not affect the lockout decision
 	attempt_line_starts = (len(host.output), len(host.stdout), len(host.stderr))
@@ -4058,6 +4068,7 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 	login_drop_retries = 0
 	while True:
 		previous_reason, retry_reason = retry_reason, None
+		returncode = None
 		retry_after_login_drop = False
 		dropped_lines = []
 		proc = None
@@ -4067,14 +4078,12 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 			if _stopping:
 				# mssh is exiting (SIGTERM, SIGHUP, a second Ctrl C): a host waiting for its turn does not start
 				host.output.append('Not started: mssh is exiting')
-				host.returncode = -1
-				return True, retry_limit, attempt_line_starts
+				return True, retry_limit, attempt_line_starts, -1
 			if _emo:
 				# the first Ctrl C stops the running commands; a host still waiting for its turn does not
 				# start either: it would only be one more login attempt on that host
 				_report(host, 'Not started: Ctrl C')
-				host.returncode = 130
-				return True, retry_limit, attempt_line_starts
+				return True, retry_limit, attempt_line_starts, 130
 			try:
 				shown = 'Running command: ' + _shown_command(formatedCMD, passwords)
 				_note(host, shown)
@@ -4082,6 +4091,9 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				run_stdout_start, run_stderr_start = len(host.stdout), len(host.stderr)
 				host.dropped_before_login = False
 				host.ssh_lines = None
+				# the try's unfinished lines start empty: what an earlier try left there is not this try's output, nor its
+				# answer under -t (_came_back). New ones: a reader of an earlier try given up while busy still holds the old
+				host.stdout_buffer, host.stderr_buffer, host.output_buffer = io.BytesIO(), io.BytesIO(), io.BytesIO()
 				# without the TUI nobody can type, an open stdin pipe would leave commands reading it waiting forever
 				# read once: the TUI can end (clearing the flag) at any time, a pipe must always get a writer that closes it
 				interactive_stdin = host.interactive_stdin
@@ -4203,7 +4215,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						proc.communicate(timeout=1)
 					except subprocess.TimeoutExpired:
 						pass
-				# the return code is set last: a host with one looks finished, and may be tried again before that
+				# the try's code, returned: the host gets its code from run_command once its last try ended (a host with
+				# one looks finished)
 				returncode = proc.poll()
 				if timed_out:
 					returncode = 124
@@ -4257,27 +4270,25 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						host.unreachable = quiet or _found_unreachable(host, returncode)
 					elif returncode == 0:
 						host.unreachable = False
-					# last: a host with a return code looks finished
-					host.returncode = returncode
 			except OSError as e:
 				if e.errno == errno.EMFILE and proc is None:
 					retry_reason = 'open files'
-					host.returncode = None
 				elif e.errno == errno.EAGAIN and proc is None:
 					# fork failed: the process limit is reached
 					retry_reason = 'processes or threads'
-					host.returncode = None
 				else:
-					_record_host_exception(host, e)
+					_note_host_exception(host, e)
+					returncode = -1
 			except RuntimeError as e:
 				if proc is None:
 					# a thread for the command's streams could not start
 					retry_reason = 'processes or threads'
-					host.returncode = None
 				else:
-					_record_host_exception(host, e)
+					_note_host_exception(host, e)
+					returncode = -1
 			except Exception as e:
-				_record_host_exception(host, e)
+				_note_host_exception(host, e)
+				returncode = -1
 			finally:
 				__running_procs.discard(proc)
 				for give in give_streams:
@@ -4296,16 +4307,14 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				host.dropped_before_login = True
 				# a connection closed or reset is an answer (the host's, or its jump host's: as 6.55 took it)
 				host.unreachable = False
-				host.returncode = 255
-				return True, retry_limit, attempt_line_starts
+				return True, retry_limit, attempt_line_starts, 255
 			continue
 		if not retry_reason:
 			break
 		waiting_for_others = retry_reason == 'processes or threads' and bool(__running_procs)
 		if retry_limit <= 0 and not waiting_for_others:
 			_report(host, f"Error: Retry limit reached after too many {retry_reason}!")
-			host.returncode = 1
-			return True, retry_limit, attempt_line_starts
+			return True, retry_limit, attempt_line_starts, 1
 		if retry_reason == previous_reason == 'processes or threads':
 			# still waiting: one warning however long it takes
 			_cut_output(host, lines_before[0], stderr_len=lines_before[1])
@@ -4315,7 +4324,7 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 		emfile_attempt += 1
 		if not waiting_for_others:
 			retry_limit -= 1
-	return False, retry_limit, attempt_line_starts
+	return False, retry_limit, attempt_line_starts, returncode
 
 def _stop_command(proc):
 	'''Stop a command mssh gives up on (-t, Ctrl C) as Ctrl C would, then for good.'''
@@ -4359,7 +4368,7 @@ def _may_go_through_a_proxy(host):
 		return True
 	return any(config.get(key, 'none').lower() != 'none' for key in ('proxyjump', 'proxycommand'))
 
-def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0)):
+def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0), returncode=...):
 	'''
 	The lines saying why sshpass stopped host's command, or [] when it did not.
 
@@ -4369,9 +4378,10 @@ def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0)):
 	has codes 5 and 6 of its own: a host that printed on stdout got past ssh's questions, otherwise the
 	lines say that the code may be theirs. Without SSH_STRICT_HOST_KEY_CHECKING ssh does not check
 	the host's key, so 6 and 7 can only be about a host on the way. line_starts holds where the
-	attempt's lines begin in host.output, host.stdout and host.stderr.
+	attempt's lines begin in host.output, host.stdout and host.stderr. returncode: the attempt's code
+	(the host gets one only when its run ends); without it, host.returncode.
 	'''
-	code = host.returncode
+	code = host.returncode if returncode is ... else returncode
 	if code not in _SSHPASS_EXIT_CODES or host.stdout[line_starts[1]:]:
 		return []
 	program = _sshpass_program(formatedCMD)
@@ -4480,7 +4490,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
 	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason). A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
-	of retry_limit.
+	of retry_limit. The host gets its return code once, when its last try ended: a host with one is
+	finished (mssh's wait, the TUI and a program polling host.returncode read it so).
 
 	Args:
 		host (Host): The host object
@@ -4491,6 +4502,12 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	Returns:
 		None
 	'''
+	returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
+	if returncode is not None:
+		host.returncode = returncode
+
+def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
+	'''run_command's tries: the code the host ends with, or None where _build_command gave it one as it stopped.'''
 	if retry_limit is ...:
 		# resolved at call time, the CLI and config files can add ipmi definitions after import
 		retry_limit = 7 + len(DEFAULT_IPMI_DEFINITIONS)
@@ -4505,8 +4522,7 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	while True:
 		if retry_limit < 0:
 			_report(host, 'Error: Retry limit reached!')
-			host.returncode = 1
-			return
+			return 1
 		line_counts = (len(host.output), len(host.stdout), len(host.stderr))
 		action, formatedCMD, ipmi_definition, username, passwds, useScp, ipmi_definitions_list = _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync, rsync_xattrs, gather_links)
 		if action == 'stop':
@@ -4529,22 +4545,21 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 		tool = None
 		if not host.shell and (not host.ipmi or ipmi_definition.get('ipmi_method') == 'ssh_ipmitool'):
 			tool = ('scp' if useScp else 'rsync') if host.files else 'ssh'
-		stop, retry_limit, attempt_line_starts = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
+		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
 		if stop:
-			return
-		sshpass_failure = _sshpass_failure(host, formatedCMD, attempt_line_starts)
+			return returncode
+		sshpass_failure = _sshpass_failure(host, formatedCMD, attempt_line_starts, returncode)
 		host.output.extend(sshpass_failure)
 		host.stderr.extend(sshpass_failure)
 		if sshpass_failure and not host.ipmi:
 			# ssh stopped at its question before the command ran: scp after rsync would stop there too
-			return
+			return returncode
 		# If using ipmi, we will try again using next ipmi definition if ipmi connection is not successful
-		if host.ipmi and host.returncode != 0:
-			should_wait = _ipmi_failure_should_wait(host, attempt_line_starts)
-			host.returncode = None
+		if host.ipmi and returncode != 0:
+			should_wait = _ipmi_failure_should_wait(host, attempt_line_starts, returncode)
 			host.output.append('IPMI connection failed! Trying next ipmi definition...')
 			if __DEBUG_MODE:
 				host.stderr.append('IPMI connection failed! Trying next ipmi definition...')
@@ -4580,11 +4595,10 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 		# mssh asks rsync for extended attributes on its own: where the destination cannot keep them
 		# (NFSv3, vfat, ...), rsync copies the data and exits 23. Copying again without -X is a quick
 		# pass that ends with the result of the copy itself.
-		elif host.files and not useScp and rsync_xattrs and host.returncode == 23:
+		elif host.files and not useScp and rsync_xattrs and returncode == 23:
 			xattr_error = _rsync_xattr_error(host, attempt_line_starts)
 			if not xattr_error:
-				return
-			host.returncode = None
+				return returncode
 			host.output.append('Rsync could not set extended attributes! Copying again without them...')
 			if __DEBUG_MODE:
 				host.stderr.append('Rsync could not set extended attributes! Copying again without them...')
@@ -4597,15 +4611,14 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 		# rsync could not run on the host, or its ssh failed: try scp, if it can copy what rsync would
 		# have. Not after a gather copied links again: the destination may hold links rsync made, which
 		# scp writes through
-		elif host.files and not host.scp and not useScp and host.returncode != 0 and gather_links is None:
-			reason = _rsync_failure_scp_reason(host, attempt_line_starts)
+		elif host.files and not host.scp and not useScp and returncode != 0 and gather_links is None:
+			reason = _rsync_failure_scp_reason(host, attempt_line_starts, returncode)
 			if not reason:
-				return
+				return returncode
 			problem = _scp_cannot_copy_like_rsync(host)
 			if problem:
 				_report(host, f'{reason} Not trying scp: {problem}')
-				return
-			host.returncode = None
+				return returncode
 			host.output.append(f'{reason} Trying SCP connection...')
 			if __DEBUG_MODE:
 				host.stderr.append(f'{reason} Trying SCP connection...')
@@ -4622,7 +4635,7 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 		# replace the directory with the link. The links are removed first, rsync --copy-links would
 		# follow them here as well, and put back if not replaced. No -X: no retry then follows, which
 		# would find the links put back (the base copied no attributes for these, only links).
-		elif host.files and host.gatherMode and not useScp and host.returncode == 0 and gather_links is None and gather_copies:
+		elif host.files and host.gatherMode and not useScp and returncode == 0 and gather_links is None and gather_copies:
 			for source, copy in gather_copies:
 				try:
 					if os.path.islink(copy):
@@ -4633,9 +4646,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 					continue
 			gather_links = [source for source, _, _ in gather_link_copies]
 			if not gather_links:
-				return
+				return returncode
 			rsync_xattrs = False
-			host.returncode = None
 			message = f'{", ".join(gather_links)}: a symbolic link on the host, copying what it points to...'
 			host.output.append(message)
 			if __DEBUG_MODE:
@@ -4645,7 +4657,7 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 				host.stderr = []
 			retry_limit -= 1
 			continue
-		return
+		return returncode
 
 
 def _ssh_cannot_ask(host, passwds):
