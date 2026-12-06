@@ -1402,7 +1402,7 @@ The glue is unchanged: nothing to install again. What you may notice:
 - Change: on a copy, `-4` and `-6` in `-ea` reach rsync's ssh (6.56 gave them to rsync, which EL7's rsync 3.1.2 does not pass on to its ssh).
 - Change: `--copy_id` skips a host on the unreachable list, as a command does (`-a` tries it); a skipped copy does not count toward the exit code.
 - Fix: `--ipmi`: an `ssh_ipmitool` try whose ssh could not connect puts the host on the list; one that reached the host takes it off, also when a redfishtool try fails after it.
-- Change: under `-t`, an `--ipmi` run whose `ssh_ipmitool` try `-t` stopped before anything came back, followed by a definition run here that fails (ipmitool or redfishtool), takes a listed host off, as 6.55 did; 6.56 kept it listed ([limitations](docs/limitations.md#under--t-an---ipmi-run-whose-ssh_ipmitool-try--t-stops-before-anything-came-back-leaves-the-host-off-the-unreachable-list)).
+- Change: under `-t`, an `--ipmi` run whose `ssh_ipmitool` try `-t` stopped before anything came back, followed by a definition run here that fails (ipmitool or redfishtool), takes a listed host off, as 6.55 did; 6.56 kept it listed in some such runs, as after a failed redfishtool ([limitations](docs/limitations.md#under--t-an---ipmi-run-whose-ssh_ipmitool-try--t-stops-before-anything-came-back-leaves-the-host-off-the-unreachable-list)).
 - Fix: a copy whose rsync reached the host comes off the list also when its scp retry cannot start (6.56 kept it when scp could not open files).
 - Change: Ctrl C while waiting to retry a dropped login takes the host off the list, as 6.55 did.
 

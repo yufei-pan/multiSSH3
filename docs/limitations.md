@@ -240,15 +240,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (shorter than ssh's 30 s connect timeout) stops that ssh before anything came back, `node1` is not listed (one a command listed
   comes off), and each such run waits it out and counts it, as in 6.55 and 6.56; README says so under `-x, --skip_unreachable`.
   Where a later definition run here (ipmitool or redfishtool) follows that try and fails, a listed `node1` comes off too, as in
-  6.55; 6.56 kept it listed. A
-  command without `--ipmi` lists it, and so does an `ssh_ipmitool` try whose ssh says it could not connect.
+  6.55. 6.56 kept it listed after a failed redfishtool, and after a failed ipmitool only where mssh skipped that ipmitool's own
+  ssh retry as a repeat of the first try (`admin@node1` with the definition's user `admin`); where the retry ran, it was the
+  last try, quiet too, and 6.56 took the host off as well. A command without `--ipmi` lists it, and so does an `ssh_ipmitool`
+  try whose ssh says it could not connect.
 - Why: ipmitool on the host can stay quiet past `-t` when its BMC is wedged; listing would make every later command skip a node
   whose ssh works.
 - Revisit when: an operator's `--ipmi` runs under `-t` keep waiting on down hosts.
 - Approved: 2026-12-05, chief's decision C479
 - Widened: 2026-12-06, the user's answer "yeah kl": a quiet `ssh_ipmitool` try followed by a failed redfishtool definition takes a
   listed host off (6.56 kept it).
-- Widened: 2026-12-06, chief's decision C491: the same with a failed ipmitool definition run here in redfishtool's place.
+- Widened: 2026-12-06, chief's decision C491: the same with a failed ipmitool definition run here in redfishtool's place (6.56
+  kept the host listed only where mssh skipped that ipmitool's ssh retry as a repeat of the first try).
 
 ### Between two tries of a host, mssh can stop waiting for it
 - Kind: deferred (6.58)
