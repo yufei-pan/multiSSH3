@@ -189,8 +189,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   rsync's and then scp's, on every run:
   every copy to a host that does not answer waits twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
   and with these settings a host that does not answer at connect prints nothing, so it is never listed unless `-t` stopped it
-  first. With `-yi KEY`, rsync's ssh logs to syslog and scp refuses `-y`, so such a copy waits once on every run. Under `FATAL`, OpenSSH 7.4 still prints the banner timeout of a host that takes the connection and never sends its
-  banner, which is listed. A key copy with no command (`--copy_id` alone) never puts a down host on the list, so each such run
+  first. With `-yi KEY`, rsync's ssh logs to syslog and scp refuses `-y`, so such a copy waits once on every run. Under
+  `FATAL`, OpenSSH 7.4 still prints the banner timeout of a host that takes the connection and never sends its banner, which is
+  listed. A key copy with no command (`--copy_id` alone) never puts a down host on the list, so each such run
   waits it out; a copy followed by a command does list it where mssh sees that command's ssh lines.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
   file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
