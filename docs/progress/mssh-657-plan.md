@@ -280,6 +280,14 @@ saved nothing over two runs, and failed a copy whose host stalled and answered a
 are gone. The text below, and the plan's later lines on the keepalive line (part 7's README change, the tests, Calls to confirm
 6), are the plan as first written.
 
+Taken out whole on 2026-12-05, chief's decision C463 on the question U243 (option 2; not the user's words): the connect clause
+goes too, and the call is 6.56's again, `if not reason: return`. A copy keeps 6.56's scp retry everywhere. Why: the re-reviews
+measured two costs of the clause, and both skip a working host with exit 0 and nothing copied. A live host that misses one connect
+on a copy is listed. With `-ea '-P 2223'` on EL7 with a default route, OpenSSH 7.4 takes 2223 for the host name, its connect line
+lists the working host, and later runs skip it; 6.56's scp retry read `-P` as its port and copied. The double connect wait on the
+run that lists a down host (and on every run for a dual-stack name whose IPv6 has no route, where `-ea -4` avoids it) becomes a
+known limitation, approved by that decision. What stays of part 4 is 4b's remainder below: `-4` and `-6` reach rsync's ssh.
+
 At 4577-4579, after `reason = _rsync_failure_scp_reason(...)`:
 ```python
 if not reason or _rsync_ssh_failed(host, attempt_line_starts):
