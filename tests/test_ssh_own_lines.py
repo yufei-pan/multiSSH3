@@ -1038,9 +1038,73 @@ def test_under_t_a_command_that_is_not_mssh_s_own_ssh_is_not_judged(fake_host, m
 	host.interactive_stdin = False
 	argv = multiSSH3._CommandLine(["/bin/sh", "-c", "ipmitool -H node1 -U admin -E power status"])
 
-	multiSSH3._execute_command(host, argv, threading.Semaphore(1), 1, 5, tool=None)
+	returncode = multiSSH3._execute_command(host, argv, threading.Semaphore(1), 1, 5, tool=None)[3]
 
-	assert host.returncode == 124 and host.unreachable is None and multiSSH3._found_unreachable(host) is False
+	# the try's code comes back as a value: only run_command gives the host its code, when its last try ended
+	assert host.returncode is None
+	assert returncode == 124 and host.unreachable is None and multiSSH3._found_unreachable(host, returncode) is False
+
+
+# a host without rsync (bash's words, rsync 3.5.0's code): scp stands in
+NO_RSYNC = b"bash: line 1: rsync: command not found\nrsync: connection unexpectedly closed (0 bytes received so far) [sender]\n"
+
+
+def test_a_try_s_last_line_ending_in_cr_is_shown_and_not_carried_into_the_next_try(fake_host, monkeypatch):
+	# rsync's output ends in \r (a progress line cut short), then scp stands in: the line is shown, and scp's first line is its
+	# own (6.57 showed neither "abc" nor "x", but "xbc")
+	host, argvs = _run(fake_host, monkeypatch, [dict(stdout=b"abc\r", stderr=NO_RSYNC, returncode=12), dict(stdout=b"x\n")],
+		command="/dest/", files=["/src/a"])
+
+	assert [argv[0] for argv in argvs] == [BINS["rsync"], BINS["scp"]]
+	assert "abc" in host.output and host.stdout == ["x"] and host.returncode == 0
+
+
+def test_a_try_starts_with_no_unfinished_line(fake_host, monkeypatch):
+	# what an earlier try's reader left in the host's buffers (one given up while busy, still running) is not this try's
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: FakeSsh(argv, stdout=b"x\n"))
+	host = fake_host("node1", "uptime", ip="10.0.0.7")
+	host.interactive_stdin = False
+	for buffer in (host.stdout_buffer, host.output_buffer):
+		buffer.write(b"abc")
+		buffer.seek(0)
+	multiSSH3.run_command(host, threading.Semaphore(1), 5)
+
+	assert host.stdout == ["x"] and host.returncode == 0
+
+
+def test_a_try_starts_with_three_empty_line_buffers(fake_host, monkeypatch):
+	# stdout's, stderr's, and the one the TUI shows as the host's unfinished line: what an earlier try left in any of them is not
+	# this try's, which here prints nothing
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: FakeSsh(argv))
+	host = fake_host("node1", "true", ip="10.0.0.7")
+	host.interactive_stdin = False
+	for buffer in (host.stdout_buffer, host.stderr_buffer, host.output_buffer):
+		buffer.write(b"abc")
+	multiSSH3.run_command(host, threading.Semaphore(1), 5)
+
+	assert host.stdout == [] and host.stderr == [] and host.output_buffer.getvalue() == b"" and host.returncode == 0
+
+
+def test_under_t_a_quiet_try_after_one_whose_output_ended_in_cr_is_listed(fake_host, monkeypatch):
+	# scp, standing in for rsync, quiet until -t stops it: nothing came back in its try, and the host is listed as any such try
+	# lists it (6.57 took rsync's \r line, left in the reader's buffer, for scp's answer)
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	clock = Clock(monkeypatch)
+	started = []
+
+	def popen(argv, **kwargs):
+		started.append(QuietSsh(argv, clock) if started else FakeSsh(argv, stdout=b"abc\r", stderr=NO_RSYNC, returncode=12))
+		return started[-1]
+
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
+	host = fake_host("node1", "/dest/", files=["/src/a"], ip="10.0.0.7")
+	host.interactive_stdin = False
+	multiSSH3.run_command(host, threading.Semaphore(1), 1)
+
+	assert len(started) == 2 and host.scp is True and host.returncode == 124
+	assert host.unreachable is True
 
 
 @pytest.mark.parametrize("method, command, program", [("ipmitool", "power status", "ipmitool"), ("redfish", "Systems", "redfishtool")])

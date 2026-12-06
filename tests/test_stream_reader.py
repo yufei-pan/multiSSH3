@@ -10,7 +10,10 @@ import multiSSH3
 
 
 def legacy_reader(stream, target, host, buffer):
-	"""multiSSH3 6.26's byte-at-a-time reader without its unicode line break split, the reference the chunked reader must match."""
+	"""
+	multiSSH3 6.26's byte-at-a-time reader without its unicode line break split, the reference the chunked reader must match,
+	with 6.58's end: the unfinished last line is added also when it ends in \\r (6.26 to 6.57 left it in the buffer, not shown).
+	"""
 	_encoding = multiSSH3._encoding
 	def add_line(buffer,target, host):
 		current_line_str = buffer.getvalue().decode(_encoding,errors='backslashreplace')
@@ -42,7 +45,7 @@ def legacy_reader(stream, target, host, buffer):
 				host.output_buffer.write(char)
 	except ValueError:
 		pass
-	if buffer.tell() > 0:
+	if buffer.getvalue():
 		add_line(buffer,target, host)
 
 
@@ -116,6 +119,36 @@ CHUNKINGS = [[1], [2], [7], [64], [65536], [3, 1, 100, 5, 4096]]
 @pytest.mark.parametrize("sizes", CHUNKINGS, ids=lambda sizes: "chunks{}".format(sizes))
 def test_chunked_reader_matches_byte_reader(data, sizes):
 	_assert_same_as_legacy(data, sizes)
+
+
+@pytest.mark.parametrize("data, line", [(b"abc\r", "abc"), (b"10%\r20%\r", "20%"), (b"done\nabcdef\rxy\r", "xycdef")])
+def test_reader_shows_an_unfinished_last_line_that_ends_in_cr(data, line):
+	# a progress line cut short: shown as a terminal leaves it, and nothing is left for the stream's next reader (6.57 showed
+	# nothing and left the bytes in the buffer)
+	host = multiSSH3.Host("h", "cmd", ip="127.0.0.1")
+	multiSSH3.__handle_reading_stream(ChunkedPipe(data, [2]), host.stdout, host, host.stdout_buffer)
+
+	assert host.stdout[-1] == line and host.output[-1] == line
+	assert host.stdout_buffer.getvalue() == b"" and host.output_buffer.getvalue() == b""
+
+
+def test_a_reader_keeps_the_line_buffers_it_started_with():
+	# a reader of an earlier try, given up while busy, reads on after the host's next try started with new buffers: its unfinished
+	# line stays in its own, not in the one the TUI shows under the next try
+	host = multiSSH3.Host("h", "cmd", ip="127.0.0.1")
+	seen = []
+
+	class NextTryStarts(ChunkedPipe):
+		def read1(self, size):
+			if self.pos == 4:
+				host.stdout_buffer, host.stderr_buffer, host.output_buffer = io.BytesIO(), io.BytesIO(), io.BytesIO()
+			elif self.pos > 4:
+				seen.append(host.output_buffer.getvalue())
+			return super().read1(size)
+
+	multiSSH3.__handle_reading_stream(NextTryStarts(b"old\nunfinished", [4]), host.stdout, host, host.stdout_buffer)
+
+	assert host.stdout == ["old", "unfinished"] and seen == [b"", b"", b""]
 
 
 TOKENS = [b"a"] * 12 + [b"\n", b"\n", b"\r", b"\x08", b"\x0c", b"\x1e", b"\xff", b"\x85",
