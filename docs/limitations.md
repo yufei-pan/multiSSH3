@@ -296,10 +296,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   lists a working host that missed one connect, which later runs skip with exit 0 and nothing copied (both seen in 6.58's first
   build). The user's answer of 2026-12-05 named a host without rsync.
 - Revisit when: 6.59.
-- Plan (6.59): ask whether the rule extends to these reasons, with the trade: extended, copies scp makes with such a word fail,
-  and a working host that misses one connect is listed and skipped with exit 0; as now, scp's usage text stands in place of
-  rsync's reason, a host that does not answer is waited out on every run, `-C` copies what rsync would leave out, and from
-  OpenSSH 8.0 `-T DIR` copies DIR to the host.
+- Plan (6.59): a question to the user. Its first option runs rsync once more after its ssh failed or it could not start, and
+  a second failure is the host's result; scp then stands in only where rsync's run shows that rsync is not on the host or turned
+  down its options. Its costs: a host that never answers, with `-E FILE` or `-yi KEY` in `-ea`, is waited out twice on every
+  run (measured), and by the code, not run, a host whose login takes scp but not rsync would fail where 6.57 copied by scp. The
+  other options: scp as now (this entry then becomes a known limitation), or the first option with no scp after rsync turned
+  down its options either, where `-ea` holds a word for rsync.
 
 ### On a copy, ssh's port attached behind its flags (`-vp2222`) reaches neither rsync's ssh nor scp
 - Kind: deferred (6.59)
@@ -308,10 +310,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   with `--scp`, reads `-vp2222` as `-v -p` and a run of `-2`, and connects to port 22. Where port 22 does not answer, a working
   host is listed, and the next run skips it with exit 0 (measured on OpenSSH 7.4 and 10.0). A command's ssh reads the word
   right. As in 6.57. Written `-vp 2222` or `-p 2222`, the port reaches rsync's ssh and scp.
-- Why: every review round of 6.58 found a gap in one of mssh's readers of `-ea` after a fix to another. 6.59 starts with a design
-  check of how `-ea` is read for each program: whether it needs splitting at all, and whether every route can take its words
-  from one parse. This is fixed by its answer, not by a fourth patch.
-- Revisit when: that design check (6.59).
+- Why: every review round of 6.58 found a gap in one of mssh's readers of `-ea` after a fix to another, so 6.58 patches none
+  of them further. A design check for 6.59 found that one reading of `-ea` by ssh's own option grammar can give every route its
+  words (rsync's ssh, rsync, scp, ssh-copy-id); built in 6.59, it fixes this entry and the two below.
+- Revisit when: 6.59 (one reading of `-ea` for every route).
 
 ### `--copy_id` leaves out ssh's `-p`, `-J` and `-o` written behind ssh's flags (`-vp 2222`)
 - Kind: deferred (6.59)
@@ -320,8 +322,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   left out, so the key copy goes to port 22, or straight to the host, and fails (measured with `-vp 2222`: exit 1, the key not
   installed). As in 6.57.
 - Why: as for [the attached port](#on-a-copy-sshs-port-attached-behind-its-flags--vp2222-reaches-neither-rsyncs-ssh-nor-scp):
-  6.59's design check of how `-ea` is read for each program decides the fix.
-- Revisit when: that design check (6.59).
+  6.59's one reading of `-ea` fixes it.
+- Revisit when: 6.59 (one reading of `-ea` for every route).
 
 ### scp standing in for rsync refuses ssh's `-E` and `-y`
 - Kind: deferred (6.59)
@@ -332,8 +334,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   that does not answer is not listed, and each run waits out the connect timeout once ([the entry on ssh's own
   lines](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). As in 6.57.
 - Why: as for [the attached port](#on-a-copy-sshs-port-attached-behind-its-flags--vp2222-reaches-neither-rsyncs-ssh-nor-scp):
-  6.59's design check of how `-ea` is read for each program decides the fix.
-- Revisit when: that design check (6.59).
+  6.59's one reading of `-ea` fixes it.
+- Revisit when: 6.59 (one reading of `-ea` for every route).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
