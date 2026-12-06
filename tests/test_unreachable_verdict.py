@@ -7,8 +7,8 @@ listed before and once not:
   OFF   it is not, listed before or not
   KEEP  its entry is as it was
 The last try that told decides, wherever it sits in the run; a try that never started, or a failed ssh-copy-id, ipmitool or
-redfishtool run here, tells nothing; -t lists nothing (ssh's own connect timeout, shorter than -t, lists a host that does not
-answer: tests/test_ssh_timeouts.py).
+redfishtool run here, tells nothing; a try of mssh's own ssh, scp or rsync that -t stopped before anything came back on its
+stdout or stderr lists the host (not under --ipmi: tests/test_ssh_own_lines.py has the rows for what came back).
 """
 import errno
 import os
@@ -145,11 +145,32 @@ def test_a_command_run_without_ssh_s_log_comes_off(fake_host, monkeypatch, tmp_p
 	assert run(monkeypatch, tmp_path, fake_host, [fake(returncode=3)], extraargs="-y")[0] == "OFF"
 
 
-def test_a_command_t_stopped_comes_off(fake_host, monkeypatch, tmp_path):
-	# -t lists nothing: an up host whose command is quiet past -t looks the same as one that hangs after taking the connection
+def test_a_command_t_stopped_before_anything_came_back_is_listed(fake_host, monkeypatch, tmp_path):
+	# a host that never answers looks like that, but so does an up host whose command is quiet past -t (both listed, as in 6.56)
 	outcome, programs, host = run(monkeypatch, tmp_path, fake_host, [quiet()], timeout=1)
 
+	assert outcome == "LIST" and host.returncode == 124
+
+
+def test_a_command_t_stopped_after_it_printed_comes_off(fake_host, monkeypatch, tmp_path):
+	outcome, programs, host = run(monkeypatch, tmp_path, fake_host, [quiet(stdout=b"working\n")], timeout=1)
+
 	assert outcome == "OFF" and host.returncode == 124
+
+
+def test_under_a_a_listed_host_quiet_past_t_is_listed_again(fake_host, monkeypatch, tmp_path):
+	# -a tries a host an earlier run listed (the run's own list starts empty); quiet until -t again, it is listed again, with a
+	# new expiry, as in 6.56
+	_, _, host = run(monkeypatch, tmp_path, fake_host, [quiet()], timeout=1)
+	path = tmp_path / "unavailable-a.csv"
+	earlier = int(multiSSH3.time.time() + 5)
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {"node1": earlier})
+	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(path))
+	own = {}
+
+	multiSSH3._update_unreachable_list([host], own, 300)
+
+	assert own["node1"] > earlier and multiSSH3._read_unavailable_hosts_file(str(path))["node1"] > earlier
 
 
 def test_a_command_that_never_started_keeps_the_entry(fake_host, monkeypatch, tmp_path):
@@ -293,10 +314,10 @@ def test_a_copy_that_never_started_keeps_the_entry(fake_host, monkeypatch, tmp_p
 	assert outcome == "KEEP" and programs == []
 
 
-def test_a_copy_t_stopped_comes_off(fake_host, monkeypatch, tmp_path):
+def test_a_copy_t_stopped_before_anything_came_back_is_listed(fake_host, monkeypatch, tmp_path):
 	outcome, programs, host = copy(monkeypatch, tmp_path, fake_host, [quiet()], timeout=1)
 
-	assert outcome == "OFF" and programs == ["rsync"] and host.returncode == 124
+	assert outcome == "LIST" and programs == ["rsync"] and host.returncode == 124
 
 
 #%% the IPMI chain: the last try that told decides, wherever it sits
@@ -377,6 +398,7 @@ def test_t_stopping_ipmitool_then_ssh_ipmitool_could_not_connect_is_listed(fake_
 
 
 def test_t_stopping_ssh_ipmitool_comes_off(fake_host, monkeypatch, tmp_path):
+	# quiet until -t, but --ipmi is not judged by silence (ipmitool on the host may be quiet long), as in 6.55 and 6.56
 	assert ipmi(monkeypatch, tmp_path, fake_host, [quiet()], ["ssh_ipmitool"], timeout=1)[0] == "OFF"
 
 

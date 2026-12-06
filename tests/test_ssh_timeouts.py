@@ -27,7 +27,7 @@ class FakeProc:
 		return b"", b""
 
 
-def _run(fake_host, monkeypatch, name="mock-a", command="true", timeout=0, **host_kwargs):
+def _run(fake_host, monkeypatch, name="mock-a", command="true", timeout=5, **host_kwargs):
 	'''Run one host with fake ssh / scp / rsync under -t timeout (0: none), returns the command line mssh started.'''
 	calls = []
 
@@ -235,41 +235,22 @@ def test_a_host_that_stopped_answering_during_its_command_is_not_unreachable(fak
 	assert _unreachable_after(monkeypatch, tmp_path, host) == set()
 
 
-#%% under -t: ssh's connect timeout 1 s shorter, so ssh ends (and lists) a host that does not answer before -t stops it
 
-@pytest.mark.parametrize("timeout, expected", [
-	(0, "30"),
-	# ssh takes whole seconds, and 0 means no timeout to it: nothing fits 1 s under -t, which stops first
-	(1, "30"), (1.9, "30"),
-	(2, "1"), (2.5, "1"), (5, "4"),
-	# mssh's own is shorter already: --script's and -T's 50 change nothing
-	(31, "30"), (50, "30"),
-])
-def test_under_t_ssh_s_connect_timeout_is_1_s_shorter(timeout, expected):
-	assert _timeout_options(multiSSH3._ssh_timeout_options(timeout)) == dict(DEFAULTS, connecttimeout=expected)
+#%% under -t: every ssh of a run gets mssh's own timeouts, whatever -t is (-t does not change ssh's connect timeout)
 
-
-@pytest.mark.parametrize("setting, expected", [(0, None), (2.5, "3"), (45, "4")])
-def test_under_t_the_setting_s_connect_timeout_stays_where_it_is_shorter_or_off(monkeypatch, setting, expected):
-	# 0 leaves the option to ssh, under -t too
-	monkeypatch.setattr(multiSSH3, "DEFAULT_SSH_CONNECT_TIMEOUT", setting)
-
-	assert _timeout_options(multiSSH3._ssh_timeout_options(5)).get("connecttimeout") == expected
-
-
+@pytest.mark.parametrize("timeout", [0, 1, 2, 5, 50])
 @pytest.mark.parametrize("kwargs, rsh", [
 	(dict(), False),
 	(dict(command="/tmp/dest", files=["/tmp/a"], scp=True), False),
 	(dict(command="/tmp/dest", files=["/tmp/a"]), True),
 ], ids=["ssh", "scp", "rsync"])
-def test_under_t_every_ssh_of_a_run_gets_the_shorter_connect_timeout(fake_host, monkeypatch, kwargs, rsh):
-	argv = _run(fake_host, monkeypatch, timeout=5, **kwargs)
+def test_under_any_t_every_ssh_of_a_run_gets_the_settings_timeouts(fake_host, monkeypatch, kwargs, rsh, timeout):
+	argv = _run(fake_host, monkeypatch, timeout=timeout, **kwargs)
 
-	options = _rsh_options(argv) if rsh else _timeout_options(_before_destination(argv))
-	assert options == dict(DEFAULTS, connecttimeout="4")
+	assert (_rsh_options(argv) if rsh else _timeout_options(_before_destination(argv))) == DEFAULTS
 
 
-def test_under_t_ssh_ipmitool_gets_the_shorter_connect_timeout(fake_host, monkeypatch):
+def test_under_t_ssh_ipmitool_gets_the_settings_timeouts(fake_host, monkeypatch):
 	calls = []
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
 	monkeypatch.delitem(multiSSH3._binPaths, "sshpass", raising=False)
@@ -280,10 +261,10 @@ def test_under_t_ssh_ipmitool_gets_the_shorter_connect_timeout(fake_host, monkey
 		ipmi_definitions_list=[dict(multiSSH3.get_default_ipmi_definition(), ipmi_method="ssh_ipmitool")])
 
 	assert len(calls) == 1 and calls[0][0] == "ssh" and calls[0][-1] == "ipmitool power status"
-	assert _timeout_options(_before_destination(calls[0])) == dict(DEFAULTS, connecttimeout="4")
+	assert _timeout_options(_before_destination(calls[0])) == DEFAULTS
 
 
-def test_under_t_the_retry_after_a_dropped_login_gets_the_shorter_connect_timeout(fake_host, monkeypatch):
+def test_under_t_the_retry_after_a_dropped_login_gets_the_settings_timeouts(fake_host, monkeypatch):
 	from test_ssh_own_lines import FakeSsh
 	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
@@ -302,38 +283,15 @@ def test_under_t_the_retry_after_a_dropped_login_gets_the_shorter_connect_timeou
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 
 	assert len(calls) == 2 and calls[0] == calls[1] and host.returncode == 0
-	assert _timeout_options(_before_destination(calls[1]))["connecttimeout"] == "4"
+	assert _timeout_options(_before_destination(calls[1])) == DEFAULTS
 
 
-@pytest.mark.parametrize("extraargs", ["-o ConnectTimeout=60", "-o ConnectTimeout=2"])
-def test_under_t_a_connect_timeout_given_with_extraargs_still_wins(fake_host, monkeypatch, extraargs):
-	# ssh takes the first: the operator's own, longer or shorter than -t (a longer one lets -t stop a host that does not answer)
-	argv = _run(fake_host, monkeypatch, timeout=5, extraargs=extraargs)
-
-	assert _timeout_options(_before_destination(argv))["connecttimeout"] == [extraargs.split("=")[1], "4"]
-
-
-@pytest.mark.parametrize("password, expected", [("pw", "4"), ("", "30")])
-def test_under_t_a_copy_id_run_under_sshpass_gets_the_shorter_connect_timeout(monkeypatch, tmp_path, password, expected):
-	# with -p the copies run under -t, as commands do (a host that does not answer then leaves no ~/.ssh/ssh-copy-id.* folder);
-	# a copy that asks for the password on the terminal has no -t
+@pytest.mark.parametrize("password", ["", "pw"])
+def test_under_t_a_copy_id_run_gets_the_settings_timeouts(monkeypatch, tmp_path, password):
+	# with -p the copies run under -t, as commands do
 	if password:
 		monkeypatch.setitem(multiSSH3._binPaths, "sshpass", "sshpass")
 
 	[command] = _copy_id_commands(monkeypatch, tmp_path, password=password, timeout=5)
 
-	assert _timeout_options(shlex.split(command))["connecttimeout"] == expected
-
-
-@pytest.mark.skipif(not shutil.which("ssh"), reason="needs OpenSSH's ssh (ssh -G does not connect)")
-def test_real_ssh_takes_the_connect_timeout_under_t_over_the_config_and_extraargs_over_it(tmp_path):
-	config = tmp_path / "config"
-	config.write_text("Host *\n  ConnectTimeout 7\n")
-	options = multiSSH3._ssh_timeout_options(5)
-	for extra, expected in (([], "4"), (["-o", "ConnectTimeout=60"], "60")):
-		result = subprocess.run([shutil.which("ssh"), "-F", str(config), "-G"] + extra + options + ["--", "mock-a"],
-			stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, universal_newlines=True, timeout=10)
-
-		assert result.returncode == 0, result.stderr
-		shown = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
-		assert shown["connecttimeout"] == expected
+	assert _timeout_options(shlex.split(command)) == DEFAULTS

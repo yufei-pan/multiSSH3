@@ -40,7 +40,7 @@ def test_run_command_debug_ssh_ipmitool_preserves_auth_argv(fake_host, monkeypat
 	multiSSH3.run_command(
 		host,
 		threading.Semaphore(1),
-		timeout=0,
+		timeout=5,
 		passwds="cli-pass",
 		ipmi_definitions_list=[definition],
 	)

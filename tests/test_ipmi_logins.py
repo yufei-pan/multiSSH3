@@ -107,7 +107,7 @@ def commands_run(monkeypatch, config=None, argv=(), host='bmc1', command_line=Tr
 	monkeypatch.setattr(multiSSH3.subprocess, 'Popen', popen)
 	target = multiSSH3.Host(host, 'power status', ipmi=True, ip='10.0.0.1')
 	target.interactive_stdin = False
-	multiSSH3.run_command(target, threading.Semaphore(1), 0)
+	multiSSH3.run_command(target, threading.Semaphore(1), 5)
 	assert target.stderr == ['Error: Exhausted all matching ipmi definitions!']
 	return runs
 

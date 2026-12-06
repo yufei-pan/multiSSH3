@@ -72,7 +72,7 @@ def test_run_command_gather_mode_scp(fake_host, monkeypatch):
 		return FakeProc()
 
 	_patch_popen(monkeypatch, fake_popen)
-	multiSSH3.run_command(host, sem, timeout=0)
+	multiSSH3.run_command(host, sem, timeout=5)
 	assert gather_calls[0] == [
 		"scp", "-rp",
 		"-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null",
@@ -482,7 +482,7 @@ def test_rsync_rsh_is_the_configured_ssh_with_each_argument_intact(fake_host, mo
 	# run alone on the terminal: no NumberOfPasswordPrompts=0 (no-tty-prompts) among the words checked here
 	host.use_terminal = True
 
-	multiSSH3.run_command(host, threading.Semaphore(1), timeout=0)
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 
 	rsh = calls[0][calls[0].index("--rsh") + 1]
 	assert _rsync_split(rsh) == ["/opt/open ssh/bin/ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null",
@@ -1064,7 +1064,7 @@ def test_run_command_waits_for_running_commands_when_out_of_processes(fake_host,
 
 	assert host.returncode == 0
 	# the host's own command line: its file for ssh's lines (ssh -E) is kept across its builds
-	running = "Running command: " + " ".join(multiSSH3._build_command(host, None, ..., timeout=5).argv)
+	running = "Running command: " + " ".join(multiSSH3._build_command(host, None, ...).argv)
 	assert host.output == [running, "Warning: Too many processes or threads. retrying...", running,
 		"Command finished with return code 0"]
 

@@ -1007,19 +1007,25 @@ def test_debug_lines_do_not_hide_an_unreachable_host(fake_host, monkeypatch, tmp
 	["Warning: remote port forwarding failed for listen port 22"],
 	["X11 forwarding request failed on channel 0"],
 ])
-def test_under_t_a_try_t_stopped_takes_a_listed_host_off(fake_host, monkeypatch, tmp_path, own, debug):
-	# a try -t stopped (124) is judged by its code, not by the lines it left (ssh's own, logged before or as it was stopped;
-	# --debug's): it did not show the host unreachable, and a listed host comes off. 6.56 did the same where anything came back
-	# before the stop; a try quiet until the stop is tests/test_unreachable_verdict.py's test_a_command_t_stopped_comes_off
+def test_under_t_the_verdict_reads_what_the_run_recorded_at_the_timeout(fake_host, monkeypatch, tmp_path, own, debug):
+	# whatever lines the host's stderr holds after the timeout (ssh's own, logged before or as it was stopped; --debug's), the
+	# list reads only what the try's end recorded: whether anything came back on its stdout or stderr before the stop
+	# (tests/test_ssh_own_lines.py)
 	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", debug)
 	before = ["Resolved name: mock-a", "Running command: ssh -- mock-a true"] if debug else []
 	timed_out = before + ["Timeout!", "No output for 5 s, so ssh was stopped: the command may still run on the host."]
 	host = finish_run(fake_host("mock-a", "true"), 124, timed_out, own)
+	(tmp_path / "answered").mkdir()
 
 	assert host.unreachable is False
-	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
-	# a copy, as the default output prints it
-	assert multiSSH3._found_unreachable(host.copy()) is False
+	assert _unreachable_after_run(monkeypatch, tmp_path / "answered", host, cached=["mock-a"]) == set()
+
+	host = finish_run(fake_host("mock-a", "true"), 124, timed_out, own)
+	# nothing came back before the stop, as the try's end records it
+	host.unreachable = True
+	(tmp_path / "quiet").mkdir()
+
+	assert _unreachable_after_run(monkeypatch, tmp_path / "quiet", host) == {"mock-a"}
 
 
 def _not_started(host):

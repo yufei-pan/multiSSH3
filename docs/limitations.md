@@ -50,9 +50,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### An interrupted `--copy_id -p` can leave an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX`
 - Kind: known limitation
-- What the operator sees: Ctrl-C, or a `-t` that stops a host which took the connection and then hangs (under
-  `-t` ssh-copy-id's connect timeout is 1 s shorter, and ends a host that does not answer first), during
-  `--copy_id -p` while ssh is still connecting, leaves an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX` per host stopped;
+- What the operator sees: Ctrl-C, or a `-t` shorter than ssh's 30 s connect timeout, during `--copy_id -p`
+  while ssh is still connecting, leaves an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX` per host stopped;
   `rmdir ~/.ssh/ssh-copy-id.*` removes them. It needs `-p` (sshpass) and several hosts; the CLI's `-t` is 0 by
   default, 50 with `--use_script_timeout`.
 - Why: avoiding it took 58 lines that found the session sshpass makes and signalled its process group first.
@@ -61,7 +60,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: ssh-copy-id traps HUP (then nothing is left; a report is drafted, not posted), or someone
   needs it.
 - Approved: 2026-10-24, the user chose "Drop, record, draft upstream (Recommended)".
-- Narrowed: 2026-12-05 (6.57), under `-t` to hosts that take the connection and then hang: a smaller form of what was approved.
 
 ### Output before a run into a closed pipe ends mssh by SIGPIPE
 - Kind: known limitation
@@ -183,8 +181,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   it out, as in 6.55. A file copy to such a host with `LogLevel` `QUIET` or `FATAL`, in `-ea` or in your ssh config,
   waits out the connect timeout twice, rsync's and then scp's, on every run: every copy to a host that does not answer waits
   twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
-  and this host is never listed. `FATAL` hides ssh's connect line, but OpenSSH 7.4 still prints its banner timeout: there a host
-  whose sshd never answers is listed. A key copy with no command (`--copy_id` alone) never puts a down
+  and this host is never listed unless `-t` stopped it first. `FATAL` hides ssh's connect line, but OpenSSH 7.4 still prints
+  its banner timeout: there a host whose sshd never answers is listed. A key copy with no command (`--copy_id` alone) never puts a down
   host on the list, so each such run waits it out; a copy followed by a command does list it where mssh sees that command's ssh
   lines.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
@@ -198,6 +196,34 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Widened: 2026-12-05, chief's decision C444 (a widening of the user's same-day approval); 2026-12-05, chief's decision C445
   (`LogLevel QUIET` in the ssh config named beside the `-ea` form); 2026-12-05, chief's decision C448 (`LogLevel FATAL`, which
   hides ssh's connect line too, named beside `QUIET`)
+
+### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
+- Kind: known limitation
+- What the operator sees: `mssh -t 5 node 'sleep 20'` with `node` up: nothing comes back for 5 s, mssh stops the command (run 1
+  shows `Timeout!` and return code 124) and lists `node`, and later runs skip it, with exit 0, until the entry runs out (600 s by
+  default; `-a` tries it). As in 6.55, 6.56 and every version with `-t`; README says so under `-x, --skip_unreachable`. A copy
+  whose login hangs after ssh's notice that it added the host's key is not listed: the notice is a byte on the copy's stderr.
+- Why: silence cannot tell a host that never answered from a command quiet from the start. Telling them apart needs ssh's text,
+  the rules every review round of 6.53 to 6.56 found wrong, or a connect timeout shorter than `-t`, which lists a working host
+  whose sshd greets late (6.57's build measured one greeting 1.5 s after the connect under `-t 2`, listed and skipped by the next
+  run).
+- Revisit when: an operator's quiet commands under `-t` are skipped and it matters, or ssh offers a sign of the login that mssh
+  can read without its text.
+- Approved: 2026-12-05, the user's answer "Keep 6.56's results (Recommended)" (option (b) of the question on which hosts `-t` may
+  still list).
+
+### Under `-t`, a warning ssh prints on stderr before it connects keeps a down host off the unreachable list
+- Kind: open: proposed as a known limitation, waiting for the user's answer
+- What the operator sees: with `-t` shorter than ssh's connect timeout (30 s by default), a host that does not answer is not put
+  on the unreachable list when its ssh printed a warning on stderr before connecting: `Warning: Identity file ... not
+  accessible` for a missing `-i` file (`-k`, `-ea '-i ...'`), and, for a copy, whose ssh writes all its lines there, a warning
+  while it reads its config (`FILE line N: Unsupported option "..."`, common on EL7 with a config written for newer OpenSSH). Each
+  run waits it out until `-t` stops it, and counts it, as in 6.55 and 6.56. With `-t` longer than the connect timeout, ssh's own
+  connect line lists it.
+- Why: under `-t` any byte on the try's stdout or stderr is an answer; telling ssh's warning from the remote command's first
+  output means reading text, the rules 6.57 took out. A connect timeout shorter than `-t` would close it, at the cost the user
+  declined (a working host whose sshd greets late is listed).
+- Revisit when: an operator under `-t` with such a warning minds the wait.
 
 ### Between two tries of a host, mssh can stop waiting for it
 - Kind: deferred (6.58)

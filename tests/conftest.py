@@ -422,7 +422,8 @@ def finish_run(host, returncode, stderr=(), own=None, stdout=()):
 	host's ssh (a run that never started has none either). An ssh_ipmitool try sets them as a command does, but its run ends on
 	the end of the IPMI definitions (return code 1), which this cannot stand for: run it through run_command. host.unreachable
 	is what the try showed, as the try's end sets it: _found_unreachable where host.ssh_lines is set, else False for return code
-	0 (else None: such a try tells nothing).
+	0 (else None: such a try tells nothing). A try -t stopped before anything came back, which the try's end lists, this cannot
+	stand for: set host.unreachable, or run it through run_command.
 	"""
 	host.returncode = returncode
 	host.stdout = list(stdout)
