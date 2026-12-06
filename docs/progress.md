@@ -129,11 +129,22 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
   - README :612's "scp takes ssh's options itself" (6.56's sentence) is false for `-l` and `-S`: to chief as a widening of C449 (Questions).
   - The side note's third option for U243 (a host-name check) was weighed and dropped (Questions, U243).
 
-  Fix round 7 (f657g, Opus) is running on the test gaps and wording (brief: scratchpad f657g/brief.md). Its re-read rides with the next re-review.
+  Fix round 7 (f657g, 2026-12-05, feat/657 29037e4, f62ab2f and 73534f6): every item fixed. Its re-read rides with the next re-review.
+  - Tests: the scp-retry test pins each row's rsync words and `-P 2223` on scp's own argv (5 of 5 rows fail on 584d482's module); rsync's `--rsh` test has a row for every letter of ssh's value options (with S or O taken out, only that letter's two rows fail).
+  - The code diff is comments and one docstring only (checked by the main session): what was measured on `-P`, scp getting `-ea` as plain `--scp` gets it, and EL7's rsync 3.1.2 not passing `-4`/`-6` to its ssh.
+  - Docs: `FATAL` with 7.4's banner timeout (README :457, the no-log entry), the lesson's third sentence, rsync 3.5.0 passing `-4`, `-T` copied whole, README :1405.
+  - CI's command passed at first runs: 3.14 6933, 3.11 6921, the 3.6 job 4393, with no RERUN line.
+  - Its Calls to confirm: a code comment and three test comments had the same faults as listed items, and were reworded too.
 
-  U243 decided 2026-12-05 about 17:26 PST, chief's decision C463 (not the user's words): option (2). The no-scp rule after rsync's connect failure comes out, and a copy keeps 6.56's scp retry everywhere. The double connect wait becomes a known limitation (Questions). To build after f657g: the clause at multiSSH3.py:4598 back to 6.56's, with its tests and texts. `-4`/`-6` keep reaching rsync's ssh.
+  U243 decided 2026-12-05 about 17:26 PST, chief's decision C463 (not the user's words): option (2). The no-scp rule after rsync's connect failure comes out, and a copy keeps 6.56's scp retry everywhere. The double connect wait becomes a known limitation (Questions). `-4`/`-6` keep reaching rsync's ssh. The plan's part 4 says so (27ac68c).
 
-  Next: f657g, then C463's round, the `-t` answer (U242) built (with (b) or (c), part 2 taken back out), a re-review, and the merge. 6.57 waits only on U242.
+  Fix round 8 (f657h, Opus) is running on C463 (brief: scratchpad f657h/brief.md):
+  - the clause back to 6.56's, with its tests and a `-P 2223` test;
+  - the known limitation's entry;
+  - README :457, :636 and :1405, the no-log entry's sentences (fix round 7's "its copy waits once" among them), and the lessons entry renamed for `-4`/`-6`;
+  - real runs on both stacks.
+
+  Next: f657h, a re-review (with f657g's work), the `-t` answer (U242) built (with (b) or (c), part 2 taken back out), a re-review, and the merge. 6.57 waits only on U242.
 - **Part B's route: each try's verdict on the unreachable list is set where the try ends, and kept** (the design check dc657b, 2026-12-05, Closed below). `Host.unreachable` (None, True, False) is written in `_execute_command` from the try's own lines and code. The list reads only that field. A try that never ran, or a failed ssh-copy-id, ipmitool or redfishtool run here, leaves the verdict before it. `Host.quiet_until_timeout` goes, and the list stops reading `ssh_lines` and the end-of-run return code. In the check's stand-in and real runs it keeps no entry that 6.56 took off, and it fixes 6.56's two cases worse than 6.55 (Calls to confirm from 6.56, (9)). State: in the plan. From: the step-back rule; 6.56's reviews, not asked.
 - **Under `-t`, ssh decides (R1): mssh gives ssh a ConnectTimeout just under `-t`, and `-t` itself lists nothing** (the silence rule and every text rule under it go). The user's answer of 2026-12-05 (Questions): "we can let ssh decide if that will not cause harmful regression". It reverses their `--help` note of 2024, "Timedout Hosts are considered unreachable". State: in the plan (p657). The design check dc657b and the plan checked each cost below, with real OpenSSH 10.0 and 7.4:
   - under R1 as answered, costs 1 to 3 each turn a rerun's exit code from 0 to 1 for their case;
