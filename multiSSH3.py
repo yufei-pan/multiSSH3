@@ -3254,14 +3254,16 @@ _RSYNC_MISSING_REASON = 'Rsync is not available on the host!'
 def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	'''Return why a failed rsync is worth retrying with scp, or None when rsync's result stands.
 
-	scp may get past these failures: the host has no rsync (127, or its shell's "not found", which rsync
-	reports as 12), an rsync here or there turned down mssh's options (1 or 2, e.g. an rsync older
-	than 3.1), ssh failed (rsync exits 255, also for a session lost midway: scp then copies
-	everything again, as in 6.56), or the host never answered rsync ("0 bytes received so far":
-	rsync's own words, which are not translated, unlike the shell's). That includes rsync's ssh not
-	reaching the host where its connect line ended the try (255): scp's ssh then waits out its own
-	connect timeout, but ssh's line can name another host than the one meant (OpenSSH 7.4 reads
-	-ea '-P 2223' as a host named 2223), where scp gets through. Under a -t shorter than the connect
+	scp may get past these failures: the host has no rsync (127, which a POSIX shell exits with in any
+	language, or a "not found" in words _RSYNC_MISSING_MARKERS knows: csh and tcsh exit 1, which rsync
+	reports as 12, and tcsh's in another language reads as could not start, below), an rsync here or
+	there turned down mssh's options (1 or 2, e.g. an rsync older than 3.1), ssh failed (rsync exits
+	255, also for a session lost midway: scp then copies everything again, as in 6.56), or the host
+	never answered rsync ("0 bytes received so far": rsync's own words, which are not translated,
+	unlike the shell's). That includes rsync's ssh not reaching the host where its connect line ended
+	the try (255): scp's ssh then waits out its own connect timeout, but ssh's line can name another
+	host than the one meant (OpenSSH 7.4 reads -ea '-P 2223' as a host named 2223), where scp gets
+	through. Under a -t shorter than the connect
 	timeout, -t stops rsync first (124, rsync's line says only that it got the signal) and scp is not
 	tried, as in 6.56.
 	Any other failure is rsync's verdict on a copy it made (23 partial transfer, 24 files vanished,
@@ -3458,7 +3460,7 @@ def _after_identity_warnings(lines, count):
 def _scp_port_option(words):
 	'''
 	Return -ea's words for scp: ssh's -p PORT becomes -P PORT (scp's -p keeps file times), also last behind ssh's flags (-vp PORT
-	becomes -vP PORT), the bundle _ssh_options_in gives rsync's ssh. Every other word stays as written.
+	becomes -vP PORT), the bundle _ssh_options_in gives rsync's ssh, and -pPORT becomes -PPORT. Every other word stays as written.
 	'''
 	out = []
 	i = 0
@@ -3947,8 +3949,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				remoteName = host.resolvedName
 				if ':' in host.address and not host.address.startswith('['):
 					remoteName = f'{username}@[{host.address}]' if username else f'[{host.address}]'
-				# -ea as plain --scp gets it (ssh's -p PORT as scp's -P PORT), also where scp stands in for rsync (on a host without
-				# rsync only when -ea holds no word for rsync: _run_tries): a rewrite of the words for scp dropped or misread some
+				# -ea as plain --scp gets it (ssh's -p PORT as scp's -P PORT), also where scp stands in for rsync (where rsync's run
+				# shows it is not on the host, only when -ea holds no word for rsync: _run_tries): a rewrite of the words for scp
+				# dropped or misread some
 				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_port_option(extraargs) + timeoutOptions if useScp else []
 				if host.gatherMode:
 					sources = gather_links or host.files
@@ -4636,8 +4639,8 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 				return returncode
 			# where rsync's run shows it is not on the host, -ea's words for rsync (_ssh_options_in) keep scp from standing in: it
 			# would refuse one it does not have (--dry-run, --exclude) or read one it has as its own (-C, -q, -v). The other
-			# reasons say nothing of that (rsync could not run, or its ssh failed), and scp stands in with -ea as written, as in
-			# 6.57: refusing it lists a working host that missed one connect
+			# reasons say nothing of that (rsync could not run, or its ssh failed), and scp stands in with -ea as plain --scp gets
+			# it, as in 6.57: refusing it lists a working host that missed one connect
 			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1] if reason == _RSYNC_MISSING_REASON else []
 			if for_rsync:
 				problem = f"-ea has options for rsync ({' '.join(for_rsync)}), which scp does not read as rsync does."

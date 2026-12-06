@@ -189,7 +189,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   rsync's and then scp's, on every run:
   every copy to a host that does not answer waits twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
   and with these settings a host that does not answer at connect prints nothing, so it is never listed unless `-t` stopped it
-  first. With `-yi KEY`, rsync's ssh logs to syslog and scp refuses `-y`, so such a copy waits once on every run. Under
+  first. With `-yi KEY` or `-E FILE`, rsync's ssh logs to syslog or to FILE and scp refuses `-y` and `-E` ([the
+  deferral](#scp-standing-in-for-rsync-refuses-sshs--e-and--y)), so such a copy waits once on every run. Under
   `FATAL`, OpenSSH 7.4 still prints the banner timeout of a host that takes the connection and never sends its banner, which is
   listed. A key copy with no command (`--copy_id` alone) never puts a down host on the list, so each such run
   waits it out; a copy followed by a command does list it where mssh sees that command's ssh lines.
@@ -280,9 +281,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Where rsync is on the host but could not run, or its ssh failed, scp gets every word of `-ea`
 - Kind: deferred (6.59)
 - What the operator sees: a copy whose rsync is on the host but could not run there (it could not start, or turned down its
-  options, as macOS's rsync 2.6.9 does) or whose ssh failed (rsync's 255) is tried again with scp, which gets `-ea` as written,
-  words for rsync included, as in 6.57. So is a copy to a host without rsync where rsync's run does not show that: its ssh
-  failed first, or the shell said "not found" in another language (rsync's 12, `could not start`). scp refuses rsync's long
+  options, as macOS's rsync 2.6.9 does) or whose ssh failed (rsync's 255) is tried again with scp, which gets `-ea` as plain
+  `--scp` gets it, words for rsync included, as in 6.57. So is a copy to a host without rsync where rsync's run does not show
+  that: its ssh failed first, or its login shell does not exit 127 for a missing command and says so in words mssh does not
+  know (tcsh in German exits 1: rsync's 12, `could not start`; a POSIX shell exits 127 in any language). scp refuses rsync's long
   options (`--delete`, `--dry-run`, `--exclude=...`): the copy fails with scp's usage text (exit 1), and a host that does not
   answer is then not put on the unreachable list, so each run waits it out. scp reads `-C`, `-q` and `-v` as its own: `-C`
   copies the files rsync's `--cvs-exclude` leaves out, with exit 0, and with `-q` scp's ssh says nothing, so a host that does
@@ -298,6 +300,40 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   and a working host that misses one connect is listed and skipped with exit 0; as now, scp's usage text stands in place of
   rsync's reason, a host that does not answer is waited out on every run, `-C` copies what rsync would leave out, and from
   OpenSSH 8.0 `-T DIR` copies DIR to the host.
+
+### On a copy, ssh's port attached behind its flags (`-vp2222`) reaches neither rsync's ssh nor scp
+- Kind: deferred (6.59)
+- What the operator sees: on a copy, ssh's `-p` with its port attached, behind ssh's flags in the same word (`-ea '-vp2222'`,
+  `-Cp2222`, `-4Cvp2222`), goes to rsync, which turns it down (`Rsync turned down its options!`). scp, standing in for rsync or
+  with `--scp`, reads `-vp2222` as `-v -p` and a run of `-2`, and connects to port 22. Where port 22 does not answer, a working
+  host is listed, and the next run skips it with exit 0 (measured on OpenSSH 7.4 and 10.0). A command's ssh reads the word
+  right. As in 6.57. Written `-vp 2222` or `-p 2222`, the port reaches rsync's ssh and scp.
+- Why: every review round of 6.58 found a gap in one of mssh's readers of `-ea` after a fix to another. 6.59 starts with a design
+  check of how `-ea` is read for each program: whether it needs splitting at all, and whether every route can take its words
+  from one parse. This is fixed by its answer, not by a fourth patch.
+- Revisit when: that design check (6.59).
+
+### `--copy_id` leaves out ssh's `-p`, `-J` and `-o` written behind ssh's flags (`-vp 2222`)
+- Kind: deferred (6.59)
+- What the operator sees: ssh-copy-id gets ssh's `-p`, `-J` and `-o` from `-ea` only written alone (`-p 2222`, `-J HOST`,
+  `-o ProxyJump=HOST`). Behind ssh's flags in the same word (`-vp 2222`, `-4p 2222`, `-vJ HOST`, `-vo ProxyJump=HOST`) they are
+  left out, so the key copy goes to port 22, or straight to the host, and fails (measured with `-vp 2222`: exit 1, the key not
+  installed). As in 6.57.
+- Why: as for [the attached port](#on-a-copy-sshs-port-attached-behind-its-flags--vp2222-reaches-neither-rsyncs-ssh-nor-scp):
+  6.59's design check of how `-ea` is read for each program decides the fix.
+- Revisit when: that design check (6.59).
+
+### scp standing in for rsync refuses ssh's `-E` and `-y`
+- Kind: deferred (6.59)
+- What the operator sees: on a copy, ssh's `-E FILE`, and its `-y` behind ssh's flags with an option and its value (`-yi KEY`),
+  go to rsync's ssh and never keep scp from standing in for rsync. scp has neither: it prints its usage text and copies nothing
+  (exit 1). So a copy to a host without rsync fails with scp's usage text in place of rsync's reason, and so does a copy to a
+  working host that missed one connect (measured with `-E FILE` on OpenSSH 7.4: exit 1, where scp copies without it). A host
+  that does not answer is not listed, and each run waits out the connect timeout once ([the entry on ssh's own
+  lines](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). As in 6.57.
+- Why: as for [the attached port](#on-a-copy-sshs-port-attached-behind-its-flags--vp2222-reaches-neither-rsyncs-ssh-nor-scp):
+  6.59's design check of how `-ea` is read for each program decides the fix.
+- Revisit when: that design check (6.59).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
