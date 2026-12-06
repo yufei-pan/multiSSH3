@@ -47,10 +47,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.56'
+version = '6.57'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-04'
+COMMIT_DATE = '2026-12-05'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -1217,8 +1217,8 @@ class Host:
 		self.skipped = False # True when mssh did not run the command: the host was unreachable in a recent run
 		self.dropped_before_login = False # the last try ended with the server dropping ssh's connection before login (sshd MaxStartups?)
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
-		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started (a retry that mssh's exit or a Ctrl C stops before it starts keeps the try before's)
-		self.quiet_until_timeout = False # -t stopped the last try of mssh's own ssh, scp or rsync before anything came back (see _came_back)
+		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), for the output's summary and password note: set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started
+		self.unreachable = None # what the run's tries showed of the host's ssh, set as each try ends: True when the last try that told found it unreachable (_found_unreachable, or -t stopped it before anything came back), False when it showed the host answered; None while no try told (a failed ssh-copy-id, ipmitool or redfishtool run here; nothing started)
 
 	def __iter__(self):
 		return zip(['name', 'command', 'returncode', 'stdout', 'stderr'], [self.name, self.command, self.returncode, self.stdout, self.stderr])
@@ -1250,11 +1250,9 @@ class Host:
 			ip=self.ip
 		)
 		newHost.returncode = self.returncode
-		# the default output prints copies of the hosts as they ran: the address ssh connected to, where ssh's own lines are, and
-		# whether -t stopped a try that was quiet
+		# the default output prints copies of the hosts as they ran: the address ssh connected to, and where ssh's own lines are
 		newHost.address = self.address
 		newHost.ssh_lines = self.ssh_lines
-		newHost.quiet_until_timeout = self.quiet_until_timeout
 		newHost.output = self.output.copy()
 		newHost.stdout = self.stdout.copy()
 		newHost.stderr = self.stderr.copy()
@@ -3246,12 +3244,18 @@ _RSYNC_OPTION_MARKERS = (
 def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0)):
 	'''Return why a failed rsync is worth retrying with scp, or None when rsync's result stands.
 
-	scp helps only when rsync copied nothing: the host has no rsync (127, or its shell's "not found",
-	which rsync reports as 12), an rsync here or there turned down mssh's options (1 or 2, e.g. an
-	rsync older than 3.1), ssh failed (rsync exits 255), or the host never answered rsync ("0 bytes
-	received so far": rsync's own words, which are not translated, unlike the shell's).
+	scp may get past these failures: the host has no rsync (127, or its shell's "not found", which rsync
+	reports as 12), an rsync here or there turned down mssh's options (1 or 2, e.g. an rsync older
+	than 3.1), ssh failed (rsync exits 255, also for a session lost midway: scp then copies
+	everything again, as in 6.56), or the host never answered rsync ("0 bytes received so far":
+	rsync's own words, which are not translated, unlike the shell's). That includes rsync's ssh not
+	reaching the host where its connect line ended the try (255): scp's ssh then waits out its own
+	connect timeout, but ssh's line can name another host than the one meant (OpenSSH 7.4 reads
+	-ea '-P 2223' as a host named 2223), where scp gets through. Under a -t shorter than the connect
+	timeout, -t stops rsync first (124, rsync's line says only that it got the signal) and scp is not
+	tried, as in 6.56.
 	Any other failure is rsync's verdict on a copy it made (23 partial transfer, 24 files vanished,
-	a connection lost midway, ...), and scp would copy everything again.
+	...), and scp would copy everything again.
 
 	line_starts holds where the failed attempt's lines begin in host.output, host.stdout
 	and host.stderr, so messages left over from earlier attempts are not considered.
@@ -3337,6 +3341,9 @@ _SSH_OPTIONS_WITH_VALUE = frozenset('BbcDEeFIiJLlmOoPpQRSWw')
 # owner, -p perms, -i itemize, ...) and took the value for a file to copy; -e and -B take a value in
 # rsync as well and stay rsync's
 _SSH_OPTIONS_FOR_RSYNC = _SSH_OPTIONS_WITH_VALUE - frozenset('Be')
+# ssh's address family, written as a word of its own, is ssh's in a copy too: EL7's rsync 3.1.2 uses -4 and -6 for the sockets
+# it opens itself (an rsync daemon's) and does not pass them on to its ssh (3.5.0 does)
+_SSH_ADDRESS_FAMILY_FLAGS = frozenset(('-4', '-6'))
 
 def _ssh_options_in(words):
 	'''
@@ -3346,6 +3353,8 @@ def _ssh_options_in(words):
 	that does not start with -, or is attached as -oName=value or -pPORT: rsync has no such forms.
 	rsync read "-o ConnectTimeout=5" as --owner and a file to copy named ConnectTimeout=5, and
 	"-i ~/.ssh/id_ed25519" as --itemize-changes and the private key, which it copied to the hosts.
+	-4 and -6, as words of their own, are ssh's too: EL7's rsync 3.1.2 takes them as its own and does not pass them to its
+	ssh, which tried every address.
 	'''
 	ssh_words, rest = [], []
 	i = 0
@@ -3356,7 +3365,7 @@ def _ssh_options_in(words):
 			ssh_words += [word, str(words[i + 1])]
 			i += 2
 			continue
-		if (letter == 'o' and '=' in word) or (letter == 'p' and word[2:].isdigit()):
+		if (letter == 'o' and '=' in word) or (letter == 'p' and word[2:].isdigit()) or word in _SSH_ADDRESS_FAMILY_FLAGS:
 			ssh_words.append(word)
 		else:
 			rest.append(word)
@@ -3910,6 +3919,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				remoteName = host.resolvedName
 				if ':' in host.address and not host.address.startswith('['):
 					remoteName = f'{username}@[{host.address}]' if username else f'[{host.address}]'
+				# -ea as plain --scp gets it (ssh's -p PORT as scp's -P PORT), also where scp stands in for rsync: a word of rsync's
+				# that scp does not have makes it refuse (its usage text, nothing copied), where a rewrite of the words for scp
+				# dropped or misread some
 				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_port_option(extraargs) + timeoutOptions if useScp else []
 				if host.gatherMode:
 					sources = gather_links or host.files
@@ -4068,11 +4080,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				_note(host, shown)
 				# this try's lines, to tell whether the server dropped the connection before login
 				run_stdout_start, run_stderr_start = len(host.stdout), len(host.stderr)
-				# reset here, not before the returns above: a retry that mssh's exit or a Ctrl C stops before it starts (scp after
-				# rsync) keeps the try before's state, so a host whose rsync reached it still comes off the unreachable list
 				host.dropped_before_login = False
 				host.ssh_lines = None
-				host.quiet_until_timeout = False
 				# without the TUI nobody can type, an open stdin pipe would leave commands reading it waiting forever
 				# read once: the TUI can end (clearing the flag) at any time, a pipe must always get a writer that closes it
 				interactive_stdin = host.interactive_stdin
@@ -4120,6 +4129,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				# how long to wait for the process once its output ended (see below)
 				sleep_interval = 1.0e-4
 				timed_out = False
+				# -t stopped the try before anything came back (see below)
+				quiet = False
 				stopped_by_ctrl_c = False
 				while proc.poll() is None:  # while the process is still running
 					if timeout > 0:
@@ -4136,9 +4147,11 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						idle = now - max(host.lastUpdateTime, ssh_wrote)
 						if idle > timeout:
 							timed_out = True
-							# before ssh is stopped: what it prints from then on is about the stop. Only mssh's own ssh, scp and
-							# rsync to the host (tool): ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh
-							host.quiet_until_timeout = bool(tool) and not _came_back(host, run_stdout_start, run_stderr_start, ssh_log,
+							# before ssh is stopped (what it prints from then on is about the stop): nothing came back (_came_back, as in
+							# 6.56). A host that never answers looks like that, but so does a command quiet from the start: both are
+							# listed as the try ends. Only mssh's own ssh, scp and rsync to the host (tool), not --ipmi (ipmitool on the
+							# host may be quiet long): ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh
+							quiet = bool(tool) and not host.ipmi and not _came_back(host, run_stdout_start, run_stderr_start, ssh_log,
 								log_offset if ssh_log else 0)
 							_report(host, 'Timeout!')
 							# -t counts the time since the last output, not since the start
@@ -4232,11 +4245,19 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				kept = [line for line in host.stderr[:count] if not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line)]
 				own = [line for line in log_lines or () if not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line)]
 				host.stderr[:count] = kept + own
-				# mssh's own ssh, scp or rsync ran: where its own lines are, none without its log (a copy has none: its lines are
-				# all ssh's, _ssh_own_lines). ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh: None
-				if tool and not retry_after_login_drop:
-					host.ssh_lines = slice(len(kept), len(kept) + len(own))
 				if not retry_after_login_drop:
+					# what this try shows of the host's ssh, kept until a later try tells otherwise: read here, from the try's own
+					# lines and code, before run_command clears them for a retry or the end of the IPMI definitions replaces the
+					# code. mssh's own ssh, scp or rsync ran: where its own lines are, none without its log (a copy has none: its
+					# lines are all ssh's, _ssh_own_lines). A try that never gets here (not started, no process or file for it)
+					# tells nothing, nor does a failed ssh-copy-id, ipmitool or redfishtool run here. A try -t stopped before
+					# anything came back (quiet) lists the host
+					if tool:
+						host.ssh_lines = slice(len(kept), len(kept) + len(own))
+						host.unreachable = quiet or _found_unreachable(host, returncode)
+					elif returncode == 0:
+						host.unreachable = False
+					# last: a host with a return code looks finished
 					host.returncode = returncode
 			except OSError as e:
 				if e.errno == errno.EMFILE and proc is None:
@@ -4273,6 +4294,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 				# Ctrl-C while waiting: the host ends as the dropped try left it
 				host.stderr.extend(line for line in dropped_lines if not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line))
 				host.dropped_before_login = True
+				# a connection closed or reset is an answer (the host's, or its jump host's: as 6.55 took it)
+				host.unreachable = False
 				host.returncode = 255
 				return True, retry_limit, attempt_line_starts
 			continue
@@ -4444,8 +4467,8 @@ def _count_failed_copies(copied):
 	global __mainReturnCode
 	global __failedHosts
 	for host in copied:
-		# as main() counts: a host still running (None) has not failed
-		if host.returncode and host.name not in __failedHosts:
+		# as main() counts: a host still running (None) has not failed, nor has one skipped as unreachable
+		if host.returncode and not host.skipped and host.name not in __failedHosts:
 			__mainReturnCode += 1
 			__failedHosts.add(host.name)
 
@@ -4455,7 +4478,7 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 
 	Builds the command (_build_command), runs it (_execute_command) and retries on failure: the
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
-	scp when rsync could not run on the host (see _rsync_failure_scp_reason). A gather copies again,
+	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason). A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
 	of retry_limit.
 
@@ -4571,8 +4594,9 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 			rsync_xattrs = False
 			retry_limit -= 1
 			continue
-		# rsync could not run on the host: try scp, if it can copy what rsync would have. Not after a
-		# gather copied links again: the destination may hold links rsync made, which scp writes through
+		# rsync could not run on the host, or its ssh failed: try scp, if it can copy what rsync would
+		# have. Not after a gather copied links again: the destination may hold links rsync made, which
+		# scp writes through
 		elif host.files and not host.scp and not useScp and host.returncode != 0 and gather_links is None:
 			reason = _rsync_failure_scp_reason(host, attempt_line_starts)
 			if not reason:
@@ -6645,23 +6669,23 @@ def _ssh_own_lines(host):
 		return run_start, len(host.stderr), run_start
 	return host.ssh_lines.start, host.ssh_lines.stop, run_start
 
-def _ssh_failed(host):
+def _ssh_failed(host, returncode=...):
 	'''
 	Whether the host's last run ended with a code its ssh's failure gives (_SSH_FAILED_RETURN_CODES): a command's 255, a copy's
 	255, 1 or 12 (which of scp and rsync ran last is not kept; neither exits with the other's code beside ssh's line, which the
-	callers still ask for).
+	callers still ask for). returncode: the code of a try that is ending, before the host gets it.
 	'''
 	codes = _SSH_FAILED_RETURN_CODES['scp'] + _SSH_FAILED_RETURN_CODES['rsync'] if host.files else _SSH_FAILED_RETURN_CODES['ssh']
-	return host.returncode in codes
+	return (host.returncode if returncode is ... else returncode) in codes
 
-def _ssh_connect_failure(host):
+def _ssh_connect_failure(host, returncode=...):
 	'''
 	Why ssh could not connect to the host: (index, port, reason) of the first of ssh's own lines of the last run that is its
 	connect line ("ssh: connect to host HOST port PORT: REASON") or its banner timeout (port None), index its place in
-	host.stderr; or None. The run ended as a failed ssh ends (_ssh_failed). The default output's summary and the unreachable
-	list both ask this.
+	host.stderr; or None. The run ended as a failed ssh ends (_ssh_failed; returncode as there). The default output's summary
+	and the verdict of each try (_found_unreachable) both ask this.
 	'''
-	if not _ssh_failed(host):
+	if not _ssh_failed(host, returncode):
 		return None
 	own = _ssh_own_lines(host)
 	if own is None:
@@ -6684,20 +6708,20 @@ def _ssh_never_spoke(host):
 	own = _ssh_own_lines(host)
 	return bool(own) and any(_SSH_NEVER_SPOKE.fullmatch(line.strip()) for line in host.stderr[own[0]:own[1]])
 
-def _found_unreachable(host):
+def _found_unreachable(host, returncode=...):
 	'''
-	Whether a finished host's run shows it to be unreachable, so later runs skip it for a while: ssh's own lines say it could
-	not connect for a reason that means nothing answered, or timed out in the banner exchange (_ssh_connect_failure); or they
-	say the connection ended before the host said a word, and a ProxyJump child's line says the jump host could not reach the
-	host, or the child could not reach the jump host, for such a reason. A remote command's lines, its own ssh's included, never
-	count: they are not ssh's own. Or -t stopped mssh's own ssh, scp or rsync before anything came back
-	(host.quiet_until_timeout): a host that never answers looks like that, but so does a command quiet from the start, which mssh
-	cannot tell apart.
+	Whether a try of mssh's own ssh, scp or rsync shows the host to be unreachable, so later runs skip it for a while (asked as
+	the try ends, with its lines in host.stderr, host.ssh_lines set and its code in returncode, before the host gets it; without
+	returncode, host.returncode): ssh's own lines say it could not connect for a reason that means nothing answered, or timed
+	out in the banner exchange (_ssh_connect_failure); or they say the connection ended before the host said a word, and a
+	ProxyJump child's line says the jump host could not reach the host, or the child could not reach the jump host, for such a
+	reason. A remote command's lines, its own ssh's included, never count: they are not ssh's own. A try -t stopped before
+	anything came back (_came_back) is listed too, by the try's end itself (_execute_command).
 	'''
-	failure = _ssh_connect_failure(host)
+	failure = _ssh_connect_failure(host, returncode)
 	if failure:
 		return failure[2] in _SSH_UNREACHABLE_REASONS or failure[2] == _SSH_BANNER_TIMEOUT
-	if _ssh_failed(host) and _ssh_never_spoke(host):
+	if _ssh_failed(host, returncode) and _ssh_never_spoke(host):
 		# no remote command ran: a jump line or a connect line on stderr is the ProxyJump child's (a copy's connect line was
 		# read above, as ssh's own)
 		own = _ssh_own_lines(host)
@@ -6707,25 +6731,23 @@ def _found_unreachable(host):
 			reason = jump.group(1) if jump else connect[2] if connect else None
 			if reason:
 				return reason in _SSH_UNREACHABLE_REASONS
-		return False
-	return host.returncode == 124 and host.quiet_until_timeout
+	return False
 
 def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 	'''
-	Put what the finished hosts' runs show on the unreachable list, and write it: a host found unreachable (_found_unreachable)
-	is listed for unavailable_host_expiry seconds; one that answered (0), or whose run of mssh's own ssh, scp or rsync did not
-	show it unreachable (without ssh's log too, as in 6.55), comes off. Any other run leaves the host's entry as it was: it says
-	nothing of the host's ssh (ssh-copy-id, ipmitool or redfishtool run here), or never started at all. unavailableHosts is the run's
-	own: the shared list, or under -a a dict of what this run found, which an entry of an earlier run left as it was does not join.
+	Put what the finished hosts' tries showed (Host.unreachable) on the unreachable list, and write it. A host the last try that
+	told found unreachable is listed for unavailable_host_expiry seconds; one it showed to answer (a try that returned 0, or one
+	of mssh's own ssh, scp or rsync that did not show it unreachable, without ssh's log too) comes off; a host no try told of
+	keeps its entry as it was. unavailableHosts is the run's own: the shared list, or under -a a dict of what this run found,
+	which an entry of an earlier run left as it was does not join.
 	'''
 	global __globalUnavailableHosts
 	availableHosts = set()
 	for host in hosts:
-		if _found_unreachable(host):
+		if host.unreachable:
 			unavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
 			__globalUnavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
-		elif host.returncode == 0 or _ssh_own_lines(host) is not None:
-			# it answered, or mssh's own ssh, scp or rsync ran and did not show it unreachable
+		elif host.unreachable is False:
 			availableHosts.add(host.name)
 			unavailableHosts.pop(host.name, None)
 			__globalUnavailableHosts.pop(host.name, None)
@@ -7411,6 +7433,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			unavailableHosts=unavailableHosts, will_update_unreachable_hosts=will_update_unreachable_hosts,
 			window_width=window_width, window_height=window_height, single_window=single_window,
 			unavailable_host_expiry=unavailable_host_expiry, pre_merge=pre_merge_hosts)
+	def listed(host):
+		'''When host stops being skipped, when it was unreachable in a recent run (with -a, in an earlier command of this run); else None.'''
+		if skip_unreachable and host in unavailableHosts and unavailableHosts[host] > time.time():
+			return unavailableHosts[host]
+		return None
 	if copy_id:
 		if 'ssh-copy-id' in _binPaths:
 			# we will copy the id to the hosts
@@ -7420,9 +7447,19 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			for host in targetHostDic:
 				if host in skipHostSet or targetHostDic[host] in skipHostSet:
 					continue
+				under_sshpass = bool(password and 'sshpass' in _binPaths)
 				# host already carries user@ when username is set, see hostStr above
 				command = _copy_id_command(host, identity_file, extraargs)
-				if password and 'sshpass' in _binPaths:
+				expiry = listed(host)
+				if expiry is not None:
+					# skipped as its command is (-a tries it): reported with the other copies, not counted
+					skipped = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host])
+					if not __global_suppress_printout:
+						eprint(f"Skipping unavailable host: {host}")
+					_mark_skipped_unreachable(skipped, expiry, this_run_only)
+					(hosts if under_sshpass else copied).append(skipped)
+					continue
+				if under_sshpass:
 					# _build_command puts sshpass in front: the password stays out of the command mssh shows
 					hosts.append(Host(host, command,identity_file=identity_file,shell=True,ip = targetHostDic[host]))
 				else:
@@ -7431,6 +7468,9 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					eprint(f"> {command}")
 					typed = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host])
 					typed.returncode = _wait_status_return_code(os.system(command))
+					if typed.returncode == 0:
+						# ssh-copy-id logged in: the host answered
+						typed.unreachable = False
 					copied.append(typed)
 					if typed.returncode == -signal.SIGINT:
 						# os.system ignores Ctrl-C, the ssh-copy-id it ran got it: stop, as a shell loop does
@@ -7500,10 +7540,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			files = file
 		new = Host(host, command, files=files, ipmi=ipmi, interface_ip_prefix=interface_ip_prefix, scp=scp, extraargs=extraargs,
 			gatherMode=gather_mode, identity_file=identity_file, ip=targetHostDic[host])
-		if not ipmi and skip_unreachable and host in unavailableHosts and unavailableHosts[host] > time.time():
+		expiry = None if ipmi else listed(host)
+		if expiry is not None:
 			if not __global_suppress_printout:
 				eprint(f"Skipping unavailable host: {host}")
-			_mark_skipped_unreachable(new, unavailableHosts[host], this_run_only)
+			_mark_skipped_unreachable(new, expiry, this_run_only)
 		return new
 	if oneonone:
 		hosts = []

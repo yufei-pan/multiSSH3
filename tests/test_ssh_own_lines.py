@@ -241,8 +241,10 @@ def test_an_rsync_copy_exiting_12_after_ssh_s_connect_line_is_listed_and_summari
 	assert multiSSH3._found_unreachable(host) is False
 
 
-def test_an_rsync_copy_mssh_does_not_retry_with_scp_is_listed_from_its_12(fake_host, monkeypatch, tmp_path):
-	# a gather with a trailing-slash source and several sources, a push of many dir/ entries: scp cannot copy them as rsync would
+def test_an_rsync_copy_scp_cannot_make_as_rsync_would_is_not_retried_with_scp_and_is_listed_from_its_12(fake_host, monkeypatch,
+	tmp_path):
+	# a gather with a trailing-slash source and several sources, a push of many dir/ entries: scp cannot copy them as rsync would,
+	# and rsync's code and lines stand
 	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: "a source ends with /")
 	stderr = "".join(line + "\n" for line in RSYNC_12).encode()
 	host, argvs = _run(fake_host, monkeypatch, [dict(stderr=stderr, returncode=12)], name="far", command="/tmp/x", files=["f.txt"])
@@ -255,7 +257,7 @@ def test_an_rsync_copy_mssh_does_not_retry_with_scp_is_listed_from_its_12(fake_h
 		json=False, no_output=True, greppable=False, unavailableHosts=unavailable, will_update_unreachable_hosts=True, pre_merge=False)
 
 	assert len(argvs) == 1 and argvs[0][0] == "/usr/bin/rsync" and host.returncode == 12
-	assert "Not trying scp" in host.stderr[-1]
+	assert host.stderr == RSYNC_12 + ["Rsync could not start on the host! Not trying scp: a source ends with /"]
 	assert set(unavailable) == {"far"}
 
 
@@ -841,8 +843,8 @@ def test_t_stops_a_command_quiet_since_ssh_s_last_write(fake_host, monkeypatch):
 	host, ssh = _quiet_run(fake_host, monkeypatch, 3, logs=[(2.2, NOTICE)])
 
 	assert host.returncode == 124 and STOP_AFTER_WRITE[0] < ssh.stopped_at <= STOP_AFTER_WRITE[1]
-	# the notice is no answer, as in 6.54 for a host that hangs after login
-	assert host.quiet_until_timeout is True and multiSSH3._found_unreachable(host) is True
+	# the notice moves the clock but is no answer (mssh hides it), so the host is listed, as in 6.56
+	assert host.unreachable is True
 
 
 @pytest.mark.parametrize("step", [-20, 20])
@@ -880,107 +882,149 @@ def test_the_log_s_size_is_its_growth_on_every_turn(tmp_path):
 	assert multiSSH3._ssh_log_size(str(log)) == -1
 
 
-@pytest.mark.parametrize("before", [
-	b'/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"\r\n',
-	# -v (OpenSSH 7.4's first line)
-	b"OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017\r\ndebug1: Reading configuration data /etc/ssh/ssh_config\r\n",
-	# after login, a forward the host refused (or X11 forwarding request failed on channel 0)
-	b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\nWarning: remote port forwarding failed for listen port 22\r\n",
-], ids=["config-warning", "-v", "after-login"])
-def test_a_line_ssh_logged_before_the_timeout_is_the_host_s_answer(fake_host, monkeypatch, before):
-	# as 6.54 counted ssh's line on stderr before the timeout's; the line is shown after mssh's Timeout! lines now
-	host = _timed_out(fake_host, monkeypatch, before=before)
-	own = [line for line in before.decode().splitlines() if not IGNORED.search(line)]
+def _comes_off(monkeypatch, tmp_path, host):
+	"""Whether a finished host listed before comes off the unreachable list (it stays listed otherwise, as when it is found)."""
+	listed = {host.name: int(multiSSH3.time.time() + 300)}
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", dict(listed))
+	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
+	multiSSH3._update_unreachable_list([host], listed, 300)
+	return host.name not in listed
 
-	assert host.returncode == 124 and host.quiet_until_timeout is False
+
+@pytest.mark.parametrize("before, after, listed", [
+	(b"", b"", True),
+	# the notice mssh hides, on every login with mssh's own host key options, alone in the log
+	(NOTICE, b"", True),
+	(b'/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"\r\n', b"", False),
+	# -v (OpenSSH 7.4's first line)
+	(b"OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017\r\ndebug1: Reading configuration data /etc/ssh/ssh_config\r\n", b"", False),
+	# LogLevel VERBOSE, on every login: an up host whose command is quiet past -t
+	(NOTICE + b'Authenticated to node1 ([10.0.0.7]:22) using "publickey".\r\n', b"", False),
+	# after login, a forward the host refused (or X11 forwarding request failed on channel 0)
+	(NOTICE + b"Warning: remote port forwarding failed for listen port 22\r\n", b"", False),
+	# logged as ssh is stopped
+	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n", True),
+], ids=["nothing", "ignored-notice", "config-warning", "-v", "verbose", "after-login", "after-the-timeout"])
+def test_under_t_a_line_ssh_logged_before_the_stop_other_than_a_hidden_notice_is_an_answer(fake_host, monkeypatch, tmp_path, before,
+	after, listed):
+	# as in 6.56, which counted ssh's log as 6.54 counted ssh's lines on stderr: a line ssh logged since the try started and before
+	# the stop, other than the notices mssh hides, is an answer. ssh's lines are shown after mssh's Timeout! lines
+	host = _timed_out(fake_host, monkeypatch, before=before, after=after)
+	own = [line for line in (before + after).decode().splitlines() if not IGNORED.search(line)]
+
+	assert host.returncode == 124
 	assert host.stderr == ["Timeout!", "No output for 1 s, so ssh was stopped: the command may still run on the host."] + own
 	assert host.stderr[host.ssh_lines] == own
-	assert multiSSH3._found_unreachable(host) is False
-	# a copy, as the default output prints it
-	assert multiSSH3._found_unreachable(host.copy()) is False
+	assert host.unreachable is listed
+	assert _comes_off(monkeypatch, tmp_path, host) is not listed
 
 
-@pytest.mark.parametrize("before, after", [
-	(b"", b""),
-	# the notice mssh hides, on every login with mssh's own host key options: 6.54 left it out before it looked
-	(b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\n", b""),
-	# logged as ssh is stopped
-	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n"),
-], ids=["nothing", "ignored-notice", "after-the-timeout"])
-def test_nothing_ssh_logged_before_the_timeout_leaves_the_host_unreachable(fake_host, monkeypatch, before, after):
-	host = _timed_out(fake_host, monkeypatch, before=before, after=after)
+def test_under_t_a_line_an_earlier_try_logged_is_no_answer(fake_host, monkeypatch):
+	# the host's log is kept across its tries, and read from where the try started, as in 6.56: the first try's login was dropped
+	# (a line in the log), the retry is quiet until -t stops it
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
+	clock = Clock(monkeypatch)
+	tries = [lambda argv: FakeSsh(argv, returncode=255, log=b"Connection closed by 10.0.0.7 port 22\r\n"),
+		lambda argv: QuietSsh(argv, clock)]
+	started = []
 
-	assert host.returncode == 124 and host.quiet_until_timeout is True
-	assert multiSSH3._found_unreachable(host) is True
-	# a copy, as the default output prints it
-	assert multiSSH3._found_unreachable(host.copy()) is True
+	def popen(argv, **kwargs):
+		started.append(tries.pop(0)(argv))
+		return started[-1]
+
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
+	host = fake_host("node1", "sleep 100", ip="10.0.0.7")
+	host.interactive_stdin = False
+	try:
+		multiSSH3.run_command(host, threading.Semaphore(1), 1)
+	finally:
+		started[-1].close()
+
+	assert len(started) == 2 and host.returncode == 124 and host.unreachable is True
+
+
+# a ProxyJump child's notice about the jump host, on the try's stderr (the child writes no -E log of mssh's)
+JUMP_NOTICE = b"Warning: Permanently added 'jump' (ED25519) to the list of known hosts.\r\n"
 
 
 @pytest.mark.parametrize("debug", [False, True])
-@pytest.mark.parametrize("extraargs, stdout, stderr, listed", [
-	# ssh's own warning for the -i it was given counts as an answer, as 6.55 read it (the first line on stderr): an up host whose
-	# command is quiet past -t looks the same (6.56's build listed both; a down host under a -t shorter than ssh's connect
-	# timeout is deferred to 6.57)
-	("-i /nonexistent/i_key", b"", MISSING_KEY, False),
-	("-o ConnectTimeout=30 -4i /nonexistent/i_key", b"", MISSING_KEY, False),
-	# the same line with no -i given is the remote command's own (mssh node 'ssh -i ~/.ssh/missing far true'): it answered
-	(None, b"", MISSING_KEY, False),
-	("-i /nonexistent/i_key", b"", MISSING_KEY * 2, False),
-	# part of a line, held by the reader until the stop: it answered (6.54 and 6.55 listed it, as it reached stderr after Timeout!)
-	(None, b"", b"waiting for the lock... ", False),
-	(None, b"working... ", b"", False),
-	# a ProxyJump child's notice about the jump host, which mssh hides: no answer, as in 6.55
-	(None, b"", b"Warning: Permanently added 'jump' (ED25519) to the list of known hosts.\r\n", True),
-	# a whole line on stderr: it answered, as in 6.55
-	(None, b"", b"make: warning: jobserver unavailable\n", False),
-	(None, b"", b"", True),
-], ids=["-i", "-4i", "remote-warning", "two-warnings", "partial-stderr", "partial-stdout", "ignored-notice", "a-line", "quiet"])
-def test_under_t_what_came_back_before_the_stop(fake_host, monkeypatch, extraargs, stdout, stderr, listed, debug):
-	# --debug writes mssh's own lines to stderr before the try's: the verdict no longer depends on where they are
-	host, _ = _quiet_run(fake_host, monkeypatch, 1, host_kwargs=dict(extraargs=extraargs), debug=debug, stdout=stdout, stderr=stderr)
+@pytest.mark.parametrize("host_kwargs, stdout, stderr, listed", [
+	# nothing came back: a host that never answers, or a command quiet from the start
+	(dict(), b"", b"", True),
+	# a notice mssh hides is no answer, as in 6.56: a down host behind a jump host, with the ProxyJump child's notice about the
+	# jump host (JUMP_NOTICE)
+	(dict(), b"", JUMP_NOTICE, True),
+	(dict(), b"", JUMP_NOTICE * 2, True),
+	# a byte, a line, or part of one held by the reader until the stop: it answered
+	(dict(), b".", b"", False),
+	(dict(), b"", b".", False),
+	(dict(), b"working\n", b"", False),
+	(dict(), b"working... ", b"", False),
+	(dict(), b"", b"make: warning: jobserver unavailable\n", False),
+	(dict(), b"", b"waiting for the lock... ", False),
+	# part of a line counts whatever it holds, as in 6.56, and a stderr line mssh does not hide counts beside a notice
+	(dict(), b"", JUMP_NOTICE.rstrip(), False),
+	(dict(), b"", JUMP_NOTICE + b"make: warning: jobserver unavailable\n", False),
+	(dict(), b".", JUMP_NOTICE, False),
+	# ssh's own warning for the -i it was given (-ea, or mssh's -k naming a missing key), on stderr before anything of the host's
+	(dict(extraargs="-o ConnectTimeout=30 -4i /nonexistent/i_key"), b"", MISSING_KEY, False),
+	(dict(identity_file="/nonexistent/i_key"), b"", MISSING_KEY, False),
+	(dict(identity_file="/nonexistent/i_key"), b"", MISSING_KEY + JUMP_NOTICE, False),
+], ids=["quiet", "ignored-notice", "ignored-notices", "stdout-byte", "stderr-byte", "stdout-line", "stdout-partial", "stderr-line",
+	"stderr-partial", "ignored-notice-partial", "ignored-notice-then-line", "stdout-byte-and-notice", "-ea-i", "-k", "-k-and-notice"])
+def test_under_t_a_try_is_listed_when_nothing_came_back_before_the_stop(fake_host, monkeypatch, tmp_path, host_kwargs, stdout,
+	stderr, listed, debug):
+	# as in 6.56: a byte on its stdout, part of a line on either stream, or a stderr line other than the notices mssh hides is an
+	# answer (ssh's log: above). --debug writes mssh's own lines to stderr before the try's
+	host, _ = _quiet_run(fake_host, monkeypatch, 1, host_kwargs=host_kwargs, debug=debug, stdout=stdout, stderr=stderr)
 
 	assert host.returncode == 124
-	assert host.quiet_until_timeout is listed
-	assert multiSSH3._found_unreachable(host) is listed
+	assert host.unreachable is listed
+	assert _comes_off(monkeypatch, tmp_path, host) is not listed
 
 
-def test_under_t_ssh_s_warning_for_mssh_s_k_naming_a_missing_key_is_an_answer(fake_host, monkeypatch):
-	# mssh's -k gives ssh -i KEY, also when the file is missing. An up host whose command stays quiet past -t is not listed, as in
-	# 6.55 (6.56's build listed it, and later runs skipped it with exit 0)
-	host, _ = _quiet_run(fake_host, monkeypatch, 1, host_kwargs=dict(identity_file="/nonexistent/i_key"), stderr=MISSING_KEY)
+@pytest.mark.parametrize("own_list", [False, True])
+def test_under_t_a_line_the_operator_has_mssh_hide_is_no_answer(fake_host, monkeypatch, tmp_path, own_list):
+	# the one list of lines mssh hides decides, the operator's own (ERROR_MESSAGES_TO_IGNORE or __ERROR_MESSAGES_TO_IGNORE_REGEX,
+	# compiled into the same regex) as the built-in one
+	if own_list:
+		builtin = getattr(multiSSH3, "__ERROR_MESSAGES_TO_IGNORE_REGEX").pattern
+		monkeypatch.setattr(multiSSH3, "__ERROR_MESSAGES_TO_IGNORE_REGEX", re.compile(builtin + "|^site banner: "))
+	host, _ = _quiet_run(fake_host, monkeypatch, 1, stderr=b"site banner: maintenance at 18:00\n")
 
-	assert host.returncode == 124 and host.quiet_until_timeout is False and multiSSH3._found_unreachable(host) is False
+	assert host.returncode == 124
+	assert ("site banner: maintenance at 18:00" in host.stderr) is not own_list
+	assert host.unreachable is own_list
+	assert _comes_off(monkeypatch, tmp_path, host) is not own_list
 
 
-@pytest.mark.parametrize("kwargs, warnings", [
-	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], identity_file="/nonexistent/i_key")), 1),
-	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True, identity_file="/nonexistent/i_key")), 1),
+@pytest.mark.parametrize("kwargs, stderr, listed", [
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"])), b"", True),
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True)), b"", True),
+	# a copy's ssh writes on its stderr (no log): its notice on every login with mssh's own host key options is hidden and no
+	# answer, so a copy whose login hangs after it is listed, as in 6.56
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"])), NOTICE, True),
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True)), NOTICE, True),
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], identity_file="/nonexistent/i_key")), MISSING_KEY, False),
+	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True, identity_file="/nonexistent/i_key")), MISSING_KEY, False),
 	# legacy scp (OpenSSH 7.4's, scp -O) pulling two sources runs ssh once for each, which warns each time
-	(dict(command="/tmp/", host_kwargs=dict(files=["/a", "/b"], scp=True, gatherMode=True, identity_file="/nonexistent/i_key")), 2),
-], ids=["rsync", "scp", "scp-pull"])
-def test_under_t_a_copy_whose_ssh_warned_of_a_missing_key_is_not_listed(fake_host, monkeypatch, kwargs, warnings):
-	# rsync's and scp's ssh print the warning as ssh does, and it counts as an answer, as in 6.55
-	host, _ = _quiet_run(fake_host, monkeypatch, 1, stderr=MISSING_KEY * warnings, **kwargs)
+	(dict(command="/tmp/", host_kwargs=dict(files=["/a", "/b"], scp=True, gatherMode=True, identity_file="/nonexistent/i_key")),
+		MISSING_KEY * 2, False),
+], ids=["rsync", "scp", "rsync-notice", "scp-notice", "rsync-warned", "scp-warned", "scp-pull-warned"])
+def test_under_t_a_copy_is_judged_as_a_command(fake_host, monkeypatch, tmp_path, kwargs, stderr, listed):
+	host, _ = _quiet_run(fake_host, monkeypatch, 1, stderr=stderr, **kwargs)
 
-	assert host.returncode == 124 and multiSSH3._found_unreachable(host) is False
-
-
-@pytest.mark.parametrize("kwargs", [
-	dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"])),
-	dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True)),
-], ids=["rsync", "scp"])
-def test_under_t_a_copy_quiet_until_the_stop_is_listed(fake_host, monkeypatch, kwargs):
-	# nothing came back from rsync or scp before -t stopped it: judged as a quiet command is
-	host, _ = _quiet_run(fake_host, monkeypatch, 1, **kwargs)
-
-	assert host.returncode == 124 and host.quiet_until_timeout is True and multiSSH3._found_unreachable(host) is True
+	assert host.returncode == 124 and host.unreachable is listed
+	assert _comes_off(monkeypatch, tmp_path, host) is not listed
 
 
-def test_under_t_a_shell_host_quiet_until_the_stop_is_not_listed(fake_host, monkeypatch):
+def test_under_t_a_shell_host_quiet_until_the_stop_is_not_judged(fake_host, monkeypatch, tmp_path):
 	# ssh-copy-id in a shell host (--copy_id -p): not mssh's own ssh, it says nothing of the host's (6.55 listed such a quiet run; the real ssh-copy-id writes a line before it connects)
 	host, _ = _quiet_run(fake_host, monkeypatch, 1, command="ssh-copy-id node1", host_kwargs=dict(shell=True))
 
-	assert host.returncode == 124 and host.quiet_until_timeout is False and multiSSH3._found_unreachable(host) is False
+	assert host.returncode == 124 and host.unreachable is None and multiSSH3._found_unreachable(host) is False
+	# a listed host keeps its entry
+	assert _comes_off(monkeypatch, tmp_path, host) is False
 
 
 def test_under_t_a_command_that_is_not_mssh_s_own_ssh_is_not_judged(fake_host, monkeypatch):
@@ -996,7 +1040,7 @@ def test_under_t_a_command_that_is_not_mssh_s_own_ssh_is_not_judged(fake_host, m
 
 	multiSSH3._execute_command(host, argv, threading.Semaphore(1), 1, 5, tool=None)
 
-	assert host.returncode == 124 and host.quiet_until_timeout is False and multiSSH3._found_unreachable(host) is False
+	assert host.returncode == 124 and host.unreachable is None and multiSSH3._found_unreachable(host) is False
 
 
 @pytest.mark.parametrize("method, command, program", [("ipmitool", "power status", "ipmitool"), ("redfish", "Systems", "redfishtool")])
@@ -1024,7 +1068,7 @@ def test_run_command_gives_ipmitool_or_redfishtool_run_here_no_ssh_lines(fake_ho
 def test_a_command_exiting_124_by_itself_is_not_listed(fake_host, monkeypatch):
 	host, _ = _run(fake_host, monkeypatch, [dict(returncode=124)])
 
-	assert host.returncode == 124 and host.quiet_until_timeout is False and multiSSH3._found_unreachable(host) is False
+	assert host.returncode == 124 and host.unreachable is False and multiSSH3._found_unreachable(host) is False
 
 
 def test_a_file_that_cannot_be_read_says_so(fake_host, monkeypatch):

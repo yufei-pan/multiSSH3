@@ -7,6 +7,7 @@ import threading
 import pytest
 
 import multiSSH3
+from conftest import finish_run
 
 # what mssh gives ssh by default (DEFAULT_SSH_CONNECT_TIMEOUT, DEFAULT_SSH_SERVER_ALIVE_*)
 DEFAULTS = {"connecttimeout": "30", "serveraliveinterval": "15", "serveralivecountmax": "4"}
@@ -26,8 +27,8 @@ class FakeProc:
 		return b"", b""
 
 
-def _run(fake_host, monkeypatch, name="mock-a", command="true", **host_kwargs):
-	'''Run one host with fake ssh / scp / rsync, returns the command line mssh started.'''
+def _run(fake_host, monkeypatch, name="mock-a", command="true", timeout=5, **host_kwargs):
+	'''Run one host with fake ssh / scp / rsync under -t timeout (0: none), returns the command line mssh started.'''
 	calls = []
 
 	def fake_popen(argv, **kwargs):
@@ -38,7 +39,7 @@ def _run(fake_host, monkeypatch, name="mock-a", command="true", **host_kwargs):
 		monkeypatch.setitem(multiSSH3._binPaths, tool, tool)
 	monkeypatch.delitem(multiSSH3._binPaths, "sshpass", raising=False)
 	monkeypatch.setattr(multiSSH3.subprocess, "Popen", fake_popen)
-	multiSSH3.run_command(fake_host(name, command, **host_kwargs), threading.Semaphore(1), timeout=5)
+	multiSSH3.run_command(fake_host(name, command, **host_kwargs), threading.Semaphore(1), timeout=timeout)
 	assert len(calls) == 1
 	return calls[0]
 
@@ -218,21 +219,79 @@ def _unreachable_after(monkeypatch, tmp_path, host):
 
 def test_a_host_whose_sshd_never_answered_is_unreachable(fake_host, monkeypatch, tmp_path):
 	# ConnectTimeout: the host took the connection but sshd never said a word (ssh's own lines, from its log)
-	host = fake_host("mock-a", "true", ip="10.0.0.5")
-	host.returncode = 255
-	host.stderr = ["Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out"]
-	host.ssh_lines = slice(0, 2)
+	host = finish_run(fake_host("mock-a", "true", ip="10.0.0.5"), 255, [],
+		["Connection timed out during banner exchange", "Connection to 10.0.0.5 port 22 timed out"])
 
+	assert host.unreachable is True
 	assert _unreachable_after(monkeypatch, tmp_path, host) == {"mock-a"}
 
 
 def test_a_host_that_stopped_answering_during_its_command_is_not_unreachable(fake_host, monkeypatch, tmp_path):
-	# ServerAlive*: it answered, ran the command for a while, then went away
-	host = fake_host("mock-a", "sleep 100")
-	host.returncode = 255
-	host.stderr = ["Warning: Permanently added 'mock-a' (ED25519) to the list of known hosts.",
-		"Timeout, server mock-a not responding."]
-	# ssh's own lines, from its log
-	host.ssh_lines = slice(0, 2)
+	# ServerAlive*: it answered, ran the command for a while, then went away (ssh's own lines, from its log)
+	host = finish_run(fake_host("mock-a", "sleep 100"), 255, [],
+		["Warning: Permanently added 'mock-a' (ED25519) to the list of known hosts.", "Timeout, server mock-a not responding."])
 
+	assert host.unreachable is False
 	assert _unreachable_after(monkeypatch, tmp_path, host) == set()
+
+
+
+#%% under -t: every ssh of a run gets mssh's own timeouts, whatever -t is (-t does not change ssh's connect timeout)
+
+@pytest.mark.parametrize("timeout", [0, 1, 2, 5, 50])
+@pytest.mark.parametrize("kwargs, rsh", [
+	(dict(), False),
+	(dict(command="/tmp/dest", files=["/tmp/a"], scp=True), False),
+	(dict(command="/tmp/dest", files=["/tmp/a"]), True),
+], ids=["ssh", "scp", "rsync"])
+def test_under_any_t_every_ssh_of_a_run_gets_the_settings_timeouts(fake_host, monkeypatch, kwargs, rsh, timeout):
+	argv = _run(fake_host, monkeypatch, timeout=timeout, **kwargs)
+
+	assert (_rsh_options(argv) if rsh else _timeout_options(_before_destination(argv))) == DEFAULTS
+
+
+def test_under_t_ssh_ipmitool_gets_the_settings_timeouts(fake_host, monkeypatch):
+	calls = []
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
+	monkeypatch.delitem(multiSSH3._binPaths, "sshpass", raising=False)
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: calls.append(argv) or FakeProc())
+	host = fake_host("mock-a", "power status", ipmi=True)
+
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5,
+		ipmi_definitions_list=[dict(multiSSH3.get_default_ipmi_definition(), ipmi_method="ssh_ipmitool")])
+
+	assert len(calls) == 1 and calls[0][0] == "ssh" and calls[0][-1] == "ipmitool power status"
+	assert _timeout_options(_before_destination(calls[0])) == DEFAULTS
+
+
+def test_under_t_the_retry_after_a_dropped_login_gets_the_settings_timeouts(fake_host, monkeypatch):
+	from test_ssh_own_lines import FakeSsh
+	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
+	monkeypatch.delitem(multiSSH3._binPaths, "sshpass", raising=False)
+	results = [dict(returncode=255, log=b"Connection closed by 10.0.0.7 port 22\r\n"), dict(stdout=b"ok\n")]
+	calls = []
+
+	def popen(argv, **kwargs):
+		calls.append([str(word) for word in argv])
+		return FakeSsh(argv, **results.pop(0))
+
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
+	host = fake_host("mock-a", "true", ip="10.0.0.7")
+	host.interactive_stdin = False
+
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
+
+	assert len(calls) == 2 and calls[0] == calls[1] and host.returncode == 0
+	assert _timeout_options(_before_destination(calls[1])) == DEFAULTS
+
+
+@pytest.mark.parametrize("password", ["", "pw"])
+def test_under_t_a_copy_id_run_gets_the_settings_timeouts(monkeypatch, tmp_path, password):
+	# with -p the copies run under -t, as commands do; a copy that asks for the password on the terminal has no -t
+	if password:
+		monkeypatch.setitem(multiSSH3._binPaths, "sshpass", "sshpass")
+
+	[command] = _copy_id_commands(monkeypatch, tmp_path, password=password, timeout=5)
+
+	assert _timeout_options(shlex.split(command)) == DEFAULTS

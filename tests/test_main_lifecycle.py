@@ -708,6 +708,8 @@ def _main_with_unreachable_cached(monkeypatch, tmp_path, unreachable, argv, fail
 			host.stdout.append("ok")
 			# ssh logged nothing (its log was read)
 			host.ssh_lines = slice(len(host.stderr), len(host.stderr))
+		# what the try showed, as the try's end judges it
+		host.unreachable = multiSSH3._found_unreachable(host, code)
 		host.returncode = code
 		if after_run:
 			after_run(host)
