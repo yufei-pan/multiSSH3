@@ -215,14 +215,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Under `-t`, a warning ssh prints on stderr before it connects keeps a down host off the unreachable list
 - Kind: open: proposed as a known limitation, waiting for the user's answer
 - What the operator sees: with `-t` shorter than ssh's connect timeout (30 s by default), a host that does not answer is not put
-  on the unreachable list when its ssh printed a warning on stderr before connecting: `Warning: Identity file ... not
-  accessible` for a missing `-i` file (`-k`, `-ea '-i ...'`), and, for a copy, whose ssh writes all its lines there, a warning
-  while it reads its config (`FILE line N: Unsupported option "..."`, common on EL7 with a config written for newer OpenSSH). Each
-  run waits it out until `-t` stops it, and counts it, as in 6.55 and 6.56. With `-t` longer than the connect timeout, ssh's own
-  connect line lists it.
-- Why: under `-t` any byte on the try's stdout or stderr is an answer; telling ssh's warning from the remote command's first
-  output means reading text, the rules 6.57 took out. A connect timeout shorter than `-t` would close it, at the cost the user
-  declined (a working host whose sshd greets late is listed).
+  on the unreachable list when a line came on the try's stderr before ssh connected: ssh's `Warning: Identity file ... not
+  accessible` for a missing `-i` file (`-k`, `-ea '-i ...'`); a ProxyJump child's notice that it added the jump host's key (on
+  every run with `UserKnownHostsFile /dev/null` for the jump host; OpenSSH 7.4 also on the first run after it first sees the jump
+  host's address); and, for a copy, whose ssh writes all its lines there, a warning while ssh reads its config (`FILE line N:
+  Unsupported option "..."`: OpenSSH 10.0 on `RSAAuthentication` or `CompressionLevel`, which 7.4 still takes). Each run waits it
+  out until `-t` stops it, and counts it. The `-i` warning and the copy's config warning did the same in 6.55 and 6.56; 6.56 hid
+  the jump child's notice, and listed such a host. With `-t` longer than ssh's own timeouts, ssh's line lists it.
+- Why: under `-t` any byte on the try's stdout or stderr is an answer; telling these lines from the remote command's first output
+  means reading text, the rules 6.57 took out. A connect timeout shorter than `-t` lists a host with the `-i` warning by ssh's own
+  line (measured on 6.57's first build), at the cost the user declined (a working host whose sshd greets late is listed).
 - Revisit when: an operator under `-t` with such a warning minds the wait.
 
 ### Between two tries of a host, mssh can stop waiting for it
