@@ -1,8 +1,12 @@
-# mssh 6.57: each try's verdict where it ends, ssh decides under `-t`, and four deferrals (the build plan)
+# mssh 6.57: each try's verdict where it ends, 6.56's `-t` results, and four deferrals (the build plan)
 
 The rows: docs/progress.md, "mssh 6.57". Line numbers are main at 6.56 plus its docs commit (`multiSSH3.py` 8781 lines,
 `README.md`, `docs/limitations.md` as on main). This plan settles the logic; the build translates it, tests it, and writes the
-texts. Part 3 waits on a question to the user; the plan keeps it to one point in the code, and nothing else depends on it.
+texts. Part 3 waited on a question to the user; the plan keeps it to one point in the code, and nothing else depends on it.
+
+Since the plan was written: the user answered part 3 with (b) on 2026-12-05 ("Keep 6.56's results (Recommended)"), so part 2
+is taken back out and ssh's connect timeout stays as in 6.56 (the note at part 3). Part 4's no-scp rule is taken out by chief's
+decision C463 (the notes at part 4). The title said "ssh decides under `-t`" until then.
 
 ## The goal, in the user's words
 - The hotfix 6.51 (2026-12-01): "return code shall not be tallied if the node is already in unreachable list. ... we can still
@@ -147,7 +151,7 @@ line, including from a run that ended 130 or 1.
 Not changed (read): between two tries `host.returncode` is set for a moment, so the main loop can take a host mid-retry for finished
 (4239, 4522-4524, 6813-6820). Older than part B, and the route reads the verdict of the try that ended either way: D2 below.
 
-## Part 2: R1's ConnectTimeout under `-t`
+## Part 2: R1's ConnectTimeout under `-t` (built, then taken back out with the user's answer (b); 6.56's options again)
 **The number.** Under `-t` (timeout > 0), ConnectTimeout is `-t` rounded down, less 1 s, where that is at least 1 and shorter than
 mssh's own (`DEFAULT_SSH_CONNECT_TIMEOUT`, rounded up as today); otherwise mssh's own, as today.
 
@@ -191,7 +195,19 @@ in the ssh config"); under `-t` that is the shorter value, so it lists a down ho
 `DEFAULT_SSH_CONNECT_TIMEOUT` 0 with one in the ssh config) lets `-t` stop a down host first: R1's third cost. No warning: the
 operator chose it, and the README says what it means.
 
-## Part 3: the `-t` listing rule (one point; waits on the user)
+## Part 3: the `-t` listing rule (one point; answered (b))
+Answered 2026-12-05 at 19:57 PST, the user's answer (relayed by chief): "Keep 6.56's results (Recommended)", option (b). The build
+t657b wrote (b) as below. Two main session's calls then brought the reading at T back to 6.56's `_came_back` exactly, since the
+user's pick is 6.56's results and (b)'s "any byte, no line read" listed fewer or more hosts than 6.56 in measured cases:
+- fix round 9 (774560d): a stderr line mssh hides (`ERROR_MESSAGES_TO_IGNORE`, the "Permanently added" notice that mssh's default
+  `UserKnownHostsFile=/dev/null` makes ssh print on every connection) is no answer. Without it a copy whose login hangs, and a
+  down host behind a jump host, were not listed (6.56 listed both).
+- fix round 10 (after the re-review rr657g): a line in ssh's own log since the try started, not a hidden notice, is an answer
+  again. Without it a working host whose command was quiet past `-t` after ssh logged a line (`-v`, `LogLevel VERBOSE`) was listed
+  and skipped (6.56 kept it off). `_came_back` and `_ssh_logged_since` stay.
+- `not host.ipmi` stays (as 6.55 and 6.56); the case is a known limitation by chief's decision C479.
+(a) and (c) were not built.
+
 Everything else in this plan is the same under each option. The point has two places in `_execute_command`: **T**, at the timeout
 (4138-4142, where `quiet_until_timeout` is set today), and **E**, the try's end (part 1's marked line). For (b) and (c) a local
 `quiet = False` starts with `timed_out` (4122).
@@ -273,10 +289,10 @@ Everything else in this plan is the same under each option. The point has two pl
 - Deferred past 6.57 if (c) is picked: judge the marker where the ControlPath's socket does not exist yet (ssh then makes its own
   connection), D3.
 
-## Part 4: no scp retry after rsync's ssh could not connect, or lost the host
+## Part 4: the scp retry after rsync's ssh failed (the no-scp rule as planned, built and taken out by C463; 6.56's retry kept)
 Changed by the step-back design check after the second fix round (built in 245fc94): the keepalive clause below is dropped (it
-saved nothing over two runs, and failed a copy whose host stalled and answered again, which 6.56 finished with scp). The call is
-`if not reason or host.unreachable or _ssh_connect_failure(host): return`; `_rsync_ssh_failed` and `_SSH_SERVER_NOT_RESPONDING`
+saved nothing over two runs, and failed a copy whose host stalled and answered again, which 6.56 finished with scp). The call was
+then `if not reason or host.unreachable or _ssh_connect_failure(host): return`; `_rsync_ssh_failed` and `_SSH_SERVER_NOT_RESPONDING`
 are gone. The text below, and the plan's later lines on the keepalive line (part 7's README change, the tests, Calls to confirm
 6), are the plan as first written.
 
