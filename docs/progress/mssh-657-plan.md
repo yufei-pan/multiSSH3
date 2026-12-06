@@ -312,8 +312,8 @@ def _rsync_ssh_failed(host, line_starts=(0, 0, 0)):
   (3913): two lines and one test.
 
   Taken back out after the fifth re-review's step back (2026-12-05): scp standing in for rsync gets 6.56's words again
-  (`_scp_port_option(extraargs)`, as plain `--scp`). Every review round found a gap in this rewrite of `-ea` for scp: ssh's `-l`
-  and `-S`, then `-4` and `-6`. Then 6.58's design check found that dropping rsync's words turned `-ea --dry-run` into a real
+  (`_scp_port_option(extraargs)`, as plain `--scp`). The final review and the first and third re-reviews found gaps in this rewrite of
+  `-ea` for scp: ssh's `-l` and `-S`, ssh's flags with no value, then `-4` and `-6`. Then 6.58's design check found that dropping rsync's words turned `-ea --dry-run` into a real
   copy, and fix round 5 gave them back, which ended 4b's purpose. The fifth re-review found `-P` mapped to an ssh_config keyword
   OpenSSH 7.4 lacks, the new word order, and dropped words. Without the rewrite, the scp retry equals 6.56 by construction
   (measured on both stacks). What stays of 4b: `-4` and `-6` reach rsync's ssh (`_ssh_options_in`), and scp gets them as written.
