@@ -50,7 +50,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 version = '6.60'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-06'
+COMMIT_DATE = '2026-12-07'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -3455,6 +3455,27 @@ def _ssh_flags(words):
 		elif letter and index < len(words):
 			yield letter, str(words[index])
 			index += 1
+
+def _ssh_option_wanting_a_value(words):
+	'''
+	ssh's option that ends words still wanting its value (the p of -vp), else '': the words as ssh's getopt reads them
+	(_ssh_word), up to "--", a word after such an option being its value. '' too where a -P with nothing attached is among them:
+	OpenSSH 7.4 reads it as a flag, 10.0 as an option taking the next word, so how ssh reads the words after it depends on its
+	version.
+	'''
+	wanting = ''
+	for word in words:
+		if wanting:
+			wanting = ''
+			continue
+		if word == '--':
+			return ''
+		read = _ssh_word(str(word))
+		if read and read[1] and not read[2]:
+			if read[1] == 'P':
+				return ''
+			wanting = read[1]
+	return wanting
 
 def _ssh_logs_to_syslog(words):
 	'''Whether -ea's words give ssh its -y (log to syslog), alone or among other flags (-vy), not as an option's value (-l y).'''
@@ -8367,6 +8388,24 @@ def process_args(args = None):
 			_ipmi_command_line[key] = getattr(args, dest)
 	return args
 
+def _stop_at_ea_wanting_a_value(args):
+	'''
+	Stop, as argparse does with -ea's hint, where the line runs a command by ssh and -ea's words (DEFAULT_EXTRA_ARGS too) end in
+	an option of ssh's still wanting its value: ssh would take mssh's own -o after them (_ssh_timeout_options) for that value and
+	fail on every host. The quotes were forgotten: -ea -vp 2222 web1 uptime failed on a host named 2222 (Bad port '-o').
+	Decided from the parsed line, not from the word after -ea's, which can name a host whatever its shape (an ssh_config alias,
+	a group in an env file). Not on a copy (-f, -s: rsync's or scp's words, rsync's -avP and -vi among them), with --copy_id or
+	--ipmi, without mssh's -o (the three DEFAULT_SSH_* 0: ssh takes the "--", and -vi runs), nor where no command runs
+	(--store_config_file, --generate_config_file or --add_control_master_config without a command).
+	'''
+	if (args.file or args.file_sync or args.copy_id or args.ipmi or not _ssh_timeout_options()
+			or (not args.commands and (args.store_config_file or args.generate_config_file or args.add_control_master_config))):
+		return
+	words = _extra_args_words(args.extraargs)
+	letter = _ssh_option_wanting_a_value(words)
+	if letter:
+		get_parser().error("argument -ea/--extraargs: ssh's -{} takes a value, and {!r} ends without one".format(letter, words[-1]))
+
 def process_config_file(args):
 	global __configs_from_file
 	global __working_config_file
@@ -8793,6 +8832,8 @@ def main(args = None):
 		args = process_args(args)
 		if args.completion:
 			_exit_with_code(_completion_command(args.completion))
+		# before -p - asks for the password, a config file is written and the line is echoed or recorded
+		_stop_at_ea_wanting_a_value(args)
 		args = _ask_for_password(args)
 		args = process_config_file(args)
 		args = process_commands(args)
