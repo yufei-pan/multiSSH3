@@ -260,8 +260,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### On a copy, a lone flag in `-ea` is rsync's, and scp reads `-l` and `-S` as its own
 - Kind: known limitation
-- What the operator sees: on a copy by rsync, a flag of ssh's written alone in `-ea` (or in `DEFAULT_EXTRA_ARGS`, which copies get
-  too), but `-4` and `-6`, goes to rsync, which reads it as its own, as in every version: `-C` is rsync's `--cvs-exclude` (the
+- What the operator sees: on a copy by rsync, a flag of ssh's with no value in `-ea`, alone or bundled (`-Cv`) (or in
+  `DEFAULT_EXTRA_ARGS`, which copies get too), but `-4` and `-6` each written alone, goes to rsync, which reads it as its own, as in every version: `-C` is rsync's `--cvs-exclude` (the
   copy leaves out `*.o`, `*.so`, `core`, `*.bak`, `.git/` and the rest of CVS's list, with exit 0), `-n` its `--dry-run`
   (nothing is copied, with exit 0). Where rsync's run shows that rsync is not on the host, such a word also keeps scp from
   standing in. Where it does not (rsync could not run for another reason, or its ssh failed), scp still stands in and reads such a
@@ -278,6 +278,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator needs a lone ssh flag on copies and the `-o` spelling does not serve.
 - Approved: 2026-12-05, chief's decision C449
 - Widened: 2026-12-05, chief's decision C464: scp's `-l`, `-S` and OpenSSH 7.4's missing `-J`
+- Widened: 2026-12-06, chief's decision C508: ssh's flags bundled without a value (`-Cv`), as in every version
 
 ### Where rsync is on the host but could not run, or its ssh failed, scp gets every word of `-ea`
 - Kind: deferred (6.59)
