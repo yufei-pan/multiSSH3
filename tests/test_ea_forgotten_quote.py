@@ -2,7 +2,7 @@
 A command line whose -ea words end in an option of ssh's still wanting its value: the quotes were forgotten
 (-ea -vp 2222 web1 uptime, meant -ea '-vp 2222'). mssh runs ssh with -ea's words, then its own -o options:
 ssh would take that -o for the value and fail on every host, so mssh stops first (argparse's exit 2, with
--ea's hint, or naming DEFAULT_EXTRA_ARGS and its config file where the words are that setting's), before
+-ea's hint where -ea is given, or else naming DEFAULT_EXTRA_ARGS and its config file), before
 anything is asked, written, echoed, recorded or run. Decided from the parsed line: on a
 copy the words are rsync's or scp's (rsync's -avP, -vi), and every other line reads as in 6.59.
 '''
@@ -138,9 +138,37 @@ def test_default_extra_args_from_the_default_config_chain_stop_a_command(tmp_pat
 	assert not (tmp_path / 'history').exists()
 
 
-def test_a_typed_ea_is_named_over_default_extra_args(tmp_path):
+def test_the_most_specific_file_of_the_default_config_chain_is_named(tmp_path):
+	# ~/multiSSH3.config.json comes before ~/.multiSSH3.config.json: its value is the one used, and the message names it
+	(tmp_path / '.multiSSH3.config.json').write_text(json.dumps({'DEFAULT_EXTRA_ARGS': '-A'}))
+	config = tmp_path / 'multiSSH3.config.json'
+	config.write_text(json.dumps({'DEFAULT_EXTRA_ARGS': '-vi'}))
+	result = _cli(['-hf', str(tmp_path / 'history'), 'web1', 'uptime'], tmp_path)
+	_assert_stopped_by_the_config(result, config, '-vi')
+
+
+def test_config_file_is_named_over_the_default_config_chain(tmp_path):
+	(tmp_path / '.multiSSH3.config.json').write_text(json.dumps({'DEFAULT_EXTRA_ARGS': '-A'}))
 	config = tmp_path / 'mssh.json'
-	config.write_text(json.dumps({'DEFAULT_EXTRA_ARGS': '-A'}))
+	config.write_text(json.dumps({'DEFAULT_EXTRA_ARGS': '-vi'}))
+	result = _cli(['--config_file', str(config), '-hf', str(tmp_path / 'history'), 'web1', 'uptime'], tmp_path)
+	_assert_stopped_by_the_config(result, config, '-vi')
+
+
+def test_default_extra_args_set_by_a_library_caller_are_named_without_a_file(run, monkeypatch):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_EXTRA_ARGS', '-vi')
+	monkeypatch.setattr(multiSSH3, '__config_file_of', {})
+	code, ran, err, recorded = run('web1', 'uptime')
+	assert (code, ran, recorded) == (2, None, False), err
+	assert "DEFAULT_EXTRA_ARGS: ssh's -i takes a value, and '-vi' ends without one" in err
+	assert 'config file' not in err and 'argument -ea/--extraargs' not in err
+
+
+# a typed -ea is named as -ea, also where it repeats the config's value
+@pytest.mark.parametrize('value', ['-A', '-vi'], ids=['other', 'same'])
+def test_a_typed_ea_is_named_over_default_extra_args(tmp_path, value):
+	config = tmp_path / 'mssh.json'
+	config.write_text(json.dumps({'DEFAULT_EXTRA_ARGS': value}))
 	result = _cli(['--config_file', str(config), '-hf', str(tmp_path / 'history'), '-ea', '-vi', 'web1', 'uptime'], tmp_path)
 	assert result.returncode == 2, result.stderr
 	assert "argument -ea/--extraargs: ssh's -i takes a value, and '-vi' ends without one" in result.stderr

@@ -953,7 +953,8 @@ def _load_config_chain(chain):
 	'''
 	The settings of the config files in chain (the most specific first, as CONFIG_FILE_CHAIN), merged.
 
-	A wrong value only warns when no more specific file in chain sets that key.
+	A wrong value only warns when no more specific file in chain sets that key. Each setting's file, the most
+	specific one that sets it, goes to __config_file_of.
 	'''
 	files = [(path, _read_config_file(path)) for path in (os.path.expanduser(entry) for entry in reversed(chain))]
 	configs = {}
@@ -1054,6 +1055,8 @@ _apply_config(__configs_from_file)
 #%% Load mssh Functional Global Variables
 # IPMI options the command line gives (definition key -> value), set by process_args
 _ipmi_command_line = {}
+# whether the command line gives -ea, also one repeating DEFAULT_EXTRA_ARGS, set by process_args
+_extraargs_given = False
 __global_suppress_printout = False
 __mainReturnCode = 0
 __failedHosts = set()
@@ -4708,7 +4711,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 				retry_limit -= 1
 				continue
 			if for_rsync and reason != _RSYNC_TURNED_DOWN_REASON:
-				problem = f"-ea has options for rsync ({' '.join(for_rsync)}), which scp does not read as rsync does."
+				problem = f"-ea has options for rsync ({' '.join(for_rsync)}), which scp may not read as rsync does."
 			else:
 				problem = _scp_cannot_copy_like_rsync(host)
 			if problem:
@@ -8321,6 +8324,7 @@ _NOT_GIVEN = object()
 def process_args(args = None):
 	global __configs_from_file
 	global _ipmi_command_line
+	global _extraargs_given
 	global __cli_option_defaults
 	args = _with_passed_on_values(sys.argv[1:] if args is None else args)
 	cfp = 	parser = _MsshArgumentParser(add_help=False)
@@ -8347,9 +8351,14 @@ def process_args(args = None):
 	__cli_option_defaults = _parser_defaults(parser)
 	# the IPMI options the command line gives, also when they repeat a default: _ipmi_definitions_for_host
 	ipmi_option_defaults = {dest: parser.get_default(dest) for dest, _ in _IPMI_OPTIONS}
-	parser.set_defaults(**{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
+	# and whether -ea is given: _stop_at_ea_wanting_a_value names DEFAULT_EXTRA_ARGS only where it is not
+	extraargs_default = parser.get_default('extraargs')
+	parser.set_defaults(extraargs=_NOT_GIVEN, **{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
 	_install_signal_handlers()
 	args = _parse_command_line(parser, args)
+	_extraargs_given = args.extraargs is not _NOT_GIVEN
+	if not _extraargs_given:
+		args.extraargs = extraargs_default
 	for dest in ('extraargs', 'ipmi_args'):
 		# argparse before Python 3.11 drops a "--" given as an option's value (the echo said --extraargs='[]')
 		if getattr(args, dest, None) == []:
@@ -8395,14 +8404,15 @@ def process_args(args = None):
 
 def _stop_at_ea_wanting_a_value(args):
 	'''
-	Stop, as argparse does with -ea's hint, where the line runs a command by ssh and -ea's words (DEFAULT_EXTRA_ARGS too) end in
-	an option of ssh's still wanting its value: ssh would take mssh's own -o after them (_ssh_timeout_options) for that value and
-	fail on every host. The quotes were forgotten: -ea -vp 2222 web1 uptime failed on a host named 2222 (Bad port '-o').
+	Stop with argparse's exit 2 where the line runs a command by ssh and -ea's words (DEFAULT_EXTRA_ARGS too) end in an option
+	of ssh's still wanting its value: ssh would take mssh's own -o after them (_ssh_timeout_options) for that value and fail on
+	every host. The quotes were forgotten: -ea -vp 2222 web1 uptime failed on a host named 2222 (Bad port '-o').
 	Decided from the parsed line, not from the word after -ea's, which can name a host whatever its shape (an ssh_config alias,
 	a group in an env file). Not on a copy (-f, -s: rsync's or scp's words, rsync's -avP and -vi among them), with --copy_id or
-	--ipmi, without mssh's -o (the three DEFAULT_SSH_* 0: ssh takes the "--", and -vi runs), nor where no command runs
-	(--store_config_file, --generate_config_file or --add_control_master_config without a command).
-	Words that are DEFAULT_EXTRA_ARGS's (no -ea typed, or one repeating them) are named as that setting, with its config file.
+	--ipmi, without mssh's -o (DEFAULT_SSH_CONNECT_TIMEOUT and DEFAULT_SSH_SERVER_ALIVE_INTERVAL 0: ssh takes the "--", and -vi
+	runs), nor where no command runs (--store_config_file, --generate_config_file or --add_control_master_config without a
+	command). A typed -ea, also one repeating DEFAULT_EXTRA_ARGS, gets argparse's message with -ea's hint; without one, the
+	message names DEFAULT_EXTRA_ARGS and the config file it came from, where mssh knows one (a library caller may set it).
 	'''
 	if (args.file or args.file_sync or args.copy_id or args.ipmi or not _ssh_timeout_options()
 			or (not args.commands and (args.store_config_file or args.generate_config_file or args.add_control_master_config))):
@@ -8413,9 +8423,9 @@ def _stop_at_ea_wanting_a_value(args):
 		return
 	problem = "ssh's -{} takes a value, and {!r} ends without one".format(letter, words[-1])
 	parser = get_parser()
-	if args.extraargs != DEFAULT_EXTRA_ARGS:
+	if _extraargs_given:
 		parser.error("argument -ea/--extraargs: " + problem)
-	# -ea's hint does not fit: the value to fix is in a config file
+	# no -ea given: the value to fix is DEFAULT_EXTRA_ARGS (a config file's, or a library caller's), where -ea's hint does not fit
 	where = __config_file_of.get('DEFAULT_EXTRA_ARGS')
 	argparse.ArgumentParser.error(parser, 'DEFAULT_EXTRA_ARGS{}: {}\nGive DEFAULT_EXTRA_ARGS the options for ssh, rsync and scp: '
 		'"DEFAULT_EXTRA_ARGS": "-p 2222"'.format(' in config file {!r}'.format(where) if where else '', problem))

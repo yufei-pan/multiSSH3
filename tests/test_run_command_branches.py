@@ -250,7 +250,7 @@ def test_rsync_s_code_stands_without_scp_where_extraargs_has_words_for_rsync(fak
 
 	assert [argv[0] for argv in calls] == ["rsync"]
 	assert host.returncode == 12 and host.scp is False and host.unreachable is False
-	assert host.stderr[-1] == ("Rsync is not available on the host! Not trying scp: -ea has options for rsync (%s), which scp does "
+	assert host.stderr[-1] == ("Rsync is not available on the host! Not trying scp: -ea has options for rsync (%s), which scp may "
 		"not read as rsync does." % for_rsync)
 
 
@@ -293,8 +293,8 @@ def test_rsync_that_is_on_the_host_is_retried_with_scp_where_extraargs_allows(fa
 
 
 # the 6.60 rule's words for rsync: a long option of rsync's, ssh's lone flags rsync reads as its own, and rsync's -T DIR beside
-# ssh's words. Not an ssh value attached to its option (-i/tmp/key): rsync's client turns it down before it connects (3.1.2 and
-# 3.5.0), and scp stands in (above)
+# ssh's words. An ssh value attached to its option is a word for rsync too: rsync's client turns -i/tmp/key down (3.1.2 and
+# 3.5.0), and scp stands in (above); -ikey.pem it reads as -i -k -e y.pem and cannot start (below)
 WORDS_FOR_RSYNC = [
 	("-o ConnectTimeout=3 --delete", "--delete"),
 	("-o ConnectTimeout=3 -C", "-C"),
@@ -362,10 +362,34 @@ def test_rsync_s_second_try_is_the_host_s_result_where_extraargs_has_words_for_r
 	assert first[2] + " Trying rsync again..." in host.output
 	assert host.returncode == second[0] and host.scp is False and host.unreachable is listed
 	if second[2]:
-		assert host.stderr[-1] == ("%s Not trying scp: -ea has options for rsync (%s), which scp does not read as rsync does."
+		assert host.stderr[-1] == ("%s Not trying scp: -ea has options for rsync (%s), which scp may not read as rsync does."
 			% (second[2], for_rsync))
 	else:
 		assert not any("scp" in str(line).lower() for line in host.output + host.stderr)
+
+
+# rsync 3.5.0 given an attached relative key after mssh's --rsh (-ea -ikey.pem), as measured: it reads -i -k -e y.pem, whose -e
+# replaces the --rsh, and cannot start (code 14) before any connection; 3.1.2 alike
+RSYNC_EXEC_FAILED_14 = (b"rsync: [sender] Failed to exec y.pem: No such file or directory (2)\n"
+	b"rsync error: error in IPC code (code 14) at pipe.c(85) [sender=3.5.0]\n"
+	b"rsync: connection unexpectedly closed (0 bytes received so far) [sender]\n"
+	b"rsync error: error in IPC code (code 14) at io.c(285) [sender=3.5.0]\n")
+
+
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_an_attached_key_rsync_reads_as_its_own_e_runs_rsync_twice_and_no_scp(fake_host, monkeypatch, gather):
+	# 6.60: -ikey.pem is a word for rsync, so after "could not start" rsync runs once more with the same words, fails the same
+	# way, and that is the host's result, with no scp (6.59's scp read -ikey.pem as ssh's key and copied). Written with a space,
+	# -i key.pem, the key goes to rsync's ssh
+	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: pytest.fail("asked whether scp can stand in"))
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_EXEC_FAILED_14, returncode=14),
+		FakeProc(stderr=RSYNC_EXEC_FAILED_14, returncode=14)], ["/src/a"], extraargs="-ikey.pem", gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "rsync"] and calls[0] == calls[1] and "-ikey.pem" in calls[0]
+	assert "Rsync could not start on the host! Trying rsync again..." in host.output
+	assert host.returncode == 14 and host.scp is False and host.unreachable is False
+	assert host.stderr[-1] == ("Rsync could not start on the host! Not trying scp: -ea has options for rsync (-ikey.pem), which "
+		"scp may not read as rsync does.")
 
 
 @pytest.mark.parametrize("returncode, stderr, reason", CONNECTION_FAILED, ids=["ssh_failed_255", "never_started_12"])
@@ -380,7 +404,7 @@ def test_a_host_without_rsync_that_missed_one_connect_is_not_tried_with_scp_wher
 	assert [argv[0] for argv in calls] == ["rsync", "rsync"]
 	assert reason + " Trying rsync again..." in host.output
 	assert host.returncode == 12 and host.scp is False and host.unreachable is False
-	assert host.stderr[-1] == ("Rsync is not available on the host! Not trying scp: -ea has options for rsync (-q), which scp does "
+	assert host.stderr[-1] == ("Rsync is not available on the host! Not trying scp: -ea has options for rsync (-q), which scp may "
 		"not read as rsync does.")
 
 
