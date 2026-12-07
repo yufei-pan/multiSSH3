@@ -92,6 +92,44 @@ def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 		"-o ProxyJump=admin@jump {} mock-a".format(os.path.expanduser("~/my key"), HOST_KEY_OPTIONS, TIMEOUT_OPTIONS)]
 
 
+@pytest.mark.parametrize("extraargs, taken", [
+	("-vp 2222", "-p 2222"),
+	("-4p 2222", "-p 2222"),
+	("-vp2222", "-p 2222"),
+	("-vo Port=2222", "-o Port=2222"),
+	("-voPort=2222", "-o Port=2222"),
+	("-vJ admin@jump", "-o ProxyJump=admin@jump"),
+	# as 6.58 took them: alone, attached, and after a bundle of rsync's (-P has no value there: ssh's values never start with -)
+	("-Jadmin@jump -p2222", "-o ProxyJump=admin@jump -p 2222"),
+	("-avzP -p 2222 --delete", "-p 2222"),
+	# scp's spelling of the port, its digits attached, alone or behind ssh's flags: 6.58 gave no port, and the key copy went to
+	# port 22
+	("-P2222", "-p 2222"),
+	("-vP2222", "-p 2222"),
+	# a value is never a word that starts with -: 6.58 gave ssh-copy-id -p --delete, and read -o -p 2222 as -o -p, losing the port
+	("-p --delete", ""),
+	("-o -p 2222", "-p 2222"),
+	# a single digit attached to -p or -P is rsync's -P or -p with its -4 (no sshd listens on ports 1 to 9): no port, as 6.58
+	# gave for -P4 and -vp4 (it gave -p 4 for -p4); two digits or more, or a port as the next word, are the port
+	("-P4", ""),
+	("-avP4", ""),
+	("-vp4", ""),
+	("-p4", ""),
+	("-vp80", "-p 80"),
+	("-p 4", "-p 4"),
+], ids=["vp", "4p", "vp_attached", "vo", "vo_attached", "vJ", "attached", "rsync_bundle", "P_attached", "vP_attached",
+	"dash_value", "dash_value_port", "P4", "avP4", "vp4", "p4", "vp80", "p_spaced"])
+def test_copy_id_takes_ssh_s_p_j_and_o_behind_its_flags(monkeypatch, tmp_path, extraargs, taken):
+	# 6.58 left them out behind ssh's flags: ssh-copy-id went to port 22, or straight to the host, and failed (with -vp 2222:
+	# exit 1, the key not installed)
+	argvs = _fake_tools(monkeypatch, tmp_path)
+
+	_run(hosts="mock-a", commands=["true"], copy_id=True, password="pw", extraargs=extraargs)
+
+	words = " ".join(part for part in (HOST_KEY_OPTIONS, taken, TIMEOUT_OPTIONS) if part)
+	assert _copy_id_lines(argvs) == ["/bin/sshpass -e /bin/ssh-copy-id {} mock-a".format(words)]
+
+
 def test_copy_id_without_password_asks_on_the_terminal_with_the_same_options(monkeypatch, tmp_path):
 	argvs = _fake_tools(monkeypatch, tmp_path, bins={k: v for k, v in BINS.items() if k != "sshpass"})
 	typed = []
