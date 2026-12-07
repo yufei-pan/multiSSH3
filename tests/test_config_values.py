@@ -68,7 +68,7 @@ def test_config_file_option_that_is_not_an_object_is_reported(tmp_path, monkeypa
 
 
 # what applying a --config_file changes besides the settings it names
-_DERIVED = ("__configs_from_file", "__working_config_file", "__ERROR_MESSAGES_TO_IGNORE_REGEX", "_binPaths",
+_DERIVED = ("__configs_from_file", "__config_file_of", "__working_config_file", "__ERROR_MESSAGES_TO_IGNORE_REGEX", "_binPaths",
 	"DEFAULT_ENV_FILES")
 
 

@@ -959,7 +959,9 @@ def _load_config_chain(chain):
 	configs = {}
 	for index, (path, config) in enumerate(files):
 		replaced = set().union(*(more_specific for _, more_specific in files[index + 1:]))
-		configs.update(_check_config(config, path, replaced))
+		checked = _check_config(config, path, replaced)
+		configs.update(checked)
+		__config_file_of.update(dict.fromkeys(checked, path))
 	return configs
 
 def _read_config_file(config_file, check_trust=True):
@@ -1042,6 +1044,8 @@ def _apply_config(configs):
 
 #%% Load Config Based Default Global variables
 __configs_from_file = {}
+# the config file each setting of __configs_from_file came from: a message can name the file to edit
+__config_file_of = {}
 # where --store_config_file writes without a path, unless a config file was loaded: one mssh reads by default
 __working_config_file = os.path.expanduser('~/.multiSSH3.config.json')
 __configs_from_file.update(_load_config_chain(CONFIG_FILE_CHAIN))
@@ -8330,6 +8334,7 @@ def process_args(args = None):
 			if os.path.exists(config_file):
 				configs = load_config_file(config_file, check_trust=False)
 				__configs_from_file.update(configs)
+				__config_file_of.update(dict.fromkeys(configs, config_file))
 				_apply_config(configs)
 				# the program paths were looked up at import, before this file was read
 				_find_programs()
@@ -8397,14 +8402,23 @@ def _stop_at_ea_wanting_a_value(args):
 	a group in an env file). Not on a copy (-f, -s: rsync's or scp's words, rsync's -avP and -vi among them), with --copy_id or
 	--ipmi, without mssh's -o (the three DEFAULT_SSH_* 0: ssh takes the "--", and -vi runs), nor where no command runs
 	(--store_config_file, --generate_config_file or --add_control_master_config without a command).
+	Words that are DEFAULT_EXTRA_ARGS's (no -ea typed, or one repeating them) are named as that setting, with its config file.
 	'''
 	if (args.file or args.file_sync or args.copy_id or args.ipmi or not _ssh_timeout_options()
 			or (not args.commands and (args.store_config_file or args.generate_config_file or args.add_control_master_config))):
 		return
 	words = _extra_args_words(args.extraargs)
 	letter = _ssh_option_wanting_a_value(words)
-	if letter:
-		get_parser().error("argument -ea/--extraargs: ssh's -{} takes a value, and {!r} ends without one".format(letter, words[-1]))
+	if not letter:
+		return
+	problem = "ssh's -{} takes a value, and {!r} ends without one".format(letter, words[-1])
+	parser = get_parser()
+	if args.extraargs != DEFAULT_EXTRA_ARGS:
+		parser.error("argument -ea/--extraargs: " + problem)
+	# -ea's hint does not fit: the value to fix is in a config file
+	where = __config_file_of.get('DEFAULT_EXTRA_ARGS')
+	argparse.ArgumentParser.error(parser, 'DEFAULT_EXTRA_ARGS{}: {}\nGive DEFAULT_EXTRA_ARGS the options for ssh, rsync and scp: '
+		'"DEFAULT_EXTRA_ARGS": "-p 2222"'.format(' in config file {!r}'.format(where) if where else '', problem))
 
 def process_config_file(args):
 	global __configs_from_file

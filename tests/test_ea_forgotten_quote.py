@@ -2,7 +2,8 @@
 A command line whose -ea words end in an option of ssh's still wanting its value: the quotes were forgotten
 (-ea -vp 2222 web1 uptime, meant -ea '-vp 2222'). mssh runs ssh with -ea's words, then its own -o options:
 ssh would take that -o for the value and fail on every host, so mssh stops first (argparse's exit 2, with
--ea's hint), before anything is asked, written, echoed, recorded or run. Decided from the parsed line: on a
+-ea's hint, or naming DEFAULT_EXTRA_ARGS and its config file where the words are that setting's), before
+anything is asked, written, echoed, recorded or run. Decided from the parsed line: on a
 copy the words are rsync's or scp's (rsync's -avP, -vi), and every other line reads as in 6.59.
 '''
 import json
@@ -111,18 +112,44 @@ def test_the_stop_comes_before_the_password_is_asked(run, monkeypatch):
 	assert asked == []
 
 
-def test_default_extra_args_from_a_config_file_stop_a_command(tmp_path):
-	config = tmp_path / 'mssh.json'
-	config.write_text(json.dumps({'DEFAULT_EXTRA_ARGS': '-vi'}))
-	result = run_cli(['--config_file', str(config), '-hf', str(tmp_path / 'history'), 'web1', 'uptime'])
+def _assert_stopped_by_the_config(result, config, word):
+	# no -ea typed: the message names DEFAULT_EXTRA_ARGS and its file, and the hint shows that setting, not -ea
 	assert result.returncode == 2, result.stderr
-	assert "ssh's -i takes a value, and '-vi' ends without one" in result.stderr
+	assert "DEFAULT_EXTRA_ARGS in config file {!r}: ssh's -i takes a value, and {!r} ends without one".format(
+		str(config), word) in result.stderr
+	assert 'Give DEFAULT_EXTRA_ARGS the options for ssh, rsync and scp: "DEFAULT_EXTRA_ARGS": "-p 2222"' in result.stderr
+	assert 'argument -ea/--extraargs' not in result.stderr and HINT not in result.stderr
+
+
+@pytest.mark.parametrize('value, word', [('-vi', '-vi'), (['-A', '-vi'], '-vi')], ids=['string', 'list'])
+def test_default_extra_args_from_a_config_file_stop_a_command(tmp_path, value, word):
+	config = tmp_path / 'mssh.json'
+	config.write_text(json.dumps({'DEFAULT_EXTRA_ARGS': value}))
+	result = _cli(['--config_file', str(config), '-hf', str(tmp_path / 'history'), 'web1', 'uptime'], tmp_path)
+	_assert_stopped_by_the_config(result, config, word)
 	assert not (tmp_path / 'history').exists()
 
 
+def test_default_extra_args_from_the_default_config_chain_stop_a_command(tmp_path):
+	config = tmp_path / '.multiSSH3.config.json'
+	config.write_text(json.dumps({'DEFAULT_EXTRA_ARGS': '-vi'}))
+	result = _cli(['-hf', str(tmp_path / 'history'), 'web1', 'uptime'], tmp_path)
+	_assert_stopped_by_the_config(result, config, '-vi')
+	assert not (tmp_path / 'history').exists()
+
+
+def test_a_typed_ea_is_named_over_default_extra_args(tmp_path):
+	config = tmp_path / 'mssh.json'
+	config.write_text(json.dumps({'DEFAULT_EXTRA_ARGS': '-A'}))
+	result = _cli(['--config_file', str(config), '-hf', str(tmp_path / 'history'), '-ea', '-vi', 'web1', 'uptime'], tmp_path)
+	assert result.returncode == 2, result.stderr
+	assert "argument -ea/--extraargs: ssh's -i takes a value, and '-vi' ends without one" in result.stderr
+	assert HINT in result.stderr and 'DEFAULT_EXTRA_ARGS' not in result.stderr
+
+
 # read as in 6.59: on a copy the words are rsync's (or scp's), whatever the word after them (a number can name a host: an
-# ssh_config alias, a group in an env file); ssh-copy-id and ipmitool get no such word; with mssh's three timeouts 0 ssh takes
-# its "--" for the value and runs; an unattached -P is a flag in OpenSSH 7.4; a value given
+# ssh_config alias, a group in an env file); ssh-copy-id and ipmitool get no such word; an unattached -P is a flag in OpenSSH
+# 7.4; a value given
 @pytest.mark.parametrize('argv, extraargs, hosts, commands', [
 	(['-f', 'x', '-ea', '-avc', '15', '/tmp/'], '-avc', '15', ['/tmp/']),
 	(['-f', 'x', '-ea', '-ai', '15', '/tmp/'], '-ai', '15', ['/tmp/']),
@@ -140,6 +167,7 @@ def test_default_extra_args_from_a_config_file_stop_a_command(tmp_path):
 	(['-ea', '-avc', '15', '/tmp/', '-f', 'x'], '-avc', '15', ['/tmp/']),
 	(['-G', '-f', '/var/log/x', '-ea', '-avc', '15', '/tmp/'], '-avc', '15', ['/tmp/']),
 	(['-s', '-ea', '-avP', '15', '/tmp/x'], '-avP', '15', ['/tmp/x']),
+	(['-s', '-ea', '-vi', 'localhost', '/etc/hostname'], '-vi', 'localhost', ['/etc/hostname']),
 	(['--scp', '-f', 'x', '-ea', '-vp', 'h6', '/tmp/'], '-vp', 'h6', ['/tmp/']),
 	(['web1', '-f', 'x', '-ea', '-vi', '/tmp/'], '-vi', 'web1', ['/tmp/']),
 	(['-ci', '-ea', '-vp', 'h6'], '-vp', 'h6', []),
@@ -162,6 +190,8 @@ def test_lines_that_read_as_in_6_59(run, argv, extraargs, hosts, commands):
 
 
 def test_with_mssh_s_timeouts_0_a_command_runs_as_in_6_59(run, monkeypatch):
+	# ssh gets mssh's "--" after the words: -vi, -vE, -vS and -vI take it for their value and run; -vp fails there with
+	# "Bad port '--'", as in 6.59 (OpenSSH 10.0). Not stopped: no -o of mssh's follows the words
 	for name in ('DEFAULT_SSH_CONNECT_TIMEOUT', 'DEFAULT_SSH_SERVER_ALIVE_INTERVAL', 'DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX'):
 		monkeypatch.setattr(multiSSH3, name, 0)
 	for word in ('-vi', '-vE', '-vS', '-vI', '-vp'):
@@ -186,3 +216,6 @@ def test_lines_that_run_nothing_read_as_in_6_59(tmp_path):
 	result = _cli(['--config_file', str(config), '--add_control_master_config'], tmp_path)
 	assert result.returncode == 0, result.stderr
 	assert 'ControlMaster auto' in (tmp_path / '.ssh' / 'config').read_text()
+	result = _cli(['-ea', '-vi', '--generate_config_file'], tmp_path)
+	assert result.returncode == 0, result.stderr
+	assert json.loads(result.stdout)['DEFAULT_EXTRA_ARGS'] == '-vi'
