@@ -333,8 +333,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - A copy (`-f`, `-s`, `--scp`, a gather): `mssh -f src/ -ea -vp 2222 web1 /dst/` gives rsync `-vp` and copies to a host named
     2222, which fails (exit 1, nothing copied). With `-vi ~/.ssh/id_ed25519` (`/home/u/.ssh/id_ed25519`), the path is split at
     each `/` into hosts (`home`, `u`, `.ssh`, `id_ed25519`); each that is no valid hostname is reported (`'.ssh' is not a valid
-    hostname or IP address!`), and with none valid mssh exits 4, nothing copied (by the code, a part that resolves would be a
-    target).
+    hostname or IP address!`). With none valid, mssh exits with the count of the parts reported (4 here) and copies nothing. A
+    part that resolves is a host and gets the copy.
   - `--copy_id`: ssh-copy-id gets no such word, and goes to the host the next word names (`-ci -ea -vp 2222 web1`: host 2222,
     exit 1). `--ipmi` (exit 1, as in 6.59): ipmitool run here gets no `-ea`; ipmitool on the host by ssh (`ssh_ipmitool`) gets
     the words as a command's ssh does.
@@ -342,7 +342,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     `ServerAliveCountMax` alone adds none): ssh takes mssh's `--` for the value. `-vi`, `-vE`, `-vS`, `-vI` and `-vP` run on the
     host the next word names, the other letters fail (`-vp`: `Bad port '--'`).
   - A command with a `-P` that has nothing attached among the words: OpenSSH 7.4 reads it as a flag, 10.0 as an option taking
-    the next word, so `-ea -vP h6 uptime` runs on h6 with 7.4 and fails with 10.0.
+    the next word, so `-ea -vP h6 uptime` runs on h6 with 7.4; with the default timeouts it fails with 10.0, and with both
+    timeouts at 0 it runs on both.
 - Why: rsync's and scp's own bundles share ssh's letters (`-avP`, `-avc`, `-vi`), and any word after them can name a host (an
   ssh_config alias such as `Host 15`, a group in an env file, a number under `-pre`), so no rule of mssh's tells a forgotten
   quote from a working copy. Without mssh's own `-o` after the words, or with a `-P`, the command can run.
