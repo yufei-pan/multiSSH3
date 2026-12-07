@@ -3267,7 +3267,8 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	scp may get past these failures: the host has no rsync (127, which a POSIX shell exits with in any
 	language, or a "not found" in words _RSYNC_MISSING_MARKERS knows: csh and tcsh exit 1, which rsync
 	reports as 12, and tcsh's in another language reads as could not start, below), an rsync here or
-	there turned down mssh's options (1 or 2, e.g. an rsync older than 3.1), ssh failed (rsync exits
+	there turned down mssh's options (1 or 2, e.g. an rsync older than 3.1), or read -ea's words as its
+	-e and could not exec that program (14, "Failed to exec": counted as turned down), ssh failed (rsync exits
 	255, also for a session lost midway: scp then copies everything again, as in 6.56), or the host
 	never answered rsync ("0 bytes received so far": rsync's own words, which are not translated,
 	unlike the shell's). That includes rsync's ssh not reaching the host where its connect line ended
@@ -3291,6 +3292,10 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	if returncode == 127 or any(marker in text for marker in _RSYNC_MISSING_MARKERS):
 		return _RSYNC_MISSING_REASON
 	if returncode in (1, 2) and any(marker in text for marker in _RSYNC_OPTION_MARKERS):
+		return _RSYNC_TURNED_DOWN_REASON
+	# rsync's own words for the remote shell it could not exec (14), before any connection. mssh gives it that shell (--rsh),
+	# so -ea's words replaced it as rsync's -e (-ikey.pem reads -i -k -e y.pem): rsync took them otherwise than ssh would
+	if returncode == 14 and 'failed to exec' in text:
 		return _RSYNC_TURNED_DOWN_REASON
 	if returncode == 255:
 		return _RSYNC_CONNECTION_REASONS[0]
@@ -4697,8 +4702,8 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			# (--delete, --dry-run) or read one it has as its own (-C, -q, -v). After a failed connection, which may pass, rsync
 			# runs once more with the same words, so a working host that missed one connect is copied as asked and not listed;
 			# a second failure is the host's result. On a host without rsync scp does not stand in. After rsync turned down
-			# its options (an old rsync, an ssh value attached to its option that rsync reads as flags) scp stands in with -ea
-			# as plain --scp gets it, as in 6.58. Without such a word scp stands in whatever the reason, as in 6.57
+			# its options (an old rsync, an ssh value attached to its option that rsync reads as flags or as its -e) scp stands
+			# in with -ea as plain --scp gets it, as in 6.58. Without such a word scp stands in whatever the reason, as in 6.57
 			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1]
 			if for_rsync and reason in _RSYNC_CONNECTION_REASONS and not rsync_again:
 				rsync_again = True
