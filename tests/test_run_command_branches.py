@@ -310,6 +310,21 @@ def test_rsync_that_is_on_the_host_is_retried_with_scp_where_extraargs_allows(fa
 	assert host.returncode == 0 and host.scp is True and host.unreachable is False
 
 
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_rsync_s_own_failed_to_exec_line_counts_after_mssh_s_own_line(fake_host, monkeypatch, gather):
+	# with --debug, mssh's "Running command: ..." line comes first in the try's stderr: rsync's own line is found among the
+	# lines, so scp stands in as without --debug
+	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", True)
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_EXEC_FAILED_14_EL7, returncode=14),
+		FakeProc()], ["/src/a"], extraargs="-ikey.pem", gatherMode=gather)
+
+	lines = [str(line) for line in host.stderr]
+	assert lines[lines.index("rsync: Failed to exec y.pem: No such file or directory (2)") - 1].startswith("Running command: rsync ")
+	assert [argv[0] for argv in calls] == ["rsync", "scp"]
+	assert "Rsync turned down its options! Trying SCP connection..." in host.output
+	assert host.returncode == 0 and host.scp is True and host.unreachable is False
+
+
 # the 6.60 rule's words for rsync: a long option of rsync's, ssh's lone flags rsync reads as its own, and rsync's -T DIR beside
 # ssh's words. An ssh value attached to its option is a word for rsync too, but -oName=value and -pPORT or -PPORT (two digits or
 # more), which go to rsync's ssh: rsync's client turns -i/tmp/key down (3.1.2 and 3.5.0), and reads -ikey.pem as -i -k -e y.pem,
