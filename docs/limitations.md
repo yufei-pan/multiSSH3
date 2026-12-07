@@ -190,7 +190,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   every copy to a host that does not answer waits twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
   and with these settings a host that does not answer at connect prints nothing, so it is never listed unless `-t` stopped it
   first. With `-yi KEY` or `-E FILE`, rsync's ssh logs to syslog or to FILE, and scp stands in without them: its ssh's line
-  lists the host, after two waits, as for any copy. Under
+  lists the host, after two waits, as for any copy. A copy by `--scp` leaves them out too, and lists the host after one wait. Under
   `FATAL`, OpenSSH 7.4 still prints the banner timeout of a host that takes the connection and never sends its banner, which is
   listed. A key copy with no command (`--copy_id` alone) never puts a down host on the list, so each such run
   waits it out; a copy followed by a command does list it where mssh sees that command's ssh lines.
@@ -271,7 +271,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   shows that rsync is not on the host, such a word also keeps scp from
   standing in. Where it does not (rsync could not run for another reason, or its ssh failed), scp still stands in and reads such a
   word as its own (`-C` as compression, `-q` and `-v` for its ssh) or refuses it (`-n`), as in 6.57 ([the deferral
-  below](#where-rsync-is-on-the-host-but-could-not-run-or-its-ssh-failed-scp-gets-every-word-of--ea)). A copy by
+  below](#where-rsync-is-on-the-host-but-could-not-run-or-its-ssh-failed-scp-gets--ea-as---scp-gets-it)). A copy by
   scp (`--scp`, or standing in for rsync) gets `-ea` as written, but ssh's port as `-P PORT` (`-vp PORT` as `-vP PORT`) and
   without ssh's `-E FILE` and the `-y` of `-yi KEY` (a lone `-y` or `-vy`, and `-E` with its file attached, it gets as written and
   refuses), and scp reads ssh's `-l USER`
@@ -288,7 +288,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Widened: 2026-12-06, chief's decision C514: ssh's options with their value attached, other than `-oName=value` and `-pPORT`
   (`-ladmin`), as in every version
 
-### Where rsync is on the host but could not run, or its ssh failed, scp gets every word of `-ea`
+### Where rsync is on the host but could not run, or its ssh failed, scp gets `-ea` as `--scp` gets it
 - Kind: deferred (6.60)
 - What the operator sees: a copy whose rsync is on the host but could not run there (it could not start, or turned down its
   options, as macOS's rsync 2.6.9 does) or whose ssh failed (rsync's 255) is tried again with scp, which gets `-ea` as plain
@@ -309,7 +309,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Plan (6.60): a question to the user. Its first option runs rsync once more after its ssh failed or it could not start, and
   a second failure is the host's result; scp then stands in only as in 6.58 where rsync's run shows that rsync is not on the
   host, or where rsync turned down its options. Its costs: a host that never answers, with `-E FILE` or `-yi KEY` in `-ea`, is
-  waited out twice on every run (measured) and never listed, where 6.59 lists it after two waits (scp stands in without them),
+  waited out twice on every run (measured) and never listed (by the code, not run), where 6.59 lists it after two waits (scp
+  stands in without them),
   and by the code, not run, a host whose login takes scp but not rsync would fail where 6.57 copied by scp. The other options:
   scp as now (this entry then becomes a known limitation), or the first option with no scp after rsync turned down its options
   either, where `-ea` holds a word for rsync (an attached key rsync turns down, `-i~/.ssh/id_ed25519`, then fails where 6.57
@@ -320,7 +321,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: `mssh -ea -vp 2222 web1 uptime`, ssh's option with its value behind ssh's flags and the quotes
   forgotten, does not stop as `-ea -p 2222 web1 uptime` does: mssh takes `-vp` for `-ea`'s value, 2222 for the host and
   `web1 uptime` for the command, and ssh, given no port after `-vp`, fails on a host named 2222 (`Bad port '-o'`, exit 1;
-  measured on OpenSSH 7.4). web1 is not run. The same with any such bundle (`-ea -vi KEY`: a host named KEY). As in 6.58. Quoted,
+  measured on OpenSSH 7.4). web1 is not run. With `-ea -vi KEY web1 uptime`, mssh takes KEY for the host, finds no host by that
+  name (`'KEY' is not a valid hostname or IP address!`) and runs nothing, with a non-zero exit (measured). As in 6.58. Quoted,
   `-ea '-vp 2222'`, it works.
 - Why: the forgotten-quote check reads only a word of two letters (`-p`, `-i`). Read by ssh's grammar, a word would also stop
   rsync's own bundles that end in such a letter (`-ea -avP`, `-ea -avc`), which must keep working.
