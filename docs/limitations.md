@@ -319,12 +319,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (README, `-ea`). Elsewhere a forgotten quote reads as in 6.59, and the next word is the hosts (measured on OpenSSH 7.4 and
   10.0):
   - A copy (`-f`, `-s`, `--scp`, a gather): `mssh -f src/ -ea -vp 2222 web1 /dst/` gives rsync `-vp` and copies to a host named
-    2222, which fails (exit 1, nothing copied). With `-vi ~/.ssh/key`, the key's path is read as hosts: `'home' is not a valid
-    hostname or IP address!`, exit 4.
+    2222, which fails (exit 1, nothing copied). With `-vi ~/.ssh/id_ed25519` (`/home/u/.ssh/id_ed25519`), the path is split at
+    each `/` into four hosts, none valid (`'.ssh' is not a valid hostname or IP address!`), exit 4.
   - `--copy_id`: ssh-copy-id gets no such word, and goes to the host the next word names (`-ci -ea -vp 2222 web1`: host 2222,
-    exit 1). `--ipmi`: ipmitool run here gets no `-ea`; ipmitool on the host by ssh (`ssh_ipmitool`) fails as a command did.
+    exit 1). `--ipmi` (exit 1, as in 6.59): ipmitool run here gets no `-ea`; ipmitool on the host by ssh (`ssh_ipmitool`) gets
+    the words as a command's ssh does.
   - A command with the three `DEFAULT_SSH_*` settings 0: ssh takes mssh's `--` for the value. `-vi`, `-vE`, `-vS`, `-vI` and
-    `-vP` run on the host the next word names, the other letters fail (`Bad port '--'`).
+    `-vP` run on the host the next word names, the other letters fail (`-vp`: `Bad port '--'`).
   - A command with a `-P` that has nothing attached among the words: OpenSSH 7.4 reads `-P` as a flag (`-ea -vP h6 uptime` runs
     on h6), 10.0 as an option taking the next word (`-ea '-P -vp' h6 uptime` runs there, `-ea -vP h6 uptime` fails).
 - Why: rsync's and scp's own bundles share ssh's letters (`-avP`, `-avc`, `-vi`), and any word after them can name a host (an
