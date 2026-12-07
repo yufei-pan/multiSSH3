@@ -1405,6 +1405,7 @@ The glue is unchanged: nothing to install again. What you may notice:
 - Fix: `--copy_id` gives `ssh-copy-id` ssh's `-p`, `-o` and `-J` behind ssh's flags too (`-vp 2222`, `-vo Port=2222`, `-vJ HOST`): 6.58 left them out, and the key copy went to port 22 or straight to the host.
 - Fix: scp (`--scp`, or standing in for rsync) gets no `-E FILE` and no `-y` in a word rsync's ssh gets (`-yi KEY`), which it does not have: 6.58 gave them to it, and it printed its usage text and copied nothing. rsync's ssh still gets them; where its host does not answer, scp's ssh's line now lists it. A lone `-y`, `-vy` and `-E/path` still reach scp as written, as in 6.58.
 - Change: on a copy, `-P PORT` (scp's spelling of the port), its digits attached too (`-P2222`), is the port on every route: rsync's ssh gets `-p PORT`, scp `-P PORT`, `ssh-copy-id` `-p PORT`. 6.58 gave rsync's ssh `-P PORT`, which it read otherwise (OpenSSH 7.4: a host named PORT; 10.0: port 22), gave rsync `-P2222`, which turned it down, and gave `ssh-copy-id` no port: `--copy_id -ea '-P 2222'` went to port 22. A `-P` alone or before another option stays rsync's (`--partial --progress`), and `-P` before a word that is not all digits goes to rsync's ssh, as in 6.58.
+- From 6.57 or older: a push made with `-ea '-vi FILE'` (ssh's flags bundled before `-i`, the key as the next word) left a copy of FILE, a private key, in its destination on each host (6.58 fixed the copy; Upgrading to 6.58). Delete those copies, and replace the key if others can read that directory.
 
 ## Upgrading to 6.58 from 6.57
 
