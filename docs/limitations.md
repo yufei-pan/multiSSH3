@@ -312,9 +312,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   stands in. Three rare copies end worse than in 6.58 and 6.59:
   - a host without rsync that misses one connect: rsync's second run shows no rsync there, and the copy fails with `Not trying
     scp: -ea has options for rsync (-q) ...`, where 6.58 and 6.59 copied by scp on that run (and failed on the next run);
-  - a restricted login shell that ends each rsync run but still takes scp (measured with a forced command that runs only scp
-    and sftp; by the code, also a "not found" mssh does not know from a shell that does not exit 127): with a lone `-q` the
-    copy fails where they copied by scp (scp refused `--delete` there too);
+  - a host that ends each rsync run but still takes scp: a restricted login shell (measured with a forced command that runs
+    only scp and sftp), an rsync there that cannot run (a binary for another architecture, a script whose interpreter is
+    missing: bash's "cannot execute binary file", fish's "Failed to execute process"; rsync exits 12; measured), and, by the
+    code, a "not found" mssh does not know from a shell that does not exit 127. With a lone `-q` the copy fails where they
+    copied by scp (scp refused `--delete` there too); leaving the words for rsync out for that host, or `--scp` where scp
+    takes them, copies there;
   - with `-E FILE` or `-yi KEY` beside such a word, mssh sees none of ssh's lines: a host that never answers is waited out twice
     on every run and never listed. 6.58 waited once (its scp refused `-E FILE` and `-y`); 6.59 waited once where scp refused
     the word (`--delete`), and where scp took it (`-C`) waited twice and listed the host.
@@ -324,6 +327,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   source. rsync once more keeps a working host that missed one connect off the unreachable list, as scp did.
 - Revisit when: an operator with a word for rsync in `-ea` needs scp to stand in for one of these hosts.
 - Approved: 2026-12-06, the user's answer "(A) rsync word decides (Recommended)", whose question named these cases
+- Widened: 2026-12-07, chief's decision C565: an rsync on the host that cannot run (the same cause as this case)
 
 ### A forgotten quote in `-ea` that mssh does not stop at
 - Kind: known limitation, a widening of the approved entry "On a copy, a lone flag in `-ea` is rsync's"

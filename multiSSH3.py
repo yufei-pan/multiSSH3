@@ -3267,9 +3267,10 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	scp may get past these failures: the host has no rsync (127, which a POSIX shell exits with in any
 	language, or a "not found" in words _RSYNC_MISSING_MARKERS knows: csh and tcsh exit 1, which rsync
 	reports as 12, and tcsh's in another language reads as could not start, below), an rsync here or
-	there turned down mssh's options (1 or 2, e.g. an rsync older than 3.1), or read -ea's words as its
-	-e and could not exec that program (rsync's own "Failed to exec" line: counted as turned down), ssh failed (rsync exits
-	255, also for a session lost midway: scp then copies everything again, as in 6.56), or the host
+	there turned down mssh's options (1 or 2, e.g. an rsync older than 3.1), or could not exec its remote
+	shell (rsync's own "Failed to exec" line, for a program -ea's words gave it as its -e, or the local
+	ssh where it is missing: counted as turned down), ssh failed (rsync exits 255, also for a session
+	lost midway: scp then copies everything again, as in 6.56), or the host
 	never answered rsync ("0 bytes received so far": rsync's own words, which are not translated,
 	unlike the shell's). That includes rsync's ssh not reaching the host where its connect line ended
 	the try (255): scp's ssh then waits out its own connect timeout, but ssh's line can name another
