@@ -298,26 +298,20 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   options (`--delete`, `--dry-run`, `--exclude=...`): the copy fails with scp's usage text (exit 1), and a host that does not
   answer is then not put on the unreachable list, so each run waits it out. scp reads `-C`, `-q`, `-v` and `-P` as its
   own: `-C` copies the files rsync's `--cvs-exclude` leaves out, with exit 0, and with `-q` scp's ssh says nothing, so a host
-  that does not answer is not listed either. rsync's `-P4` (`-P` with its `-4`) is scp's port 4, also after `-p 2222`, which
-  behind CentOS 7's default firewall rule says "No route to host": a working host that missed one connect is listed, and
-  later runs skip it with exit 0 (measured, as in 6.58). A lone `-P` takes the word after it for scp's port, and scp fails.
-  From OpenSSH 8.0, scp reads rsync's `-T DIR` as its own `-T` and DIR as one more source, and copies DIR to the host (7.4's
-  scp refuses `-T`). Where rsync's run shows that rsync is not on the host, such words keep scp
+  that does not answer is not listed either. rsync's `-P4` (`-P` with its `-4`) is scp's port 4, also after `-p 2222` (the last
+  port wins); behind CentOS 7's default firewall rule a connect to port 4 says "No route to host", so a working host that
+  missed one connect is listed, and later runs skip it with exit 0 (measured, as in 6.58). A lone `-P` takes the word after it
+  for scp's port, and scp fails. From OpenSSH 8.0, scp reads rsync's `-T DIR` as its own `-T` and DIR as one more source, and
+  copies DIR to the host (7.4's scp refuses `-T`). Where rsync's run shows that rsync is not on the host, such words keep scp
   from standing in (README, `-f`).
 - Why: keeping scp away for these reasons too fails copies scp makes (an old rsync that turned down mssh's options, with a lone
   `-q` or `-v` in `-ea`; rsync's own refusal of an ssh value attached to its option, `-iKEY`) and, after rsync's ssh failed,
   lists a working host that missed one connect, which later runs skip with exit 0 and nothing copied (both seen in 6.58's first
   build). The user's answer of 2026-12-05 named a host without rsync.
 - Revisit when: 6.60 (6.59 gives every route of a copy its words from one reading of `-ea`; this waits on the user's answer).
-- Plan (6.60): a question to the user. Its first option runs rsync once more after its ssh failed or it could not start, and
-  a second failure is the host's result; scp then stands in only as in 6.58 where rsync's run shows that rsync is not on the
-  host, or where rsync turned down its options. Its costs: a host that never answers, with `-E FILE` or `-yi KEY` in `-ea`, is
-  waited out twice on every run (measured) and never listed (by the code, not run), where 6.59 lists it after two waits (scp
-  stands in without them),
-  and by the code, not run, a host whose login takes scp but not rsync would fail where 6.57 copied by scp. The other options:
-  scp as now (this entry then becomes a known limitation), or the first option with no scp after rsync turned down its options
-  either, where `-ea` holds a word for rsync (an attached key rsync turns down, `-i~/.ssh/id_ed25519`, then fails where 6.57
-  copied by scp; measured).
+- Plan (6.60): a question to the user, from their own proposal of 2026-12-06: after rsync's ssh failed or it could not
+  start, rsync runs once more in place of scp, decided by what `-ea` holds (a word for rsync in it, or any `-ea`), and a
+  second failure is the host's result; where `-ea` does not decide it, scp stands in as now.
 
 ### With the quotes forgotten, `-ea -vp 2222` runs on a host named 2222
 - Kind: deferred (6.60)
