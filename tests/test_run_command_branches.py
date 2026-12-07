@@ -260,13 +260,18 @@ BANNER_TIMEOUT = b"Connection timed out during banner exchange\r\n" + RSYNC_CLOS
 
 RSYNC_255_AFTER_BANNER = BANNER_TIMEOUT + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n"
 RSYNC_12_AFTER_BANNER = BANNER_TIMEOUT + b"rsync error: error in rsync protocol data stream (code 12) at io.c(232) [sender=3.5.0]\n"
-# rsync 3.5.0 and 3.1.2 given an attached relative key after mssh's --rsh (-ea -ikey.pem), as measured
+# rsync 3.5.0 and 3.1.2 given an attached relative key after mssh's --rsh (-ea -ikey.pem), as measured: code 14, or 12 in about 1
+# run in 60, where rsync ends before it reaps the child that could not exec (20 of 1200, push and gather, on each)
 RSYNC_EXEC_FAILED_14 = (b"rsync: [sender] Failed to exec y.pem: No such file or directory (2)\n"
 	b"rsync error: error in IPC code (code 14) at pipe.c(85) [sender=3.5.0]\n" + RSYNC_CLOSED +
 	b"rsync error: error in IPC code (code 14) at io.c(285) [sender=3.5.0]\n")
 RSYNC_EXEC_FAILED_14_EL7 = (b"rsync: Failed to exec y.pem: No such file or directory (2)\n"
 	b"rsync error: error in IPC code (code 14) at pipe.c(85) [sender=3.1.2]\n" + RSYNC_CLOSED +
 	b"rsync error: error in IPC code (code 14) at io.c(226) [sender=3.1.2]\n")
+RSYNC_EXEC_FAILED_12_EL7 = (b"rsync: Failed to exec y.pem: No such file or directory (2)\n"
+	b"rsync error: error in IPC code (code 14) at pipe.c(85) [Receiver=3.1.2]\n"
+	b"rsync: connection unexpectedly closed (0 bytes received so far) [Receiver]\n"
+	b"rsync error: error in rsync protocol data stream (code 12) at io.c(226) [Receiver=3.1.2]\n")
 
 
 @pytest.mark.parametrize("returncode, stderr, extraargs, reason", [
@@ -283,7 +288,9 @@ RSYNC_EXEC_FAILED_14_EL7 = (b"rsync: Failed to exec y.pem: No such file or direc
 	# connection; 3.5.0 and 3.1.2 as measured). As in 6.59, scp copies; 6.60's earlier builds ran rsync twice, and no scp
 	(14, RSYNC_EXEC_FAILED_14, "-ikey.pem", "Rsync turned down its options!"),
 	(14, RSYNC_EXEC_FAILED_14_EL7, "-ikey.pem", "Rsync turned down its options!"),
-], ids=["ssh_failed_255", "never_started_12", "old_rsync", "attached_key", "attached_key_e", "attached_key_e_3.1.2"])
+	(12, RSYNC_EXEC_FAILED_12_EL7, "-ikey.pem", "Rsync turned down its options!"),
+], ids=["ssh_failed_255", "never_started_12", "old_rsync", "attached_key", "attached_key_e", "attached_key_e_3.1.2",
+	"attached_key_e_12"])
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_rsync_that_is_on_the_host_is_retried_with_scp_where_extraargs_allows(fake_host, monkeypatch, returncode, stderr,
 		extraargs, reason, gather):
