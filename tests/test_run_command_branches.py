@@ -258,12 +258,15 @@ def test_rsync_s_code_stands_without_scp_where_extraargs_has_words_for_rsync(fak
 BANNER_TIMEOUT = b"Connection timed out during banner exchange\r\n" + RSYNC_CLOSED
 
 
+RSYNC_255_AFTER_BANNER = BANNER_TIMEOUT + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n"
+RSYNC_12_AFTER_BANNER = BANNER_TIMEOUT + b"rsync error: error in rsync protocol data stream (code 12) at io.c(232) [sender=3.5.0]\n"
+
+
 @pytest.mark.parametrize("returncode, stderr, extraargs, reason", [
-	(255, BANNER_TIMEOUT + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n", "-o ConnectTimeout=3 -q",
-		"Rsync connection failed!"),
-	(12, BANNER_TIMEOUT + b"rsync error: error in rsync protocol data stream (code 12) at io.c(232) [sender=3.5.0]\n",
-		"-o ConnectTimeout=3 -C --delete", "Rsync could not start on the host!"),
-	# an rsync older than mssh's options (macOS's 2.6.9)
+	# 6.60: only ssh's words in -ea, after a failed connection
+	(255, RSYNC_255_AFTER_BANNER, "-o ConnectTimeout=3 -o Compression=yes", "Rsync connection failed!"),
+	(12, RSYNC_12_AFTER_BANNER, "-o ConnectTimeout=3 -i /tmp/key", "Rsync could not start on the host!"),
+	# an rsync older than mssh's options (macOS's 2.6.9), with a word for rsync
 	(1, b"rsync: --info=name: unknown option\nrsync error: syntax or usage error (code 1) at main.c(1337) [client=2.6.9]\n", "-v",
 		"Rsync turned down its options!"),
 	# an ssh value attached to its option is rsync's, whose own client refuses it (3.1.2 and 3.5.0); scp reads it as ssh does
@@ -271,11 +274,13 @@ BANNER_TIMEOUT = b"Connection timed out during banner exchange\r\n" + RSYNC_CLOS
 		"-v -i/tmp/key", "Rsync turned down its options!"),
 ], ids=["ssh_failed_255", "never_started_12", "old_rsync", "attached_key"])
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
-def test_rsync_that_is_on_the_host_is_retried_with_scp_whatever_extraargs_holds(fake_host, monkeypatch, returncode, stderr,
+def test_rsync_that_is_on_the_host_is_retried_with_scp_where_extraargs_allows(fake_host, monkeypatch, returncode, stderr,
 		extraargs, reason, gather):
-	# rsync is on the host but could not run there, or its ssh failed: scp stands in with -ea as written, as in 6.57. A working
-	# host that missed one connect is copied and not listed; 6.58's first build refused scp here, listed it, and later runs
-	# skipped it with exit 0. Only on a host without rsync do -ea's words for rsync keep scp away (above)
+	# rsync is on the host but could not run there, or its ssh failed: scp stands in with -ea as written, as in 6.57, where -ea
+	# holds only ssh's words, and after rsync turned down its options whatever -ea holds (as in 6.58). A working host that
+	# missed one connect is copied and not listed; 6.58's first build refused scp here, listed it, and later runs skipped it
+	# with exit 0. A word for rsync keeps scp from a host without rsync (above), and after a failed connection runs rsync once
+	# more (below)
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode), FakeProc()],
 		["/src/a"], extraargs=extraargs, gatherMode=gather)
 	_, plain = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True, gatherMode=gather)
@@ -284,6 +289,93 @@ def test_rsync_that_is_on_the_host_is_retried_with_scp_whatever_extraargs_holds(
 	scp = calls[1][:calls[1].index("--")]
 	assert scp == plain[0][:plain[0].index("--")] and all(word in scp for word in extraargs.split())
 	assert reason + " Trying SCP connection..." in host.output
+	assert host.returncode == 0 and host.scp is True and host.unreachable is False
+
+
+# the 6.60 rule's words for rsync: a long option of rsync's, ssh's lone flags rsync reads as its own, an ssh value attached to its
+# option (rsync's flags, the attached key here) and rsync's -T DIR beside ssh's words
+WORDS_FOR_RSYNC = [
+	("-o ConnectTimeout=3 --delete", "--delete"),
+	("-o ConnectTimeout=3 -C", "-C"),
+	("-o ConnectTimeout=3 -q", "-q"),
+	("-n -p 2222", "-n"),
+	("-p 2222 -i/tmp/key", "-i/tmp/key"),
+	("-p 2222 -T /tmp/stage", "-T /tmp/stage"),
+]
+WORDS_FOR_RSYNC_IDS = ["delete", "C", "q", "n", "attached_key", "T"]
+CONNECTION_FAILED = [
+	(255, RSYNC_255_AFTER_BANNER, "Rsync connection failed!"),
+	(12, RSYNC_12_AFTER_BANNER, "Rsync could not start on the host!"),
+]
+
+
+@pytest.mark.parametrize("returncode, stderr, reason", CONNECTION_FAILED, ids=["ssh_failed_255", "never_started_12"])
+@pytest.mark.parametrize("extraargs, for_rsync", WORDS_FOR_RSYNC, ids=WORDS_FOR_RSYNC_IDS)
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_rsync_runs_once_more_after_a_failed_connection_where_extraargs_has_words_for_rsync(fake_host, monkeypatch, returncode,
+		stderr, reason, extraargs, for_rsync, gather):
+	# 6.60, the user's answer "(A) rsync word decides": a word for rsync asks for rsync's own result, which scp would not give
+	# (6.59 gave scp --delete, which it refused with its usage text; -C, which it read as compression and copied what
+	# --cvs-exclude leaves out). A working host that missed one connect is copied by rsync with the same words, and not listed
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode), FakeProc()],
+		["/src/a"], extraargs=extraargs, gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "rsync"] and calls[0] == calls[1]
+	assert reason + " Trying rsync again..." in host.output
+	assert not any("Trying SCP" in line for line in host.output)
+	assert host.returncode == 0 and host.scp is False and host.unreachable is False
+
+
+@pytest.mark.parametrize("first, second", [
+	(CONNECTION_FAILED[0], CONNECTION_FAILED[0]),
+	(CONNECTION_FAILED[0], CONNECTION_FAILED[1]),
+	(CONNECTION_FAILED[1], CONNECTION_FAILED[1]),
+], ids=["255_255", "255_12", "12_12"])
+@pytest.mark.parametrize("extraargs, for_rsync", WORDS_FOR_RSYNC[:3], ids=WORDS_FOR_RSYNC_IDS[:3])
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_a_second_failed_connection_is_the_host_s_result_where_extraargs_has_words_for_rsync(fake_host, monkeypatch, first, second,
+		extraargs, for_rsync, gather):
+	# a host that does not answer: rsync's second try is its result, and its ssh's line lists the host, so later runs skip it.
+	# 6.59 tried scp, which refused --delete at once (never listed: each run waited it out) or, with -q, said nothing (never
+	# listed either). No third try: protoC's first build went on to scp after the second, three waits on EL7
+	monkeypatch.setattr(multiSSH3, "_scp_cannot_copy_like_rsync", lambda host: pytest.fail("asked whether scp can stand in"))
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=first[1], returncode=first[0]),
+		FakeProc(stderr=second[1], returncode=second[0])], ["/src/a"], extraargs=extraargs, gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "rsync"]
+	assert first[2] + " Trying rsync again..." in host.output
+	assert host.returncode == second[0] and host.scp is False and host.unreachable is True
+	assert host.stderr[-1] == ("%s Not trying scp: -ea has options for rsync (%s), which scp does not read as rsync does."
+		% (second[2], for_rsync))
+
+
+@pytest.mark.parametrize("returncode, stderr, reason", CONNECTION_FAILED, ids=["ssh_failed_255", "never_started_12"])
+def test_a_host_without_rsync_that_missed_one_connect_is_not_tried_with_scp_where_extraargs_has_words_for_rsync(fake_host,
+		monkeypatch, returncode, stderr, reason):
+	# rsync's second try reaches the host and shows no rsync there: scp does not stand in, as on a host without rsync reached at
+	# once (6.58, the user's "No scp retry"). 6.59 tried scp after the missed connect, which copied with a lone -q, and failed the
+	# next run, which reached the host at once: one of the three cases worse than 6.59 the user's answer named
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode),
+		FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12)], ["/src/a"], extraargs="-o ConnectTimeout=3 -q")
+
+	assert [argv[0] for argv in calls] == ["rsync", "rsync"]
+	assert host.returncode == 12 and host.scp is False and host.unreachable is False
+	assert host.stderr[-1] == ("Rsync is not available on the host! Not trying scp: -ea has options for rsync (-q), which scp does "
+		"not read as rsync does.")
+
+
+@pytest.mark.parametrize("extraargs", [None, "-o ConnectTimeout=3 -p 2222", "-o ConnectTimeout=3 -o Compression=yes -vi /tmp/key"],
+	ids=["no_extraargs", "port", "o_and_key"])
+@pytest.mark.parametrize("returncode, stderr, reason", CONNECTION_FAILED, ids=["ssh_failed_255", "never_started_12"])
+def test_rsync_does_not_run_again_where_extraargs_has_only_ssh_s_words(fake_host, monkeypatch, extraargs, returncode, stderr,
+		reason):
+	# without a word for rsync the operator wants the file there: scp stands in after a failed connection, as in 6.59
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode), FakeProc()],
+		["/src/a"], extraargs=extraargs)
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp"]
+	assert reason + " Trying SCP connection..." in host.output
+	assert not any("Trying rsync again" in line for line in host.output)
 	assert host.returncode == 0 and host.scp is True and host.unreachable is False
 
 
@@ -829,6 +921,16 @@ def test_scp_gets_ssh_options_from_extraargs_its_way(fake_host, monkeypatch, ext
 MISSED_CONNECT = BANNER_TIMEOUT + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n"
 # the same with ssh's lines in -ea's -E FILE or in syslog (-y): rsync's own lines only
 MISSED_CONNECT_UNSEEN = RSYNC_CLOSED + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n"
+# an rsync older than mssh's options (macOS's 2.6.9) turned them down: scp stands in whatever -ea holds (6.60)
+OLD_RSYNC = b"rsync: --info=name: unknown option\nrsync error: syntax or usage error (code 1) at main.c(1337) [client=2.6.9]\n"
+
+
+def _scp_stands_in_after(rsync_words):
+	'''
+	A failed rsync (returncode, stderr) after which scp stands in: its ssh missed one connect, or, where -ea holds a word for
+	rsync (rsync_words), which from 6.60 runs rsync once more there, an old rsync that turned down mssh's options.
+	'''
+	return (1, OLD_RSYNC) if rsync_words else (255, MISSED_CONNECT)
 
 
 def _copy_routes(fake_host, monkeypatch, extraargs, returncode, stderr, gather=False):
@@ -893,7 +995,7 @@ def test_a_lone_y_and_an_attached_e_are_rsync_s_and_reach_scp_as_written(fake_ho
 	# as 6.58: a lone flag, a bundle with no value and an attached value are rsync's on a copy (docs/limitations.md), and scp,
 	# standing in or with --scp, gets them as written and refuses them (its usage text, exit 1). Only -E FILE and a -y in a word
 	# rsync's ssh gets are left out for scp (above)
-	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT)
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, *_scp_stands_in_after(rsync_words))
 
 	assert (ssh, rsync) == (["-p", "2222"], rsync_words)
 	assert scp == plain == scp_words
@@ -926,7 +1028,7 @@ def test_scp_s_port_in_extraargs_is_the_port_on_every_route_of_a_copy(fake_host,
 	# 6.58 gave -P 2222 to rsync's ssh, which read it otherwise (OpenSSH 7.4: a host named 2222; 10.0: port 22): scp copied only
 	# after that ssh failed, and where scp's connect missed once, a working host was listed (measured on both). ssh-copy-id got
 	# no port
-	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT, gather)
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, *_scp_stands_in_after(rsync_words), gather)
 
 	assert (ssh, rsync) == (ssh_words, rsync_words)
 	assert scp == plain == scp_words
@@ -954,7 +1056,7 @@ def test_a_single_digit_attached_to_p_or_P_is_rsync_s_on_every_route_of_a_copy(f
 		rsync_words, scp_words, copy_id_words, gather):
 	# no sshd listens on ports 1 to 9: read as port 4, -P4 fails a copy 6.58 made, and behind CentOS 7's default firewall (REJECT
 	# with icmp-host-prohibited: "No route to host") the working host is listed and later runs skip it with exit 0
-	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT, gather)
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, *_scp_stands_in_after(rsync_words), gather)
 
 	assert (ssh, rsync) == (ssh_words, rsync_words)
 	assert scp == plain == scp_words

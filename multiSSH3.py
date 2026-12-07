@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.59'
+version = '6.60'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-06'
@@ -3248,11 +3248,14 @@ _RSYNC_OPTION_MARKERS = (
 	'invalid option',
 	'syntax or usage error',
 )
-# the reason for a host without rsync, the one reason where -ea's words for rsync keep scp from standing in (_run_tries)
+# the reasons _rsync_failure_scp_reason gives. Where -ea holds a word for rsync, scp stands in only after rsync turned down its
+# options; after a failed connection rsync runs once more in its place (_run_tries)
 _RSYNC_MISSING_REASON = 'Rsync is not available on the host!'
+_RSYNC_TURNED_DOWN_REASON = 'Rsync turned down its options!'
+_RSYNC_CONNECTION_REASONS = ('Rsync connection failed!', 'Rsync could not start on the host!')
 
 def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
-	'''Return why a failed rsync is worth retrying with scp, or None when rsync's result stands.
+	'''Return why a failed rsync is worth another try (scp, or rsync once more: _run_tries), or None when rsync's result stands.
 
 	scp may get past these failures: the host has no rsync (127, which a POSIX shell exits with in any
 	language, or a "not found" in words _RSYNC_MISSING_MARKERS knows: csh and tcsh exit 1, which rsync
@@ -3265,7 +3268,9 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	host than the one meant (OpenSSH 7.4 read -ea '-P 2223', which 6.58 gave rsync's ssh as written, as a
 	host named 2223), where scp gets through. Under a -t shorter than the connect
 	timeout, -t stops rsync first (124, rsync's line says only that it got the signal) and scp is not
-	tried, as in 6.56.
+	tried, as in 6.56. Where -ea holds a word for rsync, which scp would refuse or read as its own,
+	_run_tries keeps scp from a host without rsync, and after ssh failed or rsync could not start runs
+	rsync once more in scp's place; scp stands in only after rsync turned down its options.
 	Any other failure is rsync's verdict on a copy it made (23 partial transfer, 24 files vanished,
 	...), and scp would copy everything again.
 
@@ -3279,11 +3284,11 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	if returncode == 127 or any(marker in text for marker in _RSYNC_MISSING_MARKERS):
 		return _RSYNC_MISSING_REASON
 	if returncode in (1, 2) and any(marker in text for marker in _RSYNC_OPTION_MARKERS):
-		return 'Rsync turned down its options!'
+		return _RSYNC_TURNED_DOWN_REASON
 	if returncode == 255:
-		return 'Rsync connection failed!'
+		return _RSYNC_CONNECTION_REASONS[0]
 	if '(0 bytes received so far)' in text:
-		return 'Rsync could not start on the host!'
+		return _RSYNC_CONNECTION_REASONS[1]
 	return None
 
 def _rsync_xattr_error(host, line_starts=(0, 0, 0)):
@@ -4531,7 +4536,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 
 	Builds the command (_build_command), runs it (_execute_command) and retries on failure: the
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
-	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason). A gather copies again,
+	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason), or rsync once more there
+	where -ea holds a word for rsync. A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
 	of retry_limit. The host gets its return code once, when its last try ended: a host with one is
 	finished (mssh's wait, the TUI and a program polling host.returncode read it so).
@@ -4555,6 +4561,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		# resolved at call time, the CLI and config files can add ipmi definitions after import
 		retry_limit = 7 + len(DEFAULT_IPMI_DEFINITIONS)
 	scp_like_rsync = False
+	rsync_again = False
 	rsync_xattrs = True
 	# the IPMI command lines run on this host: one again (the ssh fallback every failed definition
 	# adds, or two definitions that end up the same) would only repeat a failed login
@@ -4658,12 +4665,24 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			reason = _rsync_failure_scp_reason(host, attempt_line_starts, returncode)
 			if not reason:
 				return returncode
-			# where rsync's run shows it is not on the host, -ea's words for rsync (_ssh_options_in) keep scp from standing in: it
-			# would refuse one it does not have (--dry-run, --exclude) or read one it has as its own (-C, -q, -v). The other
-			# reasons say nothing of that (rsync could not run, or its ssh failed), and scp stands in with -ea as plain --scp gets
-			# it, as in 6.57: refusing it lists a working host that missed one connect
-			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1] if reason == _RSYNC_MISSING_REASON else []
-			if for_rsync:
+			# a word for rsync in -ea (_ssh_options_in) asks for rsync's own result: scp would refuse one it does not have
+			# (--delete, --dry-run) or read one it has as its own (-C, -q, -v). After a failed connection, which may pass, rsync
+			# runs once more with the same words, so a working host that missed one connect is copied as asked and not listed;
+			# a second failure is the host's result. On a host without rsync scp does not stand in. After rsync turned down
+			# its options (an old rsync, an ssh value attached to its option that rsync reads as flags) scp stands in with -ea
+			# as plain --scp gets it, as in 6.58. Without such a word scp stands in whatever the reason, as in 6.57
+			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1]
+			if for_rsync and reason in _RSYNC_CONNECTION_REASONS and not rsync_again:
+				rsync_again = True
+				host.output.append(f'{reason} Trying rsync again...')
+				if __DEBUG_MODE:
+					host.stderr.append(f'{reason} Trying rsync again...')
+				else:
+					host.stdout = []
+					host.stderr = []
+				retry_limit -= 1
+				continue
+			if for_rsync and reason != _RSYNC_TURNED_DOWN_REASON:
 				problem = f"-ea has options for rsync ({' '.join(for_rsync)}), which scp does not read as rsync does."
 			else:
 				problem = _scp_cannot_copy_like_rsync(host)
