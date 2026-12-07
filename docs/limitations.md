@@ -296,10 +296,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   that: its ssh failed first, or its login shell does not exit 127 for a missing command and says so in words mssh does not
   know (tcsh in German exits 1: rsync's 12, `could not start`; a POSIX shell exits 127 in any language). scp refuses rsync's long
   options (`--delete`, `--dry-run`, `--exclude=...`): the copy fails with scp's usage text (exit 1), and a host that does not
-  answer is then not put on the unreachable list, so each run waits it out. scp reads `-C`, `-q` and `-v` as its own: `-C`
-  copies the files rsync's `--cvs-exclude` leaves out, with exit 0, and with `-q` scp's ssh says nothing, so a host that does
-  not answer is not listed either. From OpenSSH 8.0, scp reads rsync's `-T DIR` as its own `-T` and DIR as one more source, and
-  copies DIR to the host (7.4's scp refuses `-T`). Where rsync's run shows that rsync is not on the host, such words keep scp
+  answer is then not put on the unreachable list, so each run waits it out. scp reads `-C`, `-q`, `-v` and `-P` as its
+  own: `-C` copies the files rsync's `--cvs-exclude` leaves out, with exit 0, and with `-q` scp's ssh says nothing, so a host
+  that does not answer is not listed either. rsync's `-P4` (`-P` with its `-4`) is scp's port 4, also after `-p 2222`, which
+  behind CentOS 7's default firewall rule says "No route to host": a working host that missed one connect is listed, and
+  later runs skip it with exit 0 (measured, as in 6.58). A lone `-P` takes the word after it for scp's port, and scp fails.
+  From OpenSSH 8.0, scp reads rsync's `-T DIR` as its own `-T` and DIR as one more source, and copies DIR to the host (7.4's
+  scp refuses `-T`). Where rsync's run shows that rsync is not on the host, such words keep scp
   from standing in (README, `-f`).
 - Why: keeping scp away for these reasons too fails copies scp makes (an old rsync that turned down mssh's options, with a lone
   `-q` or `-v` in `-ea`; rsync's own refusal of an ssh value attached to its option, `-iKEY`) and, after rsync's ssh failed,

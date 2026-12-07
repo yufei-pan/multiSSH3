@@ -3390,15 +3390,16 @@ def _ssh_options_read(words):
 	docs/limitations.md). -P DIGITS, scp's spelling of the port, is ssh's -p DIGITS here, the digits attached or the next word
 	(-P2222, -vP 2222 too), the port on every route of a copy: ssh reads no port in it (OpenSSH 7.4 takes -P for a flag, and a
 	2222 after it for the host's name; 10.0 takes the digits for a tag). An attached port has two digits or more: -P4, -vp4 and
-	-p4 are rsync's -P or -p with its -4, on every route of a copy.
+	-p4 are rsync's -P or -p with its -4; scp gets them as written, as it gets rsync's other words, and reads -P4 as its port 4,
+	as 6.58 did.
 	'''
 	index = 0
 	while index < len(words):
 		word = str(words[index])
 		index += 1
 		read = None if word.startswith('--') else _ssh_word(word)
-		# no sshd listens on ports 1 to 9, and rsync's digit flags (-0 -4 -6 -8) are single letters: a single digit attached to
-		# -p or -P is rsync's
+		# in practice no sshd is run on ports 1 to 9, and rsync's digit flags (-0 -4 -6 -8) are one digit each: a single digit
+		# attached to -p or -P is rsync's
 		if (not read or not all(flag in _SSH_FLAGS for flag in read[0])
 				or (read[1] in ('p', 'P') and len(read[2]) == 1 and read[2].isdigit())):
 			yield [word], '', None, None, False
