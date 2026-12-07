@@ -3382,21 +3382,25 @@ def _ssh_options_read(words):
 	ssh-copy-id): (words, flags, letter, value, copy) for each word in turn, with the word after it where that is its value.
 
 	A word is read by ssh's grammar (_ssh_word) where it is made of ssh's flags with, last, at most one option that takes a value;
-	letter is None for any other word (a long option, rsync's -avz, no option). The value is the rest of the word, or the next
-	word where it does not start with -: none of ssh's values does, and rsync's -avc --delete is no cipher. copy says whether
-	the word is surely ssh's on a copy by rsync (_ssh_options_in): an option with its value as the next word, but -B and -e (rsync
-	has them, taking a value), -oName=value, -pPORT, or -4 and -6 alone. rsync takes ssh's other attached values as flags of its
-	own (-Jhost, -lroot, -iKEY), and ssh's lone flags as its own (-C, -n, -v: docs/limitations.md). -P DIGITS, scp's spelling
-	of the port, is ssh's -p DIGITS here, the digits attached or the next word (-P2222, -vP 2222 too), the port on every route
-	of a copy: ssh reads no port in it (OpenSSH 7.4 takes -P for a flag, and a 2222 after it for the host's name; 10.0 takes
-	the digits for a tag).
+	letter is None for any other word (a long option, rsync's -avz, no option, a single digit attached to -p or -P). The value is
+	the rest of the word, or the next word where it does not start with -: none of ssh's values does, and rsync's -avc --delete is
+	no cipher. copy says whether the word is surely ssh's on a copy by rsync (_ssh_options_in): an option with its value as the
+	next word, but -B and -e (rsync has them, taking a value), -oName=value, -pPORT, or -4 and -6 alone. rsync takes ssh's other
+	attached values as flags of its own (-Jhost, -lroot, -iKEY), and ssh's lone flags as its own (-C, -n, -v:
+	docs/limitations.md). -P DIGITS, scp's spelling of the port, is ssh's -p DIGITS here, the digits attached or the next word
+	(-P2222, -vP 2222 too), the port on every route of a copy: ssh reads no port in it (OpenSSH 7.4 takes -P for a flag, and a
+	2222 after it for the host's name; 10.0 takes the digits for a tag). An attached port has two digits or more: -P4, -vp4 and
+	-p4 are rsync's -P or -p with its -4, on every route of a copy.
 	'''
 	index = 0
 	while index < len(words):
 		word = str(words[index])
 		index += 1
 		read = None if word.startswith('--') else _ssh_word(word)
-		if not read or not all(flag in _SSH_FLAGS for flag in read[0]):
+		# no sshd listens on ports 1 to 9, and rsync's digit flags (-0 -4 -6 -8) are single letters: a single digit attached to
+		# -p or -P is rsync's
+		if (not read or not all(flag in _SSH_FLAGS for flag in read[0])
+				or (read[1] in ('p', 'P') and len(read[2]) == 1 and read[2].isdigit())):
 			yield [word], '', None, None, False
 			continue
 		flags, letter, value = read

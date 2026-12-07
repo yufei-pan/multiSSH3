@@ -109,8 +109,16 @@ def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 	# a value is never a word that starts with -: 6.58 gave ssh-copy-id -p --delete, and read -o -p 2222 as -o -p, losing the port
 	("-p --delete", ""),
 	("-o -p 2222", "-p 2222"),
+	# a single digit attached to -p or -P is rsync's -P or -p with its -4 (no sshd listens on ports 1 to 9): no port, as 6.58
+	# gave for -P4 and -vp4 (it gave -p 4 for -p4); two digits or more, or a port as the next word, are the port
+	("-P4", ""),
+	("-avP4", ""),
+	("-vp4", ""),
+	("-p4", ""),
+	("-vp80", "-p 80"),
+	("-p 4", "-p 4"),
 ], ids=["vp", "4p", "vp_attached", "vo", "vo_attached", "vJ", "attached", "rsync_bundle", "P_attached", "vP_attached",
-	"dash_value", "dash_value_port"])
+	"dash_value", "dash_value_port", "P4", "avP4", "vp4", "p4", "vp80", "p_spaced"])
 def test_copy_id_takes_ssh_s_p_j_and_o_behind_its_flags(monkeypatch, tmp_path, extraargs, taken):
 	# 6.58 left them out behind ssh's flags: ssh-copy-id went to port 22, or straight to the host, and failed (with -vp 2222:
 	# exit 1, the key not installed)

@@ -236,7 +236,11 @@ def test_rsync_s_own_code_after_ssh_s_keepalive_line_stands_without_scp(fake_hos
 	("-q", "-q"),
 	("-v -o Compression=yes", "-v"),
 	(["-n", "-p", "2222"], "-n"),
-], ids=["dry_run", "n", "exclude_delete", "bwlimit", "C", "q", "v", "list"])
+	# a single digit attached to -p or -P: rsync's -P or -p with its -4, which scp reads as port 4 or as its -p and -4
+	("-p 2222 -P4", "-P4"),
+	("-p 2222 -vp4", "-vp4"),
+	("-p 2222 -p4", "-p4"),
+], ids=["dry_run", "n", "exclude_delete", "bwlimit", "C", "q", "v", "list", "P4", "vp4", "p4"])
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_rsync_s_code_stands_without_scp_where_extraargs_has_words_for_rsync(fake_host, monkeypatch, extraargs, for_rsync, gather):
 	# 6.58: scp would refuse such a word (its usage text, nothing copied) or copy otherwise than asked: a dry run's -n is no word
@@ -922,6 +926,34 @@ def test_scp_s_port_in_extraargs_is_the_port_on_every_route_of_a_copy(fake_host,
 	# 6.58 gave -P 2222 to rsync's ssh, which read it otherwise (OpenSSH 7.4: a host named 2222; 10.0: port 22): scp copied only
 	# after that ssh failed, and where scp's connect missed once, a working host was listed (measured on both). ssh-copy-id got
 	# no port
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT, gather)
+
+	assert (ssh, rsync) == (ssh_words, rsync_words)
+	assert scp == plain == scp_words
+	assert multiSSH3._copy_id_extra_args(extraargs) == copy_id_words
+
+
+@pytest.mark.parametrize("extraargs, ssh_words, rsync_words, scp_words, copy_id_words", [
+	# rsync's -P or -p with its -0, -4, -6 or -8, as in 6.58
+	("-P4", [], ["-P4"], ["-P4"], []),
+	("-avP4", [], ["-avP4"], ["-avP4"], []),
+	("-vp4", [], ["-vp4"], ["-vp4"], []),
+	("-P6", [], ["-P6"], ["-P6"], []),
+	("-vp0", [], ["-vp0"], ["-vp0"], []),
+	("-P8", [], ["-P8"], ["-P8"], []),
+	("-p 2222 -P4", ["-p", "2222"], ["-P4"], ["-P", "2222", "-P4"], ["-p", "2222"]),
+	# 6.58 read it as port 4 on every route
+	("-p4", [], ["-p4"], ["-p4"], []),
+	# two digits or more are the port (6.58 gave -vp80 and -P2222 to rsync), and so is a port as the next word, as in 6.58
+	("-vp80", ["-vp80"], [], ["-vP80"], ["-p", "80"]),
+	("-P2222", ["-p2222"], [], ["-P2222"], ["-p", "2222"]),
+	("-p 4", ["-p", "4"], [], ["-P", "4"], ["-p", "4"]),
+], ids=["P4", "avP4", "vp4", "P6", "vp0", "P8", "port_and_P4", "p4", "vp80", "P2222", "p_spaced"])
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_a_single_digit_attached_to_p_or_P_is_rsync_s_on_every_route_of_a_copy(fake_host, monkeypatch, extraargs, ssh_words,
+		rsync_words, scp_words, copy_id_words, gather):
+	# no sshd listens on ports 1 to 9: read as port 4, -P4 fails a copy 6.58 made, and behind CentOS 7's default firewall (REJECT
+	# with icmp-host-prohibited: "No route to host") the working host is listed and later runs skip it with exit 0
 	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT, gather)
 
 	assert (ssh, rsync) == (ssh_words, rsync_words)
