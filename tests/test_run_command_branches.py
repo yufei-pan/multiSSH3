@@ -312,7 +312,12 @@ def test_scp_standing_in_after_rsync_s_ssh_failed_gets_the_port_of_a_bundle(fake
 	("-P 2223", ["-P", "2223"]),
 	# ssh's -p behind ssh's flags, which rsync's ssh gets as a bundle: scp read -vp 2222 as -v -p and 2222 as a source
 	("-vp 2222", ["-vP", "2222"]),
-], ids=["ssh_words", "attached", "P", "bundled_port"])
+	# the port attached behind ssh's flags, and scp's spelling of it attached: rsync's ssh gets them, so they are no word for
+	# rsync and scp stands in. 6.58 gave -vp2222 to rsync, and the copy ended with "Not trying scp"; so did -P2222 and -vP2222
+	("-vp2222", ["-vP2222"]),
+	("-P2222", ["-P2222"]),
+	("-vP2222", ["-vP2222"]),
+], ids=["ssh_words", "attached", "P", "bundled_port", "bundled_port_attached", "P_attached", "bundled_P_attached"])
 def test_scp_standing_in_for_rsync_gets_extraargs_as_plain_scp_does(fake_host, monkeypatch, extraargs, kept):
 	# -ea holds only words rsync gave its ssh: scp stands in, and gets them as plain --scp does, as in 6.56. Guards that the
 	# retry keeps every word as written: -P must stay scp's port, not become an ssh_config Tag
@@ -865,30 +870,59 @@ def test_ssh_s_port_attached_behind_its_flags_reaches_every_route_of_a_copy(fake
 ], ids=["E", "vE", "yi", "vyp"])
 @pytest.mark.parametrize("returncode, stderr", [(255, MISSED_CONNECT_UNSEEN), (12, RSYNC_MISSING_BASH)],
 	ids=["missed_connect", "no_rsync"])
-def test_scp_gets_ssh_s_words_without_e_and_y(fake_host, monkeypatch, extraargs, ssh_words, scp_words, returncode, stderr):
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_scp_gets_ssh_s_words_without_e_and_y(fake_host, monkeypatch, extraargs, ssh_words, scp_words, returncode, stderr, gather):
 	# scp has neither -E nor -y: 6.58 gave them to it, also with --scp, and it printed its usage text and copied nothing (exit 1).
 	# Without them scp's ssh's own lines reach mssh, so a host that never answers is listed. rsync's ssh still gets them
-	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, returncode, stderr)
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, returncode, stderr, gather)
 
 	assert (ssh, rsync) == (ssh_words, [])
+	assert scp == plain == scp_words
+
+
+@pytest.mark.parametrize("extraargs, rsync_words, scp_words", [
+	("-p 2222 -y", ["-y"], ["-P", "2222", "-y"]),
+	("-p 2222 -vy", ["-vy"], ["-P", "2222", "-vy"]),
+	("-p 2222 -E/tmp/ssh.log", ["-E/tmp/ssh.log"], ["-P", "2222", "-E/tmp/ssh.log"]),
+], ids=["y", "vy", "E_attached"])
+def test_a_lone_y_and_an_attached_e_are_rsync_s_and_reach_scp_as_written(fake_host, monkeypatch, extraargs, rsync_words, scp_words):
+	# as 6.58: a lone flag, a bundle with no value and an attached value are rsync's on a copy (docs/limitations.md), and scp,
+	# standing in or with --scp, gets them as written and refuses them (its usage text, exit 1). Only -E FILE and a -y in a word
+	# rsync's ssh gets are left out for scp (above)
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT)
+
+	assert (ssh, rsync) == (["-p", "2222"], rsync_words)
 	assert scp == plain == scp_words
 
 
 @pytest.mark.parametrize("extraargs, ssh_words, rsync_words, scp_words, copy_id_words", [
 	("-P 2222", ["-p", "2222"], [], ["-P", "2222"], ["-p", "2222"]),
 	("-vP 2222 --delete", ["-vp", "2222"], ["--delete"], ["-vP", "2222", "--delete"], ["-p", "2222"]),
+	# behind flags rsync has too: ssh's, as no word of -ea is one of rsync's sources
+	("-avP 2222", ["-avp", "2222"], [], ["-avP", "2222"], ["-p", "2222"]),
+	# the digits attached, alone or behind ssh's flags: 6.58 gave the word to rsync, which turned it down (3.1.2 and 3.5.0:
+	# unknown option), and ssh-copy-id no port
+	("-P2222", ["-p2222"], [], ["-P2222"], ["-p", "2222"]),
+	("-vP2222", ["-vp2222"], [], ["-vP2222"], ["-p", "2222"]),
+	("-yP2222", ["-yp2222"], [], ["-P2222"], ["-p", "2222"]),
 	# no port after it: rsync's --partial --progress, as in 6.58
 	("-P", [], ["-P"], ["-P"], []),
 	("-P --delete", [], ["-P", "--delete"], ["-P", "--delete"], []),
-	# no digits: OpenSSH 10.0's tag for rsync's ssh, as in 6.58
+	# no digits: OpenSSH 10.0's tag for rsync's ssh, as in 6.58, and rsync's own word where it is attached
 	("-P tag1", ["-P", "tag1"], [], ["-P", "tag1"], []),
-], ids=["P", "vP", "partial", "partial_delete", "tag"])
+	("-Ptag1", [], ["-Ptag1"], ["-Ptag1"], []),
+	# ssh's -p with a value that is no port: scp's -P too, where scp says it is a bad port as rsync's ssh does (6.58 gave scp
+	# -p tag1: keep file times, and tag1 as a source)
+	("-p tag1", ["-p", "tag1"], [], ["-P", "tag1"], ["-p", "tag1"]),
+], ids=["P", "vP", "avP", "P_attached", "vP_attached", "yP_attached", "partial", "partial_delete", "tag", "tag_attached",
+	"p_tag"])
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_scp_s_port_in_extraargs_is_the_port_on_every_route_of_a_copy(fake_host, monkeypatch, extraargs, ssh_words, rsync_words,
-		scp_words, copy_id_words):
+		scp_words, copy_id_words, gather):
 	# 6.58 gave -P 2222 to rsync's ssh, which read it otherwise (OpenSSH 7.4: a host named 2222; 10.0: port 22): scp copied only
 	# after that ssh failed, and where scp's connect missed once, a working host was listed (measured on both). ssh-copy-id got
 	# no port
-	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT)
+	ssh, rsync, scp, plain = _copy_routes(fake_host, monkeypatch, extraargs, 255, MISSED_CONNECT, gather)
 
 	assert (ssh, rsync) == (ssh_words, rsync_words)
 	assert scp == plain == scp_words

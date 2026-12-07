@@ -3387,8 +3387,9 @@ def _ssh_options_read(words):
 	the word is surely ssh's on a copy by rsync (_ssh_options_in): an option with its value as the next word, but -B and -e (rsync
 	has them, taking a value), -oName=value, -pPORT, or -4 and -6 alone. rsync takes ssh's other attached values as flags of its
 	own (-Jhost, -lroot, -iKEY), and ssh's lone flags as its own (-C, -n, -v: docs/limitations.md). -P DIGITS, scp's spelling
-	of the port, is ssh's -p DIGITS here (-vP 2222 too), the port on every route: OpenSSH 7.4's ssh took 2222 for the host's
-	name, and 10.0's for a tag.
+	of the port, is ssh's -p DIGITS here, the digits attached or the next word (-P2222, -vP 2222 too), the port on every route
+	of a copy: ssh reads no port in it (OpenSSH 7.4 takes -P for a flag, and a 2222 after it for the host's name; 10.0 takes
+	the digits for a tag).
 	'''
 	index = 0
 	while index < len(words):
@@ -3400,8 +3401,8 @@ def _ssh_options_read(words):
 			continue
 		flags, letter, value = read
 		after = str(words[index]) if index < len(words) else None
-		if letter == 'P' and not value and after is not None and after.isdigit():
-			word, letter = '-' + flags + 'p', 'p'
+		if letter == 'P' and (value.isdigit() if value else after is not None and after.isdigit()):
+			word, letter = '-' + flags + 'p' + value, 'p'
 		if letter and not value and after is not None and not after.startswith('-'):
 			index += 1
 			yield [word, after], flags, letter, after, letter in _SSH_OPTIONS_FOR_RSYNC
@@ -3487,7 +3488,8 @@ def _scp_extra_args(words):
 	'''
 	-ea's words for scp (--scp, or standing in for rsync): the words a copy by rsync gives its ssh (_ssh_options_read) in scp's
 	spelling, every other word as written. ssh's -p is scp's -P (scp's -p keeps file times: -vp2222 as -vP2222), and -E FILE and
-	-y are left out: scp has neither, and refused the copy.
+	a -y in such a word (-yi KEY) are left out: scp has neither, and refused the copy. A lone -y, a bundle with no value (-vy) and
+	an attached -E/path are rsync's on a copy, so scp gets them as written, and refuses them.
 	'''
 	out = []
 	for item, flags, letter, _, copy in _ssh_options_read(words):

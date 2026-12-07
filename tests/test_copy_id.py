@@ -102,7 +102,15 @@ def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 	# as 6.58 took them: alone, attached, and after a bundle of rsync's (-P has no value there: ssh's values never start with -)
 	("-Jadmin@jump -p2222", "-o ProxyJump=admin@jump -p 2222"),
 	("-avzP -p 2222 --delete", "-p 2222"),
-], ids=["vp", "4p", "vp_attached", "vo", "vo_attached", "vJ", "attached", "rsync_bundle"])
+	# scp's spelling of the port, its digits attached, alone or behind ssh's flags: 6.58 gave no port, and the key copy went to
+	# port 22
+	("-P2222", "-p 2222"),
+	("-vP2222", "-p 2222"),
+	# a value is never a word that starts with -: 6.58 gave ssh-copy-id -p --delete, and read -o -p 2222 as -o -p, losing the port
+	("-p --delete", ""),
+	("-o -p 2222", "-p 2222"),
+], ids=["vp", "4p", "vp_attached", "vo", "vo_attached", "vJ", "attached", "rsync_bundle", "P_attached", "vP_attached",
+	"dash_value", "dash_value_port"])
 def test_copy_id_takes_ssh_s_p_j_and_o_behind_its_flags(monkeypatch, tmp_path, extraargs, taken):
 	# 6.58 left them out behind ssh's flags: ssh-copy-id went to port 22, or straight to the host, and failed (with -vp 2222:
 	# exit 1, the key not installed)
@@ -110,7 +118,8 @@ def test_copy_id_takes_ssh_s_p_j_and_o_behind_its_flags(monkeypatch, tmp_path, e
 
 	_run(hosts="mock-a", commands=["true"], copy_id=True, password="pw", extraargs=extraargs)
 
-	assert _copy_id_lines(argvs) == ["/bin/sshpass -e /bin/ssh-copy-id {} {} {} mock-a".format(HOST_KEY_OPTIONS, taken, TIMEOUT_OPTIONS)]
+	words = " ".join(part for part in (HOST_KEY_OPTIONS, taken, TIMEOUT_OPTIONS) if part)
+	assert _copy_id_lines(argvs) == ["/bin/sshpass -e /bin/ssh-copy-id {} mock-a".format(words)]
 
 
 def test_copy_id_without_password_asks_on_the_terminal_with_the_same_options(monkeypatch, tmp_path):
