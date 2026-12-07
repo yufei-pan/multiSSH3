@@ -265,7 +265,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: on a copy by rsync, a flag of ssh's with no value in `-ea`, alone or bundled (`-Cv`) (or in
   `DEFAULT_EXTRA_ARGS`, which copies get too), other than `-4` and `-6` each written alone, goes to rsync, which reads it as its own, as in every version: `-C` is rsync's `--cvs-exclude` (the
   copy leaves out `*.o`, `*.so`, `core`, `*.bak`, `.git/` and the rest of CVS's list, with exit 0), `-n` its `--dry-run`
-  (nothing is copied, with exit 0). Where rsync's run shows that rsync is not on the host, such a word also keeps scp from
+  (nothing is copied, with exit 0). So does an option of ssh's with its value attached (`-ladmin`, `-Jhost`, `-iKEY`), other
+  than `-oName=value` and `-pPORT`: `-ladmin` is rsync's `-l -a -d -m -i -n`, a dry run (nothing is copied, with exit 0), and
+  `-lroot` copies as the session's own user; written `-l admin` or `-o User=admin`, it reaches rsync's ssh. Where rsync's run
+  shows that rsync is not on the host, such a word also keeps scp from
   standing in. Where it does not (rsync could not run for another reason, or its ssh failed), scp still stands in and reads such a
   word as its own (`-C` as compression, `-q` and `-v` for its ssh) or refuses it (`-n`), as in 6.57 ([the deferral
   below](#where-rsync-is-on-the-host-but-could-not-run-or-its-ssh-failed-scp-gets-every-word-of--ea)). A copy by
@@ -282,6 +285,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: 2026-12-05, chief's decision C449
 - Widened: 2026-12-05, chief's decision C464: scp's `-l`, `-S` and OpenSSH 7.4's missing `-J`
 - Widened: 2026-12-06, chief's decision C508: ssh's flags bundled without a value (`-Cv`), as in every version
+- Widened: 2026-12-06, chief's decision C514: ssh's options with their value attached, other than `-oName=value` and `-pPORT`
+  (`-ladmin`), as in every version
 
 ### Where rsync is on the host but could not run, or its ssh failed, scp gets every word of `-ea`
 - Kind: deferred (6.60)
