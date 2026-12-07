@@ -261,7 +261,7 @@ BANNER_TIMEOUT = b"Connection timed out during banner exchange\r\n" + RSYNC_CLOS
 RSYNC_255_AFTER_BANNER = BANNER_TIMEOUT + b"rsync error: unexplained error (code 255) at io.c(226) [sender=3.1.2]\n"
 RSYNC_12_AFTER_BANNER = BANNER_TIMEOUT + b"rsync error: error in rsync protocol data stream (code 12) at io.c(232) [sender=3.5.0]\n"
 # rsync 3.5.0 and 3.1.2 given an attached relative key after mssh's --rsh (-ea -ikey.pem), as measured: code 14, or 12 in about 1
-# run in 60, where rsync ends before it reaps the child that could not exec (20 of 1200, push and gather, on each)
+# run in 60 (20 of 1200 runs, push and gather, the two versions together), the "Failed to exec" line there every time
 RSYNC_EXEC_FAILED_14 = (b"rsync: [sender] Failed to exec y.pem: No such file or directory (2)\n"
 	b"rsync error: error in IPC code (code 14) at pipe.c(85) [sender=3.5.0]\n" + RSYNC_CLOSED +
 	b"rsync error: error in IPC code (code 14) at io.c(285) [sender=3.5.0]\n")
@@ -326,9 +326,20 @@ CONNECTION_FAILED = [
 	(255, RSYNC_255_AFTER_BANNER, "Rsync connection failed!"),
 	(12, RSYNC_12_AFTER_BANNER, "Rsync could not start on the host!"),
 ]
+# the host's own line that it failed to execute rsync there, relayed by ssh, and rsync's 12 (as measured: fish as the login shell
+# with an rsync it cannot exec, 400 of 400 runs; util-linux's setsid in a forced command): rsync could not start there, and the
+# line is not rsync's own "Failed to exec"
+RSYNC_12_AT_THE_HOST = RSYNC_CLOSED + b"rsync error: error in rsync protocol data stream (code 12) at io.c(285) [sender=3.5.0]\n"
+HOST_FAILED_TO_EXECUTE = [
+	(12, b"exec: Failed to execute process '/home/u/bin/rsync': The file specified the interpreter '/nonexistent/interp', which is "
+		b"not an executable command.\n" + RSYNC_12_AT_THE_HOST, "Rsync could not start on the host!"),
+	(12, b"setsid: failed to execute /home/u/nope: No such file or directory\n" + RSYNC_12_AT_THE_HOST,
+		"Rsync could not start on the host!"),
+]
 
 
-@pytest.mark.parametrize("returncode, stderr, reason", CONNECTION_FAILED, ids=["ssh_failed_255", "never_started_12"])
+@pytest.mark.parametrize("returncode, stderr, reason", CONNECTION_FAILED + HOST_FAILED_TO_EXECUTE,
+	ids=["ssh_failed_255", "never_started_12", "fish_failed_to_execute_12", "setsid_failed_to_execute_12"])
 @pytest.mark.parametrize("extraargs, for_rsync", WORDS_FOR_RSYNC, ids=WORDS_FOR_RSYNC_IDS)
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_rsync_runs_once_more_after_a_failed_connection_where_extraargs_has_words_for_rsync(fake_host, monkeypatch, returncode,

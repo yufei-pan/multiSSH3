@@ -3268,7 +3268,7 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	language, or a "not found" in words _RSYNC_MISSING_MARKERS knows: csh and tcsh exit 1, which rsync
 	reports as 12, and tcsh's in another language reads as could not start, below), an rsync here or
 	there turned down mssh's options (1 or 2, e.g. an rsync older than 3.1), or read -ea's words as its
-	-e and could not exec that program ("Failed to exec": counted as turned down), ssh failed (rsync exits
+	-e and could not exec that program (rsync's own "Failed to exec" line: counted as turned down), ssh failed (rsync exits
 	255, also for a session lost midway: scp then copies everything again, as in 6.56), or the host
 	never answered rsync ("0 bytes received so far": rsync's own words, which are not translated,
 	unlike the shell's). That includes rsync's ssh not reaching the host where its connect line ended
@@ -3293,10 +3293,12 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 		return _RSYNC_MISSING_REASON
 	if returncode in (1, 2) and any(marker in text for marker in _RSYNC_OPTION_MARKERS):
 		return _RSYNC_TURNED_DOWN_REASON
-	# rsync's own words for the remote shell it could not exec, before any connection: 14, or 12 where rsync ended before it
-	# reaped that child (about 1 run in 60, 3.1.2 and 3.5.0 alike, measured). mssh gives it that shell (--rsh), so -ea's words
-	# replaced it as rsync's -e (-ikey.pem reads -i -k -e y.pem): rsync took them otherwise than ssh would
-	if returncode in (12, 14) and 'failed to exec' in text:
+	# rsync's own line for the remote shell it could not exec, before any connection ("rsync: Failed to exec y.pem: ...", 3.5.0
+	# "rsync: [sender] Failed to exec ..."): code 14, or 12 in about 1 run in 60 (3.1.2 and 3.5.0 alike, measured; the line is
+	# there every time). mssh gives it that shell (--rsh), so -ea's words replaced it as rsync's -e (-ikey.pem reads -i -k -e
+	# y.pem): rsync took them otherwise than ssh would. Only rsync's own line: a host's shell or wrapper that failed to execute
+	# rsync there (fish's "exec: Failed to execute process", util-linux's "setsid: failed to execute") means it could not start
+	if returncode in (12, 14) and any(line.startswith('rsync: ') and 'failed to exec ' in line for line in text.splitlines()):
 		return _RSYNC_TURNED_DOWN_REASON
 	if returncode == 255:
 		return _RSYNC_CONNECTION_REASONS[0]
@@ -8418,7 +8420,8 @@ def _stop_at_ea_wanting_a_value(args):
 	--ipmi, without mssh's -o (DEFAULT_SSH_CONNECT_TIMEOUT and DEFAULT_SSH_SERVER_ALIVE_INTERVAL 0: ssh takes the "--", and -vi
 	runs), nor where no command runs (--store_config_file, --generate_config_file or --add_control_master_config without a
 	command). A typed -ea, also one repeating DEFAULT_EXTRA_ARGS, gets argparse's message with -ea's hint; without one, the
-	message names DEFAULT_EXTRA_ARGS, and its config file where mssh has one (a library caller may set the value).
+	message names DEFAULT_EXTRA_ARGS, and its config file while the value is still that file's (a library caller who sets it
+	gets no file name).
 	'''
 	if (args.file or args.file_sync or args.copy_id or args.ipmi or not _ssh_timeout_options()
 			or (not args.commands and (args.store_config_file or args.generate_config_file or args.add_control_master_config))):
