@@ -190,19 +190,22 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   unreachable list unless `-t` stopped it first, so each run waits it out, as in 6.55. A file copy to such a host with `LogLevel`
   `QUIET` or `FATAL`, in `-ea` or in your ssh config, or with `-qi KEY` in `-ea` (ssh's `-q` behind its flags with an option and
   its value, which rsync's ssh gets and scp reads as its own; a lone `-q` is rsync's), waits out the connect timeout twice,
-  rsync's and then scp's, on every run:
+  rsync's and then scp's (rsync's again beside a word for rsync), on every run:
   every copy to a host that does not answer waits twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
   and with these settings a host that does not answer at connect prints nothing, so it is never listed unless `-t` stopped it
   first. With `-yi KEY` or `-E FILE`, rsync's ssh logs to syslog or to FILE, and scp stands in without them: its ssh's line
-  lists the host, after two waits, as for any copy. A copy by `--scp` leaves them out too, and lists the host after one wait. Under
+  lists the host, after two waits, as for any copy. Beside a word for rsync in `-ea`, rsync runs again in scp's place, with
+  them, and the host is never listed ([the entry
+  below](#with-a-word-for-rsync-in--ea-a-copy-whose-connection-failed-is-not-tried-with-scp)). A copy by `--scp` leaves them
+  out too, and lists the host after one wait. Under
   `FATAL`, OpenSSH 7.4 still prints the banner timeout of a host that takes the connection and never sends its banner, which is
   listed. A key copy with no command (`--copy_id` alone) never puts a down host on the list, so each such run
   waits it out; a copy followed by a command does list it where mssh sees that command's ssh lines.
 - Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
   file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
   command's own ssh never puts its host on the list. Reading ssh's lines from the stream they share with the command's, as before
-  6.55, could list a host for the command's own lines, the worse error. A copy whose rsync's ssh could not connect tries scp
-  ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)), and mssh does not read
+  6.55, could list a host for the command's own lines, the worse error. A copy whose rsync's ssh could not connect tries scp, or
+  rsync once more beside a word for rsync ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)), and mssh does not read
   ssh-copy-id's lines, which mix its ssh's with its own.
 - Revisit when: someone runs with those options and minds the wait.
 - Approved: 2026-12-05, the user's answer: "2. kl" (the option: known limitation).
@@ -212,6 +215,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Narrowed: 2026-12-06, 6.59, for a copy with `-E FILE` or `-yi KEY` (a `-y` in a word rsync's ssh gets): scp standing in gets
   neither, so that copy's host is listed. Not for a lone `-y` or `-vy`, nor `-E` with its file attached: those are rsync's, and
   scp gets them as written and refuses them, as in 6.58.
+- Widened: 2026-12-06, 6.60, the user's answer "(A) rsync word decides (Recommended)": a copy with `-E FILE` or `-yi KEY` beside
+  a word for rsync in `-ea`, where rsync runs again in scp's place, with them.
 
 ### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
 - Kind: known limitation
@@ -304,10 +309,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - a host without rsync that misses one connect: rsync's second run shows no rsync there, and the copy fails with `Not trying
     scp: -ea has options for rsync (-q) ...`, where 6.58 and 6.59 copied by scp on that run (and failed on the next, which
     reached the host at once);
-  - by the code, not run: a host whose side ends rsync twice without a word and still takes scp (a restricted login shell such
-    as scponly, or a "not found" mssh does not know from a shell that does not exit 127) fails where they copied by scp;
-  - with `-E FILE` or `-yi KEY` beside such a word, a host that never answers is waited out twice on every run, where 6.59 waited
-    once (scp refused the word at once); mssh sees none of ssh's lines, so it is never listed, in 6.59 or now.
+  - a host whose side ends rsync twice without a word and still takes scp (a restricted login shell such as scponly, measured
+    with a forced command that runs only scp and sftp; or a "not found" mssh does not know from a shell that does not exit 127)
+    fails where they copied by scp (with a lone `-q`; scp refused `--delete` there too);
+  - with `-E FILE` or `-yi KEY` beside such a word, mssh sees none of ssh's lines: a host that never answers is waited out twice
+    on every run and never listed. 6.58 waited once (its scp refused `-E FILE` and `-y`); 6.59 waited once where scp refused
+    the word (`--delete`), and where scp took it (`-C`) waited twice and listed the host.
   Without a word for rsync, scp stands in after any of these failures, as in 6.59.
 - Why: a word for rsync means the operator wants rsync's own result, which scp cannot give: it refuses `--delete` and `-n` (its
   usage text, exit 1), reads `-C` as compression (copying what `--cvs-exclude` leaves out) and rsync's `-T DIR` as one more
