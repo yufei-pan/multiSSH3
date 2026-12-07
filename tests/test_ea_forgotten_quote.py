@@ -2,7 +2,7 @@
 A command line whose -ea words end in an option of ssh's still wanting its value: the quotes were forgotten
 (-ea -vp 2222 web1 uptime, meant -ea '-vp 2222'). mssh runs ssh with -ea's words, then its own -o options:
 ssh would take that -o for the value and fail on every host, so mssh stops first (argparse's exit 2, with
--ea's hint where -ea is given, or else naming DEFAULT_EXTRA_ARGS and its config file), before
+-ea's hint where -ea is given, or else naming DEFAULT_EXTRA_ARGS, and its config file where mssh has one), before
 anything is asked, written, echoed, recorded or run. Decided from the parsed line: on a
 copy the words are rsync's or scp's (rsync's -avP, -vi), and every other line reads as in 6.59.
 '''
@@ -162,6 +162,27 @@ def test_default_extra_args_set_by_a_library_caller_are_named_without_a_file(run
 	assert (code, ran, recorded) == (2, None, False), err
 	assert "DEFAULT_EXTRA_ARGS: ssh's -i takes a value, and '-vi' ends without one" in err
 	assert 'config file' not in err and 'argument -ea/--extraargs' not in err
+
+
+LIBRARY_CALLER = '''
+import sys
+sys.path.insert(0, sys.argv[1])
+import multiSSH3
+multiSSH3.DEFAULT_EXTRA_ARGS = '-vi'
+multiSSH3.main(sys.argv[2:])
+'''
+
+
+def test_a_library_caller_s_value_over_a_config_file_s_is_named_without_the_file(tmp_path):
+	# the file holds -p 2222 and is not where -vi came from
+	(tmp_path / '.multiSSH3.config.json').write_text(json.dumps({'DEFAULT_EXTRA_ARGS': '-p 2222'}))
+	history = tmp_path / 'history'
+	result = subprocess.run([sys.executable, '-c', LIBRARY_CALLER, str(MULTISSH3_PY.parent), '-hf', str(history), 'web1',
+		'uptime'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30,
+		env=dict(os.environ, HOME=str(tmp_path)))
+	assert result.returncode == 2, result.stderr
+	assert "DEFAULT_EXTRA_ARGS: ssh's -i takes a value, and '-vi' ends without one" in result.stderr
+	assert 'config file' not in result.stderr and not history.exists()
 
 
 # a typed -ea is named as -ea, also where it repeats the config's value

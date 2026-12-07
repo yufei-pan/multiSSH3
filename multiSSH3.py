@@ -8412,7 +8412,7 @@ def _stop_at_ea_wanting_a_value(args):
 	--ipmi, without mssh's -o (DEFAULT_SSH_CONNECT_TIMEOUT and DEFAULT_SSH_SERVER_ALIVE_INTERVAL 0: ssh takes the "--", and -vi
 	runs), nor where no command runs (--store_config_file, --generate_config_file or --add_control_master_config without a
 	command). A typed -ea, also one repeating DEFAULT_EXTRA_ARGS, gets argparse's message with -ea's hint; without one, the
-	message names DEFAULT_EXTRA_ARGS and the config file it came from, where mssh knows one (a library caller may set it).
+	message names DEFAULT_EXTRA_ARGS, and its config file where mssh has one (a library caller may set the value).
 	'''
 	if (args.file or args.file_sync or args.copy_id or args.ipmi or not _ssh_timeout_options()
 			or (not args.commands and (args.store_config_file or args.generate_config_file or args.add_control_master_config))):
@@ -8425,8 +8425,9 @@ def _stop_at_ea_wanting_a_value(args):
 	parser = get_parser()
 	if _extraargs_given:
 		parser.error("argument -ea/--extraargs: " + problem)
-	# no -ea given: the value to fix is DEFAULT_EXTRA_ARGS (a config file's, or a library caller's), where -ea's hint does not fit
-	where = __config_file_of.get('DEFAULT_EXTRA_ARGS')
+	# no -ea given: the value to fix is DEFAULT_EXTRA_ARGS (a config file's, or a library caller's), where -ea's hint does not fit;
+	# its file only while it holds the file's value (a library caller may have replaced it)
+	where = __config_file_of.get('DEFAULT_EXTRA_ARGS') if __configs_from_file.get('DEFAULT_EXTRA_ARGS') == DEFAULT_EXTRA_ARGS else None
 	argparse.ArgumentParser.error(parser, 'DEFAULT_EXTRA_ARGS{}: {}\nGive DEFAULT_EXTRA_ARGS the options for ssh, rsync and scp: '
 		'"DEFAULT_EXTRA_ARGS": "-p 2222"'.format(' in config file {!r}'.format(where) if where else '', problem))
 

@@ -293,8 +293,9 @@ def test_rsync_that_is_on_the_host_is_retried_with_scp_where_extraargs_allows(fa
 
 
 # the 6.60 rule's words for rsync: a long option of rsync's, ssh's lone flags rsync reads as its own, and rsync's -T DIR beside
-# ssh's words. An ssh value attached to its option is a word for rsync too: rsync's client turns -i/tmp/key down (3.1.2 and
-# 3.5.0), and scp stands in (above); -ikey.pem it reads as -i -k -e y.pem and cannot start (below)
+# ssh's words. An ssh value attached to its option is a word for rsync too, but -oName=value and -pPORT, which go to rsync's
+# ssh: rsync's client turns -i/tmp/key down (3.1.2 and 3.5.0), and scp stands in (above); -ikey.pem it reads as -i -k -e y.pem
+# and cannot start (below)
 WORDS_FOR_RSYNC = [
 	("-o ConnectTimeout=3 --delete", "--delete"),
 	("-o ConnectTimeout=3 -C", "-C"),
