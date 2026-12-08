@@ -385,7 +385,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     `mssh web1 ls -hSECRET` gives `unrecognized arguments: -hSECRET`. Both are 6.64 changes: 6.63 gave `- hunter2` (on older
     Pythons `ignored explicit argument ' hunter2'`) and `-ECRET`.
   - The warnings before Enter do not mark a word mssh stops at (Enter gives exit 2) while it is the last word of the line
-    (`mssh web1 cmd -q=j`; `mssh web1 ls -la`, not on Python 3.6), nor one before the remote command
+    (`mssh web1 cmd -q=j`, which 6.63 ran as `-q -j` on Python 3.6 to 3.10, 3.11.8 and 3.12.2: its stop is a 6.64 change;
+    `mssh web1 ls -la`, not on Python 3.6), nor one before the remote command
     (`mssh -la web1 uptime`, not on Python 3.6).
 - Why: each is a decision of its own about what mssh does, apart from 6.64's one reading of the words, which changes them only
   where named above. Pythons before 3.11 are kept only so that mssh still runs there, and an issue that shows only there needs
