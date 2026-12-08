@@ -98,11 +98,11 @@ def test_a_word_read_two_ways_still_stops_mssh(capsys):
 
 
 # mssh's short flags written together up to a letter that names no option: newer argparse takes the flags and leaves
-# the rest over as a word of its own ('- y'), which 3.12.8+ stops at; 3.6 to 3.10 and 3.11.2 stop at the word itself.
-# Some 3.11 and 3.12 patch levels (3.11.18 and 3.12.3 measured) read that rest again until 6.62 ("read again" below),
-# as a command word or an option of mssh's, and the line ran
+# the rest over as a word of its own ('- y'), which 3.12.8+ and 3.13.1+ stop at; 3.6 to 3.10 and 3.11.2 stop at the
+# word itself. Some 3.11 to 3.13 patch levels (3.11.18, 3.12.3 and 3.13.0 measured) read that rest again until 6.62
+# ("read again" below), as a command word or an option of mssh's, and the line ran
 LEFT_OVER = [
-	# (argv, the words 3.12.8+ names, the rest 3.6 to 3.10 and 3.11.2 name)
+	# (argv, the words 3.12.8+ and 3.13.1+ name, the rest 3.6 to 3.10 and 3.11.2 name)
 	(['web1', 'uname', '-x y'], '- y', ' y'),  # read again: -x, and the command "uname '- y'"
 	(['web1', 'grep', '-w root', '/etc/passwd'], '- root', ' root'),
 	(['web1', '-j web2', 'uname'], '- web2', ' web2'),

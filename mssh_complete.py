@@ -459,7 +459,7 @@ def _read_attached(spec, string, attached, end, with_sign):
 		if option is None:
 			# older Pythons stop at once; newer ones first act on the flags read so far (help, version), then
 			# stop at the rest ("-q x" leaves "- x"), since mssh 6.62 also on those that read it again (some 3.11
-			# and 3.12 patch levels: _MsshArgumentParser)
+			# to 3.13 patch levels: _MsshArgumentParser)
 			if any(item[0].dest in ('help', 'version') for item in readings):
 				return 'unsure', []
 			return 'error', []

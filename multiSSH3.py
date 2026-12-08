@@ -8094,19 +8094,20 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	--username. allow_abbrev=False is no fix: before Python 3.12 it keeps single-dash abbreviations
 	("-c" still means -ci), and on 3.6 and 3.7 it also stops "-qj" from meaning "-q -j" (bpo-26967).
 	Short flags written together up to a letter that names no option ('-x y', '-ano') stop the line on
-	every Python, as on 3.12.8+ (_parse_known_args).
+	every Python, as on 3.12.8+ and 3.13.1+ (_parse_known_args).
 	'''
 	def _parse_known_args(self, arg_strings, namespace, *intermixed):
 		# argparse of newer Pythons takes the flags of such a word and leaves the rest over as a word it makes ("- y",
-		# "-no"); older ones (3.6 to 3.10, 3.11.2) stop at the word itself. 3.12.8+ stops at the word made (unrecognized
-		# arguments), but some 3.11 and 3.12 patch levels (3.11.18 and 3.12.3 measured) read it again in the second pass of
-		# parse_intermixed_args, as a command word or as an option of mssh's ("-no", --no_output; "-ci", --copy_id), and the
-		# line could run. So a word left over that argparse was not given stops the line here with 3.12.8+'s message. Told
-		# apart by identity: the word argparse makes is a new string, which may equal a word given ("- y").
+		# "-no"); older ones (3.6 to 3.10, 3.11.2) stop at the word itself. Where parse_intermixed_args reads in one pass
+		# (3.12.8+, 3.13.1+: gh-125355) it stops at the word made (unrecognized arguments); where it still reads in two
+		# (3.11.18, 3.12.3 and 3.13.0 measured) the second pass reads it again, as a command word or as an option of mssh's
+		# ("-no", --no_output; "-ci", --copy_id), and the line could run. So a word left over that argparse was not given
+		# stops the line here with the one pass's message. Told apart by identity: the word argparse makes is a new string,
+		# which may equal a word given ("- y").
 		namespace, extras = super(_MsshArgumentParser, self)._parse_known_args(arg_strings, namespace, *intermixed)
 		given = set(map(id, arg_strings))
 		if any(id(word) not in given for word in extras):
-			# the words 3.12.8+ names, in the line's order: those it made, and the unknown options (not the positionals)
+			# the words the one pass names, in the line's order: those it made, and the unknown options (not the positionals)
 			self.error('unrecognized arguments: {}'.format(' '.join(
 				word for word in extras if id(word) not in given or self._parse_optional(word) is not None)))
 		return namespace, extras
