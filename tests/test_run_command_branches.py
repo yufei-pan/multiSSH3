@@ -444,6 +444,126 @@ def test_rsync_does_not_run_again_where_extraargs_has_only_ssh_s_words(fake_host
 	assert host.returncode == 0 and host.scp is True and host.unreachable is False
 
 
+# rsync turning down its options, before its ssh connects where it is rsync's own client: an ssh value attached to its option
+# (3.1.2 and 3.5.0 alike), read as its -e (-ikey.pem: -i -k -e y.pem, which it cannot exec), or an rsync older than mssh's options
+# (macOS's 2.6.9), beside ssh's words only or a word for rsync
+TURNED_DOWN = [
+	(1, b"rsync: -i/tmp/key: unknown option\nrsync error: syntax or usage error (code 1) at main.c(1886) [client=3.5.0]\n",
+		"-o ConnectTimeout=3 -p 2222 -i/tmp/key"),
+	(14, RSYNC_EXEC_FAILED_14, "-p 2222 -ikey.pem"),
+	(1, b"rsync: --info=name: unknown option\nrsync error: syntax or usage error (code 1) at main.c(1337) [client=2.6.9]\n",
+		"-p 2222"),
+	(1, b"rsync: --info=name: unknown option\nrsync error: syntax or usage error (code 1) at main.c(1337) [client=2.6.9]\n",
+		"-p 2222 -q"),
+]
+TURNED_DOWN_IDS = ["attached_key", "attached_key_e", "old_rsync", "old_rsync_q"]
+# scp whose ssh could not reach the host, as measured (OpenSSH 7.4's legacy scp exits 1, and says "lost connection" after a push
+# but nothing of its own after a gather; 10.0's SFTP scp exits 255 with "scp: Connection closed"): its line lists the host
+SCP_UNREACHABLE = [
+	(1, b"Connection timed out during banner exchange\r\nlost connection\n"),
+	(1, b"Connection timed out during banner exchange\r\n"),
+	(255, b"Connection timed out during banner exchange\r\nConnection to mock-a port 2222 timed out\r\nscp: Connection closed\n"),
+	(1, b"ssh: connect to host mock-a port 2222: Connection timed out\r\nlost connection\n"),
+	(255, b"ssh: connect to host mock-a port 2222: No route to host\r\nscp: Connection closed\n"),
+	# through a ProxyJump whose jump host could not reach the host (OpenSSH 7.4's lines)
+	(1, b"channel 0: open failed: connect failed: No route to host\r\nstdio forwarding failed\r\n"
+		b"ssh_exchange_identification: Connection closed by remote host\r\nlost connection\n"),
+]
+SCP_UNREACHABLE_IDS = ["banner_7.4_push", "banner_7.4_gather", "banner_10.0", "timed_out_7.4", "no_route_10.0", "jump_7.4"]
+# scp whose ssh reached the host or said nothing (-q, LogLevel QUIET): its line does not list the host, and scp does not run again
+SCP_NOT_UNREACHABLE = [
+	(255, b"ssh: connect to host mock-a port 2222: Connection refused\r\nscp: Connection closed\n"),
+	(1, b"ssh: Could not resolve hostname mock-a: Name or service not known\r\nlost connection\n"),
+	(1, b"Permission denied (publickey).\r\nlost connection\n"),
+	(1, b"scp: /dest/: No such file or directory\n"),
+	(1, b"lost connection\n"),
+]
+SCP_NOT_UNREACHABLE_IDS = ["refused_10.0", "unresolved_7.4", "login_7.4", "no_destination", "ssh_quiet_7.4"]
+
+
+@pytest.mark.parametrize("returncode, stderr", SCP_UNREACHABLE, ids=SCP_UNREACHABLE_IDS)
+@pytest.mark.parametrize("rsync_code, rsync_stderr, extraargs", TURNED_DOWN, ids=TURNED_DOWN_IDS)
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_scp_standing_in_after_rsync_turned_down_its_options_runs_once_more_where_its_ssh_could_not_reach_the_host(fake_host,
+		monkeypatch, returncode, stderr, rsync_code, rsync_stderr, extraargs, gather):
+	# 6.61: rsync never reached the host, so scp's try was its first connect. A working host that missed it is copied by scp's
+	# second try and not listed, as on the copy's other routes (chief's decision C463); 6.58 to 6.60 listed it, and the next run
+	# skipped it with exit 0 and nothing copied
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=rsync_stderr, returncode=rsync_code),
+		FakeProc(stderr=stderr, returncode=returncode), FakeProc()], ["/src/a"], extraargs=extraargs, gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp", "scp"] and calls[1] == calls[2]
+	assert "Rsync turned down its options! Trying SCP connection..." in host.output
+	assert "SCP connection failed! Trying SCP connection again..." in host.output
+	assert host.returncode == 0 and host.scp is True and host.unreachable is False
+	assert host.stderr == []
+
+
+@pytest.mark.parametrize("first, second, listed", [
+	(SCP_UNREACHABLE[0], SCP_UNREACHABLE[0], True),
+	(SCP_UNREACHABLE[1], SCP_UNREACHABLE[1], True),
+	(SCP_UNREACHABLE[2], SCP_UNREACHABLE[2], True),
+	(SCP_UNREACHABLE[3], SCP_UNREACHABLE[5], True),
+	(SCP_UNREACHABLE[3], SCP_NOT_UNREACHABLE[0], False),
+	(SCP_UNREACHABLE[0], SCP_NOT_UNREACHABLE[3], False),
+], ids=["banner_banner_7.4_push", "banner_banner_7.4_gather", "banner_banner_10.0", "timed_out_jump", "timed_out_refused",
+	"banner_no_destination"])
+@pytest.mark.parametrize("rsync_code, rsync_stderr, extraargs", TURNED_DOWN[:2], ids=TURNED_DOWN_IDS[:2])
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_scp_s_second_try_after_rsync_turned_down_its_options_is_the_host_s_result(fake_host, monkeypatch, first, second,
+		listed, rsync_code, rsync_stderr, extraargs, gather):
+	# no third try. A host that never answers waits out the connect timeout twice and is listed by the second try's line, as on
+	# the copy's other routes (docs/limitations.md); one that answered the second try (refused it, or scp's own error) is not
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=rsync_stderr, returncode=rsync_code),
+		FakeProc(stderr=first[1], returncode=first[0]), FakeProc(stderr=second[1], returncode=second[0]), FakeProc()], ["/src/a"],
+		extraargs=extraargs, gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp", "scp"]
+	assert "SCP connection failed! Trying SCP connection again..." in host.output
+	assert host.returncode == second[0] and host.unreachable is listed
+	assert host.stderr == second[1].decode().replace("\r\n", "\n").splitlines()
+
+
+@pytest.mark.parametrize("results, extraargs, scp, programs, listed", [
+	# scp standing in after rsync's ssh failed (no word for rsync in -ea): the host's second connect, as in 6.60
+	([(255, b"ssh: connect to host mock-a port 22: Connection timed out\r\n" + RSYNC_CLOSED), SCP_UNREACHABLE[0]],
+		"-p 2222", False, ["rsync", "scp"], True),
+	# scp standing in after rsync showed it is not on the host: rsync reached the host
+	([(12, RSYNC_MISSING_BASH), SCP_UNREACHABLE[2]], "-p 2222", False, ["rsync", "scp"], True),
+	# --scp: the operator's pick, one connect, as a command's ssh has
+	([SCP_UNREACHABLE[0]], "-p 2222", True, ["scp"], True),
+	([SCP_UNREACHABLE[2]], "-p 2222", True, ["scp"], True),
+] + [
+	# scp standing in after rsync turned down its options, whose ssh reached the host or said nothing (-q, LogLevel QUIET), as in
+	# 6.60: a host that never answers with -q waits once on every run, never listed
+	([TURNED_DOWN[0][:2], failure], TURNED_DOWN[0][2], False, ["rsync", "scp"], False) for failure in SCP_NOT_UNREACHABLE
+], ids=["after_ssh_failed", "after_rsync_missing", "scp_typed_7.4", "scp_typed_10.0"] + ["turned_down_" + name
+	for name in SCP_NOT_UNREACHABLE_IDS])
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_scp_runs_once_where_rsync_or_its_own_ssh_reached_the_host_or_the_operator_picked_it(fake_host, monkeypatch, results,
+		extraargs, scp, programs, listed, gather):
+	# every route but scp standing in after rsync turned down its options, whose ssh could not reach the host, reads as in 6.60
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode)
+		for returncode, stderr in results] + [FakeProc()], ["/src/a"], extraargs=extraargs, scp=scp, gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == programs
+	assert not any("Trying SCP connection again" in line for line in host.output)
+	assert host.returncode == results[-1][0] and host.unreachable is listed
+
+
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_scp_standing_in_after_rsync_turned_down_its_options_ending_124_runs_once(fake_host, monkeypatch, gather):
+	# scp's try ends with 124, the code mssh gives a try -t stopped, after ssh's banner timeout line: 124 is not a code of scp's
+	# own failure, so no second try. The FakeProc gives the 124; the -t path that sets it is not run here
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=TURNED_DOWN[0][1], returncode=TURNED_DOWN[0][0]),
+		FakeProc(stderr=SCP_UNREACHABLE[0][1], returncode=124), FakeProc()], ["/src/a"], extraargs=TURNED_DOWN[0][2],
+		gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp"]
+	assert not any("Trying SCP connection again" in line for line in host.output)
+	assert host.returncode == 124
+
+
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_scp_standing_in_after_rsync_s_ssh_failed_gets_the_port_of_a_bundle(fake_host, monkeypatch, gather):
 	# -ea '-vp 2222': rsync's ssh gets the bundle, and scp the same port as its own -P. Read as scp's -v -p, 2222 was a source:
