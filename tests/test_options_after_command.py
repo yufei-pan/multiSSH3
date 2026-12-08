@@ -19,8 +19,8 @@ def note(argv):
 
 @pytest.mark.parametrize('argv, expected', [
 	(['all', 'df', '-h'],
-		"Note: mssh read -h after the remote command's first word as its own option (--help: mssh prints its help and runs "
-		"nothing). If it was meant for the remote command, quote the command."),
+		"Note: mssh read -h after the remote command's first word as its own option (--help: mssh runs nothing). If it was "
+		"meant for the remote command, quote the command."),
 	# changes which hosts run
 	(['all', 'uname', '-a'],
 		"Note: mssh read -a after the remote command's first word as its own option (--no_skip_unreachable). If it was meant "

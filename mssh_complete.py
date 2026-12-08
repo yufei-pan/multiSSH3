@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.27'
+version = '0.28'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -399,8 +399,8 @@ def read_option_word(text, spec):
 		tuple: (verdict, readings). verdict: 'positional'; 'options' (readings: (OptionSpec, the value
 			attached or None, where the option's name ends in the word) in order); 'unknown' (no such
 			option: mssh stops with an error, on Python 3.6 it passes the word on to the commands);
-			'error' (mssh stops with an error: ambiguous, a flag given a value, short flags other than
-			help and version up to a letter that names no option); 'unsure' (Pythons read it differently)
+			'error' (mssh stops with an error: ambiguous, a flag given a value, short flags up to a
+			letter that names no option); 'unsure' (Pythons read it differently)
 	'''
 	strings = spec.by_string
 	if len(text) < 2 or text[0] != '-':
@@ -457,11 +457,10 @@ def _read_attached(spec, string, attached, end, with_sign):
 		string = '-' + attached[0]
 		option = strings.get(string)
 		if option is None:
-			# older Pythons stop at once; newer ones first act on the flags read so far (help, version), then
-			# stop at the rest ("-q x" leaves "- x"); since 6.62 mssh stops there also on the patch levels that
-			# read the rest again (some of 3.11 to 3.13: _MsshArgumentParser)
-			if any(item[0].dest in ('help', 'version') for item in readings):
-				return 'unsure', []
+			# older Pythons stop at once; newer ones first act on the flags read so far, then stop at the rest
+			# ("-q x" leaves "- x"); mssh stops there on every Python, since 6.62 also on the patch levels that read
+			# the rest again (some of 3.11 to 3.13) and since 6.63 also where help or version comes first, which the
+			# newer ones print (-hl): _MsshArgumentParser
 			return 'error', []
 		end += 1
 		attached = attached[1:] or None
