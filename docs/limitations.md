@@ -325,7 +325,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - `-E` to a log file ssh cannot open beside such a word fails a working host's copy (ssh's `Couldn't open logfile ...`,
     exit 1) that 6.59 made by scp, which gets no `-E`;
   - a relative key attached to `-i` whose letters are all rsync's flags (`-ihpc`, rsync's `-i -h -p -c`) runs rsync without
-    the key, so the copy fails where 6.59 copied by scp; with a space, `-i hpc`, it copies.
+    the key, so a host that needs that key fails where 6.59 copied by scp; with a space, `-i hpc`, it copies.
   Without a word for rsync, scp stands in after any of these failures, as in 6.59.
 - Why: a word for rsync means the operator wants rsync's own result, which scp cannot give: it refuses `--delete` and `-n` (its
   usage text, exit 1), reads `-C` as compression (copying what `--cvs-exclude` leaves out) and rsync's `-T DIR` as one more
@@ -336,7 +336,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Widened: 2026-12-07, chief's decision C565: the second case (a host that ends each rsync run but still takes scp) also covers
   an rsync on the host that cannot run
 - Widened: 2026-12-07, the user's answer "Known limitation (Recommended)": your own `-E FILE` or `-yi KEY` beside a word for
-  rsync, a host that never answers or stops answering midway, waited out on every run and never listed, and an `-E` log
+  rsync, a host that never answers (waited out twice on every run, never listed) or stops answering midway (never listed), and an `-E` log
   file ssh cannot open; and a
   relative key attached to `-i` whose letters are all rsync's flags (`-ihpc`)
 
