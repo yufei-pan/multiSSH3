@@ -161,8 +161,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### A file copy to a host that does not answer waits out the connect timeout twice
 - Kind: known limitation
 - What the operator sees: a file copy to a host that does not answer waits out ssh's connect timeout (30 s by default) twice,
-  rsync's ssh and then scp's (rsync's again where `-ea` holds a word for rsync; scp's again where rsync turned down its options
-  before its ssh connected, as it does an attached `-i/path`), on the run that lists the host; later runs skip it. A host that is
+  rsync's ssh and then scp's (rsync's again where `-ea` holds a word for rsync; scp's again where rsync turned down its options,
+  as it does an attached `-i/path`), on the run that lists the host; later runs skip it. A host that is
   not listed is waited out twice on every run: a down name whose IPv6 address has no route from here (`-ea -4` lists it, as [the dual-stack
   entry](#a-dual-stack-host-that-is-down-is-waited-out-on-every-run) says), and one where mssh sees none of ssh's lines ([the
   entry below](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). Under a `-t`
@@ -184,8 +184,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   or with `-q` said nothing, and the host was never listed.
 - Widened: 6.61, proposed by its build (the plan of the 6.61 deferral, for C463's reason), not yet approved: after rsync turned
   down its options, scp runs once more where its ssh's line says it could not reach the host, and waits out the connect timeout
-  a second time, where 6.60 waited once. A host that line does not list there (ssh's lines hidden, `Network is unreachable`)
-  is waited out once on every run, as in 6.60.
+  a second time, where 6.60 waited once. A host that line does not list there (ssh's lines hidden; a dual-stack name whose
+  IPv6 address has no route, waited out on its IPv4 address) is waited out once on every run, as in 6.60.
 
 ### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
 - Kind: known limitation

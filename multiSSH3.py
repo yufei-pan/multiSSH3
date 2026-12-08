@@ -4600,7 +4600,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		retry_limit = 7 + len(DEFAULT_IPMI_DEFINITIONS)
 	scp_like_rsync = False
 	rsync_again = False
-	# scp standing in after rsync turned down its options (rsync's own client does so before its ssh connects: an attached key):
+	# scp standing in after rsync turned down its options (an attached key, refused before rsync's ssh connects; or an rsync, here or on the host, too old for them):
 	# scp's try is then the host's first connect, and it may run once more (below)
 	scp_again = False
 	rsync_xattrs = True
