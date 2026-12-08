@@ -8099,9 +8099,10 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	'''
 	def _parse_known_args(self, arg_strings, namespace, *intermixed):
 		# argparse of newer Pythons takes the flags of such a word and leaves the rest over as a word it makes ("- y",
-		# "-no"); older ones (3.6 to 3.10, 3.11.2) stop at the word itself. Where parse_intermixed_args reads in one pass
-		# (3.12.8+, 3.13.1+: gh-125355) it stops at the word made (unrecognized arguments); where it still reads in two
-		# (3.11.18, 3.12.3 and 3.13.0 measured) the second pass reads it again, as a command word or as an option of mssh's
+		# "-no"); older ones (3.6 to 3.10, 3.11.2, 3.11.8 and 3.12.2 measured) stop at the word itself. Where
+		# parse_intermixed_args reads in one pass (3.12.8+, 3.13.1+: gh-125355) it stops at the word made (unrecognized
+		# arguments); where it still reads in two (3.11.18, 3.12.3 and 3.13.0 measured) the second pass reads it again,
+		# as a command word or as an option of mssh's
 		# ("-no", --no_output; "-ci", --copy_id), and the line could run. So a word left over that argparse was not given
 		# stops the line here with the one pass's message. Told apart by identity: the word argparse makes is a new string,
 		# which may equal a word given ("- y").
