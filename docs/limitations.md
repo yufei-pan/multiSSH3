@@ -370,6 +370,26 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator reports a forgotten quote that mssh did not stop at.
 - Approved: chief's decision, 2026-12-07 (C551; the same cause as C449, C464, C508 and C514, nothing worse than 6.59)
 
+### Flag words read as in 6.63 (deferred to 6.65)
+- Kind: deferred (6.65)
+- What the operator sees: on these lines mssh answers as 6.63 did.
+  - On Python 3.6, a word that starts none of mssh's options is a command word, with a warning (`Unknown arguments, treating
+    all as commands`), where Python 3.7 and later stop with exit 2: `mssh --user root web1 uptime` runs `web1 uptime --user` on
+    the host `root`, `mssh web1 ls -la -h` shows the help with exit 0, and `mssh --config_file -5 web1 ls` runs `ls -5`.
+  - After `-ea` or `-ia`, a word that abbreviates mssh's password option (`-ia --ipmi_pass=SECRET`, `-ea --pass=SECRET`) is
+    passed on as their value, to ipmitool or ssh, while the warnings before Enter say mssh stops there.
+  - The error names a word typed with a space whole: `mssh web1 grep '-w hunter2' f` gives `unrecognized arguments: -w hunter2`.
+  - The warnings before Enter do not mark a word mssh stops at while it is the last word of the line (`mssh web1 cmd -q=j`,
+    `ls -la`: Enter gives exit 2), nor one before the remote command (`mssh -la web1 uptime`).
+- Why: each is a decision of its own about what mssh does, apart from 6.64's one reading of the words, which changes none of
+  them.
+- Revisit when: 6.65.
+- Plan (6.65): Python 3.6 stops at such a word as 3.7 and later do (one answer on every Python), measured against what runs on
+  3.6 today; one reading of an abbreviated password option after `-ea` or `-ia` in mssh and in the warnings, deciding whether
+  it stops; whether the error's name ends at the first space too; whether the warnings mark the last word and the words before
+  the remote command.
+- Noted: 2026-12-08.
+
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
 - What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in
