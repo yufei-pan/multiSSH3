@@ -97,6 +97,55 @@ def test_a_word_read_two_ways_still_stops_mssh(capsys):
 	assert 'ambiguous option: -pr' in err
 
 
+# mssh's short flags written together up to a letter that names no option: newer argparse takes the flags and leaves
+# the rest over as a word of its own ('- y'), which 3.12.8+ and 3.13.1+ stop at; 3.6 to 3.10 and 3.11.2 stop at the
+# word itself. Some 3.11 to 3.13 patch levels (3.11.18, 3.12.3 and 3.13.0 measured) read that rest again until 6.62
+# ("read again" below), as a command word or an option of mssh's, and the line ran
+LEFT_OVER = [
+	# (argv, the words 3.12.8+ and 3.13.1+ name, the rest 3.6 to 3.10 and 3.11.2 name)
+	(['web1', 'uname', '-x y'], '- y', ' y'),  # read again: -x, and the command "uname '- y'"
+	(['web1', 'grep', '-w root', '/etc/passwd'], '- root', ' root'),
+	(['web1', '-j web2', 'uname'], '- web2', ' web2'),
+	(['web1', 'tar', '-C /opt', 'xf', 'a.tar'], '- /opt', ' /opt'),
+	(['-x y', 'web1', 'uname'], '- y', ' y'),  # read again: the hosts '- y'
+	(['web1', 'netstat', '-ano'], '-no', 'no'),  # read again: -a and --no_output
+	(['web1', 'ls', '-xci'], '-ci', 'ci'),  # read again: --copy_id, and ssh-copy-id ran (a word after it stopped the line)
+	(['web1', 'uname', '-x y', '--bogus'], '- y --bogus', ' y'),  # with an unknown option, in the line's order
+	(['web1', '--bogus', 'uname', '-x y'], '--bogus - y', ' y'),
+	(['web1', 'echo', '- y', '-x y'], '- y', ' y'),  # a word given that equals the one made
+	(['-u', '- y', 'web1', 'uname', '-x y'], '- y', ' y'),
+]
+
+
+@pytest.mark.parametrize('argv, left, rest', LEFT_OVER)
+def test_short_flags_up_to_a_letter_that_names_no_option_stop_mssh(argv, left, rest, capsys):
+	args, err = _process(argv, capsys)
+	assert args is None
+	assert 'error: unrecognized arguments: {}\n'.format(left) in err or 'ignored explicit argument {!r}\n'.format(rest) in err
+	assert err.rstrip().endswith(multiSSH3.REMOTE_OPTIONS_HINT)
+
+
+def test_short_flags_up_to_a_letter_that_names_no_option_run_nothing(capsys):
+	with pytest.raises(SystemExit) as stop:
+		multiSSH3.main(['web1', 'uname', '-x y'])
+	assert stop.value.code == 2
+	out, err = capsys.readouterr()
+	assert out == ''
+	assert '\n> ' not in err and not err.startswith('> ')
+
+
+@pytest.mark.parametrize('argv, commands', [
+	# a word holding a space that names no option of mssh's is a command word, as on every Python
+	(['web1', 'grep', '-v foo', '/etc/hosts'], ['grep', '-v foo', '/etc/hosts']),
+	(['web1', 'find', '/', '-name *.log'], ['find', '/', '-name *.log']),
+	(['web1', 'echo', '- y'], ['echo', '- y']),
+	(['web1', 'uname -x y'], ['uname -x y']),
+])
+def test_a_word_holding_a_space_and_naming_no_option_is_a_command_word(argv, commands, capsys):
+	args, err = _process(argv, capsys)
+	assert (args.hosts, args.commands, err) == ('web1', commands, '')
+
+
 def test_help_says_how_to_pass_options_to_the_remote_command(capsys):
 	# mssh web1 df -h: -h is mssh's own help, so the help ends with how to quote the command
 	with pytest.raises(SystemExit) as stop:

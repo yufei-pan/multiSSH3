@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.61'
+version = '6.62'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-07'
@@ -8093,7 +8093,27 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	words too, where an abbreviation turned "bash -c" into -ci (ssh-copy-id) and "--user x" into
 	--username. allow_abbrev=False is no fix: before Python 3.12 it keeps single-dash abbreviations
 	("-c" still means -ci), and on 3.6 and 3.7 it also stops "-qj" from meaning "-q -j" (bpo-26967).
+	Short flags written together up to a letter that names no option ('-x y', '-ano') stop the line on
+	every Python, as on 3.12.8+ and 3.13.1+ (_parse_known_args), unless -h or -V comes before that
+	letter ('-hl'): 3.11.9+ and 3.12.3+ then show the help or the version first.
 	'''
+	def _parse_known_args(self, arg_strings, namespace, *intermixed):
+		# argparse of newer Pythons takes the flags of such a word and leaves the rest over as a word it makes ("- y",
+		# "-no"); older ones (3.6 to 3.10, 3.11.2, 3.11.8 and 3.12.2 measured) stop at the word itself. Where
+		# parse_intermixed_args reads in one pass (3.12.8+, 3.13.1+: gh-125355) it stops at the word made (unrecognized
+		# arguments); where it still reads in two (3.11.18, 3.12.3 and 3.13.0 measured) the second pass reads it again,
+		# as a command word or as an option of mssh's
+		# ("-no", --no_output; "-ci", --copy_id), and the line could run. So a word left over that argparse was not given
+		# stops the line here with the one pass's message. Told apart by identity: the word argparse makes is a new string,
+		# which may equal a word given ("- y").
+		namespace, extras = super(_MsshArgumentParser, self)._parse_known_args(arg_strings, namespace, *intermixed)
+		given = set(map(id, arg_strings))
+		if any(id(word) not in given for word in extras):
+			# the words the one pass names, in the line's order: those it made, and the unknown options (not the positionals)
+			self.error('unrecognized arguments: {}'.format(' '.join(
+				word for word in extras if id(word) not in given or self._parse_optional(word) is not None)))
+		return namespace, extras
+
 	def _get_option_tuples(self, option_string):
 		# argparse's readings of a word that is no option name, as (action, option string, ...):
 		# abbreviations alone do not count, and with a full-name reading argparse's answer stands
