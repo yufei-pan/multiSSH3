@@ -92,13 +92,14 @@ def test_a_forgotten_quote_stops_a_command(run, argv, letter, word):
 	_assert_stopped(run(*argv), letter, word)
 
 
-def test_the_note_printed_before_the_stop_names_only_the_words_to_quote(run):
+def test_the_note_printed_before_the_stop_names_only_the_option(run):
 	# the note on -u among the words mssh took for the command comes before the stop, which says to quote -ea's value. 6.60
-	# suggested mssh 2222 'web1 ls -u x', a line on a host named 2222; the note now repeats no word before the command
+	# suggested mssh 2222 'web1 ls -u x', a line on a host named 2222; the note now repeats no typed word but -u
 	result = run('-ea', '-vp', '2222', 'web1', 'ls', '-u', 'x')
 	_assert_stopped(result, 'p', '-vp')
 	notes = [line for line in result[2].splitlines() if line.startswith('Note: ')]
-	assert len(notes) == 1 and notes[0].endswith("quote the command: 'web1 ls -u x'"), result[2]
+	assert notes == ["Note: mssh read -u after the remote command's first word as its own option (--username). If it was meant "
+		"for the remote command, quote the command."], result[2]
 
 
 def test_a_config_file_stored_with_a_command_is_not_written(run, tmp_path):

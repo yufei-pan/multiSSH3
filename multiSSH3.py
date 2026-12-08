@@ -8270,20 +8270,10 @@ def _looks_like_option(word, actions):
 	'''
 	return word.startswith('-') and word != '-' and (' ' not in word or _option_word_actions(word, actions) is not None)
 
-def _names_a_secret(word, actions):
-	'''
-	Whether word is one of mssh's password options (-p, -ip, in any spelling: '-pSECRET', '--password=x', '-qp')
-	or -ia, which can carry ipmitool's -P: a note repeats no command words where one of them is.
-	'''
-	if word.startswith('-ip'):
-		return True
-	read = _option_word_actions(word, actions) if word.startswith('-') else None
-	return bool(read) and any(action.dest in ('password', 'ipmi_password', 'ipmi_args') for action in read[0])
-
 # characters the shell takes for itself: a word holding one (or a space) reached mssh from quotes
 _SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
-# flags that only change how mssh shows its output: at the end of a line, most likely mssh's own
-# (mssh web1 uptime -q), and taking one wrongly costs only the look of the output
+# flags that only change how mssh shows its output or whether it records the line in its history: at the
+# end of a line, most likely mssh's own (mssh web1 uptime -q), and taking one wrongly changes nothing that runs
 _DISPLAY_FLAGS = frozenset(('no_watch', 'json', 'greppable', 'no_output', 'error_only', 'success_hosts',
 	'single_window', 'return_zero', 'no_history', 'debug', 'force_truecolor'))
 
@@ -8297,9 +8287,8 @@ def _options_after_the_command_note(argv, parser=None):
 	The shell has removed the quotes, so `mssh web1 'uptime' -q` reads as `mssh web1 uptime -q`.
 	Nothing is noted where the line shows the option was meant for mssh: after a command word the
 	shell could not have given unquoted (one holding a space or a shell character), and for display
-	flags (_DISPLAY_FLAGS) at the end of the line. The note ends with the words to quote: the
-	command's, up to a "--" after it, as one shell word; none where one of them is a password option
-	of mssh's or -ia (_names_a_secret). No word before the command or after a "--" is repeated.
+	flags (_DISPLAY_FLAGS) at the end of the line. The note repeats no typed word but the option
+	words, without their values (_shown_option_word).
 	'''
 	parser = parser or get_parser()
 	actions = parser._option_string_actions
@@ -8312,7 +8301,6 @@ def _options_after_the_command_note(argv, parser=None):
 		word = words[index]
 		index += 1
 		if word == '--':
-			words = words[:index - 1]
 			break
 		if not _looks_like_option(word, actions):
 			positionals.append(index - 1)
@@ -8336,8 +8324,6 @@ def _options_after_the_command_note(argv, parser=None):
 		if takes_value or at <= last or not all(action.dest in _DISPLAY_FLAGS for action in readings)]
 	if not found:
 		return None
-	start = positionals[1]
-	command = words[start]
 	names = []
 	for _, readings in found:
 		for action in readings:
@@ -8349,14 +8335,9 @@ def _options_after_the_command_note(argv, parser=None):
 			if long_name not in names:
 				names.append(long_name)
 	several = len(found) > 1
-	text = "Note: mssh read {} after the command '{}' as its own option{} ({}). If {} meant for {}, quote the command".format(
-		', '.join(_shown_option_word(word, readings) for word, readings in found), command, 's' if several else '',
-		', '.join(names), 'they were' if several else 'it was', command)
-	# no words where a password option of mssh's is among the command's (also after a word holding a space,
-	# where no option is noted)
-	if any(_names_a_secret(word, actions) for word in words[start:]):
-		return text + '.'
-	return '{}: {}'.format(text, shlex.quote(' '.join(words[start:])))
+	return ("Note: mssh read {} after the remote command's first word as its own option{} ({}). If {} meant for the remote "
+		"command, quote the command.").format(', '.join(_shown_option_word(word, readings) for word, readings in found),
+		's' if several else '', ', '.join(names), 'they were' if several else 'it was')
 
 # the IPMI options: argparse dest -> IPMI definition key
 _IPMI_OPTIONS = (

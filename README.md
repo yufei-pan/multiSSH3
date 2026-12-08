@@ -975,10 +975,10 @@ So that a remote command's option is never taken silently:
 - mssh itself prints a note on stderr before it runs:
 
   ```
-  Note: mssh read -h after the command 'df' as its own option (--help: mssh prints its help and runs nothing). If it was meant for df, quote the command: 'df -h'
+  Note: mssh read -h after the remote command's first word as its own option (--help: mssh prints its help and runs nothing). If it was meant for the remote command, quote the command.
   ```
 
-  By then the shell has removed the quotes, so mssh cannot tell `mssh web1 'uptime' -q` from `mssh web1 uptime -q`. It says nothing where the line shows the option was meant for mssh: after a command word holding a space or a shell character (`|&;<>()$`, quotes, backslash), which only quotes could give it, as in `mssh gpu[01-16] 'tail -n 50 /var/log/slurmd.log' -q`; and for flags that only change how mssh shows the output (`-q`, `-j`, `-g`, `-Q`, `-R`, `-w`, `-B`, `-Z`, `-I`, `--debug`, `--force_truecolor`) after the command's last word. Options that take a value (`-t 30`), `-h`, `-V` and flags that change what runs (`-a`, `-ci`, `-M`, `-G`, ...) are noted. To give mssh options without a note, put them before the hosts: `mssh -q -t 30 web1 uptime`. The note repeats only the command's words (up to a `--` after it), and none where one of them is a password option of mssh's.
+  That is `mssh all df -h`, fixed as `mssh all 'df -h'`. The note names mssh's option words, without their values, and repeats nothing else typed. By then the shell has removed the quotes, so mssh cannot tell `mssh web1 'uptime' -q` from `mssh web1 uptime -q`. It says nothing where the line shows the option was meant for mssh: after a command word holding a space or a shell character (`|&;<>()$`, a backtick, quotes, backslash), which only quotes could give it, as in `mssh gpu[01-16] 'tail -n 50 /var/log/slurmd.log' -q`; and for flags that only change how mssh shows the output or whether it records the line (`-q`, `-j`, `-g`, `-Q`, `-R`, `-w`, `-B`, `-Z`, `-I`, `--debug`, `--force_truecolor`) after the command's last word. Options that take a value (`-t 30`), `-h`, `-V` and flags that change what runs (`-a`, `-ci`, `-M`, `-G`, ...) are noted. To give mssh options without a note, put them before the hosts: `mssh -q -t 30 web1 uptime`.
 
 Option names count in full only: `--user` is not `--username` and `-c` is not `-ci`, so `mssh web1 bash -c 'echo hi'` stops with an error instead of running `ssh-copy-id`. Short options can still be written together (`-qj` is `-q -j`, `-SCRIPT` is `-S -C -R -I -P -T`) and take their value attached (`-uroot`, `-t30`).
 
@@ -1403,7 +1403,7 @@ __DEBUG_MODE = False
 The glue is unchanged: nothing to install again. What you may notice:
 
 - Fix: a copy whose rsync turned down its options (an attached key, `-ea '-p 2222 -i/path/key'` or `-ikey.pem`, or an rsync here or on the host too old for them) runs scp once more where scp's ssh could not reach the host: a working host that missed one connect is copied, not listed as unreachable (where mssh sees ssh's own lines: [limitations](docs/limitations.md#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). A host that never answers is waited out twice, where 6.60 waited once ([limitations](docs/limitations.md#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)).
-- Fix: the note on mssh's options after an unquoted command names the words to quote (`quote the command: 'df -h'`) and no longer prints a line: 6.60's line left out the words before the hosts (`-ea '-o ConnectTimeout=5'`, `--config_file FILE`).
+- Fix: the note on mssh's options after an unquoted command names the options it took and no longer prints a line or the command's words, which could hold a password: 6.60's line also left out the words before the hosts (`-ea '-o ConnectTimeout=5'`, `--config_file FILE`).
 
 ## Upgrading to 6.60 from 6.59
 
