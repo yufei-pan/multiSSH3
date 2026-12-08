@@ -373,13 +373,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Flag words read as in 6.63 (deferred to 6.65)
 - Kind: deferred (6.65)
 - What the operator sees: on these lines mssh answers as 6.63 did, except where a 6.64 change is named.
-  - On Python 3.6, a word that starts none of mssh's options is a command word, with a warning (`Unknown arguments, treating
-    all as commands`) that prints it as typed, a value with it included, where Python 3.7 and later stop with exit 2:
-    `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root`, `mssh web1 ls --pass SECRET -a` prints
-    `['--pass', 'SECRET']` and runs `ls --pass SECRET`, and `mssh web1 ls -la -h` shows the help with exit 0. A 6.64 change:
-    `mssh --config_file -5 web1 ls` runs `ls -5`, where 6.63 took `-5` for the config file's name and ran `ls`.
+  - On Python 3.6, a word with no space that starts none of mssh's options is a command word, with a warning
+    (`Unknown arguments, treating all as commands`) that prints it as typed, a value with it included, where Python 3.7 and
+    later stop with exit 2: `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root`,
+    `mssh web1 ls --pass SECRET -a` prints `['--pass', 'SECRET']` and runs `ls --pass SECRET`, and `mssh web1 ls -la -h`
+    shows the help with exit 0. A 6.64 change: `mssh --config_file -5 web1 ls` runs `ls -5`, where 6.63 took `-5` for the
+    config file's name and ran `ls`.
   - After `-ea` or `-ia`, a word that abbreviates mssh's password option (`-ia --ipmi_pass=SECRET`, `-ea --pass=SECRET`) is
-    passed on as their value, to ipmitool or ssh, while the warnings before Enter say mssh stops there.
+    passed on as their value, to ipmitool or ssh, while the warnings before Enter say mssh stops there (not on Python 3.6).
   - The error names a word typed with a space whole: `mssh web1 grep '-w hunter2' f` gives `unrecognized arguments: -w hunter2`.
     It names whole, too, a word of mssh's flags up to a letter that names no option, a password glued to the flags included:
     `mssh web1 ls -hSECRET` gives `unrecognized arguments: -hSECRET`. Both are 6.64 changes: 6.63 gave `- hunter2` (on older

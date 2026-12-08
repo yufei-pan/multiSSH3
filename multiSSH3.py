@@ -8220,8 +8220,8 @@ def _parse_command_line(parser, argv = None):
 	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named without what
 	follows a "=", which may be a secret. argparse parses the words before it first, so an earlier -h or
 	-V, or an error in an earlier word, comes first. Python 3.6 has no parse_intermixed_args: there a
-	word that starts none of mssh's options becomes a command word, with a warning that prints it as
-	typed, a value with it included ("--pass=x", "--pass x").
+	word with no space that starts none of mssh's options becomes a command word, with a warning that
+	prints it in a Python list, a value with it included (['--pass=x']).
 	'''
 	argv = list(sys.argv[1:] if argv is None else argv)
 	after = None
