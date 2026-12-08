@@ -8270,6 +8270,16 @@ def _looks_like_option(word, actions):
 	'''
 	return word.startswith('-') and word != '-' and (' ' not in word or _option_word_actions(word, actions) is not None)
 
+def _names_a_secret(word, actions):
+	'''
+	Whether word is one of mssh's password options (-p, -ip, in any spelling: '-pSECRET', '--password=x', '-qp')
+	or -ia, which can carry ipmitool's -P: a note never shows the words around it.
+	'''
+	if word.startswith('-ip'):
+		return True
+	read = _option_word_actions(word, actions) if word.startswith('-') else None
+	return bool(read) and any(action.dest in ('password', 'ipmi_password', 'ipmi_args') for action in read[0])
+
 # characters the shell takes for itself: a word holding one (or a space) reached mssh from quotes
 _SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
 # flags that only change how mssh shows its output: at the end of a line, most likely mssh's own
@@ -8289,10 +8299,11 @@ def _options_after_the_command_note(argv, parser=None):
 	shell could not have given unquoted (one holding a space or a shell character), and for display
 	flags (_DISPLAY_FLAGS) at the end of the line. The note says what to type in case it was not:
 	the line as typed, each word quoted for the shell, with the command from its first word to the
-	end of the line (a "--" and the words after it too) as one word. A password is never repeated:
-	before the command, ssh's (-p) is shown as -p -, which asks for it, as the echo of a run shows
-	it; with an IPMI password before the command, ssh's there without a value argparse takes, or a
-	password among the command's words, no line is suggested.
+	end of the line as one word. A password is never repeated: before the command, ssh's (-p) is
+	shown as -p -, which asks for it, as the echo of a run shows it. No line is suggested with -ip or
+	-ia before the command, ssh's -p there without a value argparse takes, a password option or -ia
+	among the command's words (_names_a_secret), or a "--" after the command, whose words may hold
+	any program's secret.
 	'''
 	parser = parser or get_parser()
 	actions = parser._option_string_actions
@@ -8304,6 +8315,7 @@ def _options_after_the_command_note(argv, parser=None):
 	# the words shown), and whether a password there leaves no line to suggest
 	hidden = []
 	no_line = False
+	stopped = False
 	quoted = False
 	index = 0
 	while index < len(words):
@@ -8330,17 +8342,21 @@ def _options_after_the_command_note(argv, parser=None):
 		if len(positionals) >= 2:
 			if not quoted:
 				found.append((index, word, readings, takes_next or readings[-1].nargs != 0))
-		elif word.startswith('-ip') or any(action.dest == 'ipmi_password' for action in readings):
-			# argparse reads -ipVALUE as -i pVALUE and stops, but it was meant as the IPMI password (_takes_passed_on_value)
+		elif _names_a_secret(word, actions) and not any(action.dest == 'password' for action in readings):
+			# the IPMI password, or -ia, which can carry ipmitool's -P (argparse reads -ipVALUE as -i pVALUE and stops,
+			# but it was meant as the IPMI password: _takes_passed_on_value)
 			no_line = True
 		elif any(action.dest == 'password' for action in readings):
 			shown = _shown_option_word(word, readings)
-			if takes_next and index == at + 1:
-				# no value the parse takes (argparse stops): the next word may still be the password
+			if stopped or (takes_next and index == at + 1):
+				# no value the parse takes (argparse stops), or argparse stopped at the option before it
+				# (-ea -p 2222: -ea's value is missing): the next word may still be the password
 				no_line = True
 			elif ''.join(words[at:index])[len(shown):].lstrip('='):
 				# its value, in the next word or attached (-pVALUE, -p=VALUE); an empty one is no password and stays as typed
 				hidden.append((at, index, [shown, '-']))
+		# argparse stops at an option that needs a value and is followed by another option
+		stopped = takes_next and index == at + 1 and readings[-1].nargs != '?'
 	# a display flag is noted only among the command's words, not after the last of them
 	last = positionals[-1] if positionals else -1
 	found = [(word, readings) for at, word, readings, takes_value in found
@@ -8363,7 +8379,9 @@ def _options_after_the_command_note(argv, parser=None):
 	text = "Note: mssh read {} after the command '{}' as its own option{} ({}). If {} meant for {}, quote the command".format(
 		', '.join(_shown_option_word(word, readings) for word, readings in found), command, 's' if several else '',
 		', '.join(names), 'they were' if several else 'it was', command)
-	if no_line or any(action.dest in ('password', 'ipmi_password') for _, readings in found for action in readings):
+	# no line: the words after a "--" (not mssh's options, they may hold any program's secret), or a password
+	# option anywhere among the command's words (also after a word holding a space, where no option is noted)
+	if no_line or len(words) < len(argv) or any(_names_a_secret(word, actions) for word in words[start:]):
 		return text + '.'
 	before = []
 	at = 0
