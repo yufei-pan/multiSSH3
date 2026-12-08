@@ -418,7 +418,7 @@ def test_a_host_without_rsync_that_missed_one_connect_is_not_tried_with_scp_wher
 		monkeypatch, returncode, stderr, reason):
 	# rsync's second try reaches the host and shows no rsync there: scp does not stand in, as on a host without rsync reached at
 	# once (since 6.58). 6.59 tried scp after the missed connect, which copied with a lone -q, and failed the next run, which
-	# reached the host at once: one of the three rare copies 6.60 ends worse than 6.59 (docs/limitations.md)
+	# reached the host at once: one of the rare copies 6.60 ends worse than 6.59 (docs/limitations.md)
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode),
 		FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12)], ["/src/a"], extraargs="-o ConnectTimeout=3 -q")
 

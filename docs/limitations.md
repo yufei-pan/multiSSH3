@@ -309,18 +309,23 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: where `-ea` (or `DEFAULT_EXTRA_ARGS`) holds a word for rsync (`--delete`, `-C`, `-q`), a copy whose
   rsync's ssh failed or that could not start runs rsync once more with the same words, and a second failure is the host's
   result; 6.58 and 6.59 tried scp. An attached `-i~/.ssh/key` is not among them: rsync turns it down before it connects, and scp
-  stands in. Three rare copies end worse than in 6.58 and 6.59:
+  stands in. These rare copies end worse than in 6.59:
   - a host without rsync that misses one connect: rsync's second run shows no rsync there, and the copy fails with `Not trying
     scp: -ea has options for rsync (-q) ...`, where 6.58 and 6.59 copied by scp on that run (and failed on the next run);
   - a host that ends each rsync run but still takes scp: a restricted login shell (measured with a forced command that runs
     only scp and sftp), an rsync there that cannot run (a binary for another architecture, a script whose interpreter is
     missing: bash's "cannot execute binary file", fish's "Failed to execute process"; rsync exits 12; measured), and, by the
-    code, a "not found" mssh does not know from a shell that does not exit 127. With a lone `-q` the copy fails where they
-    copied by scp (scp refused `--delete` there too); leaving the words for rsync out for that host, or `--scp` where scp
-    takes them, copies there;
-  - with `-E FILE` or `-yi KEY` beside such a word, mssh sees none of ssh's lines: a host that never answers is waited out twice
-    on every run and never listed. 6.58 waited once (its scp refused `-E FILE` and `-y`); 6.59 waited once where scp refused
-    the word (`--delete`), and where scp took it (`-C`) waited twice and listed the host.
+    code, a "not found" mssh does not know from a shell that does not exit 127. With a lone `-q` the copy fails where 6.58
+    and 6.59 copied by scp (scp refused `--delete` there too); leaving the words for rsync out for that host, or `--scp`
+    where scp takes them, copies there;
+  - with your own `-E FILE` or `-yi KEY` beside such a word, mssh sees none of ssh's lines: a host that never answers, or
+    stops answering midway, is waited out twice on every run and never listed. 6.58 waited once (its scp refused `-E FILE`
+    and `-y`); 6.59 waited once where scp refused the word (`--delete`), and where scp took it (`-C`) waited twice and listed
+    the host;
+  - `-E` to a log file ssh cannot open beside such a word fails a working host's copy (ssh's `Couldn't open logfile ...`,
+    exit 1) that 6.59 made by scp, which gets no `-E`;
+  - a relative key attached to `-i` whose letters are all rsync's flags (`-ihpc`, rsync's `-i -h -p -c`) runs rsync without
+    the key, so the copy fails where 6.59 copied by scp; with a space, `-i hpc`, it copies.
   Without a word for rsync, scp stands in after any of these failures, as in 6.59.
 - Why: a word for rsync means the operator wants rsync's own result, which scp cannot give: it refuses `--delete` and `-n` (its
   usage text, exit 1), reads `-C` as compression (copying what `--cvs-exclude` leaves out) and rsync's `-T DIR` as one more
@@ -328,6 +333,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator with a word for rsync in `-ea` needs scp to stand in for one of these hosts.
 - Approved: 2026-12-06, the user's answer "(A) rsync word decides (Recommended)", whose question named these cases
 - Widened: 2026-12-07, chief's decision C565: an rsync on the host that cannot run (the same cause as this case)
+- Widened: 2026-12-07, the user's answer "Known limitation (Recommended)": your own `-E FILE` or `-yi KEY` beside a word for
+  rsync where 6.59 listed the host (`-C`), a host that stops answering midway, and an `-E` log file ssh cannot open; and a
+  relative key attached to `-i` whose letters are all rsync's flags (`-ihpc`)
 
 ### A forgotten quote in `-ea` that mssh does not stop at
 - Kind: known limitation, a widening of the approved entry "On a copy, a lone flag in `-ea` is rsync's"
