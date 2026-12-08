@@ -370,22 +370,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator reports a forgotten quote that mssh did not stop at.
 - Approved: chief's decision, 2026-12-07 (C551; the same cause as C449, C464, C508 and C514, nothing worse than 6.59)
 
-### A word with `-h` or `-V` before a letter that names no option shows the help without a note
-- Kind: deferred (6.63)
-- What the operator sees: after the command, a word of short flags where `-h` or `-V` comes before a letter that names no option
-  of mssh's (`mssh all ls -hl /data`, `-Vz`) prints mssh's help (or its version) and runs nothing, with exit 0 and no `Note:`
-  line, on Python 3.11.9, 3.12.3 and later (3.11.9, 3.11.18, 3.12.3, 3.12.15, 3.13 and 3.14 measured). `df -h` and `df -hT`,
-  every letter mssh's, get the `Note:` line. Older Pythons (3.6 to 3.10, 3.11.2, 3.11.8 and 3.12.2 measured) stop at such a word
-  with exit 2 (`argument -h/--help: ignored explicit argument 'l'`) and the hint to quote the command. The warnings before Enter
-  mark it on no Python. As in 6.61 and older.
-- Why: not fixed in 6.62, because what such a word should do is a design choice: whether the Pythons that show the help keep it
-  or stop at such a word, whether the older ones keep their stop, and what the `Note:` line and the warnings before Enter say.
-  6.62 fixes only the words argparse leaves over; for this word it is as 6.61, not worse.
-- Revisit when: 6.63.
-- Plan (6.63): one design makes those choices; where the help stays, the `Note:` line names `-h` or `-V` for such a word too, as
-  it does for `-hT`.
-- Noted: 2026-12-07.
-
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
 - What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in
