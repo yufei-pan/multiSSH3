@@ -8,6 +8,7 @@ copy the words are rsync's or scp's (rsync's -avP, -vi), and every other line re
 '''
 import json
 import os
+import shlex
 import subprocess
 import sys
 
@@ -90,6 +91,21 @@ def test_ssh_s_option_behind_its_flags_stops_a_command(run, letter):
 ])
 def test_a_forgotten_quote_stops_a_command(run, argv, letter, word):
 	_assert_stopped(run(*argv), letter, word)
+
+
+def test_the_note_printed_before_the_stop_suggests_a_line_that_stops_too(run):
+	# the note on -u among the command's words comes before the stop. 6.60 suggested mssh 2222 'web1 ls -u x', a line on a host
+	# named 2222; 6.61's keeps -ea's words, and given to mssh as suggested it stops with the hint to quote too, with no note
+	code, ran, err, recorded = run('-ea', '-vp', '2222', 'web1', 'ls', '-u', 'x')
+	assert (code, ran, recorded) == (2, None, False)
+	notes = [line for line in err.splitlines() if line.startswith('Note: ')]
+	assert len(notes) == 1 and ': mssh ' in notes[0], err
+	words = shlex.split(notes[0].split('quote the command: mssh ', 1)[1])
+	# the run fixture's own -hf FILE -ef /dev/null come first
+	assert words[4:] == ['-ea', '-vp', '2222', 'web1 ls -u x']
+	result = run(*words[4:])
+	_assert_stopped(result, 'p', '-vp')
+	assert 'Note: ' not in result[2]
 
 
 def test_a_config_file_stored_with_a_command_is_not_written(run, tmp_path):

@@ -5,6 +5,8 @@ unless the line shows the option was meant for mssh: the shell has removed the q
 command word holding a space or a shell character was quoted, and a display flag at the end of the line
 (mssh web1 uptime -q) is most likely mssh's.
 '''
+import shlex
+
 import pytest
 
 import multiSSH3
@@ -64,10 +66,87 @@ def test_nothing_is_noted_where_mssh_reads_no_option_of_the_command(argv):
 
 
 def test_a_value_starting_with_a_dash_is_the_option_s(argv=['-ea', '-o ConnectTimeout=5', 'web1', 'uname', '-a']):
-	# argparse takes a word holding a space as a value even when it starts with '-'
+	# argparse takes a word holding a space as a value even when it starts with '-'; the line keeps it (6.60 left -ea out)
 	assert note(argv) == ("Note: mssh read -a after the command 'uname' as its own option (--no_skip_unreachable). "
-		"If it was meant for uname, quote the command: mssh web1 'uname -a'")
+		"If it was meant for uname, quote the command: mssh -ea '-o ConnectTimeout=5' web1 'uname -a'")
 	assert note(['-ea', '-o ConnectTimeout=5', 'web1', 'uptime']) is None
+
+
+def suggested(argv):
+	'''The words of the line the note suggests, after "mssh", as the shell gives them to mssh.'''
+	text = note(argv)
+	assert text and ': mssh ' in text, text
+	return shlex.split(text.split('quote the command: mssh ', 1)[1])
+
+
+@pytest.mark.parametrize('argv, words', [
+	# mssh's own options before the hosts, and between the hosts and the command (6.60 left both out)
+	(['-q', '-t', '30', 'web1', 'uname', '-a'], ['-q', '-t', '30', 'web1', 'uname -a']),
+	(['-qt30', '--no_env', 'web1', 'uname', '-a'], ['-qt30', '--no_env', 'web1', 'uname -a']),
+	(['web1', '-u', 'root', 'journalctl', '-u', 'slurmd'], ['web1', '-u', 'root', 'journalctl -u slurmd']),
+	(['-ea', '-p 2222', 'gpu[01-16]', '-q', 'tail', '-f', '/var/log/x'], ['-ea', '-p 2222', 'gpu[01-16]', '-q', 'tail -f /var/log/x']),
+	# -ea's value quoted, given with '=', or a word of its own
+	(['-ea', '-o ConnectTimeout=5', 'web1', 'uname', '-a'], ['-ea', '-o ConnectTimeout=5', 'web1', 'uname -a']),
+	(['-ea=-p 2222 -o Compression=yes', 'web1', 'uname', '-a'], ['-ea=-p 2222 -o Compression=yes', 'web1', 'uname -a']),
+	(['-ea', "-o ProxyCommand='ssh -W %h:%p bastion'", 'web1', 'ps', '-aux'],
+		['-ea', "-o ProxyCommand='ssh -W %h:%p bastion'", 'web1', 'ps -aux']),
+	(['-ea', '-A', 'web1', 'uname', '-a'], ['-ea', '-A', 'web1', 'uname -a']),
+	# a config file, given with or without '='
+	(['--config_file', 'my.json', 'web1', 'uname', '-a'], ['--config_file', 'my.json', 'web1', 'uname -a']),
+	(['--config_file=~/my config.json', 'web1', 'uname', '-a'], ['--config_file=~/my config.json', 'web1', 'uname -a']),
+	# a "--": the words after it are the command's too (6.60 left them out of the line)
+	(['-q', 'web1', 'grep', '-r', '--', '-x', 'f'], ['-q', 'web1', 'grep -r -- -x f']),
+	(['web1', 'uname', '-a', '--', '-n'], ['web1', 'uname -a -- -n']),
+	# a "--" as -ea's value is a word before the hosts
+	(['-ea', '--', 'web1', 'uname', '-a'], ['-ea', '--', 'web1', 'uname -a']),
+], ids=['before_hosts', 'bundled', 'between', 'both', 'ea_quoted', 'ea_equals', 'ea_shell_quotes', 'ea_flag', 'config_file',
+	'config_file_equals', 'dashdash_after', 'dashdash_end', 'ea_dashdash'])
+def test_the_suggested_line_keeps_every_word_before_the_command(argv, words):
+	# pasted, the line gives mssh the same words, but the command's as one
+	assert suggested(argv) == words
+
+
+def test_with_the_quotes_forgotten_the_suggested_line_keeps_ea_s_words():
+	# -ea -vp 2222 web1: -vp is -ea's value, 2222 the hosts and web1 the command. 6.60 suggested mssh 2222 'web1 ls -u x', a line
+	# on a host named 2222; the line keeps -ea -vp and stops with the hint to quote (test_ea_forgotten_quote.py)
+	assert note(['-ea', '-vp', '2222', 'web1', 'ls', '-u', 'x']) == ("Note: mssh read -u after the command 'web1' as its own "
+		"option (--username). If it was meant for web1, quote the command: mssh -ea -vp 2222 'web1 ls -u x'")
+
+
+@pytest.mark.parametrize('argv, words', [
+	# ssh's password before the command is shown as -p -, which asks for it (as the echo of a run shows it)
+	(['-p', 'secret', 'web1', 'uname', '-a'], ['-p', '-', 'web1', 'uname -a']),
+	(['-psecret', 'web1', 'uname', '-a'], ['-p', '-', 'web1', 'uname -a']),
+	(['-p=secret', 'web1', 'uname', '-a'], ['-p', '-', 'web1', 'uname -a']),
+	(['--password', 'secret', 'web1', 'uname', '-a'], ['--password', '-', 'web1', 'uname -a']),
+	(['--password=secret', 'web1', 'uname', '-a'], ['--password', '-', 'web1', 'uname -a']),
+	(['-qpsecret', 'web1', 'uname', '-a'], ['-qp', '-', 'web1', 'uname -a']),
+	(['-ea', '-p 2222', '-p', 'secret', '-u', 'admin', 'web1', 'uname', '-a'],
+		['-ea', '-p 2222', '-p', '-', '-u', 'admin', 'web1', 'uname -a']),
+	(['web1', '-p', 'secret', 'uname', '-a'], ['web1', '-p', '-', 'uname -a']),
+	# one asked for already, and an empty one (no password), stay as typed
+	(['-p', '-', 'web1', 'uname', '-a'], ['-p', '-', 'web1', 'uname -a']),
+	(['-p', '', 'web1', 'uname', '-a'], ['-p', '', 'web1', 'uname -a']),
+], ids=['spaced', 'attached', 'equals', 'long', 'long_equals', 'bundled', 'among_others', 'between', 'asked', 'empty'])
+def test_a_password_before_the_command_is_shown_as_asked_for(argv, words):
+	assert 'secret' not in note(argv)
+	assert suggested(argv) == words
+
+
+@pytest.mark.parametrize('argv', [
+	['-ip', 'secret', '-M', 'node1', 'chassis', 'power', 'status', '-a'],
+	['-ip=secret', '-M', 'node1', 'chassis', 'power', 'status', '-a'],
+	['-ipsecret', '-M', 'node1', 'chassis', 'power', 'status', '-a'],
+	['--ipmi_password', 'secret', '-M', 'node1', 'chassis', 'power', 'status', '-a'],
+	['--ipmi_password=secret', '-M', 'node1', 'chassis', 'power', 'status', '-a'],
+	['-M', 'node1', '-ip', 'secret', 'chassis', 'power', 'status', '-a'],
+], ids=['spaced', 'equals', 'attached', 'long', 'long_equals', 'between'])
+def test_an_ipmi_password_before_the_command_leaves_no_line(argv):
+	# no line keeps it without repeating it (mssh never asks for it): the note says to quote the command, as for a password
+	# among the command's words
+	text = note(argv)
+	assert text.startswith("Note: mssh read -a after the command 'chassis'")
+	assert 'secret' not in text and text.endswith('quote the command.')
 
 
 def test_the_word_after_ea_is_its_value_not_an_option():

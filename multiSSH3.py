@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.60'
+version = '6.61'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-07'
@@ -3307,6 +3307,25 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 		return _RSYNC_CONNECTION_REASONS[1]
 	return None
 
+# why scp runs once more where it stood in after rsync turned down its options (_run_tries)
+_SCP_CONNECTION_REASON = 'SCP connection failed!'
+
+def _scp_connection_failed(host, line_starts=(0, 0, 0), returncode=...):
+	'''
+	Whether a failed scp's connection failed: the ssh it ran ended before scp's work was done, which scp says with its own line
+	(_COPY_TOOL_DROP_LINES: the legacy protocol's "lost connection", exit 1; the SFTP protocol's "scp: Connection closed", exit
+	255). Measured on OpenSSH 7.4 and 10.0 after a connect line, a banner timeout and a name that did not resolve; by the code, also
+	a login ssh could not make, a session lost midway, or no scp on the host. These are the failures rsync's 255 and its "0 bytes
+	received so far" stand for (_RSYNC_CONNECTION_REASONS), after which rsync runs once more where -ea holds a word for rsync.
+
+	line_starts and returncode as for _rsync_failure_scp_reason.
+	'''
+	if returncode is ...:
+		returncode = host.returncode
+	if returncode not in _SSH_FAILED_RETURN_CODES['scp']:
+		return False
+	return any(_COPY_TOOL_DROP_LINES['scp'].fullmatch(str(line).strip()) for line in host.stderr[line_starts[2]:])
+
 def _rsync_xattr_error(host, line_starts=(0, 0, 0)):
 	'''Return the failed attempt's first complaint about extended attributes, or None.'''
 	for line in host.stderr[line_starts[2]:]:
@@ -4574,7 +4593,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	Builds the command (_build_command), runs it (_execute_command) and retries on failure: the
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
 	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason), or rsync once more there
-	where -ea holds a word for rsync. A gather copies again,
+	where -ea holds a word for rsync; scp standing in after rsync turned down its options runs once more after its connection
+	failed (_scp_connection_failed). A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
 	of retry_limit. The host gets its return code once, when its last try ended: a host with one is
 	finished (mssh's wait, the TUI and a program polling host.returncode read it so).
@@ -4599,6 +4619,9 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		retry_limit = 7 + len(DEFAULT_IPMI_DEFINITIONS)
 	scp_like_rsync = False
 	rsync_again = False
+	# scp standing in after rsync turned down its options (rsync's own client does so before its ssh connects: an attached key):
+	# scp's try is then the host's first connect, and it may run once more (below)
+	scp_again = False
 	rsync_xattrs = True
 	# the IPMI command lines run on this host: one again (the ssh fallback every failed definition
 	# adds, or two definitions that end up the same) would only repeat a failed login
@@ -4695,6 +4718,20 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			rsync_xattrs = False
 			retry_limit -= 1
 			continue
+		# scp standing in after rsync turned down its options, whose connection failed (_scp_connection_failed), which may pass:
+		# scp runs once more, as rsync does where -ea holds a word for rsync, so a working host that missed one connect is copied
+		# and not listed (chief's decision C463). The second try's result is the host's, and its own lines give its verdict for
+		# the unreachable list: a host that never answers is listed after two waits, as on the copy's other routes
+		elif scp_again and useScp and returncode != 0 and _scp_connection_failed(host, attempt_line_starts, returncode):
+			scp_again = False
+			host.output.append(f'{_SCP_CONNECTION_REASON} Trying SCP connection again...')
+			if __DEBUG_MODE:
+				host.stderr.append(f'{_SCP_CONNECTION_REASON} Trying SCP connection again...')
+			else:
+				host.stdout = []
+				host.stderr = []
+			retry_limit -= 1
+			continue
 		# rsync could not run on the host, or its ssh failed: try scp, if it can copy what rsync would
 		# have. Not after a gather copied links again: the destination may hold links rsync made, which
 		# scp writes through
@@ -4707,7 +4744,8 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			# runs once more with the same words, so a working host that missed one connect is copied as asked and not listed;
 			# a second failure is the host's result. On a host without rsync scp does not stand in. After rsync turned down
 			# its options (an old rsync, an ssh value attached to its option that rsync reads as flags or as its -e) scp stands
-			# in with -ea as plain --scp gets it, as in 6.58. Without such a word scp stands in whatever the reason, as in 6.57
+			# in with -ea as plain --scp gets it, as in 6.58, and runs once more after its connection failed (above), since rsync
+			# may not have reached the host. Without such a word scp stands in whatever the reason, as in 6.57
 			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1]
 			if for_rsync and reason in _RSYNC_CONNECTION_REASONS and not rsync_again:
 				rsync_again = True
@@ -4734,6 +4772,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 				host.stderr = []
 			host.scp = True
 			scp_like_rsync = True
+			scp_again = reason == _RSYNC_TURNED_DOWN_REASON
 			retry_limit -= 1
 			continue
 		# rsync -l brought a gathered source back as the link it is on the host, which points into this
@@ -8240,9 +8279,13 @@ def _shown_option_word(word, readings):
 		return word[:1 + len(readings)]
 	return word
 
-def _looks_like_option(word):
-	'''Whether argparse takes word for an option, not a positional or a value: a word holding a space never is.'''
-	return word.startswith('-') and word != '-' and ' ' not in word
+def _looks_like_option(word, actions):
+	'''
+	Whether argparse takes word for an option, not a positional or a value: a word holding a space only where it names one of
+	mssh's options (actions, the parser's _option_string_actions) before '=' or with its value attached (-ea=-p 2222, -uroot me),
+	which argparse reads before it looks for the space.
+	'''
+	return word.startswith('-') and word != '-' and (' ' not in word or _option_word_actions(word, actions) is not None)
 
 # characters the shell takes for itself: a word holding one (or a space) reached mssh from quotes
 _SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
@@ -8256,18 +8299,28 @@ def _options_after_the_command_note(argv, parser=None):
 	A note for the words of argv mssh reads as its own options after the first word of the remote
 	command, or None. mssh reads its options anywhere on the line, so a remote command typed
 	unquoted loses them: `mssh all df -h` prints mssh's help, `mssh all uname -a` runs uname without
-	-a. Words after "--" are the command's. A password given there is never repeated.
+	-a. Words after "--" are the command's.
 
 	The shell has removed the quotes, so `mssh web1 'uptime' -q` reads as `mssh web1 uptime -q`.
 	Nothing is noted where the line shows the option was meant for mssh: after a command word the
 	shell could not have given unquoted (one holding a space or a shell character), and for display
-	flags (_DISPLAY_FLAGS) at the end of the line. The note says what to type in case it was not.
+	flags (_DISPLAY_FLAGS) at the end of the line. The note says what to type in case it was not:
+	the line as typed, each word quoted for the shell, with the command from its first word to the
+	end of the line (a "--" and the words after it too) as one word. A password is never repeated:
+	before the command, ssh's (-p) is shown as -p -, which asks for it, as the echo of a run shows
+	it; with an IPMI password before the command, or a password among the command's words, no line
+	is suggested.
 	'''
 	parser = parser or get_parser()
 	actions = parser._option_string_actions
-	words = list(argv)
+	argv = list(argv)
+	words = argv
 	positionals = []
 	found = []
+	# before the command: each ssh password option as the suggested line shows it, (its first word, the word after its value,
+	# the words shown), and whether an IPMI password is given
+	hidden = []
+	ipmi_password = False
 	quoted = False
 	index = 0
 	while index < len(words):
@@ -8276,7 +8329,7 @@ def _options_after_the_command_note(argv, parser=None):
 		if word == '--':
 			words = words[:index - 1]
 			break
-		if not _looks_like_option(word):
+		if not _looks_like_option(word, actions):
 			positionals.append(index - 1)
 			if len(positionals) >= 2 and _SHELL_CHARACTERS.intersection(word):
 				# a quoted command: the options after it are mssh's, as meant
@@ -8286,12 +8339,22 @@ def _options_after_the_command_note(argv, parser=None):
 		if read is None:
 			continue
 		readings, takes_next = read
+		at = index - 1
 		if takes_next and index < len(words) and ((word in _PASSED_ON_OPTIONS and _takes_passed_on_value(word, words[index], actions))
-				or not _looks_like_option(words[index])):
+				or not _looks_like_option(words[index], actions)):
 			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values)
 			index += 1
-		if len(positionals) >= 2 and not quoted:
-			found.append((index, word, readings, takes_next or readings[-1].nargs != 0))
+		if len(positionals) >= 2:
+			if not quoted:
+				found.append((index, word, readings, takes_next or readings[-1].nargs != 0))
+		elif word.startswith('-ip') or any(action.dest == 'ipmi_password' for action in readings):
+			# argparse reads -ipVALUE as -i pVALUE and stops, but it was meant as the IPMI password (_takes_passed_on_value)
+			ipmi_password = True
+		elif any(action.dest == 'password' for action in readings):
+			shown = _shown_option_word(word, readings)
+			# its value, in the next word or attached (-pVALUE, -p=VALUE); an empty one is no password and stays as typed
+			if ''.join(words[at:index])[len(shown):].lstrip('='):
+				hidden.append((at, index, [shown, '-']))
 	# a display flag is noted only among the command's words, not after the last of them
 	last = positionals[-1] if positionals else -1
 	found = [(word, readings) for at, word, readings, takes_value in found
@@ -8314,9 +8377,15 @@ def _options_after_the_command_note(argv, parser=None):
 	text = "Note: mssh read {} after the command '{}' as its own option{} ({}). If {} meant for {}, quote the command".format(
 		', '.join(_shown_option_word(word, readings) for word, readings in found), command, 's' if several else '',
 		', '.join(names), 'they were' if several else 'it was', command)
-	if any(action.dest in ('password', 'ipmi_password') for _, readings in found for action in readings):
+	if ipmi_password or any(action.dest in ('password', 'ipmi_password') for _, readings in found for action in readings):
 		return text + '.'
-	return '{}: mssh {} {}'.format(text, shlex.quote(words[positionals[0]]), shlex.quote(' '.join(words[start:])))
+	before = []
+	at = 0
+	for first, end, shown in hidden:
+		before += argv[at:first] + shown
+		at = end
+	before += argv[at:start]
+	return '{}: mssh {} {}'.format(text, ' '.join(shlex.quote(word) for word in before), shlex.quote(' '.join(argv[start:])))
 
 # the IPMI options: argparse dest -> IPMI definition key
 _IPMI_OPTIONS = (
