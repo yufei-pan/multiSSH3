@@ -8097,31 +8097,35 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	line on every Python before anything runs or prints (_parse_known_args).
 	'''
 	def _parse_known_args(self, arg_strings, namespace, *intermixed):
-		# -h and -V end mssh as soon as argparse acts on them. In a word of short flags up to a letter that names no option
-		# ('-hl', '-qVz', "'-h pat'"), newer Pythons (3.11.9, 3.12.3 and later measured) act on them first and print the help
-		# or the version with exit 0, and older ones stop at the word, as below. No check after the parse sees such a word,
-		# so it stops the line here, before argparse acts on any word, with the message of the words left over below. A word
-		# before it that argparse acts on as the help or the version ('-h', '--version', '-hq', '-hfx') ends the walk: on
-		# every Python that one comes first.
+		# -h and -V end mssh as soon as argparse acts on them, so the check after the parse below never sees a word of short
+		# flags up to a letter that names no option that holds them before that letter ('-hl', '-qVz', "'-h pat'") or comes
+		# before them on the line ('ls -al -h'): newer Pythons (3.11.9, 3.12.3 and later measured) take the flags and print
+		# the help or the version with exit 0, older ones stop at the word, as below. So where argparse would act on -h or
+		# -V, the first such word up to there stops the line here, before argparse acts on any word, with the message of the
+		# words left over below; with none, the word argparse acts on as the help or the version ('-h', '--version', '-hq',
+		# '-hfx') comes first, on every Python.
 		actions = self._option_string_actions
+		first = None
 		for word in arg_strings:
-			if word in actions and actions[word].dest in ('help', 'version'):
-				break
-			if word[:1] != '-' or word.partition('=')[0] in actions:
-				continue
-			rest, exits = word[1:], False
-			while rest and getattr(actions.get('-' + rest[0]), 'nargs', None) == 0:
-				exits = exits or actions['-' + rest[0]].dest in ('help', 'version')
-				rest = rest[1:]
+			rest, exits = '', word in actions and actions[word].dest in ('help', 'version')
+			if not exits and word[:1] == '-' and word.partition('=')[0] not in actions:
+				rest = word[1:]
+				while rest and getattr(actions.get('-' + rest[0]), 'nargs', None) == 0:
+					exits = exits or actions['-' + rest[0]].dest in ('help', 'version')
+					rest = rest[1:]
+				if rest == word[1:] or '-' + rest[:1] in actions:
+					# no flag read ('-la', '- y'), or the rest is an option of mssh's with its value ('-hfx')
+					rest = ''
+			first = first or rest
 			if exits:
-				if rest and '-' + rest[0] not in actions:
-					self.error('unrecognized arguments: -{}'.format(rest))
+				if first:
+					self.error('unrecognized arguments: -{}'.format(first))
 				break
-		# such a word without -h or -V: argparse of newer Pythons takes the flags and leaves the rest over as a word it makes
-		# ("- y", "-no"); older ones (3.6 to 3.10, 3.11.2, 3.11.8 and 3.12.2 measured) stop at the word itself. Where
-		# parse_intermixed_args reads in one pass (3.12.8+, 3.13.1+: gh-125355) it stops at the word made (unrecognized
-		# arguments); where it still reads in two (3.11.18, 3.12.3 and 3.13.0 measured) the second pass reads it again,
-		# as a command word or as an option of mssh's
+		# such a word on a line where argparse acts on no -h or -V: argparse of newer Pythons takes the flags and leaves the
+		# rest over as a word it makes ("- y", "-no"); older ones (3.6 to 3.10, 3.11.2, 3.11.8 and 3.12.2 measured) stop at
+		# the word itself. Where parse_intermixed_args reads in one pass (3.12.8+, 3.13.1+: gh-125355) it stops at the word
+		# made (unrecognized arguments); where it still reads in two (3.11.18, 3.12.3 and 3.13.0 measured) the second pass
+		# reads it again, as a command word or as an option of mssh's
 		# ("-no", --no_output; "-ci", --copy_id), and the line could run. So a word left over that argparse was not given
 		# stops the line here with the one pass's message. Told apart by identity: the word argparse makes is a new string,
 		# which may equal a word given ("- y").

@@ -135,9 +135,9 @@ def test_short_flags_up_to_a_letter_that_names_no_option_run_nothing(capsys):
 	assert '\n> ' not in err and not err.startswith('> ')
 
 
-# such a word with -h or -V before that letter: newer Pythons (3.11.9, 3.12.3 and later) took the flags first and printed
-# mssh's help or version with exit 0, older ones stopped with "ignored explicit argument 'l'"; since 6.63 every Python
-# stops before argparse acts on any word, with one message
+# such a word with -h or -V before that letter, or before a word argparse acts on as the help or the version: newer
+# Pythons (3.11.9, 3.12.3 and later) took the flags and printed mssh's help or version with exit 0, older ones stopped
+# with "ignored explicit argument 'l'"; since 6.63 every Python stops before argparse acts on any word, with one message
 HELP_FIRST = [
 	# (argv, the rest named)
 	(['web1', 'ls', '-hl', '/data'], '-l'),
@@ -148,6 +148,13 @@ HELP_FIRST = [
 	(['-hl', 'web1', 'ls'], '-l'),
 	(['web1', 'ls', '-hl', '-h'], '-l'),  # the first of the two
 	(['web1', 'ls', '-hl', '--version'], '-l'),
+	# such a word without -h or -V, then the help or the version
+	(['web1', 'ls', '-al', '-h'], '-l'),
+	(['web1', 'ls', '-al', '/data', '-h'], '-l'),
+	(['web1', 'netstat', '-ano', '-V'], '-no'),
+	(['web1', 'grep', '-w root', 'f', '--help'], '- root'),
+	(['web1', 'ls', '-xci', '-hq'], '-ci'),
+	(['web1', 'ls', '-al', '-hl'], '-l'),  # the first of the two
 ]
 
 
@@ -183,8 +190,10 @@ def test_help_before_a_letter_that_names_no_option_runs_nothing(capsys):
 	(['--version'], 'version'),
 	(['-hq'], 'help'),
 	(['-h', 'web1', 'ls', '-la'], 'help'),
+	(['web1', 'ls', '-la', '-h'], 'help'),  # -la's first letter names no option: argparse leaves it to the end
 	# a word asking for the help or the version before such a word comes first, as on every Python before 6.63
 	(['-h', 'web1', 'ls', '-hl'], 'help'),
+	(['-h', 'web1', 'ls', '-al'], 'help'),
 	(['web1', 'ls', '-V', '-hl'], 'version'),
 	(['-hq', 'web1', 'ls', '-hl'], 'help'),
 	(['web1', 'cmd', '-hfx', '-hl'], 'help'),
