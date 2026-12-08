@@ -6,11 +6,15 @@ command word holding a space or a shell character was quoted, and a display flag
 (mssh web1 uptime -q) is most likely mssh's. The note repeats no typed word but mssh's option words, without
 their values.
 '''
+import argparse
 import re
 
 import pytest
 
 import multiSSH3
+
+# Python 3.6 has no parse_intermixed_args: there a word that starts none of mssh's options is a command word
+INTERMIXED = hasattr(argparse.ArgumentParser, 'parse_intermixed_args')
 
 
 def note(argv):
@@ -64,6 +68,26 @@ def test_nothing_is_noted_where_mssh_reads_no_option_of_the_command(argv):
 	assert note(argv) is None
 
 
+@pytest.mark.parametrize('argv, noted, noted_on_3_6', [
+	# (argv, the options noted; on Python 3.6, where a word that starts none of mssh's options is a command word)
+	(['web1', 'ls', '-la', '-h'], None, '-h'),
+	(['web1', 'ls', '--bogus', '-u', 'root'], None, '-u'),
+	(['web1', 'ls', '-u', 'root', '-la', '-q', 'x'], '-u', '-u, -q'),
+	# mssh's -a, then a letter it does not have; a flag given a value; a word read two ways: mssh stops on every Python
+	(['web1', 'ls', '-al', '-u', 'root'], None, None),
+	(['web1', 'ls', '-q=x', '-u', 'root'], None, None),
+	(['web1', 'cp', '-pr', 'a', 'b', '-u', 'root'], None, None),
+])
+def test_nothing_is_noted_after_a_word_mssh_stops_at(argv, noted, noted_on_3_6):
+	# mssh reads no option after it (6.63 noted -h in 'ls -la -h', which mssh no longer reaches on Python 3.7 and later)
+	expected = noted if INTERMIXED else noted_on_3_6
+	text = note(argv)
+	if expected is None:
+		assert text is None, text
+	else:
+		assert _NOTE.match(text).group(1) == expected, text
+
+
 _NOTE = re.compile(r"Note: mssh read (.+) after the remote command's first word as its own options? \((.+)\)\. "
 	r"If (?:it was|they were) meant for the remote command, quote the command\.\Z")
 _C = ['web1', 'uptime', '-u', 'root']
@@ -99,8 +123,11 @@ _C = ['web1', 'uptime', '-u', 'root']
 	(['web1', 'cmd', '-ip=SECRET'], '-ip'),
 	(['bmc1', 'power', '-ia=-P SECRET', 'status'], '-ia'),
 	(['bmc1', 'power', '-ia', '-P', 'SECRET', 'status'], '-ia, -P'),
-	(['web1', 'tool', '--json=SECRET', 'x'], '--json'),
-	(['web1', 'tool', '-q=SECRET', 'x'], '-q'),
+	# a flag given a value: since 6.64 mssh stops at it on every Python and reads no option there, so nothing is noted (6.63
+	# named the flag: older Pythons ran '-q=uroot' as -q -u root)
+	(['web1', 'tool', '--json=SECRET', 'x'], None),
+	(['web1', 'tool', '-q=SECRET', 'x'], None),
+	(['web1', 'grep', '-a=foo', 'f'], None),
 	(['web1', 'tool', '-u=SECRET', 'x'], '-u'),
 	(['web1', 'tool', '-uSECRET', 'x'], '-u'),
 	(['web1', 'tool', '-k=SECRET', 'x'], '-k'),
@@ -123,7 +150,9 @@ _C = ['web1', 'uptime', '-u', 'root']
 	(['web1', 'uname', '-ea=-o ProxyCommand=sshpass -p SECRET', '-u', 'root'], '-ea, -u'),
 	(['web1', 'uname', '-ea', '-o ProxyCommand=sshpass -p SECRET', '-q'], '-ea'),
 	(['web1', 'uname', '-q', '-ea', '-o SetEnv=TOKEN=SECRET'], '-ea'),
-	(['web1', 'uptime', '-ea', '-o', 'ProxyCommand=sshpass', '-p', 'SECRET', 'ssh', '-W', '%h:%p', 'j'], '-ea, -p, -W'),
+	# (-ea's quotes forgotten: mssh stops at -o, which starts none of its options, and reads nothing after it; on Python 3.6
+	# -o is a command word)
+	(['web1', 'uptime', '-ea', '-o', 'ProxyCommand=sshpass', '-p', 'SECRET', 'ssh', '-W', '%h:%p', 'j'], '-ea' if INTERMIXED else '-ea, -p, -W'),
 	# after a command word holding a space no option is noted, a password option included
 	(['web1', 'grep', '-q', 'foo bar', '/etc', '-p', 'SECRET'], '-q'),
 	(['web1', 'grep', '-q', 'foo bar', '/etc', '--password', 'SECRET'], '-q'),
@@ -169,12 +198,14 @@ _C = ['web1', 'uptime', '-u', 'root']
 	(['--ipmi_args', '-P SECRET'] + _C, '-u'),
 	(['-ia=-P SECRET'] + _C, '-u'),
 	(['--ipmi_args=-P SECRET'] + _C, '-u'),
-	# words the note cannot place before the command (quotes forgotten, mistyped options): the "command" it reads may be any
-	# typed word, which the note no longer repeats
-	(['-ia', '-I', 'lanplus', '-U', 'admin', '-P', 'SECRET', 'bmc1', 'power', 'status', '-u', 'root'], '-P, -u'),
-	(['-ea', '-o', 'User=admin', '-o', 'SetEnv=TOKEN=SECRET', 'web1', 'uptime', '-u', 'root'], '-u'),
-	(['--usr', 'admin', '--passwd', 'SECRET', 'web1', 'uptime', '-u', 'root'], '-u'),
-	(['--passwd', 'SECRET', 'web1', 'uptime', '-u', 'root'], '-u'),
+	# words the note cannot place before the command (quotes forgotten, mistyped options): mssh stops at the first that starts
+	# none of its options (-U, as -I is mssh's --no_history; -o, --usr, --passwd), and nothing is noted. In the first two rows
+	# argparse stops first ("expected one argument"): -ia and -ea do not take ipmitool's -I or ssh's -o, bare, as their value.
+	# On Python 3.6 those are command words: the "command" the note reads may be any typed word, which the note does not repeat
+	(['-ia', '-I', 'lanplus', '-U', 'admin', '-P', 'SECRET', 'bmc1', 'power', 'status', '-u', 'root'], None if INTERMIXED else '-P, -u'),
+	(['-ea', '-o', 'User=admin', '-o', 'SetEnv=TOKEN=SECRET', 'web1', 'uptime', '-u', 'root'], None if INTERMIXED else '-u'),
+	(['--usr', 'admin', '--passwd', 'SECRET', 'web1', 'uptime', '-u', 'root'], None if INTERMIXED else '-u'),
+	(['--passwd', 'SECRET', 'web1', 'uptime', '-u', 'root'], None if INTERMIXED else '-u'),
 ])
 def test_the_note_repeats_no_typed_word_but_mssh_s_option_words(argv, shown):
 	# every word of the note that is not its own text is an option word of mssh's, as typed, without its value, or the name of

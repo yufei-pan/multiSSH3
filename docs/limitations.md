@@ -370,34 +370,34 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator reports a forgotten quote that mssh did not stop at.
 - Approved: chief's decision, 2026-12-07 (C551; the same cause as C449, C464, C508 and C514, nothing worse than 6.59)
 
-### Some flag words still answer differently by Python
-- Kind: deferred (6.64)
-- What the operator sees: what mssh answers to these lines differs by Python (3.6 to 3.15rc3 measured), or from what the
-  warnings before Enter say. Lines of the first point run with options nobody meant on the older Pythons it names; no other
-  line here runs. All as in 6.62, except the last point's second example:
-  - A flag of mssh's that takes no value, given `=` and a value that mssh's short flags read in full (`-q=uroot`, `-a=foo`),
-    runs as those options on Python 3.6 to 3.10, 3.11.8 and 3.12.2 and stops with exit 2 on 3.11.9, 3.12.3 and later
-    (`ignored explicit argument`): `mssh web1 ls -q=uroot` runs `ls` as `root` (`-q -u root`), and `mssh web1 grep -a=foo f`
-    copies a local file `oo` (`-a -f oo`). The note names at most the flag before the `=` (`-a`), never the options it runs
-    as, and no warning before Enter marks the word. Quote the command, or write each option on its own.
-  - A help or version flag given a value with `=` (`-h=x`, `-V=x`), or `h` or `V` given to another flag (`-q=h`), shows mssh's
-    help or version with exit 0 on Python 3.6 to 3.10, 3.11.8 and 3.12.2, and stops with exit 2 on 3.11.9, 3.12.3 and later
-    (`argument -h/--help: ignored explicit argument 'x'`). With nothing after the `=` (`-h=`, `-q=`, `-V=`), Python 3.6 to 3.9
-    end with a traceback (IndexError, exit 1), newer ones with exit 2.
-  - `mssh -h web1 cp -pr a b` shows the help on 3.12.15, 3.13.18, 3.14 and later, and stops on older ones (3.6 to 3.11.18, 3.12.3
-    and 3.13.0 measured) with `ambiguous option: -pr could match -p, -pre` (exit 2).
-  - `mssh web1 ls -la -h` shows the help with exit 0 on every Python, while the warnings before Enter say mssh stops at `-la`
-    (`-la is not an mssh option (mssh stops with an error)`).
-  - On lines that stop on every Python (exit 2), the error can name a different word by Python and by the other errors on the
-    line: `mssh web1 ls -al` names `-l` on 3.11.9, 3.12.3 and later and `-a` with the rest (`ignored explicit argument 'l'`)
-    on older ones; since 6.63, a word like `-hl` is named before an error argparse would give at an earlier word
-    (`mssh web1 ls -p -al -hl` names `-l`, where 6.62 said `argument -p/--password: expected one argument`).
-- Why: 6.63 fixes the words where `-h` or `-V` comes before a letter that names no option, and such words before a help or
-  version word. These lines are other classes, as in 6.62, and giving them one answer is a design of its own.
-- Revisit when: 6.64.
-- Plan (6.64): one reading of every flag word before argparse acts, naming the first word it rejects as typed, so each line has
-  one answer and one message on every Python; the design decides `-h=x` and `ls -la -h` (help or stop) and `-q=uroot` (run or
-  stop; 6.62's lesson points to stop), and the warnings before Enter follow it.
+### Flag words read as in 6.63 (deferred to 6.65)
+- Kind: deferred (6.65)
+- What the operator sees: on these lines mssh answers as 6.63 did, except where a 6.64 change is named.
+  - On Python 3.6, a word with no space that starts none of mssh's options is a command word, with a warning
+    (`Unknown arguments, treating all as commands`) that prints it as typed, a value with it included, where Python 3.7 and
+    later stop with exit 2: `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root`,
+    `mssh web1 ls --pass SECRET -a` prints `['--pass', 'SECRET']` and runs `ls --pass SECRET`, and `mssh web1 ls -la -h`
+    shows the help with exit 0. A 6.64 change: `mssh --config_file -5 web1 ls` runs `ls -5`, where 6.63 took `-5` for the
+    config file's name and ran `ls`.
+  - After `-ea` or `-ia`, a word that abbreviates mssh's password option (`-ia --ipmi_pass=SECRET`, `-ea --pass=SECRET`) is
+    passed on as their value, to ipmitool or ssh, while the warnings before Enter say mssh stops there (not on Python 3.6).
+  - The error names a word typed with a space whole: `mssh web1 grep '-w hunter2' f` gives `unrecognized arguments: -w hunter2`.
+    It names whole, too, a word of mssh's flags up to a letter that names no option, a password glued to the flags included:
+    `mssh web1 ls -hSECRET` gives `unrecognized arguments: -hSECRET`. Both are 6.64 changes: 6.63 gave `- hunter2` (on older
+    Pythons `ignored explicit argument ' hunter2'`) and `-ECRET`.
+  - The warnings before Enter do not mark a word mssh stops at (Enter gives exit 2) while it is the last word of the line
+    (`mssh web1 cmd -q=j`, which 6.63 ran as `-q -j` on Python 3.6 to 3.10, 3.11.8 and 3.12.2: its stop is a 6.64 change;
+    `mssh web1 ls -la`, not on Python 3.6), nor one before the remote command
+    (`mssh -la web1 uptime`, not on Python 3.6).
+- Why: each is a decision of its own about what mssh does, apart from 6.64's one reading of the words, which changes them only
+  where named above. Pythons before 3.11 are kept only so that mssh still runs there, and an issue that shows only there needs
+  a much stronger case for a fix. The Python 3.6 points have one: a line runs on the wrong host (`mssh --user root web1 uptime` on
+  the host `root`) and a typed password is printed; and the fix is the newer Pythons' answer, small and on Python 3.6 only.
+- Revisit when: 6.65.
+- Plan (6.65): Python 3.6 stops at such a word as 3.7 and later do (one answer on every Python), measured against what runs on
+  3.6 today; one reading of an abbreviated password option after `-ea` or `-ia` in mssh and in the warnings, deciding whether
+  it stops; whether the error names a word that stops only up to the letters mssh reads in it and up to its first space;
+  whether the warnings mark the last word and the words before the remote command.
 - Noted: 2026-12-08.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs

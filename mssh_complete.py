@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.28'
+version = '0.29'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -388,19 +388,19 @@ def _negative_number(text):
 
 def read_option_word(text, spec):
 	'''
-	How mssh's argument parsing reads one word: argparse's _parse_optional and consume_optional, after
+	How mssh's argument parsing reads one word (its _read_word, the same on every Python), after
 	process_args has read --config_file with a parser of its own.
 
 	A word names an option in full, as "name=value", or as a short option with its value attached
-	("-uroot") or followed by more short flags ("-aux" is -a -u x); mssh takes no abbreviations
-	(_MsshArgumentParser), but argparse's answer stands beside a full-name reading ("-pr").
+	("-uroot", "-qu=root") or followed by more short flags ("-aux" is -a -u x); mssh takes no
+	abbreviations, and stops at a word that also starts a longer name ("-pr": -p r, or -pre).
 
 	Returns:
 		tuple: (verdict, readings). verdict: 'positional'; 'options' (readings: (OptionSpec, the value
 			attached or None, where the option's name ends in the word) in order); 'unknown' (no such
 			option: mssh stops with an error, on Python 3.6 it passes the word on to the commands);
-			'error' (mssh stops with an error: ambiguous, a flag given a value, short flags up to a
-			letter that names no option); 'unsure' (Pythons read it differently)
+			'error' (mssh stops with an error: a word that also starts a longer name, a flag given a
+			value, short flags up to a letter that names no option)
 	'''
 	strings = spec.by_string
 	if len(text) < 2 or text[0] != '-':
@@ -419,8 +419,8 @@ def read_option_word(text, spec):
 	# the options a name abbreviates (the two-character word itself is a short option, not one of them)
 	longer = [string for string in strings if string.startswith(name) and string != text[:2]] if short else []
 	if not double and sep and longer:
-		# older Pythons abbreviate the whole word, "=" included (so nothing), newer ones the name before it
-		return 'unsure', []
+		# "-pr=x" (-p r=x, or -pre): argparse reads it by Python, so mssh stops at it on every Python (since 6.64)
+		return 'error', []
 	if short + len(longer) > 1:
 		return 'error', []
 	if short:
@@ -451,16 +451,14 @@ def _read_attached(spec, string, attached, end, with_sign):
 			# "--json=x", "-a-b" and "-q=" stop mssh with an error (older Pythons crash on "-q=")
 			return 'error', []
 		if with_sign:
-			# "-q=j" is -q -j on older Pythons, an error on newer ones
-			return 'unsure', []
+			# "-q=j": a flag given a value (-q -j on older Pythons), where mssh stops on every Python (since 6.64)
+			return 'error', []
 		readings.append((option, None, end))
 		string = '-' + attached[0]
 		option = strings.get(string)
 		if option is None:
-			# older Pythons stop at once; newer ones first act on the flags read so far, then stop at the rest
-			# ("-q x" leaves "- x"); mssh stops there on every Python, since 6.62 also on the patch levels that read
-			# the rest again (some of 3.11 to 3.13) and since 6.63 also where help or version comes first, which the
-			# newer ones print (-hl): _MsshArgumentParser
+			# short flags up to a letter that names no option ("-q x", "-hl"): mssh stops on every Python, before
+			# argparse acts on any word (its _read_word)
 			return 'error', []
 		end += 1
 		attached = attached[1:] or None
@@ -3630,9 +3628,12 @@ class Engine(object):
 				read.append((token, verdict, readings))
 		if not read:
 			return []
-		# the remote command as it should have been typed; never with a password mssh would take from it
+		# the remote command as it should have been typed; never with a password mssh would take from it, nor with the value
+		# typed after "=" in a word mssh does not read as its options ('-q=SECRET', '--pass=SECRET'), which mssh's own error
+		# leaves out (on Python 3.6 a word that starts none of mssh's options is a command word, and mssh's warning prints it)
 		example = _quoted_command(' '.join(token.raw for token in argv[run:stop]))
-		if any(verdict == 'unsure' or any(option.dest in PASSWORD_DESTS for option, _, _ in readings) for _, verdict, readings in read):
+		if any(verdict == 'unsure' or (verdict != 'options' and token.text.partition('=')[2])
+				or any(option.dest in PASSWORD_DESTS for option, _, _ in readings) for token, verdict, readings in read):
 			example = None
 		dash, _ = _punctuation(self.unicode)
 		found = []
@@ -3657,7 +3658,12 @@ class Engine(object):
 				else:
 					message = "{} is mssh's {} here".format(subject, names[0] if len(names) == 1 else '{} and {}'.format(', '.join(names[:-1]), names[-1]))
 			else:
-				message = '{} is not an mssh option (mssh stops with an error)'.format(text.partition('=')[0])
+				name, sign, _ = text.partition('=')
+				if sign and read_option_word(name, self.spec)[0] == 'options':
+					# a flag of mssh's given a value ("-q=uroot", "--json=x", "-qj=x"): the name is mssh's
+					message = '{} takes no value (mssh stops with an error)'.format(name)
+				else:
+					message = '{} is not an mssh option (mssh stops with an error)'.format(name)
 			message += dash + 'quote the command'
 			if example and len(message) + 2 + len(example) <= MAX_MESSAGE:
 				message += ': ' + example
