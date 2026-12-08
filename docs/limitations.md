@@ -370,10 +370,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator reports a forgotten quote that mssh did not stop at.
 - Approved: chief's decision, 2026-12-07 (C551; the same cause as C449, C464, C508 and C514, nothing worse than 6.59)
 
-### Some lines holding a help or version word still answer differently by Python
+### Some flag words still answer differently by Python
 - Kind: deferred (6.64)
-- What the operator sees: nothing runs on any of these lines (Python 3.6 to 3.15rc3 measured), but what mssh answers differs by
-  Python, or from what the warnings before Enter say. All as in 6.62, except the last point's second example:
+- What the operator sees: what mssh answers to these lines differs by Python (3.6 to 3.15rc3 measured), or from what the
+  warnings before Enter say. On the first point's Pythons a line can run with options nobody meant; on the others nothing runs.
+  All as in 6.62, except the last point's second example:
+  - A flag of mssh's that takes no value, given `=` and a value that starts with another letter of mssh's options, runs as
+    those options on Python 3.6 to 3.10, 3.11.8 and 3.12.2 and stops with exit 2 on 3.11.9, 3.12.3 and later (`ignored
+    explicit argument`): `mssh web1 ls -q=uroot` runs `ls` as `root` (`-q -u root`), and `mssh web1 grep -a=foo f` copies a
+    local file `oo` (`-a -f oo`), with no note and no warning before Enter. Quote the command, or write each option on its
+    own.
   - A help or version flag given a value with `=` (`-h=x`, `-V=x`), or `h` or `V` given to another flag (`-q=h`), shows mssh's
     help or version with exit 0 on Python 3.6 to 3.10, 3.11.8 and 3.12.2, and stops with exit 2 on 3.11.9, 3.12.3 and later
     (`argument -h/--help: ignored explicit argument 'x'`). With nothing after the `=` (`-h=`, `-q=`, `-V=`), Python 3.6 to 3.9
