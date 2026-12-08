@@ -1014,9 +1014,10 @@ def test_after_an_ea_value_come_the_hosts_and_the_command(engine, line):
 	('mssh web1 foo -qn x', '-qn'),
 ])
 def test_a_remote_command_word_mssh_does_not_know(engine, line, marked):
-	name = marked.partition('=')[0]
-	expected = [(marked, 'command', '{} is not an mssh option (mssh stops with an error) — quote the command: {!r}'.format(
-		name, line[len('mssh web1 '):]))]
+	name, _, value = marked.partition('=')
+	# no example repeats what follows a "=" (since 0.29)
+	example = '' if value else ': {!r}'.format(line[len('mssh web1 '):])
+	expected = [(marked, 'command', '{} is not an mssh option (mssh stops with an error) — quote the command{}'.format(name, example))]
 	if marked != '-qn' and not STOPS:
 		expected = []
 	assert warnings(engine, line, probe=False)[0] == expected
@@ -1246,9 +1247,11 @@ def test_words_are_read_as_mssh_reads_them():
 	('-q=uroot', '-q takes no value'),
 	('-qj=x', '-qj takes no value'),
 	('--json=x', '--json takes no value'),
-	# a word that also starts a longer name, given a value
+	('-q=', '-q takes no value'),
+	# a word that also starts a longer name, given a value or not
 	('-pr=x', '-pr is not an mssh option'),
 	('-uh=e', '-uh is not an mssh option'),
+	('-pr', '-pr is not an mssh option'),
 ])
 def test_a_flag_given_a_value_and_a_word_read_two_ways_are_marked(engine, word, message):
 	# since 6.64 mssh stops at these on every Python, where older Pythons ran -q=j as -q -j, showed the help for -h=x and
@@ -1256,8 +1259,30 @@ def test_a_flag_given_a_value_and_a_word_read_two_ways_are_marked(engine, word, 
 	text = mc.lex(word)[0].text
 	assert mc.read_option_word(text, SPEC)[0] == 'error'
 	line = 'mssh web1 cmd {} x'.format(word)
-	assert warnings(engine, line, probe=False)[0] == [(word, 'command', '{} (mssh stops with an error) — quote the command: {!r}'.format(
-		message, line[len('mssh web1 '):]))]
+	# the quoted command repeats no value typed after a "=" (below)
+	example = '' if text.partition('=')[2] else ': {!r}'.format(line[len('mssh web1 '):])
+	assert warnings(engine, line, probe=False)[0] == [(word, 'command', '{} (mssh stops with an error) — quote the command{}'.format(
+		message, example))]
+
+
+@pytest.mark.parametrize('line', [
+	'mssh web1 cmd -q=SECRET x',
+	'mssh web1 cmd -pr=SECRET x',
+	'mssh web1 cmd -uh=SECRET x',
+	'mssh web1 cmd --json=SECRET x',
+	'mssh web1 cmd --pass=SECRET x',
+	'mssh web1 cmd -u root -q=SECRET x',
+	'mssh web1 cmd -ea -pr=SECRET x',
+	'mssh web1 cmd -ia --ipmi_pass=SECRET x',
+])
+def test_no_warning_repeats_a_value_typed_after_an_equals_sign_in_a_word_mssh_does_not_read(engine, line):
+	# what follows the "=" may be a secret, and mssh's own error leaves it out (0.28 quoted the command, value and all, for
+	# --json=SECRET and --pass=SECRET); every word still says to quote the command (on Python 3.6 a word that starts none
+	# of mssh's options is a command word, and not marked)
+	found = warnings(engine, line, probe=False)[0]
+	assert found or not STOPS
+	assert all(message.endswith('quote the command') for _, _, message in found), found
+	assert not any('CRET' in message for _, _, message in found), found
 
 
 def test_the_oracle_covers_every_reading():

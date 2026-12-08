@@ -3628,9 +3628,12 @@ class Engine(object):
 				read.append((token, verdict, readings))
 		if not read:
 			return []
-		# the remote command as it should have been typed; never with a password mssh would take from it
+		# the remote command as it should have been typed; never with a password mssh would take from it, nor with the value
+		# typed after "=" in a word mssh does not read as its options ('-q=SECRET', '--pass=SECRET'), which mssh's own error
+		# leaves out
 		example = _quoted_command(' '.join(token.raw for token in argv[run:stop]))
-		if any(verdict == 'unsure' or any(option.dest in PASSWORD_DESTS for option, _, _ in readings) for _, verdict, readings in read):
+		if any(verdict == 'unsure' or (verdict != 'options' and token.text.partition('=')[2])
+				or any(option.dest in PASSWORD_DESTS for option, _, _ in readings) for token, verdict, readings in read):
 			example = None
 		dash, _ = _punctuation(self.unicode)
 		found = []

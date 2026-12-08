@@ -790,10 +790,12 @@ def _encoding_problem(name):
 	return None
 
 def _text_encoding(name):
-	'''argparse type of -e: refuse an encoding the reader threads would die on, before any host runs.'''
-	problem = _encoding_problem(name)
-	if problem:
-		raise argparse.ArgumentTypeError(problem)
+	'''
+	argparse type of -e: refuse an encoding the reader threads would die on, before any host runs. The message names no
+	value, as for the numbers (_whole_number): a word may hold another option's value ('-ea-p 2222' reads as -e a-p 2222).
+	'''
+	if _encoding_problem(name):
+		raise argparse.ArgumentTypeError("not an encoding mssh can decode output with")
 	return name
 
 def _regex_problem(pattern):
@@ -7977,11 +7979,26 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 		return False
 
 #%% ------------ Argument Processing -----------------
+# argparse types of the options taking a number: what int() and float() take, refused with a message that names no value.
+# argparse's own repeated the word ("invalid int value: 'pSECRET'"), and a word may hold another option's value: -ipSECRET
+# reads as -i pSECRET
+def _whole_number(value):
+	try:
+		return int(value)
+	except (TypeError, ValueError):
+		raise argparse.ArgumentTypeError("must be a whole number")
+
 def _positive_int(value):
-	parsed = int(value)
+	parsed = _whole_number(value)
 	if parsed < 1:
 		raise argparse.ArgumentTypeError("must be at least 1")
 	return parsed
+
+def _number(value):
+	try:
+		return float(value)
+	except (TypeError, ValueError):
+		raise argparse.ArgumentTypeError("must be a number")
 
 
 # Option combinations main() ignores, for the warnings mssh-complete shows while a line is typed
@@ -8141,10 +8158,10 @@ def get_parser():
 	parser.add_argument('-s','-fs','--file_sync',nargs='?', action='append', help=_plain_help(f'Operate in file sync mode, sync path in <COMMANDS> from this machine to <HOSTS>. Treat --file <FILE> and <COMMANDS> both as source and source and destination will be the same in this mode. Infer destination from source path. (default: {DEFAULT_FILE_SYNC})'),const=True, default=[DEFAULT_FILE_SYNC])
 	parser.add_argument('-W','--scp', action='store_true', help=_plain_help(f'Use scp for copying files instead of rsync. Need to use this on windows. (default: {DEFAULT_SCP})'), default=DEFAULT_SCP)
 	parser.add_argument('-G','-gm','--gather_mode', action='store_true', help='Gather files from the hosts instead of sending files to the hosts. Will send remote files specified in <FILE> to local path specified in <COMMANDS>  (default: False)', default=False)
-	parser.add_argument("-t","--timeout", type=int, help=_plain_help(f"Idle timeout in seconds: stop a host's command after this long without output. Set default value via DEFAULT_CLI_TIMEOUT in config file. Use 0 for disabling timeout. (default: {DEFAULT_CLI_TIMEOUT})"), default=DEFAULT_CLI_TIMEOUT)
+	parser.add_argument("-t","--timeout", type=_whole_number, help=_plain_help(f"Idle timeout in seconds: stop a host's command after this long without output. Set default value via DEFAULT_CLI_TIMEOUT in config file. Use 0 for disabling timeout. (default: {DEFAULT_CLI_TIMEOUT})"), default=DEFAULT_CLI_TIMEOUT)
 	parser.add_argument('-T','--use_script_timeout',action='store_true', help=_plain_help(f'Use shortened timeout suitable to use in a script. Set value via DEFAULT_TIMEOUT field in config file. (current: {DEFAULT_TIMEOUT})'), default=False)
 	parser.add_argument("-r","--repeat", type=_positive_int, help=_plain_help(f"Repeat the command for a number of times (default: {DEFAULT_REPEAT})"), default=DEFAULT_REPEAT)
-	parser.add_argument("-i","--interval", type=int, help=_plain_help(f"Interval between repeats in seconds (default: {DEFAULT_INTERVAL})"), default=DEFAULT_INTERVAL)
+	parser.add_argument("-i","--interval", type=_whole_number, help=_plain_help(f"Interval between repeats in seconds (default: {DEFAULT_INTERVAL})"), default=DEFAULT_INTERVAL)
 	parser.add_argument('-M',"--ipmi", action='store_true', help=_plain_help(f"Use ipmitool to run the command. (default: {DEFAULT_IPMI})"), default=DEFAULT_IPMI)
 	parser.add_argument("-mpre","--ipmi_interface_ip_prefix", type=str, help=_plain_help(f"The prefix of the IPMI interfaces (default: {DEFAULT_IPMI_INTERFACE_IP_PREFIX})"), default=DEFAULT_IPMI_INTERFACE_IP_PREFIX)
 	parser.add_argument("-pre","--interface_ip_prefix", type=str, help=_plain_help(f"The prefix of the for the interfaces (default: {DEFAULT_INTERFACE_IP_PREFIX})"), default=DEFAULT_INTERFACE_IP_PREFIX)
@@ -8152,10 +8169,10 @@ def get_parser():
 	parser.add_argument('-ip','--ipmi_password', type=str,help=_plain_help(f'The password to use to connect to the hosts via ipmi. (default: {_password_shown(DEFAULT_IPMI_PASSWORD)})'),default=DEFAULT_IPMI_PASSWORD)
 	parser.add_argument('-ia','--ipmi_args',type=str,help=_plain_help(f'The arguments passed to ipmitool to use to connect to the hosts via ipmi. The word after -ia is its value, also when it starts with "-": quote an option with its value. Ex. -ia "-I lanplus" (default: {DEFAULT_IPMI_ARGS})'),default=DEFAULT_IPMI_ARGS)
 	parser.add_argument('-im','--ipmi_method', type=str,help=_plain_help(f'The method to use to connect to the hosts via ipmi. (default: {DEFAULT_IPMI_METHOD})'),default=DEFAULT_IPMI_METHOD)
-	parser.add_argument('-irlt','--ipmi_retry_lockout_time', type=int,help=_plain_help(f'The time in seconds to retry the lockout of the hosts via ipmi. (default: {DEFAULT_IPMI_RETRY_LOCKOUT_TIME})'),default=DEFAULT_IPMI_RETRY_LOCKOUT_TIME)
+	parser.add_argument('-irlt','--ipmi_retry_lockout_time', type=_whole_number,help=_plain_help(f'The time in seconds to retry the lockout of the hosts via ipmi. (default: {DEFAULT_IPMI_RETRY_LOCKOUT_TIME})'),default=DEFAULT_IPMI_RETRY_LOCKOUT_TIME)
 	parser.add_argument('-S',"-q","-nw","--no_watch", action='store_true', help=_plain_help(f"Quiet mode, no curses watch, only print the output. (default: {DEFAULT_NO_WATCH})"), default=DEFAULT_NO_WATCH)
-	parser.add_argument("-ww",'--window_width', type=int, help=_plain_help(f"The minimum character length of the curses window. (default: {DEFAULT_WINDOW_WIDTH})"), default=DEFAULT_WINDOW_WIDTH)
-	parser.add_argument("-wh",'--window_height', type=int, help=_plain_help(f"The minimum line height of the curses window. (default: {DEFAULT_WINDOW_HEIGHT})"), default=DEFAULT_WINDOW_HEIGHT)
+	parser.add_argument("-ww",'--window_width', type=_whole_number, help=_plain_help(f"The minimum character length of the curses window. (default: {DEFAULT_WINDOW_WIDTH})"), default=DEFAULT_WINDOW_WIDTH)
+	parser.add_argument("-wh",'--window_height', type=_whole_number, help=_plain_help(f"The minimum line height of the curses window. (default: {DEFAULT_WINDOW_HEIGHT})"), default=DEFAULT_WINDOW_HEIGHT)
 	parser.add_argument('-B','-sw','--single_window', action='store_true', help=_plain_help(f'Use a single window for all hosts. (default: {DEFAULT_SINGLE_WINDOW})'), default=DEFAULT_SINGLE_WINDOW)
 	parser.add_argument('-R','-eo','--error_only', action='store_true', help=_plain_help(f'Only print the error output. (default: {DEFAULT_ERROR_ONLY})'), default=DEFAULT_ERROR_ONLY)
 	parser.add_argument('-Q',"-no","--no_output","--quiet", action='store_true', help=_plain_help(f"Do not print the output. (default: {DEFAULT_NO_OUTPUT})"), default=DEFAULT_NO_OUTPUT)
@@ -8163,14 +8180,14 @@ def get_parser():
 	parser.add_argument('-C','--no_env', action='store_true', help=_plain_help(f'Do not load the command line environment variables. (default: {DEFAULT_NO_ENV})'), default=DEFAULT_NO_ENV)
 	parser.add_argument('-ef',"--env_file", type=str, help="Replace the env file look up chain with this env_file. ( Still work with --no_env ) (default: None)", default='')
 	parser.add_argument('-efs',"--env_files", action='append', help="The files to load the mssh file based environment variables from. Can specify multiple. Load first to last. ( Still work with --no_env ) (default: [])", default=[])
-	parser.add_argument("-m","--max_connections", type=int, help="Max number of connections to use (default: 4 * cpu_count)", default=DEFAULT_MAX_CONNECTIONS)
+	parser.add_argument("-m","--max_connections", type=_whole_number, help="Max number of connections to use (default: 4 * cpu_count)", default=DEFAULT_MAX_CONNECTIONS)
 	parser.add_argument("-j","--json", action='store_true', help=_plain_help(f"Output in json format. (default: {DEFAULT_JSON_MODE})"), default=DEFAULT_JSON_MODE)
 	parser.add_argument('-w',"--success_hosts", action='store_true', help=_plain_help(f"Output the hosts that succeeded in summary as well. (default: {DEFAULT_PRINT_SUCCESS_HOSTS})"), default=DEFAULT_PRINT_SUCCESS_HOSTS)
 	parser.add_argument('-P',"-g","--greppable",'--table', action='store_true', help=_plain_help(f"Output in greppable table. (default: {DEFAULT_GREPPABLE_MODE})"), default=DEFAULT_GREPPABLE_MODE)
 	su_group = parser.add_mutually_exclusive_group()
 	su_group.add_argument('-x',"-su","--skip_unreachable", action='store_true', help=_plain_help(f"Skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {DEFAULT_SKIP_UNREACHABLE})"), default=DEFAULT_SKIP_UNREACHABLE)
 	su_group.add_argument('-a',"-nsu","--no_skip_unreachable",dest = 'skip_unreachable', action='store_false', help=_plain_help(f"Do not skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {not DEFAULT_SKIP_UNREACHABLE})"), default=not DEFAULT_SKIP_UNREACHABLE)
-	parser.add_argument('-uhe','--unavailable_host_expiry', type=int, help=_plain_help(f"Time in seconds to expire the unavailable hosts (default: {DEFAULT_UNAVAILABLE_HOST_EXPIRY})"), default=DEFAULT_UNAVAILABLE_HOST_EXPIRY)
+	parser.add_argument('-uhe','--unavailable_host_expiry', type=_whole_number, help=_plain_help(f"Time in seconds to expire the unavailable hosts (default: {DEFAULT_UNAVAILABLE_HOST_EXPIRY})"), default=DEFAULT_UNAVAILABLE_HOST_EXPIRY)
 	parser.add_argument('-X',"-sh","--skip_hosts", type=str, help=_plain_help(f"Skip the hosts in the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
 	parser.add_argument('--generate_config_file', action='store_true', help='Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout')
 	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, Warning: will over write CLI options. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
@@ -8181,7 +8198,7 @@ def get_parser():
 	parser.add_argument('-hf','--history_file', type=str, help=_plain_help(f'The file to store the history. (default: {DEFAULT_HISTORY_FILE})'), default=DEFAULT_HISTORY_FILE)
 	parser.add_argument('--script', action='store_true', help='Script mode, short for --no_watch --no_env --no_history --greppable --error_only (-SCRIPT also sets -T, --use_script_timeout). It leaves --skip_unreachable and --no_skip_unreachable as given.')
 	parser.add_argument('-e','--encoding', type=_text_encoding, help=_plain_help(f'The encoding to use for the output. (default: {DEFAULT_ENCODING})'), default=DEFAULT_ENCODING)
-	parser.add_argument('-dt','--diff_display_threshold', type=float, help=_plain_help(f'The threshold of lines to display the diff when files differ. {{0-1}} Set to 0 to always display the diff. Set to 1 to disable diff. (Only merge same) (default: {DEFAULT_DIFF_DISPLAY_THRESHOLD})'), default=DEFAULT_DIFF_DISPLAY_THRESHOLD)
+	parser.add_argument('-dt','--diff_display_threshold', type=_number, help=_plain_help(f'The threshold of lines to display the diff when files differ. {{0-1}} Set to 0 to always display the diff. Set to 1 to disable diff. (Only merge same) (default: {DEFAULT_DIFF_DISPLAY_THRESHOLD})'), default=DEFAULT_DIFF_DISPLAY_THRESHOLD)
 	parser.add_argument('--force_truecolor', action='store_true', help=_plain_help(f'Force truecolor output even when not in a truecolor terminal. (default: {FORCE_TRUECOLOR})'), default=FORCE_TRUECOLOR)
 	parser.add_argument('--add_control_master_config', action='store_true', help='Add ControlMaster configuration to ~/.ssh/config to speed up multiple connections to the same host.')
 	parser.add_argument('--host_file', type=str,help=_plain_help(f'The hosts file mssh looks host names up in before DNS, in the format of {_SYSTEM_HOST_FILE} (an IP address, then names, per line). Not a list of hosts to run on. Default: {DEFAULT_HOST_FILE}'), default=DEFAULT_HOST_FILE)
@@ -8292,7 +8309,9 @@ def _read_word(word, actions):
 			rest = ''
 	if not readings:
 		return ('positional' if ' ' in word else 'unknown'), [], None
-	# a longer option's name starts with the word up to "=" ('-pr', '-uh=x': -pre, -uhe): argparse reads it two ways
+	# a longer option's name starts with the word up to "=" ('-pr', '-uh=x': -pre, -uhe): argparse's reading depends on
+	# the Python ('-pr' is ambiguous on all; '-uh=x' is -u with the user 'h=x' on older ones, 3.6 to 3.13.0 measured, and
+	# ambiguous on newer ones)
 	if rest or any(option.startswith(name) for option in actions):
 		return 'stops', readings, attached
 	return 'options', readings, attached
@@ -8326,7 +8345,7 @@ def _options_after_the_command_note(argv, parser=None):
 	A note for the words of argv mssh reads as its own options after the first word of the remote
 	command, or None. mssh reads its options anywhere on the line, so a remote command typed
 	unquoted loses them: `mssh all df -h` prints mssh's help, `mssh all uname -a` runs uname without
-	-a. Words after "--" are the command's.
+	-a. Words after "--" are the command's, and mssh reads no option after a word it stops at.
 
 	The shell has removed the quotes, so `mssh web1 'uptime' -q` reads as `mssh web1 uptime -q`.
 	Nothing is noted where the line shows the option was meant for mssh: after a command word the
@@ -8336,6 +8355,7 @@ def _options_after_the_command_note(argv, parser=None):
 	'''
 	parser = parser or get_parser()
 	actions = parser._option_string_actions
+	intermixed = hasattr(parser, 'parse_intermixed_args')
 	words = list(argv)
 	positionals = []
 	found = []
@@ -8353,8 +8373,11 @@ def _options_after_the_command_note(argv, parser=None):
 				quoted = True
 			continue
 		verdict, readings, attached = _read_word(word, actions)
+		if verdict == 'stops' or (verdict == 'unknown' and intermixed):
+			# mssh stops at it (_parse_command_line) and reads no option after it ('ls -la -h' shows no help)
+			break
 		if verdict != 'options':
-			# mssh stops at it (on Python 3.6 a word that starts none of mssh's options is a command word): no option read
+			# on Python 3.6 a word that starts none of mssh's options is a command word
 			continue
 		takes_next = attached is None and readings[-1].nargs != 0
 		if takes_next and index < len(words) and ((word in _PASSED_ON_OPTIONS and _takes_passed_on_value(word, words[index], actions))
@@ -8374,7 +8397,8 @@ def _options_after_the_command_note(argv, parser=None):
 		for action in readings:
 			long_name = max(action.option_strings, key=len)
 			if action.dest in ('help', 'version'):
-				# printed before the parse, which may stop at another word first ('ls -al -h', 'cmd -hr'): no help promised
+				# printed before the parse, which may stop at an earlier option's value or a later letter first ('ls -t x -h',
+				# 'cmd -hr'): no help promised
 				long_name += ': mssh runs nothing'
 			if long_name not in names:
 				names.append(long_name)

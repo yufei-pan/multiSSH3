@@ -189,7 +189,9 @@ def test_unusable_encoding_is_refused_before_any_host_runs(capsys, encoding):
 		multiSSH3.process_args(["-e", encoding, "127.0.0.1", "true"])
 
 	assert exc_info.value.code == 2
-	assert encoding in capsys.readouterr().err
+	# the value is not repeated (since 6.64): a word may hold another option's value ('-eaSECRET' reads as -e aSECRET)
+	err = capsys.readouterr().err
+	assert 'argument -e/--encoding: not an encoding mssh can decode output with\n' in err and encoding not in err
 
 
 def _ignored_errors():
