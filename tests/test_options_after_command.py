@@ -199,8 +199,9 @@ _C = ['web1', 'uptime', '-u', 'root']
 	(['-ia=-P SECRET'] + _C, '-u'),
 	(['--ipmi_args=-P SECRET'] + _C, '-u'),
 	# words the note cannot place before the command (quotes forgotten, mistyped options): mssh stops at the first that starts
-	# none of its options (-I, -o, --usr, --passwd), and nothing is noted. On Python 3.6 those are command words: the "command"
-	# the note reads may be any typed word, which the note does not repeat
+	# none of its options (-U, as -I is mssh's --no_history; -o, --usr, --passwd), and nothing is noted. In the first two rows
+	# argparse stops first ("expected one argument"): -ia and -ea do not take ipmitool's -I or ssh's -o, bare, as their value.
+	# On Python 3.6 those are command words: the "command" the note reads may be any typed word, which the note does not repeat
 	(['-ia', '-I', 'lanplus', '-U', 'admin', '-P', 'SECRET', 'bmc1', 'power', 'status', '-u', 'root'], None if INTERMIXED else '-P, -u'),
 	(['-ea', '-o', 'User=admin', '-o', 'SetEnv=TOKEN=SECRET', 'web1', 'uptime', '-u', 'root'], None if INTERMIXED else '-u'),
 	(['--usr', 'admin', '--passwd', 'SECRET', 'web1', 'uptime', '-u', 'root'], None if INTERMIXED else '-u'),

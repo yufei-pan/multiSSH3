@@ -8220,7 +8220,8 @@ def _parse_command_line(parser, argv = None):
 	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named without what
 	follows a "=", which may be a secret. argparse parses the words before it first, so an earlier -h or
 	-V, or an error in an earlier word, comes first. Python 3.6 has no parse_intermixed_args: there a
-	word that starts none of mssh's options becomes a command word, with a warning.
+	word that starts none of mssh's options becomes a command word, with a warning that prints it as
+	typed, a value with it included ("--pass=x", "--pass x").
 	'''
 	argv = list(sys.argv[1:] if argv is None else argv)
 	after = None
@@ -8310,8 +8311,8 @@ def _read_word(word, actions):
 	if not readings:
 		return ('positional' if ' ' in word else 'unknown'), [], None
 	# a longer option's name starts with the word up to "=" ('-pr', '-uh=x': -pre, -uhe): argparse's reading depends on
-	# the Python ('-pr' is ambiguous on all; '-uh=x' is -u with the user 'h=x' on older ones, 3.6 to 3.13.0 measured, and
-	# ambiguous on newer ones)
+	# the Python ('-pr' is ambiguous on all; '-uh=x' is -u with the user 'h=x' on 3.6 to 3.11.18 (any 3.11), 3.12.2, 3.12.3
+	# and 3.13.0, and ambiguous on 3.12.15, 3.13.18 and 3.14, measured)
 	if rest or any(option.startswith(name) for option in actions):
 		return 'stops', readings, attached
 	return 'options', readings, attached
