@@ -373,13 +373,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Some flag words still answer differently by Python
 - Kind: deferred (6.64)
 - What the operator sees: what mssh answers to these lines differs by Python (3.6 to 3.15rc3 measured), or from what the
-  warnings before Enter say. On the first point's Pythons a line can run with options nobody meant; on the others nothing runs.
-  All as in 6.62, except the last point's second example:
-  - A flag of mssh's that takes no value, given `=` and a value that starts with another letter of mssh's options, runs as
-    those options on Python 3.6 to 3.10, 3.11.8 and 3.12.2 and stops with exit 2 on 3.11.9, 3.12.3 and later (`ignored
-    explicit argument`): `mssh web1 ls -q=uroot` runs `ls` as `root` (`-q -u root`), and `mssh web1 grep -a=foo f` copies a
-    local file `oo` (`-a -f oo`), with no note and no warning before Enter. Quote the command, or write each option on its
-    own.
+  warnings before Enter say. Lines of the first point run with options nobody meant on the older Pythons it names; no other
+  line here runs. All as in 6.62, except the last point's second example:
+  - A flag of mssh's that takes no value, given `=` and a value that mssh's short flags read in full (`-q=uroot`, `-a=foo`),
+    runs as those options on Python 3.6 to 3.10, 3.11.8 and 3.12.2 and stops with exit 2 on 3.11.9, 3.12.3 and later
+    (`ignored explicit argument`): `mssh web1 ls -q=uroot` runs `ls` as `root` (`-q -u root`), and `mssh web1 grep -a=foo f`
+    copies a local file `oo` (`-a -f oo`). The note names at most the flag before the `=` (`-a`), never the options it runs
+    as, and no warning before Enter marks the word. Quote the command, or write each option on its own.
   - A help or version flag given a value with `=` (`-h=x`, `-V=x`), or `h` or `V` given to another flag (`-q=h`), shows mssh's
     help or version with exit 0 on Python 3.6 to 3.10, 3.11.8 and 3.12.2, and stops with exit 2 on 3.11.9, 3.12.3 and later
     (`argument -h/--help: ignored explicit argument 'x'`). With nothing after the `=` (`-h=`, `-q=`, `-V=`), Python 3.6 to 3.9
@@ -396,8 +396,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   version word. These lines are other classes, as in 6.62, and giving them one answer is a design of its own.
 - Revisit when: 6.64.
 - Plan (6.64): one reading of every flag word before argparse acts, naming the first word it rejects as typed, so each line has
-  one answer and one message on every Python; the design decides `-h=x` and `ls -la -h` (help or stop), and the warnings before
-  Enter follow it.
+  one answer and one message on every Python; the design decides `-h=x` and `ls -la -h` (help or stop) and `-q=uroot` (run or
+  stop; 6.62's lesson points to stop), and the warnings before Enter follow it.
 - Noted: 2026-12-08.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
