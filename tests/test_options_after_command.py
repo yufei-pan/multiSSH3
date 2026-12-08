@@ -99,8 +99,11 @@ _C = ['web1', 'uptime', '-u', 'root']
 	(['web1', 'cmd', '-ip=SECRET'], '-ip'),
 	(['bmc1', 'power', '-ia=-P SECRET', 'status'], '-ia'),
 	(['bmc1', 'power', '-ia', '-P', 'SECRET', 'status'], '-ia, -P'),
-	(['web1', 'tool', '--json=SECRET', 'x'], '--json'),
-	(['web1', 'tool', '-q=SECRET', 'x'], '-q'),
+	# a flag given a value: since 6.64 mssh stops at it on every Python and reads no option there, so nothing is noted (6.63
+	# named the flag: older Pythons ran '-q=uroot' as -q -u root)
+	(['web1', 'tool', '--json=SECRET', 'x'], None),
+	(['web1', 'tool', '-q=SECRET', 'x'], None),
+	(['web1', 'grep', '-a=foo', 'f'], None),
 	(['web1', 'tool', '-u=SECRET', 'x'], '-u'),
 	(['web1', 'tool', '-uSECRET', 'x'], '-u'),
 	(['web1', 'tool', '-k=SECRET', 'x'], '-k'),

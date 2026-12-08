@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.63'
+version = '6.64'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-08'
@@ -8051,8 +8051,8 @@ def _takes_passed_on_value(option, word, actions=None):
 	if word[:2] == '-p' and word[2:].isdigit():
 		# ssh's or ipmitool's port
 		return True
-	read = _option_word_actions(word, actions if actions is not None else get_parser()._option_string_actions)
-	return not (read and any(action.dest in ('password', 'ipmi_password') for action in read[0]))
+	readings = _read_word(word, actions if actions is not None else get_parser()._option_string_actions)[1]
+	return not any(action.dest in ('password', 'ipmi_password') for action in readings)
 
 def _with_passed_on_values(argv, actions=None):
 	'''
@@ -8093,67 +8093,15 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	words too, where an abbreviation turned "bash -c" into -ci (ssh-copy-id) and "--user x" into
 	--username. allow_abbrev=False is no fix: before Python 3.12 it keeps single-dash abbreviations
 	("-c" still means -ci), and on 3.6 and 3.7 it also stops "-qj" from meaning "-q -j" (bpo-26967).
-	Short flags written together up to a letter that names no option ('-x y', '-ano', '-hl') stop the
-	line on every Python before anything runs, also where -h or -V is in that word or later on the line
-	(_parse_known_args).
+	mssh's command line reaches it only as words every Python's argparse reads alike: mssh reads each
+	word itself first and stops at the first it cannot take (_parse_command_line, _read_word).
 	'''
-	def _parse_known_args(self, arg_strings, namespace, *intermixed):
-		# -h and -V end mssh as soon as argparse acts on them, so the check after the parse below never sees a word of short
-		# flags up to a letter that names no option that holds them before that letter ('-hl', '-qVz', "'-h pat'") or comes
-		# before them on the line ('ls -al -h'): newer Pythons (3.11.9, 3.12.3 and later measured) take the flags and print
-		# the help or the version with exit 0, older ones stop at the word, as below. So where argparse would act on -h or
-		# -V, the first such word up to there stops the line here, before argparse acts on any word, with the message of the
-		# words left over below. With none, argparse's answer stands: the help or the version ('-h', '--version', '-hq',
-		# '-hfx'), or a stop where the word's last letter wants a value the line does not give ('cmd -hr' at its end: expected
-		# one argument). That answer differs by Python where it did before 6.63 (deferred, docs/limitations.md): '-h=x' and
-		# '-q=h' show the help on older Pythons and stop on newer ones; '-h web1 cp -pr' shows the help on newer ones and stops
-		# on older ones (ambiguous option). Not taken as such a word: one typed as the value of the option before it ('-p
-		# -hxyz'), where argparse stops at that option (expected one argument) and the message repeats no part of a value. A
-		# word whose rest after the flags starts with '=' or '-' ('-hq=x', '-h-', a value given to a flag) is one, named whole.
-		actions = self._option_string_actions
-		first = value = None
-		for word in arg_strings:
-			rest, exits = '', word in actions and actions[word].dest in ('help', 'version')
-			if not exits and word[:1] == '-' and word.partition('=')[0] not in actions:
-				rest = word[1:]
-				while rest and getattr(actions.get('-' + rest[0]), 'nargs', None) == 0:
-					exits = exits or actions['-' + rest[0]].dest in ('help', 'version')
-					rest = rest[1:]
-				if value or rest == word[1:] or '-' + rest[:1] in actions:
-					# the value of the option before it, no flag read ('-la', '- y'), or the rest is an option of mssh's with
-					# its value ('-hfx')
-					rest = ''
-				elif rest[:1] in ('=', '-'):
-					# a value given to the last flag read ('-hq=x', '-h-'): named as typed, not as the rest ('-=x', '--')
-					rest = word[1:]
-			first = first or rest
-			if exits:
-				if first:
-					self.error('unrecognized arguments: -{}'.format(first))
-				break
-			read = word[:1] == '-' and _option_word_actions(word, actions)
-			# an option that takes the next word as its value ('-p', '-qp'), not one that may go without it ('-k')
-			value = read and read[1] and read[0][-1].nargs not in ('?', '*')
-		# such a word on a line where argparse acts on no -h or -V: argparse of newer Pythons takes the flags and leaves the
-		# rest over as a word it makes ("- y", "-no"); older ones (3.6 to 3.10, 3.11.2, 3.11.8 and 3.12.2 measured) stop at
-		# the word itself. Where parse_intermixed_args reads in one pass (3.12.8+, 3.13.1+: gh-125355) it stops at the word
-		# made (unrecognized arguments); where it still reads in two (3.11.18, 3.12.3 and 3.13.0 measured) the second pass
-		# reads it again, as a command word or as an option of mssh's
-		# ("-no", --no_output; "-ci", --copy_id), and the line could run. So a word left over that argparse was not given
-		# stops the line here with the one pass's message. Told apart by identity: the word argparse makes is a new string,
-		# which may equal a word given ("- y").
-		namespace, extras = super(_MsshArgumentParser, self)._parse_known_args(arg_strings, namespace, *intermixed)
-		given = set(map(id, arg_strings))
-		if any(id(word) not in given for word in extras):
-			# the words the one pass names, in the line's order: those it made, and the unknown options (not the positionals)
-			self.error('unrecognized arguments: {}'.format(' '.join(
-				word for word in extras if id(word) not in given or self._parse_optional(word) is not None)))
-		return namespace, extras
-
 	def _get_option_tuples(self, option_string):
 		# argparse's readings of a word that is no option name, as (action, option string, ...):
 		# abbreviations alone do not count, and with a full-name reading argparse's answer stands
-		# ("-pr" is "-p r" or "-pre": ambiguous, an error as it always was)
+		# ("-pr" is "-p r" or "-pre": ambiguous). The command line's words reach here as mssh read them
+		# (_read_word); the --config_file pre-parser, Python 3.6's unknown words and a word holding a space
+		# that starts none of mssh's options ('-l y', a command word) still take this reading
 		readings = super(_MsshArgumentParser, self)._get_option_tuples(option_string)
 		name = option_string.partition('=')[0]
 		if any(reading[1] in (name, option_string[:2]) for reading in readings):
@@ -8242,13 +8190,20 @@ def get_parser():
 	return parser
 
 def _parse_command_line(parser, argv = None):
-	'''Parse argv with mssh's parser as Python 3.12.8+ argparse does, on every Python.
+	'''Parse argv with mssh's parser, with one answer on every Python.
 
 	Options and positionals mix freely. The first "--" ends the options: the word after it is the hosts
 	unless they came before it, and every later word is a command word, dash words and a later "--"
 	included. Older argparse read the options again after a "--" in front of the hosts ("mssh -- h -u y"
 	set the username) and dropped every "--"; Python 3.6 kept it in the commands after an option. So only
 	the words before the "--" go to argparse, and the words after it are placed here.
+
+	mssh reads every word before the "--" itself (_read_word), and argparse gets only words that every
+	Python's argparse reads that way: patch levels of one minor version read others differently. The
+	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named without what
+	follows a "=", which may be a secret. argparse parses the words before it first, so an earlier -h or
+	-V, or an error in an earlier word, comes first. Python 3.6 has no parse_intermixed_args: there a
+	word that starts none of mssh's options becomes a command word, with a warning.
 	'''
 	argv = list(sys.argv[1:] if argv is None else argv)
 	after = None
@@ -8259,15 +8214,31 @@ def _parse_command_line(parser, argv = None):
 		# tells "no hosts before the --" from hosts typed as the default's value
 		no_hosts = object()
 		parser.set_defaults(hosts=no_hosts)
+	actions = parser._option_string_actions
+	intermixed = hasattr(parser, 'parse_intermixed_args')
+	words, stop = [], None
 	try:
-		try:
-			namespace, leftovers = parser.parse_intermixed_args(argv), []
-		except Exception:
-			# Python 3.6 has no parse_intermixed_args: what parse_known_args cannot place becomes commands
-			namespace, leftovers = parser.parse_known_args(argv)
+		for word in argv:
+			verdict, readings, attached = _read_word(word, actions)
+			if verdict == 'stops' or (verdict == 'unknown' and intermixed):
+				stop = word
+				break
+			if verdict == 'options' and attached is not None and word.partition('=')[0] not in actions:
+				# short options written together, the last with its value ('-quroot', '-qu=root'): each flag by its name,
+				# then that option as name=value; argparse before 3.11.9 and 3.12.3 kept the "=" in '-qu=root''s value
+				words += ['-' + letter for letter in word[1:len(readings)]] + ['-{}={}'.format(word[len(readings)], attached)]
+			else:
+				words.append(word)
+		if intermixed:
+			namespace, leftovers = parser.parse_intermixed_args(words), []
+		else:
+			# what parse_known_args cannot place becomes commands
+			namespace, leftovers = parser.parse_known_args(words)
 	finally:
 		if after is not None:
 			parser.set_defaults(hosts=default_hosts)
+	if stop is not None:
+		parser.error('unrecognized arguments: {}'.format(''.join(stop.partition('=')[:2])))
 	commands = namespace.commands or []
 	if after is not None:
 		before = ([] if namespace.hosts is no_hosts else [namespace.hosts]) + commands
@@ -8284,30 +8255,47 @@ def _parse_command_line(parser, argv = None):
 	namespace.commands = commands
 	return namespace
 
-def _option_word_actions(word, actions):
+def _read_word(word, actions):
 	'''
-	The actions of mssh's parser a word starting with '-' names, as _MsshArgumentParser reads it, and
-	whether the last of them takes the next word as its value; None for a word that names none (argparse
-	then stops with an error). Full names only: '-u', '--username', '-u=root', '-uroot', '-qj'.
+	mssh's reading of one word typed before "--", the same on every Python (actions: the parser's
+	_option_string_actions). Option names count in full only, never as abbreviations (_MsshArgumentParser).
+
+	Returns:
+		tuple: (verdict, the actions the word names in order, the value written in the word for the last of them or None)
+			'positional': no option (a host, a command word, an option's value), also a word holding a space that starts
+				none of mssh's options ('-l y')
+			'options': wholly mssh's options: a name ('-u', '--username'), a name with "=" and its value ('-u=root'), or
+				short options written together, the last with its value if it takes one ('-qj', '-uroot', '-qu=root')
+			'unknown': starts none of mssh's options ('-la', '--user', '-5': mssh's -11 makes argparse take every negative
+				number for an option): mssh stops (on Python 3.6 it is a command word)
+			'stops': mssh's up to a point, and mssh stops: a flag given a value ('-q=x', '--json=x'), short flags up to a
+				letter that names no option ('-al', '-x y', '-h-'), or a word that also starts a longer name ('-pr': -p r,
+				or -pre)
 	'''
-	name, equals, _ = word.partition('=')
+	if word[:1] != '-' or len(word) == 1:
+		return 'positional', [], None
+	name, equals, value = word.partition('=')
 	if name in actions:
 		action = actions[name]
-		return [action], action.nargs != 0 and not equals
-	if word.startswith('--'):
-		return None
-	readings = []
-	rest = word[1:]
-	while rest:
-		action = actions.get('-' + rest[0])
-		if action is None:
-			return None
+		if not equals:
+			return 'options', [action], None
+		return ('options' if action.nargs != 0 else 'stops'), [action], value
+	readings, attached = [], None
+	rest = '' if word[1] == '-' else word[1:]
+	while rest and '-' + rest[0] in actions:
+		action = actions['-' + rest[0]]
 		readings.append(action)
-		if action.nargs != 0:
-			# the rest of the word is its value
-			return readings, len(rest) == 1
 		rest = rest[1:]
-	return readings, False
+		if action.nargs != 0:
+			# the rest of the word is its value, after a "=" if there is one ('-quroot', '-qu=root'; none in '-qu')
+			attached = rest[1:] if rest[:1] == '=' else (rest or None)
+			rest = ''
+	if not readings:
+		return ('positional' if ' ' in word else 'unknown'), [], None
+	# a longer option's name starts with the word up to "=" ('-pr', '-uh=x': -pre, -uhe): argparse reads it two ways
+	if rest or any(option.startswith(name) for option in actions):
+		return 'stops', readings, attached
+	return 'options', readings, attached
 
 def _shown_option_word(word, readings):
 	'''The word as a note shows it: without a value attached to it ('-uroot' as '-u', '--password=x' as '--password').'''
@@ -8320,11 +8308,11 @@ def _shown_option_word(word, readings):
 
 def _looks_like_option(word, actions):
 	'''
-	Whether argparse takes word for an option, not a positional or a value: a word holding a space only where it names one of
-	mssh's options (actions, the parser's _option_string_actions) before '=' or with its value attached (-ea=-p 2222, -uroot me),
-	which argparse reads before it looks for the space.
+	Whether mssh reads word as an option word, its own or one it stops at, not as a positional or a value (_read_word;
+	actions: the parser's _option_string_actions): a word holding a space only where it starts one of mssh's options
+	(-ea=-p 2222, -uroot me, '-x y').
 	'''
-	return word.startswith('-') and word != '-' and (' ' not in word or _option_word_actions(word, actions) is not None)
+	return _read_word(word, actions)[0] != 'positional'
 
 # characters the shell takes for itself: a word holding one (or a space) reached mssh from quotes
 _SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
@@ -8364,10 +8352,11 @@ def _options_after_the_command_note(argv, parser=None):
 				# a quoted command: the options after it are mssh's, as meant
 				quoted = True
 			continue
-		read = _option_word_actions(word, actions)
-		if read is None:
+		verdict, readings, attached = _read_word(word, actions)
+		if verdict != 'options':
+			# mssh stops at it (on Python 3.6 a word that starts none of mssh's options is a command word): no option read
 			continue
-		readings, takes_next = read
+		takes_next = attached is None and readings[-1].nargs != 0
 		if takes_next and index < len(words) and ((word in _PASSED_ON_OPTIONS and _takes_passed_on_value(word, words[index], actions))
 				or not _looks_like_option(words[index], actions)):
 			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values)
@@ -8414,6 +8403,10 @@ def process_args(args = None):
 	args = _with_passed_on_values(sys.argv[1:] if args is None else args)
 	cfp = 	parser = _MsshArgumentParser(add_help=False)
 	cfp.add_argument('--config_file', type=str,nargs='?',const='multiSSH3.config.json',default=None)
+	# mssh has an option that looks like a negative number (-11), so its parser takes no word starting with '-' and a digit
+	# for --config_file's value; this one, knowing no such option, took a negative number ('-5', '-11') on every Python, and
+	# from 3.14 any such word ('-5x')
+	cfp._has_negative_number_optionals.append('-11')
 	try:
 		cfpa, args = cfp.parse_known_args([_spaces_hidden(word) for word in args])
 		args = [word.replace('\0', ' ') for word in args]

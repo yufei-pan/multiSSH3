@@ -1156,18 +1156,23 @@ ORACLE_WORDS = ['-' + letter for letter in string.ascii_letters + string.digits]
 	'--ipmi', '--ipmi_', '--ipmi_p', '--c', '--co', '--c=y', '--=x', '--conf', '--config', '--config_file', '--config_file=y',
 	'--comp', '--completion', '--generate', '--store', '--add', '--table', '--ta', '--max', '--rep', '--no_w', '--single',
 	'--skip', '--return', '--enc', '--gather',
+	# words with "=" that Pythons read differently before 6.64 ('unsure' in mssh_complete 0.28)
+	'-q=j', '-h=x', '-V=x', '-q=h', '-h=', '-V=', '-q=uroot', '-a=foo', '-no=x', '-pr=x', '-uh=e', '-uh', '-qu=root', '-qp=x',
+	'-qt=5', '-qu==x', '-hq=x', '-qh=x', '-qj=x', '-hu=x', '-ir=1', '-mp=x', '-px=y', '-uroot=x', '-ux=y',
 ]
 
 
 def mssh_reads(word, parser):
 	'''
 	What mssh's own parsing makes of `web1 cmd WORD x`: process_args reads --config_file first with a
-	parser of its own, then parses the rest intermixed (parse_known_args on Python 3.6). Values are
-	not converted and exclusive options are allowed, so only how words are read decides.
+	parser of its own, then _parse_command_line reads each word and parses the rest intermixed
+	(parse_known_args on Python 3.6, where the words left over join the commands). Values are not
+	converted and exclusive options are allowed, so only how words are read decides. Since 6.64 the
+	reading is in _parse_command_line, not in the parser's own parse, so it is called here.
 
 	Returns:
 		tuple: (the dests of the options argparse took, in order; whether x was an option's value; the
-			exit code, None when parsing went through; the words left over (Python 3.6))
+			exit code, None when parsing went through; the word, where it joined the commands (Python 3.6))
 	'''
 	taken = []
 
@@ -1188,20 +1193,16 @@ def mssh_reads(word, parser):
 	first = type(parser)(add_help=False)
 	first.add_argument('--config_file', type=str, nargs='?', const='multiSSH3.config.json', default=None)
 	recording(first)
-	extras = []
 	try:
 		with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
 			_, rest = first.parse_known_args(['web1', 'cmd', word, 'x'])
-			if hasattr(parser, 'parse_intermixed_args'):
-				namespace = parser.parse_intermixed_args(rest)
-			else:
-				namespace, extras = parser.parse_known_args(rest)
+			namespace = multiSSH3._parse_command_line(parser, rest)
 	except SystemExit as e:
-		return taken, None, e.code, extras
+		return taken, None, e.code, []
 	except Exception:
-		# older Pythons crash on some words ("-q="): mssh stops all the same
-		return taken, None, 'crash', extras
-	return taken, 'x' not in namespace.commands and 'x' not in extras, None, extras
+		# a word mssh cannot parse; before 6.64 older Pythons crashed on some ("-q=")
+		return taken, None, 'crash', []
+	return taken, 'x' not in namespace.commands, None, [command for command in namespace.commands if command == word]
 
 
 def agrees(word, verdict, readings, outcome):
@@ -1212,9 +1213,8 @@ def agrees(word, verdict, readings, outcome):
 	if verdict == 'unknown':
 		return code == 2 if STOPS else (not taken and code is None and word in extras)
 	if verdict == 'error':
-		return code in (2, 'crash')
-	if verdict == 'unsure':
-		return True
+		# since 6.64 mssh stops at such a word on every Python, and nothing raises (no 'unsure' word is left either)
+		return code == 2
 	dests = []
 	for option, attached, _ in readings:
 		dests.append(option.dest)
@@ -1239,13 +1239,25 @@ def test_words_are_read_as_mssh_reads_them():
 	assert disagreements(multiSSH3.get_parser) == []
 
 
-@pytest.mark.parametrize('word', ['-q=j', '-h=x', '-pr=x'])
-def test_words_pythons_read_differently_are_left_alone(engine, word):
-	# a flag then "=" (-q=j: -q -j on older Pythons, an error on newer ones; -h=x: the help, or an error), a name
-	# with "=" that abbreviates another (-pr=x: -p r=x, or ambiguous)
+@pytest.mark.parametrize('word, message', [
+	# a flag of mssh's given a value: the name is mssh's, and it takes none
+	('-q=j', '-q takes no value'),
+	('-h=x', '-h takes no value'),
+	('-q=uroot', '-q takes no value'),
+	('-qj=x', '-qj takes no value'),
+	('--json=x', '--json takes no value'),
+	# a word that also starts a longer name, given a value
+	('-pr=x', '-pr is not an mssh option'),
+	('-uh=e', '-uh is not an mssh option'),
+])
+def test_a_flag_given_a_value_and_a_word_read_two_ways_are_marked(engine, word, message):
+	# since 6.64 mssh stops at these on every Python, where older Pythons ran -q=j as -q -j, showed the help for -h=x and
+	# set the password r=x for -pr=x; 0.28 left -q=j, -h=x and -pr=x alone ('unsure'), and called --json=x not an option
 	text = mc.lex(word)[0].text
-	assert mc.read_option_word(text, SPEC)[0] == 'unsure'
-	assert warnings(engine, 'mssh web1 cmd {} x'.format(word), probe=False)[0] == []
+	assert mc.read_option_word(text, SPEC)[0] == 'error'
+	line = 'mssh web1 cmd {} x'.format(word)
+	assert warnings(engine, line, probe=False)[0] == [(word, 'command', '{} (mssh stops with an error) — quote the command: {!r}'.format(
+		message, line[len('mssh web1 '):]))]
 
 
 def test_the_oracle_covers_every_reading():
