@@ -3307,25 +3307,6 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 		return _RSYNC_CONNECTION_REASONS[1]
 	return None
 
-# why scp runs once more where it stood in after rsync turned down its options (_run_tries)
-_SCP_CONNECTION_REASON = 'SCP connection failed!'
-
-def _scp_connection_failed(host, line_starts=(0, 0, 0), returncode=...):
-	'''
-	Whether a failed scp's connection failed: the ssh it ran ended before scp's work was done, which scp says with its own line
-	(_COPY_TOOL_DROP_LINES: the legacy protocol's "lost connection", exit 1; the SFTP protocol's "scp: Connection closed", exit
-	255). Measured on OpenSSH 7.4 and 10.0 after a connect line, a banner timeout and a name that did not resolve; by the code, also
-	a login ssh could not make, a session lost midway, or no scp on the host. These are the failures rsync's 255 and its "0 bytes
-	received so far" stand for (_RSYNC_CONNECTION_REASONS), after which rsync runs once more where -ea holds a word for rsync.
-
-	line_starts and returncode as for _rsync_failure_scp_reason.
-	'''
-	if returncode is ...:
-		returncode = host.returncode
-	if returncode not in _SSH_FAILED_RETURN_CODES['scp']:
-		return False
-	return any(_COPY_TOOL_DROP_LINES['scp'].fullmatch(str(line).strip()) for line in host.stderr[line_starts[2]:])
-
 def _rsync_xattr_error(host, line_starts=(0, 0, 0)):
 	'''Return the failed attempt's first complaint about extended attributes, or None.'''
 	for line in host.stderr[line_starts[2]:]:
@@ -4593,8 +4574,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	Builds the command (_build_command), runs it (_execute_command) and retries on failure: the
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
 	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason), or rsync once more there
-	where -ea holds a word for rsync; scp standing in after rsync turned down its options runs once more after its connection
-	failed (_scp_connection_failed). A gather copies again,
+	where -ea holds a word for rsync; scp standing in after rsync turned down its options runs once more where its ssh could not
+	reach the host (_found_unreachable). A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
 	of retry_limit. The host gets its return code once, when its last try ended: a host with one is
 	finished (mssh's wait, the TUI and a program polling host.returncode read it so).
@@ -4718,15 +4699,17 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			rsync_xattrs = False
 			retry_limit -= 1
 			continue
-		# scp standing in after rsync turned down its options, whose connection failed (_scp_connection_failed), which may pass:
+		# scp standing in after rsync turned down its options, whose ssh's own lines say it could not reach the host (the try's
+		# verdict for the unreachable list, _found_unreachable; not a stop by -t, which rsync's route does not try again either):
 		# scp runs once more, as rsync does where -ea holds a word for rsync, so a working host that missed one connect is copied
-		# and not listed (chief's decision C463). The second try's result is the host's, and its own lines give its verdict for
-		# the unreachable list: a host that never answers is listed after two waits, as on the copy's other routes
-		elif scp_again and useScp and returncode != 0 and _scp_connection_failed(host, attempt_line_starts, returncode):
+		# and not listed (chief's decision C463). Not scp's code or its own line: legacy scp exits 1 for its own errors too, and
+		# says nothing of its own after its ssh failed in a gather (OpenSSH 7.4, measured). The second try's result is the host's,
+		# with its own verdict: a host that never answers is listed after two waits, as on the copy's other routes
+		elif scp_again and useScp and _found_unreachable(host, returncode):
 			scp_again = False
-			host.output.append(f'{_SCP_CONNECTION_REASON} Trying SCP connection again...')
+			host.output.append('SCP connection failed! Trying SCP connection again...')
 			if __DEBUG_MODE:
-				host.stderr.append(f'{_SCP_CONNECTION_REASON} Trying SCP connection again...')
+				host.stderr.append('SCP connection failed! Trying SCP connection again...')
 			else:
 				host.stdout = []
 				host.stderr = []
@@ -4744,8 +4727,8 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			# runs once more with the same words, so a working host that missed one connect is copied as asked and not listed;
 			# a second failure is the host's result. On a host without rsync scp does not stand in. After rsync turned down
 			# its options (an old rsync, an ssh value attached to its option that rsync reads as flags or as its -e) scp stands
-			# in with -ea as plain --scp gets it, as in 6.58, and runs once more after its connection failed (above), since rsync
-			# may not have reached the host. Without such a word scp stands in whatever the reason, as in 6.57
+			# in with -ea as plain --scp gets it, as in 6.58, and runs once more where its ssh could not reach the host (above),
+			# since rsync may not have reached it. Without such a word scp stands in whatever the reason, as in 6.57
 			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1]
 			if for_rsync and reason in _RSYNC_CONNECTION_REASONS and not rsync_again:
 				rsync_again = True
