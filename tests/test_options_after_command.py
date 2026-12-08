@@ -149,6 +149,21 @@ def test_an_ipmi_password_before_the_command_leaves_no_line(argv):
 	assert 'secret' not in text and text.endswith('quote the command.')
 
 
+@pytest.mark.parametrize('argv', [
+	# argparse reads '-t se cret' as -t's own option and stops at -p: the word may still be the password
+	['-p', '-t se cret', 'web1', 'uname', '-a'],
+	['--password', '-u se cret', 'web1', 'uname', '-a'],
+], ids=['short', 'long'])
+def test_a_password_option_whose_value_argparse_does_not_take_leaves_no_line(argv, capsys):
+	text = note(argv)
+	assert text.startswith("Note: mssh read -a after the command 'uname'")
+	assert 'cret' not in text and text.endswith('quote the command.')
+	with pytest.raises(SystemExit) as stop:
+		multiSSH3.process_args(argv)
+	assert stop.value.code == 2
+	assert 'argument -p/--password: expected one argument' in capsys.readouterr().err
+
+
 def test_the_word_after_ea_is_its_value_not_an_option():
 	# -ea takes the next word whatever it looks like: -h there is ssh's, not mssh's help
 	assert note(['web1', 'uptime', '-ea', '-h']) == ("Note: mssh read -ea after the command 'uptime' as its own option (--extraargs). "
