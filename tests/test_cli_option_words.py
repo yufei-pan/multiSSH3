@@ -72,6 +72,7 @@ def test_bash_dash_c_never_runs_ssh_copy_id(capsys):
 
 @pytest.mark.parametrize('argv', [
 	['web1', 'ls', '-la'],  # not an mssh option
+	['web1', 'ls', '-lh', '/data'],  # its first letter names no option: -h after it is never read
 	['web1', 'bash', '-c', 'echo hi'],  # was an abbreviation of -ci
 	['web1', 'ss', '-tulpn'],  # -t (timeout) with the value 'ulpn'
 	['web1', 'cp', '-pr', 'a', 'b'],  # -p (password) 'r', or -pre
@@ -132,6 +133,87 @@ def test_short_flags_up_to_a_letter_that_names_no_option_run_nothing(capsys):
 	out, err = capsys.readouterr()
 	assert out == ''
 	assert '\n> ' not in err and not err.startswith('> ')
+
+
+# such a word with -h or -V before that letter: newer Pythons (3.11.9, 3.12.3 and later) took the flags first and printed
+# mssh's help or version with exit 0, older ones stopped with "ignored explicit argument 'l'"; since 6.63 every Python
+# stops before argparse acts on any word, with one message
+HELP_FIRST = [
+	# (argv, the rest named)
+	(['web1', 'ls', '-hl', '/data'], '-l'),
+	(['web1', 'ls', '-qhl', '/data'], '-l'),
+	(['web1', 'cmd', '-Vz'], '-z'),
+	(['web1', 'grep', '-h pat', 'f'], '- pat'),
+	(['web1', 'sort', '-V -k2'], '- -k2'),
+	(['-hl', 'web1', 'ls'], '-l'),
+	(['web1', 'ls', '-hl', '-h'], '-l'),  # the first of the two
+	(['web1', 'ls', '-hl', '--version'], '-l'),
+]
+
+
+@pytest.mark.parametrize('argv, rest', HELP_FIRST)
+def test_help_or_version_before_a_letter_that_names_no_option_stops_mssh(argv, rest, capsys):
+	with pytest.raises(SystemExit) as stop:
+		multiSSH3.process_args(list(argv))
+	out, err = capsys.readouterr()
+	assert (stop.value.code, out) == (2, '')
+	assert 'error: unrecognized arguments: {}\n'.format(rest) in err
+	assert err.rstrip().endswith(multiSSH3.REMOTE_OPTIONS_HINT)
+
+
+def test_help_before_a_letter_that_names_no_option_runs_nothing(capsys):
+	with pytest.raises(SystemExit) as stop:
+		multiSSH3.main(['web1', 'ls', '-hl', '/data'])
+	assert stop.value.code == 2
+	out, err = capsys.readouterr()
+	assert out == ''
+	assert 'Note:' not in err
+	assert '\n> ' not in err and not err.startswith('> ')
+
+
+@pytest.mark.parametrize('argv, shown', [
+	# every letter mssh's: mssh's own help or version, after the command too (with the note)
+	(['web1', 'df', '-h'], 'help'),
+	(['web1', 'df', '-hT'], 'help'),
+	(['web1', 'sort', '-V'], 'version'),
+	(['web1', 'cmd', '-hfx'], 'help'),  # -h, then -f with the value x
+	(['-h'], 'help'),
+	(['--help'], 'help'),
+	(['-V'], 'version'),
+	(['--version'], 'version'),
+	(['-hq'], 'help'),
+	(['-h', 'web1', 'ls', '-la'], 'help'),
+	# a word asking for the help or the version before such a word comes first, as on every Python before 6.63
+	(['-h', 'web1', 'ls', '-hl'], 'help'),
+	(['web1', 'ls', '-V', '-hl'], 'version'),
+	(['-hq', 'web1', 'ls', '-hl'], 'help'),
+	(['web1', 'cmd', '-hfx', '-hl'], 'help'),
+])
+def test_the_help_and_the_version_asked_for_are_shown(argv, shown, capsys):
+	with pytest.raises(SystemExit) as stop:
+		multiSSH3.process_args(list(argv))
+	out = capsys.readouterr().out
+	assert stop.value.code == 0
+	if shown == 'help':
+		assert out.startswith('usage:')
+	else:
+		assert ' {} @ '.format(multiSSH3.version) in out
+
+
+@pytest.mark.parametrize('argv, commands, expected', [
+	# no such word reaches argparse: the line reads as in 6.62
+	(['web1', 'ls -hl /data'], ['ls -hl /data'], {}),  # quoted
+	(['web1', 'ls -hl /data', '-q'], ['ls -hl /data'], {'no_watch': True}),
+	(['web1', 'uptime', '-q'], ['uptime'], {'no_watch': True}),
+	(['-ea', '-hl', 'web1', 'true'], ['true'], {'extraargs': '-hl'}),
+	(['-ea=-Vz', 'web1', 'true'], ['true'], {'extraargs': '-Vz'}),
+	(['web1', '-q', '--', 'ls', '-hl'], ['ls', '-hl'], {'no_watch': True}),
+])
+def test_lines_without_such_a_word_read_as_before(argv, commands, expected, capsys):
+	args = multiSSH3.process_args(list(argv))
+	assert (args.hosts, args.commands) == ('web1', commands)
+	assert {dest: getattr(args, dest) for dest in expected} == expected
+	assert capsys.readouterr().err == ''
 
 
 @pytest.mark.parametrize('argv, commands', [

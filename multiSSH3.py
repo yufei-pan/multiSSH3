@@ -47,10 +47,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.62'
+version = '6.63'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-07'
+COMMIT_DATE = '2026-12-08'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -8093,13 +8093,32 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	words too, where an abbreviation turned "bash -c" into -ci (ssh-copy-id) and "--user x" into
 	--username. allow_abbrev=False is no fix: before Python 3.12 it keeps single-dash abbreviations
 	("-c" still means -ci), and on 3.6 and 3.7 it also stops "-qj" from meaning "-q -j" (bpo-26967).
-	Short flags written together up to a letter that names no option ('-x y', '-ano') stop the line on
-	every Python, as on 3.12.8+ and 3.13.1+ (_parse_known_args), unless -h or -V comes before that
-	letter ('-hl'): 3.11.9+ and 3.12.3+ then show the help or the version first.
+	Short flags written together up to a letter that names no option ('-x y', '-ano', '-hl') stop the
+	line on every Python before anything runs or prints (_parse_known_args).
 	'''
 	def _parse_known_args(self, arg_strings, namespace, *intermixed):
-		# argparse of newer Pythons takes the flags of such a word and leaves the rest over as a word it makes ("- y",
-		# "-no"); older ones (3.6 to 3.10, 3.11.2, 3.11.8 and 3.12.2 measured) stop at the word itself. Where
+		# -h and -V end mssh as soon as argparse acts on them. In a word of short flags up to a letter that names no option
+		# ('-hl', '-qVz', "'-h pat'"), newer Pythons (3.11.9, 3.12.3 and later measured) act on them first and print the help
+		# or the version with exit 0, and older ones stop at the word, as below. No check after the parse sees such a word,
+		# so it stops the line here, before argparse acts on any word, with the message of the words left over below. A word
+		# before it that argparse acts on as the help or the version ('-h', '--version', '-hq', '-hfx') ends the walk: on
+		# every Python that one comes first.
+		actions = self._option_string_actions
+		for word in arg_strings:
+			if word in actions and actions[word].dest in ('help', 'version'):
+				break
+			if word[:1] != '-' or word.partition('=')[0] in actions:
+				continue
+			rest, exits = word[1:], False
+			while rest and getattr(actions.get('-' + rest[0]), 'nargs', None) == 0:
+				exits = exits or actions['-' + rest[0]].dest in ('help', 'version')
+				rest = rest[1:]
+			if exits:
+				if rest and '-' + rest[0] not in actions:
+					self.error('unrecognized arguments: -{}'.format(rest))
+				break
+		# such a word without -h or -V: argparse of newer Pythons takes the flags and leaves the rest over as a word it makes
+		# ("- y", "-no"); older ones (3.6 to 3.10, 3.11.2, 3.11.8 and 3.12.2 measured) stop at the word itself. Where
 		# parse_intermixed_args reads in one pass (3.12.8+, 3.13.1+: gh-125355) it stops at the word made (unrecognized
 		# arguments); where it still reads in two (3.11.18, 3.12.3 and 3.13.0 measured) the second pass reads it again,
 		# as a command word or as an option of mssh's
