@@ -370,6 +370,30 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator reports a forgotten quote that mssh did not stop at.
 - Approved: chief's decision, 2026-12-07 (C551; the same cause as C449, C464, C508 and C514, nothing worse than 6.59)
 
+### Some lines holding a help or version word still answer differently by Python
+- Kind: deferred (6.64)
+- What the operator sees: nothing runs on any of these lines (Python 3.6 to 3.15rc3 measured), but what mssh answers differs by
+  Python, or from what the warnings before Enter say. All as in 6.62, except the last point's second example:
+  - A help or version flag given a value with `=` (`-h=x`, `-V=x`), or `h` or `V` given to another flag (`-q=h`), shows mssh's
+    help or version with exit 0 on Python 3.6 to 3.10, 3.11.8 and 3.12.2, and stops with exit 2 on 3.11.9, 3.12.3 and later
+    (`argument -h/--help: ignored explicit argument 'x'`). With nothing after the `=` (`-h=`, `-q=`, `-V=`), Python 3.6 to 3.9
+    end with a traceback (IndexError, exit 1), newer ones with exit 2.
+  - `mssh -h web1 cp -pr a b` shows the help on 3.12.15, 3.13.18, 3.14 and later, and stops on older ones (3.6 to 3.11.18, 3.12.3
+    and 3.13.0 measured) with `ambiguous option: -pr could match -p, -pre` (exit 2).
+  - `mssh web1 ls -la -h` shows the help with exit 0 on every Python, while the warnings before Enter say mssh stops at `-la`
+    (`-la is not an mssh option (mssh stops with an error)`).
+  - On lines that stop on every Python (exit 2), the error can name a different word by Python and by the other errors on the
+    line: `mssh web1 ls -al` names `-l` on 3.11.9, 3.12.3 and later and `-a` with the rest (`ignored explicit argument 'l'`)
+    on older ones; since 6.63, a word like `-hl` is named before an error argparse would give at an earlier word
+    (`mssh web1 ls -p -al -hl` names `-l`, where 6.62 said `argument -p/--password: expected one argument`).
+- Why: 6.63 fixes the words where `-h` or `-V` comes before a letter that names no option, and such words before a help or
+  version word. These lines are other classes, as in 6.62, and giving them one answer is a design of its own.
+- Revisit when: 6.64.
+- Plan (6.64): one reading of every flag word before argparse acts, naming the first word it rejects as typed, so each line has
+  one answer and one message on every Python; the design decides `-h=x` and `ls -la -h` (help or stop), and the warnings before
+  Enter follow it.
+- Noted: 2026-12-08.
+
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
 - What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in
