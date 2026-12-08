@@ -283,6 +283,8 @@ def restore_module_globals():
 		"__keyPressesIn": [list(line) for line in multiSSH3.__keyPressesIn],
 		"DEFAULT_IPMI_DEFINITIONS": [dict(item) for item in multiSSH3.DEFAULT_IPMI_DEFINITIONS],
 		"_ipmi_command_line": dict(multiSSH3._ipmi_command_line),
+		"_extraargs_given": multiSSH3._extraargs_given,
+		"__config_file_of": dict(multiSSH3.__config_file_of),
 		"ERRORS": list(multiSSH3.ERRORS),
 		"_no_env": multiSSH3._no_env,
 		"__global_suppress_printout": multiSSH3.__global_suppress_printout,

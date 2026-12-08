@@ -47,10 +47,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.59'
+version = '6.60'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-06'
+COMMIT_DATE = '2026-12-07'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -953,13 +953,16 @@ def _load_config_chain(chain):
 	'''
 	The settings of the config files in chain (the most specific first, as CONFIG_FILE_CHAIN), merged.
 
-	A wrong value only warns when no more specific file in chain sets that key.
+	A wrong value only warns when no more specific file in chain sets that key. Each setting's file, the most
+	specific one that sets it, goes to __config_file_of.
 	'''
 	files = [(path, _read_config_file(path)) for path in (os.path.expanduser(entry) for entry in reversed(chain))]
 	configs = {}
 	for index, (path, config) in enumerate(files):
 		replaced = set().union(*(more_specific for _, more_specific in files[index + 1:]))
-		configs.update(_check_config(config, path, replaced))
+		checked = _check_config(config, path, replaced)
+		configs.update(checked)
+		__config_file_of.update(dict.fromkeys(checked, path))
 	return configs
 
 def _read_config_file(config_file, check_trust=True):
@@ -1042,6 +1045,8 @@ def _apply_config(configs):
 
 #%% Load Config Based Default Global variables
 __configs_from_file = {}
+# the config file each setting of __configs_from_file came from: a message can name the file to edit
+__config_file_of = {}
 # where --store_config_file writes without a path, unless a config file was loaded: one mssh reads by default
 __working_config_file = os.path.expanduser('~/.multiSSH3.config.json')
 __configs_from_file.update(_load_config_chain(CONFIG_FILE_CHAIN))
@@ -1050,6 +1055,8 @@ _apply_config(__configs_from_file)
 #%% Load mssh Functional Global Variables
 # IPMI options the command line gives (definition key -> value), set by process_args
 _ipmi_command_line = {}
+# whether the command line gives -ea, also one repeating DEFAULT_EXTRA_ARGS, set by process_args
+_extraargs_given = False
 __global_suppress_printout = False
 __mainReturnCode = 0
 __failedHosts = set()
@@ -3248,24 +3255,31 @@ _RSYNC_OPTION_MARKERS = (
 	'invalid option',
 	'syntax or usage error',
 )
-# the reason for a host without rsync, the one reason where -ea's words for rsync keep scp from standing in (_run_tries)
+# the reasons _rsync_failure_scp_reason gives. Where -ea holds a word for rsync, scp stands in only after rsync turned down its
+# options; after a failed connection rsync runs once more in its place (_run_tries)
 _RSYNC_MISSING_REASON = 'Rsync is not available on the host!'
+_RSYNC_TURNED_DOWN_REASON = 'Rsync turned down its options!'
+_RSYNC_CONNECTION_REASONS = ('Rsync connection failed!', 'Rsync could not start on the host!')
 
 def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
-	'''Return why a failed rsync is worth retrying with scp, or None when rsync's result stands.
+	'''Return why a failed rsync is worth another try (scp, or rsync once more: _run_tries), or None when rsync's result stands.
 
 	scp may get past these failures: the host has no rsync (127, which a POSIX shell exits with in any
 	language, or a "not found" in words _RSYNC_MISSING_MARKERS knows: csh and tcsh exit 1, which rsync
 	reports as 12, and tcsh's in another language reads as could not start, below), an rsync here or
-	there turned down mssh's options (1 or 2, e.g. an rsync older than 3.1), ssh failed (rsync exits
-	255, also for a session lost midway: scp then copies everything again, as in 6.56), or the host
+	there turned down mssh's options (1 or 2, e.g. an rsync older than 3.1), or could not exec its remote
+	shell (rsync's own "Failed to exec" line, for a program -ea's words gave it as its -e, or, by the
+	code and not run, the local ssh where it is missing: counted as turned down), ssh failed (rsync exits 255, also for a session
+	lost midway: scp then copies everything again, as in 6.56), or the host
 	never answered rsync ("0 bytes received so far": rsync's own words, which are not translated,
 	unlike the shell's). That includes rsync's ssh not reaching the host where its connect line ended
 	the try (255): scp's ssh then waits out its own connect timeout, but ssh's line can name another
 	host than the one meant (OpenSSH 7.4 read -ea '-P 2223', which 6.58 gave rsync's ssh as written, as a
 	host named 2223), where scp gets through. Under a -t shorter than the connect
 	timeout, -t stops rsync first (124, rsync's line says only that it got the signal) and scp is not
-	tried, as in 6.56.
+	tried, as in 6.56. Where -ea holds a word for rsync, which scp would refuse or read as its own,
+	_run_tries keeps scp from a host without rsync, and after ssh failed or rsync could not start runs
+	rsync once more in scp's place; scp stands in only after rsync turned down its options.
 	Any other failure is rsync's verdict on a copy it made (23 partial transfer, 24 files vanished,
 	...), and scp would copy everything again.
 
@@ -3279,11 +3293,18 @@ def _rsync_failure_scp_reason(host, line_starts=(0, 0, 0), returncode=...):
 	if returncode == 127 or any(marker in text for marker in _RSYNC_MISSING_MARKERS):
 		return _RSYNC_MISSING_REASON
 	if returncode in (1, 2) and any(marker in text for marker in _RSYNC_OPTION_MARKERS):
-		return 'Rsync turned down its options!'
+		return _RSYNC_TURNED_DOWN_REASON
+	# rsync's own line for the remote shell it could not exec, before any connection ("rsync: Failed to exec y.pem: ...", 3.5.0
+	# "rsync: [sender] Failed to exec ..."): code 14, or 12 in about 1 run in 60 (3.1.2 and 3.5.0 alike, measured; the line is
+	# there every time). mssh gives it that shell (--rsh), so -ea's words replaced it as rsync's -e (-ikey.pem reads -i -k -e
+	# y.pem): rsync took them otherwise than ssh would. Only rsync's own line: a host's shell or wrapper that failed to execute
+	# rsync there (fish's "exec: Failed to execute process", util-linux's "setsid: failed to execute") means it could not start
+	if returncode in (12, 14) and any(line.startswith('rsync: ') and 'failed to exec ' in line for line in text.splitlines()):
+		return _RSYNC_TURNED_DOWN_REASON
 	if returncode == 255:
-		return 'Rsync connection failed!'
+		return _RSYNC_CONNECTION_REASONS[0]
 	if '(0 bytes received so far)' in text:
-		return 'Rsync could not start on the host!'
+		return _RSYNC_CONNECTION_REASONS[1]
 	return None
 
 def _rsync_xattr_error(host, line_starts=(0, 0, 0)):
@@ -3450,6 +3471,27 @@ def _ssh_flags(words):
 		elif letter and index < len(words):
 			yield letter, str(words[index])
 			index += 1
+
+def _ssh_option_wanting_a_value(words):
+	'''
+	ssh's option that ends words still wanting its value (the p of -vp), else '': the words as ssh's getopt reads them
+	(_ssh_word), up to "--", a word after such an option being its value. '' too where a -P with nothing attached is among them:
+	OpenSSH 7.4 reads it as a flag, 10.0 as an option taking the next word, so how ssh reads the words after it depends on its
+	version.
+	'''
+	wanting = ''
+	for word in words:
+		if wanting:
+			wanting = ''
+			continue
+		if word == '--':
+			return ''
+		read = _ssh_word(str(word))
+		if read and read[1] and not read[2]:
+			if read[1] == 'P':
+				return ''
+			wanting = read[1]
+	return wanting
 
 def _ssh_logs_to_syslog(words):
 	'''Whether -ea's words give ssh its -y (log to syslog), alone or among other flags (-vy), not as an option's value (-l y).'''
@@ -4531,7 +4573,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 
 	Builds the command (_build_command), runs it (_execute_command) and retries on failure: the
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
-	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason). A gather copies again,
+	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason), or rsync once more there
+	where -ea holds a word for rsync. A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
 	of retry_limit. The host gets its return code once, when its last try ended: a host with one is
 	finished (mssh's wait, the TUI and a program polling host.returncode read it so).
@@ -4555,6 +4598,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		# resolved at call time, the CLI and config files can add ipmi definitions after import
 		retry_limit = 7 + len(DEFAULT_IPMI_DEFINITIONS)
 	scp_like_rsync = False
+	rsync_again = False
 	rsync_xattrs = True
 	# the IPMI command lines run on this host: one again (the ssh fallback every failed definition
 	# adds, or two definitions that end up the same) would only repeat a failed login
@@ -4658,13 +4702,25 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			reason = _rsync_failure_scp_reason(host, attempt_line_starts, returncode)
 			if not reason:
 				return returncode
-			# where rsync's run shows it is not on the host, -ea's words for rsync (_ssh_options_in) keep scp from standing in: it
-			# would refuse one it does not have (--dry-run, --exclude) or read one it has as its own (-C, -q, -v). The other
-			# reasons say nothing of that (rsync could not run, or its ssh failed), and scp stands in with -ea as plain --scp gets
-			# it, as in 6.57: refusing it lists a working host that missed one connect
-			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1] if reason == _RSYNC_MISSING_REASON else []
-			if for_rsync:
-				problem = f"-ea has options for rsync ({' '.join(for_rsync)}), which scp does not read as rsync does."
+			# a word for rsync in -ea (_ssh_options_in) asks for rsync's own result: scp would refuse one it does not have
+			# (--delete, --dry-run) or read one it has as its own (-C, -q, -v). After a failed connection, which may pass, rsync
+			# runs once more with the same words, so a working host that missed one connect is copied as asked and not listed;
+			# a second failure is the host's result. On a host without rsync scp does not stand in. After rsync turned down
+			# its options (an old rsync, an ssh value attached to its option that rsync reads as flags or as its -e) scp stands
+			# in with -ea as plain --scp gets it, as in 6.58. Without such a word scp stands in whatever the reason, as in 6.57
+			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1]
+			if for_rsync and reason in _RSYNC_CONNECTION_REASONS and not rsync_again:
+				rsync_again = True
+				host.output.append(f'{reason} Trying rsync again...')
+				if __DEBUG_MODE:
+					host.stderr.append(f'{reason} Trying rsync again...')
+				else:
+					host.stdout = []
+					host.stderr = []
+				retry_limit -= 1
+				continue
+			if for_rsync and reason != _RSYNC_TURNED_DOWN_REASON:
+				problem = f"-ea has options for rsync ({' '.join(for_rsync)}), which scp may not read as rsync does."
 			else:
 				problem = _scp_cannot_copy_like_rsync(host)
 			if problem:
@@ -8277,6 +8333,7 @@ _NOT_GIVEN = object()
 def process_args(args = None):
 	global __configs_from_file
 	global _ipmi_command_line
+	global _extraargs_given
 	global __cli_option_defaults
 	args = _with_passed_on_values(sys.argv[1:] if args is None else args)
 	cfp = 	parser = _MsshArgumentParser(add_help=False)
@@ -8290,6 +8347,7 @@ def process_args(args = None):
 			if os.path.exists(config_file):
 				configs = load_config_file(config_file, check_trust=False)
 				__configs_from_file.update(configs)
+				__config_file_of.update(dict.fromkeys(configs, config_file))
 				_apply_config(configs)
 				# the program paths were looked up at import, before this file was read
 				_find_programs()
@@ -8302,9 +8360,14 @@ def process_args(args = None):
 	__cli_option_defaults = _parser_defaults(parser)
 	# the IPMI options the command line gives, also when they repeat a default: _ipmi_definitions_for_host
 	ipmi_option_defaults = {dest: parser.get_default(dest) for dest, _ in _IPMI_OPTIONS}
-	parser.set_defaults(**{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
+	# and whether -ea is given: _stop_at_ea_wanting_a_value names DEFAULT_EXTRA_ARGS only where it is not
+	extraargs_default = parser.get_default('extraargs')
+	parser.set_defaults(extraargs=_NOT_GIVEN, **{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
 	_install_signal_handlers()
 	args = _parse_command_line(parser, args)
+	_extraargs_given = args.extraargs is not _NOT_GIVEN
+	if not _extraargs_given:
+		args.extraargs = extraargs_default
 	for dest in ('extraargs', 'ipmi_args'):
 		# argparse before Python 3.11 drops a "--" given as an option's value (the echo said --extraargs='[]')
 		if getattr(args, dest, None) == []:
@@ -8347,6 +8410,36 @@ def process_args(args = None):
 		else:
 			_ipmi_command_line[key] = getattr(args, dest)
 	return args
+
+def _stop_at_ea_wanting_a_value(args):
+	'''
+	Stop with argparse's exit 2 where the line runs a command by ssh and -ea's words (DEFAULT_EXTRA_ARGS too) end in an option
+	of ssh's still wanting its value: ssh would take mssh's own -o after them (_ssh_timeout_options) for that value and fail on
+	every host. The quotes were forgotten: -ea -vp 2222 web1 uptime failed on a host named 2222 (Bad port '-o').
+	Decided from the parsed line, not from the word after -ea's, which can name a host whatever its shape (an ssh_config alias,
+	a group in an env file). Not on a copy (-f, -s: rsync's or scp's words, rsync's -avP and -vi among them), with --copy_id or
+	--ipmi, without mssh's -o (DEFAULT_SSH_CONNECT_TIMEOUT and DEFAULT_SSH_SERVER_ALIVE_INTERVAL 0: ssh takes the "--", and -vi
+	runs), nor where no command runs (--store_config_file, --generate_config_file or --add_control_master_config without a
+	command). A typed -ea, also one repeating DEFAULT_EXTRA_ARGS, gets argparse's message with -ea's hint; without one, the
+	message names DEFAULT_EXTRA_ARGS, and its config file while the value is still that file's (a library caller who sets it
+	gets no file name).
+	'''
+	if (args.file or args.file_sync or args.copy_id or args.ipmi or not _ssh_timeout_options()
+			or (not args.commands and (args.store_config_file or args.generate_config_file or args.add_control_master_config))):
+		return
+	words = _extra_args_words(args.extraargs)
+	letter = _ssh_option_wanting_a_value(words)
+	if not letter:
+		return
+	problem = "ssh's -{} takes a value, and {!r} ends without one".format(letter, words[-1])
+	parser = get_parser()
+	if _extraargs_given:
+		parser.error("argument -ea/--extraargs: " + problem)
+	# no -ea given: the value to fix is DEFAULT_EXTRA_ARGS (a config file's, or a library caller's), where -ea's hint does not fit;
+	# its file only while it holds the file's value (a library caller may have replaced it)
+	where = __config_file_of.get('DEFAULT_EXTRA_ARGS') if __configs_from_file.get('DEFAULT_EXTRA_ARGS') == DEFAULT_EXTRA_ARGS else None
+	argparse.ArgumentParser.error(parser, 'DEFAULT_EXTRA_ARGS{}: {}\nGive DEFAULT_EXTRA_ARGS the options for ssh, rsync and scp: '
+		'"DEFAULT_EXTRA_ARGS": "-p 2222"'.format(' in config file {!r}'.format(where) if where else '', problem))
 
 def process_config_file(args):
 	global __configs_from_file
@@ -8774,6 +8867,8 @@ def main(args = None):
 		args = process_args(args)
 		if args.completion:
 			_exit_with_code(_completion_command(args.completion))
+		# before -p - asks for the password, a config file is written and the line is echoed or recorded
+		_stop_at_ea_wanting_a_value(args)
 		args = _ask_for_password(args)
 		args = process_config_file(args)
 		args = process_commands(args)
