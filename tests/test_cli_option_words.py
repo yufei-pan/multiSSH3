@@ -97,18 +97,19 @@ def test_a_word_read_two_ways_still_stops_mssh(capsys):
 	assert 'ambiguous option: -pr' in err
 
 
-# mssh's short flags written together up to a letter that names no option: argparse takes the flags and leaves the
-# rest over as a word of its own ('- y'), which 3.12.8+ stops at; 3.6 to 3.10 stop at the word itself. Python 3.11
-# read that rest again until 6.62, as a command word or an option of mssh's, and the line ran
+# mssh's short flags written together up to a letter that names no option: newer argparse takes the flags and leaves
+# the rest over as a word of its own ('- y'), which 3.12.8+ stops at; 3.6 to 3.10 and 3.11.2 stop at the word itself.
+# Some 3.11 and 3.12 patch levels (3.11.18 and 3.12.3 measured) read that rest again until 6.62 ("read again" below),
+# as a command word or an option of mssh's, and the line ran
 LEFT_OVER = [
-	# (argv, the words 3.12.8+ names, the rest 3.6 to 3.10 name)
-	(['web1', 'uname', '-x y'], '- y', ' y'),  # 3.11: -x, and the command "uname '- y'"
+	# (argv, the words 3.12.8+ names, the rest 3.6 to 3.10 and 3.11.2 name)
+	(['web1', 'uname', '-x y'], '- y', ' y'),  # read again: -x, and the command "uname '- y'"
 	(['web1', 'grep', '-w root', '/etc/passwd'], '- root', ' root'),
 	(['web1', '-j web2', 'uname'], '- web2', ' web2'),
 	(['web1', 'tar', '-C /opt', 'xf', 'a.tar'], '- /opt', ' /opt'),
-	(['-x y', 'web1', 'uname'], '- y', ' y'),  # 3.11: the hosts '- y'
-	(['web1', 'netstat', '-ano'], '-no', 'no'),  # 3.11: -a and --no_output
-	(['web1', 'ls', '-xci'], '-ci', 'ci'),  # 3.11: --copy_id, and ssh-copy-id ran (a word after it stopped the line)
+	(['-x y', 'web1', 'uname'], '- y', ' y'),  # read again: the hosts '- y'
+	(['web1', 'netstat', '-ano'], '-no', 'no'),  # read again: -a and --no_output
+	(['web1', 'ls', '-xci'], '-ci', 'ci'),  # read again: --copy_id, and ssh-copy-id ran (a word after it stopped the line)
 	(['web1', 'uname', '-x y', '--bogus'], '- y --bogus', ' y'),  # with an unknown option, in the line's order
 	(['web1', '--bogus', 'uname', '-x y'], '--bogus - y', ' y'),
 	(['web1', 'echo', '- y', '-x y'], '- y', ' y'),  # a word given that equals the one made

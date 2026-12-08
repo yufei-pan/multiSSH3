@@ -1023,8 +1023,8 @@ def test_a_remote_command_word_mssh_does_not_know(engine, line, marked):
 
 
 @pytest.mark.parametrize('line, marked', [
-	# mssh's flags up to a letter it does not have: mssh stops on every Python (on 3.11 too since 6.62, where
-	# it read the rest again: "- x" a command word, -ci ssh-copy-id)
+	# mssh's flags up to a letter it does not have: mssh stops on every Python (since 6.62 also on some 3.11 and
+	# 3.12 patch levels, which read the rest again: "- x" a command word, -ci ssh-copy-id)
 	("mssh web1 cmd '-q x' x", "'-q x'"),
 	('mssh web1 cmd -qci x', '-qci'),
 	('mssh web1 netstat -ano 5', '-ano'),

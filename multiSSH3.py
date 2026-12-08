@@ -8097,12 +8097,12 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	every Python, as on 3.12.8+ (_parse_known_args).
 	'''
 	def _parse_known_args(self, arg_strings, namespace, *intermixed):
-		# argparse of 3.11 (3.11.18) and 3.12.8+ takes the flags of such a word and leaves the rest over as a word it makes
-		# ("- y", "-no"); 3.12.8+ stops at it (unrecognized arguments), 3.6 to 3.10 stop at the word itself. 3.11's
-		# parse_intermixed_args reads it again in its second pass, as a command word or as an option of mssh's ("-no",
-		# --no_output; "-ci", --copy_id), and the line could run. So a word left over that argparse was not given stops the
-		# line here with 3.12.8+'s message. Told apart by identity: the word argparse makes is a new string, which may equal
-		# a word given ("- y").
+		# argparse of newer Pythons takes the flags of such a word and leaves the rest over as a word it makes ("- y",
+		# "-no"); older ones (3.6 to 3.10, 3.11.2) stop at the word itself. 3.12.8+ stops at the word made (unrecognized
+		# arguments), but some 3.11 and 3.12 patch levels (3.11.18 and 3.12.3 measured) read it again in the second pass of
+		# parse_intermixed_args, as a command word or as an option of mssh's ("-no", --no_output; "-ci", --copy_id), and the
+		# line could run. So a word left over that argparse was not given stops the line here with 3.12.8+'s message. Told
+		# apart by identity: the word argparse makes is a new string, which may equal a word given ("- y").
 		namespace, extras = super(_MsshArgumentParser, self)._parse_known_args(arg_strings, namespace, *intermixed)
 		given = set(map(id, arg_strings))
 		if any(id(word) not in given for word in extras):
