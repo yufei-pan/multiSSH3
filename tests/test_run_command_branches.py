@@ -552,8 +552,9 @@ def test_scp_runs_once_where_rsync_or_its_own_ssh_reached_the_host_or_the_operat
 
 
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
-def test_scp_standing_in_after_rsync_turned_down_its_options_stopped_by_t_runs_once(fake_host, monkeypatch, gather):
-	# -t stopped scp's try (124) after ssh's banner timeout line: 124 is not a code of scp's own failure, so no second try
+def test_scp_standing_in_after_rsync_turned_down_its_options_ending_124_runs_once(fake_host, monkeypatch, gather):
+	# scp's try ends with 124, the code mssh gives a try -t stopped, after ssh's banner timeout line: 124 is not a code of scp's
+	# own failure, so no second try. The FakeProc gives the 124; the -t path that sets it is not run here
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=TURNED_DOWN[0][1], returncode=TURNED_DOWN[0][0]),
 		FakeProc(stderr=SCP_UNREACHABLE[0][1], returncode=124), FakeProc()], ["/src/a"], extraargs=TURNED_DOWN[0][2],
 		gatherMode=gather)
