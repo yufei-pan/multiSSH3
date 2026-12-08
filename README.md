@@ -967,7 +967,7 @@ mssh gpu[01-16] 'tail -n 50 /var/log/slurmd.log' -q   # -q is mssh's own: no cur
 Left unquoted, a word starting with `-` is read by mssh:
 
 - A word that names an mssh option is that option: `mssh web1 df -h` prints mssh's help, `mssh web1 journalctl -u slurmd` connects as user `slurmd` (`-u, --username`), `mssh web1 tail -f /var/log/x` copies this machine's `/var/log/x` to the hosts, as `tail` (`-f, --file`), and `mssh web1 ps -aux` reads `-a -u x`. This is also what lets mssh's options follow the command (`mssh web1 uptime -q`).
-- Any other word stops mssh with an error (`mssh web1 ls -la`: `unrecognized arguments: -la`) that says to quote the command. On Python 3.6, mssh warns and adds such words to the commands instead.
+- Any other word stops mssh with an error (`mssh web1 ls -la`: `unrecognized arguments: -la`) that says to quote the command. On Python 3.6, mssh warns and adds such words to the commands instead. Where `-h` or `-V` comes before a letter that names no option (`mssh web1 ls -hl`), Python 3.11.9, 3.12.3 and later show mssh's help or version instead, with no note ([limitations](docs/limitations.md#a-word-with--h-or--v-before-a-letter-that-names-no-option-shows-the-help-without-a-note)).
 
 So that a remote command's option is never taken silently:
 
@@ -1402,7 +1402,7 @@ __DEBUG_MODE = False
 
 The glue is unchanged: nothing to install again. What you may notice:
 
-- Fix: on some patch levels of Python 3.11 to 3.13 (3.11.18, Ubuntu 24.04's 3.12.3 and 3.13.0 measured), a word of mssh's short flags that reaches a letter naming no option of mssh's stops mssh before anything runs (exit 2 and the hint to quote the command), as on other Pythons, with the newer Pythons' message (`unrecognized arguments: - root`): a quoted word holding a space (`mssh web1 grep '-w root' /etc/passwd`) and an unquoted one (`mssh web1 netstat -ano`). 6.61 there took the flags (`-w`; `-a`) and read the rest of the word again, with no note: as a command word (`- root` in place of `-w root`), as the hosts (`mssh '-x y' web1 uname`), or as an option of mssh's (`-no`, `--no_output`: netstat ran with its output hidden; `-ci`, `--copy_id`). Quote the command: `mssh web1 'netstat -ano'`. On every Python, the warnings before Enter now mark these words after the command too.
+- Fix: on some patch levels of Python 3.11 to 3.13 (3.11.18, Ubuntu 24.04's 3.12.3 and 3.13.0 measured), a word of mssh's short flags that reaches a letter naming no option of mssh's stops mssh before anything runs (exit 2 and the hint to quote the command), as on other Pythons, with the newer Pythons' message (`unrecognized arguments: - root`): a quoted word holding a space (`mssh web1 grep '-w root' /etc/passwd`) and an unquoted one (`mssh web1 netstat -ano`). 6.61 there took the flags (`-w`; `-a`) and read the rest of the word again, with no note: as a command word (`- root` in place of `-w root`), as the hosts (`mssh '-x y' web1 uname`), or as an option of mssh's (`-no`, `--no_output`: netstat ran with its output hidden; `-ci`, `--copy_id`). Quote the command: `mssh web1 'netstat -ano'`. On every Python, the warnings before Enter now mark these words after the command too. Not changed: a word where `-h` or `-V` comes before that letter (`mssh web1 ls -hl`) is not marked, and shows the help or the version where it did in 6.61 ([limitations](docs/limitations.md#a-word-with--h-or--v-before-a-letter-that-names-no-option-shows-the-help-without-a-note)).
 
 ## Upgrading to 6.61 from 6.60
 

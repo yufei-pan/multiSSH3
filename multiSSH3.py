@@ -8094,7 +8094,8 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	--username. allow_abbrev=False is no fix: before Python 3.12 it keeps single-dash abbreviations
 	("-c" still means -ci), and on 3.6 and 3.7 it also stops "-qj" from meaning "-q -j" (bpo-26967).
 	Short flags written together up to a letter that names no option ('-x y', '-ano') stop the line on
-	every Python, as on 3.12.8+ and 3.13.1+ (_parse_known_args).
+	every Python, as on 3.12.8+ and 3.13.1+ (_parse_known_args), unless -h or -V comes before that
+	letter ('-hl'): 3.11.9+ and 3.12.3+ then show the help or the version first.
 	'''
 	def _parse_known_args(self, arg_strings, namespace, *intermixed):
 		# argparse of newer Pythons takes the flags of such a word and leaves the rest over as a word it makes ("- y",
