@@ -8107,8 +8107,8 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 		# ('-h', '--version', '-hq', '-hfx'), or a stop where the word's last letter wants a value the line does not give
 		# ('cmd -hr' at its end: expected one argument). Not taken as such a word: one typed as the value of the option
 		# before it ('-p -hxyz'), where argparse stops at that option (expected one argument) and the message repeats no part
-		# of a value; and one whose rest after the flags starts with '=' ('-hq=x'), where argparse stops at the flag given a
-		# value (ignored explicit argument).
+		# of a value. A word whose rest after the flags starts with '=' ('-hq=x', a value given to a flag) is one, named
+		# whole.
 		actions = self._option_string_actions
 		first = value = None
 		for word in arg_strings:
@@ -8118,10 +8118,13 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 				while rest and getattr(actions.get('-' + rest[0]), 'nargs', None) == 0:
 					exits = exits or actions['-' + rest[0]].dest in ('help', 'version')
 					rest = rest[1:]
-				if value or rest == word[1:] or rest[:1] == '=' or '-' + rest[:1] in actions:
-					# the value of the option before it, no flag read ('-la', '- y'), a value given to the last flag read
-					# ('-hq=x'), or the rest is an option of mssh's with its value ('-hfx')
+				if value or rest == word[1:] or '-' + rest[:1] in actions:
+					# the value of the option before it, no flag read ('-la', '- y'), or the rest is an option of mssh's with
+					# its value ('-hfx')
 					rest = ''
+				elif rest[:1] == '=':
+					# a value given to the last flag read ('-hq=x'): named as typed, not as the rest ('-=x')
+					rest = word[1:]
 			first = first or rest
 			if exits:
 				if first:
