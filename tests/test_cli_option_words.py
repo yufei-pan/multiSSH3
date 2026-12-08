@@ -154,7 +154,13 @@ HELP_FIRST = [
 	(['web1', 'netstat', '-ano', '-V'], '-no'),
 	(['web1', 'grep', '-w root', 'f', '--help'], '- root'),
 	(['web1', 'ls', '-xci', '-hq'], '-ci'),
-	(['web1', 'ls', '-al', '-hl'], '-l'),  # the first of the two
+	(['web1', 'ls', '-ano', '-hl'], '-no'),  # the first of the two
+	# a value an option took hides no later such word, and an option whose value may be left out (-k) takes none
+	(['-p', 'SECRET', 'web1', 'ls', '-hl'], '-l'),
+	(['web1', 'ls', '-k', '-hl'], '-l'),
+	# a value typed for an option ('-p -hqSECRET') is never named, also where such a word comes before it
+	(['web1', 'ls', '-al', '-p', '-hqSECRET'], '-l'),
+	(['web1', 'ls', '-al', '-hq=x'], '-l'),
 ]
 
 
@@ -166,6 +172,7 @@ def test_help_or_version_before_a_letter_that_names_no_option_stops_mssh(argv, r
 	assert (stop.value.code, out) == (2, '')
 	assert 'error: unrecognized arguments: {}\n'.format(rest) in err
 	assert err.rstrip().endswith(multiSSH3.REMOTE_OPTIONS_HINT)
+	assert 'CRET' not in err
 
 
 def test_help_before_a_letter_that_names_no_option_runs_nothing(capsys):
@@ -176,6 +183,59 @@ def test_help_before_a_letter_that_names_no_option_runs_nothing(capsys):
 	assert out == ''
 	assert 'Note:' not in err
 	assert '\n> ' not in err and not err.startswith('> ')
+
+
+# the word after an option that wants a value is its value, or, where argparse reads that word as an option, argparse
+# stops at the option on every Python: the message names the option, never a part of the word, which may be a password
+@pytest.mark.parametrize('argv, message', [
+	(['-p', '-hqSECRET', 'web1', 'ls'], 'argument -p/--password: expected one argument'),
+	(['web1', 'ls', '-p', '-hqSECRET'], 'argument -p/--password: expected one argument'),
+	(['--password', '-hqSECRET', 'web1', 'ls'], 'argument -p/--password: expected one argument'),
+	(['-qp', '-h SECRET', 'web1', 'ls'], 'argument -p/--password: expected one argument'),
+	(['-ip', '-VqSECRET', 'web1', 'ls'], 'argument -ip/--ipmi_password: expected one argument'),
+	(['-p', '-qSECRET', 'web1', 'ls', '-h'], 'argument -p/--password: expected one argument'),
+	(['--completion', '-hl'], 'argument --completion: expected at least one argument'),
+])
+def test_a_value_typed_for_an_option_is_never_named(argv, message, capsys):
+	with pytest.raises(SystemExit) as stop:
+		multiSSH3.process_args(list(argv))
+	out, err = capsys.readouterr()
+	assert (stop.value.code, out) == (2, '')
+	assert 'error: {}\n'.format(message) in err
+	assert 'CRET' not in err
+
+
+# a value given to the last flag of such a word ('-hq=x'): argparse stops at that flag on every Python (ignored explicit
+# argument: 'x' on the newer Pythons, '=x' on the older ones), and the message names no word made of the rest ('-=x')
+@pytest.mark.parametrize('argv, flag', [
+	(['web1', 'ls', '-hq=x'], '-S/-q/-nw/--no_watch'),
+	(['web1', 'ls', '-qh=x'], '-h/--help'),
+	(['web1', 'ls', '-Vq='], '-S/-q/-nw/--no_watch'),
+	(['web1', 'ls', '-qj=x', '-h'], '-j/--json'),
+])
+def test_a_value_given_to_the_last_flag_is_left_to_argparse(argv, flag, capsys):
+	with pytest.raises(SystemExit) as stop:
+		multiSSH3.process_args(list(argv))
+	out, err = capsys.readouterr()
+	assert (stop.value.code, out) == (2, '')
+	assert 'error: argument {}: ignored explicit argument '.format(flag) in err
+	assert 'unrecognized arguments' not in err
+
+
+@pytest.mark.parametrize('argv', [
+	['web1', 'ls', '-al', '-h', '/data'],  # mssh stops at -al
+	['web1', 'ls', '-hl', '-h'],
+	['web1', 'ls', '-al', '/data', '-h'],
+	['web1', 'cmd', '-hr'],  # argparse stops at -r, which wants a value
+])
+def test_the_note_on_a_help_word_promises_no_help(argv, capsys):
+	# the note is printed before the parse, which may stop the line at another word first
+	with pytest.raises(SystemExit) as stop:
+		multiSSH3.main(list(argv))
+	out, err = capsys.readouterr()
+	assert (stop.value.code, out) == (2, '')
+	assert "Note: mssh read -h" in err and '--help: mssh runs nothing' in err
+	assert 'prints its help' not in err
 
 
 @pytest.mark.parametrize('argv, shown', [

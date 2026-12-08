@@ -8094,7 +8094,8 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	--username. allow_abbrev=False is no fix: before Python 3.12 it keeps single-dash abbreviations
 	("-c" still means -ci), and on 3.6 and 3.7 it also stops "-qj" from meaning "-q -j" (bpo-26967).
 	Short flags written together up to a letter that names no option ('-x y', '-ano', '-hl') stop the
-	line on every Python before anything runs or prints (_parse_known_args).
+	line on every Python before anything runs, also where -h or -V is in that word or later on the line
+	(_parse_known_args).
 	'''
 	def _parse_known_args(self, arg_strings, namespace, *intermixed):
 		# -h and -V end mssh as soon as argparse acts on them, so the check after the parse below never sees a word of short
@@ -8102,10 +8103,14 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 		# before them on the line ('ls -al -h'): newer Pythons (3.11.9, 3.12.3 and later measured) take the flags and print
 		# the help or the version with exit 0, older ones stop at the word, as below. So where argparse would act on -h or
 		# -V, the first such word up to there stops the line here, before argparse acts on any word, with the message of the
-		# words left over below; with none, the word argparse acts on as the help or the version ('-h', '--version', '-hq',
-		# '-hfx') comes first, on every Python.
+		# words left over below. With none, argparse's answer stands, the same on every Python: the help or the version
+		# ('-h', '--version', '-hq', '-hfx'), or a stop where the word's last letter wants a value the line does not give
+		# ('cmd -hr' at its end: expected one argument). Not taken as such a word: one typed as the value of the option
+		# before it ('-p -hxyz'), where argparse stops at that option (expected one argument) and the message repeats no part
+		# of a value; and one whose rest after the flags starts with '=' ('-hq=x'), where argparse stops at the flag given a
+		# value (ignored explicit argument).
 		actions = self._option_string_actions
-		first = None
+		first = value = None
 		for word in arg_strings:
 			rest, exits = '', word in actions and actions[word].dest in ('help', 'version')
 			if not exits and word[:1] == '-' and word.partition('=')[0] not in actions:
@@ -8113,14 +8118,18 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 				while rest and getattr(actions.get('-' + rest[0]), 'nargs', None) == 0:
 					exits = exits or actions['-' + rest[0]].dest in ('help', 'version')
 					rest = rest[1:]
-				if rest == word[1:] or '-' + rest[:1] in actions:
-					# no flag read ('-la', '- y'), or the rest is an option of mssh's with its value ('-hfx')
+				if value or rest == word[1:] or rest[:1] == '=' or '-' + rest[:1] in actions:
+					# the value of the option before it, no flag read ('-la', '- y'), a value given to the last flag read
+					# ('-hq=x'), or the rest is an option of mssh's with its value ('-hfx')
 					rest = ''
 			first = first or rest
 			if exits:
 				if first:
 					self.error('unrecognized arguments: -{}'.format(first))
 				break
+			read = word[:1] == '-' and _option_word_actions(word, actions)
+			# an option that takes the next word as its value ('-p', '-qp'), not one that may go without it ('-k')
+			value = read and read[1] and read[0][-1].nargs not in ('?', '*')
 		# such a word on a line where argparse acts on no -h or -V: argparse of newer Pythons takes the flags and leaves the
 		# rest over as a word it makes ("- y", "-no"); older ones (3.6 to 3.10, 3.11.2, 3.11.8 and 3.12.2 measured) stop at
 		# the word itself. Where parse_intermixed_args reads in one pass (3.12.8+, 3.13.1+: gh-125355) it stops at the word
@@ -8371,10 +8380,9 @@ def _options_after_the_command_note(argv, parser=None):
 	for _, readings in found:
 		for action in readings:
 			long_name = max(action.option_strings, key=len)
-			if action.dest == 'help':
-				long_name += ': mssh prints its help and runs nothing'
-			elif action.dest == 'version':
-				long_name += ': mssh prints its version and runs nothing'
+			if action.dest in ('help', 'version'):
+				# printed before the parse, which may stop at another word first ('ls -al -h', 'cmd -hr'): no help promised
+				long_name += ': mssh runs nothing'
 			if long_name not in names:
 				names.append(long_name)
 	several = len(found) > 1
