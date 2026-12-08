@@ -182,7 +182,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Narrowed: 2026-12-06, 6.60, the user's answer "(A) rsync word decides (Recommended)": with a word for rsync in `-ea`
   (`--delete`, a lone `-q`), the second wait is rsync's, whose ssh's line lists the host; 6.59's scp refused `--delete` at once,
   or with `-q` said nothing, and the host was never listed.
-- Widened: 6.61, proposed by its build (the plan of the 6.61 deferral, for C463's reason), not yet approved: after rsync turned
+- Widened: 2026-12-07, 6.61, chief's decision C574 (C463's reason, the plan of the 6.61 deferral): after rsync turned
   down its options, scp runs once more where its ssh's line says it could not reach the host, and waits out the connect timeout
   a second time, where 6.60 waited once. A host that line does not list there (ssh's lines hidden; a dual-stack name whose
   IPv6 address has no route, waited out on its IPv4 address) is waited out once on every run, as in 6.60.
