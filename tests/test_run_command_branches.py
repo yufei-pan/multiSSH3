@@ -539,15 +539,28 @@ def test_scp_s_second_try_after_rsync_turned_down_its_options_is_the_host_s_resu
 	([TURNED_DOWN[0][:2], failure], TURNED_DOWN[0][2], False, ["rsync", "scp"], False) for failure in SCP_NOT_UNREACHABLE
 ], ids=["after_ssh_failed", "after_rsync_missing", "scp_typed_7.4", "scp_typed_10.0"] + ["turned_down_" + name
 	for name in SCP_NOT_UNREACHABLE_IDS])
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
 def test_scp_runs_once_where_rsync_or_its_own_ssh_reached_the_host_or_the_operator_picked_it(fake_host, monkeypatch, results,
-		extraargs, scp, programs, listed):
+		extraargs, scp, programs, listed, gather):
 	# every route but scp standing in after rsync turned down its options, whose ssh could not reach the host, reads as in 6.60
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=stderr, returncode=returncode)
-		for returncode, stderr in results] + [FakeProc()], ["/src/a"], extraargs=extraargs, scp=scp)
+		for returncode, stderr in results] + [FakeProc()], ["/src/a"], extraargs=extraargs, scp=scp, gatherMode=gather)
 
 	assert [argv[0] for argv in calls] == programs
 	assert not any("Trying SCP connection again" in line for line in host.output)
 	assert host.returncode == results[-1][0] and host.unreachable is listed
+
+
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])
+def test_scp_standing_in_after_rsync_turned_down_its_options_stopped_by_t_runs_once(fake_host, monkeypatch, gather):
+	# -t stopped scp's try (124) after ssh's banner timeout line: 124 is not a code of scp's own failure, so no second try
+	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=TURNED_DOWN[0][1], returncode=TURNED_DOWN[0][0]),
+		FakeProc(stderr=SCP_UNREACHABLE[0][1], returncode=124), FakeProc()], ["/src/a"], extraargs=TURNED_DOWN[0][2],
+		gatherMode=gather)
+
+	assert [argv[0] for argv in calls] == ["rsync", "scp"]
+	assert not any("Trying SCP connection again" in line for line in host.output)
+	assert host.returncode == 124
 
 
 @pytest.mark.parametrize("gather", [False, True], ids=["push", "gather"])

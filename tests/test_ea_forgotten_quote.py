@@ -101,9 +101,10 @@ def test_the_note_printed_before_the_stop_suggests_a_line_that_stops_too(run):
 	notes = [line for line in err.splitlines() if line.startswith('Note: ')]
 	assert len(notes) == 1 and ': mssh ' in notes[0], err
 	words = shlex.split(notes[0].split('quote the command: mssh ', 1)[1])
-	# the run fixture's own -hf FILE -ef /dev/null come first
-	assert words[4:] == ['-ea', '-vp', '2222', 'web1 ls -u x']
-	result = run(*words[4:])
+	# the run fixture's own words come first
+	typed = words[words.index('-ea'):]
+	assert typed == ['-ea', '-vp', '2222', 'web1 ls -u x']
+	result = run(*typed)
 	_assert_stopped(result, 'p', '-vp')
 	assert 'Note: ' not in result[2]
 
