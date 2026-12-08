@@ -94,13 +94,10 @@ def suggested(argv):
 	# a config file, given with or without '='
 	(['--config_file', 'my.json', 'web1', 'uname', '-a'], ['--config_file', 'my.json', 'web1', 'uname -a']),
 	(['--config_file=~/my config.json', 'web1', 'uname', '-a'], ['--config_file=~/my config.json', 'web1', 'uname -a']),
-	# a "--": the words after it are the command's too (6.60 left them out of the line)
-	(['-q', 'web1', 'grep', '-r', '--', '-x', 'f'], ['-q', 'web1', 'grep -r -- -x f']),
-	(['web1', 'uname', '-a', '--', '-n'], ['web1', 'uname -a -- -n']),
 	# a "--" as -ea's value is a word before the hosts
 	(['-ea', '--', 'web1', 'uname', '-a'], ['-ea', '--', 'web1', 'uname -a']),
 ], ids=['before_hosts', 'bundled', 'between', 'both', 'ea_quoted', 'ea_equals', 'ea_shell_quotes', 'ea_flag', 'config_file',
-	'config_file_equals', 'dashdash_after', 'dashdash_end', 'ea_dashdash'])
+	'config_file_equals', 'ea_dashdash'])
 def test_the_suggested_line_keeps_every_word_before_the_command(argv, words):
 	# pasted, the line gives mssh the same words, but the command's as one
 	assert suggested(argv) == words
@@ -190,6 +187,52 @@ def test_a_password_is_never_shown(argv, shown):
 	text = note(argv)
 	assert text.startswith('Note: mssh read {} after'.format(shown))
 	assert 'secret' not in text and text.endswith('quote the command.')
+
+
+_C = ['web1', 'uptime', '-u', 'root']
+
+
+@pytest.mark.parametrize('argv', [
+	# IPMI's arguments before the command may hold its password (-P): no line repeats them
+	['-ia', '-P SECRET'] + _C,
+	['--ipmi_args', '-P SECRET'] + _C,
+	['-ia=-P SECRET'] + _C,
+	['--ipmi_args=-P SECRET'] + _C,
+	# a "--" after the command: its words may hold any program's password, not only mssh's options
+	_C + ['--', 'sshpass', '-p', 'SECRET', 'x'],
+	_C + ['--', 'mysql', '-pSECRET'],
+	_C + ['--', 'curl', '-u', 'admin:SECRET'],
+	_C + ['--', 'env', 'PGPASSWORD=SECRET', 'psql'],
+	['-q', 'web1', 'grep', '-r', '--', '-x', 'SECRET'],
+	# a password word of mssh's among the command's words, in every spelling
+	_C + ['-ia', '-P SECRET'],
+	_C + ['--ipmi_args=-P SECRET'],
+	_C + ['-ip', 'SECRET'],
+	_C + ['--ipmi_password', 'SECRET'],
+	# ... and after a command word holding a space, where no later option is noted
+	['web1', 'grep', '-q', 'foo bar', '/etc', '-p', 'SECRET'],
+	['web1', 'grep', '-q', 'foo bar', '/etc', '--password', 'SECRET'],
+	['web1', 'grep', '-q', 'foo bar', '/etc', '-pSECRET'],
+	['web1', 'grep', '-q', 'foo bar', '/etc', '--password=SECRET'],
+	['web1', 'grep', '-q', 'foo bar', '/etc', '-ipSECRET'],
+	['web1', 'grep', '-q', 'foo bar', '/etc', '-ia', '-P SECRET'],
+	# ssh's -p where argparse gives it to the option before as its value, or stops at it
+	['-ea', '-p', 'SECRET'] + _C,
+	['-u', '-p', 'SECRET'] + _C,
+], ids=['ia', 'ipmi_args', 'ia_equals', 'ipmi_args_equals', 'dd_sshpass', 'dd_mysql', 'dd_curl', 'dd_env', 'dd_grep',
+	'after_ia', 'after_ipmi_args_equals', 'after_ip', 'after_ipmi_password', 'spaced_p', 'spaced_password',
+	'spaced_attached', 'spaced_password_equals', 'spaced_ip_attached', 'spaced_ia', 'ea_p', 'u_p'])
+def test_no_line_where_a_password_could_show(argv):
+	# the note still says to quote the command, but suggests no line
+	text = note(argv)
+	assert text and text.startswith('Note: mssh read ')
+	assert 'SECRET' not in text and text.endswith('quote the command.')
+
+
+def test_ssh_s_port_after_ea_is_not_shown_as_a_password():
+	# -ea -p 2222: argparse gives -p to -ea; no line reads the port as mssh's password (6.61's build suggested -ea -p -)
+	text = note(['-ea', '-p', '2222'] + _C)
+	assert text.endswith('quote the command.') and '-p -' not in text
 
 
 def test_mssh_says_so_before_its_help(capsys):
