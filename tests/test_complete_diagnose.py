@@ -1022,6 +1022,19 @@ def test_a_remote_command_word_mssh_does_not_know(engine, line, marked):
 	assert warnings(engine, line, probe=False)[0] == expected
 
 
+@pytest.mark.parametrize('line, marked', [
+	# mssh's flags up to a letter it does not have: mssh stops on every Python (on 3.11 too since 6.62, where
+	# it read the rest again: "- x" a command word, -ci ssh-copy-id)
+	("mssh web1 cmd '-q x' x", "'-q x'"),
+	('mssh web1 cmd -qci x', '-qci'),
+	('mssh web1 netstat -ano 5', '-ano'),
+])
+def test_flags_up_to_a_letter_mssh_does_not_have_stop_mssh(engine, line, marked):
+	name = mc.lex(marked)[0].text
+	assert warnings(engine, line, probe=False)[0] == [(marked, 'command', '{} is not an mssh option (mssh stops with an error) — quote the '
+		'command: {!r}'.format(name, line[len('mssh web1 '):]))]
+
+
 def test_an_abbreviation_is_no_option(engine):
 	# argparse takes -c for -ci (--copy_id); taking full names only, mssh stops at it with an error
 	found = warnings(engine, "mssh web1 bash -c 'echo hi'", probe=False)[0]
@@ -1129,7 +1142,7 @@ ORACLE_WORDS = ['-' + letter for letter in string.ascii_letters + string.digits]
 	'-print', '-br', '-10', '-11', '-111', '-11x', '-1x', '-1.5', '-.5', '-ci', '-nw', '-no', '-nh', '-su', '-nsu', '-ns', '-qj',
 	'-qI', '-Sj', '-xq', '-xa', '-su5', '-pr', '-uh', '-mp', '-ir', '-irl', '-mpr', '-qpr', '-qn', '-qc', '-qu=x', '-a-b', '-Vq',
 	'-uroot', '-u=root', '-u=', '-f=', '-q=', '-qj=', '-ipx', '-iux', '-kx', '-ss', '-sx', '-fq', '-Dfoo=bar', '-Xmx2g', '-é',
-	'-e hello', '-n hello', '--no pager', '--user x',
+	'-e hello', '-n hello', '--no pager', '--user x', '-q x', '-w root', '-qci', '-ano',
 	'--help', '--he', '--help=x', '--version', '--ver', '--all', '--color=auto', '--no-pager', '--follow', '--lines=5',
 	'--force', '--user', '--user=root', '--user=', '--usernam', '--now', '--quiet', '--json', '--json=x', '--file', '--time',
 	'--no', '--s', '--scr', '--host', '--interval', '--in', '--k', '--key', '--ide', '--identity', '--p', '--pass=x',
@@ -1219,12 +1232,11 @@ def test_words_are_read_as_mssh_reads_them():
 	assert disagreements(multiSSH3.get_parser) == []
 
 
-@pytest.mark.parametrize('word', ['-q=j', '-h=x', '-hz', '-Vz', '-pr=x', "'-q x'", '-qci'])
+@pytest.mark.parametrize('word', ['-q=j', '-h=x', '-hz', '-Vz', '-pr=x'])
 def test_words_pythons_read_differently_are_left_alone(engine, word):
 	# a flag then "=" (-q=j: -q -j on older Pythons, an error on newer ones), help then a letter mssh does
 	# not have (-hz: an error, or the help), a name with "=" that abbreviates another (-pr=x: -p r=x, or
-	# ambiguous), what follows a letter mssh does not have read again as a word (3.11: -q, "- x" a
-	# positional; -q -ci)
+	# ambiguous)
 	text = mc.lex(word)[0].text
 	assert mc.read_option_word(text, SPEC)[0] == 'unsure'
 	assert warnings(engine, 'mssh web1 cmd {} x'.format(word), probe=False)[0] == []

@@ -457,12 +457,11 @@ def _read_attached(spec, string, attached, end, with_sign):
 		string = '-' + attached[0]
 		option = strings.get(string)
 		if option is None:
-			# older Pythons stop at once; newer ones first act on the flags read so far (help, version), and
-			# some (3.11) read the rest as a word of its own ("-q x" leaves "- x", a positional)
+			# older Pythons stop at once; newer ones first act on the flags read so far (help, version), then
+			# stop at the rest ("-q x" leaves "- x"), on 3.11 too since mssh 6.62 (_MsshArgumentParser)
 			if any(item[0].dest in ('help', 'version') for item in readings):
 				return 'unsure', []
-			rest = read_option_word('-' + attached, spec)[0]
-			return ('error' if rest in ('unknown', 'error') else 'unsure'), []
+			return 'error', []
 		end += 1
 		attached = attached[1:] or None
 		if attached is not None and attached[0] == '=':

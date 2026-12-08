@@ -1398,6 +1398,12 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.62 from 6.61
+
+The glue is unchanged: nothing to install again. What you may notice:
+
+- Fix: on Python 3.11, a word of mssh's short flags that reaches a letter naming no option of mssh's stops mssh before anything runs, as on every other Python (exit 2, `unrecognized arguments`, the hint to quote the command): a quoted word holding a space (`mssh web1 grep '-w root' /etc/passwd`) and an unquoted one (`mssh web1 netstat -ano`). 6.61 on 3.11 took the flags (`-w`; `-a`) and read the rest of the word again, with no note: as a command word (`- root` in place of `-w root`), as the hosts (`mssh '-x y' web1 uname`), or as an option of mssh's (`-no`, `--no_output`: netstat ran with its output hidden; `-ci`, `--copy_id`). Quote the command: `mssh web1 'netstat -ano'`. The warnings before Enter now mark these words after the command too.
+
 ## Upgrading to 6.61 from 6.60
 
 The glue is unchanged: nothing to install again. What you may notice:
