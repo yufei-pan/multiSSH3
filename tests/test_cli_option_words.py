@@ -205,14 +205,19 @@ def test_a_value_typed_for_an_option_is_never_named(argv, message, capsys):
 	assert 'CRET' not in err
 
 
-# a value given to the last flag of such a word ('-hq=x'): the message names the word as typed, not a word made of the rest
-# ('-=x'), with one message on every Python, also where an earlier '-h=x' shows the help on older Pythons
+# a value given to the last flag of such a word ('-hq=x', '-h-'): the message names the word as typed, not a word made of
+# the rest ('-=x', '--'), with one message on every Python, also where an earlier '-h=x' shows the help on older Pythons
 @pytest.mark.parametrize('argv, word', [
 	(['web1', 'ls', '-hq=x'], '-hq=x'),
 	(['web1', 'ls', '-qh=x'], '-qh=x'),
 	(['web1', 'ls', '-Vq='], '-Vq='),
 	(['web1', 'ls', '-qj=x', '-h'], '-qj=x'),
 	(['-h=x', 'web1', 'ls', '-qh=l'], '-qh=l'),
+	(['web1', 'ls', '-h-'], '-h-'),
+	(['web1', 'ls', '-h-x'], '-h-x'),
+	(['web1', 'ls', '-V-'], '-V-'),
+	(['web1', 'ls', '-h--x'], '-h--x'),
+	(['web1', 'ls', '-q-x', '-h'], '-q-x'),
 ])
 def test_a_value_given_to_the_last_flag_is_named_as_typed(argv, word, capsys):
 	with pytest.raises(SystemExit) as stop:

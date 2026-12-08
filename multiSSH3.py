@@ -8103,12 +8103,13 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 		# before them on the line ('ls -al -h'): newer Pythons (3.11.9, 3.12.3 and later measured) take the flags and print
 		# the help or the version with exit 0, older ones stop at the word, as below. So where argparse would act on -h or
 		# -V, the first such word up to there stops the line here, before argparse acts on any word, with the message of the
-		# words left over below. With none, argparse's answer stands, the same on every Python: the help or the version
-		# ('-h', '--version', '-hq', '-hfx'), or a stop where the word's last letter wants a value the line does not give
-		# ('cmd -hr' at its end: expected one argument). Not taken as such a word: one typed as the value of the option
-		# before it ('-p -hxyz'), where argparse stops at that option (expected one argument) and the message repeats no part
-		# of a value. A word whose rest after the flags starts with '=' ('-hq=x', a value given to a flag) is one, named
-		# whole.
+		# words left over below. With none, argparse's answer stands: the help or the version ('-h', '--version', '-hq',
+		# '-hfx'), or a stop where the word's last letter wants a value the line does not give ('cmd -hr' at its end: expected
+		# one argument). That answer differs by Python where it did before 6.63 (deferred, docs/limitations.md): '-h=x' and
+		# '-q=h' show the help on older Pythons and stop on newer ones; '-h web1 cp -pr' shows the help on newer ones and stops
+		# on older ones (ambiguous option). Not taken as such a word: one typed as the value of the option before it ('-p
+		# -hxyz'), where argparse stops at that option (expected one argument) and the message repeats no part of a value. A
+		# word whose rest after the flags starts with '=' or '-' ('-hq=x', '-h-', a value given to a flag) is one, named whole.
 		actions = self._option_string_actions
 		first = value = None
 		for word in arg_strings:
@@ -8122,8 +8123,8 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 					# the value of the option before it, no flag read ('-la', '- y'), or the rest is an option of mssh's with
 					# its value ('-hfx')
 					rest = ''
-				elif rest[:1] == '=':
-					# a value given to the last flag read ('-hq=x'): named as typed, not as the rest ('-=x')
+				elif rest[:1] in ('=', '-'):
+					# a value given to the last flag read ('-hq=x', '-h-'): named as typed, not as the rest ('-=x', '--')
 					rest = word[1:]
 			first = first or rest
 			if exits:
