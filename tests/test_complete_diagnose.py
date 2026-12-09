@@ -1173,7 +1173,7 @@ def test_a_word_mssh_stops_at_outside_a_remote_command_is_marked(engine, line, m
 	('mssh -M --ipmi_args -ipSECRET bmc1 power status', '-ipSECRET', '--ipmi_args'),
 	('mssh -M -ia -P SECRET bmc1 power status', '-P', '-ia'),
 	('mssh -ea -p 2222 -f x web1 /tmp/', '-p', '-ea'),
-	# a tab is no space: such a word is one word, ssh's -p (-ip, -qp) with the password attached, which mssh stops at
+	# a tab is no space: such a word is one word, mssh's -p (-ip, -qp) with the password attached, which mssh stops at
 	("mssh -ea '-p\tSECRET' web1 uptime", "'-p\tSECRET'", '-ea'),
 	("mssh -ea '-ip\tSECRET' web1 uptime", "'-ip\tSECRET'", '-ea'),
 	("mssh -ea '-qp\tS' web1 uptime", "'-qp\tS'", '-ea'),
@@ -1239,7 +1239,8 @@ def test_a_value_of_ea_mssh_takes_in_the_remote_command_is_no_mark_of_its_own(en
 
 
 # 23 commands an operator types, with options of their own after the command's name: 6.64 showed the example ("quote the
-# command: '...'") on each of them (on Python 3.7 and later), and 6.65's fix round 2 left it out on 17
+# command: '...'") on 22 of them as typed here, with no space after the last word (on Python 3.7 and later; `ls -la` got no mark
+# before a space followed it), and 6.65's fix round 2 left it out on 17
 COMMON_COMMANDS = [
 	'grep -r -n TODO /srv', 'grep -i -r error /var/log', 'sort -r -n f', 'sort -u -r f', 'tail -f -n 100 /var/log/messages',
 	'date -u -Iseconds', 'ls -t -r /tmp', 'ls -r -t /tmp', 'df -i -h', 'uname -r -s', 'ps -u -x', 'ps -e -f', 'top -b -n 1',

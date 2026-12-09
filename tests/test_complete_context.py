@@ -277,8 +277,10 @@ def test_the_bare_options_ea_and_ia_stop_at_are_mssh_s():
 	('extraargs', '-qp\tx', False),
 	('extraargs', '-qp\t2222', False),
 	('extraargs', '-p\t2222', False),
+	# read up to its "=", whatever follows: 6.65's point 2 (the cut-short password name that 6.64 took as the value, whatever followed)
 	('extraargs', '--pass=x\t-v', False),
-	# and is no mssh option when it names none, whatever it holds after the tab
+	# and where the word gives no password it is taken, whatever it holds after the tab: -l names no option of mssh's, and -w is its
+	# flag (--success_hosts) whose tail names no password
 	('extraargs', '-w\tx', True),
 	('extraargs', '-l\tadmin', True),
 	('extraargs', '--pass\tx', True),

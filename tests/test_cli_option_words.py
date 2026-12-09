@@ -466,7 +466,7 @@ def test_a_double_dash_after_ea_is_its_value(words, capsys):
 	['-M', '-ia', '--ipmi_pass=hunter2', 'bmc1', 'power'],
 	['-M', '-ia', '--ipmi_p', 'hunter2', 'bmc1', 'power'],
 	['-M', '--ipmi_args', '--pass=hunter2', 'bmc1', 'power'],
-	# a tab is no space: a word with a tab inside and no space is one word, read as it is (-p with the password attached, as in
+	# a tab is no space: a word with a tab or a newline inside and no space is one word, read as it is (-p with the password attached, as in
 	# 6.64: the stop, before anything is echoed or recorded; the test below)
 	['-ea', '-p\tSECRET', 'web1', 'cmd'],
 	['-ea', '-ip\tSECRET', 'web1', 'cmd'],

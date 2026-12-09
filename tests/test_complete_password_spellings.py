@@ -32,8 +32,9 @@ SPELLINGS = [
 	('--passw -Tr0ub4dor', '-Tr0ub4dor'),
 ]
 # lines as the shell's history keeps them, not as mssh's own history does (it writes the value of -ea or -ia after "="): the word
-# after -ea or -ia that mssh stops at since 6.65 (6.64 echoed and recorded these). Inside a value written with "=" or quoted
-# together nothing is read, as in 6.64 (the 6.66 entry in docs/limitations.md)
+# after -ea or -ia that is mssh's password option, which mssh stops at (6.64 stopped at the full name, --password, and took the
+# cut-short ones, echoed and recorded; they stop since 6.65). Inside a value written with "=" or quoted together nothing is read,
+# as in 6.64 (the 6.66 entry in docs/limitations.md)
 SHELL_SPELLINGS = [
 	('-ea --pass=' + SECRET, SECRET),
 	('--extraargs --password ' + SECRET, SECRET),
@@ -41,8 +42,9 @@ SHELL_SPELLINGS = [
 	('--ipmi_args --ipmi_p ' + SECRET, SECRET),
 ]
 # a tab is no space: a word with a tab inside and no space is one word, read as it is (the stop at -p with the password attached,
-# before anything is echoed or recorded). Only for the test that reads the line itself: through the shell history's and mssh's own
-# history, a tab in a line makes no difference (the history tests cannot fail on these rows)
+# before anything is echoed or recorded). Only for the test that reads the line itself: the history tests cannot fail on these rows
+# (mssh's own history drops a line whose tab split is not its five fields, so it gives no row, and the shell history's test
+# passes on them even where the line learns the whole text)
 TAB_SPELLINGS = [
 	("-ea '-p\t" + SECRET + "'", SECRET),
 	("-ea '-ip\t" + SECRET + "'", SECRET),
