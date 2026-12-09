@@ -31,6 +31,26 @@ SPELLINGS = [
 	('-ip' + SECRET, SECRET),
 	('--passw -Tr0ub4dor', '-Tr0ub4dor'),
 ]
+# lines as the shell's history keeps them, not as mssh's own history does (it writes the value of -ea or -ia after "="): the word
+# after -ea or -ia that is mssh's password option, which mssh stops at (6.64 stopped at the full name, --password, and took the
+# cut-short ones, echoed and recorded; they stop since 6.65). Inside a value written with "=" or quoted together nothing is read,
+# as in 6.64 (the 6.66 entry in docs/limitations.md)
+SHELL_SPELLINGS = [
+	('-ea --pass=' + SECRET, SECRET),
+	('--extraargs --password ' + SECRET, SECRET),
+	('-ia --ipmi_pass=' + SECRET, SECRET),
+	('--ipmi_args --ipmi_p ' + SECRET, SECRET),
+]
+# a tab is no space: a word with a tab inside and no space is one word, read as it is (the stop at -p with the password attached,
+# before anything is echoed or recorded). Only for the test that reads the line itself: the history tests cannot fail on these rows
+# (mssh's own history drops a line whose tab split is not its five fields, so it gives no row, and the shell history's test
+# passes on them even where the line learns the whole text)
+TAB_SPELLINGS = [
+	("-ea '-p\t" + SECRET + "'", SECRET),
+	("-ea '-ip\t" + SECRET + "'", SECRET),
+	("-ea '-qp\t" + SECRET + "'", SECRET),
+	("-ia '-ip\t" + SECRET + "'", SECRET),
+]
 
 
 @pytest.mark.parametrize('text, dest, value', [
@@ -67,7 +87,7 @@ def test_every_abbreviation_mssh_took_for_a_password_is_one():
 def _never_shows(secret, knowledges, history=()):
 	engine = mc.Engine(SPEC, knowledges)
 	for before in ('mssh ', 'mssh s3', 'mssh -', 'mssh node1 ', 'mssh node1 "', 'mssh node1 up', 'mssh node1 uptime ',
-			'mssh -Tr', 'mssh node1 -', 'mssh node1 --', 'mssh node1 -T', 'mssh -u '):
+			'mssh -Tr', 'mssh node1 -', 'mssh node1 --', 'mssh node1 -T', 'mssh -u ', 'mssh -ea ', 'mssh -ia ', 'mssh --extraargs '):
 		word = '' if before.endswith(' ') else before.split(' ')[-1].lstrip('"')
 		request = mc.Request('bash', before, '', word, history=list(history))
 		for candidate in engine.query(request).candidates:
@@ -78,7 +98,7 @@ def _never_shows(secret, knowledges, history=()):
 		assert not [item.text for item in slot + rows if secret in item.text], before
 
 
-@pytest.mark.parametrize('options, secret', SPELLINGS)
+@pytest.mark.parametrize('options, secret', SPELLINGS + SHELL_SPELLINGS)
 def test_shell_history_never_offers_the_password(options, secret):
 	shell = ['mssh {} node1 uptime'.format(options)] * 3
 	_never_shows(secret, [mc.shell_history_knowledge(shell, SPEC)], history=shell)
@@ -95,7 +115,7 @@ def test_mssh_history_never_shows_the_password(options, secret):
 	assert not [item.text for item in rows if secret in item.text]
 
 
-@pytest.mark.parametrize('options, secret', SPELLINGS)
+@pytest.mark.parametrize('options, secret', SPELLINGS + SHELL_SPELLINGS + TAB_SPELLINGS)
 def test_a_line_with_the_password_is_not_learned(options, secret):
 	tokens = mc.lex('{} node1 uptime'.format(options))
 	assert mc._sets_password(tokens, SPEC)

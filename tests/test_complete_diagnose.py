@@ -988,10 +988,11 @@ def test_a_remote_command_word_mssh_reads_as_its_own_option(engine, line, marked
 
 @pytest.mark.parametrize('line', ['mssh web1 uptime -ea -v ', 'mssh web1 uptime -ea -h ', 'mssh web1 uptime -ea "-p 2222" '])
 def test_the_word_after_ea_is_its_value_not_a_command_word(engine, line):
-	# -ea takes the next word whatever it looks like: only -ea itself is mssh's
+	# -ea takes the next word whatever it looks like: only -ea itself is mssh's. The example of the quoted command is left out
+	# where a word of it, read by itself, is mssh's password option ("-p 2222": the -p with its value attached)
 	value = line.split(' -ea ')[1].strip()
-	assert warnings(engine, line, probe=False)[0] == [('-ea', 'command',
-		"-ea is mssh's --extraargs here — quote the command: {!r}".format('uptime -ea ' + value))]
+	example = '' if '-p ' in value else ': ' + repr('uptime -ea ' + value)
+	assert warnings(engine, line, probe=False)[0] == [('-ea', 'command', "-ea is mssh's --extraargs here — quote the command" + example)]
 
 
 def test_a_password_after_a_bare_ea_option_is_never_shown(engine):
@@ -1057,6 +1058,13 @@ def test_an_abbreviation_is_no_option(engine):
 	# after --, every word is a command word
 	'mssh web1 -- journalctl -u slurmd',
 	'mssh web1 journalctl -- -u slurmd',
+	# also the words mssh would stop at before it, the last one while it is typed too: 6.65 marks stop words wherever they stand,
+	# and these rows guard that the marks end at the first "--", after which mssh runs such a word as the remote command's
+	'mssh web1 journalctl -- -la',
+	'mssh web1 journalctl -- -q=x',
+	'mssh web1 journalctl -- -al',
+	'mssh web1 journalctl -- -la --user -q=x -pr',
+	'mssh web1 journalctl -- -la ',
 	# the shell's: what follows an operator is not mssh's
 	'mssh web1 uptime | grep -v load',
 	'mssh web1 uptime|grep -v load',
@@ -1083,11 +1091,361 @@ def test_words_mssh_does_not_read_as_options_are_left_alone(engine, line):
 def test_the_option_being_typed_is_left_alone(engine):
 	# the cursor inside it: the word is still being changed
 	assert warnings(engine, 'mssh web1 journalctl -u slurmd', cursor=len('mssh web1 journalctl -'), probe=False)[0] == []
-	# a word on its way to an option, or one that names none (mssh stops with an error on those)
+	# a word on its way to an option (--username); one that can become none is marked (below: 0.29 left '-la' alone too)
 	assert warnings(engine, 'mssh web1 journalctl --user', probe=False)[0] == []
-	assert warnings(engine, 'mssh web1 ls -la', probe=False)[0] == []
 	# its value being typed: the option is finished
 	assert [marked for marked, _, _ in warnings(engine, 'mssh web1 journalctl -u slu', probe=False)[0]] == ['-u']
+
+
+# the line's last word while it is typed: marked once Enter would stop mssh there and no letter typed after it can make it
+# an option of mssh's: a word holding a "=", or one whose name starts none of mssh's option names (since 0.30; 0.29 left
+# every such word alone until a space followed it)
+@pytest.mark.parametrize('line, message', [
+	('mssh web1 cmd -q=j', '-q takes no value (mssh stops with an error) — quote the command'),
+	('mssh web1 ls --color=auto', '--color is not an mssh option (mssh stops with an error) — quote the command'),
+	('mssh web1 cp -pr=x', '-pr is not an mssh option (mssh stops with an error) — quote the command'),
+	('mssh web1 ls -la', "-la is not an mssh option (mssh stops with an error) — quote the command: 'ls -la'"),
+	('mssh web1 ls -al', "-al is not an mssh option (mssh stops with an error) — quote the command: 'ls -al'"),
+	('mssh web1 ls -l', "-l is not an mssh option (mssh stops with an error) — quote the command: 'ls -l'"),
+])
+def test_a_last_word_mssh_stops_at_is_marked_while_typed(engine, line, message):
+	word = line.rsplit(' ', 1)[1]
+	expected = [(word, 'command', message)]
+	if mc.read_option_word(word, SPEC)[0] == 'unknown' and not STOPS:
+		expected = []
+	assert warnings(engine, line, probe=False)[0] == expected
+
+
+@pytest.mark.parametrize('line', ['mssh web1 ls --js', 'mssh web1 cp -pr', 'mssh web1 ls --ipmi_', 'mssh --user'])
+def test_a_last_word_that_may_still_become_an_mssh_option_is_left_alone_while_typed(engine, line):
+	# '--js' may become --json, '-pr' -pre, '--user' --username: marked once a space follows
+	word = line.rsplit(' ', 1)[1]
+	assert warnings(engine, line, probe=False)[0] == []
+	finished = [marked for marked, _, _ in warnings(engine, line + ' ', probe=False)[0]]
+	assert finished == ([word] if mc.read_option_word(word, SPEC)[0] == 'error' or STOPS else [])
+
+
+# a word mssh stops at before the remote command, or on a line whose command words are paths (-f, -s, -G), or after a
+# quoted command, is marked as an option error, without "quote the command", which would not help (since 0.30; 0.29 said
+# nothing): mssh stops there with exit 2 and runs nothing
+@pytest.mark.parametrize('line, marked, message', [
+	('mssh --user root web1 uptime', '--user', '--user is not an mssh option'),
+	('mssh -la web1 uptime', '-la', '-la is not an mssh option'),
+	('mssh web1 -la ls', '-la', '-la is not an mssh option'),
+	('mssh -al web1 uptime', '-al', '-al is not an mssh option'),
+	('mssh -q=x web1 uptime', '-q=x', '-q takes no value'),
+	('mssh -pr=SECRET web1 uptime', '-pr=SECRET', '-pr is not an mssh option'),
+	# in an option's value place the word is no option name but the option's missing value: mssh's error is that -t / -ea
+	# expects an argument (6.65 first said "-5 is not an mssh option", naming the wrong cause)
+	('mssh -t -5 web1 ls', '-5', '-t needs a value'),
+	('mssh -ea --pass=SECRET web1 uptime', '--pass=SECRET', '-ea needs a value'),
+	('mssh -f x web1 /tmp/ -la ', '-la', '-la is not an mssh option'),
+	('mssh -la -f x web1 /tmp/', '-la', '-la is not an mssh option'),
+	('mssh -G web1 /logs ./ -al', '-al', '-al is not an mssh option'),
+	("mssh web1 'ls -la' -zz", '-zz', '-zz is not an mssh option'),
+])
+def test_a_word_mssh_stops_at_outside_a_remote_command_is_marked(engine, line, marked, message):
+	expected = [(marked, 'options', message + ' (mssh stops with an error)')]
+	if mc.read_option_word(mc.lex(marked)[0].text, SPEC)[0] == 'unknown' and not STOPS:
+		expected = []
+	assert warnings(engine, line, probe=False)[0] == expected
+
+
+@pytest.mark.parametrize('line, marked, option', [
+	('mssh -t -5 web1 ls', '-5', '-t'),
+	('mssh -u -la web1 ls', '-la', '-u'),
+	('mssh --timeout -al web1 ls', '-al', '--timeout'),
+	('mssh -ea --pass=SECRET web1 uptime', '--pass=SECRET', '-ea'),
+	('mssh -ea --pass SECRET web1 uptime', '--pass', '-ea'),
+	('mssh --extraargs -o web1 uptime', '-o', '--extraargs'),
+	('mssh -M -ia --ipmi_pass=SECRET bmc1 power status', '--ipmi_pass=SECRET', '-ia'),
+	('mssh -M -ia -U web1 uptime', '-U', '-ia'),
+	# a word mssh reads as its own options there (a password option, or flags up to one) is refused as well, and marked the same
+	# way: no value was given (the forgotten quote of -ea -p 2222 included). The word after a password option is its password
+	('mssh -ea --password SECRET web1 uptime', '--password', '-ea'),
+	('mssh -ea -p SECRET web1 uptime', '-p', '-ea'),
+	('mssh -ea -p 2222 web1 uptime', '-p', '-ea'),
+	('mssh --extraargs -phunter2 web1 uptime', '-phunter2', '--extraargs'),
+	('mssh -ea -qp2222 web1 uptime', '-qp2222', '-ea'),
+	('mssh -ea -ip SECRET web1 uptime', '-ip', '-ea'),
+	('mssh -ea -ipSECRET web1 uptime', '-ipSECRET', '-ea'),
+	('mssh -M -ia --ipmi_password SECRET bmc1 power status', '--ipmi_password', '-ia'),
+	('mssh -M --ipmi_args -ipSECRET bmc1 power status', '-ipSECRET', '--ipmi_args'),
+	('mssh -M -ia -P SECRET bmc1 power status', '-P', '-ia'),
+	('mssh -ea -p 2222 -f x web1 /tmp/', '-p', '-ea'),
+	# a tab is no space: such a word is one word, mssh's -p (-ip, -qp) with the password attached, which mssh stops at
+	("mssh -ea '-p\tSECRET' web1 uptime", "'-p\tSECRET'", '-ea'),
+	("mssh -ea '-ip\tSECRET' web1 uptime", "'-ip\tSECRET'", '-ea'),
+	("mssh -ea '-qp\tS' web1 uptime", "'-qp\tS'", '-ea'),
+	("mssh -M -ia '-ip\tSECRET' bmc1 power status", "'-ip\tSECRET'", '-ia'),
+])
+def test_a_stop_word_in_the_value_place_of_an_option_names_the_option_that_needs_a_value(engine, line, marked, option):
+	# mssh's error there is that the option expects an argument ('-ea --pass=SECRET': argument -ea/--extraargs: expected one
+	# argument), not that the word is unknown; the word is not repeated beyond what the mark covers. Python 3.6 stops at
+	# these lines too (the CLI tests), but its warnings skip every word that starts none of mssh's options, a command word
+	# there: no mark, a missed one (README, Python 3.6's command words). A word of mssh's flags up to a letter it does not
+	# have ('-al') is no command word there: marked on every Python
+	expected = [(marked, 'options', option + ' needs a value (mssh stops with an error)')]
+	if mc.read_option_word(mc.lex(marked)[0].text, SPEC)[0] == 'unknown' and not STOPS:
+		expected = []
+	assert warnings(engine, line, probe=False)[0] == expected
+
+
+@pytest.mark.parametrize('line', [
+	# the value of -ea or -ia written after "=" or quoted together is taken whole, as in 6.64: nothing inside it is read, a
+	# password name included (docs/limitations.md, "A password inside the value of -ea or -ia is shown and recorded", deferred to 6.66)
+	'mssh -ea=--pass=SECRET web1 uptime',
+	'mssh --extraargs=--pass=SECRET web1 uptime',
+	'mssh -ea=--p web1 uptime',
+	'mssh -M -ia=--ipmi_pass=SECRET bmc1 power status',
+	'mssh -M --ipmi_args=--password=SECRET bmc1 power status',
+	"mssh -ea '--pass SECRET' web1 uptime",
+	"mssh -ea '--pass=SECRET -v' web1 uptime",
+	"mssh -M -ia '--ipmi_p SECRET' bmc1 power status",
+	"mssh -ea '--pass\tSECRET' web1 uptime",
+	"mssh -ea='--pass\tSECRET' web1 uptime",
+	"mssh -M -ia '--ipmi_pass\tSECRET -v' bmc1 power status",
+	"mssh -ea '-p 2222' web1 uptime",
+	'mssh -ea=-p web1 uptime',
+	"mssh -ea '-v --partial' web1 uptime",
+	'mssh -ea=--partial web1 uptime',
+	'mssh -ea=--port=22 web1 uptime',
+	"mssh -M -ia '-P SECRET' bmc1 power status",
+	"mssh -M -ia=-I\\ lanplus bmc1 power status",
+	"mssh -ea ' --passwordx' web1 uptime",
+	'mssh -ea=--ipmi_ web1 uptime',
+	# ssh's, rsync's and ipmitool's own short words, mssh's letters among them (-qp is -q -p to mssh)
+	"mssh -ea '-qp 2222' web1 uptime",
+	"mssh -ea '-Cp 2222 -v' web1 uptime",
+	'mssh -ea=-Cp2222 web1 uptime',
+	'mssh -ea=-qp2222 web1 uptime',
+	'mssh -ea=-iprod.pem web1 uptime',
+	"mssh -ea '-iprivate.key -v' web1 uptime",
+	'mssh -ea=-phunter2 web1 uptime',
+	"mssh -M -ia '-Cp 623' bmc1 power status",
+	# a tab is no space: a word holding one and no option of mssh's is read whole
+	"mssh -ea '-l\tadmin' web1 uptime",
+	"mssh -ea '-w\tSECRET' web1 uptime",
+])
+def test_a_value_of_ea_mssh_takes_is_left_alone(engine, line):
+	# ipmitool's own -P in -ia is what -ia is for; mssh reads nothing inside a value written after "=" or quoted together
+	assert warnings(engine, line, probe=False)[0] == []
+
+
+def test_a_value_of_ea_mssh_takes_in_the_remote_command_is_no_mark_of_its_own(engine):
+	# in the remote command -ea itself is marked as before, and mssh's own option after its value; the value, taken whole, is not
+	found = warnings(engine, "mssh web1 uptime -ea '--pass SECRET' -q", probe=False)[0]
+	assert [(marked, kind) for marked, kind, _ in found] == [('-ea', 'command'), ('-q', 'command')]
+
+
+# 23 commands an operator types, with options of their own after the command's name: 6.64 showed the example ("quote the
+# command: '...'") on 22 of them as typed here, with no space after the last word (on Python 3.7 and later; `ls -la` got no mark
+# before a space followed it), and 6.65's fix round 2 left it out on 17
+COMMON_COMMANDS = [
+	'grep -r -n TODO /srv', 'grep -i -r error /var/log', 'sort -r -n f', 'sort -u -r f', 'tail -f -n 100 /var/log/messages',
+	'date -u -Iseconds', 'ls -t -r /tmp', 'ls -r -t /tmp', 'df -i -h', 'uname -r -s', 'ps -u -x', 'ps -e -f', 'top -b -n 1',
+	'free -m -h', 'du -m -s /tmp', 'ls -i -l', 'grep -e -v f', 'cut -f -2 f', 'head -n 5 f', 'nvidia-smi -i 0 -q',
+	'journalctl -u slurmd -f', 'ls -la', 'grep -rn TODO /srv',
+]
+
+
+@pytest.mark.parametrize('command', COMMON_COMMANDS + ['ps -ea -f', 'ps -ea', 'ls -ia /tmp', 'ls -ia', 'ls -ea -v', 'ls -ea=-v -q'])
+def test_the_example_of_the_quoted_command_is_shown_on_common_commands(engine, command):
+	# the example is decided from the command's words, each read by itself: ps's -ea and ls's -ia are mssh's options, and what
+	# follows them is no password. (Python 3.6 marks fewer of these words: they are command words there)
+	found = warnings(engine, 'mssh web1 ' + command, probe=False)[0]
+	assert found or not STOPS
+	assert all(kind == 'command' and message.endswith("quote the command: '{}'".format(command)) for _, kind, message in found), found
+
+
+@pytest.mark.parametrize('line', [
+	'mssh web1 ls -h -p SECRET',
+	'mssh web1 ls -h -ip SECRET',
+	'mssh web1 ls -h -pSECRET',
+	'mssh web1 ls -h --pass=SECRET',
+	'mssh web1 ls -h -q=SECRET',
+	'mssh web1 ls -h -$X',
+	'mssh web1 uptime -p -Ab12 -h',
+])
+def test_the_example_of_the_quoted_command_is_never_shown_with_a_word_that_may_hold_a_password(engine, line):
+	# the scan ends at the help word, the example does not: it is left out when any word of the command, the ones after the help
+	# word too, reads as mssh's password option, holds a value after "=" mssh stops at, or starts with "-" and holds a shell
+	# expansion
+	found = warnings(engine, line, probe=False)[0]
+	assert found and all(kind == 'command' and message.endswith('quote the command') for _, kind, message in found), found
+	assert not [message for _, _, message in found if 'SECRET' in message]
+
+
+@pytest.mark.parametrize('line, command', [
+	('mssh web1 ls -h -- -ea=--pass=SECRET', 'ls -h'),
+	('mssh web1 ls -h -- -ea=SECRET', 'ls -h'),
+	('mssh web1 ls -h -- -ia=--ipmi_pass=SECRET', 'ls -h'),
+	('mssh web1 ls -h -- -p SECRET', 'ls -h'),
+	('mssh web1 ls -h -- -x -- -ea=SECRET', 'ls -h'),
+	('mssh grep ps -u=root -V -- -Ab12', 'ps -u=root -V'),
+	('mssh web1 ls --version -- -ea=--pass=SECRET', 'ls --version'),
+	# a "--" that -ea or -ia takes as its value ends nothing (mssh's _with_passed_on_values), the next one does
+	('mssh web1 ls -ea -- x -q', 'ls -ea -- x -q'),
+	('mssh web1 ls -ia -- x -q', 'ls -ia -- x -q'),
+	('mssh web1 ls -ea -- -- -ea=SECRET', 'ls -ea --'),
+])
+def test_the_example_of_the_quoted_command_ends_at_the_first_double_dash_of_the_command(engine, line, command):
+	# mssh reads no word after it: the example holds none, whether or not the scan ended earlier at a help or version word
+	# (6.64: 'ls -h' for the first lines)
+	found = warnings(engine, line, probe=False)[0]
+	assert found and all(kind == 'command' and message.endswith("quote the command: '{}'".format(command)) for _, kind, message in found), found
+	assert not [message for _, _, message in found if 'SECRET' in message]
+
+
+@pytest.mark.parametrize('line, command', [
+	("mssh web1 ls -ea '-v --pass SECRET'", "ls -ea '-v --pass SECRET'"),
+	("mssh web1 ls -ea '-v --pass SECRET' -q", "ls -ea '-v --pass SECRET' -q"),
+	("mssh web1 ls -M -ia '-P SECRET' -q", "ls -M -ia '-P SECRET' -q"),
+	("mssh web1 uptime -ea '--pass SECRET' -q", "uptime -ea '--pass SECRET' -q"),
+])
+def test_the_example_of_the_quoted_command_repeats_a_password_inside_a_value_of_ea_or_ia(engine, line, command):
+	# pins today's answer, as in 6.64, for the 6.66 entry "A password inside the value of -ea or -ia is shown and recorded"
+	# (docs/limitations.md): the example is one more place that shows the password. 6.66 hides it and flips these rows to
+	# "quote the command" with no example
+	found = warnings(engine, line, probe=False)[0]
+	assert found and all(kind == 'command' and message.endswith('quote the command: ' + repr(command)) for _, kind, message in found), found
+	assert [message for _, _, message in found if 'SECRET' in message]
+
+
+def test_the_example_of_the_quoted_command_is_shown_when_no_value_of_ea_is_in_it(engine):
+	# a value of -ea before the command is no part of the example
+	found = warnings(engine, "mssh -ea '-v --pass SECRET' web1 ls -la", probe=False)[0]
+	assert found == ([('-la', 'command', "-la is not an mssh option (mssh stops with an error) — quote the command: 'ls -la'")] if STOPS else [])
+
+
+@pytest.mark.parametrize('line, marked_once_typed', [
+	('mssh -ea -p', '-p'),
+	('mssh -ea --password', '--password'),
+	('mssh -ea -phunter2', '-phunter2'),
+	('mssh -M -ia -ip', '-ip'),
+	("mssh -ea '-p 2", None),
+])
+def test_a_word_in_the_value_place_of_ea_is_left_alone_while_typed(engine, line, marked_once_typed):
+	# it may still become ssh's or ipmitool's word (-pass-through, -iprod.pem), or hold more inside a quote: marked once typed
+	assert warnings(engine, line, probe=False)[0] == []
+	assert [word for word, _, _ in warnings(engine, line + ' ', probe=False)[0]] == [marked_once_typed] * (marked_once_typed is not None)
+
+
+@pytest.mark.parametrize('line, marked', [
+	# mssh prints the help or the version and exits 0 at the first of them, before it reads any later word (argparse acts on
+	# the words before the one mssh stops at): 6.65's first build said "mssh stops with an error" at a later stop word
+	('mssh -h web1 ls -la', []),
+	('mssh -V web1 ls -la', []),
+	('mssh --help web1 ls -la', []),
+	('mssh -h web1 cmd -q=j', []),
+	('mssh -h web1 cmd -al', []),
+	('mssh -h --user web1', []),
+	('mssh -qh web1 ls -la', []),
+	('mssh -h -la', []),
+	('mssh -s -h web1 ls -la', []),
+	# the help word itself in a command is marked as before, and nothing after it
+	('mssh web1 df -h -la', ['-h']),
+	('mssh web1 df -V -la -q', ['-V']),
+])
+def test_the_warnings_end_at_the_word_that_prints_the_help_or_the_version(engine, line, marked):
+	assert [word for word, _, _ in warnings(engine, line, probe=False)[0]] == marked
+
+
+@pytest.mark.parametrize('line, marked', [
+	# a stop word before the help is mssh's stop (the help is never printed), and -h as an option's value is no help: mssh stops
+	# at -u, whose value it is (marked as such below), and at the later word as well
+	('mssh -la -h web1 ls', ['-la']),
+	('mssh -u -h web1 ls -la', ['-h', '-la']),
+])
+def test_a_stop_word_before_a_help_word_or_after_an_option_needing_a_value_is_marked(engine, line, marked):
+	# on Python 3.6 a word that starts none of mssh's options is a command word, unmarked; -h is mssh's own option there too
+	assert sorted(word for word, _, _ in warnings(engine, line, probe=False)[0]) == sorted(marked if STOPS else [word for word in marked if word == '-h'])
+
+
+@pytest.mark.parametrize('line, marked, option', [
+	# a word in an option's value place that mssh's parser reads as an option (argparse takes none such for a value) is no value:
+	# mssh's error is that the option expects an argument. Marked on the word, naming the option; the word is no password to show
+	# (6.65's first build marked a password option's value "-Ab12 is not an mssh option", naming the wrong cause and showing it)
+	('mssh -p -Ab12 web1 uptime', '-Ab12', '-p'),
+	('mssh -ip -Ab12 web1 uptime', '-Ab12', '-ip'),
+	('mssh --password -la web1 uptime', '-la', '--password'),
+	('mssh --ipmi_password -5 web1 uptime', '-5', '--ipmi_password'),
+	('mssh -p -q web1 uptime', '-q', '-p'),
+	('mssh -p -h web1 uptime', '-h', '-p'),
+	('mssh -p "-x y" web1 uptime', '"-x y"', '-p'),
+	('mssh -u -q web1 uptime', '-q', '-u'),
+	('mssh -u -h web1 uptime', '-h', '-u'),
+	('mssh -t -V web1 uptime', '-V', '-t'),
+	('mssh -e -q web1 ls', '-q', '-e'),
+	('mssh -hf -q web1 ls', '-q', '-hf'),
+	('mssh -f -q web1 /tmp/', '-q', '-f'),
+	('mssh -u -pSECRET web1 ls', '-pSECRET', '-u'),
+	('mssh -u --password=SECRET web1 ls', '--password=SECRET', '-u'),
+])
+def test_an_option_word_in_the_value_place_of_an_option_needing_a_value_is_marked(engine, line, marked, option):
+	expected = [(marked, 'options', option + ' needs a value (mssh stops with an error)')]
+	if mc.read_option_word(mc.lex(marked)[0].text, SPEC)[0] == 'unknown' and not STOPS:
+		expected = []
+	found = warnings(engine, line, probe=False)[0]
+	assert found == expected
+	assert not [message for _, _, message in found if 'Ab12' in message or 'SECRET' in message]
+
+
+@pytest.mark.parametrize('line, marked', [
+	# the word after a password option is its password when mssh's parser takes it for the value: never marked, never shown
+	('mssh -p Ab12 web1 uptime', []),
+	('mssh -ip Ab12 web1 uptime', []),
+	('mssh -p - web1 uptime', []),
+	('mssh -u - web1 uptime', []),
+	("mssh -u '-o x' web1 uptime", []),
+	('mssh -k -q web1 uptime', []),
+	# mssh's first parser takes --config_file (and its file) out of the line, so the option before it takes the next word
+	('mssh -u --config_file=x web1 uptime', []),
+	('mssh -p --config_file=x web1 uptime', []),
+	('mssh web1 uptime -p Ab12 ', ['-p']),
+	# in the remote command the words are marked as before, the value place's too
+	('mssh web1 uptime -p -Ab12 ', ['-p', '-Ab12']),
+	('mssh web1 uptime --ipmi_password -Ab12 -q ', ['--ipmi_password', '-Ab12', '-q']),
+])
+def test_a_password_or_a_dash_value_mssh_takes_is_not_marked(engine, line, marked):
+	found = warnings(engine, line, probe=False)[0]
+	expected = marked if STOPS else [word for word in marked if word != '-Ab12']
+	assert [word for word, _, _ in found] == expected
+	assert not [message for _, _, message in found if 'Ab12' in message]
+
+
+@pytest.mark.parametrize('line', [
+	# inside an open quote the word will hold more ("-l y" is one word: a command word)
+	"mssh web1 grep '-l",
+	'mssh web1 grep "-l',
+	"mssh web1 grep '-l y' f '-",
+	"mssh -f x web1 /tmp/ '-l",
+	# the value of -ea or -ia being typed: it becomes ssh's or ipmitool's word
+	"mssh -M -ia '-U",
+	"mssh -ea '-J",
+	'mssh -ea -o',
+	'mssh -ea -oStrictHostKeyChecking=no',
+	'mssh --extraargs -J',
+	'mssh -M -ia -U',
+	'mssh -ea=--pa',
+	"mssh -ea '--pass",
+])
+def test_a_stop_word_being_typed_in_an_open_quote_or_as_the_value_of_ea_is_left_alone(engine, line):
+	# 6.65's first build marked these for one key: '-l, -U, -o, -J ended a word mssh then took (or ran as a command word)
+	assert warnings(engine, line, probe=False)[0] == []
+
+
+@pytest.mark.parametrize('line, marked', [
+	# the same words once typed (a space after them, outside the quote): what is no stop word stays unmarked, and the words
+	# mssh does stop at are marked
+	("mssh web1 grep '-l y' f", []),
+	("mssh -M -ia '-U admin' bmc1 power status", []),
+	('mssh -ea -oStrictHostKeyChecking=no web1 uptime', []),
+	('mssh -ea -o web1 uptime', ['-o']),
+	('mssh -M -ia -U web1 uptime', ['-U']),
+])
+def test_a_stop_word_typed_in_an_open_quote_or_as_the_value_of_ea_is_marked_once_typed(engine, line, marked):
+	assert [word for word, _, _ in warnings(engine, line, probe=False)[0]] == (marked if STOPS else [])
 
 
 @pytest.mark.parametrize('line, message', [

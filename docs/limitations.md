@@ -370,35 +370,77 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator reports a forgotten quote that mssh did not stop at.
 - Approved: chief's decision, 2026-12-07 (C551; the same cause as C449, C464, C508 and C514, nothing worse than 6.59)
 
-### Flag words read as in 6.63 (deferred to 6.65)
-- Kind: deferred (6.65)
-- What the operator sees: on these lines mssh answers as 6.63 did, except where a 6.64 change is named.
-  - On Python 3.6, a word with no space that starts none of mssh's options is a command word, with a warning
-    (`Unknown arguments, treating all as commands`) that prints it as typed, a value with it included, where Python 3.7 and
-    later stop with exit 2: `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root`,
-    `mssh web1 ls --pass SECRET -a` prints `['--pass', 'SECRET']` and runs `ls --pass SECRET`, and `mssh web1 ls -la -h`
-    shows the help with exit 0. A 6.64 change: `mssh --config_file -5 web1 ls` runs `ls -5`, where 6.63 took `-5` for the
-    config file's name and ran `ls`.
-  - After `-ea` or `-ia`, a word that abbreviates mssh's password option (`-ia --ipmi_pass=SECRET`, `-ea --pass=SECRET`) is
-    passed on as their value, to ipmitool or ssh, while the warnings before Enter say mssh stops there (not on Python 3.6).
-  - The error names a word typed with a space whole: `mssh web1 grep '-w hunter2' f` gives `unrecognized arguments: -w hunter2`.
-    It names whole, too, a word of mssh's flags up to a letter that names no option, a password glued to the flags included:
-    `mssh web1 ls -hSECRET` gives `unrecognized arguments: -hSECRET`. Both are 6.64 changes: 6.63 gave `- hunter2` (on older
-    Pythons `ignored explicit argument ' hunter2'`) and `-ECRET`.
-  - The warnings before Enter do not mark a word mssh stops at (Enter gives exit 2) while it is the last word of the line
-    (`mssh web1 cmd -q=j`, which 6.63 ran as `-q -j` on Python 3.6 to 3.10, 3.11.8 and 3.12.2: its stop is a 6.64 change;
-    `mssh web1 ls -la`, not on Python 3.6), nor one before the remote command
-    (`mssh -la web1 uptime`, not on Python 3.6).
-- Why: each is a decision of its own about what mssh does, apart from 6.64's one reading of the words, which changes them only
-  where named above. Pythons before 3.11 are kept only so that mssh still runs there, and an issue that shows only there needs
-  a much stronger case for a fix. The Python 3.6 points have one: a line runs on the wrong host (`mssh --user root web1 uptime` on
-  the host `root`) and a typed password is printed; and the fix is the newer Pythons' answer, small and on Python 3.6 only.
-- Revisit when: 6.65.
-- Plan (6.65): Python 3.6 stops at such a word as 3.7 and later do (one answer on every Python), measured against what runs on
-  3.6 today; one reading of an abbreviated password option after `-ea` or `-ia` in mssh and in the warnings, deciding whether
-  it stops; whether the error names a word that stops only up to the letters mssh reads in it and up to its first space;
-  whether the warnings mark the last word and the words before the remote command.
-- Noted: 2026-12-08.
+### On Python 3.6, a word that starts none of mssh's options is a command word
+- Kind: known limitation
+- What the operator sees: on Python 3.6 only, a word with no space that starts none of mssh's options stays a command word
+  (not inside the value of `-ea` or `-ia`, where it is the value), with a warning (`Unknown arguments, treating all as
+  commands`) that prints it as typed, a value with it included:
+  - `mssh nohost.invalid ls --pass SECRET -a` prints SECRET in that warning, on the `1:` and `m:` lines under the question
+    `Multiple one word command detected, what to do? (1/m/n)` (not on the question line itself), in `Running 1 command` and
+    in the `>` echo line; writes `ls --pass SECRET` to `~/.mssh_history`; and runs it on the hosts that resolve. At a
+    terminal the operator can answer `n` only within the question's 3-second countdown (`input_with_timeout_and_countdown(3)`),
+    then the default (`1`) runs it; without a terminal the default runs at once.
+  - `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root` if `root` resolves, else stops with `'root' is
+    not a valid hostname or IP address!` (exit 1).
+  - `mssh web1 ls -la -h` shows the help with exit 0.
+  The warnings before Enter do not mark such a word there. Python 3.7 and later stop at such a word with exit 2.
+- Why: Python 3.6 is kept only so that mssh still runs there. Stopping would fix the wrong host and the password that is
+  printed and stored, and the help with exit 0; it would also make lines that run on 3.6 today exit 2 (`mssh web1 ls -la`,
+  `sleep -1`, `kill -9 123`), breaking 3.6 scripts that work.
+- Revisit when: an operator on Python 3.6 reports it, or 3.6 support ends.
+- Approved: 2026-12-08, the user's answer, relayed by chief: "I actually more lean toward kl unless the stop is easy to
+  implement and unlikely to cause more trouble."
+
+### A password inside the value of `-ea` or `-ia` is shown and recorded
+- Kind: deferred (6.66)
+- What the operator sees: mssh's own password options are hidden (`-p SECRET` shows as `--password=-` in the `>` echo and as
+  `-p=-` in `~/.mssh_history`; `-ip` is left out). A password inside the value that `-ea` or `-ia` hands to ssh or ipmitool is
+  not: the `>` echo shows it, `~/.mssh_history` keeps it as typed, and the completion offers it back (`mssh -ea <TAB>`, from
+  the shell's history too). mssh and the completion read nothing inside a value written with `=` or quoted together, as in
+  6.64; 6.65's password stop reads only the separate word after `-ea` or `-ia` (`-ea --pass=SECRET` stops, as `-ea -p 2222` does). Measured on
+  6.65, the same on 6.64:
+  - ipmitool's own password option, `-ia '-P SECRET'` (the echo shows `--ipmi_args='-P SECRET'`, the history keeps
+    `-ia='-P SECRET'`, `mssh -ia <TAB>` offers `-P SECRET`).
+  - mssh's own password options in such a value: `-ea=--pass=SECRET` (the echo shows `--extraargs=--pass=SECRET`, the history
+    keeps `-ea=--pass=SECRET`), `-ia=--ipmi_pass=SECRET` (the echo shows `--ipmi_args=--ipmi_pass=SECRET`), and quoted together,
+    `-ea '--pass SECRET'` (the echo shows `--extraargs='--pass SECRET'`, the history keeps `-ea='--pass SECRET'`) and
+    `-ea '-v --pass SECRET'`; ssh (ipmitool, for `-ia`) gets the password word, and `mssh -ea <TAB>` offers it.
+  - The short spellings, `-ea '-ip SECRET'`, `-ea=-ipSECRET`, `-ea=-phunter2` and `-ea '-p SECRET'`: words of ssh's own there
+    (`-qp 2222`, `-iprod.pem`), so they run (the echo shows `--extraargs='-ip SECRET'`, the history keeps `-ea='-ip SECRET'`,
+    `mssh -ea <TAB>` offers it). ssh refuses `-p SECRET` (`Bad port 'SECRET'`, OpenSSH 10.0).
+  - The warnings before Enter show it too: the remote command's example repeats such a value as typed (`mssh web1 uptime -ea
+    '--pass SECRET'` says `quote the command: "uptime -ea '--pass SECRET'"`, and `mssh web1 ls -ea '-v --pass SECRET'` says
+    `quote the command: "ls -ea '-v --pass SECRET'"`), and so
+    does the word after a cut-short password name typed in the command itself (`mssh web1 ls --pass SECRET`: mssh stops at
+    `--pass` on Python 3.7 and later, and the example repeats `SECRET`).
+  - A line that 6.63 or 6.64 wrote to `~/.mssh_history` from `mssh -ea --pass SECRET web1 uptime` (or `-ia --ipmi_pass SECRET`)
+    keeps SECRET as a host, and `mssh <TAB>` offers it (older versions not checked); 6.65 writes no such line. Removing the line
+    from the file removes it once the completion has rebuilt its index: the first TAB after may still offer it.
+- Why: not fixed in 6.65: the echo, the history file and the completion each read the value of `-ea` or `-ia` as one word, and
+  hiding a password word in it means telling which of ssh's, rsync's or ipmitool's own words is one (ipmitool's `-P`, none of
+  ssh's), in three places. A stop rule that reads into the value broke lines that ran in 6.64 twice in 6.65's builds (`-qp 2222`,
+  a tab), so 6.65 adds none (`_stop_at_ea_wanting_a_value`, since 6.60, reads `-ea`'s words). 6.66's design check decides how
+  they hide it.
+- Revisit when: 6.66.
+- Noted: 2026-12-08, found by the second opinion on 6.65's texts; reworded 2026-12-09 with the value rule.
+
+### The warnings before Enter do not mark some lines mssh stops at
+- Kind: deferred (6.66)
+- What the operator sees: Enter stops with mssh's own error (exit 2, nothing run) at these lines, and nothing before it is
+  marked: `mssh -ea=-p web1 uptime`, `-ea '-v -p'` and `mssh -ea=-p 2222 web1 uptime` (`-ea`'s words end in ssh's `-p`, which
+  takes a value), `mssh web1 -p --config_file=x`, and a word holding `$` (or `*`, `?`, `[`, `{`, `~`, a backtick), single
+  quotes too, which is not read (`mssh -ea '-p$X' web1 uptime`; bash's way to type a tab, `mssh -ea $'-p\tSECRET' web1
+  uptime`, holds a `$`, where a tab typed inside plain quotes is marked). A last word typed with no space after it (`mssh web1
+  sleep -1`) is marked once a space follows. On Python 3.6 a stop in an option's value place (`mssh -t -5 web1 uptime`,
+  `-p --foo`, `-ea --pass=SECRET`) is not marked either, and `mssh web1 sleep -1` runs there (a command word, as in the
+  entry on Python 3.6's command words) where 3.7 and later stop. An option last on the line with no value (`mssh web1
+  journalctl -u slurmd -f`) is marked as mssh's (`-f is mssh's --file here — quote the command`), without saying that mssh
+  stops there. `mssh web1 -p hunter2 --pass=x uptime` gets a false `-p given twice: mssh uses the last one`, as in 6.64: on 3.7
+  and later beside its stop mark; on 3.6, where mssh runs `--pass=x uptime` as the command, alone.
+- Why: the engine has no copy of mssh's parse for these (its config, its route, what the shell expands), and one more copied
+  rule can mark a line mssh runs, which is worse than a missing mark. Measured the same on 6.64.
+- Revisit when: 6.66 builds engine copies of those checks or, on the user's answer, this becomes a known limitation.
+- Noted: 2026-12-09, from fix round 2's second opinions and the design check after it.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
