@@ -103,20 +103,21 @@ def test_a_word_read_two_ways_still_stops_mssh(capsys):
 # the rest over as a word of its own ('- y'), which 3.12.8+ and 3.13.1+ stopped at; 3.6 to 3.10 and 3.11.2 stopped at the
 # word itself. Some 3.11 to 3.13 patch levels (3.11.18, 3.12.3 and 3.13.0 measured) read that rest again until 6.62
 # ("read again" below), as a command word or an option of mssh's, and the line ran. Since 6.64 mssh stops at the word
-# itself before argparse reads it, and names it whole on every Python (6.62 and 6.63 named what argparse left over)
+# itself before argparse reads it, on every Python (6.62 and 6.63 named what argparse left over); since 6.65 it is named
+# up to its first whitespace (6.64 named it whole: '-x y')
 LEFT_OVER = [
 	# (argv, the word named; on Python 3.6, where a word that starts none of mssh's options is a command word, if other)
-	(['web1', 'uname', '-x y'], '-x y', None),  # read again: -x, and the command "uname '- y'"
-	(['web1', 'grep', '-w root', '/etc/passwd'], '-w root', None),
-	(['web1', '-j web2', 'uname'], '-j web2', None),
-	(['web1', 'tar', '-C /opt', 'xf', 'a.tar'], '-C /opt', None),
-	(['-x y', 'web1', 'uname'], '-x y', None),  # read again: the hosts '- y'
+	(['web1', 'uname', '-x y'], '-x', None),  # read again: -x, and the command "uname '- y'"
+	(['web1', 'grep', '-w root', '/etc/passwd'], '-w', None),
+	(['web1', '-j web2', 'uname'], '-j', None),
+	(['web1', 'tar', '-C /opt', 'xf', 'a.tar'], '-C', None),
+	(['-x y', 'web1', 'uname'], '-x', None),  # read again: the hosts '- y'
 	(['web1', 'netstat', '-ano'], '-ano', None),  # read again: -a and --no_output
 	(['web1', 'ls', '-xci'], '-xci', None),  # read again: --copy_id, and ssh-copy-id ran (a word after it stopped the line)
-	(['web1', 'uname', '-x y', '--bogus'], '-x y', None),  # only the first word mssh cannot take is named
-	(['web1', '--bogus', 'uname', '-x y'], '--bogus', '-x y'),
-	(['web1', 'echo', '- y', '-x y'], '-x y', None),  # a command word that equals the one argparse made
-	(['-u', '- y', 'web1', 'uname', '-x y'], '-x y', None),
+	(['web1', 'uname', '-x y', '--bogus'], '-x', None),  # only the first word mssh cannot take is named
+	(['web1', '--bogus', 'uname', '-x y'], '--bogus', '-x'),
+	(['web1', 'echo', '- y', '-x y'], '-x', None),  # a command word that equals the one argparse made
+	(['-u', '- y', 'web1', 'uname', '-x y'], '-x', None),
 ]
 
 
@@ -148,14 +149,15 @@ def test_a_line_with_a_word_mssh_stops_at_runs_nothing(argv, capsys):
 # such a word with -h or -V before that letter, or before a word argparse acts on as the help or the version: newer
 # Pythons (3.11.9, 3.12.3 and later) took the flags and printed mssh's help or version with exit 0, older ones stopped
 # with "ignored explicit argument 'l'"; since 6.63 every Python stops before argparse acts on any word, and since 6.64
-# the message names the word whole (6.63 named the rest after mssh's flags: '-l' for '-hl')
+# the message names the word whole (6.63 named the rest after mssh's flags: '-l' for '-hl'), since 6.65 up to its first
+# whitespace (6.64: '-h pat')
 HELP_FIRST = [
 	# (argv, the word named)
 	(['web1', 'ls', '-hl', '/data'], '-hl'),
 	(['web1', 'ls', '-qhl', '/data'], '-qhl'),
 	(['web1', 'cmd', '-Vz'], '-Vz'),
-	(['web1', 'grep', '-h pat', 'f'], '-h pat'),
-	(['web1', 'sort', '-V -k2'], '-V -k2'),
+	(['web1', 'grep', '-h pat', 'f'], '-h'),
+	(['web1', 'sort', '-V -k2'], '-V'),
 	(['-hl', 'web1', 'ls'], '-hl'),
 	(['web1', 'ls', '-hl', '-h'], '-hl'),  # the first of the two
 	(['web1', 'ls', '-hl', '--version'], '-hl'),
@@ -163,7 +165,7 @@ HELP_FIRST = [
 	(['web1', 'ls', '-al', '-h'], '-al'),
 	(['web1', 'ls', '-al', '/data', '-h'], '-al'),
 	(['web1', 'netstat', '-ano', '-V'], '-ano'),
-	(['web1', 'grep', '-w root', 'f', '--help'], '-w root'),
+	(['web1', 'grep', '-w root', 'f', '--help'], '-w'),
 	(['web1', 'ls', '-xci', '-hq'], '-xci'),
 	(['web1', 'ls', '-ano', '-hl'], '-ano'),  # the first of the two
 	# a value an option took hides no later such word, and an option whose value may be left out (-k) takes none
@@ -426,7 +428,8 @@ def test_a_double_dash_after_ea_is_its_value(words, capsys):
 
 
 # a bare option needing a value of its own after -ea or -ia: the quotes were forgotten ("-ea -p 2222 web1"
-# ran on a host named 2222), or -ea was given no value before mssh's own password option. mssh stops, as
+# ran on a host named 2222), or -ea was given no value before mssh's own password option, also cut short as mssh up to
+# 6.31 took it ('--pass=x', since 6.65: 6.64 passed it on to ssh or ipmitool, echoed it and recorded it). mssh stops, as
 # 6.34 did, before it echoes or records the line
 @pytest.mark.parametrize('argv', [
 	['-ea', '-p', '2222', 'web1', 'uptime'],
@@ -445,6 +448,14 @@ def test_a_double_dash_after_ea_is_its_value(words, capsys):
 	['-M', '-ia', '-I', 'lanplus', 'bmc1', 'power'],
 	['-M', '-ia', '-U', 'admin', 'bmc1', 'power'],
 	['-M', '--ipmi_args', '-P', 'hunter2', 'bmc1', 'power'],
+	['-ea', '--pass=hunter2', 'web1', 'cmd'],
+	['-ea', '--pass', 'hunter2', 'web1', 'cmd'],
+	['--extraargs', '--passw=hunter2', 'web1', 'cmd'],
+	['web1', 'uptime', '-ea', '--pass=hunter2'],
+	['-ea', '--ipmi_pass=hunter2', 'web1', 'cmd'],
+	['-M', '-ia', '--ipmi_pass=hunter2', 'bmc1', 'power'],
+	['-M', '-ia', '--ipmi_p', 'hunter2', 'bmc1', 'power'],
+	['-M', '--ipmi_args', '--pass=hunter2', 'bmc1', 'power'],
 ])
 def test_a_bare_option_needing_a_value_after_ea_stops_mssh(argv, capsys):
 	args, err = _process(argv, capsys)
@@ -590,14 +601,15 @@ def test_a_word_mssh_does_not_know_stops_before_a_later_help_word(argv, named, s
 		assert 'error: unrecognized arguments: {}\n'.format(named if INTERMIXED else named_on_3_6) in err
 
 
-# the message names the first word mssh cannot take, whole, the same on every Python (6.63 named what was left after
-# mssh's flags, and by Python: '-l' or "argument -a/-nsu/--no_skip_unreachable: ignored explicit argument 'l'" for
-# '-al'), and an error argparse gives at an earlier word comes first, as argparse words it (6.63 named a later '-hl')
+# the message names the first word mssh cannot take, up to its first "=" or whitespace, the same on every Python (6.63
+# named what was left after mssh's flags, and by Python: '-l' or "argument -a/-nsu/--no_skip_unreachable: ignored explicit
+# argument 'l'" for '-al'), and an error argparse gives at an earlier word comes first, as argparse words it (6.63 named a
+# later '-hl')
 @pytest.mark.parametrize('argv, message', [
 	(['web1', 'ls', '-al'], 'unrecognized arguments: -al'),
 	(['web1', 'ls', '-hl'], 'unrecognized arguments: -hl'),
 	(['web1', 'ls', '-al', '-hl'], 'unrecognized arguments: -al'),
-	(['web1', 'grep', '-w root', 'f'], 'unrecognized arguments: -w root'),
+	(['web1', 'grep', '-w root', 'f'], 'unrecognized arguments: -w'),
 	(['web1', 'ls', '-qlx=y'], 'unrecognized arguments: -qlx='),
 	(['web1', 'ls', '-p', '-al', '-hl'], 'argument -p/--password: expected one argument'),
 	# the value an option refuses is not repeated (since 6.64; argparse's own message was "invalid int value: 'hx'")
@@ -669,6 +681,25 @@ def test_the_word_named_leaves_out_what_follows_an_equals_sign(argv, named, caps
 		assert args is None
 		assert 'error: unrecognized arguments: {}\n'.format(named) in err
 		assert 'CRET' not in err and 'root' not in err
+
+
+@pytest.mark.parametrize('argv, named', [
+	(['web1', 'grep', '-w hunter2', 'f'], '-w'),
+	(['web1', 'ipmitool', '-P hunter2 -U admin', 'power'], '-P'),
+	(['-q hunter2', 'web1', 'ls'], '-q'),
+	(['web1', 'cmd', '-x\thunter2'], '-x'),
+	(['web1', 'cmd', '-x\nhunter2'], '-x'),
+	(['web1', 'cmd', '-q x=hunter2'], '-q'),
+	(['web1', 'cmd', '-qx=hunter2 y'], '-qx='),
+])
+def test_the_word_named_ends_at_its_first_whitespace(argv, named, capsys):
+	# a word typed with a space (quoted) may hold a secret too: since 6.65 it is named up to its first whitespace, as up to
+	# its first "=" (6.64 named '-w hunter2' whole). A word with neither is named whole ('-al'): no rule tells a value glued
+	# to a letter from a remote command's own flags
+	args, err = _process(argv, capsys)
+	assert args is None
+	assert 'error: unrecognized arguments: {}\n'.format(named) in err
+	assert 'hunter2' not in err
 
 
 # the --config_file pre-parser reads the word after it as mssh's parser does: one starting with '-' and a digit is no file

@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.29'
+version = '0.30'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -3580,11 +3580,14 @@ class Engine(object):
 		options among its positionals, so in `mssh web1 journalctl -u slurmd` -u is its --username, and
 		a word starting with '-' that names none stops it with an error. After an unquoted command word,
 		such words are the remote command's, as the completer takes them; with -f, -s or -G before them
-		the command words are paths, and nothing is said. argv: mssh's words (_mssh_argv).
+		the command words are paths, and mssh's options there are mssh's. A word mssh stops at is marked
+		wherever it stands (kind 'options' outside a remote command, without "quote the command"). argv:
+		mssh's words (_mssh_argv).
 
-		A word being typed is left alone, except the line's last word when it already is an mssh
-		option (ends_line): a remote command's option is often its last word (`mssh all df -h`), and
-		Enter would run the line as it stands.
+		A word being typed is left alone, except the line's last word once it is an mssh option, or a
+		word mssh stops at that holds a "=" or whose name starts none of mssh's option names (ends_line;
+		'--js' may still become --json): a remote command's option is often its last word (`mssh all
+		df -h`), and Enter would run the line as it stands.
 		'''
 		have_hosts = False
 		run = None        # where the unquoted remote command starts in argv
@@ -3611,9 +3614,7 @@ class Engine(object):
 					pending = pending if pending == '+' else None
 				elif not have_hosts:
 					have_hosts = True
-				elif run is None and not token.quoted:
-					if paths:
-						return []
+				elif run is None and not token.quoted and not paths:
 					run = index
 				continue
 			pending = None
@@ -3624,25 +3625,30 @@ class Engine(object):
 					passed_on = option.dest if option.dest in PASSED_ON_DESTS else None
 				if run is None and any(option.dest in ('file', 'file_sync', 'gather_mode') for option, _, _ in readings):
 					paths = True
-			if run is not None:
-				read.append((token, verdict, readings))
+			if run is not None or verdict in ('unknown', 'error'):
+				# a word mssh stops at is marked wherever it is; mssh's options only in the remote command
+				read.append((token, verdict, readings, run is not None))
 		if not read:
 			return []
 		# the remote command as it should have been typed; never with a password mssh would take from it, nor with the value
 		# typed after "=" in a word mssh does not read as its options ('-q=SECRET', '--pass=SECRET'), which mssh's own error
 		# leaves out (on Python 3.6 a word that starts none of mssh's options is a command word, and mssh's warning prints it)
-		example = _quoted_command(' '.join(token.raw for token in argv[run:stop]))
-		if any(verdict == 'unsure' or (verdict != 'options' and token.text.partition('=')[2])
-				or any(option.dest in PASSWORD_DESTS for option, _, _ in readings) for token, verdict, readings in read):
+		example = _quoted_command(' '.join(token.raw for token in argv[run:stop])) if run is not None else None
+		if any(in_command and (verdict == 'unsure' or (verdict != 'options' and token.text.partition('=')[2])
+				or any(option.dest in PASSWORD_DESTS for option, _, _ in readings)) for token, verdict, readings, in_command in read):
 			example = None
 		dash, _ = _punctuation(self.unicode)
 		found = []
-		for token, verdict, readings in read:
-			if typing(token) and not (verdict == 'options' and ends_line(token)):
-				continue
+		for token, verdict, readings, in_command in read:
 			if verdict == 'unsure' or (verdict == 'unknown' and sys.version_info < (3, 7)):
 				continue
 			text = token.text
+			name, sign, _ = text.partition('=')
+			# a word being typed is left alone, except the line's last word once it is an mssh option, or a word mssh stops
+			# at that holds a "=" or whose name starts none of mssh's option names ('--js' may become --json, '-pr' -pre)
+			if typing(token) and not (ends_line(token) and (verdict == 'options' or sign
+					or not any(string.startswith(name) for string in self.spec.by_string))):
+				continue
 			if verdict == 'options':
 				names = []
 				for option, _, _ in readings:
@@ -3657,17 +3663,16 @@ class Engine(object):
 					message = '{} is an mssh option here'.format(subject)
 				else:
 					message = "{} is mssh's {} here".format(subject, names[0] if len(names) == 1 else '{} and {}'.format(', '.join(names[:-1]), names[-1]))
+			elif sign and read_option_word(name, self.spec)[0] == 'options':
+				# a flag of mssh's given a value ("-q=uroot", "--json=x", "-qj=x"): the name is mssh's
+				message = '{} takes no value (mssh stops with an error)'.format(name)
 			else:
-				name, sign, _ = text.partition('=')
-				if sign and read_option_word(name, self.spec)[0] == 'options':
-					# a flag of mssh's given a value ("-q=uroot", "--json=x", "-qj=x"): the name is mssh's
-					message = '{} takes no value (mssh stops with an error)'.format(name)
-				else:
-					message = '{} is not an mssh option (mssh stops with an error)'.format(name)
-			message += dash + 'quote the command'
-			if example and len(message) + 2 + len(example) <= MAX_MESSAGE:
-				message += ': ' + example
-			found.append(Diagnostic(token.start, token.start + len(token.raw), 'command', message))
+				message = '{} is not an mssh option (mssh stops with an error)'.format(name)
+			if in_command:
+				message += dash + 'quote the command'
+				if example and len(message) + 2 + len(example) <= MAX_MESSAGE:
+					message += ': ' + example
+			found.append(Diagnostic(token.start, token.start + len(token.raw), 'command' if in_command else 'options', message))
 		return found
 
 	def _on_by_default(self, string):

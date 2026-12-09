@@ -1083,11 +1083,62 @@ def test_words_mssh_does_not_read_as_options_are_left_alone(engine, line):
 def test_the_option_being_typed_is_left_alone(engine):
 	# the cursor inside it: the word is still being changed
 	assert warnings(engine, 'mssh web1 journalctl -u slurmd', cursor=len('mssh web1 journalctl -'), probe=False)[0] == []
-	# a word on its way to an option, or one that names none (mssh stops with an error on those)
+	# a word on its way to an option (--username); one that can become none is marked (below: 0.29 left '-la' alone too)
 	assert warnings(engine, 'mssh web1 journalctl --user', probe=False)[0] == []
-	assert warnings(engine, 'mssh web1 ls -la', probe=False)[0] == []
 	# its value being typed: the option is finished
 	assert [marked for marked, _, _ in warnings(engine, 'mssh web1 journalctl -u slu', probe=False)[0]] == ['-u']
+
+
+# the line's last word while it is typed: marked once Enter would stop mssh there and no letter typed after it can make it
+# an option of mssh's: a word holding a "=", or one whose name starts none of mssh's option names (since 0.30; 0.29 left
+# every such word alone until a space followed it)
+@pytest.mark.parametrize('line, message', [
+	('mssh web1 cmd -q=j', '-q takes no value (mssh stops with an error) — quote the command'),
+	('mssh web1 ls --color=auto', '--color is not an mssh option (mssh stops with an error) — quote the command'),
+	('mssh web1 cp -pr=x', '-pr is not an mssh option (mssh stops with an error) — quote the command'),
+	('mssh web1 ls -la', "-la is not an mssh option (mssh stops with an error) — quote the command: 'ls -la'"),
+	('mssh web1 ls -al', "-al is not an mssh option (mssh stops with an error) — quote the command: 'ls -al'"),
+	('mssh web1 ls -l', "-l is not an mssh option (mssh stops with an error) — quote the command: 'ls -l'"),
+])
+def test_a_last_word_mssh_stops_at_is_marked_while_typed(engine, line, message):
+	word = line.rsplit(' ', 1)[1]
+	expected = [(word, 'command', message)]
+	if mc.read_option_word(word, SPEC)[0] == 'unknown' and not STOPS:
+		expected = []
+	assert warnings(engine, line, probe=False)[0] == expected
+
+
+@pytest.mark.parametrize('line', ['mssh web1 ls --js', 'mssh web1 cp -pr', 'mssh web1 ls --ipmi_', 'mssh --user'])
+def test_a_last_word_that_may_still_become_an_mssh_option_is_left_alone_while_typed(engine, line):
+	# '--js' may become --json, '-pr' -pre, '--user' --username: marked once a space follows
+	word = line.rsplit(' ', 1)[1]
+	assert warnings(engine, line, probe=False)[0] == []
+	finished = [marked for marked, _, _ in warnings(engine, line + ' ', probe=False)[0]]
+	assert finished == ([word] if mc.read_option_word(word, SPEC)[0] == 'error' or STOPS else [])
+
+
+# a word mssh stops at before the remote command, or on a line whose command words are paths (-f, -s, -G), or after a
+# quoted command, is marked as an option error, without "quote the command", which would not help (since 0.30; 0.29 said
+# nothing): mssh stops there with exit 2 and runs nothing
+@pytest.mark.parametrize('line, marked, message', [
+	('mssh --user root web1 uptime', '--user', '--user is not an mssh option'),
+	('mssh -la web1 uptime', '-la', '-la is not an mssh option'),
+	('mssh web1 -la ls', '-la', '-la is not an mssh option'),
+	('mssh -al web1 uptime', '-al', '-al is not an mssh option'),
+	('mssh -q=x web1 uptime', '-q=x', '-q takes no value'),
+	('mssh -pr=SECRET web1 uptime', '-pr=SECRET', '-pr is not an mssh option'),
+	('mssh -t -5 web1 ls', '-5', '-5 is not an mssh option'),
+	('mssh -ea --pass=SECRET web1 uptime', '--pass=SECRET', '--pass is not an mssh option'),
+	('mssh -f x web1 /tmp/ -la ', '-la', '-la is not an mssh option'),
+	('mssh -la -f x web1 /tmp/', '-la', '-la is not an mssh option'),
+	('mssh -G web1 /logs ./ -al', '-al', '-al is not an mssh option'),
+	("mssh web1 'ls -la' -zz", '-zz', '-zz is not an mssh option'),
+])
+def test_a_word_mssh_stops_at_outside_a_remote_command_is_marked(engine, line, marked, message):
+	expected = [(marked, 'options', message + ' (mssh stops with an error)')]
+	if mc.read_option_word(mc.lex(marked)[0].text, SPEC)[0] == 'unknown' and not STOPS:
+		expected = []
+	assert warnings(engine, line, probe=False)[0] == expected
 
 
 @pytest.mark.parametrize('line, message', [

@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.64'
+version = '6.65'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-08'
@@ -8052,8 +8052,9 @@ def _takes_passed_on_value(option, word, actions=None):
 	'''
 	Whether -ea or -ia (option, as written) takes word, the word after it, as its value: always, except a
 	bare option needing a value of its own (ssh's -p, ipmitool's -I) and a word giving mssh's password
-	(-p, -ip, --password=...). There the quotes were forgotten ("-ea -p 2222 web1" ran on a host named
-	2222), or -ea was given no value: mssh stops, as before 6.35, before it echoes or records the line.
+	(-p, -ip, --password=..., also cut short: --pass=...). There the quotes were forgotten ("-ea -p 2222
+	web1" ran on a host named 2222), or -ea was given no value: mssh stops, as before 6.35, before it
+	echoes or records the line.
 	actions: the parser's _option_string_actions (default: get_parser()'s).
 	'''
 	dest = 'extraargs' if option in ('-ea', '--extraargs') else 'ipmi_args'
@@ -8068,8 +8069,14 @@ def _takes_passed_on_value(option, word, actions=None):
 	if word[:2] == '-p' and word[2:].isdigit():
 		# ssh's or ipmitool's port
 		return True
-	readings = _read_word(word, actions if actions is not None else get_parser()._option_string_actions)[1]
-	return not any(action.dest in ('password', 'ipmi_password') for action in readings)
+	actions = actions if actions is not None else get_parser()._option_string_actions
+	name = word.partition('=')[0]
+	if name.startswith('--'):
+		# a password option's name, whole or cut short as mssh up to 6.31 took it ('--pass=x', '--ipmi_pass x'): the
+		# completion engine reads these as passwords (its _password_spelling), so that an old history line never offers one
+		longer = [string for string in actions if string.startswith(name)] if len(name) > 2 else []
+		return not (len(longer) == 1 and actions[longer[0]].dest in ('password', 'ipmi_password'))
+	return not any(action.dest in ('password', 'ipmi_password') for action in _read_word(word, actions)[1])
 
 def _with_passed_on_values(argv, actions=None):
 	'''
@@ -8217,11 +8224,12 @@ def _parse_command_line(parser, argv = None):
 
 	mssh reads every word before the "--" itself (_read_word), and argparse gets only words that every
 	Python's argparse reads that way: patch levels of one minor version read others differently. The
-	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named without what
-	follows a "=", which may be a secret. argparse parses the words before it first, so an earlier -h or
-	-V, or an error in an earlier word, comes first. Python 3.6 has no parse_intermixed_args: there a
-	word with no space that starts none of mssh's options becomes a command word, with a warning that
-	prints it in a Python list, a value with it included (['--pass=x']).
+	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named up to its first
+	"=" or whitespace, as what follows may be a secret ('-w hunter2' is named -w). argparse parses the
+	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. Python
+	3.6 has no parse_intermixed_args: there a word with no space that starts none of mssh's options
+	becomes a command word, with a warning that prints it in a Python list, a value with it included
+	(['--pass=x']).
 	'''
 	argv = list(sys.argv[1:] if argv is None else argv)
 	after = None
@@ -8256,7 +8264,7 @@ def _parse_command_line(parser, argv = None):
 		if after is not None:
 			parser.set_defaults(hosts=default_hosts)
 	if stop is not None:
-		parser.error('unrecognized arguments: {}'.format(''.join(stop.partition('=')[:2])))
+		parser.error('unrecognized arguments: {}'.format(re.match(r'[^=\s]*=?', stop).group()))
 	commands = namespace.commands or []
 	if after is not None:
 		before = ([] if namespace.hosts is no_hosts else [namespace.hosts]) + commands
