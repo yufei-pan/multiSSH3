@@ -414,14 +414,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the echo and the history (README, the passwords).
 - Revisit when: an operator reports it.
 - Approved: the user's answer, 2026-12-09: "Known limitation (Recommended)"
-- Noted: 2026-12-08, found by the second opinion on 6.65's texts; settled in 6.66's design check, 2026-12-09.
+- Noted: 2026-12-08, found by the second opinion on 6.65's texts; proposed as a known limitation by 6.66's design check and
+  approved by the user, 2026-12-09.
 
 ### The warnings before Enter do not mark some lines mssh stops at
 - Kind: known limitation
 - What the operator sees: Enter stops with mssh's own error (exit 2, nothing run) at these lines, and nothing before it is
   marked: `mssh -ea=-p web1 uptime`, `-ea '-v -p'` and `mssh -ea=-p 2222 web1 uptime` (`-ea`'s words end in ssh's `-p`, which
-  takes a value), `mssh web1 -p --config_file=x` (it stops only with nothing after it, see "`-p --config_file=x` takes the
-  word after it as the password" below), and a word holding `$` (or `*`, `?`, `[`, `{`, `~`, a backtick), single
+  takes a value), `mssh web1 -p --config_file=x` (it stops when nothing follows, or a word starting with `-`; see "`-p
+  --config_file=x` takes the plain word after it as the password" below), and a word holding `$` (or `*`, `?`, `[`, `{`, `~`, a backtick), single
   quotes too, which is not read (`mssh -ea '-p$X' web1 uptime`; bash's way to type a tab, `mssh -ea $'-p\tSECRET' web1
   uptime`, holds a `$`, where a tab typed inside plain quotes is marked). A last word typed with no space after it (`mssh web1
   sleep -1`) is marked once a space follows, on Python 3.7 and later (on 3.6 the line runs). An option last on the line with
@@ -438,36 +439,39 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (6.67)
 - What the operator sees: since 6.66 mssh stops at a password option's name cut short (`--pass`, `--passw=x`, `--ipmi_p`) on
   every Python, but not at such a word that holds a space, which it reads as one host or command word (the same in 6.65). The
-  completion reads it as a password.
+  completion offers it back: Ctrl-R lists the line, and `mssh <TAB>` offers `SECRET` as a host.
   - `mssh --pass='my SECRET' web1 uptime` tries `--pass=my` and `SECRET` as hosts (`Error: 'SECRET' is not a valid hostname or
     IP address!`) and writes the word to `~/.mssh_history`.
   - `mssh web1 uptime --pass='my SECRET'` shows the word in the `>` line and records it.
   - `mssh web1 '--pass hunter2'` shows and records it (`'-w hunter2'` stops, as `-w` is an option).
 - Why: `_read_word` reads any word holding a space that names no option as one positional word, so that a quoted command
   (`'ls -la'`) stays one; the completion engine's copy does the same.
-- Plan: 6.67: `_read_word` and the engine's copy stop where `_names_password` holds, one condition each.
+- Plan: 6.67: `_read_word` and the engine's copy stop at such a word, with `_names_password` cutting the name at the first
+  space as well as at `=`.
 - Revisit when: 6.67 is built.
 - Noted: 2026-12-09, from 6.66's final review.
 
 ### `--store_config_file` writes a password given on the command line, in plain text
 - Kind: deferred (6.67)
 - What the operator sees: `mssh -p SECRET --store_config_file FILE` (or `-ip SECRET`) writes the password to FILE as
-  `DEFAULT_PASSWORD` (`DEFAULT_IPMI_PASSWORD`) in plain text, and prints the stored config, with the password, on stderr. FILE
-  is mode 0600, except a system-wide config file, which is 0644: every local user reads it there. The README names this as the
-  exception to "mssh never shows or stores a password given with its own password options" (the same in 6.65).
+  `DEFAULT_PASSWORD` (`DEFAULT_IPMI_PASSWORD`) in plain text, and, on a line with no command and no `-f`, prints the stored
+  config, with the password, on stderr; `--generate_config_file` prints it too. A new FILE is mode 0600, except a new
+  system-wide config file, which is 0644: every local user reads it there; an existing file is never made more open. The
+  same in 6.65 (whose README named no exception; 6.66's names these two).
 - Why: the command stores the options as given, as it always did; whether a password given on the command line is stored at
   all, and the file's mode when it holds one, is a design question.
 - Plan: 6.67: a design check of both.
 - Revisit when: 6.67's design check.
 - Noted: 2026-12-09, from 6.66's final review.
 
-### `-p --config_file=x` takes the word after it as the password
+### `-p --config_file=x` takes the plain word after it as the password
 - Kind: deferred (6.67)
 - What the operator sees: `mssh localhost -p --config_file=x uptime` takes `uptime` as the password and runs in interactive
-  mode on `localhost`, and nothing before Enter marks it (the same in 6.64 and 6.65). With nothing after it (`mssh web1 -p
-  --config_file=x`) mssh stops, exit 2, `-p` expecting an argument, also unmarked.
+  mode on `localhost`, and nothing before Enter marks it (the same in 6.64 and 6.65). With nothing after it, or a word
+  starting with `-` (`mssh web1 -p --config_file=x -q uptime`), mssh stops, exit 2, `-p` expecting an argument, also
+  unmarked.
 - Why: mssh's first parser takes `--config_file=x` out of the line before the option's own parse, so `-p` takes the next word
-  (the same as `-u --config_file=x web1 ls`, which runs with the user `web1`).
+  (the same as `-u --config_file=x web1 ls`, where `-u` takes `web1` as the user).
 - Plan: 6.67: a design check of an option followed by `--config_file`, for `-p` first.
 - Revisit when: 6.67's design check.
 - Noted: 2026-12-09, from 6.66's final review.

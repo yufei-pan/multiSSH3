@@ -1263,7 +1263,7 @@ COMMON_COMMANDS = [
 
 @pytest.mark.parametrize('command', COMMON_COMMANDS + [
 	'ps -ea -f', 'ps -ea', 'ls -ia /tmp', 'ls -ia', 'ls -ea -v', 'ls -ea=-v -q',
-	# more lines whose words an example would have repeated: a password, a "$", quotes, a help word or a "--"
+	# more lines whose words an example would have repeated or cut short
 	"ls -ea '-v --pass SECRET' -q", "uptime -ea '--pass SECRET' -q", "ls -M -ia '-P SECRET' -q", 'ls --pass SECRET',
 	"grep -r 'a b' /etc", 'grep -rn TODO $DIR', 'cp -pr a b', 'ls -h -- -ea=--pass=SECRET', 'ls -ea -- x -q',
 ])

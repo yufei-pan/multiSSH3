@@ -8079,8 +8079,8 @@ def _names_password(word, actions):
 	'''
 	Whether word is a "--" name of one of mssh's password options, whole or cut short as mssh up to 6.31 took it ('--pass',
 	'--pass=x', '--ipmi_pass'): the completion engine reads these as passwords (its _password_spelling), so that an old
-	history line never offers one. The word after -ea or -ia is not their value when it is one, and Python 3.6 stops at one
-	anywhere before the first "--", where its other unknown words are command words (_parse_command_line).
+	history line never offers one. The word after -ea or -ia is not their value when it is one, and Python 3.6 stops at a cut-short
+	one holding no space anywhere before the first "--", where its other unknown words are command words (_parse_command_line).
 	'''
 	name = word.partition('=')[0]
 	longer = [string for string in actions if string.startswith(name)] if name.startswith('--') and len(name) > 2 else []
@@ -8304,7 +8304,7 @@ def _read_word(word, actions):
 				short options written together, the last with its value if it takes one ('-qj', '-uroot', '-qu=root')
 			'unknown': starts none of mssh's options ('-la', '--user', '-5': mssh's -11 makes argparse take every negative
 				number for an option): mssh stops (on Python 3.6 it is a command word, except in an option's value place,
-				where argparse stops for the missing value, and a password option's name cut short: _names_password)
+				where argparse stops for a value it refuses, and a password option's name cut short with no space: _names_password)
 			'stops': mssh's up to a point, and mssh stops: a flag given a value ('-q=x', '--json=x'), short flags up to a
 				letter that names no option ('-al', '-x y', '-h-'), or a word that also starts a longer name ('-pr': -p r,
 				or -pre)

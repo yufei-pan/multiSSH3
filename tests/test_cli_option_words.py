@@ -58,7 +58,7 @@ def test_a_word_is_never_read_as_an_option_it_abbreviates(word, dest, capsys):
 	capsys.readouterr()
 	args, err = _process(['web1', 'cmd', word, 'value'], capsys)
 	# Python 3.6 runs it as a command word, but a password option's name cut short ('--ipmi_p'), where it stops too (since 6.66)
-	if INTERMIXED or dest == 'ipmi_password':
+	if INTERMIXED or dest in ('password', 'ipmi_password'):
 		assert args is None
 		# named without what follows a "=" (since 6.64: --user=root as --user=)
 		assert 'unrecognized arguments: {}\n'.format(''.join(word.partition('=')[:2])) in err
