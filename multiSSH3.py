@@ -8080,7 +8080,7 @@ def _names_password(word, actions):
 	Whether word is a "--" name of one of mssh's password options, whole or cut short as mssh up to 6.31 took it ('--pass',
 	'--pass=x', '--ipmi_pass'): the completion engine reads these as passwords (its _password_spelling), so that an old
 	history line never offers one. The word after -ea or -ia is not their value when it is one, and Python 3.6 stops at one
-	among the command's words, where its other unknown words are command words (_parse_command_line).
+	anywhere before the first "--", where its other unknown words are command words (_parse_command_line).
 	'''
 	name = word.partition('=')[0]
 	longer = [string for string in actions if string.startswith(name)] if name.startswith('--') and len(name) > 2 else []
@@ -8237,8 +8237,9 @@ def _parse_command_line(parser, argv = None):
 	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. Python
 	3.6 has no parse_intermixed_args: there a word with no space that starts none of mssh's options
 	becomes a command word, with a warning that prints it in a Python list, a value with it included
-	(['--color=auto']); except a name of mssh's password options cut short ('--pass', '--ipmi_p=x':
-	_names_password), which stops the line as on later Pythons, before anything is echoed, run or recorded.
+	(['--color=auto']); except in an option's value place (argparse stops for the missing value) and a name of mssh's
+	password options cut short ('--pass', '--ipmi_p=x': _names_password), which stop the line as on later Pythons,
+	before anything is echoed, run or recorded.
 	'''
 	argv = list(sys.argv[1:] if argv is None else argv)
 	after = None
@@ -8302,8 +8303,8 @@ def _read_word(word, actions):
 			'options': wholly mssh's options: a name ('-u', '--username'), a name with "=" and its value ('-u=root'), or
 				short options written together, the last with its value if it takes one ('-qj', '-uroot', '-qu=root')
 			'unknown': starts none of mssh's options ('-la', '--user', '-5': mssh's -11 makes argparse take every negative
-				number for an option): mssh stops (on Python 3.6 it is a command word, except a password option's name cut
-				short: _names_password)
+				number for an option): mssh stops (on Python 3.6 it is a command word, except in an option's value place,
+				where argparse stops for the missing value, and a password option's name cut short: _names_password)
 			'stops': mssh's up to a point, and mssh stops: a flag given a value ('-q=x', '--json=x'), short flags up to a
 				letter that names no option ('-al', '-x y', '-h-'), or a word that also starts a longer name ('-pr': -p r,
 				or -pre)

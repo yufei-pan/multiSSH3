@@ -398,8 +398,9 @@ def read_option_word(text, spec):
 	Returns:
 		tuple: (verdict, readings). verdict: 'positional'; 'options' (readings: (OptionSpec, the value
 			attached or None, where the option's name ends in the word) in order); 'unknown' (no such
-			option: mssh stops with an error; on Python 3.6 it passes the word on to the commands, except a
-			password option's name cut short, ParserSpec._password_spelling, where it stops there too);
+			option: mssh stops with an error; on Python 3.6 it passes the word on to the commands, except in an
+			option's value place and a password option's name cut short, ParserSpec._password_spelling, where it
+			stops there too);
 			'error' (mssh stops with an error: a word that also starts a longer name, a flag given a
 			value, short flags up to a letter that names no option)
 	'''
@@ -3585,12 +3586,11 @@ class Engine(object):
 		The scan ends at a word that prints mssh's help or version, as mssh does: no word after it is marked. A word in the
 		value place of an option that needs one is that option's value when mssh's parser takes it (a word that reads as no
 		option: a password, the value of -ea or -ia as takes_passed_on_value says), and then it is skipped; any other is marked
-		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222), except a word read as unsure (-t -$X). On Python 3.6 a
-		word that starts none of mssh's options is a command word and not marked, except where mssh stops at it there too: in
-		an option's value place (-t -5) and a password option's name cut short (--pass; README, Python 3.6).
+		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222), except a word read as unsure (-t -$X). On Python 3.6 an
+		unknown word is a command word, not marked, except in an option's value place and for a password option's name cut short.
 
-		A mark in the remote command says "quote the command" and shows no example of it (since 0.31): an example repeats the
-		command's other words, which may hold a password or a shell expansion.
+		A mark in the remote command says "quote the command" and shows no example of it: an example repeats the command's
+		other words, which may hold a password or a shell expansion.
 		'''
 		def reading(token):
 			if token.text.startswith('-') and any(char in _EXPANDED for char in token.raw):
