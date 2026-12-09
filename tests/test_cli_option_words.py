@@ -58,7 +58,7 @@ def test_a_word_is_never_read_as_an_option_it_abbreviates(word, dest, capsys):
 	capsys.readouterr()
 	args, err = _process(['web1', 'cmd', word, 'value'], capsys)
 	# Python 3.6 runs it as a command word, but a password option's name cut short ('--ipmi_p'), where it stops too (since 6.66)
-	if INTERMIXED or dest in ('password', 'ipmi_password'):
+	if INTERMIXED or dest == 'ipmi_password':
 		assert args is None
 		# named without what follows a "=" (since 6.64: --user=root as --user=)
 		assert 'unrecognized arguments: {}\n'.format(''.join(word.partition('=')[:2])) in err
@@ -498,7 +498,7 @@ def test_a_bare_option_needing_a_value_after_ea_stops_mssh(argv, capsys):
 # word after -ea alone is read (the tests above and below: the quotes were forgotten there)
 @pytest.mark.parametrize('argv, dest, value', [
 	# a password name inside it is taken too, as in 6.64: shown and recorded (docs/limitations.md, "A password inside the value
-	# of -ea or -ia is shown and recorded")
+	# of `-ea` or `-ia` is shown and recorded", proposed as a known limitation, not yet approved)
 	(['-ea=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
 	(['--extraargs=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
 	(['-ea=--password=hunter2', 'web1', 'cmd'], 'extraargs', '--password=hunter2'),

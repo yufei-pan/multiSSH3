@@ -1123,7 +1123,7 @@ def test_the_option_being_typed_is_left_alone(engine):
 def test_a_last_word_mssh_stops_at_is_marked_while_typed(engine, line, message):
 	word = line.rsplit(' ', 1)[1]
 	expected = [(word, 'command', message)]
-	if mc.read_option_word(word, SPEC)[0] == 'unknown' and not word.startswith('--pass') and not STOPS:
+	if mc.read_option_word(word, SPEC)[0] == 'unknown' and SPEC._password_spelling(word) is None and not STOPS:
 		expected = []
 	assert warnings(engine, line, probe=False)[0] == expected
 
@@ -1147,6 +1147,8 @@ def test_a_last_word_that_may_still_become_an_mssh_option_is_left_alone_while_ty
 	('mssh -al web1 uptime', '-al', '-al is not an mssh option'),
 	('mssh -q=x web1 uptime', '-q=x', '-q takes no value'),
 	('mssh -pr=SECRET web1 uptime', '-pr=SECRET', '-pr is not an mssh option'),
+	# a password option's name cut short: mssh stops at it on Python 3.6 too (since 6.66)
+	('mssh --pass=x web1 uptime', '--pass=x', '--pass is not an mssh option'),
 	# in an option's value place the word is no option name but the option's missing value: mssh's error is that -t / -ea
 	# expects an argument (6.65 first said "-5 is not an mssh option", naming the wrong cause)
 	('mssh -t -5 web1 ls', '-5', '-t needs a value'),
@@ -1157,10 +1159,11 @@ def test_a_last_word_that_may_still_become_an_mssh_option_is_left_alone_while_ty
 	("mssh web1 'ls -la' -zz", '-zz', '-zz is not an mssh option'),
 ])
 def test_a_word_mssh_stops_at_outside_a_remote_command_is_marked(engine, line, marked, message):
-	# on Python 3.6 a word that starts none of mssh's options is a command word, not marked, except in an option's value place,
-	# where mssh stops there too (marked since 0.31)
+	# on Python 3.6 a word that starts none of mssh's options is a command word, not marked, except in an option's value place
+	# and a password option's name cut short (--pass=x), where mssh stops there too (_command_diagnostics)
 	expected = [(marked, 'options', message + ' (mssh stops with an error)')]
-	if mc.read_option_word(mc.lex(marked)[0].text, SPEC)[0] == 'unknown' and 'needs a value' not in message and not STOPS:
+	text = mc.lex(marked)[0].text
+	if mc.read_option_word(text, SPEC)[0] == 'unknown' and 'needs a value' not in message and SPEC._password_spelling(text) is None and not STOPS:
 		expected = []
 	assert warnings(engine, line, probe=False)[0] == expected
 
@@ -1202,7 +1205,8 @@ def test_a_stop_word_in_the_value_place_of_an_option_names_the_option_that_needs
 
 @pytest.mark.parametrize('line', [
 	# the value of -ea or -ia written after "=" or quoted together is taken whole, as in 6.64: nothing inside it is read, a
-	# password name included (docs/limitations.md, "A password inside the value of -ea or -ia is shown and recorded")
+	# password name included (docs/limitations.md, "A password inside the value of `-ea` or `-ia` is shown and recorded",
+	# proposed as a known limitation, not yet approved)
 	'mssh -ea=--pass=SECRET web1 uptime',
 	'mssh --extraargs=--pass=SECRET web1 uptime',
 	'mssh -ea=--p web1 uptime',
@@ -1248,7 +1252,7 @@ def test_a_value_of_ea_mssh_takes_in_the_remote_command_is_no_mark_of_its_own(en
 
 
 # 23 commands an operator types, with options of their own after the command's name: 0.30 showed an example of the quoted
-# command ("quote the command: '...'") on most of them; since 0.31 no mark shows one
+# command ("quote the command: '...'") on all of them on Python 3.7 and later; since 0.31 no mark shows one
 COMMON_COMMANDS = [
 	'grep -r -n TODO /srv', 'grep -i -r error /var/log', 'sort -r -n f', 'sort -u -r f', 'tail -f -n 100 /var/log/messages',
 	'date -u -Iseconds', 'ls -t -r /tmp', 'ls -r -t /tmp', 'df -i -h', 'uname -r -s', 'ps -u -x', 'ps -e -f', 'top -b -n 1',
@@ -1259,12 +1263,12 @@ COMMON_COMMANDS = [
 
 @pytest.mark.parametrize('command', COMMON_COMMANDS + [
 	'ps -ea -f', 'ps -ea', 'ls -ia /tmp', 'ls -ia', 'ls -ea -v', 'ls -ea=-v -q',
-	# 0.30 showed these with a password inside a value of -ea or -ia, a "$" or quotes, or up to a "--"
+	# more lines whose words an example would have repeated: a password, a "$", quotes, a help word or a "--"
 	"ls -ea '-v --pass SECRET' -q", "uptime -ea '--pass SECRET' -q", "ls -M -ia '-P SECRET' -q", 'ls --pass SECRET',
 	"grep -r 'a b' /etc", 'grep -rn TODO $DIR', 'cp -pr a b', 'ls -h -- -ea=--pass=SECRET', 'ls -ea -- x -q',
 ])
 def test_no_mark_shows_an_example_of_the_quoted_command(engine, command):
-	# the mark says to quote the command and repeats none of its other words, which may hold a password or an expansion that
+	# the mark says to quote the command and repeats none of its values, which may hold a password or an expansion that
 	# a pasted example would move to the host (Python 3.6 marks fewer of these words: most are command words there)
 	found = warnings(engine, 'mssh web1 ' + command, probe=False)[0]
 	assert found or not STOPS
@@ -1598,10 +1602,9 @@ def test_a_flag_given_a_value_and_a_word_read_two_ways_are_marked(engine, word, 
 ])
 def test_no_warning_repeats_a_value_typed_after_an_equals_sign_in_a_word_mssh_does_not_read(engine, line):
 	# what follows the "=" may be a secret, and mssh's own error leaves it out (0.28 quoted the command, value and all, for
-	# --json=SECRET and --pass=SECRET); every word still says to quote the command (on Python 3.6 a word that starts none
-	# of mssh's options is a command word, and not marked, but a password option's name cut short)
+	# --json=SECRET and --pass=SECRET); every word still says to quote the command
 	found = warnings(engine, line, probe=False)[0]
-	assert found or not STOPS
+	assert found
 	assert all(message.endswith('quote the command') for _, _, message in found), found
 	assert not any('CRET' in message for _, _, message in found), found
 
