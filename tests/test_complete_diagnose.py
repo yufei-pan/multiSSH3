@@ -1238,8 +1238,8 @@ def test_a_value_of_ea_mssh_takes_in_the_remote_command_is_no_mark_of_its_own(en
 	assert [(marked, kind) for marked, kind, _ in found] == [('-ea', 'command'), ('-q', 'command')]
 
 
-# the 23 commands of rr665b's check that an operator types, two options after the command's name: 6.64 showed the example
-# ("quote the command: '...'") on each of them, and 6.65's first two builds hid it on 17
+# 23 commands an operator types, with options of their own after the command's name: 6.64 showed the example ("quote the
+# command: '...'") on each of them (on Python 3.7 and later), and 6.65's fix round 2 left it out on 17
 COMMON_COMMANDS = [
 	'grep -r -n TODO /srv', 'grep -i -r error /var/log', 'sort -r -n f', 'sort -u -r f', 'tail -f -n 100 /var/log/messages',
 	'date -u -Iseconds', 'ls -t -r /tmp', 'ls -r -t /tmp', 'df -i -h', 'uname -r -s', 'ps -u -x', 'ps -e -f', 'top -b -n 1',

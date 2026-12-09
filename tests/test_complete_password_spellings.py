@@ -31,16 +31,19 @@ SPELLINGS = [
 	('-ip' + SECRET, SECRET),
 	('--passw -Tr0ub4dor', '-Tr0ub4dor'),
 ]
-# lines as the shell's history keeps them, not as mssh's own history does (it writes the value of -ea or -ia after "=", and keeps a
-# line's fields apart by tabs). The word after -ea or -ia that mssh stops at since 6.65 (6.64 echoed and recorded these), and a
-# tab is no space: a word with a tab inside and no space is read as it is (the stop at -p with the password attached, before
-# anything is echoed or recorded). Inside a value written with "=" or quoted together nothing is read, as in 6.64 (the 6.66 entry
-# in docs/limitations.md)
+# lines as the shell's history keeps them, not as mssh's own history does (it writes the value of -ea or -ia after "="): the word
+# after -ea or -ia that mssh stops at since 6.65 (6.64 echoed and recorded these). Inside a value written with "=" or quoted
+# together nothing is read, as in 6.64 (the 6.66 entry in docs/limitations.md)
 SHELL_SPELLINGS = [
 	('-ea --pass=' + SECRET, SECRET),
 	('--extraargs --password ' + SECRET, SECRET),
 	('-ia --ipmi_pass=' + SECRET, SECRET),
 	('--ipmi_args --ipmi_p ' + SECRET, SECRET),
+]
+# a tab is no space: a word with a tab inside and no space is one word, read as it is (the stop at -p with the password attached,
+# before anything is echoed or recorded). Only for the test that reads the line itself: through the shell history's and mssh's own
+# history, a tab in a line makes no difference (the history tests cannot fail on these rows)
+TAB_SPELLINGS = [
 	("-ea '-p\t" + SECRET + "'", SECRET),
 	("-ea '-ip\t" + SECRET + "'", SECRET),
 	("-ea '-qp\t" + SECRET + "'", SECRET),
@@ -110,7 +113,7 @@ def test_mssh_history_never_shows_the_password(options, secret):
 	assert not [item.text for item in rows if secret in item.text]
 
 
-@pytest.mark.parametrize('options, secret', SPELLINGS + SHELL_SPELLINGS)
+@pytest.mark.parametrize('options, secret', SPELLINGS + SHELL_SPELLINGS + TAB_SPELLINGS)
 def test_a_line_with_the_password_is_not_learned(options, secret):
 	tokens = mc.lex('{} node1 uptime'.format(options))
 	assert mc._sets_password(tokens, SPEC)
