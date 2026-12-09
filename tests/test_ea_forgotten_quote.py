@@ -278,3 +278,23 @@ def test_lines_that_run_nothing_read_as_in_6_59(tmp_path):
 	result = _cli(['-ea', '-vi', '--generate_config_file'], tmp_path)
 	assert result.returncode == 0, result.stderr
 	assert json.loads(result.stdout)['DEFAULT_EXTRA_ARGS'] == '-vi'
+
+
+@pytest.mark.parametrize('args', [
+	['-ea', '-p\tSECRET'],
+	['-ea', '-ip\tSECRET'],
+	['-ea', '-qp\tSECRET'],
+	['--extraargs', '-p\tSECRET'],
+	['-M', '-ia', '-ip\tSECRET'],
+	['-M', '-ia', '-Ip\tSECRET'],
+])
+def test_a_tab_in_a_word_after_ea_is_no_quoting_together_and_the_password_attached_stops_the_line(args, tmp_path):
+	# 6.65's fix round 2 ran these ("-ea $'-p\tSECRET'") and echoed and recorded the password; mssh stops, as 6.64 did, before
+	# anything is echoed, recorded or run (the real program: nothing is written under HOME, and no host is reached)
+	history = tmp_path / 'history'
+	result = _cli(['-hf', str(history)] + args + ['nohost.invalid', 'uptime'], tmp_path)
+	assert result.returncode == 2, result.stderr
+	assert 'expected one argument' in result.stderr
+	assert 'SECRET' not in result.stdout and 'SECRET' not in result.stderr
+	assert not history.exists()
+	assert not [path for path in tmp_path.rglob('*') if path.is_file() and 'SECRET' in path.read_text(errors='replace')]

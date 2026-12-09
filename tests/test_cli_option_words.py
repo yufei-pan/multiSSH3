@@ -407,8 +407,7 @@ def test_an_option_name_after_the_command_is_still_an_mssh_option():
 	(['-ea', '-p2222'], {'extraargs': '-p2222'}),
 	(['-ea', '-oConnectTimeout=5'], {'extraargs': '-oConnectTimeout=5'}),
 	(['-ia', '-E'], {'ipmi_args': '-E'}),
-	# written with "=" or quoted together, only the first word is read, and it is refused only as a "--" name of mssh's password
-	# option, whole or cut short (the test below); every short word is the other program's
+	# written with "=" or quoted together, the value is taken whole, as in 6.64: no word inside it is read (the tests below)
 	(['-ea=-p'], {'extraargs': '-p'}),
 	(['-ea=-p 2222'], {'extraargs': '-p 2222'}),
 	(['-ea', '-v --partial'], {'extraargs': '-v --partial'}),
@@ -467,63 +466,65 @@ def test_a_double_dash_after_ea_is_its_value(words, capsys):
 	['-M', '-ia', '--ipmi_pass=hunter2', 'bmc1', 'power'],
 	['-M', '-ia', '--ipmi_p', 'hunter2', 'bmc1', 'power'],
 	['-M', '--ipmi_args', '--pass=hunter2', 'bmc1', 'power'],
-	# the same password option as the first word of a value written with "=" or quoted together (6.64 and the first 6.65
-	# build took these for the value: echoed, recorded, and ssh refused it). On every Python: -ea is left without a value
-	['-ea=--pass=hunter2', 'web1', 'cmd'],
-	['--extraargs=--pass=hunter2', 'web1', 'cmd'],
-	['-ea=--password=hunter2', 'web1', 'cmd'],
-	['-ea=--pass', 'web1', 'cmd'],
-	['-ea=--p=hunter2 -v', 'web1', 'cmd'],
-	['-ea', '--pass hunter2', 'web1', 'cmd'],
-	['-ea', '--pass=hunter2 -v', 'web1', 'cmd'],
-	['--extraargs', ' --passw hunter2', 'web1', 'cmd'],
-	# any whitespace quotes options together, not only a space (a tab typed inside quotes: $'--pass\thunter2')
-	['-ea', '--pass\thunter2', 'web1', 'cmd'],
-	['-ea=--pass\thunter2', 'web1', 'cmd'],
+	# a tab is no space: a word with a tab inside and no space is one word, read as it is (-p with the password attached, as in
+	# 6.64: the stop, before anything is echoed or recorded; the test below)
+	['-ea', '-p\tSECRET', 'web1', 'cmd'],
+	['-ea', '-ip\tSECRET', 'web1', 'cmd'],
+	['-ea', '-qp\tS', 'web1', 'cmd'],
+	['-ea', '-p\t2222', 'web1', 'cmd'],
+	['-ea', '-ip\thunter2', 'web1', 'cmd'],
+	['-ea', '-qp\n2222', 'web1', 'cmd'],
+	['-M', '-ia', '-Ip\tlanplus', 'bmc1', 'power'],
+	['-M', '-ia', '-ip\tSECRET', 'bmc1', 'power'],
+	# the separate word after -ea is read up to its "=", whatever follows
 	['-ea', '--pass=hunter2\t-v', 'web1', 'cmd'],
-	['--extraargs', ' \t--passw\thunter2', 'web1', 'cmd'],
-	['-ea', '--pass\nhunter2', 'web1', 'cmd'],
-	['-M', '-ia', '--ipmi_pass\thunter2', 'bmc1', 'power'],
-	['web1', 'uptime', '-ea=--pass=hunter2'],
-	['web1', 'uptime', '-ea', '--pass hunter2'],
-	['-f', '/etc/hostname', '-ea=--pass=hunter2', 'web1', 'cmd'],
-	['-M', '-ia=--ipmi_pass=hunter2', 'bmc1', 'power'],
-	['-M', '--ipmi_args=--ipmi_p=hunter2', 'bmc1', 'power'],
-	['-M', '-ia', '--ipmi_pass hunter2', 'bmc1', 'power'],
-	['-M', '-ia', '--ipmi_password=hunter2 -I lanplus', 'bmc1', 'power'],
-	['-M', '-ia=--pass=hunter2', 'bmc1', 'power'],
 ])
 def test_a_bare_option_needing_a_value_after_ea_stops_mssh(argv, capsys):
 	args, err = _process(argv, capsys)
 	assert args is None
 	assert 'expected one argument' in err
 	# the hint of the option given no value
-	assert ("-ia='-I lanplus'" if {'-ia', '--ipmi_args'} & {word.partition('=')[0] for word in argv} else "-ea='-p 2222'") in err
-	assert 'hunter2' not in err
+	assert ("-ia='-I lanplus'" if {'-ia', '--ipmi_args'} & set(argv) else "-ea='-p 2222'") in err
+	assert 'hunter2' not in err and 'SECRET' not in err
 
 
-@pytest.mark.parametrize('argv', [
-	['-ia', '-P hunter2', 'web1', 'cmd'],
-	['-ia=-P hunter2', 'web1', 'cmd'],
-	['-ia', '-Phunter2', 'web1', 'cmd'],
-	['-ea', '-v --port=22 --partial', 'web1', 'cmd'],
-	['-ea=--partial', 'web1', 'cmd'],
-	['-ea', '--passwordx', 'web1', 'cmd'],
-	['-ea=--PASS=x', 'web1', 'cmd'],
-	['-ea=--ipmi_=x', 'web1', 'cmd'],
-])
-def test_ea_and_ia_still_take_what_is_not_mssh_s_password_option(argv, capsys):
-	# ipmitool's own -P inside -ia is what -ia is for (mssh's -ip keeps a password out of the history), and the other
-	# options of ssh, rsync and ipmitool are the value
-	args, err = _process(argv, capsys)
-	assert args is not None, err
-	assert 'expected one argument' not in err
-
-
-# in a value written with "=" or quoted together every short word is the other program's, as in 6.64: ssh's own -qp (-q,
-# then -p), -Cp, -iprod.pem (-i with a key file named prod.pem) are no mssh options there, and mssh reads only a "--" name of
-# its password option (the test above). The word after -ea alone keeps its stricter rule (the quotes were forgotten there)
+# a value written with "=" or quoted together is taken whole, as in 6.64: mssh reads no word inside it, which is the passed-on
+# program's (ipmitool's own -P inside -ia is what -ia is for; ssh's own -qp, -Cp and -iprod.pem are no mssh options). Only the
+# word after -ea alone is read (the tests above and below: the quotes were forgotten there)
 @pytest.mark.parametrize('argv, dest, value', [
+	# a password name inside it is taken too, as in 6.64: shown and recorded (docs/limitations.md, "A password inside the value
+	# of -ea or -ia is shown and recorded", deferred to 6.66)
+	(['-ea=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
+	(['--extraargs=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
+	(['-ea=--password=hunter2', 'web1', 'cmd'], 'extraargs', '--password=hunter2'),
+	(['-ea=--pass', 'web1', 'cmd'], 'extraargs', '--pass'),
+	(['-ea=--p=hunter2 -v', 'web1', 'cmd'], 'extraargs', '--p=hunter2 -v'),
+	(['-ea', '--pass hunter2', 'web1', 'cmd'], 'extraargs', '--pass hunter2'),
+	(['-ea', '--pass=hunter2 -v', 'web1', 'cmd'], 'extraargs', '--pass=hunter2 -v'),
+	(['--extraargs', ' --passw hunter2', 'web1', 'cmd'], 'extraargs', ' --passw hunter2'),
+	(['-ea', '--pass\thunter2', 'web1', 'cmd'], 'extraargs', '--pass\thunter2'),
+	(['-ea=--pass\thunter2', 'web1', 'cmd'], 'extraargs', '--pass\thunter2'),
+	(['--extraargs', ' \t--passw\thunter2', 'web1', 'cmd'], 'extraargs', ' \t--passw\thunter2'),
+	(['-ea', '--pass\nhunter2', 'web1', 'cmd'], 'extraargs', '--pass\nhunter2'),
+	(['-M', '-ia', '--ipmi_pass\thunter2', 'bmc1', 'power'], 'ipmi_args', '--ipmi_pass\thunter2'),
+	(['web1', 'uptime', '-ea=--pass=hunter2'], 'extraargs', '--pass=hunter2'),
+	(['web1', 'uptime', '-ea', '--pass hunter2'], 'extraargs', '--pass hunter2'),
+	(['-f', '/etc/hostname', '-ea=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
+	(['-M', '-ia=--ipmi_pass=hunter2', 'bmc1', 'power'], 'ipmi_args', '--ipmi_pass=hunter2'),
+	(['-M', '--ipmi_args=--ipmi_p=hunter2', 'bmc1', 'power'], 'ipmi_args', '--ipmi_p=hunter2'),
+	(['-M', '-ia', '--ipmi_pass hunter2', 'bmc1', 'power'], 'ipmi_args', '--ipmi_pass hunter2'),
+	(['-M', '-ia', '--ipmi_password=hunter2 -I lanplus', 'bmc1', 'power'], 'ipmi_args', '--ipmi_password=hunter2 -I lanplus'),
+	(['-M', '-ia=--pass=hunter2', 'bmc1', 'power'], 'ipmi_args', '--pass=hunter2'),
+	# what is not mssh's password option is the value too
+	(['-ia', '-P hunter2', 'web1', 'cmd'], 'ipmi_args', '-P hunter2'),
+	(['-ia=-P hunter2', 'web1', 'cmd'], 'ipmi_args', '-P hunter2'),
+	(['-ia', '-Phunter2', 'web1', 'cmd'], 'ipmi_args', '-Phunter2'),
+	(['-ea', '-v --port=22 --partial', 'web1', 'cmd'], 'extraargs', '-v --port=22 --partial'),
+	(['-ea=--partial', 'web1', 'cmd'], 'extraargs', '--partial'),
+	(['-ea', '--passwordx', 'web1', 'cmd'], 'extraargs', '--passwordx'),
+	(['-ea=--PASS=x', 'web1', 'cmd'], 'extraargs', '--PASS=x'),
+	(['-ea=--ipmi_=x', 'web1', 'cmd'], 'extraargs', '--ipmi_=x'),
+	# ssh's own short words
 	(['-ea', '-qp 2222', 'web1', 'uptime'], 'extraargs', '-qp 2222'),
 	(['-ea', '-Cp 2222', 'web1', 'uptime'], 'extraargs', '-Cp 2222'),
 	(['-ea', '-Tp 2222', 'web1', 'uptime'], 'extraargs', '-Tp 2222'),
@@ -543,17 +544,13 @@ def test_ea_and_ia_still_take_what_is_not_mssh_s_password_option(argv, capsys):
 	(['-ea=-phunter2', 'web1', 'uptime'], 'extraargs', '-phunter2'),
 	(['-ea', '-phunter2 -v', 'web1', 'uptime'], 'extraargs', '-phunter2 -v'),
 	(['-ea', '-p 2222', 'web1', 'uptime'], 'extraargs', '-p 2222'),
-	# any whitespace counts as the space does
-	(['-ea', '-p\t2222', 'web1', 'uptime'], 'extraargs', '-p\t2222'),
-	(['-ea', '-ip\thunter2', 'web1', 'uptime'], 'extraargs', '-ip\thunter2'),
+	# a tab is no space: the word is read whole, and holds no mssh option (the -p, -ip and -qp tab words are the stops above)
 	(['-ea', '-l\tadmin', 'web1', 'uptime'], 'extraargs', '-l\tadmin'),
-	(['-ea', '-qp\n2222', 'web1', 'uptime'], 'extraargs', '-qp\n2222'),
-	(['-M', '-ia', '-Ip\tlanplus', 'bmc1', 'power'], 'ipmi_args', '-Ip\tlanplus'),
 	# the same after the hosts
 	(['web1', 'uptime', '-ea', '-qp 2222'], 'extraargs', '-qp 2222'),
 	(['web1', 'uptime', '-ea=-Cp2222'], 'extraargs', '-Cp2222'),
 ])
-def test_a_short_word_in_a_value_given_to_ea_or_ia_is_the_other_program_s(argv, dest, value, capsys):
+def test_a_value_given_to_ea_or_ia_is_taken_whole(argv, dest, value, capsys):
 	args, err = _process(argv, capsys)
 	assert args is not None, err
 	assert getattr(args, dest) == value, argv
