@@ -372,13 +372,20 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### On Python 3.6, a word that starts none of mssh's options is a command word
 - Kind: known limitation
-- What the operator sees: on Python 3.6 only, a word with no space that starts none of mssh's options stays a command word,
-  with a warning (`Unknown arguments, treating all as commands`) that prints it as typed, a value with it included:
-  `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root`; `mssh web1 ls --pass SECRET -a` prints
-  `['--pass', 'SECRET']` and runs it; `mssh web1 ls -la -h` shows the help with exit 0. The warnings before Enter do not mark
-  such a word there. Python 3.7 and later stop at such a word with exit 2.
-- Why: Python 3.6 is kept only so that mssh still runs there. Stopping would make lines that run on 3.6 today exit 2
-  (`mssh web1 ls -la`, `sleep -1`, `kill -9 123`), breaking 3.6 scripts that work.
+- What the operator sees: on Python 3.6 only, a word with no space that starts none of mssh's options stays a command word
+  (not inside the value of `-ea` or `-ia`, where it is the value), with a warning (`Unknown arguments, treating all as
+  commands`) that prints it as typed, a value with it included:
+  - `mssh nohost.invalid ls --pass SECRET -a` prints SECRET in that warning, in the question `Multiple one word command
+    detected, what to do? (1/m/n)`, in `Running 1 command` and in the `>` echo line; writes `ls --pass SECRET` to
+    `~/.mssh_history`; and runs it on the hosts that resolve. At a terminal the operator can answer `n` to the question;
+    without one the default (`1`) runs.
+  - `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root` if `root` resolves, else stops with `'root' is
+    not a valid hostname or IP address!` (exit 1).
+  - `mssh web1 ls -la -h` shows the help with exit 0.
+  The warnings before Enter do not mark such a word there. Python 3.7 and later stop at such a word with exit 2.
+- Why: Python 3.6 is kept only so that mssh still runs there. Stopping would fix the wrong host and the password that is
+  printed and stored, and the help with exit 0; it would also make lines that run on 3.6 today exit 2 (`mssh web1 ls -la`,
+  `sleep -1`, `kill -9 123`), breaking 3.6 scripts that work.
 - Revisit when: an operator on Python 3.6 reports it, or 3.6 support ends.
 - Approved: 2026-12-08, the user's answer, relayed by chief: "I actually more lean toward kl unless the stop is easy to
   implement and unlikely to cause more trouble."
