@@ -6,10 +6,14 @@ an mssh option by its full name ('-u', '--username', '-u=root', '-uroot') or as 
 together ('-qj'); an abbreviation of an option name is not one: 'bash -c' must not turn on -ci.
 '''
 import argparse
+import os
+import subprocess
+import sys
 
 import pytest
 
 import multiSSH3
+from conftest import MULTISSH3_PY
 
 # Python 3.6 has no parse_intermixed_args: mssh then hands the words it does not know to the commands
 INTERMIXED = hasattr(argparse.ArgumentParser, 'parse_intermixed_args')
@@ -53,7 +57,8 @@ def test_a_word_is_never_read_as_an_option_it_abbreviates(word, dest, capsys):
 	baseline = vars(multiSSH3.process_args(['web1', 'cmd']))
 	capsys.readouterr()
 	args, err = _process(['web1', 'cmd', word, 'value'], capsys)
-	if INTERMIXED:
+	# Python 3.6 runs it as a command word, but a password option's name cut short ('--ipmi_p'), where it stops too (since 6.66)
+	if INTERMIXED or dest in ('password', 'ipmi_password'):
 		assert args is None
 		# named without what follows a "=" (since 6.64: --user=root as --user=)
 		assert 'unrecognized arguments: {}\n'.format(''.join(word.partition('=')[:2])) in err
@@ -493,7 +498,7 @@ def test_a_bare_option_needing_a_value_after_ea_stops_mssh(argv, capsys):
 # word after -ea alone is read (the tests above and below: the quotes were forgotten there)
 @pytest.mark.parametrize('argv, dest, value', [
 	# a password name inside it is taken too, as in 6.64: shown and recorded (docs/limitations.md, "A password inside the value
-	# of -ea or -ia is shown and recorded", deferred to 6.66)
+	# of -ea or -ia is shown and recorded")
 	(['-ea=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
 	(['--extraargs=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
 	(['-ea=--password=hunter2', 'web1', 'cmd'], 'extraargs', '--password=hunter2'),
@@ -808,6 +813,62 @@ def test_the_word_named_ends_at_its_first_whitespace(argv, named, capsys):
 	assert args is None
 	assert 'error: unrecognized arguments: {}\n'.format(named) in err
 	assert 'hunter2' not in err
+
+
+@pytest.mark.parametrize('argv, named, named_on_3_6', [
+	(['web1', 'ls', '--pass', 'SECRET', '-a'], '--pass', None),
+	(['web1', 'ls', '--passw=SECRET'], '--passw=', None),
+	(['web1', 'ls', '--p', 'SECRET'], '--p', None),
+	(['web1', 'ls', '--ipmi_pass=SECRET'], '--ipmi_pass=', None),
+	(['--pass', 'SECRET', 'web1', 'uptime'], '--pass', None),
+	# the first word mssh cannot take is named; on Python 3.6 '-la' is a command word, so the stop names --pass
+	(['web1', 'ls', '-la', '--pass', 'SECRET'], '-la', '--pass'),
+	# a help word after it is never read, as on every Python
+	(['web1', 'ls', '--pass', 'SECRET', '-h'], '--pass', None),
+])
+def test_a_password_option_s_name_cut_short_stops_mssh_on_every_python(argv, named, named_on_3_6, capsys):
+	# since 6.66 also on Python 3.6, where 6.65 ran it as a command word, printed it in its warning and wrote it to the history
+	args, err = _process(argv, capsys)
+	assert args is None
+	assert 'error: unrecognized arguments: {}\n'.format(named if INTERMIXED else named_on_3_6 or named) in err
+	assert 'SECRET' not in err
+
+
+def _cli(args, home):
+	'''mssh run as a program, with home as its HOME and no terminal (seconds in the runs here; 60 s is far above that).'''
+	return subprocess.run([sys.executable, str(MULTISSH3_PY)] + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, universal_newlines=True, timeout=60, env=dict(os.environ, HOME=str(home)))
+
+
+@pytest.mark.parametrize('words, named', [
+	(['ls', '--pass', 'SECRET', '-a'], '--pass'),
+	(['ls', '--pass=SECRET'], '--pass='),
+	(['ls', '--ipmi_p', 'SECRET'], '--ipmi_p'),
+])
+def test_the_program_stops_at_a_password_option_s_name_cut_short_before_it_shows_or_records_it(words, named, tmp_path):
+	# the real program, to a made-up host: on Python 3.6 too since 6.66 (6.65 printed SECRET there, wrote it to the history
+	# and ran it)
+	history = tmp_path / 'history'
+	result = _cli(['-hf', str(history), 'nohost.invalid'] + words, tmp_path)
+	assert result.returncode == 2, result.stderr
+	assert 'error: unrecognized arguments: {}\n'.format(named) in result.stderr
+	assert 'SECRET' not in result.stdout and 'SECRET' not in result.stderr
+	assert not history.exists()
+
+
+@pytest.mark.parametrize('words', [['ls', '-la'], ['sleep', '-1'], ['ls', '--Pass', 'x']])
+def test_other_words_that_start_none_of_mssh_s_options_run_on_python_3_6(words, tmp_path):
+	# the approved known limitation on Python 3.6 (docs/limitations.md): a command word there, with a warning; later Pythons stop
+	history = tmp_path / 'history'
+	result = _cli(['-hf', str(history), 'nohost.invalid'] + words, tmp_path)
+	if INTERMIXED:
+		assert result.returncode == 2, result.stderr
+		assert not history.exists()
+	else:
+		# it runs: only the made-up host fails
+		assert result.returncode not in (0, 2), result.stderr
+		assert 'treating all as commands' in result.stderr
+		assert history.exists()
 
 
 # the --config_file pre-parser reads the word after it as mssh's parser does: one starting with '-' and a digit is no file

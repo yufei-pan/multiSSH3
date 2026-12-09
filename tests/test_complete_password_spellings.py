@@ -34,7 +34,7 @@ SPELLINGS = [
 # lines as the shell's history keeps them, not as mssh's own history does (it writes the value of -ea or -ia after "="): the word
 # after -ea or -ia that is mssh's password option, which mssh stops at (6.64 stopped at the full name, --password, and took the
 # cut-short ones, echoed and recorded; they stop since 6.65). Inside a value written with "=" or quoted together nothing is read,
-# as in 6.64 (the 6.66 entry in docs/limitations.md)
+# as in 6.64 (docs/limitations.md, "A password inside the value of -ea or -ia is shown and recorded")
 SHELL_SPELLINGS = [
 	('-ea --pass=' + SECRET, SECRET),
 	('--extraargs --password ' + SECRET, SECRET),
@@ -82,6 +82,33 @@ def test_every_abbreviation_mssh_took_for_a_password_is_one():
 		for end in range(start, len(name) + 1):
 			assert SPEC.lookup(name[:end])[0].dest == dest, name[:end]
 			assert SPEC.lookup(name[:end] + '=x') == (SPEC.by_string[name], 'x')
+
+
+def _option_words():
+	'''Every word a rule about mssh's password names may treat specially: each start of each of mssh's option names, alone,
+	with "=" and a value, with more letters, and in other case.'''
+	words = set()
+	for string in SPEC.by_string:
+		for end in range(2, len(string) + 1):
+			start = string[:end]
+			words.update((start, start + '=', start + '=x', start + '=--pass=x', start + 'x', start + '-x', start.upper(), start.title()))
+	return sorted(words)
+
+
+def test_mssh_and_the_completion_read_the_same_words_as_password_names():
+	# one rule in two copies: mssh's _names_password (the word after -ea or -ia it refuses as their value; on Python 3.6 the
+	# command word it stops at, since 6.66) and the completion's _password_spelling (the history filter, and the warnings'
+	# mark of that stop on 3.6). On every "--" word, and on every word both read as no option of mssh's, they agree
+	actions = multiSSH3.get_parser()._option_string_actions
+	words = _option_words()
+	differ = [word for word in words if (word.startswith('--') or multiSSH3._read_word(word, actions)[0] == 'unknown')
+		and multiSSH3._names_password(word, actions) != (SPEC._password_spelling(word) is not None)]
+	assert differ == []
+	stops = [word for word in words if multiSSH3._read_word(word, actions)[0] == 'unknown' and multiSSH3._names_password(word, actions)]
+	# the 14 names cut short (--p to --passwor, --ipmi_p to --ipmi_passwor), each alone and with "=" and values
+	assert {word.partition('=')[0] for word in stops} == {name[:end] for name, start in (('--password', 3), ('--ipmi_password', 8))
+		for end in range(start, len(name))}
+	assert [word for word in stops if mc.read_option_word(word, SPEC)[0] != 'unknown'] == []
 
 
 def _never_shows(secret, knowledges, history=()):

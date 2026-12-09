@@ -47,10 +47,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.65'
+version = '6.66'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-08'
+COMMIT_DATE = '2026-12-09'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -8071,13 +8071,20 @@ def _takes_passed_on_value(option, word, actions=None):
 		# ssh's or ipmitool's port
 		return True
 	actions = actions if actions is not None else get_parser()._option_string_actions
-	name = word.partition('=')[0]
-	if name.startswith('--'):
-		# a password option's name, whole or cut short as mssh up to 6.31 took it ('--pass=x', '--ipmi_pass x'): the
-		# completion engine reads these as passwords (its _password_spelling), so that an old history line never offers one
-		longer = [string for string in actions if string.startswith(name)] if len(name) > 2 else []
-		return not (len(longer) == 1 and actions[longer[0]].dest in ('password', 'ipmi_password'))
+	if word.startswith('--'):
+		return not _names_password(word, actions)
 	return not any(action.dest in ('password', 'ipmi_password') for action in _read_word(word, actions)[1])
+
+def _names_password(word, actions):
+	'''
+	Whether word is a "--" name of one of mssh's password options, whole or cut short as mssh up to 6.31 took it ('--pass',
+	'--pass=x', '--ipmi_pass'): the completion engine reads these as passwords (its _password_spelling), so that an old
+	history line never offers one. The word after -ea or -ia is not their value when it is one, and Python 3.6 stops at one
+	among the command's words, where its other unknown words are command words (_parse_command_line).
+	'''
+	name = word.partition('=')[0]
+	longer = [string for string in actions if string.startswith(name)] if name.startswith('--') and len(name) > 2 else []
+	return len(longer) == 1 and actions[longer[0]].dest in ('password', 'ipmi_password')
 
 def _with_passed_on_values(argv, actions=None):
 	'''
@@ -8230,7 +8237,8 @@ def _parse_command_line(parser, argv = None):
 	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. Python
 	3.6 has no parse_intermixed_args: there a word with no space that starts none of mssh's options
 	becomes a command word, with a warning that prints it in a Python list, a value with it included
-	(['--pass=x']).
+	(['--color=auto']); except a name of mssh's password options cut short ('--pass', '--ipmi_p=x':
+	_names_password), which stops the line as on later Pythons, before anything is echoed, run or recorded.
 	'''
 	argv = list(sys.argv[1:] if argv is None else argv)
 	after = None
@@ -8247,7 +8255,7 @@ def _parse_command_line(parser, argv = None):
 	try:
 		for word in argv:
 			verdict, readings, attached = _read_word(word, actions)
-			if verdict == 'stops' or (verdict == 'unknown' and intermixed):
+			if verdict == 'stops' or (verdict == 'unknown' and (intermixed or _names_password(word, actions))):
 				stop = word
 				break
 			if verdict == 'options' and attached is not None and word.partition('=')[0] not in actions:
@@ -8294,7 +8302,8 @@ def _read_word(word, actions):
 			'options': wholly mssh's options: a name ('-u', '--username'), a name with "=" and its value ('-u=root'), or
 				short options written together, the last with its value if it takes one ('-qj', '-uroot', '-qu=root')
 			'unknown': starts none of mssh's options ('-la', '--user', '-5': mssh's -11 makes argparse take every negative
-				number for an option): mssh stops (on Python 3.6 it is a command word)
+				number for an option): mssh stops (on Python 3.6 it is a command word, except a password option's name cut
+				short: _names_password)
 			'stops': mssh's up to a point, and mssh stops: a flag given a value ('-q=x', '--json=x'), short flags up to a
 				letter that names no option ('-al', '-x y', '-h-'), or a word that also starts a longer name ('-pr': -p r,
 				or -pre)
@@ -8383,7 +8392,7 @@ def _options_after_the_command_note(argv, parser=None):
 				quoted = True
 			continue
 		verdict, readings, attached = _read_word(word, actions)
-		if verdict == 'stops' or (verdict == 'unknown' and intermixed):
+		if verdict == 'stops' or (verdict == 'unknown' and (intermixed or _names_password(word, actions))):
 			# mssh stops at it (_parse_command_line) and reads no option after it ('ls -la -h' shows no help)
 			break
 		if verdict != 'options':
