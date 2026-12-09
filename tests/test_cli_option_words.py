@@ -440,7 +440,8 @@ def test_a_double_dash_after_ea_is_its_value(words, capsys):
 # a bare option needing a value of its own after -ea or -ia: the quotes were forgotten ("-ea -p 2222 web1"
 # ran on a host named 2222), or -ea was given no value before mssh's own password option, also cut short as mssh up to
 # 6.31 took it ('--pass=x', since 6.65: 6.64 passed it on to ssh or ipmitool, echoed it and recorded it). mssh stops, as
-# 6.34 did, before it echoes or records the line
+# 6.34 did, before it echoes or records the line, on every Python (3.6 too: -ea is left without a value, which argparse
+# reports whatever it does with an unknown word; only the warnings before Enter skip such a word there)
 @pytest.mark.parametrize('argv', [
 	['-ea', '-p', '2222', 'web1', 'uptime'],
 	['-ea', '-p', 'hunter2', 'web1', 'uptime'],

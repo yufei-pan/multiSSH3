@@ -30,6 +30,15 @@ SPELLINGS = [
 	('-qp' + SECRET, SECRET),
 	('-ip' + SECRET, SECRET),
 	('--passw -Tr0ub4dor', '-Tr0ub4dor'),
+	# given as the value of -ea or -ia, written with "=" or quoted together: mssh stops at these since 6.65 (6.64 echoed and
+	# recorded them), but the shell's history keeps a line as typed
+	('-ea=--pass=' + SECRET, SECRET),
+	('--extraargs=--password=' + SECRET, SECRET),
+	("-ea '--pass " + SECRET + "'", SECRET),
+	("-ea '--pass=" + SECRET + " -v'", SECRET),
+	('-ia=--ipmi_pass=' + SECRET, SECRET),
+	("--ipmi_args '--ipmi_p " + SECRET + "'", SECRET),
+	("-ea '-ip" + SECRET + " -v'", SECRET),
 ]
 
 
@@ -67,7 +76,7 @@ def test_every_abbreviation_mssh_took_for_a_password_is_one():
 def _never_shows(secret, knowledges, history=()):
 	engine = mc.Engine(SPEC, knowledges)
 	for before in ('mssh ', 'mssh s3', 'mssh -', 'mssh node1 ', 'mssh node1 "', 'mssh node1 up', 'mssh node1 uptime ',
-			'mssh -Tr', 'mssh node1 -', 'mssh node1 --', 'mssh node1 -T', 'mssh -u '):
+			'mssh -Tr', 'mssh node1 -', 'mssh node1 --', 'mssh node1 -T', 'mssh -u ', 'mssh -ea ', 'mssh -ia ', 'mssh --extraargs '):
 		word = '' if before.endswith(' ') else before.split(' ')[-1].lstrip('"')
 		request = mc.Request('bash', before, '', word, history=list(history))
 		for candidate in engine.query(request).candidates:

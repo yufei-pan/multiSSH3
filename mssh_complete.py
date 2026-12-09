@@ -515,6 +515,13 @@ def assign_roles(words, spec, current=None):
 			# read negative numbers as options
 			# (a word being typed in an open quote will hold more: "-I lanplus")
 			passed_on = option.dest in PASSED_ON_DESTS and (takes_passed_on_value(option.dest, text, spec) or (is_current and token.open_quote))
+			if option.dest in PASSED_ON_DESTS and not passed_on and not is_current and any(char.isspace() for char in text):
+				# options quoted together that start with mssh's password option ('--pass x': mssh stops there): the
+				# password of a line the shell's history keeps is never learned, as for '-ea --pass x'
+				found = spec.lookup(text.split(None, 1)[0])[0]
+				if found is not None and found.dest in PASSWORD_DESTS:
+					roles.append((ROLE_VALUE, found))
+					continue
 			if not dashed or option.dest in PASSWORD_DESTS or passed_on or (' ' in text and not spec.names_option(text)):
 				roles.append((ROLE_VALUE, option))
 				continue
@@ -534,6 +541,12 @@ def assign_roles(words, spec, current=None):
 					command_seen = True
 					commands_quoted = False
 				continue
+			if (option is not None and option.dest in PASSED_ON_DESTS and attached is not None and not is_current
+					and not takes_passed_on_value(option.dest, attached, spec, True)):
+				# -ea=--pass=x: mssh stops there, and the password of a line the shell's history keeps is never learned
+				found = spec.lookup((attached.split(None, 1) or [''])[0])[0]
+				if found is not None and found.dest in PASSWORD_DESTS:
+					option = found
 			roles.append((ROLE_OPTION, option))
 			if option is not None and attached is None and option.nargs != '0':
 				pending = option
@@ -929,9 +942,17 @@ def history_options(field, spec):
 			name = text[:len(text) - len(attached)]
 			if name.endswith('='):
 				name = name[:-1]
+		separate = False
 		if attached is None and option.nargs in ('1', '+') and index < len(tokens):
 			attached = tokens[index].text
 			index += 1
+			separate = True
+		if option.dest in PASSED_ON_DESTS and attached is not None and not takes_passed_on_value(option.dest, attached, spec, not separate):
+			# mssh's password option as the value of -ea or -ia (mssh up to 6.64 ran such a line and recorded it, 6.65 stops
+			# there): a password, never learned
+			found = spec.lookup((attached.split(None, 1) or [''])[0])[0]
+			if found is not None and found.dest in PASSWORD_DESTS:
+				option = found
 		options.append((option, attached))
 		texts.append(name)
 	return options, texts
