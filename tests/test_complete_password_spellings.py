@@ -98,7 +98,7 @@ def _option_words():
 def test_mssh_and_the_completion_read_the_same_words_as_password_names():
 	# one rule in two copies: mssh's _names_password (the word after -ea or -ia it refuses as their value; on Python 3.6 the
 	# command word it stops at, since 6.66) and the completion's _password_spelling (the history filter, and the warnings'
-	# mark of that stop on 3.6). On every "--" word, and on every word both read as no option of mssh's, they agree
+	# mark of that stop on 3.6). On every "--" word, and on every word mssh reads as no option of its own, they agree
 	actions = multiSSH3.get_parser()._option_string_actions
 	words = _option_words()
 	differ = [word for word in words if (word.startswith('--') or multiSSH3._read_word(word, actions)[0] == 'unknown')
