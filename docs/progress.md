@@ -49,7 +49,7 @@ The user's rulings on how the cas repos are worked, one line each; a line change
 - macOS (2026-11-11): tests run on the user's own always-on Mac, as a standard user made for them, never with sudo.
 
 ## Questions waiting for the user
-- **6.65: may docs/lessons-full.md pass 80 KB?** (Written 2026-12-08 about 21:15 PST by the main session; chief may decide it, as it decided C546 for multiCMD.) On feat/665 it is 78,957 bytes; 6.65's build after its design check adds at least one full entry (a change to how `-ea`/`-ia` values or the warnings are read is an API change), which will very likely pass 80 KB, where RULES asks the user first. The file is looked up by date and name, never read whole; docs/lessons.md (the one-line index) stays far under 80 KB.
+- **6.65: may docs/lessons-full.md pass 80 KB?** (Written 2026-12-08 about 21:07 PST by the main session; chief may decide it, as it decided C546 for multiCMD.) On feat/665 it is 78,957 bytes; 6.65's build after its design check adds at least one full entry (a change to how `-ea`/`-ia` values or the warnings are read is an API change), which will very likely pass 80 KB, where RULES asks the user first. The file is looked up by date and name, never read whole; docs/lessons.md (the one-line index) stays far under 80 KB.
   - Options:
     - **(A) let docs/lessons-full.md pass 80 KB; the 80 KB mark stays for docs/lessons.md (recommended: the same as chief's decision C546 for multiCMD, from your words of 2026-11-30 on another project's lessons file, "yes let it pass 80kb."; hpcp's is already past it);**
     - (B) split it by date (older entries to a second file, docs/lessons.md pointing to each).
