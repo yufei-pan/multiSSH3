@@ -3618,10 +3618,11 @@ class Engine(object):
 		df -h`), and Enter would run the line as it stands. Also left alone: a word in an open quote, and
 		the value of -ea or -ia typed (-ea '-U admin', -ea -oX=y), which becomes ssh's or ipmitool's word.
 
-		The scan ends at a word that prints mssh's help or version, as mssh does (its words after it are never read),
-		and skips the word after a password option, which is its password whatever it looks like. A word that mssh
-		refuses as the value of -ea or -ia (takes_passed_on_value) is marked as "-ea needs a value" whatever it reads as,
-		and one it takes is skipped; the remote command's example is left out where the command holds such a value.
+		The scan ends at a word that prints mssh's help or version, as mssh does (its words after it are never read).
+		A word in the value place of an option that needs one is that option's value when mssh's parser takes it (a word
+		that reads as no option: a password, the value of -ea or -ia as takes_passed_on_value says), and then it is skipped;
+		any other is marked "-t needs a value" whatever it reads as, without showing it (-p -Ab12, -ea -p 2222). The
+		remote command's example is left out where the command holds a value of -ea or -ia.
 		'''
 		have_hosts = False
 		run = None        # where the unquoted remote command starts in argv

@@ -375,10 +375,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: on Python 3.6 only, a word with no space that starts none of mssh's options stays a command word
   (not inside the value of `-ea` or `-ia`, where it is the value), with a warning (`Unknown arguments, treating all as
   commands`) that prints it as typed, a value with it included:
-  - `mssh nohost.invalid ls --pass SECRET -a` prints SECRET in that warning, in the question `Multiple one word command
-    detected, what to do? (1/m/n)`, in `Running 1 command` and in the `>` echo line; writes `ls --pass SECRET` to
-    `~/.mssh_history`; and runs it on the hosts that resolve. At a terminal the operator can answer `n` to the question;
-    without one the default (`1`) runs.
+  - `mssh nohost.invalid ls --pass SECRET -a` prints SECRET in that warning, on the `1:` and `m:` lines under the question
+    `Multiple one word command detected, what to do? (1/m/n)` (not on the question line itself), in `Running 1 command` and
+    in the `>` echo line; writes `ls --pass SECRET` to `~/.mssh_history`; and runs it on the hosts that resolve. At a
+    terminal the operator can answer `n` only within the question's 3-second countdown (`input_with_timeout_and_countdown(3)`),
+    then the default (`1`) runs it; without a terminal the default runs at once.
   - `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root` if `root` resolves, else stops with `'root' is
     not a valid hostname or IP address!` (exit 1).
   - `mssh web1 ls -la -h` shows the help with exit 0.
@@ -389,6 +390,30 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator on Python 3.6 reports it, or 3.6 support ends.
 - Approved: 2026-12-08, the user's answer, relayed by chief: "I actually more lean toward kl unless the stop is easy to
   implement and unlikely to cause more trouble."
+
+### A password inside the value of `-ea` or `-ia` is shown and recorded
+- Kind: deferred (6.66)
+- What the operator sees: mssh's own password options are hidden (`-p SECRET` shows as `--password=-` in the `>` echo and as
+  `-p=-` in `~/.mssh_history`; `-ip` is left out). A password inside the value that `-ea` or `-ia` hands to ssh or ipmitool is
+  not: the `>` echo shows it, `~/.mssh_history` keeps it as typed, and the completion offers it back (`mssh -ea <TAB>`, from
+  the shell's history too). Measured on 6.65, the same on 6.64:
+  - ipmitool's own password option, `-ia '-P SECRET'` (the echo shows `--ipmi_args='-P SECRET'`, the history keeps
+    `-ia='-P SECRET'`, `mssh -ia <TAB>` offers `-P SECRET`).
+  - mssh's password spelling after the first word of a quoted value, `-ea '-v --pass SECRET'` (the echo shows
+    `--extraargs='-v --pass SECRET'`, the history keeps `-ea='-v --pass SECRET'`, ssh gets `--pass SECRET`, `mssh -ea <TAB>`
+    offers `-v --pass SECRET`). 6.65 reads only the first word of a value, and stops only where it is a `--` name of mssh's
+    password option (`-ea '--pass SECRET'`, `-ea=--pass=SECRET`).
+  - A short spelling of it as the first word, `-ea=-phunter2`: a word of ssh's own there (`-qp 2222`, `-iprod.pem`), so it
+    runs, as in 6.64 (the echo shows `--extraargs=-phunter2`, the history keeps `-ea=-phunter2`, `mssh -ea <TAB>` offers
+    `-phunter2`). The same for a `-p` with a word that is no port, likely meant as mssh's password, `-ea '-p SECRET'`: ssh
+    refuses it (`Bad port 'SECRET'`, OpenSSH 10.0), but the echo shows `--extraargs='-p SECRET'`, the history keeps
+    `-ea='-p SECRET'`, and `mssh -ea <TAB>` offers `-p SECRET`.
+- Why: not fixed in 6.65: the echo, the history file and the completion each read the value of `-ea` or `-ia` as one word,
+  and hiding a password word in it means telling which of ssh's, rsync's or ipmitool's own words is one (ipmitool's `-P`,
+  none of ssh's), in three places. 6.66's design check decides how they hide it (and may make 6.65's stop at the first word
+  unneeded).
+- Revisit when: 6.66.
+- Noted: 2026-12-08, found by the second opinion on 6.65's texts.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
