@@ -8059,16 +8059,16 @@ def _takes_passed_on_value(option, word, actions=None, attached=False):
 	also cut short: --pass=...). There the quotes were forgotten ("-ea -p 2222 web1" ran on a host named
 	2222), or -ea was given no value: mssh stops, as before 6.35, before it echoes or records the line.
 	word is the word after -ea, or with attached the value written in the same word ("-ea=--pass=x"). A word
-	holding whitespace is options quoted together ("-ea '--pass x'"): its first word is read as a word of
+	holding a space is options quoted together ("-ea '--pass x'"): its first word is read as a word of
 	its own, except that a bare option starts the value there ("-ea '-p 2222'", "-ea=-p").
 	actions: the parser's _option_string_actions (default: get_parser()'s).
 	'''
 	dest = 'extraargs' if option in ('-ea', '--extraargs') else 'ipmi_args'
-	first = _first_word(word)
+	first = _first_word(word) if attached or ' ' in word else word
 	if not first.startswith('-'):
 		return True
 	if len(first) == 2 and first[1] in _PASSED_ON_BARE_VALUE_LETTERS[dest]:
-		return attached or first != word
+		return attached or ' ' in word
 	if first.startswith('-ip'):
 		# mssh's -ip with the password attached (argparse reads "-ipx" as -i px, an error)
 		return False

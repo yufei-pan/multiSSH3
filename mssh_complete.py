@@ -185,15 +185,14 @@ def takes_passed_on_value(dest, text, spec, attached=False):
 	Whether -ea or -ia (dest) takes text, the word after it (with attached: the value written in its own word,
 	-ea=text), as its value, as mssh's _takes_passed_on_value reads it: not a bare option needing a value of its
 	own (-ea -p 2222: the quotes were forgotten), nor a word giving mssh's password; mssh stops at those. A
-	word holding whitespace is options quoted together ('--pass x'): its first word is read as a word of
+	word holding a space is options quoted together ('--pass x'): its first word is read as a word of
 	its own, except that a bare option starts the value there ('-p 2222', -ea=-p).
 	'''
-	words = text.split(None, 1)
-	first = words[0] if words else ''
+	first = (text.split(None, 1) or [''])[0] if attached or ' ' in text else text
 	if not first.startswith('-'):
 		return True
 	if len(first) == 2 and first[1] in PASSED_ON_BARE_VALUE_LETTERS[dest]:
-		return attached or first != text
+		return attached or ' ' in text
 	if first.startswith('-ip'):
 		return False
 	if first[:2] == '-p' and first[2:].isdigit():
@@ -515,7 +514,7 @@ def assign_roles(words, spec, current=None):
 			# read negative numbers as options
 			# (a word being typed in an open quote will hold more: "-I lanplus")
 			passed_on = option.dest in PASSED_ON_DESTS and (takes_passed_on_value(option.dest, text, spec) or (is_current and token.open_quote))
-			if option.dest in PASSED_ON_DESTS and not passed_on and not is_current and any(char.isspace() for char in text):
+			if option.dest in PASSED_ON_DESTS and not passed_on and not is_current and ' ' in text:
 				# options quoted together that start with mssh's password option ('--pass x': mssh stops there): the
 				# password of a line the shell's history keeps is never learned, as for '-ea --pass x'
 				found = spec.lookup(text.split(None, 1)[0])[0]

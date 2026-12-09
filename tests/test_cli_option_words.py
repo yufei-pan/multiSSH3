@@ -477,7 +477,8 @@ def test_a_double_dash_after_ea_is_its_value(words, capsys):
 	['-ea', '--pass hunter2', 'web1', 'cmd'],
 	['-ea', '--pass=hunter2 -v', 'web1', 'cmd'],
 	['--extraargs', ' --passw hunter2', 'web1', 'cmd'],
-	['-ea', '--password\thunter2', 'web1', 'cmd'],
+	# a tab quotes nothing together (only a space does): as before, the word is read whole
+	['-ea', '-p\thunter2', 'web1', 'cmd'],
 	['-ea=-phunter2', 'web1', 'cmd'],
 	['-ea', '-ip hunter2', 'web1', 'cmd'],
 	['-ea=-ip', 'web1', 'cmd'],

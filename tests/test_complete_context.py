@@ -271,7 +271,6 @@ def test_the_bare_options_ea_and_ia_stop_at_are_mssh_s():
 	('extraargs', '--pass=x', True, False),
 	('extraargs', '--pass x', False, False),
 	('extraargs', '--pass=x -v', False, False),
-	('extraargs', '--password\tx', False, False),
 	('extraargs', ' --pass x', False, False),
 	('ipmi_args', '--ipmi_pass=x', True, False),
 	('ipmi_args', '--ipmi_p x', False, False),
