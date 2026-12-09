@@ -3668,7 +3668,10 @@ class Engine(object):
 			needs = value_of is not None and value_of[0].nargs in ('1', '+')
 			# a word in the value place is one mssh refused whatever it reads as: argparse takes a word for the value only when it
 			# reads as no option (a word that is positional here, the passwords and the values of -ea and -ia taken above)
-			why = value_of[1] if needs and verdict in ('unknown', 'error', 'options') else None
+			# (except --config_file, which mssh's first parser takes out of the line before the option's own parse: mssh runs
+			# -u --config_file=x web1 ls with the user web1)
+			why = value_of[1] if needs and (verdict in ('unknown', 'error') or (verdict == 'options'
+				and not any(option.dest == 'config_file' for option, _, _ in readings))) else None
 			quiet = passed_on   # the value of -ea or -ia: while it is typed, it may still become ssh's or ipmitool's word
 			if verdict == 'options':
 				option, attached, _ = readings[-1]

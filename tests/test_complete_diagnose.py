@@ -1342,6 +1342,9 @@ def test_an_option_word_in_the_value_place_of_an_option_needing_a_value_is_marke
 	('mssh -u - web1 uptime', []),
 	("mssh -u '-o x' web1 uptime", []),
 	('mssh -k -q web1 uptime', []),
+	# mssh's first parser takes --config_file (and its file) out of the line, so the option before it takes the next word
+	('mssh -u --config_file=x web1 uptime', []),
+	('mssh -p --config_file=x web1 uptime', []),
 	('mssh web1 uptime -p Ab12 ', ['-p']),
 	# in the remote command the words are marked as before, the value place's too
 	('mssh web1 uptime -p -Ab12 ', ['-p', '-Ab12']),
