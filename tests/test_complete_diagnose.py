@@ -1195,6 +1195,13 @@ def test_a_word_mssh_stops_at_outside_a_remote_command_is_marked(engine, line, m
 	("mssh -ea '-ip\tSECRET' web1 uptime", "'-ip\tSECRET'", '-ea'),
 	("mssh -ea '-qp\tS' web1 uptime", "'-qp\tS'", '-ea'),
 	("mssh -M -ia '-ip\tSECRET' bmc1 power status", "'-ip\tSECRET'", '-ia'),
+	# a word holding a space that starts with a password option's name stops mssh there too (since 6.67); -p='--pass x' runs
+	("mssh -p '--pass x' web1 ls", "'--pass x'", '-p'),
+	("mssh -u '--pass x' web1 ls", "'--pass x'", '-u'),
+	# --config_file is an option there (since 6.67: up to 6.66 the first parser took it out, and -p took the next word)
+	('mssh -p --config_file=x web1 uptime', '--config_file=x', '-p'),
+	('mssh -u --config_file x web1 ls', '--config_file', '-u'),
+	('mssh -t --config_file x web1 ls', '--config_file', '-t'),
 ])
 def test_a_stop_word_in_the_value_place_of_an_option_names_the_option_that_needs_a_value(engine, line, marked, option):
 	# mssh's error there is that the option expects an argument ('-ea --pass=SECRET': argument -ea/--extraargs: expected one
@@ -1378,9 +1385,11 @@ def test_an_option_word_in_the_value_place_of_an_option_needing_a_value_is_marke
 	('mssh -u - web1 uptime', []),
 	("mssh -u '-o x' web1 uptime", []),
 	('mssh -k -q web1 uptime', []),
-	# mssh's first parser takes --config_file (and its file) out of the line, so the option before it takes the next word
-	('mssh -u --config_file=x web1 uptime', []),
-	('mssh -p --config_file=x web1 uptime', []),
+	# --config_file is an option in the value place, as -q is (since 6.67: mssh's parser reads the line whole, and the option
+	# before it gets no value; up to 6.66 the first parser took --config_file out, and -u took web1, -p uptime): marked as
+	# "-u needs a value" and "-p needs a value" (below)
+	('mssh -u --config_file=x web1 uptime', ['--config_file=x']),
+	('mssh -p --config_file=x web1 uptime', ['--config_file=x']),
 	('mssh web1 uptime -p Ab12 ', ['-p']),
 	# in the remote command the words are marked as before, the value place's too
 	('mssh web1 uptime -p -Ab12 ', ['-p', '-Ab12']),
@@ -1482,6 +1491,10 @@ ORACLE_WORDS = ['-' + letter for letter in string.ascii_letters + string.digits]
 	'--skip', '--return', '--enc', '--gather',
 	# a password option's name cut short (mssh stops on Python 3.6 too, since 6.66), and words beside them that are none
 	'--pa', '--passwor', '--passwor=x', '--ipmi_pass=x', '--ipmi_passwor', '--i', '--Pass', '--password-file', '--pass-through',
+	# a word holding a space that starts with a password option's name, cut short or whole (mssh stops on every Python, since
+	# 6.67: what follows the space may be a password), and words beside them that are command words (a tab is no space)
+	'--pass x', '--p x', '--password x', '--ipmi_p x', '--ipmi_password x', '--passw x=y', '--pass=a b', '--password=a b',
+	'--pass\tx', '--pass\tx y', '--passive-ftp x', '--partial --progress', '--Pass x', '--json x', '--user x y',
 	# words with "=" that Pythons read differently before 6.64 ('unsure' in mssh_complete 0.28)
 	'-q=j', '-h=x', '-V=x', '-q=h', '-h=', '-V=', '-q=uroot', '-a=foo', '-no=x', '-pr=x', '-uh=e', '-uh', '-qu=root', '-qp=x',
 	'-qt=5', '-qu==x', '-hq=x', '-qh=x', '-qj=x', '-hu=x', '-ir=1', '-mp=x', '-px=y', '-uroot=x', '-ux=y',
@@ -1490,11 +1503,12 @@ ORACLE_WORDS = ['-' + letter for letter in string.ascii_letters + string.digits]
 
 def mssh_reads(word, parser):
 	'''
-	What mssh's own parsing makes of `web1 cmd WORD x`: process_args reads --config_file first with a
-	parser of its own, then _parse_command_line reads each word and parses the rest intermixed
-	(parse_known_args on Python 3.6, where the words left over join the commands). Values are not
-	converted and exclusive options are allowed, so only how words are read decides. Since 6.64 the
-	reading is in _parse_command_line, not in the parser's own parse, so it is called here.
+	What mssh's own parsing makes of `web1 cmd WORD x`: _parse_command_line reads each word and parses
+	the rest intermixed (parse_known_args on Python 3.6, where the words left over join the commands).
+	Values are not converted and exclusive options are allowed, so only how words are read decides.
+	Since 6.64 the reading is in _parse_command_line, not in the parser's own parse, so it is called
+	here. process_args's first parser only finds the config file to load (since 6.67): mssh's parser
+	gets the line whole, so the oracle has no first parser either.
 
 	Returns:
 		tuple: (the dests of the options argparse took, in order; whether x was an option's value; the
@@ -1516,13 +1530,9 @@ def mssh_reads(word, parser):
 		return parser
 
 	recording(parser)
-	first = type(parser)(add_help=False)
-	first.add_argument('--config_file', type=str, nargs='?', const='multiSSH3.config.json', default=None)
-	recording(first)
 	try:
 		with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-			_, rest = first.parse_known_args(['web1', 'cmd', word, 'x'])
-			namespace = multiSSH3._parse_command_line(parser, rest)
+			namespace = multiSSH3._parse_command_line(parser, ['web1', 'cmd', word, 'x'])
 	except SystemExit as e:
 		return taken, None, e.code, []
 	except Exception:
@@ -1537,7 +1547,8 @@ def agrees(word, verdict, readings, outcome):
 	if verdict == 'positional':
 		return (taken, took_x, code) == ([], False, None)
 	if verdict == 'unknown':
-		# Python 3.6 passes such a word on to the commands, but a password option's name cut short, where it stops (since 6.66)
+		# Python 3.6 passes such a word on to the commands, but a password option's name cut short, where it stops (since 6.66), and
+		# a word holding a space that starts with one (since 6.67)
 		if STOPS or SPEC._password_spelling(word) is not None:
 			return code == 2
 		return not taken and code is None and word in extras

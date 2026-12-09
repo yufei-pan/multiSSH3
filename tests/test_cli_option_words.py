@@ -586,6 +586,36 @@ def test_ea_after_a_config_file_given_no_name(words, capsys):
 	assert (args.config_file, args.extraargs, args.hosts, args.commands) == ('multiSSH3.config.json', '-p 2222', 'web1', ['uptime'])
 
 
+@pytest.mark.parametrize('argv, option', [
+	(['-p', '--config_file=x', 'web1', 'uptime'], '-p/--password'),
+	(['web1', '-p', '--config_file=x', 'uptime'], '-p/--password'),
+	(['-u', '--config_file=x', 'web1', 'ls'], '-u/--username'),
+	(['-u', '--config_file', 'x', 'web1', 'ls'], '-u/--username'),
+	(['-ip', '--config_file=x', 'web1', 'ls'], '-ip/--ipmi_password'),
+])
+def test_an_option_needing_a_value_before_config_file_gets_none(argv, option, capsys):
+	# since 6.67 mssh's parser reads the line whole: the first parser only finds the file to load (6.66 took --config_file out
+	# of the line first, so -p took uptime as the password and -u took web1 as the user)
+	args, err = _process(argv, capsys)
+	assert args is None
+	assert 'error: argument {}: expected one argument'.format(option) in err
+
+
+@pytest.mark.parametrize('argv, read', [
+	# an option whose value is optional takes none before --config_file, as before any option: the next word is a positional
+	(['-k', '--config_file=x', 'web1', 'uptime'], {'identity_file': multiSSH3.DEFAULT_SSH_KEY_SEARCH_PATH, 'hosts': 'web1', 'commands': ['uptime']}),
+	(['--store_config_file', '--config_file=x', 'out.json'], {'store_config_file': ..., 'hosts': 'out.json', 'commands': []}),
+	(['-s', '--config_file=x', 'src', 'web1'], {'hosts': 'src', 'commands': ['web1']}),
+	# --config_file still names the file loaded, and its own value is read as before
+	(['--config_file=x', '-p', 'pw', 'web1', 'uptime'], {'config_file': 'x', 'password': 'pw', 'hosts': 'web1'}),
+	(['-p', 'pw', '--config_file', 'x', 'web1', 'uptime'], {'config_file': 'x', 'password': 'pw', 'hosts': 'web1'}),
+])
+def test_config_file_is_read_as_an_option_of_the_line(argv, read, capsys):
+	args = multiSSH3.process_args(argv)
+	assert {name: getattr(args, name) for name in read} == read
+	assert "Config file 'x' not found" in capsys.readouterr().err
+
+
 def test_ea_after_a_double_dash_is_a_command_word(capsys):
 	args = multiSSH3.process_args(['web1', '--', 'cmd', '-ea', '-v'])
 	assert (args.extraargs, args.commands) == (multiSSH3.DEFAULT_EXTRA_ARGS, ['cmd', '-ea', '-v'])
