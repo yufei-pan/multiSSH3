@@ -1274,6 +1274,42 @@ def test_the_example_of_the_quoted_command_is_never_shown_with_a_word_that_may_h
 	assert not [message for _, _, message in found if 'SECRET' in message]
 
 
+@pytest.mark.parametrize('line, command', [
+	('mssh web1 ls -h -- -ea=--pass=SECRET', 'ls -h'),
+	('mssh web1 ls -h -- -ea=SECRET', 'ls -h'),
+	('mssh web1 ls -h -- -ia=--ipmi_pass=SECRET', 'ls -h'),
+	('mssh web1 ls -h -- -p SECRET', 'ls -h'),
+	('mssh web1 ls -h -- -x -- -ea=SECRET', 'ls -h'),
+	('mssh grep ps -u=root -V -- -Ab12', 'ps -u=root -V'),
+	('mssh web1 ls --version -- -ea=--pass=SECRET', 'ls --version'),
+	# a "--" that -ea or -ia takes as its value ends nothing (mssh's _with_passed_on_values), the next one does
+	('mssh web1 ls -ea -- x -q', 'ls -ea -- x -q'),
+	('mssh web1 ls -ia -- x -q', 'ls -ia -- x -q'),
+	('mssh web1 ls -ea -- -- -ea=SECRET', 'ls -ea --'),
+])
+def test_the_example_of_the_quoted_command_ends_at_the_first_double_dash_of_the_command(engine, line, command):
+	# mssh reads no word after it: the example holds none, whether or not the scan ended earlier at a help or version word
+	# (6.64: 'ls -h' for the first lines)
+	found = warnings(engine, line, probe=False)[0]
+	assert found and all(kind == 'command' and message.endswith("quote the command: '{}'".format(command)) for _, kind, message in found), found
+	assert not [message for _, _, message in found if 'SECRET' in message]
+
+
+@pytest.mark.parametrize('line, command', [
+	("mssh web1 ls -ea '-v --pass SECRET'", "ls -ea '-v --pass SECRET'"),
+	("mssh web1 ls -ea '-v --pass SECRET' -q", "ls -ea '-v --pass SECRET' -q"),
+	("mssh web1 ls -M -ia '-P SECRET' -q", "ls -M -ia '-P SECRET' -q"),
+	("mssh web1 uptime -ea '--pass SECRET' -q", "uptime -ea '--pass SECRET' -q"),
+])
+def test_the_example_of_the_quoted_command_repeats_a_password_inside_a_value_of_ea_or_ia(engine, line, command):
+	# pins today's answer, as in 6.64, for the 6.66 entry "A password inside the value of -ea or -ia is shown and recorded"
+	# (docs/limitations.md): the example is one more place that shows the password. 6.66 hides it and flips these rows to
+	# "quote the command" with no example
+	found = warnings(engine, line, probe=False)[0]
+	assert found and all(kind == 'command' and message.endswith('quote the command: ' + repr(command)) for _, kind, message in found), found
+	assert [message for _, _, message in found if 'SECRET' in message]
+
+
 def test_the_example_of_the_quoted_command_is_shown_when_no_value_of_ea_is_in_it(engine):
 	# a value of -ea before the command is no part of the example
 	found = warnings(engine, "mssh -ea '-v --pass SECRET' web1 ls -la", probe=False)[0]

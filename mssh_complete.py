@@ -184,7 +184,7 @@ def takes_passed_on_value(dest, text, spec):
 	'''
 	Whether -ea or -ia (dest) takes text, the word after it, as its value, as mssh's _takes_passed_on_value
 	reads it: not a bare option needing a value of its own (-ea -p 2222: the quotes were forgotten), nor a
-	word giving mssh's password; mssh stops at those.
+	word giving mssh's password, when the word holds no space (-ea '-p SECRET' is taken whole); mssh stops at those.
 	'''
 	if not text.startswith('-') or ' ' in text:
 		return True
@@ -3590,14 +3590,17 @@ class Engine(object):
 		df -h`), and Enter would run the line as it stands. Also left alone: a word in an open quote, and
 		the value of -ea or -ia typed (-ea '-U admin', -ea -oX=y), which becomes ssh's or ipmitool's word.
 
-		The scan ends at a word that prints mssh's help or version, as mssh does (its words after it are never read).
-		A word in the value place of an option that needs one is that option's value when mssh's parser takes it (a word
-		that reads as no option: a password, the value of -ea or -ia as takes_passed_on_value says), and then it is skipped;
-		any other is marked "-t needs a value" whatever it reads as, without showing it (-p -Ab12, -ea -p 2222).
+		The scan ends at a word that prints mssh's help or version, as mssh does: no word after it is marked (the example
+		below is not decided by the scan). A word in the value place of an option that needs one is that option's value when
+		mssh's parser takes it (a word that reads as no option: a password, the value of -ea or -ia as takes_passed_on_value
+		says), and then it is skipped; any other is marked "-t needs a value" without showing it (-p -Ab12, -ea -p 2222), except
+		a word read as unsure (-t -$X) and, on Python 3.6, one that starts none of mssh's options (-t -5; README, Python 3.6).
 
-		The remote command's example ("quote the command: '...'") is decided from the command's words alone, each read by
-		itself: none where a word holds a shell expansion, is a word mssh stops at with a "=" value, or is mssh's password
-		option, as in 6.64.
+		The remote command's example ("quote the command: '...'") is decided from the command's words alone, from its start to
+		the first "--" (mssh reads no word after it), each read by itself: none where a word of it is read as unsure (it holds a
+		shell expansion), is a word mssh stops at with a "=" value, or is mssh's password option. These are 6.64's three
+		conditions, now tried on every word of the command, the values of -ea and -ia included: where such a value read alone
+		is one of them (uptime -ea '-p 2222'), the example is left out, which 6.64 showed.
 		'''
 		def reading(token):
 			if token.text.startswith('-') and any(char in _EXPANDED for char in token.raw):
@@ -3609,7 +3612,6 @@ class Engine(object):
 		owner = None      # (the option, as typed) whose value the next word may be
 		paths = False
 		read = []
-		stop = len(argv)
 		for index, token in enumerate(argv):
 			value_of, owner = owner, None
 			passed_on = value_of is not None and value_of[0].dest in PASSED_ON_DESTS
@@ -3617,7 +3619,6 @@ class Engine(object):
 				pending = None
 				continue
 			if token.text == '--':
-				stop = index
 				break
 			verdict, readings = reading(token)
 			if value_of is not None and value_of[0].dest in PASSWORD_DESTS and verdict in ('positional', 'unsure'):
@@ -3661,17 +3662,25 @@ class Engine(object):
 		# the remote command as it should have been typed; never with a password mssh would take from it, nor with the value
 		# typed after "=" in a word mssh does not read as its options ('-q=SECRET', '--pass=SECRET'), which mssh's own error
 		# leaves out (on Python 3.6 a word that starts none of mssh's options is a command word, and mssh's warning prints it).
-		# Every word of the command is read by itself, the ones after a help or version word too, so what the scan above did
-		# with a word never decides it
+		# Every word of the command is read by itself, the ones after a help or version word too, and the command ends where mssh
+		# reads its last word, at the first "--" (not the one -ea or -ia takes as its value, _with_passed_on_values): what the scan
+		# above did with a word never decides either
 		example = None
 		if run is not None:
-			for token in argv[run:stop]:
+			end = run
+			while end < len(argv) and argv[end].text != '--':
+				option = self.spec.by_string.get(argv[end].text)
+				if option is not None and option.dest in PASSED_ON_DESTS and end + 1 < len(argv) and takes_passed_on_value(
+						option.dest, argv[end + 1].text, self.spec):
+					end += 1
+				end += 1
+			for token in argv[run:end]:
 				verdict, readings = reading(token)
 				if (verdict == 'unsure' or (verdict in ('unknown', 'error') and token.text.partition('=')[2])
 						or any(option.dest in PASSWORD_DESTS for option, _, _ in readings)):
 					break
 			else:
-				example = _quoted_command(' '.join(token.raw for token in argv[run:stop]))
+				example = _quoted_command(' '.join(token.raw for token in argv[run:end]))
 		dash, _ = _punctuation(self.unicode)
 		found = []
 		for token, verdict, readings, in_command, why, quiet in read:
