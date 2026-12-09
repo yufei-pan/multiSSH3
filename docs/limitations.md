@@ -400,7 +400,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`mssh -ia <TAB>`, from the shell's history too). For example `-ia '-I lanplus -P SECRET'` (ipmitool's own password
   option), or mssh's own spelling in a value written with `=` or quoted together (`-ea=--pass=SECRET`, `-ea '--pass
   SECRET'`). mssh reads nothing inside such a value; only the separate word after `-ea` or `-ia` is read
-  (`-ea --pass=SECRET` stops, as `-ea -p 2222` does). The same in 6.64, 6.65 and 6.66.
+  (`-ea --pass=SECRET` stops since 6.65, as `-ea -p 2222` does; 6.64 ran it and showed the password). The rest is the same
+  in 6.64, 6.65 and 6.66.
   - A line that 6.63 or 6.64 wrote to `~/.mssh_history` from `mssh -ea --pass SECRET web1 uptime` (or `-ia --ipmi_pass
     SECRET`) keeps SECRET as a host, which `mssh <TAB>` offers; one from `mssh -ea --pass=SECRET web1 uptime` keeps
     `-ea=--pass=SECRET`, which the completion offers after `mssh -ea `. 6.65 and later write no such line. Removing the line
@@ -408,7 +409,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: hiding such a password needs a rule of mssh's telling which of ssh's, rsync's or ipmitool's own words is one, in the
   echo, the history and the completion; every rule 6.65's builds read into such a value broke lines 6.64 ran (`-qp 2222`, a
   tab), and reading ipmitool's `-P x` as mssh's `-ip` changes which logins are tried. ssh, scp and rsync have no password
-  option, and `ps` shows ipmitool's words to every local user whatever mssh hides. `-ip` keeps an IPMI password out of `ps`,
+  option that takes a password on the line (rsync's `--password-file` takes a file name), and `ps` shows ipmitool's words
+  to every local user whatever mssh hides. `-ip` keeps an IPMI password out of `ps`,
   the echo and the history (README, the passwords).
 - Revisit when: an operator reports it.
 - Noted: 2026-12-08, found by the second opinion on 6.65's texts; proposed as a known limitation 2026-12-09, from 6.66's
@@ -418,15 +420,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: Enter stops with mssh's own error (exit 2, nothing run) at these lines, and nothing before it is
   marked: `mssh -ea=-p web1 uptime`, `-ea '-v -p'` and `mssh -ea=-p 2222 web1 uptime` (`-ea`'s words end in ssh's `-p`, which
-  takes a value), `mssh web1 -p --config_file=x`, and a word holding `$` (or `*`, `?`, `[`, `{`, `~`, a backtick), single
+  takes a value), `mssh web1 -p --config_file=x` (it stops only with nothing after it, see "`-p --config_file=x` takes the
+  word after it as the password" below), and a word holding `$` (or `*`, `?`, `[`, `{`, `~`, a backtick), single
   quotes too, which is not read (`mssh -ea '-p$X' web1 uptime`; bash's way to type a tab, `mssh -ea $'-p\tSECRET' web1
   uptime`, holds a `$`, where a tab typed inside plain quotes is marked). A last word typed with no space after it (`mssh web1
-  sleep -1`) is marked once a space follows. An option last on the line with no value (`mssh web1 journalctl -u slurmd -f`)
-  is marked as mssh's (`-f is mssh's --file here — quote the command`), without saying that mssh stops there.
+  sleep -1`) is marked once a space follows, on Python 3.7 and later (on 3.6 the line runs). An option last on the line with
+  no value (`mssh web1 journalctl -u slurmd -f`) is marked as mssh's (`-f is mssh's --file here — quote the command`),
+  without saying that mssh stops there.
 - Why: each needs mssh's whole parse (its config file, its route, what the shell expands). Importing mssh into the warnings
-  costs 3 to 4 times a query (38 ms against 159 ms on Python 3.11, measured), and each further copy of mssh's rules in the
-  engine can mark a line mssh runs as one it stops at, which is worse than a missing mark. 6.65 leaves about one in 36 of
-  the stops 6.64 left unmarked.
+  costs several times a query, and each further copy of mssh's rules in the engine can mark a line mssh runs as one it
+  stops at, which is worse than a missing mark.
 - Revisit when: an operator reports a line they expected marked.
 - Approved: chief's decision, 2026-12-09
 - Noted: 2026-12-09, from fix round 2's second opinions and the design check after it.
