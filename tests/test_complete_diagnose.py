@@ -1269,7 +1269,8 @@ def test_the_example_of_the_quoted_command_is_shown_on_common_commands(engine, c
 ])
 def test_the_example_of_the_quoted_command_is_never_shown_with_a_word_that_may_hold_a_password(engine, line):
 	# the scan ends at the help word, the example does not: it is left out when any word of the command, the ones after the help
-	# word too, reads as mssh's password option, holds a value after "=" mssh stops at, or holds a shell expansion
+	# word too, reads as mssh's password option, holds a value after "=" mssh stops at, or starts with "-" and holds a shell
+	# expansion
 	found = warnings(engine, line, probe=False)[0]
 	assert found and all(kind == 'command' and message.endswith('quote the command') for _, kind, message in found), found
 	assert not [message for _, _, message in found if 'SECRET' in message]

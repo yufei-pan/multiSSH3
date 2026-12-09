@@ -3597,8 +3597,9 @@ class Engine(object):
 		a word read as unsure (-t -$X) and, on Python 3.6, one that starts none of mssh's options (-t -5; README, Python 3.6).
 
 		The remote command's example ("quote the command: '...'") is decided from the command's words alone, from its start to
-		the first "--" (mssh reads no word after it), each read by itself: none where a word of it is read as unsure (it holds a
-		shell expansion), is a word mssh stops at with a "=" value, or is mssh's password option. These are 6.64's three
+		the first "--" that -ea or -ia does not take as its value (mssh reads no word after it), each read by itself: none where
+		a word of it starting with "-" is read as unsure (it holds a shell expansion), is a word mssh stops at with a "=" value,
+		or is mssh's password option. These are 6.64's three
 		conditions, now tried on every word of the command, the values of -ea and -ia included: where such a value read alone
 		is one of them (uptime -ea '-p 2222'), the example is left out, which 6.64 showed.
 		'''
