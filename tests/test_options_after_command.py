@@ -142,6 +142,8 @@ _C = ['web1', 'uptime', '-u', 'root']
 	# abbreviations name no option of mssh's: nothing is noted
 	(['web1', 'mysql', '--passw=SECRET', 'db'], None),
 	(['web1', 'mysql', '--passw', 'SECRET', 'db'], None),
+	# mssh stops at a password option's name cut short and reads no option after it, on Python 3.6 too (since 6.66)
+	(['web1', 'ls', '--pass', 'SECRET', '-u', 'root'], None),
 	(['web1', 'tool', '--jso=SECRET', 'x'], None),
 	(['web1', 'tool', '--usern=SECRET', 'x'], None),
 	(['web1', 'tool', '--extraa=SECRET', 'x'], None),
