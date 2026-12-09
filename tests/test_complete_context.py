@@ -251,8 +251,44 @@ def test_the_bare_options_ea_and_ia_stop_at_are_mssh_s():
 		for word in ('-p', '-v', '-p2222', '-phunter2', '-p=2222', '-ip', '-ipx', '--password', '--password=x', '--ipmi_password',
 				'-qphunter2', '-X', '-I', '-E', '-ea', '--', '-p 2222', 'x', '-u', '-t', '-oX=y',
 				'--pass', '--pass=x', '--p', '--pa=x', '--passwor', '--ipmi_pass=x', '--ipmi_p', '--ipmi_passwo=x',
-				'--partial', '--port=22', '--password-file=/x', '--ipmi', '--ipmi_=x'):
-			assert mc.takes_passed_on_value(SPEC.by_string[option].dest, word, SPEC) == multiSSH3._takes_passed_on_value(option, word), (option, word)
+				'--partial', '--port=22', '--password-file=/x', '--ipmi', '--ipmi_=x',
+				# a value quoted together or written after "=": its first whitespace-separated word is read (a bare option starts
+				# the value there), tabs and a leading space included
+				'--pass x', '--pass=x -v', '--ipmi_p x', '--password\tx', ' --pass x', '-ip x', '-phunter2 x', '-p 2222', '-P x',
+				'-p', '-I lanplus', '-v --pass x', '--partial -v', '--port=22 --pass', '--ipmi x', '', ' ', 'x --pass'):
+			for attached in (False, True):
+				assert (mc.takes_passed_on_value(SPEC.by_string[option].dest, word, SPEC, attached)
+					== multiSSH3._takes_passed_on_value(option, word, attached=attached)), (option, word, attached)
+
+
+@pytest.mark.parametrize('dest, word, attached, takes', [
+	# the word after -ea, alone: a bare option needing a value of its own, and mssh's password option (also cut short), are no value
+	('extraargs', '-p', False, False),
+	('extraargs', '--pass=x', False, False),
+	('extraargs', '--ipmi_pass', False, False),
+	('ipmi_args', '--ipmi_p', False, False),
+	# written with "=" or quoted together, the first word of the value decides, and a bare option starts the value
+	('extraargs', '--pass=x', True, False),
+	('extraargs', '--pass x', False, False),
+	('extraargs', '--pass=x -v', False, False),
+	('extraargs', '--password\tx', False, False),
+	('extraargs', ' --pass x', False, False),
+	('ipmi_args', '--ipmi_pass=x', True, False),
+	('ipmi_args', '--ipmi_p x', False, False),
+	('extraargs', '-ip x', False, False),
+	('extraargs', '-p 2222', False, True),
+	('extraargs', '-p', True, True),
+	('ipmi_args', '-P x', False, True),
+	('ipmi_args', '-I lanplus -P x', False, True),
+	('extraargs', '-v --pass x', False, True),
+	('extraargs', '--partial -v', False, True),
+	('extraargs', '--port=22', True, True),
+	('extraargs', '--ipmi x', False, True),
+	('extraargs', '', True, True),
+])
+def test_the_value_of_ea_and_ia_is_read_by_its_first_word_when_written_with_an_equals_sign_or_quoted(dest, word, attached, takes):
+	# the readings the parity test above holds mssh to: not only that both agree. Only the first word of a quoted value is read
+	assert mc.takes_passed_on_value(dest, word, SPEC, attached) is takes
 
 
 @pytest.mark.parametrize('before', ['mssh -ea -', 'mssh -ea -v', 'mssh -ea "-p 22', 'mssh --extraargs --', 'mssh -ia "-I', "mssh -ea '-p"])

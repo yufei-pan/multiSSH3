@@ -407,6 +407,16 @@ def test_an_option_name_after_the_command_is_still_an_mssh_option():
 	(['-ea', '-p2222'], {'extraargs': '-p2222'}),
 	(['-ea', '-oConnectTimeout=5'], {'extraargs': '-oConnectTimeout=5'}),
 	(['-ia', '-E'], {'ipmi_args': '-E'}),
+	# written with "=" or quoted together, a bare option starts the value, and words of other programs' options stay its
+	# value (only mssh's password option, also cut short, is refused there: the test below)
+	(['-ea=-p'], {'extraargs': '-p'}),
+	(['-ea=-p 2222'], {'extraargs': '-p 2222'}),
+	(['-ea', '-v --partial'], {'extraargs': '-v --partial'}),
+	(['-ea=--partial -v'], {'extraargs': '--partial -v'}),
+	(['-ea', '--port=22 -v'], {'extraargs': '--port=22 -v'}),
+	(['-ia', '-P hunter2'], {'ipmi_args': '-P hunter2'}),  # ipmitool's own -P: what -ia is for
+	(['-ia=-I lanplus -P hunter2'], {'ipmi_args': '-I lanplus -P hunter2'}),
+	(['-ea', ' -v --passwordx'], {'extraargs': ' -v --passwordx'}),
 ])
 def test_the_word_after_ea_and_ia_is_their_value(words, expected, capsys):
 	# Python 3.6 hands the words after an option between the hosts and the command to the commands with a
@@ -456,14 +466,54 @@ def test_a_double_dash_after_ea_is_its_value(words, capsys):
 	['-M', '-ia', '--ipmi_pass=hunter2', 'bmc1', 'power'],
 	['-M', '-ia', '--ipmi_p', 'hunter2', 'bmc1', 'power'],
 	['-M', '--ipmi_args', '--pass=hunter2', 'bmc1', 'power'],
+	# the same password option as the first word of a value written with "=" or quoted together (6.64 and the first 6.65
+	# build took these for the value: echoed, recorded, and ssh refused it). On every Python: -ea is left without a value
+	['-ea=--pass=hunter2', 'web1', 'cmd'],
+	['--extraargs=--pass=hunter2', 'web1', 'cmd'],
+	['-ea=--password=hunter2', 'web1', 'cmd'],
+	['-ea=--pass', 'web1', 'cmd'],
+	['-ea=--p=hunter2 -v', 'web1', 'cmd'],
+	['-ea', '--pass hunter2', 'web1', 'cmd'],
+	['-ea', '--pass=hunter2 -v', 'web1', 'cmd'],
+	['--extraargs', ' --passw hunter2', 'web1', 'cmd'],
+	['-ea', '--password\thunter2', 'web1', 'cmd'],
+	['-ea=-phunter2', 'web1', 'cmd'],
+	['-ea', '-ip hunter2', 'web1', 'cmd'],
+	['-ea=-ip', 'web1', 'cmd'],
+	['web1', 'uptime', '-ea=--pass=hunter2'],
+	['web1', 'uptime', '-ea', '--pass hunter2'],
+	['-f', '/etc/hostname', '-ea=--pass=hunter2', 'web1', 'cmd'],
+	['-M', '-ia=--ipmi_pass=hunter2', 'bmc1', 'power'],
+	['-M', '--ipmi_args=--ipmi_p=hunter2', 'bmc1', 'power'],
+	['-M', '-ia', '--ipmi_pass hunter2', 'bmc1', 'power'],
+	['-M', '-ia', '--ipmi_password=hunter2 -I lanplus', 'bmc1', 'power'],
+	['-M', '-ia=--pass=hunter2', 'bmc1', 'power'],
 ])
 def test_a_bare_option_needing_a_value_after_ea_stops_mssh(argv, capsys):
 	args, err = _process(argv, capsys)
 	assert args is None
 	assert 'expected one argument' in err
 	# the hint of the option given no value
-	assert ("-ia='-I lanplus'" if {'-ia', '--ipmi_args'} & set(argv) else "-ea='-p 2222'") in err
+	assert ("-ia='-I lanplus'" if {'-ia', '--ipmi_args'} & {word.partition('=')[0] for word in argv} else "-ea='-p 2222'") in err
 	assert 'hunter2' not in err
+
+
+@pytest.mark.parametrize('argv', [
+	['-ia', '-P hunter2', 'web1', 'cmd'],
+	['-ia=-P hunter2', 'web1', 'cmd'],
+	['-ia', '-Phunter2', 'web1', 'cmd'],
+	['-ea', '-v --port=22 --partial', 'web1', 'cmd'],
+	['-ea=--partial', 'web1', 'cmd'],
+	['-ea', '--passwordx', 'web1', 'cmd'],
+	['-ea=--PASS=x', 'web1', 'cmd'],
+	['-ea=--ipmi_=x', 'web1', 'cmd'],
+])
+def test_ea_and_ia_still_take_what_is_not_mssh_s_password_option(argv, capsys):
+	# ipmitool's own -P inside -ia is what -ia is for (mssh's -ip keeps a password out of the history), and the other
+	# options of ssh, rsync and ipmitool are the value
+	args, err = _process(argv, capsys)
+	assert args is not None, err
+	assert 'expected one argument' not in err
 
 
 @pytest.mark.parametrize('words', [['-ea', '-p 2222'], ['-ea=-p 2222']])

@@ -8048,35 +8048,41 @@ _PASSED_ON_BARE_VALUE_LETTERS = {
 	'ipmi_args': frozenset('AbBCdefHIklLmNoOpPRtTUyz'),
 }
 
-def _takes_passed_on_value(option, word, actions=None):
+def _first_word(value):
+	'''The first whitespace-separated word of value, '' for none.'''
+	return (value.split(None, 1) or [''])[0]
+
+def _takes_passed_on_value(option, word, actions=None, attached=False):
 	'''
-	Whether -ea or -ia (option, as written) takes word, the word after it, as its value: always, except a
-	bare option needing a value of its own (ssh's -p, ipmitool's -I) and a word giving mssh's password
-	(-p, -ip, --password=..., also cut short: --pass=...). There the quotes were forgotten ("-ea -p 2222
-	web1" ran on a host named 2222), or -ea was given no value: mssh stops, as before 6.35, before it
-	echoes or records the line.
+	Whether -ea or -ia (option, as written) takes word as its value: always, except a bare option needing a
+	value of its own (ssh's -p, ipmitool's -I) and a word giving mssh's password (-p, -ip, --password=...,
+	also cut short: --pass=...). There the quotes were forgotten ("-ea -p 2222 web1" ran on a host named
+	2222), or -ea was given no value: mssh stops, as before 6.35, before it echoes or records the line.
+	word is the word after -ea, or with attached the value written in the same word ("-ea=--pass=x"). A word
+	holding whitespace is options quoted together ("-ea '--pass x'"): its first word is read as a word of
+	its own, except that a bare option starts the value there ("-ea '-p 2222'", "-ea=-p").
 	actions: the parser's _option_string_actions (default: get_parser()'s).
 	'''
 	dest = 'extraargs' if option in ('-ea', '--extraargs') else 'ipmi_args'
-	if not word.startswith('-') or ' ' in word:
-		# no option, or options quoted together for -ea
+	first = _first_word(word)
+	if not first.startswith('-'):
 		return True
-	if len(word) == 2 and word[1] in _PASSED_ON_BARE_VALUE_LETTERS[dest]:
-		return False
-	if word.startswith('-ip'):
+	if len(first) == 2 and first[1] in _PASSED_ON_BARE_VALUE_LETTERS[dest]:
+		return attached or first != word
+	if first.startswith('-ip'):
 		# mssh's -ip with the password attached (argparse reads "-ipx" as -i px, an error)
 		return False
-	if word[:2] == '-p' and word[2:].isdigit():
+	if first[:2] == '-p' and first[2:].isdigit():
 		# ssh's or ipmitool's port
 		return True
 	actions = actions if actions is not None else get_parser()._option_string_actions
-	name = word.partition('=')[0]
+	name = first.partition('=')[0]
 	if name.startswith('--'):
 		# a password option's name, whole or cut short as mssh up to 6.31 took it ('--pass=x', '--ipmi_pass x'): the
 		# completion engine reads these as passwords (its _password_spelling), so that an old history line never offers one
 		longer = [string for string in actions if string.startswith(name)] if len(name) > 2 else []
 		return not (len(longer) == 1 and actions[longer[0]].dest in ('password', 'ipmi_password'))
-	return not any(action.dest in ('password', 'ipmi_password') for action in _read_word(word, actions)[1])
+	return not any(action.dest in ('password', 'ipmi_password') for action in _read_word(first, actions)[1])
 
 def _with_passed_on_values(argv, actions=None):
 	'''
@@ -8085,6 +8091,9 @@ def _with_passed_on_values(argv, actions=None):
 	ssh's own -o (except as _takes_passed_on_value says). argparse took a word starting with '-' for an
 	option: "-ea -v" stopped with an error, and in "-ea '-p 2222'" it read mssh's -p. The words after
 	"--" are the command's.
+	A value mssh does not take, also one given as "-ea=--pass=x" or quoted ("-ea '--pass x'"), leaves -ea
+	without a value: -ea is followed by that value's first word alone, which argparse reads as an option
+	(a quoted word it would take for the value), and stops there: "expected one argument".
 	'''
 	words = []
 	index = 0
@@ -8094,7 +8103,16 @@ def _with_passed_on_values(argv, actions=None):
 		if word == '--':
 			words.extend(argv[index - 1:])
 			break
-		if word in _PASSED_ON_OPTIONS and index < len(argv) and _takes_passed_on_value(word, argv[index], actions):
+		name, equals, value = word.partition('=')
+		if name in _PASSED_ON_OPTIONS and equals:
+			if not _takes_passed_on_value(name, value, actions, attached=True):
+				words.extend((name, _first_word(value)))
+				continue
+		elif word in _PASSED_ON_OPTIONS and index < len(argv):
+			if not _takes_passed_on_value(word, argv[index], actions):
+				words.extend((word, _first_word(argv[index])))
+				index += 1
+				continue
 			word = '{}={}'.format(word, argv[index])
 			index += 1
 		words.append(word)
