@@ -370,22 +370,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator reports a forgotten quote that mssh did not stop at.
 - Approved: chief's decision, 2026-12-07 (C551; the same cause as C449, C464, C508 and C514, nothing worse than 6.59)
 
-### Flag words read as in 6.63 (deferred to 6.65)
-- Kind: deferred (6.65)
-- What the operator sees: on Python 3.6, a word with no space that starts none of mssh's options is a command word, with a
-  warning (`Unknown arguments, treating all as commands`) that prints it as typed, a value with it included, where Python 3.7
-  and later stop with exit 2: `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root`,
-  `mssh web1 ls --pass SECRET -a` prints `['--pass', 'SECRET']` and runs `ls --pass SECRET`, and `mssh web1 ls -la -h` shows
-  the help with exit 0. A 6.64 change: `mssh --config_file -5 web1 ls` runs `ls -5`, where 6.63 took `-5` for the config
-  file's name and ran `ls`. The warnings before Enter do not mark such a word on Python 3.6.
-- Why: Pythons before 3.11 are kept only so that mssh still runs there, and an issue that shows only there needs a much
-  stronger case for a fix. This one has one: a line runs on the wrong host and a typed password is printed; and the fix is
-  the newer Pythons' answer, small and on Python 3.6 only. It reverses Python 3.6 behaviour from the user's own 2024 commit,
-  so it waits on their answer (docs/progress.md, Questions).
-- Revisit when: 6.65.
-- Plan (6.65): Python 3.6 stops at such a word as 3.7 and later do (one answer on every Python), and its warning goes.
-- Noted: 2026-12-08. 6.65 did the entry's other points (`-ea`/`-ia` with a cut-short password option, the error's name of a
-  word holding a space, the warnings for the last word and the words before the command).
+### On Python 3.6, a word that starts none of mssh's options is a command word
+- Kind: known limitation
+- What the operator sees: on Python 3.6 only, a word with no space that starts none of mssh's options stays a command word,
+  with a warning (`Unknown arguments, treating all as commands`) that prints it as typed, a value with it included:
+  `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root`; `mssh web1 ls --pass SECRET -a` prints
+  `['--pass', 'SECRET']` and runs it; `mssh web1 ls -la -h` shows the help with exit 0. The warnings before Enter do not mark
+  such a word there. Python 3.7 and later stop at such a word with exit 2.
+- Why: Python 3.6 is kept only so that mssh still runs there. Stopping would make lines that run on 3.6 today exit 2
+  (`mssh web1 ls -la`, `sleep -1`, `kill -9 123`), breaking 3.6 scripts that work.
+- Revisit when: an operator on Python 3.6 reports it, or 3.6 support ends.
+- Approved: 2026-12-08, the user's answer, relayed by chief: "I actually more lean toward kl unless the stop is easy to
+  implement and unlikely to cause more trouble."
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
