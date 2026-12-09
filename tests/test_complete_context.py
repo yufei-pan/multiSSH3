@@ -252,10 +252,13 @@ def test_the_bare_options_ea_and_ia_stop_at_are_mssh_s():
 				'-qphunter2', '-X', '-I', '-E', '-ea', '--', '-p 2222', 'x', '-u', '-t', '-oX=y',
 				'--pass', '--pass=x', '--p', '--pa=x', '--passwor', '--ipmi_pass=x', '--ipmi_p', '--ipmi_passwo=x',
 				'--partial', '--port=22', '--password-file=/x', '--ipmi', '--ipmi_=x',
-				# a value quoted together or written after "=": its first whitespace-separated word is read (a bare option starts
-				# the value there), tabs and a leading space included
+				# a value quoted together (any whitespace) or written after "=": its first whitespace-separated word is read, and
+				# only a "--" name of mssh's password option is refused there; short words are the other program's (ssh's -qp 2222,
+				# -iprod.pem)
 				'--pass x', '--pass=x -v', '--ipmi_p x', '--password\tx', ' --pass x', '-ip x', '-phunter2 x', '-p 2222', '-P x',
-				'-p', '-I lanplus', '-v --pass x', '--partial -v', '--port=22 --pass', '--ipmi x', '', ' ', 'x --pass'):
+				'-p', '-I lanplus', '-v --pass x', '--partial -v', '--port=22 --pass', '--ipmi x', '', ' ', 'x --pass',
+				'-qp 2222', '-Cp 2222', '-Tp2222', '-qp\t2222', '-iprod.pem', '-iprivate.key -v', '-ip\tx', '-p\t2222', '-p\thunter2',
+				'--pass\nx', '\t--passw\tx', '--pass\tx', '-l\tadmin', '-qphunter2', '-Cp 623', '-I\tlanplus', '--ipmi_pass\tx'):
 			for attached in (False, True):
 				assert (mc.takes_passed_on_value(SPEC.by_string[option].dest, word, SPEC, attached)
 					== multiSSH3._takes_passed_on_value(option, word, attached=attached)), (option, word, attached)
@@ -267,16 +270,36 @@ def test_the_bare_options_ea_and_ia_stop_at_are_mssh_s():
 	('extraargs', '--pass=x', False, False),
 	('extraargs', '--ipmi_pass', False, False),
 	('ipmi_args', '--ipmi_p', False, False),
-	# written with "=" or quoted together, the first word of the value decides, and a bare option starts the value
+	# written with "=" or quoted together (any whitespace), the first word of the value decides, and only a "--" name of mssh's
+	# password option is refused: every short word is the other program's (ssh's -qp 2222 is no mssh -q -p), as in 6.64
 	('extraargs', '--pass=x', True, False),
 	('extraargs', '--pass x', False, False),
 	('extraargs', '--pass=x -v', False, False),
 	('extraargs', ' --pass x', False, False),
+	('extraargs', '--pass\tx', False, False),
+	('extraargs', '--pass\nx', False, False),
+	('extraargs', '\t--passw\tx', False, False),
+	('extraargs', '--pass\tx', True, False),
 	('ipmi_args', '--ipmi_pass=x', True, False),
 	('ipmi_args', '--ipmi_p x', False, False),
-	('extraargs', '-ip x', False, False),
+	('ipmi_args', '--ipmi_pass\tx', False, False),
+	('extraargs', '-ip x', False, True),
+	('extraargs', '-ip\tx', False, True),
+	('extraargs', '-ip', True, True),
+	('extraargs', '-iprod.pem', True, True),
+	('extraargs', '-iprivate.key -v', False, True),
+	('extraargs', '-phunter2', True, True),
+	('extraargs', '-qp 2222', False, True),
+	('extraargs', '-Cp2222', True, True),
+	('extraargs', '-qp\t2222', False, True),
+	('ipmi_args', '-Cp 623', False, True),
 	('extraargs', '-p 2222', False, True),
+	('extraargs', '-p\t2222', False, True),
 	('extraargs', '-p', True, True),
+	# the word after -ea alone, with no whitespace: a short word that reads as mssh's password option is no value
+	('extraargs', '-qp2222', False, False),
+	('extraargs', '-ipx', False, False),
+	('extraargs', '-phunter2', False, False),
 	('ipmi_args', '-P x', False, True),
 	('ipmi_args', '-I lanplus -P x', False, True),
 	('extraargs', '-v --pass x', False, True),

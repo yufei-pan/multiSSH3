@@ -185,14 +185,18 @@ def takes_passed_on_value(dest, text, spec, attached=False):
 	Whether -ea or -ia (dest) takes text, the word after it (with attached: the value written in its own word,
 	-ea=text), as its value, as mssh's _takes_passed_on_value reads it: not a bare option needing a value of its
 	own (-ea -p 2222: the quotes were forgotten), nor a word giving mssh's password; mssh stops at those. A
-	word holding a space is options quoted together ('--pass x'): its first word is read as a word of
-	its own, except that a bare option starts the value there ('-p 2222', -ea=-p).
+	word holding whitespace is options quoted together ('--pass x'). In a value written in its own word or quoted
+	together only a first word that is a "--" name of mssh's password option, whole or cut short, is refused:
+	every short word there is the other program's ('-qp 2222', -ea=-iprod.pem), as in 6.64.
 	'''
-	first = (text.split(None, 1) or [''])[0] if attached or ' ' in text else text
+	first = (text.split(None, 1) or [''])[0]
+	together = attached or first != text
 	if not first.startswith('-'):
 		return True
+	if together and not first.startswith('--'):
+		return True
 	if len(first) == 2 and first[1] in PASSED_ON_BARE_VALUE_LETTERS[dest]:
-		return attached or ' ' in text
+		return False
 	if first.startswith('-ip'):
 		return False
 	if first[:2] == '-p' and first[2:].isdigit():
@@ -514,7 +518,7 @@ def assign_roles(words, spec, current=None):
 			# read negative numbers as options
 			# (a word being typed in an open quote will hold more: "-I lanplus")
 			passed_on = option.dest in PASSED_ON_DESTS and (takes_passed_on_value(option.dest, text, spec) or (is_current and token.open_quote))
-			if option.dest in PASSED_ON_DESTS and not passed_on and not is_current and ' ' in text:
+			if option.dest in PASSED_ON_DESTS and not passed_on and not is_current and any(char.isspace() for char in text):
 				# options quoted together that start with mssh's password option ('--pass x': mssh stops there): the
 				# password of a line the shell's history keeps is never learned, as for '-ea --pass x'
 				found = spec.lookup(text.split(None, 1)[0])[0]
@@ -3615,7 +3619,9 @@ class Engine(object):
 		the value of -ea or -ia typed (-ea '-U admin', -ea -oX=y), which becomes ssh's or ipmitool's word.
 
 		The scan ends at a word that prints mssh's help or version, as mssh does (its words after it are never read),
-		and skips the word after a password option, which is its password whatever it looks like.
+		and skips the word after a password option, which is its password whatever it looks like. A word that mssh
+		refuses as the value of -ea or -ia (takes_passed_on_value) is marked as "-ea needs a value" whatever it reads as,
+		and one it takes is skipped; the remote command's example is left out where the command holds such a value.
 		'''
 		have_hosts = False
 		run = None        # where the unquoted remote command starts in argv
@@ -3624,25 +3630,29 @@ class Engine(object):
 		paths = False
 		read = []
 		stop = len(argv)
+		value_in_command = False   # the remote command holds a value of -ea or -ia
 		for index, token in enumerate(argv):
 			value_of, owner = owner, None
 			passed_on = value_of is not None and value_of[0].dest in PASSED_ON_DESTS
 			if passed_on and takes_passed_on_value(value_of[0].dest, token.text, self.spec):
 				pending = None
+				value_in_command = value_in_command or run is not None
 				continue
 			if token.text == '--':
 				stop = index
 				break
-			if value_of is not None and value_of[0].dest in PASSWORD_DESTS:
-				# its password, whatever it looks like (assign_roles): mssh's error is that the option expects an argument
-				pending = None
-				continue
 			if token.text.startswith('-') and any(char in _EXPANDED for char in token.raw):
 				verdict, readings = 'unsure', []
 			else:
 				verdict, readings = read_option_word(token.text, self.spec)
-			if passed_on and verdict == 'positional':
-				# options quoted together that mssh does not take for -ea's value ('--pass SECRET'): it stops there
+			if value_of is not None and value_of[0].dest in PASSWORD_DESTS and verdict in ('positional', 'unsure'):
+				# its password (assign_roles). A word mssh's parser reads as an option is no password: mssh's error is that the
+				# option expects an argument, marked below without the word
+				pending = None
+				continue
+			if passed_on and verdict in ('positional', 'unknown') and any(char.isspace() for char in token.text):
+				# options quoted together that mssh does not take for -ea's value ('--pass SECRET', a tab too): it stops there, on
+				# every Python
 				verdict = 'error'
 			if verdict == 'positional':
 				if pending is not None:
@@ -3655,19 +3665,24 @@ class Engine(object):
 			pending = None
 			# the option whose value this word is, when it needs one: mssh's error is that the option expects an argument
 			needs = value_of is not None and value_of[0].nargs in ('1', '+')
-			why = value_of[1] if needs and verdict in ('unknown', 'error') else None
+			# a word in the value place is one mssh refused whatever it reads as: argparse takes a word for the value only when it
+			# reads as no option (a word that is positional here, the passwords and the values of -ea and -ia taken above)
+			why = value_of[1] if needs and verdict in ('unknown', 'error', 'options') else None
 			quiet = passed_on   # the value of -ea or -ia: while it is typed, it may still become ssh's or ipmitool's word
 			if verdict == 'options':
 				option, attached, _ = readings[-1]
 				if attached is None and option.nargs != '0':
 					pending = option.nargs
 					owner = (option, token.text if token.text in self.spec.by_string else option.long)
-				elif attached is not None and option.dest in PASSED_ON_DESTS and not takes_passed_on_value(option.dest, attached, self.spec, True):
-					# -ea=--pass=SECRET: mssh stops here, as at -ea --pass=SECRET
-					verdict, why, quiet = 'error', token.text.partition('=')[0], True
+				elif attached is not None and option.dest in PASSED_ON_DESTS:
+					if not takes_passed_on_value(option.dest, attached, self.spec, True):
+						# -ea=--pass=SECRET: mssh stops here, as at -ea --pass=SECRET
+						verdict, why, quiet = 'error', token.text.partition('=')[0], True
+					else:
+						value_in_command = value_in_command or run is not None
 				if run is None and any(option.dest in ('file', 'file_sync', 'gather_mode') for option, _, _ in readings):
 					paths = True
-			if run is not None or verdict in ('unknown', 'error'):
+			if run is not None or why is not None or verdict in ('unknown', 'error'):
 				# a word mssh stops at is marked wherever it is; mssh's options only in the remote command
 				read.append((token, verdict, readings, run is not None, why, quiet))
 			if verdict == 'options' and not needs and any(option.dest in ('help', 'version') for option, _, _ in readings):
@@ -3678,9 +3693,10 @@ class Engine(object):
 		# the remote command as it should have been typed; never with a password mssh would take from it, nor with the value
 		# typed after "=" in a word mssh does not read as its options ('-q=SECRET', '--pass=SECRET'), which mssh's own error
 		# leaves out (on Python 3.6 a word that starts none of mssh's options is a command word, and mssh's warning prints it),
-		# nor with a word in an option's value place, where a value of -ea may hold a password ('--pass SECRET')
+		# nor with a word in an option's value place, where a value of -ea may hold a password ('--pass SECRET'), refused or taken
+		# ('-v --pass SECRET', which mssh passes on)
 		example = _quoted_command(' '.join(token.raw for token in argv[run:stop])) if run is not None else None
-		if any(in_command and (verdict == 'unsure' or why is not None or (verdict != 'options' and token.text.partition('=')[2])
+		if value_in_command or any(in_command and (verdict == 'unsure' or why is not None or (verdict != 'options' and token.text.partition('=')[2])
 				or any(option.dest in PASSWORD_DESTS for option, _, _ in readings)) for token, verdict, readings, in_command, why, _ in read):
 			example = None
 		dash, _ = _punctuation(self.unicode)

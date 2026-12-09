@@ -8059,16 +8059,22 @@ def _takes_passed_on_value(option, word, actions=None, attached=False):
 	also cut short: --pass=...). There the quotes were forgotten ("-ea -p 2222 web1" ran on a host named
 	2222), or -ea was given no value: mssh stops, as before 6.35, before it echoes or records the line.
 	word is the word after -ea, or with attached the value written in the same word ("-ea=--pass=x"). A word
-	holding a space is options quoted together ("-ea '--pass x'"): its first word is read as a word of
-	its own, except that a bare option starts the value there ("-ea '-p 2222'", "-ea=-p").
+	holding whitespace is options quoted together ("-ea '--pass x'"). In a value written in the same word or
+	quoted together only a first word that is a "--" name of mssh's password option, whole or cut short
+	("--pass x", "--password=x"), is refused; every short word there is ssh's, rsync's or ipmitool's own, as in
+	6.64 ("-qp 2222", "-iprod.pem", "-p 2222", "-phunter2"): only its first word is read.
 	actions: the parser's _option_string_actions (default: get_parser()'s).
 	'''
 	dest = 'extraargs' if option in ('-ea', '--extraargs') else 'ipmi_args'
-	first = _first_word(word) if attached or ' ' in word else word
+	first = _first_word(word)
+	together = attached or first != word
 	if not first.startswith('-'):
 		return True
+	if together and not first.startswith('--'):
+		# a short word there is the other program's, as in 6.64: ssh's "-qp 2222" is no mssh -q -p
+		return True
 	if len(first) == 2 and first[1] in _PASSED_ON_BARE_VALUE_LETTERS[dest]:
-		return attached or ' ' in word
+		return False
 	if first.startswith('-ip'):
 		# mssh's -ip with the password attached (argparse reads "-ipx" as -i px, an error)
 		return False

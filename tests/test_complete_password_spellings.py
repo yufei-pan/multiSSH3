@@ -38,7 +38,13 @@ SPELLINGS = [
 	("-ea '--pass=" + SECRET + " -v'", SECRET),
 	('-ia=--ipmi_pass=' + SECRET, SECRET),
 	("--ipmi_args '--ipmi_p " + SECRET + "'", SECRET),
-	("-ea '-ip" + SECRET + " -v'", SECRET),
+]
+# any whitespace quotes options together, as a space does. Not for mssh's own history, which keeps a line's fields apart by tabs
+WHITESPACE_SPELLINGS = [
+	("-ea '--pass\t" + SECRET + "'", SECRET),
+	("-ea='--pass\t" + SECRET + "'", SECRET),
+	("-ia '--ipmi_pass\t" + SECRET + " -v'", SECRET),
+	("-ea ' \t--passw\t" + SECRET + "'", SECRET),
 ]
 
 
@@ -87,7 +93,7 @@ def _never_shows(secret, knowledges, history=()):
 		assert not [item.text for item in slot + rows if secret in item.text], before
 
 
-@pytest.mark.parametrize('options, secret', SPELLINGS)
+@pytest.mark.parametrize('options, secret', SPELLINGS + WHITESPACE_SPELLINGS)
 def test_shell_history_never_offers_the_password(options, secret):
 	shell = ['mssh {} node1 uptime'.format(options)] * 3
 	_never_shows(secret, [mc.shell_history_knowledge(shell, SPEC)], history=shell)
@@ -104,7 +110,7 @@ def test_mssh_history_never_shows_the_password(options, secret):
 	assert not [item.text for item in rows if secret in item.text]
 
 
-@pytest.mark.parametrize('options, secret', SPELLINGS)
+@pytest.mark.parametrize('options, secret', SPELLINGS + WHITESPACE_SPELLINGS)
 def test_a_line_with_the_password_is_not_learned(options, secret):
 	tokens = mc.lex('{} node1 uptime'.format(options))
 	assert mc._sets_password(tokens, SPEC)
