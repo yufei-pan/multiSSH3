@@ -498,7 +498,7 @@ def test_a_bare_option_needing_a_value_after_ea_stops_mssh(argv, capsys):
 # word after -ea alone is read (the tests above and below: the quotes were forgotten there)
 @pytest.mark.parametrize('argv, dest, value', [
 	# a password name inside it is taken too, as in 6.64: shown and recorded (docs/limitations.md, "A password inside the value
-	# of `-ea` or `-ia` is shown and recorded", proposed as a known limitation, not yet approved)
+	# of `-ea` or `-ia` is shown and recorded", a known limitation)
 	(['-ea=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
 	(['--extraargs=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
 	(['-ea=--password=hunter2', 'web1', 'cmd'], 'extraargs', '--password=hunter2'),

@@ -1206,7 +1206,7 @@ def test_a_stop_word_in_the_value_place_of_an_option_names_the_option_that_needs
 @pytest.mark.parametrize('line', [
 	# the value of -ea or -ia written after "=" or quoted together is taken whole, as in 6.64: nothing inside it is read, a
 	# password name included (docs/limitations.md, "A password inside the value of `-ea` or `-ia` is shown and recorded",
-	# proposed as a known limitation, not yet approved)
+	# a known limitation)
 	'mssh -ea=--pass=SECRET web1 uptime',
 	'mssh --extraargs=--pass=SECRET web1 uptime',
 	'mssh -ea=--p web1 uptime',

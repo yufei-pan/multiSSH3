@@ -393,7 +393,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   Enter; 6.65 printed `mssh nohost.invalid ls --pass SECRET -a`'s SECRET, wrote it to `~/.mssh_history` and ran the line.
 
 ### A password inside the value of `-ea` or `-ia` is shown and recorded
-- Kind: open: proposed as a known limitation, waiting for the user's answer
+- Kind: known limitation
 - What the operator sees: mssh's own password options are hidden (`-p SECRET` shows as `--password=-` in the `>` echo and as
   `-p=-` in `~/.mssh_history`; `-ip` is left out). A password inside the value that `-ea` or `-ia` hands to ssh or ipmitool
   is passed on, shown and kept as typed: the `>` echo shows it, `~/.mssh_history` keeps it, and the completion offers it back
@@ -413,8 +413,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   to every local user whatever mssh hides. `-ip` keeps an IPMI password out of `ps`,
   the echo and the history (README, the passwords).
 - Revisit when: an operator reports it.
-- Noted: 2026-12-08, found by the second opinion on 6.65's texts; proposed as a known limitation 2026-12-09, from 6.66's
-  design check.
+- Approved: the user's answer, 2026-12-09: "Known limitation (Recommended)"
+- Noted: 2026-12-08, found by the second opinion on 6.65's texts; settled in 6.66's design check, 2026-12-09.
 
 ### The warnings before Enter do not mark some lines mssh stops at
 - Kind: known limitation

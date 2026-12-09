@@ -34,8 +34,7 @@ SPELLINGS = [
 # lines as the shell's history keeps them, not as mssh's own history does (it writes the value of -ea or -ia after "="): the word
 # after -ea or -ia that is mssh's password option, which mssh stops at (6.64 stopped at the full name, --password, and took the
 # cut-short ones, echoed and recorded; they stop since 6.65). Inside a value written with "=" or quoted together nothing is read,
-# as in 6.64 (docs/limitations.md, "A password inside the value of `-ea` or `-ia` is shown and recorded", proposed as a known
-# limitation, not yet approved)
+# as in 6.64 (docs/limitations.md, "A password inside the value of `-ea` or `-ia` is shown and recorded", a known limitation)
 SHELL_SPELLINGS = [
 	('-ea --pass=' + SECRET, SECRET),
 	('--extraargs --password ' + SECRET, SECRET),
