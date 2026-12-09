@@ -8052,7 +8052,8 @@ def _takes_passed_on_value(option, word, actions=None):
 	'''
 	Whether -ea or -ia (option, as written) takes word, the word after it, as its value: always, except a
 	bare option needing a value of its own (ssh's -p, ipmitool's -I) and a word giving mssh's password
-	(-p, -ip, --password=..., also cut short: --pass=...). There the quotes were forgotten ("-ea -p 2222
+	(-p, -ip, --password=..., also cut short: --pass=...), when the word holds no space (a word holding one,
+	"-ea '-p SECRET'", is options quoted together and taken whole). There the quotes were forgotten ("-ea -p 2222
 	web1" ran on a host named 2222), or -ea was given no value: mssh stops, as before 6.35, before it
 	echoes or records the line.
 	actions: the parser's _option_string_actions (default: get_parser()'s).

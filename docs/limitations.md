@@ -401,27 +401,40 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   6.65, the same on 6.64:
   - ipmitool's own password option, `-ia '-P SECRET'` (the echo shows `--ipmi_args='-P SECRET'`, the history keeps
     `-ia='-P SECRET'`, `mssh -ia <TAB>` offers `-P SECRET`).
-  - mssh's own password options in such a value, `-ea=--pass=SECRET`, `-ea '--pass SECRET'`, `-ea '-v --pass SECRET'`,
-    `-ia=--ipmi_pass=SECRET` (the echo shows `--extraargs='--pass SECRET'`, the history keeps `-ea='--pass SECRET'`, ssh gets
-    `--pass SECRET`, `mssh -ea <TAB>` offers it).
+  - mssh's own password options in such a value: `-ea=--pass=SECRET` (the echo shows `--extraargs=--pass=SECRET`, the history
+    keeps `-ea=--pass=SECRET`), `-ia=--ipmi_pass=SECRET` (the echo shows `--ipmi_args=--ipmi_pass=SECRET`), and quoted together,
+    `-ea '--pass SECRET'` (the echo shows `--extraargs='--pass SECRET'`, the history keeps `-ea='--pass SECRET'`) and
+    `-ea '-v --pass SECRET'`; ssh gets the password word, and `mssh -ea <TAB>` offers it.
   - The short spellings, `-ea '-ip SECRET'`, `-ea=-ipSECRET`, `-ea=-phunter2` and `-ea '-p SECRET'`: words of ssh's own there
     (`-qp 2222`, `-iprod.pem`), so they run (the echo shows `--extraargs='-ip SECRET'`, the history keeps `-ea='-ip SECRET'`,
     `mssh -ea <TAB>` offers it). ssh refuses `-p SECRET` (`Bad port 'SECRET'`, OpenSSH 10.0).
+  - The warnings before Enter show it too: the remote command's example repeats such a value as typed (`mssh web1 uptime -ea
+    '--pass SECRET'` and `mssh web1 ls -ea '-v --pass SECRET'` say `quote the command: "uptime -ea '--pass SECRET'"`), and so
+    does the word after a cut-short password name typed in the command itself (`mssh web1 ls --pass SECRET`: mssh stops at
+    `--pass` on Python 3.7 and later, and the example repeats `SECRET`).
+  - A line that 6.64 wrote to `~/.mssh_history` from `mssh -ea --pass SECRET web1 uptime` (or `-ia --ipmi_pass SECRET`) keeps
+    SECRET as a host, and `mssh <TAB>` offers it; 6.65 writes no such line, and removing the line from the file removes it.
 - Why: not fixed in 6.65: the echo, the history file and the completion each read the value of `-ea` or `-ia` as one word, and
   hiding a password word in it means telling which of ssh's, rsync's or ipmitool's own words is one (ipmitool's `-P`, none of
   ssh's), in three places. A stop rule that reads into the value broke lines that ran in 6.64 twice in 6.65's builds (`-qp 2222`,
-  a tab), so 6.65 has none. 6.66's design check decides how they hide it.
+  a tab), so 6.65 adds none (`_stop_at_ea_wanting_a_value`, since 6.60, reads `-ea`'s words). 6.66's design check decides how
+  they hide it.
 - Revisit when: 6.66.
 - Noted: 2026-12-08, found by the second opinion on 6.65's texts; reworded 2026-12-09 with the value rule.
 
 ### The warnings before Enter do not mark some lines mssh stops at
 - Kind: deferred (6.66)
 - What the operator sees: Enter stops with mssh's own error (exit 2, nothing run) at these lines, and nothing before it is
-  marked: `mssh -ea=-p web1 uptime`, `-ea '-v -p'` and `-ea=-p 2222` (`-ea`'s words end in ssh's `-p`, which takes a value),
-  `mssh web1 -p --config_file=x`, `mssh -ea '-p$X' web1 uptime` (a word holding a shell expansion is not read), and a last
-  word typed with no space after it (`mssh web1 sleep -1`: marked once a space follows). An option last on the line with no
-  value (`mssh web1 journalctl -u slurmd -f`) is marked as mssh's (`-f is mssh's --file here — quote the command`), without
-  saying that mssh stops there.
+  marked: `mssh -ea=-p web1 uptime`, `-ea '-v -p'` and `mssh -ea=-p 2222 web1 uptime` (`-ea`'s words end in ssh's `-p`, which
+  takes a value), `mssh web1 -p --config_file=x`, and a word holding `$` (or `*`, `?`, `[`, `{`, `~`, a backtick), single
+  quotes too, which is not read (`mssh -ea '-p$X' web1 uptime`; bash's way to type a tab, `mssh -ea $'-p\tSECRET' web1
+  uptime`, holds a `$`, where a tab typed inside plain quotes is marked). A last word typed with no space after it (`mssh web1
+  sleep -1`) is marked once a space follows. On Python 3.6 a stop in an option's value place (`mssh -t -5 web1 uptime`,
+  `-p --foo`, `-ea --pass=SECRET`) is not marked either, and `mssh web1 sleep -1` runs there (a command word, as in the
+  entry on Python 3.6's command words) where 3.7 and later stop. An option last on the line with no value (`mssh web1
+  journalctl -u slurmd -f`) is marked as mssh's (`-f is mssh's --file here — quote the command`), without saying that mssh
+  stops there. `mssh web1 -p hunter2 --pass=x uptime` gets a false `-p given twice: mssh uses the last one` beside its stop
+  mark (3.7 and later; the same mark as in 6.64).
 - Why: the engine has no copy of mssh's parse for these (its config, its route, what the shell expands), and one more copied
   rule can mark a line mssh runs, which is worse than a missing mark. Measured the same on 6.64.
 - Revisit when: 6.66 builds engine copies of those checks or, on the user's answer, this becomes a known limitation.
