@@ -8078,11 +8078,11 @@ def _takes_passed_on_value(option, word, actions=None):
 def _names_password(word, actions):
 	'''
 	Whether word is a "--" name of one of mssh's password options, whole or cut short as mssh up to 6.31 took it ('--pass',
-	'--pass=x', '--ipmi_pass'), the name ending at the word's first "=" or space ('--pass hunter2', '--password my SECRET'):
-	the completion engine reads these as passwords (its _password_spelling), so that an old history line never offers one.
-	The word after -ea or -ia is not their value when it is one with no space, and mssh stops at a cut-short one, and at one
-	holding a space, anywhere before the first "--" on every Python (_read_word, _parse_command_line). Only a space ends the
-	name: a tab does not ("-ea $'--pass\\tx'" is -ea's value).
+	'--pass=x', '--ipmi_pass'), the name ending at the word's first "=" or space ('--pass hunter2'): the completion engine
+	reads these as passwords (its _password_spelling). The word after -ea or -ia is not their value when it is one holding no
+	space. mssh stops at a word holding a space that starts with one, on every Python, and Python 3.6 at a cut-short one holding
+	no space, where its other unknown words are command words (_read_word, _parse_command_line). A tab ends no name
+	("-ea $'--pass\\tx'" is -ea's value).
 	'''
 	name = re.match('[^= ]*', word).group()
 	longer = [string for string in actions if string.startswith(name)] if name.startswith('--') and len(name) > 2 else []
@@ -8236,10 +8236,9 @@ def _parse_command_line(parser, argv = None):
 	Python's argparse reads that way: patch levels of one minor version read others differently. The
 	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named up to its first
 	"=" or whitespace, as what follows may be a secret ('-w hunter2' is named -w). argparse parses the
-	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word
-	holding a space that starts with a name of mssh's password options, cut short or whole ('--pass hunter2',
-	'--password rotated', '--pass=my SECRET': _names_password), is no command word: mssh stops there on every
-	Python, as what follows may be a password. Python
+	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding a space
+	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
+	line on every Python, as what follows may be a password. Python
 	3.6 has no parse_intermixed_args: there a word with no space that starts none of mssh's options
 	becomes a command word, with a warning that prints it in a Python list, a value with it included
 	(['--color=auto']); except in an option's value place (argparse stops for the missing value) and a name of mssh's
@@ -8308,10 +8307,9 @@ def _read_word(word, actions):
 			'options': wholly mssh's options: a name ('-u', '--username'), a name with "=" and its value ('-u=root'), or
 				short options written together, the last with its value if it takes one ('-qj', '-uroot', '-qu=root')
 			'unknown': starts none of mssh's options ('-la', '--user', '-5': mssh's -11 makes argparse take every negative
-				number for an option), also a word holding a space that starts with a name of mssh's password options
-				('--pass hunter2', '--password rotated': what follows may be a password): mssh stops (on Python 3.6 it is a
-				command word, except in an option's value place, where argparse stops for a value it refuses, and a name of
-				mssh's password options: _names_password)
+				number for an option), or holds a space and starts with a name of mssh's password options ('--pass hunter2'):
+				mssh stops (on Python 3.6 it is a command word, except in an option's value place, where argparse stops for
+				a value it refuses, and a password option's name cut short or followed by a space: _names_password)
 			'stops': mssh's up to a point, and mssh stops: a flag given a value ('-q=x', '--json=x'), short flags up to a
 				letter that names no option ('-al', '-x y', '-h-'), or a word that also starts a longer name ('-pr': -p r,
 				or -pre)
@@ -8447,16 +8445,6 @@ _IPMI_OPTIONS = (
 _NOT_GIVEN = object()
 
 def process_args(args = None):
-	'''
-	mssh's command line (args, default sys.argv[1:]) as its options namespace, or exit 2 with argparse's error.
-
-	A first parser that knows only --config_file finds the file to load, since the file's settings are the
-	defaults get_parser() builds in. It only finds the file: mssh's parser then reads the line whole,
-	--config_file included, so an option before it that needs a value gets none ("-p --config_file=x uptime"
-	stops, as "-p --json" does; up to 6.66 the first parser took --config_file out of the line and -p took
-	"uptime" as the password). args.config_file is the file the first parser loaded, as the echo and the
-	history name it.
-	'''
 	global __configs_from_file
 	global _ipmi_command_line
 	global _extraargs_given
@@ -8469,8 +8457,8 @@ def process_args(args = None):
 	# from 3.14 any such word ('-5x')
 	cfp._has_negative_number_optionals.append('-11')
 	try:
-		# only the file to load: the words it leaves are not used (mssh's parser gets the line whole)
-		cfpa, _ = cfp.parse_known_args([_spaces_hidden(word) for word in args])
+		cfpa, args = cfp.parse_known_args([_spaces_hidden(word) for word in args])
+		args = [word.replace('\0', ' ') for word in args]
 		if cfpa.config_file:
 			# expanded here: the shell leaves a ~ after --config_file= as it is
 			config_file = os.path.expanduser(cfpa.config_file)
@@ -8503,8 +8491,6 @@ def process_args(args = None):
 		if getattr(args, dest, None) == []:
 			setattr(args, dest, '--')
 	try:
-		# the file the first parser loaded, which the echo and the history name (mssh's parser can read the line otherwise:
-		# "--config_file '-p 2222'" loads the file '-p 2222', and there -p is mssh's)
 		args.config_file = cfpa.config_file
 	except Exception:
 		pass

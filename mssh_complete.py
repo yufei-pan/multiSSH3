@@ -295,12 +295,13 @@ class ParserSpec(object):
 	def _password_spelling(self, text):
 		'''
 		(password option, the value attached to it or None) for a word that is no option name but
-		gives a password, else None; only so the password is never offered or shown. mssh up to 6.31
+		gives a password, else None; the engine neither offers nor shows that password. mssh up to 6.31
 		took any unique abbreviation ("--pass x", "--ipmi_passw=x"), and the shell's history keeps
 		those lines; short flags written together may end in -p ("-qp x", "-qpx"); and "-ipx" is -ip
 		with its value (argparse reads -i px, an error). A "--" name ends at the word's first "=" or
-		space, as mssh's _names_password cuts it: in a word quoted together ('--pass hunter2', '--password
-		my SECRET') what follows the space is the value.
+		space, as mssh's _names_password cuts it: in a word quoted together ('--pass hunter2') what
+		follows the space is the value. Not covered: words mssh 6.66 and earlier wrote to its own
+		history as a host or command word; the completion offers them as they stand.
 		'''
 		end = _name_end(text) if text.startswith('--') else len(text)
 		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
@@ -395,8 +396,8 @@ def _negative_number(text):
 
 def read_option_word(text, spec):
 	'''
-	How mssh's argument parsing reads one word (its _read_word, the same on every Python). mssh's parser
-	reads the line whole, --config_file included (since 6.67; its first parser only finds the file to load).
+	How mssh's argument parsing reads one word (its _read_word, the same on every Python), after
+	process_args has read --config_file with a parser of its own.
 
 	A word names an option in full, as "name=value", or as a short option with its value attached
 	("-uroot", "-qu=root") or followed by more short flags ("-aux" is -a -u x); mssh takes no
@@ -408,8 +409,8 @@ def read_option_word(text, spec):
 		tuple: (verdict, readings). verdict: 'positional'; 'options' (readings: (OptionSpec, the value
 			attached or None, where the option's name ends in the word) in order); 'unknown' (no such
 			option: mssh stops with an error; on Python 3.6 it passes the word on to the commands, except in an
-			option's value place and a password option's name, ParserSpec._password_spelling, where it
-			stops there too);
+			option's value place and a password option's name cut short, ParserSpec._password_spelling, where it
+			stops there too; a word holding a space that starts with such a name stops on every Python);
 			'error' (mssh stops with an error: a word that also starts a longer name, a flag given a
 			value, short flags up to a letter that names no option)
 	'''
@@ -3639,9 +3640,11 @@ class Engine(object):
 			# the option whose value this word is, when it needs one: mssh's error is that the option expects an argument
 			needs = value_of is not None and value_of[0].nargs in ('1', '+')
 			# a word in the value place is one mssh refused whatever it reads as: argparse takes a word for the value only when it
-			# reads as no option (a word that is positional here, the passwords and the values of -ea and -ia taken above);
-			# --config_file too, since mssh 6.67 (-u --config_file=x web1 ls stops: up to 6.66 the user was web1)
-			why = value_of[1] if needs and verdict in ('unknown', 'error', 'options') else None
+			# reads as no option (a word that is positional here, the passwords and the values of -ea and -ia taken above)
+			# (except --config_file, which mssh's first parser takes out of the line before the option's own parse: mssh runs
+			# -u --config_file=x web1 ls with the user web1)
+			why = value_of[1] if needs and (verdict in ('unknown', 'error') or (verdict == 'options'
+				and not any(option.dest == 'config_file' for option, _, _ in readings))) else None
 			quiet = passed_on   # the value of -ea or -ia: while it is typed, it may still become ssh's or ipmitool's word
 			if verdict == 'options':
 				option, attached, _ = readings[-1]
