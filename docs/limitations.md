@@ -421,7 +421,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: Enter stops with mssh's own error (exit 2, nothing run) at these lines, and nothing before it is
   marked: `mssh -ea=-p web1 uptime`, `-ea '-v -p'` and `mssh -ea=-p 2222 web1 uptime` (`-ea`'s words end in ssh's `-p`, which
-  takes a value), and a word holding `$` (or `*`, `?`, `[`, `{`, `~`, a backtick), single
+  takes a value), `mssh web1 -p --config_file=x` (it stops when nothing follows, or a word starting with `-`; see "`-p
+  --config_file=x` takes the plain word after it as the password" below), and a word holding `$` (or `*`, `?`, `[`, `{`, `~`, a backtick), single
   quotes too, which is not read (`mssh -ea '-p$X' web1 uptime`; bash's way to type a tab, `mssh -ea $'-p\tSECRET' web1
   uptime`, holds a `$`, where a tab typed inside plain quotes is marked). A last word typed with no space after it (`mssh web1
   sleep -1`) is marked once a space follows, on Python 3.7 and later (on 3.6 the line runs). An option last on the line with
@@ -435,7 +436,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-09, from fix round 2's second opinions and the design check after it.
 
 ### `--store_config_file` writes a password given on the command line, in plain text
-- Kind: deferred (6.67)
+- Kind: deferred (6.68)
 - What the operator sees: `mssh -p SECRET --store_config_file FILE` (or `-ip SECRET`) writes the password to FILE as
   `DEFAULT_PASSWORD` (`DEFAULT_IPMI_PASSWORD`) in plain text, and, on a line with no command and no `-f`, prints the stored
   config, with the password, on stderr; `--generate_config_file` prints it too. A new FILE is mode 0600, except a new
@@ -443,10 +444,30 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   same in 6.65 (whose README named no exception; 6.66's names these two).
 - Why: the command stores the options as given, as it always did; whether a password given on the command line is stored at
   all, and the file's mode when it holds one, is a design question.
-- Plan: 6.67: a design check of both.
-- Revisit when: the user answers the question 6.67's design check raised: whether the copy `--store_config_file` prints
-  after it writes the file shows the passwords as `***`.
-- Noted: 2026-12-09, from 6.66's final review.
+- Plan: 6.68: storing the password is what the command is for; the open question is the copy printed after the write. Build
+  the answer to it: hide the passwords in that copy (`***`; the recommended answer), the file and `--generate_config_file`
+  unchanged, with one note when other users can read the file written.
+- Revisit when: the open question is answered.
+- Noted: 2026-12-09, from 6.66's final review; moved from 6.67 to 6.68 as the question was still open.
+
+### `-p --config_file=x` takes the plain word after it as the password
+- Kind: deferred (6.68)
+- What the operator sees: `mssh localhost -p --config_file=x uptime` takes `uptime` as the password and runs in interactive
+  mode on `localhost`, and nothing before Enter marks it (the same in 6.64 and 6.65). With nothing after it, or a word
+  starting with `-` (`mssh web1 -p --config_file=x -q uptime`), mssh stops, exit 2, `-p` expecting an argument, also
+  unmarked. `-u --config_file=x web1 ls` takes `web1` as the user. A bare `--config_file` takes an option word that holds a
+  space as its file: `mssh --config_file --password='my SECRET' web1 uptime` prints `Warning: Config file '--password=my
+  SECRET' not found`, shows the word in the `>` line and records it in `~/.mssh_history`, and sets no password (the same in
+  6.66; `-p='my SECRET'` and `--ipmi_password='my SECRET'` the same).
+- Why: mssh's first parser takes `--config_file=x` out of the line before the option's own parse, so `-p` takes the next word
+  (the same as `-u --config_file=x web1 ls`, where `-u` takes `web1` as the user).
+- Plan: 6.68: a design check. A fix must keep `mssh --store_config_file --config_file=x out.json` writing `out.json` (x
+  untouched, existing or not) and `mssh -s --config_file=x src web1` syncing `src` to `web1`: a parse that leaves the line
+  whole to mssh's parser (tried for 6.67) read `out.json` as a host and rewrote x, and `src` as a host. It should also cover a
+  bare `--config_file` before an option word holding a space.
+- Revisit when: 6.68's design check.
+- Noted: 2026-12-09, from 6.66's final review; 6.67's final review found the whole-line parse changed those two lines, so it
+  was left out of 6.67.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
