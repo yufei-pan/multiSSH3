@@ -8238,11 +8238,10 @@ def _parse_command_line(parser, argv = None):
 	"=" or whitespace, as what follows may be a secret ('-w hunter2' is named -w). argparse parses the
 	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding a space
 	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
-	line on every Python, as what follows may be a password. Python
-	3.6 has no parse_intermixed_args: there a word with no space that starts none of mssh's options
-	becomes a command word, with a warning that prints it in a Python list, a value with it included
-	(['--color=auto']); except in an option's value place (argparse stops for the missing value) and a name of mssh's
-	password options cut short ('--pass', '--ipmi_p=x': _names_password), which stop the line as on later Pythons,
+	line on every Python, as what follows may be a password. Python 3.6 has no parse_intermixed_args: there a word with no
+	space that starts none of mssh's options becomes a command word, with a warning that prints it in a Python list, a value
+	with it included (['--color=auto']); except in an option's value place (argparse stops for the missing value) and a name
+	of mssh's password options cut short ('--pass', '--ipmi_p=x': _names_password), which stop the line as on later Pythons,
 	before anything is echoed, run or recorded.
 	'''
 	argv = list(sys.argv[1:] if argv is None else argv)
