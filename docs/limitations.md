@@ -436,19 +436,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-09, from fix round 2's second opinions and the design check after it.
 
 ### `--store_config_file` writes a password given on the command line, in plain text
-- Kind: deferred (6.68)
+- Kind: known limitation
 - What the operator sees: `mssh -p SECRET --store_config_file FILE` (or `-ip SECRET`) writes the password to FILE as
   `DEFAULT_PASSWORD` (`DEFAULT_IPMI_PASSWORD`) in plain text, and, on a line with no command and no `-f`, prints the stored
   config, with the password, on stderr; `--generate_config_file` prints it too. A new FILE is mode 0600, except a new
   system-wide config file, which is 0644: every local user reads it there; an existing file is never made more open. The
-  same in 6.65 (whose README named no exception; 6.66's names these two).
-- Why: the command stores the options as given, as it always did; whether a password given on the command line is stored at
-  all, and the file's mode when it holds one, is a design question.
-- Plan: 6.68: storing the password is what the command is for; the open question is the copy printed after the write. Build
-  the answer to it: hide the passwords in that copy (`***`; the recommended answer), the file and `--generate_config_file`
-  unchanged, with one note when other users can read the file written.
-- Revisit when: the open question is answered.
-- Noted: 2026-12-09, from 6.66's final review; moved from 6.67 to 6.68 as the question was still open.
+  same in 6.65 (whose README named no exception; 6.66's names these two) and 6.67.
+- Why: storing the options as given, a password included, is what the command is for (README: "store password in config
+  file"), and a system-wide config file is written for every user to read. The printed copy is the config as written,
+  passwords included, and README says so.
+- Revisit when: an operator reports a password in a script's log from it.
+- Approved: the user's answer, 2026-12-09: "leave it." (the option "Leave it": a known limitation; README already names it)
+- Noted: 2026-12-09, from 6.66's final review; deferred to 6.67, then 6.68, while the question was open; approved as a known
+  limitation by the user, 2026-12-09.
 
 ### `-p --config_file=x` takes the plain word after it as the password
 - Kind: deferred (6.68)
