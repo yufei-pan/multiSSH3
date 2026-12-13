@@ -357,8 +357,8 @@ def test_history_tab_never_offers_passwords():
 
 
 @pytest.mark.parametrize('name, secret', [
-	# mssh 6.66 and 6.67 took the word after a bare --config_file for the file's name and wrote it to the history as the last part
-	# of the path, --config_file='<dir>/--pass hunter2' (a password holding "/" makes two parts)
+	# mssh 6.43 to 6.67 took the word after a bare --config_file for the file's name and wrote it to the history in the path,
+	# --config_file='<dir>/--pass hunter2' (a password holding "/" makes two parts)
 	('--pass hunter2', 'hunter2'),
 	('--password=my SECRET', 'SECRET'),
 	('--ipmi_password x s3cret', 's3cret'),

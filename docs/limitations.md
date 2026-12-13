@@ -452,17 +452,20 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-09, from 6.66's final review; deferred to 6.67, then 6.68, while the question was open; approved as a known
   limitation by the user, 2026-12-09.
 
-### `--force_truecolor` and `FORCE_TRUECOLOR` never change the colours
+### Completing a `--config_file` value offers a password word that an old line holds
 - Kind: deferred (6.69)
-- What the operator sees: on a terminal that does not report truecolour (`TERM=xterm-256color`), `mssh --force_truecolor ...`
-  and a `FORCE_TRUECOLOR` set in a config file leave the output in the colours the terminal reports, 256 there (measured under
-  a pty on 6.67 and 6.68). `-h` shows the capability mssh took (`Terminal color capability: 256`).
-- Why: `get_terminal_color_capability()` keeps its first answer for the whole run, and the first `get_parser()` takes it (the
-  help text names the capability); `main` builds a parser for its note on options after the command before `process_args` reads
-  the option or the config file, and sets `FORCE_TRUECOLOR` from the option after that.
-- Plan: 6.69: no cache across `FORCE_TRUECOLOR`, or clear the cache in `set_global_with_args`.
+- What the operator sees: `mssh --config_file=<dir>/` and TAB offers the whole value of a line that 6.43 to 6.67 wrote to
+  `~/.mssh_history` from a bare `--config_file` and a word holding a space (`mssh --config_file '--pass hunter2' web1 uptime`
+  is `--config_file='<dir>/--pass hunter2'` there), the password word included, from the completion's learned index; 6.67
+  offers it the same. The shell's history keeps such a line as typed, in the bare form, and `mssh --config_file=` or `mssh
+  --config_file ` and TAB offers its word. The Ctrl-R history tab no longer offers the lines (6.68).
+- Why: the history tab applies its rule (`_sets_password`) where it lists lines. The index learns every line's `--config_file`
+  value as a file name (`history_options`, `_collect`, `add_history`), and the stored index keeps what it learned until it
+  is rebuilt.
+- Plan: 6.69: `history_options`, `add_history` and `_collect` skip such a value by the history tab's rule, with a new index
+  format number, so that each stored index is rebuilt without the old values.
 - Revisit when: 6.69.
-- Noted: 2026-12-13, from 6.68's final review; the same in 6.67.
+- Noted: 2026-12-13, from 6.68's final review and its re-review.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
