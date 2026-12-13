@@ -8409,7 +8409,7 @@ def _options_after_the_command_note(argv, parser=None):
 				or (word == '--config_file' and ' ' in _spaces_hidden(words[index]) and not words[index].startswith('--config_file='))
 				or not _looks_like_option(words[index], actions)):
 			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values; after --config_file a
-			# word holding a space whatever it starts with, which process_args' first parser takes for the file)
+			# word holding a space, but a -ea=, -ia= or --config_file= word, which process_args' first parser takes for the file)
 			index += 1
 		if len(positionals) >= 2 and not quoted:
 			found.append((index, word, readings, takes_next or readings[-1].nargs != 0))

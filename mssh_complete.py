@@ -3607,10 +3607,11 @@ class Engine(object):
 		value place of an option that needs one is that option's value when mssh's parser takes it (a word that reads as no
 		option: a password, the value of -ea or -ia as takes_passed_on_value says), and then it is skipped; any other is marked
 		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222), except a word read as unsure (-t -$X). A word holding a space
-		right after a bare --config_file is its file for mssh's first parser, whatever it starts with: never marked. On Python 3.6 an
-		unknown word is a command word, not marked, except where mssh refuses it in an option's value place (-t -5, -ea --pass=x) and a
-		password option's name (cut short, or followed by a space: '--pass hunter2'). A "--" word mssh stops at is named up to
-		its first "=" or space, as what follows may be a password ('--pass hunter2' is named --pass).
+		right after a bare --config_file is its file for mssh's first parser (takes_config_file_value: not a -ea=, -ia= or
+		--config_file= word), and is not marked. On Python 3.6 an unknown word is a command word, not marked, except where mssh
+		refuses it in an option's value place (-t -5, -ea --pass=x) and a password option's name (cut short, or followed by a space:
+		'--pass hunter2'). A "--" word mssh stops at is named up to its first "=" or space, as what follows may be a password
+		('--pass hunter2' is named --pass).
 
 		A mark in the remote command says "quote the command" and shows no example of it: an example repeats the command's
 		other words, which may hold a password or a shell expansion.

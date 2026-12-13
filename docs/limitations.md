@@ -439,12 +439,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: `mssh -p SECRET --store_config_file FILE` (or `-ip SECRET`) writes the password to FILE as
   `DEFAULT_PASSWORD` (`DEFAULT_IPMI_PASSWORD`) in plain text, and, on a line with no command and no `-f`, prints the stored
-  config on stderr; `--generate_config_file` prints it too. The printed copy holds every password in the config, typed on
+  config on stderr; `--generate_config_file` prints it on stdout. The printed copy holds every password in the config, typed on
   that line or not (`DEFAULT_PASSWORD`, `DEFAULT_IPMI_PASSWORD`, each IPMI definition's: `mssh --timeout 180
   --store_config_file FILE` prints those of the config it loaded from `~/.multiSSH3.config.json`). When the write fails (a folder that does not exist), the
-  config is printed on stdout, with or without a command or `-f`, and the command then runs. A new FILE is mode 0600,
+  config is printed on stdout, with or without a command or `-f`, and any command then runs. A new FILE is mode 0600,
   except a new system-wide config file, which is 0644: every local user reads it there; an existing file is never made more
-  open. The same in 6.65 (whose README named no exception; 6.66's names these two) and 6.67.
+  open. The same in 6.65, 6.66 and 6.67.
 - Why: storing the options as given, a password included, is what the command is for (README: "store password in config
   file"), and a system-wide config file is written for every user to read. The printed copy is the config as written,
   passwords included, and README says so.
@@ -460,17 +460,21 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   starting with `-` (`mssh web1 -p --config_file=x -q uptime`), mssh stops, exit 2, `-p` expecting an argument, also
   unmarked. `-u --config_file=x web1 ls` takes `web1` as the user. A bare `--config_file` takes a word that holds a space
   as its file, an option word too: `mssh --config_file --password='my SECRET' web1 uptime` prints `Warning: Config file
-  '--password=my SECRET' not found, ignoring it.`, shows the word in the `>` line and records it in `~/.mssh_history`, and sets
-  no password (the same in 6.66; `-p='my SECRET'` and `--ipmi_password='my SECRET'` the same). The warnings before Enter
-  leave that word unmarked (6.66 marked `'-x y'` there as a stop, wrongly: mssh runs the line), and the completion's history
-  tab offers a line 6.66 or 6.67 wrote with `--config_file='<dir>/--pass hunter2'`, the word included: it sees no password
-  inside a `--config_file=` value.
+  '--password=my SECRET' not found, ignoring it.`, shows it in the `>` line and records it in `~/.mssh_history` as
+  `--config_file='<dir>/--password=my SECRET'`, and sets no password (the same in 6.66; `-p='my SECRET'` and
+  `--ipmi_password='my SECRET'` the same). The warnings before Enter no longer mark that word as a stop (6.66 marked `'-x y'`
+  there, wrongly: mssh runs the line), but their other checks still read it as an option, as in 6.66: `mssh --config_file
+  '-u root' -u admin web1 uptime` gets `-u given twice`, and the user it names hides the mark for a host on the unreachable
+  list. The completion's history tab offers a line 6.66 or 6.67 wrote with `--config_file='<dir>/--pass hunter2'`, the word
+  included: it sees no password inside a `--config_file=` value.
 - Why: mssh's first parser takes `--config_file=x` out of the line before the option's own parse, so `-p` takes the next word
   (the same as `-u --config_file=x web1 ls`, where `-u` takes `web1` as the user).
 - Plan: 6.68: a design check. A fix must keep `mssh --store_config_file --config_file=x out.json` writing `out.json` (x
   untouched, existing or not) and `mssh -s --config_file=x src web1` syncing `src` to `web1`: a parse that leaves the line
   whole to mssh's parser (tried for 6.67) read `out.json` as a host and rewrote x, and `src` as a host. It should also cover a
-  bare `--config_file` before an option word holding a space.
+  bare `--config_file` before an option word holding a space, with what the `>` line and the history show of it, and start
+  from one reader deciding what `--config_file` takes: today the first parser and four copies of its reading (the note, the
+  warnings' scan, their option checks and the tests) each decide it.
 - Revisit when: 6.68's design check.
 - Noted: 2026-12-09, from 6.66's final review; 6.67's final review found the whole-line parse changed those two lines, so it
   was left out of 6.67.
@@ -478,8 +482,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### The warnings' text for a whole password name with its value after a space
 - Kind: deferred (6.68)
 - What the operator sees: for a word holding a space that starts with the whole name of a password option (`mssh web1
-  '--password hunter2'`, `mssh web1 echo '--password rotated today'`, the same with `--ipmi_password`), the warnings before
-  Enter say `--password is not an mssh option (mssh stops with an error)`, though `--password` is one: the word holds its
+  '--password hunter2' uptime`, `mssh web1 echo '--password rotated today' x`, the same with `--ipmi_password`), the warnings
+  before Enter say `--password is not an mssh option (mssh stops with an error)`, though `--password` is one: the word holds its
   value after a space. With an `=` after the space (`'--password a=b'`) they say `--password takes no value`. mssh does stop
   at the word, as the marks say (exit 2, `unrecognized arguments: --password`): only the text is off, and it shows no
   password.
