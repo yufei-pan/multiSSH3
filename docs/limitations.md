@@ -452,6 +452,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-09, from 6.66's final review; deferred to 6.67, then 6.68, while the question was open; approved as a known
   limitation by the user, 2026-12-09.
 
+### `--force_truecolor` and `FORCE_TRUECOLOR` never change the colours
+- Kind: deferred (6.69)
+- What the operator sees: on a terminal that does not report truecolour (`TERM=xterm-256color`), `mssh --force_truecolor ...`
+  and a `FORCE_TRUECOLOR` set in a config file leave the output in the colours the terminal reports, 256 there (measured under
+  a pty on 6.67 and 6.68). `-h` shows the capability mssh took (`Terminal color capability: 256`).
+- Why: `get_terminal_color_capability()` keeps its first answer for the whole run, and the first `get_parser()` takes it (the
+  help text names the capability); `main` builds a parser for its note on options after the command before `process_args` reads
+  the option or the config file, and sets `FORCE_TRUECOLOR` from the option after that.
+- Plan: 6.69: no cache across `FORCE_TRUECOLOR`, or clear the cache in `set_global_with_args`.
+- Revisit when: 6.69.
+- Noted: 2026-12-13, from 6.68's final review; the same in 6.67.
+
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
 - What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in
