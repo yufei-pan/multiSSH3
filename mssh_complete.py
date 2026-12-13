@@ -3598,9 +3598,9 @@ class Engine(object):
 		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222, -u --config_file=x), except a word read as unsure (-t -$X).
 		On Python 3.6 an unknown word is a command word, not marked, except where mssh refuses it in an option's value place (-t -5,
 		-ea --pass=x) and a password option's name (cut short, or followed by a space: '--pass hunter2'). A "--" word mssh stops at
-		is named up to its first "=" or space, as what follows may be a password ('--pass hunter2' is named --pass); a whole name of
-		an option that takes a value, followed by a space ('--password hunter2'), is told that the value goes after "=" or as the
-		next word.
+		is named up to its first "=" or space, as what follows may be a password ('--pass hunter2' is named --pass); a password
+		option's whole name followed by a space ('--password hunter2') is told that the value goes after "=" or as the next word
+		(any other option's whole name and a space, '--username root', is a command word).
 
 		A mark in the remote command says "quote the command" and shows no example of it: an example repeats the command's
 		other words, which may hold a password or a shell expansion.
@@ -5136,8 +5136,21 @@ def picker_warnings(engine, request):
 	return [item.message for item in found[:3]]
 
 def _sets_password(words, spec):
-	'''Whether mssh words (options, hosts, commands; no program name) give a password option.'''
-	return any(option is not None and option.dest in PASSWORD_DESTS for _, option in assign_roles(words, spec))
+	'''
+	Whether mssh words (options, hosts, commands; no program name) give a password option, or name a config file
+	(--config_file=DIR/FILE) with a part of its path that would: mssh 6.67 and earlier took '--pass hunter2' after a bare
+	--config_file for the file, and wrote it to the history as the path's last part (a password holding "/" makes two).
+	'''
+	for token, (role, option) in zip(words, assign_roles(words, spec)):
+		if option is None:
+			continue
+		if option.dest in PASSWORD_DESTS:
+			return True
+		if role == ROLE_OPTION and option.dest == 'config_file':
+			parts = (spec.lookup(token.text)[1] or '').split('/')
+			if any(_sets_password([Token(part, part)], spec) for part in parts if part):
+				return True
+	return False
 
 def _history_items(engine, history_lines, name, features):
 	'''

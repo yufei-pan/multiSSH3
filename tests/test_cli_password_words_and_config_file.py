@@ -85,13 +85,13 @@ ROWS = [
 		[("'--password rotated today'", VALUE_AFTER.format('--password') + STOPS)], False, None),
 	(['--config_file', '-x y', H, 'uptime'], (), 'stops', 'unrecognized arguments: -x', [("'-x y'", '-x y is not an mssh option' + STOPS)], False, None),
 	# ... and an option word holding a space is mssh's option, a password option's given with its value too: the file is
-	# ./multiSSH3.config.json, and the password is neither shown nor recorded (6.67 took the word for the file's name)
+	# multiSSH3.config.json, and the password is neither shown nor recorded (6.67 took the word for the file's name)
 	(['--config_file', '--password=my SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
 	(['--config_file', '-p=my SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
 	(['--config_file', '-pmy SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
 	(['--config_file', '--ipmi_password=my SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
 	# in the value place of an option that needs one, --config_file stops mssh, as any option word there does (6.67 took it out
-	# of the line first, and the option took the word after it: the password uptime, the user nohost.invalid)
+	# of the line first, and the option took the word after it: -p the password uptime, -u the user nohost.invalid)
 	([H, '-p', '--config_file=x', 'uptime'], (), 'stops', 'argument -p/--password: expected one argument', [('--config_file=x', '-p needs a value' + STOPS)], False, None),
 	(['-p', '--config_file=x', 'SECRET', H, 'uptime'], ('SECRET',), 'stops', 'argument -p/--password: expected one argument',
 		[('--config_file=x', '-p needs a value' + STOPS)], False, None),
@@ -148,6 +148,26 @@ def test_the_program_and_the_marks(number, tmp_path):
 	where = [name for name, text in (('stdout', result.stdout), ('stderr', err), ('history', recorded)) if any(secret in text for secret in secrets)]
 	assert where == (['stderr', 'history'] if shown else []), err
 	assert _marks(_line(words)) == marks
+
+
+@pytest.mark.parametrize('word, dest', [('--password=my SECRET', 'password'), ('-p=my SECRET', 'password'), ('-pmy SECRET', 'password'),
+	('--ipmi_password=my SECRET', 'ipmi_password')])
+def test_a_password_word_after_a_bare_config_file_is_mssh_s_option(word, dest, tmp_path, monkeypatch, capsys):
+	# the word is the password and the file is the default one (6.67 took the word for the file's name and set no password)
+	monkeypatch.chdir(tmp_path)
+	args = multiSSH3.process_args(['--config_file', word, H, 'uptime'])
+	assert (args.config_file, getattr(args, dest), args.hosts, args.commands) == ('multiSSH3.config.json', 'my SECRET', H, ['uptime'])
+	assert capsys.readouterr().err == "Warning: Config file 'multiSSH3.config.json' not found, ignoring it.\n"
+
+
+@pytest.mark.parametrize('word', ['--password=my SECRET', '-p=my SECRET', '-pmy SECRET'])
+def test_the_password_after_a_bare_config_file_is_hidden_in_the_echo_and_the_history(word, tmp_path):
+	result = subprocess.run([sys.executable, str(MULTISSH3_PY), '--config_file', word, H, 'uptime'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, universal_newlines=True, timeout=60, env=dict(os.environ, HOME=str(tmp_path)), cwd=str(tmp_path), start_new_session=True)
+	echo = [text for text in result.stderr.split('\n') if text.startswith('> ')]
+	assert len(echo) == 1 and '--password=-' in echo[0], result.stderr
+	assert "Warning: Config file 'multiSSH3.config.json' not found, ignoring it." in result.stderr and 'SECRET' not in result.stderr
+	assert '-p=-' in (tmp_path / '.mssh_history').read_text() and 'SECRET' not in (tmp_path / '.mssh_history').read_text()
 
 
 @pytest.mark.parametrize('config_file', [['--config_file=x'], ['--config_file', 'x']])

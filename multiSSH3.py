@@ -50,7 +50,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 version = '6.68'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-09'
+COMMIT_DATE = '2026-12-13'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -8116,7 +8116,7 @@ def _config_file_given(argv, actions):
 	as the file's settings are that parser's defaults. Each word is read by mssh's one reading of a word (_read_word; actions:
 	a parser's _option_string_actions, which no config file changes). Before "--": --config_file=FILE, or a bare
 	--config_file and the word after it where mssh reads that word as a positional (not '--pass hunter2', '-x y'), else
-	./multiSSH3.config.json; the last one counts. The other options read the line without them (-s --config_file=x src web1
+	multiSSH3.config.json; the last one counts. The other options read the line without them (-s --config_file=x src web1
 	syncs src), except an option that needs a value: right after it --config_file stays in the line, and the parser stops
 	there as at any option word (-p --config_file=x: "expected one argument").
 	'''

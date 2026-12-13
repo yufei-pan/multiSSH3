@@ -1387,6 +1387,9 @@ def test_an_option_word_in_the_value_place_of_an_option_needing_a_value_is_marke
 	('mssh -k -q web1 uptime', []),
 	# an option whose value is optional reads the line without --config_file and its file: -k takes web1 (as in 6.67)
 	('mssh -k --config_file=x web1 uptime', []),
+	# a bare --config_file takes the word after it for its file: web1 is the hosts, so -q and -h before the command are mssh's, not marked
+	("mssh --config_file 'lab dir.json' web1 -q uptime", []),
+	('mssh --config_file lab.json web1 -h', []),
 	('mssh web1 uptime -p Ab12 ', ['-p']),
 	# in the remote command the words are marked as before, the value place's too
 	('mssh web1 uptime -p -Ab12 ', ['-p', '-Ab12']),
@@ -1408,13 +1411,13 @@ def test_a_password_or_a_dash_value_mssh_takes_is_not_marked(engine, line, marke
 	("mssh web1 uptime --config_file '-x y' -x ", ['--config_file', "'-x y'", '-x']),
 	('mssh web1 uptime --config_file lab.json -x ', ['--config_file', '-x']),
 ])
-def test_a_word_after_a_bare_config_file_that_is_not_its_file_is_read_as_anywhere(engine, line, marked):
+def test_a_bare_config_file_takes_the_next_word_as_its_file_only_where_mssh_reads_it_as_a_positional(engine, line, marked):
 	assert [word for word, _, _ in warnings(engine, line, probe=False)[0]] == marked
 
 
 @pytest.mark.parametrize('line, marked, message', [
-	# mssh stops at these right after a bare --config_file, as anywhere (6.67 took them for the file's name and ran): marked,
-	# without what follows the name
+	# mssh stops at these right after a bare --config_file, as anywhere (6.67 took them for the file's name: it ran the line, or
+	# printed the version for -V): marked, without what follows the name
 	("mssh --config_file '--pass hunter2' web1 uptime", "'--pass hunter2'", '--pass is not an mssh option'),
 	("mssh --config_file --pass='my SECRET' web1 uptime", "--pass='my SECRET'", '--pass is not an mssh option'),
 	("mssh --config_file '--password rotated today' web1 uptime", "'--password rotated today'",
@@ -1423,7 +1426,8 @@ def test_a_word_after_a_bare_config_file_that_is_not_its_file_is_read_as_anywher
 	("mssh --config_file '--pass x' -V", "'--pass x'", '--pass is not an mssh option'),
 ])
 def test_a_word_mssh_stops_at_right_after_a_bare_config_file_is_marked(engine, line, marked, message):
-	# on every Python: a password option's name followed by a space stops Python 3.6 too, and '-x y' is mssh's -x given a value
+	# on every Python: a password option's name followed by a space stops Python 3.6 too, and '-x y' stops at its -x (a flag: mssh
+	# reads -x and stops at the letters after it)
 	assert warnings(engine, line, probe=False)[0] == [(marked, 'options', message + ' (mssh stops with an error)')]
 
 
@@ -1554,7 +1558,7 @@ def mssh_reads(word, parser):
 	Since 6.64 the reading is in _parse_command_line, not in the parser's own parse, so it is called here.
 
 	Returns:
-		tuple: (the dests of the options argparse took, in order; whether x was an option's value; the
+		tuple: (the dests of the options taken, in order (argparse's, and config_file, which _config_file_given takes); whether x was an option's value; the
 			exit code, None when parsing went through; the word, where it joined the commands (Python 3.6))
 	'''
 	taken = []

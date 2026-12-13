@@ -356,6 +356,24 @@ def test_history_tab_never_offers_passwords():
 	assert not [text for text in texts if 'hunter2' in text or 's3cret' in text]
 
 
+@pytest.mark.parametrize('name, secret', [
+	# mssh 6.66 and 6.67 took the word after a bare --config_file for the file's name and wrote it to the history as the last part
+	# of the path, --config_file='<dir>/--pass hunter2' (a password holding "/" makes two parts)
+	('--pass hunter2', 'hunter2'),
+	('--password=my SECRET', 'SECRET'),
+	('--ipmi_password x s3cret', 's3cret'),
+	('-p hunter2', 'hunter2'),
+	('--pass hun/ter2', 'ter2'),
+])
+def test_history_tab_never_offers_a_config_file_named_like_a_password_word(name, secret):
+	ordinary = ["-su --config_file=/h/x/lab.json", "-su --config_file='/h/x/my lab.json'"]
+	history = [line(NOW - number, options, 'node1', '"uptime"') for number, options in enumerate(["-su --config_file='/h/x/{}'".format(name)] + ordinary)]
+	_, _, offered, _ = mc.picker_items(request('mssh '), engine(history), history, NOW)
+	texts = [item.text for item in offered]
+	assert sorted(texts) == sorted('mssh {} node1 uptime'.format(options) for options in ordinary), texts
+	assert not [text for text in texts if secret in text]
+
+
 def test_options_slot_never_shows_a_configured_password(monkeypatch):
 	monkeypatch.setattr(multiSSH3, 'DEFAULT_PASSWORD', "Hunter2 pa%ss it's")
 	monkeypatch.setattr(multiSSH3, 'DEFAULT_IPMI_PASSWORD', 'Bmc 100% s3cret')
