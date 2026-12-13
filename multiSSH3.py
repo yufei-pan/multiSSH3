@@ -8847,6 +8847,8 @@ def set_global_with_args(args):
 		__returnZero = True
 	DEFAULT_DIFF_DISPLAY_THRESHOLD = args.diff_display_threshold
 	FORCE_TRUECOLOR = args.force_truecolor
+	# ask once now, while TERM is the terminal's own: the answer is kept, and the curses display's fallback changes TERM
+	get_terminal_color_capability()
 	if args.host_file:
 		DEFAULT_HOST_FILE = args.host_file
 
