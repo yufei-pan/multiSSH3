@@ -860,7 +860,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Additional config file path to load options from.
 - Will be loaded last thus overwriting other config file values.
 - Use without value to use `multiSSH3.config.json` in the current working directory.
-- The file is named after `=` (`--config_file=FILE`), or as the next word unless mssh reads that word as an option or stops at it (on Python 3.6 also a word like `-la`, a command word there; [the rules](#remote-commands-with-options)). `--config_file` in an option's value place is an error (`-p --config_file=x` exits 2; `-ea` and `-ia` take it as their value), and an option whose value is optional (`-k`, `-s`, `--store_config_file`) reads the line without `--config_file` and its file (`--store_config_file --config_file=base.json out.json` writes `out.json`).
+- The file is named after `=` (`--config_file=FILE`), or as the next word unless mssh reads that word as an option or stops at it, or on Python 3.6 takes it as a command word ([the rules](#remote-commands-with-options)). `--config_file` in an option's value place is an error, except after `-ea` and `-ia`, which take it as their value (`-p --config_file=x` exits 2), and an option whose value is optional (`-k`, `-s`, `--store_config_file`) reads the line without `--config_file` and its file (`--store_config_file --config_file=base.json out.json` writes `out.json`).
 - It only names a file to read, also with `--generate_config_file`, which still prints to stdout. A `CONFIG_FILE` that does not exist gets `Warning: Config file 'CONFIG_FILE' not found, ignoring it.` and is not created.
 
 ### `--store_config_file [STORE_CONFIG_FILE]` | None
@@ -914,7 +914,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Note: This uses custom N-body diff algorithm. Uses some memory.
 
 ### `--force_truecolor` | _`FORCE_TRUECOLOR`_
-- Force enable truecolor support in curses display.
+- Print the results' colours as 24-bit colours, whatever the terminal reports. The curses display's colours do not change; `TERM=dumb` keeps no colour, `TERM=linux` 8 colours, and output that is no terminal has none.
 - Useful when your terminal supports truecolor but is not detected correctly.
 
 ### `--add_control_master_config` | False
@@ -1404,9 +1404,10 @@ __DEBUG_MODE = False
 The glue is unchanged: nothing to install again. mssh now reads `--config_file` and the word after it as it reads every other word. What you may notice:
 
 - Changed: `--config_file` in the value place of an option that needs one stops mssh with exit 2, as any option word there does: `mssh web1 -p --config_file=x uptime` and `mssh -u --config_file=x admin web1 ls` give `expected one argument`, where 6.67 took `uptime` as the password and `admin` as the user. Put the option's value right after it (`-u admin --config_file=x`), or `--config_file` elsewhere on the line.
-- Fix: a bare `--config_file` takes the next word for its file by the rule under `--config_file` above. `mssh --config_file --password='my SECRET' web1 uptime` sets the password and reads `multiSSH3.config.json` when it is there, where 6.67 took the word for the file's name, showed it in its "not found" warning and the `>` line, wrote it to `~/.mssh_history` and set no password. `--config_file '--pass hunter2'` and `--config_file '-x y'` stop (exit 2); `--config_file='-x y'` still names such a file. Lines 6.67 and earlier wrote to `~/.mssh_history` with `--config_file='<dir>/--pass hunter2'` keep that word until you remove them; the Ctrl-R history tab no longer offers them, but completing `--config_file=<dir>/` still can ([limitations](docs/limitations.md#completing-a---config_file-value-offers-a-password-word-that-an-old-line-holds)).
+- Fix: a bare `--config_file` takes the next word for its file by the rule under `--config_file` above. `mssh --config_file --password='my SECRET' web1 uptime` sets the password and reads `multiSSH3.config.json` when it is there, where 6.67 took the word for the file's name, showed it in its "not found" warning and the `>` line, wrote it to `~/.mssh_history` and set no password. `--config_file '--pass hunter2'` and `--config_file '-x y'` stop (exit 2); `--config_file='-x y'` still names such a file.
 - The warnings before Enter (mssh_complete 0.33) mark those lines (`-p needs a value (mssh stops with an error)` on `--config_file=x`), and `'--password hunter2'` gets `--password takes its value after = or as the next word (mssh stops with an error)`, where 0.32 said `--password is not an mssh option`.
-- Fix: `--force_truecolor`, and `FORCE_TRUECOLOR` in the file `--config_file` names, give 24-bit colours in a terminal that reports 256 colours; 6.67 and earlier kept the terminal's own (a `FORCE_TRUECOLOR` in a default config file worked).
+- Fix: `--force_truecolor`, and `FORCE_TRUECOLOR` in the file `--config_file` names, make the printed results' colours 24-bit on every terminal but `TERM=dumb` and `TERM=linux`; 6.67 and earlier kept the terminal's own for these two (a `FORCE_TRUECOLOR` in a default config file worked).
+- Known: a `--config_file` value shaped like a password option is a file name to mssh, after `=` (`--config_file='--pass hunter2'`) or with a path before it (`--config_file 'x/--pass hunter2'`): mssh shows it in its "not found" warning and the `>` line and writes it to `~/.mssh_history`, as 6.67 did, and lines 6.43 to 6.67 wrote keep it until you remove them. The Ctrl-R history tab keeps back such a line when a part of its path holding a space reads as a password option, and completing `--config_file=<dir>/` can offer the value. Deferred to 6.69 ([limitations](docs/limitations.md#a-password-shaped---config_file-value-is-shown-and-recorded-as-a-file-name-and-offered-back)).
 
 ## Upgrading to 6.67 from 6.66
 
