@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.32'
+version = '0.33'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -196,16 +196,6 @@ def takes_passed_on_value(dest, text, spec):
 		return True
 	option = spec.lookup(text)[0]
 	return option is None or option.dest not in PASSWORD_DESTS
-
-def takes_config_file_value(text, spec):
-	'''
-	Whether --config_file, bare, takes text, the word after it, for its file as mssh's first parser (process_args) reads it: any
-	word holding a space ('--pass hunter2', '-x y'), except "--config_file=a b", which is that option again, and a value given to
-	-ea or -ia with "=" (-ea=-p 2222): its spaces are hidden from that parser (_spaces_hidden).
-	'''
-	name, sign, _ = text.partition('=')
-	option = spec.by_string.get(name) if sign else None
-	return ' ' in text and (option is None or option.dest not in PASSED_ON_DESTS and option.dest != 'config_file')
 # options naming files mssh reads its hosts and env aliases from, at Enter
 LOOKUP_DESTS = frozenset(('env_file', 'env_files', 'host_file', 'config_file'))
 PATH_DESTS = frozenset(('file', 'file_sync', 'env_file', 'env_files', 'config_file', 'store_config_file', 'host_file', 'history_file'))
@@ -406,8 +396,7 @@ def _negative_number(text):
 
 def read_option_word(text, spec):
 	'''
-	How mssh's argument parsing reads one word (its _read_word, the same on every Python), after
-	process_args has read --config_file with a parser of its own.
+	How mssh's argument parsing reads one word (its _read_word, the same on every Python).
 
 	A word names an option in full, as "name=value", or as a short option with its value attached
 	("-uroot", "-qu=root") or followed by more short flags ("-aux" is -a -u x); mssh takes no
@@ -3606,12 +3595,12 @@ class Engine(object):
 		The scan ends at a word that prints mssh's help or version, as mssh does: no word after it is marked. A word in the
 		value place of an option that needs one is that option's value when mssh's parser takes it (a word that reads as no
 		option: a password, the value of -ea or -ia as takes_passed_on_value says), and then it is skipped; any other is marked
-		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222), except a word read as unsure (-t -$X). A word holding a space
-		right after a bare --config_file is its file for mssh's first parser (takes_config_file_value: not a -ea=, -ia= or
-		--config_file= word), and is not marked. On Python 3.6 an unknown word is a command word, not marked, except where mssh
-		refuses it in an option's value place (-t -5, -ea --pass=x) and a password option's name (cut short, or followed by a space:
-		'--pass hunter2'). A "--" word mssh stops at is named up to its first "=" or space, as what follows may be a password
-		('--pass hunter2' is named --pass).
+		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222, -u --config_file=x), except a word read as unsure (-t -$X).
+		On Python 3.6 an unknown word is a command word, not marked, except where mssh refuses it in an option's value place (-t -5,
+		-ea --pass=x) and a password option's name (cut short, or followed by a space: '--pass hunter2'). A "--" word mssh stops at
+		is named up to its first "=" or space, as what follows may be a password ('--pass hunter2' is named --pass); a whole name of
+		an option that takes a value, followed by a space ('--password hunter2'), is told that the value goes after "=" or as the
+		next word.
 
 		A mark in the remote command says "quote the command" and shows no example of it: an example repeats the command's
 		other words, which may hold a password or a shell expansion.
@@ -3634,11 +3623,6 @@ class Engine(object):
 				continue
 			if token.text == '--':
 				break
-			if value_of is not None and value_of[0].dest == 'config_file' and takes_config_file_value(token.text, self.spec):
-				# the file's name for mssh's first parser, which takes it out of the line before the rest is read: no mark, as
-				# for any word after --config_file ('--pass hunter2' and '-x y' too: mssh warns the file is not found and runs)
-				pending = None
-				continue
 			verdict, readings = reading(token)
 			if value_of is not None and value_of[0].dest in PASSWORD_DESTS and verdict in ('positional', 'unsure'):
 				# its password (assign_roles). A word mssh's parser reads as an option is no password: mssh's error is that the
@@ -3658,10 +3642,7 @@ class Engine(object):
 			needs = value_of is not None and value_of[0].nargs in ('1', '+')
 			# a word in the value place is one mssh refused whatever it reads as: argparse takes a word for the value only when it
 			# reads as no option (a word that is positional here, the passwords and the values of -ea and -ia taken above)
-			# (except --config_file, which mssh's first parser takes out of the line before the option's own parse: mssh runs
-			# -u --config_file=x web1 ls with the user web1)
-			why = value_of[1] if needs and (verdict in ('unknown', 'error') or (verdict == 'options'
-				and not any(option.dest == 'config_file' for option, _, _ in readings))) else None
+			why = value_of[1] if needs and verdict in ('unknown', 'error', 'options') else None
 			quiet = passed_on   # the value of -ea or -ia: while it is typed, it may still become ssh's or ipmitool's word
 			if verdict == 'options':
 				option, attached, _ = readings[-1]
@@ -3713,6 +3694,9 @@ class Engine(object):
 					message = '{} is an mssh option here'.format(subject)
 				else:
 					message = "{} is mssh's {} here".format(subject, names[0] if len(names) == 1 else '{} and {}'.format(', '.join(names[:-1]), names[-1]))
+			elif text[len(name):len(name) + 1] == ' ' and name in self.spec.by_string and self.spec.by_string[name].nargs != '0':
+				# an option's whole name with its value after a space in the same word ('--password hunter2', '--password a=b')
+				message = '{} takes its value after = or as the next word (mssh stops with an error)'.format(name)
 			elif sign and read_option_word(name, self.spec)[0] == 'options':
 				# a flag of mssh's given a value ("-q=uroot", "--json=x", "-qj=x"): the name is mssh's
 				message = '{} takes no value (mssh stops with an error)'.format(name)

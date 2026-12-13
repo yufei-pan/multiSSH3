@@ -48,7 +48,7 @@ ABBREVIATIONS = [
 	('--ipmi_p', 'ipmi_password'),
 	('--time', 'timeout'),
 	('--conf', 'config_file'),
-	('--c', 'config_file'),  # only the --config_file pre-parser read this one
+	('--c', 'config_file'),  # read as --config_file up to 6.30, by a first parser that knew only that option
 ]
 
 
@@ -581,16 +581,18 @@ def test_the_word_after_ea_alone_keeps_its_rule(argv, capsys):
 
 @pytest.mark.parametrize('words', [['-ea', '-p 2222'], ['-ea=-p 2222']])
 def test_ea_after_a_config_file_given_no_name(words, capsys):
-	# the --config_file pre-parser knows no other option: it took "-ea=-p 2222" for its file
+	# "-ea=-p 2222" is -ea's, not the file's: a bare --config_file takes only a word mssh reads as a positional (a first parser
+	# that knew only --config_file once took it for its file)
 	args = multiSSH3.process_args(['--config_file'] + words + ['web1', 'uptime'])
 	assert (args.config_file, args.extraargs, args.hosts, args.commands) == ('multiSSH3.config.json', '-p 2222', 'web1', ['uptime'])
 
 
 @pytest.mark.parametrize('argv, read', [
-	# --config_file is taken out of the line before mssh's parser reads it, so an option that takes an optional value takes the
-	# word after the file: a change to how -p --config_file=x reads (docs/limitations.md) must keep these
+	# an option whose value is optional reads the line without --config_file and its file (_config_file_given), so it takes the
+	# word after the file, as in 6.67: 6.68's change to -p --config_file=x keeps these
 	(['--store_config_file', '--config_file=x', 'out.json'], {'store_config_file': 'out.json', 'commands': []}),
 	(['-s', '--config_file=x', 'src', 'web1'], {'file': ['src'], 'file_sync': True, 'hosts': 'web1', 'commands': []}),
+	(['-k', '--config_file=x', 'web1', 'uptime'], {'identity_file': 'web1', 'hosts': 'uptime', 'commands': []}),
 ])
 def test_an_optional_value_before_config_file_takes_the_word_after_it(argv, read, capsys, tmp_path, monkeypatch):
 	# a folder with no file named x: the warning is that x is not found
@@ -885,8 +887,8 @@ def test_other_words_that_start_none_of_mssh_s_options_run_on_python_3_6(words, 
 		assert history.exists()
 
 
-# the --config_file pre-parser reads the word after it as mssh's parser does: one starting with '-' and a digit is no file
-# name (6.63 took '-11', '-5' and '-1.5' for one on every Python, and '-5x' from Python 3.14)
+# a bare --config_file takes the word after it only where mssh reads that word as a positional: one starting with '-' and a
+# digit is no file name (6.63 took '-11', '-5' and '-1.5' for one on every Python, and '-5x' from Python 3.14)
 def test_config_file_given_no_name_before_a_word_starting_with_a_digit(capsys):
 	args = multiSSH3.process_args(['--config_file', '-11', 'web1', 'ls'])
 	assert (args.config_file, args.oneonone, args.hosts, args.commands) == ('multiSSH3.config.json', True, 'web1', ['ls'])

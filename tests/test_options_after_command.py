@@ -37,15 +37,18 @@ def note(argv):
 	(['web1', 'id', '-uroot'],
 		"Note: mssh read -u after the remote command's first word as its own option (--username). If it was meant for the "
 		"remote command, quote the command."),
-	# a word holding a space right after a bare --config_file is its file (process_args' first parser takes it whatever it starts
-	# with), so the options after it are read
+	# a bare --config_file takes the word after it for its file only where mssh reads that word as a positional: a word mssh stops
+	# at is no file, mssh stops there, and the options after it are not read (6.67 took it for the file and read -x)
 	(['web1', 'uptime', '--config_file', '--pass hunter2', '-x'],
-		"Note: mssh read --config_file, -x after the remote command's first word as its own options (--config_file, "
-		"--skip_unreachable). If they were meant for the remote command, quote the command."),
+		"Note: mssh read --config_file after the remote command's first word as its own option (--config_file). If it was meant "
+		"for the remote command, quote the command."),
 	(['web1', 'uptime', '--config_file', '-x y', '-x'],
+		"Note: mssh read --config_file after the remote command's first word as its own option (--config_file). If it was meant "
+		"for the remote command, quote the command."),
+	(['web1', 'uptime', '--config_file', 'lab.json', '-x'],
 		"Note: mssh read --config_file, -x after the remote command's first word as its own options (--config_file, "
 		"--skip_unreachable). If they were meant for the remote command, quote the command."),
-	# not a file: a value given to -ea with "=" (its spaces are hidden from that parser), and --config_file=a b
+	# not a file: an option word of mssh's, a value given to -ea with "=" or --config_file=a b
 	(['web1', 'uptime', '--config_file', '-ea=-p 2222'],
 		"Note: mssh read --config_file, -ea after the remote command's first word as its own options (--config_file, "
 		"--extraargs). If they were meant for the remote command, quote the command."),

@@ -1365,6 +1365,10 @@ def test_a_stop_word_before_a_help_word_or_after_an_option_needing_a_value_is_ma
 	('mssh -f -q web1 /tmp/', '-q', '-f'),
 	('mssh -u -pSECRET web1 ls', '-pSECRET', '-u'),
 	('mssh -u --password=SECRET web1 ls', '--password=SECRET', '-u'),
+	# --config_file too, which mssh reads where it stands since 6.68 (6.67 took it out of the line first, and -u took web1)
+	('mssh -u --config_file=x web1 uptime', '--config_file=x', '-u'),
+	('mssh -p --config_file=x web1 uptime', '--config_file=x', '-p'),
+	('mssh -t --config_file x web1 uptime', '--config_file', '-t'),
 ])
 def test_an_option_word_in_the_value_place_of_an_option_needing_a_value_is_marked(engine, line, marked, option):
 	# on every Python: Python 3.6 stops there too (0.30 skipped a word that starts none of mssh's options there, -Ab12)
@@ -1381,16 +1385,8 @@ def test_an_option_word_in_the_value_place_of_an_option_needing_a_value_is_marke
 	('mssh -u - web1 uptime', []),
 	("mssh -u '-o x' web1 uptime", []),
 	('mssh -k -q web1 uptime', []),
-	# mssh's first parser takes --config_file (and its file) out of the line, so the option before it takes the next word
-	('mssh -u --config_file=x web1 uptime', []),
-	('mssh -p --config_file=x web1 uptime', []),
-	# a word holding a space right after a bare --config_file is the file's name to that parser, whatever it starts with: mssh warns
-	# that the file is not found and runs
-	("mssh --config_file '--pass hunter2' web1 uptime", []),
-	("mssh --config_file '--password rotated today' web1 uptime", []),
-	("mssh --config_file --pass='my SECRET' web1 uptime", []),
-	("mssh --config_file '-x y' web1 uptime", []),
-	("mssh --config_file '--pass x' -V", []),
+	# an option whose value is optional reads the line without --config_file and its file: -k takes web1 (as in 6.67)
+	('mssh -k --config_file=x web1 uptime', []),
 	('mssh web1 uptime -p Ab12 ', ['-p']),
 	# in the remote command the words are marked as before, the value place's too
 	('mssh web1 uptime -p -Ab12 ', ['-p', '-Ab12']),
@@ -1403,17 +1399,48 @@ def test_a_password_or_a_dash_value_mssh_takes_is_not_marked(engine, line, marke
 
 
 @pytest.mark.parametrize('line, marked', [
-	# what mssh's first parser does not take for the file after a bare --config_file: a word holding a space as -ea's or -ia's
-	# value (its spaces are hidden from that parser), "--config_file=a b" (that option again), and a word holding no space
+	# a bare --config_file takes the word after it for its file only where mssh reads that word as a positional: an option word
+	# ("-ea=-p 2222", "--config_file=a b") is mssh's option, and a word mssh stops at is marked where it stands
 	("mssh web1 uptime --config_file '-ea=-p 2222' ", ['--config_file', "'-ea=-p 2222'"]),
 	("mssh web1 uptime --config_file '--config_file=a b' ", ['--config_file', "'--config_file=a b'"]),
 	('mssh web1 uptime --config_file --pass ', ['--config_file', '--pass']),
-	# and the words after the file are read as before
-	("mssh web1 uptime --config_file '--pass hunter2' -x ", ['--config_file', '-x']),
-	("mssh web1 uptime --config_file '-x y' -x ", ['--config_file', '-x']),
+	("mssh web1 uptime --config_file '--pass hunter2' -x ", ['--config_file', "'--pass hunter2'", '-x']),
+	("mssh web1 uptime --config_file '-x y' -x ", ['--config_file', "'-x y'", '-x']),
+	('mssh web1 uptime --config_file lab.json -x ', ['--config_file', '-x']),
 ])
-def test_a_word_after_a_bare_config_file_that_is_not_its_file_is_read_as_before(engine, line, marked):
+def test_a_word_after_a_bare_config_file_that_is_not_its_file_is_read_as_anywhere(engine, line, marked):
 	assert [word for word, _, _ in warnings(engine, line, probe=False)[0]] == marked
+
+
+@pytest.mark.parametrize('line, marked, message', [
+	# mssh stops at these right after a bare --config_file, as anywhere (6.67 took them for the file's name and ran): marked,
+	# without what follows the name
+	("mssh --config_file '--pass hunter2' web1 uptime", "'--pass hunter2'", '--pass is not an mssh option'),
+	("mssh --config_file --pass='my SECRET' web1 uptime", "--pass='my SECRET'", '--pass is not an mssh option'),
+	("mssh --config_file '--password rotated today' web1 uptime", "'--password rotated today'",
+		'--password takes its value after = or as the next word'),
+	("mssh --config_file '-x y' web1 uptime", "'-x y'", '-x y is not an mssh option'),
+	("mssh --config_file '--pass x' -V", "'--pass x'", '--pass is not an mssh option'),
+])
+def test_a_word_mssh_stops_at_right_after_a_bare_config_file_is_marked(engine, line, marked, message):
+	# on every Python: a password option's name followed by a space stops Python 3.6 too, and '-x y' is mssh's -x given a value
+	assert warnings(engine, line, probe=False)[0] == [(marked, 'options', message + ' (mssh stops with an error)')]
+
+
+@pytest.mark.parametrize('line, marked, name, kind', [
+	# the whole name of an option that takes a value, with the value after a space in the same word: mssh stops there
+	("mssh web1 '--password hunter2' uptime", "'--password hunter2'", '--password', 'options'),
+	("mssh web1 '--password a=b' uptime", "'--password a=b'", '--password', 'options'),
+	("mssh web1 '--ipmi_password x' uptime", "'--ipmi_password x'", '--ipmi_password', 'options'),
+	("mssh web1 echo '--password rotated today' x", "'--password rotated today'", '--password', 'command'),
+])
+def test_a_whole_option_name_with_its_value_after_a_space_says_where_the_value_goes(engine, line, marked, name, kind):
+	# 0.32 said "--password is not an mssh option", or "--password takes no value" for '--password a=b'; the text shows no value
+	found = warnings(engine, line, probe=False)[0]
+	assert found == [(marked, kind, name + ' takes its value after = or as the next word (mssh stops with an error)'
+		+ (' — quote the command' if kind == 'command' else ''))]
+	# a name cut short is no option of mssh's: its mark is as before
+	assert warnings(engine, "mssh web1 '--pass hunter2' uptime", probe=False)[0] == [("'--pass hunter2'", 'options', '--pass is not an mssh option (mssh stops with an error)')]
 
 
 @pytest.mark.parametrize('line', [
@@ -1520,11 +1547,11 @@ ORACLE_WORDS = ['-' + letter for letter in string.ascii_letters + string.digits]
 
 def mssh_reads(word, parser):
 	'''
-	What mssh's own parsing makes of `web1 cmd WORD x`: process_args reads --config_file first with a
-	parser of its own, then _parse_command_line reads each word and parses the rest intermixed
-	(parse_known_args on Python 3.6, where the words left over join the commands). Values are not
-	converted and exclusive options are allowed, so only how words are read decides. Since 6.64 the
-	reading is in _parse_command_line, not in the parser's own parse, so it is called here.
+	What mssh's own parsing makes of `web1 cmd WORD x`: process_args takes --config_file and its file
+	out of the line first (_config_file_given), then _parse_command_line reads each word and parses
+	the rest intermixed (parse_known_args on Python 3.6, where the words left over join the commands).
+	Values are not converted and exclusive options are allowed, so only how words are read decides.
+	Since 6.64 the reading is in _parse_command_line, not in the parser's own parse, so it is called here.
 
 	Returns:
 		tuple: (the dests of the options argparse took, in order; whether x was an option's value; the
@@ -1546,12 +1573,12 @@ def mssh_reads(word, parser):
 		return parser
 
 	recording(parser)
-	first = type(parser)(add_help=False)
-	first.add_argument('--config_file', type=str, nargs='?', const='multiSSH3.config.json', default=None)
-	recording(first)
 	try:
 		with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-			_, rest = first.parse_known_args(['web1', 'cmd', word, 'x'])
+			given, rest = multiSSH3._config_file_given(['web1', 'cmd', word, 'x'], parser._option_string_actions)
+			if given is not None:
+				# the option it took, before the parse takes the rest
+				taken.append('config_file')
 			namespace = multiSSH3._parse_command_line(parser, rest)
 	except SystemExit as e:
 		return taken, None, e.code, []
@@ -1597,25 +1624,6 @@ def disagreements(parser_factory):
 
 def test_words_are_read_as_mssh_reads_them():
 	assert disagreements(multiSSH3.get_parser) == []
-
-
-def test_the_word_after_a_bare_config_file_is_its_file_where_mssh_s_first_parser_takes_it():
-	# one rule in two copies: process_args' first parser (rebuilt here as it builds it) and the engine's takes_config_file_value, on
-	# every word of the oracle list that holds a space, and the words beside them that the first parser reads as an option or
-	# not (a value given to -ea or -ia with "=", whose spaces it does not see; --config_file=a b)
-	first = multiSSH3._MsshArgumentParser(add_help=False)
-	first.add_argument('--config_file', type=str, nargs='?', const='multiSSH3.config.json', default=None)
-	first._has_negative_number_optionals.append('-11')
-	words = [word for word in ORACLE_WORDS if ' ' in word] + ['--config_file=a b', '-ea=-p 2222', '--extraargs=-p 2222', '-ia=-I lanplus',
-		'--ipmi_args=-I lanplus', '-u=a b', '-uroot me', '--username=a b', '--pass\tx y', 'a b', '/tmp/my dir/x.json']
-	differ = []
-	for word in words:
-		hidden = multiSSH3._spaces_hidden(word)
-		with contextlib.redirect_stderr(io.StringIO()):
-			namespace, _ = first.parse_known_args(['--config_file', hidden])
-		if mc.takes_config_file_value(word, SPEC) != (namespace.config_file == hidden):
-			differ.append(word)
-	assert differ == []
 
 
 @pytest.mark.parametrize('word, message', [
