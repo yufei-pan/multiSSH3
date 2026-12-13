@@ -1599,6 +1599,25 @@ def test_words_are_read_as_mssh_reads_them():
 	assert disagreements(multiSSH3.get_parser) == []
 
 
+def test_the_word_after_a_bare_config_file_is_its_file_where_mssh_s_first_parser_takes_it():
+	# one rule in two copies: process_args' first parser (rebuilt here as it builds it) and the engine's takes_config_file_value, on
+	# every word of the oracle list that holds a space, and the words beside them that the first parser reads as an option or
+	# not (a value given to -ea or -ia with "=", whose spaces it does not see; --config_file=a b)
+	first = multiSSH3._MsshArgumentParser(add_help=False)
+	first.add_argument('--config_file', type=str, nargs='?', const='multiSSH3.config.json', default=None)
+	first._has_negative_number_optionals.append('-11')
+	words = [word for word in ORACLE_WORDS if ' ' in word] + ['--config_file=a b', '-ea=-p 2222', '--extraargs=-p 2222', '-ia=-I lanplus',
+		'--ipmi_args=-I lanplus', '-u=a b', '-uroot me', '--username=a b', '--pass\tx y', 'a b', '/tmp/my dir/x.json']
+	differ = []
+	for word in words:
+		hidden = multiSSH3._spaces_hidden(word)
+		with contextlib.redirect_stderr(io.StringIO()):
+			namespace, _ = first.parse_known_args(['--config_file', hidden])
+		if mc.takes_config_file_value(word, SPEC) != (namespace.config_file == hidden):
+			differ.append(word)
+	assert differ == []
+
+
 @pytest.mark.parametrize('word, message', [
 	# a flag of mssh's given a value: the name is mssh's, and it takes none
 	('-q=j', '-q takes no value'),
