@@ -30,6 +30,13 @@ SPELLINGS = [
 	('-qp' + SECRET, SECRET),
 	('-ip' + SECRET, SECRET),
 	('--passw -Tr0ub4dor', '-Tr0ub4dor'),
+	# quoted together with the password after a space: words mssh 6.66 and earlier ran, and the history keeps (the name ends at the
+	# first space, as mssh's _names_password cuts it)
+	("'--pass " + SECRET + "'", SECRET),
+	("'--p " + SECRET + "'", SECRET),
+	("'--password " + SECRET + "'", SECRET),
+	("'--ipmi_p " + SECRET + "'", SECRET),
+	("'--ipmi_password " + SECRET + "'", SECRET),
 ]
 # lines as the shell's history keeps them, not as mssh's own history does (it writes the value of -ea or -ia after "="): the word
 # after -ea or -ia that is mssh's password option, which mssh stops at (6.64 stopped at the full name, --password, and took the
@@ -113,7 +120,7 @@ def test_mssh_and_the_completion_read_the_same_words_as_password_names():
 	assert {word[:mc._name_end(word)] for word in stops} == {name[:end] for name, start in (('--password', 3), ('--ipmi_password', 8))
 		for end in range(start, len(name) + 1)}
 	assert [word for word in stops if mc.read_option_word(word, SPEC)[0] != 'unknown'] == []
-	# a tab ends no name ('--pass\tx y' is a command word on every Python, as in 6.66; -ea $'--pass\tx' is -ea's value)
+	# a tab ends no name ('--pass\tx y' is read as a positional on every Python, as in 6.66; -ea $'--pass\tx' is -ea's value)
 	tabbed = [word for word in words if word.startswith('--') and '\t' in word]
 	assert tabbed and [word for word in tabbed if multiSSH3._read_word(word, actions)[0] != 'positional'] == []
 

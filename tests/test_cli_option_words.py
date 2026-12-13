@@ -592,7 +592,9 @@ def test_ea_after_a_config_file_given_no_name(words, capsys):
 	(['--store_config_file', '--config_file=x', 'out.json'], {'store_config_file': 'out.json', 'commands': []}),
 	(['-s', '--config_file=x', 'src', 'web1'], {'file': ['src'], 'file_sync': True, 'hosts': 'web1', 'commands': []}),
 ])
-def test_an_optional_value_before_config_file_takes_the_word_after_it(argv, read, capsys):
+def test_an_optional_value_before_config_file_takes_the_word_after_it(argv, read, capsys, tmp_path, monkeypatch):
+	# a folder with no file named x: the warning is that x is not found
+	monkeypatch.chdir(tmp_path)
 	args = multiSSH3.process_args(argv)
 	assert {name: getattr(args, name) for name in read} == read
 	assert "Config file 'x' not found" in capsys.readouterr().err
