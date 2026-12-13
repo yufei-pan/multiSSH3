@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.31'
+version = '0.32'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -196,6 +196,16 @@ def takes_passed_on_value(dest, text, spec):
 		return True
 	option = spec.lookup(text)[0]
 	return option is None or option.dest not in PASSWORD_DESTS
+
+def takes_config_file_value(text, spec):
+	'''
+	Whether --config_file, bare, takes text, the word after it, for its file as mssh's first parser (process_args) reads it: any
+	word holding a space ('--pass hunter2', '-x y'), except "--config_file=a b", which is that option again, and a value given to
+	-ea or -ia with "=" (-ea=-p 2222): its spaces are hidden from that parser (_spaces_hidden).
+	'''
+	name, sign, _ = text.partition('=')
+	option = spec.by_string.get(name) if sign else None
+	return ' ' in text and (option is None or option.dest not in PASSED_ON_DESTS and option.dest != 'config_file')
 # options naming files mssh reads its hosts and env aliases from, at Enter
 LOOKUP_DESTS = frozenset(('env_file', 'env_files', 'host_file', 'config_file'))
 PATH_DESTS = frozenset(('file', 'file_sync', 'env_file', 'env_files', 'config_file', 'store_config_file', 'host_file', 'history_file'))
@@ -295,12 +305,16 @@ class ParserSpec(object):
 	def _password_spelling(self, text):
 		'''
 		(password option, the value attached to it or None) for a word that is no option name but
-		gives a password, else None; only so the password is never offered or shown. mssh up to 6.31
+		gives a password, else None; the engine neither offers nor shows that password. mssh up to 6.31
 		took any unique abbreviation ("--pass x", "--ipmi_passw=x"), and the shell's history keeps
 		those lines; short flags written together may end in -p ("-qp x", "-qpx"); and "-ipx" is -ip
-		with its value (argparse reads -i px, an error).
+		with its value (argparse reads -i px, an error). A "--" name ends at the word's first "=" or
+		space, as mssh's _names_password cuts it: in a word quoted together ('--pass hunter2') what
+		follows the space is the value. Not covered: words mssh 6.66 and earlier wrote to its own
+		history as a host or command word; the completion offers them as they stand.
 		'''
-		name, sep, value = text.partition('=')
+		end = _name_end(text) if text.startswith('--') else len(text)
+		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
 		if name.startswith('--'):
 			found = [string for string in self.by_string if string.startswith(name)] if len(name) > 2 else []
 			if len(found) == 1 and self.by_string[found[0]].dest in PASSWORD_DESTS:
@@ -376,6 +390,10 @@ def _flag_values(fields):
 			values[name] = value == '1'
 	return values
 
+def _name_end(text):
+	'''Where the name in a word ends: at its first "=" or space (mssh's _names_password; a tab does not end it).'''
+	return min(index for index in (text.find('='), text.find(' '), len(text)) if index >= 0)
+
 def _negative_number(text):
 	'''Whether argparse takes a word for a negative number: -5, -1.5 (from Python 3.14: any -<digit> or -.<digit> start).'''
 	if text[:1] != '-':
@@ -393,14 +411,16 @@ def read_option_word(text, spec):
 
 	A word names an option in full, as "name=value", or as a short option with its value attached
 	("-uroot", "-qu=root") or followed by more short flags ("-aux" is -a -u x); mssh takes no
-	abbreviations, and stops at a word that also starts a longer name ("-pr": -p r, or -pre).
+	abbreviations, and stops at a word that also starts a longer name ("-pr": -p r, or -pre). A word
+	holding a space that names no option is a positional ('-l y'), unless it starts with a name of
+	mssh's password options ('--pass hunter2': ParserSpec._password_spelling), where mssh stops.
 
 	Returns:
 		tuple: (verdict, readings). verdict: 'positional'; 'options' (readings: (OptionSpec, the value
 			attached or None, where the option's name ends in the word) in order); 'unknown' (no such
 			option: mssh stops with an error; on Python 3.6 it passes the word on to the commands, except in an
 			option's value place and a password option's name cut short, ParserSpec._password_spelling, where it
-			stops there too);
+			stops there too; a word holding a space that starts with such a name stops on every Python);
 			'error' (mssh stops with an error: a word that also starts a longer name, a flag given a
 			value, short flags up to a letter that names no option)
 	'''
@@ -431,7 +451,7 @@ def read_option_word(text, spec):
 		return _read_attached(spec, longer[0], value, len(name), bool(sep))
 	if _negative_number(text) and not any(_negative_number(string) for string in strings):
 		return 'positional', []
-	if ' ' in text:
+	if ' ' in text and spec._password_spelling(text) is None:
 		return 'positional', []
 	return 'unknown', []
 
@@ -3586,9 +3606,12 @@ class Engine(object):
 		The scan ends at a word that prints mssh's help or version, as mssh does: no word after it is marked. A word in the
 		value place of an option that needs one is that option's value when mssh's parser takes it (a word that reads as no
 		option: a password, the value of -ea or -ia as takes_passed_on_value says), and then it is skipped; any other is marked
-		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222), except a word read as unsure (-t -$X). On Python 3.6 an
-		unknown word is a command word, not marked, except where mssh refuses it in an option's value place (-t -5, -ea --pass=x) and a
-		password option's name cut short with no space.
+		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222), except a word read as unsure (-t -$X). A word holding a space
+		right after a bare --config_file is its file for mssh's first parser (takes_config_file_value: not a -ea=, -ia= or
+		--config_file= word), and is not marked. On Python 3.6 an unknown word is a command word, not marked, except where mssh
+		refuses it in an option's value place (-t -5, -ea --pass=x) and a password option's name (cut short, or followed by a space:
+		'--pass hunter2'). A "--" word mssh stops at is named up to its first "=" or space, as what follows may be a password
+		('--pass hunter2' is named --pass).
 
 		A mark in the remote command says "quote the command" and shows no example of it: an example repeats the command's
 		other words, which may hold a password or a shell expansion.
@@ -3611,6 +3634,11 @@ class Engine(object):
 				continue
 			if token.text == '--':
 				break
+			if value_of is not None and value_of[0].dest == 'config_file' and takes_config_file_value(token.text, self.spec):
+				# the file's name for mssh's first parser, which takes it out of the line before the rest is read: no mark, as
+				# for any word after --config_file ('--pass hunter2' and '-x y' too: mssh warns the file is not found and runs)
+				pending = None
+				continue
 			verdict, readings = reading(token)
 			if value_of is not None and value_of[0].dest in PASSWORD_DESTS and verdict in ('positional', 'unsure'):
 				# its password (assign_roles). A word mssh's parser reads as an option is no password: mssh's error is that the
@@ -3656,10 +3684,13 @@ class Engine(object):
 			if verdict == 'unsure' or (verdict == 'unknown' and sys.version_info < (3, 7) and why is None
 					and self.spec._password_spelling(token.text) is None):
 				# on Python 3.6 a word that starts none of mssh's options is a command word, except in an option's value place
-				# and a password option's name cut short ('--pass'), where mssh stops
+				# and a password option's name ('--pass', '--pass hunter2'), where mssh stops
 				continue
 			text = token.text
 			name, sign, _ = text.partition('=')
+			if text.startswith('--'):
+				# what follows the space may be a password ('--pass hunter2')
+				name = text[:_name_end(text)]
 			# a word being typed is left alone, except the line's last word once it is an mssh option, or a word mssh stops
 			# at that holds a "=" or whose name starts none of mssh's option names ('--js' may become --json, '-pr' -pre);
 			# and always the value of -ea or -ia, and a word in an open quote, which will hold more

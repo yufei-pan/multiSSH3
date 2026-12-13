@@ -586,6 +586,20 @@ def test_ea_after_a_config_file_given_no_name(words, capsys):
 	assert (args.config_file, args.extraargs, args.hosts, args.commands) == ('multiSSH3.config.json', '-p 2222', 'web1', ['uptime'])
 
 
+@pytest.mark.parametrize('argv, read', [
+	# --config_file is taken out of the line before mssh's parser reads it, so an option that takes an optional value takes the
+	# word after the file: a change to how -p --config_file=x reads (docs/limitations.md) must keep these
+	(['--store_config_file', '--config_file=x', 'out.json'], {'store_config_file': 'out.json', 'commands': []}),
+	(['-s', '--config_file=x', 'src', 'web1'], {'file': ['src'], 'file_sync': True, 'hosts': 'web1', 'commands': []}),
+])
+def test_an_optional_value_before_config_file_takes_the_word_after_it(argv, read, capsys, tmp_path, monkeypatch):
+	# a folder with no file named x: the warning is that x is not found
+	monkeypatch.chdir(tmp_path)
+	args = multiSSH3.process_args(argv)
+	assert {name: getattr(args, name) for name in read} == read
+	assert "Config file 'x' not found" in capsys.readouterr().err
+
+
 def test_ea_after_a_double_dash_is_a_command_word(capsys):
 	args = multiSSH3.process_args(['web1', '--', 'cmd', '-ea', '-v'])
 	assert (args.extraargs, args.commands) == (multiSSH3.DEFAULT_EXTRA_ARGS, ['cmd', '-ea', '-v'])

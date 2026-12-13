@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.66'
+version = '6.67'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-09'
@@ -8078,11 +8078,13 @@ def _takes_passed_on_value(option, word, actions=None):
 def _names_password(word, actions):
 	'''
 	Whether word is a "--" name of one of mssh's password options, whole or cut short as mssh up to 6.31 took it ('--pass',
-	'--pass=x', '--ipmi_pass'): the completion engine reads these as passwords (its _password_spelling), so that an old
-	history line never offers one. The word after -ea or -ia is not their value when it is one, and Python 3.6 stops at a cut-short
-	one holding no space anywhere before the first "--", where its other unknown words are command words (_parse_command_line).
+	'--pass=x', '--ipmi_pass'), the name ending at the word's first "=" or space ('--pass hunter2'): the completion engine
+	reads these as passwords (its _password_spelling). The word after -ea or -ia is not their value when it is one holding no
+	space. mssh stops at a word holding a space that starts with one, on every Python, and Python 3.6 at a cut-short one holding
+	no space, where its other unknown words are command words (_read_word, _parse_command_line). A tab ends no name
+	("-ea $'--pass\\tx'" is -ea's value).
 	'''
-	name = word.partition('=')[0]
+	name = re.match('[^= ]*', word).group()
 	longer = [string for string in actions if string.startswith(name)] if name.startswith('--') and len(name) > 2 else []
 	return len(longer) == 1 and actions[longer[0]].dest in ('password', 'ipmi_password')
 
@@ -8234,11 +8236,13 @@ def _parse_command_line(parser, argv = None):
 	Python's argparse reads that way: patch levels of one minor version read others differently. The
 	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named up to its first
 	"=" or whitespace, as what follows may be a secret ('-w hunter2' is named -w). argparse parses the
-	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. Python
-	3.6 has no parse_intermixed_args: there a word with no space that starts none of mssh's options
-	becomes a command word, with a warning that prints it in a Python list, a value with it included
-	(['--color=auto']); except in an option's value place (argparse stops for the missing value) and a name of mssh's
-	password options cut short ('--pass', '--ipmi_p=x': _names_password), which stop the line as on later Pythons,
+	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding a space
+	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
+	line on every Python, as what follows may be a password (not one right after a bare --config_file: process_args took
+	that out of the line as the file's name). Python 3.6 has no parse_intermixed_args: there a word with no
+	space that starts none of mssh's options becomes a command word, with a warning that prints it in a Python list, a value
+	with it included (['--color=auto']); except in an option's value place (argparse stops for the missing value) and a name
+	of mssh's password options cut short ('--pass', '--ipmi_p=x': _names_password), which stop the line as on later Pythons,
 	before anything is echoed, run or recorded.
 	'''
 	argv = list(sys.argv[1:] if argv is None else argv)
@@ -8299,12 +8303,13 @@ def _read_word(word, actions):
 	Returns:
 		tuple: (verdict, the actions the word names in order, the value written in the word for the last of them or None)
 			'positional': no option (a host, a command word, an option's value), also a word holding a space that starts
-				none of mssh's options ('-l y')
+				none of mssh's options ('-l y'), unless it starts with a name of mssh's password options (_names_password)
 			'options': wholly mssh's options: a name ('-u', '--username'), a name with "=" and its value ('-u=root'), or
 				short options written together, the last with its value if it takes one ('-qj', '-uroot', '-qu=root')
 			'unknown': starts none of mssh's options ('-la', '--user', '-5': mssh's -11 makes argparse take every negative
-				number for an option): mssh stops (on Python 3.6 it is a command word, except in an option's value place,
-				where argparse stops for a value it refuses, and a password option's name cut short with no space: _names_password)
+				number for an option), or holds a space and starts with a name of mssh's password options ('--pass hunter2'):
+				mssh stops (on Python 3.6 it is a command word, except in an option's value place, where argparse stops for
+				a value it refuses, and a password option's name cut short or followed by a space: _names_password)
 			'stops': mssh's up to a point, and mssh stops: a flag given a value ('-q=x', '--json=x'), short flags up to a
 				letter that names no option ('-al', '-x y', '-h-'), or a word that also starts a longer name ('-pr': -p r,
 				or -pre)
@@ -8328,7 +8333,7 @@ def _read_word(word, actions):
 			attached = rest[1:] if rest[:1] == '=' else (rest or None)
 			rest = ''
 	if not readings:
-		return ('positional' if ' ' in word else 'unknown'), [], None
+		return ('positional' if ' ' in word and not _names_password(word, actions) else 'unknown'), [], None
 	# a longer option's name starts with the word up to "=" ('-pr', '-uh=x': -pre, -uhe): argparse's reading depends on
 	# the Python ('-pr' is ambiguous on all; '-uh=x' is -u with the user 'h=x' on 3.6 to 3.11.18 (any 3.11), 3.12.2, 3.12.3
 	# and 3.13.0, and ambiguous on 3.12.15, 3.13.18 and 3.14, measured)
@@ -8401,8 +8406,10 @@ def _options_after_the_command_note(argv, parser=None):
 			continue
 		takes_next = attached is None and readings[-1].nargs != 0
 		if takes_next and index < len(words) and ((word in _PASSED_ON_OPTIONS and _takes_passed_on_value(word, words[index], actions))
+				or (word == '--config_file' and ' ' in _spaces_hidden(words[index]) and not words[index].startswith('--config_file='))
 				or not _looks_like_option(words[index], actions)):
-			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values)
+			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values; after --config_file a
+			# word holding a space, but a -ea=, -ia= or --config_file= word, which process_args' first parser takes for the file)
 			index += 1
 		if len(positionals) >= 2 and not quoted:
 			found.append((index, word, readings, takes_next or readings[-1].nargs != 0))

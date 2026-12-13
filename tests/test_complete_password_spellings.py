@@ -30,6 +30,13 @@ SPELLINGS = [
 	('-qp' + SECRET, SECRET),
 	('-ip' + SECRET, SECRET),
 	('--passw -Tr0ub4dor', '-Tr0ub4dor'),
+	# quoted together with the password after a space: words mssh 6.66 and earlier ran, and the history keeps (the name ends at the
+	# first space, as mssh's _names_password cuts it)
+	("'--pass " + SECRET + "'", SECRET),
+	("'--p " + SECRET + "'", SECRET),
+	("'--password " + SECRET + "'", SECRET),
+	("'--ipmi_p " + SECRET + "'", SECRET),
+	("'--ipmi_password " + SECRET + "'", SECRET),
 ]
 # lines as the shell's history keeps them, not as mssh's own history does (it writes the value of -ea or -ia after "="): the word
 # after -ea or -ia that is mssh's password option, which mssh stops at (6.64 stopped at the full name, --password, and took the
@@ -86,29 +93,36 @@ def test_every_abbreviation_mssh_took_for_a_password_is_one():
 
 def _option_words():
 	'''Every word a rule about mssh's password names may treat specially: each start of each of mssh's option names, alone,
-	with "=" and a value, with more letters, and in other case.'''
+	with "=" and a value, with more letters, in other case, and quoted together with what follows a space (the name ends at the
+	first "=" or space: '--pass x', '--pass=a b') or a tab (which ends no name: '--pass\tx y').'''
 	words = set()
 	for string in SPEC.by_string:
 		for end in range(2, len(string) + 1):
 			start = string[:end]
-			words.update((start, start + '=', start + '=x', start + '=--pass=x', start + 'x', start + '-x', start.upper(), start.title()))
+			words.update((start, start + '=', start + '=x', start + '=--pass=x', start + 'x', start + '-x', start.upper(), start.title(),
+				start + ' x', start + '=a b', start + '\tx y'))
 	return sorted(words)
 
 
 def test_mssh_and_the_completion_read_the_same_words_as_password_names():
-	# one rule in two copies: mssh's _names_password (the word after -ea or -ia it refuses as their value; on Python 3.6 the
-	# command word it stops at, since 6.66) and the completion's _password_spelling (the history filter, and the warnings'
-	# mark of that stop on 3.6). On every "--" word, and on every word mssh reads as no option of its own, they agree
+	# one rule in two copies: mssh's _names_password (the word after -ea or -ia it refuses as their value; the command word it
+	# stops at on Python 3.6, and a word holding a space it stops at on every Python) and the completion's _password_spelling
+	# (the history filter, and the warnings' mark of those stops). On every "--" word, and on every word mssh reads as no
+	# option of its own, they agree
 	actions = multiSSH3.get_parser()._option_string_actions
 	words = _option_words()
 	differ = [word for word in words if (word.startswith('--') or multiSSH3._read_word(word, actions)[0] == 'unknown')
 		and multiSSH3._names_password(word, actions) != (SPEC._password_spelling(word) is not None)]
 	assert differ == []
 	stops = [word for word in words if multiSSH3._read_word(word, actions)[0] == 'unknown' and multiSSH3._names_password(word, actions)]
-	# the 14 names cut short (--p to --passwor, --ipmi_p to --ipmi_passwor), each alone and with "=" and values
-	assert {word.partition('=')[0] for word in stops} == {name[:end] for name, start in (('--password', 3), ('--ipmi_password', 8))
-		for end in range(start, len(name))}
+	# the 16 names: the 14 cut short (--p to --passwor, --ipmi_p to --ipmi_passwor), each alone, with "=" and values, and
+	# with a space; and the two whole names with a space ('--password x', '--ipmi_password x')
+	assert {word[:mc._name_end(word)] for word in stops} == {name[:end] for name, start in (('--password', 3), ('--ipmi_password', 8))
+		for end in range(start, len(name) + 1)}
 	assert [word for word in stops if mc.read_option_word(word, SPEC)[0] != 'unknown'] == []
+	# a tab ends no name ('--pass\tx y' is read as a positional on every Python, as in 6.66; -ea $'--pass\tx' is -ea's value)
+	tabbed = [word for word in words if word.startswith('--') and '\t' in word]
+	assert tabbed and [word for word in tabbed if multiSSH3._read_word(word, actions)[0] != 'positional'] == []
 
 
 def _never_shows(secret, knowledges, history=()):
