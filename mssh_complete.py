@@ -196,6 +196,16 @@ def takes_passed_on_value(dest, text, spec):
 		return True
 	option = spec.lookup(text)[0]
 	return option is None or option.dest not in PASSWORD_DESTS
+
+def takes_config_file_value(text, spec):
+	'''
+	Whether --config_file, bare, takes text, the word after it, for its file as mssh's first parser (process_args) reads it: any
+	word holding a space ('--pass hunter2', '-x y'), except "--config_file=a b", which is that option again, and a value given to
+	-ea or -ia with "=" (-ea=-p 2222): its spaces are hidden from that parser (_spaces_hidden).
+	'''
+	name, sign, _ = text.partition('=')
+	option = spec.by_string.get(name) if sign else None
+	return ' ' in text and (option is None or option.dest not in PASSED_ON_DESTS and option.dest != 'config_file')
 # options naming files mssh reads its hosts and env aliases from, at Enter
 LOOKUP_DESTS = frozenset(('env_file', 'env_files', 'host_file', 'config_file'))
 PATH_DESTS = frozenset(('file', 'file_sync', 'env_file', 'env_files', 'config_file', 'store_config_file', 'host_file', 'history_file'))
@@ -3596,7 +3606,8 @@ class Engine(object):
 		The scan ends at a word that prints mssh's help or version, as mssh does: no word after it is marked. A word in the
 		value place of an option that needs one is that option's value when mssh's parser takes it (a word that reads as no
 		option: a password, the value of -ea or -ia as takes_passed_on_value says), and then it is skipped; any other is marked
-		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222), except a word read as unsure (-t -$X). On Python 3.6 an
+		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222), except a word read as unsure (-t -$X). A word holding a space
+		right after a bare --config_file is its file for mssh's first parser, whatever it starts with: never marked. On Python 3.6 an
 		unknown word is a command word, not marked, except where mssh refuses it in an option's value place (-t -5, -ea --pass=x) and a
 		password option's name (cut short, or followed by a space: '--pass hunter2'). A "--" word mssh stops at is named up to
 		its first "=" or space, as what follows may be a password ('--pass hunter2' is named --pass).
@@ -3622,6 +3633,11 @@ class Engine(object):
 				continue
 			if token.text == '--':
 				break
+			if value_of is not None and value_of[0].dest == 'config_file' and takes_config_file_value(token.text, self.spec):
+				# the file's name for mssh's first parser, which takes it out of the line before the rest is read: no mark, as
+				# for any word after --config_file ('--pass hunter2' and '-x y' too: mssh warns the file is not found and runs)
+				pending = None
+				continue
 			verdict, readings = reading(token)
 			if value_of is not None and value_of[0].dest in PASSWORD_DESTS and verdict in ('positional', 'unsure'):
 				# its password (assign_roles). A word mssh's parser reads as an option is no password: mssh's error is that the

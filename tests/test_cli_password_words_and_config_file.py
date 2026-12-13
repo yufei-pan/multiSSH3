@@ -1,9 +1,10 @@
 '''
-The real program to a made-up host, and the warnings before Enter, on lines with a word quoted together that starts with a
-name of mssh's password options ('--pass hunter2', '--pass=my SECRET'), and on --config_file where mssh reads it.
+The real program run against a made-up host, and the warnings before Enter, on lines with a word quoted together that starts
+with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET'), and on --config_file where mssh reads it.
 
-Such a word stops mssh on every Python, before anything is echoed, run or recorded. The error names the word up to its first
-space, or up to and including its "=" ('--pass=').
+Such a word stops mssh on every Python, before anything is echoed, run or recorded, except right after a bare --config_file,
+whose first parser takes it for the file's name. The error names the word up to its first space, or up to and including its
+"=" ('--pass=').
 
 Each row: the exit, that none of the secret words the row lists reaches stdout, stderr or ~/.mssh_history (but where the row
 says it does), and the marks the warnings give the finished line.
@@ -72,6 +73,11 @@ ROWS = [
 	([H, 'uptime', '--', '--config_file=CFG'], (), 'runs', '', [], False, None),
 	(['--config_file', H, 'uptime'], (), 'runs', '', [], False, None),
 	(['-ea', '--config_file=CFG', H, 'uptime'], (), 'runs', '', [], False, None),
+	# a word holding a space right after a bare --config_file is the file's name to that parser, whatever it starts with: mssh warns
+	# that the file is not found, ignores it and runs, showing and recording the word (as 6.66 did), and nothing is marked
+	(['--config_file', '--pass hunter2', H, 'uptime'], ('hunter2',), 'runs', '', [], True, None),
+	(['--config_file', '--pass=my SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], True, None),
+	(['--config_file', '-x y', H, 'uptime'], (), 'runs', '', [], False, None),
 	# -p - asks for the password: with no terminal mssh stops before it runs or records anything
 	(['-p', '-', '--config_file=CFG', H, 'uptime'], (), 'stops', '', [], False, None),
 ]
@@ -109,7 +115,8 @@ def test_the_program_and_the_marks(number, tmp_path):
 	if end == 'stops':
 		assert result.returncode == 2 and not echoed, err
 	elif end == 'runs':
-		# as far as the echo: only the made-up host stopped it
+		# as far as the echo: only a made-up host stopped it (the row ['--config_file', H, 'uptime'] takes H for the config file
+		# and stops at 'uptime')
 		assert echoed, err
 	else:
 		assert result.returncode == 0, err
@@ -138,3 +145,15 @@ def test_store_config_file_before_config_file_writes_the_path_after_it(tmp_path,
 		assert json.loads((tmp_path / 'x').read_text()) == {'DEFAULT_USERNAME': 'cfguser'}
 	else:
 		assert not (tmp_path / 'x').exists()
+
+
+@pytest.mark.parametrize('word', ['--pass hunter2', '-x y'])
+def test_the_note_reads_a_word_holding_a_space_after_a_bare_config_file_as_its_file(tmp_path, word):
+	# the first parser takes the word for the file, so the -x after it is read as mssh's option, as the note says
+	result = subprocess.run([sys.executable, str(MULTISSH3_PY), H, 'uptime', '--config_file', word, '-x'], stdin=subprocess.DEVNULL,
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60, env=dict(os.environ, HOME=str(tmp_path)),
+		cwd=str(tmp_path), start_new_session=True)
+	notes = [text for text in result.stderr.split('\n') if text.startswith('Note: ')]
+	assert len(notes) == 1 and notes[0].startswith(
+		"Note: mssh read --config_file, -x after the remote command's first word as its own options (--config_file, --skip_unreachable)"), result.stderr
+	assert any(text.startswith('> ') for text in result.stderr.split('\n')), result.stderr

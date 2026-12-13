@@ -1384,6 +1384,13 @@ def test_an_option_word_in_the_value_place_of_an_option_needing_a_value_is_marke
 	# mssh's first parser takes --config_file (and its file) out of the line, so the option before it takes the next word
 	('mssh -u --config_file=x web1 uptime', []),
 	('mssh -p --config_file=x web1 uptime', []),
+	# a word holding a space right after a bare --config_file is the file's name to that parser, whatever it starts with: mssh warns
+	# that the file is not found and runs
+	("mssh --config_file '--pass hunter2' web1 uptime", []),
+	("mssh --config_file '--password rotated today' web1 uptime", []),
+	("mssh --config_file --pass='my SECRET' web1 uptime", []),
+	("mssh --config_file '-x y' web1 uptime", []),
+	("mssh --config_file '--pass x' -V", []),
 	('mssh web1 uptime -p Ab12 ', ['-p']),
 	# in the remote command the words are marked as before, the value place's too
 	('mssh web1 uptime -p -Ab12 ', ['-p', '-Ab12']),
@@ -1393,6 +1400,20 @@ def test_a_password_or_a_dash_value_mssh_takes_is_not_marked(engine, line, marke
 	found = warnings(engine, line, probe=False)[0]
 	assert [word for word, _, _ in found] == marked
 	assert not [message for _, _, message in found if 'Ab12' in message]
+
+
+@pytest.mark.parametrize('line, marked', [
+	# what mssh's first parser does not take for the file after a bare --config_file: a word holding a space as -ea's or -ia's
+	# value (its spaces are hidden from that parser), "--config_file=a b" (that option again), and a word holding no space
+	("mssh web1 uptime --config_file '-ea=-p 2222' ", ['--config_file', "'-ea=-p 2222'"]),
+	("mssh web1 uptime --config_file '--config_file=a b' ", ['--config_file', "'--config_file=a b'"]),
+	('mssh web1 uptime --config_file --pass ', ['--config_file', '--pass']),
+	# and the words after the file are read as before
+	("mssh web1 uptime --config_file '--pass hunter2' -x ", ['--config_file', '-x']),
+	("mssh web1 uptime --config_file '-x y' -x ", ['--config_file', '-x']),
+])
+def test_a_word_after_a_bare_config_file_that_is_not_its_file_is_read_as_before(engine, line, marked):
+	assert [word for word, _, _ in warnings(engine, line, probe=False)[0]] == marked
 
 
 @pytest.mark.parametrize('line', [
@@ -1486,8 +1507,9 @@ ORACLE_WORDS = ['-' + letter for letter in string.ascii_letters + string.digits]
 	# a password option's name cut short (mssh stops on Python 3.6 too, since 6.66), and words beside them that are none
 	'--pa', '--passwor', '--passwor=x', '--ipmi_pass=x', '--ipmi_passwor', '--i', '--Pass', '--password-file', '--pass-through',
 	# a word holding a space that starts with a password option's name, cut short or whole (mssh stops there on every Python:
-	# what follows the space may be a password), and words beside them (a tab is no space: '--pass\tx' stops, and is a command
-	# word on Python 3.6; '--pass\tx y' and the words that start no password option's name are command words)
+	# what follows the space may be a password; '--password=a b' is no stop: the option itself, with the value "a b"), and words
+	# beside them (a tab is no space: '--pass\tx' stops, and is a command word on Python 3.6; '--pass\tx y' and the words that
+	# start no password option's name are command words)
 	'--pass x', '--p x', '--password x', '--ipmi_p x', '--ipmi_password x', '--passw x=y', '--pass=a b', '--password=a b',
 	'--pass\tx', '--pass\tx y', '--passive-ftp x', '--partial --progress', '--Pass x', '--json x', '--user x y',
 	# words with "=" that Pythons read differently before 6.64 ('unsure' in mssh_complete 0.28)

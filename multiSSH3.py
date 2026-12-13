@@ -8238,7 +8238,8 @@ def _parse_command_line(parser, argv = None):
 	"=" or whitespace, as what follows may be a secret ('-w hunter2' is named -w). argparse parses the
 	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding a space
 	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
-	line on every Python, as what follows may be a password. Python 3.6 has no parse_intermixed_args: there a word with no
+	line on every Python, as what follows may be a password (not one right after a bare --config_file: process_args took
+	that out of the line as the file's name). Python 3.6 has no parse_intermixed_args: there a word with no
 	space that starts none of mssh's options becomes a command word, with a warning that prints it in a Python list, a value
 	with it included (['--color=auto']); except in an option's value place (argparse stops for the missing value) and a name
 	of mssh's password options cut short ('--pass', '--ipmi_p=x': _names_password), which stop the line as on later Pythons,
@@ -8405,8 +8406,10 @@ def _options_after_the_command_note(argv, parser=None):
 			continue
 		takes_next = attached is None and readings[-1].nargs != 0
 		if takes_next and index < len(words) and ((word in _PASSED_ON_OPTIONS and _takes_passed_on_value(word, words[index], actions))
+				or (word == '--config_file' and ' ' in _spaces_hidden(words[index]) and not words[index].startswith('--config_file='))
 				or not _looks_like_option(words[index], actions)):
-			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values)
+			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values; after --config_file a
+			# word holding a space whatever it starts with, which process_args' first parser takes for the file)
 			index += 1
 		if len(positionals) >= 2 and not quoted:
 			found.append((index, word, readings, takes_next or readings[-1].nargs != 0))
