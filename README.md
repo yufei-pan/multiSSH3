@@ -889,7 +889,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-hf, --history_file HISTORY_FILE` | _`DEFAULT_HISTORY_FILE`_
 - The file to store command history.
-- By default, mssh store command history in `~/.mssh_history`, readable by its owner only. Passwords are not stored (see `-p`).
+- By default, mssh store command history in `~/.mssh_history`, readable by its owner only. Passwords given with mssh's own password options are not stored (see `-p`); a `--config_file` value is recorded as given, as a file name, even when it looks like a password option ([limitations](docs/limitations.md#a-password-shaped---config_file-value-is-shown-and-recorded-as-a-file-name-and-offered-back)).
 - The history file is a TSV ( tab separated values ) file with each line containing: timestamp, mssh_path, options, hosts, commands.
 - A line records the command so that replaying it (the Ctrl-R picker, `mssh-complete`) runs it the same way: the hosts as typed and every option that changes what runs, where, or what is shown; a flag when it is on, an option with a value when the value is not the default (the config files' `DEFAULT_*`). `-T`, `-uk` (or `-k` with a folder), `--script` and `-s PATH` are recorded as the timeout, key file and options they chose, `--config_file` and `--host_file` with their absolute paths. Not recorded: `-ip` (and with it the other IPMI options, see `-ip`), and `--generate_config_file`, `--store_config_file` and `--add_control_master_config`, which do something besides the run. The `> mssh ...` line mssh prints at start lists the same options.
 
@@ -914,7 +914,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Note: This uses custom N-body diff algorithm. Uses some memory.
 
 ### `--force_truecolor` | _`FORCE_TRUECOLOR`_
-- Print the results' colours as 24-bit colours, whatever the terminal reports. The curses display's colours do not change; `TERM=dumb` keeps no colour, `TERM=linux` 8 colours, and output that is no terminal has none.
+- Print the results' colours as 24-bit colours instead of the colours the terminal reports; `TERM=dumb` (no colour), `TERM=linux` (8 colours) and output that is no terminal (no colour) stay as they are. The curses display's colours do not change.
 - Useful when your terminal supports truecolor but is not detected correctly.
 
 ### `--add_control_master_config` | False

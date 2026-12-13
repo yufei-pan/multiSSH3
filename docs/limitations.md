@@ -456,10 +456,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (6.69)
 - What the operator sees: a `--config_file` value that is a password option with its password is taken for the file's name,
   as in 6.67, in two forms: after `=` (`--config_file='--password=my SECRET'`, `--config_file='--pass hunter2'`) and as the
-  next word when a path leads it (`--config_file 'x/--pass hunter2'`; a next word that starts with the option name,
-  `--config_file '--pass hunter2'`, stops mssh since 6.68). The warning `Config file '...' not found` and the `> mssh ...` line
-  show the word, and `~/.mssh_history` keeps it (`--config_file='<dir>/--pass hunter2'`): 6.68 still writes such lines, as
-  6.43 to 6.67 did. Three things offer it back:
+  next word when a path leads it (`--config_file 'x/--pass hunter2'`; a next word that names a password option cut short, or
+  has a space after its name, `--config_file '--pass hunter2'`, stops mssh since 6.68). The warning `Config file '...' not
+  found` and the `> mssh ...` line show the word, and `~/.mssh_history` keeps it (`--config_file='<dir>/--pass hunter2'`):
+  6.68 still writes such lines, as every version from 6.43 on does. Three things offer it back:
   - the Ctrl-R history tab keeps a line back only when a part of its path (split at `/`) holds a space and reads as a password
     option: a password with a `/` before its first space (`--config_file='<dir>/--password=my/SECRET x'`) or with no space
     (`--config_file='<dir>/--pass=hunter2'`) is offered, as in 6.67;
@@ -467,10 +467,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     learned index (6.67 the same);
   - the shell's history keeps the bare form as typed, and `mssh --config_file=` or `mssh --config_file ` and TAB offers its
     word.
-- Why: nothing in the value says where the path ends and a typed word begins (6.43 to 6.67 wrote the word after the working
-  directory), so a rule on the path's parts trades a hidden ordinary line against an offered password, and the `=` form was
-  never given a password check. The history tab applies its rule (`_sets_password`) where it lists lines; the index learns every
-  line's `--config_file` value as a file name (`history_options`, `_collect`, `add_history`) and keeps it until it is rebuilt.
+- Why: nothing in the value says where the path ends and a typed word begins (from 6.43 on, the word is written after the
+  working directory), so a rule on the path's parts trades a hidden ordinary line against an offered password, and mssh's own
+  parse never checks the `=` form's value for a password (the Ctrl-R tab's rule reads the parts of its path that hold a
+  space). The history tab applies its rule (`_sets_password`) where it lists lines; the index learns every line's
+  `--config_file` value as a file name (`history_options`, `_collect`, `add_history`) and keeps it until it is rebuilt.
   Changing the history rule alone only moves that trade, so 6.68 leaves it for the design check.
 - Plan: 6.69: a design check first: is such a value a file name at all? If not, mssh refuses it or skips it at parse and at
   write, in both forms, so that no new line, warning or echo holds a password. Then the read-backs (the history tab's rule,
