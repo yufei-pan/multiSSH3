@@ -115,8 +115,8 @@ def test_the_program_and_the_marks(number, tmp_path):
 	if end == 'stops':
 		assert result.returncode == 2 and not echoed, err
 	elif end == 'runs':
-		# as far as the echo: only a made-up host stopped it (the row ['--config_file', H, 'uptime'] takes H for the config file
-		# and stops at 'uptime')
+		# as far as the echo: only a host name that resolves to nothing stopped it, after the echo (the made-up host; in the
+		# row ['--config_file', H, 'uptime'], which takes H for the config file, 'uptime' read as the host)
 		assert echoed, err
 	else:
 		assert result.returncode == 0, err
