@@ -5138,8 +5138,9 @@ def picker_warnings(engine, request):
 def _sets_password(words, spec):
 	'''
 	Whether mssh words (options, hosts, commands; no program name) give a password option, or name a config file
-	(--config_file=DIR/FILE) with a part of its path that would: mssh 6.67 and earlier took '--pass hunter2' after a bare
-	--config_file for the file, and wrote it to the history as the path's last part (a password holding "/" makes two).
+	(--config_file=DIR/FILE) with a part of its path that does: mssh 6.67 and earlier took '--pass hunter2' after a bare
+	--config_file for the file, and wrote it to the history in the path (a password holding "/" makes two parts). Only a part
+	holding a space is read, as the bare option took no other word: -prod and -p.json are file names.
 	'''
 	for token, (role, option) in zip(words, assign_roles(words, spec)):
 		if option is None:
@@ -5148,7 +5149,7 @@ def _sets_password(words, spec):
 			return True
 		if role == ROLE_OPTION and option.dest == 'config_file':
 			parts = (spec.lookup(token.text)[1] or '').split('/')
-			if any(_sets_password([Token(part, part)], spec) for part in parts if part):
+			if any(' ' in part and _sets_password([Token(part, part)], spec) for part in parts):
 				return True
 	return False
 

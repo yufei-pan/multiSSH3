@@ -366,7 +366,9 @@ def test_history_tab_never_offers_passwords():
 	('--pass hun/ter2', 'ter2'),
 ])
 def test_history_tab_never_offers_a_config_file_named_like_a_password_word(name, secret):
-	ordinary = ["-su --config_file=/h/x/lab.json", "-su --config_file='/h/x/my lab.json'"]
+	# a part with no space is a file name even when it starts like a short option (mssh 6.67 offered these lines: -prod is no -p)
+	ordinary = ["-su --config_file=/h/x/lab.json", "-su --config_file='/h/x/my lab.json'", "-su --config_file=/h/x/-prod/lab.json",
+		"--config_file=/h/x/-p.json"]
 	history = [line(NOW - number, options, 'node1', '"uptime"') for number, options in enumerate(["-su --config_file='/h/x/{}'".format(name)] + ordinary)]
 	_, _, offered, _ = mc.picker_items(request('mssh '), engine(history), history, NOW)
 	texts = [item.text for item in offered]
