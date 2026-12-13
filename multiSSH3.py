@@ -1542,8 +1542,10 @@ def get_terminal_color_capability():
 
 	Note: This function is process-lifetime cached (lru_cache via cache_decorator) with no
 	arguments. The first call's result sticks for the rest of the process even if TERM,
-	COLORTERM, or FORCE_TRUECOLOR change later. That matches one-shot CLI usage; long-lived
-	embeds that mutate the environment should call cache_clear() (when available) first.
+	COLORTERM, or FORCE_TRUECOLOR change later, except that set_global_with_args clears it
+	(the command line's FORCE_TRUECOLOR is read after the first call). That matches one-shot
+	CLI usage; long-lived embeds that mutate the environment should call cache_clear() (when
+	available) first.
 	'''
 	global FORCE_TRUECOLOR
 	if not sys.stdout.isatty():
@@ -8828,6 +8830,8 @@ def set_global_with_args(args):
 		__returnZero = True
 	DEFAULT_DIFF_DISPLAY_THRESHOLD = args.diff_display_threshold
 	FORCE_TRUECOLOR = args.force_truecolor
+	# main's note read the capability (get_parser prints it) before this setting, and --config_file's, were read
+	get_terminal_color_capability.cache_clear()
 	if args.host_file:
 		DEFAULT_HOST_FILE = args.host_file
 
