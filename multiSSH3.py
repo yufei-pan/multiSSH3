@@ -1535,19 +1535,20 @@ def get_terminal_size():
 		rows = from_environment('LINES', 30)
 	return os.terminal_size((columns, rows))
 
-@cache_decorator
 def get_terminal_color_capability():
 	'''
 	Detect the terminal's color capability string: 'None', '8', '16', '256', or '24bit'.
 
-	Note: This function is process-lifetime cached (lru_cache via cache_decorator) with no
-	arguments. The first call's result sticks for the rest of the process even if TERM,
-	COLORTERM, or FORCE_TRUECOLOR change later, except that set_global_with_args clears it
-	(the command line's FORCE_TRUECOLOR is read after the first call). That matches one-shot
-	CLI usage; long-lived embeds that mutate the environment should call cache_clear() (when
-	available) first.
+	Note: the answer is cached for the process, one per value of FORCE_TRUECOLOR (the command
+	line and --config_file set it after the first call, a library caller at any time), so the
+	colours follow the setting in force. TERM and COLORTERM are read when a value is first asked
+	for (the curses display's fallback changes TERM later); long-lived embeds that mutate the
+	environment should call cache_clear() first.
 	'''
-	global FORCE_TRUECOLOR
+	return _terminal_color_capability(FORCE_TRUECOLOR)
+
+@cache_decorator
+def _terminal_color_capability(force_truecolor):
 	if not sys.stdout.isatty():
 		return 'None'
 	term = os.environ.get("TERM", "")
@@ -1555,7 +1556,7 @@ def get_terminal_color_capability():
 		return 'None'
 	elif term == "linux":
 		return '8'
-	elif FORCE_TRUECOLOR:
+	elif force_truecolor:
 		return '24bit'
 	colorterm = os.environ.get("COLORTERM", "")
 	if colorterm in ("truecolor", "24bit", "24-bit"):
@@ -1583,13 +1584,20 @@ def get_terminal_color_capability():
 	except Exception:
 		return 'None'
 
-@cache_decorator
+# as getIP: the cache is the inner function's
+get_terminal_color_capability.cache_clear = _terminal_color_capability.cache_clear
+get_terminal_color_capability.cache_info = _terminal_color_capability.cache_info
+
 def rgb_to_ansi_color_string(r, g, b):
 	"""
 	Return an ANSI escape sequence setting the foreground to (r,g,b)
 	approximated to the terminal's capability, or '' if none.
 	"""
-	cap = get_terminal_color_capability()
+	return _rgb_to_ansi_color_string(r, g, b, get_terminal_color_capability())
+
+# cached per capability: the same colour is a different escape when the capability changes
+@cache_decorator
+def _rgb_to_ansi_color_string(r, g, b, cap):
 	if cap == 'None':
 		return ''
 	if cap == '24bit':
@@ -1608,6 +1616,9 @@ def rgb_to_ansi_color_string(r, g, b):
 		idx = _rgb_to_8_color(r, g, b)
 		return f'\x1b[{30 + idx}m'
 	return ''
+
+rgb_to_ansi_color_string.cache_clear = _rgb_to_ansi_color_string.cache_clear
+rgb_to_ansi_color_string.cache_info = _rgb_to_ansi_color_string.cache_info
 
 def _rgb_to_256_color(r, g, b):
 	"""
@@ -1674,7 +1685,6 @@ def int_to_color(hash_value, min_brightness=100,max_brightness=220):
 	return (r, g, b)
 
 __previous_color_rgb = ()
-@cache_decorator
 def int_to_unique_ansi_color(number):
 	'''
 	Convert a number to a unique ANSI color code
@@ -1684,9 +1694,13 @@ def int_to_unique_ansi_color(number):
 	Returns:
 		int: The ANSI color code
 	'''
+	return _int_to_unique_ansi_color(number, get_terminal_color_capability())
+
+# cached per capability, as _rgb_to_ansi_color_string
+@cache_decorator
+def _int_to_unique_ansi_color(number, color_capability):
 	global __previous_color_rgb
 	# Use a hash function to generate a consistent integer from the string
-	color_capability = get_terminal_color_capability()
 	if color_capability == 'None':
 		return ''
 	if color_capability == '24bit':
@@ -1697,7 +1711,10 @@ def int_to_unique_ansi_color(number):
 	if sum(abs(a - b) for a, b in zip((r, g, b), __previous_color_rgb)) <= 256:
 		r, g, b = int_to_color(hash(str(number)))
 	__previous_color_rgb = (r, g, b)
-	return rgb_to_ansi_color_string(r, g, b)
+	return _rgb_to_ansi_color_string(r, g, b, color_capability)
+
+int_to_unique_ansi_color.cache_clear = _int_to_unique_ansi_color.cache_clear
+int_to_unique_ansi_color.cache_info = _int_to_unique_ansi_color.cache_info
 
 #%% ------------ Compacting Hostnames ----------------
 def __tokenize_hostname(hostname):
@@ -8830,8 +8847,6 @@ def set_global_with_args(args):
 		__returnZero = True
 	DEFAULT_DIFF_DISPLAY_THRESHOLD = args.diff_display_threshold
 	FORCE_TRUECOLOR = args.force_truecolor
-	# main's note read the capability (get_parser prints it) before this setting, and --config_file's, were read
-	get_terminal_color_capability.cache_clear()
 	if args.host_file:
 		DEFAULT_HOST_FILE = args.host_file
 

@@ -152,7 +152,7 @@ def _run_main_with_fake_ssh(monkeypatch, tmp_path, capsys, args):
 	ssh.chmod(0o755)
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", str(ssh))
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
-	# no colours: the captured stdout is no terminal. get_terminal_color_capability is not replaced, as main() clears its cache
+	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
 	monkeypatch.setattr(multiSSH3, "__mainReturnCode", 0)
 	monkeypatch.setattr(multiSSH3, "__failedHosts", set())
 	with pytest.raises(SystemExit) as exc_info:
