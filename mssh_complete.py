@@ -300,7 +300,8 @@ class ParserSpec(object):
 		recorded it after "=": nothing in the value marks where the typed word began, and options quoted together
 		("$OPTS": '-u root -p hunter2') put the password after a space. A one-dash spelling (-p hunter2, -pmy SECRET) counts
 		only where a space follows it, as the bare option took no such word without one: -prod/lab.json and -p.json are
-		file names. mssh 6.69 and later record a --config_file value only where that file is there.
+		file names, and an old line with -phunter2 stays offered (docs/limitations.md, a known limitation). mssh 6.69 and
+		later record a --config_file value only where that file is there.
 		'''
 		for index, char in enumerate(value):
 			if char == '-' and (index == 0 or value[index - 1] in '/ '):

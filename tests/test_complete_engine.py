@@ -947,8 +947,9 @@ OLD_CONFIG_FILE_VALUES = [
 	('-prod/my lab.json', False), ('Q3 -p final.json', False), ('x -ip y.json', False),
 	('lab.json', True), ('my lab.json', True), ('-prod/lab.json', True), ('-p.json', True), ('-x y', True),
 	('--passive mode/lab.json', True), ('-u root.json', True), ('release -1.json', True), ('my lab -v2.json', True),
-	# spelled as a file name can be, so offered (docs/progress.md asks about these old lines)
-	('-phunter2', True), ('-p=hunter2', True),
+	# spelled as a file name can be, so offered: the approved known limitation (docs/limitations.md, "An old history line with a
+	# one-dash password written with no space is offered back"; 6.68 offered them too)
+	('-phunter2', True), ('-p=hunter2', True), ('-u root -phunter2', True),
 ]
 
 
