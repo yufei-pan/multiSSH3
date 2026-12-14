@@ -47,10 +47,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.67'
+version = '6.68'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-09'
+COMMIT_DATE = '2026-12-13'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -1535,17 +1535,20 @@ def get_terminal_size():
 		rows = from_environment('LINES', 30)
 	return os.terminal_size((columns, rows))
 
-@cache_decorator
 def get_terminal_color_capability():
 	'''
 	Detect the terminal's color capability string: 'None', '8', '16', '256', or '24bit'.
 
-	Note: This function is process-lifetime cached (lru_cache via cache_decorator) with no
-	arguments. The first call's result sticks for the rest of the process even if TERM,
-	COLORTERM, or FORCE_TRUECOLOR change later. That matches one-shot CLI usage; long-lived
-	embeds that mutate the environment should call cache_clear() (when available) first.
+	Note: the answer is cached for the process, one per value of FORCE_TRUECOLOR (the command
+	line and --config_file set it after the first call, a library caller at any time), so the
+	colours follow the setting in force. TERM and COLORTERM are read when a value is first asked
+	for (the curses display's fallback changes TERM later); long-lived embeds that mutate the
+	environment should call cache_clear() first.
 	'''
-	global FORCE_TRUECOLOR
+	return _terminal_color_capability(FORCE_TRUECOLOR)
+
+@cache_decorator
+def _terminal_color_capability(force_truecolor):
 	if not sys.stdout.isatty():
 		return 'None'
 	term = os.environ.get("TERM", "")
@@ -1553,7 +1556,7 @@ def get_terminal_color_capability():
 		return 'None'
 	elif term == "linux":
 		return '8'
-	elif FORCE_TRUECOLOR:
+	elif force_truecolor:
 		return '24bit'
 	colorterm = os.environ.get("COLORTERM", "")
 	if colorterm in ("truecolor", "24bit", "24-bit"):
@@ -1581,13 +1584,20 @@ def get_terminal_color_capability():
 	except Exception:
 		return 'None'
 
-@cache_decorator
+# as getIP: the cache is the inner function's
+get_terminal_color_capability.cache_clear = _terminal_color_capability.cache_clear
+get_terminal_color_capability.cache_info = _terminal_color_capability.cache_info
+
 def rgb_to_ansi_color_string(r, g, b):
 	"""
 	Return an ANSI escape sequence setting the foreground to (r,g,b)
 	approximated to the terminal's capability, or '' if none.
 	"""
-	cap = get_terminal_color_capability()
+	return _rgb_to_ansi_color_string(r, g, b, get_terminal_color_capability())
+
+# cached per capability: the same colour is a different escape when the capability changes
+@cache_decorator
+def _rgb_to_ansi_color_string(r, g, b, cap):
 	if cap == 'None':
 		return ''
 	if cap == '24bit':
@@ -1606,6 +1616,9 @@ def rgb_to_ansi_color_string(r, g, b):
 		idx = _rgb_to_8_color(r, g, b)
 		return f'\x1b[{30 + idx}m'
 	return ''
+
+rgb_to_ansi_color_string.cache_clear = _rgb_to_ansi_color_string.cache_clear
+rgb_to_ansi_color_string.cache_info = _rgb_to_ansi_color_string.cache_info
 
 def _rgb_to_256_color(r, g, b):
 	"""
@@ -1672,7 +1685,6 @@ def int_to_color(hash_value, min_brightness=100,max_brightness=220):
 	return (r, g, b)
 
 __previous_color_rgb = ()
-@cache_decorator
 def int_to_unique_ansi_color(number):
 	'''
 	Convert a number to a unique ANSI color code
@@ -1682,9 +1694,13 @@ def int_to_unique_ansi_color(number):
 	Returns:
 		int: The ANSI color code
 	'''
+	return _int_to_unique_ansi_color(number, get_terminal_color_capability())
+
+# cached per capability, as _rgb_to_ansi_color_string
+@cache_decorator
+def _int_to_unique_ansi_color(number, color_capability):
 	global __previous_color_rgb
 	# Use a hash function to generate a consistent integer from the string
-	color_capability = get_terminal_color_capability()
 	if color_capability == 'None':
 		return ''
 	if color_capability == '24bit':
@@ -1695,7 +1711,10 @@ def int_to_unique_ansi_color(number):
 	if sum(abs(a - b) for a, b in zip((r, g, b), __previous_color_rgb)) <= 256:
 		r, g, b = int_to_color(hash(str(number)))
 	__previous_color_rgb = (r, g, b)
-	return rgb_to_ansi_color_string(r, g, b)
+	return _rgb_to_ansi_color_string(r, g, b, color_capability)
+
+int_to_unique_ansi_color.cache_clear = _int_to_unique_ansi_color.cache_clear
+int_to_unique_ansi_color.cache_info = _int_to_unique_ansi_color.cache_info
 
 #%% ------------ Compacting Hostnames ----------------
 def __tokenize_hostname(hostname):
@@ -8110,14 +8129,35 @@ def _with_passed_on_values(argv, actions=None):
 		words.append(word)
 	return words
 
-def _spaces_hidden(word):
+def _config_file_given(argv, actions):
 	'''
-	word for the --config_file pre-parser, which knows no other option: it reads a word holding a space
-	as the file given with --config_file, "-ea=-p 2222" too. The spaces of a value given to -ea or -ia
-	are hidden from it as NULs, which no argument holds.
+	(the file --config_file names, or None; argv without --config_file and its file), read before mssh's parser is built,
+	as the file's settings are that parser's defaults. Each word is read by mssh's one reading of a word (_read_word; actions:
+	a parser's _option_string_actions, which no config file changes). Before "--": --config_file=FILE, or a bare
+	--config_file and the word after it where mssh reads that word as a positional (not '--pass hunter2', '-x y'), else
+	multiSSH3.config.json; the last one counts. The other options read the line without them (-s --config_file=x src web1
+	syncs src), except an option that needs a value: right after it --config_file stays in the line, and the parser stops
+	there as at any option word (-p --config_file=x: "expected one argument").
 	'''
-	name, equals, _ = word.partition('=')
-	return word.replace(' ', '\0') if equals and name in _PASSED_ON_OPTIONS else word
+	rest, given, needs_value = [], None, False
+	index = 0
+	while index < len(argv) and argv[index] != '--':
+		word = argv[index]
+		index += 1
+		name, equals, value = word.partition('=')
+		if name == '--config_file' and not needs_value:
+			if equals:
+				given = value
+			elif index < len(argv) and _read_word(argv[index], actions)[0] == 'positional':
+				given = argv[index]
+				index += 1
+			else:
+				given = actions[name].const
+			continue
+		verdict, readings, attached = _read_word(word, actions)
+		needs_value = verdict == 'options' and attached is None and readings[-1].nargs not in (0, '?')
+		rest.append(word)
+	return given, rest + argv[index:]
 
 class _MsshArgumentParser(argparse.ArgumentParser):
 	'''
@@ -8134,8 +8174,8 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 		# argparse's readings of a word that is no option name, as (action, option string, ...):
 		# abbreviations alone do not count, and with a full-name reading argparse's answer stands
 		# ("-pr" is "-p r" or "-pre": ambiguous). The command line's words reach here as mssh read them
-		# (_read_word); the --config_file pre-parser, Python 3.6's unknown words and a word holding a space
-		# that starts none of mssh's options ('-l y', a command word) still take this reading
+		# (_read_word); Python 3.6's unknown words and a word holding a space that starts none of mssh's
+		# options ('-l y', a command word) still take this reading
 		readings = super(_MsshArgumentParser, self)._get_option_tuples(option_string)
 		name = option_string.partition('=')[0]
 		if any(reading[1] in (name, option_string[:2]) for reading in readings):
@@ -8238,8 +8278,8 @@ def _parse_command_line(parser, argv = None):
 	"=" or whitespace, as what follows may be a secret ('-w hunter2' is named -w). argparse parses the
 	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding a space
 	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
-	line on every Python, as what follows may be a password (not one right after a bare --config_file: process_args took
-	that out of the line as the file's name). Python 3.6 has no parse_intermixed_args: there a word with no
+	line on every Python, as what follows may be a password, right after a bare --config_file too (_config_file_given
+	takes no such word for the file). Python 3.6 has no parse_intermixed_args: there a word with no
 	space that starts none of mssh's options becomes a command word, with a warning that prints it in a Python list, a value
 	with it included (['--color=auto']); except in an option's value place (argparse stops for the missing value) and a name
 	of mssh's password options cut short ('--pass', '--ipmi_p=x': _names_password), which stop the line as on later Pythons,
@@ -8406,10 +8446,8 @@ def _options_after_the_command_note(argv, parser=None):
 			continue
 		takes_next = attached is None and readings[-1].nargs != 0
 		if takes_next and index < len(words) and ((word in _PASSED_ON_OPTIONS and _takes_passed_on_value(word, words[index], actions))
-				or (word == '--config_file' and ' ' in _spaces_hidden(words[index]) and not words[index].startswith('--config_file='))
 				or not _looks_like_option(words[index], actions)):
-			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values; after --config_file a
-			# word holding a space, but a -ea=, -ia= or --config_file= word, which process_args' first parser takes for the file)
+			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values)
 			index += 1
 		if len(positionals) >= 2 and not quoted:
 			found.append((index, word, readings, takes_next or readings[-1].nargs != 0))
@@ -8451,19 +8489,13 @@ def process_args(args = None):
 	global _ipmi_command_line
 	global _extraargs_given
 	global __cli_option_defaults
-	args = _with_passed_on_values(sys.argv[1:] if args is None else args)
-	cfp = 	parser = _MsshArgumentParser(add_help=False)
-	cfp.add_argument('--config_file', type=str,nargs='?',const='multiSSH3.config.json',default=None)
-	# mssh has an option that looks like a negative number (-11), so its parser takes no word starting with '-' and a digit
-	# for --config_file's value; this one, knowing no such option, took a negative number ('-5', '-11') on every Python, and
-	# from 3.14 any such word ('-5x')
-	cfp._has_negative_number_optionals.append('-11')
+	# the options' names, before --config_file's settings become the parser's defaults
+	actions = get_parser()._option_string_actions
+	given_config_file, args = _config_file_given(_with_passed_on_values(sys.argv[1:] if args is None else args, actions), actions)
 	try:
-		cfpa, args = cfp.parse_known_args([_spaces_hidden(word) for word in args])
-		args = [word.replace('\0', ' ') for word in args]
-		if cfpa.config_file:
+		if given_config_file:
 			# expanded here: the shell leaves a ~ after --config_file= as it is
-			config_file = os.path.expanduser(cfpa.config_file)
+			config_file = os.path.expanduser(given_config_file)
 			if os.path.exists(config_file):
 				configs = load_config_file(config_file, check_trust=False)
 				__configs_from_file.update(configs)
@@ -8472,7 +8504,7 @@ def process_args(args = None):
 				# the program paths were looked up at import, before this file was read
 				_find_programs()
 			else:
-				eprint("Warning: Config file {!r} not found, ignoring it.".format(cfpa.config_file))
+				eprint("Warning: Config file {!r} not found, ignoring it.".format(given_config_file))
 	except Exception:
 		pass
 	parser = get_parser()
@@ -8492,10 +8524,7 @@ def process_args(args = None):
 		# argparse before Python 3.11 drops a "--" given as an option's value (the echo said --extraargs='[]')
 		if getattr(args, dest, None) == []:
 			setattr(args, dest, '--')
-	try:
-		args.config_file = cfpa.config_file
-	except Exception:
-		pass
+	args.config_file = given_config_file
 	try:
 		args.repeat = _positive_int(args.repeat)
 	except (TypeError, ValueError, argparse.ArgumentTypeError) as exc:
@@ -8818,6 +8847,8 @@ def set_global_with_args(args):
 		__returnZero = True
 	DEFAULT_DIFF_DISPLAY_THRESHOLD = args.diff_display_threshold
 	FORCE_TRUECOLOR = args.force_truecolor
+	# ask once now, while TERM is the terminal's own: the answer is kept, and the curses display's fallback changes TERM
+	get_terminal_color_capability()
 	if args.host_file:
 		DEFAULT_HOST_FILE = args.host_file
 

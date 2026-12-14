@@ -2,9 +2,9 @@
 The real program run against a made-up host, and the warnings before Enter, on lines with a word quoted together that starts
 with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET'), and on --config_file where mssh reads it.
 
-Such a word stops mssh on every Python, before anything is echoed, run or recorded, except right after a bare --config_file,
-whose first parser takes it for the file's name. The error names the word up to its first space, or up to and including its
-"=" ('--pass=').
+Such a word stops mssh on every Python, before anything is echoed, run or recorded, right after a bare --config_file too, which
+takes the word after it for its file only where mssh reads that word as a positional. The error names the word up to its first
+space, or up to and including its "=" ('--pass='). --config_file in the value place of an option that needs one stops mssh there.
 
 Each row: the exit, that none of the secret words the row lists reaches stdout, stderr or ~/.mssh_history (but where the row
 says it does), and the marks the warnings give the finished line.
@@ -27,6 +27,7 @@ SPEC = mc.spec_from_parser(multiSSH3.get_parser())
 H = 'nohost.invalid'
 STOPS = ' (mssh stops with an error)'
 QUOTE = STOPS + ' — quote the command'
+VALUE_AFTER = '{} takes its value after = or as the next word'
 
 # (words: CFG names a config file that exists; the secret words the row types; how the line ends: 'stops' with exit 2, 'runs' as far
 #  as the echo, 'exit 0'; argparse's error, '' for none; the marks; whether the secrets are shown and recorded; on Python 3.6,
@@ -36,11 +37,14 @@ ROWS = [
 	(['--pass=my SECRET', H, 'uptime'], ('SECRET',), 'stops', 'unrecognized arguments: --pass=', [("'--pass=my SECRET'", '--pass is not an mssh option' + STOPS)], False, None),
 	([H, 'uptime', '--pass=my SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass=', [("'--pass=my SECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
 	([H, '--pass hunter2'], ('hunter2',), 'stops', 'unrecognized arguments: --pass', [("'--pass hunter2'", '--pass is not an mssh option' + STOPS)], False, None),
-	([H, '--password hunter2'], ('hunter2',), 'stops', 'unrecognized arguments: --password', [("'--password hunter2'", '--password is not an mssh option' + STOPS)], False, None),
+	([H, '--password hunter2'], ('hunter2',), 'stops', 'unrecognized arguments: --password', [("'--password hunter2'", VALUE_AFTER.format('--password') + STOPS)], False, None),
 	([H, 'uptime', '--ipmi_p x SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --ipmi_p', [("'--ipmi_p x SECRET'", '--ipmi_p is not an mssh option' + QUOTE)], False, None),
 	([H, 'echo', '--p is deprecated'], ('deprecated',), 'stops', 'unrecognized arguments: --p', [("'--p is deprecated'", '--p is not an mssh option' + QUOTE)], False, None),
 	([H, 'echo', '--password rotated today'], ('rotated today',), 'stops', 'unrecognized arguments: --password',
-		[("'--password rotated today'", '--password is not an mssh option' + QUOTE)], False, None),
+		[("'--password rotated today'", VALUE_AFTER.format('--password') + QUOTE)], False, None),
+	([H, '--password a=b', 'uptime'], ('a=b',), 'stops', 'unrecognized arguments: --password', [("'--password a=b'", VALUE_AFTER.format('--password') + STOPS)], False, None),
+	([H, 'uptime', '--ipmi_password x SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --ipmi_password',
+		[("'--ipmi_password x SECRET'", VALUE_AFTER.format('--ipmi_password') + QUOTE)], False, None),
 	# ... and in an option's value place
 	(['-p', '--pass x', H, 'ls'], ('--pass x',), 'stops', 'argument -p/--password: expected one argument', [("'--pass x'", '-p needs a value' + STOPS)], False, None),
 	(['-u', '--pass x', H, 'ls'], ('--pass x',), 'stops', 'argument -u/--username: expected one argument', [("'--pass x'", '-u needs a value' + STOPS)], False, None),
@@ -63,7 +67,7 @@ ROWS = [
 	# -ea's value is taken whole (the approved limitation), and after "--" every word is a command word
 	(['-ea', '--pass SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], True, None),
 	([H, 'uptime', '--', '--pass hunter2'], ('hunter2',), 'runs', '', [], True, None),
-	# --config_file where mssh's first parser reads it
+	# --config_file where mssh reads it
 	(['--config_file=x', '-p', 'SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
 	(['-p', 'SECRET', '--config_file=x', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
 	(['--config_file', 'CFG', '--generate_config_file'], (), 'exit 0', '', [], False, None),
@@ -73,11 +77,30 @@ ROWS = [
 	([H, 'uptime', '--', '--config_file=CFG'], (), 'runs', '', [], False, None),
 	(['--config_file', H, 'uptime'], (), 'runs', '', [], False, None),
 	(['-ea', '--config_file=CFG', H, 'uptime'], (), 'runs', '', [], False, None),
-	# a word holding a space right after a bare --config_file is the file's name to that parser, whatever it starts with: mssh warns
-	# that the file is not found, ignores it and runs, showing and recording the word (as 6.66 did), and nothing is marked
-	(['--config_file', '--pass hunter2', H, 'uptime'], ('hunter2',), 'runs', '', [], True, None),
-	(['--config_file', '--pass=my SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], True, None),
-	(['--config_file', '-x y', H, 'uptime'], (), 'runs', '', [], False, None),
+	# a bare --config_file takes the word after it for its file only where mssh reads that word as a positional: a word mssh stops
+	# at anywhere stops it here too (6.67 took it for the file's name, ran, and showed and recorded it)
+	(['--config_file', '--pass hunter2', H, 'uptime'], ('hunter2',), 'stops', 'unrecognized arguments: --pass', [("'--pass hunter2'", '--pass is not an mssh option' + STOPS)], False, None),
+	(['--config_file', '--pass=my SECRET', H, 'uptime'], ('SECRET',), 'stops', 'unrecognized arguments: --pass=', [("'--pass=my SECRET'", '--pass is not an mssh option' + STOPS)], False, None),
+	(['--config_file', '--password rotated today', H, 'uptime'], ('rotated today',), 'stops', 'unrecognized arguments: --password',
+		[("'--password rotated today'", VALUE_AFTER.format('--password') + STOPS)], False, None),
+	(['--config_file', '-x y', H, 'uptime'], (), 'stops', 'unrecognized arguments: -x', [("'-x y'", '-x y is not an mssh option' + STOPS)], False, None),
+	# ... and an option word holding a space is mssh's option, a password option's given with its value too: the file is
+	# multiSSH3.config.json, and the password is neither shown nor recorded (6.67 took the word for the file's name)
+	(['--config_file', '--password=my SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
+	(['--config_file', '-p=my SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
+	(['--config_file', '-pmy SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
+	(['--config_file', '--ipmi_password=my SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),
+	# in the value place of an option that needs one, --config_file stops mssh, as any option word there does (6.67 took it out
+	# of the line first, and the option took the word after it: -p the password uptime, -u the user nohost.invalid)
+	([H, '-p', '--config_file=x', 'uptime'], (), 'stops', 'argument -p/--password: expected one argument', [('--config_file=x', '-p needs a value' + STOPS)], False, None),
+	(['-p', '--config_file=x', 'SECRET', H, 'uptime'], ('SECRET',), 'stops', 'argument -p/--password: expected one argument',
+		[('--config_file=x', '-p needs a value' + STOPS)], False, None),
+	(['-u', '--config_file=x', H, 'ls'], (), 'stops', 'argument -u/--username: expected one argument', [('--config_file=x', '-u needs a value' + STOPS)], False, None),
+	(['-qu', '--config_file=x', H, 'ls'], (), 'stops', 'argument -u/--username: expected one argument', [('--config_file=x', '--username needs a value' + STOPS)], False, None),
+	(['-f', '--config_file=x', '/etc/hostname', H, '/tmp/'], (), 'stops', 'argument -f/--file: expected one argument', [('--config_file=x', '-f needs a value' + STOPS)], False, None),
+	(['-t', '--config_file', 'x', H, 'uptime'], (), 'stops', 'argument -t/--timeout: expected one argument', [('--config_file', '-t needs a value' + STOPS)], False, None),
+	(['--completion', '--config_file=x', 'bash'], (), 'stops', 'argument --completion: expected at least one argument',
+		[('--config_file=x', '--completion needs a value' + STOPS)], False, None),
 	# -p - asks for the password: with no terminal mssh stops before it runs or records anything
 	(['-p', '-', '--config_file=CFG', H, 'uptime'], (), 'stops', '', [], False, None),
 ]
@@ -127,13 +150,34 @@ def test_the_program_and_the_marks(number, tmp_path):
 	assert _marks(_line(words)) == marks
 
 
+@pytest.mark.parametrize('word, dest', [('--password=my SECRET', 'password'), ('-p=my SECRET', 'password'), ('-pmy SECRET', 'password'),
+	('--ipmi_password=my SECRET', 'ipmi_password')])
+def test_a_password_word_after_a_bare_config_file_is_mssh_s_option(word, dest, tmp_path, monkeypatch, capsys):
+	# the word is the password and the file is the default one (6.67 took the word for the file's name and set no password)
+	monkeypatch.chdir(tmp_path)
+	args = multiSSH3.process_args(['--config_file', word, H, 'uptime'])
+	assert (args.config_file, getattr(args, dest), args.hosts, args.commands) == ('multiSSH3.config.json', 'my SECRET', H, ['uptime'])
+	assert capsys.readouterr().err == "Warning: Config file 'multiSSH3.config.json' not found, ignoring it.\n"
+
+
+@pytest.mark.parametrize('word', ['--password=my SECRET', '-p=my SECRET', '-pmy SECRET'])
+def test_the_password_after_a_bare_config_file_is_hidden_in_the_echo_and_the_history(word, tmp_path):
+	result = subprocess.run([sys.executable, str(MULTISSH3_PY), '--config_file', word, H, 'uptime'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, universal_newlines=True, timeout=60, env=dict(os.environ, HOME=str(tmp_path)), cwd=str(tmp_path), start_new_session=True)
+	echo = [text for text in result.stderr.split('\n') if text.startswith('> ')]
+	assert len(echo) == 1 and '--password=-' in echo[0], result.stderr
+	assert "Warning: Config file 'multiSSH3.config.json' not found, ignoring it." in result.stderr and 'SECRET' not in result.stderr
+	assert '-p=-' in (tmp_path / '.mssh_history').read_text() and 'SECRET' not in (tmp_path / '.mssh_history').read_text()
+
+
+@pytest.mark.parametrize('config_file', [['--config_file=x'], ['--config_file', 'x']])
 @pytest.mark.parametrize('config_exists', [True, False])
-def test_store_config_file_before_config_file_writes_the_path_after_it(tmp_path, config_exists):
-	# --store_config_file takes the word after --config_file=x as its path, as every word after it: out.json is written with what
-	# x holds, and x and the default file stay as they were
+def test_store_config_file_before_config_file_writes_the_path_after_it(tmp_path, config_exists, config_file):
+	# --store_config_file, whose path is optional, reads the line without --config_file and its file, so it takes the word after
+	# them as its path: out.json is written with what x holds, and x and the default file stay as they were
 	if config_exists:
 		(tmp_path / 'x').write_text(json.dumps({'DEFAULT_USERNAME': 'cfguser'}))
-	result = subprocess.run([sys.executable, str(MULTISSH3_PY), '--store_config_file', '--config_file=x', 'out.json'], stdin=subprocess.DEVNULL,
+	result = subprocess.run([sys.executable, str(MULTISSH3_PY), '--store_config_file'] + config_file + ['out.json'], stdin=subprocess.DEVNULL,
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60, env=dict(os.environ, HOME=str(tmp_path)),
 		cwd=str(tmp_path), start_new_session=True)
 	assert result.returncode == 0, result.stderr
@@ -148,12 +192,13 @@ def test_store_config_file_before_config_file_writes_the_path_after_it(tmp_path,
 
 
 @pytest.mark.parametrize('word', ['--pass hunter2', '-x y'])
-def test_the_note_reads_a_word_holding_a_space_after_a_bare_config_file_as_its_file(tmp_path, word):
-	# the first parser takes the word for the file, so the -x after it is read as mssh's option, as the note says
+def test_the_note_stops_at_a_word_after_a_bare_config_file_that_mssh_stops_at(tmp_path, word):
+	# mssh stops at the word, which is no file, so the note names no option after it (-x), and nothing runs
 	result = subprocess.run([sys.executable, str(MULTISSH3_PY), H, 'uptime', '--config_file', word, '-x'], stdin=subprocess.DEVNULL,
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60, env=dict(os.environ, HOME=str(tmp_path)),
 		cwd=str(tmp_path), start_new_session=True)
 	notes = [text for text in result.stderr.split('\n') if text.startswith('Note: ')]
-	assert len(notes) == 1 and notes[0].startswith(
-		"Note: mssh read --config_file, -x after the remote command's first word as its own options (--config_file, --skip_unreachable)"), result.stderr
-	assert any(text.startswith('> ') for text in result.stderr.split('\n')), result.stderr
+	assert notes == ["Note: mssh read --config_file after the remote command's first word as its own option (--config_file). If it was "
+		"meant for the remote command, quote the command."], result.stderr
+	assert result.returncode == 2 and not any(text.startswith('> ') for text in result.stderr.split('\n')), result.stderr
+	assert 'hunter2' not in result.stderr and not (tmp_path / '.mssh_history').exists()

@@ -356,6 +356,28 @@ def test_history_tab_never_offers_passwords():
 	assert not [text for text in texts if 'hunter2' in text or 's3cret' in text]
 
 
+@pytest.mark.parametrize('name, secret', [
+	# mssh 6.43 to 6.67 took the word after a bare --config_file for the file's name and wrote it to the history in the path,
+	# --config_file='<dir>/--pass hunter2' (a password holding "/" makes two parts)
+	('--pass hunter2', 'hunter2'),
+	('--password=my SECRET', 'SECRET'),
+	('--ipmi_password x s3cret', 's3cret'),
+	('-p hunter2', 'hunter2'),
+	('--pass hun/ter2', 'ter2'),
+])
+def test_history_tab_keeps_back_a_config_file_named_like_a_password_word(name, secret):
+	# only a part holding a space is read: a password with a "/" before its first space, or with no space, is offered, as in 6.67
+	# (docs/limitations.md, "A password-shaped --config_file value ..."). A part with no space is a file name even when it
+	# starts like a short option (mssh 6.67 offered these lines: -prod is no -p)
+	ordinary = ["-su --config_file=/h/x/lab.json", "-su --config_file='/h/x/my lab.json'", "-su --config_file=/h/x/-prod/lab.json",
+		"--config_file=/h/x/-p.json"]
+	history = [line(NOW - number, options, 'node1', '"uptime"') for number, options in enumerate(["-su --config_file='/h/x/{}'".format(name)] + ordinary)]
+	_, _, offered, _ = mc.picker_items(request('mssh '), engine(history), history, NOW)
+	texts = [item.text for item in offered]
+	assert sorted(texts) == sorted('mssh {} node1 uptime'.format(options) for options in ordinary), texts
+	assert not [text for text in texts if secret in text]
+
+
 def test_options_slot_never_shows_a_configured_password(monkeypatch):
 	monkeypatch.setattr(multiSSH3, 'DEFAULT_PASSWORD', "Hunter2 pa%ss it's")
 	monkeypatch.setattr(multiSSH3, 'DEFAULT_IPMI_PASSWORD', 'Bmc 100% s3cret')
