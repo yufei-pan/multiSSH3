@@ -363,13 +363,16 @@ def test_history_tab_never_offers_passwords():
 	('--password=my SECRET', 'SECRET'),
 	('--ipmi_password x s3cret', 's3cret'),
 	('-p hunter2', 'hunter2'),
+	# options quoted together ("$OPTS"): the password follows a space
+	('-u root -p hunter2', 'hunter2'),
+	('cfg.json --pass hunter2', 'hunter2'),
 	('--pass hun/ter2', 'ter2'),
 ])
 def test_history_tab_keeps_back_a_config_file_named_like_a_password_word(name, secret):
 	# the rule is ParserSpec.holds_password_word (more values in test_complete_engine.py's OLD_CONFIG_FILE_VALUES): a one-dash
 	# part with no space after it is a file name even when it starts like a short option (-prod is no -p)
 	ordinary = ["-su --config_file=/h/x/lab.json", "-su --config_file='/h/x/my lab.json'", "-su --config_file=/h/x/-prod/lab.json",
-		"--config_file=/h/x/-p.json"]
+		"--config_file=/h/x/-p.json", "-su --config_file='/h/x/my lab -v2.json'"]
 	history = [line(NOW - number, options, 'node1', '"uptime"') for number, options in enumerate(["-su --config_file='/h/x/{}'".format(name)] + ordinary)]
 	_, _, offered, _ = mc.picker_items(request('mssh '), engine(history), history, NOW)
 	texts = [item.text for item in offered]

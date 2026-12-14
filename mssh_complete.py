@@ -295,16 +295,16 @@ class ParserSpec(object):
 	def holds_password_word(self, value):
 		'''
 		Whether a --config_file value kept in a history holds a word giving one of mssh's password options a password: the rest
-		of the value from where a part of its path starts with "-" (its own start, or after a "/"). mssh 6.43 to 6.67 took such a
-		word after a bare --config_file for the file's name and wrote it after the working directory, and 6.68 still recorded
-		it after "=": nothing in the value marks where the typed word began. A one-dash spelling (-p hunter2, -pmy SECRET)
-		counts only where a space follows it, as the bare option took no such word without one: -prod/lab.json and -p.json are
+		of the value from where a word starts with "-" (the value's start, or after a "/" or a space). mssh 6.43 to 6.67 took
+		such a word after a bare --config_file for the file's name and wrote it after the working directory, and 6.68 still
+		recorded it after "=": nothing in the value marks where the typed word began, and options quoted together
+		("$OPTS": '-u root -p hunter2') put the password after a space. A one-dash spelling (-p hunter2, -pmy SECRET) counts
+		only where a space follows it, as the bare option took no such word without one: -prod/lab.json and -p.json are
 		file names. mssh 6.69 and later record a --config_file value only where that file is there.
 		'''
-		parts = value.split('/')
-		for index, part in enumerate(parts):
-			if part.startswith('-'):
-				word = '/'.join(parts[index:])
+		for index, char in enumerate(value):
+			if char == '-' and (index == 0 or value[index - 1] in '/ '):
+				word = value[index:]
 				option, attached = self.lookup(word)
 				if option is not None and option.dest in PASSWORD_DESTS and attached and (word.startswith('--') or ' ' in word):
 					return True
@@ -3579,7 +3579,9 @@ class Engine(object):
 			if option.nargs != '0' and not option.repeat and value is not None and value_done:
 				earlier = values.get(option.dest)
 				if earlier is not None and earlier[1] != value:
-					shown = 'the last one' if option.dest in PASSWORD_DESTS else value
+					# a password never shows, nor a --config_file value that holds a word giving one (--config_file='--pass hunter2')
+					secret = option.dest in PASSWORD_DESTS or (option.dest == 'config_file' and self.spec.holds_password_word(value))
+					shown = 'the last one' if secret else value
 					found.append(Diagnostic(earlier[0].start, earlier[0].start + len(earlier[0].raw), 'options',
 						'{} given twice: mssh uses {}'.format(earlier[2], shown)))
 				values[option.dest] = (token, value, name)

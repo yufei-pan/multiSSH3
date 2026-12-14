@@ -8496,7 +8496,8 @@ def process_args(args = None):
 		if given_config_file:
 			# expanded here: the shell leaves a ~ after --config_file= as it is
 			config_file = os.path.expanduser(given_config_file)
-			if os.path.exists(config_file):
+			# a directory is no file (nothing to load: _read_config_file would read {}), but a pipe is: --config_file=<(...)
+			if os.path.exists(config_file) and not os.path.isdir(config_file):
 				configs = load_config_file(config_file, check_trust=False)
 				__configs_from_file.update(configs)
 				__config_file_of.update(dict.fromkeys(configs, config_file))

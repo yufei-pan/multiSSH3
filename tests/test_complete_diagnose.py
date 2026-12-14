@@ -928,6 +928,24 @@ def test_an_option_given_twice(engine):
 	assert warnings(engine, 'mssh -u admin -u ro')[0] == []
 
 
+@pytest.mark.parametrize('line', [
+	"mssh --config_file=x.json --config_file='--pass hunter2' node01 uptime",
+	'mssh --config_file=x.json --config_file=--pass=hunter2 node01 uptime',
+	"mssh --config_file x.json --config_file 'my/--password=my SECRET' node01 uptime",
+	"mssh --config_file=x.json --config_file=-p\\ hunter2 node01 uptime",
+])
+def test_a_config_file_given_twice_never_shows_a_value_holding_a_password(engine, line):
+	# 6.68 and 6.69 said "--config_file given twice: mssh uses --pass hunter2" under the prompt
+	found = warnings(engine, line, probe=False)[0]
+	assert found and all(message == '--config_file given twice: mssh uses the last one' for _, _, message in found), found
+	assert not [message for _, _, message in found if 'hunter2' in message or 'SECRET' in message]
+
+
+def test_a_config_file_given_twice_shows_the_file(engine):
+	assert warnings(engine, 'mssh --config_file=a.json --config_file=b.json node01 uptime', probe=False)[0] == [
+		('--config_file=a.json', 'options', '--config_file given twice: mssh uses b.json')]
+
+
 @pytest.mark.parametrize('line, marked', [
 	('mssh web1 -p hunter2 --pass=x uptime', '--pass=x'),
 	('mssh web1 -p hunter2 -pr uptime', '-pr'),

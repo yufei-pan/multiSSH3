@@ -157,7 +157,7 @@ def test_the_program_and_the_marks(number, tmp_path):
 	('--ipmi_password=my SECRET', 'ipmi_password')])
 def test_a_password_word_after_a_bare_config_file_is_mssh_s_option(word, dest, tmp_path, monkeypatch, capsys):
 	# the word is the password and the file is the default one (6.67 took the word for the file's name and set no password),
-	# not found here: the warning names it, and since 6.69 nothing keeps it
+	# not found here: the warning names it, and since 6.69 neither args.config_file, the echo nor the history keeps it
 	monkeypatch.chdir(tmp_path)
 	args = multiSSH3.process_args(['--config_file', word, H, 'uptime'])
 	assert (args.config_file, getattr(args, dest), args.hosts, args.commands) == (None, 'my SECRET', H, ['uptime'])
@@ -254,6 +254,33 @@ def test_the_default_config_file_not_found_is_named_and_left_out(tmp_path):
 	assert "Warning: Config file 'multiSSH3.config.json' not found, ignoring it." in result.stderr.split('\n')
 	assert NOT_FOUND not in result.stderr
 	assert echo is not None and '--config_file' not in echo and '--config_file' not in history
+
+
+@pytest.mark.parametrize('words, name, secret', [
+	(['--config_file=--pass hunter2'], '--pass hunter2', 'hunter2'),
+	(['--config_file=cfgdir'], 'cfgdir', 'cfgdir'),
+	(['--config_file', 'cfgdir'], 'cfgdir', 'cfgdir'),
+	(['--config_file=-p hunter2'], '-p hunter2', 'hunter2'),
+])
+def test_a_config_file_naming_a_directory_is_ignored_whole(words, name, secret, tmp_path):
+	# a directory holds no settings to load, so it is no file this option names: the value is left out as a missing one is (6.68
+	# loaded nothing from it, said nothing and recorded it, a directory named '--pass hunter2' with it)
+	(tmp_path / name).mkdir()
+	result, echo, history = _run_in(tmp_path, words + [H, 'uptime'])
+	assert echo is not None and history is not None, result.stderr
+	assert NOT_FOUND in result.stderr.split('\n')
+	assert [where for where, text in (('stdout', result.stdout), ('stderr', result.stderr), ('history', history)) if secret in text] == []
+	assert '--config_file' not in echo and '--config_file' not in history
+
+
+@pytest.mark.skipif(not os.path.exists('/dev/stdin'), reason='no /dev/stdin')
+def test_a_config_file_that_is_a_pipe_loads(tmp_path):
+	# --config_file=<(...) is a pipe, not a directory: it loads (a test for a regular file would drop it)
+	result = subprocess.run([sys.executable, str(MULTISSH3_PY), '--config_file=/dev/stdin', '--generate_config_file'],
+		input=json.dumps({'DEFAULT_USERNAME': 'cfguser'}), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+		timeout=60, env=dict(os.environ, HOME=str(tmp_path)), cwd=str(tmp_path), start_new_session=True)
+	assert result.returncode == 0 and json.loads(result.stdout)['DEFAULT_USERNAME'] == 'cfguser', result.stderr
+	assert 'not found' not in result.stderr
 
 
 @pytest.mark.parametrize('name', ['-prod.json', '-x y', '-prod/my lab.json', 'my lab.json', '--pass hunter2'])
