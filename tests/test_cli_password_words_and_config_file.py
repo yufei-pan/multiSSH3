@@ -8,6 +8,9 @@ space, or up to and including its "=" ('--pass='). --config_file in the value pl
 
 Each row: the exit, that none of the secret words the row lists reaches stdout, stderr or ~/.mssh_history (but where the row
 says it does), and the marks the warnings give the finished line.
+
+A --config_file value that names no file is ignored whole (6.69): the warning repeats none of it (but mssh's own default name),
+and the > line and ~/.mssh_history leave it out, whatever its spelling; a file that is there loads, whatever its name looks like.
 '''
 import argparse
 import json
@@ -153,10 +156,11 @@ def test_the_program_and_the_marks(number, tmp_path):
 @pytest.mark.parametrize('word, dest', [('--password=my SECRET', 'password'), ('-p=my SECRET', 'password'), ('-pmy SECRET', 'password'),
 	('--ipmi_password=my SECRET', 'ipmi_password')])
 def test_a_password_word_after_a_bare_config_file_is_mssh_s_option(word, dest, tmp_path, monkeypatch, capsys):
-	# the word is the password and the file is the default one (6.67 took the word for the file's name and set no password)
+	# the word is the password and the file is the default one (6.67 took the word for the file's name and set no password),
+	# not found here: the warning names it, and since 6.69 nothing keeps it
 	monkeypatch.chdir(tmp_path)
 	args = multiSSH3.process_args(['--config_file', word, H, 'uptime'])
-	assert (args.config_file, getattr(args, dest), args.hosts, args.commands) == ('multiSSH3.config.json', 'my SECRET', H, ['uptime'])
+	assert (args.config_file, getattr(args, dest), args.hosts, args.commands) == (None, 'my SECRET', H, ['uptime'])
 	assert capsys.readouterr().err == "Warning: Config file 'multiSSH3.config.json' not found, ignoring it.\n"
 
 
@@ -202,3 +206,65 @@ def test_the_note_stops_at_a_word_after_a_bare_config_file_that_mssh_stops_at(tm
 		"meant for the remote command, quote the command."], result.stderr
 	assert result.returncode == 2 and not any(text.startswith('> ') for text in result.stderr.split('\n')), result.stderr
 	assert 'hunter2' not in result.stderr and not (tmp_path / '.mssh_history').exists()
+
+
+NOT_FOUND = 'Warning: The file given with --config_file was not found, ignoring it.'
+
+
+def _run_in(home, words):
+	'''The real program run with words in home, its HOME too; (the result, the > line or None, what ~/.mssh_history holds).'''
+	result = subprocess.run([sys.executable, str(MULTISSH3_PY)] + words, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, universal_newlines=True, timeout=60, env=dict(os.environ, HOME=str(home)), cwd=str(home), start_new_session=True)
+	echo = [text for text in result.stderr.split('\n') if text.startswith('> ')]
+	history = home / '.mssh_history'
+	return result, (echo[0] if len(echo) == 1 else None), (history.read_text() if history.exists() else None)
+
+
+@pytest.mark.parametrize('words, secret', [
+	# a password option with its password, after = and with a path before it (as a replayed line 6.43 to 6.68 wrote gives it, CWD
+	# the folder the line ran in), the bare form included
+	(['--config_file=--password=my SECRET'], 'SECRET'),
+	(['--config_file=--pass hunter2'], 'hunter2'),
+	(['--config_file', 'x/--pass hunter2'], 'hunter2'),
+	(['--config_file=CWD/--pass hunter2'], 'hunter2'),
+	(['--config_file=CWD/--password=my/SECRET x'], 'SECRET'),
+	(['--config_file=CWD/--pass=hunter2'], 'hunter2'),
+	(['--config_file=-phunter2'], 'hunter2'),
+	(['--config_file=CWD/-pmy/SECRET x'], 'SECRET'),
+	# options quoted together with the file in one word (cfg.json is there, the word names no file)
+	(['--config_file=lab.json --pass hunter2'], 'hunter2'),
+	(['--config_file=cfg.json -p hunter2'], 'hunter2'),
+	# a typo
+	(['--config_file=lab.jsn'], 'lab.jsn'),
+	(['--config_file=-prod.jsn'], 'prod.jsn'),
+])
+def test_a_config_file_value_that_names_no_file_is_ignored_whole(words, secret, tmp_path):
+	# 6.68 named such a value in its warning, the > line and ~/.mssh_history: whatever its spelling, none of it is repeated now
+	(tmp_path / 'cfg.json').write_text(json.dumps({'DEFAULT_USERNAME': 'cfguser'}))
+	result, echo, history = _run_in(tmp_path, [word.replace('CWD', str(tmp_path)) for word in words] + [H, 'uptime'])
+	assert echo is not None and history is not None, result.stderr
+	assert NOT_FOUND in result.stderr.split('\n')
+	assert [name for name, text in (('stdout', result.stdout), ('stderr', result.stderr), ('history', history)) if secret in text] == []
+	assert '--config_file' not in echo and '--config_file' not in history
+
+
+def test_the_default_config_file_not_found_is_named_and_left_out(tmp_path):
+	# a bare --config_file with no word for it: the warning names mssh's own default name, which no one typed
+	result, echo, history = _run_in(tmp_path, ['--config_file', '-q', H, 'uptime'])
+	assert "Warning: Config file 'multiSSH3.config.json' not found, ignoring it." in result.stderr.split('\n')
+	assert NOT_FOUND not in result.stderr
+	assert echo is not None and '--config_file' not in echo and '--config_file' not in history
+
+
+@pytest.mark.parametrize('name', ['-prod.json', '-x y', '-prod/my lab.json', 'my lab.json', '--pass hunter2'])
+def test_a_config_file_named_like_an_option_loads_when_it_is_there(name, tmp_path):
+	# the file system decides: a file that is there is a file, whatever its name looks like (as in 6.68)
+	path = tmp_path / name
+	path.parent.mkdir(parents=True, exist_ok=True)
+	path.write_text(json.dumps({'DEFAULT_USERNAME': 'cfguser'}))
+	generated, _, _ = _run_in(tmp_path, ['--config_file=' + name, '--generate_config_file'])
+	assert generated.returncode == 0 and json.loads(generated.stdout)['DEFAULT_USERNAME'] == 'cfguser', generated.stderr
+	result, echo, history = _run_in(tmp_path, ['--config_file=' + name, H, 'uptime'])
+	assert 'not found' not in result.stderr
+	given = '--config_file=' + shlex.quote(str(path))
+	assert echo is not None and given in echo and given in history, result.stderr

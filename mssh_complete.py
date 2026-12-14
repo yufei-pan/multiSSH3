@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.33'
+version = '0.34'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -291,6 +291,24 @@ class ParserSpec(object):
 			if short is not None and short.nargs != '0':
 				return short, text[2:]
 		return None, None
+
+	def holds_password_word(self, value):
+		'''
+		Whether a --config_file value kept in a history holds a word giving one of mssh's password options a password: the rest
+		of the value from where a part of its path starts with "-" (its own start, or after a "/"). mssh 6.43 to 6.67 took such a
+		word after a bare --config_file for the file's name and wrote it after the working directory, and 6.68 still recorded
+		it after "=": nothing in the value marks where the typed word began. A one-dash spelling (-p hunter2, -pmy SECRET)
+		counts only where a space follows it, as the bare option took no such word without one: -prod/lab.json and -p.json are
+		file names. mssh 6.69 and later record a --config_file value only where that file is there.
+		'''
+		parts = value.split('/')
+		for index, part in enumerate(parts):
+			if part.startswith('-'):
+				word = '/'.join(parts[index:])
+				option, attached = self.lookup(word)
+				if option is not None and option.dest in PASSWORD_DESTS and attached and (word.startswith('--') or ' ' in word):
+					return True
+		return False
 
 	def _password_spelling(self, text):
 		'''
@@ -4084,6 +4102,9 @@ class Engine(object):
 		start = context.fold_start - context.value_start
 		out = [Candidate(feature[len(lead):], 'used before', 'history', score)
 			for feature, score in score_features(self.knowledges, lead + word, context.features, deadline, icase, len(lead) + start).items()]
+		if dest == 'config_file':
+			# what mssh 6.68 and earlier wrote to its history, an index built from it, and the shell's history still hold
+			out = [candidate for candidate in out if not self.spec.holds_password_word(candidate.text)]
 		if dest in PATH_DESTS:
 			response.directives.add('files')
 		elif dest == 'identity_file':
@@ -5138,19 +5159,15 @@ def picker_warnings(engine, request):
 def _sets_password(words, spec):
 	'''
 	Whether mssh words (options, hosts, commands; no program name) give a password option, or name a config file
-	(--config_file=DIR/FILE) with a part of its path that does: mssh 6.67 and earlier took '--pass hunter2' after a bare
-	--config_file for the file, and wrote it to the history in the path (a password holding "/" makes two parts). Only a part
-	holding a space is read, as the bare option took no other word: -prod and -p.json are file names.
+	(--config_file=DIR/FILE) whose value holds a word that does (ParserSpec.holds_password_word).
 	'''
 	for token, (role, option) in zip(words, assign_roles(words, spec)):
 		if option is None:
 			continue
 		if option.dest in PASSWORD_DESTS:
 			return True
-		if role == ROLE_OPTION and option.dest == 'config_file':
-			parts = (spec.lookup(token.text)[1] or '').split('/')
-			if any(' ' in part and _sets_password([Token(part, part)], spec) for part in parts):
-				return True
+		if role == ROLE_OPTION and option.dest == 'config_file' and spec.holds_password_word(spec.lookup(token.text)[1] or ''):
+			return True
 	return False
 
 def _history_items(engine, history_lines, name, features):
