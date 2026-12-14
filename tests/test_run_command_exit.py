@@ -1,7 +1,6 @@
 """What run_command records once the command ended: its readers may still be busy, or a process
 the command left in the background may hold its output pipes open."""
 import io
-import os
 import signal
 import threading
 import time

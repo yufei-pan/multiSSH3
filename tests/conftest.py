@@ -167,7 +167,7 @@ def run_here_in(folder):
 	"""
 	The last lines of a test's ssh stand-in: the "remote" command (its words after the host) runs with sh, in folder, the test's
 	own temporary folder, as its working directory and HOME, so a relative path, ~ or a bare cd in a command stays in it.
-	`exec` keeps the pid the command records the pid of mssh's child.
+	`exec` makes the pid the command records (its $$) the pid of mssh's child, as the stand-in's own pid is that child's.
 	"""
 	return 'HOME={}; export HOME; cd "$HOME" || exit 255\nexec sh -c "$*"\n'.format(shlex.quote(str(folder)))
 

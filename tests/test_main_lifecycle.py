@@ -1048,7 +1048,8 @@ def test_summary_does_not_repeat_host_name_errors(monkeypatch, tmp_path, capsys)
 
 
 # ssh stand-in for the signal tests: skips ssh's options and the host, then runs the command locally, in the test's folder
-# (run_here_in), whose `exec` keeps the pid the command records the pid of mssh's child, the process that must not outlive mssh.
+# (run_here_in), whose `exec` makes the pid the command records (its $$) the pid of mssh's child, the process that must not
+# outlive mssh.
 _SIGNAL_FAKE_SSH = """#!/bin/sh
 while [ $# -gt 0 ]; do
   case "$1" in
