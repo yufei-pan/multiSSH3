@@ -366,9 +366,8 @@ def test_history_tab_never_offers_passwords():
 	('--pass hun/ter2', 'ter2'),
 ])
 def test_history_tab_keeps_back_a_config_file_named_like_a_password_word(name, secret):
-	# only a part holding a space is read: a password with a "/" before its first space, or with no space, is offered, as in 6.67
-	# (docs/limitations.md, "A password-shaped --config_file value ..."). A part with no space is a file name even when it
-	# starts like a short option (mssh 6.67 offered these lines: -prod is no -p)
+	# the rule is ParserSpec.holds_password_word (more values in test_complete_engine.py's OLD_CONFIG_FILE_VALUES): a one-dash
+	# part with no space after it is a file name even when it starts like a short option (-prod is no -p)
 	ordinary = ["-su --config_file=/h/x/lab.json", "-su --config_file='/h/x/my lab.json'", "-su --config_file=/h/x/-prod/lab.json",
 		"--config_file=/h/x/-p.json"]
 	history = [line(NOW - number, options, 'node1', '"uptime"') for number, options in enumerate(["-su --config_file='/h/x/{}'".format(name)] + ordinary)]
