@@ -466,18 +466,33 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: chief's decision, 2026-12-13 (C699), not the user's words: option (A), a known limitation with the one README
   sentence stating the rule.
 
+### A bare `--config_file` cannot name a file whose name starts like a short option
+- Kind: known limitation
+- What the operator sees: mssh reads the word after a bare `--config_file` as it reads every word, so a file that is there
+  and whose name starts with `-` is read as an option, or stops mssh, and is not loaded. `mssh --config_file -p.json node1
+  true` takes `-p.json` as `-p` with the password `.json` (the `> mssh ...` line says `--password=-`), and loads
+  `multiSSH3.config.json` if that is there, else warns `Warning: Config file 'multiSSH3.config.json' not found, ignoring
+  it.`; `-u.json` sets the user name `.json`; `-x.json` stops mssh with exit 2 (`unrecognized arguments`). Measured on 6.69
+  (Python 3.6 and 3.11); 6.68 the same. `--config_file=-p.json` and `--config_file ./-p.json` load the file.
+- Why: one reader decides what every word is (lessons, 2026-12-13). Letting a file that is there win over the option
+  reading would make the same words mean two things by what the folder holds, and `--config_file=FILE` names any file.
+- Revisit when: an operator reports it.
+- Approved: chief's decision, 2026-12-14 (C736), not the user's words: a known limitation with the one README line. To undo,
+  the user says: "let an existing file win over the option reading after a bare --config_file".
+
 ### Options quoted together in one word carry a password into the echo and the history
 - Kind: deferred (6.70)
 - What the operator sees: options written together in one word, as a script's `mssh "$OPTS" web1 uptime` with
   `OPTS='-u root -p hunter2'` gives them, reach mssh as `-u` with the value ` root -p hunter2`: the line runs with that user
-  name, the `> mssh ...` line shows `--username=' root -p hunter2'` and `~/.mssh_history` keeps `-u=' root -p hunter2'`.
+  name, the `> mssh ...` line shows `--username=' root -p hunter2'`, each host's header and the summary print it (`■ root -p
+  hunter2@localhost`, `failed_hosts: root -p hunter2@localhost`) and `~/.mssh_history` keeps `-u=' root -p hunter2'`.
   Likewise a password option written into another option's value after `=` (`-u='--pass hunter2'`), and for `-k` and
   `--host_file` their warnings repeat the value too (`-k='x/--pass hunter2'`: `Warning: Identity file '...' not found`;
   `--host_file='x/--pass hunter2'`: `Warning: --host_file ... does not exist`). The Ctrl-R history tab lists such lines
   (`-u=' root -p hunter2'`, `-u='--pass hunter2'`, `-k='x/--pass hunter2'`, `-ef='--pass hunter2'`) and TAB after `-u`, `-k`
   or `-ef` offers the values. The whole line as one word (`mssh '--config_file -p hunter2' web1 uptime`) reads it as a host:
-  it prints `Error: 'hunter2' is not a valid hostname or IP address!` and the history's hosts field keeps
-  `'--config_file -p hunter2'`; `--store_config_file='--pass hunter2'` prints `Config file written to '--pass hunter2'`.
+  it first asks `Multiple one word command detected` (the default is taken without a terminal), prints `Error: 'hunter2' is
+  not a valid hostname or IP address!` and the history's hosts field keeps `'--config_file -p hunter2'`; `--store_config_file='--pass hunter2'` prints `Config file written to '--pass hunter2'`.
   Measured on 6.69 (Python 3.6 and 3.11); 6.68 the same.
 - Why: mssh reads a password only in its own password options and takes another option's value whole, as a user name, a key
   file or a hosts file is the operator's text. 6.69 covered `--config_file` by letting the file system decide (a value that
@@ -487,22 +502,28 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: 6.70.
 - Noted: 2026-12-14, found beside the 6.69 design check (the password-shaped `--config_file` value, fixed in 6.69).
 
-### zsh-autosuggestions' own history strategy draws a line of the shell's history that mssh withholds
+### The grey suggestion of zsh-autosuggestions or ble.sh draws a line of the shell's history that mssh withholds
 - Kind: deferred (6.70)
-- What the operator sees: with zsh-autosuggestions loaded, a line in the shell's own history that the completion keeps back
-  (a password-shaped `--config_file` value such as `mssh --config_file='--pass hunter2' web1 uptime`, or a password typed
-  after `-p`) is still drawn in grey while its start is typed: mssh's strategy sets no suggestion for it, and the plugin tries
-  its next one, `history`, which the glue keeps after mssh's. Measured on zsh 5.9 with zsh-autosuggestions 0.7.1 (the
-  `mssh-shell-test-current` image): typing `mssh --config_file='--pa` draws `ss hunter2' web1 uptime` after it, where
-  without the plugin mssh's own grey text draws nothing. Enter runs only what is typed; the shell's history holds the line
-  whatever mssh does.
+- What the operator sees: with zsh-autosuggestions or ble.sh loaded, a line in the shell's own history that the completion
+  keeps back (a password-shaped `--config_file` value such as `mssh --config_file='--pass hunter2' web1 uptime`, or a
+  password typed after `-p`: `mssh -p hunter2 web1 uptime`) is still drawn in grey while its start is typed: `mssh -p h`
+  draws `unter2 web1 uptime`, and `mssh --config_file='--pa` draws `ss hunter2' web1 uptime`. zsh-autosuggestions takes it
+  from its own `history` strategy, which the glue keeps after mssh's (mssh's sets no suggestion for the line, and the plugin
+  tries its next one); ble.sh draws it from its own history, with the glue or without it. Measured on a zsh 5.9 image with
+  zsh-autosuggestions 0.7.1 and a bash 5.2 image with ble.sh. 6.68's own engine drew the `--config_file` line (its grey
+  text for `mssh --config_file='--pa` was `ss hunter2`) and the `-p` line only through the plugin or ble.sh, as 6.69 does
+  (the glue is unchanged); 6.69's engine draws neither, so what remains is the shell plugin's own history. Enter runs only
+  what is typed; the shell's history holds the line whatever mssh does.
 - Why: the glue puts mssh first among the plugin's strategies, before the operator's own list (`history` by default), and
   the engine's answer for a withheld value is the same as for "nothing to suggest", so the plugin goes on to the next one.
-- Plan: 6.70, with the design check on the options quoted together above: the engine's answer says that it withheld a value
-  and the glue then ends the plugin's strategies for that line only, so a line with no password still gets the history
-  strategy.
+  ble.sh's history draws the same with the glue left out.
+- Plan: 6.70, with the design check on the options quoted together above: for zsh-autosuggestions the engine's answer says
+  that it withheld a value and the glue then ends the plugin's strategies for that line only, so a line with no password
+  still gets the history strategy; the design check also takes ble.sh's own history, and measures fish's own history
+  suggestion (not measured here).
 - Revisit when: 6.70.
-- Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in the fix round.
+- Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in the fix round; ble.sh named by the
+  second review, measured in fix round 2.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
@@ -538,6 +559,23 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   not two rows or two uses: 130 code lines, 130 test lines and up to 300 ms per Ctrl-R.
 - Revisit when: someone misses a `-I` run in the menu.
 - Approved: 2026-10-28, the user chose "mssh's history only (Recommended)".
+
+### An old history line with a one-dash password written with no space is offered back
+- Kind: known limitation
+- What the operator sees: a `--config_file` value that an older mssh wrote to `~/.mssh_history` with a password in a
+  one-dash spelling and no space after it (`--config_file=<dir>/-phunter2`, `<dir>/-p=hunter2`, `<dir>/-u root -phunter2`;
+  6.43 to 6.67 took a word after a bare `--config_file` for the file's name and wrote it after the folder it ran in, and 6.68
+  recorded it after `=`) is offered back, password included, by the Ctrl-R history tab and by TAB after `--config_file`,
+  as in 6.68 (measured on 6.68 and 6.69, Python 3.11). 6.69 keeps back the same words with a space after the option
+  (`<dir>/-p hunter2`, `<dir>/-u root -p hunter2`) and every `--` spelling (`--pass hunter2`, `--password=x`), and records a
+  `--config_file` value only where that file is there, so it writes no such value for a name that is no file. The lines
+  already in the file stay until the operator removes them (README finds them with `grep -n -- '--config_file=' ~/.mssh_history`).
+- Why: a one-dash spelling with no space is a file name as well (`-prod/lab.json`, `-p.json`), and a rule on the history's
+  spelling cannot tell the two: each round of 6.68 and 6.69 found another shape it missed, so 6.69 leaves the rule as it is
+  and answers by the file system for the lines it writes, where nothing has to be guessed.
+- Revisit when: an operator reports such a line offered back.
+- Approved: the user's answer, 2026-12-14: "Known limitation (Recommended)", the option "With one README sentence on finding
+  such old lines (`grep -n -- '--config_file=' ~/.mssh_history`). Revisit when an operator reports such a line offered back."
 
 ### No prompt beside the Ctrl-R menu on bash 4.2 and 4.3
 - Kind: known limitation
