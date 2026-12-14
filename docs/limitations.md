@@ -473,8 +473,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   name, the `> mssh ...` line shows `--username=' root -p hunter2'` and `~/.mssh_history` keeps `-u=' root -p hunter2'`.
   Likewise a password option written into another option's value after `=` (`-u='--pass hunter2'`), and for `-k` and
   `--host_file` their warnings repeat the value too (`-k='x/--pass hunter2'`: `Warning: Identity file '...' not found`;
-  `--host_file='x/--pass hunter2'`: `Warning: --host_file ... does not exist`). Measured on 6.69 (Python 3.6 and 3.11); 6.68
-  the same.
+  `--host_file='x/--pass hunter2'`: `Warning: --host_file ... does not exist`). The Ctrl-R history tab lists such lines
+  (`-u=' root -p hunter2'`, `-u='--pass hunter2'`, `-k='x/--pass hunter2'`, `-ef='--pass hunter2'`) and TAB after `-u`, `-k`
+  or `-ef` offers the values. The whole line as one word (`mssh '--config_file -p hunter2' web1 uptime`) reads it as a host:
+  it prints `Error: 'hunter2' is not a valid hostname or IP address!` and the history's hosts field keeps
+  `'--config_file -p hunter2'`; `--store_config_file='--pass hunter2'` prints `Config file written to '--pass hunter2'`.
+  Measured on 6.69 (Python 3.6 and 3.11); 6.68 the same.
 - Why: mssh reads a password only in its own password options and takes another option's value whole, as a user name, a key
   file or a hosts file is the operator's text. 6.69 covered `--config_file` by letting the file system decide (a value that
   names no file is ignored whole), which does not carry over to a user name.
@@ -482,6 +486,23 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   and what of the options naming a file (`-k`, `--host_file`).
 - Revisit when: 6.70.
 - Noted: 2026-12-14, found beside the 6.69 design check (the password-shaped `--config_file` value, fixed in 6.69).
+
+### zsh-autosuggestions' own history strategy draws a line of the shell's history that mssh withholds
+- Kind: deferred (6.70)
+- What the operator sees: with zsh-autosuggestions loaded, a line in the shell's own history that the completion keeps back
+  (a password-shaped `--config_file` value such as `mssh --config_file='--pass hunter2' web1 uptime`, or a password typed
+  after `-p`) is still drawn in grey while its start is typed: mssh's strategy sets no suggestion for it, and the plugin tries
+  its next one, `history`, which the glue keeps after mssh's. Measured on zsh 5.9 with zsh-autosuggestions 0.7.1 (the
+  `mssh-shell-test-current` image): typing `mssh --config_file='--pa` draws `ss hunter2' web1 uptime` after it, where
+  without the plugin mssh's own grey text draws nothing. Enter runs only what is typed; the shell's history holds the line
+  whatever mssh does.
+- Why: the glue puts mssh first among the plugin's strategies, before the operator's own list (`history` by default), and
+  the engine's answer for a withheld value is the same as for "nothing to suggest", so the plugin goes on to the next one.
+- Plan: 6.70, with the design check on the options quoted together above: the engine's answer says that it withheld a value
+  and the glue then ends the plugin's strategies for that line only, so a line with no password still gets the history
+  strategy.
+- Revisit when: 6.70.
+- Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in the fix round.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
