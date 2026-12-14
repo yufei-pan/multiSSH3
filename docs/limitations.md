@@ -452,6 +452,20 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-09, from 6.66's final review; deferred to 6.67, then 6.68, while the question was open; approved as a known
   limitation by the user, 2026-12-09.
 
+### `-k`, `-s` or `--store_config_file` right before `--config_file=FILE` takes the word after it
+- Kind: known limitation
+- What the operator sees: an option whose value is optional reads the line without `--config_file` and its file, so it
+  takes the next word as its value: `mssh -k --config_file=lab.json web1 uptime` uses `web1` as the key file and `uptime`
+  as the host, as `mssh -k web1 uptime` does, where the operator likely meant the default key and the host `web1`. The
+  same in 6.67 and every earlier version.
+- Why: the rule keeps `mssh --store_config_file --config_file=base.json out.json` writing `out.json` (base untouched) and
+  `mssh -s --config_file=x src web1` syncing `src`; reading those options as given no value there rewrote base.json and
+  read `src` as a host (6.67's first try), and a rule for `-k` alone would be one more exception the warnings would have to
+  copy. README states the rule under `--config_file`.
+- Revisit when: an operator reports it.
+- Approved: chief's decision, 2026-12-13 (C699), not the user's words: option (A), a known limitation with the one README
+  sentence stating the rule.
+
 ### A password-shaped `--config_file` value is shown and recorded as a file name, and offered back
 - Kind: deferred (6.69)
 - What the operator sees: a `--config_file` value that is a password option with its password is taken for the file's name,
