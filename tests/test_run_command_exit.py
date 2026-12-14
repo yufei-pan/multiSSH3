@@ -9,6 +9,7 @@ import time
 import pytest
 
 import multiSSH3
+from conftest import signal_pid
 
 
 class FakeProc:
@@ -78,7 +79,7 @@ def run_in_shell(fake_host, command):
 
 def kill_pid_in(path):
 	try:
-		os.kill(int(path.read_text().strip()), signal.SIGKILL)
+		signal_pid(int(path.read_text().strip()), signal.SIGKILL)
 	except (OSError, ValueError):
 		pass
 

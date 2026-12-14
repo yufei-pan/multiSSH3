@@ -12,6 +12,7 @@ import time
 import pytest
 
 import mssh_complete as mc
+from conftest import signal_pid
 
 FAKE_PICKER = r'''
 sleep "$1"
@@ -43,7 +44,7 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', i
 	running = []
 	for pid in (pids.read_text().split() if pids.exists() else []):
 		try:
-			os.kill(int(pid), 0)
+			signal_pid(int(pid), 0)
 			running.append(pid)
 		except OSError:
 			pass

@@ -14,7 +14,7 @@ import threading
 import pytest
 
 import multiSSH3
-from conftest import MULTISSH3_PY, finish_run
+from conftest import MULTISSH3_PY, finish_run, run_here_in
 
 # the built-in ERROR_MESSAGES_TO_IGNORE from 4.81 to 6.31 (4.81 started with the first five); up to 6.18,
 # --store_config_file wrote it into config files
@@ -135,9 +135,9 @@ def test_config_file_with_the_old_defaults_keeps_remote_errors(tmp_path):
 	runtime_dir = tmp_path / "run"
 	for directory in (home, bin_dir, runtime_dir):
 		directory.mkdir(mode=0o700)
-	# runs the command locally: skips ssh's options up to --, then the host
+	# runs the command locally: skips ssh's options up to --, then the host, and runs it in the test's folder (run_here_in)
 	fake_ssh = bin_dir / "ssh"
-	fake_ssh.write_text('#!/bin/sh\nwhile [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done\n[ $# -ge 2 ] || exit 255\nshift 2\nexec sh -c "$*"\n')
+	fake_ssh.write_text('#!/bin/sh\nwhile [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done\n[ $# -ge 2 ] || exit 255\nshift 2\n' + run_here_in(tmp_path))
 	fake_ssh.chmod(0o755)
 	(home / ".multiSSH3.config.json").write_text(json.dumps({"ERROR_MESSAGES_TO_IGNORE": OLD_DEFAULT_IGNORE_LIST}))
 	env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(runtime_dir), PATH=str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
