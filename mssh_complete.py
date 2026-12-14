@@ -3579,9 +3579,9 @@ class Engine(object):
 			if option.nargs != '0' and not option.repeat and value is not None and value_done:
 				earlier = values.get(option.dest)
 				if earlier is not None and earlier[1] != value:
-					# a password never shows, nor a --config_file value that holds a word giving one (--config_file='--pass hunter2')
-					secret = option.dest in PASSWORD_DESTS or (option.dest == 'config_file' and self.spec.holds_password_word(value))
-					shown = 'the last one' if secret else value
+					# a password never shows, nor a --config_file value: it may hold one (--config_file='--pass hunter2', -phunter2),
+					# and no spelling rule is needed where nothing has to be named (the last one is on the line being typed)
+					shown = 'the last one' if option.dest in PASSWORD_DESTS or option.dest == 'config_file' else value
 					found.append(Diagnostic(earlier[0].start, earlier[0].start + len(earlier[0].raw), 'options',
 						'{} given twice: mssh uses {}'.format(earlier[2], shown)))
 				values[option.dest] = (token, value, name)

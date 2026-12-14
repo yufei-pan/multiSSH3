@@ -933,6 +933,12 @@ def test_an_option_given_twice(engine):
 	'mssh --config_file=x.json --config_file=--pass=hunter2 node01 uptime',
 	"mssh --config_file x.json --config_file 'my/--password=my SECRET' node01 uptime",
 	"mssh --config_file=x.json --config_file=-p\\ hunter2 node01 uptime",
+	# the spellings holds_password_word does not read (one dash with no space, options quoted together): the warning names no
+	# value at all, so it has no rule to miss them
+	'mssh --config_file=x.json --config_file=-phunter2 node01 uptime',
+	'mssh --config_file=x.json --config_file=-p=hunter2 node01 uptime',
+	"mssh --config_file=x.json --config_file='-u root -phunter2' node01 uptime",
+	'mssh --config_file=x.json --config_file=/d/-phunter2 node01 uptime',
 ])
 def test_a_config_file_given_twice_never_shows_a_value_holding_a_password(engine, line):
 	# 6.68 and 6.69 said "--config_file given twice: mssh uses --pass hunter2" under the prompt
@@ -941,9 +947,14 @@ def test_a_config_file_given_twice_never_shows_a_value_holding_a_password(engine
 	assert not [message for _, _, message in found if 'hunter2' in message or 'SECRET' in message]
 
 
-def test_a_config_file_given_twice_shows_the_file(engine):
+def test_a_config_file_given_twice_names_no_file(engine):
+	# the last value is on the line being typed; the warning says "the last one" whatever the values are (6.68 and 6.69 said
+	# "mssh uses b.json" at a.json of three values, where mssh uses c.json, and named every value the password rule did not read)
 	assert warnings(engine, 'mssh --config_file=a.json --config_file=b.json node01 uptime', probe=False)[0] == [
-		('--config_file=a.json', 'options', '--config_file given twice: mssh uses b.json')]
+		('--config_file=a.json', 'options', '--config_file given twice: mssh uses the last one')]
+	assert warnings(engine, 'mssh --config_file=a.json --config_file=b.json --config_file=c.json node01 uptime', probe=False)[0] == [
+		('--config_file=a.json', 'options', '--config_file given twice: mssh uses the last one'),
+		('--config_file=b.json', 'options', '--config_file given twice: mssh uses the last one')]
 
 
 @pytest.mark.parametrize('line, marked', [
