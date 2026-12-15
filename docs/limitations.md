@@ -506,8 +506,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   user-name rule closes `-u` and `-iu` only, and a file rule for `-k` would break mssh's passing of a key name it cannot
   find to ssh ("Passing to ssh anyway").
 - Revisit when: an operator reports such a value shown or recorded.
-- Approved: chief's decision C785, 2026-12-15, (A). Chief's reason, not the user's words and not an answer to this question:
-  chief: as U357's "leave it" of 2026-12-09 (on `--store_config_file`), widening the user's answer of 2026-12-14 (the one-dash
+- Approved: chief's decision C785, 2026-12-15, (A). Chief's reason, not the user's words nor an answer to this question:
+  as U357's "leave it" of 2026-12-09 (on `--store_config_file`), widening the user's answer of 2026-12-14 (the one-dash
   history entry). The user may reverse it. The README says it in one sentence.
 - Noted: 2026-12-14, found beside the 6.69 design check; narrowed by 6.70 (design check dc670), where options quoted
   together in one word stop mssh and no warning before Enter names a typed value it does not need.
@@ -522,8 +522,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   before zsh 5.0.8, so on EL7's zsh 5.0.2: mssh's answer, 82 to 92 ms measured with zsh 5.9, misses the 50 ms the glue waits
   there), when the engine misses its time limit (`MSSH_COMPLETE_TIMEOUT`, 0.3 s), in ble.sh with a glue file from before
   6.70, for lines older than the 1,000 the glue sends (`MSSH_COMPLETE_SHELL_HISTORY`), and for a password written anywhere
-  but in a password option's own value: inside another option's value (the entry above), in a hosts word (`'web1 -p
-  hunter2'`, the 6.71 entry below) or in the value of `-ea` or `-ia` (their entry; measured). A line of the 1,000 that
+  but in a password option's own value: in another option's value that mssh takes whole (`-u='--pass hunter2'`, `-u 'root
+  -p hunter2'`: the entry above; a value that is a word of its own and reads as a password option, `-u '--pass hunter2'`, is
+  read as its parts and held), in a hosts word (`'web1 -p hunter2'`, the 6.71 entry below), in the value of `-ea` or `-ia`
+  (their entry), or in a quoted remote command's own words (`'ls --pass SECRET -a'`), all measured. A line of the 1,000 that
   starts with the typed text and gives a password holds
   the typed text back, so an ordinary line the shell would draw for it is lost with it (older lines are not read). Enter
   runs only what is typed. Measured on 6.70 with zsh 5.9 and
@@ -583,9 +585,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: found by 6.70's final review (its second opinions). 6.70's rule stops what cannot be meant (options quoted together,
   which gave the first option the rest of the word) and leaves the one-option words as they ran.
 - Plan: 6.71: first the design check of the whole part (how mssh and the completion engine read one word holding whitespace
-  before the `--`: rule A and its exceptions, where a name ends, the engine's copy of each, and its re-reading of the shell's
-  history), the step back of 6.70's three reviews, whose findings all land there; then, by its answer, a build: reading such a
-  word (the option with its value, the whitespace dropped) and a hosts word holding a part that starts with `-`.
+  before the `--`: the rule that stops a word starting with mssh's options and holding a later word that starts with `-`,
+  and its exceptions, where a name ends, the engine's copy of each, and its re-reading of the shell's history), the step back
+  of 6.70's three reviews, whose findings all land there; then, by its answer, a build: reading such a word (the option with
+  its value, the whitespace dropped) and a hosts word holding a part that starts with `-`. The check also takes in the glued
+  `--password$PW` (no whitespace: named whole on Python 3.7 and later, a command word printed and run on 3.6, where the
+  approved 3.6 entry covers cut-short names only). A case it finds no build for comes back as a known-limitation question,
+  so the hosts word's password (recorded, and kept in the host-state file) does not end with no plan.
 - Revisit when: 6.71.
 - Noted: 2026-12-14, found by 6.70's final review.
 
