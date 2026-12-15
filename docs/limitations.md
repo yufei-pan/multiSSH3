@@ -475,7 +475,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   it.`; `-u.json` sets the user name `.json`; `-x.json` stops mssh with exit 2 (`unrecognized arguments`). Measured on 6.69
   (Python 3.6 and 3.11); 6.68 the same. `--config_file=-p.json` and `--config_file ./-p.json` load the file.
 - Why: one reader decides what every word is (lessons, 2026-12-13). Letting a file that is there win over the option
-  reading would make the same words mean two things by what the folder holds, and `--config_file=FILE` names any file.
+  reading would make the same words mean two things by what the folder holds (whether `-pSECRET` is a password would
+  depend on the folder's contents), and `--config_file=FILE` names any file.
 - Revisit when: an operator reports it.
 - Approved: chief's decision, 2026-12-14 (C736), not the user's words: a known limitation with the one README line. To undo,
   the user says: "let an existing file win over the option reading after a bare --config_file".
@@ -491,14 +492,21 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `--host_file='x/--pass hunter2'`: `Warning: --host_file ... does not exist`). The Ctrl-R history tab lists such lines
   (`-u=' root -p hunter2'`, `-u='--pass hunter2'`, `-k='x/--pass hunter2'`, `-ef='--pass hunter2'`) and TAB after `-u`, `-k`
   or `-ef` offers the values. The whole line as one word (`mssh '--config_file -p hunter2' web1 uptime`) reads it as a host:
-  it first asks `Multiple one word command detected` (the default is taken without a terminal), prints `Error: 'hunter2' is
-  not a valid hostname or IP address!` and the history's hosts field keeps `'--config_file -p hunter2'`; `--store_config_file='--pass hunter2'` prints `Config file written to '--pass hunter2'`.
+  it first asks `Multiple one word command detected` (the default is taken without a terminal), prints an error for each word
+  it took as a host (`--config_file`, `-p` and `hunter2`: `Error: 'hunter2' is not a valid hostname or IP address!`) and the
+  history's hosts field keeps `'--config_file -p hunter2'`; `--store_config_file='--pass hunter2'` prints `Config file
+  written to '--pass hunter2'`. The warnings before Enter repeat such a value too: after the remote command's first word,
+  `mssh node01 uptime --config_file='--pass hunter2'` shows `--config_file=--pass hunter2 is mssh's --config_file here`, and
+  an option given twice other than `--config_file` names the later value (`mssh -u admin -u='--pass hunter2' ...`: `-u given
+  twice: mssh uses --pass hunter2`; `-k a --identity_file='x/--pass hunter2'` likewise). And a history line written before
+  6.66 that carries a password in a command word (`mssh -su nohost 'ls --pass SECRET -a'`) is still listed by the Ctrl-R tab.
   Measured on 6.69 (Python 3.6 and 3.11); 6.68 the same.
 - Why: mssh reads a password only in its own password options and takes another option's value whole, as a user name, a key
   file or a hosts file is the operator's text. 6.69 covered `--config_file` by letting the file system decide (a value that
   names no file is ignored whole), which does not carry over to a user name.
 - Plan: 6.70: a design check first, for instance a user name holding whitespace stops mssh before anything is echoed or run,
-  and what of the options naming a file (`-k`, `--host_file`).
+  and what of the options naming a file (`-k`, `--host_file`); for the warnings, that no message names a typed value it does
+  not need (6.69's given-twice text for `--config_file`, "the last one", applied to every message at once).
 - Revisit when: 6.70.
 - Noted: 2026-12-14, found beside the 6.69 design check (the password-shaped `--config_file` value, fixed in 6.69).
 
@@ -565,11 +573,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: a `--config_file` value that an older mssh wrote to `~/.mssh_history` with a password in a
   one-dash spelling and no space after it (`--config_file=<dir>/-phunter2`, `<dir>/-p=hunter2`, `<dir>/-u root -phunter2`;
   6.43 to 6.67 took a word after a bare `--config_file` for the file's name and wrote it after the folder it ran in, and 6.68
-  recorded it after `=`) is offered back, password included, by the Ctrl-R history tab and by TAB after `--config_file`,
-  as in 6.68 (measured on 6.68 and 6.69, Python 3.11). 6.69 keeps back the same words with a space after the option
+  recorded it after `=`) is offered back, password included, by the Ctrl-R history tab, by TAB after `--config_file` and by
+  mssh's own grey suggestion (typing `mssh --config_file=` draws it), as in 6.68 (measured on 6.68 and 6.69, Python 3.11). 6.69 keeps back the same words with a space after the option
   (`<dir>/-p hunter2`, `<dir>/-u root -p hunter2`) and every `--` spelling (`--pass hunter2`, `--password=x`), and records a
   `--config_file` value only where that file is there, so it writes no such value for a name that is no file. The lines
-  already in the file stay until the operator removes them (README finds them with `grep -n -- '--config_file=' ~/.mssh_history`).
+  already in the file stay until the operator removes them (README's `grep -n -- '--config_file=' ~/.mssh_history` lists
+  every `--config_file` line; check each one).
 - Why: a one-dash spelling with no space is a file name as well (`-prod/lab.json`, `-p.json`), and a rule on the history's
   spelling cannot tell the two: each round of 6.68 and 6.69 found another shape it missed, so 6.69 leaves the rule as it is
   and answers by the file system for the lines it writes, where nothing has to be guessed.
