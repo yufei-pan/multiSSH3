@@ -638,6 +638,13 @@ def assign_roles(words, spec, current=None):
 				continue
 			option, attached = spec.lookup(text)
 			if option is None and not is_current:
+				# short options written together, the last one taking its value as the next word ('-qu root'): that word is its value,
+				# as mssh's reading of the word has it (read_option_word); the cluster itself names no one option here
+				cluster = read_option_word(text, spec)[1]
+				if cluster and cluster[-1][1] is None and cluster[-1][0].nargs != '0':
+					roles.append((ROLE_OPTION, None))
+					pending = cluster[-1][0]
+					continue
 				# argparse gives unknown options to the commands
 				roles.append((ROLE_COMMAND, None))
 				if have_hosts:
@@ -2765,9 +2772,9 @@ def _punctuation(unicode):
 	'''The dash and the ellipsis messages use: typographic on a UTF-8 terminal (unicode), ASCII elsewhere.'''
 	return (' — ', '…') if unicode else (' - ', '...')
 
-def _shell_operator(raw):
+def _shell_operator(raw, operators='|&;<>()`'):
 	'''
-	Where a word as typed holds an unquoted shell operator, parenthesis or backtick, or starts a
+	Where a word as typed holds an unquoted shell operator, parenthesis or backtick (one of operators), or starts a
 	comment: the shell's, not part of the word mssh gets (-1: none).
 	'''
 	if raw.startswith('#'):
@@ -2790,7 +2797,7 @@ def _shell_operator(raw):
 			while index < len(raw) and raw[index] != '"':
 				index += 2 if raw[index] == '\\' else 1
 			index += 1
-		elif char in '|&;<>()`':
+		elif char in operators:
 			return index
 		else:
 			index += 1
@@ -2818,6 +2825,57 @@ def _mssh_argv(line, tokens, start):
 			argv.append(Token(word.text, word.raw, word.quoted, word.open_quote, token.start))
 		break
 	return argv
+
+# the characters that end a command of the shell (a comment starts at "#"): a line holding none is one command. A redirection (< >)
+# is none: its words stay in the command (the shell gives mssh the words around it, and none is left unjudged)
+_COMMAND_ENDS = '|&;()`'
+_SEPARATOR_CHARS = frozenset(_COMMAND_ENDS + '#\n')
+
+def _simple_commands(line, tokens):
+	'''
+	The words of a line (lex(line) is tokens) by the commands the shell runs: cut at a line break and at an unquoted shell separator
+	(_COMMAND_ENDS: && || ; | &, a parenthesis or a backtick). A word holding one is cut there: what comes before it ends one command,
+	what follows starts the next ('a;mssh -p x b' is two). An empty command is left out. Unlike _mssh_argv (the words the line
+	being typed is marked by) it cuts at no redirection: a redirection's words stay in the command.
+	'''
+	if _SEPARATOR_CHARS.isdisjoint(line):
+		return [tokens]
+	commands = [[]]
+	end = 0
+	for token in tokens:
+		if '\n' in line[end:max(token.start, end)]:
+			commands.append([])
+		end = token.start + len(token.raw)
+		word = token
+		raw = token.raw
+		while True:
+			cut = _shell_operator(raw, _COMMAND_ENDS)
+			if cut < 0:
+				commands[-1].append(word)
+				break
+			if raw[:cut]:
+				first = lex(raw[:cut])[0]
+				commands[-1].append(Token(first.text, first.raw, first.quoted, first.open_quote, token.start))
+			commands.append([])
+			raw = raw[cut + 1:]
+			rest = lex(raw)
+			if not rest:
+				break
+			word = rest[0]
+	return [command for command in commands if command]
+
+def mssh_runs(line, tokens):
+	'''
+	The words after each mssh a line runs, one list each, up to the shell's separator (_simple_commands): `mssh web1 -- ls -la && mssh -p
+	hunter2 web2 uptime` runs two, and each is judged on its own words (refused_line, the password options): the first's "--" ends no
+	option of the second, and `mssh web1 uptime | ssh -p 2222 other` gives the ssh's words to no mssh. A line with none: [].
+	'''
+	runs = []
+	for command in _simple_commands(line, tokens):
+		start = _mssh_start(command)
+		if start is not None:
+			runs.append(command[start + 1:])
+	return runs
 
 # words the shell may expand into other words: what mssh gets from them is not known here
 _EXPANDED = frozenset('$`*?[{~')
@@ -3323,9 +3381,10 @@ def shell_history_knowledge(lines, spec):
 		tokens = lex(line) if line else []
 		if not tokens:
 			continue
-		start = _mssh_start(tokens)
-		if start is not None:
-			features = line_features(tokens[start + 1:], spec)
+		runs = mssh_runs(line, tokens)
+		if runs:
+			# each mssh of the line on its own words (a later one is no part of the first's)
+			features = sorted({feature for words in runs for feature in line_features(words, spec)})
 		else:
 			features = command_features(line, tokens)
 		if features:
@@ -3502,22 +3561,19 @@ class Engine(object):
 			line = line.strip()
 			if len(line) <= len(typed) or not line.startswith(typed):
 				continue
-			tokens = lex(line)
-			start = _mssh_start(tokens)
-			if start is None:
-				continue
-			words = tokens[start + 1:]
-			roles = assign_roles(words, self.spec)
-			if refused_line(words, roles):
-				return True
-			for token, (role, option) in zip(words, roles):
-				if option is None:
-					continue
-				value = token.text if role == ROLE_VALUE else self.spec.lookup(token.text)[1]
-				if option.dest in PASSWORD_DESTS and value not in (None, '-'):
+			# each mssh of the line on its own words (mssh_runs)
+			for words in mssh_runs(line, lex(line)):
+				roles = assign_roles(words, self.spec)
+				if refused_line(words, roles):
 					return True
-				if option.dest == 'config_file' and self.spec.holds_password_word(value or ''):
-					return True
+				for token, (role, option) in zip(words, roles):
+					if option is None:
+						continue
+					value = token.text if role == ROLE_VALUE else self.spec.lookup(token.text)[1]
+					if option.dest in PASSWORD_DESTS and value not in (None, '-'):
+						return True
+					if option.dest == 'config_file' and self.spec.holds_password_word(value or ''):
+						return True
 		return False
 
 	def host_states(self):
@@ -3556,28 +3612,36 @@ class Engine(object):
 		options = []
 		def typing(token):
 			return token.start <= cursor <= token.start + len(token.raw)
+		def ends_line(token):
+			# the cursor at the end of the line's last word: Enter would run the line as it stands
+			return token.start + len(token.raw) == cursor and not line[cursor:].strip()
 		after = False
 		for number, (token, (role, option)) in enumerate(zip(words, roles)):
 			after = after or role == ROLE_SEPARATOR
 			if (role == ROLE_OPTION and option is not None and read_option_word(token.text, self.spec)[0] == 'options'
-					and not options_in_one_word(token.text)):
+					and (not options_in_one_word(token.text) or option.dest in PASSED_ON_DESTS)):
 				# a word mssh stops at gives no option ('--pass=x' is a password only to the history and the completion), nor does
-				# one of options and more in one word, told by its shape alone
+				# one of options and more in one word, told by its shape alone (but -ea='-o A=b -o C=d', which is ssh's: a value
+				# holding several options is still -ea's, as _command_diagnostics reads it)
 				_, attached = self.spec.lookup(token.text)
 				value, value_done = attached, not typing(token)
 				if attached is None and number + 1 < len(words) and roles[number + 1][0] == ROLE_VALUE:
 					value, value_done = words[number + 1].text, not typing(words[number + 1])
 				options.append((token, option, _option_name(token.text, attached), value, not typing(token), value_done))
+			if role == ROLE_HOSTS and after and hosts_word_holds_options(token.text):
+				# the hosts word after the "--", holding a part that starts with "-" ('-- "web1 -p hunter2"'): mssh stops, and none of its
+				# parts is looked up, queued for the prober or named. Marked here; before the "--" _command_diagnostics marks mssh's first
+				# positional, which its reading tells better ('--timeout 5' is the hosts to mssh, a command word to assign_roles). Marked
+				# while it is typed too where the cursor ends the line, as there (not in an open quote, which will hold more)
+				if not typing(token) or (ends_line(token) and not token.open_quote):
+					found.append(Diagnostic(token.start, token.start + len(token.raw), 'options', HOSTS_WORD_MARK))
+				continue
 			if typing(token):
 				# still being typed
 				continue
 			if role == ROLE_HOSTS:
 				if hosts_word_holds_options(token.text):
-					# no part of it is a host (mssh stops): none is looked up, queued for the prober or named. Marked here after the
-					# "--"; before it _command_diagnostics marks mssh's first positional, which its reading tells better ('--timeout 5'
-					# is the hosts to mssh, a command word to assign_roles)
-					if after:
-						found.append(Diagnostic(token.start, token.start + len(token.raw), 'options', HOSTS_WORD_MARK))
+					# before the "--" (_command_diagnostics marks it): no part of it is a host (mssh stops), none is looked up
 					continue
 				if not _shell_expands(token, request.shell):
 					found.extend(self._host_diagnostics(token, states, now, wanted, reach))
@@ -3585,9 +3649,6 @@ class Engine(object):
 				if split is not None:
 					found.append(split)
 		found.extend(self._option_diagnostics(options))
-		def ends_line(token):
-			# the cursor at the end of the line's last word: Enter would run the line as it stands
-			return token.start + len(token.raw) == cursor and not line[cursor:].strip()
 		found.extend(self._command_diagnostics(_mssh_argv(line, tokens, start), typing, ends_line))
 		wanted = [host for host in _unique(wanted) if _queueable(host)]
 		# pending only once the hosts wait in the queue: then a prober takes them, the one running or
@@ -3858,8 +3919,8 @@ class Engine(object):
 				# what follows the space may be a password ('--pass hunter2')
 				name = text[:_name_end(text)]
 			# the word as a message names it: up to its first whitespace too, as mssh's own error names it ('-q x' is named -q):
-			# what follows may be a password
-			shown = name.split(None, 1)[0]
+			# what follows may be a password (a name of nothing, '= -p x' as the hosts word, is named by nothing)
+			shown = (name.split(None, 1) or [''])[0]
 			# a word being typed is left alone, except the line's last word once it is an mssh option, or a word mssh stops
 			# at that holds a "=" or whose name starts none of mssh's option names ('--js' may become --json, '-pr' -pre);
 			# and always the value of -ea or -ia, and a word in an open quote, which will hold more
@@ -3900,9 +3961,10 @@ class Engine(object):
 				message = '{} takes no value (mssh stops with an error)'.format(name)
 			else:
 				# a word that goes on after a password option's whole name with no "=" ('--password$PW', a typo of --password=) is
-				# named by that option alone, as mssh's error names it: what follows is the password
+				# named by that option alone, as mssh's error names it: what follows is the password (not a "-" after the name, another
+				# program's option: rsync's --password-file=x, docker's --password-stdin)
 				glued = [string for option in self.spec._passwords for string in option.strings
-					if string.startswith('--') and shown.startswith(string) and shown[len(string):len(string) + 1] not in ('', '=')]
+					if string.startswith('--') and shown.startswith(string) and shown[len(string):len(string) + 1] not in ('', '=', '-')]
 				if glued:
 					message = '{} takes its value after = or as the next word (mssh stops with an error)'.format(glued[0])
 				else:
@@ -4542,8 +4604,20 @@ def answer(request, deadline=None, directory=Ellipsis, now=None):
 	Answer a request from the index in directory: mssh's cache dir by default, None for no index
 	(degraded: options from mssh's parser, shell history, no ranking from mssh history). Before the
 	first index is built, the answer is degraded unless the build ends in time (see load_for_query).
+
+	A request for grey text (ghost=1) that fails anywhere (the shell's history read into knowledge, the suggestion, the history held
+	back) is answered with the hold: no text, as Engine.query answers where the shell's history would draw a password. Without an
+	answer the shell's own history strategy would draw the line, a password line included (fail closed).
 	'''
-	return engine_for(request, directory, now, deadline).query(request, deadline)
+	try:
+		return engine_for(request, directory, now, deadline).query(request, deadline)
+	except Exception as e:
+		if request.flags.get('ghost') != '1':
+			raise
+		_debug(lambda: 'grey text failed, held: {!r}'.format(e))
+		response = Response()
+		response.ghost = Ghost('hold', '', 0.0)
+		return response
 
 def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 	'''
