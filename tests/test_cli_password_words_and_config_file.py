@@ -54,13 +54,11 @@ ROWS = [
 	# ... and in an option's value place
 	(['-p', '--pass x', H, 'ls'], ('--pass x',), 'stops', 'argument -p/--password: expected one argument', [("'--pass x'", '-p needs a value' + STOPS)], False, None),
 	(['-u', '--pass x', H, 'ls'], ('--pass x',), 'stops', 'argument -u/--username: expected one argument', [("'--pass x'", '-u needs a value' + STOPS)], False, None),
-	# a tab is no space: such a word holding no space stops mssh where every word starting none of its options does (on Python
-	# 3.6 it is a command word: docs/limitations.md); a word holding a tab and a space is a command word
-	([H, 'ls', '--pass\tSECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tSECRET'", '--pass is not an mssh option' + QUOTE)], False,
-		('runs', '', [], True)),
-	([H, 'ls', '--pass\tmy SECRET'], ('SECRET',), 'runs', '', [], True, None),
-	([H, 'ls', '--pass\xa0SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\xa0SECRET'", '--pass is not an mssh option' + QUOTE)], False,
-		('runs', '', [], True)),
+	# a tab ends a name as a space does (6.70): such a word stops mssh on every Python, also one holding a tab and a space (6.69
+	# ran '--pass\tSECRET' on Python 3.6, and '--pass\tmy SECRET' on every Python, and showed and recorded the secret)
+	([H, 'ls', '--pass\tSECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tSECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
+	([H, 'ls', '--pass\tmy SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tmy SECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
+	([H, 'ls', '--pass\xa0SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\xa0SECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
 	# words that start with no password option's name
 	([H, '--passive-ftp x'], (), 'runs', '', [], False, None),
 	([H, 'wget', '--passive-ftp x'], (), 'runs', '', [], False, None),

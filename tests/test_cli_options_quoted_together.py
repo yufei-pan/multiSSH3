@@ -2,15 +2,17 @@
 The real program on options quoted together in one word, as a script's `mssh "$OPTS" web1 uptime` gives them (6.70).
 
 A word whose start, up to its first whitespace (after any whitespace in front of it), is by itself wholly mssh's option(s) with
-no value written in it, or one "--" name cut short that names one option alone ('--user'), and which holds a later word
-starting with "-" that is no number, stops mssh with exit 2 before anything is echoed, run or recorded. So does a word with
-whitespace in front that gives one of mssh's password options (' -p hunter2': "$OPTS" built from empty). The error names only
-the option (`unrecognized arguments: -u`), and its next line says that mssh's options and their values go one per word. 6.69
-gave the first option the rest of the word as its value (the password shown in the `>` line, each host's header, the summary
-and ~/.mssh_history), read a long name's word, or a word with whitespace in front, as the hosts, or ran it misread. One option
-with its value in one word ('-u root', '-k /my keys/id', '-m -2') runs as before, and so does a value written after "=" or
-given as the next word, taken whole (docs/limitations.md, "A password written into another option's value is shown and
-recorded").
+no value written in it (an empty one written with "=" is none, but for -ea's and -ia's), or one "--" name cut short that names one
+option alone ('--user'), and which holds a later word starting with "-" that is no number, stops mssh with exit 2 before anything
+is echoed, run or recorded. So does a word with whitespace in front whose start also holds a value or is a stop (' -uroot -p x',
+' -q=x -p x'), and one that gives one of mssh's password options (' -p hunter2': "$OPTS" built from empty). The error names only
+the option (`unrecognized arguments: -u`), and its next line says that mssh's options and their values go one per word (for a
+word with whitespace in front and nothing more: that it has whitespace in front). 6.69 gave the first option the rest of the
+word as its value (the password shown in the `>` line, each host's header, the summary and ~/.mssh_history), read a long name's
+word, or a word with whitespace in front, as the hosts, or ran it misread. One option with its value in one word ('-u root',
+'-m -2'; '-k /my keys/id' looks for the key ' /my keys/id' with its leading space, as in 6.69) runs as before, and so does a value
+written after "=" or given as the next word, taken whole (docs/limitations.md, "A password written into another option's value is
+shown and recorded").
 
 The rows are the design check dc670's (2026-12-14), each run against 127.0.0.1 with a stand-in ssh and sshpass that record what
 reached them in a file: the password (SSHPASS), the -i/-o words and the whole remote command. "Shown" counts mssh's own output
@@ -26,7 +28,9 @@ from conftest import MULTISSH3_PY
 
 H = '127.0.0.1'
 S = 'hunter2'
-HINT = "The word starting with it holds more words: mssh's options and their values go one per word, not quoted together."
+# the line mssh adds after its error: for a word holding more words, and for one with whitespace in front and nothing more
+HINTS = {"The word starting with it holds more words: mssh's options and their values go one per word, not quoted together.": 'more',
+	"The word has whitespace in front: mssh's options and their values go one per word, with none in front.": 'whitespace'}
 # a stand-in ssh (and sshpass) that records its words and SSHPASS in a file of its own, $RECORD.NUMBER.PID, each word ended by a NUL
 # (runs in parallel, as mssh checks every host name with ssh -G, never write one file; NUMBER counts the files there already, so
 # the files sort in the order of the runs)
@@ -37,9 +41,12 @@ DEFAULT_WORDS = ('-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null
 	'-o\0ServerAliveInterval=15', '-o\0ServerAliveCountMax=4')
 
 
-def stops(name):
-	'''mssh stops at the word, naming only name, with the hint on the next line: nothing shown, echoed, recorded or run.'''
-	return (2, 'unrecognized arguments: ' + name, True, '---', (), ())
+def stops(name, hint='more'):
+	'''
+	mssh stops at the word, naming only name, with the hint on the next line ('more': the word holds more words; 'whitespace':
+	it has whitespace in front and nothing more): nothing shown, echoed, recorded or run.
+	'''
+	return (2, 'unrecognized arguments: ' + name, hint, '---', (), ())
 
 
 def runs(shown, *commands, code=0, errors=()):
@@ -47,7 +54,7 @@ def runs(shown, *commands, code=0, errors=()):
 	mssh runs the line: shown, as three flags (Y/-): hunter2 in mssh's own output other than the > line, in the > line, in
 	~/.mssh_history; commands: what each run of ssh got (ran); errors: the "Error:" lines mssh printed.
 	'''
-	return (code, '', False, shown, tuple(commands), tuple(errors))
+	return (code, '', '', shown, tuple(commands), tuple(errors))
 
 
 def ran(target, command=('uptime',), password=None, extra=()):
@@ -65,7 +72,7 @@ ROWS = [
 	(['--host_file=x/--pass hunter2', H, 'uptime'], runs('YYY', ran(H))),
 	(['-ef=--pass hunter2', H, 'uptime'], runs('-YY', ran(H))),
 	(['--config_file -p hunter2', H, 'uptime'], stops('--config_file')),
-	(['--store_config_file=--pass hunter2'], (0, '', False, 'Y--', (), ())),
+	(['--store_config_file=--pass hunter2'], (0, '', '', 'Y--', (), ())),
 	# the same mistake, other first options
 	(['--username root -p hunter2', H, 'uptime'], stops('--username')),
 	(['--json -phunter2', H, 'uptime'], stops('--json')),
@@ -100,16 +107,36 @@ ROWS = [
 	(['\xa0--username root -p hunter2', H, 'uptime'], stops('--username')),
 	([' --user root -p hunter2', H, 'uptime'], stops('--user')),
 	([' -p hunter2', H, 'uptime'], stops('-p')),
-	([' -phunter2', H, 'uptime'], stops('-p')),
-	([' -p=hunter2', H, 'uptime'], stops('-p')),
-	([' -qphunter2', H, 'uptime'], stops('-qp')),
-	([' --password=hunter2', H, 'uptime'], stops('--password=')),
+	# ... with nothing more in the word (' -phunter2'): the hint names the whitespace in front, as the word holds no more words
+	([' -phunter2', H, 'uptime'], stops('-p', 'whitespace')),
+	([' -p=hunter2', H, 'uptime'], stops('-p', 'whitespace')),
+	([' -qphunter2', H, 'uptime'], stops('-qp', 'whitespace')),
+	([' --password=hunter2', H, 'uptime'], stops('--password=', 'whitespace')),
 	([' --password hunter2', H, 'uptime'], stops('--password')),
-	([' --pass=hunter2', H, 'uptime'], stops('--pass=')),
+	([' --pass=hunter2', H, 'uptime'], stops('--pass=', 'whitespace')),
 	([' -ip hunter2', H, 'uptime'], stops('-ip')),
-	([' -ipx', H, 'uptime'], stops('-ip')),
+	([' -ipx', H, 'uptime'], stops('-ip', 'whitespace')),
+	([' -p', H, 'uptime'], stops('-p', 'whitespace')),
+	# a remote command word with whitespace in front that starts with a password option (a script's mssh h mkdir "$FLAGS" "$DIR" with
+	# FLAGS=' -pv'): 6.69 joined it and ran it, 6.70 stops, as it does ' --password=hunter2' among the command's words (6.69 showed
+	# and recorded the password there). The same shape cannot tell ' -pv' from ' -phunter2'
+	([H, 'mkdir', ' -pv', '/tmp/x'], stops('-p', 'whitespace')),
+	([H, 'uptime', ' --password=hunter2'], stops('--password=', 'whitespace')),
 	([H, 'uptime', ' -u root -p hunter2'], stops('-u')),
-	(['-u', ' -p hunter2', H, 'uptime'], (2, 'argument -u/--username: expected one argument', False, '---', (), ())),
+	# the name is the option's, as its word reads: ' -pre 10.1.' is -p with "re 10.1."
+	([' -pre 10.1.', H, 'uptime'], stops('-p')),
+	# whitespace in front, the first part holding a value or a stop (6.69 read each as the hosts, and showed the password in the
+	# "not a valid hostname" errors and ~/.mssh_history)
+	([' -uroot -phunter2', H, 'uptime'], stops('-u')),
+	([' --username=root --password=hunter2', H, 'uptime'], stops('--username=')),
+	([' -u=root -p hunter2', H, 'uptime'], stops('-u')),
+	([' -q=x -p hunter2', H, 'uptime'], stops('-q')),
+	([' -ql -p hunter2', H, 'uptime'], stops('-ql')),
+	([' -ea= -p 2222', H, 'uptime'], stops('-ea')),
+	# -u needs a value: argparse's error comes first (the words before the stopped one are parsed first), the engine's mark says so
+	(['-u', ' -p hunter2', H, 'uptime'], (2, 'argument -u/--username: expected one argument', '', '---', (), ())),
+	# -k takes no value: mssh stops at the word
+	(['-k', ' -p hunter2', H, 'uptime'], stops('-p')),
 	(['--config_file', ' -p hunter2', H, 'uptime'], stops('-p')),
 	# a word with whitespace in front that gives no password and is no options quoted together is read as before
 	([H, 'ls', ' -la'], runs('---', ran(H, ('ls  -la',)))),
@@ -119,8 +146,23 @@ ROWS = [
 	(['--username=root --password=hunter2', H, 'uptime'], runs('YYY', ran('root --password=hunter2@' + H))),
 	(['-uroot -phunter2', H, 'uptime'], runs('YYY', ran('root -phunter2@' + H))),
 	(['-u', 'root -p hunter2', H, 'uptime'], runs('YYY', ran('root -p hunter2@' + H))),
-	# an old history line replayed (6.68 and 6.69 wrote it so)
-	(['-u= root -p hunter2', H, 'uptime'], runs('YYY', ran('root -p hunter2@' + H))),
+	# an empty value written with "=" is no value (OPTS="-u=$U -p $PW" with U empty): 6.69 gave -u the rest, password included, and
+	# showed and recorded it; also the replay of an old history line (6.68 and 6.69 wrote it so)
+	(['-u= -p hunter2', H, 'uptime'], stops('-u=')),
+	(['-u= root -p hunter2', H, 'uptime'], stops('-u=')),
+	(['-qu= -p hunter2', H, 'uptime'], stops('-qu=')),
+	(['--username= -p hunter2', H, 'uptime'], stops('--username=')),
+	# (--config_file's value is read before the options: a file named ' -p hunter2' is not there, and is ignored whole, shown nowhere)
+	(['--config_file= -p hunter2', H, 'uptime'], runs('---', ran(H))),
+	# but -ea's and -ia's value is ssh's and ipmitool's: '-ea= -p 2222' is -ea with " -p 2222", as in 6.69
+	(['-ea= -p 2222', H, 'uptime'], runs('---', ran(H, extra=['-p', '2222']))),
+	# a "--" name cut short that names one option by two of its names ('--ident' starts -k's --identity and --identity_file)
+	(['--ident root -p hunter2', H, 'uptime'], stops('--ident')),
+	(['--identity root -p hunter2', H, 'uptime'], stops('--identity')),
+	# a tab ends a name as a space does (6.69 ran these on Python 3.6, or showed and recorded the secret on every Python)
+	(['--pass\thunter2', H, 'uptime'], stops('--pass', '')),
+	([' --pass\thunter2', H, 'uptime'], stops('--pass')),
+	([H, 'uptime', '--pass\tmy hunter2'], stops('--pass', '')),
 	# among the command's words: 6.69 ran uptime, then a command named '--username root -p hunter2' (a command word holding
 	# whitespace makes each word a command of its own), and showed and recorded it
 	([H, 'uptime', '--username root -p hunter2'], stops('--username')),
@@ -189,7 +231,8 @@ def _run(words, tmp_path):
 	for program in ('ssh', 'sshpass'):
 		(bin_dir / program).write_text(FAKE)
 		(bin_dir / program).chmod(0o755)
-	env = dict(os.environ, HOME=str(tmp_path), RECORD=str(tmp_path / 'record'),
+	# not the caller's SSHPASS (an exported one would reach the stand-in of every run and fail each row that expects no password)
+	env = dict({key: value for key, value in os.environ.items() if key != 'SSHPASS'}, HOME=str(tmp_path), RECORD=str(tmp_path / 'record'),
 		PATH=str(bin_dir) + os.pathsep + os.environ.get('PATH', ''))
 	# a new session: with no controlling terminal, "-p -" cannot wait for a password on the developer's terminal
 	return subprocess.run([sys.executable, str(MULTISSH3_PY)] + words, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -225,7 +268,7 @@ def observe(words, tmp_path):
 	other = [line for line in lines if not line.startswith('> ')]
 	at = [number for number, line in enumerate(lines) if ': error: ' in line]
 	error = lines[at[0]].split(': error: ', 1)[1] if at else ''
-	hint = bool(at) and at[0] + 1 < len(lines) and lines[at[0] + 1] == HINT
+	hint = HINTS.get(lines[at[0] + 1], '') if at and at[0] + 1 < len(lines) else ''
 	history = tmp_path / '.mssh_history'
 	recorded = history.read_text() if history.exists() else ''
 	# mssh's own output only: the stand-ins print nothing

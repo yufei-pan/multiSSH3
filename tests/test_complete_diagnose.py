@@ -1582,7 +1582,7 @@ ORACLE_WORDS = ['-' + letter for letter in string.ascii_letters + string.digits]
 	'--pa', '--passwor', '--passwor=x', '--ipmi_pass=x', '--ipmi_passwor', '--i', '--Pass', '--password-file', '--pass-through',
 	# a word holding a space that starts with a password option's name, cut short or whole (mssh stops there on every Python:
 	# what follows the space may be a password; '--password=a b' is no stop: the option itself, with the value "a b"), and words
-	# beside them (a tab is no space: '--pass\tx' stops, and is a command word on Python 3.6; '--pass\tx y' and the words that
+	# beside them (a tab ends the name as a space does: '--pass\tx' and '--pass\tx y' stop on every Python since 6.70; the words that
 	# start no password option's name are command words)
 	'--pass x', '--p x', '--password x', '--ipmi_p x', '--ipmi_password x', '--passw x=y', '--pass=a b', '--password=a b',
 	'--pass\tx', '--pass\tx y', '--passive-ftp x', '--partial --progress', '--Pass x', '--json x', '--user x y',
