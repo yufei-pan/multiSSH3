@@ -130,6 +130,25 @@ WARNINGS = [
 		if sys.version_info >= (3, 7) else []),
 	("mssh node01 uptime --ipmi_password" + S + " ", [('--ipmi_password' + S, 'command', '--ipmi_password takes its value after = or as the next word'
 		+ STOPS + QUOTE)] if sys.version_info >= (3, 7) else []),
+	# ... but not another program's option that starts with the name ("-" after it: rsync's --password-file=x, docker's
+	# --password-stdin), which is named as itself (the first build named it "--password"; fix round 1, K5)
+	("mssh node01 rsync --password-file=x a b ", [('--password-file=x', 'command', '--password-file is not an mssh option' + STOPS + QUOTE)]
+		if sys.version_info >= (3, 7) else []),
+	("mssh node01 docker login --password-stdin ", [('--password-stdin', 'command', '--password-stdin is not an mssh option' + STOPS + QUOTE)]
+		if sys.version_info >= (3, 7) else []),
+	# a hosts word whose text before its first "=" is empty: the diagnostics took a first word of nothing from it (an IndexError that
+	# lost every warning of the line; E4)
+	("mssh '= -p hunter2' node01 uptime ", [("'= -p hunter2'", 'options', HOSTS_WORD)]),
+	# -ea's and -ia's value holding several options is still theirs, and given twice (the shape test dropped the word from the
+	# options, so neither this nor the does-nothing check saw it; E5)
+	("mssh -ea='-o A=b -o C=d' -ea='-o E=f -o G=h' node01 uptime ", [("-ea='-o A=b -o C=d'", 'options', '-ea given twice: mssh uses the last one')]),
+	("mssh -ia='-I lanplus -H x' -ia='-I lan -H y' -M node01 uptime ", [("-ia='-I lanplus -H x'", 'options', '-ia given twice: mssh uses the last one')]),
+	# a lone "-" first after whitespace in front, then a dash part: mssh stops wherever it stands (K6); '- x' and '-' alone stay words
+	("mssh ' - -p hunter2' node01 uptime ", [("' - -p hunter2'", 'options', ONE)]),
+	("mssh node01 uptime ' - -p hunter2' ", [("' - -p hunter2'", 'command', ONE + QUOTE)]),
+	("mssh -k ' - -p hunter2' node01 uptime ", [("' - -p hunter2'", 'options', ONE)]),
+	("mssh node01 ls ' - x' ", []),
+	("mssh node01 ls ' -' ", []),
 	# ordinary lines
 	("mssh node01 journalctl -uroot ", [('-uroot', 'command', "-u is mssh's --username here" + QUOTE)]),
 	("mssh node01 uptime --timeout=5 ", [('--timeout=5', 'command', '--timeout is an mssh option here' + QUOTE)]),
@@ -170,25 +189,46 @@ def test_a_word_mssh_stops_at_among_the_command_is_marked_on_python_3_6_as_elsew
 	assert marks("mssh node01 ls '-q -p hunter2' ") == [("'-q -p hunter2'", 'command', ONE + QUOTE)]
 
 
+def queued_probes(line):
+	'''The hosts the diagnostics of a finished line queue for the prober (queue_probes is replaced: nothing is probed).'''
+	engine = mc.Engine(SPEC)
+	engine.directory = '/nonexistent'
+	queued = []
+	original, spawn = mc.queue_probes, mc.spawn_probe
+	mc.queue_probes = lambda directory, hosts: queued.extend(hosts)
+	mc.spawn_probe = lambda directory: None
+	try:
+		engine.diagnose(mc.Request('bash', line, '', ''), probe=True, now=NOW, states={})
+	finally:
+		mc.queue_probes, mc.spawn_probe = original, spawn
+	return queued
+
+
 def test_a_hosts_word_holding_a_dash_part_is_not_probed_or_shown_in_the_menu_title():
 	# 0.35 queued its parts for the prober (hunter2 to DNS, `ssh -G`, the host-state file), and the Ctrl-R menu's title named it
+	# (the control: an ordinary hosts word is queued, so that an engine queueing nothing at all fails the loop's rows' meaning)
+	assert queued_probes('mssh node01 uptime ') == ['node01']
 	for line in ("mssh ' -p hunter2' node01 uptime ", "mssh 'web1 -p hunter2' uptime ", "mssh ' -phunter2' node01 uptime ",
 			"mssh '--us root -p hunter2' node01 uptime ", "mssh -- 'web1 -p hunter2' uptime "):
-		engine = mc.Engine(SPEC)
-		engine.directory = '/nonexistent'
-		queued = []
-		original, spawn = mc.queue_probes, mc.spawn_probe
-		mc.queue_probes = lambda directory, hosts: queued.extend(hosts)
-		mc.spawn_probe = lambda directory: None
-		try:
-			engine.diagnose(mc.Request('bash', line, '', ''), probe=True, now=NOW, states={})
-		finally:
-			mc.queue_probes, mc.spawn_probe = original, spawn
+		queued = queued_probes(line)
 		assert not [host for host in queued if S in host or host.startswith('-')], (line, queued)
 	_, title, _, _ = mc.picker_items(mc.Request('bash', "mssh 'web1 -p hunter2' up", '', 'up'), mc.Engine(SPEC), [], NOW)
 	assert title == 'commands'
 	_, title, _, _ = mc.picker_items(mc.Request('bash', "mssh web1 up", '', 'up'), mc.Engine(SPEC), [], NOW)
 	assert title == 'commands for web1'
+
+
+def test_a_hosts_word_after_the_double_dash_is_marked_while_the_cursor_ends_the_line_as_before_it():
+	# Enter would run the line as it stands, and mssh stops at the hosts word: marked after the "--" as before it (the first build
+	# marked it after the "--" only once the cursor left it; E6). Not in an open quote, which will hold more
+	for hosts in ("'web1 -p hunter2'", "' -pv'", '"web1 -p hunter2"'):
+		for dashes in ('', '-- '):
+			line = 'mssh ' + dashes + hosts
+			assert marks(line) == [(hosts, 'options', HOSTS_WORD)], line
+	assert marks("mssh -- '--timeout 5'") == [("'--timeout 5'", 'options', HOSTS_WORD)]
+	assert marks("mssh -- 'web1 -p hunt") == [] and marks("mssh 'web1 -p hunt") == []
+	# the word still being typed in the middle of the line: left alone
+	assert [item for item in mc.Engine(SPEC).diagnose(mc.Request('bash', "mssh -- 'web1 -p hunter2", "' uptime", ''), probe=False, now=NOW, states={})[0]] == []
 
 
 def grey(typed, history, after=''):
@@ -244,6 +284,24 @@ GREY = [
 	("mssh '-u= ", ["mssh '-u= -p hunter2' web1 uptime"], HOLD),
 	('mssh ', ["mssh 'web1 -p hunter2' uptime"], HOLD),
 	('mssh -- ', ["mssh -- 'web1 -p hunter2' uptime"], HOLD),
+	# a lone "-" first after whitespace in front, then a dash part (K6, E7), among the command's words too (the first build drew it)
+	('mssh web1 ', ["mssh web1 uptime ' - -p hunter2'"], HOLD),
+	('mssh -u ', ["mssh -u ' - -p hunter2' web1 uptime"], HOLD),
+	('mssh ', ["mssh ' - -p hunter2' web1 uptime"], HOLD),
+	# a command word after the "--" with whitespace in front of a "-" and more parts: mssh stops there too (K1)
+	('mssh web1 ', ["mssh web1 -- ls ' -u root -p hunter2'"], HOLD),
+	# a cluster of short options whose last takes its value as the next word: that word is the value, not the hosts, so the hosts word
+	# after it holding a dash part is refused (the first build took 'root' for the hosts; E2)
+	('mssh -qu ', ["mssh -qu root 'web1 -p hunter2' uptime"], HOLD),
+	# each mssh of a line on its own words: a password after a "&&", ";" or a separator glued to the word holds the line, and the
+	# first one's "--" ended no option of the second (the first build judged the line's words as the first mssh's; E1)
+	('mssh web1 ', ['mssh web1 -- ls -la && mssh -p hunter2 web2 uptime'], HOLD),
+	('mssh web1 ', ['mssh web1 uptime; mssh -p hunter2 web2 uptime'], HOLD),
+	('mssh web1 ', ['mssh web1 uptime;mssh -p hunter2 web2 uptime'], HOLD),
+	('mssh web1 ', ['mssh web1 uptime || mssh web2 -u root -p hunter2'], HOLD),
+	# ... and the words of another program after a separator are no mssh's: ssh's and scp's -p and -P are a port
+	('mssh web1 ', ['mssh web1 uptime | ssh -p 2222 other'], []),
+	('mssh web1 ', ['mssh web1 uptime && scp -P 22 f h:'], []),
 	# ... no password in it: held all the same (0.35 read such a word as its parts and held only a password; the plugin's history
 	# strategy drew these lines)
 	("mssh '-u r", ["mssh '-u root -o pid' web1 uptime"], HOLD),
@@ -339,14 +397,33 @@ def _later_dash_parts(word):
 	return any(mc._dash_led(part) for part in word.split()[1:])
 
 
+# the words mssh stops at, written out: the property below takes the set of stops from mssh's own reader, so a reader that stopped
+# fewer words would only shrink what it checks (fix round 1, T4). Each is a row of tests/test_cli_options_quoted_together.py or of
+# dc671's tables, which the real program runs
+MSSH_STOPS = ['-u root -p hunter2', '-u -p hunter2', '--user root -p hunter2', '--username root -p hunter2', '-k id -p hunter2',
+	'-q -u root -p hunter2', '-m -2 -p hunter2', '-u\troot\t-p\thunter2', ' -u root -p hunter2', '\t-u root -p hunter2', ' -u root',
+	' -pre 10.1.', '-q=x -p hunter2', '-q x', '-x y', '-u= -p hunter2', '-qu= -p hunter2', '--username= -p hunter2', '-ql -p hunter2',
+	'-su -u root -p hunter2', '--ident root -p hunter2', '-uhe 5 -u root -p hunter2', '-pre 10.1. -u hunter2', '-X web3 -p hunter2',
+	'-hf f -p hunter2', '-k -phunter2', '--config_file -p hunter2', '\xa0--username root -p hunter2', '-al', '-q=x', '-u - hunter2',
+	' - -p hunter2', '  - -x', '-pr=x', '-uh=e']
+# ... and words it reads as one option or a plain word
+MSSH_READS = ['-p hunter2', '-u root', '-m -2', '-uroot -p x', '-pr x', ' -pv', ' -p', ' - x', ' -', ' - -', 'web1 -p hunter2', '-m -1_000']
+
+
+def test_the_words_mssh_stops_at_are_written_out():
+	actions = multiSSH3.get_parser()._option_string_actions
+	assert [word for word in MSSH_STOPS if multiSSH3._read_word(word, actions)[0] != 'stops'] == []
+	assert [word for word in MSSH_READS if multiSSH3._read_word(word, actions)[0] == 'stops'] == []
+
+
 def test_every_word_mssh_stops_at_reads_as_a_stop_by_its_shape():
 	# the one-way property that replaces 0.35's parity of two readers (dc671): every word holding whitespace that mssh's reader
 	# stops at is taken by the engine's shape test, or by the engine's own reading of a word as a stop (a flag and more, '-q x';
 	# short flags up to a letter that names no option, '-x y'), but for a word whose only later dash part is a lone "-" ('-u -',
-	# options quoted together to mssh: no option can be there)
+	# options quoted together to mssh: no option can be there); the words of MSSH_STOPS are checked with the generated ones
 	actions = multiSSH3.get_parser()._option_string_actions
 	assert len(WORDS) > 5000
-	missed = [word for word in WORDS if multiSSH3._read_word(word, actions)[0] == 'stops' and not mc.options_in_one_word(word)
+	missed = [word for word in WORDS + MSSH_STOPS if multiSSH3._read_word(word, actions)[0] == 'stops' and not mc.options_in_one_word(word)
 		and not mc.dash_after_whitespace(word) and mc.read_option_word(word, SPEC)[0] not in ('error', 'unknown')
 		and not ('-' in word.split()[1:] and not _later_dash_parts(word))]
 	assert missed == []
@@ -386,6 +463,7 @@ PLACES = [
 	lambda w: ['web1', 'ls', w],
 	lambda w: ['web1', w],
 	lambda w: ['--', w, 'uptime'],
+	lambda w: ['web1', '--', 'ls', w],
 ]
 
 
@@ -404,7 +482,7 @@ def test_every_line_mssh_stops_at_for_a_word_with_whitespace_is_held_back():
 	# line)
 	engine = mc.Engine(SPEC)
 	missed, checked = [], 0
-	words = [word for word in WORDS if word.split()[0] != '--'][::7]
+	words = [word for word in WORDS if word.split()[0] != '--']
 	for word, place in itertools.product(words, PLACES):
 		argv = place(word)
 		error = _mssh_stops(argv)
@@ -417,7 +495,9 @@ def test_every_line_mssh_stops_at_for_a_word_with_whitespace_is_held_back():
 		if mc.read_option_word(word, SPEC)[0] in ('error', 'unknown') or ('-' in word.split()[1:] and not _later_dash_parts(word)):
 			continue
 		missed.append(argv)
-	assert checked > 1000 and missed == [], (checked, missed[:10])
+	# checked: about 32,000 lines mssh stops at (measured on 3.14: about 5,600 words in 9 places, 6 s); a floor of 20,000 keeps a reader that
+	# stopped far fewer from passing on an almost empty loop
+	assert checked > 20000 and missed == [], (checked, missed[:10])
 
 
 # the shell keeps a line mssh refuses ('mssh '-u zelda -p hunter2' web1 uptime'): TAB learns nothing from it, the password neither as a
@@ -453,8 +533,44 @@ def test_tab_offers_nothing_from_a_shell_history_line_mssh_refuses():
 	# nor are their hosts; the hosts of lines mssh runs are ('-p -u hunter2 -q' is one password, the line no stop by its shape)
 	hosts = tab_values('mssh ', SHELL_HISTORY + SHELL_HISTORY_MORE)
 	assert {'web4', 'web15'} <= set(hosts)
-	assert not {'web1', 'web2', 'web3', 'web5', 'web6', 'web10', 'web11', 'web12', 'web13', 'web14', 'web16', 'web17', 'web18'} & set(hosts)
+	refused = {'web1', 'web2', 'web3', 'web5', 'web6', 'web7', 'web8', 'web9', 'web10', 'web11', 'web12', 'web13', 'web14', 'web16', 'web17', 'web18',
+		'web19'}
+	assert not refused & set(hosts)
+	# every host of the two lists is one of those or offered (a line added to a list is judged, not left out of this check)
+	hosted = {word for line in SHELL_HISTORY + SHELL_HISTORY_MORE for word in line.replace("'", ' ').split() if word.startswith('web')
+		and word[3:].isdigit()}
+	assert hosted == refused | {'web4', 'web15'}, hosted ^ (refused | {'web4', 'web15'})
 	assert 'unter2' not in ''.join(hosts) and 'hunter2' not in hosts
+
+
+def test_tab_learns_each_mssh_of_a_shell_history_line_from_its_own_words():
+	# a line running several mssh gives each its own words: the second's hosts are learned (the first build read them as command
+	# words of the first, and offered 'ls -la && mssh -p hunter2 web21 uptime' as a command), and the words of another program after
+	# a separator are no mssh's (E1)
+	history = ['mssh web20 -- ls -la && mssh -p hunter2 web21 uptime', 'mssh web22 uptime | ssh -p 2222 other', 'mssh web23 uptime;mssh web24 df']
+	assert {'web20', 'web21', 'web22', 'web23', 'web24'} <= set(tab_values('mssh ', history))
+	for before in ('mssh web20 ', 'mssh web21 ', 'mssh web22 ', 'mssh web23 ', 'mssh web24 '):
+		offered = tab_values(before, history)
+		assert not [text for text in offered if S in text or '&&' in text or '|' in text or ';' in text or 'ssh' in text], (before, offered)
+	assert {'ls', 'uptime', 'df'} <= set(tab_values('mssh web20 ', history))
+
+
+def broken(*args, **kwargs):
+	raise ValueError('a failure on the grey-text path')
+
+
+@pytest.mark.parametrize('where, name', [(mc, 'shell_history_knowledge'), (mc.Engine, 'suggest'), (mc.Engine, '_shell_history_held_back')],
+	ids=['the shell history read', 'the suggestion', 'the history held back'])
+def test_a_grey_text_request_that_fails_is_answered_with_the_hold(where, name, monkeypatch):
+	# no answer would leave the shell's history strategy to draw the line, a password line included: fail closed (E3)
+	monkeypatch.setattr(where, name, broken)
+	assert grey('mssh -p h', ['mssh -p hunter2 web1 uptime']) == HOLD
+	assert grey('mssh web1 ', ['mssh web1 uptime']) == HOLD
+	# a request that is not for grey text still fails as it did
+	request = mc.Request('bash', 'mssh web1 ', '', '', flags={'diag': '1'}, history=['mssh web1 uptime'])
+	if name == 'shell_history_knowledge':
+		with pytest.raises(ValueError):
+			mc.answer(request, directory=None)
 
 
 def test_which_shell_history_lines_are_refused():
@@ -465,38 +581,51 @@ def test_which_shell_history_lines_are_refused():
 	assert all(refused(line) for line in SHELL_HISTORY[:3] + SHELL_HISTORY[4:])
 	assert all(refused(line) for line in SHELL_HISTORY_MORE if 'web15' not in line)
 	# not refused: an ordinary line, -ea's and -ia's value (ssh's and ipmitool's), a password's own value (never learned, and held
-	# back as a password), the words after "--" (the command's), -X's value, a lone "-", one option and its value in one word
+	# back as a password), the other words after "--" (the command's), -X's value, a lone "-", one option and its value in one word
 	for line in ("-u dave -p hunter2 web4 uptime", "-ea '-i key -p 2222' web1 uptime", "-ea=' -o A=b' web1 uptime",
 			"-ia '-I lanplus -P x' bmc1 power status", "-p '-u hunter2 -q' web1 uptime", "-p ' -x' web1 uptime",
-			"web1 -- '-u root -p hunter2'", "web1 -- ' -la'", "-X 'web3 web4' web1 uptime", "web1 cat -", "'-u root' web1 uptime",
+			"web1 -- '-u root -p hunter2'", "web1 -- ' -la'", "-X 'web3 web4' web1 uptime", "web1 cat -", "'-u root' web1 uptime", "-qu root web1 uptime", "web1 ls ' - x'",
 			"web1 'ls -la /tmp'"):
 		assert not refused(line), line
 	# refused: a command word with whitespace in front of a "-", one part (mssh runs it: the shape cannot tell), more parts, a hosts
 	# word holding a dash part (also a word of no option of mssh's before the hosts, which mssh takes for the hosts), a dash word
 	# holding whitespace as another option's value
 	for line in ("web1 ls ' -la'", "web1 ls ' -l -a'", "'web1 -x' uptime", "-u '-x y' web1 uptime", "-k ' -pv' web1 uptime",
-			"'-m -2' web1 uptime", "-- ' -pv' uptime", "'- -p hunter2' web1 uptime", "'-l my x' web1 uptime", "-k '-l my x' web1 uptime"):
+			"'-m -2' web1 uptime", "-- ' -pv' uptime", "'- -p hunter2' web1 uptime", "'-l my x' web1 uptime", "-k '-l my x' web1 uptime",
+			"web1 -- ls ' -u root -p hunter2'", "web1 ls ' - -p hunter2'", "-qu root 'web1 -x' uptime"):
 		assert refused(line), line
 
 
 # mssh's rule for a word with whitespace in front of a "-", by where it stands, under each of the rule constant's three values (the
-# user's question U464, answered 2026-12-15 with option (1), 'hybrid'): True where mssh stops
+# user's question U464, answered 2026-12-15 with option (1), 'hybrid'): where mssh stops, with which error. W: the error for a word with
+# whitespace in front of a "-", H: the one for a hosts word holding a dash part, A: argparse's own (an option before the word wants
+# its value, and the word is what stops it), None: no stop. A row's two stops by the same constant could be told apart before only
+# by their text (fix round 1, T6)
+W, H_, A = multiSSH3._WHITESPACE_IN_FRONT_ERROR, multiSSH3._HOSTS_WORD_ERROR, 'expected one argument'
 RULE_ROWS = [
 	# (words, hybrid, place, everywhere)
-	([' -u root -p hunter2', 'web1', 'uptime'], True, True, True),
-	(['web1', 'uptime', ' -u root -p hunter2'], True, False, True),
-	(['web1', 'ls', ' -l -a'], True, False, True),
-	(['web1', 'mkdir', ' -pv', '/tmp/x'], False, False, True),
-	(['web1', 'ls', ' -l', ' -a'], False, False, True),
-	(['-u', ' -x', 'web1', 'uptime'], True, True, True),
-	(['-k', ' -phunter2', 'web1', 'uptime'], True, True, True),
-	(['-k', ' -x y', 'web1', 'uptime'], True, True, True),
-	(['--config_file', ' -pv', 'web1', 'uptime'], True, True, True),
-	(['-u', ' -pv', 'web1', 'mkdir', ' -pv', '/tmp/x'], True, True, True),
-	([' -pv', 'web1', 'uptime'], True, True, True),
-	(['--', ' -pv', 'uptime'], True, True, True),
-	(['web1', 'ls', ' -'], False, False, False),
-	(['-ea', ' -o A=b', 'web1', 'uptime'], False, False, False),
+	([' -u root -p hunter2', 'web1', 'uptime'], W, H_, W),
+	(['web1', 'uptime', ' -u root -p hunter2'], W, None, W),
+	(['web1', 'ls', ' -l -a'], W, None, W),
+	(['web1', 'mkdir', ' -pv', '/tmp/x'], None, None, W),
+	(['web1', 'ls', ' -l', ' -a'], None, None, W),
+	(['-u', ' -x', 'web1', 'uptime'], W, W, A),
+	(['-k', ' -phunter2', 'web1', 'uptime'], W, W, W),
+	(['-k', ' -x y', 'web1', 'uptime'], W, W, W),
+	(['--config_file', ' -pv', 'web1', 'uptime'], W, W, W),
+	(['-u', ' -pv', 'web1', 'mkdir', ' -pv', '/tmp/x'], W, W, A),
+	([' -pv', 'web1', 'uptime'], H_, H_, W),
+	(['--', ' -pv', 'uptime'], H_, H_, H_),
+	(['web1', 'ls', ' -'], None, None, None),
+	(['-ea', ' -o A=b', 'web1', 'uptime'], None, None, None),
+	# after the "--" the same rule holds (K1): more parts stop under 'hybrid' and 'everywhere', one part only under 'everywhere'
+	(['web1', '--', 'uptime', ' -u root -p hunter2'], W, None, W),
+	(['web1', '--', 'mkdir', ' -pv', '/tmp/x'], None, None, W),
+	(['web1', '--', 'ls', ' -l -a'], W, None, W),
+	# a lone "-" first, then a dash part (K6): the same as ' -u root'
+	(['web1', 'uptime', ' - -p hunter2'], W, None, W),
+	([' - -p hunter2', 'web1', 'uptime'], W, H_, W),
+	(['web1', 'ls', ' - x'], None, None, None),
 ]
 
 
@@ -505,4 +634,8 @@ def test_the_rule_for_a_word_with_whitespace_in_front_is_one_constant(words, hyb
 	assert multiSSH3._WHITESPACE_IN_FRONT_STOPS == 'hybrid'
 	for rule, stops in (('hybrid', hybrid), ('place', place), ('everywhere', everywhere)):
 		monkeypatch.setattr(multiSSH3, '_WHITESPACE_IN_FRONT_STOPS', rule)
-		assert (_mssh_stops(words) is not None) == stops, rule
+		error = _mssh_stops(words)
+		# the error's text: mssh's own stop for this word, no other (an argparse error that comes first has its own line)
+		assert (stops is None and error is None) or (stops is not None and error is not None and stops in error), (rule, stops, error)
+		if stops in (W, H_):
+			assert (W in error) != (H_ in error), (rule, error)

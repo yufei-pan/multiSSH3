@@ -932,26 +932,30 @@ def test_an_option_given_twice(engine):
 	assert warnings(engine, 'mssh -u admin -u ro')[0] == []
 
 
-@pytest.mark.parametrize('line', [
-	"mssh --config_file=x.json --config_file='--pass hunter2' node01 uptime",
-	'mssh --config_file=x.json --config_file=--pass=hunter2 node01 uptime',
-	"mssh --config_file x.json --config_file 'my/--password=my SECRET' node01 uptime",
-	"mssh --config_file=x.json --config_file=-p\\ hunter2 node01 uptime",
+TWICE = '--config_file given twice: mssh uses the last one'
+ONE_WORD = "options and more in one word: mssh's options and their values go one per word, with no whitespace in front"
+
+
+@pytest.mark.parametrize('line, message', [
+	("mssh --config_file=x.json --config_file='--pass hunter2' node01 uptime", TWICE),
+	('mssh --config_file=x.json --config_file=--pass=hunter2 node01 uptime', TWICE),
+	("mssh --config_file x.json --config_file 'my/--password=my SECRET' node01 uptime", TWICE),
+	("mssh --config_file=x.json --config_file=-p\\ hunter2 node01 uptime", TWICE),
 	# the spellings holds_password_word does not read (one dash with no space, options quoted together): the warning names no
 	# value at all, so it has no rule to miss them
-	'mssh --config_file=x.json --config_file=-phunter2 node01 uptime',
-	'mssh --config_file=x.json --config_file=-p=hunter2 node01 uptime',
-	"mssh --config_file=x.json --config_file='-u root -phunter2' node01 uptime",
-	'mssh --config_file=x.json --config_file=/d/-phunter2 node01 uptime',
+	('mssh --config_file=x.json --config_file=-phunter2 node01 uptime', TWICE),
+	('mssh --config_file=x.json --config_file=-p=hunter2 node01 uptime', TWICE),
+	# a value that is options and more in one word by its shape is marked as that alone: the word is no value of the first
+	("mssh --config_file=x.json --config_file='-u root -phunter2' node01 uptime", ONE_WORD),
+	('mssh --config_file=x.json --config_file=/d/-phunter2 node01 uptime', TWICE),
 ])
-def test_a_config_file_given_twice_never_shows_a_value_holding_a_password(engine, line):
+def test_a_config_file_given_twice_never_shows_a_value_holding_a_password(engine, line, message):
 	# 6.68 said "--config_file given twice: mssh uses --pass hunter2" under the prompt. A value that is options and more in one word
-	# by its shape ('-u root -phunter2') is marked as that alone, naming nothing (since 0.36; 0.35 counted it as the later value)
+	# by its shape ('-u root -phunter2') is marked as that alone, naming nothing (since 0.36; 0.35 counted it as the later value).
+	# Each row's own text (the first build allowed either on every row)
 	found = warnings(engine, line, probe=False)[0]
-	allowed = ('--config_file given twice: mssh uses the last one',
-		"options and more in one word: mssh's options and their values go one per word, with no whitespace in front")
-	assert found and all(message in allowed for _, _, message in found), found
-	assert not [message for _, _, message in found if 'hunter2' in message or 'SECRET' in message]
+	assert [text for _, _, text in found] == [message], found
+	assert not [text for _, _, text in found if 'hunter2' in text or 'SECRET' in text]
 
 
 def test_a_config_file_given_twice_names_no_file(engine):

@@ -1226,7 +1226,7 @@ def test_blesh_draws_no_shell_history_line_that_gives_a_password(home, typed):
 	session = blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash'))
 	try:
 		session.send(typed)
-		session.wait_idle()
+		assert session.wait_idle(), 'the shell did not settle after the line was typed'
 		assert printed(session, RIGHT) == typed
 	finally:
 		session.close()
@@ -1454,7 +1454,7 @@ def test_zsh_autosuggestions_draws_no_shell_history_line_that_gives_a_password(h
 	session = zsh_with(env, home, zas=True, shell_history=PASSWORD_SHELL_HISTORY + "mssh --config_file='--pass hunter2' web1 uptime\n")
 	try:
 		session.send(typed)
-		session.wait_idle()
+		assert session.wait_idle(), 'the shell did not settle after the line was typed'
 		assert printed(session, RIGHT) == typed
 	finally:
 		session.close()
@@ -1979,8 +1979,13 @@ SYNCHRONOUS = 'unset ZSH_AUTOSUGGEST_USE_ASYNC'
 ASYNCHRONOUS = 'ZSH_AUTOSUGGEST_USE_ASYNC=1; MSSH_COMPLETE_TIMEOUT=0.05'
 
 
-@pytest.mark.parametrize('mode, limit', [(SYNCHRONOUS, 0.08), (ASYNCHRONOUS, 0.05)], ids=['synchronous', 'MSSH_COMPLETE_TIMEOUT=0.05'])
-def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit):
+# (mode, the limit it names, the longest wait that is still it). The synchronous mode waits its own 80 ms and ignores
+# MSSH_COMPLETE_TIMEOUT (default 0.3 s: a glue that waited that long fails the 0.25 s bound); the asynchronous row names 50 ms, which
+# neither the synchronous mode's 80 ms nor the default 0.3 s passes (the bound 0.075 s: the wait measured at that limit is 50.4 ms,
+# 20 runs, which leaves 25 ms for a busy host)
+@pytest.mark.parametrize('mode, limit, longest', [(SYNCHRONOUS, 0.08, 0.25), (ASYNCHRONOUS, 0.05, 0.075)],
+	ids=['synchronous', 'MSSH_COMPLETE_TIMEOUT=0.05'])
+def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, longest):
 	# the time left was cut to whole hundredths before zselect: a limit of 0.05 waited 40 ms, and the synchronous mode's 50 ms
 	# (zsh-autosuggestions waits for the strategy while the operator types) 40 ms too, where an engine with bytecode answers in 15 to
 	# 50 ms; 6.71 rounds it up and gives that mode 80 ms. An engine that never answers in time: the strategy waits the limit, no
@@ -1993,8 +1998,8 @@ def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit):
 		stderr=subprocess.PIPE, timeout=60)
 	found = re.search(r'@@WAITED\[([0-9.]+)\]@@GOT\[(.*)\]@@', result.stdout.decode())
 	assert found, (result.stdout, result.stderr)
-	# no less than the limit (a busy machine can only make it longer)
-	assert limit - 0.002 <= float(found.group(1)) < limit + 2, found.group(1)
+	# no less than the limit, and no more than longest (a busy machine only makes it longer)
+	assert limit - 0.002 <= float(found.group(1)) < longest, found.group(1)
 	assert found.group(2) == ''
 
 

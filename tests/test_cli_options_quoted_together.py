@@ -17,7 +17,9 @@ and runs as typed among the command's words (the user's answer to U464 of 2026-1
 word holding whitespace and a part that starts with "-" stops mssh. Both errors name nothing typed. One one-dash option and its
 value in one word is NAME=VALUE ('-p hunter2' sends the password 'hunter2', '-k /my keys/id' the key '/my keys/id'), and a value
 written after "=" or given as the next word is taken whole (docs/limitations.md, "A password written into another option's value is
-shown and recorded").
+shown and recorded"). The first fix round of 6.71 adds the rows marked K1 to K5: a word with more parts after the "--", a password
+glued to -p that reads as another option, the value place of an option, an option and whitespace only, and another program's option
+that starts with --password.
 
 The rows are the design checks dc670's (2026-12-14) and dc671's (2026-12-15), each run against 127.0.0.1 with a stand-in ssh and
 sshpass that record what reached them in a file: the password (SSHPASS), the -i/-o words and the whole remote command. "Shown" counts
@@ -250,11 +252,31 @@ ROWS = [
 	(['-p', S, '-ea', '-o A=b', H, 'uptime'], runs('---', ran(H, password=S, extra=['-o', 'A=b']))),
 	(['-u', 'root', '-p=' + S, H, 'df -h /'], runs('---', ran('root@' + H, ('df -h /',), password=S))),
 	# 6.71 (the design check dc671's tables): one one-dash option and its value in one word is NAME=VALUE (6.69 and 6.70 read the
-	# letters: the password 're 10.1.', the help with exit 0, the encoding 'a my x' refused, the password '\thunter2' with its tab)
-	(['-pre 10.1.', H, 'uptime'], runs('---', ran('10.1.0.1'))),
+	# letters: the help with exit 0, the encoding 'a my x' refused, the password '\thunter2' with its tab) ...
 	(['-hf FILE', H, 'uptime'], runs('---', ran(H))),
 	(['-ea my x', H, 'uptime'], runs('---', ran(H, extra=['my', 'x']))),
 	(['-p\thunter2', H, 'uptime'], runs('---', ran(H, password=S))),
+	# ... but not where the word's letters give a password option its value while its first part names another option: a script's
+	# -p"$PW" with PW='re hunter2' is '-pre hunter2', and stays the password 're hunter2', never shown (6.71's first build read it as
+	# the prefix 'hunter2', shown and recorded, and the password was gone); so is '-pre 10.1.', as in 6.69 (fix round 1, K2)
+	(['-pre hunter2', H, 'uptime'], runs('---', ran(H, password='re hunter2'))),
+	(['-pre 10.1.', H, 'uptime'], runs('---', ran(H, password='re 10.1.'))),
+	(['-pmy hunter2', H, 'uptime'], runs('---', ran(H, password='my hunter2'))),
+	# a word that is the value of the option before it, where mssh reads it as a positional, is that value as in 6.69, and no option
+	# and value in one word: -p '-dt 5' is the password '-dt 5' (6.71's first build stopped: -dt=5 is an option), -u '-dt 5' the user,
+	# -k '-dt 5' the key (it used the default key and set -dt=5); the same word alone is -dt=5 (fix round 1, K3)
+	(['-p', '-dt 5', H, 'uptime'], runs('---', ran(H, password='-dt 5'))),
+	(['-u', '-dt 5', H, 'uptime'], runs('---', ran('-dt 5@' + H))),
+	(['-k', '-dt 5', H, 'uptime'], runs('---', ran(H, extra=['-i', '-dt 5']))),
+	# ... an option word there still stops the option before it ('-uhe 5' is an option of mssh's)
+	(['-p', '-uhe 5', H, 'uptime'], (2, 'argument -p/--password: expected one argument', '', '---', (), ())),
+	# an option and whitespace only ("$OPTS" built from "-p $PW" with PW empty) is the option with an empty value, no password: 6.69 to
+	# 6.71's first build sent the password ' ' (a tab: '\t'), which sshpass tried on every host, a failed login a host (fix round 1, K4)
+	(['-p ', H, 'uptime'], runs('---', ran(H))),
+	(['-p\t', H, 'uptime'], runs('---', ran(H))),
+	(['-p=', H, 'uptime'], runs('---', ran(H))),
+	# the value's trailing whitespace stays, as the two words give it
+	(['-p hunter2 ', H, 'uptime'], runs('---', ran(H, password=S + ' '))),
 	# a hosts word holding a part that starts with "-" stops mssh before any part is looked up, shown or recorded, also after "--"
 	# (6.70 ran on the parts that resolved: '--timeout 5' on the host 5; it showed and recorded the password in 'web1.invalid -p hunter2')
 	(['web1.invalid -p hunter2', 'uptime'], refused('hosts')),
@@ -276,6 +298,13 @@ ROWS = [
 	(['--config_file', ' -pv', H, 'uptime'], refused('whitespace')),
 	(['-u', ' -pv', H, 'mkdir', ' -pv', '/tmp/x'], refused('whitespace')),
 	(['-k', ' -x y', H, 'uptime'], refused('whitespace')),
+	# ... more parts after the "--" too (6.71's first build ran each, ' -u root -p hunter2' shown and recorded, as in 6.69; fix round 1,
+	# K1), and one part runs as typed there as before the "--"
+	([H, '--', 'uptime', ' -u root -p hunter2'], refused('whitespace')),
+	(['--', H, 'uptime', ' -u root -p hunter2'], refused('whitespace')),
+	([H, '--', ' -u root -p hunter2'], refused('whitespace')),
+	([H, '--', 'ls', ' -l -a'], refused('whitespace')),
+	([H, '--', 'mkdir', ' -pv', '/tmp/x'], runs('---', ran(H, ('mkdir  -pv /tmp/x',)))),
 	# ... more parts among the command's words: 6.69 and 6.70 ran each as a command of its own ('ls', then ' -l -a'); the sole
 	# command word ran whole (an --ipmi command typed ' -v sdr list'); quote the whole command
 	([H, 'ls', ' -l -a'], refused('whitespace')),
@@ -292,6 +321,14 @@ ROWS = [
 		else runs('YYY', ran(H, ('--password' + S + ' uptime',)))),
 	([H, '--ipmi_password' + S, 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)
 		else runs('YYY', ran(H, ('--ipmi_password' + S + ' uptime',)))),
+	# ... but not another program's option that starts with the name ("-" after it): named whole up to its "=", as 6.69 named it (the
+	# first build said "unrecognized arguments: --password" for rsync's --password-file=x and docker's --password-stdin; K5)
+	([H, 'rsync', '--password-file=x', 'a', 'b'], stops('--password-file=', '') if sys.version_info >= (3, 7)
+		else runs('---', ran(H, ('rsync --password-file=x a b',)))),
+	([H, 'docker', 'login', '--password-stdin'], stops('--password-stdin', '') if sys.version_info >= (3, 7)
+		else runs('---', ran(H, ('docker login --password-stdin',)))),
+	([H, '--ipmi_password-file=x', 'uptime'], stops('--ipmi_password-file=', '') if sys.version_info >= (3, 7)
+		else runs('---', ran(H, ('--ipmi_password-file=x uptime',)))),
 ]
 
 
@@ -359,6 +396,15 @@ def test_options_quoted_together(words, outcome, tmp_path):
 		history = tmp_path / '.mssh_history'
 		assert (echo, result.stdout.strip(), history.read_text() if history.exists() else '') == ([], '', ''), result.stderr[-2000:]
 		assert S not in result.stderr and S not in result.stdout
+
+
+def test_a_bare_config_file_takes_a_word_with_a_space_that_starts_no_option_as_its_file(tmp_path):
+	# '-dt 5' after a bare --config_file is the file's name (a file that is not there, ignored with a warning that names none of it), as
+	# in 6.69; the first build read it as -dt=5, and --config_file went without a value (the default file's name in the warning)
+	found, result = observe(['--config_file', '-dt 5', H, 'uptime'], tmp_path)
+	assert found == runs('---', ran(H)), result.stderr[-2000:]
+	assert 'Warning: The file given with --config_file was not found, ignoring it.' in result.stderr
+	assert 'multiSSH3.config.json' not in result.stderr
 
 
 def test_a_dropped_password_or_command_word_fails_a_row(tmp_path):
