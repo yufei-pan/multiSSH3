@@ -124,11 +124,14 @@ ROWS = [
 	([' -ipx', H, 'uptime'], stops('-ip', 'whitespace')),
 	([' -p', H, 'uptime'], stops('-p', 'whitespace')),
 	# a remote command word with whitespace in front that starts with a password option (a script's mssh h mkdir "$FLAGS" "$DIR" with
-	# FLAGS=' -pv'): 6.69 joined it and ran it, 6.70 stops, as it does ' --password=hunter2' among the command's words (6.69 showed
-	# and recorded the password there). The same shape cannot tell ' -pv' from ' -phunter2'
+	# FLAGS=' -pv'): 6.69 joined it and ran it (it joins one-part words only), 6.70 stops, as it does ' --password=hunter2' among the
+	# command's words (6.69 showed and recorded the password there). The same shape cannot tell ' -pv' from ' -phunter2'
 	([H, 'mkdir', ' -pv', '/tmp/x'], stops('-p', 'whitespace')),
 	([H, 'uptime', ' --password=hunter2'], stops('--password=', 'whitespace')),
 	([H, 'uptime', ' -u root -p hunter2'], stops('-u')),
+	# a word of more parts that starts with mssh's options: 6.69 ran it as a command of its own (its commands were 'uptime' and
+	# ' -t5 -a'), which fails on the host; 6.70 stops
+	([H, 'uptime', ' -t5 -a'], stops('-t')),
 	# the name is the option's, as its word reads: ' -pre 10.1.' is -p with "re 10.1."
 	([' -pre 10.1.', H, 'uptime'], stops('-p')),
 	# whitespace in front, the first part holding a value or a stop (6.69 read each as the hosts, and showed the password in the
