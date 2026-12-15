@@ -8107,7 +8107,7 @@ def _names_password(word, actions):
 	Whether word is a "--" name of one of mssh's password options, whole or cut short as mssh up to 6.31 took it ('--pass',
 	'--pass=x', '--ipmi_pass'), the name ending at the word's first "=" or whitespace ('--pass hunter2', '--pass<TAB>hunter2'):
 	the completion engine reads these as passwords (its _password_spelling). The word after -ea or -ia is not their value when
-	it is one holding no space, nor a tab or other whitespace before its first "=" or space (_takes_passed_on_value takes
+	it is one holding no space and no tab or other whitespace before its first "=" or space (_takes_passed_on_value takes
 	'--pass<TAB>x' whole). mssh stops at a word holding a space that starts with one, on every Python, and Python 3.6 at a
 	cut-short one holding no space, where its other unknown words are command words (_read_word, _parse_command_line).
 	'''

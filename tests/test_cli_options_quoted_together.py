@@ -31,8 +31,8 @@ from conftest import MULTISSH3_PY
 H = '127.0.0.1'
 S = 'hunter2'
 # the line mssh adds after its error: for a word holding more words, and for one with whitespace in front and nothing more; the
-# line that follows every error otherwise (about the remote command) is no hint of these. Any other line stays as printed, so a
-# row that expects no hint fails on one
+# line that follows every error otherwise (about the remote command; -ea's and -ia's errors end in their own line, about their
+# value) is no hint of these. Any other line stays as printed, so a row that expects no hint fails on one
 HINTS = {"The word starting with it holds more words: mssh's options and their values go one per word, not quoted together.": 'more',
 	"The word has whitespace in front: mssh's options and their values go one per word, with none in front.": 'whitespace',
 	"mssh reads words starting with '-' as its own options, also after the hosts. To pass options to the remote command, quote the "
@@ -142,9 +142,10 @@ ROWS = [
 	([' -q=x -p hunter2', H, 'uptime'], stops('-q')),
 	([' -ql -p hunter2', H, 'uptime'], stops('-ql')),
 	([' -ea= -p 2222', H, 'uptime'], stops('-ea')),
-	# -u needs a value: argparse's error comes first (the words before the stopped one are parsed first), the engine's mark says so
+	# -u needs a value, so it fails first: argparse's error comes first (the words before the stopped one are parsed first), the
+	# engine's mark says so
 	(['-u', ' -p hunter2', H, 'uptime'], (2, 'argument -u/--username: expected one argument', '', '---', (), ())),
-	# -k's value is optional (nargs '?'): argparse takes -k alone, and mssh then stops at the word (-u, which needs a value, fails first)
+	# -k's value is optional (nargs '?'): argparse takes -k alone, and mssh then stops at the word
 	(['-k', ' -p hunter2', H, 'uptime'], stops('-p')),
 	(['--config_file', ' -p hunter2', H, 'uptime'], stops('-p')),
 	# a word with whitespace in front that gives no password and is no options quoted together is read as before
@@ -245,7 +246,7 @@ def _run(words, tmp_path):
 		(bin_dir / program).write_text(FAKE)
 		(bin_dir / program).chmod(0o755)
 	# not the caller's SSHPASS (an exported one would reach the stand-in of every run and fail each row that expects no password);
-	# the caller's MSSH_PASSWORD is already out of os.environ here (conftest's no_password_prompts), and a run with it exported passes
+	# the caller's MSSH_PASSWORD is already out of os.environ here (conftest's no_password_prompts removes it), so the file passes with it exported
 	env = dict({key: value for key, value in os.environ.items() if key != 'SSHPASS'}, HOME=str(tmp_path), RECORD=str(tmp_path / 'record'),
 		PATH=str(bin_dir) + os.pathsep + os.environ.get('PATH', ''))
 	# a new session: with no controlling terminal, "-p -" cannot wait for a password on the developer's terminal
