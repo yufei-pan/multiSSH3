@@ -919,7 +919,11 @@ def test_options_of_one_exclusive_group(skipping):
 
 
 def test_an_option_given_twice(engine):
-	assert warnings(engine, 'mssh -u admin -u=root node01 uptime')[0] == [('-u', 'options', '-u given twice: mssh uses root')]
+	# since 6.70 no value is named, whatever the option (6.69 named the later one: '-u given twice: mssh uses root', and so a
+	# password written into it, -u='--pass hunter2')
+	assert warnings(engine, 'mssh -u admin -u=root node01 uptime')[0] == [('-u', 'options', '-u given twice: mssh uses the last one')]
+	assert warnings(engine, "mssh -u admin -u='--pass hunter2' node01 uptime")[0] == [('-u', 'options', '-u given twice: mssh uses the last one')]
+	assert warnings(engine, 'mssh -t 5 -t 6 node01 uptime')[0] == [('-t', 'options', '-t given twice: mssh uses the last one')]
 	assert warnings(engine, 'mssh -u root -u root node01 uptime')[0] == []
 	# a password never shows
 	assert warnings(engine, 'mssh -p one --password=two node01 uptime')[0] == [('-p', 'options', '-p given twice: mssh uses the last one')]
@@ -1012,10 +1016,15 @@ STOPS = sys.version_info >= (3, 7)  # Python 3.6 mssh passes unknown options on 
 	('mssh web1 curl -s http://x/', '-s', "-s is mssh's --file_sync here — quote the command"),
 	('mssh web1 hostname -I ', '-I', "-I is mssh's --no_history here — quote the command"),
 	('mssh web1 df -h ', '-h', "-h is mssh's --help here — quote the command"),
-	# combined short flags: -aux is -a -u x
-	('mssh web1 ps -aux ', '-aux', "-aux is mssh's --no_skip_unreachable and --username here — quote the command"),
+	# combined short flags: -aux is -a -u x, named without the value attached (since 6.70; 6.69 named -aux whole, and so a
+	# value written into it: -uroot, --timeout=5)
+	('mssh web1 ps -aux ', '-aux', "-au is mssh's --no_skip_unreachable and --username here — quote the command"),
 	# a short option with its value attached
-	('mssh web1 find . -exec cat {} +', '-exec', "-exec is mssh's --encoding here — quote the command"),
+	('mssh web1 find . -exec cat {} +', '-exec', "-e is mssh's --encoding here — quote the command"),
+	('mssh web1 journalctl -uroot ', '-uroot', "-u is mssh's --username here — quote the command"),
+	('mssh web1 uptime --timeout=5 ', '--timeout=5', "--timeout is an mssh option here — quote the command"),
+	("mssh web1 uptime -u='--pass hunter2' ", "-u='--pass hunter2'", "-u is mssh's --username here — quote the command"),
+	("mssh web1 uptime --config_file='--pass hunter2' ", "--config_file='--pass hunter2'", "--config_file is an mssh option here — quote the command"),
 	# a long name
 	('mssh web1 jq --json . f', '--json', "--json is an mssh option here — quote the command"),
 	# options of mssh given after the hosts but before the command are mssh's, as meant
@@ -1079,8 +1088,12 @@ def test_a_remote_command_word_mssh_does_not_know(engine, line, marked):
 ])
 def test_flags_up_to_a_letter_mssh_does_not_have_stop_mssh(engine, line, marked):
 	name = mc.lex(marked)[0].text
-	assert warnings(engine, line, probe=False)[0] == [(marked, 'command', '{} is not an mssh option (mssh stops with an error) — quote the '
-		'command'.format(name))]
+	if ' ' in name:
+		# a flag and more words in one word: named up to the space (since 6.70; 6.69 named it whole: '-q x is not an mssh option')
+		message = "{} and more in one word: mssh's options and their values go one per word".format(name.split()[0])
+	else:
+		message = '{} is not an mssh option'.format(name)
+	assert warnings(engine, line, probe=False)[0] == [(marked, 'command', message + ' (mssh stops with an error) — quote the command')]
 
 
 def test_an_abbreviation_is_no_option(engine):
@@ -1451,7 +1464,8 @@ def test_a_bare_config_file_takes_the_next_word_as_its_file_only_where_mssh_read
 	("mssh --config_file --pass='my SECRET' web1 uptime", "--pass='my SECRET'", '--pass is not an mssh option'),
 	("mssh --config_file '--password rotated today' web1 uptime", "'--password rotated today'",
 		'--password takes its value after = or as the next word'),
-	("mssh --config_file '-x y' web1 uptime", "'-x y'", '-x y is not an mssh option'),
+	# named up to the space since 6.70 (6.69: '-x y is not an mssh option')
+	("mssh --config_file '-x y' web1 uptime", "'-x y'", "-x and more in one word: mssh's options and their values go one per word"),
 	("mssh --config_file '--pass x' -V", "'--pass x'", '--pass is not an mssh option'),
 ])
 def test_a_word_mssh_stops_at_right_after_a_bare_config_file_is_marked(engine, line, marked, message):

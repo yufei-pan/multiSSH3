@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.69'
+version = '6.70'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-14'
@@ -8052,6 +8052,9 @@ def _password_shown(password):
 
 REMOTE_OPTIONS_HINT = ("mssh reads words starting with '-' as its own options, also after the hosts. "
 	"To pass options to the remote command, quote the whole command: mssh web1 'ls -la'")
+# what mssh's error adds for a word it stops at that starts with its option(s) and holds more after whitespace (before
+# REMOTE_OPTIONS_HINT, for a word meant for the remote command)
+_QUOTED_TOGETHER_HINT = "The word starting with it holds more words: mssh's options and their values go one per word, not quoted together."
 
 # the options passing options on to another program, and what mssh says when one is given no value
 _PASSED_ON_OPTIONS = ('-ea', '--extraargs', '-ia', '--ipmi_args')
@@ -8275,7 +8278,9 @@ def _parse_command_line(parser, argv = None):
 	mssh reads every word before the "--" itself (_read_word), and argparse gets only words that every
 	Python's argparse reads that way: patch levels of one minor version read others differently. The
 	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named up to its first
-	"=" or whitespace, as what follows may be a secret ('-w hunter2' is named -w). argparse parses the
+	"=" or whitespace, as what follows may be a secret ('-w hunter2' is named -w), with a hint where it starts with mssh's
+	option(s): options quoted together in one word ('-u root -p hunter2': _quoted_together) stop the line wherever they
+	stand. argparse parses the
 	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding a space
 	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
 	line on every Python, as what follows may be a password, right after a bare --config_file too (_config_file_given
@@ -8318,7 +8323,10 @@ def _parse_command_line(parser, argv = None):
 		if after is not None:
 			parser.set_defaults(hosts=default_hosts)
 	if stop is not None:
-		parser.error('unrecognized arguments: {}'.format(re.match(r'[^=\s]*=?', stop).group()))
+		name = re.match(r'[^=\s]*=?', stop).group()
+		# a word that starts with mssh's option(s) and holds more after whitespace: options quoted together, most likely
+		together = stop[len(name):len(name) + 1].isspace() and _read_word(name, actions)[0] == 'options'
+		parser.error('unrecognized arguments: {}{}'.format(name, '\n' + _QUOTED_TOGETHER_HINT if together else ''))
 	commands = namespace.commands or []
 	if after is not None:
 		before = ([] if namespace.hosts is no_hosts else [namespace.hosts]) + commands
@@ -8334,6 +8342,26 @@ def _parse_command_line(parser, argv = None):
 		eprint(f"Warning: Unknown arguments, treating all as commands: {leftovers!r}\n{REMOTE_OPTIONS_HINT}")
 	namespace.commands = commands
 	return namespace
+
+def _number_word(word):
+	'''Whether a word starting with "-" is a number ('-2', '-1.5', '-.5'), as argparse reads a negative number before Python 3.14.'''
+	whole, dot, fraction = word[1:].partition('.')
+	return whole.isdecimal() if not dot else (whole == '' or whole.isdecimal()) and fraction.isdecimal()
+
+def _quoted_together(word, actions):
+	'''
+	The options that start word where it is options quoted together in one word ("$OPTS" with OPTS='-u root -p hunter2'),
+	else None: its start, up to its first whitespace, is by itself wholly mssh's option(s) with no value written in it, and a
+	later word in it starts with "-" and is no number ('-u root -p hunter2', '--config_file -p hunter2', '-k -phunter2'; not
+	'-m -2', which gives -m the value -2, or '-k /my keys/id'). Up to 6.69 such a word gave the first option the rest of the
+	word as its value, a password included, or was read as a host. The completion engine has the same rule (its
+	_quoted_together).
+	'''
+	parts = word.split()
+	if len(parts) < 2 or not any(part[0] == '-' and not _number_word(part) for part in parts[1:]):
+		return None
+	verdict, readings, attached = _read_word(parts[0], actions)
+	return readings if verdict == 'options' and attached is None else None
 
 def _read_word(word, actions):
 	'''
@@ -8351,11 +8379,14 @@ def _read_word(word, actions):
 				mssh stops (on Python 3.6 it is a command word, except in an option's value place, where argparse stops for
 				a value it refuses, and a password option's name cut short or followed by a space: _names_password)
 			'stops': mssh's up to a point, and mssh stops: a flag given a value ('-q=x', '--json=x'), short flags up to a
-				letter that names no option ('-al', '-x y', '-h-'), or a word that also starts a longer name ('-pr': -p r,
-				or -pre)
+				letter that names no option ('-al', '-x y', '-h-'), a word that also starts a longer name ('-pr': -p r,
+				or -pre), or options quoted together in one word (_quoted_together; the actions are its first options)
 	'''
 	if word[:1] != '-' or len(word) == 1:
 		return 'positional', [], None
+	together = _quoted_together(word, actions)
+	if together is not None:
+		return 'stops', together, None
 	name, equals, value = word.partition('=')
 	if name in actions:
 		action = actions[name]
