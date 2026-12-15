@@ -13,7 +13,7 @@ hosts, or ran it misread.
 
 6.71 reads a word with whitespace in front of a "-" ("$OPTS" or "$FLAGS" built from empty) from its outside alone: with more parts it
 stops mssh wherever it stands, with one part it stops wherever it is no word of the remote command (an option's value, the hosts)
-and runs as typed among the command's words (U464's option (1), the rule constant _WHITESPACE_IN_FRONT_STOPS = 'hybrid'). A hosts
+and runs as typed among the command's words (the user's answer to U464 of 2026-12-15, option (1): the rule constant _WHITESPACE_IN_FRONT_STOPS = 'hybrid'). A hosts
 word holding whitespace and a part that starts with "-" stops mssh. Both errors name nothing typed. One one-dash option and its
 value in one word is NAME=VALUE ('-p hunter2' sends the password 'hunter2', '-k /my keys/id' the key '/my keys/id'), and a value
 written after "=" or given as the next word is taken whole (docs/limitations.md, "A password written into another option's value is
@@ -133,7 +133,7 @@ ROWS = [
 	([' -p', H, 'uptime'], refused('hosts')),
 	# a remote command word with whitespace in front, of one part (a script's mssh h mkdir "$FLAGS" "$DIR" with FLAGS=' -pv'): 6.69
 	# and 6.71 join it into the command and run it (one-part words only are joined); 6.70 stopped at one that reads as a password
-	# option. U464's option (1): its cost is a password option written in such a word, the remote command's word, shown and recorded
+	# option. The user's answer to U464, option (1): its cost is a password option written in such a word, the remote command's word, shown and recorded
 	# as in 6.69 (docs/limitations.md, "A password written into another option's value is shown and recorded")
 	([H, 'mkdir', ' -pv', '/tmp/x'], runs('---', ran(H, ('mkdir  -pv /tmp/x',)))),
 	([H, 'uptime', ' --password=hunter2'], runs('YYY', ran(H, ('uptime  --password=hunter2',)))),

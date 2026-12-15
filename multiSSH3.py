@@ -8056,10 +8056,10 @@ REMOTE_OPTIONS_HINT = ("mssh reads words starting with '-' as its own options, a
 # REMOTE_OPTIONS_HINT, for a word meant for the remote command)
 _QUOTED_TOGETHER_HINT = "The word starting with it holds more words: mssh's options and their values go one per word, not quoted together."
 # Where mssh stops at a word with whitespace in front of a "-" (_dash_after_whitespace: a script's "$OPTS" or "$FLAGS" built from
-# empty), read from its outside alone, never inside it. The user's question U464 picks one of the three; one constant, so that
-# switching is this line alone:
-#   'hybrid' (6.71): one of more parts (' -u root -p hunter2') wherever it stands; one of one part (' -pv') wherever it is no word of
-#       the remote command (the hosts, an option's value), and among the command's words it runs as typed (mkdir ' -pv', as in 6.69)
+# empty), read from its outside alone, never inside it. One constant, so that switching is this line alone:
+#   'hybrid' (6.71: the user's answer to U464 of 2026-12-15, option (1), "By parts and place"): one of more parts (' -u root -p
+#       hunter2') wherever it stands; one of one part (' -pv') wherever it is no word of the remote command (the hosts, an option's
+#       value), and among the command's words it runs as typed (mkdir ' -pv', as in 6.69)
 #   'place': any of them wherever it is no word of the remote command, and among those it runs as typed (' -l -a' too, which 6.69
 #       ran as a command of its own)
 #   'everywhere': any of them wherever it stands, a command word too

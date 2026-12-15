@@ -86,7 +86,7 @@ WARNINGS = [
 	("mssh ' -qphunter2' node01 uptime ", [("' -qphunter2'", 'options', HOSTS_WORD)]),
 	("mssh ' --password=hunter2' node01 uptime ", [("' --password=hunter2'", 'options', HOSTS_WORD)]),
 	("mssh ' -iphunter2' node01 uptime ", [("' -iphunter2'", 'options', HOSTS_WORD)]),
-	# ... one part, a word of the remote command: mssh runs it as typed (U464's option (1)); 0.35 marked it as a stop
+	# ... one part, a word of the remote command: mssh runs it as typed (the user's answer to U464, 2026-12-15, option (1)); 0.35 marked it as a stop
 	("mssh node01 mkdir ' -pv' /tmp/x ", []),
 	# whitespace in front, the first part holding a value or a stop (6.69 and 6.70 read each as the hosts): mssh stops
 	("mssh ' -uroot -phunter2' node01 uptime ", [("' -uroot -phunter2'", 'options', ONE)]),
@@ -480,7 +480,7 @@ def test_which_shell_history_lines_are_refused():
 
 
 # mssh's rule for a word with whitespace in front of a "-", by where it stands, under each of the rule constant's three values (the
-# user's question U464): True where mssh stops
+# user's question U464, answered 2026-12-15 with option (1), 'hybrid'): True where mssh stops
 RULE_ROWS = [
 	# (words, hybrid, place, everywhere)
 	([' -u root -p hunter2', 'web1', 'uptime'], True, True, True),
