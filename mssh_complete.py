@@ -292,6 +292,15 @@ class ParserSpec(object):
 				return short, text[2:]
 		return None, None
 
+	def cut_short(self, text):
+		'''
+		The one option a "--" name cut short names alone ("--user" is --username), else None: the name ends at the word's first "="
+		or space, and no other option's name starts with it (mssh's _cut_short_option).
+		'''
+		name = text[:_name_end(text)]
+		found = [string for string in self.by_string if string.startswith(name)] if name.startswith('--') and len(name) > 2 else []
+		return self.by_string[found[0]] if len(found) == 1 else None
+
 	def holds_password_word(self, value):
 		'''
 		Whether a --config_file value kept in a history holds a word giving one of mssh's password options a password: the rest
@@ -325,9 +334,9 @@ class ParserSpec(object):
 		end = _name_end(text) if text.startswith('--') else len(text)
 		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
 		if name.startswith('--'):
-			found = [string for string in self.by_string if string.startswith(name)] if len(name) > 2 else []
-			if len(found) == 1 and self.by_string[found[0]].dest in PASSWORD_DESTS:
-				return self.by_string[found[0]], (value if sep else None)
+			found = self.cut_short(text)
+			if found is not None and found.dest in PASSWORD_DESTS:
+				return found, (value if sep else None)
 			return None
 		if len(text) < 3 or text[0] != '-':
 			return None
@@ -404,7 +413,20 @@ def _name_end(text):
 	return min(index for index in (text.find('='), text.find(' '), len(text)) if index >= 0)
 
 def _number_word(text):
-	'''Whether a word starting with "-" is a number ('-2', '-1.5', '-.5'), as argparse reads a negative number before Python 3.14 (mssh's _number_word).'''
+	'''
+	Whether a word starting with "-" is a number as mssh's number options read their values: int() or float() takes it ('-2', '-1.5',
+	'-.5', '-2.', '-1_000'; mssh's _number_word).
+	'''
+	for read in (int, float):
+		try:
+			read(text)
+			return True
+		except ValueError:
+			pass
+	return False
+
+def _argparse_number(text):
+	'''Whether a word starting with "-" is a number as argparse reads a negative number before Python 3.14: '-2', '-1.5', '-.5'.'''
 	whole, dot, fraction = text[1:].partition('.')
 	return whole.isdecimal() if not dot else (whole == '' or whole.isdecimal()) and fraction.isdecimal()
 
@@ -415,20 +437,24 @@ def _negative_number(text):
 	rest = text[1:]
 	if sys.version_info >= (3, 14):
 		return rest[:1].isdecimal() or (rest[:1] == '.' and rest[1:2].isdecimal())
-	return _number_word(text)
+	return _argparse_number(text)
 
 def _quoted_together(text, spec):
 	'''
 	Whether a word is options quoted together in one word ("$OPTS" with OPTS='-u root -p hunter2'), where mssh stops (its
-	_quoted_together): its start, up to its first whitespace, is by itself wholly mssh's option(s) with no value written in
-	it, and a later word in it starts with "-" and is no number ('-u root -p hunter2', '--config_file -p hunter2'; not
-	'-m -2' or '-k /my keys/id').
+	_quoted_together): its start, up to its first whitespace (after any whitespace in front of it), is by itself wholly
+	mssh's option(s) with no value written in it, or one "--" name cut short that names one option alone ('--user'), and a
+	later word in it starts with "-" and is no number ('-u root -p hunter2', '--user root -p hunter2', '--config_file -p
+	hunter2'; not '-m -2' or '-k /my keys/id').
 	'''
 	parts = text.split()
 	if len(parts) < 2 or not any(part[0] == '-' and not _number_word(part) for part in parts[1:]):
 		return False
 	verdict, readings = read_option_word(parts[0], spec)
-	return verdict == 'options' and readings[-1][1] is None
+	if verdict == 'options' and readings[-1][1] is None:
+		return True
+	# no "=": a value written in the name's word is no cut-short name for a bare option
+	return '=' not in parts[0] and spec.cut_short(parts[0]) is not None
 
 def read_option_word(text, spec):
 	'''
@@ -439,7 +465,9 @@ def read_option_word(text, spec):
 	abbreviations, and stops at a word that also starts a longer name ("-pr": -p r, or -pre). A word
 	holding a space that names no option is a positional ('-l y'), unless it starts with a name of
 	mssh's password options ('--pass hunter2': ParserSpec._password_spelling), where mssh stops. mssh stops at
-	options quoted together in one word (_quoted_together: '-u root -p hunter2').
+	options quoted together in one word (_quoted_together: '-u root -p hunter2'), and at a word with whitespace in front that
+	is such options or gives one of mssh's password options (' -p hunter2'); any other word with whitespace in front is a
+	positional (' -u root').
 
 	Returns:
 		tuple: (verdict, readings). verdict: 'positional'; 'options' (readings: (OptionSpec, the value
@@ -451,10 +479,19 @@ def read_option_word(text, spec):
 			value, short flags up to a letter that names no option, options quoted together)
 	'''
 	strings = spec.by_string
-	if len(text) < 2 or text[0] != '-':
+	start = text.lstrip()
+	if len(start) < 2 or start[0] != '-':
 		return 'positional', []
 	if _quoted_together(text, spec):
 		return 'error', []
+	if start != text:
+		# whitespace in front (' -p hunter2'): a word of hosts or of the command, unless it gives one of mssh's password options
+		verdict, readings = read_option_word(start, spec)
+		# '-ip' with the password attached: argparse reads '-ipx' as -i px, an error (mssh's _takes_passed_on_value)
+		if (verdict == 'options' and any(option.dest in PASSWORD_DESTS for option, _, _ in readings)
+				or start.startswith('--') and spec._password_spelling(start) is not None or start.startswith('-ip')):
+			return 'error', []
+		return 'positional', []
 	name, sep, value = text.partition('=')
 	value = value if sep else None
 	double = text[1] == '-'
@@ -747,9 +784,31 @@ def _collect(words, roles, skip=()):
 			commands.append((token.text, token.quoted))
 	return [(option, value) for option, value in options], hosts, commands
 
+def read_stopped_words_as_parts(words, spec):
+	'''
+	(words, their roles) of an mssh line as the shell's history keeps it, with each word mssh stops at as options quoted together
+	('-u root -p hunter2', also with whitespace in front, or giving a password: ' -p hunter2') read as its whitespace-separated
+	parts. mssh 6.70 never runs or records such a line, but the shell's history holds it, and what it gives is read as mssh
+	would have read the parts: a password in it is a password to the grey text's hold (_shell_history_gives_a_password) and
+	to the values TAB offers (line_features). The value of an option (-ea '-i key -p 2222') and the words after "--" are left whole.
+	'''
+	roles = assign_roles(words, spec)
+	out = []
+	after = split = False
+	for token, (role, _) in zip(words, roles):
+		after = after or role == ROLE_SEPARATOR
+		if not after and role != ROLE_VALUE and (_quoted_together(token.text, spec)
+				or token.text != token.text.lstrip() and read_option_word(token.text, spec)[0] == 'error'):
+			out.extend(Token(part, part, token.quoted) for part in token.text.split())
+			split = True
+		else:
+			out.append(token)
+	return (out, assign_roles(out, spec)) if split else (words, roles)
+
 def line_features(words, spec):
-	'''Features of a complete mssh command line (program name excluded).'''
-	options, hosts, commands = _collect(words, assign_roles(words, spec))
+	'''Features of a complete mssh command line (program name excluded), as the shell's history holds it.'''
+	words, roles = read_stopped_words_as_parts(words, spec)
+	options, hosts, commands = _collect(words, roles)
 	return make_features(options, hosts, _join_commands(commands))
 
 SLOT_OPTION = 'option'
@@ -3413,10 +3472,11 @@ class Engine(object):
 	def _shell_history_gives_a_password(self, request):
 		'''
 		Whether a line of the shell's history the glue sent (request.history) starts with the text typed, goes on past it and
-		gives mssh a password: a password option with a value other than "-" (-p - asks for it), or a --config_file value
-		holding one (ParserSpec.holds_password_word), as the Ctrl-R tab reads a line (_sets_password). The shell's own grey
-		suggestion (zsh-autosuggestions' history strategy, ble.sh's history source) would draw such a line after mssh's
-		answer of nothing.
+		gives mssh a password: a password option with a value other than "-" (-p - asks for it: unlike the Ctrl-R tab's
+		_sets_password, which holds back every line with a password option), or a --config_file value holding one
+		(ParserSpec.holds_password_word). A word mssh stops at as options quoted together (read_stopped_words_as_parts) is read
+		as its parts: the shell keeps the line mssh refused. The shell's own grey suggestion (zsh-autosuggestions' history
+		strategy, ble.sh's history source) would draw such a line after mssh's answer of nothing.
 		'''
 		typed = request.before.lstrip()
 		if not typed or request.after.strip():
@@ -3429,8 +3489,8 @@ class Engine(object):
 			start = _mssh_start(tokens)
 			if start is None:
 				continue
-			words = tokens[start + 1:]
-			for token, (role, option) in zip(words, assign_roles(words, self.spec)):
+			words, roles = read_stopped_words_as_parts(tokens[start + 1:], self.spec)
+			for token, (role, option) in zip(words, roles):
 				if option is None:
 					continue
 				value = token.text if role == ROLE_VALUE else self.spec.lookup(token.text)[1]
@@ -3743,7 +3803,8 @@ class Engine(object):
 				# on Python 3.6 a word that starts none of mssh's options is a command word, except in an option's value place
 				# and a password option's name ('--pass', '--pass hunter2'), where mssh stops
 				continue
-			text = token.text
+			# without the whitespace in front of it (a word is marked only where it stops mssh: options quoted together or a password)
+			text = token.text.lstrip()
 			name, sign, _ = text.partition('=')
 			if text.startswith('--'):
 				# what follows the space may be a password ('--pass hunter2')
@@ -3751,6 +3812,15 @@ class Engine(object):
 			# the word as a message names it: up to its first whitespace too, as mssh's own error names it ('-q -p hunter2' is
 			# named -q): what follows may be a password
 			shown = name.split(None, 1)[0]
+			if text != token.text and not text.startswith('--'):
+				# whitespace in front: a value written right after a short option stays out of the message ('-phunter2' is named
+				# -p, '-ipx' -ip), as mssh's own error names it
+				if shown.startswith('-ip'):
+					shown = '-ip'
+				else:
+					first_verdict, first_readings = read_option_word(shown, self.spec)
+					if first_verdict == 'options' and first_readings[-1][1] is not None:
+						shown = shown[:first_readings[-1][2]]
 			# a word being typed is left alone, except the line's last word once it is an mssh option, or a word mssh stops
 			# at that holds a "=" or whose name starts none of mssh's option names ('--js' may become --json, '-pr' -pre);
 			# and always the value of -ea or -ia, and a word in an open quote, which will hold more
@@ -3778,9 +3848,10 @@ class Engine(object):
 					and not _quoted_together(text, self.spec)):
 				# an option's whole name with its value after a space in the same word ('--password hunter2', '--password a=b')
 				message = '{} takes its value after = or as the next word (mssh stops with an error)'.format(name)
-			elif text[len(shown):len(shown) + 1].isspace() and read_option_word(shown, self.spec)[0] == 'options':
-				# mssh's option(s) and more words in one word: options quoted together ('-u root -p hunter2', '-q -u root'), or a
-				# flag and a word ('-q x')
+			elif text != token.text or (text[len(shown):len(shown) + 1].isspace()
+					and (read_option_word(shown, self.spec)[0] == 'options' or _quoted_together(text, self.spec))):
+				# mssh's option(s) and more words in one word: options quoted together ('-u root -p hunter2', '--user root -p x',
+				# '-q -u root'), or a flag and a word ('-q x'); or whitespace in front of options that give a password (' -p x')
 				message = "{} and more in one word: mssh's options and their values go one per word (mssh stops with an error)".format(shown)
 			elif sign and read_option_word(name, self.spec)[0] == 'options':
 				# a flag of mssh's given a value ("-q=uroot", "--json=x", "-qj=x"): the name is mssh's
