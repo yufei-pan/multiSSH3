@@ -12,6 +12,8 @@ from conftest import (
 	SESSION_HOME,
 	parse_mssh_test_hosts,
 	run_cli,
+	run_here_in,
+	signal_pid,
 	ssh_hosts_works,
 	ssh_localhost_works,
 	tty_or_curses_ok,
@@ -146,3 +148,24 @@ def test_the_tests_never_see_this_machine_s_host_names():
 		socket.getaddrinfo("h", 22)
 	assert multiSSH3.getIP("h") is None
 	assert multiSSH3.expand_hostnames(["h", "127.0.0.1"]) == {"127.0.0.1": "127.0.0.1"}
+
+
+def test_an_ssh_stand_in_runs_the_command_in_the_test_s_folder(tmp_path):
+	# the stand-ins that run a "remote" command locally (run_here_in): a relative path, ~ and a bare cd stay in the test's folder,
+	# wherever mssh itself runs
+	folder = tmp_path / "it's here"
+	folder.mkdir()
+	ssh = tmp_path / "ssh"
+	ssh.write_text('#!/bin/sh\nwhile [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift 2\n' + run_here_in(folder))
+	ssh.chmod(0o755)
+	ran = subprocess.run([str(ssh), "-o", "x", "--", "host", 'pwd; echo ~; cd; pwd; echo made > relative'], stdout=subprocess.PIPE,
+		universal_newlines=True, cwd="/", env=dict(os.environ, HOME=SESSION_HOME), timeout=30)
+	assert ran.stdout.split("\n") == [str(folder)] * 3 + [""]
+	assert (folder / "relative").read_text() == "made\n"
+
+
+@pytest.mark.parametrize("pid", [1, 0, -1])
+def test_a_pid_read_back_of_1_or_less_is_never_signalled(pid):
+	# init, the caller's own process group and every process: a test's own pid file never holds these
+	with pytest.raises(AssertionError, match="refusing to signal pid"):
+		signal_pid(pid, 0)

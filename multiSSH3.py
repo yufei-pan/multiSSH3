@@ -47,10 +47,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.68'
+version = '6.69'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-13'
+COMMIT_DATE = '2026-12-14'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -8496,7 +8496,8 @@ def process_args(args = None):
 		if given_config_file:
 			# expanded here: the shell leaves a ~ after --config_file= as it is
 			config_file = os.path.expanduser(given_config_file)
-			if os.path.exists(config_file):
+			# a directory is no file (nothing to load: _read_config_file would read {}), but a pipe is: --config_file=<(...)
+			if os.path.exists(config_file) and not os.path.isdir(config_file):
 				configs = load_config_file(config_file, check_trust=False)
 				__configs_from_file.update(configs)
 				__config_file_of.update(dict.fromkeys(configs, config_file))
@@ -8504,7 +8505,14 @@ def process_args(args = None):
 				# the program paths were looked up at import, before this file was read
 				_find_programs()
 			else:
-				eprint("Warning: Config file {!r} not found, ignoring it.".format(given_config_file))
+				# a value that names no file is ignored whole: the warning repeats no typed word (any can hold a secret, and no
+				# rule on its spelling finds every one) but mssh's own default name, and the echo and the history name only a
+				# file that is there
+				if given_config_file == actions['--config_file'].const:
+					eprint("Warning: Config file {!r} not found, ignoring it.".format(given_config_file))
+				else:
+					eprint("Warning: The file given with --config_file was not found, ignoring it.")
+				given_config_file = None
 	except Exception:
 		pass
 	parser = get_parser()

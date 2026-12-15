@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import complete_shell_harness as harness
+from conftest import signal_pid
 
 
 @pytest.fixture
@@ -85,6 +86,6 @@ def test_a_test_that_ends_without_closing_its_session_leaves_neither_the_shell_n
 	finally:
 		for pid in pids:
 			try:
-				os.kill(pid, signal.SIGKILL)
+				signal_pid(pid, signal.SIGKILL)
 			except OSError:
 				pass

@@ -6041,10 +6041,13 @@ def test_zsh_completing_a_remote_command_keeps_the_operators_options(setup):
 		assert session.line_after('mssh h fakeopts --appa') == 'mssh h fakeopts --apparent-size '
 		assert session.line_after('mssh h ls dots/') == 'mssh h ls dots/.zzhidden '
 		session.send('\x18\x0f')
+		# the whole line: zsh's >file makes the file before print writes to it
 		deadline = time.monotonic() + 5
-		while not where.exists() and time.monotonic() < deadline:
+		written = ''
+		while not written.endswith('\n') and time.monotonic() < deadline:
 			time.sleep(0.05)
-		assert where.read_text().strip() == 'glob_dots=on extended_glob=off beep=off'
+			written = where.read_text() if where.exists() else ''
+		assert written == 'glob_dots=on extended_glob=off beep=off\n'
 	finally:
 		session.close()
 

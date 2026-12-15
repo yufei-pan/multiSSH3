@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 import multiSSH3
-from conftest import finish_run
+from conftest import finish_run, run_here_in, signal_pid
 
 ROOT = str(Path(multiSSH3.__file__).resolve().parent)
 
@@ -365,7 +365,7 @@ def test_no_note_unless_ssh_wanted_a_password_it_could_not_ask_for(fake_host, mo
 	assert "Note:" not in _run_and_note(fake_host, monkeypatch, capsys, stderr, **kwargs)
 
 
-# ssh stand-in: runs the command locally, `exec` keeps the pid it records the pid of mssh's child
+# ssh stand-in: skips ssh's options and the host, then runs the command here, in the test's folder (run_here_in)
 _FAKE_SSH = """#!/bin/sh
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -376,7 +376,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 shift
-exec sh -c "$*"
 """
 
 
@@ -385,7 +384,7 @@ def _cli_env_with_fake_ssh(tmp_path):
 	import json
 	env = _scratch_env(tmp_path)
 	ssh = tmp_path / "ssh"
-	ssh.write_text(_FAKE_SSH)
+	ssh.write_text(_FAKE_SSH + run_here_in(tmp_path))
 	ssh.chmod(0o755)
 	config = Path(env["HOME"]) / ".multiSSH3.config.json"
 	config.write_text(json.dumps({"_{}Path".format(name): str(ssh) for name in ("ssh", "scp", "rsync", "sshpass", "ssh-copy-id")}))
@@ -437,7 +436,7 @@ def test_ctrl_c_on_the_terminal_stops_commands_in_their_own_sessions(tmp_path):
 			try:
 				with open("/proc/{}/cmdline".format(pid), "rb") as cmdline:
 					if cmdline.read().split(b"\0")[:2] == [b"sleep", b"60"]:
-						os.kill(pid, signal.SIGKILL)
+						signal_pid(pid, signal.SIGKILL)
 			except OSError:
 				pass
 

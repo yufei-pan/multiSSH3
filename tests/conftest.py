@@ -163,6 +163,25 @@ def ssh_localhost_works():
 	return ssh_host_works("127.0.0.1")
 
 
+def run_here_in(folder):
+	"""
+	The last lines of a test's ssh stand-in: the "remote" command (its words after the host) runs with sh, in folder, the test's
+	own temporary folder, as its working directory and HOME, so a relative path, ~ or a bare cd in a command stays in it.
+	`exec` makes the pid the command records (its $$) the pid of mssh's child, as the stand-in's own pid is that child's.
+	"""
+	return 'HOME={}; export HOME; cd "$HOME" || exit 255\nexec sh -c "$*"\n'.format(shlex.quote(str(folder)))
+
+
+def signal_pid(pid, signum):
+	"""
+	os.kill for a pid a test read from a file or a child's output: one of 1 or less (init, the caller's own process group, every
+	process the user may signal) fails the test instead. A child the test started has a pid above 1.
+	"""
+	if pid <= 1:
+		raise AssertionError("refusing to signal pid {} (read from the test's own file or output, a child has a pid above 1)".format(pid))
+	os.kill(pid, signum)
+
+
 def run_cli(args, timeout=30, check=False):
 	# capture_output and text arrived in Python 3.7
 	return subprocess.run(

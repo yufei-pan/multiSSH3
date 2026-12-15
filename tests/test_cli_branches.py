@@ -30,8 +30,10 @@ def test_process_args_warns_for_missing_explicit_config(tmp_path, capsys):
 	missing = tmp_path / "missing.json"
 	args = multiSSH3.process_args(["--config_file", str(missing), "127.0.0.1", "true"])
 
-	assert args.config_file == str(missing)
-	assert "Config file {!r} not found".format(str(missing)) in capsys.readouterr().err
+	# ignored whole since 6.69: the warning repeats no typed word, and nothing names the file to the echo or the history
+	assert args.config_file is None
+	err = capsys.readouterr().err
+	assert err == "Warning: The file given with --config_file was not found, ignoring it.\n"
 
 
 def test_process_keys_missing_file_warns(tmp_path, monkeypatch, capsys):

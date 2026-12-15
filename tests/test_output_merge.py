@@ -3,6 +3,7 @@ import json
 import pytest
 
 import multiSSH3
+from conftest import run_here_in
 
 
 def test_can_merge_identical_bags():
@@ -147,8 +148,8 @@ def test_generate_output_errors_only_false_overrides_quiet_false(fake_host):
 def _run_main_with_fake_ssh(monkeypatch, tmp_path, capsys, args):
 	'''Run main() with an ssh that runs the command here; return the exit code and stdout.'''
 	ssh = tmp_path / "ssh"
-	# options up to --, then the host, then the command
-	ssh.write_text('#!/bin/sh\nwhile [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift 2\nexec sh -c "$*"\n')
+	# options up to --, then the host, then the command, run in the test's folder (run_here_in)
+	ssh.write_text('#!/bin/sh\nwhile [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift 2\n' + run_here_in(tmp_path))
 	ssh.chmod(0o755)
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", str(ssh))
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))

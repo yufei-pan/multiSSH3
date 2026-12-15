@@ -10,11 +10,13 @@ import time
 import pytest
 
 import multiSSH3
+from conftest import run_here_in
 
 PACKAGE_ROOT = os.path.dirname(os.path.abspath(multiSSH3.__file__))
 MULTISSH3_PY = os.path.join(PACKAGE_ROOT, 'multiSSH3.py')
 
-# a fake ssh: skips its options up to --, then the host, and runs the command here with sh
+# a fake ssh: logs its words, skips its options up to --, then the host, and runs the command here with sh, in the test's
+# folder (run_here_in)
 FAKE_SSH = '''#!/bin/sh
 echo "$@" >> "$0.log"
 while [ $# -gt 0 ]; do
@@ -24,7 +26,6 @@ while [ $# -gt 0 ]; do
 	esac
 done
 shift
-exec sh -c "$*"
 '''
 
 
@@ -182,7 +183,7 @@ def _run_in_pty(argv, rows, columns, env, deadline=60):
 def _scratch_home(tmp_path):
 	'''An environment whose HOME holds a config that makes mssh run a fake ssh, and a hosts file.'''
 	fake_ssh = tmp_path / 'fake-ssh'
-	fake_ssh.write_text(FAKE_SSH)
+	fake_ssh.write_text(FAKE_SSH + run_here_in(tmp_path))
 	fake_ssh.chmod(0o755)
 	(tmp_path / '.multiSSH3.config.json').write_text(json.dumps({'_sshPath': str(fake_ssh)}))
 	(tmp_path / 'hosts').write_text('127.0.0.1\n')

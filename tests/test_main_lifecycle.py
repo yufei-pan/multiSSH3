@@ -12,7 +12,7 @@ import time
 import pytest
 
 import multiSSH3
-from conftest import MULTISSH3_PY
+from conftest import MULTISSH3_PY, run_here_in, signal_pid
 
 
 def test_main_runs_immediately_and_sleeps_only_between_repeats(fake_host, monkeypatch):
@@ -1047,8 +1047,9 @@ def test_summary_does_not_repeat_host_name_errors(monkeypatch, tmp_path, capsys)
 	assert "failed_hosts: nosuch_a\n" in err
 
 
-# ssh stand-in for the signal tests: runs the command locally. `exec` keeps the pid the command records
-# the pid of mssh's child, the process that must not outlive mssh.
+# ssh stand-in for the signal tests: skips ssh's options and the host, then runs the command locally, in the test's folder
+# (run_here_in), whose `exec` makes the pid the command records (its $$) the pid of mssh's child, the process that must not
+# outlive mssh.
 _SIGNAL_FAKE_SSH = """#!/bin/sh
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -1059,7 +1060,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 shift
-exec sh -c "$*"
 """
 
 
@@ -1069,7 +1069,7 @@ def _cli_with_fake_ssh(tmp_path):
 	bin_dir = tmp_path / "bin"
 	bin_dir.mkdir()
 	ssh = bin_dir / "ssh"
-	ssh.write_text(_SIGNAL_FAKE_SSH)
+	ssh.write_text(_SIGNAL_FAKE_SSH + run_here_in(tmp_path))
 	ssh.chmod(0o755)
 	config_dir = tmp_path / "home" / ".config" / "multiSSH3"
 	config_dir.mkdir(parents=True)
@@ -1132,7 +1132,7 @@ def _kill_leftovers(pids):
 			with open("/proc/{}/cmdline".format(pid), "rb") as cmdline:
 				if cmdline.read().split(b"\0")[:2] != [b"sleep", b"60"]:
 					continue
-			os.kill(pid, signal.SIGKILL)
+			signal_pid(pid, signal.SIGKILL)
 		except OSError:
 			pass
 
@@ -1336,7 +1336,7 @@ def test_sigterm_with_the_tui_up_kills_the_commands_and_restores_the_terminal(tm
 		if termios.tcgetattr(slave)[3] & termios.ICANON:
 			pytest.skip("the TUI did not start: {!r}".format(bytes(screen[-300:])))
 		time.sleep(0.3)
-		os.kill(mssh_pid, signal.SIGTERM)
+		signal_pid(mssh_pid, signal.SIGTERM)
 		deadline = time.monotonic() + 15
 		while not re.search(rb"mssh-exited-\d+\r?\n", bytes(screen)) and time.monotonic() < deadline:
 			time.sleep(0.05)

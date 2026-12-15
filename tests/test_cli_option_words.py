@@ -580,11 +580,15 @@ def test_the_word_after_ea_alone_keeps_its_rule(argv, capsys):
 
 
 @pytest.mark.parametrize('words', [['-ea', '-p 2222'], ['-ea=-p 2222']])
-def test_ea_after_a_config_file_given_no_name(words, capsys):
+def test_ea_after_a_config_file_given_no_name(words, capsys, tmp_path, monkeypatch):
 	# "-ea=-p 2222" is -ea's, not the file's: a bare --config_file takes only a word mssh reads as a positional (a first parser
 	# that knew only --config_file once took it for its file)
+	monkeypatch.chdir(tmp_path)
 	args = multiSSH3.process_args(['--config_file'] + words + ['web1', 'uptime'])
-	assert (args.config_file, args.extraargs, args.hosts, args.commands) == ('multiSSH3.config.json', '-p 2222', 'web1', ['uptime'])
+	# the file is the default one, not found in this folder: since 6.69 the warning names it, and neither args.config_file, the
+	# echo nor the history keeps it
+	assert (args.config_file, args.extraargs, args.hosts, args.commands) == (None, '-p 2222', 'web1', ['uptime'])
+	assert capsys.readouterr().err == "Warning: Config file 'multiSSH3.config.json' not found, ignoring it.\n"
 
 
 @pytest.mark.parametrize('argv, read', [
@@ -595,11 +599,11 @@ def test_ea_after_a_config_file_given_no_name(words, capsys):
 	(['-k', '--config_file=x', 'web1', 'uptime'], {'identity_file': 'web1', 'hosts': 'uptime', 'commands': []}),
 ])
 def test_an_optional_value_before_config_file_takes_the_word_after_it(argv, read, capsys, tmp_path, monkeypatch):
-	# a folder with no file named x: the warning is that x is not found
+	# a folder with no file named x: the warning is that the file given is not found (since 6.69 it does not repeat the name)
 	monkeypatch.chdir(tmp_path)
 	args = multiSSH3.process_args(argv)
 	assert {name: getattr(args, name) for name in read} == read
-	assert "Config file 'x' not found" in capsys.readouterr().err
+	assert "Warning: The file given with --config_file was not found, ignoring it." in capsys.readouterr().err
 
 
 def test_ea_after_a_double_dash_is_a_command_word(capsys):
@@ -889,13 +893,19 @@ def test_other_words_that_start_none_of_mssh_s_options_run_on_python_3_6(words, 
 
 # a bare --config_file takes the word after it only where mssh reads that word as a positional: one starting with '-' and a
 # digit is no file name (6.63 took '-11', '-5' and '-1.5' for one on every Python, and '-5x' from Python 3.14)
-def test_config_file_given_no_name_before_a_word_starting_with_a_digit(capsys):
-	args = multiSSH3.process_args(['--config_file', '-11', 'web1', 'ls'])
-	assert (args.config_file, args.oneonone, args.hosts, args.commands) == ('multiSSH3.config.json', True, 'web1', ['ls'])
+def test_config_file_given_no_name_before_a_word_starting_with_a_digit(capsys, tmp_path, monkeypatch):
+	# the file is the default one, not found in this folder: since 6.69 the warning names it, and neither args.config_file, the
+	# echo nor the history keeps it
+	monkeypatch.chdir(tmp_path)
+	default_not_found = "Warning: Config file 'multiSSH3.config.json' not found, ignoring it.\n"
+	args, err = _process(['--config_file', '-11', 'web1', 'ls'], capsys)
+	assert (args.config_file, args.oneonone, args.hosts, args.commands) == (None, True, 'web1', ['ls'])
+	assert default_not_found in err
 	for word in ('-5', '-5x', '-1.5'):
 		args, err = _process(['--config_file', word, 'web1', 'ls'], capsys)
 		if INTERMIXED:
 			assert args is None, word
 			assert 'error: unrecognized arguments: {}\n'.format(word) in err
 		else:
-			assert (args.config_file, args.commands) == ('multiSSH3.config.json', ['ls', word])
+			assert (args.config_file, args.commands) == (None, ['ls', word])
+			assert default_not_found in err
