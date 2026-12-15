@@ -210,7 +210,7 @@ ROWS = [
 	# a command word that starts with a long name of mssh's and holds a later dash word: 6.69 ran tar alone, then a command
 	# named '--file x.tar -C /tmp'; mssh's error says to quote the whole command
 	([H, 'tar', '--file x.tar -C /tmp'], stops('--file')),
-	# 6.69 had ssh log in as the user ' root -o pid', so ps never ran
+	# 6.69 had ssh log in as the user 'root -o pid' (the > line showed it with its leading space; ssh got it stripped), so ps never ran
 	([H, 'ps', '-u root -o pid'], stops('-u')),
 	([H, 'ls', '--color=auto -l'], runs('---', ran(H, ('ls',)), ran(H, ('--color=auto -l',)))),
 	(['--username root', H, 'uptime'], runs('---', code=2, errors=["Error: '--username' is not a valid hostname or IP address!", "Error: 'root' is not a valid hostname or IP address!"])),
