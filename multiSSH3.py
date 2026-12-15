@@ -8513,8 +8513,7 @@ def _read_word(word, actions):
 		# whitespace in front ("$OPTS" or "$FLAGS" built from empty): no option word of mssh's, read from its outside alone, never
 		# inside it; it stops here, or after the parse by where it stands (_parse_command_line), as _WHITESPACE_IN_FRONT_STOPS says.
 		# Up to 6.70 mssh read inside it, and 6.69 took it for the hosts or the command, a password in it shown and recorded
-		parts = start.split()
-		if len(parts[0]) > 1 and (_WHITESPACE_IN_FRONT_STOPS == 'everywhere' or (_WHITESPACE_IN_FRONT_STOPS == 'hybrid' and len(parts) > 1)):
+		if _dash_after_whitespace(word) and (_WHITESPACE_IN_FRONT_STOPS == 'everywhere' or (_WHITESPACE_IN_FRONT_STOPS == 'hybrid' and len(start.split()) > 1)):
 			return 'stops', [], None
 		return 'positional', [], None
 	together = _quoted_together(word, actions)
@@ -8547,11 +8546,16 @@ def _read_word(word, actions):
 
 def _dash_after_whitespace(word):
 	'''
-	Whether word has whitespace in front of a part of two characters or more that starts with "-" (' -pv', '\\t-u root -p x'; not
-	' -', ' - x', 'web1 -x'): what a script's "$OPTS" or "$FLAGS" built from empty gives, read by mssh from its outside alone.
+	Whether word has whitespace in front of a part of two characters or more that starts with "-" (' -pv', '\\t-u root -p x'), or
+	of a lone "-" with such a part after it (' - -p hunter2'; not ' -', ' - x', ' - -', 'web1 -x'): what a script's "$OPTS" or
+	"$FLAGS" built from empty gives, read by mssh from its outside alone.
 	'''
 	parts = word.split()
-	return word[:1].isspace() and bool(parts) and len(parts[0]) > 1 and parts[0][0] == '-'
+	return word[:1].isspace() and bool(parts) and (_dash_part(parts[0]) or (parts[0] == '-' and any(_dash_part(part) for part in parts[1:])))
+
+def _dash_part(part):
+	'''Whether a part of a word starts with "-" and holds more (no lone "-", which no option can be).'''
+	return len(part) > 1 and part[0] == '-'
 
 def _shown_option_word(word, readings):
 	'''The word as a note shows it: without a value attached to it ('-uroot' as '-u', '--password=x' as '--password').'''

@@ -444,19 +444,23 @@ def options_in_one_word(text):
 	'''
 	Whether a word holding whitespace reads, by its shape alone, as mssh's options and more in one word: after any whitespace in
 	front it starts with "-", holds more parts, and has whitespace in front or a later part that starts with "-" ('-u root -p
-	hunter2', ' -p hunter2', '-q=x -p x', '-uroot -phunter2'). No option is looked up and nothing inside is read: mssh stops at
+	hunter2', ' -p hunter2', '-q=x -p x', '-uroot -phunter2'; also with whitespace in front a lone "-" first and a later such
+	part, ' - -p hunter2'). No option is looked up and nothing inside is read: mssh stops at
 	most of these (options quoted together, whitespace in front) and runs others ('-m -2' is -m=-2, '--partial --progress' a
 	command word), so the engine learns from none, and its mark names nothing and claims no stop. Every word with whitespace
 	that mssh stops at as options quoted together or for whitespace in front is one, but for a lone "-" as its only later dash
 	part ('-u -'): a test holds the two to that.
 	'''
 	parts = text.split()
-	return len(parts) > 1 and _dash_led(parts[0]) and (text[:1].isspace() or any(_dash_led(part) for part in parts[1:]))
+	return len(parts) > 1 and (dash_after_whitespace(text) or (_dash_led(parts[0]) and any(_dash_led(part) for part in parts[1:])))
 
 def dash_after_whitespace(text):
-	'''Whether a word has whitespace in front of a part that starts with "-" (' -pv', ' -u root'): a script's "$OPTS" or "$FLAGS" built from empty (mssh's _dash_after_whitespace).'''
+	'''
+	Whether a word has whitespace in front of a part that starts with "-" (' -pv', ' -u root'), or in front of a lone "-" with such a part
+	after it (' - -p hunter2'): a script's "$OPTS" or "$FLAGS" built from empty (mssh's _dash_after_whitespace).
+	'''
 	parts = text.split()
-	return text[:1].isspace() and bool(parts) and _dash_led(parts[0])
+	return text[:1].isspace() and bool(parts) and (_dash_led(parts[0]) or (parts[0] == '-' and any(_dash_led(part) for part in parts[1:])))
 
 def hosts_word_holds_options(text):
 	'''Whether a hosts word holds whitespace and a part that starts with "-" ('web1 -p hunter2', ' -pv'): no host does, and mssh stops there.'''
