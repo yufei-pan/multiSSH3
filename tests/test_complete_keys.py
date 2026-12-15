@@ -1213,10 +1213,12 @@ echo "status=$?"
 
 
 # an mssh line of the shell's own history that gives a password, and one that does not (6.70)
-PASSWORD_SHELL_HISTORY = SHELL_HISTORY + "mssh -q web9 'systemctl status slurmd'\nmssh -u admin -p hunter2 web2 date\nmssh -p hunter2 web1 uptime\n"
+# (the last three are lines mssh 6.70 refuses: options quoted together, which the shell keeps)
+PASSWORD_SHELL_HISTORY = (SHELL_HISTORY + "mssh -q web9 'systemctl status slurmd'\nmssh -u admin -p hunter2 web2 date\nmssh -p hunter2 web1 uptime\n"
+	"mssh '-u root -p hunter2' web6 uptime\nmssh ' -p hunter2' web7 uptime\nmssh '--user root -p hunter2' web8 uptime\n")
 
 
-@pytest.mark.parametrize('typed', ['mssh -u admin ', 'mssh -p h'])
+@pytest.mark.parametrize('typed', ['mssh -u admin ', 'mssh -p h', "mssh '-u r", "mssh ' -p", "mssh '--user r"])
 def test_blesh_draws_no_shell_history_line_that_gives_a_password(home, typed):
 	# 6.69 left the line to ble.sh's own history source, which drew '-p hunter2 web2 date' after 'mssh -u admin '
 	env, home = home
@@ -1444,7 +1446,7 @@ def test_zsh_suggests_and_right_arrow_accepts(home, zas, after):
 		session.close()
 
 
-@pytest.mark.parametrize('typed', ['mssh -u admin ', 'mssh -p h', "mssh --config_file='--pa"])
+@pytest.mark.parametrize('typed', ['mssh -u admin ', 'mssh -p h', "mssh --config_file='--pa", "mssh '-u r", "mssh ' -p", "mssh '--user r"])
 def test_zsh_autosuggestions_draws_no_shell_history_line_that_gives_a_password(home, typed):
 	# the engine answers with no text, which zsh-autosuggestions takes for mssh's suggestion: its history strategy is not asked
 	# (6.69 answered nothing, and that strategy drew '-p hunter2 web2 date' after 'mssh -u admin ')
