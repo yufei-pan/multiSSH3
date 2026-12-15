@@ -426,13 +426,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   typed inside plain quotes is marked). A last word typed with no space after it (`mssh web1
   sleep -1`) is marked once a space follows, on Python 3.7 and later (on 3.6 the line runs). An option last on the line with
   no value (`mssh web1 journalctl -u slurmd -f`) is marked as mssh's (`-f is mssh's --file here — quote the command`),
-  without saying that mssh stops there.
+  without saying that mssh stops there. Since 6.71 a word told by its shape alone (options and more in one word, `'-u root -p
+  hunter2'`; a hosts word holding a part that starts with `-`; whitespace in front of a `-` in an option's value) is marked
+  with a text that names nothing typed, without saying that mssh stops there: the same shape takes words mssh runs (`'-m
+  -2'`, `'--partial --progress'` among the command's words).
 - Why: each needs mssh's whole parse (its config file, its route, what the shell expands). Importing mssh into the warnings
   costs several times a query, and each further copy of mssh's rules in the engine can mark a line mssh runs as one it
   stops at, which is worse than a missing mark.
 - Revisit when: an operator reports a line they expected marked.
 - Approved: chief's decision, 2026-12-09
-- Noted: 2026-12-09, from fix round 2's second opinions and the design check after it.
+- Noted: 2026-12-09, from fix round 2's second opinions and the design check after it; 6.71's marks by shape (design check
+  dc671) claim no stop.
 
 ### `--store_config_file` writes a password given on the command line, in plain text
 - Kind: known limitation
@@ -491,16 +495,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`Warning: Identity file '...' not found`) and `--host_file` (`Warning: --host_file ... does not exist`, `cannot be read`
   or `has no address lines`); on a host that does not answer, the file of unreachable hosts mssh keeps in its runtime
   directory holds the user `--pass hunter2` of `-u=--pass hunter2` as part of the host's name (measured); TAB after `-u`,
-  `-k` or `-ef` (from mssh's history and from the shell's), the Ctrl-R history tab and mssh's own grey text (`mssh -u `
-  after a recorded `-uroot -phunter2`) offer it back, and the shell's own grey suggestion
-  draws a shell-history line holding it (`mssh -u='--pass hunter2' web1 uptime`). History lines that 6.69 and earlier wrote
-  from options quoted together in one word (`-u=' root -p hunter2'`, the replay of which 6.70 now stops; a hosts field
-  `'--username root -p hunter2'`) stay listed until removed. A password in a quoted remote command (`mssh nohost 'ls --pass
-  SECRET -a'`) is the remote program's own word, no password option of mssh's: mssh runs it, shows it and records it as any
-  command (6.69 and 6.70 alike), and the completion offers it back (no rule about another program's words: the user's
-  answer U342 for `-ia`). Measured on 6.70 (Python 3.6, 3.11 and 3.14); 6.69 the same, and it also showed
-  and recorded options quoted together in one word (`'-u root -p hunter2'`), where 6.70 stops with exit 2 before anything is
-  shown.
+  `-k` or `-ef` (from mssh's history, and from the shell's for a value written after `=` or as the next word), the Ctrl-R
+  history tab and mssh's own grey text (`mssh -u ` after a recorded `-uroot -phunter2`) offer it back, and the shell's own
+  grey suggestion draws a shell-history line holding it (`mssh -u='--pass hunter2' web1 uptime`). Since 6.71 a shell-history
+  line holding the one-word shapes (`'-uroot -phunter2'`) teaches TAB nothing and is held back. History lines that 6.70 and
+  earlier wrote from options quoted together in one word (`-u=' root -p hunter2'`, the replay of which 6.70 and later stop)
+  and from a hosts word holding a part that starts with `-` (`'--username root -p hunter2'`, `'web1 -p hunter2'`, where 6.71
+  stops) stay listed until removed. A password in a quoted remote command (`mssh nohost 'ls --pass SECRET -a'`) is the remote
+  program's own word, no password option of mssh's: mssh runs it, shows it and records it as any command (6.69 to 6.71
+  alike), and the completion offers it back (no rule about another program's words: the user's answer U342 for `-ia`). So is
+  a command word of one part with whitespace in front (`mssh h uptime ' --password=hunter2'`, a script's `"$FLAGS"` built
+  from empty), which 6.71 runs as typed, as 6.69 did (6.70 stopped at it). Measured on 6.70 and 6.71 (Python 3.6, 3.11 and
+  3.14); 6.69 the same, and it also showed and recorded options quoted together in one word (`'-u root -p hunter2'`), where
+  6.70 and later stop with exit 2 before anything is shown.
 - Why: a value can be meant as typed (`-u 'john smith'` runs as `john smith@host`, `-k='/my keys/id'` runs): a rule on the
   value either refuses a working line or is a spelling rule with holes, which 6.66 to 6.69 found round after round; a
   user-name rule closes `-u` and `-iu` only, and a file rule for `-k` would break mssh's passing of a key name it cannot
@@ -510,90 +517,51 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   as U357's "leave it" of 2026-12-09 (on `--store_config_file`), widening the user's answer of 2026-12-14 (the one-dash
   history entry). The user may reverse it. The README says it in one sentence.
 - Noted: 2026-12-14, found beside the 6.69 design check; narrowed by 6.70 (design check dc670), where options quoted
-  together in one word stop mssh and no warning before Enter names a typed value it does not need.
+  together in one word stop mssh and no warning before Enter names a typed value it does not need, and by 6.71 (design check
+  dc671), where a hosts word holding a part that starts with `-` stops mssh and the shell's history's one-word shapes teach
+  TAB nothing.
 
 ### The shell's own grey suggestion can still draw a password from its history
 - Kind: known limitation
 - What the operator sees: since 6.70, where mssh's engine has nothing to suggest and a line of the shell's history that
-  starts with the typed text gives a password (a line mssh refuses, `mssh '-u root -p hunter2' web1 uptime`, read as its
-  parts), its answer of nothing ends zsh-autosuggestions' strategies (in its default, asynchronous mode) and, with 6.70's
-  glue, ble.sh's sources for that line. The shell still draws such a line in grey (`mssh -u admin ` draws ` -p hunter2 web2
-  date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
-  before zsh 5.0.8, so on EL7's zsh 5.0.2: mssh's answer, 82 to 92 ms measured with zsh 5.9, misses the 50 ms the glue waits
-  there), when the engine misses its time limit (`MSSH_COMPLETE_TIMEOUT`, 0.3 s), in ble.sh with a glue file from before
-  6.70, for lines older than the 1,000 the glue sends (`MSSH_COMPLETE_SHELL_HISTORY`), and for a password written anywhere
-  but in a password option's own value: in another option's value that mssh takes whole (`-u='--pass hunter2'`, `-u 'root
-  -p hunter2'`: the entry above; a value that is a word of its own and reads as a password option, `-u '--pass hunter2'`, is
-  read as its parts and held), in a hosts word (`'web1 -p hunter2'`, the 6.71 entry below), in the value of `-ea` or `-ia`
-  (their entry), or in a quoted remote command's own words (`'ls --pass SECRET -a'`), all measured. A line of the 1,000 that
-  starts with the typed text and gives a password holds
-  the typed text back, so an ordinary line the shell would draw for it is lost with it (older lines are not read). Enter
-  runs only what is typed. Measured on 6.70 with zsh 5.9 and
+  starts with the typed text gives a password, or (since 6.71) holds a word mssh may stop at by its shape, password or not
+  (options and more in one word, `mssh '-u root -p hunter2' web1 uptime`; whitespace in front of a `-`; a hosts word holding
+  a part that starts with `-`; its words are not read), its answer of nothing ends zsh-autosuggestions' strategies and, with
+  6.70's glue, ble.sh's sources for that line. The shell still draws such a line in grey (`mssh -u admin ` draws ` -p hunter2
+  web2 date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
+  before zsh 5.0.8, so on EL7's zsh 5.0.2) when mssh's answer misses the 80 ms the glue waits there (6.70 waited 40 ms; an
+  engine with bytecode answered in 15 to 67 ms, measured on a fast CPU), when the engine misses its time limit
+  (`MSSH_COMPLETE_TIMEOUT`, 0.3 s), in ble.sh with a glue file from before 6.70, for lines older than the 1,000 the glue sends
+  (`MSSH_COMPLETE_SHELL_HISTORY`), and for a password written anywhere but in a password option's own value and in no word
+  of that shape: in another option's value that mssh takes whole (`-u='--pass hunter2'`, `-u 'root -p hunter2'`: the entry
+  above), in the value of `-ea` or `-ia` (their entry), in a quoted remote command's own words (`'ls --pass SECRET -a'`), or
+  glued to `--password` with no `=` (its entry), all measured. A line of the 1,000 that starts with the typed text and gives
+  a password, or holds such a word, holds the typed text back, so an ordinary line the shell would draw for it is lost with
+  it (older lines are not read). Enter runs only what is typed. Measured on 6.70 and 6.71 with zsh 5.9 and
   zsh-autosuggestions 0.7.1, bash 5.2 with ble.sh, and fish 4.0.2; 6.69 drew it in each of these and in the default modes
   too.
 - Why: the shell keeps the line and draws it itself; mssh can only answer the plugins that ask it first, and only in time.
   The other route, the glue ending the plugin's other suggestions whenever no answer came in time, would turn off grey text
   for every mssh line on such shells (all of them on EL7's zsh).
-- Revisit when: an operator reports it, or the 6.71 row (mssh's own grey text in synchronous mode, the entry below) makes
-  mssh answer within 50 ms.
+- Revisit when: an operator reports it.
 - Approved: chief's decision C786, 2026-12-15, (A), as C745. Not the user's words: the user may reverse it. The README says
   in one line that a password typed on a command line is in the shell's history, so use `-p -` or `MSSH_PASSWORD`
   (zsh-autosuggestions' own `ZSH_AUTOSUGGEST_HISTORY_IGNORE` named there).
 - Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in its fix rounds; narrowed by 6.70 (design
-  check dc670).
+  check dc670) and 6.71 (design check dc671: a line mssh may refuse is held back by its shape; the synchronous mode's wait).
 
-### In zsh-autosuggestions' synchronous mode, mssh's own grey text never arrives
-- Kind: deferred (6.71)
-- What the operator sees: with zsh-autosuggestions in its synchronous mode (its default before zsh 5.0.8, so on EL7's zsh
-  5.0.2, or with `ZSH_AUTOSUGGEST_USE_ASYNC` unset), mssh's grey text never shows: the glue waits 50 ms for the engine
-  there, and the engine took 82 to 92 ms to answer, so `mssh gp` draws nothing where the default mode draws `u[01-16]
-  "nvidia-smi"`. The plugin's own history strategy then draws its line instead, a line holding a password included (the
-  entry above). Measured on 6.69 and 6.70 with zsh 5.9 and zsh-autosuggestions 0.7.1.
-- Why: found beside 6.70's design check. In that mode the plugin waits for each strategy while the operator types, so the
-  glue gives the engine little time.
-- Plan: 6.71: measure where the engine's time goes on a cold start, then either a faster path for the grey-text request or
-  a longer wait in the glue for that mode; a design check if neither is small.
-- Revisit when: 6.71.
-- Noted: 2026-12-14, found beside the design check dc670.
-
-### One word holding an option and its value after whitespace is read by argparse's letters
-- Kind: deferred (6.71)
-- What the operator sees: a word holding one option and its value after whitespace (a script's `"$OPTS"` with `OPTS='-p
-  hunter2'`) is not read as two words, as in 6.69: argparse reads its letters. `'-p hunter2'` sends the password ` hunter2`
-  (with the space), `'-k /my keys/id'` looks for the key ` /my keys/id` (with the space: "Passing to ssh anyway"), `'-pre
-  10.1.'` sends the password `re 10.1.` (`-p` with a value), `'-hf FILE'` shows the help (`-h` first), `'-uhe 5'` logs in as
-  the user `he 5`, and `'-phunter2 -u root'` takes `hunter2 -u root` as the password; `'-dt -2.'` is a hosts word. A word
-  that is no option of mssh's holding a part that starts with `-` is a hosts word too: `'web1 -p hunter2'`,
-  `'--user=root -p hunter2'`, `'--us root -p hunter2'` (`--us` starts several names). Its parts are printed in "not a valid
-  hostname" errors, the password included, and looked up in DNS; the typed word is written to `~/.mssh_history`, which the
-  Ctrl-R history tab lists and TAB after `mssh ` offers back (the password and the whole word), and mssh's own grey text
-  draws it (`mssh h` after a few such lines draws `unter2 "uptime"`), as does the shell's own grey suggestion for a
-  shell-history line holding it. The logins with a wrong password or key fail. Measured on 6.70 (Python 3.11); 6.69 the
-  same. (A word with whitespace in front whose start is an option with a value, or a flag given a value, stops mssh
-  since 6.70: `' -uroot -phunter2'`, `' -q=x -p hunter2'`.)
-  - The same words reach the completion as hosts, also a word mssh stops at as the first positional (`mssh ' -p hunter2'
-    node01 uptime`; 6.69 the same: it read such words as hosts). With the line typed (bash, zsh and fish glue, `diag=1`),
-    the warnings before Enter queue its parts for the prober, which looks `hunter2` up in DNS, runs `ssh -G -- hunter2` (its
-    argv is in `ps`) and keeps it in the runtime directory's host-state file; the picker's title can show it (`commands for
-     -p hunter2`), and TAB in that slot completes from host names. TAB after `mssh ` offers a hosts word's password and the
-    whole word from the shell's history too (`mssh 'web1 -p hunter2' uptime` there offers `hunter2` and `web1\ -p\ hunter2`).
-    Measured on 6.70 (Python 3.11).
-  - A password glued to a password option's whole name with no `=` (`mssh web1 --password$PW uptime`, a typo of
-    `--password=`) is named whole (`--passwordhunter2`) in mssh's error and in the warning before Enter, on Python 3.7 and
-    later: nothing runs. A case for the design check; 6.69 the same. (Python 3.6 takes the word for a command word: the
-    Python 3.6 entry.)
-- Why: found by 6.70's final review (its second opinions). 6.70's rule stops what cannot be meant (options quoted together,
-  which gave the first option the rest of the word) and leaves the one-option words as they ran.
-- Plan: 6.71: first the design check of the whole part (how mssh and the completion engine read one word holding whitespace
-  before the `--`: the rule that stops a word starting with mssh's options and holding a later word that starts with `-`,
-  and its exceptions, where a name ends, the engine's copy of each, and its re-reading of the shell's history), the step back
-  of 6.70's three reviews, whose findings all land there; then, by its answer, a build: reading such a word (the option with
-  its value, the whitespace dropped) and a hosts word holding a part that starts with `-`. The check also takes in the glued
-  `--password$PW` (no whitespace: named whole on Python 3.7 and later, a command word printed and run on 3.6, where the
-  approved 3.6 entry covers cut-short names only). A case it finds no build for comes back as a known-limitation question,
-  so the hosts word's password (recorded, and kept in the host-state file) does not end with no plan.
-- Revisit when: 6.71.
-- Noted: 2026-12-14, found by 6.70's final review.
+### A password glued to `--password` or `--ipmi_password` with no `=` is run, shown and recorded on Python 3.6
+- Kind: known limitation
+- What the operator sees: a password glued to a password option's whole name with no `=` (`mssh web1 --password$PW
+  uptime`, a typo of `--password=`) stops mssh on Python 3.7 and later, and the error and the warning before Enter name the
+  option alone (`unrecognized arguments: --password`; 6.70 named the word whole, the password with it). On Python 3.6 such a
+  word stays a command word, so it is run, shown and recorded (the Python 3.6 entry above). A shell-history line holding it
+  is still offered by TAB and is not held from the shell's own grey text.
+- Why: reading any word that goes on after `--password` as that option would also stop `rsync --password-file=x` typed
+  unquoted on Python 3.6, which runs there today.
+- Revisit when: an operator reports it.
+- Approved: 2026-12-15, chief's decision C838 (option (A), "a known limitation for what remains, with 6.71's error fixed").
+- Noted: 2026-12-14, found by 6.70's final review; the rest after 6.71's design check (dc671).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
