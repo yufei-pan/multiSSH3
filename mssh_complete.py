@@ -790,14 +790,15 @@ def read_stopped_words_as_parts(words, spec):
 	('-u root -p hunter2', also with whitespace in front, or giving a password: ' -p hunter2') read as its whitespace-separated
 	parts. mssh 6.70 never runs or records such a line, but the shell's history holds it, and what it gives is read as mssh
 	would have read the parts: a password in it is a password to the grey text's hold (_shell_history_gives_a_password) and
-	to the values TAB offers (line_features). The value of an option (-ea '-i key -p 2222') and the words after "--" are left whole.
+	to the values TAB offers (line_features). The value of -ea and -ia (-ea '-i key -p 2222': it is ssh's) and the words after "--" are left whole.
 	'''
 	roles = assign_roles(words, spec)
 	out = []
 	after = split = False
-	for token, (role, _) in zip(words, roles):
+	for token, (role, option) in zip(words, roles):
 		after = after or role == ROLE_SEPARATOR
-		if not after and role != ROLE_VALUE and (_quoted_together(token.text, spec)
+		passed_on = role == ROLE_VALUE and option.dest in PASSED_ON_DESTS
+		if not after and not passed_on and (_quoted_together(token.text, spec)
 				or token.text != token.text.lstrip() and read_option_word(token.text, spec)[0] == 'error'):
 			out.extend(Token(part, part, token.quoted) for part in token.text.split())
 			split = True

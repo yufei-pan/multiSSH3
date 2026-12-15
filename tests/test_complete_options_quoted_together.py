@@ -145,6 +145,8 @@ GREY = [
 	("mssh ' -ip", ["mssh ' -ip hunter2' bmc1 power status"], HOLD),
 	("mssh ' --pass", ["mssh ' --password=hunter2' web1 uptime"], HOLD),
 	('mssh web1 ', ["mssh web1 '-u root -p hunter2' -a"], HOLD),
+	# also as another option's value (mssh stops at the word wherever it stands)
+	("mssh -u '--user r", ["mssh -u '--user root -p hunter2' web1 uptime"], HOLD),
 	# the parts give no password: no answer
 	("mssh '-u r", ["mssh '-u root -o pid' web1 uptime"], []),
 	("mssh '-q ", ["mssh '-q -u root' web1 uptime"], []),
