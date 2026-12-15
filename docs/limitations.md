@@ -481,57 +481,64 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: chief's decision, 2026-12-14 (C736), not the user's words: a known limitation with the one README line. To undo,
   the user says: "let an existing file win over the option reading after a bare --config_file".
 
-### Options quoted together in one word carry a password into the echo and the history
+### A password written into another option's value is shown and recorded
 - Kind: deferred (6.70)
-- What the operator sees: options written together in one word, as a script's `mssh "$OPTS" web1 uptime` with
-  `OPTS='-u root -p hunter2'` gives them, reach mssh as `-u` with the value ` root -p hunter2`: the line runs with that user
-  name, the `> mssh ...` line shows `--username=' root -p hunter2'`, each host's header and the summary print it (`■ root -p
-  hunter2@localhost`, `failed_hosts: root -p hunter2@localhost`) and `~/.mssh_history` keeps `-u=' root -p hunter2'`.
-  Likewise a password option written into another option's value after `=` (`-u='--pass hunter2'`), and for `-k` and
-  `--host_file` their warnings repeat the value too (`-k='x/--pass hunter2'`: `Warning: Identity file '...' not found`;
-  `--host_file='x/--pass hunter2'`: `Warning: --host_file ... does not exist`). The Ctrl-R history tab lists such lines
-  (`-u=' root -p hunter2'`, `-u='--pass hunter2'`, `-k='x/--pass hunter2'`, `-ef='--pass hunter2'`) and TAB after `-u`, `-k`
-  or `-ef` offers the values. The whole line as one word (`mssh '--config_file -p hunter2' web1 uptime`) reads it as a host:
-  it first asks `Multiple one word command detected` (the default is taken without a terminal), prints an error for each word
-  it took as a host (`--config_file`, `-p` and `hunter2`: `Error: 'hunter2' is not a valid hostname or IP address!`) and the
-  history's hosts field keeps `'--config_file -p hunter2'`; `--store_config_file='--pass hunter2'` prints `Config file
-  written to '--pass hunter2'`. The warnings before Enter repeat such a value too: after the remote command's first word,
-  `mssh node01 uptime --config_file='--pass hunter2'` shows `--config_file=--pass hunter2 is mssh's --config_file here`, and
-  an option given twice other than `--config_file` names the later value (`mssh -u admin -u='--pass hunter2' ...`: `-u given
-  twice: mssh uses --pass hunter2`; `-k a --identity_file='x/--pass hunter2'` likewise). And a history line written before
-  6.66 that carries a password in a command word (`mssh -su nohost 'ls --pass SECRET -a'`) is still listed by the Ctrl-R tab.
-  Measured on 6.69 (Python 3.6 and 3.11); 6.68 the same.
-- Why: mssh reads a password only in its own password options and takes another option's value whole, as a user name, a key
-  file or a hosts file is the operator's text. 6.69 covered `--config_file` by letting the file system decide (a value that
-  names no file is ignored whole), which does not carry over to a user name.
-- Plan: 6.70: a design check first, for instance a user name holding whitespace stops mssh before anything is echoed or run,
-  and what of the options naming a file (`-k`, `--host_file`); for the warnings, that no message names a typed value it does
-  not need (6.69's given-twice text for `--config_file`, "the last one", applied to every message at once).
-- Revisit when: 6.70.
-- Noted: 2026-12-14, found beside the 6.69 design check (the password-shaped `--config_file` value, fixed in 6.69).
+- What the operator sees: mssh hides a password only where it reads its own password option. A password written into
+  another option's value is that value, taken whole: `'-uroot -phunter2'` or `'--username=root --password=hunter2'` in one
+  word, `-u='--pass hunter2'`, `-u 'root -p hunter2'` (two words), and the same after `-k=`, `--host_file=`, `-ef=` or
+  `--store_config_file=`. The `> mssh ...` line, each host's header, the summary and `~/.mssh_history` show it, and so do
+  the warnings of `-k` and `--host_file` (`Warning: Identity file '...' not found`) and `--store_config_file`'s `Config file
+  written to ...`; TAB after `-u`, `-k` or `-ef` and the Ctrl-R history tab offer it back. History lines that 6.69 and
+  earlier wrote from options quoted together in one word (`-u=' root -p hunter2'`, a hosts field `'--username root -p
+  hunter2'`) and lines from before 6.66 with a password in a command word (`mssh -su nohost 'ls --pass SECRET -a'`) stay
+  listed until removed. Measured on 6.70 (Python 3.6, 3.11 and 3.14); 6.69 the same, and it also showed and recorded
+  options quoted together in one word (`'-u root -p hunter2'`), where 6.70 stops with exit 2 before anything is shown.
+- Why: a value can be meant as typed (`-u 'john smith'` runs as `john smith@host`, `-k='/my keys/id'` runs): a rule on the
+  value either refuses a working line or is a spelling rule with holes, which 6.66 to 6.69 found round after round; a
+  user-name rule closes `-u` and `-iu` only, and a file rule for `-k` would break mssh's passing of a key name it cannot
+  find to ssh ("Passing to ssh anyway").
+- Plan: waits on the user's answer (docs/progress.md, the first 6.70 question). Proposed: a known limitation, with one
+  README sentence that mssh hides a password only where it reads its own password option, and the old-lines sentence
+  widened to these shapes; revisit when an operator reports such a value shown or recorded.
+- Revisit when: the user's answer.
+- Noted: 2026-12-14, found beside the 6.69 design check; narrowed by 6.70 (design check dc670), where options quoted
+  together in one word stop mssh and no warning before Enter names a typed value it does not need.
 
-### The grey suggestion of zsh-autosuggestions or ble.sh draws a line of the shell's history that mssh withholds
+### The shell's own grey suggestion can still draw a password from its history
 - Kind: deferred (6.70)
-- What the operator sees: with zsh-autosuggestions or ble.sh loaded, a line in the shell's own history that the completion
-  keeps back (a password-shaped `--config_file` value such as `mssh --config_file='--pass hunter2' web1 uptime`, or a
-  password typed after `-p`: `mssh -p hunter2 web1 uptime`) is still drawn in grey while its start is typed: `mssh -p h`
-  draws `unter2 web1 uptime`, and `mssh --config_file='--pa` draws `ss hunter2' web1 uptime`. zsh-autosuggestions takes it
-  from its own `history` strategy, which the glue keeps after mssh's (mssh's sets no suggestion for the line, and the plugin
-  tries its next one); ble.sh draws it from its own history, with the glue or without it. Measured on a zsh 5.9 image with
-  zsh-autosuggestions 0.7.1 and a bash 5.2 image with ble.sh. 6.68's own engine drew the `--config_file` line (its grey
-  text for `mssh --config_file='--pa` was `ss hunter2`) and the `-p` line only through the plugin or ble.sh, as 6.69 does
-  (the glue is unchanged); 6.69's engine draws neither, so what remains is the shell plugin's own history. Enter runs only
-  what is typed; the shell's history holds the line whatever mssh does.
-- Why: the glue puts mssh first among the plugin's strategies, before the operator's own list (`history` by default), and
-  the engine's answer for a withheld value is the same as for "nothing to suggest", so the plugin goes on to the next one.
-  ble.sh's history draws the same with the glue left out.
-- Plan: 6.70, with the design check on the options quoted together above: for zsh-autosuggestions the engine's answer says
-  that it withheld a value and the glue then ends the plugin's strategies for that line only, so a line with no password
-  still gets the history strategy; the design check also takes ble.sh's own history, and measures fish's own history
-  suggestion (not measured here).
-- Revisit when: 6.70.
-- Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in the fix round; ble.sh named by the
-  second review, measured in fix round 2.
+- What the operator sees: since 6.70, where mssh's engine has nothing to suggest and a line of the shell's history that
+  starts with the typed text gives a password, its answer of nothing ends zsh-autosuggestions' strategies (in its default,
+  asynchronous mode) and, with 6.70's glue, ble.sh's sources for that line. The shell still draws such a line in grey
+  (`mssh -u admin ` draws ` -p hunter2 web2 date`) in fish (its built-in suggestion: mssh has no hook there), in
+  zsh-autosuggestions' synchronous mode (its default before zsh 5.0.8, so on EL7's zsh 5.0.2: mssh's answer, 80 to 110 ms,
+  misses the 50 ms the glue waits there), when the engine misses its time limit (`MSSH_COMPLETE_TIMEOUT`, 0.3 s), in ble.sh
+  with a glue file from before 6.70, and for lines older than the 1,000 the glue sends (`MSSH_COMPLETE_SHELL_HISTORY`).
+  Enter runs only what is typed. Measured on 6.70 with zsh 5.9 and zsh-autosuggestions 0.7.1, bash 5.2 with ble.sh, and
+  fish 4.0.2; 6.69 drew it in each of these and in the default modes too.
+- Why: the shell keeps the line and draws it itself; mssh can only answer the plugins that ask it first, and only in time.
+  The other route, the glue ending the plugin's other suggestions whenever no answer came in time, would turn off grey text
+  for every mssh line on such shells (all of them on EL7's zsh).
+- Plan: waits on the user's answer (docs/progress.md, the second 6.70 question). Proposed: a known limitation, with one
+  README line that a password typed on a command line is in the shell's history, so use `-p -` or `MSSH_PASSWORD`
+  (zsh-autosuggestions' own `ZSH_AUTOSUGGEST_HISTORY_IGNORE` named there); revisit when an operator reports it, or when the
+  6.71 entry below makes mssh answer within 50 ms.
+- Revisit when: the user's answer.
+- Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in its fix rounds; narrowed by 6.70 (design
+  check dc670).
+
+### In zsh-autosuggestions' synchronous mode, mssh's own grey text never arrives
+- Kind: deferred (6.71)
+- What the operator sees: with zsh-autosuggestions in its synchronous mode (its default before zsh 5.0.8, so on EL7's zsh
+  5.0.2, or with `ZSH_AUTOSUGGEST_USE_ASYNC` unset), mssh's grey text never shows: the glue waits 50 ms for the engine
+  there, and the engine took 82 to 106 ms to answer, so `mssh gp` draws nothing where the default mode draws `u[01-16]
+  "nvidia-smi"`. The plugin's own history strategy then draws its line instead, a line holding a password included (the
+  entry above). Measured on 6.69 and 6.70 with zsh 5.9 and zsh-autosuggestions 0.7.1.
+- Why: found beside 6.70's design check. In that mode the plugin waits for each strategy while the operator types, so the
+  glue gives the engine little time.
+- Plan: 6.71: measure where the engine's time goes on a cold start, then either a faster path for the grey-text request or
+  a longer wait in the glue for that mode; a design check if neither is small.
+- Revisit when: 6.71.
+- Noted: 2026-12-14, found beside the design check dc670.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation

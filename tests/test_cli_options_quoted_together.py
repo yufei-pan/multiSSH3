@@ -7,7 +7,7 @@ error names only the option (`unrecognized arguments: -u`), and its next line sa
 per word. 6.69 gave the first option the rest of the word as its value (the password shown in the `>` line, each host's header,
 the summary and ~/.mssh_history), read a long name's word as the hosts, or ran it misread. One option with its value in one word
 ('-u root', '-k /my keys/id', '-m -2') runs as before, and so does a value written after "=" or given as the next word, taken
-whole (docs/limitations.md, "Options quoted together in one word carry a password into the echo and the history").
+whole (docs/limitations.md, "A password written into another option's value is shown and recorded").
 
 The rows are the design check dc670's (2026-12-14), each run against 127.0.0.1 with a stand-in ssh that prints its words.
 '''
