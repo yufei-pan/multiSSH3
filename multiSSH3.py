@@ -8096,7 +8096,9 @@ def _takes_passed_on_value(option, word, actions=None):
 		return True
 	actions = actions if actions is not None else get_parser()._option_string_actions
 	if word.startswith('--'):
-		return not _names_password(word, actions)
+		# here the name ends at "=" or a space only, as in 6.69: a word with a tab or newline in its first part ('--pass<TAB>x') is no
+		# password's name, and -ea takes it whole as it takes one holding a space
+		return re.search(r'\s', re.match('[^= ]*', word).group()) is not None or not _names_password(word, actions)
 	return not any(action.dest in ('password', 'ipmi_password') for action in _read_word(word, actions)[1])
 
 def _names_password(word, actions):
@@ -8384,12 +8386,17 @@ def _number_word(word):
 			pass
 	return False
 
+# the options whose value written after "=" is read before _read_word sees the word, and taken whole: -ea's and -ia's (passed on to
+# ssh and ipmitool: '-ea= -p 2222' is ssh's " -p 2222") and --config_file's (_config_file_given: a file's name, ignored where none is
+# there). An empty value of any other option written with "=" is no value for options quoted together ('-u= -p x')
+_EMPTY_VALUE_KEPT = frozenset(('extraargs', 'ipmi_args', 'config_file'))
+
 def _quoted_together(word, actions):
 	'''
 	The options that start word where it is options quoted together in one word ("$OPTS" with OPTS='-u root -p hunter2'),
 	else None: its start, up to its first whitespace (after any whitespace in front of it), is by itself wholly mssh's option(s)
 	with no value written in it (an empty one written with "=", '-u= -p x' from OPTS="-u=$USER_NAME -p $PW" with no user, is no
-	value, but for -ea's and -ia's: '-ea= -p 2222' is ssh's value), or one "--" name cut short that names one option alone
+	value, but for -ea's, -ia's and --config_file's: _EMPTY_VALUE_KEPT), or one "--" name cut short that names one option alone
 	('--user', as mssh up to 6.31 took it), and a later word in it starts with "-" and is no number ('-u root -p hunter2',
 	'--user root -p hunter2', '--config_file -p hunter2', '-k -phunter2'; not '-m -2', which gives -m the value -2, or '-k
 	/my keys/id'). With whitespace in front of the word (a script's "$OPTS" built from empty) the start may also hold a value
@@ -8401,7 +8408,7 @@ def _quoted_together(word, actions):
 	if len(parts) < 2 or not any(part[0] == '-' and not _number_word(part) for part in parts[1:]):
 		return None
 	verdict, readings, attached = _read_word(parts[0], actions)
-	if verdict == 'options' and (attached is None or (attached == '' and readings[-1].dest not in _PASSED_ON_HINTS)):
+	if verdict == 'options' and (attached is None or (attached == '' and readings[-1].dest not in _EMPTY_VALUE_KEPT)):
 		return readings
 	if word != word.lstrip() and verdict in ('options', 'stops'):
 		return readings

@@ -194,6 +194,10 @@ def takes_passed_on_value(dest, text, spec):
 		return False
 	if text[:2] == '-p' and text[2:].isdigit():
 		return True
+	if text.startswith('--') and any(char.isspace() for char in text.split('=')[0].split(' ')[0]):
+		# here the name ends at "=" or a space only, as in 6.69: a word with a tab or newline in its first part ('--pass<TAB>x') is no
+		# password's name, and -ea takes it whole as it takes one holding a space
+		return True
 	option = spec.lookup(text)[0]
 	return option is None or option.dest not in PASSWORD_DESTS
 # options naming files mssh reads its hosts and env aliases from, at Enter
@@ -476,12 +480,16 @@ def _negative_number(text):
 		return rest[:1].isdecimal() or (rest[:1] == '.' and rest[1:2].isdecimal())
 	return _argparse_number(text)
 
+# the options whose value written after "=" mssh reads before its reader sees the word, and takes whole (-ea, -ia, --config_file):
+# an empty one is a value for options quoted together ('-ea= -p 2222'); of any other option it is none ('-u= -p x'; mssh's _EMPTY_VALUE_KEPT)
+EMPTY_VALUE_KEPT = frozenset(('extraargs', 'ipmi_args', 'config_file'))
+
 def _quoted_together(text, spec):
 	'''
 	Whether a word is options quoted together in one word ("$OPTS" with OPTS='-u root -p hunter2'), where mssh stops (its
 	_quoted_together): its start, up to its first whitespace (after any whitespace in front of it), is by itself wholly
-	mssh's option(s) with no value written in it (an empty one written with "=", '-u= -p x', is none, but for -ea's and -ia's:
-	'-ea= -p 2222'), or one "--" name cut short that names one option alone ('--user'), and a later word in it starts with "-"
+	mssh's option(s) with no value written in it (an empty one written with "=", '-u= -p x', is none, but for -ea's, -ia's and
+	--config_file's: EMPTY_VALUE_KEPT), or one "--" name cut short that names one option alone ('--user'), and a later word in it starts with "-"
 	and is no number ('-u root -p hunter2', '--user root -p hunter2', '--config_file -p hunter2'; not '-m -2' or '-k /my
 	keys/id'). With whitespace in front of the word the start may also hold a value or be a stop (' -uroot -p x', ' -q=x -p x').
 	'''
@@ -489,7 +497,7 @@ def _quoted_together(text, spec):
 	if len(parts) < 2 or not any(part[0] == '-' and not _number_word(part) for part in parts[1:]):
 		return False
 	verdict, readings = read_option_word(parts[0], spec)
-	if verdict == 'options' and (readings[-1][1] is None or (readings[-1][1] == '' and readings[-1][0].dest not in PASSED_ON_DESTS)):
+	if verdict == 'options' and (readings[-1][1] is None or (readings[-1][1] == '' and readings[-1][0].dest not in EMPTY_VALUE_KEPT)):
 		return True
 	if text != text.lstrip() and verdict in ('options', 'error'):
 		return True
