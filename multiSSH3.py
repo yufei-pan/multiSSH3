@@ -8141,12 +8141,15 @@ def _with_passed_on_values(argv, actions=None):
 	ipmitool) written together with the word after it ("-ea=-v"): that word is its value, as getopt reads
 	ssh's own -o (except as _takes_passed_on_value says). argparse took a word starting with '-' for an
 	option: "-ea -v" stopped with an error, and in "-ea '-p 2222'" it read mssh's -p. Each other word
-	that is one option and its value after whitespace is written NAME=VALUE (_value_in_one_word). The
-	words after "--" are the command's.
+	that is one option and its value after whitespace is written NAME=VALUE (_value_in_one_word), but for one standing where an
+	option before it takes its value. The words after "--" are the command's.
 	'''
 	actions = actions if actions is not None else get_parser()._option_string_actions
 	words = []
 	index = 0
+	# the option before the word wants its value (not written in its own word): the word is that value where mssh reads it as a
+	# positional ('-p', '-dt 5'), as in 6.69, and no option and value in one word
+	wanted = False
 	while index < len(argv):
 		word = argv[index]
 		index += 1
@@ -8156,26 +8159,37 @@ def _with_passed_on_values(argv, actions=None):
 		if word in _PASSED_ON_OPTIONS and index < len(argv) and _takes_passed_on_value(word, argv[index], actions):
 			word = '{}={}'.format(word, argv[index])
 			index += 1
-		words.append(_value_in_one_word(word, actions))
+		word = _value_in_one_word(word, actions, wanted)
+		words.append(word)
+		verdict, readings, attached = _read_word(word, actions)
+		wanted = verdict == 'options' and attached is None and readings[-1].nargs != 0
 	return words
 
-def _value_in_one_word(word, actions):
+def _value_in_one_word(word, actions, value_place=False):
 	'''
 	word written NAME=VALUE where it is one one-dash option of mssh's that takes a value (or short flags ending in one), whitespace,
 	then the value, with no later part that makes it options quoted together (_quoted_together): '-p hunter2' from a script's
-	"$OPTS" is -p=hunter2, the whitespace dropped, as the two words would give it; '-pre 10.1.', '-uhe 5', '-k /my keys/id', '-qu
-	root', '-m -2'. Up to 6.70 argparse read such a word's letters: '-p hunter2' sent the password ' hunter2', '-pre 10.1.' was -p
-	with 're 10.1.', '-hf FILE' showed the help. Any other word is left as it is: a "--" name ('--timeout 5', a host or command
-	word as before: among the command's words '--password rotated today' must not become mssh's password), a flag and a word
-	('-q x', a stop), a value already written in the name's word ('-uroot me', '-u= root').
+	"$OPTS" is -p=hunter2, the whitespace dropped, as the two words would give it (a trailing whitespace stays, as in the two
+	words); '-pre 10.1.', '-uhe 5', '-k /my keys/id', '-qu root', '-m -2'. The option and whitespace only ('-p ' from "-p $PW" with
+	PW empty) is the option with an empty value, '-p=': the password is none, not one space. Up to 6.70 argparse read such a word's
+	letters: '-p hunter2' sent the password ' hunter2', '-pre 10.1.' was -p with 're 10.1.', '-hf FILE' showed the help.
+	Any other word is left as it is: a "--" name ('--timeout 5', a host or command word as before: among the command's words
+	'--password rotated today' must not become mssh's password), a flag and a word ('-q x', a stop), a value already written in
+	the name's word ('-uroot me', '-u= root'), a word that is the value of the option before it (value_place, where mssh reads it
+	as a positional: '-p' '-dt 5' is the password '-dt 5', as in 6.69, and no option moves a value out of another's place), and
+	a word whose letters give a password option its value while its first part names another option ('-p"$PW"' with PW='re
+	hunter2' is '-pre hunter2': the password 're hunter2', never shown, not the prefix 'hunter2').
 	'''
 	parts = word.split(None, 1)
-	if len(parts) < 2 or word[:1] != '-' or word[1:2] == '-':
+	if not parts or parts[0] == word or word[:1] != '-' or word[1:2] == '-' or (value_place and _read_word(word, actions)[0] == 'positional'):
 		return word
 	verdict, readings, attached = _read_word(parts[0], actions)
 	if verdict != 'options' or attached is not None or readings[-1].nargs == 0 or _quoted_together(word, actions) is not None:
 		return word
-	return '{}={}'.format(parts[0], parts[1].strip())
+	whole = _read_word(word, actions)
+	if whole[0] == 'options' and whole[2] is not None and whole[1][-1].dest in ('password', 'ipmi_password') and whole[1][-1] is not readings[-1]:
+		return word
+	return '{}={}'.format(parts[0], parts[1] if len(parts) > 1 else '')
 
 def _config_file_given(argv, actions):
 	'''
@@ -8381,8 +8395,9 @@ def _parse_command_line(parser, argv = None):
 		name = re.match(r'[^=\s]*=?', stop).group()
 		# a word that goes on after a password option's whole name with no "=" ('--password$PW', a typo of --password=) is named
 		# by that option alone: what follows it is the password
+		# (a "-" after the name is another program's option, rsync's --password-file=x or docker's --password-stdin: named as 6.69 named it)
 		glued = [string for string in actions if string.startswith('--') and actions[string].dest in ('password', 'ipmi_password')
-			and name.startswith(string) and name[len(string):len(string) + 1] not in ('', '=')]
+			and name.startswith(string) and name[len(string):len(string) + 1] not in ('', '=', '-')]
 		if glued:
 			name = glued[0]
 		# a word that starts with mssh's option(s) and holds more after whitespace: options quoted together, most likely
@@ -8415,6 +8430,10 @@ def _parse_command_line(parser, argv = None):
 	for word in set(argv):
 		if _dash_after_whitespace(word) and argv.count(word) > typed_commands.count(word):
 			parser.error(_WHITESPACE_IN_FRONT_ERROR)
+	# and a command word after the "--" that the reader stops at wherever it stands (more parts under 'hybrid': ' -u root -p x'); one
+	# the reader lets through runs as typed there too, as before the "--"
+	if any(_dash_after_whitespace(word) and _read_word(word, actions)[0] == 'stops' for word in after or ()):
+		parser.error(_WHITESPACE_IN_FRONT_ERROR)
 	if leftovers:
 		eprint(f"Warning: Unknown arguments, treating all as commands: {leftovers!r}\n{REMOTE_OPTIONS_HINT}")
 	namespace.commands = commands
