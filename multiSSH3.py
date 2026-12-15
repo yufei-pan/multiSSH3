@@ -8077,9 +8077,10 @@ def _takes_passed_on_value(option, word, actions=None):
 	Whether -ea or -ia (option, as written) takes word, the word after it, as its value: always, except a
 	bare option needing a value of its own (ssh's -p, ipmitool's -I) and a word giving mssh's password
 	(-p, -ip, --password=..., also cut short: --pass=...), when the word holds no space (a word holding one,
-	"-ea '-p SECRET'", is options quoted together and taken whole). There the quotes were forgotten ("-ea -p 2222
-	web1" ran on a host named 2222), or -ea was given no value: mssh stops, as before 6.35, before it
-	echoes or records the line.
+	"-ea '-p SECRET'", is options quoted together and taken whole) and, for a "--" name, no tab or other whitespace before its
+	first "=" or space ('--pass<TAB>x' is taken whole, as in 6.69, though _names_password reads it as a name). There the quotes
+	were forgotten ("-ea -p 2222 web1" ran on a host named 2222), or -ea was given no value: mssh stops, as before 6.35, before
+	it echoes or records the line.
 	actions: the parser's _option_string_actions (default: get_parser()'s).
 	'''
 	dest = 'extraargs' if option in ('-ea', '--extraargs') else 'ipmi_args'
@@ -8097,7 +8098,7 @@ def _takes_passed_on_value(option, word, actions=None):
 	actions = actions if actions is not None else get_parser()._option_string_actions
 	if word.startswith('--'):
 		# here the name ends at "=" or a space only, as in 6.69: a word with a tab or newline in its first part ('--pass<TAB>x') is no
-		# password's name, and -ea takes it whole as it takes one holding a space
+		# password's name for -ea (_names_password reads it as one elsewhere), and -ea takes it whole as it takes one holding a space
 		return re.search(r'\s', re.match('[^= ]*', word).group()) is not None or not _names_password(word, actions)
 	return not any(action.dest in ('password', 'ipmi_password') for action in _read_word(word, actions)[1])
 
@@ -8106,7 +8107,8 @@ def _names_password(word, actions):
 	Whether word is a "--" name of one of mssh's password options, whole or cut short as mssh up to 6.31 took it ('--pass',
 	'--pass=x', '--ipmi_pass'), the name ending at the word's first "=" or whitespace ('--pass hunter2', '--pass<TAB>hunter2'):
 	the completion engine reads these as passwords (its _password_spelling). The word after -ea or -ia is not their value when
-	it is one holding no space. mssh stops at a word holding a space that starts with one, on every Python, and Python 3.6 at a
+	it is one holding no space, nor a tab or other whitespace before its first "=" or space (_takes_passed_on_value takes
+	'--pass<TAB>x' whole). mssh stops at a word holding a space that starts with one, on every Python, and Python 3.6 at a
 	cut-short one holding no space, where its other unknown words are command words (_read_word, _parse_command_line).
 	'''
 	action = _cut_short_option(word, actions)
@@ -8386,9 +8388,10 @@ def _number_word(word):
 			pass
 	return False
 
-# the options whose value written after "=" is read before _read_word sees the word, and taken whole: -ea's and -ia's (passed on to
-# ssh and ipmitool: '-ea= -p 2222' is ssh's " -p 2222") and --config_file's (_config_file_given: a file's name, ignored where none is
-# there). An empty value of any other option written with "=" is no value for options quoted together ('-u= -p x')
+# the options whose empty value written after "=" stays a value for options quoted together: -ea's and -ia's (passed on to ssh and
+# ipmitool, taken whole by _read_word's own name=value split: '-ea= -p 2222' is ssh's " -p 2222") and --config_file's (the one word
+# _config_file_given reads before _read_word: a file's name, ignored where none is there). An empty value of any other option
+# written with "=" is no value ('-u= -p x')
 _EMPTY_VALUE_KEPT = frozenset(('extraargs', 'ipmi_args', 'config_file'))
 
 def _quoted_together(word, actions):

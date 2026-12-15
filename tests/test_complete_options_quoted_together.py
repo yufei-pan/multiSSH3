@@ -243,7 +243,8 @@ def test_the_engine_s_own_suggestion_comes_first():
 
 
 # ~/.mssh_history lines an older mssh wrote, still listed by the Ctrl-R tab: the approved old-lines limitation (README,
-# "Upgrading to 6.69"; docs/limitations.md), unchanged in 0.35
+# "Upgrading to 6.69"; docs/limitations.md), unchanged in 0.35. The third is also what mssh writes today for a quoted remote command
+# ('ls --pass hunter2 -a' is the remote program's own word, no password option of mssh's), and is listed as any command is
 OLD_LINES = [
 	"-u=' root -p hunter2'\tlocalhost\t'uptime'",
 	"-su\t'--username root -p hunter2'\t'web1 uptime'",

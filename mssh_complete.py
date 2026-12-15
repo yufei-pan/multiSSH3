@@ -184,7 +184,8 @@ def takes_passed_on_value(dest, text, spec):
 	'''
 	Whether -ea or -ia (dest) takes text, the word after it, as its value, as mssh's _takes_passed_on_value
 	reads it: not a bare option needing a value of its own (-ea -p 2222: the quotes were forgotten), nor a
-	word giving mssh's password, when the word holds no space (-ea '-p SECRET' is taken whole); mssh stops at those.
+	word giving mssh's password, when the word holds no space (-ea '-p SECRET' is taken whole) and, for a "--" name, no tab or
+	other whitespace before its first "=" or space ('--pass<TAB>x' is taken whole, as in 6.69); mssh stops at those.
 	'''
 	if not text.startswith('-') or ' ' in text:
 		return True
@@ -333,8 +334,9 @@ class ParserSpec(object):
 		those lines; short flags written together may end in -p ("-qp x", "-qpx"); and "-ipx" is -ip
 		with its value (argparse reads -i px, an error). A "--" name ends at the word's first "=" or
 		whitespace, as mssh's _names_password cuts it: in a word quoted together ('--pass hunter2') what
-		follows the space is the value. Not covered: words mssh 6.66 and earlier wrote to its own
-		history as a host or command word; the completion offers them as they stand.
+		follows the space is the value. Not covered: a password in a host or command word, which is no password option of mssh's
+		(a quoted remote command's own words, 'ls --pass SECRET -a', which mssh runs and records as any command; a hosts word,
+		'web1 -p hunter2') and what an older mssh wrote to its history as one; the completion offers them as they stand.
 		'''
 		end = _name_end(text) if text.startswith('--') else len(text)
 		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
@@ -480,8 +482,9 @@ def _negative_number(text):
 		return rest[:1].isdecimal() or (rest[:1] == '.' and rest[1:2].isdecimal())
 	return _argparse_number(text)
 
-# the options whose value written after "=" mssh reads before its reader sees the word, and takes whole (-ea, -ia, --config_file):
-# an empty one is a value for options quoted together ('-ea= -p 2222'); of any other option it is none ('-u= -p x'; mssh's _EMPTY_VALUE_KEPT)
+# the options whose empty value written after "=" stays a value for options quoted together ('-ea= -p 2222' is ssh's " -p 2222"): -ea
+# and -ia, which mssh's reader takes whole by its own name=value split, and --config_file, the one word mssh reads before its reader
+# does (its _config_file_given); of any other option it is none ('-u= -p x'; mssh's _EMPTY_VALUE_KEPT)
 EMPTY_VALUE_KEPT = frozenset(('extraargs', 'ipmi_args', 'config_file'))
 
 def _quoted_together(text, spec):
@@ -840,8 +843,10 @@ def read_stopped_words_as_parts(words, spec):
 	'--pass hunter2' as another option's value), read as its whitespace-separated parts. mssh 6.70 never runs or records such a
 	line, but the shell's history holds it, and what it gives is read as mssh would have read the parts: a password in it is a
 	password to the grey text's hold (_shell_history_gives_a_password) and to the values TAB offers (line_features). Left whole:
-	the words after "--", the value of -ea and -ia (-ea '-i key -p 2222': it is ssh's), and a password option's value (it is
-	dropped whole: -p '-u hunter2 -q'). A part is never the "--" separator mssh never read ('-q --' is dropped to '-q').
+	the words after "--", the value of -ea and -ia (-ea '-i key -p 2222': it is ssh's), and a password option's value when it is
+	a word of its own after the option (it is dropped whole: -p '-u hunter2 -q'; written in one word with the option,
+	'-p hunter2 -u root', the word is split, and its hunter2 part still holds the grey line). A part is never the "--" separator
+	mssh never read ('-q --' is dropped to '-q').
 	'''
 	roles = assign_roles(words, spec)
 	out = []

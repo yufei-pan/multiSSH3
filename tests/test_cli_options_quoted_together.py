@@ -241,9 +241,9 @@ def _run(words, tmp_path):
 	for program in ('ssh', 'sshpass'):
 		(bin_dir / program).write_text(FAKE)
 		(bin_dir / program).chmod(0o755)
-	# not the caller's SSHPASS or MSSH_PASSWORD (an exported one would reach the stand-in of every run, as the default password, and
-	# fail each row that expects no password)
-	env = dict({key: value for key, value in os.environ.items() if key not in ('SSHPASS', 'MSSH_PASSWORD')}, HOME=str(tmp_path), RECORD=str(tmp_path / 'record'),
+	# not the caller's SSHPASS (an exported one would reach the stand-in of every run and fail each row that expects no password);
+	# the caller's MSSH_PASSWORD is already out of os.environ here (conftest's no_password_prompts), and a run with it exported passes
+	env = dict({key: value for key, value in os.environ.items() if key != 'SSHPASS'}, HOME=str(tmp_path), RECORD=str(tmp_path / 'record'),
 		PATH=str(bin_dir) + os.pathsep + os.environ.get('PATH', ''))
 	# a new session: with no controlling terminal, "-p -" cannot wait for a password on the developer's terminal
 	return subprocess.run([sys.executable, str(MULTISSH3_PY)] + words, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
