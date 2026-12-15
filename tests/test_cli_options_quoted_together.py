@@ -2,8 +2,10 @@
 The real program on options quoted together in one word, as a script's `mssh "$OPTS" web1 uptime` gives them (6.70).
 
 A word whose start, up to its first whitespace (after any whitespace in front of it), is by itself wholly mssh's option(s) with
-no value written in it (an empty one written with "=" is none, but for -ea's and -ia's), or one "--" name cut short that names one
-option alone ('--user'), and which holds a later word starting with "-" that is no number, stops mssh with exit 2 before anything
+no value written in it (an empty one written with "=" is none, but for -ea's, -ia's and --config_file's, which keep it: '-ea= -p
+2222' is ssh's ' -p 2222', and '--config_file= -p x' names a file that is not there, so it is dropped with a warning and the line
+runs without -p), or one "--" name cut short that names one option alone ('--user'), and which holds a later word starting with
+"-" that is no number, stops mssh with exit 2 before anything
 is echoed, run or recorded. So does a word with whitespace in front whose start also holds a value or is a stop (' -uroot -p x',
 ' -q=x -p x'), and one that gives one of mssh's password options (' -p hunter2': "$OPTS" built from empty). The error names only
 the option (`unrecognized arguments: -u`), and its next line says that mssh's options and their values go one per word (for a
@@ -28,9 +30,13 @@ from conftest import MULTISSH3_PY
 
 H = '127.0.0.1'
 S = 'hunter2'
-# the line mssh adds after its error: for a word holding more words, and for one with whitespace in front and nothing more
+# the line mssh adds after its error: for a word holding more words, and for one with whitespace in front and nothing more; the
+# line that follows every error otherwise (about the remote command) is no hint of these. Any other line stays as printed, so a
+# row that expects no hint fails on one
 HINTS = {"The word starting with it holds more words: mssh's options and their values go one per word, not quoted together.": 'more',
-	"The word has whitespace in front: mssh's options and their values go one per word, with none in front.": 'whitespace'}
+	"The word has whitespace in front: mssh's options and their values go one per word, with none in front.": 'whitespace',
+	"mssh reads words starting with '-' as its own options, also after the hosts. To pass options to the remote command, quote the "
+	"whole command: mssh web1 'ls -la'": ''}
 # a stand-in ssh (and sshpass) that records its words and SSHPASS in a file of its own, $RECORD.NUMBER.PID, each word ended by a NUL
 # (runs in parallel, as mssh checks every host name with ssh -G, never write one file; NUMBER counts the files there already, so
 # the files sort in the order of the runs)
@@ -135,7 +141,7 @@ ROWS = [
 	([' -ea= -p 2222', H, 'uptime'], stops('-ea')),
 	# -u needs a value: argparse's error comes first (the words before the stopped one are parsed first), the engine's mark says so
 	(['-u', ' -p hunter2', H, 'uptime'], (2, 'argument -u/--username: expected one argument', '', '---', (), ())),
-	# -k takes no value: mssh stops at the word
+	# -k's value is optional (nargs '?'): argparse takes -k alone, and mssh then stops at the word (-u, which needs a value, fails first)
 	(['-k', ' -p hunter2', H, 'uptime'], stops('-p')),
 	(['--config_file', ' -p hunter2', H, 'uptime'], stops('-p')),
 	# a word with whitespace in front that gives no password and is no options quoted together is read as before
@@ -146,6 +152,10 @@ ROWS = [
 	(['--username=root --password=hunter2', H, 'uptime'], runs('YYY', ran('root --password=hunter2@' + H))),
 	(['-uroot -phunter2', H, 'uptime'], runs('YYY', ran('root -phunter2@' + H))),
 	(['-u', 'root -p hunter2', H, 'uptime'], runs('YYY', ran('root -p hunter2@' + H))),
+	# one option with its password in one word, no later dash word and no whitespace in front: mssh does not stop (argparse reads the
+	# word's letters, as in 6.69; the deferred entry "One word holding an option and its value after whitespace"): -p's value is
+	# ' hunter2' with its space, which reaches sshpass, and mssh shows and records none of it
+	(['-p hunter2', H, 'uptime'], runs('---', ran(H, password=' ' + S))),
 	# an empty value written with "=" is no value (OPTS="-u=$U -p $PW" with U empty): 6.69 gave -u the rest, password included, and
 	# showed and recorded it; also the replay of an old history line (6.68 and 6.69 wrote it so)
 	(['-u= -p hunter2', H, 'uptime'], stops('-u=')),
@@ -231,8 +241,9 @@ def _run(words, tmp_path):
 	for program in ('ssh', 'sshpass'):
 		(bin_dir / program).write_text(FAKE)
 		(bin_dir / program).chmod(0o755)
-	# not the caller's SSHPASS (an exported one would reach the stand-in of every run and fail each row that expects no password)
-	env = dict({key: value for key, value in os.environ.items() if key != 'SSHPASS'}, HOME=str(tmp_path), RECORD=str(tmp_path / 'record'),
+	# not the caller's SSHPASS or MSSH_PASSWORD (an exported one would reach the stand-in of every run, as the default password, and
+	# fail each row that expects no password)
+	env = dict({key: value for key, value in os.environ.items() if key not in ('SSHPASS', 'MSSH_PASSWORD')}, HOME=str(tmp_path), RECORD=str(tmp_path / 'record'),
 		PATH=str(bin_dir) + os.pathsep + os.environ.get('PATH', ''))
 	# a new session: with no controlling terminal, "-p -" cannot wait for a password on the developer's terminal
 	return subprocess.run([sys.executable, str(MULTISSH3_PY)] + words, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -268,7 +279,7 @@ def observe(words, tmp_path):
 	other = [line for line in lines if not line.startswith('> ')]
 	at = [number for number, line in enumerate(lines) if ': error: ' in line]
 	error = lines[at[0]].split(': error: ', 1)[1] if at else ''
-	hint = HINTS.get(lines[at[0] + 1], '') if at and at[0] + 1 < len(lines) else ''
+	hint = HINTS.get(lines[at[0] + 1], lines[at[0] + 1]) if at and at[0] + 1 < len(lines) else ''
 	history = tmp_path / '.mssh_history'
 	recorded = history.read_text() if history.exists() else ''
 	# mssh's own output only: the stand-ins print nothing
