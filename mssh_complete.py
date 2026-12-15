@@ -465,24 +465,27 @@ def hosts_word_holds_options(text):
 
 def refused_line(words, roles):
 	'''
-	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words before the "--" alone,
-	with no option table (a superset of what mssh stops at): options and more in one word (options_in_one_word), a word with
+	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words alone, with no option
+	table (a superset of what mssh stops at): before the "--", options and more in one word (options_in_one_word), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
-	runs), a hosts word holding a part that starts with "-", or a word starting with "-" and holding whitespace in another
-	option's value place. Left out: the value of -ea and -ia (ssh's and ipmitool's words) and a password option's value, which is
-	never learned or drawn. Such a line teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran
-	or recorded, and what it gives is not read.
+	runs), or a word starting with "-" and holding whitespace in another option's value place; and a hosts word holding a part
+	that starts with "-", also after the "--", where a word of no option of mssh's that comes before the hosts assign_roles names
+	counts as one ('- -x', '-l my x': mssh takes it for the hosts). Left out: the value of -ea and -ia (ssh's and ipmitool's
+	words), a password option's value, which is never learned or drawn, and the command's words after the "--". Such a line
+	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
+	read.
 	'''
+	after = hosts = False
 	for token, (role, option) in zip(words, roles):
-		if role == ROLE_SEPARATOR:
-			break
+		after = after or role == ROLE_SEPARATOR
+		hosts = hosts or role == ROLE_HOSTS
 		text = token.text
 		if text.split() == [text] or (option is not None and (option.dest in PASSED_ON_DESTS or (role == ROLE_VALUE and option.dest in PASSWORD_DESTS))):
 			continue
-		if role == ROLE_HOSTS:
+		if role == ROLE_HOSTS or (role == ROLE_COMMAND and not hosts):
 			if hosts_word_holds_options(text):
 				return True
-		elif options_in_one_word(text) or dash_after_whitespace(text) or (role == ROLE_VALUE and _dash_led(text.lstrip())):
+		elif not after and (options_in_one_word(text) or dash_after_whitespace(text) or (role == ROLE_VALUE and _dash_led(text.lstrip()))):
 			return True
 	return False
 
@@ -3570,9 +3573,10 @@ class Engine(object):
 				continue
 			if role == ROLE_HOSTS:
 				if hosts_word_holds_options(token.text):
-					# no part of it is a host (mssh stops): none is looked up, queued for the prober or named. Before the "--" one of
-					# options and more in one word is marked as such (_command_diagnostics)
-					if after or not options_in_one_word(token.text):
+					# no part of it is a host (mssh stops): none is looked up, queued for the prober or named. Marked here after the
+					# "--"; before it _command_diagnostics marks mssh's first positional, which its reading tells better ('--timeout 5'
+					# is the hosts to mssh, a command word to assign_roles)
+					if after:
 						found.append(Diagnostic(token.start, token.start + len(token.raw), 'options', HOSTS_WORD_MARK))
 					continue
 				if not _shell_expands(token, request.shell):
@@ -3762,10 +3766,11 @@ class Engine(object):
 		is named up to its first "=" or whitespace, as what follows may be a password ('--pass hunter2' is named --pass, '-q x'
 		-q); a password option's whole name followed by a space ('--password hunter2') is told that the value goes after "=" or as
 		the next word, and a flag of mssh's and a word ('-q x') that mssh's options and their values go one per word (any other
-		option's whole name and a space, '--username root', is a command word). A word told by its shape alone is marked with a
-		text that names nothing and claims no stop: options and more in one word (options_in_one_word: '-u root -p hunter2', ' -p
-		x', also '-m -2', which mssh runs as -m=-2), and a word with whitespace in front of a "-" in an option's value place (-k '
-		-phunter2', where mssh stops).
+		option's whole name and a space, '--username root', is a command word), and one that goes on after a password option's whole
+		name with no "=" ('--password$PW') is named by that option. A word told by its shape alone is marked with a text that names
+		nothing and claims no stop: options and more in one word (options_in_one_word: '-u root -p hunter2', ' -p x', also '-m -2',
+		which mssh runs as -m=-2), a word with whitespace in front of a "-" in an option's value place (-k ' -phunter2'), and the
+		hosts word, mssh's first positional, holding a part that starts with "-" ('web1 -p hunter2'), where mssh stops.
 
 		A mark in the remote command says "quote the command" and shows no example of it: an example repeats the command's
 		other words, which may hold a password or a shell expansion.
@@ -3810,6 +3815,9 @@ class Engine(object):
 					pending = pending if pending == '+' else None
 				elif not have_hosts:
 					have_hosts = True
+					if hosts_word_holds_options(token.text):
+						# the hosts word holding a part that starts with "-" ('web1 -p hunter2', '--timeout 5', ' -pv'): mssh stops
+						read.append((token, 'hosts word', [], False, None, False))
 				elif run is None and not token.quoted and not paths:
 					run = index
 				continue
@@ -3862,6 +3870,8 @@ class Engine(object):
 				message = ONE_WORD_MARK
 			elif verdict == 'value place':
 				message = VALUE_MARK
+			elif verdict == 'hosts word':
+				message = HOSTS_WORD_MARK
 			elif why is not None:
 				message = '{} needs a value (mssh stops with an error)'.format(why)
 			elif verdict == 'options':
@@ -3889,7 +3899,14 @@ class Engine(object):
 				# a flag of mssh's given a value ("-q=uroot", "--json=x", "-qj=x"): the name is mssh's
 				message = '{} takes no value (mssh stops with an error)'.format(name)
 			else:
-				message = '{} is not an mssh option (mssh stops with an error)'.format(shown)
+				# a word that goes on after a password option's whole name with no "=" ('--password$PW', a typo of --password=) is
+				# named by that option alone, as mssh's error names it: what follows is the password
+				glued = [string for option in self.spec._passwords for string in option.strings
+					if string.startswith('--') and shown.startswith(string) and shown[len(string):len(string) + 1] not in ('', '=')]
+				if glued:
+					message = '{} takes its value after = or as the next word (mssh stops with an error)'.format(glued[0])
+				else:
+					message = '{} is not an mssh option (mssh stops with an error)'.format(shown)
 			if in_command:
 				message += dash + 'quote the command'
 			found.append(Diagnostic(token.start, token.start + len(token.raw), 'command' if in_command else 'options', message))

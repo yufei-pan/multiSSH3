@@ -945,9 +945,12 @@ def test_an_option_given_twice(engine):
 	'mssh --config_file=x.json --config_file=/d/-phunter2 node01 uptime',
 ])
 def test_a_config_file_given_twice_never_shows_a_value_holding_a_password(engine, line):
-	# 6.68 said "--config_file given twice: mssh uses --pass hunter2" under the prompt
+	# 6.68 said "--config_file given twice: mssh uses --pass hunter2" under the prompt. A value that is options and more in one word
+	# by its shape ('-u root -phunter2') is marked as that alone, naming nothing (since 0.36; 0.35 counted it as the later value)
 	found = warnings(engine, line, probe=False)[0]
-	assert found and all(message == '--config_file given twice: mssh uses the last one' for _, _, message in found), found
+	allowed = ('--config_file given twice: mssh uses the last one',
+		"options and more in one word: mssh's options and their values go one per word, with no whitespace in front")
+	assert found and all(message in allowed for _, _, message in found), found
 	assert not [message for _, _, message in found if 'hunter2' in message or 'SECRET' in message]
 
 

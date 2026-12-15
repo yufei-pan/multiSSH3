@@ -361,8 +361,9 @@ SCRIPT_FLAGS = {'no_watch': True, 'no_env': True, 'error_only': True, 'no_histor
 	# a short option with its value attached
 	(['-uroot'], {'username': 'root'}),
 	(['-t30'], {'timeout': 30}),
-	# as one word with a space ('-u root' quoted): the rest of the word, its space included, as argparse reads it
-	(['-u root'], {'username': ' root'}),
+	# as one word with a space ('-u root' quoted): one option and its value in one word is NAME=VALUE, the whitespace dropped (6.69 and
+	# 6.70 read the letters, as argparse does: the user ' root', its space included)
+	(['-u root'], {'username': 'root'}),
 	(['-pS3c=t'], {'password': 'S3c=t'}),
 	# full names, with or without '='
 	(['-u=root'], {'username': 'root'}),

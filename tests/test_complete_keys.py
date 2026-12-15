@@ -1964,6 +1964,53 @@ def test_zsh_keeps_the_terminal_while_mssh_asks(home, zas, extra, keys):
 		session.close()
 
 
+# the zsh glue's grey-text strategy with an engine of its own that answers after {hundredths} hundredths of a second: how long the
+# strategy waited, and the grey text it got. Run as a script, not interactively: the glue then only defines its functions
+GREY_WAIT = r'''
+zmodload zsh/datetime
+source {glue}
+_mssh_complete_engine() {{ cat > /dev/null; zselect -t {hundredths}; print -rn -- $'MSSHC1\nG line\tu[01-16] nvidia-smi\nE\n' }}
+{mode}
+typeset -F _test_start=$EPOCHREALTIME
+_zsh_autosuggest_strategy_mssh 'mssh gp'
+print -r -- "@@WAITED[$(( EPOCHREALTIME - _test_start ))]@@GOT[$suggestion]@@"
+'''
+SYNCHRONOUS = 'unset ZSH_AUTOSUGGEST_USE_ASYNC'
+ASYNCHRONOUS = 'ZSH_AUTOSUGGEST_USE_ASYNC=1; MSSH_COMPLETE_TIMEOUT=0.05'
+
+
+@pytest.mark.parametrize('mode, limit', [(SYNCHRONOUS, 0.08), (ASYNCHRONOUS, 0.05)], ids=['synchronous', 'MSSH_COMPLETE_TIMEOUT=0.05'])
+def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit):
+	# the time left was cut to whole hundredths before zselect: a limit of 0.05 waited 40 ms, and the synchronous mode's 50 ms
+	# (zsh-autosuggestions waits for the strategy while the operator types) 40 ms too, where an engine with bytecode answers in 15 to
+	# 50 ms; 6.71 rounds it up and gives that mode 80 ms. An engine that never answers in time: the strategy waits the limit, no
+	# less, and draws nothing
+	zsh = require_shell('zsh')
+	glue = tmp_path / 'glue.zsh'
+	glue.write_text(mc.render_glue('zsh', ENGINE))
+	script = GREY_WAIT.format(glue=shlex.quote(str(glue)), hundredths=100, mode=mode)
+	result = subprocess.run([zsh, '-f', '-c', script], env=dict(os.environ, HOME=str(tmp_path)), stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, timeout=60)
+	found = re.search(r'@@WAITED\[([0-9.]+)\]@@GOT\[(.*)\]@@', result.stdout.decode())
+	assert found, (result.stdout, result.stderr)
+	# no less than the limit (a busy machine can only make it longer)
+	assert limit - 0.002 <= float(found.group(1)) < limit + 2, found.group(1)
+	assert found.group(2) == ''
+
+
+def test_zsh_synchronous_grey_text_arrives_from_an_engine_answering_in_50_ms(tmp_path):
+	# zsh-autosuggestions' synchronous mode (its default before zsh 5.0.8, so on EL7's zsh 5.0.2): an engine answering in 50 ms, as one
+	# with bytecode does at a large scale, drew nothing before 6.71 (the wait was 40 ms); 6.71 waits 80 ms
+	zsh = require_shell('zsh')
+	glue = tmp_path / 'glue.zsh'
+	glue.write_text(mc.render_glue('zsh', ENGINE))
+	script = GREY_WAIT.format(glue=shlex.quote(str(glue)), hundredths=5, mode=SYNCHRONOUS)
+	result = subprocess.run([zsh, '-f', '-c', script], env=dict(os.environ, HOME=str(tmp_path)), stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, timeout=60)
+	found = re.search(r'@@WAITED\[([0-9.]+)\]@@GOT\[(.*)\]@@', result.stdout.decode())
+	assert found and found.group(2) == 'mssh gpu[01-16] nvidia-smi', (result.stdout, result.stderr)
+
+
 def test_zsh_ctrl_c_drops_a_line_while_its_grey_text_is_asked_for(home):
 	require_zsh_5_3()
 	# not lost to the query (zsh before 5.8), which goes on: before zsh 5.8 it shares the shell's process group, and

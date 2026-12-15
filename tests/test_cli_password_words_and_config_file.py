@@ -34,6 +34,8 @@ VALUE_AFTER = '{} takes its value after = or as the next word'
 # since 6.70 a word mssh stops at is named up to its first whitespace (6.69 named '-w hunter2' and '--pass\tSECRET' whole), and
 # mssh's option(s) with more words in one word are told that options and values go one per word
 TOGETHER = "{} and more in one word: mssh's options and their values go one per word"
+# since 6.71 a word told by its shape alone (options and more in one word) is marked naming nothing and claiming no stop
+ONE = "options and more in one word: mssh's options and their values go one per word, with no whitespace in front"
 
 # (words: CFG names a config file that exists; the secret words the row types; how the line ends: 'stops' with exit 2, 'runs' as far
 #  as the echo, 'exit 0'; argparse's error, '' for none; the marks; whether the secrets are shown and recorded; on Python 3.6,
@@ -62,7 +64,8 @@ ROWS = [
 	# words that start with no password option's name
 	([H, '--passive-ftp x'], (), 'runs', '', [], False, None),
 	([H, 'wget', '--passive-ftp x'], (), 'runs', '', [], False, None),
-	([H, 'rsync', '--partial --progress', 'a', 'b'], (), 'runs', '', [], False, None),
+	# mssh runs it (a word of the remote command), and the warnings mark it by its shape alone, a mark that claims no stop (since 6.71)
+	([H, 'rsync', '--partial --progress', 'a', 'b'], (), 'runs', '', [("'--partial --progress'", ONE + ' — quote the command')], False, None),
 	([H, 'ls --pass x'], (), 'runs', '', [], False, None),
 	# the real option written with "=", and a short option's word
 	([H, '--password=my SECRET', 'uptime'], ('SECRET',), 'runs', '', [], False, None),
