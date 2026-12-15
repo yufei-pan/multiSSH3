@@ -495,8 +495,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   after a recorded `-uroot -phunter2`) offer it back, and the shell's own grey suggestion
   draws a shell-history line holding it (`mssh -u='--pass hunter2' web1 uptime`). History lines that 6.69 and earlier wrote
   from options quoted together in one word (`-u=' root -p hunter2'`, the replay of which 6.70 now stops; a hosts field
-  `'--username root -p hunter2'`) and lines from before 6.66 with a password in a command word (`mssh -su nohost 'ls --pass
-  SECRET -a'`) stay listed until removed. Measured on 6.70 (Python 3.6, 3.11 and 3.14); 6.69 the same, and it also showed
+  `'--username root -p hunter2'`) stay listed until removed. A password in a quoted remote command (`mssh nohost 'ls --pass
+  SECRET -a'`) is the remote program's own word, no password option of mssh's: mssh runs it, shows it and records it as any
+  command (6.69 and 6.70 alike), and the completion offers it back (no rule about another program's words: the user's
+  answer U342 for `-ia`). Measured on 6.70 (Python 3.6, 3.11 and 3.14); 6.69 the same, and it also showed
   and recorded options quoted together in one word (`'-u root -p hunter2'`), where 6.70 stops with exit 2 before anything is
   shown.
 - Why: a value can be meant as typed (`-u 'john smith'` runs as `john smith@host`, `-k='/my keys/id'` runs): a rule on the
@@ -504,8 +506,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   user-name rule closes `-u` and `-iu` only, and a file rule for `-k` would break mssh's passing of a key name it cannot
   find to ssh ("Passing to ssh anyway").
 - Revisit when: an operator reports such a value shown or recorded.
-- Approved: chief's decision C785, 2026-12-15, (A); it follows the user's "leave it" of 2026-12-09 (U357) and widens their
-  answer of 2026-12-14. Not the user's words: the user may reverse it. The README says it in one sentence.
+- Approved: chief's decision C785, 2026-12-15, (A). Chief's reason, not the user's words and not an answer to this question:
+  chief: as U357's "leave it" of 2026-12-09 (on `--store_config_file`), widening the user's answer of 2026-12-14 (the one-dash
+  history entry). The user may reverse it. The README says it in one sentence.
 - Noted: 2026-12-14, found beside the 6.69 design check; narrowed by 6.70 (design check dc670), where options quoted
   together in one word stop mssh and no warning before Enter names a typed value it does not need.
 
@@ -518,8 +521,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
   before zsh 5.0.8, so on EL7's zsh 5.0.2: mssh's answer, 82 to 92 ms measured with zsh 5.9, misses the 50 ms the glue waits
   there), when the engine misses its time limit (`MSSH_COMPLETE_TIMEOUT`, 0.3 s), in ble.sh with a glue file from before
-  6.70, for lines older than the 1,000 the glue sends (`MSSH_COMPLETE_SHELL_HISTORY`), and for a password written inside
-  another option's value (the entry above). A line of the 1,000 that starts with the typed text and gives a password holds
+  6.70, for lines older than the 1,000 the glue sends (`MSSH_COMPLETE_SHELL_HISTORY`), and for a password written anywhere
+  but in a password option's own value: inside another option's value (the entry above), in a hosts word (`'web1 -p
+  hunter2'`, the 6.71 entry below) or in the value of `-ea` or `-ia` (their entry; measured). A line of the 1,000 that
+  starts with the typed text and gives a password holds
   the typed text back, so an ordinary line the shell would draw for it is lost with it (older lines are not read). Enter
   runs only what is typed. Measured on 6.70 with zsh 5.9 and
   zsh-autosuggestions 0.7.1, bash 5.2 with ble.sh, and fish 4.0.2; 6.69 drew it in each of these and in the default modes
@@ -564,10 +569,23 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   shell-history line holding it. The logins with a wrong password or key fail. Measured on 6.70 (Python 3.11); 6.69 the
   same. (A word with whitespace in front whose start is an option with a value, or a flag given a value, stops mssh
   since 6.70: `' -uroot -phunter2'`, `' -q=x -p hunter2'`.)
+  - The same words reach the completion as hosts, also a word mssh stops at as the first positional (`mssh ' -p hunter2'
+    node01 uptime`; 6.69 the same: it read such words as hosts). With the line typed (bash, zsh and fish glue, `diag=1`),
+    the warnings before Enter queue its parts for the prober, which looks `hunter2` up in DNS, runs `ssh -G -- hunter2` (its
+    argv is in `ps`) and keeps it in the runtime directory's host-state file; the picker's title can show it (`commands for
+     -p hunter2`), and TAB in that slot completes from host names. TAB after `mssh ` offers a hosts word's password and the
+    whole word from the shell's history too (`mssh 'web1 -p hunter2' uptime` there offers `hunter2` and `web1\ -p\ hunter2`).
+    Measured on 6.70 (Python 3.11).
+  - A password glued to a password option's whole name with no `=` (`mssh web1 --password$PW uptime`, a typo of
+    `--password=`) is named whole (`--passwordhunter2`) in mssh's error and in the warning before Enter, on Python 3.7 and
+    later: nothing runs. A case for the design check; 6.69 the same. (Python 3.6 takes the word for a command word: the
+    Python 3.6 entry.)
 - Why: found by 6.70's final review (its second opinions). 6.70's rule stops what cannot be meant (options quoted together,
   which gave the first option the rest of the word) and leaves the one-option words as they ran.
-- Plan: 6.71: a design check on reading such a word (the option with its value, the whitespace dropped) and on a hosts word
-  holding a part that starts with `-`.
+- Plan: 6.71: first the design check of the whole part (how mssh and the completion engine read one word holding whitespace
+  before the `--`: rule A and its exceptions, where a name ends, the engine's copy of each, and its re-reading of the shell's
+  history), the step back of 6.70's three reviews, whose findings all land there; then, by its answer, a build: reading such a
+  word (the option with its value, the whitespace dropped) and a hosts word holding a part that starts with `-`.
 - Revisit when: 6.71.
 - Noted: 2026-12-14, found by 6.70's final review.
 
