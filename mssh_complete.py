@@ -474,8 +474,9 @@ def refused_line(words, roles):
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
 	runs), or a word starting with "-" and holding whitespace in another option's value place; and a hosts word holding a part
 	that starts with "-", also after the "--", where a word of no option of mssh's that comes before the hosts assign_roles names
-	counts as one ('- -x', '-l my x': mssh takes it for the hosts). Left out: the value of -ea and -ia (ssh's and ipmitool's
-	words), a password option's value, which is never learned or drawn, and the command's words after the "--". Such a line
+	counts as one ('- -x', '-l my x': mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
+	a "-" and more parts (' -u root -p hunter2', which mssh stops at there too). Left out: the value of -ea and -ia (ssh's and
+	ipmitool's words), a password option's value, which is never learned or drawn, and the other words after the "--". Such a line
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
 	read.
 	'''
@@ -490,6 +491,10 @@ def refused_line(words, roles):
 			if hosts_word_holds_options(text):
 				return True
 		elif not after and (options_in_one_word(text) or dash_after_whitespace(text) or (role == ROLE_VALUE and _dash_led(text.lstrip()))):
+			return True
+		elif after and len(text.split()) > 1 and dash_after_whitespace(text):
+			# a command word after the "--" is mssh's to run, but one with whitespace in front of a "-" and more parts stops it (a
+			# one-part one, ' -pv', runs as typed there as before the "--")
 			return True
 	return False
 
