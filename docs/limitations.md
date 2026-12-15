@@ -578,13 +578,30 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`<dir>/-p hunter2`, `<dir>/-u root -p hunter2`) and every `--` spelling (`--pass hunter2`, `--password=x`), and records a
   `--config_file` value only where that file is there, so it writes no such value for a name that is no file. The lines
   already in the file stay until the operator removes them (README's `grep -n -- '--config_file=' ~/.mssh_history` lists
-  every `--config_file` line; check each one).
+  every `--config_file` line; check each one). The same spelling typed in the shell's own history (`mssh
+  --config_file=<dir>/-phunter2 ...`) is offered by TAB after `--config_file` too, as in 6.68; the shell's own history is
+  outside mssh, and the `grep` does not reach it.
 - Why: a one-dash spelling with no space is a file name as well (`-prod/lab.json`, `-p.json`), and a rule on the history's
   spelling cannot tell the two: each round of 6.68 and 6.69 found another shape it missed, so 6.69 leaves the rule as it is
   and answers by the file system for the lines it writes, where nothing has to be guessed.
 - Revisit when: an operator reports such a line offered back.
 - Approved: the user's answer, 2026-12-14: "Known limitation (Recommended)", the option "With one README sentence on finding
   such old lines (`grep -n -- '--config_file=' ~/.mssh_history`). Revisit when an operator reports such a line offered back."
+  Widened to the shell's own history by chief's decision, 2026-12-14 (C745), not the user's words; to undo, the user says:
+  "a known limitation of its own for the shell's history".
+
+### The rule that keeps back password-shaped old values also hides some ordinary names
+- Kind: known limitation
+- What the operator sees: from 6.69, TAB after `--config_file`, mssh's grey suggestion and the Ctrl-R history tab do not
+  offer a remembered `--config_file` value with a word that gives `-p` or `-ip` (`-prod`, `-ip`, or a cluster ending in `p`
+  such as `-qp`) followed later by a space (`-prod/my lab.json`, `Q3 -p final.json`, `x -ip y.json`), which 6.68 offered;
+  the file still loads when typed after `=`.
+- Why: the rule that keeps back an old value holding a password option with its password (`<dir>/-u root -p hunter2`)
+  cannot tell such a word from that; checking whether the file is there when the history is read can hang on a dead
+  network mount and hides lines whose file is gone.
+- Revisit when: an operator reports a name of theirs no longer offered.
+- Approved: chief's decision, 2026-12-14 (C744), not the user's words: a known limitation with the README line 6.69 has. To
+  undo, the user says: "narrow the keep-back rule again to 6.68's".
 
 ### No prompt beside the Ctrl-R menu on bash 4.2 and 4.3
 - Kind: known limitation
