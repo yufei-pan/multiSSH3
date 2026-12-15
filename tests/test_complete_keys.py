@@ -1186,6 +1186,62 @@ echo "typing=$?"
 	assert done.stdout.decode().split() == ['until={}'.format(1000 + milliseconds), 'before=goes-on', 'at=stops', 'key=stops', 'status=142', 'typing=148'] and done.stderr == b'', (done.stdout, done.stderr)
 
 
+@pytest.mark.parametrize('answer, result', [
+	# the engine's G line with no text (a line of the shell's history would draw a password): ble.sh's sources end here (6.70)
+	('MSSHC1\nG hold\t\nE\n', ['status=0']),
+	('MSSHC1\nG line\tu[01-16]\nE\n', ['enter=u[01-16]', 'status=0']),
+	# no G line: ble.sh's next source (its own history) may draw the line
+	('MSSHC1\nE\n', ['status=1']),
+])
+def test_blesh_glue_ends_ble_sh_s_sources_on_a_grey_answer_with_no_text(tmp_path, answer, result):
+	# no ble.sh: _mssh_complete_ble_ghost, cut out of the glue, with the request, the query and ble.sh's enter stubbed
+	glue = mc.render_glue('bash', ENGINE).split('\n')
+	start = glue.index('\t\t_mssh_complete_ble_ghost() {')
+	function = '\n'.join(glue[start:glue.index('\t\t}', start) + 1])
+	script = function + """
+_ble_edit_str='mssh -p h' _ble_edit_ind=9 _ble_base_run=$RUN
+_mssh_complete_is_mssh() { return 0; }
+_mssh_complete_request() { :; }
+_mssh_complete_ble_query() { printf '%s' "$ANSWER" > "$_mssh_complete_answer_file"; }
+ble/complete/auto-complete/enter() { echo "enter=$3"; }
+_mssh_complete_ble_ghost
+echo "status=$?"
+"""
+	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+		env=dict(os.environ, RUN=str(tmp_path), ANSWER=answer))
+	assert done.stdout.decode().split() == result and done.stderr == b'', (done.stdout, done.stderr)
+
+
+# an mssh line of the shell's own history that gives a password, and one that does not (6.70)
+PASSWORD_SHELL_HISTORY = SHELL_HISTORY + "mssh -q web9 'systemctl status slurmd'\nmssh -u admin -p hunter2 web2 date\nmssh -p hunter2 web1 uptime\n"
+
+
+@pytest.mark.parametrize('typed', ['mssh -u admin ', 'mssh -p h'])
+def test_blesh_draws_no_shell_history_line_that_gives_a_password(home, typed):
+	# 6.69 left the line to ble.sh's own history source, which drew '-p hunter2 web2 date' after 'mssh -u admin '
+	env, home = home
+	(home / '.bash_history').write_text(PASSWORD_SHELL_HISTORY)
+	session = blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash'))
+	try:
+		session.send(typed)
+		session.wait_idle()
+		assert printed(session, RIGHT) == typed
+	finally:
+		session.close()
+
+
+def test_blesh_still_draws_an_ordinary_shell_history_line(home):
+	env, home = home
+	(home / '.bash_history').write_text(PASSWORD_SHELL_HISTORY)
+	session = blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash'))
+	try:
+		session.send("mssh -q web9 'sys")
+		session.read_until(b'slurmd')
+		assert printed(session, RIGHT) == "mssh -q web9 'systemctl status slurmd'"
+	finally:
+		session.close()
+
+
 STALE_ENGINE = '''#!{python}
 import os, re, subprocess, sys, time
 engine = {engine!r}
@@ -1384,6 +1440,31 @@ def test_zsh_suggests_and_right_arrow_accepts(home, zas, after):
 		session.read_until(b'nvidia-smi')
 		# zsh escapes the glob characters
 		assert words(printed(session, RIGHT)) == ['mssh', 'gpu[01-16]', 'nvidia-smi']
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('typed', ['mssh -u admin ', 'mssh -p h', "mssh --config_file='--pa"])
+def test_zsh_autosuggestions_draws_no_shell_history_line_that_gives_a_password(home, typed):
+	# the engine answers with no text, which zsh-autosuggestions takes for mssh's suggestion: its history strategy is not asked
+	# (6.69 answered nothing, and that strategy drew '-p hunter2 web2 date' after 'mssh -u admin ')
+	env, home = home
+	session = zsh_with(env, home, zas=True, shell_history=PASSWORD_SHELL_HISTORY + "mssh --config_file='--pass hunter2' web1 uptime\n")
+	try:
+		session.send(typed)
+		session.wait_idle()
+		assert printed(session, RIGHT) == typed
+	finally:
+		session.close()
+
+
+def test_zsh_autosuggestions_still_draws_an_ordinary_shell_history_line(home):
+	env, home = home
+	session = zsh_with(env, home, zas=True, shell_history=PASSWORD_SHELL_HISTORY)
+	try:
+		session.send("mssh -q web9 'sys")
+		session.read_until(b'slurmd')
+		assert printed(session, RIGHT) == "mssh -q web9 'systemctl status slurmd'"
 	finally:
 		session.close()
 
