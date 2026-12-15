@@ -129,8 +129,8 @@ ROWS = [
 	([H, 'mkdir', ' -pv', '/tmp/x'], stops('-p', 'whitespace')),
 	([H, 'uptime', ' --password=hunter2'], stops('--password=', 'whitespace')),
 	([H, 'uptime', ' -u root -p hunter2'], stops('-u')),
-	# a word of more parts that starts with mssh's options: 6.69 ran it as a command of its own (its commands were 'uptime' and
-	# ' -t5 -a'), which fails on the host; 6.70 stops
+	# a word with whitespace in front holding options quoted together: 6.69 ran it as a command of its own (its commands were
+	# 'uptime' and ' -t5 -a'), which fails on the host; 6.70 stops (' -t5 foo', holding no later word that starts with "-", still runs)
 	([H, 'uptime', ' -t5 -a'], stops('-t')),
 	# the name is the option's, as its word reads: ' -pre 10.1.' is -p with "re 10.1."
 	([' -pre 10.1.', H, 'uptime'], stops('-p')),
