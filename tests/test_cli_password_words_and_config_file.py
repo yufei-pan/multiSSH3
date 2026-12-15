@@ -4,7 +4,7 @@ with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET'), a
 
 Such a word stops mssh on every Python, before anything is echoed, run or recorded, right after a bare --config_file too, which
 takes the word after it for its file only where mssh reads that word as a positional. The error names the word up to its first
-space, or up to and including its "=" ('--pass='). --config_file in the value place of an option that needs one stops mssh there.
+whitespace, or up to and including its "=" ('--pass='). --config_file in the value place of an option that needs one stops mssh there.
 
 Each row: the exit, that none of the secret words the row lists reaches stdout, stderr or ~/.mssh_history (but where the row
 says it does), and the marks the warnings give the finished line.

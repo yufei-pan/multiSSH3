@@ -482,47 +482,56 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the user says: "let an existing file win over the option reading after a bare --config_file".
 
 ### A password written into another option's value is shown and recorded
-- Kind: deferred (6.70)
+- Kind: deferred (6.71)
 - What the operator sees: mssh hides a password only where it reads its own password option. A password written into
   another option's value is that value, taken whole: `'-uroot -phunter2'` or `'--username=root --password=hunter2'` in one
   word, `-u='--pass hunter2'`, `-u 'root -p hunter2'` (two words), and the same after `-k=`, `--host_file=`, `-ef=` or
   `--store_config_file=`. The `> mssh ...` line, each host's header, the summary and `~/.mssh_history` show it, and so do
   the warnings of `-k` and `--host_file` (`Warning: Identity file '...' not found`) and `--store_config_file`'s `Config file
-  written to ...`; TAB after `-u`, `-k` or `-ef` and the Ctrl-R history tab offer it back. History lines that 6.69 and
-  earlier wrote from options quoted together in one word (`-u=' root -p hunter2'`, a hosts field `'--username root -p
-  hunter2'`) and lines from before 6.66 with a password in a command word (`mssh -su nohost 'ls --pass SECRET -a'`) stay
-  listed until removed. Measured on 6.70 (Python 3.6, 3.11 and 3.14); 6.69 the same, and it also showed and recorded
-  options quoted together in one word (`'-u root -p hunter2'`), where 6.70 stops with exit 2 before anything is shown.
+  written to ...`; TAB after `-u`, `-k` or `-ef` (from mssh's history and from the shell's), the Ctrl-R history tab and
+  mssh's own grey text (`mssh -u ` after a recorded `-uroot -phunter2`) offer it back, and the shell's own grey suggestion
+  draws a shell-history line holding it (`mssh -u='--pass hunter2' web1 uptime`). History lines that 6.69 and earlier wrote
+  from options quoted together in one word (`-u=' root -p hunter2'`, a hosts field `'--username root -p hunter2'`) and lines
+  from before 6.66 with a password in a command word (`mssh -su nohost 'ls --pass SECRET -a'`) stay listed until removed.
+  Measured on 6.70 (Python 3.6, 3.11 and 3.14); 6.69 the same, and it also showed and recorded options quoted together in
+  one word (`'-u root -p hunter2'`), where 6.70 stops with exit 2 before anything is shown.
 - Why: a value can be meant as typed (`-u 'john smith'` runs as `john smith@host`, `-k='/my keys/id'` runs): a rule on the
   value either refuses a working line or is a spelling rule with holes, which 6.66 to 6.69 found round after round; a
   user-name rule closes `-u` and `-iu` only, and a file rule for `-k` would break mssh's passing of a key name it cannot
   find to ssh ("Passing to ssh anyway").
-- Plan: waits on the user's answer (docs/progress.md, the first 6.70 question). Proposed: a known limitation, with one
-  README sentence that mssh hides a password only where it reads its own password option, and the old-lines sentence
-  widened to these shapes; revisit when an operator reports such a value shown or recorded.
-- Revisit when: the user's answer.
+- Plan: 6.71 builds what the user's answer to docs/progress.md's first 6.70 question picks, and until then it stays an open
+  finding. (A), proposed: this entry becomes a known limitation with one README sentence: mssh hides a password only where
+  it reads its own password option, so a password written into another option's value is shown and recorded as typed (a
+  `--config_file` value that names no file is the one exception: mssh drops it whole), and the old-lines sentence widened to
+  these shapes; revisit when an operator reports such a value shown or recorded. (B) and (C): 6.71 adds the user-name rule
+  (and the file rule) the question describes.
+- Revisit when: 6.71.
 - Noted: 2026-12-14, found beside the 6.69 design check; narrowed by 6.70 (design check dc670), where options quoted
   together in one word stop mssh and no warning before Enter names a typed value it does not need.
 
 ### The shell's own grey suggestion can still draw a password from its history
-- Kind: deferred (6.70)
+- Kind: deferred (6.71)
 - What the operator sees: since 6.70, where mssh's engine has nothing to suggest and a line of the shell's history that
-  starts with the typed text gives a password, its answer of nothing ends zsh-autosuggestions' strategies (in its default,
-  asynchronous mode) and, with 6.70's glue, ble.sh's sources for that line. The shell still draws such a line in grey
-  (`mssh -u admin ` draws ` -p hunter2 web2 date`) in fish (its built-in suggestion: mssh has no hook there), in
-  zsh-autosuggestions' synchronous mode (its default before zsh 5.0.8, so on EL7's zsh 5.0.2: mssh's answer, 80 to 110 ms,
-  misses the 50 ms the glue waits there), when the engine misses its time limit (`MSSH_COMPLETE_TIMEOUT`, 0.3 s), in ble.sh
-  with a glue file from before 6.70, and for lines older than the 1,000 the glue sends (`MSSH_COMPLETE_SHELL_HISTORY`).
-  Enter runs only what is typed. Measured on 6.70 with zsh 5.9 and zsh-autosuggestions 0.7.1, bash 5.2 with ble.sh, and
-  fish 4.0.2; 6.69 drew it in each of these and in the default modes too.
+  starts with the typed text gives a password (a line mssh refuses, `mssh '-u root -p hunter2' web1 uptime`, read as its
+  parts), its answer of nothing ends zsh-autosuggestions' strategies (in its default, asynchronous mode) and, with 6.70's
+  glue, ble.sh's sources for that line. The shell still draws such a line in grey (`mssh -u admin ` draws ` -p hunter2 web2
+  date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
+  before zsh 5.0.8, so on EL7's zsh 5.0.2: mssh's answer, 82 to 92 ms measured with zsh 5.9, misses the 50 ms the glue waits
+  there), when the engine misses its time limit (`MSSH_COMPLETE_TIMEOUT`, 0.3 s), in ble.sh with a glue file from before
+  6.70, for lines older than the 1,000 the glue sends (`MSSH_COMPLETE_SHELL_HISTORY`), and for a password written inside
+  another option's value (the entry above). Any one of the 1,000 lines giving a password holds the typed text back, so an
+  ordinary line the shell would draw is lost with it. Enter runs only what is typed. Measured on 6.70 with zsh 5.9 and
+  zsh-autosuggestions 0.7.1, bash 5.2 with ble.sh, and fish 4.0.2; 6.69 drew it in each of these and in the default modes
+  too.
 - Why: the shell keeps the line and draws it itself; mssh can only answer the plugins that ask it first, and only in time.
   The other route, the glue ending the plugin's other suggestions whenever no answer came in time, would turn off grey text
   for every mssh line on such shells (all of them on EL7's zsh).
-- Plan: waits on the user's answer (docs/progress.md, the second 6.70 question). Proposed: a known limitation, with one
-  README line that a password typed on a command line is in the shell's history, so use `-p -` or `MSSH_PASSWORD`
-  (zsh-autosuggestions' own `ZSH_AUTOSUGGEST_HISTORY_IGNORE` named there); revisit when an operator reports it, or when the
-  6.71 entry below makes mssh answer within 50 ms.
-- Revisit when: the user's answer.
+- Plan: 6.71 builds what the user's answer to docs/progress.md's second 6.70 question picks, and until then it stays an open
+  finding. (A), proposed: this entry becomes a known limitation, with one README line that a password typed on a command
+  line is in the shell's history, so use `-p -` or `MSSH_PASSWORD` (zsh-autosuggestions' own `ZSH_AUTOSUGGEST_HISTORY_IGNORE`
+  named there); revisit when an operator reports it, or when the 6.71 entry below makes mssh answer within 50 ms. (B): the
+  glue also ends the plugin's other sources when no answer came in time.
+- Revisit when: 6.71.
 - Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in its fix rounds; narrowed by 6.70 (design
   check dc670).
 
@@ -530,7 +539,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (6.71)
 - What the operator sees: with zsh-autosuggestions in its synchronous mode (its default before zsh 5.0.8, so on EL7's zsh
   5.0.2, or with `ZSH_AUTOSUGGEST_USE_ASYNC` unset), mssh's grey text never shows: the glue waits 50 ms for the engine
-  there, and the engine took 82 to 106 ms to answer, so `mssh gp` draws nothing where the default mode draws `u[01-16]
+  there, and the engine took 82 to 92 ms to answer, so `mssh gp` draws nothing where the default mode draws `u[01-16]
   "nvidia-smi"`. The plugin's own history strategy then draws its line instead, a line holding a password included (the
   entry above). Measured on 6.69 and 6.70 with zsh 5.9 and zsh-autosuggestions 0.7.1.
 - Why: found beside 6.70's design check. In that mode the plugin waits for each strategy while the operator types, so the
@@ -539,6 +548,25 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   a longer wait in the glue for that mode; a design check if neither is small.
 - Revisit when: 6.71.
 - Noted: 2026-12-14, found beside the design check dc670.
+
+### One word holding an option and its value after whitespace is read by argparse's letters
+- Kind: deferred (6.71)
+- What the operator sees: a word holding one option and its value after whitespace (a script's `"$OPTS"` with `OPTS='-p
+  hunter2'`) is not read as two words, as in 6.69: argparse reads its letters. `'-p hunter2'` sends the password ` hunter2`
+  (with the space), `'-k /my keys/id'` looks for the key ` /my keys/id` (with the space: "Passing to ssh anyway"), `'-pre
+  10.1.'` sends the password `re 10.1.` (`-p` with a value), `'-hf FILE'` shows the help (`-h` first), `'-uhe 5'` logs in as
+  the user `he 5`, and `'-phunter2 -u root'` takes `hunter2 -u root` as the password; `'-dt -2.'` is a hosts word. A word
+  that is no option of mssh's holding a part that starts with `-` is a hosts word too: `'web1 -p hunter2'`,
+  `'--user=root -p hunter2'`, `'--us root -p hunter2'` (`--us` starts several names), and with whitespace in front a flag given
+  a value (`' -q=x -p hunter2'`) print each part in a "not a valid hostname" error, the password included, and look it up
+  in DNS. The logins with a wrong password or key fail. Measured on 6.70 (Python 3.11); 6.69 the same.
+- Why: found by 6.70's final review (its second opinions). 6.70's rule stops what cannot be meant (options quoted together,
+  which gave the first option the rest of the word) and leaves the one-option words as they ran.
+- Plan: 6.71: a design check on reading such a word (the option with its value, the whitespace dropped) and on a hosts word
+  holding a part that starts with `-`. The README's 6.70 list gets a line for
+  it only if short.
+- Revisit when: 6.71.
+- Noted: 2026-12-14, found by 6.70's final review.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation

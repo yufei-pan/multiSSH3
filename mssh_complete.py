@@ -3732,10 +3732,10 @@ class Engine(object):
 		"-t needs a value" without showing it (-p -Ab12, -ea -p 2222, -u --config_file=x), except a word read as unsure (-t -$X).
 		On Python 3.6 an unknown word is a command word, not marked, except where mssh refuses it in an option's value place (-t -5,
 		-ea --pass=x) and a password option's name (cut short, or followed by a space: '--pass hunter2'). A word mssh stops at
-		is named up to its first "=" or whitespace, as what follows may be a password ('--pass hunter2' is named --pass, '-q -p
-		hunter2' -q); a password option's whole name followed by a space ('--password hunter2') is told that the value goes after
+		is named up to its first "=" or whitespace (after any whitespace in front of it), as what follows may be a password ('--pass hunter2' is named --pass, '-q -p
+		hunter2' -q, ' -phunter2' -p); a password option's whole name followed by a space ('--password hunter2') is told that the value goes after
 		"=" or as the next word, and mssh's option(s) with more words in one word (options quoted together: '-u root -p hunter2',
-		'-q x') that mssh's options and their values go one per word (any other option's whole name and a space, '--username root',
+		'--user root -p x', ' -p x' with whitespace in front; '-q x') that mssh's options and their values go one per word (any other option's whole name and a space, '--username root',
 		is a command word).
 
 		A mark in the remote command says "quote the command" and shows no example of it: an example repeats the command's
@@ -7302,7 +7302,8 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		# define ble.sh's mssh suggestion source and put it first
 		declare -F ble/complete/auto-complete/enter >/dev/null 2>&1 || return 0
 		function ble/complete/auto-complete/source:mssh {
-			# grey text for mssh lines: 1 lets the next source try, 148 when typing interrupted the query
+			# grey text for mssh lines: 0 ends ble.sh's sources (the engine answered, also with no text: since 6.70 that holds the line's
+			# password lines back), 1 lets the next source try, 148 when typing interrupted the query
 			_mssh_complete_guard _mssh_complete_ble_ghost
 		}
 		_mssh_complete_ble_ghost() {
