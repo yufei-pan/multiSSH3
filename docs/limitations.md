@@ -482,7 +482,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the user says: "let an existing file win over the option reading after a bare --config_file".
 
 ### A password written into another option's value is shown and recorded
-- Kind: deferred (6.71)
+- Kind: known limitation
 - What the operator sees: mssh hides a password only where it reads its own password option. A password written into
   another option's value is that value, taken whole: `'-uroot -phunter2'` or `'--username=root --password=hunter2'` in one
   word, `-u='--pass hunter2'`, `-u 'root -p hunter2'` (two words), and the same after `-k=`, `--host_file=`, `-ef=` or
@@ -503,18 +503,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   value either refuses a working line or is a spelling rule with holes, which 6.66 to 6.69 found round after round; a
   user-name rule closes `-u` and `-iu` only, and a file rule for `-k` would break mssh's passing of a key name it cannot
   find to ssh ("Passing to ssh anyway").
-- Plan: 6.71 builds what the user's answer to docs/progress.md's first 6.70 question picks, and until then it stays an open
-  finding. (A), proposed: this entry becomes a known limitation with one README sentence: mssh hides a password only where
-  it reads its own password option, so a password written into another option's value is shown and recorded as typed (a
-  `--config_file` value that names no file is the one exception: mssh drops it whole), and the old-lines sentence widened to
-  these shapes; revisit when an operator reports such a value shown or recorded. (B) and (C): 6.71 adds the user-name rule
-  (and the file rule) the question describes.
-- Revisit when: 6.71.
+- Revisit when: an operator reports such a value shown or recorded.
+- Approved: chief's decision C785, 2026-12-15, (A); it follows the user's "leave it" of 2026-12-09 (U357) and widens their
+  answer of 2026-12-14. Not the user's words: the user may reverse it. The README says it in one sentence.
 - Noted: 2026-12-14, found beside the 6.69 design check; narrowed by 6.70 (design check dc670), where options quoted
   together in one word stop mssh and no warning before Enter names a typed value it does not need.
 
 ### The shell's own grey suggestion can still draw a password from its history
-- Kind: deferred (6.71)
+- Kind: known limitation
 - What the operator sees: since 6.70, where mssh's engine has nothing to suggest and a line of the shell's history that
   starts with the typed text gives a password (a line mssh refuses, `mssh '-u root -p hunter2' web1 uptime`, read as its
   parts), its answer of nothing ends zsh-autosuggestions' strategies (in its default, asynchronous mode) and, with 6.70's
@@ -531,12 +527,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: the shell keeps the line and draws it itself; mssh can only answer the plugins that ask it first, and only in time.
   The other route, the glue ending the plugin's other suggestions whenever no answer came in time, would turn off grey text
   for every mssh line on such shells (all of them on EL7's zsh).
-- Plan: 6.71 builds what the user's answer to docs/progress.md's second 6.70 question picks, and until then it stays an open
-  finding. (A), proposed: this entry becomes a known limitation, with one README line that a password typed on a command
-  line is in the shell's history, so use `-p -` or `MSSH_PASSWORD` (zsh-autosuggestions' own `ZSH_AUTOSUGGEST_HISTORY_IGNORE`
-  named there); revisit when an operator reports it, or when the 6.71 entry below makes mssh answer within 50 ms. (B): the
-  glue also ends the plugin's other sources when no answer came in time.
-- Revisit when: 6.71.
+- Revisit when: an operator reports it, or the 6.71 row (mssh's own grey text in synchronous mode, the entry below) makes
+  mssh answer within 50 ms.
+- Approved: chief's decision C786, 2026-12-15, (A), as C745. Not the user's words: the user may reverse it. The README says
+  in one line that a password typed on a command line is in the shell's history, so use `-p -` or `MSSH_PASSWORD`
+  (zsh-autosuggestions' own `ZSH_AUTOSUGGEST_HISTORY_IGNORE` named there).
 - Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in its fix rounds; narrowed by 6.70 (design
   check dc670).
 
