@@ -524,6 +524,7 @@ RUNS = [
 	('mssh web1 $(true\ncase $x in a) echo hi;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
 	('mssh web1 $(if true; then case $x in a) echo hi;; esac; fi) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
 	('mssh web1 $(if case $x in a) true;; esac; then echo hi; fi) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(! case $x in a) false;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
 	('mssh web1 $(case $x in a) case $y in b) echo hi;; esac;; c) echo c;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
 	('mssh web1 `case $x in a) echo hi;; esac` -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
 	('mssh web1 $(true && (case $x in a) echo hi;; esac)) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
@@ -538,6 +539,26 @@ RUNS = [
 def test_mssh_runs_follow_the_shells_nesting(line, expected):
 	runs = sorted([token.text for token in words] for words in mc.mssh_runs(line, mc.lex(line)))
 	assert runs == sorted(expected)
+
+
+# a "case" statement starts where a command starts: at the substitution's start, after a separator, a block's or a subshell's opening, a
+# pipe, a line break, or a keyword a command follows; its patterns' ")" are characters, so what comes after the substitution is the outer
+# mssh's (every form is valid in bash and zsh: `bash -n` and `zsh -n` take `echo $(FORM) -p hunter2 uptime`; the "!" form, bash's only, is in RUNS)
+CASE_STATEMENTS = ['case $x in a) echo;; b) echo;; esac', 'case $x in (a) echo;; esac', 'case $x in a|b) echo;; esac', ' case $x in a) echo ;; esac ',
+	'\tcase $x in a) echo;; esac', 'true\ncase $x in a) echo;; esac', 'if true; then case $x in a) echo;; esac; fi',
+	'if true; then :; else case $x in a) echo;; esac; fi', 'if true; then :; elif case $x in a) true;; esac; then :; fi',
+	'if case $x in a) true;; esac; then echo; fi', 'while true; do case $x in a) break;; esac; done',
+	'until case $x in a) true;; esac; do echo; done', '{ case $x in a) echo;; esac; }',
+	' (case $x in a) echo;; esac) ', 'true && case $x in a) echo;; esac', 'true || case $x in a) echo;; esac', 'echo | case $x in a) cat;; esac',
+	'true & case $x in a) echo;; esac', 'true; case $x in a) case $y in b) echo;; esac;; esac', 'case $x in (a) case $y in (b) echo;; esac;; esac',
+	'case $x in a) echo "x)";; b) echo;; esac', "case $x in a) echo 'x)';; b) echo;; esac", 'case $x in a) echo;; esac; case $y in b) echo;; esac',
+	'case $x in\na)\necho;;\nb) echo;;\nesac']
+
+
+@pytest.mark.parametrize('form', CASE_STATEMENTS, ids=repr)
+def test_a_case_statement_starts_where_a_command_starts(form):
+	line = 'mssh web1 $(' + form + ') -p hunter2 uptime'
+	assert [[token.text for token in words] for words in mc.mssh_runs(line, mc.lex(line))] == [['web1', '$', '-p', 'hunter2', 'uptime']]
 
 
 # the words that give a password, after each of these a "--" ends the options of the first mssh: the password is judged on the second's
