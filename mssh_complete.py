@@ -472,7 +472,9 @@ def refused_line(words, roles):
 	'''
 	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words (their roles come from
 	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it): a shape that takes most of
-	what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`, is not read here).
+	what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`, is not read here,
+	nor one mssh stops at by its letters alone, options quoted together whose only later dash part is a lone "-": `'-p -'`,
+	`'-u - hunter2'`).
 	Before the "--", options and more in one word (options_in_one_word), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
 	runs), or a word starting with "-" and holding whitespace in another option's value place; and a hosts word holding a part
@@ -2845,11 +2847,13 @@ _SEPARATOR_CHARS = frozenset('|&;()`#\n')
 def _outer_view(line):
 	'''
 	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner), or None when a quote, a
-	parenthesis or a backtick is left open (the shell reads no such line). In view every separator the shell reads (; | & && || and
-	the "#" that starts a comment) is a line break, and every command substitution, subshell and backtick expression, inside double
-	quotes too, is one "$" (the words it gives the command are not known here); inner holds the text inside each of the outermost
-	ones, commands of their own. An "&" next to a "<" or ">" (2>&1, &>file) and a "|" after a ">" (>|file) are redirections, no
-	separator.
+	parenthesis or a backtick is left open, or a ")" has no "(". The shell reads some such lines (a comment holding an apostrophe or
+	a ")", whose text is walked as code here; a "case" pattern's ")"), and _simple_commands then judges the line as one command:
+	a later mssh's words after the first one's "--" are judged as its own (docs/limitations.md). In view every separator the shell
+	reads (; | & && || and the "#" that starts a comment) is a line break, and every command substitution, subshell and backtick
+	expression is one "$" (the words it gives the command are not known here; inside double quotes only "$(" and a backtick open
+	one, a "(" there is literal); inner holds the text inside each of the outermost ones, commands of their own. An "&" next to a
+	"<" or ">" (2>&1, &>file) and a "|" after a ">" (>|file) are redirections, no separator.
 	'''
 	view = []
 	inner = []
@@ -2909,8 +2913,8 @@ def _simple_commands(line, tokens):
 	(_outer_view: && || ; | &, a comment). A substitution, subshell or backtick expression is one word of the command it is in, and what
 	is inside it is a command of its own, cut the same way ('mssh $(cat hosts) -p x b': the words after the ")" are the outer mssh's,
 	'echo "$(mssh -p x b)"' holds an mssh inside); a word holding a separator is cut there ('a;mssh -p x b' is two). An empty command
-	is left out. A line with a quote, parenthesis or backtick left open is one command, as the line's words are (nothing is left
-	unjudged).
+	is left out. A line _outer_view cannot close is one command, as the line's words are: a later mssh's words after the first one's
+	"--" are then judged as the first's (docs/limitations.md).
 	'''
 	if _SEPARATOR_CHARS.isdisjoint(line):
 		return [tokens]
@@ -2935,7 +2939,7 @@ def mssh_runs(line, tokens):
 	hunter2 web2 uptime` runs two, and each is judged on its own words (refused_line, the password options): the first's "--" ends no
 	option of the second, `mssh web1 uptime | ssh -p 2222 other` gives the ssh's words to no mssh, and an mssh inside a substitution
 	(`echo "$(mssh -p hunter2 web1 uptime)"`) is one of its own, while the words after a substitution (`mssh $(cat hosts) -p hunter2
-	uptime`) stay the outer mssh's. A line with none: [].
+	uptime`) stay the outer mssh's; a line _outer_view cannot close is one command (_simple_commands). A line with none: [].
 	'''
 	runs = []
 	for command in _simple_commands(line, tokens):

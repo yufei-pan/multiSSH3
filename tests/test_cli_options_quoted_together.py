@@ -17,10 +17,10 @@ and runs as typed among the command's words (the user's answer to U464 of 2026-1
 word holding whitespace and a part that starts with "-" stops mssh. Both errors name nothing typed. One one-dash option and its
 value in one word is NAME=VALUE ('-p hunter2' sends the password 'hunter2', '-k /my keys/id' the key '/my keys/id'), and a value
 written after "=" or given as the next word is taken whole (docs/limitations.md, "A password written into another option's value is
-shown and recorded"). The rows marked K1 to K6 are a word with more parts after the "--", a password glued to -p that reads as
+shown and recorded"). Rows also hold a word with more parts after the "--", a password glued to -p that reads as
 another option, the value place of an option, an option and whitespace only, another program's option that starts with --password,
-and a lone "-" first. A lone "-" with more parts after it stops whatever those parts are (F4), and a word that goes on after a
-password option's whole name is named by that name alone, whatever follows, a "-" too (F3).
+and a lone "-" first. A lone "-" with more parts after it stops whatever those parts are, and a word that goes on after a
+password option's whole name is named by that name alone, whatever follows, a "-" too.
 
 The rows are the design checks dc670's (2026-12-14) and dc671's (2026-12-15), each run against 127.0.0.1 with a stand-in ssh and
 sshpass that record what reached them in a file: the password (SSHPASS), the -i/-o words and the whole remote command. "Shown" counts
@@ -261,20 +261,20 @@ ROWS = [
 	(['-p\thunter2', H, 'uptime'], runs('---', ran(H, password=S))),
 	# ... but not where the word's letters give a password option its value while its first part names another option: a script's
 	# -p"$PW" with PW='re hunter2' is '-pre hunter2', and stays the password 're hunter2', never shown (6.71's first build read it as
-	# the prefix 'hunter2', shown and recorded, and the password was gone); so is '-pre 10.1.', as in 6.69 (fix round 1, K2)
+	# the prefix 'hunter2', shown and recorded, and the password was gone); so is '-pre 10.1.', as in 6.69
 	(['-pre hunter2', H, 'uptime'], runs('---', ran(H, password='re hunter2'))),
 	(['-pre 10.1.', H, 'uptime'], runs('---', ran(H, password='re 10.1.'))),
 	(['-pmy hunter2', H, 'uptime'], runs('---', ran(H, password='my hunter2'))),
 	# a word that is the value of the option before it, where mssh reads it as a positional, is that value as in 6.69, and no option
 	# and value in one word: -p '-dt 5' is the password '-dt 5' (6.71's first build stopped: -dt=5 is an option), -u '-dt 5' the user,
-	# -k '-dt 5' the key (it used the default key and set -dt=5); the same word alone is -dt=5 (fix round 1, K3)
+	# -k '-dt 5' the key (it used the default key and set -dt=5); the same word alone is -dt=5
 	(['-p', '-dt 5', H, 'uptime'], runs('---', ran(H, password='-dt 5'))),
 	(['-u', '-dt 5', H, 'uptime'], runs('---', ran('-dt 5@' + H))),
 	(['-k', '-dt 5', H, 'uptime'], runs('---', ran(H, extra=['-i', '-dt 5']))),
 	# ... an option word there still stops the option before it ('-uhe 5' is an option of mssh's)
 	(['-p', '-uhe 5', H, 'uptime'], (2, 'argument -p/--password: expected one argument', '', '---', (), ())),
 	# an option and whitespace only ("$OPTS" built from "-p $PW" with PW empty) is the option with an empty value, no password: 6.69 to
-	# 6.71's first build sent the password ' ' (a tab: '\t'), which sshpass tried on every host, a failed login a host (fix round 1, K4)
+	# 6.71's first build sent the password ' ' (a tab: '\t'), which sshpass tried on every host, a failed login a host
 	(['-p ', H, 'uptime'], runs('---', ran(H))),
 	(['-p\t', H, 'uptime'], runs('---', ran(H))),
 	(['-p=', H, 'uptime'], runs('---', ran(H))),
@@ -287,13 +287,13 @@ ROWS = [
 	(['--timeout 5', H, 'uptime'], refused('hosts')),
 	(['--', 'web1.invalid -p hunter2', 'uptime'], refused('hosts')),
 	(['--', ' -pv', 'uptime'], refused('hosts')),
-	# a lone "-" first, then a dash part, after whitespace in front: a word that stops wherever it stands, as ' -u root' (K6; the first build
+	# a lone "-" first, then a dash part, after whitespace in front: a word that stops wherever it stands, as ' -u root' (the first build
 	# stopped it only as the hosts, and let it run among the command's words and as an option's value)
 	([' - -x', H, 'uptime'], refused('whitespace')),
 	([H, 'uptime', ' - -p hunter2'], refused('whitespace')),
 	(['-k', ' - -p hunter2', H, 'uptime'], refused('whitespace')),
 	(['--', H, 'uptime', ' - -p hunter2'], refused('whitespace')),
-	# ... and a lone "-" with more parts after it, whatever they are, stops as well (6.69 ran ' - x' as a command of its own; F4),
+	# ... and a lone "-" with more parts after it, whatever they are, stops as well (6.69 ran ' - x' as a command of its own),
 	# also as the hosts, an option's value and after the "--"; one part, ' -', is a word as before
 	([H, 'ls', ' - x'], refused('whitespace')),
 	([H, 'ls', ' - -'], refused('whitespace')),
@@ -318,8 +318,8 @@ ROWS = [
 	(['--config_file', ' -pv', H, 'uptime'], refused('whitespace')),
 	(['-u', ' -pv', H, 'mkdir', ' -pv', '/tmp/x'], refused('whitespace')),
 	(['-k', ' -x y', H, 'uptime'], refused('whitespace')),
-	# ... more parts after the "--" too (6.71's first build ran each, ' -u root -p hunter2' shown and recorded, as in 6.69; fix round 1,
-	# K1), and one part runs as typed there as before the "--"
+	# ... more parts after the "--" too (6.71's first build ran each, ' -u root -p hunter2' shown and recorded, as in 6.69),
+	# and one part runs as typed there as before the "--"
 	([H, '--', 'uptime', ' -u root -p hunter2'], refused('whitespace')),
 	(['--', H, 'uptime', ' -u root -p hunter2'], refused('whitespace')),
 	([H, '--', ' -u root -p hunter2'], refused('whitespace')),
@@ -343,7 +343,7 @@ ROWS = [
 		else runs('YYY', ran(H, ('--ipmi_password' + S + ' uptime',)))),
 	# ... whatever follows the name, a "-" too: '--password-hunter2' may be a password that starts with "-", and nothing in the word tells
 	# it from another program's option (rsync's --password-file=x, docker's --password-stdin), so each is named by the option alone
-	# (6.69 named such a word whole, the password with it; F3). After the "--" they are the remote command's words
+	# (6.69 named such a word whole, the password with it). After the "--" they are the remote command's words
 	([H, '--password-' + S, 'uptime'], stops('--password', '') if sys.version_info >= (3, 7)
 		else runs('YYY', ran(H, ('--password-' + S + ' uptime',)))),
 	([H, '--ipmi_password-' + S, 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)

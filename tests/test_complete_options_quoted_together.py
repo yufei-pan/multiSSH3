@@ -7,12 +7,12 @@ mssh 6.71).
   roles (a value, the hosts, a command word) assign_roles gives from the option table. A line of the shell's history holding such a
   word teaches TAB nothing and holds the grey text back, password or not; the warnings mark the word with a text that names nothing
   and claims no stop. mssh reads such a word from its outside (_read_word, _parse_command_line); the shape test takes every word
-  holding whitespace that mssh stops at, the lone "-" aside (K6's words, a lone "-" with more parts, are its own shape: F4), and the
+  holding whitespace that mssh stops at, the lone "-" aside (a lone "-" with more parts is its own shape), and the
   engine's own reading of a flag and a word (`-q x`; read_option_word reads the letters after a word's first option, as mssh does) the
   rest: a one-way test over words written out as well as generated, not the two readers' parity of 0.35.
 - The splitter of a shell-history line (mssh_runs) follows the shell's nesting: an inner command from a substitution, subshell or
   backtick expression is judged on its own words, the outer command's words after its close are its own, and an "&" next to "<" or ">"
-  is a redirection, no separator (F1; the rows RUNS, SEPARATORS, INSIDE and AFTER_CLOSE).
+  is a redirection, no separator (the rows RUNS, SEPARATORS, INSIDE and AFTER_CLOSE).
 - The warnings before Enter name no typed value they do not need: an option given twice says "the last one" whatever the option; a
   word of mssh's options among the command's words is named without a value written in it ('-uroot' as -u); a word mssh stops at is
   named up to its first "=" or whitespace, and a password option's whole name glued to its value by the option alone.
@@ -125,7 +125,7 @@ WARNINGS = [
 	("mssh '--timeout 5' node01 uptime ", [("'--timeout 5'", 'options', HOSTS_WORD)]),
 	("mssh -- 'web1 -p hunter2' uptime ", [("'web1 -p hunter2'", 'options', HOSTS_WORD)]),
 	("mssh -- ' -u root -p hunter2' uptime ", [("' -u root -p hunter2'", 'options', HOSTS_WORD)]),
-	# ... a hosts word with whitespace in front of a lone "-" and more: no part of it is a host either (F4), marked by its shape
+	# ... a hosts word with whitespace in front of a lone "-" and more: no part of it is a host either, marked by its shape
 	("mssh -- ' - x' uptime ", [("' - x'", 'options', ONE)]),
 	# ... but not -X's value, which names hosts to skip
 	("mssh -X 'web3 -p hunter2' node01 uptime ", []),
@@ -140,7 +140,7 @@ WARNINGS = [
 		+ STOPS + QUOTE)] if sys.version_info >= (3, 7) else []),
 	# ... whatever follows the name, a "-" too: '--password-Secr3t' may be a password, and no text of the word tells it from another
 	# program's option (rsync's --password-file=x, docker's --password-stdin), so each is named by the option alone (0.35 named a word
-	# starting "--password-" whole, the password with it; fix round 1 named it whole up to its "=": F3)
+	# starting "--password-" whole, the password with it; 6.71's first fix round named it whole up to its "=")
 	("mssh node01 --password-" + S + " uptime ", [('--password-' + S, 'options', '--password takes its value after = or as the next word' + STOPS)]
 		if sys.version_info >= (3, 7) else []),
 	("mssh node01 uptime --ipmi_password-" + S + " ", [('--ipmi_password-' + S, 'command', '--ipmi_password takes its value after = or as the next word'
@@ -154,14 +154,14 @@ WARNINGS = [
 	# ... after the "--" they are the remote command's words
 	("mssh node01 -- rsync --password-file=x ", []),
 	# a hosts word whose text before its first "=" is empty: the diagnostics took a first word of nothing from it (an IndexError that
-	# lost every warning of the line; E4)
+	# lost every warning of the line)
 	("mssh '= -p hunter2' node01 uptime ", [("'= -p hunter2'", 'options', HOSTS_WORD)]),
 	# -ea's and -ia's value holding several options is still theirs, and given twice (the shape test dropped the word from the
-	# options, so neither this nor the does-nothing check saw it; E5)
+	# options, so neither this nor the does-nothing check saw it)
 	("mssh -ea='-o A=b -o C=d' -ea='-o E=f -o G=h' node01 uptime ", [("-ea='-o A=b -o C=d'", 'options', '-ea given twice: mssh uses the last one')]),
 	("mssh -ia='-I lanplus -H x' -ia='-I lan -H y' -M node01 uptime ", [("-ia='-I lanplus -H x'", 'options', '-ia given twice: mssh uses the last one')]),
-	# a lone "-" first after whitespace in front, then more parts: mssh stops wherever it stands, the parts' kind aside (K6 stopped it
-	# at a later dash part of two characters or more only; F4); a lone "-" alone, ' -' or ' - ', is a word
+	# a lone "-" first after whitespace in front, then more parts: mssh stops wherever it stands, the parts' kind aside (6.71's first fix round stopped it
+	# at a later dash part of two characters or more only); a lone "-" alone, ' -' or ' - ', is a word
 	("mssh ' - -p hunter2' node01 uptime ", [("' - -p hunter2'", 'options', ONE)]),
 	("mssh node01 uptime ' - -p hunter2' ", [("' - -p hunter2'", 'command', ONE + QUOTE)]),
 	("mssh -k ' - -p hunter2' node01 uptime ", [("' - -p hunter2'", 'options', ONE)]),
@@ -172,7 +172,7 @@ WARNINGS = [
 	("mssh node01 ls ' -' ", []),
 	("mssh node01 ls ' - ' ", []),
 	# a command word after the "--" that mssh stops at: marked as it is before the "--", by its shape alone, with no "quote the command"
-	# (the command is already given after the "--"; F2); one part runs as typed there
+	# (the command is already given after the "--"); one part runs as typed there
 	("mssh node01 -- ls ' -l -a' ", [("' -l -a'", 'options', ONE)]),
 	("mssh node01 -- uptime ' - -p hunter2' ", [("' - -p hunter2'", 'options', ONE)]),
 	("mssh node01 -- ls ' - x' ", [("' - x'", 'options', ONE)]),
@@ -251,7 +251,7 @@ def test_a_hosts_word_holding_a_dash_part_is_not_probed_or_shown_in_the_menu_tit
 
 def test_a_hosts_word_after_the_double_dash_is_marked_while_the_cursor_ends_the_line_as_before_it():
 	# Enter would run the line as it stands, and mssh stops at the hosts word: marked after the "--" as before it (the first build
-	# marked it after the "--" only once the cursor left it; E6). Not in an open quote, which will hold more
+	# marked it after the "--" only once the cursor left it). Not in an open quote, which will hold more
 	for hosts in ("'web1 -p hunter2'", "' -pv'", '"web1 -p hunter2"'):
 		for dashes in ('', '-- '):
 			line = 'mssh ' + dashes + hosts
@@ -264,7 +264,7 @@ def test_a_hosts_word_after_the_double_dash_is_marked_while_the_cursor_ends_the_
 
 def test_a_command_word_after_the_double_dash_that_mssh_stops_at_is_marked_while_the_cursor_ends_the_line_as_before_it():
 	# the same word before the "--" is marked as it is typed (options_in_one_word in _command_diagnostics); after it the mark is the
-	# engine's own, by refused_line's rule (F2: Enter would stop at the word)
+	# engine's own, by refused_line's rule (Enter would stop at the word)
 	for word in ("' -l -a'", "' - -p hunter2'", "' - x'", '" -u root -p hunter2"', "'\t-l -a'"):
 		assert marks('mssh web1 -- ls ' + word) == [(word, 'options', ONE)], word
 		assert marks('mssh web1 ls ' + word)[0][:2] == (word, 'command'), word
@@ -330,17 +330,17 @@ GREY = [
 	("mssh '-u= ", ["mssh '-u= -p hunter2' web1 uptime"], HOLD),
 	('mssh ', ["mssh 'web1 -p hunter2' uptime"], HOLD),
 	('mssh -- ', ["mssh -- 'web1 -p hunter2' uptime"], HOLD),
-	# a lone "-" first after whitespace in front, then a dash part (K6, E7), among the command's words too (the first build drew it)
+	# a lone "-" first after whitespace in front, then a dash part, among the command's words too (the first build drew it)
 	('mssh web1 ', ["mssh web1 uptime ' - -p hunter2'"], HOLD),
 	('mssh -u ', ["mssh -u ' - -p hunter2' web1 uptime"], HOLD),
 	('mssh ', ["mssh ' - -p hunter2' web1 uptime"], HOLD),
-	# a command word after the "--" with whitespace in front of a "-" and more parts: mssh stops there too (K1)
+	# a command word after the "--" with whitespace in front of a "-" and more parts: mssh stops there too
 	('mssh web1 ', ["mssh web1 -- ls ' -u root -p hunter2'"], HOLD),
 	# a cluster of short options whose last takes its value as the next word: that word is the value, not the hosts, so the hosts word
-	# after it holding a dash part is refused (the first build took 'root' for the hosts; E2)
+	# after it holding a dash part is refused (the first build took 'root' for the hosts)
 	('mssh -qu ', ["mssh -qu root 'web1 -p hunter2' uptime"], HOLD),
 	# each mssh of a line on its own words: a password after a "&&", ";" or a separator glued to the word holds the line, and the
-	# first one's "--" ended no option of the second (the first build judged the line's words as the first mssh's; E1)
+	# first one's "--" ended no option of the second (the first build judged the line's words as the first mssh's)
 	('mssh web1 ', ['mssh web1 -- ls -la && mssh -p hunter2 web2 uptime'], HOLD),
 	('mssh web1 ', ['mssh web1 uptime; mssh -p hunter2 web2 uptime'], HOLD),
 	('mssh web1 ', ['mssh web1 uptime;mssh -p hunter2 web2 uptime'], HOLD),
@@ -386,11 +386,12 @@ def test_the_grey_answer_holds_back_a_shell_history_line_mssh_refuses_or_that_gi
 	assert grey(typed, history) == expected
 
 
-# F1: the splitter of a history line (mssh_runs) follows the shell's nesting. What each mssh of a line gets as its words:
+# The splitter of a history line (mssh_runs) follows the shell's nesting. What each mssh of a line gets as its words:
 # (the line, the words after each mssh it runs). A substitution, subshell or backtick expression is one "$" word of the command it is
-# in; what is inside runs as a command of its own (an inner mssh is judged on its own words), inside double quotes too; the words after
-# the close are the outer command's; an "&" next to "<" or ">" and a "|" after ">" are redirections, no separator; a line with a quote,
-# parenthesis or backtick left open is one command
+# in; what is inside runs as a command of its own (an inner mssh is judged on its own words; inside double quotes only "$(" and a
+# backtick open one, a "(" there is literal); the words after the close are the outer command's; an "&" next to "<" or ">" and a
+# "|" after ">" are redirections, no separator; a line with a quote, parenthesis or backtick left open, or a ")" with no "(", is one
+# command (docs/limitations.md: some such lines are ones the shell reads)
 RUNS = [
 	('mssh $(cat hosts) -p hunter2 uptime', [['$', '-p', 'hunter2', 'uptime']]),
 	('mssh `cat hosts` -p hunter2 uptime', [['$', '-p', 'hunter2', 'uptime']]),
@@ -565,8 +566,8 @@ def test_every_word_mssh_stops_at_reads_as_a_stop_by_its_shape():
 	# the one-way property (dc671; 0.35 had a copy of mssh's reader in the engine and tested the two for the same stops): every word
 	# holding whitespace that mssh's reader stops at is taken by the engine's shape test, or by the engine's own reading of a word as a
 	# stop (a flag and more, '-q x'; short flags up to a letter that names no option, '-x y'), but for a word whose only later dash part
-	# is a lone "-" ('-u -', options quoted together to mssh: no option can be there); the words of MSSH_STOPS are checked with the
-	# generated ones
+	# is a lone "-" ('-u -': options quoted together to mssh, its first part -u being the option; the shape test sees no dash part of
+	# two characters in the rest, as no option is a lone "-"); the words of MSSH_STOPS are checked with the generated ones
 	actions = multiSSH3.get_parser()._option_string_actions
 	assert len(WORDS) > 5000
 	missed = [word for word in WORDS + MSSH_STOPS if multiSSH3._read_word(word, actions)[0] == 'stops' and not mc.options_in_one_word(word)
@@ -574,7 +575,8 @@ def test_every_word_mssh_stops_at_reads_as_a_stop_by_its_shape():
 		and not ('-' in word.split()[1:] and not _later_dash_parts(word))]
 	assert missed == []
 	# and the one shape test both copy, whitespace in front of a "-", is the same word for word (mssh's _dash_after_whitespace and the
-	# engine's dash_after_whitespace: the engine copies it, as it may not import mssh)
+	# engine's dash_after_whitespace: the engine copies it for import cost, as docs/limitations.md says of importing mssh into the
+	# warnings)
 	assert [word for word in WORDS if multiSSH3._dash_after_whitespace(word) != mc.dash_after_whitespace(word)] == []
 
 
@@ -693,7 +695,7 @@ def test_tab_offers_nothing_from_a_shell_history_line_mssh_refuses():
 def test_tab_learns_each_mssh_of_a_shell_history_line_from_its_own_words():
 	# a line running several mssh gives each its own words: the second's hosts are learned (the first build read them as command
 	# words of the first, and offered 'ls -la && mssh -p hunter2 web21 uptime' as a command), and the words of another program after
-	# a separator are no mssh's (E1)
+	# a separator are no mssh's
 	history = ['mssh web20 -- ls -la && mssh -p hunter2 web21 uptime', 'mssh web22 uptime | ssh -p 2222 other', 'mssh web23 uptime;mssh web24 df']
 	assert {'web20', 'web21', 'web22', 'web23', 'web24'} <= set(tab_values('mssh ', history))
 	for before in ('mssh web20 ', 'mssh web21 ', 'mssh web22 ', 'mssh web23 ', 'mssh web24 '):
@@ -709,7 +711,7 @@ def broken(*args, **kwargs):
 @pytest.mark.parametrize('where, name', [(mc, 'shell_history_knowledge'), (mc.Engine, 'suggest'), (mc.Engine, '_shell_history_held_back')],
 	ids=['the shell history read', 'the suggestion', 'the history held back'])
 def test_a_grey_text_request_that_fails_is_answered_with_the_hold(where, name, monkeypatch):
-	# no answer would leave the shell's history strategy to draw the line, a password line included: fail closed (E3)
+	# no answer would leave the shell's history strategy to draw the line, a password line included: fail closed
 	monkeypatch.setattr(where, name, broken)
 	assert grey('mssh -p h', ['mssh -p hunter2 web1 uptime']) == HOLD
 	assert grey('mssh web1 ', ['mssh web1 uptime']) == HOLD
@@ -740,7 +742,7 @@ def test_which_shell_history_lines_are_refused():
 	for line in ("web1 ls ' -la'", "web1 ls ' -l -a'", "'web1 -x' uptime", "-u '-x y' web1 uptime", "-k ' -pv' web1 uptime",
 			"'-m -2' web1 uptime", "-- ' -pv' uptime", "'- -p hunter2' web1 uptime", "'-l my x' web1 uptime", "-k '-l my x' web1 uptime",
 			"web1 -- ls ' -u root -p hunter2'", "web1 ls ' - -p hunter2'", "-qu root 'web1 -x' uptime",
-			# a lone "-" first with more parts, whatever they are (F4), also as the hosts and after the "--"
+			# a lone "-" first with more parts, whatever they are, also as the hosts and after the "--"
 			"web1 ls ' - x'", "' - x' web1 uptime", "web1 -- ls ' - x'", "-- ' - x' uptime", "-k ' - x' web1 uptime"):
 		assert refused(line), line
 
@@ -749,7 +751,7 @@ def test_which_shell_history_lines_are_refused():
 # user's question U464, answered 2026-12-15 with option (1), 'hybrid'): where mssh stops, with which error. W: the error for a word with
 # whitespace in front of a "-", H: the one for a hosts word holding a dash part, A: argparse's own (an option before the word wants
 # its value, and the word is what stops it), None: no stop. A row's two stops by the same constant could be told apart before only
-# by their text (fix round 1, T6)
+# by their text
 W, H_, A = multiSSH3._WHITESPACE_IN_FRONT_ERROR, multiSSH3._HOSTS_WORD_ERROR, 'expected one argument'
 RULE_ROWS = [
 	# (words, hybrid, place, everywhere)
@@ -767,11 +769,11 @@ RULE_ROWS = [
 	(['--', ' -pv', 'uptime'], H_, H_, H_),
 	(['web1', 'ls', ' -'], None, None, None),
 	(['-ea', ' -o A=b', 'web1', 'uptime'], None, None, None),
-	# after the "--" the same rule holds (K1): more parts stop under 'hybrid' and 'everywhere', one part only under 'everywhere'
+	# after the "--" the same rule holds: more parts stop under 'hybrid' and 'everywhere', one part only under 'everywhere'
 	(['web1', '--', 'uptime', ' -u root -p hunter2'], W, None, W),
 	(['web1', '--', 'mkdir', ' -pv', '/tmp/x'], None, None, W),
 	(['web1', '--', 'ls', ' -l -a'], W, None, W),
-	# a lone "-" first, then more parts (K6: a later dash part only; F4: any part): the same as ' -u root'. As the hosts it holds no part
+	# a lone "-" first, then more parts (any part; 6.71's first fix round stopped at a later dash part only): the same as ' -u root'. As the hosts it holds no part
 	# of two characters or more that starts with "-", so the place rule's hosts error does not take it
 	(['web1', 'uptime', ' - -p hunter2'], W, None, W),
 	([' - -p hunter2', 'web1', 'uptime'], W, H_, W),
