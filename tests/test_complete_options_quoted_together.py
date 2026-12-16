@@ -252,7 +252,9 @@ def test_a_hosts_word_holding_a_dash_part_is_not_probed_or_shown_in_the_menu_tit
 def test_a_hosts_word_after_the_double_dash_is_marked_while_the_cursor_ends_the_line_as_before_it():
 	# Enter would run the line as it stands, and mssh stops at the hosts word: marked after the "--" as before it (the first build
 	# marked it after the "--" only once the cursor left it). Not in an open quote, which will hold more
-	for hosts in ("'web1 -p hunter2'", "' -pv'", '"web1 -p hunter2"'):
+	# split as mssh splits hosts, at , ; | / & as well as whitespace (0.37)
+	for hosts in ("'web1 -p hunter2'", "' -pv'", '"web1 -p hunter2"', "'web1,-p hunter2'", "'web1;-p hunter2'", "'web1/-p hunter2'",
+			"'web1|-p hunter2'", "'web1&-p hunter2'", 'web1,-phunter2'):
 		for dashes in ('', '-- '):
 			line = 'mssh ' + dashes + hosts
 			assert marks(line) == [(hosts, 'options', HOSTS_WORD)], line
@@ -330,6 +332,17 @@ GREY = [
 	("mssh '-u= ", ["mssh '-u= -p hunter2' web1 uptime"], HOLD),
 	('mssh ', ["mssh 'web1 -p hunter2' uptime"], HOLD),
 	('mssh -- ', ["mssh -- 'web1 -p hunter2' uptime"], HOLD),
+	# ... the hosts word split as mssh splits hosts, at , ; | / & as well as whitespace (0.36 split it at whitespace only, and the shell
+	# drew these lines), a word with no whitespace too
+	('mssh ', ["mssh 'web1,-p hunter2' uptime"], HOLD),
+	('mssh ', ["mssh 'web1;-p hunter2' uptime"], HOLD),
+	('mssh ', ["mssh 'web1/-p hunter2' uptime"], HOLD),
+	('mssh ', ["mssh 'web1|-p hunter2' uptime"], HOLD),
+	('mssh ', ["mssh 'web1&-p hunter2' uptime"], HOLD),
+	('mssh ', ['mssh web1,-phunter2 uptime'], HOLD),
+	('mssh -- ', ['mssh -- -x,web1 uptime'], HOLD),
+	('mssh ', ['mssh web1,web2 uptime', "mssh 'user@web1;web2' uptime", 'mssh node[01-03],web2 uptime', 'mssh web1,- uptime',
+		'mssh -- -x uptime'], []),
 	# a lone "-" first after whitespace in front, then a dash part, among the command's words too (the first build drew it)
 	('mssh web1 ', ["mssh web1 uptime ' - -p hunter2'"], HOLD),
 	('mssh -u ', ["mssh -u ' - -p hunter2' web1 uptime"], HOLD),
@@ -781,6 +794,17 @@ def test_tab_offers_nothing_from_a_shell_history_line_mssh_refuses():
 		and word[3:].isdigit()}
 	assert hosted == refused | {'web4', 'web15'}, hosted ^ (refused | {'web4', 'web15'})
 	assert 'unter2' not in ''.join(hosts) and 'hunter2' not in hosts
+
+
+def test_tab_offers_no_part_of_a_hosts_word_split_at_a_host_separator_with_a_dash_part():
+	# mssh stops at such a word (0.37), and the shell's history line teaches nothing (0.36 offered hunter2 and -phunter2 as hosts)
+	lines = ["mssh 'web41,-p hunter2' uptime", "mssh 'web42;-p hunter2' uptime", "mssh 'web43/-p hunter2' uptime",
+		"mssh 'web44|-p hunter2' uptime", "mssh 'web45&-p hunter2' uptime", 'mssh web46,-phunter2 uptime', 'mssh web47,web48 uptime']
+	for before in ('mssh ', 'mssh -', 'mssh web47 ', 'mssh -p '):
+		offered = tab_values(before, lines)
+		assert not [text for text in offered if 'unter2' in text], (before, offered)
+	hosts = set(tab_values('mssh ', lines))
+	assert {'web47', 'web48'} <= hosts and not {'web41', 'web42', 'web43', 'web44', 'web45', 'web46'} & hosts, hosts
 
 
 def test_tab_learns_each_mssh_of_a_shell_history_line_from_its_own_words():

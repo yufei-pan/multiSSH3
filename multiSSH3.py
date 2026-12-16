@@ -8350,7 +8350,7 @@ def _parse_command_line(parser, argv = None):
 	the line wherever they stand before the "--". A word with whitespace in front of a "-" stops it as _WHITESPACE_IN_FRONT_STOPS
 	says, also a command word after the "--" (never the value of -ea or -ia, taken whole), with an error that names nothing typed
 	(_WHITESPACE_IN_FRONT_ERROR); so does, after the parse, a hosts word holding a
-	part that starts with "-" (_HOSTS_WORD_ERROR). argparse parses the
+	part that starts with "-", split as mssh splits hosts (_split_host_str: whitespace and , ; | / &; _HOSTS_WORD_ERROR). argparse parses the
 	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding whitespace
 	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
 	line on every Python, as what follows may be a password, right after a bare --config_file too (_config_file_given
@@ -8423,10 +8423,12 @@ def _parse_command_line(parser, argv = None):
 		commands[at:at] = leftovers
 	elif leftovers:
 		commands += leftovers
-	# the hosts word, wherever it came from (also after "--"): one holding whitespace and a part that starts with "-" names no host
-	# ('web1 -p hunter2', ' -pv'): mssh stops before a part of it is looked up, shown or recorded ('mssh -- -x uptime' is untouched)
+	# the hosts word, wherever it came from (also after "--"): one of more hosts, split as mssh splits hosts (whitespace and , ; | / &),
+	# with a part that starts with "-" names no host ('web1 -p hunter2', 'web1,-p hunter2', ' -pv'): mssh stops before a part of it is
+	# looked up, shown or recorded ('mssh -- -x uptime' and 'web1,-' are untouched)
 	hosts = namespace.hosts
-	if isinstance(hosts, str) and hosts.split() != [hosts] and any(len(part) > 1 and part[0] == '-' for part in hosts.split()):
+	parts = _split_host_str(hosts) if isinstance(hosts, str) else [hosts]
+	if parts != [hosts] and any(len(part) > 1 and part[0] == '-' for part in parts):
 		parser.error(_HOSTS_WORD_ERROR)
 	# a word with whitespace in front of a "-" that the reader let through (_read_word) stops wherever it is no word of the remote
 	# command: an option took it as its value (-k ' -phunter2', -u ' -x'; --config_file ' -pv': _config_file_given). Counted, not

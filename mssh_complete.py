@@ -464,8 +464,11 @@ def dash_after_whitespace(text):
 	return text[:1].isspace() and bool(parts) and (_dash_led(parts[0]) or (parts[0] == '-' and len(parts) > 1))
 
 def hosts_word_holds_options(text):
-	'''Whether a hosts word holds whitespace and a part that starts with "-" ('web1 -p hunter2', ' -pv'): no host does, and mssh stops there.'''
-	parts = text.split()
+	'''
+	Whether a hosts word, split as mssh splits hosts (split_hosts: whitespace and , ; | / &), holds more than itself and a part that
+	starts with "-" ('web1 -p hunter2', 'web1,-p hunter2', 'web1,-phunter2', ' -pv'): no host does, and mssh stops there.
+	'''
+	parts = split_hosts(text)
 	return parts != [text] and any(_dash_led(part) for part in parts)
 
 def refused_line(words, roles):
@@ -473,13 +476,14 @@ def refused_line(words, roles):
 	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words (their roles come from
 	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it): a shape that takes most of
 	what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`, is not read here,
-	nor one mssh stops at by its letters alone, options quoted together whose only later dash part is a lone "-": `'-p -'`,
-	`'-u - hunter2'`).
+	but for the hosts word; nor one mssh stops at by its letters alone, options quoted together whose only later dash part is a lone
+	"-": `'-p -'`, `'-u - hunter2'`).
 	Before the "--", options and more in one word (options_in_one_word), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
 	runs), or a word starting with "-" and holding whitespace in another option's value place; and a hosts word holding a part
-	that starts with "-", also after the "--", where a word of no option of mssh's that comes before the hosts assign_roles names
-	counts as one ('- -x', '-l my x': mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
+	that starts with "-", split as mssh splits hosts (hosts_word_holds_options: 'web1,-phunter2' too), also after the "--", where a
+	word holding whitespace of no option of mssh's that comes before the hosts assign_roles names counts as one ('- -x', '-l my x':
+	mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
 	a "-" and more parts (' -u root -p hunter2', which mssh stops at there too). Left out: the value of -ea and -ia (ssh's and
 	ipmitool's words), a password option's value, which is never learned or drawn, and the other words after the "--". Such a line
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
@@ -490,6 +494,9 @@ def refused_line(words, roles):
 		after = after or role == ROLE_SEPARATOR
 		hosts = hosts or role == ROLE_HOSTS
 		text = token.text
+		if role == ROLE_HOSTS and hosts_word_holds_options(text):
+			# whitespace or not: mssh splits hosts at , ; | / & too ('web1,-phunter2')
+			return True
 		if text.split() == [text] or (option is not None and (option.dest in PASSED_ON_DESTS or (role == ROLE_VALUE and option.dest in PASSWORD_DESTS))):
 			continue
 		if role == ROLE_HOSTS or (role == ROLE_COMMAND and not hosts):

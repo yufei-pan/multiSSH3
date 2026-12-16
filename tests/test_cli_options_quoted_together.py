@@ -287,6 +287,21 @@ ROWS = [
 	(['--timeout 5', H, 'uptime'], refused('hosts')),
 	(['--', 'web1.invalid -p hunter2', 'uptime'], refused('hosts')),
 	(['--', ' -pv', 'uptime'], refused('hosts')),
+	# ... split as mssh splits hosts, at , ; | / & as well as whitespace (6.71 split it at whitespace only: 'web1.invalid,-p hunter2'
+	# named each part as not a valid hostname, and the failed hosts' line and ~/.mssh_history held the password)
+	([H + ',-p hunter2', 'uptime'], refused('hosts')),
+	([H + ';-p hunter2', 'uptime'], refused('hosts')),
+	([H + '/-p hunter2', 'uptime'], refused('hosts')),
+	([H + '|-p hunter2', 'uptime'], refused('hosts')),
+	([H + '&-p hunter2', 'uptime'], refused('hosts')),
+	([H + ',-phunter2', 'uptime'], refused('hosts')),
+	(['--', H + ',-p hunter2', 'uptime'], refused('hosts')),
+	# ... so a word after "--" that starts with "-" and names more hosts stops too (6.71 ran on the others); alone it is a host as before
+	(['--', '-x,' + H, 'uptime'], refused('hosts')),
+	(['--', '-x', 'uptime'], runs('---', code=1, errors=["Error: '-x' is not a valid hostname or IP address!"])),
+	# ... and a hosts word of hosts runs, a lone "-" among them too
+	(['root@' + H + ';web2.invalid', 'uptime'], runs('---', ran('root@' + H), code=1, errors=["Error: 'web2.invalid' is not a valid hostname or IP address!"])),
+	([H + ',-', 'uptime'], runs('---', ran(H), code=1, errors=["Error: '-' is not a valid hostname or IP address!"])),
 	# a lone "-" first, then a dash part, after whitespace in front: a word that stops wherever it stands, as ' -u root' (the first build
 	# stopped it only as the hosts, and let it run among the command's words and as an option's value)
 	([' - -x', H, 'uptime'], refused('whitespace')),
