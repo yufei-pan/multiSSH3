@@ -12,7 +12,7 @@ mssh 6.71).
   rest: a one-way test over words written out as well as generated, not the two readers' parity of 0.35.
 - The splitter of a shell-history line (mssh_runs) follows the shell's nesting: an inner command from a substitution, subshell or
   backtick expression is judged on its own words, the outer command's words after its close are its own, and an "&" next to "<" or ">"
-  is a redirection, no separator (fix round 2, F1; rows RUNS, SEPARATORS, INSIDE, AFTER_CLOSE).
+  is a redirection, no separator (F1; the rows RUNS, SEPARATORS, INSIDE and AFTER_CLOSE).
 - The warnings before Enter name no typed value they do not need: an option given twice says "the last one" whatever the option; a
   word of mssh's options among the command's words is named without a value written in it ('-uroot' as -u); a word mssh stops at is
   named up to its first "=" or whitespace, and a password option's whole name glued to its value by the option alone.
@@ -172,7 +172,7 @@ WARNINGS = [
 	("mssh node01 ls ' -' ", []),
 	("mssh node01 ls ' - ' ", []),
 	# a command word after the "--" that mssh stops at: marked as it is before the "--", by its shape alone, with no "quote the command"
-	# (the command is already given after the "--"; the first fix round marked none of these, F2); one part runs as typed there
+	# (the command is already given after the "--"; F2); one part runs as typed there
 	("mssh node01 -- ls ' -l -a' ", [("' -l -a'", 'options', ONE)]),
 	("mssh node01 -- uptime ' - -p hunter2' ", [("' - -p hunter2'", 'options', ONE)]),
 	("mssh node01 -- ls ' - x' ", [("' - x'", 'options', ONE)]),
@@ -264,7 +264,7 @@ def test_a_hosts_word_after_the_double_dash_is_marked_while_the_cursor_ends_the_
 
 def test_a_command_word_after_the_double_dash_that_mssh_stops_at_is_marked_while_the_cursor_ends_the_line_as_before_it():
 	# the same word before the "--" is marked as it is typed (options_in_one_word in _command_diagnostics); after it the mark is the
-	# engine's own, by refused_line's rule (F2: the first fix round marked none, and Enter stopped at a word nothing had warned of)
+	# engine's own, by refused_line's rule (F2: Enter would stop at the word)
 	for word in ("' -l -a'", "' - -p hunter2'", "' - x'", '" -u root -p hunter2"', "'\t-l -a'"):
 		assert marks('mssh web1 -- ls ' + word) == [(word, 'options', ONE)], word
 		assert marks('mssh web1 ls ' + word)[0][:2] == (word, 'command'), word
@@ -386,7 +386,7 @@ def test_the_grey_answer_holds_back_a_shell_history_line_mssh_refuses_or_that_gi
 	assert grey(typed, history) == expected
 
 
-# fix round 2, F1: the splitter of a history line (mssh_runs) follows the shell's nesting. What each mssh of a line gets as its words:
+# F1: the splitter of a history line (mssh_runs) follows the shell's nesting. What each mssh of a line gets as its words:
 # (the line, the words after each mssh it runs). A substitution, subshell or backtick expression is one "$" word of the command it is
 # in; what is inside runs as a command of its own (an inner mssh is judged on its own words), inside double quotes too; the words after
 # the close are the outer command's; an "&" next to "<" or ">" and a "|" after ">" are redirections, no separator; a line with a quote,

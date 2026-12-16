@@ -17,11 +17,10 @@ and runs as typed among the command's words (the user's answer to U464 of 2026-1
 word holding whitespace and a part that starts with "-" stops mssh. Both errors name nothing typed. One one-dash option and its
 value in one word is NAME=VALUE ('-p hunter2' sends the password 'hunter2', '-k /my keys/id' the key '/my keys/id'), and a value
 written after "=" or given as the next word is taken whole (docs/limitations.md, "A password written into another option's value is
-shown and recorded"). The first fix round of 6.71 adds the rows marked K1 to K6: a word with more parts after the "--", a password
-glued to -p that reads as another option, the value place of an option, an option and whitespace only, another program's option
-that starts with --password, and a lone "-" first. The second round changes two of them: a lone "-" with more parts after it stops
-whatever those parts are (F4; K6 stopped only at a later dash part of two characters or more), and a word that goes on after a
-password option's whole name is named by that name alone, whatever follows (F3; K5 left a "-" after the name to the word's own name).
+shown and recorded"). The rows marked K1 to K6 are a word with more parts after the "--", a password glued to -p that reads as
+another option, the value place of an option, an option and whitespace only, another program's option that starts with --password,
+and a lone "-" first. A lone "-" with more parts after it stops whatever those parts are (F4), and a word that goes on after a
+password option's whole name is named by that name alone, whatever follows, a "-" too (F3).
 
 The rows are the design checks dc670's (2026-12-14) and dc671's (2026-12-15), each run against 127.0.0.1 with a stand-in ssh and
 sshpass that record what reached them in a file: the password (SSHPASS), the -i/-o words and the whole remote command. "Shown" counts
@@ -294,8 +293,8 @@ ROWS = [
 	([H, 'uptime', ' - -p hunter2'], refused('whitespace')),
 	(['-k', ' - -p hunter2', H, 'uptime'], refused('whitespace')),
 	(['--', H, 'uptime', ' - -p hunter2'], refused('whitespace')),
-	# ... and a lone "-" with more parts after it, whatever they are, stops as well (the first fix round let ' - x' run as a command of
-	# its own, as 6.69 ran it; F4), also as the hosts, an option's value and after the "--"; one part, ' -', is a word as before
+	# ... and a lone "-" with more parts after it, whatever they are, stops as well (6.69 ran ' - x' as a command of its own; F4),
+	# also as the hosts, an option's value and after the "--"; one part, ' -', is a word as before
 	([H, 'ls', ' - x'], refused('whitespace')),
 	([H, 'ls', ' - -'], refused('whitespace')),
 	([H, 'ls', '\t- x y'], refused('whitespace')),
@@ -344,8 +343,7 @@ ROWS = [
 		else runs('YYY', ran(H, ('--ipmi_password' + S + ' uptime',)))),
 	# ... whatever follows the name, a "-" too: '--password-hunter2' may be a password that starts with "-", and nothing in the word tells
 	# it from another program's option (rsync's --password-file=x, docker's --password-stdin), so each is named by the option alone
-	# (6.69 and 6.70 named such a word whole, the password with it; the first fix round named it whole up to its "=": F3). After
-	# the "--" they are the remote command's words
+	# (6.69 named such a word whole, the password with it; F3). After the "--" they are the remote command's words
 	([H, '--password-' + S, 'uptime'], stops('--password', '') if sys.version_info >= (3, 7)
 		else runs('YYY', ran(H, ('--password-' + S + ' uptime',)))),
 	([H, '--ipmi_password-' + S, 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)

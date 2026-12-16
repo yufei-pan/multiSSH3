@@ -1469,8 +1469,8 @@ NESTED_SHELL_HISTORY = ('mssh $(cat hosts) -p hunter2 web20 uptime\nmssh -u $(wh
 @pytest.mark.parametrize('typed', ['mssh $(cat hosts) ', 'mssh -u $(whoami) ', 'mssh `cat hosts` ', 'mssh web23 uptime 2', 'mssh &>/dev/null ',
 	'mssh web25 -- ls $(mssh '])
 def test_zsh_autosuggestions_draws_no_password_after_a_substitution_or_a_redirection(home, typed):
-	# fix round 2 (F1): the splitter of a history line cut at the "(", ")", backtick and "&" inside a word, so the words after a command
-	# substitution or a "2>&1" belonged to no mssh, and zsh-autosuggestions drew the line, the password with it (measured in zsh 5.9)
+	# the words after a command substitution or a "2>&1" are still the outer mssh's (F1), so the line is held back: a splitter that cut a
+	# word at the "(", ")", backtick or "&" left them to no mssh, and zsh-autosuggestions drew the line, the password with it
 	env, home = home
 	session = zsh_with(env, home, zas=True, shell_history=SHELL_HISTORY + NESTED_SHELL_HISTORY)
 	try:
