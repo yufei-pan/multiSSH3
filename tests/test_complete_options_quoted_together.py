@@ -345,6 +345,16 @@ GREY = [
 	('mssh web1 ', ['mssh web1 uptime; mssh -p hunter2 web2 uptime'], HOLD),
 	('mssh web1 ', ['mssh web1 uptime;mssh -p hunter2 web2 uptime'], HOLD),
 	('mssh web1 ', ['mssh web1 uptime || mssh web2 -u root -p hunter2'], HOLD),
+	# ... in a line 0.36 could not close and judged as one command, the second mssh's password a command word after the first one's
+	# "--" (the shell drew it): a comment holding an apostrophe or a ")", a "case" pattern's ")", a substitution before a quote
+	('mssh web1 -- ls && mssh ', ["mssh web1 -- ls && mssh -p hunter2 web2 uptime # don't"], HOLD),
+	('mssh web1 -- ls && mssh ', ['mssh web1 -- ls && mssh -p hunter2 web2 uptime # :)'], HOLD),
+	('mssh web1 -- true; case $x in a) mssh ', ['mssh web1 -- true; case $x in a) mssh -p hunter2 web2 uptime;; esac'], HOLD),
+	('mssh web1 ', ["mssh web1 -- ls && mssh web1 $(x)'a\\' -p hunter2 web2 uptime"], HOLD),
+	('mssh web1 ', ["mssh web1 $(x)'a\\' -p hunter2 web2 uptime"], HOLD),
+	# ... and a comment's words are the command's, as where the shell reads no comment (0.36 cut the line at the "#")
+	('mssh web1 uptime ', ['mssh web1 uptime # -p hunter2'], HOLD),
+	('mssh web1 ', ["mssh web1 uptime # don't"], []),
 	# ... and the words of another program after a separator are no mssh's: ssh's and scp's -p and -P are a port
 	('mssh web1 ', ['mssh web1 uptime | ssh -p 2222 other'], []),
 	('mssh web1 ', ['mssh web1 uptime && scp -P 22 f h:'], []),
@@ -390,8 +400,9 @@ def test_the_grey_answer_holds_back_a_shell_history_line_mssh_refuses_or_that_gi
 # (the line, the words after each mssh it runs). A substitution, subshell or backtick expression is one "$" word of the command it is
 # in; what is inside runs as a command of its own (an inner mssh is judged on its own words; inside double quotes only "$(" and a
 # backtick open one, a "(" there is literal); the words after the close are the outer command's; an "&" next to "<" or ">" and a
-# "|" after ">" are redirections, no separator; a line with a quote, parenthesis or backtick left open, or a ")" with no "(", is one
-# command (docs/limitations.md: some such lines are ones the shell reads)
+# "|" after ">" are redirections, no separator. Every line is read so (0.37; 0.36 gave up on a line it could not close and judged it
+# as one command): a "#" is a character, so a comment's words are the command's, and so is a ")" with no "(" (a "case" pattern's);
+# a substitution left open at the line's end is read both ways, its text the outer command's words, uncut, and inner commands too
 RUNS = [
 	('mssh $(cat hosts) -p hunter2 uptime', [['$', '-p', 'hunter2', 'uptime']]),
 	('mssh `cat hosts` -p hunter2 uptime', [['$', '-p', 'hunter2', 'uptime']]),
@@ -426,13 +437,23 @@ RUNS = [
 	('mssh web1 uptime & mssh -p hunter2 web2', [['web1', 'uptime'], ['-p', 'hunter2', 'web2']]),
 	('mssh web1 uptime &mssh -p hunter2 web2', [['web1', 'uptime'], ['-p', 'hunter2', 'web2']]),
 	('mssh web1 uptime\nmssh -p hunter2 web2', [['web1', 'uptime'], ['-p', 'hunter2', 'web2']]),
-	('mssh web1 uptime # -p hunter2', [['web1', 'uptime']]),
+	# a comment's words are the command's (0.36 cut the line at the "#": [['web1', 'uptime']])
+	('mssh web1 uptime # -p hunter2', [['web1', 'uptime', '#', '-p', 'hunter2']]),
 	('mssh web1 a#b -p hunter2', [['web1', 'a#b', '-p', 'hunter2']]),
-	# a line the shell would not read: one command, every word judged as the first mssh's
+	('mssh web1 uptime # mssh -p hunter2 web2', [['web1', 'uptime', '#', 'mssh', '-p', 'hunter2', 'web2']]),
+	# lines 0.36 could not close, judged as one command, the second mssh's words as the first's: a comment holding an apostrophe or a
+	# ")", a "case" pattern's ")", a substitution before a quote (0.36 read "$'a\'" as an ANSI-C quote left open)
+	("mssh web1 -- ls && mssh -p hunter2 web2 uptime # don't", [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime', '#', 'dont']]),
+	('mssh web1 -- ls && mssh -p hunter2 web2 uptime # :)', [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime', '#', ':)']]),
+	('mssh web1 -- true; case $x in a) mssh -p hunter2 web2 uptime;; esac', [['web1', '--', 'true'], ['-p', 'hunter2', 'web2', 'uptime']]),
+	("mssh web1 -- ls && mssh web1 $(x)'a\\' -p hunter2 web2", [['web1', '--', 'ls'], ['web1', '$a\\', '-p', 'hunter2', 'web2']]),
+	# a quote or a substitution left open at the line's end: its text stays the outer command's words, uncut (and is read as inner
+	# commands too), a ")" with no "(" is a character
 	('mssh $(cat hosts -p hunter2 uptime', [['$(cat', 'hosts', '-p', 'hunter2', 'uptime']]),
 	('mssh a) -p hunter2 uptime', [['a)', '-p', 'hunter2', 'uptime']]),
 	('mssh web1 "a $(b" -p hunter2', [['web1', 'a $(b', '-p', 'hunter2']]),
 	("mssh web1 'it -p hunter2", [['web1', 'it -p hunter2']]),
+	('mssh web1 -- ls $(mssh -p hunter2 web2', [['web1', '--', 'ls', '$(mssh', '-p', 'hunter2', 'web2'], ['-p', 'hunter2', 'web2']]),
 ]
 
 

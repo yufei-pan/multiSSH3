@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.36'
+version = '0.37'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -2840,30 +2840,46 @@ def _mssh_argv(line, tokens, start):
 		break
 	return argv
 
-# what ends a command of the shell, or starts a command inside one (a "$(" holds a "("; a comment starts at "#"): a line holding none
-# of these is one command
-_SEPARATOR_CHARS = frozenset('|&;()`#\n')
+# what ends a command of the shell, or starts a command inside one (a "$(" holds a "("): a line holding none of these is one command
+_SEPARATOR_CHARS = frozenset('|&;()`\n')
+# the characters _outer_view reads: a run of any others is taken as it is, in one step
+_WALK_CHARS = frozenset('\\\'"`$();|&')
+# what stands in _outer_view's view for each substitution, subshell or backtick expression: a private use character (as CURSOR),
+# which no quote or escape reads, so a quote after it opens no $'...' ("$(x)'a\'"); _simple_commands gives the word "$" for it
+_SUBSTITUTED = ''
 
 def _outer_view(line):
 	'''
-	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner), or None when a quote, a
-	parenthesis or a backtick is left open, or a ")" has no "(". The shell reads some such lines (a comment holding an apostrophe or
-	a ")", whose text is walked as code here; a "case" pattern's ")"), and _simple_commands then judges the line as one command:
-	a later mssh's words after the first one's "--" are judged as its own (docs/limitations.md). In view every separator the shell
-	reads (; | & && || and the "#" that starts a comment) is a line break, and every command substitution, subshell and backtick
-	expression is one "$" (the words it gives the command are not known here; inside double quotes only "$(" and a backtick open
-	one, a "(" there is literal); inner holds the text inside each of the outermost ones, commands of their own. An "&" next to a
-	"<" or ">" (2>&1, &>file) and a "|" after a ">" (>|file) are redirections, no separator.
+	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner, texts), for any line (the
+	walk never gives up). In view every separator the shell reads (; | & && ||) is a line break, and every command substitution,
+	subshell and backtick expression is one _SUBSTITUTED (the words it gives the command are not known here; inside double quotes
+	only "$(" and a backtick open one, a "(" there is literal); inner holds the text inside each of the outermost ones, commands of
+	their own, and texts each one's own text in the line. An "&" next to a "<" or ">" (2>&1, &>file) and a "|" after a ">" (>|file)
+	are redirections, no separator. A "#" is a character: a comment's words are read as the command's, as where the shell reads no
+	comment (zsh without interactive_comments; TAB learns none of them: _placed), and so is a ")" with no "(" (a "case" pattern's).
+	One left open at the line's end (an entry of several lines, or a character this shell does not read so) is read both ways: its
+	text stays the outer command's words, uncut, and is in inner too.
 	'''
 	view = []
 	inner = []
+	texts = []
 	levels = []          # the closing character and the quote of each level around the one being read
 	close = quote = ''   # of the level being read: ")" or "`", and the quote open in it: ', " or $'
-	fresh = True         # at the start of a word, where a "#" starts a comment
-	opened = index = 0   # where the text inside the outermost substitution being read starts
-	while index < len(line):
+	# where the outermost substitution being read starts in the line and in view, and where the text inside it starts
+	opener = mark = opened = index = 0
+	length = len(line)
+	while index < length:
 		char = line[index]
 		outer = not levels
+		if char not in _WALK_CHARS:
+			# a run of characters the walk reads nothing in, taken in one step
+			end = index + 1
+			while end < length and line[end] not in _WALK_CHARS:
+				end += 1
+			if outer:
+				view.append(line[index:end])
+			index = end
+			continue
 		step = 1
 		keep = None      # what the outer command keeps of the characters: they as they are (None), or this
 		if quote in ("'", "$'"):
@@ -2878,13 +2894,12 @@ def _outer_view(line):
 			keep = ''
 			if not levels:
 				inner.append(line[opened:index])
-		elif char == ')' and not quote:
-			return None
+				texts.append(line[opener:index + 1])
 		elif char == '`' or (char == '(' and not quote) or (char == '$' and line[index + 1:index + 2] == '('):
 			step = 2 if char == '$' else 1
-			keep = '$' if outer else ''
+			keep = _SUBSTITUTED if outer else ''
 			if outer:
-				opened = index + step
+				opener, mark, opened = index, len(view), index + step
 			levels.append((close, quote))
 			close, quote = ('`' if char == '`' else ')'), ''
 		elif char == "'" and not quote:
@@ -2897,37 +2912,36 @@ def _outer_view(line):
 			before, after = line[index - 1:index], line[index + 1:index + 2]
 			if char == ';' or (char == '|' and before != '>') or (char == '&' and '<' not in (before, after) and '>' not in (before, after)):
 				keep = '\n'
-			elif char == '#' and fresh:
-				keep = '\n'
 		if outer and keep != '':
 			view.append(line[index:index + step] if keep is None else keep)
-		fresh = outer and not quote and step == 1 and char in ' \t\n;|&'
 		index += step
-	if levels or quote:
-		return None
-	return ''.join(view), inner
+	if levels:
+		# left open at the line's end: the outer command keeps the text from where it opened, as typed and uncut, and the text inside
+		# is read as commands too
+		view[mark:] = [line[opener:]]
+		inner.append(line[opened:])
+	return ''.join(view), inner, texts
 
 def _simple_commands(line, tokens):
 	'''
-	The words of a line (lex(line) is tokens) by the commands the shell runs: cut at a line break and at an unquoted shell separator
-	(_outer_view: && || ; | &, a comment). A substitution, subshell or backtick expression is one word of the command it is in, and what
-	is inside it is a command of its own, cut the same way ('mssh $(cat hosts) -p x b': the words after the ")" are the outer mssh's,
-	'echo "$(mssh -p x b)"' holds an mssh inside); a word holding a separator is cut there ('a;mssh -p x b' is two). An empty command
-	is left out. A line _outer_view cannot close is one command, as the line's words are: a later mssh's words after the first one's
-	"--" are then judged as the first's (docs/limitations.md).
+	The words of a line (lex(line) is tokens) by the commands the shell runs, for any line: cut at a line break and at an unquoted
+	shell separator (_outer_view: && || ; | &). A substitution, subshell or backtick expression is one word of the command it is in,
+	read "$" there, and what is inside it is a command of its own, cut the same way ('mssh $(cat hosts) -p x b': the words after the ")"
+	are the outer mssh's, 'echo "$(mssh -p x b)"' holds an mssh inside); a word holding a separator is cut there ('a;mssh -p x b' is
+	two). An empty command is left out. A "#" and a ")" with no "(" are characters, and a substitution left open at the line's end is
+	read both ways (_outer_view).
 	'''
 	if _SEPARATOR_CHARS.isdisjoint(line):
 		return [tokens]
-	nested = _outer_view(line)
-	if nested is None:
-		return [tokens]
-	view, inner = nested
+	view, inner, texts = _outer_view(line)
 	commands = [[]]
 	end = 0
 	for token in (tokens if view == line else lex(view)):
 		if '\n' in view[end:token.start]:
 			commands.append([])
 		end = token.start + len(token.raw)
+		if _SUBSTITUTED in token.raw:
+			token = Token(token.text.replace(_SUBSTITUTED, '$'), token.raw.replace(_SUBSTITUTED, '\\$'), token.quoted, token.open_quote, token.start)
 		commands[-1].append(token)
 	for text in inner:
 		commands.extend(_simple_commands(text, lex(text)))
@@ -2939,7 +2953,8 @@ def mssh_runs(line, tokens):
 	hunter2 web2 uptime` runs two, and each is judged on its own words (refused_line, the password options): the first's "--" ends no
 	option of the second, `mssh web1 uptime | ssh -p 2222 other` gives the ssh's words to no mssh, and an mssh inside a substitution
 	(`echo "$(mssh -p hunter2 web1 uptime)"`) is one of its own, while the words after a substitution (`mssh $(cat hosts) -p hunter2
-	uptime`) stay the outer mssh's; a line _outer_view cannot close is one command (_simple_commands). A line with none: [].
+	uptime`) stay the outer mssh's. Every line is read so: a "#" is a character, and a comment's words are the command's
+	(`mssh web1 uptime # -p hunter2` gives a password, as where the shell reads no comment). A line with none: [].
 	'''
 	runs = []
 	for command in _simple_commands(line, tokens):
