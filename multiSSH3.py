@@ -8171,9 +8171,9 @@ def _value_in_one_word(word, actions, value_place=False):
 	word written NAME=VALUE where it is one one-dash option of mssh's that takes a value (or short flags ending in one), whitespace,
 	then the value, with no later part that makes it options quoted together (_quoted_together): '-p hunter2' from a script's
 	"$OPTS" is -p=hunter2, the whitespace dropped, as the two words would give it (a trailing whitespace stays, as in the two
-	words); '-pre 10.1.', '-uhe 5', '-k /my keys/id', '-qu root', '-m -2'. The option and whitespace only ('-p ' from "-p $PW" with
-	PW empty) is the option with an empty value, '-p=': the password is none, not one space. Up to 6.70 argparse read such a word's
-	letters: '-p hunter2' sent the password ' hunter2', '-pre 10.1.' was -p with 're 10.1.', '-hf FILE' showed the help.
+	words); '-uhe 5', '-k /my keys/id', '-qu root', '-m -2'. The option and whitespace only ('-p ' from "-p $PW" with
+	PW empty) is the option with an empty value, '-p=': the password is none, not one space. In 6.69 argparse read such a word's
+	letters: '-p hunter2' sent the password ' hunter2', '-hf FILE' showed the help.
 	Any other word is left as it is: a "--" name ('--timeout 5', a host or command word as before: among the command's words
 	'--password rotated today' must not become mssh's password), a flag and a word ('-q x', a stop), a value already written in
 	the name's word ('-uroot me', '-u= root'), a word that is the value of the option before it (value_place, where mssh reads it
@@ -8517,7 +8517,7 @@ def _read_word(word, actions):
 	if start != word:
 		# whitespace in front ("$OPTS" or "$FLAGS" built from empty): no option word of mssh's, read from its outside alone, never
 		# inside it; it stops here, or after the parse by where it stands (_parse_command_line), as _WHITESPACE_IN_FRONT_STOPS says.
-		# Up to 6.70 mssh read inside it, and 6.69 took it for the hosts or the command, a password in it shown and recorded
+		# 6.69 took it for the hosts or the command, a password in it shown and recorded
 		if _dash_after_whitespace(word) and (_WHITESPACE_IN_FRONT_STOPS == 'everywhere' or (_WHITESPACE_IN_FRONT_STOPS == 'hybrid' and len(start.split()) > 1)):
 			return 'stops', [], None
 		return 'positional', [], None
@@ -8598,7 +8598,7 @@ def _options_after_the_command_note(argv, parser=None):
 	shell could not have given unquoted (one holding a space or a shell character), and for display
 	flags (_DISPLAY_FLAGS) at the end of the line. The note repeats no typed word but the option
 	words, without their values (_shown_option_word). It reads the words as mssh does (_with_passed_on_values:
-	'-pre 10.1.' is -pre=10.1., not -p).
+	'-p hunter2' is -p=hunter2).
 	'''
 	parser = parser or get_parser()
 	actions = parser._option_string_actions

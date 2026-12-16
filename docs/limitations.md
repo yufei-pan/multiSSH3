@@ -505,8 +505,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   or `has no address lines`); on a host that does not answer, the file of unreachable hosts mssh keeps in its runtime
   directory holds the user `--pass hunter2` of `-u=--pass hunter2` as part of the host's name (measured); ssh is given it too,
   in its target (`--pass hunter2@host`) or in an `-i` path, so `ps` shows it to every local user, as in 6.69; TAB after `-u`,
-  `-k` or `-ef` (from mssh's history, and from the shell's for a value written after `=` or as the next word, when the value
-  holds no later part that starts with `-`: a shell-history line with one is refused by its shape and teaches TAB nothing), the
+  `-k` or `-ef` (from mssh's history, and from the shell's for a value written as the next word that does not start with `-`
+  (`-u 'root -p hunter2'`, as in 6.70) or after `=` with no later part that starts with `-`; a shell-history line with a value
+  written after `=` with such a later part, or as a next word that starts with `-`, is refused by its shape and teaches TAB nothing), the
   Ctrl-R history tab and mssh's own grey text (`mssh -u ` after a recorded `-uroot -phunter2`) offer it back, and the shell's own
   grey suggestion draws a shell-history line holding it (`mssh -u='--pass hunter2' web1 uptime`). Since 6.71 a shell-history
   line holding the one-word shapes (`'-uroot -phunter2'`) teaches TAB nothing and is held back. History lines that 6.69 and
@@ -573,8 +574,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   92 ms measured) draws none of mssh's own grey text for that key, and the plugin's history strategy draws what it finds
   instead, which holds back a line that gives a password or is refused by its shape only when mssh's answer arrived (the
   entry above). The asynchronous mode, bash and fish are not affected.
-- Why: a longer wait is paid on every key typed. With bytecode on a fast CPU the engine answered in 15 to 67 ms (measured
-  while building 6.71, at 10,000 hosts), so 80 ms leaves it room; a persistent engine, which would answer in a few
+- Why: a longer wait is paid on every key typed. With bytecode on a fast CPU the engine answered in 15 to 67 ms (15 ms on Python 3.11 to 3.15 with a small home, 57 to 67 ms at the median on EL7's Python 3.6 at 10,000 hosts and 20,000 history lines, the slowest; measured
+  while building 6.71), so 80 ms leaves it room; a persistent engine, which would answer in a few
   milliseconds, is a design change.
 - Revisit when: an operator reports it.
 - Approved: chief's decision C858, 2026-12-15. Not the user's words: the user may reverse it.
@@ -587,27 +588,49 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   stops mssh on Python 3.7 and later with exit 2, before anything is echoed, run or recorded. For a password option's whole
   name, the error and the warning before Enter name the option alone (`unrecognized arguments: --password`; 6.69 named the
   word whole, the password with it). Any other such word is named whole, the password with it, in the error and in the
-  warning, as in 6.69 (`unrecognized arguments: --passhunter2`). A `-` after a password option's whole name is another
-  program's option (rsync's `--password-file=x`, docker's `--password-stdin`), named as itself. On Python 3.6 such a word stays
-  a command word, so it is run, shown and recorded (the Python 3.6 entry above). A shell-history line holding it is still
-  offered by TAB and is not held from the shell's own grey text.
+  warning, as in 6.69 (`unrecognized arguments: --passhunter2`). That holds whatever follows the whole name, a `-` too:
+  `--password-Secr3t`, which may be a password that starts with `-`, is named `--password`, and so are another program's
+  `rsync --password-file=x` and `docker login --password-stdin` typed unquoted among the command's words (the error's hint says
+  to quote the remote command). On Python 3.6 such a word stays a command word, so it is run, shown and recorded (the Python 3.6
+  entry above). A shell-history line holding it is still offered by TAB and is not held from the shell's own grey text.
 - Why: reading any word that goes on after `--password` as that option would also stop `rsync --password-file=x` typed
   unquoted on Python 3.6, which runs there today; no rule on the tail of a word that names no option finds every password,
-  and a rule that names part of such a word would confuse ordinary typos (a flag letter that is none, a cut-short name).
+  and a rule that names part of such a word would confuse ordinary typos (a flag letter that is none, a cut-short name). No text
+  of a word tells a password that starts with `-` from another program's option, so none is told: the name alone is the one
+  rule, with no exception for a `-`.
 - Revisit when: an operator reports it.
 - Approved: 2026-12-15, chief's decision C838 (option (A), "a known limitation for what remains, with 6.71's error fixed") for
   a password option's whole name; widened by chief's decision C856, 2026-12-15, to a cut-short name and to any word that is
   not an mssh option with text glued to it, named whole where mssh stops (3.7 and later) and a command word on 3.6, as in
-  6.69. Chief's decisions, not the user's words: the user may reverse them.
+  6.69. Chief's decisions, not the user's words: the user may reverse them. That a `-` after a password option's whole name
+  is no exception (`--password-Secr3t`, `--password-file=x` named `--password`): the main session's call inside C856, 2026-12-15
+  (6.71's second fix round), for chief to confirm.
 - Noted: 2026-12-14, found by 6.70's final review; the rest after 6.71's design check (dc671) and its final review.
+
+### An option and its value in one word that also reads as `-p` with a password glued to it is read as the password
+- Kind: known limitation
+- What the operator sees: `-pre 10.1.` written as one word (a script's `"$OPTS"`: `mssh '-pre 10.1.' web1 uptime`) is read as
+  `-p` with the password `re 10.1.`, as in 6.69 and 6.70. That text is tried as the password on every host, and the option
+  meant, the interface prefix, is not applied. Nothing typed is shown or recorded: the `> mssh ...` line lists the password as
+  `--password=-` and the history as `-p=-`. `-pre` is the only option of mssh's whose name starts with `-p`, so no other word is
+  read so. Written as two words (`-pre 10.1.`) it is the prefix. A script's `-p"$PW"` with `PW='re 10.1.'` is the same word,
+  and stays the password.
+- Why: one word cannot tell `-p"$PW"` with `PW='re 10.1.'` from `'-pre 10.1.'`. Reading it as the long option would show and
+  record such a password in the `>` line, the history and ssh's messages (6.71's first build did, and the password was lost); reading it as the
+  password costs a misapplied prefix, never a shown secret.
+- Revisit when: an operator reports it. To undo: read such a word as the long option and its value, and show it.
+- Approved: chief's decision C871, 2026-12-15, option (A). Chief's decision, not the user's words: the user may reverse it.
+  The README names the two-word form (the `-pre` option's section and the upgrade notes).
+- Noted: 2026-12-15, found by 6.71's first fix round (K2); asked again by the second review (r03).
 
 ### The engine reads a word holding whitespace by its letters where mssh 6.71 reads one option and its value
 - Kind: deferred (6.72)
 - What the operator sees: mssh 6.71 reads one one-dash option and its value in one word as `NAME=VALUE`
   (`_value_in_one_word`), and the completion engine reads such a word by its letters. So the warnings and the shell-history
-  hold are wrong for these words: `'-ww 80'`, which mssh runs, is marked as a stop; `mssh web1 ls '-pre x'` is named
-  `--password`; `mssh web1 ls '-dt root'` is a stop for mssh with no mark; `mssh --completion bash ' -pv'` is not marked. The
-  test that should catch it (the one-way property test) runs mssh without `_with_passed_on_values`.
+  hold are wrong for these words: `'-ww 80'`, which mssh runs as `-ww=80`, is marked as a stop; `mssh web1 ls '-dt 5'`, which mssh
+  runs as `-dt=5`, an option of its own among the command's words, is not marked as one; `mssh web1 ls '-dt root'` is a stop for
+  mssh with no mark; `mssh --completion bash ' -pv'` is not marked. No test holds it: the one-way property test reads only the
+  words mssh stops at (`_read_word`), so it cannot see a mark on a word mssh runs as `NAME=VALUE`.
 - Why: the build's design (dc671) took the engine's reading of a word by its shape alone, so as to read inside no word; the
   word of one option and its value is the one case where mssh's reading and the shape differ.
 - Revisit when: 6.72. The plan: the engine reads such a word by its first part, as `_value_in_one_word` does, and the test's
@@ -618,11 +641,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (6.72)
 - What the operator sees: `-k`, `-s` and `--store_config_file` take their value optionally, and mssh reads the line without
   `--config_file` and its file before it decides which word that is (the entry for `-k` before `--config_file`, C699). The
-  engine does not, so in `mssh -k --config_file lab.json id 'web1 -p hunter2' uptime` it takes `id` for a host or a value
-  differently from mssh, and the hosts word `'web1 -p hunter2'` can be learned by TAB, where mssh stops at it.
+  engine does not, so in `mssh -k --config_file lab.json id 'web1 -p hunter2' uptime` it takes `lab.json` for the hosts and
+  `'web1 -p hunter2'` for a command word, learned by TAB as a command, where mssh takes `id` for `-k`'s value and stops at the hosts
+  word `'web1 -p hunter2'`.
 - Why: the engine reads words by their roles with no `--config_file` pre-pass; adding one is a copy of mssh's rule, which
   6.71's design keeps out of it, and the case needs `-k`, `-s` or `--store_config_file` right before `--config_file`.
-- Revisit when: 6.72, with the entry above (the same reading of a word).
+- Revisit when: 6.72. The plan: the engine drops `--config_file` and its file as mssh's `_config_file_given` does, before it
+  assigns roles, with a test that holds the two readings equal (a copy of one small rule); the entry above is the same
+  kind of change (the engine reads a word as mssh does) and goes in the same release.
 - Noted: 2026-12-15, found by 6.71's final review; deferred to 6.72.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs

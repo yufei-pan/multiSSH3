@@ -470,9 +470,10 @@ def hosts_word_holds_options(text):
 
 def refused_line(words, roles):
 	'''
-	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words alone, with no option
-	table: a shape that takes most of what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`,
-	`-q=x`, `ls -la`, is not read here). Before the "--", options and more in one word (options_in_one_word), a word with
+	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words (their roles come from
+	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it): a shape that takes most of
+	what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`, is not read here).
+	Before the "--", options and more in one word (options_in_one_word), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
 	runs), or a word starting with "-" and holding whitespace in another option's value place; and a hosts word holding a part
 	that starts with "-", also after the "--", where a word of no option of mssh's that comes before the hosts assign_roles names
@@ -3577,7 +3578,7 @@ class Engine(object):
 				response.ghost = self.suggest(request, deadline)
 				if response.ghost is None and self._shell_history_held_back(request):
 					# an answer with no text: zsh-autosuggestions takes it as this strategy's suggestion (the line as typed) and asks
-					# no later strategy; the ble.sh glue ends ble.sh's sources on it (since 6.70)
+					# no later strategy; the ble.sh glue ends ble.sh's sources on it (since 6.71)
 					response.ghost = Ghost('hold', '', 0.0)
 			if diag:
 				response.unicode = self.unicode
@@ -4647,7 +4648,7 @@ def _clean(text):
 def format_response(response, nul=True):
 	'''
 	The response text: MSSHC1, a D line of directives, C lines (text\\tdescription\\tgroup, then
-	\\traw when bash escaping changed the text), a G line (grey text: kind\\ttext; since 6.70 kind
+	\\traw when bash escaping changed the text), a G line (grey text: kind\\ttext; since 6.71 kind
 	hold with no text, where the shell's own history would draw a password: Engine.query), W lines
 	(warnings: start\\tend\\tkind\\tmessage) and an R line (the reason line shown under the prompt), an
 	X line for delegation, then E, and a NUL unless nul is False.
@@ -7501,7 +7502,7 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		# define ble.sh's mssh suggestion source and put it first
 		declare -F ble/complete/auto-complete/enter >/dev/null 2>&1 || return 0
 		function ble/complete/auto-complete/source:mssh {
-			# grey text for mssh lines: 0 ends ble.sh's sources (the engine answered, also with no text: since 6.70 that holds the line's
+			# grey text for mssh lines: 0 ends ble.sh's sources (the engine answered, also with no text: since 6.71 that holds the line's
 			# password lines back), 1 lets the next source try, 148 when typing interrupted the query
 			_mssh_complete_guard _mssh_complete_ble_ghost
 		}
@@ -7518,7 +7519,7 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			while IFS= read -r _mssh_complete_line; do
 				[[ $_mssh_complete_line == 'G '* ]] && { _mssh_complete_text=${_mssh_complete_line#*$'\t'}; _mssh_complete_answered=1; }
 			done < "$_mssh_complete_answer_file"
-			# a G line with no text ends ble.sh's sources for this line: its history source would draw a password (since 6.70)
+			# a G line with no text ends ble.sh's sources for this line: its history source would draw a password (since 6.71)
 			[[ -n $_mssh_complete_text ]] || return $(( ! _mssh_complete_answered ))
 			ble/complete/auto-complete/enter h 0 "$_mssh_complete_text" '' "$_ble_edit_str$_mssh_complete_text"
 		}
