@@ -2899,11 +2899,12 @@ _SUBSTITUTED = '\ue001'
 def _outer_view(line):
 	'''
 	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner, texts, where the text of a
-	substitution left open starts in view, comment, unclosed), for any line (the walk never gives up). In view every separator the
-	shell reads (; | & && ||) is a line break, and every command substitution, subshell and backtick expression is one _SUBSTITUTED
-	(the words it gives the command are not known here; inside double quotes only "$(" and a backtick open one, a "(" there is
-	literal); inner holds the text inside each of the outermost ones, commands of their own, and texts each one's own text in the
-	line. An "&" next to a "<" or ">" (2>&1, &>file) and a "|" after a ">" (>|file) are redirections, no separator.
+	substitution left open starts in view, comment, unclosed, where the first "#" starts in view), for any line (the walk never gives
+	up). In view every separator the shell reads (; | & && ||) is a line break, and every command substitution, subshell and backtick
+	expression is one _SUBSTITUTED (the words it gives the command are not known here; inside double quotes only "$(" and a backtick
+	open one, a "(" there is literal); inner holds the text inside each of the outermost ones in front of the first "#" (the later
+	ones are in comment), commands of their own, and texts each one's own text in the line. An "&" next to a "<" or ">" (2>&1,
+	&>file) and a "|" after a ">" (>|file) are redirections, no separator.
 	The walk reads no more of the shell's grammar than that: no keyword, and no comment by where its "#" stands. Where the shell may
 	read a line otherwise, signs that need no grammar say so, and _simple_commands reads the line both ways:
 	- a "#" outside a quote is a character (a comment's words are the command's, as where the shell reads none: zsh without
@@ -2913,6 +2914,8 @@ def _outer_view(line):
 	  pattern's, which may have ended a substitution early: `$(case $x in a) echo;; esac) -p x`), or a quote or a substitution left
 	  open at the line's end. A substitution left open (an entry of several lines, or a character this shell does not read so) is
 	  also kept whole: its text stays the outer command's words, uncut, from where it opened, and is in inner too.
+	_simple_commands takes the hold from every one of these readings and TAB's learning from none of the doubtful ones: an mssh that
+	starts after the first "#", and every word of a line that is unclosed, teach it nothing.
 	'''
 	view = []
 	inner = []
@@ -2920,6 +2923,7 @@ def _outer_view(line):
 	levels = []          # the closing character and the quote of each level around the one being read
 	close = quote = ''   # of the level being read: ")" or "`", and the quote open in it: ', " or $'
 	comment = ''         # the text after the first "#" outside a quote of the outer command (a comment, or where the shell reads none)
+	hashed = -1          # where that "#" starts in view (-1: none yet)
 	stray = False        # whether the outer command holds a ")" outside a quote with no level open
 	# where the outermost substitution being read starts in the line and in view, and where the text inside it starts
 	opener = mark = opened = index = 0
@@ -2934,10 +2938,12 @@ def _outer_view(line):
 				end += 1
 			if outer:
 				view.append(line[index:end])
-				if not quote and not comment:
+				if not quote and hashed < 0:
 					at = line.find('#', index, end)
 					if at >= 0:
 						comment = line[at + 1:]
+						# view holds the run now: its start is len(view) - (end - index), and the "#" is (at - index) in
+						hashed = len(''.join(view)) - end + at
 			index = end
 			continue
 		step = 1
@@ -2953,7 +2959,8 @@ def _outer_view(line):
 			close, quote = levels.pop()
 			keep = ''
 			if not levels:
-				inner.append(line[opened:index])
+				if hashed < 0:
+					inner.append(line[opened:index])
 				texts.append(line[opener:index + 1])
 		elif char == '`' or (char == '(' and not quote) or (char == '$' and line[index + 1:index + 2] == '('):
 			step = 2 if char == '$' else 1
@@ -2983,9 +2990,11 @@ def _outer_view(line):
 		# is read as commands too
 		open_at = len(''.join(view[:mark]))
 		view[mark:] = [line[opener:]]
-		inner.append(line[opened:])
+		if hashed < 0:
+			inner.append(line[opened:])
 	view = ''.join(view)
-	return view, inner, texts, len(view) if open_at is None else open_at, comment, stray or bool(levels) or bool(quote)
+	return (view, inner, texts, len(view) if open_at is None else open_at, comment, stray or bool(levels) or bool(quote),
+		len(view) if hashed < 0 else hashed)
 
 def _command_end(text):
 	'''
@@ -2996,7 +3005,7 @@ def _command_end(text):
 		return len(text)
 	# a line break is read as a space here: one in a quote ends nothing, and view keeps it as it keeps a separator. The cut alone: a
 	# line read a second way for the hold (_outer_view's unclosed) feeds no warning, which claims what mssh does
-	view, _, texts, _, _, _ = _outer_view(text.replace('\n', ' '))
+	view, _, texts = _outer_view(text.replace('\n', ' '))[:3]
 	end = view.find('\n')
 	if end < 0:
 		return len(text)
@@ -3011,12 +3020,13 @@ def _simple_commands(line, tokens):
 	are the outer mssh's, 'echo "$(mssh -p x b)"' holds an mssh inside); a word holding a separator is cut there ('a;mssh -p x b' is
 	two). An empty command is left out. Where the shell may read the line otherwise (_outer_view's signs), it is also read a second
 	way: a line the walk could not close as one command, the line's words as they are (where 6.71 gave up), and the text after a "#"
-	as a line of its own. The words read the second way, and those that hold the text of a substitution left open, are _Substituted
-	with opened set: the hold reads them, TAB learns none (_placed).
+	as a line of its own. Every word of those second readings, those of a line the walk could not close (from either reading), those
+	after an mssh that starts after the first "#", and those that hold the text of a substitution left open, are _Substituted with
+	opened set: the hold reads them, TAB learns none (_placed).
 	'''
 	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
 		return [tokens]
-	view, inner, _, open_at, comment, unclosed = _outer_view(line)
+	view, inner, _, open_at, comment, unclosed, hashed = _outer_view(line)
 	commands = [[]]
 	end = 0
 	for token in (tokens if view == line else lex(view)):
@@ -3026,8 +3036,16 @@ def _simple_commands(line, tokens):
 		if _SUBSTITUTED in token.raw or end > open_at:
 			token = _substituted(token, end > open_at)
 		commands[-1].append(token)
+	if hashed < len(view):
+		# an mssh that starts after the first "#" is one the shell runs nowhere: its words are read for the hold, and TAB learns none
+		for command in commands:
+			start = _mssh_start(command)
+			if start is not None and command[start].start >= hashed:
+				command[start + 1:] = [_substituted(token, True) for token in command[start + 1:]]
 	for text in inner:
 		commands.extend(_simple_commands(text, lex(text)))
+	if unclosed:
+		commands = [[_substituted(token, True) for token in command] for command in commands]
 	second = [tokens] if unclosed else []
 	if comment and _names_mssh(comment):
 		second.extend(_simple_commands(comment, lex(comment)))
@@ -3038,8 +3056,9 @@ class _Substituted(Token):
 	'''
 	A word holding a substitution, closed or left open at the line's end, or a word of a line read a second way (_simple_commands):
 	text reads "$" for each closed substitution (what the shell puts there is not known, so TAB learns nothing of such a word:
-	_collect); opened whether the word holds the text of one left open (the words of that text, and the one it starts in) or is a word
-	read the second way: none TAB learns (_placed).
+	_collect); opened whether the word holds the text of one left open (the words of that text, and the one it starts in), is a word
+	read the second way, is one of a line the walk cannot close, or is one of an mssh that starts after the first "#": none TAB
+	learns (_placed).
 	'''
 	__slots__ = ('opened',)
 
@@ -3058,8 +3077,10 @@ def mssh_runs(line, tokens):
 	uptime`) stay the outer mssh's. Every line is read so: a "#" is a character, and a comment's words are the command's
 	(`mssh web1 uptime # -p hunter2` gives a password, as where the shell reads no comment). Where the shell may read the line
 	otherwise it is read a second way too (_simple_commands): an mssh in a comment is one of its own (`mssh web1 -- uptime # mssh -p
-	hunter2 web2`), and a line the walk could not close is one command (`mssh web1 $(case $x in a) echo;; esac) -p hunter2 uptime`). A
-	line with none: [] (a line that names no mssh is not walked: _names_mssh).
+	hunter2 web2`), and a line the walk could not close is one command (`mssh web1 $(case $x in a) echo;; esac) -p hunter2 uptime`).
+	The words of every run of a line the walk could not close, and of one that starts after the first "#" (`mssh web1 uptime # &&
+	mssh web2 df`), are read for the hold only: TAB learns none (_Substituted.opened). A line with none: [] (a line that names no
+	mssh is not walked: _names_mssh).
 	'''
 	runs = []
 	if _names_mssh(line):
@@ -3084,10 +3105,11 @@ def _names_mssh(line):
 
 def _placed(words):
 	'''
-	How many of an mssh's words TAB learns from: those before the first one holding an operator the shell reads itself (a
-	redirection, `uptime > out.txt`, `2>&1`; a "#" that may start a comment; a ")" with no "("), as the shell takes that word and
-	may take the next, or the text of a substitution left open at the line's end (_Substituted.opened, also inside double quotes:
-	`"echo $(mssh -p hunter2 web2 hostname`; every word of a line read a second way: `# mssh web2 df`), and what comes after is not
+	How many of an mssh's words TAB learns from: those before the first one that holds an operator the shell reads itself (a
+	redirection, `uptime > out.txt`, `2>&1`; a "#" that may start a comment; a parenthesis or a backtick), as the shell takes that
+	word and may take the next, or that is opened (_Substituted.opened): a word of the text of a substitution left open at the
+	line's end (also inside double quotes: `"echo $(mssh -p hunter2 web2 hostname`), of a line read a second way (`# mssh web2 df`),
+	of a line the walk cannot close, or of an mssh that starts after the first "#" (_simple_commands). What comes after is not
 	placed among mssh's words here. The hold reads them all (mssh_runs).
 	'''
 	for index, token in enumerate(words):
