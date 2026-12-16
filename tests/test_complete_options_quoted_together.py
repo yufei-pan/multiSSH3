@@ -504,6 +504,45 @@ def test_a_password_in_a_line_with_a_substitution_or_a_redirection_is_not_offere
 	assert not [text for text in tab_values('mssh web67 ', lines) if 'echo' in text or '$(' in text or '(mssh' in text]
 
 
+def test_tab_offers_no_password_from_a_line_the_splitter_could_not_close_before():
+	# each mssh of such a line on its own words (0.36 judged it as one command, the second mssh's -p a command word after the first
+	# one's "--"); a comment's words teach nothing (_placed): web40 is no host
+	lines = ["mssh web31 -- ls && mssh -p hunter2 web32 uptime # don't", 'mssh web33 -- ls && mssh -p hunter2 web34 uptime # :)',
+		'mssh web35 -- true; case $x in a) mssh -p hunter2 web36 uptime;; esac', "mssh web37 $(x)'a\\' -p hunter2 web38 uptime",
+		'mssh web39 uptime # -p hunter2 web40']
+	for before in ('mssh ', 'mssh -u ', 'mssh -p ', 'mssh web31 ', 'mssh web31 -- ls ', 'mssh web32 ', 'mssh web39 ', 'mssh web39 uptime '):
+		offered = tab_values(before, lines)
+		assert not [text for text in offered if S in text or '#' in text or 'dont' in text], (before, offered)
+	hosts = set(tab_values('mssh ', lines))
+	assert {'web31', 'web32', 'web33', 'web34', 'web35', 'web36', 'web37', 'web39'} <= hosts and 'web40' not in hosts, hosts
+
+
+# what TAB learns from a shell-history line, and whether the grey text holds it back (0.37): each mssh's words up to the first one
+# holding an operator the shell reads itself (0.36 learned the words after a redirection or a comment too: 'uptime > out.txt' as the
+# command, hunter2 as the host of the second line), a word holding a substitution as the line has it (0.36 learned "$" there, 0.35 the
+# text), but in a line held back, where the substitution may hold an inner mssh's password
+LEARNED = [
+	('mssh web1 uptime > out.txt', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -p 2>/dev/null hunter2 web1 uptime', True, ['m:plain']),
+	('mssh web1 uptime 2>&1 | tail -3', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 uptime # nightly check', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -hf <(gen-hosts) uptime', False, ['m:plain', 'o:--history_file']),
+	('mssh web1 "echo $(date)"', False, ['c:echo $(date)', 'h:web1', 'm:plain', 'p:echo', 's:echo $(date)', 't:web1']),
+	('mssh web1 ls *(.)', False, ['c:ls *(.)', 'h:web1', 'm:plain', 'p:ls', 's:ls *(.)', 't:web1']),
+	('mssh web1 echo `date` now', False, ['c:echo `date` now', 'h:web1', 'm:plain', 'p:echo', 's:echo `date`', 't:web1']),
+	('mssh -u $(whoami) web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=$(whoami)']),
+	('mssh web1 -- ls $(mssh -q web2 hostname)', False, ['c:hostname', 'c:ls $(mssh -q web2 hostname)', 'h:web1', 'h:web2', 'm:plain',
+		'o:--no_watch', 'p:hostname', 'p:ls', 's:ls $(mssh', 't:web1', 't:web2']),
+	('mssh web1 -- ls $(mssh -p hunter2 web2 uptime)', True, ['c:ls $', 'c:uptime', 'h:web1', 'h:web2', 'm:plain', 'p:ls', 'p:uptime', 's:ls $',
+		't:web1', 't:web2']),
+]
+
+
+@pytest.mark.parametrize('line, held, features', LEARNED, ids=[line for line, _, _ in LEARNED])
+def test_tab_learns_an_mssh_s_words_up_to_the_shell_s_operator_each_as_the_line_has_it(line, held, features):
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == (features, held)
+
+
 def test_the_hold_takes_each_line_as_the_request_s_learning_read_it():
 	# each history line is read once a request (0.37): the hold answers from what shell_history_knowledge read, the same answer a read of
 	# its own gives, at every typed start of the line

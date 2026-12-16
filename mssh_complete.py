@@ -814,37 +814,44 @@ def _attached(text, option):
 		return text[2:]
 	return None
 
-def _collect(words, roles, skip=()):
-	'''The options (with values), hosts and command words of a line, leaving out the words in skip.'''
+def _collect(words, roles, skip=(), typed=False):
+	'''
+	The options (with values), hosts and command words of a line, leaving out the words in skip; typed: a word holding a
+	substitution as the line has it (_Substituted), not as "$".
+	'''
 	options = []
 	hosts = ''
 	commands = []
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
 		if index in skip:
 			continue
+		text = getattr(token, 'typed', token.text) if typed else token.text
 		if role == ROLE_OPTION and option is not None:
-			options.append([option, _attached(token.text, option)])
+			options.append([option, _attached(text, option)])
 		elif role == ROLE_VALUE:
 			if options and options[-1][0] is option and options[-1][1] is None:
-				options[-1][1] = token.text
+				options[-1][1] = text
 			else:
-				options.append([option, token.text])
+				options.append([option, text])
 		elif role == ROLE_HOSTS:
-			hosts = token.text
+			hosts = text
 		elif role == ROLE_COMMAND:
-			commands.append((token.text, token.quoted))
+			commands.append((text, token.quoted))
 	return [(option, value) for option, value in options], hosts, commands
 
-def line_features(words, spec, roles=None):
+def line_features(words, spec, roles=None, typed=False):
 	'''
 	Features of a complete mssh command line (program name excluded), as the shell's history holds it: none from a line mssh may
-	have refused (refused_line), which the shell keeps though mssh never ran or recorded it. roles: assign_roles(words), where the
-	caller has them.
+	have refused (refused_line), which the shell keeps though mssh never ran or recorded it; from the others, the words before the
+	first one holding an operator the shell reads itself (_placed: `uptime` of `mssh web1 uptime > out.txt`). roles:
+	assign_roles(words), where the caller has them; typed: a word holding a substitution as the line has it, not as "$"
+	(_Substituted).
 	'''
 	roles = assign_roles(words, spec) if roles is None else roles
 	if refused_line(words, roles):
 		return []
-	options, hosts, commands = _collect(words, roles)
+	placed = _placed(words)
+	options, hosts, commands = _collect(words[:placed], roles[:placed], typed=typed)
 	return make_features(options, hosts, _join_commands(commands))
 
 SLOT_OPTION = 'option'
@@ -2937,6 +2944,7 @@ def _simple_commands(line, tokens):
 	if _SEPARATOR_CHARS.isdisjoint(line):
 		return [tokens]
 	view, inner, texts = _outer_view(line)
+	texts = iter(texts)
 	commands = [[]]
 	end = 0
 	for token in (tokens if view == line else lex(view)):
@@ -2944,11 +2952,22 @@ def _simple_commands(line, tokens):
 			commands.append([])
 		end = token.start + len(token.raw)
 		if _SUBSTITUTED in token.raw:
-			token = Token(token.text.replace(_SUBSTITUTED, '$'), token.raw.replace(_SUBSTITUTED, '\\$'), token.quoted, token.open_quote, token.start)
+			token = _substituted(token, texts)
 		commands[-1].append(token)
 	for text in inner:
 		commands.extend(_simple_commands(text, lex(text)))
 	return [command for command in commands if command]
+
+class _Substituted(Token):
+	'''A word holding a substitution: text reads "$" for each (what it gives is not known), typed the line's own text there.'''
+	__slots__ = ('typed',)
+
+def _substituted(token, texts):
+	'''The word of _outer_view's view as _Substituted: texts gives each substitution's own text in the line, in order.'''
+	parts = token.text.split(_SUBSTITUTED)
+	word = _Substituted('$'.join(parts), token.raw.replace(_SUBSTITUTED, '\\$'), token.quoted, token.open_quote, token.start)
+	word.typed = parts[0] + ''.join(next(texts, '$') + part for part in parts[1:])
+	return word
 
 def mssh_runs(line, tokens):
 	'''
@@ -2979,6 +2998,17 @@ def _names_mssh(line):
 		return False
 	line = line.replace('\\', '').replace("'", '').replace('"', '')
 	return any(name in line for name in MSSH_NAMES)
+
+def _placed(words):
+	'''
+	How many of an mssh's words TAB learns from: those before the first one holding an operator the shell reads itself (a
+	redirection, `uptime > out.txt`, `2>&1`; a "#" that may start a comment; a ")" with no "("), as the shell takes that word and
+	may take the next, and what comes after is not placed among mssh's words here. The hold reads them all (mssh_runs).
+	'''
+	for index, token in enumerate(words):
+		if _shell_operator(token.raw) >= 0:
+			return index
+	return len(words)
 
 # words the shell may expand into other words: what mssh gets from them is not known here
 _EXPANDED = frozenset('$`*?[{~')
@@ -3495,14 +3525,17 @@ def read_history_line(line, tokens, spec):
 	One line of the shell's history (lex(line) is tokens), read once for both its readers: (the features TAB and the grey text learn
 	from it, whether the grey text holds it back). Each mssh of the line is judged on its own words (mssh_runs): the line is held
 	back where one of them may have been refused by mssh (refused_line, by its words' shape alone: it teaches nothing) or gives a
-	password (_gives_password: its other words are learned, the password never). A line running no mssh is a local command.
+	password (_gives_password: its other words are learned, the password never). TAB learns each mssh's words up to the first one
+	holding an operator the shell reads itself (line_features), a word holding a substitution as the line has it (`echo $(date)`),
+	but in a line held back, where the substitution's text may hold an inner mssh's password (`ls $(mssh -p hunter2 web2 uptime)`):
+	there as "$". A line running no mssh is a local command.
 	'''
 	runs = mssh_runs(line, tokens)
 	if not runs:
 		return command_features(line, tokens), False
 	read = [(words, assign_roles(words, spec)) for words in runs]
 	held = any(refused_line(words, roles) or _gives_password(words, roles, spec) for words, roles in read)
-	return sorted({feature for words, roles in read for feature in line_features(words, spec, roles)}), held
+	return sorted({feature for words, roles in read for feature in line_features(words, spec, roles, not held)}), held
 
 def _gives_password(words, roles, spec):
 	'''
