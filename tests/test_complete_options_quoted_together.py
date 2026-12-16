@@ -355,6 +355,13 @@ GREY = [
 	('mssh -- ', ['mssh -- -x,web1 uptime'], HOLD),
 	('mssh ', ['mssh web1,web2 uptime', "mssh 'user@web1;web2' uptime", 'mssh node[01-03],web2 uptime', 'mssh web1,- uptime',
 		'mssh -- -x uptime'], []),
+	# a password option's whole name glued to text in a word holding whitespace: mssh stops at it before the "--" in any place (6.72),
+	# so the line is held back; after the "--" it is the remote command's word, run as before
+	('mssh web1 ', ["mssh web1 uptime '--passwordhunter2 more'"], HOLD),
+	('mssh web1 uptime ', ["mssh web1 uptime '--passwordhunter2 more'"], HOLD),
+	('mssh web1 ls ', ["mssh web1 ls '--password-file=x more'"], HOLD),
+	('mssh -u ', ["mssh -u '--passwordhunter2 more' web1 uptime"], HOLD),
+	('mssh -u root ', ["mssh -u root '--passwordhunter2 more' web1 uptime"], HOLD),
 	# a lone "-" first after whitespace in front, then a dash part, among the command's words too (the first build drew it)
 	('mssh web1 ', ["mssh web1 uptime ' - -p hunter2'"], HOLD),
 	('mssh -u ', ["mssh -u ' - -p hunter2' web1 uptime"], HOLD),
@@ -560,6 +567,18 @@ LEARNED = [
 		'o:--no_watch', 'p:hostname', 'p:ls', 's:ls $(mssh', 't:web1', 't:web2']),
 	('mssh web1 -- ls $(mssh -p hunter2 web2 uptime)', True, ['c:ls $', 'c:uptime', 'h:web1', 'h:web2', 'm:plain', 'p:ls', 'p:uptime', 's:ls $',
 		't:web1', 't:web2']),
+	# a password option's whole name glued to text in a word holding whitespace: mssh stops at it before the "--", in any place, so the line
+	# is held back and teaches nothing (an -ea's value is ssh's, a word after the "--" the command's: run, as before)
+	("mssh web1 uptime '--passwordhunter2 more'", True, []),
+	("mssh web1 ls '--password-file=x more'", True, []),
+	("mssh -u '--passwordhunter2 more' web1 uptime", True, []),
+	("mssh -p '--passwordhunter2 more' web1 uptime", True, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	("mssh -ea '--passwordhunter2 more' web1 uptime", False, ['c:uptime', 'h:web1', 'm:plain', 'o:--extraargs', 'p:uptime', 't:web1',
+		'v:extraargs=--passwordhunter2 more']),
+	("mssh web1 -- uptime '--passwordhunter2 more'", False, ['c:--passwordhunter2 more', 'c:uptime', 'h:web1', 'm:plain', 'p:--passwordhunter2',
+		'p:uptime', 's:--passwordhunter2 more', 't:web1']),
+	('mssh web1 --passwordhunter2 uptime', False, ['c:--passwordhunter2 uptime', 'h:web1', 'm:plain', 'p:--passwordhunter2',
+		's:--passwordhunter2 uptime', 't:web1']),
 ]
 
 
@@ -774,13 +793,14 @@ SHELL_HISTORY = [
 ]
 # a word mssh stops at for any other reason, wherever it stands (but for web19's ' --password=hunter2', a one-part command word that
 # mssh runs; the engine's shape holds it): another option's value ('--pass hunter2' holds no later dash word),
-# a flag given a value, short flags up to an unknown letter, whitespace in front, a hosts word holding a dash part
+# a flag given a value, short flags up to an unknown letter, whitespace in front, a hosts word holding a dash part, a password option's whole
+# name glued to text in a word holding whitespace (web25, since 6.72)
 SHELL_HISTORY_MORE = [
 	"mssh -u '--pass hunter2' web6 uptime", "mssh -k '--password hunter2' web7 uptime", "mssh -t '--ipmi_pass hunter2' web8 uptime",
 	"mssh -X '--pass hunter2' web9 uptime", "mssh -u ' -p hunter2' web10 uptime", "mssh '-q=x -p hunter2' web11 uptime",
 	"mssh '-ql -p hunter2' web12 uptime", "mssh ' -uroot -phunter2' web13 uptime", "mssh '-u= -p hunter2' web14 uptime",
 	"mssh -p '-u hunter2 -q' web15 uptime", "mssh '-q --' -p hunter2 web16 uptime", "mssh 'web17 -p hunter2' uptime",
-	"mssh '--us root -p hunter2' web18 uptime", "mssh web19 uptime ' --password=hunter2'",
+	"mssh '--us root -p hunter2' web18 uptime", "mssh web19 uptime ' --password=hunter2'", "mssh web25 uptime '--passwordhunter2 more'",
 ]
 
 
@@ -801,7 +821,7 @@ def test_tab_offers_nothing_from_a_shell_history_line_mssh_refuses():
 	hosts = tab_values('mssh ', SHELL_HISTORY + SHELL_HISTORY_MORE)
 	assert {'web4', 'web15'} <= set(hosts)
 	refused = {'web1', 'web2', 'web3', 'web5', 'web6', 'web7', 'web8', 'web9', 'web10', 'web11', 'web12', 'web13', 'web14', 'web16', 'web17', 'web18',
-		'web19'}
+		'web19', 'web25'}
 	assert not refused & set(hosts)
 	# every host of the two lists is one of those or offered (a line added to a list is judged, not left out of this check)
 	hosted = {word for line in SHELL_HISTORY + SHELL_HISTORY_MORE for word in line.replace("'", ' ').split() if word.startswith('web')
@@ -855,7 +875,7 @@ def test_which_shell_history_lines_are_refused():
 	def refused(line):
 		# the words after the program's name
 		words = mc.lex(line[len('mssh '):] if line.startswith('mssh ') else line)
-		return mc.refused_line(words, mc.assign_roles(words, SPEC))
+		return mc.refused_line(words, mc.assign_roles(words, SPEC), SPEC)
 	assert all(refused(line) for line in SHELL_HISTORY[:3] + SHELL_HISTORY[4:])
 	assert all(refused(line) for line in SHELL_HISTORY_MORE if 'web15' not in line)
 	# not refused: an ordinary line, -ea's and -ia's value (ssh's and ipmitool's), a password's own value (never learned, and held

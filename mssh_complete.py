@@ -471,16 +471,19 @@ def hosts_word_holds_options(text):
 	parts = split_hosts(text)
 	return parts != [text] and any(_dash_led(part) for part in parts)
 
-def refused_line(words, roles):
+def refused_line(words, roles, spec):
 	'''
 	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words (their roles come from
-	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it): a shape that takes most of
+	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it but for the password
+	options' names: spec): a shape that takes most of
 	what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`, is not read here,
 	but for the hosts word; nor one mssh stops at by its letters alone, options quoted together whose only later dash part is a lone
 	"-": `'-p -'`, `'-u - hunter2'`).
 	Before the "--", options and more in one word (options_in_one_word), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
-	runs), or a word starting with "-" and holding whitespace in another option's value place; and a hosts word holding a part
+	runs), a word starting with "-" and holding whitespace in another option's value place, and, in any role, a word holding
+	whitespace that goes on after a password option's whole name with no "=" ('--passwordhunter2 more': _glued_password_name); and
+	a hosts word holding a part
 	that starts with "-", split as mssh splits hosts (hosts_word_holds_options: 'web1,-phunter2' too), also after the "--", where a
 	word holding whitespace of no option of mssh's that comes before the hosts assign_roles names counts as one ('- -x', '-l my x':
 	mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
@@ -499,6 +502,9 @@ def refused_line(words, roles):
 			return True
 		if text.split() == [text] or (option is not None and (option.dest in PASSED_ON_DESTS or (role == ROLE_VALUE and option.dest in PASSWORD_DESTS))):
 			continue
+		if not after and _glued_password_name(text, spec):
+			# mssh stops at it on every Python (since 6.72), wherever it stands before the "--": the text may be a password
+			return True
 		if role == ROLE_HOSTS or (role == ROLE_COMMAND and not hosts):
 			if hosts_word_holds_options(text) or dash_after_whitespace(text):
 				return True
@@ -869,7 +875,7 @@ def line_features(words, spec, roles=None, typed=False):
 	(_Substituted).
 	'''
 	roles = assign_roles(words, spec) if roles is None else roles
-	if refused_line(words, roles):
+	if refused_line(words, roles, spec):
 		return []
 	return _placed_features(words, roles, typed)
 
@@ -3580,7 +3586,7 @@ def read_history_line(line, tokens, spec):
 	read, held = [], False
 	for words in runs:
 		roles = assign_roles(words, spec)
-		refused = refused_line(words, roles)
+		refused = refused_line(words, roles, spec)
 		held = held or refused or _gives_password(words, roles, spec)
 		if not refused:
 			read.append((words, roles))
