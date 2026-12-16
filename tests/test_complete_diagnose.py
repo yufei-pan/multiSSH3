@@ -952,7 +952,7 @@ ONE_WORD = "options and more in one word: mssh's options and their values go one
 def test_a_config_file_given_twice_never_shows_a_value_holding_a_password(engine, line, message):
 	# 6.68 said "--config_file given twice: mssh uses --pass hunter2" under the prompt. A value that is options and more in one word
 	# by its shape ('-u root -phunter2') is marked as that alone, naming nothing (since 0.36; 0.35 counted it as the later value).
-	# Each row's own text (the first build allowed either on every row)
+	# Each row names its own text
 	found = warnings(engine, line, probe=False)[0]
 	assert [text for _, _, text in found] == [message], found
 	assert not [text for _, _, text in found if 'hunter2' in text or 'SECRET' in text]

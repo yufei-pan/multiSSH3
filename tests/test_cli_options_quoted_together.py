@@ -17,9 +17,11 @@ and runs as typed among the command's words (the user's answer to U464 of 2026-1
 word holding whitespace and a part that starts with "-" stops mssh. Both errors name nothing typed. One one-dash option and its
 value in one word is NAME=VALUE ('-p hunter2' sends the password 'hunter2', '-k /my keys/id' the key '/my keys/id'), and a value
 written after "=" or given as the next word is taken whole (docs/limitations.md, "A password written into another option's value is
-shown and recorded"). The first fix round of 6.71 adds the rows marked K1 to K5: a word with more parts after the "--", a password
-glued to -p that reads as another option, the value place of an option, an option and whitespace only, and another program's option
-that starts with --password.
+shown and recorded"). The first fix round of 6.71 adds the rows marked K1 to K6: a word with more parts after the "--", a password
+glued to -p that reads as another option, the value place of an option, an option and whitespace only, another program's option
+that starts with --password, and a lone "-" first. The second round changes two of them: a lone "-" with more parts after it stops
+whatever those parts are (F4; K6 stopped only at a later dash part of two characters or more), and a word that goes on after a
+password option's whole name is named by that name alone, whatever follows (F3; K5 left a "-" after the name to the word's own name).
 
 The rows are the design checks dc670's (2026-12-14) and dc671's (2026-12-15), each run against 127.0.0.1 with a stand-in ssh and
 sshpass that record what reached them in a file: the password (SSHPASS), the -i/-o words and the whole remote command. "Shown" counts
@@ -292,9 +294,18 @@ ROWS = [
 	([H, 'uptime', ' - -p hunter2'], refused('whitespace')),
 	(['-k', ' - -p hunter2', H, 'uptime'], refused('whitespace')),
 	(['--', H, 'uptime', ' - -p hunter2'], refused('whitespace')),
-	# ... and a lone "-" with a lone "-" or a plain word after it is a word as before
-	([H, 'ls', ' - x'], runs('---', ran(H, ('ls',)), ran(H, (' - x',)))),
+	# ... and a lone "-" with more parts after it, whatever they are, stops as well (the first fix round let ' - x' run as a command of
+	# its own, as 6.69 ran it; F4), also as the hosts, an option's value and after the "--"; one part, ' -', is a word as before
+	([H, 'ls', ' - x'], refused('whitespace')),
+	([H, 'ls', ' - -'], refused('whitespace')),
+	([H, 'ls', '\t- x y'], refused('whitespace')),
+	([H, '--', 'ls', ' - x'], refused('whitespace')),
+	([' - x', 'uptime'], refused('whitespace')),
+	(['--', ' - x', 'uptime'], refused('whitespace')),
+	(['-k', ' - x', H, 'uptime'], refused('whitespace')),
 	([H, 'cat', ' -'], runs('---', ran(H, ('cat  -',)))),
+	([H, '--', 'cat', ' -'], runs('---', ran(H, ('cat  -',)))),
+	([H, 'cat', ' - '], runs('---', ran(H, ('cat  - ',)))),
 	# ... but not -X's value, which names hosts to skip (docs/limitations.md, "A password written into another option's value ...")
 	(['-X', 'web3.invalid -p hunter2', H, 'uptime'], runs('YYY', ran(H), code=3, errors=["Error: '-p' is not a valid hostname or IP address!",
 		"Error: 'hunter2' is not a valid hostname or IP address!", "Error: 'web3.invalid' is not a valid hostname or IP address!"])),
@@ -331,14 +342,21 @@ ROWS = [
 		else runs('YYY', ran(H, ('--password' + S + ' uptime',)))),
 	([H, '--ipmi_password' + S, 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)
 		else runs('YYY', ran(H, ('--ipmi_password' + S + ' uptime',)))),
-	# ... but not another program's option that starts with the name ("-" after it): named whole up to its "=", as 6.69 named it (the
-	# first build said "unrecognized arguments: --password" for rsync's --password-file=x and docker's --password-stdin; K5)
-	([H, 'rsync', '--password-file=x', 'a', 'b'], stops('--password-file=', '') if sys.version_info >= (3, 7)
+	# ... whatever follows the name, a "-" too: '--password-hunter2' may be a password that starts with "-", and nothing in the word tells
+	# it from another program's option (rsync's --password-file=x, docker's --password-stdin), so each is named by the option alone
+	# (6.69 and 6.70 named such a word whole, the password with it; the first fix round named it whole up to its "=": F3). After
+	# the "--" they are the remote command's words
+	([H, '--password-' + S, 'uptime'], stops('--password', '') if sys.version_info >= (3, 7)
+		else runs('YYY', ran(H, ('--password-' + S + ' uptime',)))),
+	([H, '--ipmi_password-' + S, 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)
+		else runs('YYY', ran(H, ('--ipmi_password-' + S + ' uptime',)))),
+	([H, 'rsync', '--password-file=x', 'a', 'b'], stops('--password', '') if sys.version_info >= (3, 7)
 		else runs('---', ran(H, ('rsync --password-file=x a b',)))),
-	([H, 'docker', 'login', '--password-stdin'], stops('--password-stdin', '') if sys.version_info >= (3, 7)
+	([H, 'docker', 'login', '--password-stdin'], stops('--password', '') if sys.version_info >= (3, 7)
 		else runs('---', ran(H, ('docker login --password-stdin',)))),
-	([H, '--ipmi_password-file=x', 'uptime'], stops('--ipmi_password-file=', '') if sys.version_info >= (3, 7)
+	([H, '--ipmi_password-file=x', 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)
 		else runs('---', ran(H, ('--ipmi_password-file=x uptime',)))),
+	([H, '--', 'rsync', '--password-file=x'], runs('---', ran(H, ('rsync --password-file=x',)))),
 ]
 
 
@@ -389,10 +407,15 @@ def observe(words, tmp_path):
 	hint = HINTS.get(lines[at[0] + 1], lines[at[0] + 1]) if at and at[0] + 1 < len(lines) else ''
 	history = tmp_path / '.mssh_history'
 	recorded = history.read_text() if history.exists() else ''
-	# mssh's own output only: the stand-ins print nothing
-	shown = ''.join('Y' if found else '-' for found in (S in '\n'.join(other) or S in result.stdout, S in '\n'.join(echo), S in recorded))
+	commands = _commands(tmp_path)
+	# mssh's own output only: the stand-ins print nothing. The passwords are S and each one a run of sshpass got ('re 10.1.', '-dt 5':
+	# a row with such a password fails when mssh shows or records it, not only when it shows S)
+	passwords = {S} | {run[0] for run in commands if run[0]}
+	def has(text):
+		return any(password in text for password in passwords)
+	shown = ''.join('Y' if found else '-' for found in (has('\n'.join(other)) or has(result.stdout), has('\n'.join(echo)), has(recorded)))
 	errors = tuple(sorted(line for line in lines if line.startswith('Error: ')))
-	return (result.returncode, error, hint, shown, _commands(tmp_path), errors), result
+	return (result.returncode, error, hint, shown, commands, errors), result
 
 
 @pytest.mark.parametrize('words, outcome', ROWS, ids=[repr(words) for words, _ in ROWS])

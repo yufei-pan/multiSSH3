@@ -161,8 +161,8 @@ def test_the_word_after_a_password_option_is_the_password(line, value):
 	(['-qk', 'id'], 'identity_file', 'id'),
 ])
 def test_a_cluster_of_short_options_takes_its_last_value_as_the_next_word(flags, dest, value):
-	# '-qu root' is -q, then -u with the value 'root' (mssh's _read_word): the first build took 'root' for the hosts, and the hosts word
-	# for a command word, so a hosts word holding a dash part after it was not refused
+	# '-qu root' is -q, then -u with the value 'root' (mssh's _read_word): assign_roles gives 'root' the value role, so the next word is
+	# the hosts, and a hosts word holding a dash part is refused as one
 	line = ' '.join(flags) + ' "web1 -p hunter2" uptime'
 	tokens = mc.lex(line)
 	roles = mc.assign_roles(tokens, SPEC)

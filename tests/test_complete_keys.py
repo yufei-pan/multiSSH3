@@ -1137,9 +1137,9 @@ def test_blesh_grey_text_goes_on_with_a_limit_that_is_no_number_of_milliseconds(
 			assert 'nvidia-smi' in shown, shown
 			assert printed(session, RIGHT) == 'mssh gpu[01-16] "nvidia-smi"'
 		else:
-			session.wait_idle()
+			assert session.wait_idle(), 'the shell did not settle after the line was typed'
 			session.send('u')
-			session.wait_idle()
+			assert session.wait_idle(), 'the shell did not settle after the key'
 		output = session.output.decode('utf-8', 'replace')
 		assert 'syntax error' not in output and 'value too great' not in output and 'error token' not in output, output
 	finally:
@@ -1452,6 +1452,27 @@ def test_zsh_autosuggestions_draws_no_shell_history_line_that_gives_a_password(h
 	# (6.69 answered nothing, and that strategy drew '-p hunter2 web2 date' after 'mssh -u admin ')
 	env, home = home
 	session = zsh_with(env, home, zas=True, shell_history=PASSWORD_SHELL_HISTORY + "mssh --config_file='--pass hunter2' web1 uptime\n")
+	try:
+		session.send(typed)
+		assert session.wait_idle(), 'the shell did not settle after the line was typed'
+		assert printed(session, RIGHT) == typed
+	finally:
+		session.close()
+
+
+# mssh lines of the shell's history whose password stands after a command substitution, a backtick expression, a redirection, or inside
+# a substitution: each mssh of a line is judged on its own words (mssh_runs), the outer one's words after the close included
+NESTED_SHELL_HISTORY = ('mssh $(cat hosts) -p hunter2 web20 uptime\nmssh -u $(whoami) -p hunter2 web21 uptime\nmssh `cat hosts` -p hunter2 web22 uptime\n'
+	'mssh web23 uptime 2>&1 -p hunter2\nmssh &>/dev/null -p hunter2 web24 uptime\nmssh web25 -- ls $(mssh -p hunter2 web26 uptime)\n')
+
+
+@pytest.mark.parametrize('typed', ['mssh $(cat hosts) ', 'mssh -u $(whoami) ', 'mssh `cat hosts` ', 'mssh web23 uptime 2', 'mssh &>/dev/null ',
+	'mssh web25 -- ls $(mssh '])
+def test_zsh_autosuggestions_draws_no_password_after_a_substitution_or_a_redirection(home, typed):
+	# fix round 2 (F1): the splitter of a history line cut at the "(", ")", backtick and "&" inside a word, so the words after a command
+	# substitution or a "2>&1" belonged to no mssh, and zsh-autosuggestions drew the line, the password with it (measured in zsh 5.9)
+	env, home = home
+	session = zsh_with(env, home, zas=True, shell_history=SHELL_HISTORY + NESTED_SHELL_HISTORY)
 	try:
 		session.send(typed)
 		assert session.wait_idle(), 'the shell did not settle after the line was typed'
@@ -1980,15 +2001,16 @@ ASYNCHRONOUS = 'ZSH_AUTOSUGGEST_USE_ASYNC=1; MSSH_COMPLETE_TIMEOUT=0.05'
 
 
 # (mode, the limit it names, the longest wait that is still it). The synchronous mode waits its own 80 ms and ignores
-# MSSH_COMPLETE_TIMEOUT (default 0.3 s: a glue that waited that long fails the 0.25 s bound); the asynchronous row names 50 ms, which
-# neither the synchronous mode's 80 ms nor the default 0.3 s passes (the bound 0.075 s: the wait measured at that limit is 50.4 ms,
-# 20 runs, which leaves 25 ms for a busy host)
-@pytest.mark.parametrize('mode, limit, longest', [(SYNCHRONOUS, 0.08, 0.25), (ASYNCHRONOUS, 0.05, 0.075)],
+# MSSH_COMPLETE_TIMEOUT (default 0.3 s); the asynchronous row names 50 ms, which neither the synchronous mode's 80 ms nor the default
+# 0.3 s passes. Each bound is the limit and 25 ms (0.105 s, 0.075 s): the wait of 20 runs of zsh 5.9 measured 80.4 to 80.5 ms and 50.3
+# to 50.5 ms on an idle host, and 80.5 to 81.8 ms and 50.4 to 50.6 ms under a load average of 77 on 32 CPUs, so the bound is about 14
+# times the longest overshoot seen, and a wait of 0.2 s (a limit set by a mistake) or the 0.3 s default fails it
+@pytest.mark.parametrize('mode, limit, longest', [(SYNCHRONOUS, 0.08, 0.105), (ASYNCHRONOUS, 0.05, 0.075)],
 	ids=['synchronous', 'MSSH_COMPLETE_TIMEOUT=0.05'])
 def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, longest):
 	# the time left was cut to whole hundredths before zselect: a limit of 0.05 waited 40 ms, and the synchronous mode's 50 ms
 	# (zsh-autosuggestions waits for the strategy while the operator types) 40 ms too, where an engine with bytecode answered in 15 to
-	# 67 ms on a fast CPU at 10,000 hosts (82 to 92 ms with no bytecode); 6.71 rounds it up and gives that mode 80 ms. An engine that never
+	# 67 ms on a fast CPU (82 to 92 ms with no bytecode; the glue's comment says what the range measures); 6.71 rounds it up and gives that mode 80 ms. An engine that never
 	# answers in time: the strategy waits the limit, no
 	# less, and draws nothing
 	zsh = require_shell('zsh')
@@ -1999,15 +2021,15 @@ def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, longest):
 		stderr=subprocess.PIPE, timeout=60)
 	found = re.search(r'@@WAITED\[([0-9.]+)\]@@GOT\[(.*)\]@@', result.stdout.decode())
 	assert found, (result.stdout, result.stderr)
-	# no less than the limit (the glue rounds the time left up; 2 ms for the two clock reads around the wait), and no more than longest (a
-	# busy machine only makes it longer)
-	assert limit - 0.002 <= float(found.group(1)) < longest, found.group(1)
+	# no less than the limit (the glue rounds the time left up before zselect, and the two clock reads bracket the wait, which they can
+	# only lengthen; the shortest measured was 80.4 and 50.3 ms), and no more than longest (a busy machine only makes it longer)
+	assert limit <= float(found.group(1)) < longest, found.group(1)
 	assert found.group(2) == ''
 
 
 def test_zsh_synchronous_grey_text_arrives_from_an_engine_answering_in_50_ms(tmp_path):
 	# zsh-autosuggestions' synchronous mode (its default before zsh 5.0.8, so on EL7's zsh 5.0.2): an engine answering in 50 ms, as one
-	# with bytecode does at a large scale (15 to 67 ms measured), drew nothing before 6.71 (the wait was 40 ms); 6.71 waits 80 ms
+	# with bytecode does at a large scale (15 to 67 ms measured; the glue's comment says what the range measures), drew nothing before 6.71 (the wait was 40 ms); 6.71 waits 80 ms
 	zsh = require_shell('zsh')
 	glue = tmp_path / 'glue.zsh'
 	glue.write_text(mc.render_glue('zsh', ENGINE))
@@ -2341,7 +2363,7 @@ def test_ctrl_r_goes_on_without_an_engine_slow_to_start(home, shell):
 		time.sleep(0.5)
 		# (under heavy load fish's space check after typing can still be running, and Ctrl-R waits for it;
 		# start the clock once the shell is idle, so the test times the engine's start, not that check)
-		session.wait_idle()
+		assert session.wait_idle(), 'the shell did not settle after the line was typed'
 		started = time.monotonic()
 		if shell == 'zsh':
 			session.send('\x12aa\r')
@@ -2368,7 +2390,7 @@ def test_ctrl_c_while_the_picker_starts_keeps_the_line(home, shell):
 		time.sleep(0.5)
 		# (fish's space runs __mssh_complete_check: on a loaded host Ctrl-C, a signal, not a key in turn, came before fish had read
 		# the line, and took the typed rest with it)
-		session.wait_idle()
+		assert session.wait_idle(), 'the shell did not settle after the line was typed'
 		started = time.monotonic()
 		session.send('\x12')
 		time.sleep(0.3)
