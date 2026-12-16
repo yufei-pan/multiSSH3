@@ -835,12 +835,13 @@ def _collect(words, roles, skip=()):
 			commands.append((token.text, token.quoted))
 	return [(option, value) for option, value in options], hosts, commands
 
-def line_features(words, spec):
+def line_features(words, spec, roles=None):
 	'''
 	Features of a complete mssh command line (program name excluded), as the shell's history holds it: none from a line mssh may
-	have refused (refused_line), which the shell keeps though mssh never ran or recorded it.
+	have refused (refused_line), which the shell keeps though mssh never ran or recorded it. roles: assign_roles(words), where the
+	caller has them.
 	'''
-	roles = assign_roles(words, spec)
+	roles = assign_roles(words, spec) if roles is None else roles
 	if refused_line(words, roles):
 		return []
 	options, hosts, commands = _collect(words, roles)
@@ -1397,6 +1398,8 @@ class MemoryKnowledge(object):
 	'''
 	def __init__(self):
 		self.shell = False
+		# the shell's history: whether the grey text holds each line back, as shell_history_knowledge read it (line, stripped -> bool)
+		self.held = {}
 		self.records = []
 		self._by_features = {}
 		self._postings = {}
@@ -2954,14 +2957,28 @@ def mssh_runs(line, tokens):
 	option of the second, `mssh web1 uptime | ssh -p 2222 other` gives the ssh's words to no mssh, and an mssh inside a substitution
 	(`echo "$(mssh -p hunter2 web1 uptime)"`) is one of its own, while the words after a substitution (`mssh $(cat hosts) -p hunter2
 	uptime`) stay the outer mssh's. Every line is read so: a "#" is a character, and a comment's words are the command's
-	(`mssh web1 uptime # -p hunter2` gives a password, as where the shell reads no comment). A line with none: [].
+	(`mssh web1 uptime # -p hunter2` gives a password, as where the shell reads no comment). A line with none: [] (a line that names
+	no mssh is not walked: _names_mssh).
 	'''
 	runs = []
-	for command in _simple_commands(line, tokens):
-		start = _mssh_start(command)
-		if start is not None:
-			runs.append(command[start + 1:])
+	if _names_mssh(line):
+		for command in _simple_commands(line, tokens):
+			start = _mssh_start(command)
+			if start is not None:
+				runs.append(command[start + 1:])
 	return runs
+
+def _names_mssh(line):
+	'''
+	Whether a line may run mssh: it holds one of MSSH_NAMES, also once its quotes and backslashes are taken out ("m'ssh'", \\mssh), as
+	_mssh_start's word does (a name the shell makes only from an escape code, $'\\x6dssh', is not found).
+	'''
+	if any(name in line for name in MSSH_NAMES):
+		return True
+	if '\\' not in line and "'" not in line and '"' not in line:
+		return False
+	line = line.replace('\\', '').replace("'", '').replace('"', '')
+	return any(name in line for name in MSSH_NAMES)
 
 # words the shell may expand into other words: what mssh gets from them is not known here
 _EXPANDED = frozenset('$`*?[{~')
@@ -3457,8 +3474,8 @@ def _common_prefix(texts):
 def shell_history_knowledge(lines, spec):
 	'''
 	The shell's history as weak records: lines running mssh like mssh history (passwords dropped; none
-	from a line mssh may have refused: line_features; each mssh of a line on its own words: mssh_runs), other lines as local
-	commands. Each line is lexed once.
+	from a line mssh may have refused; each mssh of a line on its own words), other lines as local commands (read_history_line).
+	Each line is read once in a request: what the grey text holds back is kept with the records (MemoryKnowledge.held).
 	'''
 	memory = MemoryKnowledge()
 	memory.shell = True
@@ -3468,15 +3485,40 @@ def shell_history_knowledge(lines, spec):
 		tokens = lex(line) if line else []
 		if not tokens:
 			continue
-		runs = mssh_runs(line, tokens)
-		if runs:
-			# each mssh of the line on its own words (a later one is no part of the first's)
-			features = sorted({feature for words in runs for feature in line_features(words, spec)})
-		else:
-			features = command_features(line, tokens)
+		features, memory.held[line] = read_history_line(line, tokens, spec)
 		if features:
 			memory.add(features, SHELL_WEIGHT * 0.998 ** (count - 1 - position))
 	return memory
+
+def read_history_line(line, tokens, spec):
+	'''
+	One line of the shell's history (lex(line) is tokens), read once for both its readers: (the features TAB and the grey text learn
+	from it, whether the grey text holds it back). Each mssh of the line is judged on its own words (mssh_runs): the line is held
+	back where one of them may have been refused by mssh (refused_line, by its words' shape alone: it teaches nothing) or gives a
+	password (_gives_password: its other words are learned, the password never). A line running no mssh is a local command.
+	'''
+	runs = mssh_runs(line, tokens)
+	if not runs:
+		return command_features(line, tokens), False
+	read = [(words, assign_roles(words, spec)) for words in runs]
+	held = any(refused_line(words, roles) or _gives_password(words, roles, spec) for words, roles in read)
+	return sorted({feature for words, roles in read for feature in line_features(words, spec, roles)}), held
+
+def _gives_password(words, roles, spec):
+	'''
+	Whether an mssh's words (their roles from assign_roles) give it a password: a password option with a value other than "-" (-p -
+	asks for it: unlike the Ctrl-R tab's _sets_password, which holds back every line with a password option), or a --config_file
+	value holding one (ParserSpec.holds_password_word).
+	'''
+	for token, (role, option) in zip(words, roles):
+		if option is None:
+			continue
+		value = token.text if role == ROLE_VALUE else spec.lookup(token.text)[1]
+		if option.dest in PASSWORD_DESTS and value not in (None, '-'):
+			return True
+		if option.dest == 'config_file' and spec.holds_password_word(value or ''):
+			return True
+	return False
 
 def _shell_word(request):
 	'''The request's word as the engine compares it: zsh and fish send it quoted as typed, and so does bash's glue under ble.sh (ble=1).'''
@@ -3634,33 +3676,27 @@ class Engine(object):
 	def _shell_history_held_back(self, request):
 		'''
 		Whether a line of the shell's history the glue sent (request.history) starts with the text typed, goes on past it and is
-		one the shell must not draw: a line mssh may have refused (refused_line, by its words' shape alone, password or not: the
-		shell keeps a line mssh never ran, and nothing inside its words is read), or one that gives mssh a password: a password
-		option with a value other than "-" (-p - asks for it: unlike the Ctrl-R tab's _sets_password, which holds back every line
-		with a password option), or a --config_file value holding one (ParserSpec.holds_password_word). The shell's own grey
-		suggestion (zsh-autosuggestions' history strategy, ble.sh's history source) would draw such a line after mssh's answer
-		of nothing.
+		one the shell must not draw (read_history_line: a line mssh may have refused, by its words' shape alone, password or not: the
+		shell keeps a line mssh never ran, and nothing inside its words is read; or one that gives mssh a password). Each line is read
+		as the shell's history knowledge of this request read it (MemoryKnowledge.held), or now. The shell's own grey suggestion
+		(zsh-autosuggestions' history strategy, ble.sh's history source) would draw such a line after mssh's answer of nothing.
 		'''
 		typed = request.before.lstrip()
 		if not typed or request.after.strip():
 			return False
+		read = {}
+		for knowledge in self.knowledges:
+			if getattr(knowledge, 'shell', False):
+				read = knowledge.held
 		for line in request.history:
 			line = line.strip()
 			if len(line) <= len(typed) or not line.startswith(typed):
 				continue
-			# each mssh of the line on its own words (mssh_runs)
-			for words in mssh_runs(line, lex(line)):
-				roles = assign_roles(words, self.spec)
-				if refused_line(words, roles):
-					return True
-				for token, (role, option) in zip(words, roles):
-					if option is None:
-						continue
-					value = token.text if role == ROLE_VALUE else self.spec.lookup(token.text)[1]
-					if option.dest in PASSWORD_DESTS and value not in (None, '-'):
-						return True
-					if option.dest == 'config_file' and self.spec.holds_password_word(value or ''):
-						return True
+			held = read.get(line)
+			if held is None:
+				held = read_history_line(line, lex(line), self.spec)[1]
+			if held:
+				return True
 		return False
 
 	def host_states(self):

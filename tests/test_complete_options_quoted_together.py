@@ -504,6 +504,37 @@ def test_a_password_in_a_line_with_a_substitution_or_a_redirection_is_not_offere
 	assert not [text for text in tab_values('mssh web67 ', lines) if 'echo' in text or '$(' in text or '(mssh' in text]
 
 
+def test_the_hold_takes_each_line_as_the_request_s_learning_read_it():
+	# each history line is read once a request (0.37): the hold answers from what shell_history_knowledge read, the same answer a read of
+	# its own gives, at every typed start of the line
+	lines = [line for _, history, _ in GREY for line in history] + [line for line, _ in RUNS] + SHELL_HISTORY + SHELL_HISTORY_MORE
+	fresh = mc.Engine(SPEC)
+	for line in lines:
+		knowledge = mc.shell_history_knowledge([line], SPEC)
+		learned = mc.Engine(SPEC, [knowledge])
+		assert line.strip() in knowledge.held, line
+		for cut in range(len('mssh '), len(line)):
+			request = mc.Request('zsh', line[:cut], '', '', history=[line])
+			assert learned._shell_history_held_back(request) == fresh._shell_history_held_back(request), line[:cut]
+	# ... and reads no line again: the verdict kept with the knowledge is the answer
+	line = 'mssh -p hunter2 web1 uptime'
+	knowledge = mc.shell_history_knowledge([line], SPEC)
+	assert knowledge.held == {line: True}
+	knowledge.held[line] = False
+	assert not mc.Engine(SPEC, [knowledge])._shell_history_held_back(mc.Request('zsh', 'mssh ', '', '', history=[line]))
+
+
+@pytest.mark.parametrize('line, names', [
+	('mssh -p hunter2 web1', True), ('\\mssh -p hunter2 web1', True), ("m'ssh' -p hunter2 web1", True), ('"mssh" -p x web1', True),
+	('m\\ssh -p x web1', True), ('/opt/my\\ tools/mssh3 web1', True), ('python3 multiSSH3.py web1', True), ('sudo multissh web1', True),
+	('echo "$(m"s"sh -p x web1)"', True), ('ssh -p 2222 web1', False), ('ls | grep -p x; echo "a b"', False), ("MSSH web1 -p x", False),
+])
+def test_a_line_that_names_no_mssh_is_not_walked(line, names):
+	# the walk is the cost of a history line; a line holding no name of mssh's, once its quotes and backslashes are out, runs none
+	assert mc._names_mssh(line) is names
+	assert bool(mc.mssh_runs(line, mc.lex(line))) is names
+
+
 def test_no_grey_answer_with_text_after_the_cursor():
 	assert grey('mssh ', ['mssh -p hunter2 web1 uptime'], after=' web1') == []
 
