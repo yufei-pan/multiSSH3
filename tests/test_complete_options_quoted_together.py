@@ -441,8 +441,11 @@ def test_the_grey_answer_holds_back_a_shell_history_line_mssh_refuses_or_that_gi
 # in; what is inside runs as a command of its own (an inner mssh is judged on its own words; inside double quotes only "$(" and a
 # backtick open one, a "(" there is literal); the words after the close are the outer command's; an "&" next to "<" or ">" and a
 # "|" after ">" are redirections, no separator. Every line is read so (0.37; 0.36 gave up on a line it could not close and judged it
-# as one command): a "#" is a character, so a comment's words are the command's, and so is a ")" with no "(" (a "case" pattern's);
-# a substitution left open at the line's end is read both ways, its text the outer command's words, uncut, and inner commands too
+# as one command only): a "#" is a character, so a comment's words are the command's, and so is a ")" with no "(" (a "case"
+# pattern's). The walk reads no keyword and no comment by where it stands; where the shell may read a line otherwise, the line is
+# read a second way too, for the hold only: the text after the first "#" outside a quote as a line of its own, and a line the walk
+# cannot close (a ")" with no "(", a quote or a substitution left open at its end: where 0.36 gave up) as one command, its words as
+# they are. A substitution left open is also read both ways: its text the outer command's words, uncut, and inner commands too
 RUNS = [
 	('mssh $(cat hosts) -p hunter2 uptime', [['$', '-p', 'hunter2', 'uptime']]),
 	('mssh `cat hosts` -p hunter2 uptime', [['$', '-p', 'hunter2', 'uptime']]),
@@ -480,58 +483,83 @@ RUNS = [
 	# a comment's words are the command's (0.36 cut the line at the "#": [['web1', 'uptime']])
 	('mssh web1 uptime # -p hunter2', [['web1', 'uptime', '#', '-p', 'hunter2']]),
 	('mssh web1 a#b -p hunter2', [['web1', 'a#b', '-p', 'hunter2']]),
-	# ... but a "#" inside a word starts none (a#b, $#, ${x#y}: the shell reads no comment there): no line of its own, the later mssh is the
-	# remote command's word (6.71's reading; the first fix round read these as comments)
-	('mssh web1 -- ls a#b mssh -p hunter2', [['web1', '--', 'ls', 'a#b', 'mssh', '-p', 'hunter2']]),
-	('mssh web1 -- ls $# mssh -p hunter2', [['web1', '--', 'ls', '$#', 'mssh', '-p', 'hunter2']]),
-	('mssh web1 -- ls ${x#y} mssh -p hunter2', [['web1', '--', 'ls', '${x#y}', 'mssh', '-p', 'hunter2']]),
-	('mssh web1 -- ls $(x)#y mssh -p hunter2', [['web1', '--', 'ls', '$#y', 'mssh', '-p', 'hunter2']]),
-	# ... and the text after a "#" is a line of its own too, as the shell may run it (6.71 held these; a "--" before it ends no option of it)
+	# ... and the text after the first "#" outside a quote is a line of its own too, wherever the "#" stands, as the shell may run it (6.71
+	# held these; a "--" before it ends no option of it). After a separator too (`uptime;#mssh`: the second fix round read a comment only
+	# where a word starts, and let these through), and inside a word, where the shell reads none (a#b, $#, ${x#y}: held for the later
+	# mssh's -p, as the first fix round held them, docs/limitations.md)
 	('mssh web1 uptime # mssh -p hunter2 web2', [['web1', 'uptime', '#', 'mssh', '-p', 'hunter2', 'web2'], ['-p', 'hunter2', 'web2']]),
 	('mssh web1 -- uptime # mssh -p hunter2 web2', [['web1', '--', 'uptime', '#', 'mssh', '-p', 'hunter2', 'web2'], ['-p', 'hunter2', 'web2']]),
 	('mssh web1 uptime # -- mssh -p hunter2 web2', [['web1', 'uptime', '#', '--', 'mssh', '-p', 'hunter2', 'web2'], ['-p', 'hunter2', 'web2']]),
 	('mssh web1 -- uptime #mssh -p hunter2 web2', [['web1', '--', 'uptime', '#mssh', '-p', 'hunter2', 'web2'], ['-p', 'hunter2', 'web2']]),
-	('mssh web1 -- uptime;# mssh -p hunter2 web2', [['web1', '--', 'uptime'], ['-p', 'hunter2', 'web2']]),
+	('mssh web1 -- uptime;# mssh -p hunter2 web2', [['-p', 'hunter2', 'web2'], ['-p', 'hunter2', 'web2'], ['web1', '--', 'uptime']]),
 	('mssh web1 -- uptime # sudo mssh -p hunter2 web2', [['web1', '--', 'uptime', '#', 'sudo', 'mssh', '-p', 'hunter2', 'web2'], ['-p', 'hunter2', 'web2']]),
+	('mssh web1 uptime;#mssh -p hunter2 web2', [['-p', 'hunter2', 'web2'], ['web1', 'uptime']]),
+	('mssh web1 uptime &&#mssh -p hunter2 web2', [['-p', 'hunter2', 'web2'], ['web1', 'uptime']]),
+	('mssh web1 -- ls a#b mssh -p hunter2', [['-p', 'hunter2'], ['web1', '--', 'ls', 'a#b', 'mssh', '-p', 'hunter2']]),
+	('mssh web1 -- ls $# mssh -p hunter2', [['-p', 'hunter2'], ['web1', '--', 'ls', '$#', 'mssh', '-p', 'hunter2']]),
+	('mssh web1 -- ls ${x#y} mssh -p hunter2', [['-p', 'hunter2'], ['web1', '--', 'ls', '${x#y}', 'mssh', '-p', 'hunter2']]),
+	('mssh web1 -- ls $(x)#y mssh -p hunter2', [['-p', 'hunter2'], ['web1', '--', 'ls', '$#y', 'mssh', '-p', 'hunter2']]),
+	('#mssh -p hunter2 web2 uptime', [['-p', 'hunter2', 'web2', 'uptime']]),
 	# ... but none in a quote
 	('mssh web1 "a # mssh -p hunter2" -- x', [['web1', 'a # mssh -p hunter2', '--', 'x']]),
-	# lines 0.36 could not close, judged as one command, the second mssh's words as the first's: a comment holding an apostrophe or a
-	# ")", a "case" pattern's ")", a substitution before a quote (0.36 read "$'a\'" as an ANSI-C quote left open)
-	("mssh web1 -- ls && mssh -p hunter2 web2 uptime # don't", [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime', '#', 'dont']]),
-	('mssh web1 -- ls && mssh -p hunter2 web2 uptime # :)', [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime', '#', ':)']]),
-	('mssh web1 -- true; case $x in a) mssh -p hunter2 web2 uptime;; esac', [['web1', '--', 'true'], ['-p', 'hunter2', 'web2', 'uptime']]),
+	# lines the walk cannot close (0.36 judged them as one command only, the second mssh's words as the first's): a comment holding an
+	# apostrophe or a ")", a "case" pattern's ")". Each mssh is read on its own words, and the line as one command too, as 0.36 read it:
+	# there a later command's words after the first mssh's "--" are the first's, held only where they read as a password (an
+	# over-hold: docs/limitations.md). A substitution before a quote closes (0.36 read "$'a\'" as an ANSI-C quote left open)
+	("mssh web1 -- ls && mssh -p hunter2 web2 uptime # don't", [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime', '#', 'dont'],
+		['web1', '--', 'ls', '&&', 'mssh', '-p', 'hunter2', 'web2', 'uptime', '#', 'dont']]),
+	('mssh web1 -- ls && mssh -p hunter2 web2 uptime # :)', [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime', '#', ':)'],
+		['web1', '--', 'ls', '&&', 'mssh', '-p', 'hunter2', 'web2', 'uptime', '#', ':)']]),
+	('mssh web1 -- true; case $x in a) mssh -p hunter2 web2 uptime;; esac', [['web1', '--', 'true'], ['-p', 'hunter2', 'web2', 'uptime'],
+		['web1', '--', 'true;', 'case', '$x', 'in', 'a)', 'mssh', '-p', 'hunter2', 'web2', 'uptime;;', 'esac']]),
 	("mssh web1 -- ls && mssh web1 $(x)'a\\' -p hunter2 web2", [['web1', '--', 'ls'], ['web1', '$a\\', '-p', 'hunter2', 'web2']]),
-	# a quote or a substitution left open at the line's end: its text stays the outer command's words, uncut (and is read as inner
-	# commands too), a ")" with no "(" is a character
-	('mssh $(cat hosts -p hunter2 uptime', [['$(cat', 'hosts', '-p', 'hunter2', 'uptime']]),
-	('mssh a) -p hunter2 uptime', [['a)', '-p', 'hunter2', 'uptime']]),
-	# a "case" word where a command starts, inside a substitution, makes the ")" of its patterns characters, up to its "esac" (the first
-	# build of 0.37 closed the level at the pattern's ")", and the words after it, -p hunter2, were no mssh's); a "case" word of
-	# another use (an argument: `echo case`, `grep case f`) is none, and its ")" closes the level (the first fix round counted every
-	# "case" word, and held `mssh web1 $(grep case f) | grep ' -v'` for ssh's -p of a line that runs no password)
-	('mssh web1 $(case $x in a) echo hi;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(case $x in a|b) echo $(date);; (c) echo c;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(case x in a) mssh -p hunter2 web2;; esac) uptime', [['web1', '$', 'uptime'], ['-p', 'hunter2', 'web2']]),
+	# a substitution left open at the line's end: its text stays the outer command's words, uncut (and is read as inner commands too);
+	# a ")" with no "(" is a character; and each such line is read as one command too
+	('mssh $(cat hosts -p hunter2 uptime', [['$(cat', 'hosts', '-p', 'hunter2', 'uptime'], ['$(cat', 'hosts', '-p', 'hunter2', 'uptime']]),
+	('mssh a) -p hunter2 uptime', [['a)', '-p', 'hunter2', 'uptime'], ['a)', '-p', 'hunter2', 'uptime']]),
+	# a "case" statement inside a substitution: the walk reads no keyword, so a pattern's ")" closes the substitution early, and the words
+	# after it are another command's in the cut reading; the line then holds a ")" with no "(" (the substitution's own), so it is read
+	# as one command too, as 0.36 read it, where -p hunter2 is the outer mssh's (the first fix round counted every "case" word, the
+	# second each one where a command starts: each round found a spelling its count missed, `time case`, `echo esac`)
+	('mssh web1 $(case $x in a) echo hi;; esac) -p hunter2 uptime', [['web1', '$', 'echo', 'hi'],
+		['web1', '$(case', '$x', 'in', 'a)', 'echo', 'hi;;', 'esac)', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(case $x in a|b) echo $(date);; (c) echo c;; esac) -p hunter2 uptime', [['web1', '$', 'echo', '$'],
+		['web1', '$(case', '$x', 'in', 'a|b)', 'echo', '$(date);;', '(c)', 'echo', 'c;;', 'esac)', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(case x in a) mssh -p hunter2 web2;; esac) uptime', [['web1', '$', 'mssh', '-p', 'hunter2', 'web2'],
+		['web1', '$(case', 'x', 'in', 'a)', 'mssh', '-p', 'hunter2', 'web2;;', 'esac)', 'uptime']]),
+	('mssh web1 $(true; case $x in a) echo hi;; esac) -p hunter2 uptime', [['web1', '$', 'echo', 'hi'],
+		['web1', '$(true;', 'case', '$x', 'in', 'a)', 'echo', 'hi;;', 'esac)', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(echo a | case $x in a) cat;; esac) -p hunter2 uptime', [['web1', '$', 'cat'],
+		['web1', '$(echo', 'a', '|', 'case', '$x', 'in', 'a)', 'cat;;', 'esac)', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(true\ncase $x in a) echo hi;; esac) -p hunter2 uptime', [['web1', '$', 'echo', 'hi'],
+		['web1', '$(true', 'case', '$x', 'in', 'a)', 'echo', 'hi;;', 'esac)', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(if true; then case $x in a) echo hi;; esac; fi) -p hunter2 uptime', [['web1', '$', 'echo', 'hi'],
+		['web1', '$(if', 'true;', 'then', 'case', '$x', 'in', 'a)', 'echo', 'hi;;', 'esac;', 'fi)', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(if case $x in a) true;; esac; then echo hi; fi) -p hunter2 uptime', [['web1', '$', 'true'],
+		['web1', '$(if', 'case', '$x', 'in', 'a)', 'true;;', 'esac;', 'then', 'echo', 'hi;', 'fi)', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(! case $x in a) false;; esac) -p hunter2 uptime', [['web1', '$', 'false'],
+		['web1', '$(!', 'case', '$x', 'in', 'a)', 'false;;', 'esac)', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(case $x in a) case $y in b) echo hi;; esac;; c) echo c;; esac) -p hunter2 uptime', [['web1', '$', 'case', '$y', 'in', 'b)', 'echo', 'hi'],
+		['web1', '$(case', '$x', 'in', 'a)', 'case', '$y', 'in', 'b)', 'echo', 'hi;;', 'esac;;', 'c)', 'echo', 'c;;', 'esac)', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(true && (case $x in a) echo hi;; esac)) -p hunter2 uptime', [['web1', '$(true', '&&', '(case', '$x', 'in', 'a)', 'echo', 'hi;;', 'esac))',
+		'-p', 'hunter2', 'uptime'], ['web1', '$)', '-p', 'hunter2', 'uptime']]),
+	# ... in backticks a ")" is a character, and the backtick closes the expression
+	('mssh web1 `case $x in a) echo hi;; esac` -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
+	('mssh web1 $(esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
+	# ... and a "case" word of another use closes its substitution at its ")", as any word does: ordinary lines (the first fix round
+	# held `mssh web1 $(grep case x) && ssh -p 2222 host` for ssh's -p, a line that runs no password)
 	('mssh web1 $(echo case) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
 	("mssh web1 $(grep case f) | grep ' -v'", [['web1', '$']]),
 	('mssh web1 echo $(echo case) ; ssh -p 2222 other', [['web1', 'echo', '$']]),
 	('mssh web1 $(grep case x) && ssh -p 2222 host', [['web1', '$']]),
 	('mssh web1 $(grep -l case f) uptime', [['web1', '$', 'uptime']]),
-	# ... and a "case" where a command starts: after a separator, a line break, a keyword, a pattern's ")", at the level's start or in a
-	# nested one, in backticks and in a subshell
-	('mssh web1 $(true; case $x in a) echo hi;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(echo a | case $x in a) cat;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(true\ncase $x in a) echo hi;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(if true; then case $x in a) echo hi;; esac; fi) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(if case $x in a) true;; esac; then echo hi; fi) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(! case $x in a) false;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(case $x in a) case $y in b) echo hi;; esac;; c) echo c;; esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 `case $x in a) echo hi;; esac` -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(true && (case $x in a) echo hi;; esac)) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 $(esac) -p hunter2 uptime', [['web1', '$', '-p', 'hunter2', 'uptime']]),
-	('mssh web1 "a $(b" -p hunter2', [['web1', 'a $(b', '-p', 'hunter2']]),
+	# a substitution left open inside a quote, or holding an mssh, is read the same ways; a quote left open in a line holding no
+	# separator, parenthesis or "#" is one command, as it is (not walked)
+	('mssh web1 "a $(b" -p hunter2', [['web1', 'a $(b', '-p', 'hunter2'], ['web1', 'a $(b', '-p', 'hunter2']]),
+	('mssh web1 -- ls $(mssh -p hunter2 web2', [['web1', '--', 'ls', '$(mssh', '-p', 'hunter2', 'web2'], ['-p', 'hunter2', 'web2'],
+		['web1', '--', 'ls', '$(mssh', '-p', 'hunter2', 'web2']]),
 	("mssh web1 'it -p hunter2", [['web1', 'it -p hunter2']]),
-	('mssh web1 -- ls $(mssh -p hunter2 web2', [['web1', '--', 'ls', '$(mssh', '-p', 'hunter2', 'web2'], ['-p', 'hunter2', 'web2']]),
+	("mssh web1 uptime && mssh 'it -p hunter2", [['web1', 'uptime'], ['it -p hunter2'], ['web1', 'uptime', '&&', 'mssh', 'it -p hunter2']]),
 ]
 
 
@@ -541,9 +569,9 @@ def test_mssh_runs_follow_the_shells_nesting(line, expected):
 	assert runs == sorted(expected)
 
 
-# a "case" statement starts where a command starts: at the substitution's start, after a separator, a block's or a subshell's opening, a
-# pipe, a line break, or a keyword a command follows; its patterns' ")" are characters, so what comes after the substitution is the outer
-# mssh's (every form is valid in bash and zsh: `bash -n` and `zsh -n` take `echo $(FORM) -p hunter2 uptime`; the "!" form, bash's only, is in RUNS)
+# "case" statements of every shape (each valid in bash and zsh: `bash -n` and `zsh -n` take `echo $(FORM) -p hunter2 uptime`), and the
+# forms the second fix round's count of "case" words where a command starts missed: an "esac" as an argument, `time case`, `x=1 case`
+# (an error in both shells, held all the same) and a line continued by a backslash
 CASE_STATEMENTS = ['case $x in a) echo;; b) echo;; esac', 'case $x in (a) echo;; esac', 'case $x in a|b) echo;; esac', ' case $x in a) echo ;; esac ',
 	'\tcase $x in a) echo;; esac', 'true\ncase $x in a) echo;; esac', 'if true; then case $x in a) echo;; esac; fi',
 	'if true; then :; else case $x in a) echo;; esac; fi', 'if true; then :; elif case $x in a) true;; esac; then :; fi',
@@ -552,13 +580,21 @@ CASE_STATEMENTS = ['case $x in a) echo;; b) echo;; esac', 'case $x in (a) echo;;
 	' (case $x in a) echo;; esac) ', 'true && case $x in a) echo;; esac', 'true || case $x in a) echo;; esac', 'echo | case $x in a) cat;; esac',
 	'true & case $x in a) echo;; esac', 'true; case $x in a) case $y in b) echo;; esac;; esac', 'case $x in (a) case $y in (b) echo;; esac;; esac',
 	'case $x in a) echo "x)";; b) echo;; esac', "case $x in a) echo 'x)';; b) echo;; esac", 'case $x in a) echo;; esac; case $y in b) echo;; esac',
-	'case $x in\na)\necho;;\nb) echo;;\nesac']
+	'case $x in\na)\necho;;\nb) echo;;\nesac',
+	'case $x in a) echo esac;; b) echo hi;; esac', 'time case $x in a) echo hi;; esac', 'x=1 case $x in a) echo hi;; esac',
+	'true \\\ncase $x in a) echo hi;; esac', '\\\ncase $x in a) echo hi;; esac']
+# where such a substitution stands: a command word, in double quotes, backticks, an option's value, before another mssh, the hosts word
+CASE_PLACES = ['mssh web1 $({}) -p hunter2 uptime', 'mssh web1 "$({})" -p hunter2 uptime', 'mssh web1 `{}` -p hunter2 uptime',
+	'mssh -u $({}) -p hunter2 web1 uptime', 'mssh web1 -- ls $({}) && mssh -p hunter2 web2 uptime', 'mssh $({}) -p hunter2 uptime']
 
 
 @pytest.mark.parametrize('form', CASE_STATEMENTS, ids=repr)
-def test_a_case_statement_starts_where_a_command_starts(form):
-	line = 'mssh web1 $(' + form + ') -p hunter2 uptime'
-	assert [[token.text for token in words] for words in mc.mssh_runs(line, mc.lex(line))] == [['web1', '$', '-p', 'hunter2', 'uptime']]
+def test_a_case_statement_in_a_substitution_before_a_password_is_held(form):
+	# the walk reads no "case": a pattern's ")" closes the substitution, and the ")" after "esac" is one with no "(", so the line is
+	# read as one command too (where 6.71 gave up), and -p hunter2 is the outer mssh's there (in backticks a ")" closes nothing)
+	for place in CASE_PLACES:
+		line = place.format(form)
+		assert mc.read_history_line(line, mc.lex(line), SPEC)[1] is True, line
 
 
 # the words that give a password, after each of these a "--" ends the options of the first mssh: the password is judged on the second's
@@ -575,24 +611,31 @@ AFTER_CLOSE = ['mssh $(cat hosts) -p hunter2 uptime', 'mssh `cat hosts` -p hunte
 	'mssh web1 uptime 2>&1 -p hunter2', 'mssh web1 uptime >&2 -p hunter2', 'mssh &>/dev/null -p hunter2 web1 uptime',
 	'mssh web1 uptime <&3 -p hunter2', 'mssh web1 uptime >| out -p hunter2', 'mssh web1 uptime &>>log -p hunter2',
 	'mssh web1 uptime 2>&1 | mssh -p hunter2 web2 uptime',
-	# a "case" pattern's ")" inside a substitution closes nothing (6.71 held these through its whole-line fallback), and a "case" word of
-	# another use ends with the substitution
+	# a "case" statement inside a substitution: held through the line read as one command (as 6.71 held them, through its whole-line
+	# fallback), and a "case" word of another use ends with the substitution
 	'mssh web1 $(case $x in a) echo hi;; esac) -p hunter2 uptime', 'mssh web1 $(case $x in a|b) echo $(date);; (c) echo c;; esac) -p hunter2 uptime',
 	'mssh web1 $(true; case $x in a) echo hi;; esac) -p hunter2 uptime', 'mssh web1 $(echo a | case $x in a) cat;; esac) -p hunter2 uptime',
 	'mssh web1 $(true\ncase $x in a) echo hi;; esac) -p hunter2 uptime', 'mssh web1 $(if case $x in a) true;; esac; then echo hi; fi) -p hunter2 uptime',
 	'mssh web1 $(case $x in a) case $y in b) echo hi;; esac;; c) echo c;; esac) -p hunter2 uptime',
 	'mssh web1 `case $x in a) echo hi;; esac` -p hunter2 uptime', 'mssh web1 $(echo case) -p hunter2 uptime']
 
-# an mssh in a comment (the shell reads it where it reads no comment): a line of its own, and a "--" before the comment ends no option of it
+# an mssh in a comment (the shell reads it where it reads no comment): a line of its own, and a "--" before the comment ends no option of it;
+# also where the "#" is glued to a separator (bash reads `;#mssh` as a comment: the second fix round, which read a comment only where a word
+# starts, let these through)
 COMMENTED = ['mssh web1 -- uptime # mssh -p hunter2 web2', 'mssh web1 uptime # -- mssh -p hunter2 web2', 'mssh web1 -- uptime # sudo mssh -p hunter2 web2',
-	'mssh web1 -- uptime #mssh -p hunter2 web2', 'mssh web1 -- uptime;# mssh -p hunter2 web2', 'mssh web1 -- uptime &# mssh -p hunter2 web2']
-# ordinary lines, which give no password and are not held back: a "#" inside a word starts no comment (the shell reads none), so the text
-# after it is the remote command's and `-p hunter2` no mssh's password; a "case" word of another use is no statement, so its substitution
-# closes at its ")" and the words after it are another command's (ssh's -p, grep's -v)
-ORDINARY = ['mssh web1 -- ls a#b mssh -p hunter2', 'mssh web1 -- ls $# mssh -p hunter2', 'mssh web1 -- ls ${x#y} mssh -p hunter2',
-	'mssh web1 -- ls $(x)#y mssh -p hunter2', 'mssh web1 -- ls "a"#b mssh -p hunter2',
-	"mssh web1 $(grep case f) | grep ' -v'", 'mssh web1 echo $(echo case) ; ssh -p 2222 other', 'mssh web1 $(grep case x) && ssh -p 2222 host',
+	'mssh web1 -- uptime #mssh -p hunter2 web2', 'mssh web1 -- uptime;# mssh -p hunter2 web2', 'mssh web1 -- uptime &# mssh -p hunter2 web2',
+	'mssh web1 uptime;#mssh -p hunter2 web2', 'mssh web1 uptime |#mssh -p hunter2 web2', 'mssh web1 uptime &#mssh -p hunter2 web2',
+	'mssh web1 uptime &&#mssh -p hunter2 web2']
+# ordinary lines, which give no password and are not held back: a "case" word of another use closes its substitution at its ")", as any
+# word does, and the words after it are another command's (ssh's -p, grep's -v)
+ORDINARY = ["mssh web1 $(grep case f) | grep ' -v'", 'mssh web1 echo $(echo case) ; ssh -p 2222 other', 'mssh web1 $(grep case x) && ssh -p 2222 host',
 	'mssh web1 $(grep -l case f) uptime', 'mssh -u root web1 $(grep case f) && mssh -u admin web2 uptime']
+# ordinary lines held back all the same, by a second reading for the hold (docs/limitations.md, the over-hold of lines read a second
+# way): a line the walk cannot close is read as one command, where a later command's word reads as mssh's password option (6.71 held
+# these too; the second fix round did not), and the text after a "#" inside a word is read as a line of its own (6.71 did not hold these)
+OVER_HELD = ["mssh web1 uptime | ssh -p 2222 other # don't forget", 'mssh web1 uptime | ssh -p 2222 other # 1) check',
+	'mssh web1 uptime; case $? in 0) ssh -p 2222 other;; esac', 'mssh web1 -- ls a#b mssh -p hunter2', 'mssh web1 -- ls $# mssh -p hunter2',
+	'mssh web1 -- ls ${x#y} mssh -p hunter2', 'mssh web1 -- ls $(x)#y mssh -p hunter2', 'mssh web1 -- ls "a"#b mssh -p hunter2']
 
 
 @pytest.mark.parametrize('line', ['mssh web1 -- ls -la' + separator + 'mssh -p hunter2 web2 uptime' for separator in SEPARATORS]
@@ -604,11 +647,59 @@ def test_the_grey_answer_holds_back_each_mssh_of_a_line_that_gives_a_password(li
 
 
 @pytest.mark.parametrize('line', ORDINARY, ids=repr)
-def test_an_ordinary_line_is_not_held_back_for_a_hash_in_a_word_or_a_case_word_of_another_use(line):
-	# the first fix round read the text after any "#" as a line of its own and counted every "case" word, and held these (6.71 held none)
+def test_an_ordinary_line_is_not_held_back_for_a_case_word_of_another_use(line):
+	# the first fix round counted every "case" word, and held these (6.71 held none of them)
 	assert mc.read_history_line(line, mc.lex(line), SPEC)[1] is False
 	for cut in range(len('mssh '), len(line)):
 		assert grey(line[:cut], [line]) != HOLD, line[:cut]
+
+
+@pytest.mark.parametrize('line', OVER_HELD, ids=repr)
+def test_an_ordinary_line_read_a_second_way_is_held_back(line):
+	# pinned: narrowing either sign of doubt reads shell grammar by letters, which each fix round's reviews found a spelling past
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is True
+	# ... and TAB learns the words of the cut reading only: ssh's are no mssh's
+	assert not [feature for feature in features if '2222' in feature or 'other' in feature], features
+
+
+def test_a_line_stashed_with_alt_hash_is_held_and_teaches_tab_nothing():
+	# the shell's Alt-# keeps the line in its history behind a "#": the text after it is read as a line of its own for the hold, and TAB
+	# learns none of it (read as a local command, TAB offered the line, hunter2 and all, at `mssh web1 "`)
+	line = '#mssh -p hunter2 web2 uptime'
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == (['m:plain'], True)
+	for before in ('mssh web1 ', 'mssh web1 "'):
+		assert tab_values(before, [line]) == [], before
+	for before in ('mssh ', 'mssh -p ', 'mssh web2 '):
+		assert not [text for text in tab_values(before, [line]) if S in text or '#' in text or 'mssh' in text], before
+
+
+# lines the walk cannot close, by each of its signs: a ")" with no "(", a quote or a substitution left open at the line's end; each with
+# the password in each place a later command can hold it (after the sign, before it, after a "--" and a separator)
+UNCLOSED_SIGNS = ['$(case $x in a) echo;; esac)', '# :)', "# don't", 'a)', '$(cat hosts', '"a $(b"', "'it", '`x', '$(echo "a)', ')']
+UNCLOSED_HEADS = ['mssh web1 -- ls', 'mssh web1 uptime', 'mssh -u root web1', 'echo hi |']
+UNCLOSED_TAILS = ['-p hunter2 uptime', '&& mssh -p hunter2 web2 uptime', '; ssh -p 2222 other', '| mssh web2 -p hunter2', '-u admin uptime']
+
+
+def test_a_line_the_walk_cannot_close_is_held_whenever_its_words_read_as_one_command_are():
+	# 6.71 read such a line as one command only; 0.37 reads it cut and, for the hold, as one command too: the hold is never weaker than
+	# 6.71's there (and TAB learns none of the second reading's words)
+	checked = 0
+	for head, sign, tail in itertools.product(UNCLOSED_HEADS, UNCLOSED_SIGNS, UNCLOSED_TAILS):
+		for line in (' '.join((head, sign, tail)), ' '.join((head, tail, sign))):
+			tokens = mc.lex(line)
+			if not mc._outer_view(line)[5]:
+				continue
+			start = mc._mssh_start(tokens)
+			if start is None:
+				continue
+			words = tokens[start + 1:]
+			roles = mc.assign_roles(words, SPEC)
+			if mc.refused_line(words, roles, SPEC) or mc._gives_password(words, roles, SPEC):
+				checked += 1
+				assert mc.read_history_line(line, tokens, SPEC)[1] is True, line
+	# 170 lines of the 400 (measured on 3.14 and 3.6): a floor keeps a walk that closed every line from passing an empty loop
+	assert checked > 100, checked
 
 
 def test_a_password_in_a_line_with_a_substitution_or_a_redirection_is_not_offered_by_tab():
@@ -630,7 +721,8 @@ def test_a_password_in_a_line_with_a_substitution_or_a_redirection_is_not_offere
 
 def test_tab_offers_no_password_from_a_line_the_splitter_could_not_close_before():
 	# each mssh of such a line on its own words (0.36 judged it as one command, the second mssh's -p a command word after the first
-	# one's "--"); a comment's words teach nothing (_placed): web40 is no host
+	# one's "--"); a comment's words teach nothing (_placed): web40 is no host; nor do the words of the line read as one command, which
+	# the hold reads
 	lines = ["mssh web31 -- ls && mssh -p hunter2 web32 uptime # don't", 'mssh web33 -- ls && mssh -p hunter2 web34 uptime # :)',
 		'mssh web35 -- true; case $x in a) mssh -p hunter2 web36 uptime;; esac', "mssh web37 $(x)'a\\' -p hunter2 web38 uptime",
 		'mssh web39 uptime # -p hunter2 web40']
@@ -643,10 +735,10 @@ def test_tab_offers_no_password_from_a_line_the_splitter_could_not_close_before(
 
 # what TAB learns from a shell-history line, and whether the grey text holds it back (0.37): each mssh's words up to the first one
 # holding an operator the shell reads itself (0.36 learned the words after a redirection or a comment too: 'uptime > out.txt' as the
-# command, hunter2 as the host of the second line), a command word holding a substitution as the line has it (0.36 learned "$" there,
-# 0.35 the text; every other word, a hosts word included, still reads "$"), but "$" in a line held back and where the substitution's
-# text holds a word mssh reads as a password option, and none from the text of a substitution left open (the words of an inner mssh
-# there are its own, learned as any mssh's)
+# command, hunter2 as the host of the second line), none of a line read a second way, none from the text of a substitution left open
+# (the words of an inner mssh there are its own, learned as any mssh's), and nothing of a word holding a substitution: what the shell
+# puts there is not known (0.36 learned "$" in its place and offered "\$"; 0.35 learned the text, and the first two builds of 0.37 the
+# text of a command word, guessing where it was safe: each round found a spelling the guess missed)
 LEARNED = [
 	('mssh web1 uptime > out.txt', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh -p 2>/dev/null hunter2 web1 uptime', True, ['m:plain']),
@@ -656,46 +748,43 @@ LEARNED = [
 	('mssh web1 uptime # mssh web2 df', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh web1 -- uptime # mssh -p hunter2 web2', True, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh -hf <(gen-hosts) uptime', False, ['m:plain', 'o:--history_file']),
-	('mssh web1 "echo $(date)"', False, ['c:echo $(date)', 'h:web1', 'm:plain', 'p:echo', 's:echo $(date)', 't:web1']),
-	('mssh web1 ls *(.)', False, ['c:ls *(.)', 'h:web1', 'm:plain', 'p:ls', 's:ls *(.)', 't:web1']),
-	('mssh web1 echo `date` now', False, ['c:echo `date` now', 'h:web1', 'm:plain', 'p:echo', 's:echo `date`', 't:web1']),
-	('mssh web1 -- ls $(mssh -q web2 hostname)', False, ['c:hostname', 'c:ls $(mssh -q web2 hostname)', 'h:web1', 'h:web2', 'm:plain',
-		'o:--no_watch', 'p:hostname', 'p:ls', 's:ls $(mssh', 't:web1', 't:web2']),
-	('mssh web1 -- ls $(mssh -p hunter2 web2 uptime)', True, ['c:ls $', 'c:uptime', 'h:web1', 'h:web2', 'm:plain', 'p:ls', 'p:uptime', 's:ls $',
-		't:web1', 't:web2']),
-	# a substitution in any word but a command word reads "$", as 0.36 read it: the line's text would be learned as host names (0.37's
-	# first build offered "$(cat" and "hosts)"), or as an option's value; and a hosts word or a value that is only that "$" is learned
-	# as none (0.36 to the first fix round learned it, and TAB offered "\$" as a host and as a value): the option stays, with no value
+	# a command word holding a substitution: the line's command is learned in no form (0.36 learned `echo $`, the first builds of 0.37
+	# `echo $(date)`); its hosts, options and the commands of an inner mssh are
+	('mssh web1 "echo $(date)"', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 ls *(.)', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 echo `date` now', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 echo $(echo hi) "$(date)"', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 -- ls $(mssh -q web2 hostname)', False, ['c:hostname', 'h:web1', 'h:web2', 'm:plain', 'o:--no_watch', 'p:hostname', 't:web1',
+		't:web2']),
+	('mssh web1 -- ls $(mssh -p hunter2 web2 uptime)', True, ['c:uptime', 'h:web1', 'h:web2', 'm:plain', 'p:uptime', 't:web1', 't:web2']),
+	("mssh web1 $(grep case f) | grep ' -v'", False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 $(grep -l case f) uptime', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 $(case $x in a) echo hi;; esac) -p hunter2 uptime', True, ['h:web1', 'm:plain', 't:web1']),
+	# ... and so is a hosts word or an option's value holding one: the option stays, with no value (0.36 learned "$" there, and TAB
+	# offered "\$" as a host and as a value; the first build of 0.37 learned the text, and offered "$(cat" and "hosts)" as host names)
 	('mssh -u $(whoami) web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1']),
 	('mssh $(cat hosts) uptime', False, ['c:uptime', 'm:plain', 'p:uptime']),
 	('mssh -hf $(gen-hosts) uptime', False, ['h:uptime', 'm:plain', 'o:--history_file', 't:uptime']),
-	('mssh -u a$(whoami) web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=a$']),
-	# ... and in a command word, "$" where the substitution's text holds a word mssh reads as a password option (also when no mssh is
-	# inside it): nothing of the password is learned or offered
+	('mssh -u a$(whoami) web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1']),
+	# ... so nothing of what a substitution may print is learned or offered, a password option in it or not, however the shell splits it
+	# (the first fix round learned these as typed, hunter2 and all; the second read the text for a password option, and missed nested
+	# quotes)
 	('mssh $(echo -p hunter2) web1 uptime', False, ['c:web1 uptime', 'm:plain', 'p:web1', 's:web1 uptime']),
-	('mssh web1 $(echo -p hunter2) uptime', False, ['c:$ uptime', 'h:web1', 'm:plain', 'p:$', 's:$ uptime', 't:web1']),
-	('mssh web1 ls $(mm -p hunter2 web2)', False, ['c:ls $', 'h:web1', 'm:plain', 'p:ls', 's:ls $', 't:web1']),
+	('mssh web1 $(echo -p hunter2) uptime', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 ls $(mm -p hunter2 web2)', False, ['h:web1', 'm:plain', 't:web1']),
 	('mssh $(echo web1,-p hunter2) uptime', False, ['c:uptime', 'm:plain', 'p:uptime']),
 	('mssh $(echo web1,-phunter2) uptime', False, ['c:uptime', 'm:plain', 'p:uptime']),
-	('mssh web1 "echo $(sshpass --password=hunter2 ssh h hostname)"', False, ['c:echo $', 'h:web1', 'm:plain', 'p:echo', 's:echo $', 't:web1']),
-	# ... read as the shell splits what the substitution prints (quotes out, each whitespace-separated piece a word: the first fix round
-	# read the text as typed, and learned these as they were typed, hunter2 and all), and a password option's whole name glued to text
-	('mssh web1 $(echo \'-u root -p hunter2\') uptime', False, ['c:$ uptime', 'h:web1', 'm:plain', 'p:$', 's:$ uptime', 't:web1']),
-	('mssh web1 $(echo " -p hunter2") uptime', False, ['c:$ uptime', 'h:web1', 'm:plain', 'p:$', 's:$ uptime', 't:web1']),
-	('mssh web1 $(echo \' -p hunter2\') uptime', False, ['c:$ uptime', 'h:web1', 'm:plain', 'p:$', 's:$ uptime', 't:web1']),
-	('mssh web1 $(echo \'x --password=hunter2\') uptime', False, ['c:$ uptime', 'h:web1', 'm:plain', 'p:$', 's:$ uptime', 't:web1']),
-	('mssh web1 "$(echo \'-u root -p hunter2\')"', False, ['c:$', 'h:web1', 'm:plain', 'p:$', 't:web1']),
-	('mssh web1 echo $(sshpass --passwordhunter2 h)', False, ['c:echo $', 'h:web1', 'm:plain', 'p:echo', 's:echo $', 't:web1']),
-	('mssh web1 "echo $(echo \'--passwordhunter2 more\')"', False, ['c:echo $', 'h:web1', 'm:plain', 'p:echo', 's:echo $', 't:web1']),
-	# ... where the pieces hold none, the text is learned as typed
-	('mssh web1 "echo $(echo \'a b\')"', False, ['c:echo $(echo \'a b\')', 'h:web1', 'm:plain', 'p:echo', 's:echo $(echo', 't:web1']),
-	# a "case" word of another use closes its substitution at the ")", as any: the line's words after it are read (the first fix round
-	# left the level open to the line's end, and TAB learned nothing after the "$(")
-	("mssh web1 $(grep case f) | grep ' -v'", False, ['c:$(grep case f)', 'h:web1', 'm:plain', 'p:$(grep', 's:$(grep case', 't:web1']),
-	('mssh web1 $(grep -l case f) uptime', False, ['c:$(grep -l case f) uptime', 'h:web1', 'm:plain', 'p:$(grep', 's:$(grep -l', 't:web1']),
-	('mssh web1 $(case $x in a) echo hi;; esac) -p hunter2 uptime', True, ['c:$ uptime', 'h:web1', 'm:plain', 'p:$', 's:$ uptime', 't:web1']),
-	('mssh web1 echo $(echo hi) "$(date)"', False, ['c:$(date)', 'c:echo $(echo hi)', 'h:web1', 'm:plain', 'p:$(date)', 'p:echo', 's:echo $(echo',
-		't:web1']),
+	('mssh web1 "echo $(sshpass --password=hunter2 ssh h hostname)"', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 $(echo \'-u root -p hunter2\') uptime', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 $(echo " -p hunter2") uptime', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 $(echo \' -p hunter2\') uptime', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 $(echo \'x --password=hunter2\') uptime', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 "$(echo \'-u root -p hunter2\')"', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 echo $(sshpass --passwordhunter2 h)', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 "echo $(echo \'--passwordhunter2 more\')"', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 "echo $(echo \'a b\')"', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 $(echo "$(echo \'-p hunter2\')") uptime', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 -$(echo p hunter2) uptime', False, ['h:web1', 'm:plain', 't:web1']),
 	# the text of a substitution left open (even inside double quotes, where no operator marks it) is none that TAB learns, from the word
 	# it starts in on; an inner mssh's own words are
 	('mssh web1 "echo $(mssh -p hunter2 web2 hostname', True, ['c:hostname', 'h:web1', 'h:web2', 'm:plain', 'p:hostname', 't:web1', 't:web2']),
@@ -988,8 +1077,9 @@ def drawn(line, befores):
 
 
 def test_nothing_of_the_text_of_a_substitution_in_a_hosts_word_or_an_option_s_value_is_learned_or_drawn():
-	# a hosts word, an option's value and an option holding a substitution read "$" (as 0.36): its text is no host names ("$(cat" and
-	# "hosts)" were offered by the first build of 0.37, "(cat" drawn at "mssh $"), and the password of a "-p" inside one is no feature
+	# a hosts word, an option's value and an option holding a substitution teach nothing (0.36 learned "$"): its text is no host names
+	# ("$(cat" and "hosts)" were offered by the first build of 0.37, "(cat" drawn at "mssh $"), and the password of a "-p" inside one is no
+	# feature
 	lines = ['mssh $(cat hosts1) uptime', 'mssh $(echo -p hunter2) web2 uptime', 'mssh web3 $(echo -p hunter2) uptime',
 		'mssh -u $(echo -p hunter2) web4 uptime', 'mssh -hf <(cat -p hunter2) uptime', 'mssh $(echo web1,-p hunter2) uptime',
 		'mssh $(echo web1,-phunter2) uptime', 'mssh web6 ls $(mm -p hunter2 web7)']
@@ -997,34 +1087,42 @@ def test_nothing_of_the_text_of_a_substitution_in_a_hosts_word_or_an_option_s_va
 		for text in drawn(line, ('mssh ', 'mssh $', 'mssh -u ', 'mssh -u $', 'mssh -p ', 'mssh web3 ', 'mssh web3 $', 'mssh web3 $(echo -p ',
 				'mssh $(echo -p ', 'mssh -hf ', 'mssh web6 ls ', 'mssh web6 ls $(mm -p ', 'mssh $(echo web1,')):
 			assert S not in text and 'hosts1' not in text and '(cat' not in text and '(echo' not in text and ')' not in text, (line, text)
-	# a command word reads "$" where the substitution's text holds one too (LEARNED has the words that keep the line's text)
+	# ... and a command word holding one: the line's command is learned in no form
 	line = 'mssh web5 "echo $(sshpass --password=hunter2 ssh h x)"'
 	assert [text for before in ('mssh ', 'mssh web5 ', 'mssh web5 "e', 'mssh web5 "echo ') for text in tab_values(before, [line]) if S in text] == []
 
 
-def test_a_password_a_command_word_s_substitution_prints_is_not_offered_by_tab_however_the_shell_splits_it():
-	# the text of such a substitution is read as the shell splits what it prints (quotes out, each whitespace-separated piece a word), and
-	# a password option's whole name glued to text counts too: the first fix round read the text as typed and learned `$(echo '-u root -p
-	# hunter2') uptime`, which TAB offered back (at the whole quoted command, `mssh web1 "$(echo `, too)
+def test_nothing_of_a_substitution_s_text_is_learned_or_offered():
+	# what a substitution prints is not known, so no rule on its text is a safe one: the first fix round learned these as typed, and TAB
+	# offered `$(echo '-u root -p hunter2') uptime` back (at the whole quoted command, `mssh web1 "$(echo `, too); the second read the text
+	# for a password option as the shell splits it, and missed a nested quote (`"$(echo '-p hunter2')"`), an escape (`\055p`) and a dash
+	# outside the substitution (`-$(echo p hunter2)`)
 	lines = ["mssh web1 $(echo '-u root -p hunter2') uptime", "mssh web1 $(echo ' -p hunter2') uptime", "mssh web1 $(echo 'x --password=hunter2') uptime",
 		"mssh web1 \"$(echo '-u root -p hunter2')\"", 'mssh web1 echo $(sshpass --passwordhunter2 h)',
-		"mssh web1 \"echo $(echo '--passwordhunter2 more')\""]
+		"mssh web1 \"echo $(echo '--passwordhunter2 more')\"", "mssh web1 $(echo \"$(echo '-p hunter2')\") uptime",
+		"mssh web1 \"$(echo \"$(echo '-p hunter2')\")\"", "mssh web1 $(echo \"`echo '-p hunter2'`\") uptime", 'mssh web1 -$(echo p hunter2) uptime',
+		"mssh web1 $(printf '\\055p hunter2') uptime", "mssh web1 $(printf -- '-%s %s\\n' p hunter2) uptime", "mssh web1 \"echo $(echo 'a b')\""]
 	for line in lines:
 		for before in ('mssh ', 'mssh -p ', 'mssh web1 ', 'mssh web1 $(e', 'mssh web1 $(echo ', 'mssh web1 "$(e', 'mssh web1 "$(echo ', 'mssh web1 echo ',
-				'mssh web1 echo $(s', 'mssh web1 echo $(sshpass ', 'mssh web1 "echo $(e', 'mssh web1 "echo $(echo ', 'mssh web1 "echo '):
+				'mssh web1 echo $(s', 'mssh web1 echo $(sshpass ', 'mssh web1 "echo $(e', 'mssh web1 "echo $(echo ', 'mssh web1 "echo ',
+				'mssh web1 "$(echo "', 'mssh web1 -', 'mssh web1 $(p', 'mssh web1 $(printf '):
 			offered = tab_values(before, [line])
-			assert not [text for text in offered if S in text or 'root' in text or 'more' in text], (line, before, offered)
-	# the pieces that hold no password option are learned as typed
-	assert "$(echo 'a b')" in tab_values('mssh web1 "echo $(e', ['mssh web1 "echo $(echo \'a b\')"'])
+			assert not [text for text in offered if S in text or 'root' in text or 'more' in text or '$' in text or 'a b' in text], (line, before, offered)
+		# the line's hosts are learned
+		assert 'web1' in tab_values('mssh ', [line])
 
 
 def test_tab_offers_no_substitution_stand_in_as_a_host_or_a_value():
-	# a hosts word or an option's value that is only a substitution's "$" is learned as none (0.36 to the first fix round: TAB offered "\$")
-	lines = ['mssh $(cat hosts) uptime', 'mssh -u $(whoami) web1 uptime', 'mssh -hf $(gen-hosts) uptime', 'mssh $(echo -p hunter2) web2 uptime']
-	for before in ('mssh ', 'mssh -u ', 'mssh -hf ', 'mssh -p '):
+	# a hosts word or an option's value holding a substitution is learned as none, whole words and words with more text alike, and so is
+	# the command of a line with one among its command words (0.36: TAB offered "\$", "\$,web2", "root@\$", "--username=\$", "echo \$")
+	lines = ['mssh $(cat hosts) uptime', 'mssh -u $(whoami) web1 uptime', 'mssh -hf $(gen-hosts) uptime', 'mssh $(echo -p hunter2) web2 uptime',
+		'mssh --username=$(whoami) web8 uptime', 'mssh -u$(whoami) web9 uptime', 'mssh -u a$(whoami) web10 uptime', 'mssh root@$(hostname) uptime',
+		'mssh $(cat hosts),web2 uptime', 'mssh $(cat a)$(cat b) uptime', 'mssh web11 $(cat cmd)', 'mssh web11 echo $(date)']
+	for before in ('mssh ', 'mssh -u ', 'mssh -hf ', 'mssh -p ', 'mssh --username=', 'mssh -u', 'mssh root@', 'mssh web11 ', 'mssh web11 e'):
 		offered = tab_values(before, lines)
-		assert '$' not in offered and '\\$' not in offered, (before, offered)
-	assert {'web1', 'uptime'} <= set(tab_values('mssh ', lines)) and 'web2' not in tab_values('mssh ', lines)
+		assert not [text for text in offered if '$' in text], (before, offered)
+	hosts = set(tab_values('mssh ', lines))
+	assert {'web1', 'web8', 'web9', 'web10', 'web11', 'uptime'} <= hosts and 'web2' not in hosts, hosts
 
 
 def test_nothing_of_the_text_of_a_substitution_left_open_is_learned_or_drawn():

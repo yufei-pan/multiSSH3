@@ -952,9 +952,10 @@ GIVEN_TWICE_U = [('-u', 'options', '-u given twice: mssh uses the last one')]
 	("mssh -u root node01 'a | b' -u admin uptime", GIVEN_TWICE_U),
 	('mssh -u root node01 "a;b" -u admin uptime', GIVEN_TWICE_U),
 	('mssh -u root $(echo a; echo b) -u admin uptime', GIVEN_TWICE_U),
-	# nor does a "case" pattern's ")" end the substitution, so the ";;" after it (0.37's first build ended the command there)
-	('mssh -u root $(case x in a) echo hi;; esac) -u admin uptime', GIVEN_TWICE_U),
-	# a "case" word of another use is no statement: the substitution ends at its ")", and the separator after it ends the command
+	# a "case" pattern's ")" ends the substitution, and the ";;" after it the command: the warnings read the line as cut, never as the
+	# hold's second reading of a line the walk cannot close, so the later -u is not read (0.36 and the second fix round said "given twice")
+	('mssh -u root $(case x in a) echo hi;; esac) -u admin uptime', []),
+	# ... as with a "case" word of another use (the walk reads no keyword): the substitution ends at its ")", the separator after it the command
 	('mssh -u root node01 $(grep case f) && mssh -u admin node02 uptime', []),
 	('mssh -u root $(echo case) -u admin uptime', GIVEN_TWICE_U),
 	('mssh -u root node01 uptime 2>&1 -u admin df', GIVEN_TWICE_U),
