@@ -3382,7 +3382,8 @@ def _common_prefix(texts):
 def shell_history_knowledge(lines, spec):
 	'''
 	The shell's history as weak records: lines running mssh like mssh history (passwords dropped; none
-	from a line mssh may have refused: line_features), other lines as local commands. Each line is lexed once.
+	from a line mssh may have refused: line_features; each mssh of a line on its own words: mssh_runs), other lines as local
+	commands. Each line is lexed once.
 	'''
 	memory = MemoryKnowledge()
 	memory.shell = True
