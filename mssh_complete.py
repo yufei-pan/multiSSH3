@@ -445,8 +445,8 @@ def options_in_one_word(text):
 	'''
 	Whether a word holding whitespace reads, by its shape alone, as mssh's options and more in one word: after any whitespace in
 	front it starts with "-", holds more parts, and has whitespace in front or a later part that starts with "-" ('-u root -p
-	hunter2', ' -p hunter2', '-q=x -p x', '-uroot -phunter2'; also with whitespace in front a lone "-" first and a later such
-	part, ' - -p hunter2'). No option is looked up and nothing inside is read: mssh stops at
+	hunter2', ' -p hunter2', '-q=x -p x', '-uroot -phunter2'; also with whitespace in front a lone "-" first and more parts,
+	' - -p hunter2', ' - x'). No option is looked up and nothing inside is read: mssh stops at
 	most of these (options quoted together, whitespace in front) and runs others ('-m -2' is -m=-2, '--partial --progress' a
 	command word), so the engine learns from none, and its mark names nothing and claims no stop. Every word with whitespace
 	that mssh stops at as options quoted together or for whitespace in front is one, but for a lone "-" as its only later dash
@@ -457,11 +457,11 @@ def options_in_one_word(text):
 
 def dash_after_whitespace(text):
 	'''
-	Whether a word has whitespace in front of a part that starts with "-" (' -pv', ' -u root'), or in front of a lone "-" with such a part
-	after it (' - -p hunter2'): a script's "$OPTS" or "$FLAGS" built from empty (mssh's _dash_after_whitespace).
+	Whether a word has whitespace in front of a part that starts with "-" (' -pv', ' -u root'), or in front of a lone "-" with more parts
+	after it (' - -p hunter2', ' - x'): a script's "$OPTS" or "$FLAGS" built from empty (mssh's _dash_after_whitespace).
 	'''
 	parts = text.split()
-	return text[:1].isspace() and bool(parts) and (_dash_led(parts[0]) or (parts[0] == '-' and any(_dash_led(part) for part in parts[1:])))
+	return text[:1].isspace() and bool(parts) and (_dash_led(parts[0]) or (parts[0] == '-' and len(parts) > 1))
 
 def hosts_word_holds_options(text):
 	'''Whether a hosts word holds whitespace and a part that starts with "-" ('web1 -p hunter2', ' -pv'): no host does, and mssh stops there.'''
@@ -490,7 +490,7 @@ def refused_line(words, roles):
 		if text.split() == [text] or (option is not None and (option.dest in PASSED_ON_DESTS or (role == ROLE_VALUE and option.dest in PASSWORD_DESTS))):
 			continue
 		if role == ROLE_HOSTS or (role == ROLE_COMMAND and not hosts):
-			if hosts_word_holds_options(text):
+			if hosts_word_holds_options(text) or dash_after_whitespace(text):
 				return True
 		elif not after and (options_in_one_word(text) or dash_after_whitespace(text) or (role == ROLE_VALUE and _dash_led(text.lstrip()))):
 			return True
@@ -2783,9 +2783,9 @@ def _punctuation(unicode):
 	'''The dash and the ellipsis messages use: typographic on a UTF-8 terminal (unicode), ASCII elsewhere.'''
 	return (' — ', '…') if unicode else (' - ', '...')
 
-def _shell_operator(raw, operators='|&;<>()`'):
+def _shell_operator(raw):
 	'''
-	Where a word as typed holds an unquoted shell operator, parenthesis or backtick (one of operators), or starts a
+	Where a word as typed holds an unquoted shell operator, parenthesis or backtick, or starts a
 	comment: the shell's, not part of the word mssh gets (-1: none).
 	'''
 	if raw.startswith('#'):
@@ -2808,7 +2808,7 @@ def _shell_operator(raw, operators='|&;<>()`'):
 			while index < len(raw) and raw[index] != '"':
 				index += 2 if raw[index] == '\\' else 1
 			index += 1
-		elif char in operators:
+		elif char in '|&;<>()`':
 			return index
 		else:
 			index += 1
@@ -2837,49 +2837,104 @@ def _mssh_argv(line, tokens, start):
 		break
 	return argv
 
-# the characters that end a command of the shell (a comment starts at "#"): a line holding none is one command. A redirection (< >)
-# is none: its words stay in the command (the shell gives mssh the words around it, and none is left unjudged)
-_COMMAND_ENDS = '|&;()`'
-_SEPARATOR_CHARS = frozenset(_COMMAND_ENDS + '#\n')
+# what ends a command of the shell, or starts a command inside one (a "$(" holds a "("; a comment starts at "#"): a line holding none
+# of these is one command
+_SEPARATOR_CHARS = frozenset('|&;()`#\n')
+
+def _outer_view(line):
+	'''
+	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner), or None when a quote, a
+	parenthesis or a backtick is left open (the shell reads no such line). In view every separator the shell reads (; | & && || and
+	the "#" that starts a comment) is a line break, and every command substitution, subshell and backtick expression, inside double
+	quotes too, is one "$" (the words it gives the command are not known here); inner holds the text inside each of the outermost
+	ones, commands of their own. An "&" next to a "<" or ">" (2>&1, &>file) and a "|" after a ">" (>|file) are redirections, no
+	separator.
+	'''
+	view = []
+	inner = []
+	levels = []          # the closing character and the quote of each level around the one being read
+	close = quote = ''   # of the level being read: ")" or "`", and the quote open in it: ', " or $'
+	fresh = True         # at the start of a word, where a "#" starts a comment
+	opened = index = 0   # where the text inside the outermost substitution being read starts
+	while index < len(line):
+		char = line[index]
+		outer = not levels
+		step = 1
+		keep = None      # what the outer command keeps of the characters: they as they are (None), or this
+		if quote in ("'", "$'"):
+			if char == "'":
+				quote = ''
+			elif char == '\\' and quote == "$'":
+				step = 2
+		elif char == '\\':
+			step = 2
+		elif char == close == '`' or (char == close == ')' and not quote):
+			close, quote = levels.pop()
+			keep = ''
+			if not levels:
+				inner.append(line[opened:index])
+		elif char == ')' and not quote:
+			return None
+		elif char == '`' or (char == '(' and not quote) or (char == '$' and line[index + 1:index + 2] == '('):
+			step = 2 if char == '$' else 1
+			keep = '$' if outer else ''
+			if outer:
+				opened = index + step
+			levels.append((close, quote))
+			close, quote = ('`' if char == '`' else ')'), ''
+		elif char == "'" and not quote:
+			quote = "'"
+		elif char == '$' and line[index + 1:index + 2] == "'" and not quote:
+			quote, step = "$'", 2
+		elif char == '"':
+			quote = '' if quote else '"'
+		elif outer and not quote:
+			before, after = line[index - 1:index], line[index + 1:index + 2]
+			if char == ';' or (char == '|' and before != '>') or (char == '&' and '<' not in (before, after) and '>' not in (before, after)):
+				keep = '\n'
+			elif char == '#' and fresh:
+				keep = '\n'
+		if outer and keep != '':
+			view.append(line[index:index + step] if keep is None else keep)
+		fresh = outer and not quote and step == 1 and char in ' \t\n;|&'
+		index += step
+	if levels or quote:
+		return None
+	return ''.join(view), inner
 
 def _simple_commands(line, tokens):
 	'''
 	The words of a line (lex(line) is tokens) by the commands the shell runs: cut at a line break and at an unquoted shell separator
-	(_COMMAND_ENDS: && || ; | &, a parenthesis or a backtick). A word holding one is cut there: what comes before it ends one command,
-	what follows starts the next ('a;mssh -p x b' is two). An empty command is left out. Unlike _mssh_argv (the words the line
-	being typed is marked by) it cuts at no redirection: a redirection's words stay in the command.
+	(_outer_view: && || ; | &, a comment). A substitution, subshell or backtick expression is one word of the command it is in, and what
+	is inside it is a command of its own, cut the same way ('mssh $(cat hosts) -p x b': the words after the ")" are the outer mssh's,
+	'echo "$(mssh -p x b)"' holds an mssh inside); a word holding a separator is cut there ('a;mssh -p x b' is two). An empty command
+	is left out. A line with a quote, parenthesis or backtick left open is one command, as the line's words are (nothing is left
+	unjudged).
 	'''
 	if _SEPARATOR_CHARS.isdisjoint(line):
 		return [tokens]
+	nested = _outer_view(line)
+	if nested is None:
+		return [tokens]
+	view, inner = nested
 	commands = [[]]
 	end = 0
-	for token in tokens:
-		if '\n' in line[end:max(token.start, end)]:
+	for token in (tokens if view == line else lex(view)):
+		if '\n' in view[end:token.start]:
 			commands.append([])
 		end = token.start + len(token.raw)
-		word = token
-		raw = token.raw
-		while True:
-			cut = _shell_operator(raw, _COMMAND_ENDS)
-			if cut < 0:
-				commands[-1].append(word)
-				break
-			if raw[:cut]:
-				first = lex(raw[:cut])[0]
-				commands[-1].append(Token(first.text, first.raw, first.quoted, first.open_quote, token.start))
-			commands.append([])
-			raw = raw[cut + 1:]
-			rest = lex(raw)
-			if not rest:
-				break
-			word = rest[0]
+		commands[-1].append(token)
+	for text in inner:
+		commands.extend(_simple_commands(text, lex(text)))
 	return [command for command in commands if command]
 
 def mssh_runs(line, tokens):
 	'''
 	The words after each mssh a line runs, one list each, up to the shell's separator (_simple_commands): `mssh web1 -- ls -la && mssh -p
 	hunter2 web2 uptime` runs two, and each is judged on its own words (refused_line, the password options): the first's "--" ends no
-	option of the second, and `mssh web1 uptime | ssh -p 2222 other` gives the ssh's words to no mssh. A line with none: [].
+	option of the second, `mssh web1 uptime | ssh -p 2222 other` gives the ssh's words to no mssh, and an mssh inside a substitution
+	(`echo "$(mssh -p hunter2 web1 uptime)"`) is one of its own, while the words after a substitution (`mssh $(cat hosts) -p hunter2
+	uptime`) stay the outer mssh's. A line with none: [].
 	'''
 	runs = []
 	for command in _simple_commands(line, tokens):
@@ -3640,20 +3695,28 @@ class Engine(object):
 				if attached is None and number + 1 < len(words) and roles[number + 1][0] == ROLE_VALUE:
 					value, value_done = words[number + 1].text, not typing(words[number + 1])
 				options.append((token, option, _option_name(token.text, attached), value, not typing(token), value_done))
-			if role == ROLE_HOSTS and after and hosts_word_holds_options(token.text):
-				# the hosts word after the "--", holding a part that starts with "-" ('-- "web1 -p hunter2"'): mssh stops, and none of its
-				# parts is looked up, queued for the prober or named. Marked here; before the "--" _command_diagnostics marks mssh's first
-				# positional, which its reading tells better ('--timeout 5' is the hosts to mssh, a command word to assign_roles). Marked
-				# while it is typed too where the cursor ends the line, as there (not in an open quote, which will hold more)
+			shape = None
+			if after and role == ROLE_HOSTS and hosts_word_holds_options(token.text):
+				shape = HOSTS_WORD_MARK
+			elif after and role in (ROLE_HOSTS, ROLE_COMMAND) and len(token.text.split()) > 1 and dash_after_whitespace(token.text):
+				shape = ONE_WORD_MARK
+			if shape is not None:
+				# a word after the "--" that mssh stops at (refused_line): the hosts word holding a part that starts with "-" ('-- "web1
+				# -p hunter2"'), none of whose parts is looked up, queued for the prober or named; or a word with whitespace in front of a
+				# "-" and more parts, hosts or command word (' -u root -p hunter2'). Marked here; before the "--" _command_diagnostics marks
+				# each, mssh's first positional by its reading, which tells it better ('--timeout 5' is the hosts to mssh, a command word to
+				# assign_roles). Marked while it is typed too where the cursor ends the line, as there (not in an open quote, which will
+				# hold more)
 				if not typing(token) or (ends_line(token) and not token.open_quote):
-					found.append(Diagnostic(token.start, token.start + len(token.raw), 'options', HOSTS_WORD_MARK))
+					found.append(Diagnostic(token.start, token.start + len(token.raw), 'options', shape))
 				continue
 			if typing(token):
 				# still being typed
 				continue
 			if role == ROLE_HOSTS:
-				if hosts_word_holds_options(token.text):
-					# before the "--" (_command_diagnostics marks it): no part of it is a host (mssh stops), none is looked up
+				if hosts_word_holds_options(token.text) or dash_after_whitespace(token.text):
+					# before the "--" (_command_diagnostics marks it): no part of it is a host (mssh stops, also at whitespace in front
+					# of a lone "-" and more), none is looked up
 					continue
 				if not _shell_expands(token, request.shell):
 					found.extend(self._host_diagnostics(token, states, now, wanted, reach))
@@ -3973,10 +4036,10 @@ class Engine(object):
 				message = '{} takes no value (mssh stops with an error)'.format(name)
 			else:
 				# a word that goes on after a password option's whole name with no "=" ('--password$PW', a typo of --password=) is
-				# named by that option alone, as mssh's error names it: what follows is the password (not a "-" after the name, another
-				# program's option: rsync's --password-file=x, docker's --password-stdin)
+				# named by that option alone, as mssh's error names it, whatever follows the name: that may be the password
+				# ('--password-Secr3t'), and no text of the word tells it from another program's option (rsync's --password-file=x)
 				glued = [string for option in self.spec._passwords for string in option.strings
-					if string.startswith('--') and shown.startswith(string) and shown[len(string):len(string) + 1] not in ('', '=', '-')]
+					if string.startswith('--') and shown.startswith(string) and shown[len(string):len(string) + 1] not in ('', '=')]
 				if glued:
 					message = '{} takes its value after = or as the next word (mssh stops with an error)'.format(glued[0])
 				else:

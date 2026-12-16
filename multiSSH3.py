@@ -8343,9 +8343,9 @@ def _parse_command_line(parser, argv = None):
 	mssh reads every word before the "--" itself (_read_word), and argparse gets only words that every
 	Python's argparse reads that way: patch levels of one minor version read others differently. The
 	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named up to its first "=" or whitespace, as
-	what follows may be a secret ('-w hunter2' is named -w; '--password$PW', a typo of --password=, is named --password, but
-	for a "-" after the name, another program's option; a word with neither a "=" nor whitespace, '-qzhunter2', '--passhunter2',
-	is named whole, as in 6.69: docs/limitations.md), with a
+	what follows may be a secret ('-w hunter2' is named -w; a word that goes on after a password option's whole name,
+	'--password$PW', a typo of --password=, or '--password-Secr3t', is named by that name alone; a word with neither a "=" nor
+	whitespace, '-qzhunter2', '--passhunter2', is named whole, as in 6.69: docs/limitations.md), with a
 	hint where it starts with mssh's option(s): options quoted together in one word ('-u root -p hunter2': _quoted_together) stop
 	the line wherever they stand before the "--". A word with whitespace in front of a "-" stops it as _WHITESPACE_IN_FRONT_STOPS
 	says, also a command word after the "--" (never the value of -ea or -ia, taken whole), with an error that names nothing typed
@@ -8398,10 +8398,10 @@ def _parse_command_line(parser, argv = None):
 			parser.error(_WHITESPACE_IN_FRONT_ERROR)
 		name = re.match(r'[^=\s]*=?', stop).group()
 		# a word that goes on after a password option's whole name with no "=" ('--password$PW', a typo of --password=) is named
-		# by that option alone: what follows it is the password
-		# (a "-" after the name is another program's option, rsync's --password-file=x or docker's --password-stdin: named as 6.69 named it)
+		# by that option alone, whatever follows the name: that may be the password ('--password-Secr3t'), and no text of the word
+		# tells it from another program's option (rsync's --password-file=x, docker's --password-stdin), named so too
 		glued = [string for string in actions if string.startswith('--') and actions[string].dest in ('password', 'ipmi_password')
-			and name.startswith(string) and name[len(string):len(string) + 1] not in ('', '=', '-')]
+			and name.startswith(string) and name[len(string):len(string) + 1] not in ('', '=')]
 		if glued:
 			name = glued[0]
 		# a word that starts with mssh's option(s) and holds more after whitespace: options quoted together, most likely
@@ -8552,11 +8552,11 @@ def _read_word(word, actions):
 def _dash_after_whitespace(word):
 	'''
 	Whether word has whitespace in front of a part of two characters or more that starts with "-" (' -pv', '\\t-u root -p x'), or
-	of a lone "-" with such a part after it (' - -p hunter2'; not ' -', ' - x', ' - -', 'web1 -x'): what a script's "$OPTS" or
+	of a lone "-" with more parts after it (' - -p hunter2', ' - x', ' - -'; not ' -', ' - ', 'web1 -x'): what a script's "$OPTS" or
 	"$FLAGS" built from empty gives, read by mssh from its outside alone.
 	'''
 	parts = word.split()
-	return word[:1].isspace() and bool(parts) and (_dash_part(parts[0]) or (parts[0] == '-' and any(_dash_part(part) for part in parts[1:])))
+	return word[:1].isspace() and bool(parts) and (_dash_part(parts[0]) or (parts[0] == '-' and len(parts) > 1))
 
 def _dash_part(part):
 	'''Whether a part of a word starts with "-" and holds more (no lone "-", which no option can be).'''
