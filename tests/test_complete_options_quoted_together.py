@@ -13,9 +13,10 @@ mssh 6.71).
 - The splitter of a shell-history line (mssh_runs) follows the shell's nesting: an inner command from a substitution, subshell or
   backtick expression is judged on its own words, the outer command's words after its close are its own, and an "&" next to "<" or ">"
   is a redirection, no separator (the rows RUNS, SEPARATORS, INSIDE, AFTER_CLOSE and COMMENTED). Since 0.37 it reads every line (a "#" and a
-  stray ")" are characters, so is a "case" pattern's ")" inside a substitution, the text after a "#" is also a line of its own, a substitution
-  left open is read both ways), TAB learns each mssh's words up to the first the shell reads itself, each as the line has it (LEARNED),
-  and the hold takes each line as the learning read it.
+  stray ")" are characters) and no shell grammar by letters; for the hold only, the text after the first "#" outside a quote is also a
+  line of its own, and a line it cannot close (a ")" with no "(", a "case" pattern's included; a quote or a substitution left open) is
+  also one command (CASE_STATEMENTS, OVER_HELD). TAB learns each mssh's words up to the first the shell reads itself, none of a
+  second reading's, and nothing of a word holding a substitution (LEARNED); the hold takes each line as the learning read it.
 - The warnings before Enter name no typed value they do not need: an option given twice says "the last one" whatever the option; a
   word of mssh's options among the command's words is named without a value written in it ('-uroot' as -u); a word mssh stops at is
   named up to its first "=" or whitespace, and a password option's whole name glued to its value by the option alone.
@@ -24,8 +25,8 @@ mssh 6.71).
   strategies and (with 6.70's glue) ble.sh's sources for that line, so neither draws the shell's own history line.
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
-TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds. A row that changed in 0.36 or 0.37 on
-purpose says what the version before did.
+TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
+A row that changed in 0.36 or 0.37 on purpose says what the version before did.
 '''
 import contextlib
 import io

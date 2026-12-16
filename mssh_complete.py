@@ -2909,7 +2909,7 @@ def _outer_view(line):
 	- a "#" outside a quote is a character (a comment's words are the command's, as where the shell reads none: zsh without
 	  interactive_comments), and comment is the text after the first one of the outer command, wherever it stands, to the line's end
 	  (an mssh in a comment, `uptime;#mssh -p x web2`, whose "--" in front ends no option of it);
-	- unclosed says the walk could not close the line, where 6.71's gave up: a ")" outside a quote with no level open (a "case"
+	- unclosed says the walk could not close the line, where 6.71's walk gave up: a ")" outside a quote with no level open (a "case"
 	  pattern's, which may have ended a substitution early: `$(case $x in a) echo;; esac) -p x`), or a quote or a substitution left
 	  open at the line's end. A substitution left open (an entry of several lines, or a character this shell does not read so) is
 	  also kept whole: its text stays the outer command's words, uncut, from where it opened, and is in inner too.

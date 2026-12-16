@@ -543,7 +543,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `mssh h mkdir ' -pv' /x` and `ls ' -la'` too, though mssh runs them; a hosts word holding a part that starts with `-`; its
   words are not read), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's sources for
   that line; TAB learns nothing from the mssh of a line that is refused by its shape (another mssh of the same line is read on its
-  own words), and from one that gives a password only its other words.
+  own words), and from one that gives a password with a password option all its words but the password (a `--config_file` value
+  holding one is learned, and hidden where it would be offered).
   The shell still draws such a line in grey (`mssh -u admin ` draws ` -p hunter2
   web2 date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
   before zsh 5.0.8, so on EL7's zsh 5.0.2) when mssh's answer misses the 80 ms the glue waits there (the next entry), when the
@@ -576,14 +577,71 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   92 ms measured) draws none of mssh's own grey text for that key, and the plugin's history strategy draws what it finds
   instead, which holds back a line that gives a password or is refused by its shape only when mssh's answer arrived (the
   entry above). The asynchronous mode, bash and fish are not affected.
-- Why: a longer wait is paid on every key typed. With bytecode on a fast CPU and 1,000 shell-history lines sent, the engine
-  answered `mssh gp` in 15 ms (a small home) to 26 ms (10,000 hosts, 20,000 history lines) on Python 3.11 and 3.14, and in 25
-  to 39 ms on EL7's Python 3.6 (`mssh -u admin ` up to 50 ms); the slowest key in a real plugin there took 57 to 67 ms at the
-  median (measured while building 6.71), so 80 ms leaves it room; a persistent engine, which would
-  answer in a few milliseconds, is a design change.
+- Why: a longer wait is paid on every key typed. Measured once for 6.72, in Docker on one fast host with bytecode written, at
+  10,000 hosts, 20,000 mssh-history lines and 1,000 shell-history lines sent (the median of 60 requests): on Python 3.6 the
+  engine answered `mssh node0` and `mssh -u admin ` in 55 and 45 ms with an everyday history (6.71 the same), and in 72 and
+  65 ms with one where three lines in four hold a pipe or a substitution (6.71: 87 and 80, at or past the wait); while building
+  6.71, the slowest key in the real plugin on EL7's Python 3.6 took 57 to 67 ms at the median. So 80 ms leaves room on such a
+  host; a persistent engine, which would answer in a few milliseconds, is a design change.
 - Revisit when: an operator reports it.
 - Approved: chief's decision C858, 2026-12-15. Not the user's words: the user may reverse it.
 - Noted: 2026-12-15, the remainder of 6.71's wait fix (design check dc671; the build's open point 8).
+
+### An ordinary line is held back where a second reading gives a password
+- Kind: open: proposed as a known limitation, waiting for chief's answer (QA: one clause in the entry on the shell's own grey
+  suggestion, beside C857's)
+- What the operator sees: since 6.72 the grey-text hold reads a shell-history line a second way where the shell may read it
+  otherwise: a line the walk cannot close (a `)` with no `(`, a quote or a substitution left open at its end) as one command too,
+  and the text after the first `#` outside a quote as a line of its own too. Where that second reading gives an mssh a password
+  option's word, the line is held back, and the shell's own grey suggestion does not draw it, though the shell runs no password:
+  a later command's word after a comment holding an apostrophe or a `)` (`mssh web1 uptime | ssh -p 2222 other # don't forget`,
+  `... # 1) check`) or a `case` pattern's `)` (`mssh web1 uptime; case $? in 0) ssh -p 2222 other;; esac`), as 6.71 held them
+  (6.72's second fix round did not); and a `#` inside a word before a later mssh with a password option (`mssh web1 -- ls a#b
+  mssh -p hunter2`, `$#`, `${x#y}`), which 6.71 did not hold. No password is shown either way, and TAB learns such a line from
+  its cut reading only. Measured on 6.71 and 6.72.
+- Why: telling these lines from the ones that do give a password needs shell grammar read by letters: a `#` read as a comment
+  only where a word starts let `mssh web1 uptime;#mssh -p hunter2 web2` through, and a count of `case` words where a command
+  starts let `time case` and `echo esac` through; each of 6.72's three reviews found a spelling past such a narrowing. The signs
+  read here need no grammar.
+- Revisit when: an operator reports a line held back that the shell should draw.
+- Approved: waiting for chief's answer to QA; the recommended option (A) is one clause in C857's text.
+- Noted: 2026-12-16, the design check dc672b (6.72's step back after its second fix round), built in 6.72.
+
+### Shell syntax the walk does not read can hide a password from the hold
+- Kind: open: proposed as a known limitation, waiting for chief's answer (QB: one more clause beside Q4's, in the entry on the
+  shell's own grey suggestion)
+- What the operator sees: the shell's own grey suggestion draws a shell-history line whose password reaches an mssh only through
+  shell syntax the walk does not read, each as in 6.71: an mssh in a `case` arm inside a substitution after another mssh's `--`
+  (`mssh web1 -- ls $(case $x in a) mssh -p hunter2 web2 uptime;; esac)`: the pattern's `)` ends the substitution for the walk,
+  so in either reading `-p hunter2` is the first mssh's remote command after its `--`; TAB learns no password from the line, where
+  6.71 learned the remote command with it), a separator in quotes in such an arm inside a double-quoted substitution
+  (`mssh web1 "$(case $x in a) echo "a;b";; esac)" -p hunter2 uptime`), and a separator inside `${...}` (`mssh web1 echo
+  ${y//;/ } -p hunter2 uptime`, which no version holds). Bash and zsh give mssh the password on each. Measured on 6.71 and 6.72.
+- Why: each needs one more rule of the shell's grammar read by letters (a `case` statement's extent, `${...}`), the state whose
+  readings drew a finding in every round of 6.72; the one-command reading of a line the walk cannot close holds every other
+  `case` shape measured (186 of 186, and 17 of 17 review lines).
+- Revisit when: an operator reports it.
+- Approved: waiting for chief's answer to QB; the recommended option (A) is one clause, beside Q4's (an mssh run inside another
+  program's argument, behind a variable, or given a password only through a substitution's output).
+- Noted: 2026-12-16, the design check dc672b (6.72's step back), from 6.72's reviews; the `${...}` form found by the design check.
+
+### TAB learns nothing from a word holding a substitution
+- Kind: open: proposed as a known limitation, waiting for chief's answer (QC)
+- What the operator sees: from a shell-history line, a word holding `$(...)`, a backtick or a subshell teaches TAB and mssh's own
+  grey text nothing: after `mssh web1 "echo $(date)"` (or `ls *(.)`, a zsh glob qualifier, read as a subshell) TAB offers
+  `web1` and no command, where 6.69 and 6.71 offered `echo`; a hosts word or an option's value holding one is not offered
+  (`$(cat hosts),web2` teaches no `web2`; 6.71 offered `\$`, `\$,web2`, `root@\$`, `--username=\$`, and 6.69 the text,
+  `\$\(cat`). The line's other words are learned (its hosts, options and an inner mssh's words). mssh's own history, which records
+  what the shell gave mssh, is read as before. Measured on 6.69, 6.71 and 6.72 (Python 3.14).
+- Why: what a substitution prints is not known. Each rule for when its text is safe to learn was a guess at what the shell will
+  make of it: each of 6.72's three reviews found a spelling the rule in place missed (the last, a nested quote,
+  `$(echo "$(echo '-p hunter2')")`, which was worse than 6.71, and `printf '\055p hunter2'`), and its design check one more, a
+  dash outside the substitution (`-$(echo p hunter2)`).
+- Revisit when: an operator asks for such commands back.
+- Approved: waiting for chief's answer to QC; the recommended option (A) is this entry. A precedent: the user's pick of
+  2026-10-28, "Skip such words (Recommended)", for the warnings on a hosts word holding an expansion.
+- Noted: 2026-12-16, the design check dc672b (6.72's step back); it withdraws 6.72's first plan, a command word holding a
+  substitution learned as typed.
 
 ### A password glued to an option's name with no `=` or space is named in mssh's error, and run, shown and recorded on Python 3.6
 - Kind: known limitation
