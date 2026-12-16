@@ -543,8 +543,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `mssh h mkdir ' -pv' /x` and `ls ' -la'` too, though mssh runs them; a hosts word holding a part that starts with `-`; its
   words are not read), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's sources for
   that line; TAB learns nothing from the mssh of a line that is refused by its shape (another mssh of the same line is read on its
-  own words), and from one that gives a password with a password option all its words but the password (a `--config_file` value
-  holding one is learned, and hidden where it would be offered).
+  own words), and from one that gives a password with a password option the words before its first redirection or comment word
+  but the password option and its value (a `--config_file` value holding one is learned, and hidden where it would be offered);
+  nothing from a line the walk cannot close, or from an mssh that starts after the first `#`.
   The shell still draws such a line in grey (`mssh -u admin ` draws ` -p hunter2
   web2 date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
   before zsh 5.0.8, so on EL7's zsh 5.0.2) when mssh's answer misses the 80 ms the glue waits there (the next entry), when the
@@ -579,7 +580,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   entry above). The asynchronous mode, bash and fish are not affected.
 - Why: a longer wait is paid on every key typed. Measured once for 6.72, in Docker on one fast host with bytecode written, at
   10,000 hosts, 20,000 mssh-history lines and 1,000 shell-history lines sent (the median of 60 requests): on Python 3.6 the
-  engine answered `mssh node0` and `mssh -u admin ` in 55 and 45 ms with an everyday history (6.71 the same), and in 72 and
+  engine answered `mssh node0` and `mssh -u admin ` in 55 and 45 ms with an everyday history (6.71: 56 and 46), and in 72 and
   65 ms with one where three lines in four hold a pipe or a substitution (6.71: 87 and 80, at or past the wait); while building
   6.71, the slowest key in the real plugin on EL7's Python 3.6 took 57 to 67 ms at the median. So 80 ms leaves room on such a
   host; a persistent engine, which would answer in a few milliseconds, is a design change.
@@ -587,59 +588,71 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: chief's decision C858, 2026-12-15. Not the user's words: the user may reverse it.
 - Noted: 2026-12-15, the remainder of 6.71's wait fix (design check dc671; the build's open point 8).
 
-### An ordinary line is held back where a second reading gives a password
-- Kind: open: proposed as a known limitation, waiting for chief's answer (QA: one clause in the entry on the shell's own grey
-  suggestion, beside C857's)
+### An ordinary line is held back where a second reading gives a password option or a word mssh may refuse
+- Kind: open: proposed as a known limitation, waiting for chief's answer (one clause in the entry on the shell's own grey
+  suggestion, beside the one on lines refused by their shape)
 - What the operator sees: since 6.72 the grey-text hold reads a shell-history line a second way where the shell may read it
-  otherwise: a line the walk cannot close (a `)` with no `(`, a quote or a substitution left open at its end) as one command too,
-  and the text after the first `#` outside a quote as a line of its own too. Where that second reading gives an mssh a password
-  option's word, the line is held back, and the shell's own grey suggestion does not draw it, though the shell runs no password:
-  a later command's word after a comment holding an apostrophe or a `)` (`mssh web1 uptime | ssh -p 2222 other # don't forget`,
-  `... # 1) check`) or a `case` pattern's `)` (`mssh web1 uptime; case $? in 0) ssh -p 2222 other;; esac`), as 6.71 held them
-  (6.72's second fix round did not); and a `#` inside a word before a later mssh with a password option (`mssh web1 -- ls a#b
-  mssh -p hunter2`, `$#`, `${x#y}`), which 6.71 did not hold. No password is shown either way, and TAB learns such a line from
-  its cut reading only. Measured on 6.71 and 6.72.
+  otherwise: a line the walk cannot close (an unquoted `)` with no `(`, a quote or a substitution left open at its end) as one
+  command too, and the text after the first `#` outside a quote as a line of its own too. Where that second reading gives an
+  mssh a password option's word, or a word whose shape mssh may refuse (`' -v'`, `' -la'`), the line is held back, and the
+  shell's own grey suggestion does not draw it, though the shell runs no password and mssh refuses nothing:
+  - a later command's word after a comment that holds an apostrophe or a `)` (`mssh web1 uptime | ssh -p 2222 other # don't
+    forget`, `... # 1) check`, `mssh web1 uptime | grep ' -v' # don't`), or after a `case` pattern's `)` (`mssh web1 uptime; case
+    $? in 0) ssh -p 2222 other;; esac`), as 6.71 held them;
+  - a later mssh's word after a `#` inside a word (`mssh web1 -- ls a#b mssh -p hunter2` and `mssh web1 -- ls a#b mssh ' -la'`,
+    and the same with `$#` or `${x#y}` for `a#b`), which 6.71 did not hold.
+  No password is shown either way, and TAB learns such a line from its cut reading only (nothing, where the walk cannot close
+  it). Measured on 6.71 and 6.72.
 - Why: telling these lines from the ones that do give a password needs shell grammar read by letters: a `#` read as a comment
   only where a word starts let `mssh web1 uptime;#mssh -p hunter2 web2` through, and a count of `case` words where a command
   starts let `time case` and `echo esac` through; each of 6.72's three reviews found a spelling past such a narrowing. The signs
   read here need no grammar.
 - Revisit when: an operator reports a line held back that the shell should draw.
-- Approved: waiting for chief's answer to QA; the recommended option (A) is one clause in C857's text.
+- Approved: waiting for chief's answer; the recommended option is one clause in the entry on the shell's own grey suggestion,
+  beside the one on lines refused by their shape (chief's decision C857).
 - Noted: 2026-12-16, the design check dc672b (6.72's step back after its second fix round), built in 6.72.
 
 ### Shell syntax the walk does not read can hide a password from the hold
-- Kind: open: proposed as a known limitation, waiting for chief's answer (QB: one more clause beside Q4's, in the entry on the
-  shell's own grey suggestion)
+- Kind: open: proposed as a known limitation, waiting for chief's answer (one more clause, beside the ones on an mssh run
+  inside another program's argument, behind a variable, or given a password only through a substitution's output, in the entry
+  on the shell's own grey suggestion)
 - What the operator sees: the shell's own grey suggestion draws a shell-history line whose password reaches an mssh only through
-  shell syntax the walk does not read, each as in 6.71: an mssh in a `case` arm inside a substitution after another mssh's `--`
-  (`mssh web1 -- ls $(case $x in a) mssh -p hunter2 web2 uptime;; esac)`: the pattern's `)` ends the substitution for the walk,
-  so in either reading `-p hunter2` is the first mssh's remote command after its `--`; TAB learns no password from the line, where
-  6.71 learned the remote command with it), a separator in quotes in such an arm inside a double-quoted substitution
-  (`mssh web1 "$(case $x in a) echo "a;b";; esac)" -p hunter2 uptime`), and a separator inside `${...}` (`mssh web1 echo
-  ${y//;/ } -p hunter2 uptime`, which no version holds). Bash and zsh give mssh the password on each. Measured on 6.71 and 6.72.
+  shell syntax the walk does not read. A `case` pattern's `)` ends a substitution for the walk (it reads no keyword), so the
+  words after it, or an mssh inside the arm, are read as another command's: an mssh in a `case` arm inside a substitution after
+  another mssh's `--` (`mssh web1 -- ls $(case $x in a) mssh -p hunter2 web2 uptime;; esac)`: `-p hunter2` is the first mssh's
+  remote command after its `--`, in either reading), the same inside double quotes (`mssh web1 "$(case $x in a) mssh -p hunter2
+  web2;; esac)"`, `echo "$(case ...)"`), a later mssh's words after an earlier mssh's `--` and a `case` before its password
+  (`mssh web1 -- uptime; mssh web2 $(case $x in a) echo;; esac) -p hunter2 uptime`), a separator in quotes in such an arm
+  inside a double-quoted substitution (`mssh web1 "$(case $x in a) echo "a;b";; esac)" -p hunter2 uptime`), and a separator
+  inside `${...}` (`mssh web1 echo ${y//;/ } -p hunter2 uptime`, which no version holds alone: 6.71 held `mssh web1 echo
+  ${x//;/,} -p hunter2 `case x in x) echo hi;; esac`` only because of the backtick's `case` pattern). Bash and zsh give mssh
+  the password on each. 6.71 did not hold them either (but for that one backtick line), and TAB offers no password from any
+  of them. Measured on 6.71 and 6.72.
 - Why: each needs one more rule of the shell's grammar read by letters (a `case` statement's extent, `${...}`), the state whose
   readings drew a finding in every round of 6.72; the one-command reading of a line the walk cannot close holds every other
   `case` shape measured (186 of 186, and 17 of 17 review lines).
 - Revisit when: an operator reports it.
-- Approved: waiting for chief's answer to QB; the recommended option (A) is one clause, beside Q4's (an mssh run inside another
-  program's argument, behind a variable, or given a password only through a substitution's output).
+- Approved: waiting for chief's answer; the recommended option is one clause, beside the ones on an mssh run inside another
+  program's argument, behind a variable, or given a password only through a substitution's output (the entry on the shell's
+  own grey suggestion).
 - Noted: 2026-12-16, the design check dc672b (6.72's step back), from 6.72's reviews; the `${...}` form found by the design check.
 
 ### TAB learns nothing from a word holding a substitution
-- Kind: open: proposed as a known limitation, waiting for chief's answer (QC)
-- What the operator sees: from a shell-history line, a word holding `$(...)`, a backtick or a subshell teaches TAB and mssh's own
-  grey text nothing: after `mssh web1 "echo $(date)"` (or `ls *(.)`, a zsh glob qualifier, read as a subshell) TAB offers
-  `web1` and no command, where 6.69 and 6.71 offered `echo`; a hosts word or an option's value holding one is not offered
-  (`$(cat hosts),web2` teaches no `web2`; 6.71 offered `\$`, `\$,web2`, `root@\$`, `--username=\$`, and 6.69 the text,
-  `\$\(cat`). The line's other words are learned (its hosts, options and an inner mssh's words). mssh's own history, which records
-  what the shell gave mssh, is read as before. Measured on 6.69, 6.71 and 6.72 (Python 3.14).
+- Kind: open: proposed as a known limitation, waiting for chief's answer
+- What the operator sees: from a shell-history line, a word holding `$(...)`, a backtick or a subshell, unquoted or in double
+  quotes (`'$(date)'` is text and is learned), teaches TAB and mssh's own grey text nothing: after `mssh web1 "echo $(date)"` (or
+  `ls *(.)`, a zsh glob qualifier, read as a subshell) TAB offers `web1` and no command, where 6.69 and 6.71 offered `echo`; a
+  hosts word or an option's value holding one is not offered (`$(cat hosts),web2` teaches no `web2`; 6.71 offered `\$`,
+  `\$,web2`, `root@\$`, `--username=\$`, and 6.69 the text, `\$\(cat`). The line's other words are learned (its hosts, options
+  and an inner mssh's words), but not its command when one of its command words holds a substitution. mssh's own history, which
+  records what the shell gave mssh, is read as before. Measured on 6.69, 6.71 and 6.72 (Python 3.14).
 - Why: what a substitution prints is not known. Each rule for when its text is safe to learn was a guess at what the shell will
   make of it: each of 6.72's three reviews found a spelling the rule in place missed (the last, a nested quote,
-  `$(echo "$(echo '-p hunter2')")`, which was worse than 6.71, and `printf '\055p hunter2'`), and its design check one more, a
-  dash outside the substitution (`-$(echo p hunter2)`).
+  `$(echo "$(echo '-p hunter2')")`, which was worse than 6.71, and `$(printf '\055p hunter2')`), and its design check one more,
+  a dash outside the substitution (`-$(echo p hunter2)`).
 - Revisit when: an operator asks for such commands back.
-- Approved: waiting for chief's answer to QC; the recommended option (A) is this entry. A precedent: the user's pick of
-  2026-10-28, "Skip such words (Recommended)", for the warnings on a hosts word holding an expansion.
+- Approved: waiting for chief's answer; the recommended option is this entry. A precedent: the user's pick of 2026-10-28,
+  "Skip such words (Recommended)", for the warnings on a hosts word holding an expansion.
 - Noted: 2026-12-16, the design check dc672b (6.72's step back); it withdraws 6.72's first plan, a command word holding a
   substitution learned as typed.
 
@@ -737,7 +750,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   it). Its other cases were built in 6.72 (the walk reads every line: a comment holding an apostrophe or a `)` after the
   password, a stray `)`, a substitution before a quote; a password inside a comment after an apostrophe, `# it's -p hunter2`,
   is the comment's text in bash and an unclosed quote in zsh, never given to mssh; TAB learns an mssh's words up to the first
-  redirection, comment word or stray `)`; the warnings read one command's words), but for the one-word `'-u - hunter2'`, the
+  redirection or comment word, and nothing from a line the walk cannot close; the warnings read one command's words), but for the one-word `'-u - hunter2'`, the
   entry below.
 
 ### The engine does not refuse one option and a later lone `-` in one word
@@ -757,14 +770,46 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### A later mssh on a typed line gets no warnings of its own
 - Kind: deferred (6.73)
 - What the operator sees: the warnings before Enter read the first mssh of the typed line, up to the first `&&`, `||`, `;`,
-  `|` or `&` the shell reads (since 6.72: `mssh -u root web1 uptime && mssh -u admin web2 uptime` no longer says `-u given
+  `|` or `&` the walk finds (since 6.72: `mssh -u root web1 uptime && mssh -u admin web2 uptime` no longer says `-u given
   twice`). A later mssh on the same line gets no warnings: `mssh web1 uptime && mssh -su -nsu web2` does not say that `-nsu`
   cannot be used with `-su` (6.71 said it, from both commands' words read as one), and a host of the later mssh is not
-  checked (6.71 neither).
+  checked (6.71 neither). The walk's cut can come before the shell's: a `case` pattern's `)` ends a `$(...)` early, so
+  `mssh -u root $(case x in a) echo hi;; esac) -u admin uptime` gets no `-u given twice` (6.71 warned). And the options of an
+  mssh inside a substitution are read as the outer one's: `mssh -su web1 $(mssh -nsu web2 uptime)` says that `-nsu` cannot be
+  used with `-su` (mssh stops with an error), though each of the two runs (6.71 the same).
 - Why: the warnings were written for one mssh per line; reading each mssh of the line on its own words is a change of how the
   warnings are built, beyond 6.72's row (cut the first command's words).
-- Revisit when: 6.73. The plan: the warnings read each mssh of the typed line on its own words, as the history's splitter does.
-- Noted: 2026-12-16, found while building 6.72's row D; deferred to 6.73.
+- Revisit when: 6.73. The plan: the warnings read each mssh of the typed line on its own words, as the history's splitter does
+  (an inner mssh on its own words, the outer one's words after the substitution).
+- Noted: 2026-12-16, found while building 6.72's row D, and (the inner mssh) by its final review; deferred to 6.73.
+
+### A redirection word before or among mssh's options takes a role in the engine
+- Kind: deferred (6.73)
+- What the operator sees: the engine gives a redirection word (`2>/dev/null`, `&>file`) the role of an option's value or the hosts
+  word, where the shell takes it out before mssh gets its words. So the shell-history hold misses
+  `mssh 2>/dev/null 'web1,-p hunter2' uptime` (mssh stops at the hosts word; the engine takes `2>/dev/null` for the hosts and the
+  quoted word for a command word), and a password typed after a redirection is taken for a host and queued for the background
+  prober (DNS, `ssh -G` and the host-state file): a typed `mssh -p 2>/dev/null hunter2 web1 uptime ` queues `hunter2`, as does
+  `mssh -u 2>/dev/null root web1 uptime ` with `root`. With no space typed after the line, `mssh -p 2>/dev/null hunter2|cat`
+  queues `hunter2` in 6.72, where 6.71 queued nothing until a space was typed (the walk's cut at `|`). Measured on 6.71 and 6.72.
+- Why: the engine reads the words of a line by their roles, with no step that drops the shell's redirections first; the walk
+  that splits a history line reads them (`2>&1`, `&>file`) but the roles do not. Reading them there is a change of the role
+  rules, beyond 6.72's rows.
+- Revisit when: 6.73. The plan: the engine's roles skip a redirection word and, where it ends in its operator (`2>`), the word
+  that is its target.
+- Noted: 2026-12-16, found by 6.72's final review (a second opinion); deferred to 6.73.
+
+### The walk reads `&<` as a redirection where bash reads `&` and `<`
+- Kind: deferred (6.73)
+- What the operator sees: the walk takes an `&` next to a `<` or a `>` as part of a redirection, so in
+  `mssh web1 -- ls &</dev/null mssh -p hunter2 web2 uptime` (bash: `&` ends the first command, then `</dev/null` redirects the
+  second mssh's input) the second mssh's `-p hunter2` is the first's remote command after its `--`. The line is not held back,
+  and the shell's own grey suggestion draws the password. TAB learns the first mssh's words only; 6.71 offered the whole
+  command, password included. Measured on 6.71 and 6.72.
+- Why: the rule was written for `2>&1` and `&>file`; an `&` is part of a redirection in bash's own forms only (`&>`, `&>>`,
+  `>&`, `<&`), and a rule that tells them apart is one more spelling to test in the walk.
+- Revisit when: 6.73. The plan: an `&` is part of a redirection only in those forms.
+- Noted: 2026-12-16, found by 6.72's final review (a second opinion); deferred to 6.73.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
