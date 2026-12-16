@@ -607,10 +607,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: 2026-12-15, chief's decision C838 (option (A), "a known limitation for what remains, with 6.71's error fixed") for
   a password option's whole name; widened by chief's decision C856, 2026-12-15, to a cut-short name and to any word that is
   not an mssh option with text glued to it, named whole where mssh stops (3.7 and later) and a command word on 3.6, as in
-  6.69. Chief's decisions, not the user's words: the user may reverse them. The naming of any word that goes on after a
-  password option's whole name by that name alone, a `-` too (`--password-Secr3t`, `--password-file=x`), is 6.71's behaviour (its
-  second fix round), not part of C838 or C856.
-- Noted: 2026-12-14, found by 6.70's final review; the rest after 6.71's design check (dc671) and its final review.
+  6.69. Chief's decisions, not the user's words: the user may reverse them.
+- Noted: 2026-12-14, found by 6.70's final review; the rest after 6.71's design check (dc671) and its final review. That any
+  word that goes on after a password option's whole name is named by that name alone, a `-` too (`--password-Secr3t`,
+  `--password-file=x`), is the behaviour 6.71's second fix round gave, described above and in no decision of chief's.
 
 ### An option and its value in one word that also reads as `-p` with a password glued to it is read as the password
 - Kind: known limitation
