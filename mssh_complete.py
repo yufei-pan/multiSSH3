@@ -584,6 +584,8 @@ def _glued_password_name(text, spec):
 	The whole "--" names of mssh's password options that a word goes on after with no "=" ('--password$PW', '--passwordhunter2
 	more'), its name ending at its first "=" or whitespace: [] for none (mssh's _glued_password_name).
 	'''
+	if text[:2] != '--':
+		return []
 	name = text[:_name_end(text)]
 	return [string for option in spec._passwords for string in option.strings if string.startswith('--') and name.startswith(string)
 		and name[len(string):]]
@@ -3035,7 +3037,7 @@ def _simple_commands(line, tokens):
 		commands[-1].append(token)
 	for text in inner:
 		commands.extend(_simple_commands(text, lex(text)))
-	if comment:
+	if comment and _names_mssh(comment):
 		# a line of its own for the hold, whose words TAB learns none of (as a comment's: _placed)
 		commands.extend([_substituted(token, iter(()), True) for token in command] for command in _simple_commands(comment, lex(comment)))
 	return [command for command in commands if command]
