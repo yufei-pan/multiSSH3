@@ -12,7 +12,9 @@ mssh 6.71).
   rest: a one-way test over words written out as well as generated, not the two readers' parity of 0.35.
 - The splitter of a shell-history line (mssh_runs) follows the shell's nesting: an inner command from a substitution, subshell or
   backtick expression is judged on its own words, the outer command's words after its close are its own, and an "&" next to "<" or ">"
-  is a redirection, no separator (the rows RUNS, SEPARATORS, INSIDE and AFTER_CLOSE).
+  is a redirection, no separator (the rows RUNS, SEPARATORS, INSIDE and AFTER_CLOSE). Since 0.37 it reads every line (a "#" and a
+  stray ")" are characters, a substitution left open is read both ways), TAB learns each mssh's words up to the first the shell
+  reads itself, each as the line has it (LEARNED), and the hold takes each line as the learning read it.
 - The warnings before Enter name no typed value they do not need: an option given twice says "the last one" whatever the option; a
   word of mssh's options among the command's words is named without a value written in it ('-uroot' as -u); a word mssh stops at is
   named up to its first "=" or whitespace, and a password option's whole name glued to its value by the option alone.

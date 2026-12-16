@@ -14,7 +14,9 @@ hosts, or ran it misread.
 6.71 reads a word with whitespace in front of a "-" ("$OPTS" or "$FLAGS" built from empty) from its outside alone: with more parts it
 stops mssh wherever it stands, with one part it stops wherever it is no word of the remote command (an option's value, the hosts)
 and runs as typed among the command's words (the user's answer to U464 of 2026-12-15, option (1): the rule constant _WHITESPACE_IN_FRONT_STOPS = 'hybrid'). A hosts
-word holding whitespace and a part that starts with "-" stops mssh. Both errors name nothing typed. One one-dash option and its
+word holding a part that starts with "-" stops mssh, split at whitespace (6.71) and at , ; | / & as mssh splits hosts (6.72). Both
+errors name nothing typed. A word holding whitespace that goes on after a password option's whole name stops mssh on every Python
+(6.72). One one-dash option and its
 value in one word is NAME=VALUE ('-p hunter2' sends the password 'hunter2', '-k /my keys/id' the key '/my keys/id'), and a value
 written after "=" or given as the next word is taken whole (docs/limitations.md, "A password written into another option's value is
 shown and recorded"). Rows also hold a word with more parts after the "--", a password glued to -p that reads as

@@ -2881,7 +2881,7 @@ _SEPARATOR_CHARS = frozenset('|&;()`\n')
 _WALK_CHARS = frozenset('\\\'"`$();|&')
 # what stands in _outer_view's view for each substitution, subshell or backtick expression: a private use character (as CURSOR),
 # which no quote or escape reads, so a quote after it opens no $'...' ("$(x)'a\'"); _simple_commands gives the word "$" for it
-_SUBSTITUTED = ''
+_SUBSTITUTED = '\ue001'
 
 def _outer_view(line):
 	'''
