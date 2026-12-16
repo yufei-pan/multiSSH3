@@ -337,7 +337,7 @@ class ParserSpec(object):
 		follows the space is the value. Not covered: a password in a host or command word, which is no password option of mssh's
 		(a quoted remote command's own words, 'ls --pass SECRET -a', which mssh runs and records as any command; a hosts word,
 		'web1 -p hunter2') and what an older mssh wrote to its history as one; the completion offers them as they stand, but for a hosts
-	word holding a dash part, which a shell-history line teaches it nothing of (refused_line).
+		word holding a dash part, which a shell-history line teaches it nothing of (refused_line).
 		'''
 		end = _name_end(text) if text.startswith('--') else len(text)
 		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
