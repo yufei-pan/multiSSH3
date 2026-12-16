@@ -690,7 +690,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   waits on its question (Q2), with the entry "The engine reads a word holding whitespace by its letters where mssh 6.71 reads
   one option and its value" above.
 - Noted: 2026-12-15, found by 6.71's second re-review (in the entry "A shell-history line the engine cannot close is judged as
-  one command", closed in 6.72); deferred to 6.72, then to 6.73 (6.72 does not build it).
+  one command", which 6.72 split: its other cases are built, its multi-line case is the entry "A shell-history entry of several lines
+  is read line by line" above); deferred to 6.72, then to 6.73 (6.72 does not build it).
 
 ### A later mssh on a typed line gets no warnings of its own
 - Kind: deferred (6.73)
