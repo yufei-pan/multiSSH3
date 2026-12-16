@@ -2909,8 +2909,9 @@ def _mssh_argv(line, tokens, start):
 _SEPARATOR_CHARS = frozenset('|&;()`\n')
 # the characters _outer_view reads: a run of any others is taken as it is, in one step
 _WALK_CHARS = frozenset('\\\'"`$();|&')
-# what a "case" word follows where it starts a statement: a separator, a parenthesis or backtick, or a keyword a command follows (a ")" ends
-# a pattern, which a command follows, or a substitution, which none does: `$(x) case` is read as a statement, the side that holds more)
+# what a "case" word follows where it starts a statement: a separator, a parenthesis or a backtick, or a keyword a command follows. A ")"
+# ends a case pattern (a command follows) or a substitution (none does: `$(x) case` is read as a statement all the same, the side
+# that holds a line more)
 _COMMAND_START = frozenset((';', '|', '&', '(', ')', '`', '!', '{', 'then', 'do', 'else', 'elif', 'if', 'while', 'until'))
 # what stands in _outer_view's view for each substitution, subshell or backtick expression: a private use character (as CURSOR),
 # which no quote or escape reads, so a quote after it opens no $'...' ("$(x)'a\'"); _simple_commands gives the word "$" for it
@@ -2926,10 +2927,10 @@ def _outer_view(line):
 	(2>&1, &>file) and a "|" after a ">" (>|file) are redirections, no separator. A "#" is a character: a comment's words are read as
 	the command's, as where the shell reads no comment (zsh without interactive_comments; TAB learns none of them: _placed); comment is the
 	text after the first "#" outside a quote that starts a word (after whitespace, as _shell_operator reads a comment: not `a#b`, `$#`,
-	`${x#y}`; after a separator it is a command of its own in view) to the line's end, for _simple_commands to read as a line of its own
-	(an mssh in a comment is read where the shell reads it, and a "--" in front of it ends no option of it). A ")" with no "(" is a character too, and one that ends a
-	"case" pattern inside a substitution (a "case" word where a command starts, up to its "esac": a word of any other use, `echo case`,
-	holds nothing open).
+	`${x#y}`; after a separator it is a command of its own in view) to the line's end, for _simple_commands to read as a line of its
+	own (an mssh in a comment is read where the shell reads it, and a "--" in front of it ends no option of it). A ")" with no "("
+	is a character too, and one that ends a "case" pattern inside a substitution (a "case" word where a command starts, up to its
+	"esac": a word of any other use, `echo case`, holds nothing open).
 	One left open at the line's end (an entry of several lines, or a character this shell does not read so) is read both ways: its
 	text stays the outer command's words, uncut, and is in inner too; TAB learns none of those words (_placed).
 	'''
@@ -2961,8 +2962,8 @@ def _outer_view(line):
 				if at >= 0 and not quote and not comment:
 					comment = line[at + 1:]
 			elif not quote:
-				# a "case" starts a statement where a command starts: after what the walk or the words before it end a command with
-				# (a line break is read as ";"); `echo case` and `grep case f` hold the word of another use
+				# a "case" word starts a statement only where a command starts (_COMMAND_START: the character the walk stopped at, then
+				# each word before it; a line break reads as ";"): `echo case` and `grep case f` are a word of another use
 				before = line[index - 1]
 				for word in line[index:end].replace('\n', ' ; ').split():
 					if word == 'case' and before in _COMMAND_START:
