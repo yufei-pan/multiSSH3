@@ -24,7 +24,8 @@ another option, the value place of an option, an option and whitespace only, ano
 and a lone "-" first. A lone "-" with more parts after it stops whatever those parts are, and a word that goes on after a
 password option's whole name is named by that name alone, whatever follows, a "-" too.
 
-The rows are the design checks dc670's (2026-12-14) and dc671's (2026-12-15), each run against 127.0.0.1 with a stand-in ssh and
+The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16: the hosts word split as mssh splits
+hosts, and a password option's name glued to text in a word holding whitespace), each run against 127.0.0.1 with a stand-in ssh and
 sshpass that record what reached them in a file: the password (SSHPASS), the -i/-o words and the whole remote command. "Shown" counts
 mssh's own output only: the stand-ins print nothing. A row that changed in 6.71 on purpose says what 6.70 did.
 '''
@@ -373,8 +374,9 @@ ROWS = [
 		else runs('---', ran(H, ('--ipmi_password-file=x uptime',)))),
 	([H, '--', 'rsync', '--password-file=x'], runs('---', ran(H, ('rsync --password-file=x',)))),
 	# ... and such a word holding whitespace stops on every Python, 3.6 too, named by the option alone (6.71 ran it as a command word,
-	# shown and recorded, a script's "--password$PW more" with it), so do another program's words of that shape (none ran as meant:
-	# they stop without whitespace too); in an option's value place it is no value, and the error is the option's; after the "--"
+	# shown and recorded, a script's "--password$PW more" with it), so do another program's words of that shape (6.71 ran `'--password-file=my file'`
+	# as a command word, rsync's option as meant; the same words without whitespace stop on 3.7 and later since 6.71, on 3.6 they are command
+	# words); in an option's value place it is no value, and the error is the option's; after the "--"
 	# they are the remote command's, and -ea's value is ssh's, taken whole, as in 6.71
 	([H, 'uptime', '--password' + S + ' more'], stops('--password', '')),
 	([H, 'uptime', '--password' + S + '\tmore'], stops('--password', '')),
