@@ -264,6 +264,16 @@ def test_a_hosts_word_after_the_double_dash_is_marked_while_the_cursor_ends_the_
 	assert [item for item in mc.Engine(SPEC).diagnose(mc.Request('bash', "mssh -- 'web1 -p hunter2", "' uptime", ''), probe=False, now=NOW, states={})[0]] == []
 
 
+def test_a_password_name_glued_to_text_in_a_word_holding_whitespace_is_marked_as_a_stop_on_every_python():
+	# mssh stops at it on every Python since 6.72, named by the option alone (0.36 left it a command word, and on Python 3.6 unmarked);
+	# after the "--" it is the remote command's word, unmarked
+	glued = '--password takes its value after = or as the next word (mssh stops with an error)'
+	assert marks("mssh web1 uptime '--passwordhunter2 more' ") == [("'--passwordhunter2 more'", 'command', glued + QUOTE)]
+	assert marks("mssh web1 uptime '--password-file=x more' ") == [("'--password-file=x more'", 'command', glued + QUOTE)]
+	assert marks("mssh '--passwordhunter2 more' web1 uptime") == [("'--passwordhunter2 more'", 'options', glued)]
+	assert marks("mssh web1 -- echo '--passwordhunter2 more' ") == []
+
+
 def test_a_command_word_after_the_double_dash_that_mssh_stops_at_is_marked_while_the_cursor_ends_the_line_as_before_it():
 	# the same word before the "--" is marked as it is typed (options_in_one_word in _command_diagnostics); after it the mark is the
 	# engine's own, by refused_line's rule (Enter would stop at the word)

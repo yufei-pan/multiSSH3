@@ -370,6 +370,20 @@ ROWS = [
 	([H, '--ipmi_password-file=x', 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)
 		else runs('---', ran(H, ('--ipmi_password-file=x uptime',)))),
 	([H, '--', 'rsync', '--password-file=x'], runs('---', ran(H, ('rsync --password-file=x',)))),
+	# ... and such a word holding whitespace stops on every Python, 3.6 too, named by the option alone (6.71 ran it as a command word,
+	# shown and recorded, a script's "--password$PW more" with it), so do another program's words of that shape (none ran as meant:
+	# they stop without whitespace too); in an option's value place it is no value, and the error is the option's; after the "--"
+	# they are the remote command's, and -ea's value is ssh's, taken whole, as in 6.71
+	([H, 'uptime', '--password' + S + ' more'], stops('--password', '')),
+	([H, 'uptime', '--password' + S + '\tmore'], stops('--password', '')),
+	([H, '--password' + S + ' more'], stops('--password', '')),
+	(['--password' + S + ' more', H, 'uptime'], stops('--password', '')),
+	(['-u', '--password' + S + ' more', H, 'uptime'], (2, 'argument -u/--username: expected one argument', '', '---', (), ())),
+	([H, 'uptime', '--ipmi_password' + S + ' more'], stops('--ipmi_password', '')),
+	([H, 'uptime', '--password-file=x more'], stops('--password', '')),
+	([H, 'echo', '--passwordless login'], stops('--password', '')),
+	([H, '--', 'echo', '--password' + S + ' more'], runs('YYY', ran(H, ('echo',)), ran(H, ('--password' + S + ' more',)))),
+	(['-ea', '--password' + S + ' more', H, 'uptime'], runs('-YY', ran(H, extra=['--password' + S, 'more']))),
 ]
 
 

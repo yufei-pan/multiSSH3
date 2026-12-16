@@ -535,7 +535,8 @@ def read_option_word(text, spec):
 			option's value place and a password option's name cut short, ParserSpec._password_spelling, where it
 			stops there too; a word holding a space that starts with such a name stops on every Python);
 			'error' (mssh stops with an error: a word that also starts a longer name, a flag given a
-			value, short flags up to a letter that names no option)
+			value, short flags up to a letter that names no option, a word holding whitespace that goes on after a password option's
+			whole name with no "=": '--passwordhunter2 more', _glued_password_name)
 	'''
 	strings = spec.by_string
 	if len(text) < 2 or text[0] != '-':
@@ -564,9 +565,22 @@ def read_option_word(text, spec):
 		return _read_attached(spec, longer[0], value, len(name), bool(sep))
 	if _negative_number(text) and not any(_negative_number(string) for string in strings):
 		return 'positional', []
+	if text.split() != [text] and _glued_password_name(text, spec):
+		# a password option's whole name with text glued to it, in a word holding whitespace ('--passwordhunter2 more'): mssh stops
+		# on every Python (since 6.72)
+		return 'error', []
 	if ' ' in text and spec._password_spelling(text) is None:
 		return 'positional', []
 	return 'unknown', []
+
+def _glued_password_name(text, spec):
+	'''
+	The whole "--" names of mssh's password options that a word goes on after with no "=" ('--password$PW', '--passwordhunter2
+	more'), its name ending at its first "=" or whitespace: [] for none (mssh's _glued_password_name).
+	'''
+	name = text[:_name_end(text)]
+	return [string for option in spec._passwords for string in option.strings if string.startswith('--') and name.startswith(string)
+		and name[len(string):]]
 
 def _read_attached(spec, string, attached, end, with_sign):
 	'''
@@ -4159,8 +4173,7 @@ class Engine(object):
 				# a word that goes on after a password option's whole name with no "=" ('--password$PW', a typo of --password=) is
 				# named by that option alone, as mssh's error names it, whatever follows the name: that may be the password
 				# ('--password-Secr3t'), and no text of the word tells it from another program's option (rsync's --password-file=x)
-				glued = [string for option in self.spec._passwords for string in option.strings
-					if string.startswith('--') and shown.startswith(string) and shown[len(string):len(string) + 1] not in ('', '=')]
+				glued = _glued_password_name(shown, self.spec)
 				if glued:
 					message = '{} takes its value after = or as the next word (mssh stops with an error)'.format(glued[0])
 				else:

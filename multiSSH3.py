@@ -8126,6 +8126,16 @@ def _names_password(word, actions):
 	action = _cut_short_option(word, actions)
 	return action is not None and action.dest in ('password', 'ipmi_password')
 
+def _glued_password_name(word, actions):
+	'''
+	The whole "--" names of mssh's password options that word goes on after with no "=" ('--password$PW', a typo of --password=;
+	'--password-Secr3t'; '--passwordhunter2 more'), its name ending at its first "=" or whitespace: [] for none. mssh names such a
+	word by that name alone, as what follows may be the password (the completion engine's _glued_password_name).
+	'''
+	name = re.match(r'[^=\s]*', word).group()
+	return [string for string in actions if string.startswith('--') and actions[string].dest in ('password', 'ipmi_password')
+		and name.startswith(string) and name[len(string):]]
+
 def _cut_short_option(word, actions):
 	'''
 	The one option a "--" name cut short names alone, as mssh up to 6.31 took it ('--user' is --username), else None: the name
@@ -8352,7 +8362,8 @@ def _parse_command_line(parser, argv = None):
 	(_WHITESPACE_IN_FRONT_ERROR); so does, after the parse, a hosts word holding a
 	part that starts with "-", split as mssh splits hosts (_split_host_str: whitespace and , ; | / &; _HOSTS_WORD_ERROR). argparse parses the
 	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding whitespace
-	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
+	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password), or goes on after a
+	whole one with no "=" ('--passwordhunter2 more': _glued_password_name), stops the
 	line on every Python, as what follows may be a password, right after a bare --config_file too (_config_file_given
 	takes no such word for the file). Python 3.6 has no parse_intermixed_args: there a word with no
 	space that starts none of mssh's options becomes a command word, with a warning that prints it in a Python list, a value
@@ -8400,8 +8411,7 @@ def _parse_command_line(parser, argv = None):
 		# a word that goes on after a password option's whole name with no "=" ('--password$PW', a typo of --password=) is named
 		# by that option alone, whatever follows the name: that may be the password ('--password-Secr3t'), and no text of the word
 		# tells it from another program's option (rsync's --password-file=x, docker's --password-stdin), named so too
-		glued = [string for string in actions if string.startswith('--') and actions[string].dest in ('password', 'ipmi_password')
-			and name.startswith(string) and name[len(string):len(string) + 1] not in ('', '=')]
+		glued = _glued_password_name(stop, actions)
 		if glued:
 			name = glued[0]
 		# a word that starts with mssh's option(s) and holds more after whitespace: options quoted together, most likely
@@ -8509,9 +8519,10 @@ def _read_word(word, actions):
 				a value it refuses, and a password option's name cut short or followed by a space: _names_password)
 			'stops': mssh's up to a point, and mssh stops: a flag given a value ('-q=x', '--json=x'), short flags up to a
 				letter that names no option ('-al', '-x y', '-h-'), a word that also starts a longer name ('-pr': -p r,
-				or -pre), options quoted together in one word (_quoted_together; the actions are its first options), or a
+				or -pre), options quoted together in one word (_quoted_together; the actions are its first options), a
 				word with whitespace in front of a "-" where _WHITESPACE_IN_FRONT_STOPS stops it wherever it stands (' -u
-				root -p hunter2' under 'hybrid'; no actions)
+				root -p hunter2' under 'hybrid'; no actions), or a word holding whitespace that goes on after a password
+				option's whole name with no "=" ('--passwordhunter2 more': _glued_password_name; no actions)
 	'''
 	start = word.lstrip()
 	if start[:1] != '-' or len(start) == 1:
@@ -8543,6 +8554,10 @@ def _read_word(word, actions):
 			attached = rest[1:] if rest[:1] == '=' else (rest or None)
 			rest = ''
 	if not readings:
+		if word.split() != [word] and _glued_password_name(word, actions):
+			# a password option's whole name with text glued to it, in a word holding whitespace ('--passwordhunter2 more', a script's
+			# "--password$PW more"): mssh's up to the name, and a stop on every Python (6.71 ran it as a command word)
+			return 'stops', [], None
 		return ('positional' if ' ' in word and not _names_password(word, actions) else 'unknown'), [], None
 	# a longer option's name starts with the word up to "=" ('-pr', '-uh=x': -pre, -uhe): argparse's reading depends on
 	# the Python ('-pr' is ambiguous on all; '-uh=x' is -u with the user 'h=x' on 3.6 to 3.11.18 (any 3.11), 3.12.2, 3.12.3
