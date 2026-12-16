@@ -8,7 +8,7 @@ written with "=" is none, but for -ea's, -ia's and --config_file's, which keep i
 name cut short that names one option alone ('--user'), and which holds a later word starting with "-" that is no number, stops
 mssh with exit 2 before anything is echoed, run or recorded. The error names only the option (`unrecognized arguments: -u`), and
 its next line says that mssh's options and their values go one per word. 6.69 gave the first option the rest of the word as its
-value (the password shown in the `>` line, each host's header, the summary and ~/.mssh_history), read a long name's word as the
+value (the password shown in the `>` line, in the host's own line and in ~/.mssh_history), read a long name's word as the
 hosts, or ran it misread.
 
 6.71 reads a word with whitespace in front of a "-" ("$OPTS" or "$FLAGS" built from empty) from its outside alone: with more parts it
