@@ -2775,9 +2775,13 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 	# engine's among them (its query runs in a process substitution zsh does not wait for: zsh has reaped it once it is idle with no child,
 	# which both reads wait for), with neither the session's start nor the 40,000 files' creation in it. The time on the clock grew with
 	# the load and put rows over the line (a quarter of a processor: 7.4 to 13.0 s; 8 workers on 2 processors: 16.6 to 20.7 s). The CPU
-	# time grows far less: with the loop's chunks of 200 it is 1.7 to 3.3 s alone, 1.7 to 3.2 s on a quarter of a processor and 1.9 to
-	# 5.0 s as eight copies on 2 processors; 6.51's glue (6.50's as long) takes 14.5 to 16.6 s alone and 20.6 to 27.9 s as eight copies
-	# on 2 processors. The 12 s line sits between the two. zsh 5.3 and later take a few seconds either way. The 40,000 files go when the
+	# time grows far less with the load, but with the machine: a fixed line of 12 s held here (the loop's chunks of 200: 1.6 to 3.0 s
+	# alone, 2.4 to 4.9 s as four or eight copies on one or two cores' threads; its appends one by one, as 6.51's glue made them: 13.6 to
+	# 16.5 s alone, 15.7 to 30.0 s so loaded), and GitHub's 4-processor runner took 12.83 s for words-one-not-plain (CI run
+	# 49440578673), as its processors are slower. So the line is the CPU time of a loop of zsh's own over the same names right before
+	# the TAB, which grows with the machine and the load as the TAB does: a TAB took 2.0 to 4.5 such loops with chunks of 200, and 13.3
+	# to 26 with the appends one by one (b670, 2026-12-14, the centos7 image's zsh 5.0.2, alone and four or eight copies at once on one
+	# or two cores); the line, 8, sits between the two. zsh 5.3 and later take a few seconds either way. The 40,000 files go when the
 	# row ends
 	if zsh_version() >= (5, 3):
 		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
@@ -2791,6 +2795,7 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 			(work / name).write_text('')
 		session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'\n_zzc() {{ compadd -f -- f* }}; compdef _zzc zzc".format(work))
 		assert session.wait_idle(60), 'zsh did not settle after its start'
+		loop = _zsh_loop_cpu_seconds(work)
 		started = session.cpu_seconds()
 		assert started is not None, 'no /proc to read the CPU time from'
 		line = session.line_after(typed)
@@ -2801,7 +2806,17 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 			session.close()
 		shutil.rmtree(str(work), ignore_errors=True)
 	assert line == expected, line
-	assert took < 12, took
+	assert took < 8 * loop, (took, loop)
+
+
+def _zsh_loop_cpu_seconds(folder):
+	'''The CPU time of zsh going 20 times over the names in folder (`for f in f*; do :; done`), in a child of this process: about 0.7 s
+	alone on a 2026 desktop processor.'''
+	import resource
+	before = resource.getrusage(resource.RUSAGE_CHILDREN)
+	subprocess.run([require_shell('zsh'), '-f', '-c', 'repeat 20 { for f in f*; do :; done }'], cwd=str(folder), timeout=600, check=True)
+	after = resource.getrusage(resource.RUSAGE_CHILDREN)
+	return after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
 
 
 @pytest.mark.parametrize('count', [199, 200, 201, 401])

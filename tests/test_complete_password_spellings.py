@@ -93,8 +93,8 @@ def test_every_abbreviation_mssh_took_for_a_password_is_one():
 
 def _option_words():
 	'''Every word a rule about mssh's password names may treat specially: each start of each of mssh's option names, alone,
-	with "=" and a value, with more letters, in other case, and quoted together with what follows a space (the name ends at the
-	first "=" or space: '--pass x', '--pass=a b') or a tab (which ends no name: '--pass\tx y').'''
+	with "=" and a value, with more letters, in other case, and quoted together with what follows a space or a tab (the name ends
+	at the first "=" or whitespace: '--pass x', '--pass=a b', '--pass\tx y').'''
 	words = set()
 	for string in SPEC.by_string:
 		for end in range(2, len(string) + 1):
@@ -120,9 +120,10 @@ def test_mssh_and_the_completion_read_the_same_words_as_password_names():
 	assert {word[:mc._name_end(word)] for word in stops} == {name[:end] for name, start in (('--password', 3), ('--ipmi_password', 8))
 		for end in range(start, len(name) + 1)}
 	assert [word for word in stops if mc.read_option_word(word, SPEC)[0] != 'unknown'] == []
-	# a tab ends no name ('--pass\tx y' is read as a positional on every Python, as in 6.66; -ea $'--pass\tx' is -ea's value)
-	tabbed = [word for word in words if word.startswith('--') and '\t' in word]
-	assert tabbed and [word for word in tabbed if multiSSH3._read_word(word, actions)[0] != 'positional'] == []
+	# a tab ends a name as a space does ('--pass\tx y' stops mssh on every Python, where 6.69 read it as a positional; -ea $'--pass\tx'
+	# is still -ea's value, taken whole as -ea '--pass x' is)
+	tabbed = [word for word in words if word.startswith('--') and '\t' in word and multiSSH3._names_password(word, actions)]
+	assert tabbed and [word for word in tabbed if multiSSH3._read_word(word, actions)[0] != 'unknown'] == []
 
 
 def _never_shows(secret, knowledges, history=()):

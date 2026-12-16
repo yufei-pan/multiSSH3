@@ -155,6 +155,25 @@ def test_the_word_after_a_password_option_is_the_password(line, value):
 	assert [token.text for token, (role, _) in zip(tokens, roles) if role == 'hosts'] == [line.split()[-2]]
 
 
+@pytest.mark.parametrize('flags, dest, value', [
+	(['-qu', 'root'], 'username', 'root'),
+	(['-qxu', 'root'], 'username', 'root'),
+	(['-qk', 'id'], 'identity_file', 'id'),
+])
+def test_a_cluster_of_short_options_takes_its_last_value_as_the_next_word(flags, dest, value):
+	# '-qu root' is -q, then -u with the value 'root' (mssh's _read_word): assign_roles gives 'root' the value role, so the next word is
+	# the hosts, and a hosts word holding a dash part is refused as one
+	line = ' '.join(flags) + ' "web1 -p hunter2" uptime'
+	tokens = mc.lex(line)
+	roles = mc.assign_roles(tokens, SPEC)
+	assert [(token.text, option.dest) for token, (role, option) in zip(tokens, roles) if role == 'value'] == [(value, dest)]
+	assert [token.text for token, (role, _) in zip(tokens, roles) if role == 'hosts'] == ['web1 -p hunter2']
+	assert [role for role, _ in roles] == ['option', 'value', 'hosts', 'command']
+	# and mssh reads the cluster so
+	args = multiSSH3.process_args(flags + ['h', 'c'])
+	assert (getattr(args, dest), args.hosts, args.commands) == (value, 'h', ['c'])
+
+
 @pytest.mark.parametrize('before', ['mssh -p -', 'mssh -p -Tr', 'mssh -ip "-my se', 'mssh --password --'])
 def test_a_password_being_typed_is_the_password_slot(before):
 	context = mc.parse_context(before, '', SPEC)

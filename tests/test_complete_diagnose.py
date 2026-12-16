@@ -919,7 +919,11 @@ def test_options_of_one_exclusive_group(skipping):
 
 
 def test_an_option_given_twice(engine):
-	assert warnings(engine, 'mssh -u admin -u=root node01 uptime')[0] == [('-u', 'options', '-u given twice: mssh uses root')]
+	# since 6.70 no value is named, whatever the option (6.69 named the later one: '-u given twice: mssh uses root', and so a
+	# password written into it, -u='--pass hunter2')
+	assert warnings(engine, 'mssh -u admin -u=root node01 uptime')[0] == [('-u', 'options', '-u given twice: mssh uses the last one')]
+	assert warnings(engine, "mssh -u admin -u='--pass hunter2' node01 uptime")[0] == [('-u', 'options', '-u given twice: mssh uses the last one')]
+	assert warnings(engine, 'mssh -t 5 -t 6 node01 uptime')[0] == [('-t', 'options', '-t given twice: mssh uses the last one')]
 	assert warnings(engine, 'mssh -u root -u root node01 uptime')[0] == []
 	# a password never shows
 	assert warnings(engine, 'mssh -p one --password=two node01 uptime')[0] == [('-p', 'options', '-p given twice: mssh uses the last one')]
@@ -928,23 +932,30 @@ def test_an_option_given_twice(engine):
 	assert warnings(engine, 'mssh -u admin -u ro')[0] == []
 
 
-@pytest.mark.parametrize('line', [
-	"mssh --config_file=x.json --config_file='--pass hunter2' node01 uptime",
-	'mssh --config_file=x.json --config_file=--pass=hunter2 node01 uptime',
-	"mssh --config_file x.json --config_file 'my/--password=my SECRET' node01 uptime",
-	"mssh --config_file=x.json --config_file=-p\\ hunter2 node01 uptime",
+TWICE = '--config_file given twice: mssh uses the last one'
+ONE_WORD = "options and more in one word: mssh's options and their values go one per word, with no whitespace in front"
+
+
+@pytest.mark.parametrize('line, message', [
+	("mssh --config_file=x.json --config_file='--pass hunter2' node01 uptime", TWICE),
+	('mssh --config_file=x.json --config_file=--pass=hunter2 node01 uptime', TWICE),
+	("mssh --config_file x.json --config_file 'my/--password=my SECRET' node01 uptime", TWICE),
+	("mssh --config_file=x.json --config_file=-p\\ hunter2 node01 uptime", TWICE),
 	# the spellings holds_password_word does not read (one dash with no space, options quoted together): the warning names no
 	# value at all, so it has no rule to miss them
-	'mssh --config_file=x.json --config_file=-phunter2 node01 uptime',
-	'mssh --config_file=x.json --config_file=-p=hunter2 node01 uptime',
-	"mssh --config_file=x.json --config_file='-u root -phunter2' node01 uptime",
-	'mssh --config_file=x.json --config_file=/d/-phunter2 node01 uptime',
+	('mssh --config_file=x.json --config_file=-phunter2 node01 uptime', TWICE),
+	('mssh --config_file=x.json --config_file=-p=hunter2 node01 uptime', TWICE),
+	# a value that is options and more in one word by its shape is marked as that alone: the word is no value of the first
+	("mssh --config_file=x.json --config_file='-u root -phunter2' node01 uptime", ONE_WORD),
+	('mssh --config_file=x.json --config_file=/d/-phunter2 node01 uptime', TWICE),
 ])
-def test_a_config_file_given_twice_never_shows_a_value_holding_a_password(engine, line):
-	# 6.68 said "--config_file given twice: mssh uses --pass hunter2" under the prompt
+def test_a_config_file_given_twice_never_shows_a_value_holding_a_password(engine, line, message):
+	# 6.68 said "--config_file given twice: mssh uses --pass hunter2" under the prompt. A value that is options and more in one word
+	# by its shape ('-u root -phunter2') is marked as that alone, naming nothing (since 0.36; 0.35 counted it as the later value).
+	# Each row names its own text
 	found = warnings(engine, line, probe=False)[0]
-	assert found and all(message == '--config_file given twice: mssh uses the last one' for _, _, message in found), found
-	assert not [message for _, _, message in found if 'hunter2' in message or 'SECRET' in message]
+	assert [text for _, _, text in found] == [message], found
+	assert not [text for _, _, text in found if 'hunter2' in text or 'SECRET' in text]
 
 
 def test_a_config_file_given_twice_names_no_file(engine):
@@ -1012,10 +1023,15 @@ STOPS = sys.version_info >= (3, 7)  # Python 3.6 mssh passes unknown options on 
 	('mssh web1 curl -s http://x/', '-s', "-s is mssh's --file_sync here — quote the command"),
 	('mssh web1 hostname -I ', '-I', "-I is mssh's --no_history here — quote the command"),
 	('mssh web1 df -h ', '-h', "-h is mssh's --help here — quote the command"),
-	# combined short flags: -aux is -a -u x
-	('mssh web1 ps -aux ', '-aux', "-aux is mssh's --no_skip_unreachable and --username here — quote the command"),
+	# combined short flags: -aux is -a -u x, named by its flags without the value attached (since 6.70; 6.69 named -aux whole, so a
+	# value written into such a word showed)
+	('mssh web1 ps -aux ', '-aux', "-au is mssh's --no_skip_unreachable and --username here — quote the command"),
 	# a short option with its value attached
-	('mssh web1 find . -exec cat {} +', '-exec', "-exec is mssh's --encoding here — quote the command"),
+	('mssh web1 find . -exec cat {} +', '-exec', "-e is mssh's --encoding here — quote the command"),
+	('mssh web1 journalctl -uroot ', '-uroot', "-u is mssh's --username here — quote the command"),
+	('mssh web1 uptime --timeout=5 ', '--timeout=5', "--timeout is an mssh option here — quote the command"),
+	("mssh web1 uptime -u='--pass hunter2' ", "-u='--pass hunter2'", "-u is mssh's --username here — quote the command"),
+	("mssh web1 uptime --config_file='--pass hunter2' ", "--config_file='--pass hunter2'", "--config_file is an mssh option here — quote the command"),
 	# a long name
 	('mssh web1 jq --json . f', '--json', "--json is an mssh option here — quote the command"),
 	# options of mssh given after the hosts but before the command are mssh's, as meant
@@ -1079,8 +1095,12 @@ def test_a_remote_command_word_mssh_does_not_know(engine, line, marked):
 ])
 def test_flags_up_to_a_letter_mssh_does_not_have_stop_mssh(engine, line, marked):
 	name = mc.lex(marked)[0].text
-	assert warnings(engine, line, probe=False)[0] == [(marked, 'command', '{} is not an mssh option (mssh stops with an error) — quote the '
-		'command'.format(name))]
+	if ' ' in name:
+		# a flag and more words in one word: named up to the space (since 6.70; 6.69 named it whole: '-q x is not an mssh option')
+		message = "{} and more in one word: mssh's options and their values go one per word".format(name.split()[0])
+	else:
+		message = '{} is not an mssh option'.format(name)
+	assert warnings(engine, line, probe=False)[0] == [(marked, 'command', message + ' (mssh stops with an error) — quote the command')]
 
 
 def test_an_abbreviation_is_no_option(engine):
@@ -1451,7 +1471,8 @@ def test_a_bare_config_file_takes_the_next_word_as_its_file_only_where_mssh_read
 	("mssh --config_file --pass='my SECRET' web1 uptime", "--pass='my SECRET'", '--pass is not an mssh option'),
 	("mssh --config_file '--password rotated today' web1 uptime", "'--password rotated today'",
 		'--password takes its value after = or as the next word'),
-	("mssh --config_file '-x y' web1 uptime", "'-x y'", '-x y is not an mssh option'),
+	# named up to the space since 6.70 (6.69: '-x y is not an mssh option')
+	("mssh --config_file '-x y' web1 uptime", "'-x y'", "-x and more in one word: mssh's options and their values go one per word"),
 	("mssh --config_file '--pass x' -V", "'--pass x'", '--pass is not an mssh option'),
 ])
 def test_a_word_mssh_stops_at_right_after_a_bare_config_file_is_marked(engine, line, marked, message):
@@ -1568,7 +1589,7 @@ ORACLE_WORDS = ['-' + letter for letter in string.ascii_letters + string.digits]
 	'--pa', '--passwor', '--passwor=x', '--ipmi_pass=x', '--ipmi_passwor', '--i', '--Pass', '--password-file', '--pass-through',
 	# a word holding a space that starts with a password option's name, cut short or whole (mssh stops there on every Python:
 	# what follows the space may be a password; '--password=a b' is no stop: the option itself, with the value "a b"), and words
-	# beside them (a tab is no space: '--pass\tx' stops, and is a command word on Python 3.6; '--pass\tx y' and the words that
+	# beside them (a tab ends the name as a space does: '--pass\tx' and '--pass\tx y' stop on every Python since 6.70; the words that
 	# start no password option's name are command words)
 	'--pass x', '--p x', '--password x', '--ipmi_p x', '--ipmi_password x', '--passw x=y', '--pass=a b', '--password=a b',
 	'--pass\tx', '--pass\tx y', '--passive-ftp x', '--partial --progress', '--Pass x', '--json x', '--user x y',

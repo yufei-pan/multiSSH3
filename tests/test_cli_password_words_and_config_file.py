@@ -4,7 +4,7 @@ with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET'), a
 
 Such a word stops mssh on every Python, before anything is echoed, run or recorded, right after a bare --config_file too, which
 takes the word after it for its file only where mssh reads that word as a positional. The error names the word up to its first
-space, or up to and including its "=" ('--pass='). --config_file in the value place of an option that needs one stops mssh there.
+whitespace, or up to and including its "=" ('--pass='). --config_file in the value place of an option that needs one stops mssh there.
 
 Each row: the exit, that none of the secret words the row lists reaches stdout, stderr or ~/.mssh_history (but where the row
 says it does), and the marks the warnings give the finished line.
@@ -31,6 +31,11 @@ H = 'nohost.invalid'
 STOPS = ' (mssh stops with an error)'
 QUOTE = STOPS + ' — quote the command'
 VALUE_AFTER = '{} takes its value after = or as the next word'
+# since 6.70 a word mssh stops at is named up to its first whitespace (6.69 named '-w hunter2' and '--pass\tSECRET' whole), and
+# mssh's option(s) with more words in one word are told that options and values go one per word
+TOGETHER = "{} and more in one word: mssh's options and their values go one per word"
+# since 6.71 a word told by its shape alone (options and more in one word) is marked naming nothing and claiming no stop
+ONE = "options and more in one word: mssh's options and their values go one per word, with no whitespace in front"
 
 # (words: CFG names a config file that exists; the secret words the row types; how the line ends: 'stops' with exit 2, 'runs' as far
 #  as the echo, 'exit 0'; argparse's error, '' for none; the marks; whether the secrets are shown and recorded; on Python 3.6,
@@ -51,22 +56,21 @@ ROWS = [
 	# ... and in an option's value place
 	(['-p', '--pass x', H, 'ls'], ('--pass x',), 'stops', 'argument -p/--password: expected one argument', [("'--pass x'", '-p needs a value' + STOPS)], False, None),
 	(['-u', '--pass x', H, 'ls'], ('--pass x',), 'stops', 'argument -u/--username: expected one argument', [("'--pass x'", '-u needs a value' + STOPS)], False, None),
-	# a tab is no space: such a word holding no space stops mssh where every word starting none of its options does (on Python
-	# 3.6 it is a command word: docs/limitations.md); a word holding a tab and a space is a command word
-	([H, 'ls', '--pass\tSECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tSECRET'", '--pass\tSECRET is not an mssh option' + QUOTE)], False,
-		('runs', '', [], True)),
-	([H, 'ls', '--pass\tmy SECRET'], ('SECRET',), 'runs', '', [], True, None),
-	([H, 'ls', '--pass\xa0SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\xa0SECRET'", '--pass\xa0SECRET is not an mssh option' + QUOTE)], False,
-		('runs', '', [], True)),
+	# a tab ends a name as a space does (6.70): such a word stops mssh on every Python, also one holding a tab and a space (6.69
+	# ran '--pass\tSECRET' on Python 3.6, and '--pass\tmy SECRET' on every Python, and showed and recorded the secret)
+	([H, 'ls', '--pass\tSECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tSECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
+	([H, 'ls', '--pass\tmy SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tmy SECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
+	([H, 'ls', '--pass\xa0SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\xa0SECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
 	# words that start with no password option's name
 	([H, '--passive-ftp x'], (), 'runs', '', [], False, None),
 	([H, 'wget', '--passive-ftp x'], (), 'runs', '', [], False, None),
-	([H, 'rsync', '--partial --progress', 'a', 'b'], (), 'runs', '', [], False, None),
+	# mssh runs it (a word of the remote command), and the warnings mark it by its shape alone, a mark that claims no stop (since 6.71)
+	([H, 'rsync', '--partial --progress', 'a', 'b'], (), 'runs', '', [("'--partial --progress'", ONE + ' — quote the command')], False, None),
 	([H, 'ls --pass x'], (), 'runs', '', [], False, None),
 	# the real option written with "=", and a short option's word
 	([H, '--password=my SECRET', 'uptime'], ('SECRET',), 'runs', '', [], False, None),
 	([H, '-p hunter2', 'uptime'], ('hunter2',), 'runs', '', [], False, None),
-	([H, '-w hunter2'], ('hunter2',), 'stops', 'unrecognized arguments: -w', [("'-w hunter2'", '-w hunter2 is not an mssh option' + STOPS)], False, None),
+	([H, '-w hunter2'], ('hunter2',), 'stops', 'unrecognized arguments: -w', [("'-w hunter2'", TOGETHER.format('-w') + STOPS)], False, None),
 	# -ea's value is taken whole (the approved limitation), and after "--" every word is a command word
 	(['-ea', '--pass SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], True, None),
 	([H, 'uptime', '--', '--pass hunter2'], ('hunter2',), 'runs', '', [], True, None),
@@ -86,7 +90,7 @@ ROWS = [
 	(['--config_file', '--pass=my SECRET', H, 'uptime'], ('SECRET',), 'stops', 'unrecognized arguments: --pass=', [("'--pass=my SECRET'", '--pass is not an mssh option' + STOPS)], False, None),
 	(['--config_file', '--password rotated today', H, 'uptime'], ('rotated today',), 'stops', 'unrecognized arguments: --password',
 		[("'--password rotated today'", VALUE_AFTER.format('--password') + STOPS)], False, None),
-	(['--config_file', '-x y', H, 'uptime'], (), 'stops', 'unrecognized arguments: -x', [("'-x y'", '-x y is not an mssh option' + STOPS)], False, None),
+	(['--config_file', '-x y', H, 'uptime'], (), 'stops', 'unrecognized arguments: -x', [("'-x y'", TOGETHER.format('-x') + STOPS)], False, None),
 	# ... and an option word holding a space is mssh's option, a password option's given with its value too: the file is
 	# multiSSH3.config.json, and the password is neither shown nor recorded (6.67 took the word for the file's name)
 	(['--config_file', '--password=my SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], False, None),

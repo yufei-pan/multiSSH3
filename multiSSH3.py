@@ -47,10 +47,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.69'
+version = '6.71'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-14'
+COMMIT_DATE = '2026-12-15'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -8052,6 +8052,23 @@ def _password_shown(password):
 
 REMOTE_OPTIONS_HINT = ("mssh reads words starting with '-' as its own options, also after the hosts. "
 	"To pass options to the remote command, quote the whole command: mssh web1 'ls -la'")
+# what mssh's error adds for a word it stops at that starts with its option(s) and holds more after whitespace (before
+# REMOTE_OPTIONS_HINT, for a word meant for the remote command)
+_QUOTED_TOGETHER_HINT = "The word starting with it holds more words: mssh's options and their values go one per word, not quoted together."
+# Where mssh stops at a word with whitespace in front of a "-" (_dash_after_whitespace: a script's "$OPTS" or "$FLAGS" built from
+# empty; but not the value of -ea or -ia, taken whole as in 6.69), read from its outside alone, never inside it. One constant, so that
+# switching is this line alone:
+#   'hybrid' (6.71: the user's answer to U464 of 2026-12-15, option (1), "By parts and place"): one of more parts (' -u root -p
+#       hunter2') wherever it stands; one of one part (' -pv') wherever it is no word of the remote command (the hosts, an option's
+#       value), and among the command's words it runs as typed (mkdir ' -pv', as in 6.69)
+#   'place': any of them wherever it is no word of the remote command, and among those it runs as typed (' -l -a' too, which 6.69
+#       ran as a command of its own)
+#   'everywhere': any of them wherever it stands, a command word too
+_WHITESPACE_IN_FRONT_STOPS = 'hybrid'
+# mssh's errors for such a word, and for a hosts word holding a part that starts with "-" (no host does): they name no typed text,
+# as what follows a "-" may be a password
+_WHITESPACE_IN_FRONT_ERROR = "a word with whitespace in front of a '-': mssh's options and their values go one per word, with no whitespace in front"
+_HOSTS_WORD_ERROR = "the hosts word holds a part starting with '-': mssh's options and their values go one per word, not in the hosts word"
 
 # the options passing options on to another program, and what mssh says when one is given no value
 _PASSED_ON_OPTIONS = ('-ea', '--extraargs', '-ia', '--ipmi_args')
@@ -8072,9 +8089,10 @@ def _takes_passed_on_value(option, word, actions=None):
 	Whether -ea or -ia (option, as written) takes word, the word after it, as its value: always, except a
 	bare option needing a value of its own (ssh's -p, ipmitool's -I) and a word giving mssh's password
 	(-p, -ip, --password=..., also cut short: --pass=...), when the word holds no space (a word holding one,
-	"-ea '-p SECRET'", is options quoted together and taken whole). There the quotes were forgotten ("-ea -p 2222
-	web1" ran on a host named 2222), or -ea was given no value: mssh stops, as before 6.35, before it
-	echoes or records the line.
+	"-ea '-p SECRET'", is options quoted together and taken whole) and, for a "--" name, no tab or other whitespace before its
+	first "=" or space ('--pass<TAB>x' is taken whole, as in 6.69, though _names_password reads it as a name). There the quotes
+	were forgotten ("-ea -p 2222 web1" ran on a host named 2222), or -ea was given no value: mssh stops, as before 6.35, before
+	it echoes or records the line.
 	actions: the parser's _option_string_actions (default: get_parser()'s).
 	'''
 	dest = 'extraargs' if option in ('-ea', '--extraargs') else 'ipmi_args'
@@ -8091,32 +8109,48 @@ def _takes_passed_on_value(option, word, actions=None):
 		return True
 	actions = actions if actions is not None else get_parser()._option_string_actions
 	if word.startswith('--'):
-		return not _names_password(word, actions)
+		# here the name ends at "=" or a space only, as in 6.69: a word with a tab or newline in its first part ('--pass<TAB>x') is no
+		# password's name for -ea (_names_password reads it as one elsewhere), and -ea takes it whole as it takes one holding a space
+		return re.search(r'\s', re.match('[^= ]*', word).group()) is not None or not _names_password(word, actions)
 	return not any(action.dest in ('password', 'ipmi_password') for action in _read_word(word, actions)[1])
 
 def _names_password(word, actions):
 	'''
 	Whether word is a "--" name of one of mssh's password options, whole or cut short as mssh up to 6.31 took it ('--pass',
-	'--pass=x', '--ipmi_pass'), the name ending at the word's first "=" or space ('--pass hunter2'): the completion engine
-	reads these as passwords (its _password_spelling). The word after -ea or -ia is not their value when it is one holding no
-	space. mssh stops at a word holding a space that starts with one, on every Python, and Python 3.6 at a cut-short one holding
-	no space, where its other unknown words are command words (_read_word, _parse_command_line). A tab ends no name
-	("-ea $'--pass\\tx'" is -ea's value).
+	'--pass=x', '--ipmi_pass'), the name ending at the word's first "=" or whitespace ('--pass hunter2', '--pass<TAB>hunter2'):
+	the completion engine reads these as passwords (its _password_spelling). The word after -ea or -ia is not their value when
+	it is one holding no space and no tab or other whitespace before its first "=" or space (_takes_passed_on_value takes
+	'--pass<TAB>x' whole). mssh stops at a word holding a space that starts with one, on every Python, and Python 3.6 at a
+	cut-short one holding no space, where its other unknown words are command words (_read_word, _parse_command_line).
 	'''
-	name = re.match('[^= ]*', word).group()
-	longer = [string for string in actions if string.startswith(name)] if name.startswith('--') and len(name) > 2 else []
-	return len(longer) == 1 and actions[longer[0]].dest in ('password', 'ipmi_password')
+	action = _cut_short_option(word, actions)
+	return action is not None and action.dest in ('password', 'ipmi_password')
+
+def _cut_short_option(word, actions):
+	'''
+	The one option a "--" name cut short names alone, as mssh up to 6.31 took it ('--user' is --username), else None: the name
+	ends at the word's first "=" or whitespace, and no other option's name starts with it. An option with several names counts
+	once ('--ident' starts two of -k's: --identity and --identity_file).
+	'''
+	name = re.match(r'[^=\s]*', word).group()
+	options = {actions[string] for string in actions if string.startswith(name)} if name.startswith('--') and len(name) > 2 else set()
+	return options.pop() if len(options) == 1 else None
 
 def _with_passed_on_values(argv, actions=None):
 	'''
 	argv with each option passing options on to another program (-ea to ssh, rsync and scp, -ia to
 	ipmitool) written together with the word after it ("-ea=-v"): that word is its value, as getopt reads
 	ssh's own -o (except as _takes_passed_on_value says). argparse took a word starting with '-' for an
-	option: "-ea -v" stopped with an error, and in "-ea '-p 2222'" it read mssh's -p. The words after
-	"--" are the command's.
+	option: "-ea -v" stopped with an error, and in "-ea '-p 2222'" it read mssh's -p. Each other word
+	that is one option and its value after whitespace is written NAME=VALUE (_value_in_one_word), but for one standing where an
+	option before it takes its value. The words after "--" are the command's.
 	'''
+	actions = actions if actions is not None else get_parser()._option_string_actions
 	words = []
 	index = 0
+	# the option before the word wants its value (not written in its own word): the word is that value where mssh reads it as a
+	# positional ('-p', '-dt 5'), as in 6.69, and no option and value in one word
+	wanted = False
 	while index < len(argv):
 		word = argv[index]
 		index += 1
@@ -8126,8 +8160,37 @@ def _with_passed_on_values(argv, actions=None):
 		if word in _PASSED_ON_OPTIONS and index < len(argv) and _takes_passed_on_value(word, argv[index], actions):
 			word = '{}={}'.format(word, argv[index])
 			index += 1
+		word = _value_in_one_word(word, actions, wanted)
 		words.append(word)
+		verdict, readings, attached = _read_word(word, actions)
+		wanted = verdict == 'options' and attached is None and readings[-1].nargs != 0
 	return words
+
+def _value_in_one_word(word, actions, value_place=False):
+	'''
+	word written NAME=VALUE where it is one one-dash option of mssh's that takes a value (or short flags ending in one), whitespace,
+	then the value, with no later part that makes it options quoted together (_quoted_together): '-p hunter2' from a script's
+	"$OPTS" is -p=hunter2, the whitespace dropped, as the two words would give it (a trailing whitespace stays, as in the two
+	words); '-uhe 5', '-k /my keys/id', '-qu root', '-m -2'. The option and whitespace only ('-p ' from "-p $PW" with
+	PW empty) is the option with an empty value, '-p=': the password is none, not one space. In 6.69 argparse read such a word's
+	letters: '-p hunter2' sent the password ' hunter2', '-hf FILE' showed the help.
+	Any other word is left as it is: a "--" name ('--timeout 5', a host or command word as before: among the command's words
+	'--password rotated today' must not become mssh's password), a flag and a word ('-q x', a stop), a value already written in
+	the name's word ('-uroot me', '-u= root'), a word that is the value of the option before it (value_place, where mssh reads it
+	as a positional: '-p' '-dt 5' is the password '-dt 5', as in 6.69, and no option moves a value out of another's place), and
+	a word whose letters give a password option its value while its first part names another option ('-p"$PW"' with PW='re
+	hunter2' is '-pre hunter2': the password 're hunter2', never shown, not the prefix 'hunter2').
+	'''
+	parts = word.split(None, 1)
+	if not parts or parts[0] == word or word[:1] != '-' or word[1:2] == '-' or (value_place and _read_word(word, actions)[0] == 'positional'):
+		return word
+	verdict, readings, attached = _read_word(parts[0], actions)
+	if verdict != 'options' or attached is not None or readings[-1].nargs == 0 or _quoted_together(word, actions) is not None:
+		return word
+	whole = _read_word(word, actions)
+	if whole[0] == 'options' and whole[2] is not None and whole[1][-1].dest in ('password', 'ipmi_password') and whole[1][-1] is not readings[-1]:
+		return word
+	return '{}={}'.format(parts[0], parts[1] if len(parts) > 1 else '')
 
 def _config_file_given(argv, actions):
 	'''
@@ -8137,7 +8200,9 @@ def _config_file_given(argv, actions):
 	--config_file and the word after it where mssh reads that word as a positional (not '--pass hunter2', '-x y'), else
 	multiSSH3.config.json; the last one counts. The other options read the line without them (-s --config_file=x src web1
 	syncs src), except an option that needs a value: right after it --config_file stays in the line, and the parser stops
-	there as at any option word (-p --config_file=x: "expected one argument").
+	there as at any option word (-p --config_file=x: "expected one argument"). A bare --config_file before a word with whitespace
+	in front of a "-" (' -pv') stays in the line with it: the parser gives it that word as its value, where mssh stops at such a
+	word as at any option's (_parse_command_line).
 	'''
 	rest, given, needs_value = [], None, False
 	index = 0
@@ -8148,6 +8213,9 @@ def _config_file_given(argv, actions):
 		if name == '--config_file' and not needs_value:
 			if equals:
 				given = value
+			elif index < len(argv) and _dash_after_whitespace(argv[index]):
+				rest.append(word)
+				continue
 			elif index < len(argv) and _read_word(argv[index], actions)[0] == 'positional':
 				given = argv[index]
 				index += 1
@@ -8274,9 +8342,16 @@ def _parse_command_line(parser, argv = None):
 
 	mssh reads every word before the "--" itself (_read_word), and argparse gets only words that every
 	Python's argparse reads that way: patch levels of one minor version read others differently. The
-	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named up to its first
-	"=" or whitespace, as what follows may be a secret ('-w hunter2' is named -w). argparse parses the
-	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding a space
+	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named up to its first "=" or whitespace, as
+	what follows may be a secret ('-w hunter2' is named -w; a word that goes on after a password option's whole name,
+	'--password$PW', a typo of --password=, or '--password-Secr3t', is named by that name alone; a word with neither a "=" nor
+	whitespace, '-qzhunter2', '--passhunter2', is named whole, as in 6.69: docs/limitations.md), with a
+	hint where it starts with mssh's option(s): options quoted together in one word ('-u root -p hunter2': _quoted_together) stop
+	the line wherever they stand before the "--". A word with whitespace in front of a "-" stops it as _WHITESPACE_IN_FRONT_STOPS
+	says, also a command word after the "--" (never the value of -ea or -ia, taken whole), with an error that names nothing typed
+	(_WHITESPACE_IN_FRONT_ERROR); so does, after the parse, a hosts word holding a
+	part that starts with "-" (_HOSTS_WORD_ERROR). argparse parses the
+	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding whitespace
 	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
 	line on every Python, as what follows may be a password, right after a bare --config_file too (_config_file_given
 	takes no such word for the file). Python 3.6 has no parse_intermixed_args: there a word with no
@@ -8318,8 +8393,26 @@ def _parse_command_line(parser, argv = None):
 		if after is not None:
 			parser.set_defaults(hosts=default_hosts)
 	if stop is not None:
-		parser.error('unrecognized arguments: {}'.format(re.match(r'[^=\s]*=?', stop).group()))
+		if _dash_after_whitespace(stop):
+			# whitespace in front of a "-": named by no typed text
+			parser.error(_WHITESPACE_IN_FRONT_ERROR)
+		name = re.match(r'[^=\s]*=?', stop).group()
+		# a word that goes on after a password option's whole name with no "=" ('--password$PW', a typo of --password=) is named
+		# by that option alone, whatever follows the name: that may be the password ('--password-Secr3t'), and no text of the word
+		# tells it from another program's option (rsync's --password-file=x, docker's --password-stdin), named so too
+		glued = [string for string in actions if string.startswith('--') and actions[string].dest in ('password', 'ipmi_password')
+			and name.startswith(string) and name[len(string):len(string) + 1] not in ('', '=')]
+		if glued:
+			name = glued[0]
+		# a word that starts with mssh's option(s) and holds more after whitespace: options quoted together, most likely
+		if stop[len(name):len(name) + 1].isspace() and (_read_word(name, actions)[0] == 'options' or _quoted_together(stop, actions) is not None):
+			hint = _QUOTED_TOGETHER_HINT
+		else:
+			hint = None
+		parser.error('unrecognized arguments: {}{}'.format(name, '\n' + hint if hint else ''))
 	commands = namespace.commands or []
+	# the remote command's words typed before the "--": a word with whitespace in front of a "-" may stand only there
+	typed_commands = commands + leftovers
 	if after is not None:
 		before = ([] if namespace.hosts is no_hosts else [namespace.hosts]) + commands
 		words = before + after
@@ -8330,10 +8423,70 @@ def _parse_command_line(parser, argv = None):
 		commands[at:at] = leftovers
 	elif leftovers:
 		commands += leftovers
+	# the hosts word, wherever it came from (also after "--"): one holding whitespace and a part that starts with "-" names no host
+	# ('web1 -p hunter2', ' -pv'): mssh stops before a part of it is looked up, shown or recorded ('mssh -- -x uptime' is untouched)
+	hosts = namespace.hosts
+	if isinstance(hosts, str) and hosts.split() != [hosts] and any(len(part) > 1 and part[0] == '-' for part in hosts.split()):
+		parser.error(_HOSTS_WORD_ERROR)
+	# a word with whitespace in front of a "-" that the reader let through (_read_word) stops wherever it is no word of the remote
+	# command: an option took it as its value (-k ' -phunter2', -u ' -x'; --config_file ' -pv': _config_file_given). Counted, not
+	# compared: the same text can be a command word and a value on one line (-u ' -pv' web1 mkdir ' -pv' /tmp/x)
+	for word in set(argv):
+		if _dash_after_whitespace(word) and argv.count(word) > typed_commands.count(word):
+			parser.error(_WHITESPACE_IN_FRONT_ERROR)
+	# and a command word after the "--" that the reader stops at wherever it stands (more parts under 'hybrid': ' -u root -p x'); one
+	# the reader lets through runs as typed there too, as before the "--"
+	if any(_dash_after_whitespace(word) and _read_word(word, actions)[0] == 'stops' for word in after or ()):
+		parser.error(_WHITESPACE_IN_FRONT_ERROR)
 	if leftovers:
 		eprint(f"Warning: Unknown arguments, treating all as commands: {leftovers!r}\n{REMOTE_OPTIONS_HINT}")
 	namespace.commands = commands
 	return namespace
+
+def _number_word(word):
+	'''
+	Whether a word starting with "-" is a number as mssh's number options read their values: int() or float() takes it ('-2',
+	'-1.5', '-.5', '-2.', '-1_000'), the one or the other as the option's type is (-m and -t read whole numbers only: '-m -2.'
+	is no stop here, and ends in argparse's "must be a whole number", still before anything is echoed). A value written in the
+	same word as its option ('-m -1_000') reaches those types, not argparse's pattern for a negative number (which '-1_000' and
+	'-2.' do not match).
+	'''
+	for read in (int, float):
+		try:
+			read(word)
+			return True
+		except ValueError:
+			pass
+	return False
+
+# the options whose empty value written after "=" stays a value for options quoted together: -ea's and -ia's (passed on to ssh and
+# ipmitool, taken whole by _read_word's own name=value split: '-ea= -p 2222' is ssh's " -p 2222") and --config_file's (the one word
+# _config_file_given reads before _read_word: a file's name, ignored where none is there). An empty value of any other option
+# written with "=" is no value ('-u= -p x')
+_EMPTY_VALUE_KEPT = frozenset(('extraargs', 'ipmi_args', 'config_file'))
+
+def _quoted_together(word, actions):
+	'''
+	The options that start word where it is options quoted together in one word ("$OPTS" with OPTS='-u root -p hunter2'),
+	else None: its start, up to its first whitespace, is by itself wholly mssh's option(s) with no value written in it (an empty
+	one written with "=", '-u= -p x' from OPTS="-u=$USER_NAME -p $PW" with no user, is no value, but for -ea's, -ia's and
+	--config_file's: _EMPTY_VALUE_KEPT), or one "--" name cut short that names one option alone ('--user', as mssh up to 6.31
+	took it), and a later word in it starts with "-" and is no number ('-u root -p hunter2', '--user root -p hunter2',
+	'--config_file -p hunter2', '-k -phunter2'; not '-m -2', which gives -m the value -2, or '-k /my keys/id'). Up to 6.69 such
+	a word gave the first option the rest of the word as its value, a password included, or was read as a host. With
+	_value_in_one_word, one of the two places mssh reads inside a word: a word with whitespace in front of a "-" is read from its
+	outside (_read_word), and the completion engine reads no word's parts for these (its options_in_one_word looks at a word's
+	shape alone; its read_option_word still reads a word's letters, as the engine's reading of mssh's own).
+	'''
+	parts = word.split()
+	if len(parts) < 2 or not any(part[0] == '-' and not _number_word(part) for part in parts[1:]):
+		return None
+	verdict, readings, attached = _read_word(parts[0], actions)
+	if verdict == 'options' and (attached is None or (attached == '' and readings[-1].dest not in _EMPTY_VALUE_KEPT)):
+		return readings
+	# no "=": a value written in the name's word is no cut-short name for a bare option
+	cut_short = _cut_short_option(parts[0], actions) if '=' not in parts[0] else None
+	return [cut_short] if cut_short is not None else None
 
 def _read_word(word, actions):
 	'''
@@ -8343,7 +8496,9 @@ def _read_word(word, actions):
 	Returns:
 		tuple: (verdict, the actions the word names in order, the value written in the word for the last of them or None)
 			'positional': no option (a host, a command word, an option's value), also a word holding a space that starts
-				none of mssh's options ('-l y'), unless it starts with a name of mssh's password options (_names_password)
+				none of mssh's options ('-l y'), unless it starts with a name of mssh's password options (_names_password),
+				and a word with whitespace in front of a "-" that _WHITESPACE_IN_FRONT_STOPS does not stop here (' -pv'
+				under 'hybrid': mssh stops at it after the parse where it is no word of the remote command)
 			'options': wholly mssh's options: a name ('-u', '--username'), a name with "=" and its value ('-u=root'), or
 				short options written together, the last with its value if it takes one ('-qj', '-uroot', '-qu=root')
 			'unknown': starts none of mssh's options ('-la', '--user', '-5': mssh's -11 makes argparse take every negative
@@ -8351,11 +8506,24 @@ def _read_word(word, actions):
 				mssh stops (on Python 3.6 it is a command word, except in an option's value place, where argparse stops for
 				a value it refuses, and a password option's name cut short or followed by a space: _names_password)
 			'stops': mssh's up to a point, and mssh stops: a flag given a value ('-q=x', '--json=x'), short flags up to a
-				letter that names no option ('-al', '-x y', '-h-'), or a word that also starts a longer name ('-pr': -p r,
-				or -pre)
+				letter that names no option ('-al', '-x y', '-h-'), a word that also starts a longer name ('-pr': -p r,
+				or -pre), options quoted together in one word (_quoted_together; the actions are its first options), or a
+				word with whitespace in front of a "-" where _WHITESPACE_IN_FRONT_STOPS stops it wherever it stands (' -u
+				root -p hunter2' under 'hybrid'; no actions)
 	'''
-	if word[:1] != '-' or len(word) == 1:
+	start = word.lstrip()
+	if start[:1] != '-' or len(start) == 1:
 		return 'positional', [], None
+	if start != word:
+		# whitespace in front ("$OPTS" or "$FLAGS" built from empty): no option word of mssh's, read from its outside alone, never
+		# inside it; it stops here, or after the parse by where it stands (_parse_command_line), as _WHITESPACE_IN_FRONT_STOPS says.
+		# 6.69 took it for the hosts or the command, a password in it shown and recorded
+		if _dash_after_whitespace(word) and (_WHITESPACE_IN_FRONT_STOPS == 'everywhere' or (_WHITESPACE_IN_FRONT_STOPS == 'hybrid' and len(start.split()) > 1)):
+			return 'stops', [], None
+		return 'positional', [], None
+	together = _quoted_together(word, actions)
+	if together is not None:
+		return 'stops', together, None
 	name, equals, value = word.partition('=')
 	if name in actions:
 		action = actions[name]
@@ -8380,6 +8548,19 @@ def _read_word(word, actions):
 	if rest or any(option.startswith(name) for option in actions):
 		return 'stops', readings, attached
 	return 'options', readings, attached
+
+def _dash_after_whitespace(word):
+	'''
+	Whether word has whitespace in front of a part of two characters or more that starts with "-" (' -pv', '\\t-u root -p x'), or
+	of a lone "-" with more parts after it (' - -p hunter2', ' - x', ' - -'; not ' -', ' - ', 'web1 -x'): what a script's "$OPTS" or
+	"$FLAGS" built from empty gives, read by mssh from its outside alone.
+	'''
+	parts = word.split()
+	return word[:1].isspace() and bool(parts) and (_dash_part(parts[0]) or (parts[0] == '-' and len(parts) > 1))
+
+def _dash_part(part):
+	'''Whether a part of a word starts with "-" and holds more (no lone "-", which no option can be).'''
+	return len(part) > 1 and part[0] == '-'
 
 def _shown_option_word(word, readings):
 	'''The word as a note shows it: without a value attached to it ('-uroot' as '-u', '--password=x' as '--password').'''
@@ -8416,12 +8597,13 @@ def _options_after_the_command_note(argv, parser=None):
 	Nothing is noted where the line shows the option was meant for mssh: after a command word the
 	shell could not have given unquoted (one holding a space or a shell character), and for display
 	flags (_DISPLAY_FLAGS) at the end of the line. The note repeats no typed word but the option
-	words, without their values (_shown_option_word).
+	words, without their values (_shown_option_word). It reads the words as mssh does (_with_passed_on_values:
+	'-p hunter2' is -p=hunter2).
 	'''
 	parser = parser or get_parser()
 	actions = parser._option_string_actions
 	intermixed = hasattr(parser, 'parse_intermixed_args')
-	words = list(argv)
+	words = _with_passed_on_values(list(argv), actions)
 	positionals = []
 	found = []
 	quoted = False
