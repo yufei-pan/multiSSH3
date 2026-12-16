@@ -932,6 +932,34 @@ def test_an_option_given_twice(engine):
 	assert warnings(engine, 'mssh -u admin -u ro')[0] == []
 
 
+GIVEN_TWICE_U = [('-u', 'options', '-u given twice: mssh uses the last one')]
+
+
+@pytest.mark.parametrize('line, expected', [
+	# the warnings read the typed mssh's command alone: a later command's options are its own (0.36 said "-u given twice" for each)
+	('mssh -u root node01 uptime && mssh -u admin node02 uptime', []),
+	('mssh -u root node01 uptime || mssh -u admin node02 uptime', []),
+	('mssh -u root node01 uptime; mssh -u admin node02 uptime', []),
+	('mssh -u root node01 uptime;mssh -u admin node02 uptime', []),
+	('mssh -u root node01;mssh -u admin node02 uptime', []),
+	('mssh -u root node01 uptime | mssh -u admin node02 uptime', []),
+	('mssh -u root node01 uptime |& mssh -u admin node02 uptime', []),
+	('mssh -u root node01 uptime & mssh -u admin node02 uptime', []),
+	('mssh -su node01 uptime && mssh -nsu node02 uptime', []),
+	# ... and its own are still read before the separator
+	('mssh -u root -u admin node01 uptime && ls', GIVEN_TWICE_U),
+	# a separator in a quote, escaped or inside a substitution ends no command, nor does a redirection's & or |
+	("mssh -u root node01 'a | b' -u admin uptime", GIVEN_TWICE_U),
+	('mssh -u root node01 "a;b" -u admin uptime', GIVEN_TWICE_U),
+	('mssh -u root $(echo a; echo b) -u admin uptime', GIVEN_TWICE_U),
+	('mssh -u root node01 uptime 2>&1 -u admin df', GIVEN_TWICE_U),
+	('mssh -u root node01 uptime &>/dev/null -u admin df', GIVEN_TWICE_U),
+	('mssh -u root node01 uptime >|out -u admin df', GIVEN_TWICE_U),
+], ids=repr)
+def test_the_warnings_read_the_typed_mssh_s_own_command(engine, line, expected):
+	assert warnings(engine, line, probe=False)[0] == expected
+
+
 TWICE = '--config_file given twice: mssh uses the last one'
 ONE_WORD = "options and more in one word: mssh's options and their values go one per word, with no whitespace in front"
 

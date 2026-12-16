@@ -2932,6 +2932,21 @@ def _outer_view(line):
 		inner.append(line[opened:])
 	return ''.join(view), inner, texts
 
+def _command_end(text):
+	'''
+	Where the command text starts with ends: at the first separator the shell reads (; | & && ||, unquoted and outside a
+	substitution; an "&" or "|" of a redirection is none: 2>&1, &>file, >|file), as _outer_view reads a line; len(text): none.
+	'''
+	if _SEPARATOR_CHARS.isdisjoint(text):
+		return len(text)
+	# a line break is read as a space here: one in a quote ends nothing, and view keeps it as it keeps a separator
+	view, _, texts = _outer_view(text.replace('\n', ' '))
+	end = view.find('\n')
+	if end < 0:
+		return len(text)
+	# each substitution before it is one character of view, its own text in text
+	return end + sum(len(substitution) - 1 for substitution in texts[:view.count(_SUBSTITUTED, 0, end)])
+
 def _simple_commands(line, tokens):
 	'''
 	The words of a line (lex(line) is tokens) by the commands the shell runs, for any line: cut at a line break and at an unquoted
@@ -3738,7 +3753,8 @@ class Engine(object):
 
 	def diagnose(self, request, probe=True, now=None, states=None):
 		'''
-		Warnings for the words of the request's line (before + after) already typed, most
+		Warnings for the words of the request's line (before + after) already typed, those of its first mssh's command (up to the
+		first separator the shell reads: _command_end; a later command's words are its own), most
 		important first, and whether the prober still owes answers for hosts on the line: hosts
 		without fresh answers that this call left in the probe queue (never without probe, without
 		self.directory, or when the queue cannot be written).
@@ -3759,6 +3775,15 @@ class Engine(object):
 			return [], False
 		cursor = len(request.before)
 		words = tokens[start + 1:]
+		begin = tokens[start].start + len(tokens[start].raw)
+		end = begin + _command_end(line[begin:])
+		for number, token in enumerate(words):
+			if token.start + len(token.raw) > end:
+				# this mssh's command ends there: the words after it are another command's (`mssh -u root web1 uptime && mssh -u admin
+				# web2 uptime` gives each mssh its own -u), and a word holding the separator keeps what comes before it ('web1;mssh')
+				head = lex(token.raw[:max(end - token.start, 0)])
+				words = words[:number] + [Token(word.text, word.raw, word.quoted, word.open_quote, token.start) for word in head]
+				break
 		roles = assign_roles(words, self.spec)
 		states = self.host_states() if states is None else states
 		unavailable = read_unavailable(self.directory) if self.directory else frozenset()
