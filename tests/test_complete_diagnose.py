@@ -1023,8 +1023,8 @@ STOPS = sys.version_info >= (3, 7)  # Python 3.6 mssh passes unknown options on 
 	('mssh web1 curl -s http://x/', '-s', "-s is mssh's --file_sync here — quote the command"),
 	('mssh web1 hostname -I ', '-I', "-I is mssh's --no_history here — quote the command"),
 	('mssh web1 df -h ', '-h', "-h is mssh's --help here — quote the command"),
-	# combined short flags: -aux is -a -u x, named without the value attached (since 6.70; 6.69 named -aux whole, and so a
-	# value written into it: -uroot, --timeout=5)
+	# combined short flags: -aux is -a -u x, named by its flags without the value attached (since 6.70; 6.69 named -aux whole, so a
+	# value written into such a word showed)
 	('mssh web1 ps -aux ', '-aux', "-au is mssh's --no_skip_unreachable and --username here — quote the command"),
 	# a short option with its value attached
 	('mssh web1 find . -exec cat {} +', '-exec', "-e is mssh's --encoding here — quote the command"),

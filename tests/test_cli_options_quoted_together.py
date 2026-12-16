@@ -49,7 +49,8 @@ REFUSED = {'whitespace': "a word with whitespace in front of a '-': mssh's optio
 # the files sort in the order of the runs)
 FAKE = ('#!/bin/sh\nn=$(ls "$RECORD".* 2>/dev/null | wc -l)\nout=$(printf "%s.%06d.%s" "$RECORD" "$n" "$$")\n'
 	'{ printf "SSHPASS=%s\\0" "${SSHPASS-UNSET}"; for word in "$@"; do printf "%s\\0" "$word"; done; } > "$out"\nexit 0\n')
-# the options mssh gives every ssh it runs (the first two as one word each), after its own -E LOGFILE; ours are the rest
+# the options mssh gives every ssh it runs on a single host (the first two as one word each), after its own -E LOGFILE (a host with no terminal
+# also gets -o NumberOfPasswordPrompts=0, which no row here has); ours are the rest
 DEFAULT_WORDS = ('-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null', '-o\0ConnectTimeout=30',
 	'-o\0ServerAliveInterval=15', '-o\0ServerAliveCountMax=4')
 
@@ -218,6 +219,7 @@ ROWS = [
 	# (6.69 and 6.70 looked for the key ' /my keys/id', with its leading space)
 	(['-k /my keys/id', H, 'uptime'], runs('---', ran(H, extra=['-i', '/my keys/id']))),
 	(['-ea=-o A=b -o C=d', H, 'uptime'], runs('---', ran(H, extra=['-o', 'A=b', '-o', 'C=d']))),
+	# -ea's value is ssh's option string, taken whole whatever whitespace it starts with (the approved -ea entry; the same as in 6.69)
 	(['-ea', ' -o A=b -o C=d', H, 'uptime'], runs('---', ran(H, extra=['-o', 'A=b', '-o', 'C=d']))),
 	(['-ea', '-i key -p 2222', H, 'uptime'], runs('---', ran(H, extra=['-i', 'key', '-p', '2222']))),
 	(['-u', 'john smith', H, 'uptime'], runs('---', ran('john smith@' + H))),
@@ -284,7 +286,15 @@ ROWS = [
 	(['--timeout 5', H, 'uptime'], refused('hosts')),
 	(['--', 'web1.invalid -p hunter2', 'uptime'], refused('hosts')),
 	(['--', ' -pv', 'uptime'], refused('hosts')),
-	([' - -x', H, 'uptime'], refused('hosts')),
+	# a lone "-" first, then a dash part, after whitespace in front: a word that stops wherever it stands, as ' -u root' (K6; the first build
+	# stopped it only as the hosts, and let it run among the command's words and as an option's value)
+	([' - -x', H, 'uptime'], refused('whitespace')),
+	([H, 'uptime', ' - -p hunter2'], refused('whitespace')),
+	(['-k', ' - -p hunter2', H, 'uptime'], refused('whitespace')),
+	(['--', H, 'uptime', ' - -p hunter2'], refused('whitespace')),
+	# ... and a lone "-" with a lone "-" or a plain word after it is a word as before
+	([H, 'ls', ' - x'], runs('---', ran(H, ('ls',)), ran(H, (' - x',)))),
+	([H, 'cat', ' -'], runs('---', ran(H, ('cat  -',)))),
 	# ... but not -X's value, which names hosts to skip (docs/limitations.md, "A password written into another option's value ...")
 	(['-X', 'web3.invalid -p hunter2', H, 'uptime'], runs('YYY', ran(H), code=3, errors=["Error: '-p' is not a valid hostname or IP address!",
 		"Error: 'hunter2' is not a valid hostname or IP address!", "Error: 'web3.invalid' is not a valid hostname or IP address!"])),
@@ -390,7 +400,7 @@ def test_options_quoted_together(words, outcome, tmp_path):
 	found, result = observe(words, tmp_path)
 	assert found == outcome, result.stderr[-2000:]
 	if outcome[0] == 2 and outcome[1]:
-		# stopped before anything was echoed, run or recorded, and no word of the line shown but the option
+		# stopped before anything was echoed, run or recorded, and the password is in no output of mssh's
 		lines = result.stderr.split('\n')
 		echo = [line for line in lines if line.startswith('> ')]
 		history = tmp_path / '.mssh_history'

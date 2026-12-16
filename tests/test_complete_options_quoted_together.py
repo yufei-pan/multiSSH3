@@ -2,12 +2,13 @@
 The completion engine on mssh's options and more in one word, and on what its warnings and grey text name (mssh_complete 0.36,
 mssh 6.71).
 
-- The engine reads inside no word holding whitespace (the design check dc671): one shape test with no option table
+- The engine reads no part of a word holding whitespace beyond its shape (the design check dc671): one shape test with no option table
   (options_in_one_word, dash_after_whitespace, hosts_word_holds_options; refused_line for a whole line) tells a word mssh may stop
   at. A line of the shell's history holding one teaches TAB nothing and holds the grey text back, password or not; the warnings mark
   such a word with a text that names nothing and claims no stop. mssh reads such a word from its outside (_read_word,
-  _parse_command_line); the shape test takes every word holding whitespace that mssh stops at, the lone "-" aside (a one-way test,
-  not the two copies' parity of 6.70).
+  _parse_command_line); the shape test takes every word holding whitespace that mssh stops at, the lone "-" aside, and the engine's own
+  reading of a flag and a word (`-q x`, read_option_word, which still reads a word's letters) the rest (a one-way test over words written
+  out as well as generated, not the two copies' parity of 6.70).
 - The warnings before Enter name no typed value they do not need: an option given twice says "the last one" whatever the option; a
   word of mssh's options among the command's words is named without a value written in it ('-uroot' as -u); a word mssh stops at is
   named up to its first "=" or whitespace, and a password option's whole name glued to its value by the option alone.
@@ -94,8 +95,8 @@ WARNINGS = [
 	("mssh ' -u=root -p hunter2' node01 uptime ", [("' -u=root -p hunter2'", 'options', ONE)]),
 	("mssh ' -q=x -p hunter2' node01 uptime ", [("' -q=x -p hunter2'", 'options', ONE)]),
 	("mssh ' -ql -p hunter2' node01 uptime ", [("' -ql -p hunter2'", 'options', ONE)]),
-	# an empty value written with "=" is no value (6.69 gave -u the rest, password included); the shape takes -ea's, -ia's and
-	# --config_file's too (mssh runs '--config_file= -p hunter2', a file that is not there, ignored), but not -ea's or -ia's value
+	# an empty value written with "=" is no value (6.69 gave -u the rest, password included); the shape takes --config_file='s too
+	# (mssh runs '--config_file= -p hunter2', a file that is not there, ignored), but not -ea='s or -ia='s, which are ssh's and ipmitool's
 	("mssh '-u= -p hunter2' node01 uptime ", [("'-u= -p hunter2'", 'options', ONE)]),
 	("mssh '-u= root -p hunter2' node01 uptime ", [("'-u= root -p hunter2'", 'options', ONE)]),
 	("mssh '-ea= -p 2222' node01 uptime ", []),
@@ -122,7 +123,8 @@ WARNINGS = [
 	("mssh -- ' -u root -p hunter2' uptime ", [("' -u root -p hunter2'", 'options', HOSTS_WORD)]),
 	# ... but not -X's value, which names hosts to skip
 	("mssh -X 'web3 -p hunter2' node01 uptime ", []),
-	# whitespace in front of anything that is no "-" is a word of the hosts or the command, as before
+	# whitespace in front of anything that is no "-" is a word of the hosts or the command, as before, and so is ' -v', one part among the
+	# command's words (it runs as typed: the user's answer to U464)
 	("mssh node01 grep ' -v' f ", []),
 	("mssh -p hunter2 -p other node01 uptime ", [('-p', 'options', '-p given twice: mssh uses the last one')]),
 	# a password glued to a password option's whole name with no "=": named by the option (0.35 named it whole, hunter2 and all)
@@ -310,7 +312,8 @@ GREY = [
 	("mssh ' -u r", ["mssh ' -u root' web1 uptime"], HOLD),
 	# ... also a line mssh runs: a command word with whitespace in front of a "-", by the shape alone
 	('mssh web1 ', ["mssh web1 ls ' -la'"], HOLD),
-	# the password is a password option's value whole, whatever it holds ('-p -u hunter2 -q' is one word); '-q --' is options and more
+	# the engine takes the word after a password option for its value, whatever it holds ('-p -u hunter2 -q' is one word; mssh stops at it
+	# as an option's value place holding options quoted together, the held line is the engine's own model); '-q --' is options and more
 	# in one word
 	("mssh -p '-u h", ["mssh -p '-u hunter2 -q' web1 uptime"], HOLD),
 	("mssh '-q --' ", ["mssh '-q --' -p hunter2 web1 uptime"], HOLD),
@@ -353,7 +356,7 @@ def test_the_engine_s_own_suggestion_comes_first():
 	assert [line for line in text.split('\n') if line.startswith('G ')] == ['G line\tu\\[01-16\\] "nvidia-smi"']
 
 
-# ~/.mssh_history lines an older mssh wrote, still listed by the Ctrl-R tab: the approved old-lines limitation (README,
+# ~/.mssh_history lines an older mssh wrote, still listed by the Ctrl-R tab and TAB: the approved old-lines limitation (README,
 # "Upgrading to 6.69"; docs/limitations.md), unchanged in 0.36. The third is also what mssh writes today for a quoted remote command
 # ('ls --pass hunter2 -a' is the remote program's own word, no password option of mssh's), and is listed as any command is
 OLD_LINES = [
@@ -506,7 +509,8 @@ SHELL_HISTORY = [
 	"mssh '-u zelda -p hunter2' web1 uptime", "mssh ' -p hunter2' web2 uptime", "mssh '--user admin --password hunter2' web3 uptime",
 	"mssh -u dave -p hunter2 web4 uptime", "mssh '-u eve -o pid' web5 uptime",
 ]
-# a word mssh stops at for any other reason, wherever it stands: another option's value ('--pass hunter2' holds no later dash word),
+# a word mssh stops at for any other reason, wherever it stands (but for web19's ' --password=hunter2', a one-part command word that
+# mssh runs; the engine's shape holds it): another option's value ('--pass hunter2' holds no later dash word),
 # a flag given a value, short flags up to an unknown letter, whitespace in front, a hosts word holding a dash part
 SHELL_HISTORY_MORE = [
 	"mssh -u '--pass hunter2' web6 uptime", "mssh -k '--password hunter2' web7 uptime", "mssh -t '--ipmi_pass hunter2' web8 uptime",

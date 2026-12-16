@@ -8055,7 +8055,7 @@ REMOTE_OPTIONS_HINT = ("mssh reads words starting with '-' as its own options, a
 # what mssh's error adds for a word it stops at that starts with its option(s) and holds more after whitespace (before
 # REMOTE_OPTIONS_HINT, for a word meant for the remote command)
 _QUOTED_TOGETHER_HINT = "The word starting with it holds more words: mssh's options and their values go one per word, not quoted together."
-# Where mssh stops at a word with whitespace in front of a "-" (_dash_after_whitespace: a script's "$OPTS" or "$FLAGS" built from
+# Where mssh stops at a word with whitespace in front of a "-" (_dash_after_whitespace; but for the value of -ea or -ia, taken whole as in 6.69: a script's "$OPTS" or "$FLAGS" built from
 # empty), read from its outside alone, never inside it. One constant, so that switching is this line alone:
 #   'hybrid' (6.71: the user's answer to U464 of 2026-12-15, option (1), "By parts and place"): one of more parts (' -u root -p
 #       hunter2') wherever it stands; one of one part (' -pv') wherever it is no word of the remote command (the hosts, an option's
@@ -8342,10 +8342,13 @@ def _parse_command_line(parser, argv = None):
 	mssh reads every word before the "--" itself (_read_word), and argparse gets only words that every
 	Python's argparse reads that way: patch levels of one minor version read others differently. The
 	first word mssh cannot take stops the line (exit 2, "unrecognized arguments"), named up to its first "=" or whitespace, as
-	what follows may be a secret ('-w hunter2' is named -w; '--password$PW', a typo of --password=, is named --password), with a
+	what follows may be a secret ('-w hunter2' is named -w; '--password$PW', a typo of --password=, is named --password, but
+	for a "-" after the name, another program's option; a word with neither a "=" nor whitespace, '-qzhunter2', '--passhunter2',
+	is named whole, as in 6.69: docs/limitations.md), with a
 	hint where it starts with mssh's option(s): options quoted together in one word ('-u root -p hunter2': _quoted_together) stop
 	the line wherever they stand before the "--". A word with whitespace in front of a "-" stops it as _WHITESPACE_IN_FRONT_STOPS
-	says, with an error that names nothing typed (_WHITESPACE_IN_FRONT_ERROR); so does, after the parse, a hosts word holding a
+	says, also a command word after the "--" (never the value of -ea or -ia, taken whole), with an error that names nothing typed
+	(_WHITESPACE_IN_FRONT_ERROR); so does, after the parse, a hosts word holding a
 	part that starts with "-" (_HOSTS_WORD_ERROR). argparse parses the
 	words before it first, so an earlier -h or -V, or an error in an earlier word, comes first. A word holding whitespace
 	that starts with a name of mssh's password options ('--pass hunter2', '--pass=my SECRET': _names_password) stops the
@@ -8469,9 +8472,10 @@ def _quoted_together(word, actions):
 	--config_file's: _EMPTY_VALUE_KEPT), or one "--" name cut short that names one option alone ('--user', as mssh up to 6.31
 	took it), and a later word in it starts with "-" and is no number ('-u root -p hunter2', '--user root -p hunter2',
 	'--config_file -p hunter2', '-k -phunter2'; not '-m -2', which gives -m the value -2, or '-k /my keys/id'). Up to 6.69 such
-	a word gave the first option the rest of the word as its value, a password included, or was read as a host. The one place
-	mssh reads inside a word: a word with whitespace in front of a "-" is read from its outside (_read_word), and the completion
-	engine reads inside none (its options_in_one_word looks at a word's shape alone).
+	a word gave the first option the rest of the word as its value, a password included, or was read as a host. With
+	_value_in_one_word, one of the two places mssh reads inside a word: a word with whitespace in front of a "-" is read from its
+	outside (_read_word), and the completion engine reads no word's parts for these (its options_in_one_word looks at a word's
+	shape alone; its read_option_word still reads a word's letters, as the engine's reading of mssh's own).
 	'''
 	parts = word.split()
 	if len(parts) < 2 or not any(part[0] == '-' and not _number_word(part) for part in parts[1:]):

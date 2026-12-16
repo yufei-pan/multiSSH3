@@ -1213,7 +1213,7 @@ echo "status=$?"
 
 
 # an mssh line of the shell's own history that gives a password, and one that does not (6.70)
-# (the last three are lines mssh 6.70 refuses: options quoted together, which the shell keeps)
+# (the last three are lines mssh 6.71 refuses: options quoted together and whitespace in front of a "-", which the shell keeps)
 PASSWORD_SHELL_HISTORY = (SHELL_HISTORY + "mssh -q web9 'systemctl status slurmd'\nmssh -u admin -p hunter2 web2 date\nmssh -p hunter2 web1 uptime\n"
 	"mssh '-u root -p hunter2' web6 uptime\nmssh ' -p hunter2' web7 uptime\nmssh '--user root -p hunter2' web8 uptime\n")
 
@@ -1987,8 +1987,9 @@ ASYNCHRONOUS = 'ZSH_AUTOSUGGEST_USE_ASYNC=1; MSSH_COMPLETE_TIMEOUT=0.05'
 	ids=['synchronous', 'MSSH_COMPLETE_TIMEOUT=0.05'])
 def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, longest):
 	# the time left was cut to whole hundredths before zselect: a limit of 0.05 waited 40 ms, and the synchronous mode's 50 ms
-	# (zsh-autosuggestions waits for the strategy while the operator types) 40 ms too, where an engine with bytecode answers in 15 to
-	# 50 ms; 6.71 rounds it up and gives that mode 80 ms. An engine that never answers in time: the strategy waits the limit, no
+	# (zsh-autosuggestions waits for the strategy while the operator types) 40 ms too, where an engine with bytecode answered in 15 to
+	# 67 ms on a fast CPU at 10,000 hosts (82 to 92 ms with no bytecode); 6.71 rounds it up and gives that mode 80 ms. An engine that never
+	# answers in time: the strategy waits the limit, no
 	# less, and draws nothing
 	zsh = require_shell('zsh')
 	glue = tmp_path / 'glue.zsh'
@@ -2005,7 +2006,7 @@ def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, longest):
 
 def test_zsh_synchronous_grey_text_arrives_from_an_engine_answering_in_50_ms(tmp_path):
 	# zsh-autosuggestions' synchronous mode (its default before zsh 5.0.8, so on EL7's zsh 5.0.2): an engine answering in 50 ms, as one
-	# with bytecode does at a large scale, drew nothing before 6.71 (the wait was 40 ms); 6.71 waits 80 ms
+	# with bytecode does at a large scale (15 to 67 ms measured), drew nothing before 6.71 (the wait was 40 ms); 6.71 waits 80 ms
 	zsh = require_shell('zsh')
 	glue = tmp_path / 'glue.zsh'
 	glue.write_text(mc.render_glue('zsh', ENGINE))

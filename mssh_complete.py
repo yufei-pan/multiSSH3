@@ -336,7 +336,8 @@ class ParserSpec(object):
 		whitespace, as mssh's _names_password cuts it: in a word quoted together ('--pass hunter2') what
 		follows the space is the value. Not covered: a password in a host or command word, which is no password option of mssh's
 		(a quoted remote command's own words, 'ls --pass SECRET -a', which mssh runs and records as any command; a hosts word,
-		'web1 -p hunter2') and what an older mssh wrote to its history as one; the completion offers them as they stand.
+		'web1 -p hunter2') and what an older mssh wrote to its history as one; the completion offers them as they stand, but for a hosts
+	word holding a dash part, which a shell-history line teaches it nothing of (refused_line).
 		'''
 		end = _name_end(text) if text.startswith('--') else len(text)
 		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
@@ -470,7 +471,8 @@ def hosts_word_holds_options(text):
 def refused_line(words, roles):
 	'''
 	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words alone, with no option
-	table (a superset of what mssh stops at): before the "--", options and more in one word (options_in_one_word), a word with
+	table: a shape that takes most of what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`,
+	`-q=x`, `ls -la`, is not read here). Before the "--", options and more in one word (options_in_one_word), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
 	runs), or a word starting with "-" and holding whitespace in another option's value place; and a hosts word holding a part
 	that starts with "-", also after the "--", where a word of no option of mssh's that comes before the hosts assign_roles names
