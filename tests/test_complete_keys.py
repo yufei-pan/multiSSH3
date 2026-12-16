@@ -2366,7 +2366,9 @@ def test_ctrl_r_goes_on_without_an_engine_slow_to_start(home, shell):
 		time.sleep(0.5)
 		# (under heavy load fish's space check after typing can still be running, and Ctrl-R waits for it;
 		# start the clock once the shell is idle, so the test times the engine's start, not that check)
-		assert session.wait_idle(), 'the shell did not settle after the line was typed'
+		# (not asserted: on fish 3.7.0, with the engine slowed or deaf here, the shell does not read as idle within the wait,
+		# 6.69's code too, so the wait only gives the space check its time, as before 6.71)
+		session.wait_idle()
 		started = time.monotonic()
 		if shell == 'zsh':
 			session.send('\x12aa\r')
@@ -2393,7 +2395,8 @@ def test_ctrl_c_while_the_picker_starts_keeps_the_line(home, shell):
 		time.sleep(0.5)
 		# (fish's space runs __mssh_complete_check: on a loaded host Ctrl-C, a signal, not a key in turn, came before fish had read
 		# the line, and took the typed rest with it)
-		assert session.wait_idle(), 'the shell did not settle after the line was typed'
+		# (not asserted, as above: on fish 3.7.0 the shell does not read as idle within the wait)
+		session.wait_idle()
 		started = time.monotonic()
 		session.send('\x12')
 		time.sleep(0.3)
