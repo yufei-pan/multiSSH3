@@ -871,6 +871,10 @@ def line_features(words, spec, roles=None, typed=False):
 	roles = assign_roles(words, spec) if roles is None else roles
 	if refused_line(words, roles):
 		return []
+	return _placed_features(words, roles, typed)
+
+def _placed_features(words, roles, typed):
+	'''The features of an mssh's words that are no line mssh may have refused (line_features): its words before _placed's cut.'''
 	placed = _placed(words)
 	options, hosts, commands = _collect(words[:placed], roles[:placed], typed=typed)
 	return make_features(options, hosts, _join_commands(commands))
@@ -3028,12 +3032,13 @@ def _names_mssh(line):
 	Whether a line may run mssh: it holds one of MSSH_NAMES, also once its quotes and backslashes are taken out ("m'ssh'", \\mssh), as
 	_mssh_start's word does (a name the shell makes only from an escape code, $'\\x6dssh', is not found).
 	'''
-	if any(name in line for name in MSSH_NAMES):
+	# each name of MSSH_NAMES holds one of the three (a test holds them to it)
+	if 'mssh' in line or 'multissh' in line or 'multiSSH' in line:
 		return True
 	if '\\' not in line and "'" not in line and '"' not in line:
 		return False
 	line = line.replace('\\', '').replace("'", '').replace('"', '')
-	return any(name in line for name in MSSH_NAMES)
+	return 'mssh' in line or 'multissh' in line or 'multiSSH' in line
 
 def _placed(words):
 	'''
@@ -3042,9 +3047,12 @@ def _placed(words):
 	may take the next, and what comes after is not placed among mssh's words here. The hold reads them all (mssh_runs).
 	'''
 	for index, token in enumerate(words):
-		if _shell_operator(token.raw) >= 0:
+		if not _OPERATOR_CHARS.isdisjoint(token.raw) and _shell_operator(token.raw) >= 0:
 			return index
 	return len(words)
+
+# the characters _shell_operator finds an operator at: a word holding none holds none
+_OPERATOR_CHARS = frozenset('|&;<>()`#')
 
 # words the shell may expand into other words: what mssh gets from them is not known here
 _EXPANDED = frozenset('$`*?[{~')
@@ -3569,9 +3577,14 @@ def read_history_line(line, tokens, spec):
 	runs = mssh_runs(line, tokens)
 	if not runs:
 		return command_features(line, tokens), False
-	read = [(words, assign_roles(words, spec)) for words in runs]
-	held = any(refused_line(words, roles) or _gives_password(words, roles, spec) for words, roles in read)
-	return sorted({feature for words, roles in read for feature in line_features(words, spec, roles, not held)}), held
+	read, held = [], False
+	for words in runs:
+		roles = assign_roles(words, spec)
+		refused = refused_line(words, roles)
+		held = held or refused or _gives_password(words, roles, spec)
+		if not refused:
+			read.append((words, roles))
+	return sorted({feature for words, roles in read for feature in _placed_features(words, roles, not held)}), held
 
 def _gives_password(words, roles, spec):
 	'''

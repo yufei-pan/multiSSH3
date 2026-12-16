@@ -595,6 +595,8 @@ def test_a_line_that_names_no_mssh_is_not_walked(line, names):
 	# the walk is the cost of a history line; a line holding no name of mssh's, once its quotes and backslashes are out, runs none
 	assert mc._names_mssh(line) is names
 	assert bool(mc.mssh_runs(line, mc.lex(line))) is names
+	# _names_mssh looks for three texts, one of which each name of mssh's holds
+	assert [name for name in mc.MSSH_NAMES if not mc._names_mssh(name)] == []
 
 
 def test_no_grey_answer_with_text_after_the_cursor():
