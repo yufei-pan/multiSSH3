@@ -1999,7 +1999,8 @@ def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, longest):
 		stderr=subprocess.PIPE, timeout=60)
 	found = re.search(r'@@WAITED\[([0-9.]+)\]@@GOT\[(.*)\]@@', result.stdout.decode())
 	assert found, (result.stdout, result.stderr)
-	# no less than the limit, and no more than longest (a busy machine only makes it longer)
+	# no less than the limit (the glue rounds the time left up; 2 ms for the two clock reads around the wait), and no more than longest (a
+	# busy machine only makes it longer)
 	assert limit - 0.002 <= float(found.group(1)) < longest, found.group(1)
 	assert found.group(2) == ''
 
