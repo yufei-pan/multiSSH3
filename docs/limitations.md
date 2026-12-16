@@ -542,7 +542,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (options and more in one word, `mssh '-u root -p hunter2' web1 uptime`; whitespace in front of a `-`, which holds back
   `mssh h mkdir ' -pv' /x` and `ls ' -la'` too, though mssh runs them; a hosts word holding a part that starts with `-`; its
   words are not read), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's sources for
-  that line; TAB learns nothing from a line refused by its shape, and from one that gives a password only its other words.
+  that line; TAB learns nothing from the mssh of a line that is refused by its shape (another mssh of the same line is read on its
+  own words), and from one that gives a password only its other words.
   The shell still draws such a line in grey (`mssh -u admin ` draws ` -p hunter2
   web2 date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
   before zsh 5.0.8, so on EL7's zsh 5.0.2) when mssh's answer misses the 80 ms the glue waits there (the next entry), when the
@@ -598,7 +599,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   entry above). A shell-history line holding it is still offered by TAB and is not held from the shell's own grey text. All
   this is for a word with no whitespace: one with text glued to a password option's whole name that also holds whitespace
   later (`'--passwordhunter2 more'`) stops mssh, before any `--`, on every Python since 6.72, Python 3.6 included, named by the
-  option alone; a shell-history line holding one is held back from the shell's grey text and teaches TAB nothing.
+  option alone (but as the value of `-ea` or `-ia`, ssh's and ipmitool's words, which runs as before); a shell-history line
+  holding one is held back from the shell's grey text, and the mssh that holds it teaches TAB nothing (another mssh of the line is
+  read on its own words; as a password option's own value the line is held as a password holds it, and its other words are learned).
 - Why: reading any word that goes on after `--password` as that option would also stop `rsync --password-file=x` typed
   unquoted on Python 3.6, which runs there today; no rule on the tail of a word that names no option finds every password,
   and a rule that names part of such a word would confuse ordinary typos (a flag letter that is none, a cut-short name). No text
