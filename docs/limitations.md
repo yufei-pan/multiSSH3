@@ -435,8 +435,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   long name mssh does not know (`mssh web1 rsync '--partial --progress' a b`). A word mssh stops at because of its first letters
   alone (`'-q x'`, `-al`) is marked by the engine's reading of it, as before. Open (proposed in 6.73 as one more case of this
   entry, waiting for the main session's answer): a later value of `--completion`, the one option that takes several, with
-  whitespace in front of a `-` (`mssh --completion bash ' -pv'`) is not marked, though mssh stops there (it prints the glue
-  and runs nothing on any host).
+  whitespace in front of a `-` (`mssh --completion bash ' -pv'`) is not marked, though mssh stops there (it exits with an error,
+  status 2, before it prints any glue, and runs nothing on any host).
 - Why: each needs mssh's whole parse (its config file, its route, what the shell expands). Importing mssh into the warnings
   costs several times a query, and each further copy of mssh's rules in the engine can mark a line mssh runs as one it
   stops at, which is worse than a missing mark; a mark that names nothing and claims no stop (6.71) is the smaller harm
@@ -582,8 +582,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   for every mssh line on such shells, whenever the engine is slow.
 - Revisit when: an operator reports it.
 - Approved: chief's decision C786, 2026-12-15, (A), as C745. Not the user's words: the user may reverse it. The README says
-  in one line that a password typed on a command line is in the shell's history, so use `-p -` or `MSSH_PASSWORD`
-  (zsh-autosuggestions' own `ZSH_AUTOSUGGEST_HISTORY_IGNORE` named there). That ordinary lines refused by their shape, with no
+  in one line (the "Known" item of its 6.71 notes) that a password typed on a command line is in the shell's history, so use
+  `-p -` or `MSSH_PASSWORD` (zsh-autosuggestions' own `ZSH_AUTOSUGGEST_HISTORY_IGNORE` named there). That ordinary lines refused by their shape, with no
   password, are held back too (`mssh h mkdir ' -pv' /x`, `mssh h ls ' -la'`): chief's decision C857, 2026-12-15; since 6.73,
   also lines holding one option and its value in one word told by its shape (`'-t 5'`, `'-u root'`, `ls '-dt 5'`), which mssh
   runs: chief's decision C893, 2026-12-16, option (A) (undo: "have the engine copy mssh's reading of one option and its value in
@@ -797,20 +797,27 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### The warnings read a typed line as the walk reads it
 - Kind: known limitation (open: proposed in 6.73, waiting for the main session's answer)
 - What the operator sees: since 6.73 the warnings before Enter read each mssh of the typed line on its own words, as the
-  shell-history hold's first reading does, up to the first `#` outside a quote of each command. Where the shell reads the line
-  otherwise, a warning is missing (never added): a `case` pattern's `)` ends a `$(...)` for the walk, so `mssh -u root $(case x
-  in a) echo hi;; esac) -u admin uptime` gets no `-u given twice` (6.72 neither; 6.71 warned); a `#` inside a word ends the words
-  read, so in `mssh web1 ls a#b -la` the `-la` mssh stops at is not marked (6.72 marked it); in zsh without
-  `interactive_comments`, where a `#` starts no comment, `mssh -u root web1 uptime # -u admin x` gives mssh a second `-u` with no
-  warning (6.72 warned); and what a substitution prints is not read, so `mssh -t 5 web1 $(echo -t 6) uptime` gets no `-t given
-  twice` (6.72 read the words inside the substitution as the outer mssh's, and warned by that misreading).
+  shell-history hold's first reading does: the words cut as the shell cuts them at its redirections, with the shell's comments
+  out (a `#` at a word's start, to the line's end; the hold reads a `#` anywhere). Where the shell reads the line otherwise, a
+  warning is missing, or one is added. Missing: a `case` pattern's `)` ends a `$(...)` for the walk, so `mssh -u root $(case x in
+  a) echo hi;; esac) -u admin uptime` gets no `-u given twice` (6.72 neither; 6.71 warned); in zsh without `interactive_comments`,
+  where a `#` starts no comment, `mssh -u root web1 uptime # -u admin x` gives mssh a second `-u` with no warning (6.72 warned);
+  and what a substitution prints is not read, so `mssh -t 5 web1 $(echo -t 6) uptime` gets no `-t given twice` (6.72 read the
+  words inside the substitution as the outer mssh's, and warned by that misreading). Added: a name looked up as a host, and
+  named once the prober finds it unknown, that is none. The walk ends a command at the `;` of `${x//;/ }`, so `mssh web1 --
+  echo ${x//;/ } mssh -u - hunter2` takes the remote command's words `mssh -u - hunter2` for an mssh and looks up `hunter2`; any
+  command with `mssh` among its words starts an mssh for the walk (`mssh web1 uptime | grep mssh logx` looks up `logx`, `mssh
+  web1 $(echo mssh hunter2)` and `mssh web1 "$(echo mssh hunter2)"` look up `hunter2`), and so does a here-document's body line
+  that starts with `mssh` (the walk knows no here-document). 6.72 read the first mssh only: it did none of these.
 - Why: a warning claims what mssh does, so it reads the one reading the walk is sure of, as the lesson of 2026-12-09 has it (a
   reading kept wide for hiding never feeds a claim); each case above needs one more rule of the shell's grammar read by letters
-  (a `case` statement's extent, where a comment starts, the shell's options), the state whose readings drew a finding in every
-  round of 6.72 (the entry "Shell syntax the walk does not read can hide a password from the hold").
-- Revisit when: an operator reports a warning they expected.
+  (a `case` statement's extent, the shell's options, a `${...}` expansion, which command runs mssh, a here-document), the state
+  whose readings drew a finding in every round of 6.72 (the entry "Shell syntax the walk does not read can hide a password from
+  the hold").
+- Revisit when: an operator reports a warning they expected, or a name looked up that is no host.
 - Noted: 2026-12-16, from building 6.73's row W (the deferred entry "A later mssh on a typed line gets no warnings of its own",
-  built in 6.73).
+  built in 6.73); 2026-12-17, the final review's fix round: a `#` inside a word (`a#b`, `web#1`), a comment's line break and the
+  text of a substitution left open are read as the shell reads them, and are no longer part of this entry.
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation

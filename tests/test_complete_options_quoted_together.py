@@ -1477,7 +1477,7 @@ REDIRECTED = [
 	("mssh web1 'cat > f'", [['hosts', 'command']], ['c:cat > f', 'h:web1', 'm:plain', 'p:cat', 's:cat >', 't:web1']),
 	('mssh -u 2>/dev/null root web1 uptime', [['option', 'redirection', 'value', 'hosts', 'command']], ['m:plain', 'o:--username']),
 	('mssh web1 uptime <<< x', [['hosts', 'command', 'redirection', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
-	# a process substitution is a word (the hold's "<$" for it too), whose place the next word does not take
+	# a process substitution is a word (the hold's stand-in for a substitution after a < too), whose place the next word does not take
 	('mssh -hf <(gen-hosts) uptime', [['option', 'value', 'hosts']], ['m:plain', 'o:--history_file']),
 	('mssh web1 diff <(ls a) >(cat)', [['hosts', 'command', 'command', 'command']], ['c:diff', 'h:web1', 'm:plain', 'p:diff', 't:web1']),
 	# a redirection glued after text: the text before it is a word of its own (the fix round; 0.38's first build read `web1>out` as a hosts
