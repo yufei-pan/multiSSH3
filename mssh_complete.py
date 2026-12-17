@@ -2958,8 +2958,8 @@ def _outer_view(line):
 	up). In view every separator the shell reads (; | & && ||) is a line break, and every command substitution, subshell and backtick
 	expression is one _SUBSTITUTED (the words it gives the command are not known here; inside double quotes only "$(" and a backtick
 	open one, a "(" there is literal); inner holds the text inside each of the outermost ones in front of the first "#" (the later
-	ones are in comment), commands of their own, and texts each one's own text in the line. An "&" next to a "<" or ">" (2>&1,
-	&>file) and a "|" after a ">" (>|file) are redirections, no separator.
+	ones are in comment), commands of their own, and texts each one's own text in the line. An "&" or a "|" of a redirection as bash
+	reads one (_in_redirection: 2>&1, &>file, >|file) is no separator; any other "&" is one, also before a "<" (`ls &</dev/null`).
 	The walk reads no more of the shell's grammar than that: no keyword, and no comment by where its "#" stands. Where the shell may
 	read a line otherwise, signs that need no grammar say so, and _simple_commands reads the line both ways:
 	- a "#" outside a quote is a character (a comment's words are the command's, as where the shell reads none: zsh without
@@ -3032,8 +3032,7 @@ def _outer_view(line):
 		elif char == '"':
 			quote = '' if quote else '"'
 		elif outer and not quote:
-			before, after = line[index - 1:index], line[index + 1:index + 2]
-			if char == ';' or (char == '|' and before != '>') or (char == '&' and '<' not in (before, after) and '>' not in (before, after)):
+			if char == ';' or (char in '|&' and not _in_redirection(line, index)):
 				keep = '\n'
 			elif char == ')':
 				stray = True

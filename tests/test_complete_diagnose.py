@@ -961,6 +961,8 @@ GIVEN_TWICE_U = [('-u', 'options', '-u given twice: mssh uses the last one')]
 	('mssh -u root node01 uptime 2>&1 -u admin df', GIVEN_TWICE_U),
 	('mssh -u root node01 uptime &>/dev/null -u admin df', GIVEN_TWICE_U),
 	('mssh -u root node01 uptime >|out -u admin df', GIVEN_TWICE_U),
+	# ... but an "&" before a "<" is a separator (0.38; 0.37 read `&<` as a redirection and the second mssh's -u as the first's)
+	('mssh -u root node01 ls &</dev/null mssh -u admin node02 uptime', []),
 ], ids=repr)
 def test_the_warnings_read_the_typed_mssh_s_own_command(engine, line, expected):
 	assert warnings(engine, line, probe=False)[0] == expected

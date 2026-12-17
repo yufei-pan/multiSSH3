@@ -11,8 +11,9 @@ mssh 6.71).
   engine's own reading of a flag and a word (`-q x`; read_option_word reads the letters after a word's first option, as mssh does) the
   rest: a one-way test over words written out as well as generated, not the two readers' parity of 0.35.
 - The splitter of a shell-history line (mssh_runs) follows the shell's nesting: an inner command from a substitution, subshell or
-  backtick expression is judged on its own words, the outer command's words after its close are its own, and an "&" next to "<" or ">"
-  is a redirection, no separator (the rows RUNS, SEPARATORS, INSIDE, AFTER_CLOSE and COMMENTED). Since 0.37 it reads every line (a "#" and a
+  backtick expression is judged on its own words, the outer command's words after its close are its own, and an "&" is part of a
+  redirection only in bash's own forms (&> &>> >& <&; 0.38: an "&" before a "<" is a separator), no separator (the rows RUNS,
+  SEPARATORS, INSIDE, AFTER_CLOSE and COMMENTED). Since 0.37 it reads every line (a "#" and a
   stray ")" are characters) and no shell grammar by letters; for the hold only, the text after the first "#" outside a quote is also a
   line of its own, and a line it cannot close (a ")" with no "(", a "case" pattern's included; a quote or a substitution left open) is
   also one command (CASE_STATEMENTS, OVER_HELD). TAB learns each mssh's words up to the first the shell reads itself, none of a
@@ -481,6 +482,14 @@ RUNS = [
 	('mssh &>/dev/null -p hunter2 web1 uptime', [['&>/dev/null', '-p', 'hunter2', 'web1', 'uptime']]),
 	('mssh web1 uptime &>> log -p hunter2', [['web1', 'uptime', '&>>', 'log', '-p', 'hunter2']]),
 	('mssh web1 uptime >| out -p hunter2', [['web1', 'uptime', '>|', 'out', '-p', 'hunter2']]),
+	('mssh web1 uptime >&- -p hunter2', [['web1', 'uptime', '>&-', '-p', 'hunter2']]),
+	('mssh web1 uptime 2<&- -p hunter2', [['web1', 'uptime', '2<&-', '-p', 'hunter2']]),
+	('mssh web1 uptime &>>log -p hunter2', [['web1', 'uptime', '&>>log', '-p', 'hunter2']]),
+	# ... an "&" is part of a redirection only in bash's own forms (&> &>> >& <&): before a "<" it ends the command (0.37 read `&<` as a
+	# redirection, and the second mssh's words as the first's after its "--")
+	('mssh web1 -- ls &</dev/null mssh -p hunter2 web2 uptime', [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime']]),
+	('mssh web1 -- ls&</dev/null mssh -p hunter2 web2 uptime', [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime']]),
+	('mssh web1 -- ls &<<<x mssh -p hunter2 web2 uptime', [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime']]),
 	# separators: each mssh its own words
 	('mssh web1 -- ls -la && mssh -p hunter2 web2 uptime', [['web1', '--', 'ls', '-la'], ['-p', 'hunter2', 'web2', 'uptime']]),
 	('mssh web1 uptime |& ssh -p 2222 other', [['web1', 'uptime']]),
@@ -610,7 +619,7 @@ def test_a_case_statement_in_a_substitution_before_a_password_is_held(form):
 
 # the words that give a password, after each of these a "--" ends the options of the first mssh: the password is judged on the second's
 # own words, so a row fails with the split removed (without it `-p hunter2` is a command word after the "--")
-SEPARATORS = ['\n', ' && ', ' || ', '; ', ';', ' | ', ' |& ', ' & ', ' &']
+SEPARATORS = ['\n', ' && ', ' || ', '; ', ';', ' | ', ' |& ', ' & ', ' &', ' &</dev/null ', '&</dev/null ']
 # the shapes that start a command inside one: without the nesting the inner mssh is no mssh (its first word is "$(mssh" to the
 # lexer) or the words after the close are the inner command's
 INSIDE = ['$(mssh -p hunter2 web2 uptime)', '"$(mssh -p hunter2 web2 uptime)"', '`mssh -p hunter2 web2 uptime`',
@@ -822,6 +831,10 @@ LEARNED = [
 	('mssh web1 uptime > out.txt', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh -p 2>/dev/null hunter2 web1 uptime', True, ['m:plain']),
 	('mssh web1 uptime 2>&1 | tail -3', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	# an "&" before a "<" ends the first command (0.38): each mssh is learned from its own words, its password dropped (0.37 learned the
+	# first's words only; 0.36 offered the rest, the password included, as its command)
+	('mssh web1 -- ls &</dev/null mssh -p hunter2 web2 uptime', True, ['c:ls', 'c:uptime', 'h:web1', 'h:web2', 'm:plain', 'p:ls', 'p:uptime',
+		't:web1', 't:web2']),
 	('mssh web1 uptime # nightly check', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	# ... and what a comment holds is read as a line of its own for the hold only: an mssh in it teaches nothing, its password no more;
 	# nor does one that starts after the first "#" wherever the first reading puts it (after a separator, in a substitution, glued)
