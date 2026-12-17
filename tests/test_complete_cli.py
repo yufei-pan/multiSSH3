@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -490,3 +491,25 @@ def test_the_engine_takes_no_module_from_elsewhere(tmp_path):
 	assert mc.NsvIndex.load(built.stdout.decode().strip()).header['mssh_version'] == multiSSH3.version
 	assert answer.returncode == 0, answer.stderr.decode('utf-8', 'replace')
 	assert answer.stdout.startswith(b'MSSHC1\n') and b'node1' in answer.stdout
+
+
+@pytest.mark.parametrize('typed', ['mssh -p 2>/dev/null hunter2 web1 uptime ', 'mssh -p 2>/dev/null hunter2 web1 uptime',
+	'mssh -u 2>/dev/null root web1 uptime ', 'mssh -p 2>/dev/null hunter2|cat', 'mssh -p 2> /dev/null hunter2|cat ',
+	'mssh -u &>/dev/null root web1 uptime ', 'mssh -p <<<x hunter2 web1 uptime '])
+def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirection(tmp_path, typed):
+	# the engine's own command, as the glue runs it, in a private HOME and runtime directory: the probe queue (what the prober would look
+	# up with DNS and `ssh -G`) and the warnings hold no password, and web1 is queued where the line names it (0.37 queued hunter2 and
+	# root, and once the prober had found them invalid named them in "hunter2: unknown host"). The prober's lock is held (make_home):
+	# what it would have learned is written here
+	env, _ = make_home(tmp_path)
+	directory = tmp_path / 'runtime' / 'multiSSH3'
+	mc.write_host_states(str(directory), {name: mc.HostState('invalid', time.time()) for name in ('hunter2', 'root', 'web1')})
+	request = 'MSSHC1\0bash\x005.2\0diag=1\0{}\0\0\0'.format(typed).encode()
+	answer = subprocess.run(ENGINE + ['query'], input=request, env=env, cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+	assert answer.returncode == 0, answer.stderr.decode('utf-8', 'replace')
+	queue = directory / mc.PROBE_QUEUE_NAME
+	queued = queue.read_text().split() if queue.exists() else []
+	for secret in ('hunter2', 'root'):
+		assert secret not in queued and secret.encode() not in answer.stdout, (queued, answer.stdout)
+	if 'web1' in typed:
+		assert b'web1: unknown host' in answer.stdout, answer.stdout

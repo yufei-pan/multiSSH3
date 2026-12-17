@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.37'
+version = '0.38'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -489,12 +489,16 @@ def refused_line(words, roles, spec):
 	word holding whitespace of no option of mssh's that comes before the hosts assign_roles names counts as one ('- -x', '-l my x':
 	mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
 	a "-" and more parts (' -u root -p hunter2', which mssh stops at there too). Left out: the value of -ea and -ia (ssh's and
-	ipmitool's words), a password option's value, which is never learned or drawn, and the other words after the "--". Such a line
+	ipmitool's words), a password option's value, which is never learned or drawn, the other words after the "--", and a redirection
+	and its target (ROLE_REDIRECTION), which the shell takes out. Such a line
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
 	read.
 	'''
 	after = hosts = False
 	for token, (role, option) in zip(words, roles):
+		if role == ROLE_REDIRECTION:
+			# the shell's, not mssh's (assign_roles)
+			continue
 		after = after or role == ROLE_SEPARATOR
 		hosts = hosts or role == ROLE_HOSTS
 		text = token.text
@@ -631,6 +635,7 @@ ROLE_VALUE = 'value'
 ROLE_HOSTS = 'hosts'
 ROLE_COMMAND = 'command'
 ROLE_SEPARATOR = 'separator'
+ROLE_REDIRECTION = 'redirection'
 
 def _looks_like_option(text):
 	return len(text) > 1 and text[0] == '-'
@@ -646,6 +651,10 @@ def assign_roles(words, spec, current=None):
 	every later word is a positional, the hosts when none came before it, then command words,
 	dash words and another "--" included.
 
+	A redirection word (_redirection: 2>/dev/null, >out.txt, &>log) and, where it ends in its operator (2>, >), the word after it,
+	its target, are ROLE_REDIRECTION wherever they stand: the shell takes them out before mssh gets its words, so they take no
+	role and the words around them keep theirs (`mssh -p 2>/dev/null hunter2 web1 uptime`: hunter2 is the password).
+
 	Returns:
 		list: (role, OptionSpec or None) per word
 	'''
@@ -655,9 +664,15 @@ def assign_roles(words, spec, current=None):
 	after_separator = False
 	command_seen = False
 	commands_quoted = True
+	target = False       # whether the word is the target of a redirection that ended in its operator
 	for index, token in enumerate(words):
 		text = token.text
 		is_current = index == current
+		taken = 0 if target else _redirection(token.raw)
+		if target or taken:
+			roles.append((ROLE_REDIRECTION, None))
+			target = taken == 2
+			continue
 		dashed = _looks_like_option(text) or (is_current and text.startswith('-'))
 		if pending is not None:
 			option = pending
@@ -993,7 +1008,8 @@ def parse_context(before, after, spec, shell=None):
 		shell (str): The shell that asks ('zsh' reads a quoted command's backslashes as zsh does: _segment_start)
 
 	Returns:
-		Context, or None when the cursor is on the program name
+		Context, or None when the cursor is on the program name, or on a redirection or its target (`mssh -p 2> `): the shell's
+		word, where mssh offers nothing (no host, no password)
 	'''
 	cursor = split_at_cursor(before, after)
 	if not cursor.before:
@@ -1002,6 +1018,8 @@ def parse_context(before, after, spec, shell=None):
 	current = len(cursor.before) - 1
 	roles = assign_roles(words, spec, current)
 	role, option = roles[current]
+	if role == ROLE_REDIRECTION:
+		return None
 	prefix = cursor.prefix
 	value_start = 0
 	if role == ROLE_OPTION:
@@ -2865,11 +2883,48 @@ def _shell_operator(raw):
 			index += 1
 	return -1
 
+def _in_redirection(text, index):
+	'''
+	Whether the "&" or "|" at text[index] is part of a redirection as bash reads one, not a separator: &> &>> >& <& >| (2>&1,
+	&>file, >|file). An "&" anywhere else ends a command, one before a "<" too: `ls &</dev/null mssh ...` is two commands.
+	'''
+	before = text[index - 1:index]
+	if text[index] == '|':
+		return before == '>'
+	return before in ('<', '>') or text[index + 1:index + 2] == '>'
+
+def _redirection(raw):
+	'''
+	How many of an mssh's words a redirection that starts the word as typed (raw) takes: the shell takes them out before mssh
+	gets its words. 0: the word starts none; 1: it holds its target (2>/dev/null, >out.txt, 2>&1, >&-, &>>log, <<<text, <<EOF); 2:
+	it ends in its operator (2>, >>, &>, <<), and its target is the next word. A redirection starts the word, after the digits of
+	a file descriptor: [n]< [n]> [n]>> [n]>| [n]<> [n]<< [n]<<- [n]<<< [n]>& [n]<& &> &>> (_in_redirection), as _shell_operator
+	finds it: a quoted or escaped one ('2>x', 2\\>x) is a word. A word with other text in front (-aux|grep, a>b) and a process
+	substitution (<(cat x), >(tee y); in a shell-history word "<$" where the substitution's text was) are words.
+	'''
+	cut = _shell_operator(raw)
+	if cut < 0 or raw[cut] not in '<>&' or (cut and not (raw[:cut].isdecimal() and raw[cut] != '&')):
+		return 0
+	end = cut + 1
+	if raw[cut] == '&':
+		if not _in_redirection(raw, cut):
+			return 0
+		end += 2 if raw[end + 1:end + 2] == '>' else 1
+	elif raw[end:end + 1] == '(' or (not cut and raw.startswith('\\$', end)):
+		return 0
+	elif raw[cut] == '>':
+		end += raw[end:end + 1] in ('>', '|', '&')
+	elif raw[end:end + 1] == '<':
+		end += 2 if raw[end + 1:end + 2] in ('<', '-') else 1
+	else:
+		end += raw[end:end + 1] in ('>', '&')
+	return 1 if raw[end:] else 2
+
 def _mssh_argv(line, tokens, start):
 	'''
 	The words the shell gives the mssh at tokens[start]: up to the first unquoted shell operator,
 	command substitution, comment or line break. A word holding an operator ("-aux|grep") keeps what
-	comes before it, unless that is a redirection's descriptor ("2>/dev/null").
+	comes before it, unless the word is a redirection's (_redirection: "2>/dev/null").
 	'''
 	argv = []
 	end = tokens[start].start + len(tokens[start].raw)
@@ -2882,7 +2937,7 @@ def _mssh_argv(line, tokens, start):
 			end = token.start + len(token.raw)
 			continue
 		head = token.raw[:cut]
-		if head and not (token.raw[cut] in '<>' and head.isdecimal()):
+		if head and not _redirection(token.raw):
 			word = lex(head)[0]
 			argv.append(Token(word.text, word.raw, word.quoted, word.open_quote, token.start))
 		break
@@ -3910,8 +3965,10 @@ class Engine(object):
 				# holding several options is still -ea's, as _command_diagnostics reads it)
 				_, attached = self.spec.lookup(token.text)
 				value, value_done = attached, not typing(token)
-				if attached is None and number + 1 < len(words) and roles[number + 1][0] == ROLE_VALUE:
-					value, value_done = words[number + 1].text, not typing(words[number + 1])
+				# its value: the next word that is no redirection's (-t 2>/dev/null 5)
+				later = next((later for later in range(number + 1, len(words)) if roles[later][0] != ROLE_REDIRECTION), None)
+				if attached is None and later is not None and roles[later][0] == ROLE_VALUE:
+					value, value_done = words[later].text, not typing(words[later])
 				options.append((token, option, _option_name(token.text, attached), value, not typing(token), value_done))
 			shape = None
 			if after and role == ROLE_HOSTS and hosts_word_holds_options(token.text):

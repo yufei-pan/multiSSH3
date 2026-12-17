@@ -27,9 +27,12 @@ mssh 6.71).
   typed and gives a password, or is one mssh may have refused, the answer is a G line with no text, which ends zsh-autosuggestions'
   strategies and (with 6.70's glue) ble.sh's sources for that line, so neither draws the shell's own history line.
 
+- A redirection takes no role (0.38): assign_roles gives a redirection word and, where it ends in its operator, its target the role
+  ROLE_REDIRECTION, so a password typed after one stays the password option's value (REDIRECTIONS and the rows after them).
+
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
-A row that changed in 0.36 or 0.37 on purpose says what the version before did.
+A row that changed in 0.36, 0.37 or 0.38 on purpose says what the version before did.
 '''
 import contextlib
 import io
@@ -1341,3 +1344,104 @@ def test_the_rule_for_a_word_with_whitespace_in_front_is_one_constant(words, hyb
 		assert (stops is None and error is None) or (stops is not None and error is not None and stops in error), (rule, stops, error)
 		if stops in (W, H_):
 			assert (W in error) != (H_ in error), (rule, error)
+
+
+# A redirection takes no role (0.38): the shell takes the word out before mssh gets its words, and the next word, its target, where the
+# word ends in its operator. 0.37 (and 0.36) gave it the role of an option's value or the hosts word, so the word after it moved: a password
+# typed after one was the hosts word, queued for the prober (DNS, `ssh -G`, the host-state file) and named in "hunter2: unknown host",
+# and a hosts word after one was a command word, which the hold did not read. Each form bash reads, glued to its target and with the
+# target as the next word; a quoted or escaped one is a word
+REDIRECTIONS = ['2>/dev/null', '2> /dev/null', '>/dev/null', '> /dev/null', '>>log', '>> log', '&>/dev/null', '&> /dev/null', '&>>log',
+	'&>> log', '2>&1', '>&2', '2>& 1', '<&0', '</dev/null', '< /dev/null', '<>f', '<> f', '>|f', '>| f', '>&-', '2<&-', '<<<x', '<<< x',
+	'<<EOF', '<< EOF', '<<-EOF', '<<- EOF', '10>f']
+# what the line goes on with after the secret: hosts and a command, with and without a space typed after it, and a pipe glued to it
+# (0.37 queued hunter2 there at once, where 0.36 waited for a space: the warnings' cut at the "|")
+ENDS = [' web1 uptime ', ' web1 uptime', '|cat', '|cat ']
+
+
+def diagnosed(line, states):
+	'''(the hosts the warnings of a typed line queue for the prober, their texts), with what the prober learned (states).'''
+	engine = mc.Engine(SPEC)
+	engine.directory = '/nonexistent'
+	queued = []
+	original, spawn = mc.queue_probes, mc.spawn_probe
+	mc.queue_probes = lambda directory, hosts: queued.extend(hosts)
+	mc.spawn_probe = lambda directory: None
+	try:
+		found, _ = engine.diagnose(mc.Request('bash', line, '', ''), probe=True, now=NOW, states=states)
+	finally:
+		mc.queue_probes, mc.spawn_probe = original, spawn
+	return queued, [item.message for item in found]
+
+
+@pytest.mark.parametrize('redirection', REDIRECTIONS)
+def test_a_password_typed_after_a_redirection_is_never_looked_up_or_named(redirection):
+	# with nothing known of any name, what is queued; then, with what the prober would have learned had it been asked (each name invalid:
+	# "unknown host"), what is named
+	learned = {name: mc.HostState('invalid', NOW) for name in (S, 'root', 'web1', 'cat')}
+	for option, secret in (('-p', S), ('-u', 'root')):
+		for end in ENDS:
+			line = 'mssh {} {} {}{}'.format(option, redirection, secret, end)
+			queued = diagnosed(line, {})[0]
+			messages = diagnosed(line, learned)[1]
+			assert secret not in queued and not [text for text in messages if secret in text], (line, queued, messages)
+			# ... and the words around it keep their roles: web1 is the hosts, looked up and named (the control: an engine that read
+			# nothing after a redirection would pass the rows above)
+			if 'web1' in end:
+				assert queued == ['web1'] and messages == ['web1: unknown host'], (line, queued, messages)
+
+
+@pytest.mark.parametrize('before', ['mssh -p 2> ', 'mssh -p 2>/dev/nu', 'mssh -u 2> ', 'mssh web1 uptime > ', 'mssh web1 uptime 2>&',
+	'mssh -p >> ', 'mssh -p <<< ', 'mssh -t 5 &> '])
+def test_tab_and_the_grey_text_offer_nothing_at_a_redirection_or_its_target(before):
+	# the shell's word, a local file's name: mssh offers no host, no password, no command there (0.37 offered hosts after `-p 2> `, and
+	# its grey text drew one)
+	history = ['mssh -p {} web1 uptime'.format(S), 'mssh -u root web2 df', 'mssh web1 uptime > out.txt']
+	assert mc.parse_context(before, '', SPEC) is None
+	assert tab_values(before, history) == []
+	assert grey(before, history) in ([], HOLD)
+	# ... and past the target, the words keep their places: -p's password, then the hosts
+	if before.startswith('mssh -p 2> '):
+		assert tab_values(before + 'x ', history) == [] and mc.parse_context(before + 'x ', '', SPEC).option.long == '--password'
+		assert 'web1' in tab_values(before + 'x {} '.format(S), history)
+
+
+# a hosts word after a redirection: the hosts (0.37 read the redirection as the hosts, and this word as a command word, which mssh runs)
+HOSTS_AFTER = ["mssh {} 'web1,-p hunter2' uptime", "mssh {} 'web1 -p hunter2' uptime", "mssh {} ' -pv' uptime", "mssh -u admin {} 'web1;-x' uptime"]
+
+
+@pytest.mark.parametrize('redirection', REDIRECTIONS)
+def test_a_hosts_word_after_a_redirection_is_held_back_as_mssh_refuses_it(redirection):
+	for shape in HOSTS_AFTER:
+		line = shape.format(redirection)
+		assert mc.read_history_line(line, mc.lex(line), SPEC) == ([], True), line
+		for cut in range(len('mssh '), len(line)):
+			assert grey(line[:cut], [line]) == HOLD, line[:cut]
+	# a quoted or escaped one is a word, the hosts word itself
+	for word in ("'2>x'", '2\\>x', '"&>x"'):
+		line = 'mssh {} uptime'.format(word)
+		features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+		assert not held and 'h:' + mc.lex(word)[0].text in features, line
+
+
+# ordinary lines holding a redirection: every other word keeps its role, and TAB learns what 0.37 learned (the words before the first
+# one the shell reads itself)
+REDIRECTED = [
+	('mssh web1 uptime > out.txt', [['hosts', 'command', 'redirection', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 uptime 2>&1 | tee x', [['hosts', 'command', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -t 5 web1 uptime 2>/dev/null', [['option', 'value', 'hosts', 'command', 'redirection']],
+		['c:uptime', 'h:web1', 'm:plain', 'o:--timeout', 'p:uptime', 't:web1', 'v:timeout=5']),
+	("mssh web1 'cat > f'", [['hosts', 'command']], ['c:cat > f', 'h:web1', 'm:plain', 'p:cat', 's:cat >', 't:web1']),
+	('mssh -u 2>/dev/null root web1 uptime', [['option', 'redirection', 'value', 'hosts', 'command']], ['m:plain', 'o:--username']),
+	('mssh web1 uptime <<< x', [['hosts', 'command', 'redirection', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	# a process substitution is a word (the hold's "<$" for it too), whose place the next word does not take
+	('mssh -hf <(gen-hosts) uptime', [['option', 'value', 'hosts']], ['m:plain', 'o:--history_file']),
+	('mssh web1 diff <(ls a) >(cat)', [['hosts', 'command', 'command', 'command']], ['c:diff', 'h:web1', 'm:plain', 'p:diff', 't:web1']),
+]
+
+
+@pytest.mark.parametrize('line, roles, features', REDIRECTED, ids=[line for line, _, _ in REDIRECTED])
+def test_a_redirection_in_an_ordinary_line_moves_no_word_s_role(line, roles, features):
+	runs = mc.mssh_runs(line, mc.lex(line))
+	assert [[role for role, _ in mc.assign_roles(words, SPEC)] for words in runs] == roles
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == (features, False)
