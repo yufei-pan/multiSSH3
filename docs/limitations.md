@@ -437,10 +437,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   stops at, which is worse than a missing mark; a mark that names nothing and claims no stop (6.71) is the smaller harm
   where the shape alone cannot tell.
 - Revisit when: an operator reports a line they expected marked, or a mark on a line they run. In 6.72 one option and its value
-  in one word is still marked by its letters, as in 6.71: `'-ww 80'` is marked as a stop, though mssh runs it as
-  `--window_width=80` ([its deferred entry](#the-engine-reads-a-word-holding-whitespace-by-its-letters-where-mssh-671-reads-one-option-and-its-value)).
-  Its plan for 6.73 tells such a word by its shape: `'-ww 80'`, `'-t 5'`, `'-u root'` and `'-m -2'` will get the mark that
-  names nothing and claims no stop, so they stay marked, as `'--partial --progress'` does, with no plan to end those marks.
+  in one word is still read by its letters, as in 6.71, but for one whose value starts with `-` (`'-m -2'`, marked by its
+  shape): `'-ww 80'` is marked as a stop, though mssh runs it as `--window_width=80` ([its deferred
+  entry](#the-engine-reads-a-word-holding-whitespace-by-its-letters-where-mssh-671-reads-one-option-and-its-value)), and
+  `'-t 5'` and `'-u root'` are not marked. Its plan for 6.73 tells such a word by its shape: `'-ww 80'`, `'-t 5'` and
+  `'-u root'` will get the mark that names nothing and claims no stop, which `'-m -2'` has already, so they stay marked, as
+  `'--partial --progress'` does, with no plan to end those marks.
 - Approved: chief's decision, 2026-12-09; the marks on words mssh runs (`'-m -2'`, `'--partial --progress'`) by chief's
   decision C857, 2026-12-15; widened by chief's decision C893, 2026-12-16, option (A), to the words of one option and its value in one word
   that 6.73 marks by their shape (`'-ww 80'`, `'-t 5'`, `'-u root'`), the plan to end the mark on `'-m -2'` dropped (undo:
