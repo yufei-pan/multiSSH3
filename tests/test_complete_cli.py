@@ -493,17 +493,18 @@ def test_the_engine_takes_no_module_from_elsewhere(tmp_path):
 	assert answer.stdout.startswith(b'MSSHC1\n') and b'node1' in answer.stdout
 
 
-def real_query(tmp_path, typed, invalid=()):
+def real_query(tmp_path, typed, invalid=(), after=''):
 	'''
 	(the probe queue, the answer) of the engine's own command, as the glue runs it, for a typed line, in a private HOME and runtime directory
 	(tmp_path, made here). The prober's lock is held (make_home): what it would have learned is written here (invalid: names it found so).
+	The cursor is at the end of typed, with after still to the right of it.
 	'''
 	tmp_path.mkdir()
 	env, _ = make_home(tmp_path)
 	directory = tmp_path / 'runtime' / 'multiSSH3'
 	if invalid:
 		mc.write_host_states(str(directory), {name: mc.HostState('invalid', time.time()) for name in invalid})
-	request = 'MSSHC1\0bash\x005.2\0diag=1\0{}\0\0\0'.format(typed).encode()
+	request = 'MSSHC1\0bash\x005.2\0diag=1\0{}\0{}\0\0'.format(typed, after).encode()
 	answer = subprocess.run(ENGINE + ['query'], input=request, env=env, cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
 	assert answer.returncode == 0, answer.stderr.decode('utf-8', 'replace')
 	# the engine swallows a failure of the warnings (the answer then holds none, and a check that a name is not queued or named would
@@ -531,7 +532,14 @@ def real_query(tmp_path, typed, invalid=()):
 	# makes `-p hunter2`, a word before the hosts word that mssh stops at, and a line that is checked no more for a variable (the cost)
 	'mssh -u $(echo -p) hunter2 web1 uptime ', 'mssh -u `echo root -p` hunter2 web1 uptime ', 'mssh -u {root,-p} hunter2 web1 uptime ',
 	'mssh -ea -$P hunter2 web1 uptime ', 'mssh -ia -$(echo p) hunter2 web1 uptime ', 'mssh {-p,hunter2} web1 uptime ', 'mssh -u root {-p,hunter2} uptime ',
-	'mssh -ia -P hunter2 web1 uptime ', 'mssh -u $USER web1 uptime '])
+	'mssh -ia -P hunter2 web1 uptime ', 'mssh -u $USER web1 uptime ',
+	# the fourth fix round: the word after a lone operator (bash reads `>!` as `>` and the file `!`, so $OPT is mssh's word), a
+	# double-quoted expansion that makes several words, an escaped quote in $'...', a brace expansion in the value of -ea, and a dash word
+	# that names no option and holds a character the shell may expand (it may be one mssh stops at)
+	'mssh >! $OPT hunter2 web1 uptime ', 'mssh >! $(echo -p) hunter2 web1 uptime ', 'mssh -u root >! $OPT hunter2 web1 uptime ',
+	'mssh -u "${A[@]}" hunter2 web1 uptime ', 'mssh -u "$@" hunter2 web1 uptime ', "mssh -u $'\\''$(echo a -p) hunter2 web1 uptime ",
+	'mssh -ea -{q,p} hunter2 web1 uptime ', 'mssh -ea {x,-p} hunter2 web1 uptime ', 'mssh --passwd~ hunter2 web1 uptime ',
+	'mssh --password{x} hunter2 web1 uptime ', 'mssh --pass[ hunter2 web1 uptime '])
 def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirection(tmp_path, typed):
 	# a line giving a password has no host looked up, queued or named (the guard): the probe queue (what the prober would look up with DNS
 	# and `ssh -G`) and the warnings hold no password, nor any host of the line (0.37 queued hunter2 and root, and once the prober had found
@@ -545,12 +553,30 @@ def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirecti
 	assert queued == [] and b'hunter2' not in out, (queued, out)
 
 
+@pytest.mark.parametrize('typed, after, since_37', [('mssh --pas', 'swd hunter2 web1 uptime ', True), ('mssh --passwd', ' hunter2 web1 uptime ', True),
+	('mssh -ia -', 'P hunter2 web1 uptime ', False), ('mssh -ia -P', ' hunter2 web1 uptime ', False), ('mssh --passwd', '~ hunter2 web1 uptime ', False)])
+def test_the_real_query_queues_no_password_with_the_cursor_in_the_word_mssh_stops_at(tmp_path, typed, after, since_37):
+	# the word at the cursor is left unmarked while it is typed: the guard reads the stop, not the mark shown (before the fourth fix round
+	# moving the cursor into `--passwd` queued hunter2 for the prober, and named it once the prober had found it unknown). On Python 3.6
+	# `--passwd` is a command word and the line runs, with hunter2 as its hosts word, as mssh reads it
+	_, out = real_query(tmp_path / 'seeded', typed, ('hunter2', 'root', 'web1', 'web2', 'x'), after)
+	queued, unseeded = real_query(tmp_path / 'unseeded', typed, after=after)
+	if since_37 and sys.version_info < (3, 7):
+		assert queued == ['hunter2'] and b'hunter2: unknown host' in out
+		return
+	assert b'unknown host' not in out and b'hunter2' not in out, out
+	assert queued == [] and b'hunter2' not in unseeded, (queued, unseeded)
+
+
 @pytest.mark.parametrize('typed', ['mssh -u 2>/dev/null root web1 uptime ', 'mssh -u &>/dev/null root web1 uptime ', 'mssh -u>x root web1 uptime ',
 	'mssh -p - web1 uptime ', 'mssh -p - 2>/dev/null web1 uptime ', 'mssh web1 uptime > out.txt ', 'mssh web1 uptime >! out.txt ',
 	'mssh -ea -p2222 web1 uptime > out ', 'mssh web1 uptime && mssh -u 2>/dev/null root web2 df ',
 	# the third fix round: `-p -` with a redirection of the shell's own between the option and its "-", a quoted expansion before the
 	# hosts word (one word), and words of an ordinary remote command that are no expansion in an option's name
-	'mssh -p 2>/dev/null - web1 uptime ', 'mssh -u "$USER" web1 uptime ', 'mssh web1 xargs -I{} echo {} ', "mssh web1 docker ps --format='{{.Names}}' "])
+	'mssh -p 2>/dev/null - web1 uptime ', 'mssh -u "$USER" web1 uptime ', 'mssh web1 xargs -I{} echo {} ', "mssh web1 docker ps --format='{{.Names}}' ",
+	# the fourth fix round: a redirection that holds its own target takes its variable out of the words, one quoted expansion that makes
+	# one word, a quoted dot, and an escaped quote in $'...' before a brace that is then quoted
+	'mssh -u root >$LOG web1 uptime ', 'mssh -u "${A[*]}" web1 uptime ', "mssh -u {'1..3'} web1 uptime ", "mssh -u $'a\\'{1,2}' web1 uptime "])
 def test_the_real_query_checks_the_hosts_of_a_line_giving_no_password(tmp_path, typed):
 	# the controls of the test above: web1 is looked up and named where the line names it, and root, the user, is not (a guard that dropped
 	# every check would pass the rows above)
