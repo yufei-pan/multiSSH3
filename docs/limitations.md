@@ -645,7 +645,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `ls *(.)`, a zsh glob qualifier, read as a subshell) TAB offers `web1` and no command, where 6.69 and 6.71 offered `echo`; a
   hosts word or an option's value holding one is not offered (`$(cat hosts),web2` teaches no `web2`; 6.71 offered `\$`,
   `\$,web2`, `root@\$`, `--username=\$`, and 6.69 the text, `\$\(cat`). The line's other words are learned (its hosts, options
-  and an inner mssh's words), but not its command when one of its command words holds a substitution. mssh's own history, which
+  and an inner mssh's words), but not its command when one of its command words holds a substitution. A substitution left open
+  at the line's end (`mssh web1 "echo $(mssh -p hunter2 web2 hostname`, the first line of an entry of several lines) leaves a line
+  the walk cannot close, which teaches nothing, an inner mssh's words included (a line with no `#`, `;`, `|`, `&`, parenthesis,
+  backtick or line break is not walked, so an open quote alone is learned as before). mssh's own history, which
   records what the shell gave mssh, is read as before. Measured on 6.69, 6.71 and 6.72 (Python 3.14).
 - Why: what a substitution prints is not known. Each rule for when its text is safe to learn was a guess at what the shell will
   make of it: each of 6.72's three reviews found a spelling the rule in place missed (the last, a nested quote,
