@@ -57,7 +57,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: avoiding it took 58 lines that found the session sshpass makes and signalled its process group first.
   The cause is ssh-copy-id's trap, which does not cover SIGHUP: sshpass hangs up its pty when a signal reaches
   it while ssh is still connecting.
-- Revisit when: ssh-copy-id traps HUP (then nothing is left; a report is drafted, not posted), or someone
+- Revisit when: ssh-copy-id traps HUP (then nothing is left; reported to its maintainer by mail on 2026-12-17), or someone
   needs it.
 - Approved: 2026-10-24, the user chose "Drop, record, draft upstream (Recommended)".
 
