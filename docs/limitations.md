@@ -545,7 +545,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   that line; TAB learns nothing from the mssh of a line that is refused by its shape (another mssh of the same line is read on its
   own words), and from one that gives a password with a password option the words before its first redirection or comment word
   but the password option and its value (a `--config_file` value holding one is learned, and hidden where it would be offered);
-  nothing from a line the walk cannot close, or from an mssh that starts after the first `#`.
+  nothing from a line the walk cannot close (a line with no `#`, `;`, `|`, `&`, parenthesis, backtick or line break is not
+  walked, so an open quote alone is learned as before), or from an mssh that starts after the first `#`.
   The shell still draws such a line in grey (`mssh -u admin ` draws ` -p hunter2
   web2 date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
   before zsh 5.0.8, so on EL7's zsh 5.0.2) when mssh's answer misses the 80 ms the glue waits there (the next entry), when the
@@ -596,26 +597,27 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   command too, and the text after the first `#` outside a quote as a line of its own too. Where that second reading gives an
   mssh a password option's word, or a word whose shape mssh may refuse (`' -v'`, `' -la'`), the line is held back, and the
   shell's own grey suggestion does not draw it, though the shell runs no password and mssh refuses nothing:
-  - a later command's word after a comment that holds an apostrophe or a `)` (`mssh web1 uptime | ssh -p 2222 other # don't
-    forget`, `... # 1) check`, `mssh web1 uptime | grep ' -v' # don't`), or after a `case` pattern's `)` (`mssh web1 uptime; case
-    $? in 0) ssh -p 2222 other;; esac`), as 6.71 held them;
+  - a later command's word on a line whose comment holds an apostrophe or a `)` (`mssh web1 uptime | ssh -p 2222 other # don't
+    forget`, `... # 1) check`, `mssh web1 uptime | grep ' -v' # don't`), or that holds a `case` pattern's `)` (`mssh web1 uptime;
+    case $? in 0) ssh -p 2222 other;; esac`), as 6.71 held them;
   - a later mssh's word after a `#` inside a word (`mssh web1 -- ls a#b mssh -p hunter2` and `mssh web1 -- ls a#b mssh ' -la'`,
     and the same with `$#` or `${x#y}` for `a#b`), which 6.71 did not hold.
-  No password is shown either way, and TAB learns such a line from its cut reading only (nothing, where the walk cannot close
-  it). Measured on 6.71 and 6.72.
+  The shell's own grey suggestion does not draw such a line, and TAB learns it from its first reading only (nothing, where the
+  walk cannot close it). mssh's own grey text and TAB still show a remote command's words as typed, a password written there
+  included, as README accepts: with `mssh web1 -- ls a#b mssh -p hunter2` in the history, typing `mssh web1 -- ls a#b mssh `
+  draws `-p hunter2` in mssh's own grey text, and TAB offers `-p`, then `hunter2`, as in 6.71. Measured on 6.71 and 6.72.
 - Why: telling these lines from the ones that do give a password needs shell grammar read by letters: a `#` read as a comment
   only where a word starts let `mssh web1 uptime;#mssh -p hunter2 web2` through, and a count of `case` words where a command
   starts let `time case` and `echo esac` through; each of 6.72's three reviews found a spelling past such a narrowing. The signs
   read here need no grammar.
 - Revisit when: an operator reports a line held back that the shell should draw.
-- Approved: waiting for chief's answer; the recommended option is one clause in the entry on the shell's own grey suggestion,
-  beside the one on lines refused by their shape (chief's decision C857).
+- Approved: not yet; this entry's own answer is still waited for (chief's decision C857 approved the clause on lines refused by
+  their shape, not this one). The recommended option is one clause in the entry on the shell's own grey suggestion, beside that one.
 - Noted: 2026-12-16, the design check dc672b (6.72's step back after its second fix round), built in 6.72.
 
 ### Shell syntax the walk does not read can hide a password from the hold
-- Kind: open: proposed as a known limitation, waiting for chief's answer (one more clause, beside the ones on an mssh run
-  inside another program's argument, behind a variable, or given a password only through a substitution's output, in the entry
-  on the shell's own grey suggestion)
+- Kind: open: proposed as a known limitation, waiting for chief's answer (one more clause in the entry on the shell's own grey
+  suggestion)
 - What the operator sees: the shell's own grey suggestion draws a shell-history line whose password reaches an mssh only through
   shell syntax the walk does not read. A `case` pattern's `)` ends a substitution for the walk (it reads no keyword), so the
   words after it, or an mssh inside the arm, are read as another command's: an mssh in a `case` arm inside a substitution after
@@ -624,17 +626,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   web2;; esac)"`, `echo "$(case ...)"`), a later mssh's words after an earlier mssh's `--` and a `case` before its password
   (`mssh web1 -- uptime; mssh web2 $(case $x in a) echo;; esac) -p hunter2 uptime`), a separator in quotes in such an arm
   inside a double-quoted substitution (`mssh web1 "$(case $x in a) echo "a;b";; esac)" -p hunter2 uptime`), and a separator
-  inside `${...}` (`mssh web1 echo ${y//;/ } -p hunter2 uptime`, which no version holds alone: 6.71 held `mssh web1 echo
-  ${x//;/,} -p hunter2 `case x in x) echo hi;; esac`` only because of the backtick's `case` pattern). Bash and zsh give mssh
+  inside `${...}` (`mssh web1 echo ${y//;/ } -p hunter2 uptime`, which no version holds alone: 6.71 held `` mssh web1 echo
+  ${x//;/,} -p hunter2 `case x in x) echo hi;; esac` `` only because of the backtick's `case` pattern). Bash and zsh give mssh
   the password on each. 6.71 did not hold them either (but for that one backtick line), and TAB offers no password from any
   of them. Measured on 6.71 and 6.72.
 - Why: each needs one more rule of the shell's grammar read by letters (a `case` statement's extent, `${...}`), the state whose
   readings drew a finding in every round of 6.72; the one-command reading of a line the walk cannot close holds every other
   `case` shape measured (186 of 186, and 17 of 17 review lines).
 - Revisit when: an operator reports it.
-- Approved: waiting for chief's answer; the recommended option is one clause, beside the ones on an mssh run inside another
-  program's argument, behind a variable, or given a password only through a substitution's output (the entry on the shell's
-  own grey suggestion).
+- Approved: waiting for chief's answer; the recommended option is one more clause in the entry on the shell's own grey
+  suggestion.
 - Noted: 2026-12-16, the design check dc672b (6.72's step back), from 6.72's reviews; the `${...}` form found by the design check.
 
 ### TAB learns nothing from a word holding a substitution
@@ -742,8 +743,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   first line only). 6.69, 6.71 and 6.72 the same (27 of 27 such entries of the design check's corpus).
 - Why: the glue sends the shell's history line by line, so reading entries whole is a change of the glue's protocol in
   three shells.
-- Revisit when: 6.73: the design check's question (Q1) asks whether this is a known limitation (one clause in the entry on
-  the shell's own grey suggestion), a bash-only join of a line with no leading tab onto the entry before it, or a protocol
+- Revisit when: 6.73. The design check's question is which of three: a known limitation (one clause in the entry on the
+  shell's own grey suggestion), a bash-only join of a line with no leading tab onto the entry before it, or a protocol
   change.
 - Noted: 2026-12-15, found by 6.71's second re-review, in the entry "A shell-history line the engine cannot close is judged
   as one command", which 6.72 split: this entry is its multi-line case, deferred to 6.72, then to 6.73 (6.72 does not build
@@ -761,8 +762,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: the shape test (`options_in_one_word`) counts no lone `-` as a dash part, as no option is one; the word is the one case
   the one-way test leaves out.
 - Revisit when: 6.73: the design check's row G (one option and its value in one word told by its shape) takes it; that row
-  waits on its question (Q2), with the entry "The engine reads a word holding whitespace by its letters where mssh 6.71 reads
-  one option and its value" above.
+  waits on its question (whether the engine tells such a word by its shape, or copies mssh's reading of it), with the entry
+  "The engine reads a word holding whitespace by its letters where mssh 6.71 reads one option and its value" above.
 - Noted: 2026-12-15, found by 6.71's second re-review (in the entry "A shell-history line the engine cannot close is judged as
   one command", which 6.72 split: its other cases are built, its multi-line case is the entry "A shell-history entry of several lines
   is read line by line" above); deferred to 6.72, then to 6.73 (6.72 does not build it).
@@ -790,13 +791,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `mssh 2>/dev/null 'web1,-p hunter2' uptime` (mssh stops at the hosts word; the engine takes `2>/dev/null` for the hosts and the
   quoted word for a command word), and a password typed after a redirection is taken for a host and queued for the background
   prober (DNS, `ssh -G` and the host-state file): a typed `mssh -p 2>/dev/null hunter2 web1 uptime ` queues `hunter2`, as does
-  `mssh -u 2>/dev/null root web1 uptime ` with `root`. With no space typed after the line, `mssh -p 2>/dev/null hunter2|cat`
-  queues `hunter2` in 6.72, where 6.71 queued nothing until a space was typed (the walk's cut at `|`). Measured on 6.71 and 6.72.
+  `mssh -u 2>/dev/null root web1 uptime ` with `root`. So the password typed is looked up, kept in the host-state file and, once
+  the name is found invalid, shown in the warning `hunter2: unknown host`: short of README's "Passwords ... are never completed
+  or shown" and "mssh never shows or stores a password given with its own password options", and 6.71 does the same. With no
+  space typed after the line, `mssh -p 2>/dev/null hunter2|cat` queues `hunter2` in 6.72, where 6.71 queued nothing until a
+  space was typed (the walk's cut at `|`). Measured on 6.71 and 6.72.
 - Why: the engine reads the words of a line by their roles, with no step that drops the shell's redirections first; the walk
   that splits a history line reads them (`2>&1`, `&>file`) but the roles do not. Reading them there is a change of the role
   rules, beyond 6.72's rows.
-- Revisit when: 6.73. The plan: the engine's roles skip a redirection word and, where it ends in its operator (`2>`), the word
-  that is its target.
+- Revisit when: 6.73, planned first of the deferred entries, as the one that breaks README's promise. The plan: the engine's
+  roles skip a redirection word and, where it ends in its operator (`2>`), the word that is its target.
 - Noted: 2026-12-16, found by 6.72's final review (a second opinion); deferred to 6.73.
 
 ### The walk reads `&<` as a redirection where bash reads `&` and `<`
