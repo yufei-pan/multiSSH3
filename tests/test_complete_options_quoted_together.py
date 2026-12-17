@@ -35,7 +35,8 @@ mssh 6.71).
 - A password is told by how the words are spelled, in whatever role the engine gave them (0.38's second fix round, the design check
   dc673; _gives_password): a word that spells one of mssh's password options before the "--" (not as the value of -ea or -ia, or with
   a lone "-" after it), one that ends the words, and an option-looking word that names no option and holds an expansion hold a
-  shell-history line back (HELD_BY_SPELLING, UNHELD); and a typed line where an mssh gives one has no host looked up, queued for the
+  shell-history line back (HELD_BY_SPELLING, EXPANSION_HELD, ORDINARY_HELD; UNHELD holds the lines it leaves free); and a typed line
+  where an mssh gives one has no host looked up, queued for the
   prober or named, whichever way the engine reads the redirections around it (GUARDED, REDIRECTIONS, GLUED, CUT_LINES), the option
   warnings staying (UNGUARDED holds the lines it leaves checked).
 

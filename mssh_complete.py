@@ -4098,9 +4098,9 @@ class Engine(object):
 				# a word mssh stops at gives no option ('--pass=x' is a password only to the history and the completion), nor does
 				# one of options and more in one word, told by its shape alone (but -ea='-o A=b -o C=d', which is ssh's: a value
 				# holding several options is still -ea's, as _command_diagnostics reads it), nor an option and a lone "-" in one word
-				# ('-u -', '-u - hunter2': mssh stops, and G's mark is all it gets). One option and its value in one word ('-u root',
-				# which mssh runs as -u=root; marked since 0.38 by _command_diagnostics) is that option: it counts for the checks of an
-				# option given twice, of a group and of one with no effect, besides its mark
+				# ('-u -', '-u - hunter2': mssh stops, and the mark of its shape is all it gets). One option and its value in one word
+				# ('-u root', which mssh runs as -u=root; marked since 0.38 by _command_diagnostics) is that option: it counts for the
+				# checks of an option given twice, of a group and of one with no effect, besides its mark
 				_, attached = self.spec.lookup(token.text)
 				value, value_done = attached, not typing(token)
 				# its value: the next word that is no redirection's (-t 2>/dev/null 5)
