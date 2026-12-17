@@ -506,31 +506,48 @@ def real_query(tmp_path, typed, invalid=()):
 	request = 'MSSHC1\0bash\x005.2\0diag=1\0{}\0\0\0'.format(typed).encode()
 	answer = subprocess.run(ENGINE + ['query'], input=request, env=env, cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
 	assert answer.returncode == 0, answer.stderr.decode('utf-8', 'replace')
+	# the engine swallows a failure of the warnings (the answer then holds none, and a check that a name is not queued or named would
+	# pass): make_home turns the debug log on, and it says so
+	log = directory / 'complete.log'
+	assert not log.exists() or 'diagnostics failed' not in log.read_text('utf-8', 'replace'), log.read_text('utf-8', 'replace')
 	queue = directory / mc.PROBE_QUEUE_NAME
 	return (queue.read_text().split() if queue.exists() else []), answer.stdout
 
 
 @pytest.mark.parametrize('typed', ['mssh -p 2>/dev/null hunter2 web1 uptime ', 'mssh -p 2>/dev/null hunter2 web1 uptime',
-	'mssh -u 2>/dev/null root web1 uptime ', 'mssh -p 2>/dev/null hunter2|cat', 'mssh -p 2> /dev/null hunter2|cat ',
-	'mssh -u &>/dev/null root web1 uptime ', 'mssh -p <<<x hunter2 web1 uptime ',
+	'mssh -p 2>/dev/null hunter2|cat', 'mssh -p 2> /dev/null hunter2|cat ', 'mssh -p <<<x hunter2 web1 uptime ',
 	# the fix round: glued after text, a clobber form, a {name} descriptor, 2>&1>, an escaped dollar, a backslash and a line break, a
 	# substitution left open, and a later mssh
-	'mssh -p>/dev/null hunter2 web1 uptime ', 'mssh -u>x root web1 uptime ', 'mssh -p >! x hunter2 web1 uptime ', 'mssh -p {fd}>x hunter2 web1 uptime ',
+	'mssh -p>/dev/null hunter2 web1 uptime ', 'mssh -p >! x hunter2 web1 uptime ', 'mssh -p {fd}>x hunter2 web1 uptime ',
 	'mssh -p 2>&1> /dev/null hunter2 web1 uptime ', 'mssh -p 2>/dev/null >\\$log hunter2 web1 uptime ', 'mssh>out -p hunter2 web1 uptime ',
-	'mssh -p 2>/dev/null \\\n  hunter2 web1 uptime ', 'mssh -p $(echo hunter2 ', 'mssh web1 uptime && mssh -p {fd}>&1 hunter2 web2 '])
+	'mssh -p 2>/dev/null \\\n  hunter2 web1 uptime ', 'mssh -p $(echo hunter2 ', 'mssh web1 uptime && mssh -p {fd}>&1 hunter2 web2 ',
+	# the second fix round: a clobber form that bash and zsh read otherwise (bash gives mssh the password, zsh redirects to the file -p),
+	# zsh's `>&|`, an option-looking word holding an expansion, and a substitution that prints nothing in front of the password
+	'mssh >! -p hunter2 web1 uptime ', 'mssh web1 >! -p hunter2 uptime ', 'mssh -p >&|x hunter2 web1 uptime ', 'mssh -$(echo p) hunter2 web1 uptime ',
+	'mssh -p $(echo) hunter2 web1 uptime ', "mssh -p 2>/dev/null $(printf '') hunter2 web1 uptime ", 'mssh --password 2>/dev/null hunter2 web1 uptime ',
+	'mssh -p hunter2>out web1 uptime '])
 def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirection(tmp_path, typed):
-	# the probe queue (what the prober would look up with DNS and `ssh -G`) and the warnings hold no password, and web1 is queued where the line
-	# names it (0.37 queued hunter2 and root, and once the prober had found them invalid named them in "hunter2: unknown host")
-	_, out = real_query(tmp_path / 'seeded', typed, ('hunter2', 'root', 'web1', 'web2'))
-	for secret in ('hunter2', 'root'):
-		assert secret.encode() not in out, out
-	if 'web1' in typed:
-		assert b'web1: unknown host' in out, out
+	# a line giving a password has no host looked up, queued or named (the guard): the probe queue (what the prober would look up with DNS
+	# and `ssh -G`) and the warnings hold no password, nor any host of the line (0.37 queued hunter2 and root, and once the prober had found
+	# them invalid named them in "hunter2: unknown host"; the first fix round's guard was the engine's reading of the line, and each
+	# spelling it misread queued the password again)
+	_, out = real_query(tmp_path / 'seeded', typed, ('hunter2', 'root', 'web1', 'web2', 'x'))
+	assert b'unknown host' not in out and b'hunter2' not in out, out
 	# ... and with nothing known of any name, where the queue is written (a seeded query queues nothing: each answer is fresh, so the check
 	# above of the queue could not fail)
 	queued, out = real_query(tmp_path / 'unseeded', typed)
-	for secret in ('hunter2', 'root'):
-		assert secret not in queued and secret.encode() not in out, (queued, out)
-	for host in ('web1', 'web2'):
-		if host in typed:
-			assert host in queued, (queued, out)
+	assert queued == [] and b'hunter2' not in out, (queued, out)
+
+
+@pytest.mark.parametrize('typed', ['mssh -u 2>/dev/null root web1 uptime ', 'mssh -u &>/dev/null root web1 uptime ', 'mssh -u>x root web1 uptime ',
+	'mssh -p - web1 uptime ', 'mssh -p - 2>/dev/null web1 uptime ', 'mssh web1 uptime > out.txt ', 'mssh web1 uptime >! out.txt ',
+	'mssh -ea -p2222 web1 uptime > out ', 'mssh web1 uptime && mssh -u 2>/dev/null root web2 df '])
+def test_the_real_query_checks_the_hosts_of_a_line_giving_no_password(tmp_path, typed):
+	# the controls of the test above: web1 is looked up and named where the line names it, and root, the user, is not (a guard that dropped
+	# every check would pass the rows above)
+	_, out = real_query(tmp_path / 'seeded', typed, ('hunter2', 'root', 'web1', 'web2'))
+	assert b'web1: unknown host' in out and b'root' not in out, out
+	queued, out = real_query(tmp_path / 'unseeded', typed)
+	assert 'web1' in queued and 'root' not in queued, (queued, out)
+	if 'web2' in typed:
+		assert 'web2' in queued and b'web2: unknown host' in real_query(tmp_path / 'again', typed, ('web1', 'web2'))[1]

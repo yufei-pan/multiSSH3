@@ -1002,6 +1002,14 @@ NSU = [('-nsu', 'options', '-nsu cannot be used with -su (mssh stops with an err
 	# one option and its value in one word is the option still, given twice or not, besides its mark (0.38's first build left the word out)
 	("mssh '-u root' node01 -u admin uptime ", [("'-u root'", 'options', '-u given twice: mssh uses the last one'), ("'-u root'", 'options', mc.ONE_WORD_MARK)]),
 	("mssh '-t 5' node01 -t 6 uptime ", [("'-t 5'", 'options', '-t given twice: mssh uses the last one'), ("'-t 5'", 'options', mc.ONE_WORD_MARK)]),
+	# ... but a word mssh stops at, an option and a lone "-" (the second fix round: the line does not run, and 'the last one' claims it does),
+	# is no option of the line: its mark alone, whatever follows it
+	("mssh '-u -' node01 -u admin uptime ", [("'-u -'", 'options', mc.ONE_WORD_MARK)]),
+	("mssh '-u - hunter2' node01 -u admin uptime ", [("'-u - hunter2'", 'options', mc.ONE_WORD_MARK)]),
+	("mssh -u admin node01 '-u -' uptime ", [("'-u -'", 'options', mc.ONE_WORD_MARK)]),
+	("mssh '-t -' node01 -t 6 uptime ", [("'-t -'", 'options', mc.ONE_WORD_MARK)]),
+	("mssh '-u -' '-u root' node01 -u admin uptime ", [("'-u -'", 'options', mc.ONE_WORD_MARK),
+		("'-u root'", 'options', '-u given twice: mssh uses the last one'), ("'-u root'", 'options', mc.ONE_WORD_MARK)]),
 ], ids=repr)
 def test_the_warnings_read_the_typed_mssh_s_own_command(engine, line, expected):
 	assert warnings(engine, line, probe=False)[0] == expected

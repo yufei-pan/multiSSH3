@@ -2599,13 +2599,14 @@ def test_fish_keys_taken_run_only_what_they_ran_before(home, pre):
 
 # ---------------------------------------------------------------- the picker's warnings, in every shell
 
-# an unknown host, two exclusive options, a password given twice
-WARNED = 'mssh -su -nsu -p hunter2 -p swordfish gpu017 '
-PASSWORDS = ('hunter2', 'swordfish')
+# an unknown host, two exclusive options, an option given twice (no warning names its values). With `-p hunter2 -p swordfish` for the last
+# one the line would give a password, and a typed line giving one gets no host check (0.38's second fix round): no unknown host there
+WARNED = 'mssh -su -nsu -u svcacct -u opsadmin gpu017 '
+VALUES = ('svcacct', 'opsadmin')
 PICKER_WARNINGS = [
 	'⚠ gpu017: unknown host',
 	'⚠ -nsu cannot be used with -su (mssh stops with an error)',
-	'⚠ -p given twice: mssh uses the last one',
+	'⚠ -u given twice: mssh uses the last one',
 ]
 REASON = '⚠ gpu017: unknown host (+2 more)'
 
@@ -2668,10 +2669,10 @@ def check_warned_picker(session):
 		assert lines[row].startswith('│ ' + text + ' ') and lines[row].endswith('│'), lines[row]
 		assert set(grid.styles(row)) == {''}, (lines[row], grid.styles(row))
 	assert lines[top + 4].startswith('│> nvidia-smi '), lines[top + 4]
-	# nothing in the menu underlined (the line's marks do not leak into it), no password in it
+	# nothing in the menu underlined (the line's marks do not leak into it), none of the values typed in it
 	menu = range(top, bottom + 1)
 	assert not [lines[row] for row in menu if any('4' in style.split(';') for style in grid.styles(row))]
-	assert not [lines[row] for row in menu if any(secret in lines[row] for secret in PASSWORDS)]
+	assert not [lines[row] for row in menu if any(secret in lines[row] for secret in VALUES)]
 
 
 @pytest.mark.parametrize('shell', ['bash', 'editor', 'zsh', 'zsh-autosuggestions', 'blesh', 'fish'])
