@@ -2916,6 +2916,9 @@ def _redirection(raw):
 	finds it: a quoted or escaped one ('2>x', 2\\>x) is a word. A word with other text in front (-aux|grep, a>b) and a process
 	substitution (<(cat x), >(tee y); in a shell-history word "<$" where the substitution's text was) are words.
 	'''
+	if '>' not in raw and '<' not in raw:
+		# every redirection holds one (the walk over the word is the cost of every word of every history line's mssh)
+		return 0
 	cut = _shell_operator(raw)
 	if cut < 0 or raw[cut] not in '<>&' or (cut and not (raw[:cut].isdecimal() and raw[cut] != '&')):
 		return 0
