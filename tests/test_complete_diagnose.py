@@ -1025,16 +1025,31 @@ def test_the_warnings_read_the_typed_mssh_s_own_command(engine, line, expected):
 
 @pytest.mark.parametrize('line, host', [
 	('mssh node01 uptime && mssh gpu017 uptime', 'gpu017'), ('mssh node01 uptime; mssh gpu017 df', 'gpu017'),
-	('mssh node01 -- ls $(mssh gpu017 uptime) -a', 'gpu017'), ('echo "$(mssh gpu017 uptime)"', 'gpu017'),
-	# where a substitution before it, a word of view of one character, is longer in the line: the mark is still on the host as typed
-	('mssh $(cat a) `cat b` node01 && mssh gpu017 uptime', 'gpu017'), ('mssh node01 "$(echo $(date) `x`)" && mssh -u "$(id -un)" gpu017 df', 'gpu017'),
-	('mssh node01 $(echo "$(mssh -t 5 gpu017 uptime)") df', 'gpu017'), ('mssh node01 $(mssh gpu017 uptime', 'gpu017'),
+	('mssh node01 uptime | mssh -u root gpu017 df', 'gpu017'), ('cd ~/work && mssh -u root gpu017 df', 'gpu017'),
+	('mssh node01 -t 5 -- ls -a && mssh -u "root" gpu017 df', 'gpu017'),
 ])
-def test_a_later_or_inner_mssh_s_hosts_are_checked_where_they_are_typed(engine, line, host):
-	# 0.37 checked the first mssh's hosts only
+def test_a_later_mssh_s_hosts_are_checked_where_they_are_typed(engine, line, host):
+	# 0.37 checked the first mssh's hosts only. Since 0.38's fifth fix round the line before the later mssh's hosts word is plain text
+	# (_PLAIN_LINE: quotes around plain words, a "~", ; & | between commands), which is what the hosts check reads
 	seed(engine, gpu017='invalid')
 	found = warnings(engine, line + ' ', probe=False)[0]
 	assert (host, 'unknown', '{}: unknown host — did you mean gpu17?'.format(host)) in found, found
+
+
+@pytest.mark.parametrize('line, host', [
+	('mssh node01 -- ls $(mssh gpu017 uptime) -a', 'gpu017'), ('echo "$(mssh gpu017 uptime)"', 'gpu017'),
+	# where a substitution before it, a word of view of one character, is longer in the line (the mark is still on the host as typed: no host
+	# warning at all since the fifth fix round, as the text before the host is no plain text)
+	('mssh $(cat a) `cat b` node01 && mssh gpu017 uptime', 'gpu017'), ('mssh node01 "$(echo $(date) `x`)" && mssh -u "$(id -un)" gpu017 df', 'gpu017'),
+	('mssh node01 $(echo "$(mssh -t 5 gpu017 uptime)") df', 'gpu017'), ('mssh node01 $(mssh gpu017 uptime', 'gpu017'),
+])
+def test_an_inner_or_later_mssh_s_hosts_are_not_checked_where_the_text_before_them_is_no_plain_text(engine, line, host):
+	# 0.38 checked them as typed (0.37 the first mssh's only); the fifth fix round reads the line before the hosts word only where it is
+	# plain text: a substitution, a variable or a backtick is none, and which word is the hosts word is not known (the cost: G's entry). The
+	# first mssh's own hosts, where its text before them is plain, stay checked
+	seed(engine, gpu017='invalid')
+	found = warnings(engine, line + ' ', probe=False)[0]
+	assert not [item for item in found if item[1] == 'unknown' and host in item[2]], found
 
 
 TWICE = '--config_file given twice: mssh uses the last one'

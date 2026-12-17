@@ -538,8 +538,14 @@ def real_query(tmp_path, typed, invalid=(), after=''):
 	# that names no option and holds a character the shell may expand (it may be one mssh stops at)
 	'mssh >! $OPT hunter2 web1 uptime ', 'mssh >! $(echo -p) hunter2 web1 uptime ', 'mssh -u root >! $OPT hunter2 web1 uptime ',
 	'mssh -u "${A[@]}" hunter2 web1 uptime ', 'mssh -u "$@" hunter2 web1 uptime ', "mssh -u $'\\''$(echo a -p) hunter2 web1 uptime ",
-	'mssh -ea -{q,p} hunter2 web1 uptime ', 'mssh -ea {x,-p} hunter2 web1 uptime ', 'mssh --passwd~ hunter2 web1 uptime ',
-	'mssh --password{x} hunter2 web1 uptime ', 'mssh --pass[ hunter2 web1 uptime '])
+	'mssh -ea -{q,p} hunter2 web1 uptime ', 'mssh -ea {x,-p} hunter2 web1 uptime ',
+	'mssh --password{x} hunter2 web1 uptime ', 'mssh --pass[ hunter2 web1 uptime ',
+	# the fifth fix round: a password option spelled in one word of options quoted together, the lines that gave mssh a password and that
+	# 382ecda or 6.72 queued (a lone clobber operator with a double-quoted target, the walk's command split inside a "${...}", zsh's
+	# splitting inside double quotes, a quoted `..` in a brace group that zsh expands)
+	"mssh '-u root -p' hunter2 web1 uptime ", "mssh '-u root --password' hunter2 web1 uptime ", 'mssh >! "$OPT" hunter2 web1 uptime ',
+	'mssh >! "$(echo -p)" hunter2 web1 uptime ', 'mssh $OPT ${x//;/ mssh }hunter2 web1 uptime ', 'mssh $OPT ${x:+; mssh }hunter2 web1 uptime ',
+	'mssh -u "${=S}" hunter2 web1 uptime ', 'mssh -u "$OPT" hunter2 web1 uptime ', "mssh -ea -{'q..p'} hunter2 web1 uptime "])
 def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirection(tmp_path, typed):
 	# a line giving a password has no host looked up, queued or named (the guard): the probe queue (what the prober would look up with DNS
 	# and `ssh -G`) and the warnings hold no password, nor any host of the line (0.37 queued hunter2 and root, and once the prober had found
@@ -554,11 +560,14 @@ def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirecti
 
 
 @pytest.mark.parametrize('typed, after, since_37', [('mssh --pas', 'swd hunter2 web1 uptime ', True), ('mssh --passwd', ' hunter2 web1 uptime ', True),
-	('mssh -ia -', 'P hunter2 web1 uptime ', False), ('mssh -ia -P', ' hunter2 web1 uptime ', False), ('mssh --passwd', '~ hunter2 web1 uptime ', False)])
+	('mssh -ia -', 'P hunter2 web1 uptime ', False), ('mssh -ia -P', ' hunter2 web1 uptime ', False), ('mssh --passwd', '~ hunter2 web1 uptime ', True),
+	('mssh --pass', '[ hunter2 web1 uptime ', False), ('mssh --passwd~ hunter2 web1 uptime ', '', True),
+	('mssh -u root --passwd~ hunter2 web1 uptime ', '', True)])
 def test_the_real_query_queues_no_password_with_the_cursor_in_the_word_mssh_stops_at(tmp_path, typed, after, since_37):
 	# the word at the cursor is left unmarked while it is typed: the guard reads the stop, not the mark shown (before the fourth fix round
 	# moving the cursor into `--passwd` queued hunter2 for the prober, and named it once the prober had found it unknown). On Python 3.6
-	# `--passwd` is a command word and the line runs, with hunter2 as its hosts word, as mssh reads it
+	# `--passwd` and `--passwd~` are command words and the line runs, with hunter2 as its hosts word, as mssh reads it (the fifth fix round
+	# kept that rule for the word with a "~", which may be one mssh stops at on 3.7 and later)
 	_, out = real_query(tmp_path / 'seeded', typed, ('hunter2', 'root', 'web1', 'web2', 'x'), after)
 	queued, unseeded = real_query(tmp_path / 'unseeded', typed, after=after)
 	if since_37 and sys.version_info < (3, 7):
@@ -568,15 +577,13 @@ def test_the_real_query_queues_no_password_with_the_cursor_in_the_word_mssh_stop
 	assert queued == [] and b'hunter2' not in unseeded, (queued, unseeded)
 
 
-@pytest.mark.parametrize('typed', ['mssh -u 2>/dev/null root web1 uptime ', 'mssh -u &>/dev/null root web1 uptime ', 'mssh -u>x root web1 uptime ',
-	'mssh -p - web1 uptime ', 'mssh -p - 2>/dev/null web1 uptime ', 'mssh web1 uptime > out.txt ', 'mssh web1 uptime >! out.txt ',
-	'mssh -ea -p2222 web1 uptime > out ', 'mssh web1 uptime && mssh -u 2>/dev/null root web2 df ',
-	# the third fix round: `-p -` with a redirection of the shell's own between the option and its "-", a quoted expansion before the
-	# hosts word (one word), and words of an ordinary remote command that are no expansion in an option's name
-	'mssh -p 2>/dev/null - web1 uptime ', 'mssh -u "$USER" web1 uptime ', 'mssh web1 xargs -I{} echo {} ', "mssh web1 docker ps --format='{{.Names}}' ",
-	# the fourth fix round: a redirection that holds its own target takes its variable out of the words, one quoted expansion that makes
-	# one word, a quoted dot, and an escaped quote in $'...' before a brace that is then quoted
-	'mssh -u root >$LOG web1 uptime ', 'mssh -u "${A[*]}" web1 uptime ', "mssh -u {'1..3'} web1 uptime ", "mssh -u $'a\\'{1,2}' web1 uptime "])
+@pytest.mark.parametrize('typed', ['mssh -p - web1 uptime ', 'mssh web1 uptime > out.txt ', 'mssh web1 uptime >! out.txt ',
+	'mssh -ea -p2222 web1 uptime > out ', 'mssh web1 uptime && mssh -u root web2 df ', 'mssh web1 xargs -I{} echo {} ',
+	"mssh web1 docker ps --format='{{.Names}}' ",
+	# the fifth fix round: the text before the hosts word is plain (quotes around plain words, a "~", ; & | between commands), and what stands
+	# after the hosts word is no matter: a variable, a glob or a brace group there is the remote command's
+	"mssh -ea '-p 2222' web1 uptime ", 'mssh -ea "-o StrictHostKeyChecking=no" web1 uptime ', 'mssh -k ~/.ssh/id web1 uptime ', 'cd ~/work && mssh -u root web1 uptime ',
+	'mssh web1 head -$N f ', 'mssh web1 ls {-l,-a} ', "mssh -u 'root' web1 uptime ", 'mssh -u root web1 uptime 2>/dev/null ', 'mssh -u root web1 uptime >$LOG '])
 def test_the_real_query_checks_the_hosts_of_a_line_giving_no_password(tmp_path, typed):
 	# the controls of the test above: web1 is looked up and named where the line names it, and root, the user, is not (a guard that dropped
 	# every check would pass the rows above)
@@ -586,3 +593,33 @@ def test_the_real_query_checks_the_hosts_of_a_line_giving_no_password(tmp_path, 
 	assert 'web1' in queued and 'root' not in queued, (queued, out)
 	if 'web2' in typed:
 		assert 'web2' in queued and b'web2: unknown host' in real_query(tmp_path / 'again', typed, ('web1', 'web2'))[1]
+
+
+@pytest.mark.parametrize('before, after', [('mssh -u ro', 'ot web1 uptime '), ('mssh -u root --time', 'out=5 web1 uptime '), ('mssh -', 'u root web1 uptime ')])
+def test_the_real_query_checks_the_hosts_with_the_cursor_in_a_word_before_them_that_is_no_stop(tmp_path, before, after):
+	# (rr673d, tq2: a guard that dropped every host check while the cursor sits before the hosts word would pass the rows with a stop above)
+	_, out = real_query(tmp_path / 'seeded', before, ('hunter2', 'root', 'web1', 'web2'), after)
+	assert b'web1: unknown host' in out and b'root' not in out, out
+	queued, out = real_query(tmp_path / 'unseeded', before, after=after)
+	assert 'web1' in queued and 'root' not in queued, (queued, out)
+
+
+@pytest.mark.parametrize('typed', ['mssh -u 2>/dev/null root web1 uptime ', 'mssh -u &>/dev/null root web1 uptime ', 'mssh -u>x root web1 uptime ',
+	'mssh -p - 2>/dev/null web1 uptime ', 'mssh -p 2>/dev/null - web1 uptime ', 'mssh -u "$USER" web1 uptime ', 'mssh -u root >$LOG web1 uptime ',
+	'mssh -u "${A[*]}" web1 uptime ', "mssh -u {'1..3'} web1 uptime ", "mssh -u $'a\\'{1,2}' web1 uptime ", 'mssh -k "$KEY" web1 uptime ',
+	'MSSH_PASSWORD=$PW mssh -u root web1 uptime ', 'echo $HOME && mssh -u root web1 uptime '])
+def test_the_real_query_checks_no_host_where_the_text_before_the_hosts_word_is_no_plain_text(tmp_path, typed):
+	# 382ecda read what a shell makes of a quoted variable, a redirection that holds its own target, a quoted dot: web1 was looked up and named
+	# (the fifth fix round reads no word: the cost, the design check dc673b's G). The user, root, is looked up never either
+	_, out = real_query(tmp_path / 'seeded', typed, ('hunter2', 'root', 'web1', 'web2'))
+	assert b'unknown host' not in out, out
+	queued, out = real_query(tmp_path / 'unseeded', typed)
+	assert queued == [], (queued, out)
+
+
+def test_the_real_query_checks_the_hosts_of_the_first_mssh_where_a_later_one_has_no_plain_text_before_its_hosts_word(tmp_path):
+	typed = 'mssh web1 uptime && mssh -u 2>/dev/null root web2 df '
+	_, out = real_query(tmp_path / 'seeded', typed, ('hunter2', 'root', 'web1', 'web2'))
+	assert b'web1: unknown host' in out and b'web2' not in out and b'root' not in out, out
+	queued, out = real_query(tmp_path / 'unseeded', typed)
+	assert queued == ['web1'], (queued, out)
