@@ -2934,29 +2934,6 @@ def _redirection(raw):
 		end += raw[end:end + 1] in ('>', '&')
 	return 1 if raw[end:] else 2
 
-def _mssh_argv(line, tokens, start):
-	'''
-	The words the shell gives the mssh at tokens[start]: up to the first unquoted shell operator,
-	command substitution, comment or line break. A word holding an operator ("-aux|grep") keeps what
-	comes before it, unless the word is a redirection's (_redirection: "2>/dev/null").
-	'''
-	argv = []
-	end = tokens[start].start + len(tokens[start].raw)
-	for token in tokens[start + 1:]:
-		if token.start < 0 or '\n' in line[end:token.start]:
-			break
-		cut = _shell_operator(token.raw)
-		if cut < 0:
-			argv.append(token)
-			end = token.start + len(token.raw)
-			continue
-		head = token.raw[:cut]
-		if head and not _redirection(token.raw):
-			word = lex(head)[0]
-			argv.append(Token(word.text, word.raw, word.quoted, word.open_quote, token.start))
-		break
-	return argv
-
 # what ends a command of the shell, or starts a command inside one (a "$(" holds a "("): a line holding none of these is one command
 _SEPARATOR_CHARS = frozenset('|&;()`\n')
 # the characters _outer_view reads: a run of any others is taken as it is, in one step
@@ -3065,21 +3042,37 @@ def _outer_view(line):
 	return (view, inner, texts, len(view) if open_at is None else open_at, comment, stray or bool(levels) or bool(quote),
 		len(view) if hashed < 0 else hashed)
 
-def _command_end(text):
+def _typed_commands(line, base=0):
 	'''
-	Where the command text starts with ends: at the first separator the shell reads (; | & && ||, unquoted and outside a
-	substitution; an "&" or "|" of a redirection is none: 2>&1, &>file, >|file), as _outer_view reads a line; len(text): none.
+	The commands of a typed line for the warnings, as the first reading of _simple_commands has them (each mssh on its own words: an
+	inner one from a substitution, the outer one's words after it), up to the first "#" outside a quote of each command (the comment's
+	words are none of a command's here): no second reading, which feeds no warning, as a warning claims what mssh does. Each word is a
+	Token whose start is its place in the line (base: where line starts in the typed line) and whose raw is its text there, a
+	substitution's included, so a warning marks it where it is typed and _shell_expands sees the substitution; its text reads "$" for
+	the substitution, as _substituted's does.
 	'''
-	if _SEPARATOR_CHARS.isdisjoint(text):
-		return len(text)
-	# a line break is read as a space here: one in a quote ends nothing, and view keeps it as it keeps a separator. The first reading alone: a
-	# line read a second way for the hold (_outer_view's unclosed) feeds no warning, which claims what mssh does
-	view, _, texts = _outer_view(text.replace('\n', ' '))[:3]
-	end = view.find('\n')
-	if end < 0:
-		return len(text)
-	# each substitution before it is one character of view, its own text in text
-	return end + sum(len(substitution) - 1 for substitution in texts[:view.count(_SUBSTITUTED, 0, end)])
+	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
+		return [[Token(token.text, token.raw, token.quoted, token.open_quote, base + token.start) for token in lex(line)]]
+	view, inner, texts, open_at, _, _, hashed = _outer_view(line)
+	# each closed substitution is one character of view, its own text in line: where in line a place of view is
+	marks = [at for at, char in enumerate(view) if char == _SUBSTITUTED]
+	shifts = list(itertools.accumulate([0] + [len(text) - 1 for text in texts]))
+	def place(at):
+		return at + shifts[bisect_left(marks, at)]
+	commands = [[]]
+	end = 0
+	cut = view[:hashed]
+	for token in lex(cut):
+		if '\n' in cut[end:token.start]:
+			commands.append([])
+		end = token.start + len(token.raw)
+		start, stop = place(token.start), place(end)
+		commands[-1].append(Token(token.text.replace(_SUBSTITUTED, '$'), line[start:stop], token.quoted, token.open_quote, base + start))
+	for number, text in enumerate(inner):
+		# what is inside the substitution: after its "$(", "(" or backtick, the closed ones in order, then one left open
+		opener = place(marks[number]) if number < len(marks) else place(open_at)
+		commands.extend(_typed_commands(text, base + opener + (2 if line.startswith('$(', opener) else 1)))
+	return [command for command in commands if command]
 
 def _simple_commands(line, tokens):
 	'''
@@ -3925,9 +3918,9 @@ class Engine(object):
 
 	def diagnose(self, request, probe=True, now=None, states=None):
 		'''
-		Warnings for the words of the request's line (before + after) already typed, those of its first mssh's command (up to the
-		first separator the shell reads: _command_end; a later command's words are its own), most
-		important first, and whether the prober still owes answers for hosts on the line: hosts
+		Warnings for the words of the request's line (before + after) already typed, each mssh of the line on its own words (since
+		0.38; _typed_commands: a later command's and an inner mssh's are their own, the outer one's go on after a substitution, a
+		comment's are none), most important first, and whether the prober still owes answers for hosts on the line: hosts
 		without fresh answers that this call left in the probe queue (never without probe, without
 		self.directory, or when the queue cannot be written).
 
@@ -3941,33 +3934,50 @@ class Engine(object):
 		'''
 		now = time.time() if now is None else now
 		line = request.before + request.after
-		tokens = lex(line)
-		start = _mssh_start(tokens)
-		if start is None:
+		runs = []
+		if _names_mssh(line):
+			for command in _typed_commands(line):
+				start = _mssh_start(command)
+				if start is not None:
+					runs.append(command[start + 1:])
+		if not runs:
 			return [], False
 		cursor = len(request.before)
-		words = tokens[start + 1:]
-		begin = tokens[start].start + len(tokens[start].raw)
-		end = begin + _command_end(line[begin:])
-		for number, token in enumerate(words):
-			if token.start + len(token.raw) > end:
-				# this mssh's command ends there: the words after it are another command's (`mssh -u root web1 uptime && mssh -u admin
-				# web2 uptime` gives each mssh its own -u), and a word holding the separator keeps what comes before it ('web1;mssh')
-				head = lex(token.raw[:max(end - token.start, 0)])
-				words = words[:number] + [Token(word.text, word.raw, word.quoted, word.open_quote, token.start) for word in head]
-				break
-		roles = assign_roles(words, self.spec)
 		states = self.host_states() if states is None else states
 		unavailable = read_unavailable(self.directory) if self.directory else frozenset()
-		reach = (unavailable,) + self._line_settings(words, roles)
 		wanted = []
 		found = []
-		options = []
 		def typing(token):
 			return token.start <= cursor <= token.start + len(token.raw)
 		def ends_line(token):
 			# the cursor at the end of the line's last word: Enter would run the line as it stands
 			return token.start + len(token.raw) == cursor and not line[cursor:].strip()
+		for words in runs:
+			found.extend(self._run_diagnostics(request, words, states, now, wanted, unavailable, typing, ends_line))
+		wanted = [host for host in _unique(wanted) if _queueable(host)]
+		# pending only once the hosts wait in the queue: then a prober takes them, the one running or
+		# one a later query starts (asking again is such a query)
+		pending = False
+		if probe and wanted and self.directory:
+			try:
+				queue_probes(self.directory, wanted)
+				pending = True
+				spawn_probe(self.directory)
+			except OSError as e:
+				_debug(lambda: 'cannot queue hosts: {!r}'.format(e))
+		found.sort(key=lambda item: (DIAGNOSTIC_KINDS.index(item.kind), item.start))
+		return found, pending
+
+	def _run_diagnostics(self, request, words, states, now, wanted, unavailable, typing, ends_line):
+		'''
+		The warnings about one mssh's words (diagnose): its hosts (unknown, unreachable, ranges; the hosts to ask the prober about go
+		into wanted), its options (_option_diagnostics) and the words mssh reads as its own (_command_diagnostics, without the
+		redirections, which the shell takes out: assign_roles).
+		'''
+		roles = assign_roles(words, self.spec)
+		reach = (unavailable,) + self._line_settings(words, roles)
+		found = []
+		options = []
 		after = False
 		for number, (token, (role, option)) in enumerate(zip(words, roles)):
 			after = after or role == ROLE_SEPARATOR
@@ -4012,20 +4022,8 @@ class Engine(object):
 				if split is not None:
 					found.append(split)
 		found.extend(self._option_diagnostics(options))
-		found.extend(self._command_diagnostics(_mssh_argv(line, tokens, start), typing, ends_line))
-		wanted = [host for host in _unique(wanted) if _queueable(host)]
-		# pending only once the hosts wait in the queue: then a prober takes them, the one running or
-		# one a later query starts (asking again is such a query)
-		pending = False
-		if probe and wanted and self.directory:
-			try:
-				queue_probes(self.directory, wanted)
-				pending = True
-				spawn_probe(self.directory)
-			except OSError as e:
-				_debug(lambda: 'cannot queue hosts: {!r}'.format(e))
-		found.sort(key=lambda item: (DIAGNOSTIC_KINDS.index(item.kind), item.start))
-		return found, pending
+		found.extend(self._command_diagnostics([token for token, (role, _) in zip(words, roles) if role != ROLE_REDIRECTION], typing, ends_line))
+		return found
 
 	def _host_diagnostics(self, token, states, now, wanted, reach):
 		'''
@@ -4173,7 +4171,7 @@ class Engine(object):
 		such words are the remote command's, as the completer takes them; with -f, -s or -G before them
 		the command words are paths, and mssh's options there are mssh's. A word mssh stops at is marked
 		wherever it stands (kind 'options' outside a remote command, without "quote the command"). argv:
-		mssh's words (_mssh_argv).
+		mssh's words, as the shell gives them (diagnose: one mssh's, a substitution one word, the redirections out).
 
 		A word being typed is left alone, except the line's last word once it is an mssh option, or a
 		word mssh stops at that holds a "=" or whose name starts none of mssh's option names (ends_line;

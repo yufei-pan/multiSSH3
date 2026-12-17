@@ -933,6 +933,8 @@ def test_an_option_given_twice(engine):
 
 
 GIVEN_TWICE_U = [('-u', 'options', '-u given twice: mssh uses the last one')]
+ADMIN_U = [('-u', 'command', "-u is mssh's --username here — quote the command")]
+NSU = [('-nsu', 'options', '-nsu cannot be used with -su (mssh stops with an error)')]
 
 
 @pytest.mark.parametrize('line, expected', [
@@ -958,14 +960,43 @@ GIVEN_TWICE_U = [('-u', 'options', '-u given twice: mssh uses the last one')]
 	# ... as with a "case" word of another use (the walk reads no keyword): the substitution ends at its ")", the separator after it the command
 	('mssh -u root node01 $(grep case f) && mssh -u admin node02 uptime', []),
 	('mssh -u root $(echo case) -u admin uptime', GIVEN_TWICE_U),
-	('mssh -u root node01 uptime 2>&1 -u admin df', GIVEN_TWICE_U),
-	('mssh -u root node01 uptime &>/dev/null -u admin df', GIVEN_TWICE_U),
-	('mssh -u root node01 uptime >|out -u admin df', GIVEN_TWICE_U),
+	# ... a redirection is the shell's: the words after it are mssh's, -u after the command too, which mssh reads as its own (0.37
+	# read mssh's words for that mark up to the first operator, and missed it)
+	('mssh -u root node01 uptime 2>&1 -u admin df', ADMIN_U + GIVEN_TWICE_U),
+	('mssh -u root node01 uptime &>/dev/null -u admin df', ADMIN_U + GIVEN_TWICE_U),
+	('mssh -u root node01 uptime >|out -u admin df', ADMIN_U + GIVEN_TWICE_U),
 	# ... but an "&" before a "<" is a separator (0.38; 0.37 read `&<` as a redirection and the second mssh's -u as the first's)
 	('mssh -u root node01 ls &</dev/null mssh -u admin node02 uptime', []),
+	# each mssh of the line on its own words (0.38; 0.37 read the first mssh only, 0.36 all of them as one): a later one's warnings,
+	# an inner one's, apart from the outer one's
+	('mssh node01 uptime && mssh -su -nsu node02', NSU),
+	('mssh node01 uptime | mssh -u root -u admin node02 ', GIVEN_TWICE_U),
+	('mssh -su node01 $(mssh -nsu node02 uptime)', []),
+	('echo $(mssh -su -nsu node02 uptime)', NSU),
+	('x=$(mssh -su -nsu node02 uptime) && echo $x', NSU),
+	('mssh node01 "$(mssh -su -nsu node02 uptime)"', NSU),
+	('mssh -t 5 node01 $(echo -t 6) uptime', []),
+	# ... up to a "#" outside a quote: a comment's words are none of mssh's (0.37 and 0.36 read them as the command's)
+	('mssh -u root node01 uptime # -u admin x', []),
+	('mssh -su node01 uptime # mssh -nsu node02', []),
+	("mssh -u root node01 'a # b' -u admin uptime", GIVEN_TWICE_U),
 ], ids=repr)
 def test_the_warnings_read_the_typed_mssh_s_own_command(engine, line, expected):
 	assert warnings(engine, line, probe=False)[0] == expected
+
+
+@pytest.mark.parametrize('line, host', [
+	('mssh node01 uptime && mssh gpu017 uptime', 'gpu017'), ('mssh node01 uptime; mssh gpu017 df', 'gpu017'),
+	('mssh node01 -- ls $(mssh gpu017 uptime) -a', 'gpu017'), ('echo "$(mssh gpu017 uptime)"', 'gpu017'),
+	# where a substitution before it, a word of view of one character, is longer in the line: the mark is still on the host as typed
+	('mssh $(cat a) `cat b` node01 && mssh gpu017 uptime', 'gpu017'), ('mssh node01 "$(echo $(date) `x`)" && mssh -u $(id -un) gpu017 df', 'gpu017'),
+	('mssh node01 $(echo "$(mssh -t 5 gpu017 uptime)") df', 'gpu017'), ('mssh node01 $(mssh gpu017 uptime', 'gpu017'),
+])
+def test_a_later_or_inner_mssh_s_hosts_are_checked_where_they_are_typed(engine, line, host):
+	# 0.37 checked the first mssh's hosts only
+	seed(engine, gpu017='invalid')
+	found = warnings(engine, line + ' ', probe=False)[0]
+	assert (host, 'unknown', '{}: unknown host — did you mean gpu17?'.format(host)) in found, found
 
 
 TWICE = '--config_file given twice: mssh uses the last one'
@@ -1105,6 +1136,11 @@ def test_after_an_ea_value_come_the_hosts_and_the_command(engine, line):
 	# a password option's name cut short: mssh stops at it on Python 3.6 too (since 6.66)
 	('mssh web1 ls --pass SECRET -a', '--pass'),
 	('mssh web1 ls --ipmi_p=SECRET', '--ipmi_p=SECRET'),
+	# ... also after a redirection, which the shell takes out (0.38: 0.37 read mssh's words for this mark up to the redirection)
+	('mssh web1 uptime > out -la', '-la'),
+	('mssh web1 uptime 2>/dev/null -la', '-la'),
+	# ... and after a substitution, one word of the command (0.38: 0.37 read up to it)
+	('mssh web1 ls $(date) -la', '-la'),
 ])
 def test_a_remote_command_word_mssh_does_not_know(engine, line, marked):
 	name = marked.partition('=')[0]
@@ -1165,7 +1201,6 @@ def test_an_abbreviation_is_no_option(engine):
 	'mssh web1 uptime|grep -v load',
 	'mssh web1 uptime; ls -la',
 	'mssh web1 uptime && ls -la',
-	'mssh web1 uptime > out -la',
 	'mssh web1 echo $(date -u)',
 	'mssh web1 echo `date -u`',
 	'mssh web1 echo #HOST# -u',
