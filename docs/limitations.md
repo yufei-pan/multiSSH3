@@ -600,7 +600,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   one word"). Widened by chief's decisions
   of 2026-12-16 to the cases with their own entries below, each named there with its undo: C892 (an entry of several lines),
   C895 (an mssh run through another program, a variable or a substitution's output), C896 (ordinary lines held back by a second
-  reading) and C897 (shell syntax the walk does not read).
+  reading) and C897 (shell syntax the walk does not read). The words marked Open (question H) above are not approved: they wait for chief's
+  answer.
 - Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in its fix rounds; narrowed by 6.70 (design
   check dc670) and 6.71 (design check dc671: a line mssh may refuse is held back by its shape; the synchronous mode's wait).
 
