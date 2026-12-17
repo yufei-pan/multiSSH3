@@ -1747,6 +1747,8 @@ UNGUARDED = [('mssh -p - web1 uptime ', ['web1']), ('mssh -u root web1 uptime ',
 	('mssh -p=- web1 uptime ', ['web1']), ('mssh --password=- web1 uptime ', ['web1']), ('mssh --password - web1 uptime ', ['web1']),
 	('mssh -ip - web1 uptime ', ['web1']), ('mssh -u "$USER" web1 uptime ', ['web1']), ("mssh -u '$USER' web1 uptime ", ['web1']),
 	('mssh -u \\$USER web1 uptime ', ['web1']), ('mssh -u ~ web1 uptime ', ['web1']), ('mssh -u "a$(echo b)" web1 uptime ', ['web1']),
+	# a redirection's words are the shell's own, and make no word of mssh's: a variable in one leaves the hosts known
+	('mssh >$LOG -u root web1 uptime ', ['web1']), ('mssh -u root > $LOG web1 uptime ', ['web1']), ('mssh -u root 2>$(echo log) web1 uptime ', ['web1']),
 	('mssh -u root -hf <(gen-hosts) web1 uptime ', ['web1']), ('mssh -u $ web1 uptime ', ['web1']), ('mssh -u root web1 -u $USER uptime ', ['web1']), ('mssh -u root web1 uptime $(echo -p) ', ['web1']), ('mssh -u root web1 uptime *.txt ', ['web1']),
 	# words that are no expansion, or one of the remote command's after the hosts (_expansions): an ordinary line is checked
 	('mssh web1 xargs -I{} echo {} ', ['web1']), ("mssh web1 docker ps --format='{{.Names}}' ", ['web1']),
