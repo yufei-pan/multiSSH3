@@ -492,7 +492,7 @@ def refused_line(words, roles, spec):
 	what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`, is not read here,
 	but for the hosts word).
 	Before the "--", options and more in one word (options_in_one_word; outside an option's value place also one option still
-	wanting a value and more, '-t 5', '-u - hunter2', which mssh runs or stops at by its letters), a word with
+	wanting a value and more, '-t 5', which mssh runs, and mssh's options and a lone "-", '-u - hunter2', where it stops), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
 	runs), a word starting with "-" and holding whitespace in another option's value place, and, in any role but the two left out
 	below, a word holding whitespace that goes on after a password option's whole name with no "=" ('--passwordhunter2 more':
