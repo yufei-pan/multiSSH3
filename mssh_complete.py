@@ -2911,7 +2911,7 @@ def _in_redirection(text, index):
 	Whether the "&" or "|" at text[index] is part of a redirection as bash reads one, not a separator: &> &>> >& <& >| (2>&1,
 	&>file, >|file), and zsh's >>&, >>|, &>|, >&| and >>&| (bash refuses them: read so in every shell, as the other zsh forms are). An
 	"&" anywhere else ends a command, one before a "<" too: `ls &</dev/null mssh ...` is two commands. A test of the characters next
-	to the "&" or "|", not a list of forms: an escaped `\>` in front of one reads as the operator's `>` (`\>&`).
+	to the "&" or "|", not a list of forms: an escaped `\\>` in front of one reads as the operator's `>` (`\\>&`).
 	'''
 	before = text[index - 1:index]
 	if text[index] == '|':
