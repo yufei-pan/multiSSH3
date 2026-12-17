@@ -2909,7 +2909,7 @@ def _shell_operator(raw, index=0, chars='|&;<>()`'):
 def _in_redirection(text, index):
 	'''
 	Whether the "&" or "|" at text[index] is part of a redirection as bash reads one, not a separator: &> &>> >& <& >| (2>&1,
-	&>file, >|file), and zsh's >&| and >>&| (bash refuses them: read so in every shell, as the other zsh forms are). An "&"
+	&>file, >|file), and zsh's >>&, >&| and >>&| (bash refuses them: read so in every shell, as the other zsh forms are). An "&"
 	anywhere else ends a command, one before a "<" too: `ls &</dev/null mssh ...` is two commands.
 	'''
 	before = text[index - 1:index]
@@ -2928,7 +2928,8 @@ def _fd_length(raw):
 def _operator_end(raw, at):
 	'''
 	Where the redirection operator ends that starts at raw[at] ("<", ">" or the "&" of "&>"); its target, if glued, comes after it.
-	The operators of bash and zsh: < << <<< <<- <& <> > >> >| >& &> &>>, and zsh's clobber forms >! >>! >>| >&! >&| >>&| &>! &>|. They are
+	The operators of bash and zsh: < << <<< <<- <& <> > >> >| >& &> &>>, and zsh's >>& and its clobber forms >! >>! >>| >&! >&| >>&! >>&|
+	&>! &>| &>>! &>>|. They are
 	read so in every shell: in bash `>!x` is `>` and the file `!x` (and bash refuses `>&|`), so the word after one may be a word mssh
 	gets, which this reading takes for the redirection's target. What the engine reads there costs TAB a slot or a warning; the
 	password does not depend on it (_gives_password).
@@ -4133,8 +4134,10 @@ class Engine(object):
 
 		No host of the line is checked, named or queued for the prober where one of its mssh gives a password (_gives_password:
 		whatever role the engine gave the word, so one it misreads, in a redirection or behind a substitution, costs a warning and
-		never the password): a line typed with `-p hunter2` gets its option warnings and no unknown, unreachable or range one. A
-		password asked for with `-p -` or MSSH_PASSWORD gives none, and its hosts are checked.
+		never the password): a line typed with `-p hunter2` gets its option warnings and no unknown, unreachable, range or
+		brace-split one. A password asked for with `-p -` or MSSH_PASSWORD gives none, and its hosts are checked. The hosts of one
+		mssh are not checked either where its hosts word is not known (_run_diagnostics): a word before it may be several words or
+		none (_hosts_uncertain), or is one mssh stops at.
 
 		Args:
 			probe (bool): queue those hosts and start the prober (needs self.directory)
