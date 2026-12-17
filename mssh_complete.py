@@ -3166,14 +3166,18 @@ def _simple_commands(line, tokens):
 	walked: it is one command, its words as they are, and TAB learns it even with an open quote (its only possible sign of an
 	unclosed line).
 	'''
-	tokens = _split_redirections(tokens)
+	redirected = '<' in line or '>' in line   # (a line with neither holds no redirection to cut the words at)
 	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
-		return [tokens]
+		return [_split_redirections(tokens) if redirected else tokens]
 	view, inner, _, open_at, comment, unclosed, hashed = _outer_view(line)
 	commands = [[]]
 	end = 0
-	for token in (tokens if view == line else _split_redirections(lex(view))):
-		if '\n' in view[end:token.start].replace('\\\n', ''):
+	words = tokens if view == line else lex(view)
+	if redirected:
+		words = _split_redirections(words)
+	for token in words:
+		gap = view[end:token.start]
+		if '\n' in gap and '\n' in gap.replace('\\\n', ''):
 			commands.append([])
 		end = token.start + len(token.raw)
 		if _SUBSTITUTED in token.raw or end > open_at:
@@ -3189,7 +3193,7 @@ def _simple_commands(line, tokens):
 		commands.extend(_simple_commands(text, lex(text)))
 	if unclosed:
 		commands = [[_substituted(token, True) for token in command] for command in commands]
-	second = [tokens] if unclosed else []
+	second = [_split_redirections(tokens) if redirected else tokens] if unclosed else []
 	if comment and _names_mssh(comment):
 		second.extend(_simple_commands(comment, lex(comment)))
 	commands.extend([_substituted(token, True) for token in command] for command in second)
