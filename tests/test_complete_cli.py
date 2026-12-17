@@ -525,7 +525,13 @@ def real_query(tmp_path, typed, invalid=()):
 	# zsh's `>&|`, an option-looking word holding an expansion, and a substitution that prints nothing in front of the password
 	'mssh >! -p hunter2 web1 uptime ', 'mssh web1 >! -p hunter2 uptime ', 'mssh -p >&|x hunter2 web1 uptime ', 'mssh -$(echo p) hunter2 web1 uptime ',
 	'mssh -p $(echo) hunter2 web1 uptime ', "mssh -p 2>/dev/null $(printf '') hunter2 web1 uptime ", 'mssh --password 2>/dev/null hunter2 web1 uptime ',
-	'mssh -p hunter2>out web1 uptime '])
+	'mssh -p hunter2>out web1 uptime ',
+	# the third fix round: a substitution or variable before the hosts word that may print a password option (the word after it is then
+	# the password, and the engine reads it as the hosts word: 6.72 and 0.38 queued it), the value of -ea and -ia, a brace group that
+	# makes `-p hunter2`, a word before the hosts word that mssh stops at, and a line that is checked no more for a variable (the cost)
+	'mssh -u $(echo -p) hunter2 web1 uptime ', 'mssh -u `echo root -p` hunter2 web1 uptime ', 'mssh -u {root,-p} hunter2 web1 uptime ',
+	'mssh -ea -$P hunter2 web1 uptime ', 'mssh -ia -$(echo p) hunter2 web1 uptime ', 'mssh {-p,hunter2} web1 uptime ', 'mssh -u root {-p,hunter2} uptime ',
+	'mssh -ia -P hunter2 web1 uptime ', 'mssh -u $USER web1 uptime '])
 def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirection(tmp_path, typed):
 	# a line giving a password has no host looked up, queued or named (the guard): the probe queue (what the prober would look up with DNS
 	# and `ssh -G`) and the warnings hold no password, nor any host of the line (0.37 queued hunter2 and root, and once the prober had found
@@ -541,7 +547,10 @@ def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirecti
 
 @pytest.mark.parametrize('typed', ['mssh -u 2>/dev/null root web1 uptime ', 'mssh -u &>/dev/null root web1 uptime ', 'mssh -u>x root web1 uptime ',
 	'mssh -p - web1 uptime ', 'mssh -p - 2>/dev/null web1 uptime ', 'mssh web1 uptime > out.txt ', 'mssh web1 uptime >! out.txt ',
-	'mssh -ea -p2222 web1 uptime > out ', 'mssh web1 uptime && mssh -u 2>/dev/null root web2 df '])
+	'mssh -ea -p2222 web1 uptime > out ', 'mssh web1 uptime && mssh -u 2>/dev/null root web2 df ',
+	# the third fix round: `-p -` with a redirection of the shell's own between the option and its "-", a quoted expansion before the
+	# hosts word (one word), and words of an ordinary remote command that are no expansion in an option's name
+	'mssh -p 2>/dev/null - web1 uptime ', 'mssh -u "$USER" web1 uptime ', 'mssh web1 xargs -I{} echo {} ', "mssh web1 docker ps --format='{{.Names}}' "])
 def test_the_real_query_checks_the_hosts_of_a_line_giving_no_password(tmp_path, typed):
 	# the controls of the test above: web1 is looked up and named where the line names it, and root, the user, is not (a guard that dropped
 	# every check would pass the rows above)

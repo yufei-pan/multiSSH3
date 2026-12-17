@@ -1002,6 +1002,14 @@ NSU = [('-nsu', 'options', '-nsu cannot be used with -su (mssh stops with an err
 	# one option and its value in one word is the option still, given twice or not, besides its mark (0.38's first build left the word out)
 	("mssh '-u root' node01 -u admin uptime ", [("'-u root'", 'options', '-u given twice: mssh uses the last one'), ("'-u root'", 'options', mc.ONE_WORD_MARK)]),
 	("mssh '-t 5' node01 -t 6 uptime ", [("'-t 5'", 'options', '-t given twice: mssh uses the last one'), ("'-t 5'", 'options', mc.ONE_WORD_MARK)]),
+	# ... compared by the value mssh reads, without the whitespace in front of it (_value_in_one_word: '-u root' is -u=root), so equal
+	# values are given once (the third fix round; the value kept its space, and `-u root` was said to be given twice with itself); a
+	# value that is written after "=" keeps its whitespace ('-u= root' is the user " root")
+	("mssh '-u root' node01 -u root uptime ", [("'-u root'", 'options', mc.ONE_WORD_MARK)]),
+	("mssh node01 -u root '-u root' uptime ", [("'-u root'", 'options', mc.ONE_WORD_MARK)]),
+	("mssh '-t 5' node01 -t 5 uptime ", [("'-t 5'", 'options', mc.ONE_WORD_MARK)]),
+	("mssh '-t  5' node01 -t 5 uptime ", [("'-t  5'", 'options', mc.ONE_WORD_MARK)]),
+	("mssh '-u= root' node01 -u root uptime ", [("'-u= root'", 'options', '-u given twice: mssh uses the last one')]),
 	# ... but a word mssh stops at, an option and a lone "-" (the second fix round: the line does not run, and 'the last one' claims it does),
 	# is no option of the line: its mark alone, whatever follows it
 	("mssh '-u -' node01 -u admin uptime ", [("'-u -'", 'options', mc.ONE_WORD_MARK)]),
@@ -1019,7 +1027,7 @@ def test_the_warnings_read_the_typed_mssh_s_own_command(engine, line, expected):
 	('mssh node01 uptime && mssh gpu017 uptime', 'gpu017'), ('mssh node01 uptime; mssh gpu017 df', 'gpu017'),
 	('mssh node01 -- ls $(mssh gpu017 uptime) -a', 'gpu017'), ('echo "$(mssh gpu017 uptime)"', 'gpu017'),
 	# where a substitution before it, a word of view of one character, is longer in the line: the mark is still on the host as typed
-	('mssh $(cat a) `cat b` node01 && mssh gpu017 uptime', 'gpu017'), ('mssh node01 "$(echo $(date) `x`)" && mssh -u $(id -un) gpu017 df', 'gpu017'),
+	('mssh $(cat a) `cat b` node01 && mssh gpu017 uptime', 'gpu017'), ('mssh node01 "$(echo $(date) `x`)" && mssh -u "$(id -un)" gpu017 df', 'gpu017'),
 	('mssh node01 $(echo "$(mssh -t 5 gpu017 uptime)") df', 'gpu017'), ('mssh node01 $(mssh gpu017 uptime', 'gpu017'),
 ])
 def test_a_later_or_inner_mssh_s_hosts_are_checked_where_they_are_typed(engine, line, host):
