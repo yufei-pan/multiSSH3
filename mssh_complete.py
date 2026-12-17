@@ -3278,6 +3278,75 @@ _OPERATOR_CHARS = frozenset('|&;<>()`#')
 # words the shell may expand into other words: what mssh gets from them is not known here
 _EXPANDED = frozenset('$`*?[{~')
 
+# the characters _expansions reads a mark from: a word holding none holds none
+_EXPANDABLE = frozenset('$`*?[{(' + _SUBSTITUTED)
+# a quoted character that would be an expansion, read as an ordinary one
+_QUOTED_CHARS = str.maketrans({char: '_' for char in '$`*?[]{},()' + _SUBSTITUTED})
+
+def _expansions(raw):
+	'''
+	What the shell expands in a word as it is typed (raw), as a set of marks. Nothing counts in single quotes or after a backslash;
+	in double quotes only a substitution does.
+	  "$"  a substitution or variable not in quotes: a "$" with something after it, a backtick, a "(" (fish's substitution; in bash and
+	       zsh a pattern or a subshell; not the "(" of a process substitution, <(cmd), which is one word) or a _SUBSTITUTED (the
+	       stand-in for one in a shell-history word); it may become several words
+	  '"'  one of them in double quotes: still expanded (-"$X" is -p when X is p), never split
+	  "*"  an unquoted glob: * ?, or a [ with a ] after it; it may become several words, from ordinary file names, but only a file
+	       named like one of mssh's options makes one of them an option (so no clause about option names counts it)
+	  "{"  an unquoted brace group the shell expands: a comma or ".." inside (not {}, {a} or {{.Names}}), several words
+	  "-"  one at the word's start with an alternative that starts with "-" ({-p,hunter2})
+	A quoted "-" is kept ({"-p",x} is {-p,x}: the shell takes the quotes out after the braces).
+	'''
+	marks = set()
+	plain = []        # the word as the shell reads it: quotes out, a quoted character that would expand made "_"
+	index = 0
+	end = len(raw)
+	while index < end:
+		char = raw[index]
+		if char == '\\':
+			plain.append(raw[index + 1:index + 2].translate(_QUOTED_CHARS))
+			index += 2
+		elif char == "'":
+			close = raw.find("'", index + 1)
+			close = end if close < 0 else close
+			plain.append(raw[index + 1:close].translate(_QUOTED_CHARS))
+			index = close + 1
+		elif char == '"':
+			index += 1
+			while index < end and raw[index] != '"':
+				if raw[index] == '\\':
+					plain.append(raw[index + 1:index + 2].translate(_QUOTED_CHARS))
+					index += 2
+					continue
+				if raw[index] in ('$', '`', _SUBSTITUTED):
+					marks.add('"')
+				plain.append(raw[index].translate(_QUOTED_CHARS))
+				index += 1
+			index += 1
+		elif char == '$' and raw[index + 1:index + 2] == "'":
+			# $'...': quoting, not an expansion
+			index += 1
+		else:
+			plain.append(char)
+			index += 1
+	word = ''.join(plain)
+	if '$' in word[:-1] or '`' in word or '(' in word.replace('<(', '').replace('>(', '') or _SUBSTITUTED in word:
+		marks.add('$')
+	if '*' in word or '?' in word or ('[' in word and ']' in word[word.index('['):]):
+		marks.add('*')
+	start = word.find('{')
+	while start >= 0:
+		close = word.find('}', start)
+		if close < 0:
+			break
+		inside = word[start + 1:close]
+		if ',' in inside or '..' in inside:
+			marks.add('{')
+			if start == 0 and ',' in inside and any(part.lstrip('{')[:1] == '-' for part in inside.split(',')):
+				marks.add('-')
+		start = word.find('{', start + 1)
+	return marks
+
 def _host_parts(token):
 	'''
 	(user typed before the @ or '', host name without user@, (start, end) in the line) for each host
@@ -3802,39 +3871,72 @@ def read_history_line(line, tokens, spec):
 	for words in runs:
 		roles = assign_roles(words, spec)
 		refused = refused_line(words, roles, spec)
-		held = held or refused or _gives_password(words, roles, spec)
-		if not refused:
+		given = _gives_password(words, roles, spec)
+		held = held or refused or bool(given)
+		if not refused and given != _MAY_GIVE:
 			features.update(_placed_features(words, roles))
 	return sorted(features), held
 
+# _gives_password's answers: a word spells a password option, or the shell may make one of a word (it may expand to one)
+_SPELLS = 1
+_MAY_GIVE = 2
+
 def _gives_password(words, roles, spec):
 	'''
-	Whether an mssh's words give it a password, by how the words are spelled, in whatever role (roles: assign_roles'): a word that
-	spells one of mssh's password options (ParserSpec.lookup: -p, -pSECRET, --password=SECRET, -qp, --pass) with a value, attached
-	or the word after it, that is not a lone "-" (-p - asks for it: unlike the Ctrl-R tab's _sets_password, which holds back every
-	line with a password option); a --config_file value holding one (ParserSpec.holds_password_word); an option-looking word that
-	names no option and holds an expansion (-$(echo p), --password$EMPTY, -{q,p}), which may be one; and a password option that ends
-	the words, whose value is on the next line of the entry (`mssh -p \\`) or still to be typed.
-	The roles give only the "--", which ends the options, and the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222): the
-	answer does not hang on which words the engine takes for the shell's redirections, which bash and zsh do not read alike
-	(`mssh >! -p hunter2 web1` gives a password in bash and redirects to the file -p in zsh), so a word misread there costs a hold
-	or a warning, never a password. A remote command's own -p is mssh's too: mssh reads its options among the words (`mssh web1
-	mkdir -p /srv/x` runs with the password /srv/x).
+	Whether an mssh's words give it a password, by how the words are spelled, in whatever role (roles: assign_roles'): 0 for none, else
+	_SPELLS or, where the shell may make a password option of a word, _MAY_GIVE (a run it holds teaches TAB nothing: its other words
+	may be the password). _SPELLS: a word that spells one of mssh's password options (ParserSpec.lookup: -p, -pSECRET,
+	--password=SECRET, -qp, --pass) with a value, attached or the next word that is no redirection's, that is not a lone "-" (-p - asks
+	for it: unlike the Ctrl-R tab's _sets_password, which holds back every line with a password option); a --config_file value holding
+	one (ParserSpec.holds_password_word); and a password option that ends the words, whose value is on the next line of the entry
+	(`mssh -p \\`) or still to be typed. _MAY_GIVE: an option-looking word that names no option and holds, before any "=", an
+	expansion the shell performs (_expansions: -$(echo p), --password$EMPTY, -{q,p}, -"$X"; not a glob, which makes an option's name
+	only from a file named like one: `mssh web1 ls -l*` is an ordinary line), or a word that starts with a brace group with an
+	alternative that starts with "-" ({-p,hunter2}, which the shell makes two words).
+	Before the "--", which ends the options, and outside the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222), the roles
+	give only the value of a password option, read as assign_roles reads it: the next word that is no redirection's. Nothing else
+	hangs on which words the engine takes for the shell's redirections, which bash and zsh do not read alike (`mssh >! -p hunter2
+	web1` gives a password in bash and redirects to the file -p in zsh), so a word misread there costs a hold or a warning, never a
+	password. A remote command's own -p is mssh's too: mssh reads its options among the words (`mssh web1 mkdir -p /srv/x` runs
+	with the password /srv/x).
 	'''
+	answer = 0
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
 		if role == ROLE_SEPARATOR:
 			break
 		text = token.text
-		if text[:1] == '-' and not (role == ROLE_VALUE and option.dest in PASSED_ON_DESTS):
-			named, attached = spec.lookup(text)
-			if named is None and not _EXPANDED.isdisjoint(text):
-				return True
-			if named is not None and named.dest in PASSWORD_DESTS:
-				if attached is None:
-					attached = words[index + 1].text if index + 1 < len(words) else None
-				if attached != '-':
-					return True
+		if not (role == ROLE_VALUE and option.dest in PASSED_ON_DESTS):
+			if text[:1] == '-':
+				named, attached = spec.lookup(text)
+				if named is None:
+					if not _EXPANDABLE.isdisjoint(token.raw) and not {'$', '"', '{'}.isdisjoint(_expansions(token.raw.partition('=')[0])):
+						return _MAY_GIVE
+				elif named.dest in PASSWORD_DESTS:
+					if attached is None:
+						# the next word that is no redirection of the shell's own: one that holds its target (2>/dev/null) is out, as in
+						# assign_roles; one that ends in its operator (>, >!: bash reads `>! x` as the file `!`, zsh as clobber) is read as typed
+						attached = next((later.text for later, (kind, _) in zip(words[index + 1:], roles[index + 1:])
+							if kind != ROLE_REDIRECTION or _redirection(later.raw) != 1), None)
+					if attached != '-':
+						answer = _SPELLS
+			elif '{' in token.raw and '-' in _expansions(token.raw):
+				return _MAY_GIVE
 		if option is not None and option.dest == 'config_file' and spec.holds_password_word((text if role == ROLE_VALUE else spec.lookup(text)[1]) or ''):
+			answer = _SPELLS
+	return answer
+
+def _hosts_uncertain(words, roles):
+	'''
+	Whether a word before an mssh's hosts word (roles: assign_roles') holds an expansion the shell may make several words of, or none:
+	a substitution or variable, a backtick, a glob, a brace group, not in quotes (_expansions; a "~", and any expansion in double
+	quotes, make one word). The roles read each such word as one, so which word is the hosts word is not known: `mssh -u $(echo -p)
+	hunter2 web1 uptime` gives mssh the password hunter2, and a line is read as having one word more or less than the shell makes of it.
+	A redirection's words are the shell's own, not mssh's, and make no word.
+	'''
+	for token, (role, _) in zip(words, roles):
+		if role == ROLE_HOSTS:
+			break
+		if role != ROLE_REDIRECTION and not _EXPANDABLE.isdisjoint(token.raw) and not {'$', '*', '{'}.isdisjoint(_expansions(token.raw)):
 			return True
 	return False
 
@@ -4083,11 +4185,18 @@ class Engine(object):
 	def _run_diagnostics(self, request, words, roles, checked, states, now, wanted, unavailable, typing, ends_line):
 		'''
 		The warnings about one mssh's words (diagnose; roles: assign_roles'): its hosts where checked (unknown, unreachable, ranges,
-		braces; the hosts to ask the prober about go into wanted; not where a mssh of the line gives a password), its options
-		(_option_diagnostics) and the words mssh reads as its own (_command_diagnostics, without the redirections, which the shell
-		takes out: assign_roles).
+		braces; the hosts to ask the prober about go into wanted; not where a mssh of the line gives a password, nor where a word
+		before its hosts word may be several words, _hosts_uncertain, nor where a word before it is one mssh stops at, marked "mssh
+		stops with an error": `--passwd hunter2 node1` is not a line mssh runs, and which word is its hosts word does not matter),
+		its options (_option_diagnostics) and the words mssh reads as its own (_command_diagnostics, without the redirections,
+		which the shell takes out: assign_roles).
 		'''
 		reach = (unavailable,) + self._line_settings(words, roles)
+		command = self._command_diagnostics([token for token, (role, _) in zip(words, roles) if role != ROLE_REDIRECTION], typing, ends_line)
+		hosts_at = next((token.start for token, (role, _) in zip(words, roles) if role == ROLE_HOSTS), None)
+		if checked and (_hosts_uncertain(words, roles) or any(item.kind == 'options' and hosts_at is not None and item.start < hosts_at
+				and '(mssh stops with an error)' in item.message for item in command)):
+			checked = False
 		found = []
 		options = []
 		after = False
@@ -4103,6 +4212,9 @@ class Engine(object):
 				# checks of an option given twice, of a group and of one with no effect, besides its mark
 				_, attached = self.spec.lookup(token.text)
 				value, value_done = attached, not typing(token)
+				if attached is not None and attached[:1].isspace() and '=' not in token.text.split(None, 1)[0]:
+					# '-u root' is -u=root to mssh (_value_in_one_word): its value without the whitespace in front ('-u= root' keeps it)
+					value = attached.lstrip()
 				# its value: the next word that is no redirection's (-t 2>/dev/null 5)
 				later = next((later for later in range(number + 1, len(words)) if roles[later][0] != ROLE_REDIRECTION), None)
 				if attached is None and later is not None and roles[later][0] == ROLE_VALUE:
@@ -4128,9 +4240,9 @@ class Engine(object):
 				continue
 			if role == ROLE_HOSTS:
 				if not checked or hosts_word_holds_options(token.text) or dash_after_whitespace(token.text):
-					# no host is looked up, queued or named where an mssh of the line gives a password (diagnose), and none where the word
-					# holds options (before the "--", _command_diagnostics marks it): no part of it is a host (mssh stops, also at
-					# whitespace in front of a lone "-" and more)
+					# no host is looked up, queued or named where an mssh of the line gives a password (diagnose) or the run's hosts word
+					# is not known (above), and none where the word holds options (before the "--", _command_diagnostics marks it): no
+					# part of it is a host (mssh stops, also at whitespace in front of a lone "-" and more)
 					continue
 				if not _shell_expands(token, request.shell):
 					found.extend(self._host_diagnostics(token, states, now, wanted, reach))
@@ -4138,7 +4250,7 @@ class Engine(object):
 				if split is not None:
 					found.append(split)
 		found.extend(self._option_diagnostics(options))
-		found.extend(self._command_diagnostics([token for token, (role, _) in zip(words, roles) if role != ROLE_REDIRECTION], typing, ends_line))
+		found.extend(command)
 		return found
 
 	def _host_diagnostics(self, token, states, now, wanted, reach):
