@@ -4362,9 +4362,10 @@ class Engine(object):
 		Returns (the marks, where each word starts that mssh stops at before its remote command): an unknown word, or a word in the value
 		place of an option that needs one, the marks that say "mssh stops with an error"; and a dash word that names no option and
 		holds a character the shell may expand (`--passwd~`, `--pass[`: _EXPANDED), which has no mark, as what it becomes is not
-		known: one of these may be a word mssh stops at, and the word after it a password. Not two options that conflict (-su -nsu),
-		and on Python 3.6 not an unknown word that is a command word there. The cursor in a word leaves it unmarked (below), not out of
-		this list.
+		known: one of these may be a word mssh stops at, and the word after it a password (of those, only a "~" is plain text, to the typed
+		guard in _run_diagnostics: the others are not read there at all). Not two options that conflict (-su -nsu), and on Python 3.6 not an
+		unknown word that is a command word there, the one with a "~" too (`--passwd~` as `--passwd`: the line runs). The cursor in a word
+		leaves it unmarked (below), not out of this list.
 
 		A word being typed is left alone, except the line's last word once it is an mssh option, or a
 		word mssh stops at that holds a "=" or whose name starts none of mssh's option names (ends_line;

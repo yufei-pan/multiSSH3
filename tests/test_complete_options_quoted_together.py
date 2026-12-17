@@ -34,11 +34,14 @@ mssh 6.71).
   told by their shape outside an option's value place (0.38, options_in_one_word with the option table: ONE_OPTION_LINES).
 - A password is told by how the words are spelled, in whatever role the engine gave them (0.38's second fix round, the design check
   dc673; _gives_password): a word that spells one of mssh's password options before the "--" (not as the value of -ea or -ia, or with
-  a lone "-" after it), one that ends the words, and an option-looking word that names no option and holds an expansion hold a
-  shell-history line back (HELD_BY_SPELLING, EXPANSION_HELD, ORDINARY_HELD; UNHELD holds the lines it leaves free); and a typed line
-  where an mssh gives one has no host looked up, queued for the
-  prober or named, whichever way the engine reads the redirections around it (GUARDED, REDIRECTIONS, GLUED, CUT_LINES), the option
-  warnings staying (UNGUARDED holds the lines it leaves checked).
+  a lone "-" after it), one that ends the words, and a dash word that names no option and is not plain before any "=", a word that
+  starts with "{" and holds a "-", and an -ea or -ia value holding a "{" (the fifth fix round: by spelling alone, with no reading of
+  what a shell makes of a word) hold a shell-history line back (HELD_BY_SPELLING, EXPANSION_HELD, ORDINARY_HELD; UNHELD holds the
+  lines it leaves free); and a typed line where an mssh gives one has no host looked up, queued for the prober or named, whichever
+  way the engine reads the redirections around it (GUARDED, REDIRECTIONS, GLUED, CUT_LINES), the option warnings staying (UNGUARDED
+  holds the lines it leaves checked). An mssh's hosts are looked up only where every character before its hosts word is plain text
+  (_PLAIN_LINE; the sets are checked in real shells by tests/test_complete_plain_words.py): UNCERTAIN, CUT_BEFORE_HOSTS and
+  PLAIN_CHARACTERS hold what loses the check, UNGUARDED and CUT_LINES what keeps it.
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
