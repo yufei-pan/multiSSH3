@@ -698,9 +698,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `mssh web1 $(echo -p) hunter2 uptime`) is not held back either, though TAB learns no password from it. Where a substitution
   moves the password to another word, TAB and mssh's own grey text offer `hunter2` back, as a host or a command:
   `mssh -$(echo p) hunter2 web1 uptime`, `mssh $(echo -p) hunter2 web1 uptime` and `mssh -p$(echo) hunter2 web1 uptime`. The
-  shell's own grey suggestion is held back from the first and the last since 6.73 (a dash word holding an expansion may be a
-  password option; `-p` is given `$(echo)` as its value), and still draws `mssh $(echo -p) hunter2 web1 uptime`, the word
-  that holds the option being no dash word. Open (question QC, proposed in 6.73's second fix round, waiting for chief): a
+  shell's own grey suggestion is held back from the first since 6.73 (a dash word holding an expansion may be a password
+  option) and from the last as before (`-p` is given `$(echo)` as its value), and still draws `mssh $(echo -p) hunter2 web1
+  uptime`, the word that holds the option being no dash word. Open (question QC, proposed in 6.73's second fix round, waiting for chief): a
   word that prints nothing moves what follows it, where the password option is not spelled on the line: `mssh -u $OPT
   hunter2 web1 uptime` with `OPT` empty gives mssh `-u hunter2`, and the warnings take `hunter2` for a host. They look it up
   and name it, as they do any host word of a line with no password option: a password option with a value before it

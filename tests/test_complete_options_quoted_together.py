@@ -1694,9 +1694,9 @@ HELD_BY_SPELLING = [
 	'mssh -p \\', 'mssh -u root -p \\', 'mssh --password \\', 'mssh -qp \\', 'mssh web1 uptime -p',
 	# mssh reads its options among the command's words (`mkdir -p /srv/x` runs with the password /srv/x)
 	'mssh web1 mkdir -p /srv/x']
-# an option-looking word that names no option and holds an expansion may be one (6.72 held `-$(echo p) hunter2`, and 0.38's first fix
-# round did not). The line's other words are learned as before, the password among them where the engine takes it for a host: that is C895's
-# (what a substitution prints is not known), not this hold's
+# an option-looking word that names no option and holds an expansion may be one (neither 6.72 nor 0.38's first fix round held
+# `-$(echo p) hunter2`, and the typed line queued hunter2 in the second). The line's other words are learned as before, the password
+# among them where the engine takes it for a host: that is C895's (what a substitution prints is not known), not this hold's
 EXPANSION_HELD = ['mssh -$(echo p) hunter2 web1 uptime', 'mssh --password$(echo) hunter2 web1 uptime', 'mssh --password$EMPTY hunter2 web1 uptime',
 	'mssh -{q,p} hunter2 web1 uptime', 'mssh web1 -$(echo p hunter2) uptime', 'mssh -`echo p` hunter2 web1 uptime']
 
