@@ -15,6 +15,13 @@ import mssh_complete as mc
 	('a"b c"d', [('ab cd', True, '')]),
 	('tail\\', [('tail', False, '')]),
 	('  ', []),
+	# a backslash with a line break after it, or at the line's end, is nothing: the shell takes it out (0.38's fix round; no empty word)
+	('a \\\n b', [('a', False, ''), ('b', False, '')]),
+	('a \\\n\\\n b', [('a', False, ''), ('b', False, '')]),
+	('a \\', [('a', False, '')]),
+	('a \\\n', [('a', False, '')]),
+	('a\\\nb', [('ab', False, '')]),
+	("a '' \\\n \"\" b", [('a', False, ''), ('', True, ''), ('', True, ''), ('b', False, '')]),
 ])
 def test_lex(line, expected):
 	assert [(token.text, token.quoted, token.open_quote) for token in mc.lex(line)] == expected

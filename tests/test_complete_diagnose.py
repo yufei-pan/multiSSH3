@@ -980,6 +980,28 @@ NSU = [('-nsu', 'options', '-nsu cannot be used with -su (mssh stops with an err
 	('mssh -u root node01 uptime # -u admin x', []),
 	('mssh -su node01 uptime # mssh -nsu node02', []),
 	("mssh -u root node01 'a # b' -u admin uptime", GIVEN_TWICE_U),
+	# ... the shell's comments only: a "#" starts one at a word's start (after whitespace, a separator or the line's start), and it ends at the
+	# line's end, where the next line is a command of its own (the hold reads a "#" anywhere: 0.38's first build cut every command at its first
+	# one outside a quote, so `web#1` and `a#b` ended the warnings, and a comment's line break did not end the comment)
+	('mssh -u root node01#a -u admin uptime ', GIVEN_TWICE_U),
+	('mssh -u root node01 "a"#b -u admin uptime ', GIVEN_TWICE_U),
+	('mssh -u root node01 $(x)#b -u admin uptime ', ADMIN_U + GIVEN_TWICE_U),
+	('mssh -u root node01 uptime # a\nmssh -u admin node02 -u x uptime ', GIVEN_TWICE_U),
+	('mssh node01 uptime;#c\nmssh -u root node02 -u admin df ', GIVEN_TWICE_U),
+	('mssh node01 uptime # c ; mssh -u root node02 -u admin df ', []),
+	('mssh node01 uptime #c $(mssh -u root -u admin node02) ', []),
+	('mssh -u root node01#a $(mssh -u root -u admin node02) ', GIVEN_TWICE_U),
+	# a substitution left open is the inner command's alone: the outer command stops where it opens (0.38's first build read its text as the
+	# outer command's words too: a false "quote the command" for each -u, and the -u given twice twice)
+	('mssh node01 $(mssh -u root -u admin node02 ', GIVEN_TWICE_U),
+	('mssh node01 `mssh -u root -u admin node02 ', GIVEN_TWICE_U),
+	('mssh node01 (mssh -u root -u admin node02 ', GIVEN_TWICE_U),
+	('mssh -u root $(mssh -u admin node02 ', []),
+	('mssh node01 $(mssh -p hunter2 node02 ', []),
+	('mssh -su node01 $(mssh -nsu node02 ', []),
+	# one option and its value in one word is the option still, given twice or not, besides its mark (0.38's first build left the word out)
+	("mssh '-u root' node01 -u admin uptime ", [("'-u root'", 'options', '-u given twice: mssh uses the last one'), ("'-u root'", 'options', mc.ONE_WORD_MARK)]),
+	("mssh '-t 5' node01 -t 6 uptime ", [("'-t 5'", 'options', '-t given twice: mssh uses the last one'), ("'-t 5'", 'options', mc.ONE_WORD_MARK)]),
 ], ids=repr)
 def test_the_warnings_read_the_typed_mssh_s_own_command(engine, line, expected):
 	assert warnings(engine, line, probe=False)[0] == expected
@@ -1141,6 +1163,13 @@ def test_after_an_ea_value_come_the_hosts_and_the_command(engine, line):
 	('mssh web1 uptime 2>/dev/null -la', '-la'),
 	# ... and after a substitution, one word of the command (0.38: 0.37 read up to it)
 	('mssh web1 ls $(date) -la', '-la'),
+	# a "#" inside a word starts no comment (the fix round: 0.38's first build cut the command at it, and marked nothing after)
+	('mssh web1 ls a#b -la', '-la'),
+	('mssh web1 ls "a"#b -la', '-la'),
+	('mssh web1 ls a#b 2>/dev/null -la', '-la'),
+	# ... and a redirection glued after text is the shell's (the word before it is a word of the command)
+	('mssh web1 ls>x -la', '-la'),
+	('mssh web1 ls 2>x -la', '-la'),
 ])
 def test_a_remote_command_word_mssh_does_not_know(engine, line, marked):
 	name = marked.partition('=')[0]

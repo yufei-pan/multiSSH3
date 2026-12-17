@@ -825,7 +825,8 @@ def test_tab_at_a_redirection_s_target_offers_no_host(tmp_path, shell):
 	# a redirection's target is the shell's word (0.38): the engine offers nothing there, no host and no password, and the shell its own
 	# file names; 0.37 read `2>` as -p's value and the word after it as the hosts, and offered zzrehost
 	history = ['1790000000\t/x/multiSSH3.py\t-su\tzzrehost\tuptime']
-	for number, typed in enumerate(('mssh -p 2> zzre', 'mssh -p 2>zzre', 'mssh web1 uptime > zzre')):
+	# (the fix round: also one glued after text, `-p> `, where the shell cuts the word at the operator: 0.38's first build offered the host)
+	for number, typed in enumerate(('mssh -p 2> zzre', 'mssh -p 2>zzre', 'mssh web1 uptime > zzre', 'mssh -p> zzre', 'mssh -p>zzre')):
 		where = tmp_path / str(number)
 		where.mkdir()
 		line, _ = review_line(where, shell, typed, files=['zzredirect.log'], history=history, read_remote=False)

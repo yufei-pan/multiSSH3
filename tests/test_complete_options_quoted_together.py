@@ -1386,7 +1386,13 @@ def test_the_rule_for_a_word_with_whitespace_in_front_is_one_constant(words, hyb
 # target as the next word; a quoted or escaped one is a word
 REDIRECTIONS = ['2>/dev/null', '2> /dev/null', '>/dev/null', '> /dev/null', '>>log', '>> log', '&>/dev/null', '&> /dev/null', '&>>log',
 	'&>> log', '2>&1', '>&2', '2>& 1', '<&0', '</dev/null', '< /dev/null', '<>f', '<> f', '>|f', '>| f', '>&-', '2<&-', '<<<x', '<<< x',
-	'<<EOF', '<< EOF', '<<-EOF', '<<- EOF', '10>f']
+	'<<EOF', '<< EOF', '<<-EOF', '<<- EOF', '10>f',
+	# (the fix round) zsh's clobber forms, which bash reads as >, the "!" or "|" taken for the operator's (the safe side: no password is shown),
+	# with the target glued or as the next word (0.38's first build read `>! x` as a redirection whose target was "!", and x as the password)
+	'>!x', '>! x', '>>!x', '>>! x', '>>|x', '>>| x', '&>!x', '&>! x', '&>|x', '&>| x', '>&!x', '>&! x',
+	# ... a {name} descriptor (bash 4.1, zsh), a word holding a whole redirection that ends in another operator, which takes the next word
+	# as its target, and a typed escaped dollar, a file name (0.38's first build took it for the history's stand-in for a substitution)
+	'{fd}>x', '{fd}> x', '{fd}>>x', '{fd}<&-', '{fd}>&1', '{fd}<> x', '2>&1> /dev/null', '2>&1>/dev/null', '2>&1>> log', '>\\$log', '2>\\$log', '<\\$x']
 # what the line goes on with after the secret: hosts and a command, with and without a space typed after it, and a pipe glued to it
 # (0.37 queued hunter2 there at once, where 0.36 waited for a space: the warnings' cut at the "|")
 ENDS = [' web1 uptime ', ' web1 uptime', '|cat', '|cat ']
@@ -1425,16 +1431,20 @@ def test_a_password_typed_after_a_redirection_is_never_looked_up_or_named(redire
 
 
 @pytest.mark.parametrize('before', ['mssh -p 2> ', 'mssh -p 2>/dev/nu', 'mssh -u 2> ', 'mssh web1 uptime > ', 'mssh web1 uptime 2>&',
-	'mssh -p >> ', 'mssh -p <<< ', 'mssh -t 5 &> '])
+	'mssh -p >> ', 'mssh -p <<< ', 'mssh -t 5 &> ',
+	# glued after text, a clobber form, a {name} descriptor, and a word ending in a second operator (the fix round: TAB offered hosts after
+	# `mssh -p> `, where the shell takes a file name)
+	'mssh -p> ', 'mssh -u>> ', 'mssh -p&> ', 'mssh -p>/dev/nu', 'mssh web1 uptime> ', 'mssh web1>ou', 'mssh -p >! ', 'mssh -p {fd}> ', 'mssh -p 2>&1> '])
 def test_tab_and_the_grey_text_offer_nothing_at_a_redirection_or_its_target(before):
 	# the shell's word, a local file's name: mssh offers no host, no password, no command there (0.37 offered hosts after `-p 2> `, and
 	# its grey text drew one)
 	history = ['mssh -p {} web1 uptime'.format(S), 'mssh -u root web2 df', 'mssh web1 uptime > out.txt']
 	assert mc.parse_context(before, '', SPEC) is None
 	assert tab_values(before, history) == []
-	assert grey(before, history) in ([], HOLD)
+	# (no history line starts with what is typed: not held either, mssh's own text is none)
+	assert grey(before, history) == []
 	# ... and past the target, the words keep their places: -p's password, then the hosts
-	if before.startswith('mssh -p 2> '):
+	if before in ('mssh -p 2> ', 'mssh -p> '):
 		assert tab_values(before + 'x ', history) == [] and mc.parse_context(before + 'x ', '', SPEC).option.long == '--password'
 		assert 'web1' in tab_values(before + 'x {} '.format(S), history)
 
@@ -1470,6 +1480,15 @@ REDIRECTED = [
 	# a process substitution is a word (the hold's "<$" for it too), whose place the next word does not take
 	('mssh -hf <(gen-hosts) uptime', [['option', 'value', 'hosts']], ['m:plain', 'o:--history_file']),
 	('mssh web1 diff <(ls a) >(cat)', [['hosts', 'command', 'command', 'command']], ['c:diff', 'h:web1', 'm:plain', 'p:diff', 't:web1']),
+	# a redirection glued after text: the text before it is a word of its own (the fix round; 0.38's first build read `web1>out` as a hosts
+	# word, and `uptime>out` as a word the shell takes: the line's command was not learned)
+	('mssh web1>out uptime', [['hosts', 'redirection', 'command']], ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 uptime>out', [['hosts', 'command', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -t 5 web1 cat>f 2>&1', [['option', 'value', 'hosts', 'command', 'redirection', 'redirection']],
+		['c:cat', 'h:web1', 'm:plain', 'o:--timeout', 'p:cat', 't:web1', 'v:timeout=5']),
+	('mssh web1 uptime 2>&1>/dev/null', [['hosts', 'command', 'redirection', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 uptime {fd}>x', [['hosts', 'command', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 uptime >! x', [['hosts', 'command', 'redirection', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 ]
 
 
@@ -1478,6 +1497,101 @@ def test_a_redirection_in_an_ordinary_line_moves_no_word_s_role(line, roles, fea
 	runs = mc.mssh_runs(line, mc.lex(line))
 	assert [[role for role, _ in mc.assign_roles(words, SPEC)] for words in runs] == roles
 	assert mc.read_history_line(line, mc.lex(line), SPEC) == (features, False)
+
+
+# A redirection glued after text (the fix round): bash and zsh end a word at an unquoted < or >, so what comes before it is a word and the
+# operator with its target a redirection: `mssh -p>/dev/null hunter2 web1 uptime` gives mssh `-p hunter2 web1 uptime`. 0.38's first build, 0.37
+# and 0.36 read the whole word as one (an unknown option "-p>/dev/null"), so the password was the hosts word: queued for the prober (DNS,
+# `ssh -G`, the host-state file) and named in "hunter2: unknown host". {o}: the option, {s}: its value
+GLUED = ['{o}>/dev/null {s}', '{o}> /dev/null {s}', '{o}>>log {s}', '{o}>> log {s}', '{o}&>x {s}', '{o}&> x {s}', '{o}<x {s}', '{o}< x {s}',
+	'{o}<<<x {s}', '{o}<> f {s}', '{o}>|f {s}', '{o}>&2 {s}', '{o}>& 2 {s}', '{o}<&0 {s}', '{o}>!x {s}', '{o}>>| x {s}', '{o}&>! x {s}',
+	# glued twice, to a quoted or expanded target, and the same redirection before the option
+	'{o}>a>b {s}', '{o}>a 2>b {s}', '{o}>"a b" {s}', "{o}>'a b' {s}", '{o}>$(mktemp) {s}', '{o}>$HOME/x {s}', '2>/dev/null {o} {s}']
+
+
+@pytest.mark.parametrize('form', GLUED, ids=repr)
+def test_a_password_typed_after_a_redirection_glued_to_text_is_never_looked_up_or_named(form):
+	learned = {name: mc.HostState('invalid', NOW) for name in (S, 'root', 'web1', 'cat')}
+	for option, secret in (('-p', S), ('-u', 'root')):
+		for end in ENDS:
+			line = 'mssh ' + form.format(o=option, s=secret) + end
+			queued = diagnosed(line, {})[0]
+			messages = diagnosed(line, learned)[1]
+			assert secret not in queued and not [text for text in messages if secret in text], (line, queued, messages)
+			if 'web1' in end:
+				assert queued == ['web1'] and messages == ['web1: unknown host'], (line, queued, messages)
+
+
+# the hosts of the line are the words the shell leaves, wherever a redirection stands (0.38's first build looked up `web1>out` as a host name,
+# and read the secret in a later mssh and in an inner one as the hosts too: every mssh of the line is read since 0.38)
+CUT_LINES = [
+	('mssh web1>out uptime ', ['web1']), ('mssh -u root web1>out uptime ', ['web1']), ('mssh web1 uptime>out ', ['web1']),
+	('mssh>out web1 uptime ', ['web1']), ('mssh>out -p hunter2 web1 uptime ', ['web1']), ('mssh -p hunter2 web1>out uptime ', ['web1']),
+	('mssh 2>/dev/null -p hunter2 web1 uptime ', ['web1']), ('mssh -p hunter2 web1 2>/dev/null uptime ', ['web1']),
+	('mssh -p hunter2 web1 {fd}>x uptime ', ['web1']), ('mssh -p hunter2 web1 >! x uptime ', ['web1']),
+	('mssh -p {fd}>&1 hunter2 web1 uptime ', ['web1']), ('mssh -p {fd}>x hunter2 web1 uptime ', ['web1']),
+	('mssh web1 uptime && mssh -p {fd}>&1 hunter2 web2 ', ['web1', 'web2']), ('mssh web1 uptime && mssh -p>/dev/null hunter2 web2 ', ['web1', 'web2']),
+	('mssh web1 uptime && mssh -u>x root web2 df ', ['web1', 'web2']), ('echo $(mssh -p>/dev/null hunter2 web2 uptime) ', ['web2']),
+	('mssh -p 2>&1> /dev/null hunter2 web1 uptime ', ['web1']), ('mssh -p 2>/dev/null >\\$log hunter2 web1 uptime ', ['web1']),
+	# a backslash and a line break is nothing to the shell: the password is the next word (0.38's first build read the pair as an empty word)
+	('mssh -p \\\n  hunter2 web1 uptime ', ['web1']), ('mssh -p 2>/dev/null \\\n  hunter2 web1 uptime ', ['web1']),
+	('mssh -p \\\n 2>/dev/null hunter2 web1 uptime ', ['web1']), ('mssh web1 \\\n  uptime \\\n', ['web1']),
+	# the text of a substitution left open is the inner command's, not the outer mssh's words
+	('mssh -p $(echo hunter2 ', []), ('mssh -p `echo hunter2 ', []), ('mssh -p (echo hunter2 ', []), ('mssh web1 uptime $(echo hunter2 ', ['web1']),
+]
+
+
+@pytest.mark.parametrize('line, hosts', CUT_LINES, ids=[line for line, _ in CUT_LINES])
+def test_the_hosts_of_a_line_are_the_words_the_shell_leaves(line, hosts):
+	assert diagnosed(line, {})[0] == hosts
+
+
+# the shell's history: a password after such a redirection is held back (the grey text of the shell's own history draws nothing of the line) and
+# learned by no feature; a line with no password stays free
+CUT_HISTORY = ['mssh>out -p hunter2 web1 uptime', 'mssh -p>/dev/null hunter2 web1 uptime', 'mssh -u>x root -p hunter2 web1 uptime',
+	'mssh -p&>x hunter2 web1 uptime', 'mssh -p >! x hunter2 web1 uptime', 'mssh -p {fd}>x hunter2 web1 uptime', 'mssh -p 2>&1> /dev/null hunter2 web1 uptime',
+	'mssh -p 2>/dev/null >\\$log hunter2 web1 uptime', 'mssh web1 uptime && mssh -p>/dev/null hunter2 web2 df', 'mssh -p>/dev/null hunter2 web1 uptime | tee x']
+
+
+@pytest.mark.parametrize('line', CUT_HISTORY, ids=repr)
+def test_a_password_after_a_redirection_the_shell_cuts_is_held_back_and_learned_by_no_feature(line):
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is True and not [text for text in features if S in text], (features, held)
+	for cut in range(len('mssh') + 1, len(line)):
+		assert grey(line[:cut], [line]) == HOLD, line[:cut]
+	for before in ('mssh ', 'mssh -p ', 'mssh -u ', 'mssh web1 '):
+		assert not [text for text in tab_values(before, [line]) if S in text], before
+
+
+@pytest.mark.parametrize('line', ['mssh web1>out uptime', 'mssh>out web1 uptime', 'mssh web1 uptime>out', 'mssh -t 5 web1 cat>f 2>&1'], ids=repr)
+def test_an_ordinary_line_with_a_redirection_glued_after_text_is_not_held_back(line):
+	assert mc.read_history_line(line, mc.lex(line), SPEC)[1] is False
+	assert grey(line[:-1], [line]) != HOLD
+
+
+# where the shell cuts a word: (the word as typed, its pieces); a quote or a backslash hides an operator, a file descriptor is the operator's
+CUTS = [
+	('-p>/dev/null', ['-p', '>/dev/null']), ('web1>out', ['web1', '>out']), ('-p>', ['-p', '>']), ('--json>out', ['--json', '>out']), ('mssh>out', ['mssh', '>out']),
+	('a<b>c', ['a', '<b', '>c']), ('a&>x', ['a', '&>x']), ('a>&2', ['a', '>&2']), ('a>>x', ['a', '>>x']), ('a<<<x', ['a', '<<<x']), ('a<&0', ['a', '<&0']),
+	('2>&1>', ['2>&1', '>']), ('2>&1>x', ['2>&1', '>x']), ('>a>b', ['>a', '>b']), ('>>a>b', ['>>a', '>b']), ('2>&1>>x', ['2>&1', '>>x']),
+	('a>!x', ['a', '>!x']), ('a>>|x', ['a', '>>|x']), ('a&>!x', ['a', '&>!x']), ('a>&!x', ['a', '>&!x']), ('a2>x', ['a2', '>x']), ('x{fd}>y', ['x{fd}', '>y']),
+	('"a b">c', ['"a b"', '>c']), ("a'>'>b", ["a'>'", '>b']), ('a\\>b>c', ['a\\>b', '>c']), ('$HOME>x', ['$HOME', '>x']),
+	# whole: a file descriptor or a {name} before the operator, an operator at the start, a quoted or escaped one, a comment, a process substitution
+	('2>x', ['2>x']), ('{fd}>x', ['{fd}>x']), ('{fd}>>x', ['{fd}>>x']), ('{fd}<&-', ['{fd}<&-']), ('2>&1', ['2>&1']), ('>&-', ['>&-']), ('>!x', ['>!x']),
+	('>', ['>']), ('&>x', ['&>x']), ('<<<x', ['<<<x']), ('<<-EOF', ['<<-EOF']), ('<>f', ['<>f']), ('>|f', ['>|f']), ("'a>b'", ["'a>b'"]),
+	('"a>b"', ['"a>b"']), ('a\\>b', ['a\\>b']), ('$\'a>b\'', ['$\'a>b\'']), ('#a>b', ['#a>b']), ('<(cat)', ['<(cat)']), ('web1', ['web1']), ('a&b', ['a&b']),
+	('{a,b}>x', ['{a,b}', '>x']), ('{}>x', ['{}', '>x']),
+]
+
+
+@pytest.mark.parametrize('raw, pieces', CUTS, ids=[raw for raw, _ in CUTS])
+def test_the_shell_cuts_a_word_at_an_unquoted_redirection(raw, pieces):
+	assert ''.join(pieces) == raw
+	words = mc._split_redirections(mc.lex('x ' + raw))[1:]
+	assert [word.raw for word in words] == pieces
+	# each piece is the word lex gives for its text, and starts in the line where its text does
+	assert [(word.text, word.quoted, word.start) for word in words] == [(mc.lex(piece)[0].text, mc.lex(piece)[0].quoted, 2 + len(''.join(pieces[:number])))
+		for number, piece in enumerate(pieces)]
 
 
 # One option still wanting a value and more in one word, told by its shape (0.38, chief's decision C893 (A)): a shell-history line

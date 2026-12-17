@@ -122,6 +122,15 @@ def test_a_command_after_double_dash_and_hosts_starts_at_its_first_word():
 	('mssh h -- l', ' -la', ['l'], 0),
 	# (a quoted word without whitespace is one of them: mssh h 'uptime' -- l runs "uptime l")
 	("mssh h 'uptime' -- l", '', ['uptime', 'l'], 1),
+	# a redirection and its target are the shell's, taken out between the words: the remote command's completion gets `systemctl res`, as
+	# typed with none (the fix round: 0.38's first build gave `res` alone, a command name to complete)
+	('mssh h systemctl 2>/dev/null res', '', ['systemctl', 'res'], 1),
+	('mssh h systemctl 2> /dev/null res', '', ['systemctl', 'res'], 1),
+	('mssh h systemctl >out res', '', ['systemctl', 'res'], 1),
+	('mssh h systemctl>out res', '', ['systemctl', 'res'], 1),
+	('mssh h 2>/dev/null systemctl res', '', ['systemctl', 'res'], 1),
+	('mssh h systemctl res', ' 2>/dev/null', ['systemctl', 'res'], 1),
+	('mssh h 2>/dev/null sys', '', ['sys'], 0),
 ])
 def test_double_dash_between_command_words_does_not_split_the_command(before, after, words, index):
 	context = mc.parse_context(before, after, SPEC)
@@ -485,6 +494,16 @@ def test_unquoted_command_words_are_one_command():
 	context = mc.parse_context('mssh grp systemctl rest', ' x', SPEC)
 	assert (context.command_words, context.command_word_index, context.command_prefix) == (['systemctl', 'rest'], 1, '')
 	assert not any(feature.startswith('c:') for feature in context.features)
+
+
+@pytest.mark.parametrize('plain, redirected', [("mssh h 'ls", "mssh h 2>/dev/null 'ls"), ('mssh h "ls -l', 'mssh h >out "ls -l'),
+	("mssh h 'ls", "mssh h>out 'ls")])
+def test_a_redirection_before_a_quoted_command_leaves_it_as_whole_as_without_one(plain, redirected):
+	# (the quoted word is the whole command, not an argument joined with command words before it: a redirection is no command word)
+	first, second = mc.parse_context(plain, '', SPEC), mc.parse_context(redirected, '', SPEC)
+	assert (second.whole, second.command_words, second.command_word_index, second.command_prefix) == (
+		first.whole, first.command_words, first.command_word_index, first.command_prefix)
+	assert second.hosts == 'h'
 
 
 def test_path_modes_make_path_features():
