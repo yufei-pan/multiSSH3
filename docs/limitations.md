@@ -654,7 +654,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   those: `-$(echo p)`, `-"$X"`, `--password$EMPTY`, `-{q,p}`, `-{'q..p'}`, zsh's `-{pq}`, `--passwd~`, `-l*`: a word the shell may
   change into another word, or into an option from a file named like one, which is read by its spelling and never by what any
   shell makes of it, as bash and zsh differ on a quoted `..` and on `-{pq}` under `braceccl`); where a word starts with `{` and
-  holds a `-` (`mssh {-p,hunter2} web1 uptime`, which the shell makes `-p hunter2`); and where the value of `-ea` or `-ia` holds a
+  holds a `-` (`mssh {-p,hunter2} web1 uptime`, which the shell makes `-p hunter2`, and `{fd}<&-`, a redirection that closes a
+  descriptor, which the clause does not tell apart: `mssh web1 -p {fd}<&- hunter2 uptime`, held anyway, teaches TAB nothing
+  now, where 382ecda learned the words before the redirection); and where the value of `-ea` or `-ia` holds a
   `{` (`mssh -ea -{q,p} hunter2 web1 uptime` is `-ea -q -p hunter2`; a quoted one is held too, `-ea '-o {a,b}'`). An mssh held for
   one of these teaches TAB nothing (another mssh of the line is read on its own words). That holds back ordinary lines that 6.72
   drew: `mssh web1 uptime > -p`; `mssh -u root web1 uptime -p`, which mssh refuses (`-p`, its own password option, wants a value);
@@ -858,7 +860,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   A first line that ends in a password option, with or without a backslash (`mssh -p \`, then `  hunter2 web1 uptime` on the next
   line, as ble.sh keeps an entry typed), is held back from the shell's grey suggestion: a password option that ends the words
   gives a password (6.72 held `mssh -p \`, not `mssh -p` with no backslash, the first fix round's build held neither, and the
-  second's and this one hold both: Open, question H, in the entry above on ordinary lines held back). zsh 5.9's `fc -ln` lists the
+  second's and this one hold both: Open, 6.73's question H, in the entry above on ordinary lines held back). zsh 5.9's `fc -ln` lists the
   break as a backslash and an `n`, bash 5.2 as a real line break (with a tab before an entry's
   first line only). 6.69, 6.71 and 6.72 the same (27 of 27 such entries of the design check's corpus).
 - Why: the glue sends the shell's history line by line, so reading entries whole is a change of the glue's protocol in
@@ -867,7 +869,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   it (zsh and fish stay as they are), or a change of the glue's protocol in three shells.
 - Approved: chief's decision C892, 2026-12-16, option (A): one clause in the entry on the shell's own grey suggestion. Undo:
   "have the engine join a bash history entry's later lines onto its first line". Chief's decision, not the user's words: the
-  user may reverse it. The words marked Open (question H: a password option that ends the line, held since 6.73's second fix round)
+  user may reverse it. The words marked Open (6.73's question H: a password option that ends the line, held since 6.73's second fix round)
   are not approved: they wait for chief's answer.
 - Noted: 2026-12-15, found by 6.71's second re-review, in the entry "A shell-history line the engine cannot close is judged
   as one command", which 6.72 split: this entry is its multi-line case, deferred to 6.72, then a known limitation (6.72 does
