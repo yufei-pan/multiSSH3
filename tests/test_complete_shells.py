@@ -821,6 +821,18 @@ def bash_version():
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
+def test_tab_at_a_redirection_s_target_offers_no_host(tmp_path, shell):
+	# a redirection's target is the shell's word (0.38): the engine offers nothing there, no host and no password, and the shell its own
+	# file names; 0.37 read `2>` as -p's value and the word after it as the hosts, and offered zzrehost
+	history = ['1790000000\t/x/multiSSH3.py\t-su\tzzrehost\tuptime']
+	for number, typed in enumerate(('mssh -p 2> zzre', 'mssh -p 2>zzre', 'mssh web1 uptime > zzre')):
+		where = tmp_path / str(number)
+		where.mkdir()
+		line, _ = review_line(where, shell, typed, files=['zzredirect.log'], history=history, read_remote=False)
+		assert 'zzrehost' not in line and line.startswith(typed.replace('zzre', 'zzredirect.log')), (typed, line)
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
 def test_a_local_file_name_holding_whitespace_is_not_offered_for_a_remote_command(tmp_path, shell):
 	# mssh runs each command word as a command of its own when one holds whitespace: zzmy\ file ran `zzmy file` alone
 	line = remote_names_line(tmp_path, 'space', shell, 'mssh h cat zzm')
