@@ -30,6 +30,8 @@ mssh 6.71).
 
 - A redirection takes no role (0.38): assign_roles gives a redirection word and, where it ends in its operator, its target the role
   ROLE_REDIRECTION, so a password typed after one stays the password option's value (REDIRECTIONS and the rows after them).
+- One option still wanting a value and more in one word ('-ww 80', '-t 5', '-u - hunter2'), and mssh's options and a lone "-", are
+  told by their shape outside an option's value place (0.38, options_in_one_word with the option table: ONE_OPTION_LINES).
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
@@ -199,8 +201,6 @@ WARNINGS = [
 	("mssh node01 df -h ", [('-h', 'command', "-h is mssh's --help here" + QUOTE)]),
 	("mssh -t 5 -t 6 node01 uptime ", [('-t', 'options', '-t given twice: mssh uses the last one')]),
 	("mssh --config_file=a.json --config_file=b.json node01 uptime ", [('--config_file=a.json', 'options', '--config_file given twice: mssh uses the last one')]),
-	("mssh '-t 5' node01 uptime ", []),
-	("mssh '-u root' node01 uptime ", []),
 	("mssh -x -a node01 uptime ", [('-a', 'options', '-a cannot be used with -x' + STOPS)]),
 	("mssh node01 ls '--file x' ", []),
 	# a negative number: mssh runs '-m -2' as -m=-2, and the shape takes it all the same (its mark claims no stop); 0.35 read it
@@ -211,6 +211,23 @@ WARNINGS = [
 	("mssh node01 tar '--file x.tar -C /tmp' ", [("'--file x.tar -C /tmp'", 'command', ONE + QUOTE)]),
 	("mssh node01 ps '-u root -o pid' ", [("'-u root -o pid'", 'command', ONE + QUOTE)]),
 	("mssh node01 rsync '--partial --progress' a b ", [("'--partial --progress'", 'command', ONE + QUOTE)]),
+	# one option still wanting a value and more in one word, outside an option's value place: told by its shape too, the same mark
+	# (0.38; mssh runs '-ww 80' as -ww=80, '-t 5' as -t=5 and ls '-dt 5' as its own -dt=5, and stops at ls '-dt root' and '-u - hunter2';
+	# 0.37 read them by their letters: '-ww 80' was marked as a stop, '-t 5', '-u root' and ls '-dt 5' were not marked)
+	("mssh '-t 5' node01 uptime ", [("'-t 5'", 'options', ONE)]),
+	("mssh '-u root' node01 uptime ", [("'-u root'", 'options', ONE)]),
+	("mssh '-ww 80' node01 uptime ", [("'-ww 80'", 'options', ONE)]),
+	("mssh '-u - hunter2' node01 uptime ", [("'-u - hunter2'", 'options', ONE)]),
+	("mssh '-qu root' node01 uptime ", [("'-qu root'", 'options', ONE)]),
+	("mssh node01 ls '-dt 5' ", [("'-dt 5'", 'command', ONE + QUOTE)]),
+	("mssh node01 ls '-dt root' ", [("'-dt root'", 'command', ONE + QUOTE)]),
+	# ... but in an option's value place, where mssh takes the word whole as that value (a password's, an option's that wants one)
+	("mssh -p '-dt 5' node01 uptime ", []),
+	("mssh -u '- hunter2' node01 uptime ", []),
+	("mssh -k '/my keys/id' node01 uptime ", []),
+	("mssh -t '-u root' node01 uptime ", [("'-u root'", 'options', '-t needs a value' + STOPS)]),
+	# ... and after the "--", the remote command's word
+	("mssh node01 -- ls '-dt 5' ", []),
 	# a tab ends a name as a space does: a word mssh stops at holding a tab is named up to it (0.34 named '--pass<TAB>SECRET' whole),
 	# and stops mssh on every Python
 	("mssh node01 ls '--pass\thunter2' ", [("'--pass\thunter2'", 'command', '--pass is not an mssh option' + STOPS + QUOTE)]),
@@ -1009,11 +1026,6 @@ WORDS = sorted({lead + sep.join([first] + later) for first, later, lead, sep in 
 	if (lead + sep.join([first] + later)).split() != [lead + sep.join([first] + later)]})
 
 
-def _later_dash_parts(word):
-	'''Whether a word with no whitespace in front has a later part that starts with "-" and holds more than it ('-u -' has none).'''
-	return any(mc._dash_led(part) for part in word.split()[1:])
-
-
 # the words mssh stops at, written out: the property below takes the set of stops from mssh's own reader, so a reader that stopped
 # fewer words would only shrink what it checks. Each stops mssh's parse here (_mssh_stops: the reader and _parse_command_line); most
 # are also rows of tests/test_cli_options_quoted_together.py, which runs the real program
@@ -1037,16 +1049,22 @@ def test_the_words_mssh_stops_at_are_written_out():
 
 def test_every_word_mssh_stops_at_reads_as_a_stop_by_its_shape():
 	# the one-way property (dc671; 0.35 had a copy of mssh's reader in the engine and tested the two for the same stops): every word
-	# holding whitespace that mssh's reader stops at is taken by the engine's shape test, or by the engine's own reading of a word as a
-	# stop (a flag and more, '-q x'; short flags up to a letter that names no option, '-x y'), but for a word whose only later dash part
-	# is a lone "-" ('-u -': options quoted together to mssh, its first part -u being the option; the shape test sees no dash part of
-	# two characters in the rest, as no option is a lone "-"); the words of MSSH_STOPS are checked with the generated ones
+	# holding whitespace that mssh's reader stops at is taken by the engine's shape test (outside an option's value place, with the
+	# option table: one option still wanting a value and more, and mssh's options and a lone "-", '-u -', '-u - hunter2', '--json -',
+	# since 0.38: 0.37 left out every word whose only later dash part is a lone "-"), or by the engine's own reading of a word as a stop
+	# (a flag and more, '-q x'; short flags up to a letter that names no option, '-x y'); the words of MSSH_STOPS are checked with the
+	# generated ones
 	actions = multiSSH3.get_parser()._option_string_actions
 	assert len(WORDS) > 5000
-	missed = [word for word in WORDS + MSSH_STOPS if multiSSH3._read_word(word, actions)[0] == 'stops' and not mc.options_in_one_word(word)
-		and not mc.dash_after_whitespace(word) and mc.read_option_word(word, SPEC)[0] not in ('error', 'unknown')
-		and not ('-' in word.split()[1:] and not _later_dash_parts(word))]
+	missed = [word for word in WORDS + MSSH_STOPS if multiSSH3._read_word(word, actions)[0] == 'stops' and not mc.options_in_one_word(word, SPEC)
+		and not mc.dash_after_whitespace(word) and mc.read_option_word(word, SPEC)[0] not in ('error', 'unknown')]
 	assert missed == []
+	# ... the option table's part only where it is given (the callers give none in an option's value place, where mssh takes the word
+	# as that option's value: -p '-dt 5' is a password), and a "--" name's only with a lone "-" ('--timeout 5' among the command's
+	# words runs as typed)
+	assert mc.options_in_one_word('-u - hunter2', SPEC) and not mc.options_in_one_word('-u - hunter2')
+	assert mc.options_in_one_word('-dt 5', SPEC) and not mc.options_in_one_word('-dt 5')
+	assert mc.options_in_one_word('--json -', SPEC) and not mc.options_in_one_word('--timeout 5', SPEC)
 	# and the one shape test both copy, whitespace in front of a "-", is the same word for word (mssh's _dash_after_whitespace and the
 	# engine's dash_after_whitespace: the engine copies it for import cost, as docs/limitations.md says of importing mssh into the
 	# warnings)
@@ -1096,8 +1114,8 @@ def _quote(word):
 
 def test_every_line_mssh_stops_at_for_a_word_with_whitespace_is_held_back():
 	# a shell-history line holding a word holding whitespace that mssh stops at, wherever it stands, is held back from the grey text
-	# (refused_line, or the password it gives), but for a word the engine marks as a stop by its own reading ('-q x') and one whose
-	# only later dash part is a lone "-". Not counted: argparse's own stops ("argument -u/--username: ..."), at an option word in
+	# (refused_line, or the password it gives), but for a word the engine marks as a stop by its own reading ('-q x'; 0.37 also left out
+	# every word whose only later dash part is a lone "-", '-u - hunter2'). Not counted: argparse's own stops ("argument -u/--username: ..."), at an option word in
 	# another option's value place (-u '--config_file=<TAB>x', marked "-u needs a value"), with or without whitespace in the word,
 	# or at an option's value its type refuses, also one mssh reads as NAME=VALUE among the command's words (ls '-dt root'), which
 	# the engine's reading takes for a command word (no password can be in it but by a password option's spelling, which holds the
@@ -1113,7 +1131,7 @@ def test_every_line_mssh_stops_at_for_a_word_with_whitespace_is_held_back():
 		line = 'mssh ' + ' '.join(_quote(part) for part in argv)
 		if engine._shell_history_held_back(mc.Request('zsh', 'mssh ', '', '', history=[line])):
 			continue
-		if mc.read_option_word(word, SPEC)[0] in ('error', 'unknown') or ('-' in word.split()[1:] and not _later_dash_parts(word)):
+		if mc.read_option_word(word, SPEC)[0] in ('error', 'unknown'):
 			continue
 		missed.append(argv)
 	# checked: about 32,000 lines mssh stops at (measured on 3.14: about 5,600 words in 9 places, 6 s); a floor of 20,000 keeps a reader that
@@ -1289,10 +1307,10 @@ def test_which_shell_history_lines_are_refused():
 	assert all(refused(line) for line in SHELL_HISTORY[:3] + SHELL_HISTORY[4:])
 	assert all(refused(line) for line in SHELL_HISTORY_MORE if 'web15' not in line)
 	# not refused: an ordinary line, -ea's and -ia's value (ssh's and ipmitool's), a password's own value (never learned, and held
-	# back as a password), the other words after "--" (the command's), -X's value, a lone "-", one option and its value in one word
+	# back as a password), the other words after "--" (the command's), -X's value, a lone "-", one option and its value in one word as an option's value or after the "--"
 	for line in ("-u dave -p hunter2 web4 uptime", "-ea '-i key -p 2222' web1 uptime", "-ea=' -o A=b' web1 uptime",
 			"-ia '-I lanplus -P x' bmc1 power status", "-p '-u hunter2 -q' web1 uptime", "-p ' -x' web1 uptime",
-			"web1 -- '-u root -p hunter2'", "web1 -- ' -la'", "-X 'web3 web4' web1 uptime", "web1 cat -", "'-u root' web1 uptime", "-qu root web1 uptime", "web1 ls ' - '",
+			"web1 -- '-u root -p hunter2'", "web1 -- ' -la'", "-X 'web3 web4' web1 uptime", "web1 cat -", "-p '-u root' web1 uptime", "web1 -- ls '-dt 5'", "-qu root web1 uptime", "web1 ls ' - '",
 			"web1 ls ' -'", "web1 -- ls ' - '", "web1 'ls -la /tmp'"):
 		assert not refused(line), line
 	# refused: a command word with whitespace in front of a "-", one part (mssh runs it: the shape cannot tell), more parts, a hosts
@@ -1302,7 +1320,9 @@ def test_which_shell_history_lines_are_refused():
 			"'-m -2' web1 uptime", "-- ' -pv' uptime", "'- -p hunter2' web1 uptime", "'-l my x' web1 uptime", "-k '-l my x' web1 uptime",
 			"web1 -- ls ' -u root -p hunter2'", "web1 ls ' - -p hunter2'", "-qu root 'web1 -x' uptime",
 			# a lone "-" first with more parts, whatever they are, also as the hosts and after the "--"
-			"web1 ls ' - x'", "' - x' web1 uptime", "web1 -- ls ' - x'", "-- ' - x' uptime", "-k ' - x' web1 uptime"):
+			"web1 ls ' - x'", "' - x' web1 uptime", "web1 -- ls ' - x'", "-- ' - x' uptime", "-k ' - x' web1 uptime",
+			# one option still wanting a value and more in one word, outside an option's value place (0.38; 0.37 learned '-u root' as -u's value)
+			"'-u root' web1 uptime", "'-t 5' web1 uptime", "'-u - hunter2' web1 uptime", "'-u -' web1 uptime", "web1 ls '-dt 5'", "-u root '-qu x' web1 uptime"):
 		assert refused(line), line
 
 
@@ -1458,3 +1478,33 @@ def test_a_redirection_in_an_ordinary_line_moves_no_word_s_role(line, roles, fea
 	runs = mc.mssh_runs(line, mc.lex(line))
 	assert [[role for role, _ in mc.assign_roles(words, SPEC)] for words in runs] == roles
 	assert mc.read_history_line(line, mc.lex(line), SPEC) == (features, False)
+
+
+# One option still wanting a value and more in one word, told by its shape (0.38, chief's decision C893 (A)): a shell-history line
+# holding one outside an option's value place is held back from the grey text and teaches TAB nothing, as one of options quoted
+# together does. 0.37 read such a word by its letters: it learned '-u root' as -u's value ' root', '-t 5' as ' 5', and '-u - hunter2'
+# as ' - hunter2', which TAB offered after `mssh -u `; mssh runs some of them (-ww=80, -t=5) and stops at others ('-u - hunter2')
+ONE_OPTION_LINES = ["mssh '-ww 80' web31 uptime", "mssh '-t 5' web32 uptime", "mssh '-u root' web33 uptime", "mssh '-u - hunter2' web34 uptime",
+	"mssh web35 ls '-dt 5'", "mssh '-qu root' web36 uptime", "mssh '-u -' web37 uptime", "mssh web38 ls '--json -'"]
+# ... and in an option's value place the word is that value, learned as before (a password's never)
+VALUE_PLACE_LINES = [("mssh -k '/my keys/id' web41 uptime", 'v:identity_file=/my keys/id', False), ("mssh -u 'john smith' web42 uptime", 'v:username=john smith', False),
+	("mssh -ea '-p 2222' web43 uptime", 'v:extraargs=-p 2222', False), ("mssh -p '-dt 5' web44 uptime", 'h:web44', True), ("mssh web45 -- ls '-dt 5'", 'c:ls', False)]
+
+
+@pytest.mark.parametrize('line', ONE_OPTION_LINES, ids=repr)
+def test_a_line_holding_one_option_and_its_value_in_one_word_is_held_back_and_teaches_tab_nothing(line):
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == ([], True)
+	history = [line] * 3
+	for before in ('mssh ', 'mssh -u ', 'mssh -t ', 'mssh -ww ', 'mssh web3'):
+		offered = tab_values(before, history)
+		assert not [text for text in offered if S in text or text.startswith('web3') or text.strip('\\ ') in ('root', '5', '80', '-')], (before, offered)
+	for cut in range(len('mssh '), len(line)):
+		assert grey(line[:cut], history) == HOLD, line[:cut]
+
+
+@pytest.mark.parametrize('line, feature, password', VALUE_PLACE_LINES, ids=[line for line, _, _ in VALUE_PLACE_LINES])
+def test_one_option_and_its_value_in_one_word_as_an_option_s_value_is_that_value(line, feature, password):
+	# (held back only where it gives a password: -p '-dt 5' is the password '-dt 5')
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert feature in features and held is password, (features, held)
+	assert not [text for text in features if '-dt' in text and 'web44' in line]

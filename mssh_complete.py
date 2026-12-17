@@ -441,19 +441,32 @@ def _dash_led(part):
 	'''Whether a word or part starts with "-" and holds more (no lone "-", which no option can be).'''
 	return len(part) > 1 and part[0] == '-'
 
-def options_in_one_word(text):
+def options_in_one_word(text, spec=None):
 	'''
 	Whether a word holding whitespace reads, by its shape alone, as mssh's options and more in one word: after any whitespace in
 	front it starts with "-", holds more parts, and has whitespace in front or a later part that starts with "-" ('-u root -p
 	hunter2', ' -p hunter2', '-q=x -p x', '-uroot -phunter2'; also with whitespace in front a lone "-" first and more parts,
-	' - -p hunter2', ' - x'). No option is looked up and nothing inside is read: mssh stops at
-	most of these (options quoted together, whitespace in front) and runs others ('-m -2' is -m=-2, '--partial --progress' a
-	command word), so the engine learns from none, and its mark names nothing and claims no stop. Every word with whitespace
-	that mssh stops at as options quoted together or for whitespace in front is one, but for a lone "-" as its only later dash
-	part ('-u -'): a test holds the two to that.
+	' - -p hunter2', ' - x'); and, with spec, where the word stands in no option's value place (its callers pass none there, where
+	mssh takes the word whole as that option's value), one whose first part is one-dash options of mssh's still wanting a value,
+	then more ('-ww 80', '-t 5', '-u root', '-qu root', '-u - hunter2'), or whose first part is mssh's options (or a "--" name cut
+	short to one option's) and a later part a lone "-" ('-u -', '-q -', '--json -', '--user -': since 0.38). Nothing past the first
+	part is read, and no value is read out of the word: mssh
+	stops at most of these (options quoted together, whitespace in front) and runs others ('-m -2' is -m=-2, '-ww 80' -ww=80: its
+	_value_in_one_word, which the engine does not copy; '--partial --progress' a command word), so the engine learns from none, and
+	its mark names nothing and claims no stop. Every word with whitespace that mssh stops at as options quoted together or for
+	whitespace in front is one (with spec): a test holds the two to that.
 	'''
 	parts = text.split()
-	return len(parts) > 1 and (dash_after_whitespace(text) or (_dash_led(parts[0]) and any(_dash_led(part) for part in parts[1:])))
+	if len(parts) > 1 and (dash_after_whitespace(text) or (_dash_led(parts[0]) and any(_dash_led(part) for part in parts[1:]))):
+		return True
+	if spec is None or len(parts) < 2 or not _dash_led(parts[0]):
+		return False
+	verdict, readings = read_option_word(parts[0], spec)
+	if '-' in parts[1:]:
+		# options quoted together to mssh, as a "--" name cut short to one option's is ('--user -')
+		return verdict == 'options' or (parts[0][1] == '-' and spec.cut_short(parts[0]) is not None)
+	# a "--" name with a value after whitespace is a word to mssh ('--timeout 5' among the command's words runs as typed)
+	return verdict == 'options' and parts[0][1] != '-' and readings[-1][1] is None and readings[-1][0].nargs != '0'
 
 def dash_after_whitespace(text):
 	'''
@@ -475,11 +488,11 @@ def refused_line(words, roles, spec):
 	'''
 	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words (their roles come from
 	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it but for the password
-	options' names: spec): a shape that takes most of
+	options' names and the first part of a word of one option and its value: spec): a shape that takes most of
 	what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`, is not read here,
-	but for the hosts word; nor one mssh stops at by its letters alone, options quoted together whose only later dash part is a lone
-	"-": `'-p -'`, `'-u - hunter2'`).
-	Before the "--", options and more in one word (options_in_one_word), a word with
+	but for the hosts word).
+	Before the "--", options and more in one word (options_in_one_word; outside an option's value place also one option still
+	wanting a value and more, '-t 5', '-u - hunter2', which mssh runs or stops at by its letters), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
 	runs), a word starting with "-" and holding whitespace in another option's value place, and, in any role but the two left out
 	below, a word holding whitespace that goes on after a password option's whole name with no "=" ('--passwordhunter2 more':
@@ -513,7 +526,8 @@ def refused_line(words, roles, spec):
 		if role == ROLE_HOSTS or (role == ROLE_COMMAND and not hosts):
 			if hosts_word_holds_options(text) or dash_after_whitespace(text):
 				return True
-		elif not after and (options_in_one_word(text) or dash_after_whitespace(text) or (role == ROLE_VALUE and _dash_led(text.lstrip()))):
+		elif not after and (options_in_one_word(text, None if role == ROLE_VALUE else spec) or dash_after_whitespace(text)
+				or (role == ROLE_VALUE and _dash_led(text.lstrip()))):
 			return True
 		elif after and len(text.split()) > 1 and dash_after_whitespace(text):
 			# a command word after the "--" is mssh's to run, but one with whitespace in front of a "-" and more parts stops it (a
@@ -3958,7 +3972,7 @@ class Engine(object):
 		for number, (token, (role, option)) in enumerate(zip(words, roles)):
 			after = after or role == ROLE_SEPARATOR
 			if (role == ROLE_OPTION and option is not None and read_option_word(token.text, self.spec)[0] == 'options'
-					and (not options_in_one_word(token.text) or option.dest in PASSED_ON_DESTS)):
+					and (not options_in_one_word(token.text, self.spec) or option.dest in PASSED_ON_DESTS)):
 				# a word mssh stops at gives no option ('--pass=x' is a password only to the history and the completion), nor does
 				# one of options and more in one word, told by its shape alone (but -ea='-o A=b -o C=d', which is ssh's: a value
 				# holding several options is still -ea's, as _command_diagnostics reads it)
@@ -4179,7 +4193,8 @@ class Engine(object):
 		option's whole name and a space, '--username root', is a command word), and one that goes on after a password option's whole
 		name with no "=" ('--password$PW') is named by that option. A word told by its shape alone is marked with a text that names
 		nothing and claims no stop: options and more in one word (options_in_one_word: '-u root -p hunter2', ' -p x', also '-m -2',
-		which mssh runs as -m=-2), a word with whitespace in front of a "-" in an option's value place (-k ' -phunter2'), and the
+		which mssh runs as -m=-2; outside an option's value place also one option still wanting a value and more, '-ww 80', which
+		mssh runs as -ww=80), a word with whitespace in front of a "-" in an option's value place (-k ' -phunter2'), and the
 		hosts word, mssh's first positional, holding a part that starts with "-" ('web1 -p hunter2'), where mssh stops.
 
 		A mark in the remote command says "quote the command" and shows no example of it: an example repeats the command's
@@ -4204,9 +4219,11 @@ class Engine(object):
 			if token.text == '--':
 				break
 			verdict, readings = reading(token)
-			if verdict != 'unsure' and options_in_one_word(token.text) and getattr(self.spec.lookup(token.text)[0], 'dest', '') not in PASSED_ON_DESTS:
+			if (verdict != 'unsure' and options_in_one_word(token.text, self.spec if value_of is None else None)
+					and getattr(self.spec.lookup(token.text)[0], 'dest', '') not in PASSED_ON_DESTS):
 				# options and more in one word, by its shape alone, wherever it stands (the hosts too: diagnose leaves it to this
-				# mark); not -ea='-o A=b -o C=d', which is ssh's
+				# mark), and one option still wanting a value and more outside an option's value place ('-ww 80', '-t 5': since 0.38;
+				# as a value, -p '-dt 5', it is that value); not -ea='-o A=b -o C=d', which is ssh's
 				read.append((token, 'one word', [], run is not None, None, False))
 				pending = None
 				continue
