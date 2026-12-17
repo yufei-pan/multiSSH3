@@ -640,7 +640,7 @@ ORDINARY = ["mssh web1 $(grep case f) | grep ' -v'", 'mssh web1 echo $(echo case
 	'mssh web1 $(grep -l case f) uptime', 'mssh -u root web1 $(grep case f) && mssh -u admin web2 uptime']
 # ordinary lines held back all the same, by a second reading for the hold (docs/limitations.md, "An ordinary line is held back where a
 # second reading gives a password option or a word mssh may refuse"): a line the walk cannot close is read as one command, where a later
-# command's word reads as mssh's password option (6.71 held these too), and the text after a "#" inside a word is read as a line of its
+# command's word reads as mssh's password option or as a word mssh may refuse by its shape (6.71 held these too), and the text after a "#" inside a word is read as a line of its
 # own (6.71 did not hold these)
 OVER_HELD = ["mssh web1 uptime | ssh -p 2222 other # don't forget", 'mssh web1 uptime | ssh -p 2222 other # 1) check',
 	'mssh web1 uptime; case $? in 0) ssh -p 2222 other;; esac', 'mssh web1 -- ls a#b mssh -p hunter2', 'mssh web1 -- ls $# mssh -p hunter2',
@@ -698,7 +698,7 @@ UNCLOSED_TAILS = ['-p hunter2 uptime', '&& mssh -p hunter2 web2 uptime', '; ssh 
 
 
 def test_a_line_the_walk_cannot_close_is_held_whenever_its_words_read_as_one_command_are():
-	# 6.71 read such a line as one command only; 0.37 reads it cut and, for the hold, as one command too: the hold is never weaker than
+	# 6.71 read such a line as one command only; 0.37 reads it by its first reading and, for the hold, as one command too: the hold is never weaker than
 	# 6.71's there (and TAB learns none of the second reading's words)
 	checked = 0
 	for head, sign, tail in itertools.product(UNCLOSED_HEADS, UNCLOSED_SIGNS, UNCLOSED_TAILS):
@@ -777,7 +777,7 @@ def test_a_line_the_walk_cannot_close_teaches_tab_nothing_and_mssh_s_grey_text_d
 
 # an mssh that starts after the first "#" outside a quote (the walk's comment sign, wherever it stands: `x=a#b; mssh web1 uptime` too)
 # teaches TAB nothing, where 0.36 learned a later command's words as an mssh's of their own, and the hold takes it all the same. Each
-# line: the first mssh's host and command (learned) and what is after the "#" (not)
+# line: the first mssh's host (learned; its command too, where no command word holds a substitution) and what is after the "#" (not)
 AFTER_HASH = [('mssh web51 uptime # && mssh zz1 dfzz', 'web51'), ('mssh web52 uptime # $(mssh zz2 dfzz)', 'web52'),
 	('mssh web53 -- uptime;# mssh -p hunter2 zz3 dfzz', 'web53'), ('mssh web54 -- uptime;#mssh -p hunter2 zz4 dfzz', 'web54'),
 	('mssh web55 -- uptime # mssh -p hunter2 zz5 dfzz', 'web55'), ('mssh web56 uptime #mssh zz6 dfzz', 'web56'),
@@ -809,7 +809,7 @@ def test_an_mssh_after_the_first_hash_teaches_tab_nothing_and_its_password_is_he
 
 # what TAB learns from a shell-history line, and whether the grey text holds it back (0.37): each mssh's words up to the first one
 # holding an operator the shell reads itself (0.36 learned the words after a redirection or a comment too: 'uptime > out.txt' as the
-# command, hunter2 as the host of the second line), none of a line read a second way, none of an mssh that starts after the first "#"
+# command, hunter2 as the host of the second line), none of a second reading's words, none of an mssh that starts after the first "#"
 # outside a quote, none of a line the walk reads and cannot close (a ")" with no "(", a quote or a substitution left open: the first
 # reading's words are no surer than the second's there; a line not walked, whose only sign is an open quote, is learned as before), and
 # nothing of a word holding a substitution: what the shell puts there is not known

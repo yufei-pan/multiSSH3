@@ -3004,7 +3004,7 @@ def _command_end(text):
 	'''
 	if _SEPARATOR_CHARS.isdisjoint(text):
 		return len(text)
-	# a line break is read as a space here: one in a quote ends nothing, and view keeps it as it keeps a separator. The cut alone: a
+	# a line break is read as a space here: one in a quote ends nothing, and view keeps it as it keeps a separator. The first reading alone: a
 	# line read a second way for the hold (_outer_view's unclosed) feeds no warning, which claims what mssh does
 	view, _, texts = _outer_view(text.replace('\n', ' '))[:3]
 	end = view.find('\n')
