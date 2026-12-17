@@ -3281,8 +3281,8 @@ _EXPANDED = frozenset('$`*?[{~')
 
 # the characters _expansions reads a mark from: a word holding none holds none
 _EXPANDABLE = frozenset('$`*?[{(' + _SUBSTITUTED)
-# a quoted character that would be an expansion, read as an ordinary one
-_QUOTED_CHARS = str.maketrans({char: '_' for char in '$`*?[]{},()' + _SUBSTITUTED})
+# a quoted character that would be an expansion (a quoted dot too: {'1..3'} is no sequence), read as an ordinary one
+_QUOTED_CHARS = str.maketrans({char: '_' for char in '$`*?[]{},().' + _SUBSTITUTED})
 
 def _splits(raw, at):
 	'''Whether the "$" before raw[at], in double quotes, makes several words: "$@", "${@}", "${A[@]}" and zsh's "${(@)A}" and "$A[@]" (not "$*").'''
@@ -4433,8 +4433,10 @@ class Engine(object):
 		wherever it stands (kind 'options' outside a remote command, without "quote the command"). argv:
 		mssh's words, as the shell gives them (diagnose: one mssh's, a substitution one word, the redirections out).
 		Returns (the marks, where each word starts that mssh stops at before its remote command): an unknown word, or a word in the value
-		place of an option that needs one, the marks that say "mssh stops with an error"; not two options that conflict (-su -nsu),
-		and on Python 3.6 not an unknown word that is a command word there. The cursor in such a word leaves it unmarked (below), not out of
+		place of an option that needs one, the marks that say "mssh stops with an error"; and a dash word that names no option and
+		holds a character the shell may expand (`--passwd~`, `--pass[`: _EXPANDED), which has no mark, as what it becomes is not
+		known: one of these may be a word mssh stops at, and the word after it a password. Not two options that conflict (-su -nsu),
+		and on Python 3.6 not an unknown word that is a command word there. The cursor in a word leaves it unmarked (below), not out of
 		this list.
 
 		A word being typed is left alone, except the line's last word once it is an mssh option, or a
@@ -4524,7 +4526,7 @@ class Engine(object):
 					owner = (option, token.text if token.text in self.spec.by_string else option.long)
 				if run is None and any(option.dest in ('file', 'file_sync', 'gather_mode') for option, _, _ in readings):
 					paths = True
-			if run is not None or why is not None or verdict in ('unknown', 'error'):
+			if run is not None or why is not None or verdict in ('unknown', 'error', 'unsure'):
 				# a word mssh stops at is marked wherever it is; mssh's options only in the remote command
 				read.append((token, verdict, readings, run is not None, why, quiet))
 			if verdict == 'options' and not needs and any(option.dest in ('help', 'version') for option, _, _ in readings):
@@ -4536,8 +4538,13 @@ class Engine(object):
 		found = []
 		stops = []
 		for token, verdict, readings, in_command, why, quiet in read:
-			if verdict == 'unsure' or (verdict == 'unknown' and sys.version_info < (3, 7) and why is None
-					and self.spec._password_spelling(token.text) is None):
+			if verdict == 'unsure':
+				# no mark: what the shell makes of the word is not known. One that names no option may be one mssh stops at
+				# (`--passwd~ hunter2 web1`: the word after it is not a hosts word, as it is not where `--passwd hunter2` is)
+				if not in_command and self.spec.lookup(token.text)[0] is None:
+					stops.append(token.start)
+				continue
+			if verdict == 'unknown' and sys.version_info < (3, 7) and why is None and self.spec._password_spelling(token.text) is None:
 				# on Python 3.6 a word that starts none of mssh's options is a command word, except in an option's value place
 				# and a password option's name ('--pass', '--pass hunter2'), where mssh stops
 				continue
