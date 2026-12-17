@@ -2915,7 +2915,8 @@ def _outer_view(line):
 	  open at the line's end. A substitution left open (an entry of several lines, or a character this shell does not read so) is
 	  also kept whole: its text stays the outer command's words, uncut, from where it opened, and is in inner too.
 	_simple_commands takes the hold from every one of these readings and TAB's learning from none of the doubtful ones: an mssh that
-	starts after the first "#", and every word of a line that is unclosed, teach it nothing.
+	starts after the first "#", and every word of a line that is unclosed, teach it nothing (a line it does not walk, with no "#",
+	separator, parenthesis, backtick or line break, so an open quote its only sign, is learned as before).
 	'''
 	view = []
 	inner = []
@@ -3022,7 +3023,9 @@ def _simple_commands(line, tokens):
 	way: a line the walk could not close as one command, the line's words as they are (where 6.71 gave up), and the text after a "#"
 	as a line of its own. Every word of those second readings, those of a line the walk could not close (from either reading), those
 	after an mssh that starts after the first "#", and those that hold the text of a substitution left open, are _Substituted with
-	opened set: the hold reads them, TAB learns none (_placed).
+	opened set: the hold reads them, TAB learns none (_placed). A line with no "#" and none of | & ; ( ) ` or a line break is not
+	walked: it is one command, its words as they are, even with an open quote (its only possible sign of an unclosed line), and
+	TAB learns it as 6.71 did.
 	'''
 	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
 		return [tokens]
@@ -3079,8 +3082,9 @@ def mssh_runs(line, tokens):
 	otherwise it is read a second way too (_simple_commands): an mssh in a comment is one of its own (`mssh web1 -- uptime # mssh -p
 	hunter2 web2`), and a line the walk could not close is one command (`mssh web1 $(case $x in a) echo;; esac) -p hunter2 uptime`).
 	The words of every run of a line the walk could not close, and of one that starts after the first "#" (`mssh web1 uptime # &&
-	mssh web2 df`), are read for the hold only: TAB learns none (_Substituted.opened). A line with none: [] (a line that names no
-	mssh is not walked: _names_mssh).
+	mssh web2 df`), are read for the hold only: TAB learns none (_Substituted.opened; a line with only an open quote and no sign
+	that makes _simple_commands walk it is one run, learned). A line with none: [] (a line that names no mssh is not walked:
+	_names_mssh).
 	'''
 	runs = []
 	if _names_mssh(line):
@@ -3109,8 +3113,8 @@ def _placed(words):
 	redirection, `uptime > out.txt`, `2>&1`; a "#" that may start a comment; a parenthesis or a backtick), as the shell takes that
 	word and may take the next, or that is opened (_Substituted.opened): a word of the text of a substitution left open at the
 	line's end (also inside double quotes: `"echo $(mssh -p hunter2 web2 hostname`), of a line read a second way (`# mssh web2 df`),
-	of a line the walk cannot close, or of an mssh that starts after the first "#" (_simple_commands). What comes after is not
-	placed among mssh's words here. The hold reads them all (mssh_runs).
+	of a line the walk cannot close, or of an mssh that starts after the first "#" (_simple_commands; a line it does not walk, an
+	open quote its only sign, has none). What comes after is not placed among mssh's words here. The hold reads them all (mssh_runs).
 	'''
 	for index, token in enumerate(words):
 		if getattr(token, 'opened', False) or (not _OPERATOR_CHARS.isdisjoint(token.raw) and _shell_operator(token.raw) >= 0):

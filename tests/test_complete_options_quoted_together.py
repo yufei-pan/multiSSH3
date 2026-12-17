@@ -525,7 +525,7 @@ RUNS = [
 	('mssh $(cat hosts -p hunter2 uptime', [['$(cat', 'hosts', '-p', 'hunter2', 'uptime'], ['$(cat', 'hosts', '-p', 'hunter2', 'uptime']]),
 	('mssh a) -p hunter2 uptime', [['a)', '-p', 'hunter2', 'uptime'], ['a)', '-p', 'hunter2', 'uptime']]),
 	# a "case" statement inside a substitution: the walk reads no keyword, so a pattern's ")" closes the substitution early, and the words
-	# after it are another command's in the cut reading; the line then holds a ")" with no "(" (the substitution's own), so it is read
+	# after it are another command's in the first reading; the line then holds a ")" with no "(" (the substitution's own), so it is read
 	# as one command too, as 0.36 read it, where -p hunter2 is the outer mssh's (the first fix round counted every "case" word, the
 	# second each one where a command starts: each round found a spelling its count missed, `time case`, `echo esac`)
 	('mssh web1 $(case $x in a) echo hi;; esac) -p hunter2 uptime', [['web1', '$', 'echo', 'hi'],
@@ -750,7 +750,7 @@ def test_tab_offers_no_password_from_a_line_the_splitter_could_not_close_before(
 
 
 # lines the walk cannot close, which teach TAB nothing (0.37; 0.36 learned nothing of the first: it gave up on them): a "case" pattern's
-# ")" closes a substitution early, and the words after it are another command's in the cut reading (`echo` the hosts, hunter2 the
+# ")" closes a substitution early, and the words after it are another command's in the first reading (`echo` the hosts, hunter2 the
 # command); a ")" or a quote in a comment; a substitution left open
 UNCLOSED_TAUGHT_NOTHING = ["mssh -p $(case 'a -b' in *) echo hunter2;; esac) web71 uptime", 'mssh -p $(case x in *) echo hunter2;; esac) web72 uptime',
 	"mssh web73 uptime # don't", 'mssh web74 uptime # :)', 'mssh web75 uptime ) && mssh web76 df', 'mssh web77 $(cat hosts -p hunter2 uptime',
@@ -810,7 +810,7 @@ def test_an_mssh_after_the_first_hash_teaches_tab_nothing_and_its_password_is_he
 # what TAB learns from a shell-history line, and whether the grey text holds it back (0.37): each mssh's words up to the first one
 # holding an operator the shell reads itself (0.36 learned the words after a redirection or a comment too: 'uptime > out.txt' as the
 # command, hunter2 as the host of the second line), none of a line read a second way, none of an mssh that starts after the first "#"
-# outside a quote, none of a line the walk reads and cannot close (a ")" with no "(", a quote or a substitution left open: the cut
+# outside a quote, none of a line the walk reads and cannot close (a ")" with no "(", a quote or a substitution left open: the first
 # reading's words are no surer than the second's there; a line not walked, whose only sign is an open quote, is learned as before), and
 # nothing of a word holding a substitution: what the shell puts there is not known
 # (0.36 learned "$" in its place and offered "\$"; 0.35 learned the text, and the first two builds of 0.37 the text of a command word,
@@ -821,7 +821,7 @@ LEARNED = [
 	('mssh web1 uptime 2>&1 | tail -3', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh web1 uptime # nightly check', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	# ... and what a comment holds is read as a line of its own for the hold only: an mssh in it teaches nothing, its password no more;
-	# nor does one that starts after the first "#" wherever the cut reading puts it (after a separator, in a substitution, glued)
+	# nor does one that starts after the first "#" wherever the first reading puts it (after a separator, in a substitution, glued)
 	('mssh web1 uptime # mssh web2 df', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh web1 -- uptime # mssh -p hunter2 web2', True, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh web1 uptime # && mssh web2 df', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
@@ -845,7 +845,7 @@ LEARNED = [
 	("mssh web1 $(grep case f) | grep ' -v'", False, ['h:web1', 'm:plain', 't:web1']),
 	('mssh web1 $(grep -l case f) uptime', False, ['h:web1', 'm:plain', 't:web1']),
 	# a line the walk cannot close teaches nothing, from either reading: a ")" with no "(" (a "case" pattern's, which ends the
-	# substitution early: the cut reading took `echo` for the hosts and hunter2 for the command), a quote left open in a comment
+	# substitution early: the first reading took `echo` for the hosts and hunter2 for the command), a quote left open in a comment
 	('mssh web1 $(case $x in a) echo hi;; esac) -p hunter2 uptime', True, ['m:plain']),
 	("mssh -p $(case 'a -b' in *) echo hunter2;; esac) web1 uptime", True, ['m:plain']),
 	("mssh web1 uptime # don't", False, ['m:plain']),
