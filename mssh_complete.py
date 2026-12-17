@@ -68,8 +68,9 @@ def lex(line):
 	'''
 	Split a command line into words like a POSIX shell, tolerating an unterminated quote.
 
-	Handles '...', "...", $'...' and backslash escapes. An unterminated quote takes the rest of
-	the line, and the word records it in open_quote. Shell operators are not split off.
+	Handles '...', "...", $'...' and backslash escapes (a backslash with a line break after it, or at the line's end, is no word:
+	the shell takes it out). An unterminated quote takes the rest of the line, and the word records it in open_quote. Shell
+	operators are not split off (_split_redirections cuts the words of a command at its redirections).
 
 	Returns:
 		list: Token objects
@@ -134,7 +135,9 @@ def lex(line):
 			else:
 				parts.append(char)
 				index += 1
-		tokens.append(Token(''.join(parts), line[start:min(index, length)], quoted, open_quote, start))
+		if parts or quoted:
+			# (neither text nor quote: only backslashes with a line break after them, or at the line's end: the shell takes them out)
+			tokens.append(Token(''.join(parts), line[start:min(index, length)], quoted, open_quote, start))
 
 # marks the cursor while lexing; a private use character that does not appear in command lines
 CURSOR = '\ue000'
@@ -150,15 +153,18 @@ class Cursor(object):
 		self.open_quote = open_quote
 		self.after = after
 
-def split_at_cursor(before, after):
+def split_at_cursor(before, after, redirections=False):
 	'''
-	Lex a command line around the cursor.
+	Lex a command line around the cursor (redirections: cut its words at the shell's redirections, as _split_redirections does, for
+	the words of an mssh command line; not for a remote command's).
 
 	Returns:
 		Cursor: prefix is the dequoted part of the current word before the cursor, open_quote the
 			quote left open at the cursor ('' if none)
 	'''
 	tokens = lex(before + CURSOR + after)
+	if redirections:
+		tokens = _split_redirections(tokens)
 	head = lex(before + CURSOR)
 	open_quote = head[-1].open_quote if head and CURSOR in head[-1].text else ''
 	for index, token in enumerate(tokens):
@@ -1025,7 +1031,7 @@ def parse_context(before, after, spec, shell=None):
 		Context, or None when the cursor is on the program name, or on a redirection or its target (`mssh -p 2> `): the shell's
 		word, where mssh offers nothing (no host, no password)
 	'''
-	cursor = split_at_cursor(before, after)
+	cursor = split_at_cursor(before, after, True)
 	if not cursor.before:
 		return None
 	words = cursor.before[1:] + [cursor.current] + cursor.after
@@ -1057,10 +1063,13 @@ def parse_context(before, after, spec, shell=None):
 			role = roles[index][0]
 			# (mssh joins every command word without whitespace, quoted or not: grep 'a' "zz is one command, and zz a would be
 			# two words of it)
-			return role == ROLE_SEPARATOR or (role == ROLE_COMMAND and _joinable(words[index].text))
+			# (a redirection and its target, which the shell takes out, are between them: `systemctl 2>/dev/null res` is `systemctl res`)
+			return role in (ROLE_SEPARATOR, ROLE_REDIRECTION) or (role == ROLE_COMMAND and _joinable(words[index].text))
 		first = current
 		while first > 0 and joins(first - 1):
 			first -= 1
+		while first < current and roles[first][0] == ROLE_REDIRECTION:
+			first += 1
 		# a word in a quote of its own after such words, without whitespace (mssh splits a word as _joinable): a quoted
 		# argument, which mssh joins with them. Holding whitespace it is a command of its own, as a quoted command is
 		whole = cursor.current.quoted and not (first < current and len(prefix.split()) <= 1)
@@ -1077,7 +1086,8 @@ def parse_context(before, after, spec, shell=None):
 			while last + 1 < len(words) and joins(last + 1):
 				last += 1
 			skip = set(range(first, last + 1))
-			typed = [token.text for token, (role, _) in zip(words[first:current], roles[first:current]) if role != ROLE_SEPARATOR]
+			typed = [token.text for token, (role, _) in zip(words[first:current], roles[first:current])
+				if role not in (ROLE_SEPARATOR, ROLE_REDIRECTION)]
 			command_words = typed + [prefix]
 			command_word_index = len(typed)
 			command_prefix = ''
@@ -2866,14 +2876,13 @@ def _punctuation(unicode):
 	'''The dash and the ellipsis messages use: typographic on a UTF-8 terminal (unicode), ASCII elsewhere.'''
 	return (' — ', '…') if unicode else (' - ', '...')
 
-def _shell_operator(raw):
+def _shell_operator(raw, index=0, chars='|&;<>()`'):
 	'''
-	Where a word as typed holds an unquoted shell operator, parenthesis or backtick, or starts a
-	comment: the shell's, not part of the word mssh gets (-1: none).
+	Where a word as typed holds an unquoted shell operator, parenthesis or backtick (chars: these only), from raw[index], which is
+	outside a quote, or starts a comment: the shell's, not part of the word mssh gets (-1: none).
 	'''
-	if raw.startswith('#'):
+	if raw.startswith('#') and not index:
 		return 0
-	index = 0
 	while index < len(raw):
 		char = raw[index]
 		if char == '\\':
@@ -2891,7 +2900,7 @@ def _shell_operator(raw):
 			while index < len(raw) and raw[index] != '"':
 				index += 2 if raw[index] == '\\' else 1
 			index += 1
-		elif char in '|&;<>()`':
+		elif char in chars:
 			return index
 		else:
 			index += 1
@@ -2907,34 +2916,85 @@ def _in_redirection(text, index):
 		return before == '>'
 	return before in ('<', '>') or text[index + 1:index + 2] == '>'
 
+def _fd_length(raw):
+	'''How long the file descriptor is that a redirection starts raw with: digits (2>) or {name} (bash 4.1, zsh: {fd}>x); 0: none.'''
+	cut = len(raw) - len(raw.lstrip('0123456789'))
+	if not cut and raw[:1] == '{':
+		close = raw.find('}')
+		cut = close + 1 if close > 1 and raw[1:close].isidentifier() else 0
+	return cut
+
+def _operator_end(raw, at):
+	'''
+	Where the redirection operator ends that starts at raw[at] ("<", ">" or the "&" of "&>"); its target, if glued, comes after it.
+	The operators of bash and zsh: < << <<< <<- <& <> > >> >| >& &> &>>, and zsh's clobber forms >! >>! >>| >&! &>! &>| (bash takes the
+	"!" for the first character of a file name: reading it as the operator's there shows no password either).
+	'''
+	end = at + 1 + (raw[at] == '&')
+	if raw[end - 1] == '<':
+		return end + (2 if raw[end:end + 2] in ('<<', '<-') else raw[end:end + 1] in ('<', '&', '>'))
+	end += raw[end:end + 1] == '>'
+	end += raw[end:end + 1] in ('|', '&', '!')
+	return end + (raw[end - 1:end] == '&' and raw[end:end + 1] == '!')
+
 def _redirection(raw):
 	'''
 	How many of an mssh's words a redirection that starts the word as typed (raw) takes: the shell takes them out before mssh
 	gets its words. 0: the word starts none; 1: it holds its target (2>/dev/null, >out.txt, 2>&1, >&-, &>>log, <<<text, <<EOF); 2:
-	it ends in its operator (2>, >>, &>, <<), and its target is the next word. A redirection starts the word, after the digits of
-	a file descriptor: [n]< [n]> [n]>> [n]>| [n]<> [n]<< [n]<<- [n]<<< [n]>& [n]<& &> &>> (_in_redirection), so it is the word's
-	first operator as _shell_operator finds it, with no quote or escape before it to read: a quoted or escaped one ('2>x', 2\\>x)
-	is a word. A word with other text in front (-aux|grep, a>b) and a process substitution (<(cat x), >(tee y); in a shell-history
-	word "<$" where the substitution's text was) are words.
+	it ends in its operator (2>, >>, &>, <<, >!), and its target is the next word. A redirection starts the word, after the digits
+	or the {name} of a file descriptor (_fd_length): [n]< [n]> [n]>> [n]>| [n]<> [n]<< [n]<<- [n]<<< [n]>& [n]<& &> &>> and zsh's
+	clobber forms (_operator_end; an "&" only in &>, _in_redirection). A quoted or escaped one ('2>x', 2\\>x) is a word, and so is a
+	process substitution (<(cat x), >(tee y); in a shell-history word "<" or ">" before _SUBSTITUTED, the stand-in for the
+	substitution's text, with no file descriptor: the history does not say whether it was <( or <$( ). A word with other text in front
+	holds no redirection at its start: _split_redirections cuts it there first (-p>/dev/null is -p and >/dev/null).
 	'''
-	operator = raw.lstrip('0123456789')
-	cut = len(raw) - len(operator)
-	if operator[:1] not in ('<', '>', '&') or (cut and operator[0] == '&'):
+	cut = _fd_length(raw)
+	first, after = raw[cut:cut + 1], raw[cut + 1:cut + 2]
+	if first not in ('<', '>', '&') or (first == '&' and (cut or after != '>')) or after == '(' or (not cut and after == _SUBSTITUTED):
 		return 0
-	end = cut + 1
-	if raw[cut] == '&':
-		if not _in_redirection(raw, cut):
-			return 0
-		end += 2 if raw[end + 1:end + 2] == '>' else 1
-	elif raw[end:end + 1] == '(' or (not cut and raw.startswith('\\$', end)):
-		return 0
-	elif raw[cut] == '>':
-		end += raw[end:end + 1] in ('>', '|', '&')
-	elif raw[end:end + 1] == '<':
-		end += 2 if raw[end + 1:end + 2] in ('<', '-') else 1
-	else:
-		end += raw[end:end + 1] in ('>', '&')
-	return 1 if raw[end:] else 2
+	return 1 if raw[_operator_end(raw, cut):] else 2
+
+def _cut_redirections(raw):
+	'''
+	Where bash and zsh cut a word as typed (raw) into the words and redirections it holds: at an unquoted "<", ">" or "&>", so that
+	`-p>/dev/null` is the word -p and the redirection >/dev/null, and `2>&1>` the redirection 2>&1 and the redirection >. The text
+	before an operator is a word, unless it is the file descriptor of the first operator of the piece (2>, {fd}>: _fd_length). A
+	redirection's target is what follows its operator (_operator_end) up to the next operator. Returns where each piece after the
+	first starts ([]: none; a word starting with "#" is no command's, a quote or a backslash hides an operator).
+	'''
+	cuts = []
+	start = after = 0    # where the piece being read starts, and where its operator ended: the search goes on from there
+	while True:
+		at = _shell_operator(raw, after, '<>')
+		if at < 0 or raw[at] == '#':
+			return cuts
+		if raw[at] == '>' and raw[at - 1:at] == '&' and at > after:
+			at -= 1      # the "&" of &>
+		before = raw[start:at]
+		if before and (start < after or raw[at] == '&' or _fd_length(before) != len(before)):
+			cuts.append(at)
+			start = at
+		after = _operator_end(raw, at)
+
+def _split_redirections(tokens):
+	'''
+	The words of a command from the tokens of its line (lex): a token that bash and zsh cut at an unquoted "<", ">" or "&>" is its
+	pieces, each as lex gives it, its start in the line where the piece starts (_cut_redirections: `mssh -p>/dev/null hunter2 web1`
+	is the words -p, >/dev/null, hunter2, web1; `web1>out` web1 and >out). The words the engine reads are made here: the typed line
+	(_typed_commands), the shell's history (_simple_commands) and the word being completed (parse_context).
+	'''
+	words = []
+	for token in tokens:
+		raw = token.raw
+		cuts = _cut_redirections(raw) if '<' in raw or '>' in raw else []
+		if not cuts:
+			words.append(token)
+			continue
+		bounds = [0] + cuts + [len(raw)]
+		for begin, end in zip(bounds, bounds[1:]):
+			words.extend(Token(piece.text, piece.raw, piece.quoted, piece.open_quote, token.start + begin if token.start >= 0 else -1)
+				for piece in lex(raw[begin:end]))
+	return words
 
 # what ends a command of the shell, or starts a command inside one (a "$(" holds a "("): a line holding none of these is one command
 _SEPARATOR_CHARS = frozenset('|&;()`\n')
@@ -2944,7 +3004,7 @@ _WALK_CHARS = frozenset('\\\'"`$();|&')
 # which no quote or escape reads, so a quote after it opens no $'...' ("$(x)'a\'"); _simple_commands gives the word "$" for it
 _SUBSTITUTED = '\ue001'
 
-def _outer_view(line):
+def _outer_view(line, words=False):
 	'''
 	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner, texts, where the text of a
 	substitution left open starts in view, comment, unclosed, where the first "#" starts in view), for any line (the walk never gives
@@ -2965,6 +3025,11 @@ def _outer_view(line):
 	_simple_commands takes the hold from every one of these readings and TAB's learning from none of the doubtful ones: an mssh that
 	starts after the first "#", and every word of a line that is unclosed, teach it nothing (a line it does not walk, with no "#",
 	separator, parenthesis, backtick or line break, is one command, learned even with an open quote).
+
+	words: the warnings' reading (_typed_commands), where the shell's own comments are read: a "#" starts a comment only at a word's
+	start (after whitespace, a separator or the line's start: `web#1` and `a#b` are words), and the comment goes to the line's end,
+	where the next line is a command of its own. A comment is blanked in view (spaces, so view keeps its places), with no separator
+	or substitution read in it; no "#" is a sign then (comment is '', hashed none, and inner holds the substitutions of every line).
 	'''
 	view = []
 	inner = []
@@ -2985,9 +3050,19 @@ def _outer_view(line):
 			end = index + 1
 			while end < length and line[end] not in _WALK_CHARS:
 				end += 1
+			if outer and words and not quote:
+				at = line.find('#', index, end)
+				while at > 0 and not (line[at - 1].isspace() or line[at - 1] in ';|&('):
+					at = line.find('#', at + 1, end)
+				if at >= 0:
+					stop = line.find('\n', at)
+					stop = length if stop < 0 else stop
+					view.append(line[index:at] + ' ' * (stop - at))
+					index = stop
+					continue
 			if outer:
 				view.append(line[index:end])
-				if not quote and hashed < 0:
+				if not quote and hashed < 0 and not words:
 					at = line.find('#', index, end)
 					if at >= 0:
 						comment = line[at + 1:]
@@ -3047,15 +3122,16 @@ def _outer_view(line):
 def _typed_commands(line, base=0):
 	'''
 	The commands of a typed line for the warnings, as the first reading of _simple_commands has them (each mssh on its own words: an
-	inner one from a substitution, the outer one's words after it), up to the first "#" outside a quote of each command (the comment's
-	words are none of a command's here): no second reading, which feeds no warning, as a warning claims what mssh does. Each word is a
-	Token whose start is its place in the line (base: where line starts in the typed line) and whose raw is its text there, a
-	substitution's included, so a warning marks it where it is typed and _shell_expands sees the substitution; its text reads "$" for
-	the substitution, as _substituted's does.
+	inner one from a substitution, the outer one's words after it; the text of a substitution left open is the inner command's alone),
+	with the words as the shell makes them (_split_redirections) and no comment's (a "#" at a word's start, to the line's end:
+	_outer_view's words; the hold reads a "#" anywhere): no second reading, which feeds no warning, as a warning claims what mssh
+	does. Each word is a Token whose start is its place in the line (base: where line starts in the typed line) and whose raw is its
+	text there, a substitution's included, so a warning marks it where it is typed and _shell_expands sees the substitution; its
+	text reads "$" for the substitution, as _substituted's does.
 	'''
 	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
-		return [[Token(token.text, token.raw, token.quoted, token.open_quote, base + token.start) for token in lex(line)]]
-	view, inner, texts, open_at, _, _, hashed = _outer_view(line)
+		return [[Token(token.text, token.raw, token.quoted, token.open_quote, base + token.start) for token in _split_redirections(lex(line))]]
+	view, inner, texts, open_at, _, _, _ = _outer_view(line, True)
 	# each closed substitution is one character of view, its own text in line: where in line a place of view is
 	marks = [at for at, char in enumerate(view) if char == _SUBSTITUTED]
 	shifts = list(itertools.accumulate([0] + [len(text) - 1 for text in texts]))
@@ -3063,9 +3139,9 @@ def _typed_commands(line, base=0):
 		return at + shifts[bisect_left(marks, at)]
 	commands = [[]]
 	end = 0
-	cut = view[:hashed]
-	for token in lex(cut):
-		if '\n' in cut[end:token.start]:
+	cut = view[:open_at]
+	for token in _split_redirections(lex(cut)):
+		if '\n' in cut[end:token.start].replace('\\\n', ''):
 			commands.append([])
 		end = token.start + len(token.raw)
 		start, stop = place(token.start), place(end)
@@ -3090,13 +3166,14 @@ def _simple_commands(line, tokens):
 	walked: it is one command, its words as they are, and TAB learns it even with an open quote (its only possible sign of an
 	unclosed line).
 	'''
+	tokens = _split_redirections(tokens)
 	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
 		return [tokens]
 	view, inner, _, open_at, comment, unclosed, hashed = _outer_view(line)
 	commands = [[]]
 	end = 0
-	for token in (tokens if view == line else lex(view)):
-		if '\n' in view[end:token.start]:
+	for token in (tokens if view == line else _split_redirections(lex(view))):
+		if '\n' in view[end:token.start].replace('\\\n', ''):
 			commands.append([])
 		end = token.start + len(token.raw)
 		if _SUBSTITUTED in token.raw or end > open_at:
@@ -3129,8 +3206,11 @@ class _Substituted(Token):
 	__slots__ = ('opened',)
 
 def _substituted(token, opened):
-	'''The word of _outer_view's view as _Substituted.'''
-	word = _Substituted(token.text.replace(_SUBSTITUTED, '$'), token.raw.replace(_SUBSTITUTED, '\\$'), token.quoted, token.open_quote, token.start)
+	'''
+	The word of _outer_view's view as _Substituted: its text reads "$" for each substitution, its raw keeps _SUBSTITUTED there (a
+	typed "\\$" is the escaped dollar it says: `>\\$log` redirects to the file $log, _redirection).
+	'''
+	word = _Substituted(token.text.replace(_SUBSTITUTED, '$'), token.raw, token.quoted, token.open_quote, token.start)
 	word.opened = opened
 	return word
 
@@ -3984,10 +4064,12 @@ class Engine(object):
 		for number, (token, (role, option)) in enumerate(zip(words, roles)):
 			after = after or role == ROLE_SEPARATOR
 			if (role == ROLE_OPTION and option is not None and read_option_word(token.text, self.spec)[0] == 'options'
-					and (not options_in_one_word(token.text, self.spec) or option.dest in PASSED_ON_DESTS)):
+					and (not options_in_one_word(token.text) or option.dest in PASSED_ON_DESTS)):
 				# a word mssh stops at gives no option ('--pass=x' is a password only to the history and the completion), nor does
 				# one of options and more in one word, told by its shape alone (but -ea='-o A=b -o C=d', which is ssh's: a value
-				# holding several options is still -ea's, as _command_diagnostics reads it)
+				# holding several options is still -ea's, as _command_diagnostics reads it). One option and its value in one word
+				# ('-u root', which mssh runs as -u=root; marked since 0.38 by _command_diagnostics) is that option, as before: it
+				# counts for the checks of an option given twice, of a group and of one with no effect, besides its mark
 				_, attached = self.spec.lookup(token.text)
 				value, value_done = attached, not typing(token)
 				# its value: the next word that is no redirection's (-t 2>/dev/null 5)
