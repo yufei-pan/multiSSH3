@@ -126,6 +126,22 @@ def test_mssh_and_the_completion_read_the_same_words_as_password_names():
 	assert tabbed and [word for word in tabbed if multiSSH3._read_word(word, actions)[0] != 'unknown'] == []
 
 
+def test_mssh_and_the_completion_read_a_password_name_glued_to_text_alike():
+	# one rule in two copies (6.72, 0.37): a word that goes on after a password option's whole "--" name with no "=" is named by that
+	# name (mssh's _glued_password_name, the engine's), and one holding whitespace stops mssh on every Python (_read_word's 'stops';
+	# 6.71 read it as a command word), which the engine reads as a stop (read_option_word's 'error'), the warnings on 3.6 too
+	actions = multiSSH3.get_parser()._option_string_actions
+	words = sorted({name + tail + more for name in ('--password', '--ipmi_password', '--pass', '--passwor', '--username', '-p', '-ip')
+		for tail in ('', 'hunter2', '-file=x', 'less', '=x', '-', '=a b', 'x=y') for more in ('', ' more', '\tmore', ' -x', '\xa0x', ' ')})
+	assert [word for word in words if multiSSH3._glued_password_name(word, actions) != mc._glued_password_name(word, SPEC)] == []
+	glued = [word for word in words if word.split() != [word] and multiSSH3._glued_password_name(word, actions)]
+	assert len(glued) == 50, len(glued)
+	assert [word for word in glued if multiSSH3._read_word(word, actions)[0] != 'stops' or mc.read_option_word(word, SPEC)[0] != 'error'] == []
+	# no other word of the list reads as such a stop in either
+	others = [word for word in words if word not in glued]
+	assert [word for word in others if mc.read_option_word(word, SPEC)[0] == 'error' and multiSSH3._read_word(word, actions)[0] != 'stops'] == []
+
+
 def _never_shows(secret, knowledges, history=()):
 	engine = mc.Engine(SPEC, knowledges)
 	for before in ('mssh ', 'mssh s3', 'mssh -', 'mssh node1 ', 'mssh node1 "', 'mssh node1 up', 'mssh node1 uptime ',

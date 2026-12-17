@@ -14,7 +14,9 @@ hosts, or ran it misread.
 6.71 reads a word with whitespace in front of a "-" ("$OPTS" or "$FLAGS" built from empty) from its outside alone: with more parts it
 stops mssh wherever it stands, with one part it stops wherever it is no word of the remote command (an option's value, the hosts)
 and runs as typed among the command's words (the user's answer to U464 of 2026-12-15, option (1): the rule constant _WHITESPACE_IN_FRONT_STOPS = 'hybrid'). A hosts
-word holding whitespace and a part that starts with "-" stops mssh. Both errors name nothing typed. One one-dash option and its
+word holding a part that starts with "-" stops mssh, split at whitespace (6.71) and at , ; | / & as mssh splits hosts (6.72). Both
+errors name nothing typed. A word holding whitespace that goes on after a password option's whole name stops mssh on every Python
+(6.72). One one-dash option and its
 value in one word is NAME=VALUE ('-p hunter2' sends the password 'hunter2', '-k /my keys/id' the key '/my keys/id'), and a value
 written after "=" or given as the next word is taken whole (docs/limitations.md, "A password written into another option's value is
 shown and recorded"). Rows also hold a word with more parts after the "--", a password glued to -p that reads as
@@ -22,7 +24,8 @@ another option, the value place of an option, an option and whitespace only, ano
 and a lone "-" first. A lone "-" with more parts after it stops whatever those parts are, and a word that goes on after a
 password option's whole name is named by that name alone, whatever follows, a "-" too.
 
-The rows are the design checks dc670's (2026-12-14) and dc671's (2026-12-15), each run against 127.0.0.1 with a stand-in ssh and
+The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16: the hosts word split as mssh splits
+hosts, and a password option's name glued to text in a word holding whitespace), each run against 127.0.0.1 with a stand-in ssh and
 sshpass that record what reached them in a file: the password (SSHPASS), the -i/-o words and the whole remote command. "Shown" counts
 mssh's own output only: the stand-ins print nothing. A row that changed in 6.71 on purpose says what 6.70 did.
 '''
@@ -287,6 +290,21 @@ ROWS = [
 	(['--timeout 5', H, 'uptime'], refused('hosts')),
 	(['--', 'web1.invalid -p hunter2', 'uptime'], refused('hosts')),
 	(['--', ' -pv', 'uptime'], refused('hosts')),
+	# ... split as mssh splits hosts, at , ; | / & as well as whitespace (6.71 split it at whitespace only: 'web1.invalid,-p hunter2'
+	# named each part as not a valid hostname, and the failed hosts' line and ~/.mssh_history held the password)
+	([H + ',-p hunter2', 'uptime'], refused('hosts')),
+	([H + ';-p hunter2', 'uptime'], refused('hosts')),
+	([H + '/-p hunter2', 'uptime'], refused('hosts')),
+	([H + '|-p hunter2', 'uptime'], refused('hosts')),
+	([H + '&-p hunter2', 'uptime'], refused('hosts')),
+	([H + ',-phunter2', 'uptime'], refused('hosts')),
+	(['--', H + ',-p hunter2', 'uptime'], refused('hosts')),
+	# ... so a word after "--" that starts with "-" and names more hosts stops too (6.71 ran on the others); alone it is a host as before
+	(['--', '-x,' + H, 'uptime'], refused('hosts')),
+	(['--', '-x', 'uptime'], runs('---', code=1, errors=["Error: '-x' is not a valid hostname or IP address!"])),
+	# ... and a hosts word of hosts runs, a lone "-" among them too
+	(['root@' + H + ';web2.invalid', 'uptime'], runs('---', ran('root@' + H), code=1, errors=["Error: 'web2.invalid' is not a valid hostname or IP address!"])),
+	([H + ',-', 'uptime'], runs('---', ran(H), code=1, errors=["Error: '-' is not a valid hostname or IP address!"])),
 	# a lone "-" first, then a dash part, after whitespace in front: a word that stops wherever it stands, as ' -u root' (the first build
 	# stopped it only as the hosts, and let it run among the command's words and as an option's value)
 	([' - -x', H, 'uptime'], refused('whitespace')),
@@ -355,6 +373,21 @@ ROWS = [
 	([H, '--ipmi_password-file=x', 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)
 		else runs('---', ran(H, ('--ipmi_password-file=x uptime',)))),
 	([H, '--', 'rsync', '--password-file=x'], runs('---', ran(H, ('rsync --password-file=x',)))),
+	# ... and such a word holding whitespace stops on every Python, 3.6 too, named by the option alone (6.71 ran it as a command word,
+	# shown and recorded, a script's "--password$PW more" with it), so do another program's words of that shape (6.71 ran `'--password-file=my file'`
+	# as a command word, rsync's option as meant; the same words without whitespace stop on 3.7 and later since 6.71, on 3.6 they are command
+	# words); in an option's value place it is no value, and the error is the option's; after the "--"
+	# they are the remote command's, and -ea's value is ssh's, taken whole, as in 6.71
+	([H, 'uptime', '--password' + S + ' more'], stops('--password', '')),
+	([H, 'uptime', '--password' + S + '\tmore'], stops('--password', '')),
+	([H, '--password' + S + ' more'], stops('--password', '')),
+	(['--password' + S + ' more', H, 'uptime'], stops('--password', '')),
+	(['-u', '--password' + S + ' more', H, 'uptime'], (2, 'argument -u/--username: expected one argument', '', '---', (), ())),
+	([H, 'uptime', '--ipmi_password' + S + ' more'], stops('--ipmi_password', '')),
+	([H, 'uptime', '--password-file=x more'], stops('--password', '')),
+	([H, 'echo', '--passwordless login'], stops('--password', '')),
+	([H, '--', 'echo', '--password' + S + ' more'], runs('YYY', ran(H, ('echo',)), ran(H, ('--password' + S + ' more',)))),
+	(['-ea', '--password' + S + ' more', H, 'uptime'], runs('-YY', ran(H, extra=['--password' + S, 'more']))),
 ]
 
 

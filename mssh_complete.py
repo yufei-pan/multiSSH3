@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.36'
+version = '0.37'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -464,22 +464,30 @@ def dash_after_whitespace(text):
 	return text[:1].isspace() and bool(parts) and (_dash_led(parts[0]) or (parts[0] == '-' and len(parts) > 1))
 
 def hosts_word_holds_options(text):
-	'''Whether a hosts word holds whitespace and a part that starts with "-" ('web1 -p hunter2', ' -pv'): no host does, and mssh stops there.'''
-	parts = text.split()
+	'''
+	Whether a hosts word, split as mssh splits hosts (split_hosts: whitespace and , ; | / &), holds more than itself and a part that
+	starts with "-" ('web1 -p hunter2', 'web1,-p hunter2', 'web1,-phunter2', ' -pv'): no host does, and mssh stops there.
+	'''
+	parts = split_hosts(text)
 	return parts != [text] and any(_dash_led(part) for part in parts)
 
-def refused_line(words, roles):
+def refused_line(words, roles, spec):
 	'''
 	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words (their roles come from
-	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it): a shape that takes most of
+	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it but for the password
+	options' names: spec): a shape that takes most of
 	what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`, is not read here,
-	nor one mssh stops at by its letters alone, options quoted together whose only later dash part is a lone "-": `'-p -'`,
-	`'-u - hunter2'`).
+	but for the hosts word; nor one mssh stops at by its letters alone, options quoted together whose only later dash part is a lone
+	"-": `'-p -'`, `'-u - hunter2'`).
 	Before the "--", options and more in one word (options_in_one_word), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
-	runs), or a word starting with "-" and holding whitespace in another option's value place; and a hosts word holding a part
-	that starts with "-", also after the "--", where a word of no option of mssh's that comes before the hosts assign_roles names
-	counts as one ('- -x', '-l my x': mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
+	runs), a word starting with "-" and holding whitespace in another option's value place, and, in any role but the two left out
+	below, a word holding whitespace that goes on after a password option's whole name with no "=" ('--passwordhunter2 more':
+	_glued_password_name); and
+	a hosts word holding a part
+	that starts with "-", split as mssh splits hosts (hosts_word_holds_options: 'web1,-phunter2' too), also after the "--", where a
+	word holding whitespace of no option of mssh's that comes before the hosts assign_roles names counts as one ('- -x', '-l my x':
+	mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
 	a "-" and more parts (' -u root -p hunter2', which mssh stops at there too). Left out: the value of -ea and -ia (ssh's and
 	ipmitool's words), a password option's value, which is never learned or drawn, and the other words after the "--". Such a line
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
@@ -490,8 +498,14 @@ def refused_line(words, roles):
 		after = after or role == ROLE_SEPARATOR
 		hosts = hosts or role == ROLE_HOSTS
 		text = token.text
+		if role == ROLE_HOSTS and hosts_word_holds_options(text):
+			# whitespace or not: mssh splits hosts at , ; | / & too ('web1,-phunter2')
+			return True
 		if text.split() == [text] or (option is not None and (option.dest in PASSED_ON_DESTS or (role == ROLE_VALUE and option.dest in PASSWORD_DESTS))):
 			continue
+		if not after and _glued_password_name(text, spec):
+			# mssh stops at it on every Python (since 6.72), wherever it stands before the "--": the text may be a password
+			return True
 		if role == ROLE_HOSTS or (role == ROLE_COMMAND and not hosts):
 			if hosts_word_holds_options(text) or dash_after_whitespace(text):
 				return True
@@ -528,7 +542,8 @@ def read_option_word(text, spec):
 			option's value place and a password option's name cut short, ParserSpec._password_spelling, where it
 			stops there too; a word holding a space that starts with such a name stops on every Python);
 			'error' (mssh stops with an error: a word that also starts a longer name, a flag given a
-			value, short flags up to a letter that names no option)
+			value, short flags up to a letter that names no option, a word holding whitespace that goes on after a password option's
+			whole name with no "=": '--passwordhunter2 more', _glued_password_name)
 	'''
 	strings = spec.by_string
 	if len(text) < 2 or text[0] != '-':
@@ -557,9 +572,24 @@ def read_option_word(text, spec):
 		return _read_attached(spec, longer[0], value, len(name), bool(sep))
 	if _negative_number(text) and not any(_negative_number(string) for string in strings):
 		return 'positional', []
+	if text.split() != [text] and _glued_password_name(text, spec):
+		# a password option's whole name with text glued to it, in a word holding whitespace ('--passwordhunter2 more'): mssh stops
+		# on every Python (since 6.72)
+		return 'error', []
 	if ' ' in text and spec._password_spelling(text) is None:
 		return 'positional', []
 	return 'unknown', []
+
+def _glued_password_name(text, spec):
+	'''
+	The whole "--" names of mssh's password options that a word goes on after with no "=" ('--password$PW', '--passwordhunter2
+	more'), its name ending at its first "=" or whitespace: [] for none (mssh's _glued_password_name).
+	'''
+	if text[:2] != '--':
+		return []
+	name = text[:_name_end(text)]
+	return [string for option in spec._passwords for string in option.strings if string.startswith('--') and name.startswith(string)
+		and name[len(string):]]
 
 def _read_attached(spec, string, attached, end, with_sign):
 	'''
@@ -815,35 +845,51 @@ def _attached(text, option):
 	return None
 
 def _collect(words, roles, skip=()):
-	'''The options (with values), hosts and command words of a line, leaving out the words in skip.'''
+	'''
+	The options (with values), hosts and command words of a line, leaving out the words in skip. Nothing is taken from a word holding
+	a substitution (_Substituted, from a shell-history line): what the shell puts there is not known, so neither the word's own text
+	nor the hold's stand-in "$" is learned. A hosts word or an option's value holding one is left out (the option is kept, with no
+	value), and so is the whole command of a line with one among its command words.
+	'''
 	options = []
 	hosts = ''
 	commands = []
+	unknown = False      # whether a command word holds a substitution
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
 		if index in skip:
 			continue
+		substituted = type(token) is _Substituted
+		text = '' if substituted else token.text
 		if role == ROLE_OPTION and option is not None:
-			options.append([option, _attached(token.text, option)])
+			options.append([option, _attached(text, option)])
 		elif role == ROLE_VALUE:
 			if options and options[-1][0] is option and options[-1][1] is None:
-				options[-1][1] = token.text
+				options[-1][1] = text
 			else:
-				options.append([option, token.text])
+				options.append([option, text])
 		elif role == ROLE_HOSTS:
-			hosts = token.text
+			hosts = text
 		elif role == ROLE_COMMAND:
-			commands.append((token.text, token.quoted))
-	return [(option, value) for option, value in options], hosts, commands
+			commands.append((text, token.quoted))
+			unknown = unknown or substituted
+	return [(option, value) for option, value in options], hosts, [] if unknown else commands
 
-def line_features(words, spec):
+def line_features(words, spec, roles=None):
 	'''
 	Features of a complete mssh command line (program name excluded), as the shell's history holds it: none from a line mssh may
-	have refused (refused_line), which the shell keeps though mssh never ran or recorded it.
+	have refused (refused_line), which the shell keeps though mssh never ran or recorded it; from the others, the words before the
+	first one holding an operator the shell reads itself (_placed: `uptime` of `mssh web1 uptime > out.txt`). roles:
+	assign_roles(words), where the caller has them.
 	'''
-	roles = assign_roles(words, spec)
-	if refused_line(words, roles):
+	roles = assign_roles(words, spec) if roles is None else roles
+	if refused_line(words, roles, spec):
 		return []
-	options, hosts, commands = _collect(words, roles)
+	return _placed_features(words, roles)
+
+def _placed_features(words, roles):
+	'''The features of an mssh's words that are no line mssh may have refused (line_features): its words before _placed's cut.'''
+	placed = _placed(words)
+	options, hosts, commands = _collect(words[:placed], roles[:placed])
 	return make_features(options, hosts, _join_commands(commands))
 
 SLOT_OPTION = 'option'
@@ -1397,6 +1443,8 @@ class MemoryKnowledge(object):
 	'''
 	def __init__(self):
 		self.shell = False
+		# the shell's history: whether the grey text holds each line back, as shell_history_knowledge read it (line, stripped -> bool)
+		self.held = {}
 		self.records = []
 		self._by_features = {}
 		self._postings = {}
@@ -2840,30 +2888,65 @@ def _mssh_argv(line, tokens, start):
 		break
 	return argv
 
-# what ends a command of the shell, or starts a command inside one (a "$(" holds a "("; a comment starts at "#"): a line holding none
-# of these is one command
-_SEPARATOR_CHARS = frozenset('|&;()`#\n')
+# what ends a command of the shell, or starts a command inside one (a "$(" holds a "("): a line holding none of these is one command
+_SEPARATOR_CHARS = frozenset('|&;()`\n')
+# the characters _outer_view reads: a run of any others is taken as it is, in one step
+_WALK_CHARS = frozenset('\\\'"`$();|&')
+# what stands in _outer_view's view for each substitution, subshell or backtick expression: a private use character (as CURSOR),
+# which no quote or escape reads, so a quote after it opens no $'...' ("$(x)'a\'"); _simple_commands gives the word "$" for it
+_SUBSTITUTED = '\ue001'
 
 def _outer_view(line):
 	'''
-	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner), or None when a quote, a
-	parenthesis or a backtick is left open, or a ")" has no "(". The shell reads some such lines (a comment holding an apostrophe or
-	a ")", whose text is walked as code here; a "case" pattern's ")"), and _simple_commands then judges the line as one command:
-	a later mssh's words after the first one's "--" are judged as its own (docs/limitations.md). In view every separator the shell
-	reads (; | & && || and the "#" that starts a comment) is a line break, and every command substitution, subshell and backtick
-	expression is one "$" (the words it gives the command are not known here; inside double quotes only "$(" and a backtick open
-	one, a "(" there is literal); inner holds the text inside each of the outermost ones, commands of their own. An "&" next to a
-	"<" or ">" (2>&1, &>file) and a "|" after a ">" (>|file) are redirections, no separator.
+	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner, texts, where the text of a
+	substitution left open starts in view, comment, unclosed, where the first "#" starts in view), for any line (the walk never gives
+	up). In view every separator the shell reads (; | & && ||) is a line break, and every command substitution, subshell and backtick
+	expression is one _SUBSTITUTED (the words it gives the command are not known here; inside double quotes only "$(" and a backtick
+	open one, a "(" there is literal); inner holds the text inside each of the outermost ones in front of the first "#" (the later
+	ones are in comment), commands of their own, and texts each one's own text in the line. An "&" next to a "<" or ">" (2>&1,
+	&>file) and a "|" after a ">" (>|file) are redirections, no separator.
+	The walk reads no more of the shell's grammar than that: no keyword, and no comment by where its "#" stands. Where the shell may
+	read a line otherwise, signs that need no grammar say so, and _simple_commands reads the line both ways:
+	- a "#" outside a quote is a character (a comment's words are the command's, as where the shell reads none: zsh without
+	  interactive_comments), and comment is the text after the first one of the outer command, wherever it stands, to the line's end
+	  (an mssh in a comment, `uptime;#mssh -p x web2`, whose "--" in front ends no option of it);
+	- unclosed says the walk could not close the line, where 6.71's walk gave up: a ")" outside a quote with no level open (a "case"
+	  pattern's, which may have ended a substitution early: `$(case $x in a) echo;; esac) -p x`), or a quote or a substitution left
+	  open at the line's end. A substitution left open (an entry of several lines, or a character this shell does not read so) is
+	  also kept whole: its text stays the outer command's words, uncut, from where it opened, and is in inner too.
+	_simple_commands takes the hold from every one of these readings and TAB's learning from none of the doubtful ones: an mssh that
+	starts after the first "#", and every word of a line that is unclosed, teach it nothing (a line it does not walk, with no "#",
+	separator, parenthesis, backtick or line break, is one command, learned even with an open quote).
 	'''
 	view = []
 	inner = []
+	texts = []
 	levels = []          # the closing character and the quote of each level around the one being read
 	close = quote = ''   # of the level being read: ")" or "`", and the quote open in it: ', " or $'
-	fresh = True         # at the start of a word, where a "#" starts a comment
-	opened = index = 0   # where the text inside the outermost substitution being read starts
-	while index < len(line):
+	comment = ''         # the text after the first "#" outside a quote of the outer command (a comment, or where the shell reads none)
+	hashed = -1          # where that "#" starts in view (-1: none yet)
+	stray = False        # whether the outer command holds a ")" outside a quote with no level open
+	# where the outermost substitution being read starts in the line and in view, and where the text inside it starts
+	opener = mark = opened = index = 0
+	length = len(line)
+	while index < length:
 		char = line[index]
 		outer = not levels
+		if char not in _WALK_CHARS:
+			# a run of characters the walk reads nothing in, taken in one step
+			end = index + 1
+			while end < length and line[end] not in _WALK_CHARS:
+				end += 1
+			if outer:
+				view.append(line[index:end])
+				if not quote and hashed < 0:
+					at = line.find('#', index, end)
+					if at >= 0:
+						comment = line[at + 1:]
+						# view holds the run now: its start is len(view) - (end - index), and the "#" is (at - index) in
+						hashed = len(''.join(view)) - end + at
+			index = end
+			continue
 		step = 1
 		keep = None      # what the outer command keeps of the characters: they as they are (None), or this
 		if quote in ("'", "$'"):
@@ -2877,14 +2960,14 @@ def _outer_view(line):
 			close, quote = levels.pop()
 			keep = ''
 			if not levels:
-				inner.append(line[opened:index])
-		elif char == ')' and not quote:
-			return None
+				if hashed < 0:
+					inner.append(line[opened:index])
+				texts.append(line[opener:index + 1])
 		elif char == '`' or (char == '(' and not quote) or (char == '$' and line[index + 1:index + 2] == '('):
 			step = 2 if char == '$' else 1
-			keep = '$' if outer else ''
+			keep = _SUBSTITUTED if outer else ''
 			if outer:
-				opened = index + step
+				opener, mark, opened = index, len(view), index + step
 			levels.append((close, quote))
 			close, quote = ('`' if char == '`' else ')'), ''
 		elif char == "'" and not quote:
@@ -2897,41 +2980,96 @@ def _outer_view(line):
 			before, after = line[index - 1:index], line[index + 1:index + 2]
 			if char == ';' or (char == '|' and before != '>') or (char == '&' and '<' not in (before, after) and '>' not in (before, after)):
 				keep = '\n'
-			elif char == '#' and fresh:
-				keep = '\n'
+			elif char == ')':
+				stray = True
 		if outer and keep != '':
 			view.append(line[index:index + step] if keep is None else keep)
-		fresh = outer and not quote and step == 1 and char in ' \t\n;|&'
 		index += step
-	if levels or quote:
-		return None
-	return ''.join(view), inner
+	open_at = None
+	if levels:
+		# left open at the line's end: the outer command keeps the text from where it opened, as typed and uncut, and the text inside
+		# is read as commands too
+		open_at = len(''.join(view[:mark]))
+		view[mark:] = [line[opener:]]
+		if hashed < 0:
+			inner.append(line[opened:])
+	view = ''.join(view)
+	return (view, inner, texts, len(view) if open_at is None else open_at, comment, stray or bool(levels) or bool(quote),
+		len(view) if hashed < 0 else hashed)
+
+def _command_end(text):
+	'''
+	Where the command text starts with ends: at the first separator the shell reads (; | & && ||, unquoted and outside a
+	substitution; an "&" or "|" of a redirection is none: 2>&1, &>file, >|file), as _outer_view reads a line; len(text): none.
+	'''
+	if _SEPARATOR_CHARS.isdisjoint(text):
+		return len(text)
+	# a line break is read as a space here: one in a quote ends nothing, and view keeps it as it keeps a separator. The first reading alone: a
+	# line read a second way for the hold (_outer_view's unclosed) feeds no warning, which claims what mssh does
+	view, _, texts = _outer_view(text.replace('\n', ' '))[:3]
+	end = view.find('\n')
+	if end < 0:
+		return len(text)
+	# each substitution before it is one character of view, its own text in text
+	return end + sum(len(substitution) - 1 for substitution in texts[:view.count(_SUBSTITUTED, 0, end)])
 
 def _simple_commands(line, tokens):
 	'''
-	The words of a line (lex(line) is tokens) by the commands the shell runs: cut at a line break and at an unquoted shell separator
-	(_outer_view: && || ; | &, a comment). A substitution, subshell or backtick expression is one word of the command it is in, and what
-	is inside it is a command of its own, cut the same way ('mssh $(cat hosts) -p x b': the words after the ")" are the outer mssh's,
-	'echo "$(mssh -p x b)"' holds an mssh inside); a word holding a separator is cut there ('a;mssh -p x b' is two). An empty command
-	is left out. A line _outer_view cannot close is one command, as the line's words are: a later mssh's words after the first one's
-	"--" are then judged as the first's (docs/limitations.md).
+	The words of a line (lex(line) is tokens) by the commands the shell runs, for any line: cut at a line break and at an unquoted
+	shell separator (_outer_view: && || ; | &). A substitution, subshell or backtick expression is one word of the command it is in,
+	read "$" there, and what is inside it is a command of its own, cut the same way ('mssh $(cat hosts) -p x b': the words after the ")"
+	are the outer mssh's, 'echo "$(mssh -p x b)"' holds an mssh inside); a word holding a separator is cut there ('a;mssh -p x b' is
+	two). An empty command is left out. Where the shell may read the line otherwise (_outer_view's signs), it is also read a second
+	way: a line the walk could not close as one command, the line's words as they are (where 6.71 gave up), and the text after a "#"
+	as a line of its own. Every word of those second readings, those of a line the walk could not close (from either reading), those
+	after an mssh that starts after the first "#", and those that hold the text of a substitution left open, are _Substituted with
+	opened set: the hold reads them, TAB learns none (_placed). A line with no "#" and none of | & ; ( ) ` or a line break is not
+	walked: it is one command, its words as they are, and TAB learns it even with an open quote (its only possible sign of an
+	unclosed line).
 	'''
-	if _SEPARATOR_CHARS.isdisjoint(line):
+	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
 		return [tokens]
-	nested = _outer_view(line)
-	if nested is None:
-		return [tokens]
-	view, inner = nested
+	view, inner, _, open_at, comment, unclosed, hashed = _outer_view(line)
 	commands = [[]]
 	end = 0
 	for token in (tokens if view == line else lex(view)):
 		if '\n' in view[end:token.start]:
 			commands.append([])
 		end = token.start + len(token.raw)
+		if _SUBSTITUTED in token.raw or end > open_at:
+			token = _substituted(token, end > open_at)
 		commands[-1].append(token)
+	if hashed < len(view):
+		# an mssh that starts after the first "#" is one the shell runs nowhere: its words are read for the hold, and TAB learns none
+		for command in commands:
+			start = _mssh_start(command)
+			if start is not None and command[start].start >= hashed:
+				command[start + 1:] = [_substituted(token, True) for token in command[start + 1:]]
 	for text in inner:
 		commands.extend(_simple_commands(text, lex(text)))
+	if unclosed:
+		commands = [[_substituted(token, True) for token in command] for command in commands]
+	second = [tokens] if unclosed else []
+	if comment and _names_mssh(comment):
+		second.extend(_simple_commands(comment, lex(comment)))
+	commands.extend([_substituted(token, True) for token in command] for command in second)
 	return [command for command in commands if command]
+
+class _Substituted(Token):
+	'''
+	A word holding a substitution, closed or left open at the line's end, or a word of a line read a second way (_simple_commands):
+	text reads "$" for each closed substitution (what the shell puts there is not known, so TAB learns nothing of such a word:
+	_collect); opened whether the word holds the text of one left open (the words of that text, and the one it starts in), is a word
+	read the second way, is one of a line the walk cannot close, or is one of an mssh that starts after the first "#": none TAB
+	learns (_placed).
+	'''
+	__slots__ = ('opened',)
+
+def _substituted(token, opened):
+	'''The word of _outer_view's view as _Substituted.'''
+	word = _Substituted(token.text.replace(_SUBSTITUTED, '$'), token.raw.replace(_SUBSTITUTED, '\\$'), token.quoted, token.open_quote, token.start)
+	word.opened = opened
+	return word
 
 def mssh_runs(line, tokens):
 	'''
@@ -2939,14 +3077,52 @@ def mssh_runs(line, tokens):
 	hunter2 web2 uptime` runs two, and each is judged on its own words (refused_line, the password options): the first's "--" ends no
 	option of the second, `mssh web1 uptime | ssh -p 2222 other` gives the ssh's words to no mssh, and an mssh inside a substitution
 	(`echo "$(mssh -p hunter2 web1 uptime)"`) is one of its own, while the words after a substitution (`mssh $(cat hosts) -p hunter2
-	uptime`) stay the outer mssh's; a line _outer_view cannot close is one command (_simple_commands). A line with none: [].
+	uptime`) stay the outer mssh's. Every line is read so: a "#" is a character, and a comment's words are the command's
+	(`mssh web1 uptime # -p hunter2` gives a password, as where the shell reads no comment). Where the shell may read the line
+	otherwise it is read a second way too (_simple_commands): an mssh in a comment is one of its own (`mssh web1 -- uptime # mssh -p
+	hunter2 web2`), and a line the walk could not close is one command (`mssh web1 $(case $x in a) echo;; esac) -p hunter2 uptime`).
+	The words of every run of a line the walk could not close, and of one that starts after the first "#" (`mssh web1 uptime # &&
+	mssh web2 df`), are read for the hold only: TAB learns none (_Substituted.opened; a line with only an open quote and no sign
+	that makes _simple_commands walk it is one run, learned). A line with none: [] (a line that names no mssh is not walked:
+	_names_mssh).
 	'''
 	runs = []
-	for command in _simple_commands(line, tokens):
-		start = _mssh_start(command)
-		if start is not None:
-			runs.append(command[start + 1:])
+	if _names_mssh(line):
+		for command in _simple_commands(line, tokens):
+			start = _mssh_start(command)
+			if start is not None:
+				runs.append(command[start + 1:])
 	return runs
+
+def _names_mssh(line):
+	'''
+	Whether a line may run mssh: it holds one of MSSH_NAMES, also once its quotes and backslashes are taken out ("m'ssh'", \\mssh), as
+	_mssh_start's word does (a name the shell makes only from an escape code, $'\\x6dssh', is not found).
+	'''
+	# each name of MSSH_NAMES holds one of the three (a test holds them to it)
+	if 'mssh' in line or 'multissh' in line or 'multiSSH' in line:
+		return True
+	if '\\' not in line and "'" not in line and '"' not in line:
+		return False
+	line = line.replace('\\', '').replace("'", '').replace('"', '')
+	return 'mssh' in line or 'multissh' in line or 'multiSSH' in line
+
+def _placed(words):
+	'''
+	How many of an mssh's words TAB learns from: those before the first one that holds an operator the shell reads itself (a
+	redirection, `uptime > out.txt`, `2>&1`; a "#" that may start a comment; a parenthesis or a backtick), as the shell takes that
+	word and may take the next, or that is opened (_Substituted.opened): a word of the text of a substitution left open at the
+	line's end (also inside double quotes: `"echo $(mssh -p hunter2 web2 hostname`), of a line read a second way (`# mssh web2 df`),
+	of a line the walk cannot close, or of an mssh that starts after the first "#" (_simple_commands; a line it does not walk, an
+	open quote its only sign, has none). What comes after is not placed among mssh's words here. The hold reads them all (mssh_runs).
+	'''
+	for index, token in enumerate(words):
+		if getattr(token, 'opened', False) or (not _OPERATOR_CHARS.isdisjoint(token.raw) and _shell_operator(token.raw) >= 0):
+			return index
+	return len(words)
+
+# the characters _shell_operator finds an operator at: a word holding none holds none
+_OPERATOR_CHARS = frozenset('|&;<>()`#')
 
 # words the shell may expand into other words: what mssh gets from them is not known here
 _EXPANDED = frozenset('$`*?[{~')
@@ -3442,8 +3618,8 @@ def _common_prefix(texts):
 def shell_history_knowledge(lines, spec):
 	'''
 	The shell's history as weak records: lines running mssh like mssh history (passwords dropped; none
-	from a line mssh may have refused: line_features; each mssh of a line on its own words: mssh_runs), other lines as local
-	commands. Each line is lexed once.
+	from a line mssh may have refused; each mssh of a line on its own words), other lines as local commands (read_history_line).
+	Each line is read once in a request: what the grey text holds back is kept with the records (MemoryKnowledge.held).
 	'''
 	memory = MemoryKnowledge()
 	memory.shell = True
@@ -3453,15 +3629,48 @@ def shell_history_knowledge(lines, spec):
 		tokens = lex(line) if line else []
 		if not tokens:
 			continue
-		runs = mssh_runs(line, tokens)
-		if runs:
-			# each mssh of the line on its own words (a later one is no part of the first's)
-			features = sorted({feature for words in runs for feature in line_features(words, spec)})
-		else:
-			features = command_features(line, tokens)
+		features, memory.held[line] = read_history_line(line, tokens, spec)
 		if features:
 			memory.add(features, SHELL_WEIGHT * 0.998 ** (count - 1 - position))
 	return memory
+
+def read_history_line(line, tokens, spec):
+	'''
+	One line of the shell's history (lex(line) is tokens), read once for both its readers: (the features TAB and the grey text learn
+	from it, whether the grey text holds it back). Each mssh of the line is judged on its own words (mssh_runs): the line is held
+	back where one of them may have been refused by mssh (refused_line, by its words' shape alone: it teaches nothing) or gives a
+	password (_gives_password: its other words are learned, a password option's value never; a --config_file value holding one stays in the
+	features, and only the offering filter hides it: ParserSpec.holds_password_word). TAB learns each mssh's words up to the first one
+	holding an operator the shell reads itself, or one of a line read a second way (_placed), and nothing of a word holding a
+	substitution (_collect: its hosts word or option's value is left out, and its command). A line running no mssh is a local command.
+	'''
+	runs = mssh_runs(line, tokens)
+	if not runs:
+		return command_features(line, tokens), False
+	features, held = set(), False
+	for words in runs:
+		roles = assign_roles(words, spec)
+		refused = refused_line(words, roles, spec)
+		held = held or refused or _gives_password(words, roles, spec)
+		if not refused:
+			features.update(_placed_features(words, roles))
+	return sorted(features), held
+
+def _gives_password(words, roles, spec):
+	'''
+	Whether an mssh's words (their roles from assign_roles) give it a password: a password option with a value other than "-" (-p -
+	asks for it: unlike the Ctrl-R tab's _sets_password, which holds back every line with a password option), or a --config_file
+	value holding one (ParserSpec.holds_password_word).
+	'''
+	for token, (role, option) in zip(words, roles):
+		if option is None:
+			continue
+		value = token.text if role == ROLE_VALUE else spec.lookup(token.text)[1]
+		if option.dest in PASSWORD_DESTS and value not in (None, '-'):
+			return True
+		if option.dest == 'config_file' and spec.holds_password_word(value or ''):
+			return True
+	return False
 
 def _shell_word(request):
 	'''The request's word as the engine compares it: zsh and fish send it quoted as typed, and so does bash's glue under ble.sh (ble=1).'''
@@ -3619,33 +3828,27 @@ class Engine(object):
 	def _shell_history_held_back(self, request):
 		'''
 		Whether a line of the shell's history the glue sent (request.history) starts with the text typed, goes on past it and is
-		one the shell must not draw: a line mssh may have refused (refused_line, by its words' shape alone, password or not: the
-		shell keeps a line mssh never ran, and nothing inside its words is read), or one that gives mssh a password: a password
-		option with a value other than "-" (-p - asks for it: unlike the Ctrl-R tab's _sets_password, which holds back every line
-		with a password option), or a --config_file value holding one (ParserSpec.holds_password_word). The shell's own grey
-		suggestion (zsh-autosuggestions' history strategy, ble.sh's history source) would draw such a line after mssh's answer
-		of nothing.
+		one the shell must not draw (read_history_line: a line mssh may have refused, by its words' shape alone, password or not: the
+		shell keeps a line mssh never ran, and nothing inside its words is read; or one that gives mssh a password). Each line is read
+		as the shell's history knowledge of this request read it (MemoryKnowledge.held), or now. The shell's own grey suggestion
+		(zsh-autosuggestions' history strategy, ble.sh's history source) would draw such a line after mssh's answer of nothing.
 		'''
 		typed = request.before.lstrip()
 		if not typed or request.after.strip():
 			return False
+		read = {}
+		for knowledge in self.knowledges:
+			if getattr(knowledge, 'shell', False):
+				read = knowledge.held
 		for line in request.history:
 			line = line.strip()
 			if len(line) <= len(typed) or not line.startswith(typed):
 				continue
-			# each mssh of the line on its own words (mssh_runs)
-			for words in mssh_runs(line, lex(line)):
-				roles = assign_roles(words, self.spec)
-				if refused_line(words, roles):
-					return True
-				for token, (role, option) in zip(words, roles):
-					if option is None:
-						continue
-					value = token.text if role == ROLE_VALUE else self.spec.lookup(token.text)[1]
-					if option.dest in PASSWORD_DESTS and value not in (None, '-'):
-						return True
-					if option.dest == 'config_file' and self.spec.holds_password_word(value or ''):
-						return True
+			held = read.get(line)
+			if held is None:
+				held = read_history_line(line, lex(line), self.spec)[1]
+			if held:
+				return True
 		return False
 
 	def host_states(self):
@@ -3654,7 +3857,8 @@ class Engine(object):
 
 	def diagnose(self, request, probe=True, now=None, states=None):
 		'''
-		Warnings for the words of the request's line (before + after) already typed, most
+		Warnings for the words of the request's line (before + after) already typed, those of its first mssh's command (up to the
+		first separator the shell reads: _command_end; a later command's words are its own), most
 		important first, and whether the prober still owes answers for hosts on the line: hosts
 		without fresh answers that this call left in the probe queue (never without probe, without
 		self.directory, or when the queue cannot be written).
@@ -3675,6 +3879,15 @@ class Engine(object):
 			return [], False
 		cursor = len(request.before)
 		words = tokens[start + 1:]
+		begin = tokens[start].start + len(tokens[start].raw)
+		end = begin + _command_end(line[begin:])
+		for number, token in enumerate(words):
+			if token.start + len(token.raw) > end:
+				# this mssh's command ends there: the words after it are another command's (`mssh -u root web1 uptime && mssh -u admin
+				# web2 uptime` gives each mssh its own -u), and a word holding the separator keeps what comes before it ('web1;mssh')
+				head = lex(token.raw[:max(end - token.start, 0)])
+				words = words[:number] + [Token(word.text, word.raw, word.quoted, word.open_quote, token.start) for word in head]
+				break
 		roles = assign_roles(words, self.spec)
 		states = self.host_states() if states is None else states
 		unavailable = read_unavailable(self.directory) if self.directory else frozenset()
@@ -4043,8 +4256,7 @@ class Engine(object):
 				# a word that goes on after a password option's whole name with no "=" ('--password$PW', a typo of --password=) is
 				# named by that option alone, as mssh's error names it, whatever follows the name: that may be the password
 				# ('--password-Secr3t'), and no text of the word tells it from another program's option (rsync's --password-file=x)
-				glued = [string for option in self.spec._passwords for string in option.strings
-					if string.startswith('--') and shown.startswith(string) and shown[len(string):len(string) + 1] not in ('', '=')]
+				glued = _glued_password_name(shown, self.spec)
 				if glued:
 					message = '{} takes its value after = or as the next word (mssh stops with an error)'.format(glued[0])
 				else:
