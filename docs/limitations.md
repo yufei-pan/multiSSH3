@@ -751,7 +751,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   it). Its other cases were built in 6.72 (the walk reads every line: a comment holding an apostrophe or a `)` after the
   password, a stray `)`, a substitution before a quote; a password inside a comment after an apostrophe, `# it's -p hunter2`,
   is the comment's text in bash and an unclosed quote in zsh, never given to mssh; TAB learns an mssh's words up to the first
-  redirection or comment word, and nothing from a line the walk cannot close; the warnings read one command's words), but
+  redirection or comment word, and nothing from a line the walk cannot close (a line with only an open quote is not walked,
+  and is learned as before); the warnings read one command's words), but
   for the one-word `'-u - hunter2'`, the entry below.
 
 ### The engine does not refuse one option and a later lone `-` in one word
