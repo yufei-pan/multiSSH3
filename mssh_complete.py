@@ -651,9 +651,6 @@ ROLE_COMMAND = 'command'
 ROLE_SEPARATOR = 'separator'
 ROLE_REDIRECTION = 'redirection'
 
-def _looks_like_option(text):
-	return len(text) > 1 and text[0] == '-'
-
 def assign_roles(words, spec, current=None):
 	'''
 	The role argparse gives each word of an mssh command line (program name excluded).
@@ -682,12 +679,15 @@ def assign_roles(words, spec, current=None):
 	for index, token in enumerate(words):
 		text = token.text
 		is_current = index == current
-		taken = 0 if target else _redirection(token.raw)
+		raw = token.raw
+		# (every redirection holds a "<" or ">": most words are read without a call, as every word of the shell's history is read here)
+		taken = 0 if target or ('>' not in raw and '<' not in raw) else _redirection(raw)
 		if target or taken:
 			roles.append((ROLE_REDIRECTION, None))
 			target = taken == 2
 			continue
-		dashed = _looks_like_option(text) or (is_current and text.startswith('-'))
+		# a dash word: one that starts with "-" and holds more (no lone "-"), or the word being typed that starts with "-"
+		dashed = text[:1] == '-' and (is_current or len(text) > 1)
 		if pending is not None:
 			option = pending
 			pending = None
@@ -2912,15 +2912,14 @@ def _redirection(raw):
 	How many of an mssh's words a redirection that starts the word as typed (raw) takes: the shell takes them out before mssh
 	gets its words. 0: the word starts none; 1: it holds its target (2>/dev/null, >out.txt, 2>&1, >&-, &>>log, <<<text, <<EOF); 2:
 	it ends in its operator (2>, >>, &>, <<), and its target is the next word. A redirection starts the word, after the digits of
-	a file descriptor: [n]< [n]> [n]>> [n]>| [n]<> [n]<< [n]<<- [n]<<< [n]>& [n]<& &> &>> (_in_redirection), as _shell_operator
-	finds it: a quoted or escaped one ('2>x', 2\\>x) is a word. A word with other text in front (-aux|grep, a>b) and a process
-	substitution (<(cat x), >(tee y); in a shell-history word "<$" where the substitution's text was) are words.
+	a file descriptor: [n]< [n]> [n]>> [n]>| [n]<> [n]<< [n]<<- [n]<<< [n]>& [n]<& &> &>> (_in_redirection), so it is the word's
+	first operator as _shell_operator finds it, with no quote or escape before it to read: a quoted or escaped one ('2>x', 2\\>x)
+	is a word. A word with other text in front (-aux|grep, a>b) and a process substitution (<(cat x), >(tee y); in a shell-history
+	word "<$" where the substitution's text was) are words.
 	'''
-	if '>' not in raw and '<' not in raw:
-		# every redirection holds one (the walk over the word is the cost of every word of every history line's mssh)
-		return 0
-	cut = _shell_operator(raw)
-	if cut < 0 or raw[cut] not in '<>&' or (cut and not (raw[:cut].isdecimal() and raw[cut] != '&')):
+	operator = raw.lstrip('0123456789')
+	cut = len(raw) - len(operator)
+	if operator[:1] not in ('<', '>', '&') or (cut and operator[0] == '&'):
 		return 0
 	end = cut + 1
 	if raw[cut] == '&':
