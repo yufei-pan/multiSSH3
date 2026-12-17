@@ -964,7 +964,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: the stops are read by the warnings' reading of a line (`_command_diagnostics`, which needs the option table and the typed
   line's words), and the history reader reads each line by shape alone (`refused_line`) and has no engine to ask. Asking it for
   each mssh line of a history was not built or measured: every key sends the shell's history (1,000 lines in the speed
-  measurement), and the grey-text request is at 74 ms on Python 3.6 where zsh-autosuggestions' synchronous mode waits 80. It needs
+  measurement), and the grey-text request is at 75 ms on Python 3.6 where zsh-autosuggestions' synchronous mode waits 80. It needs
   the reading moved to a function both use.
 - Revisit when: 6.74, the version after this one (a deferral: no operator report is awaited).
 - Noted: 2026-12-17, 6.73's third re-review (a history twin of the stop guard), its second opinion (`--passwd~`, `--pass[`).
