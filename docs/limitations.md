@@ -546,7 +546,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   own words), and from one that gives a password with a password option the words before its first redirection or comment word
   but the password option and its value (a `--config_file` value holding one is learned, and hidden where it would be offered);
   nothing from a line the walk cannot close (a line with no `#`, `;`, `|`, `&`, parenthesis, backtick or line break is not
-  walked, so an open quote alone is learned as before), or from an mssh that starts after the first `#`.
+  walked, so an open quote alone there is learned), or from an mssh that starts after the first `#`.
   The shell still draws such a line in grey (`mssh -u admin ` draws ` -p hunter2
   web2 date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
   before zsh 5.0.8, so on EL7's zsh 5.0.2) when mssh's answer misses the 80 ms the glue waits there (the next entry), when the
@@ -597,14 +597,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   command too, and the text after the first `#` outside a quote as a line of its own too. Where that second reading gives an
   mssh a password option's word, or a word whose shape mssh may refuse (`' -v'`, `' -la'`), the line is held back, and the
   shell's own grey suggestion does not draw it, though the shell runs no password and mssh refuses nothing:
-  - a later command's word on a line whose comment holds an apostrophe or a `)` (`mssh web1 uptime | ssh -p 2222 other # don't
+  - a later command's word on a line whose comment leaves an apostrophe open or holds a `)` (`mssh web1 uptime | ssh -p 2222 other # don't
     forget`, `... # 1) check`, `mssh web1 uptime | grep ' -v' # don't`), or that holds a `case` pattern's `)` (`mssh web1 uptime;
     case $? in 0) ssh -p 2222 other;; esac`), as 6.71 held them;
   - a later mssh's word after a `#` inside a word (`mssh web1 -- ls a#b mssh -p hunter2` and `mssh web1 -- ls a#b mssh ' -la'`,
     and the same with `$#` or `${x#y}` for `a#b`), which 6.71 did not hold.
   The shell's own grey suggestion does not draw such a line, and TAB learns it from its first reading only (nothing, where the
   walk cannot close it). mssh's own grey text and TAB still show a remote command's words as typed, a password written there
-  included, as README accepts: with `mssh web1 -- ls a#b mssh -p hunter2` in the history, typing `mssh web1 -- ls a#b mssh `
+  included, as for any remote command: with `mssh web1 -- ls a#b mssh -p hunter2` in the history, typing `mssh web1 -- ls a#b mssh `
   draws `-p hunter2` in mssh's own grey text, and TAB offers `-p`, then `hunter2`, as in 6.71. Measured on 6.71 and 6.72.
 - Why: telling these lines from the ones that do give a password needs shell grammar read by letters: a `#` read as a comment
   only where a word starts let `mssh web1 uptime;#mssh -p hunter2 web2` through, and a count of `case` words where a command
@@ -647,8 +647,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `\$,web2`, `root@\$`, `--username=\$`, and 6.69 the text, `\$\(cat`). The line's other words are learned (its hosts, options
   and an inner mssh's words), but not its command when one of its command words holds a substitution. A substitution left open
   at the line's end (`mssh web1 "echo $(mssh -p hunter2 web2 hostname`, the first line of an entry of several lines) leaves a line
-  the walk cannot close, which teaches nothing, an inner mssh's words included (a line with no `#`, `;`, `|`, `&`, parenthesis,
-  backtick or line break is not walked, so an open quote alone is learned as before). mssh's own history, which
+  the walk cannot close, which teaches nothing, an inner mssh's words included. mssh's own history, which
   records what the shell gave mssh, is read as before. Measured on 6.69, 6.71 and 6.72 (Python 3.14).
 - Why: what a substitution prints is not known. Each rule for when its text is safe to learn was a guess at what the shell will
   make of it: each of 6.72's three reviews found a spelling the rule in place missed (the last, a nested quote,
@@ -755,7 +754,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   password, a stray `)`, a substitution before a quote; a password inside a comment after an apostrophe, `# it's -p hunter2`,
   is the comment's text in bash and an unclosed quote in zsh, never given to mssh; TAB learns an mssh's words up to the first
   redirection or comment word, and nothing from a line the walk cannot close (a line with only an open quote is not walked,
-  and is learned as before); the warnings read one command's words), but
+  and is learned); the warnings read one command's words), but
   for the one-word `'-u - hunter2'`, the entry below.
 
 ### The engine does not refuse one option and a later lone `-` in one word
@@ -781,10 +780,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   checked (6.71 neither). The walk's cut can come before the shell's: a `case` pattern's `)` ends a `$(...)` early, so
   `mssh -u root $(case x in a) echo hi;; esac) -u admin uptime` gets no `-u given twice` (6.71 warned). And the options of an
   mssh inside a substitution are read as the outer one's: `mssh -su web1 $(mssh -nsu web2 uptime)` says that `-nsu` cannot be
-  used with `-su` (mssh stops with an error), though each of the two runs (6.71 the same).
+  used with `-su` (mssh stops with an error), though each of the two runs (6.71 the same). A comment's words are read too:
+  `mssh -u root web1 uptime # -u admin x` says `-u given twice`, though the shell runs no second `-u` (6.71 the same).
 - Why: the warnings were written for one mssh per line; reading each mssh of the line on its own words is a change of how the
   warnings are built, beyond 6.72's row (cut the first command's words).
-- Revisit when: 6.73. The plan: the warnings read each mssh of the typed line on its own words, as the history's splitter does
+- Revisit when: 6.73. The plan: the warnings read each mssh of the typed line on its own words, up to a `#` outside a quote, as the history's splitter does
   (an inner mssh on its own words, the outer one's words after the substitution).
 - Noted: 2026-12-16, found while building 6.72's row D, and (the inner mssh) by its final review; deferred to 6.73.
 
@@ -794,7 +794,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   word, where the shell takes it out before mssh gets its words. So the shell-history hold misses
   `mssh 2>/dev/null 'web1,-p hunter2' uptime` (mssh stops at the hosts word; the engine takes `2>/dev/null` for the hosts and the
   quoted word for a command word), and a password typed after a redirection is taken for a host and queued for the background
-  prober (DNS, `ssh -G` and the host-state file): a typed `mssh -p 2>/dev/null hunter2 web1 uptime ` queues `hunter2`, as does
+  prober (its queue file, DNS, `ssh -G`, whose arguments `ps` shows, and the host-state file): a typed `mssh -p 2>/dev/null hunter2 web1 uptime ` queues `hunter2`, as does
   `mssh -u 2>/dev/null root web1 uptime ` with `root`. So the password typed is looked up, kept in the host-state file and, once
   the name is found invalid, shown in the warning `hunter2: unknown host`: short of README's "Passwords ... are never completed
   or shown" and "mssh never shows or stores a password given with its own password options", and 6.71 does the same. With no

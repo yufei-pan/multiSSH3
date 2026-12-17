@@ -2916,7 +2916,7 @@ def _outer_view(line):
 	  also kept whole: its text stays the outer command's words, uncut, from where it opened, and is in inner too.
 	_simple_commands takes the hold from every one of these readings and TAB's learning from none of the doubtful ones: an mssh that
 	starts after the first "#", and every word of a line that is unclosed, teach it nothing (a line it does not walk, with no "#",
-	separator, parenthesis, backtick or line break, so an open quote its only sign, is learned as before).
+	separator, parenthesis, backtick or line break, is one command, learned even with an open quote).
 	'''
 	view = []
 	inner = []
@@ -3024,8 +3024,8 @@ def _simple_commands(line, tokens):
 	as a line of its own. Every word of those second readings, those of a line the walk could not close (from either reading), those
 	after an mssh that starts after the first "#", and those that hold the text of a substitution left open, are _Substituted with
 	opened set: the hold reads them, TAB learns none (_placed). A line with no "#" and none of | & ; ( ) ` or a line break is not
-	walked: it is one command, its words as they are, even with an open quote (its only possible sign of an unclosed line), and
-	TAB learns it as 6.71 did.
+	walked: it is one command, its words as they are, and TAB learns it even with an open quote (its only possible sign of an
+	unclosed line).
 	'''
 	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
 		return [tokens]
