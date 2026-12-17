@@ -809,7 +809,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   TAB can learn a later line as a local command (`echo b' -p hunter2` from `mssh web1 'echo a` and `echo b' -p hunter2`).
   A first line that ends in a password option, with or without a backslash (`mssh -p \`, then `  hunter2 web1 uptime` on the next
   line, as ble.sh keeps an entry typed), is held back from the shell's grey suggestion: a password option that ends the words
-  gives a password (6.72 held it too; the first fix round's build did not, and 6.73 holds it again). zsh 5.9's `fc -ln` lists the
+  gives a password (6.72 held it too, the first fix round's build did not, and the second holds it again). zsh 5.9's `fc -ln` lists the
   break as a backslash and an `n`, bash 5.2 as a real line break (with a tab before an entry's
   first line only). 6.69, 6.71 and 6.72 the same (27 of 27 such entries of the design check's corpus).
 - Why: the glue sends the shell's history line by line, so reading entries whole is a change of the glue's protocol in
