@@ -1133,10 +1133,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   and mssh's own grey text can offer it back), as 6.72 did (measured on 6.72 and on 6.73: the same on each). bash's `$"-p"` (locale
   quotes: the lexer keeps the `$`, so the word is read as `$-p`) and `$'\u002dp'` (the lexer decodes `\x` and octal escapes in
   `$'...'`, not `\u`); fish's unquoted `\x2dp`, `\055p` and `\u002dp` (fish 4.0.2 reads each as `-p`; bash and zsh make `x2dp` and the
-  like of it, a host name); an empty variable before a brace group, `"$E"{-p,hunter2}`, `${E}{-p,hunter2}` and `$E""{-p,hunter2}` (the
-  word starts with the variable, not with the brace); a variable among the alternatives, `{$X,hunter2}` and `$X,hunter2` with `X`
-  holding `-p`, and `{$E-p,hunter2}` with `E` empty (the sixth round's build held it, for the `-` in the word; the rule that holds a
-  `-` where an alternative starts does not: 6.72 drew it as well); and bash's `$'\x6dssh'` and `m$'s'sh` as the name of mssh (the line is read as a local command and learned, with its
+  like of it, a host name), also in a brace group (`{\x2dp,hunter2}`); an empty variable before a brace group, `"$E"{-p,hunter2}`,
+  `${E}{-p,hunter2}` and `$E""{-p,hunter2}` (the word starts with the variable, not with the brace); a variable or a substitution
+  that prints the dash, or a word of the option, in an alternative: `{$X,hunter2}` and `$X,hunter2` with `X` holding `-p`,
+  `{$E-p,hunter2}`, `{"$E"-p,hunter2}` and `{${E}-p,hunter2}` with `E` empty, `{$(echo -p),hunter2}` and its backtick form (the
+  sixth round's build held those with a `-` in the word as typed, for that `-`; the rule that holds a `-` where an alternative starts
+  does not: 6.72 drew them as well; a grid of 552 such words in real bash, zsh and fish, in front of the brace or inside it, is the
+  measure: every miss is one of these, a `$'\u002d'` or fish's `\x2d` and `\055`); and bash's `$'\x6dssh'` and `m$'s'sh` as the name of mssh (the line is read as a local command and learned, with its
   password, as one). What is typed is safe for all of them: a `$`, a brace or a backslash before the hosts word takes the host check
   away (the entry on the host check), and only `x2dp` and its like are looked up.
 - Why: each needs the hold to read one more kind of spelling by letters (an escape code, a locale quote, an empty expansion before a
