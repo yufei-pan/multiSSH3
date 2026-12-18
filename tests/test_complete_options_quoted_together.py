@@ -35,8 +35,10 @@ mssh 6.71).
 - A password is told by how the words are spelled, in whatever role the engine gave them (0.38's second fix round, the design check
   dc673; _gives_password): a word that spells one of mssh's password options before the "--" (not as the value of -ea or -ia, or with
   a lone "-" after it), one that ends the words, and a dash word that names no option and is not plain before any "=" (a closed span
-  of single quotes with no backslash counts as plain), a word that starts with "{" (after empty quotes too) and a "-" that starts one of
-  the words the group makes (`{-p,x}`, `{x,-p}`, `{,}-p`; not `{web-1,web-2}`), and an
+  of single quotes with no backslash counts as plain), a word that starts with "{" (after empty quotes too) and holds a "-" that starts an
+  alternative (right after a "{" or a ",") or follows an empty one (`{-p,x}`, `{x,-p}`, `{,}-p`; not `{web-1,web-2}`; the words that make
+  no dash word and are held all the same, `{,web-1}`, `{x,}web-1`, a lone `{-p}` and the rest, are OVER_HELD in
+  tests/test_complete_plain_words.py), and an
   -ea or -ia value holding a "{" (the fifth fix round: by spelling alone, with no reading of what a shell makes of a word) hold a
   shell-history line back and teach TAB nothing (HELD_BY_SPELLING, EXPANSION_HELD, ORDINARY_HELD; UNHELD holds the lines it leaves
   free); and a typed line where an mssh gives one has no host looked up, queued for the prober or named, whichever
@@ -1195,7 +1197,7 @@ def tab_values(before, history):
 
 def test_tab_offers_nothing_from_a_shell_history_line_mssh_refuses(monkeypatch):
 	# (TAB offers $USER after -u whatever the history holds: the login of the machine is none of the names the lines hold, which it would
-	# be on a runner or a host where the user is dave, zelda, eve or admin)
+	# be on a host where the user is root, dave, zelda, eve or admin)
 	monkeypatch.delenv('USER', raising=False)
 	for before in ('mssh -u ', 'mssh -p ', 'mssh ', 'mssh --user ', 'mssh -k ', 'mssh -t ', 'mssh -X ', 'mssh web1 '):
 		offered = tab_values(before, SHELL_HISTORY + SHELL_HISTORY_MORE)
@@ -2252,8 +2254,10 @@ def test_zsh_s_equals_mssh_that_gives_no_password_is_read_as_mssh(line):
 
 
 def test_a_word_of_two_equals_signs_is_no_name_of_mssh_and_a_quoted_equals_word_is_read_as_mssh_for_nothing():
-	# (zsh finds no `=mssh` command of that name for `==mssh`; a quoted `'=mssh'` is no expansion there, and bash and fish read it as a command
-	# of that name: the engine reads lexed text, so it reads it as mssh all the same, which is a check for nothing: the line is no mssh's)
+	# (zsh finds no `=mssh` command of that name for `==mssh`. A quoted `'=mssh'` is no expansion in zsh, and bash and fish know none: each looks
+	# for a program named `=mssh` and finds none, so no mssh runs. The engine reads lex's text, which has no quote, as mssh all the same: the
+	# hosts of such a line are checked and its words learned for nothing, and a password on it is held and unchecked as on any mssh line.
+	# Reading the raw word's "=" would drop that, for a line nobody types; the row pins the reading)
 	assert mc._mssh_start(mc.lex('==mssh -p hunter2')) is None
 	assert mc._mssh_start(mc.lex('=mssh -p hunter2')) == 0
 	assert mc._mssh_start(mc.lex("'=mssh' -p hunter2")) == 0
@@ -2322,7 +2326,9 @@ VALUE_PLACE_LINES = [("mssh -k '/my keys/id' web41 uptime", 'v:identity_file=/my
 
 
 @pytest.mark.parametrize('line', ONE_OPTION_LINES, ids=repr)
-def test_a_line_holding_one_option_and_its_value_in_one_word_is_held_back_and_teaches_tab_nothing(line):
+def test_a_line_holding_one_option_and_its_value_in_one_word_is_held_back_and_teaches_tab_nothing(line, monkeypatch):
+	# (TAB offers $USER after -u whatever the history holds, and the rows reject `root`: a root login's shell would fail them)
+	monkeypatch.delenv('USER', raising=False)
 	assert mc.read_history_line(line, mc.lex(line), SPEC) == ([], True)
 	history = [line] * 3
 	for before in ('mssh ', 'mssh -u ', 'mssh -t ', 'mssh -ww ', 'mssh web3'):

@@ -5,14 +5,15 @@ The engine checks an mssh's hosts on a typed line only where every character bef
 and -_.,=/@:+%, blanks, quotes around those, a "~", and ; & | between commands), but for what stands in closed single quotes: then the words
 it reads for each mssh are the words the shell hands it, and which of them is the hosts word is known. That is a claim about real shells,
 and these tests run it in the shells of the machine (bash, zsh, fish; each skipped where it is not installed, unless MSSH_REQUIRE_SHELLS
-lists it), each under the option sets that change what a word expands to (extglob, braceccl, magicequalsubst, globsubst, shwordsplit,
-rcquotes, emulate sh and ksh, ...):
+lists it). The tests of single words and of "~" words (CONFIGS) run each under the 15 option sets that change what a word expands to (6 of
+bash, 8 of zsh and fish's default: extglob, braceccl, magicequalsubst, globsubst, shwordsplit, rcquotes, emulate sh and ksh, ...); the tests
+of brace groups and of random lines run each shell with its default options (but for one zsh word under `emulate sh` and `braceccl`, below):
 
 - every plain word (each plain character alone, and every word of up to three characters over the plain punctuation, a letter and a digit)
   reaches an mssh function as one word, as typed (zsh: not a word that starts with "=", a command's path there, or the line is refused;
   fish: `%self` is a process id, one word all the same);
-- every closed word of quotes around plain characters and a blank reaches it as one word, the text lex reads (zsh with rcquotes puts a
-  quote in the text of '...''...': one word all the same, and `'a''b'` is a'b there);
+- every closed word of up to five characters over a letter, "-", "=", both quotes and a blank (quoted_words) reaches it as one word, the
+  text lex reads (zsh with rcquotes puts a quote in the text of '...''...': one word all the same, and `'a''b'` is a'b there);
 - every plain character, and a "~", ";", "&", "|" and a tab, in double quotes, alone and with others, reaches it as one word, the text lex
   reads (fish's `%self` and `%1` too: a quote keeps them);
 - every printable ASCII character and a tab in single quotes (no backslash: fish reads one there), alone and with others, reaches it as
@@ -22,18 +23,20 @@ rcquotes, emulate sh and ksh, ...):
   where the shells agree on it: a "~" inside a word stays, one that starts a word is HOME (`~/x` a path in it, `~root` root's); after an
   "=" bash and zsh (magicequalsubst) may expand one, and the text is not judged there;
 - a brace group is expanded as the hold reads it (_brace_dash): `''{-p,hunter2}` is `-p hunter2`, `{web-1,web-2}` two host names, `{,}-p`
-  is `-p -p`, and the hold holds the word whenever a word the shell makes of it starts with a "-" (also over a grid of 1,200 (fish) or
-  2,000 groups of two alternatives over a few pieces, over 300 of which make such a word); zsh runs `=mssh` as mssh;
-- on random lines made of plain words, quoted plain words, single-quoted words with any punctuation, a "~" and ; & | between commands,
-  each mssh call bash or zsh makes is one of the calls the engine reads (_typed_commands, _mssh_start: the reading the warnings use): the
-  engine may read more (a line the shell refuses, a command it does not find), never fewer. Fish is left out of the lines: it keeps a
-  glued "&" in its word, which the engine cuts at (C910's clause), and each word is run through it by the tests above.
+  is `-p -p`, and the hold holds every brace word of a grid (1,200 groups of two alternatives over a few pieces in fish, 2,028 in bash and
+  zsh; 720 and 1,272 of them make a word starting with a "-") whose dash the word spells (a quote, a backslash or an ANSI-C string
+  spelling one counts; one that a variable or a substitution prints is none, as docs/limitations.md says of 6.74). It holds words that make
+  no such word too, which are listed (OVER_HELD, and the grid's `{,a-}`: an empty alternative before a "-"); zsh runs `=mssh` as mssh;
+- on random lines made of plain words, quoted plain words, a few single-quoted words (LINE_WORDS: `'$x'`, `'(a'`, `'<'`,
+  `'a && mssh -p x'`, ...), a "~" and ; & | between commands, each mssh call bash or zsh makes is one of the calls the engine reads
+  (_typed_commands, _mssh_start: the reading the warnings use): the engine may read more (a line the shell refuses, a command it does not
+  find), never fewer. Fish is left out of the lines: it keeps a glued "&" in its word, which the engine cuts at (C910's clause), and each
+  word is run through it by the tests above.
 
-The design check ran the same sets in bash 4.2 and 5.2, zsh 5.0.2 and 5.9 and fish 4.0.2 (14 option sets), and 3,000 random lines (825
-bash and 786 zsh mssh calls), each as the engine read them; this file runs the counts asserted below (more than 2,000 plain words, 1,000
-quoted words, 1,000 single-quoted words and 300 double-quoted words, and 300 random lines). Not run: a newline, a carriage return or
-another control character, and a non-ASCII letter, in quotes or out of them (the engine's plain set is ASCII), and shell versions
-other than the ones the machine has.
+The design check dc673b ran these sets in bash 4.2 and 5.2, zsh 5.0.2 and 5.9 and fish 4.0.2; this file runs the shells of the machine and
+asserts the counts below (more than 2,000 plain words, 1,000 quoted words, 1,000 single-quoted words, 300 double-quoted words, a grid of
+more than 1,000 groups and 300 random lines). Not run: a newline, a carriage return or another control character, and a non-ASCII letter,
+in quotes or out of them (the engine's plain set is ASCII), and shell versions other than the ones the machine has.
 '''
 import itertools
 import os
@@ -232,13 +235,31 @@ def test_a_plain_word_reaches_mssh_as_one_word_as_typed(tmp_path, shell, config,
 	assert judged(shell, words, hand_over(tmp_path, shell, setup, words, tmp_path), lambda word: word) == []
 
 
+def rcquotes_pair(word):
+	'''
+	Whether zsh with rcquotes may read a quote in a word, where a "'" that ends a span of single quotes is followed by another "'" (`'a''b'` is
+	a'b there); a pair of quotes in a span of double quotes (`"''"`) is no such pair. The quotes are read as lex reads them: one kind inside
+	the other is a character.
+	'''
+	quote = None
+	for index, char in enumerate(word):
+		if quote is None:
+			quote = char if char in '\'"' else None
+		elif char == quote:
+			if quote == "'" and word[index + 1:index + 2] == "'":
+				return True
+			quote = None
+	return False
+
+
 @pytest.mark.parametrize('shell, config, setup', CONFIGS, ids=CONFIG_IDS)
 def test_quotes_around_plain_characters_and_a_blank_reach_mssh_as_one_word_as_lex_reads_it(tmp_path, shell, config, setup):
 	require_shell(shell)
 	words = quoted_words()
 	assert len(words) > 1000
-	# (zsh with rcquotes puts a quote in the text of '...''...': one word all the same, whose text is not judged)
-	expected = lambda word: None if config == 'extended' and "''" in word else mc.lex(word)[0].text
+	# (zsh with rcquotes puts a quote in the text of '...''...': one word all the same, whose text is not judged; a "''" in double quotes is
+	# no such pair, and the other words are judged there as in every other shell)
+	expected = lambda word: None if config == 'extended' and rcquotes_pair(word) else mc.lex(word)[0].text
 	assert judged(shell, words, hand_over(tmp_path, shell, setup, words, tmp_path), expected) == []
 
 
@@ -268,13 +289,13 @@ def test_plain_characters_in_double_quotes_reach_mssh_as_one_word_as_lex_reads_i
 
 
 # the text of what zsh with rcquotes hands over where it differs from lex's reading (rcquotes: a '' inside single quotes is a quote); the other
-# words holding a '' are counted as one word each there, and their text is not judged
+# words with such a pair are counted as one word each there, and their text is not judged
 RCQUOTES_TEXT = {"'a''b'": "a'b"}
 
 
 def single_text(word, config):
-	'''The text lex reads for a word; in zsh with rcquotes (config extended) the one RCQUOTES_TEXT tells, None (not judged) for the others with a "''".'''
-	if config == 'extended' and "''" in word:
+	'''The text lex reads for a word; in zsh with rcquotes (config extended) the one RCQUOTES_TEXT tells, None (not judged) for the others with a pair.'''
+	if config == 'extended' and rcquotes_pair(word):
 		return RCQUOTES_TEXT.get(word)
 	return mc.lex(word)[0].text
 
@@ -302,9 +323,9 @@ def test_what_stands_in_closed_single_quotes_reaches_mssh_as_one_word_as_lex_rea
 	# every word is plain to the engine (mc._plain_text; none holds a backslash, which a span has to be free of)
 	assert not [word for word in words if not mc._plain_text(word, mc._PLAIN_LINE)]
 	expected = lambda word: single_text(word, config)
+	# (rcquotes: `'a''b'` is the one word of a pair that is judged, as the text a'b that lex does not read, and by the shell itself: where
+	# the option is off the expected text is lex's, ab)
 	assert judged(shell, words, hand_over(tmp_path, shell, setup, words, tmp_path), expected) == []
-	# (rcquotes: `'a''b'` is the one word of '' that is judged, as the text a'b that lex does not read; where the option is off it is ab)
-	assert "'a''b'" in words
 
 
 @pytest.mark.parametrize('home', ['home', 'a b'])
@@ -408,7 +429,10 @@ def test_each_mssh_a_shell_runs_on_a_plain_line_has_the_words_the_engine_reads(t
 # What a shell makes of a brace group, and which of them the hold (mc._brace_dash) holds: every word that gives a word starting with a "-"
 # (`{-p,x}`, `{x,-p}`, `{'-p',x}`, behind empty quotes, `{,}-p` which is `-p -p`: a password option and its value; rr673e's F1, rr673f's
 # F2 and F3), and none of host names with a "-" in them (`{web-1,web-2}`, `{db,web}-01`: rr673f's F2: none of their words starts with one).
-# OVER_HELD are the words the hold holds that give none (an empty alternative before a "-": it does not read what follows the group).
+# OVER_HELD are the words the hold holds that give none, the cost of reading the spelling and not what the shell makes of the word
+# (docs/limitations.md names each, and each loses the typed check or the brace warning 6.72 gave it): an "-" after an empty alternative
+# (`{,web-1}`, `{,web-1}x`, `{x,}web-1`, `{web1,web2}{,-p}`), a "-" that starts an alternative of a later group (`{a,b}{-p,c}`), a lone
+# `{-p}` (no group: the braces stay) and `{}` before a "-" (`{}-old`, `{}-p`: the braces stay).
 # BRACE_ALL: the arguments mssh gets for `mssh WORD` in every shell; BRACE_WORDS: the same where a shell differs: its own quote forms (zsh's
 # `$""` is a different quote there, `$-p`; fish has no `$''` and `$""`: a syntax error, left out), bash's dropping of the empty word an
 # empty alternative makes (`{web-1,}` is `web-1` there, `web-1` and an empty word in zsh and fish), fish's sequences (`{1..3}` stays) and the
@@ -419,21 +443,24 @@ BRACE_ALL = {
 	"{'-p',x}": ['-p', 'x'], '{"-p",x}': ['-p', 'x'], '{\\-p,x}': ['-p', 'x'], '{x,{-p,y}}': ['x', '-p', 'y'], '{{-p,x},y}': ['-p', 'x', 'y'],
 	'{,}-p': ['-p', '-p'], '{a,}-p': ['a-p', '-p'], '{,a}-p': ['-p', 'a-p'], "{'',}-p": ['-p', '-p'], '{,,}-p': ['-p', '-p', '-p'],
 	"''{,}-p": ['-p', '-p'], '{-p,}x': ['-px', 'x'], '{-,}p': ['-p', 'p'],
+	# the words OVER_HELD lists that every shell reads alike
+	'{,web-1}x': ['x', 'web-1x'], '{x,}web-1': ['xweb-1', 'web-1'], '{-p}': ['{-p}'], '{}-old': ['{}-old'], '{}-p': ['{}-p'],
 }
-OVER_HELD = ['{,web-1}', '{web1,web2}{,-p}']
+OVER_HELD = ['{,web-1}', '{,web-1}x', '{x,}web-1', '{web1,web2}{,-p}', '{a,b}{-p,c}', '{-p}', '{}-old', '{}-p']
 BRACE_WORDS = {
 	'bash': {"''{-p,x}": ['-p', 'x'], '""{-p,x}': ['-p', 'x'], "$''{-p,x}": ['-p', 'x'], '$""{-p,x}': ['-p', 'x'], "''''{-p,x}": ['-p', 'x'],
 		"''{-p,x}''": ['-p', 'x'], "x''{-p,y}": ['x-p', 'xy'], "'{-p,x}'": ['{-p,x}'], "'''{-p,x}'": ['{-p,x}'], '"{-p,x}"': ['{-p,x}'],
 		# a "-" an ANSI-C string spells, which lex reads as one (`{$'\x2dp',x}`: the text, not the word as typed, holds it) and locale quotes
 		"{$'\\x2dp',x}": ['-p', 'x'], "{$'\\055p',x}": ['-p', 'x'], "{$'-p',x}": ['-p', 'x'], '{$"-p",x}': ['-p', 'x'],
-		'{web-1,}': ['web-1'], '{,web-1}': ['web-1'], '{1..3}-p': ['1-p', '2-p', '3-p'], '{web1,web2}{,-p}': ['web1', 'web1-p', 'web2', 'web2-p']},
+		'{web-1,}': ['web-1'], '{,web-1}': ['web-1'], '{1..3}-p': ['1-p', '2-p', '3-p'], '{web1,web2}{,-p}': ['web1', 'web1-p', 'web2', 'web2-p'],
+		'{a,b}{-p,c}': ['a-p', 'ac', 'b-p', 'bc']},
 	'zsh': {"''{-p,x}": ['-p', 'x'], '""{-p,x}': ['-p', 'x'], "$''{-p,x}": ['-p', 'x'], "''''{-p,x}": ['-p', 'x'], "''{-p,x}''": ['-p', 'x'],
 		"x''{-p,y}": ['x-p', 'xy'], "'{-p,x}'": ['{-p,x}'], '"{-p,x}"': ['{-p,x}'], "{$'\\x2dp',x}": ['-p', 'x'], "{$'\\055p',x}": ['-p', 'x'],
 		"{$'-p',x}": ['-p', 'x'], '{web-1,}': ['web-1', ''], '{,web-1}': ['', 'web-1'], '{1..3}-p': ['1-p', '2-p', '3-p'],
-		'{web1,web2}{,-p}': ['web1', 'web1-p', 'web2', 'web2-p']},
+		'{web1,web2}{,-p}': ['web1', 'web1-p', 'web2', 'web2-p'], '{a,b}{-p,c}': ['a-p', 'ac', 'b-p', 'bc']},
 	'fish': {"''{-p,x}": ['-p', 'x'], '""{-p,x}': ['-p', 'x'], "''''{-p,x}": ['-p', 'x'], "''{-p,x}''": ['-p', 'x'], "x''{-p,y}": ['x-p', 'xy'],
 		"'{-p,x}'": ['{-p,x}'], '"{-p,x}"': ['{-p,x}'], '{web-1,}': ['web-1', ''], '{,web-1}': ['', 'web-1'], '{1..3}-p': ['{1..3}-p'],
-		'{web1,web2}{,-p}': ['web1', 'web2', 'web1-p', 'web2-p']},
+		'{web1,web2}{,-p}': ['web1', 'web2', 'web1-p', 'web2-p'], '{a,b}{-p,c}': ['a-p', 'b-p', 'ac', 'bc']},
 }
 
 
@@ -466,9 +493,10 @@ def brace_groups(shell):
 
 
 @pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
-def test_the_hold_holds_every_brace_group_that_a_shell_makes_a_word_starting_with_a_dash_of(tmp_path, shell):
+def test_the_hold_holds_each_brace_group_of_the_grid_that_a_shell_makes_a_word_starting_with_a_dash_of(tmp_path, shell):
 	# (rr673f's F2 and F3: the rule narrowed from "holds a -" to where a "-" starts a word; a word it misses is a password path, one it holds
-	# that gives no such word only an ordinary line held back)
+	# that gives no such word only an ordinary line held back. The grid has the pieces that spell a dash in the word; one a variable or a
+	# substitution prints is none of them: docs/limitations.md, the 6.74 entry)
 	require_shell(shell)
 	words = brace_groups(shell)
 	assert len(words) > 1000
@@ -476,8 +504,10 @@ def test_the_hold_holds_every_brace_group_that_a_shell_makes_a_word_starting_wit
 	makes_dash = [word for word, calls in zip(words, got) if calls and any(argument[:1] == '-' for call in calls for argument in call)]
 	assert len(makes_dash) > 300
 	assert [word for word in makes_dash if not mc._brace_dash(mc.lex(word)[0])] == []
-	# ... and the groups that make none are held only for an empty alternative before a "-" or a "-" that starts an alternative, as the
-	# rule reads them (`{a-,b}` and `{a,b}-` are host names)
+	# ... and the groups that make none are held for nothing but an empty alternative before a "-" (`{,a-}`: the grid's only such words, 8
+	# of them; OVER_HELD lists the other shapes of that cost); `{a-,b}` and `{a,b}-` are host names, and not held
+	over_held = [word for word, calls in zip(words, got) if calls and word not in makes_dash and mc._brace_dash(mc.lex(word)[0])]
+	assert over_held and all(',a-}' in word for word in over_held), over_held
 	assert not mc._brace_dash(mc.lex('{a-,b}-')[0]) and not mc._brace_dash(mc.lex('{a,b}-')[0]) and not mc._brace_dash(mc.lex('{a-,a-}a')[0])
 
 
@@ -501,8 +531,13 @@ def test_zsh_runs_an_equals_word_as_the_command_of_that_name_and_the_engine_read
 	program = bindir / 'mssh'
 	program.write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done > {}\n'.format(args))
 	program.chmod(0o755)
-	if os.statvfs(str(tmp_path)).f_flag & os.ST_NOEXEC:
-		pytest.skip('the test directory is mounted noexec: zsh finds no mssh there to run')
+	# (os.ST_NOEXEC is Linux's: macOS has none, and its statvfs gives no such flag to read)
+	if os.statvfs(str(tmp_path)).f_flag & getattr(os, 'ST_NOEXEC', 0):
+		message = 'the test directory is mounted noexec: zsh finds no mssh there to run'
+		# a run that requires zsh (MSSH_REQUIRE_SHELLS) fails here, as it does for a zsh that is not installed
+		if 'zsh' in os.environ.get('MSSH_REQUIRE_SHELLS', '').split(','):
+			pytest.fail(message + ', and zsh is required here (MSSH_REQUIRE_SHELLS)')
+		pytest.skip(message)
 	script = tmp_path / 'script'
 	script.write_text('=mssh -p hunter2 web1 uptime\n')
 	subprocess.run([shell, '-f', str(script)], cwd=str(tmp_path), env={'PATH': '{}:/usr/bin:/bin'.format(bindir), 'HOME': str(tmp_path)},

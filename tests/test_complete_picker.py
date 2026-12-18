@@ -394,9 +394,14 @@ def test_options_slot_never_shows_a_configured_password(monkeypatch):
 
 def test_history_tab_reads_zsh_s_equals_mssh_as_mssh_and_keeps_the_typed_name():
 	# zsh runs `=mssh` as mssh (EQUALS): the picker reads the name as the warnings and the history do (_command_name; rr673f's eng#3), and
-	# rebuilds the lines with the name as typed
-	req = request('=mssh -u root ', history=['ls', '=mssh -u admin login1 uptime'])
-	_, _, history, _ = mc.picker_items(req, engine(), HISTORY, NOW)
+	# rebuilds the lines with the name as typed. The shell's own history is given to the engine and to the request, as the shell's glue gives
+	# it (the neighbouring test's way): its lines add no row, the `=mssh` one included
+	shell = ['ls', '=mssh -u admin login1 uptime']
+	memory = mc.MemoryKnowledge()
+	memory.add_history(HISTORY, SPEC, NOW)
+	built = mc.Engine(SPEC, [memory, mc.shell_history_knowledge(shell, SPEC)])
+	req = request('=mssh -u root ', history=shell)
+	_, _, history, _ = mc.picker_items(req, built, HISTORY, NOW)
 	texts = [item.text for item in history]
 	assert texts[0] == "=mssh -su -u=root storage1 'df -h /data'"
 	assert '=mssh -su gpu[01-16] nvidia-smi' in texts and '=mssh -u admin login1 uptime' not in texts and 'ls' not in texts

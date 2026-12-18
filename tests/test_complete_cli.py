@@ -605,7 +605,9 @@ def test_the_real_query_checks_the_hosts_of_a_line_giving_no_password(tmp_path, 
 	queued, unseeded = real_query(tmp_path / 'unseeded', typed)
 	assert not [name for name in queued if 'USER' in name], (queued, unseeded)
 	if '{' in typed and 'web-1' in typed:
+		# (no word of the group is looked up or named as a host: the shell makes two words of the hosts word, which the warning names)
 		assert b'{web-1,web-2}: the shell makes 2 words of this' in unseeded, unseeded
+		assert queued == [] and b'unknown host' not in out, (queued, out)
 		return
 	assert 'web1' in queued and 'root' not in queued, (queued, unseeded)
 	assert b'web1: unknown host' in out and b'root' not in out, out
