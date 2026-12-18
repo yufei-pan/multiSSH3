@@ -22,7 +22,8 @@ rcquotes, emulate sh and ksh, ...):
   where the shells agree on it: a "~" inside a word stays, one that starts a word is HOME (`~/x` a path in it, `~root` root's); after an
   "=" bash and zsh (magicequalsubst) may expand one, and the text is not judged there;
 - a brace group is expanded as the hold reads it (_brace_dash): `''{-p,hunter2}` is `-p hunter2`, `{web-1,web-2}` two host names, `{,}-p`
-  is `-p -p`, and the hold holds the word whenever a word the shell makes of it starts with a "-"; zsh runs `=mssh` as mssh;
+  is `-p -p`, and the hold holds the word whenever a word the shell makes of it starts with a "-" (also over a grid of about 1,200
+  groups of two alternatives over a few pieces, over 300 of which make such a word); zsh runs `=mssh` as mssh;
 - on random lines made of plain words, quoted plain words, single-quoted words with any punctuation, a "~" and ; & | between commands,
   each mssh call bash or zsh makes is one of the calls the engine reads (_typed_commands, _mssh_start: the reading the warnings use): the
   engine may read more (a line the shell refuses, a command it does not find), never fewer. Fish is left out of the lines: it keeps a
@@ -449,6 +450,34 @@ def test_a_brace_group_is_expanded_as_the_hold_reads_it_and_one_in_quotes_is_not
 	for word in words:
 		held = mc._brace_dash(mc.lex(word)[0])
 		assert held == (any(argument[:1] == '-' for argument in rows[word]) or word in OVER_HELD), (shell, word, held)
+
+
+def brace_groups():
+	'''
+	Every brace group of two alternatives over a few pieces (none, a letter, a dash, a dash and a letter, a dash quoted or escaped, a letter
+	and a dash, empty quotes, a group in a group), in front of nothing, empty quotes and a letter, with a few suffixes: the shapes of a "-"
+	in a brace group that the hold has to read (the rule is _brace_dash's, told by the shells' own reading).
+	'''
+	pieces = ['', 'a', '-', '-p', "'-'", '\\-', "'-p'", 'a-', "''", '{-,a}']
+	words = ['{}{{{},{}}}{}'.format(prefix, first, second, suffix) for prefix in ('', "''", 'x') for first in pieces for second in pieces
+		for suffix in ('', '-p', 'a', '-')]
+	return list(dict.fromkeys(words))
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
+def test_the_hold_holds_every_brace_group_that_a_shell_makes_a_word_starting_with_a_dash_of(tmp_path, shell):
+	# (rr673f's F2 and F3: the rule narrowed from "holds a -" to where a "-" starts a word; a word it misses is a password path, one it holds
+	# that gives no such word only an ordinary line held back)
+	require_shell(shell)
+	words = brace_groups()
+	assert len(words) > 1000
+	got = hand_over(tmp_path, shell, '', words, tmp_path)
+	makes_dash = [word for word, calls in zip(words, got) if calls and any(argument[:1] == '-' for call in calls for argument in call)]
+	assert len(makes_dash) > 300
+	assert [word for word in makes_dash if not mc._brace_dash(mc.lex(word)[0])] == []
+	# ... and the groups that make none are held only for an empty alternative before a "-" or a "-" that starts an alternative, as the
+	# rule reads them (`{a-,b}` and `{a,b}-` are host names)
+	assert not mc._brace_dash(mc.lex('{a-,b}-')[0]) and not mc._brace_dash(mc.lex('{a,b}-')[0]) and not mc._brace_dash(mc.lex('{a-,a-}a')[0])
 
 
 def test_a_brace_group_behind_empty_quotes_is_expanded_by_zsh_as_the_hold_reads_it_but_not_under_emulate_sh(tmp_path):
