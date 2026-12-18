@@ -223,7 +223,7 @@ def test_a_brace_group_of_host_names_with_a_dash_inside_a_name_gets_its_warning_
 
 
 @pytest.mark.parametrize('line', ['mssh {-p,hunter2} web1 uptime', 'mssh {a,}-p hunter2 web1 uptime', 'mssh {,}-p hunter2 web1 uptime',
-	'mssh -u root {-p,hunter2} uptime', 'mssh {--password,hunter2} web1 uptime', 'mssh {a,-p,b} hunter2 web1 uptime'])
+	'mssh -u root {-p,hunter2} uptime', 'mssh {--password,hunter2} web1 uptime', 'mssh {-p,hunter2,x} web1 uptime'])
 def test_an_unquoted_brace_group_that_makes_a_word_starting_with_a_dash_gets_no_host_warning(engine, line):
 	# (the typed side of the hold's rule, _brace_dash: the line gives a password in bash and zsh, and a brace warning would name it: 6.72 said
 	# `did you mean -p,hunter2`) -- no host warning of any kind: unknown, unreachable or the brace's. The hosts word is a plain brace group
