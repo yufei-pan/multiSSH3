@@ -1034,6 +1034,10 @@ def test_a_later_mssh_s_hosts_are_checked_where_they_are_typed(engine, line, hos
 	seed(engine, gpu017='invalid')
 	found = warnings(engine, line + ' ', probe=False)[0]
 	assert (host, 'unknown', '{}: unknown host — did you mean gpu17?'.format(host)) in found, found
+	# ... and the prober is asked about it where nothing is known (the control of the queue check of the test below)
+	mc.write_host_states(engine.directory, {})
+	warnings(engine, line + ' ', probe=True)
+	assert host in mc.take_probe_queue(engine.directory)
 
 
 @pytest.mark.parametrize('line, host', [
@@ -1050,9 +1054,14 @@ def test_an_inner_or_later_mssh_s_hosts_are_not_checked_where_the_text_before_th
 	seed(engine, gpu017='invalid')
 	found = warnings(engine, line + ' ', probe=False)[0]
 	assert not [item for item in found if item[1] == 'unknown' and host in item[2]], found
+	# ... and the prober is asked about no host of the line that way either: the warnings read no probe queue (rr673e: a regression that
+	# queued the name of the inner or later mssh would pass the check above). The first mssh's own hosts are looked up, node01 here
+	mc.write_host_states(engine.directory, {})
+	warnings(engine, line + ' ', probe=True)
+	assert host not in mc.take_probe_queue(engine.directory)
 
 
-TWICE = '--config_file given twice: mssh uses the last one'
+TWICE ='--config_file given twice: mssh uses the last one'
 ONE_WORD = "options and more in one word: mssh's options and their values go one per word, with no whitespace in front"
 
 

@@ -562,7 +562,10 @@ def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirecti
 @pytest.mark.parametrize('typed, after, since_37', [('mssh --pas', 'swd hunter2 web1 uptime ', True), ('mssh --passwd', ' hunter2 web1 uptime ', True),
 	('mssh -ia -', 'P hunter2 web1 uptime ', False), ('mssh -ia -P', ' hunter2 web1 uptime ', False), ('mssh --passwd', '~ hunter2 web1 uptime ', True),
 	('mssh --pass', '[ hunter2 web1 uptime ', False), ('mssh --passwd~ hunter2 web1 uptime ', '', True),
-	('mssh -u root --passwd~ hunter2 web1 uptime ', '', True)])
+	('mssh -u root --passwd~ hunter2 web1 uptime ', '', True),
+	# the cursor inside the word with the "~" (the "[" row above is no plain text on any Python, so it cannot show the stop is read with
+	# the cursor in the word, on 3.6 as on 3.7 and later: these can)
+	('mssh --pass', 'wd~ hunter2 web1 uptime ', True), ('mssh --pas', 'swd~ hunter2 web1 uptime ', True), ('mssh -u root --passwd', '~ hunter2 web1 uptime ', True)])
 def test_the_real_query_queues_no_password_with_the_cursor_in_the_word_mssh_stops_at(tmp_path, typed, after, since_37):
 	# the word at the cursor is left unmarked while it is typed: the guard reads the stop, not the mark shown (before the fourth fix round
 	# moving the cursor into `--passwd` queued hunter2 for the prober, and named it once the prober had found it unknown). On Python 3.6
