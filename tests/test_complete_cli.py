@@ -545,7 +545,10 @@ def real_query(tmp_path, typed, invalid=(), after=''):
 	# splitting inside double quotes, a quoted `..` in a brace group that zsh expands)
 	"mssh '-u root -p' hunter2 web1 uptime ", "mssh '-u root --password' hunter2 web1 uptime ", 'mssh >! "$OPT" hunter2 web1 uptime ',
 	'mssh >! "$(echo -p)" hunter2 web1 uptime ', 'mssh $OPT ${x//;/ mssh }hunter2 web1 uptime ', 'mssh $OPT ${x:+; mssh }hunter2 web1 uptime ',
-	'mssh -u "${=S}" hunter2 web1 uptime ', 'mssh -u "$OPT" hunter2 web1 uptime ', "mssh -ea -{'q..p'} hunter2 web1 uptime "])
+	'mssh -u "${=S}" hunter2 web1 uptime ', 'mssh -u "$OPT" hunter2 web1 uptime ', "mssh -ea -{'q..p'} hunter2 web1 uptime ",
+	# the sixth fix round: a brace group behind empty quotes, zsh's `=mssh`, and a single-quoted word before a password option or its value
+	"mssh ''{-p,hunter2} web1 uptime ", 'mssh ""{-p,hunter2} web1 uptime ', "mssh -u ''{root,-p} hunter2 web1 uptime ", '=mssh -p hunter2 web1 uptime ',
+	"mssh -u '$x' -p hunter2 web1 uptime ", "mssh -u 'a b' -k $OPT hunter2 web1 uptime "])
 def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirection(tmp_path, typed):
 	# a line giving a password has no host looked up, queued or named (the guard): the probe queue (what the prober would look up with DNS
 	# and `ssh -G`) and the warnings hold no password, nor any host of the line (0.37 queued hunter2 and root, and once the prober had found
@@ -586,7 +589,9 @@ def test_the_real_query_queues_no_password_with_the_cursor_in_the_word_mssh_stop
 	# the fifth fix round: the text before the hosts word is plain (quotes around plain words, a "~", ; & | between commands), and what stands
 	# after the hosts word is no matter: a variable, a glob or a brace group there is the remote command's
 	"mssh -ea '-p 2222' web1 uptime ", 'mssh -ea "-o StrictHostKeyChecking=no" web1 uptime ', 'mssh -k ~/.ssh/id web1 uptime ', 'cd ~/work && mssh -u root web1 uptime ',
-	'mssh web1 head -$N f ', 'mssh web1 ls {-l,-a} ', "mssh -u 'root' web1 uptime ", 'mssh -u root web1 uptime 2>/dev/null ', 'mssh -u root web1 uptime >$LOG '])
+	'mssh web1 head -$N f ', 'mssh web1 ls {-l,-a} ', "mssh -u 'root' web1 uptime ", 'mssh -u root web1 uptime 2>/dev/null ', 'mssh -u root web1 uptime >$LOG ',
+	# the sixth fix round: what stands in single quotes is plain whatever it holds, and zsh's `=mssh` is read as mssh
+	"mssh -u '$USER' web1 uptime ", "mssh -k '(a;b)' web1 uptime ", "mssh -ea '-o ProxyCommand=nc {h}' web1 uptime ", '=mssh -u root web1 uptime '])
 def test_the_real_query_checks_the_hosts_of_a_line_giving_no_password(tmp_path, typed):
 	# the controls of the test above: web1 is looked up and named where the line names it, and root, the user, is not (a guard that dropped
 	# every check would pass the rows above)
