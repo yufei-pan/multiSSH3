@@ -811,9 +811,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   mssh -u 'root $(echo -p)' hunter2 ...`, `ssh jump mssh -X 'x -p' hunter2 web1 uptime`, `ssh jump mssh -u '$(echo root -p)' hunter2 ...`).
   Typed, the background prober looks `hunter2` up as a host (DNS, `ssh -G`, whose arguments `ps` shows to local users), a warning
   can name it once the prober finds it unknown, and the host-state file keeps it; in the history the line is not held, and TAB
-  learns `hunter2` from it as a host. All of them are the same on 6.72 (measured); the build before 6.73's sixth fix round read
-  the quoted spellings as text and held them, so they are no worse than 6.72, and the single quotes C915 counts as plain are
-  where the cost of this clause lies. The `eval` pair of the first two spellings is the 2 of the design check's 275 adversarial
+  learns `hunter2` from it as a host. In the history all of them read as in 6.72, and typed each is looked up as in 6.72 but
+  `eval mssh -'{q,p}' hunter2 web1 uptime`, which is not (measured on 6.72 and 6.73); the build before 6.73's sixth fix round read the
+  quoted spellings as text and held them, so none is worse than 6.72, and the single quotes C915 counts as plain are where the cost of
+  this clause lies. The `eval` pair of the first two spellings is the 2 of the design check's 275 adversarial
   lines that still reach the prober (146 on 6.72; the counts are in the entry on the host check); `watch` and `ssh jump mssh
   ...` reach it too, as in 6.72.
   Another program's password on a line that runs no mssh (`sshpass` given one after its own `-p`, then `ssh h hostname`) is
