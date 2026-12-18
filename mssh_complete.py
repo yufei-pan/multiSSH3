@@ -3331,7 +3331,7 @@ def _plain_text(text, allowed):
 def _brace_dash(token):
 	'''
 	Whether a word, as typed, starts with "{" and a "-" may start a word the group makes: one of its alternatives, right after a "{" or
-	a "," ({-p,hunter2}, {x,-p}), or what follows an empty alternative ({,}-p: `-p` twice): the shell makes two words of it, a password
+	a "," ({-p,hunter2}, {x,-p}), or anywhere after an empty alternative ({,}-p: `-p` twice): the shell makes two words of it, a password
 	option and its value. It is read in the text lex made of the word, which has the quotes, the backslashes and the ANSI-C escapes
 	taken out ({'-p',x}, {\\-p,x} and {$'\\x2dp',x} read {-p,x}); a "$" between (`{$"-p",x}`, which bash reads as `-p`, and lex as
 	`$-p`) leaves the "-" at the start of an alternative. Empty quotes in front of the brace are no quote to the shell, which reads the
@@ -3339,6 +3339,12 @@ def _brace_dash(token):
 	fish has neither form, and the word is held all the same); a quote around the brace is, and holds none (`awk '{print $1-$2}'`: the
 	word is read as typed). A "-" inside an alternative is none (`{web-1,web-2}`, `{db,web}-01`: host names, and no word the shell makes
 	of them starts with it).
+	The spelling is read, not what the shell makes of the word (a reading of the shell's grammar is what the design checks took out), so a
+	few words that make no dash word are held all the same, each losing the typed check or the brace warning 6.72 gave it and none holding
+	a password: a "-" after any empty alternative of the word (`{,web-1}`, `{,web-1}x`, `{x,}web-1`, `{web1,web2}{,-p}`:
+	the flag stays set to the end of the word), one that starts an alternative of a later group (`{a,b}{-p,c}`), a lone `{-p}` (no comma,
+	so no group, and the braces stay) and a `{}` before a "-" (`{}-old`, `{}-p`: the braces stay). docs/limitations.md names them, and
+	OVER_HELD in tests/test_complete_plain_words.py lists them.
 	'''
 	raw = token.raw
 	while raw[:2] in ("''", '""') or raw[:3] in ("$''", '$""'):
@@ -3791,7 +3797,9 @@ def _command_name(text):
 	'''
 	The name of the program a command word runs, as the engine reads it: the last part of its path, with the "=" of zsh's `=mssh` (the
 	path of the mssh on the PATH) taken out. The shells that do not run it, bash and fish, never run such a line: what is checked or
-	offered for it is for nothing there. Every reader of a command word's name asks this (_mssh_start, Engine._suggest, picker_items).
+	offered for it is for nothing there (so it is for a quoted `'=mssh'`, which zsh does not expand either). Every reader of a command
+	word's name asks this (_mssh_start, Engine._suggest, picker_items); _mssh_start alone also takes a ".py" off the name, so `./multiSSH3.py`
+	is read as mssh by the warnings and the history and gets no grey text and no picker rows.
 	'''
 	return os.path.basename(text[1:] if text[:1] == '=' else text)
 
@@ -3920,7 +3928,8 @@ def _gives_password(words, roles, spec):
 	file named like one, which holds an ordinary `mssh web1 ls -l*` too; `cut -d';'` is free, and `tr -d'\\r'` held, as fish reads the
 	backslash); a word that starts with "{", or with empty quotes and then a "{", and holds a "-" that starts an alternative or follows
 	an empty one (_brace_dash: {-p,hunter2}, ''{-p,hunter2} and {,}-p, which the shell makes two words; not `{web-1,web-2}`, whose
-	words start with a letter); and a value of -ea or -ia that holds a "{" (`-ea -{q,p}
+	words start with a letter; it holds a few words that make no dash word too, a "-" after any empty alternative or a lone `{-p}`); and
+	a value of -ea or -ia that holds a "{" (`-ea -{q,p}
 	hunter2` is -ea -q -p hunter2: the words after the first are outside the value).
 	Before the "--", which ends the options, and outside the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222), the roles
 	give only the value of a password option, read as assign_roles reads it, but for a lone operator (the word after one is read as
@@ -4222,8 +4231,9 @@ class Engine(object):
 		from diagnose); not unless every character of the line before the hosts word is in _PLAIN_LINE, but for what stands in closed
 		single quotes (_plain_text: a line holding a "$", backtick, brace, glob, backslash, < > ( ) # or ! outside them there is not
 		read: `mssh -u $(echo root -p) hunter2 web1 uptime` gives mssh the password hunter2, and `mssh $OPT ${x//;/ mssh }hunter2 web1
-		uptime` has an mssh word that no shell has); not where the hosts word starts with "{" and a "-" starts one of
-		its words (_brace_dash: {-p,hunter2}: its brace warning would name the password; `{web-1,web-2}` is checked); nor where a word before it is one mssh stops at, an unknown word or one
+		uptime` has an mssh word that no shell has); not where the hosts word starts with "{" and holds a "-" that starts an alternative
+		or follows an empty one (_brace_dash: {-p,hunter2}: its brace warning would name the password; `{web-1,web-2}` is checked, and
+		a few words that make no dash word are not: `{,web-1}x`, a lone `{-p}`, `{}-old`); nor where a word before it is one mssh stops at, an unknown word or one
 		with no value (the stops of _command_diagnostics, which the cursor in the word does not change, as it does the mark shown, and a
 		dash word that holds a "~" and names no option, which may be one too: `--passwd hunter2 node1` is not a line mssh runs on
 		Python 3.7 and later, and which word is its hosts word does not matter). A word told by its shape alone (options and more in one
