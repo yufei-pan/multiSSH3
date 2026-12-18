@@ -81,6 +81,11 @@ def tilde_name(word):
 	return word[:1] == '~' and word[1:2] not in ('', '/')
 
 
+def mid_tilde(word):
+	'''A word with a "~" after its first character, and after no "=" or ":" (where zsh's magicequalsubst expands one): it reaches mssh as typed.'''
+	return '~' in word[1:] and word[:1] != '~' and '=~' not in word and ':~' not in word
+
+
 def shell_command(shell, script):
 	path = require_shell(shell)
 	if shell == 'zsh':
@@ -231,8 +236,10 @@ def test_what_stands_in_closed_single_quotes_reaches_mssh_as_one_word_as_lex_rea
 def test_a_word_with_a_tilde_is_one_word_whatever_home_is(tmp_path, shell, config, setup, home):
 	require_shell(shell)
 	(tmp_path / home).mkdir()
-	# a "~" and a name may be refused (zsh, `~a`: no such user); every other word with a "~", also in its middle, is handed over as one word
-	assert judged(shell, TILDE_WORDS, hand_over(tmp_path, shell, setup, TILDE_WORDS, tmp_path / home), None, tilde_name) == []
+	# a "~" and a name may be refused (zsh, `~a`: no such user); every other word with a "~" is handed over as one word, and one with a "~" in
+	# its middle as typed: no file `a` or `ab` of the directory takes its place, and no nullglob removes it
+	expected = lambda word: word if mid_tilde(word) else None
+	assert judged(shell, TILDE_WORDS, hand_over(tmp_path, shell, setup, TILDE_WORDS, tmp_path / home), expected, tilde_name) == []
 
 
 # the words of the random lines: plain words, quoted plain words, single-quoted words holding anything but a quote or a backslash, a "~", and
