@@ -666,9 +666,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   change into other words, or into an option from a file named like one, which is read by its spelling and never by what any
   shell makes of it, as bash and zsh differ on a quoted `..` and on `-{pq}` under `braceccl`); where a word starts with `{`, or
   with empty quotes and then a `{` (`''{-p,hunter2}`, which bash, zsh and fish make `-p hunter2` all the same), and a `-` starts
-  one of the words the group makes: right after the `{` or a `,`, with only quotes, backslashes and a `$` between, in the word as
-  typed or in the text lex made of it (`mssh {-p,hunter2} web1 uptime`, `{x,-p}`, `{'-p',x}`, `{\-p,x}`, `{$'\x2dp',hunter2}`, which
-  the shell makes `-p hunter2`), or after an empty alternative (`{,}-p` is `-p -p`). A `-` inside a name starts none: `{web-1,web-2}`
+  one of the words the group makes: right after the `{` or a `,` in the text lex made of the word, which has the quotes, backslashes
+  and ANSI-C escapes taken out (`mssh {-p,hunter2} web1 uptime`, `{x,-p}`, `{'-p',x}`, `{\-p,x}`, `{$'\x2dp',hunter2}`, which the
+  shell makes `-p hunter2`; a `$` between, as in bash's `{$"-p",x}`, counts), or after an empty alternative (`{,}-p` is `-p -p`). A `-` inside a name starts none: `{web-1,web-2}`
   and `{db,web}-01` are host names, and are drawn, learned and warned on (the brace-split warning) as in 6.72; the cost of reading
   by spelling is the empty alternative before a `-` that gives no such word (`{,web-1}`, held); and where the value of `-ea` or
   `-ia` holds a `{` (`mssh -ea -{q,p} hunter2 web1 uptime` is `-ea -q -p hunter2`; a quoted one is held too, `-ea '-o {a,b}'`).

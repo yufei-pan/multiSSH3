@@ -3331,27 +3331,27 @@ def _plain_text(text, allowed):
 def _brace_dash(token):
 	'''
 	Whether a word, as typed, starts with "{" and a "-" may start a word the group makes: one of its alternatives, right after a "{" or
-	a "," with only quotes, backslashes and "$" between ({-p,hunter2}, {x,-p}, {'-p',x}, {\\-p,x}, {$'\\x2dp',x}), or what follows an
-	empty alternative ({,}-p: `-p` twice): the shell makes two words of it, a password option and its value. Empty quotes in front of
-	the brace are no quote to the shell, which reads the group all the same (''{-p,hunter2} and "" in bash, zsh and fish, $'' in bash
-	and zsh, $"" in bash alone: zsh reads `$-p` there and fish has neither form, and the word is held all the same); a quote around the
-	brace is, and holds none (`awk '{print $1-$2}'`: the word is read as typed). A "-" inside an alternative is none (`{web-1,web-2}`,
-	`{db,web}-01`: host names, and no word the shell makes of them starts with it). The alternatives are read in the word as typed and
-	in the text lex made of it, which holds what the quotes of an ANSI-C string spell.
+	a "," ({-p,hunter2}, {x,-p}), or what follows an empty alternative ({,}-p: `-p` twice): the shell makes two words of it, a password
+	option and its value. It is read in the text lex made of the word, which has the quotes, the backslashes and the ANSI-C escapes
+	taken out ({'-p',x}, {\\-p,x} and {$'\\x2dp',x} read {-p,x}); a "$" between (`{$"-p",x}`, which bash reads as `-p`, and lex as
+	`$-p`) leaves the "-" at the start of an alternative. Empty quotes in front of the brace are no quote to the shell, which reads the
+	group all the same (''{-p,hunter2} and "" in bash, zsh and fish, $'' in bash and zsh, $"" in bash alone: zsh reads `$-p` there and
+	fish has neither form, and the word is held all the same); a quote around the brace is, and holds none (`awk '{print $1-$2}'`: the
+	word is read as typed). A "-" inside an alternative is none (`{web-1,web-2}`, `{db,web}-01`: host names, and no word the shell makes
+	of them starts with it).
 	'''
 	raw = token.raw
 	while raw[:2] in ("''", '""') or raw[:3] in ("$''", '$""'):
 		raw = raw[3:] if raw[:1] == '$' else raw[2:]
 	if raw[:1] != '{':
 		return False
-	for text in (raw, token.text):
-		# after: the characters since the last "{" or "," are quotes, backslashes or "$"; empty: an alternative of the group is empty
-		after = empty = False
-		for char in text:
-			if char == '-' and (after or empty):
-				return True
-			empty = empty or (after and char in ',}')
-			after = char in '{,' or (after and char in '\'"\\$')
+	# after: only a "$" stands since the last "{" or ","; empty: an alternative of the group is empty
+	after = empty = False
+	for char in token.text:
+		if char == '-' and (after or empty):
+			return True
+		empty = empty or (after and char in ',}')
+		after = char in '{,' or (after and char == '$')
 	return False
 
 def _host_parts(token):
