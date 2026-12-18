@@ -11,8 +11,9 @@ mssh 6.71).
   engine's own reading of a flag and a word (`-q x`; read_option_word reads the letters after a word's first option, as mssh does) the
   rest: a one-way test over words written out as well as generated, not the two readers' parity of 0.35.
 - The splitter of a shell-history line (mssh_runs) follows the shell's nesting: an inner command from a substitution, subshell or
-  backtick expression is judged on its own words, the outer command's words after its close are its own, and an "&" next to "<" or ">"
-  is a redirection, no separator (the rows RUNS, SEPARATORS, INSIDE, AFTER_CLOSE and COMMENTED). Since 0.37 it reads every line (a "#" and a
+  backtick expression is judged on its own words, the outer command's words after its close are its own, and an "&" is part of a
+  redirection only in bash's own forms (&> &>> >& <&; 0.38: an "&" before a "<" is a separator), no separator (the rows RUNS,
+  SEPARATORS, INSIDE, AFTER_CLOSE and COMMENTED). Since 0.37 it reads every line (a "#" and a
   stray ")" are characters) and no shell grammar by letters; for the hold only, the text after the first "#" outside a quote is also a
   line of its own, and a line it cannot close (a ")" with no "(", a "case" pattern's included; a quote or a substitution left open) is
   also one command (CASE_STATEMENTS, OVER_HELD). TAB learns each mssh's words up to the first the shell reads itself, none of a
@@ -27,9 +28,29 @@ mssh 6.71).
   typed and gives a password, or is one mssh may have refused, the answer is a G line with no text, which ends zsh-autosuggestions'
   strategies and (with 6.70's glue) ble.sh's sources for that line, so neither draws the shell's own history line.
 
+- A redirection takes no role (0.38): assign_roles gives a redirection word and, where it ends in its operator, its target the role
+  ROLE_REDIRECTION, so a password typed after one stays the password option's value (REDIRECTIONS and the rows after them).
+- One option still wanting a value and more in one word ('-ww 80', '-t 5', '-u - hunter2'), and mssh's options and a lone "-", are
+  told by their shape outside an option's value place (0.38, options_in_one_word with the option table: ONE_OPTION_LINES).
+- A password is told by how the words are spelled, in whatever role the engine gave them (0.38's second fix round, the design check
+  dc673; _gives_password): a word that spells one of mssh's password options before the "--" (not as the value of -ea or -ia, or with
+  a lone "-" after it), one that ends the words, and a dash word that names no option and is not plain before any "=" (a closed span
+  of single quotes with no backslash counts as plain), a word that starts with "{" (after empty quotes too) and holds a "-" that starts an
+  alternative (right after a "{" or a ",") or follows an empty one (`{-p,x}`, `{x,-p}`, `{,}-p`; not `{web-1,web-2}`; the words that make
+  no dash word and are held all the same, `{,web-1}`, `{x,}web-1`, a lone `{-p}` and the rest, are OVER_HELD in
+  tests/test_complete_plain_words.py), and an
+  -ea or -ia value holding a "{" (the fifth fix round: by spelling alone, with no reading of what a shell makes of a word) hold a
+  shell-history line back and teach TAB nothing (HELD_BY_SPELLING, EXPANSION_HELD, ORDINARY_HELD; UNHELD holds the lines it leaves
+  free); and a typed line where an mssh gives one has no host looked up, queued for the prober or named, whichever
+  way the engine reads the redirections around it (GUARDED, REDIRECTIONS, GLUED, CUT_LINES), the option warnings staying (UNGUARDED
+  holds the lines it leaves checked). An mssh's hosts are looked up only where every character before its hosts word is plain text,
+  but for what stands in closed single quotes (_PLAIN_LINE, _plain_text; the sets are checked in real shells by
+  tests/test_complete_plain_words.py): UNCERTAIN, CUT_BEFORE_HOSTS, NOT_PLAIN_CHARACTERS and the `-p` rows of CUT_LINES hold what loses
+  the check, UNGUARDED, PLAIN_CHARACTERS, SINGLE_QUOTED and the `-u` rows of CUT_LINES what keeps it.
+
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
-A row that changed in 0.36 or 0.37 on purpose says what the version before did.
+A row that changed in 0.36, 0.37 or 0.38 on purpose says what the version before did.
 '''
 import contextlib
 import io
@@ -195,8 +216,6 @@ WARNINGS = [
 	("mssh node01 df -h ", [('-h', 'command', "-h is mssh's --help here" + QUOTE)]),
 	("mssh -t 5 -t 6 node01 uptime ", [('-t', 'options', '-t given twice: mssh uses the last one')]),
 	("mssh --config_file=a.json --config_file=b.json node01 uptime ", [('--config_file=a.json', 'options', '--config_file given twice: mssh uses the last one')]),
-	("mssh '-t 5' node01 uptime ", []),
-	("mssh '-u root' node01 uptime ", []),
 	("mssh -x -a node01 uptime ", [('-a', 'options', '-a cannot be used with -x' + STOPS)]),
 	("mssh node01 ls '--file x' ", []),
 	# a negative number: mssh runs '-m -2' as -m=-2, and the shape takes it all the same (its mark claims no stop); 0.35 read it
@@ -207,6 +226,23 @@ WARNINGS = [
 	("mssh node01 tar '--file x.tar -C /tmp' ", [("'--file x.tar -C /tmp'", 'command', ONE + QUOTE)]),
 	("mssh node01 ps '-u root -o pid' ", [("'-u root -o pid'", 'command', ONE + QUOTE)]),
 	("mssh node01 rsync '--partial --progress' a b ", [("'--partial --progress'", 'command', ONE + QUOTE)]),
+	# one option still wanting a value and more in one word, outside an option's value place: told by its shape too, the same mark
+	# (0.38; mssh runs '-ww 80' as -ww=80, '-t 5' as -t=5 and ls '-dt 5' as its own -dt=5, and stops at ls '-dt root' and '-u - hunter2';
+	# 0.37 read them by their letters: '-ww 80' was marked as a stop, '-t 5', '-u root' and ls '-dt 5' were not marked)
+	("mssh '-t 5' node01 uptime ", [("'-t 5'", 'options', ONE)]),
+	("mssh '-u root' node01 uptime ", [("'-u root'", 'options', ONE)]),
+	("mssh '-ww 80' node01 uptime ", [("'-ww 80'", 'options', ONE)]),
+	("mssh '-u - hunter2' node01 uptime ", [("'-u - hunter2'", 'options', ONE)]),
+	("mssh '-qu root' node01 uptime ", [("'-qu root'", 'options', ONE)]),
+	("mssh node01 ls '-dt 5' ", [("'-dt 5'", 'command', ONE + QUOTE)]),
+	("mssh node01 ls '-dt root' ", [("'-dt root'", 'command', ONE + QUOTE)]),
+	# ... but in an option's value place, where mssh takes the word whole as that value (a password's, an option's that wants one)
+	("mssh -p '-dt 5' node01 uptime ", []),
+	("mssh -u '- hunter2' node01 uptime ", []),
+	("mssh -k '/my keys/id' node01 uptime ", []),
+	("mssh -t '-u root' node01 uptime ", [("'-u root'", 'options', '-t needs a value' + STOPS)]),
+	# ... and after the "--", the remote command's word
+	("mssh node01 -- ls '-dt 5' ", []),
 	# a tab ends a name as a space does: a word mssh stops at holding a tab is named up to it (0.34 named '--pass<TAB>SECRET' whole),
 	# and stops mssh on every Python
 	("mssh node01 ls '--pass\thunter2' ", [("'--pass\thunter2'", 'command', '--pass is not an mssh option' + STOPS + QUOTE)]),
@@ -247,10 +283,11 @@ def test_a_hosts_word_holding_a_dash_part_is_not_probed_or_shown_in_the_menu_tit
 	# 0.35 queued its parts for the prober (hunter2 to DNS, `ssh -G`, the host-state file), and the Ctrl-R menu's title named it
 	# (the control: an ordinary hosts word is queued, so that an engine queueing nothing at all fails the loop's rows' meaning)
 	assert queued_probes('mssh node01 uptime ') == ['node01']
-	# the exact queue of each line: none of the refused hosts word's parts (web1, root, hunter2, -p), the hosts of the line otherwise (in
-	# the line with '--us root -p hunter2' the engine reads that word as the command's and node01 as the hosts: mssh stops at the word)
+	# the exact queue of each line: none of the refused hosts word's parts (web1, root, hunter2, -p), the hosts of the line otherwise (the
+	# line with '--us root -p hunter2' holds a password option with a value in one word of options quoted together: its parts are read each
+	# as a word, so the line gives a password, and no host of it is queued: 382ecda queued node01 here, where mssh stops at the word)
 	for line, expected in (("' -p hunter2' node01 uptime ", []), ("'web1 -p hunter2' uptime ", []), ("' -phunter2' node01 uptime ", []),
-			("'--us root -p hunter2' node01 uptime ", ['node01']), ("-- 'web1 -p hunter2' uptime ", []), ("' - x' node01 uptime ", [])):
+			("'--us root -p hunter2' node01 uptime ", []), ("-- 'web1 -p hunter2' uptime ", []), ("' - x' node01 uptime ", [])):
 		assert queued_probes('mssh ' + line) == expected, line
 	_, title, _, _ = mc.picker_items(mc.Request('bash', "mssh 'web1 -p hunter2' up", '', 'up'), mc.Engine(SPEC), [], NOW)
 	assert title == 'commands'
@@ -478,6 +515,20 @@ RUNS = [
 	('mssh &>/dev/null -p hunter2 web1 uptime', [['&>/dev/null', '-p', 'hunter2', 'web1', 'uptime']]),
 	('mssh web1 uptime &>> log -p hunter2', [['web1', 'uptime', '&>>', 'log', '-p', 'hunter2']]),
 	('mssh web1 uptime >| out -p hunter2', [['web1', 'uptime', '>|', 'out', '-p', 'hunter2']]),
+	('mssh web1 uptime >&- -p hunter2', [['web1', 'uptime', '>&-', '-p', 'hunter2']]),
+	('mssh web1 uptime 2<&- -p hunter2', [['web1', 'uptime', '2<&-', '-p', 'hunter2']]),
+	('mssh web1 uptime &>>log -p hunter2', [['web1', 'uptime', '&>>log', '-p', 'hunter2']]),
+	# ... zsh's `>&|` and `>>&|` (the "|" is no pipe; 0.38's first fix round cut the line there and read the password's mssh as no mssh's)
+	('mssh -p >&|x hunter2 web1 uptime', [['-p', '>&|x', 'hunter2', 'web1', 'uptime']]),
+	('mssh -p >&| x hunter2 web1 uptime', [['-p', '>&|', 'x', 'hunter2', 'web1', 'uptime']]),
+	('mssh web1 uptime >>&|log -p hunter2', [['web1', 'uptime', '>>&|log', '-p', 'hunter2']]),
+	('mssh web1 uptime >&|x && mssh -p hunter2 web2 df', [['web1', 'uptime', '>&|x'], ['-p', 'hunter2', 'web2', 'df']]),
+	('mssh web1 uptime >&|x | mssh -p hunter2 web2 df', [['web1', 'uptime', '>&|x'], ['-p', 'hunter2', 'web2', 'df']]),
+	# ... an "&" is part of a redirection only in bash's own forms (&> &>> >& <&): before a "<" it ends the command (0.37 read `&<` as a
+	# redirection, and the second mssh's words as the first's after its "--")
+	('mssh web1 -- ls &</dev/null mssh -p hunter2 web2 uptime', [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime']]),
+	('mssh web1 -- ls&</dev/null mssh -p hunter2 web2 uptime', [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime']]),
+	('mssh web1 -- ls &<<<x mssh -p hunter2 web2 uptime', [['web1', '--', 'ls'], ['-p', 'hunter2', 'web2', 'uptime']]),
 	# separators: each mssh its own words
 	('mssh web1 -- ls -la && mssh -p hunter2 web2 uptime', [['web1', '--', 'ls', '-la'], ['-p', 'hunter2', 'web2', 'uptime']]),
 	('mssh web1 uptime |& ssh -p 2222 other', [['web1', 'uptime']]),
@@ -607,7 +658,7 @@ def test_a_case_statement_in_a_substitution_before_a_password_is_held(form):
 
 # the words that give a password, after each of these a "--" ends the options of the first mssh: the password is judged on the second's
 # own words, so a row fails with the split removed (without it `-p hunter2` is a command word after the "--")
-SEPARATORS = ['\n', ' && ', ' || ', '; ', ';', ' | ', ' |& ', ' & ', ' &']
+SEPARATORS = ['\n', ' && ', ' || ', '; ', ';', ' | ', ' |& ', ' & ', ' &', ' &</dev/null ', '&</dev/null ']
 # the shapes that start a command inside one: without the nesting the inner mssh is no mssh (its first word is "$(mssh" to the
 # lexer) or the words after the close are the inner command's
 INSIDE = ['$(mssh -p hunter2 web2 uptime)', '"$(mssh -p hunter2 web2 uptime)"', '`mssh -p hunter2 web2 uptime`',
@@ -683,7 +734,7 @@ def test_a_line_stashed_with_alt_hash_is_held_and_teaches_tab_nothing():
 	# the shell's Alt-# keeps the line in its history behind a "#": the text after it is read as a line of its own for the hold, and TAB
 	# learns none of it (read as a local command, TAB offered the line, hunter2 and all, at `mssh web1 "`)
 	line = '#mssh -p hunter2 web2 uptime'
-	assert mc.read_history_line(line, mc.lex(line), SPEC) == (['m:plain'], True)
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == ([], True)
 	for before in ('mssh web1 ', 'mssh web1 "'):
 		assert tab_values(before, [line]) == [], before
 	for before in ('mssh ', 'mssh -p ', 'mssh web2 '):
@@ -719,17 +770,19 @@ def test_a_line_the_walk_cannot_close_is_held_whenever_its_words_read_as_one_com
 
 
 def test_a_password_in_a_line_with_a_substitution_or_a_redirection_is_not_offered_by_tab():
-	# TAB learns each mssh of such a line from its own words and drops a password: the second's hosts and commands are learned, the
-	# words of ssh after a "|" are no mssh's, and no password or "-p" is offered in any place
+	# TAB learns each mssh of such a line from its own words, and nothing from one that gives a password (since 6.73; 6.72 learned its other
+	# words): the other mssh's hosts and commands are learned, the words of ssh after a "|" are no mssh's, and no password or "-p" is
+	# offered in any place
 	lines = ['mssh web61 -- ls $(mssh -p hunter2 web62 uptime) -a', 'mssh $(cat hosts) -p hunter2 web63 uptime', 'mssh web64 uptime 2>&1 -p hunter2',
 		'mssh web65 uptime | ssh -p 2222 other', 'mssh -u $(whoami) web66 uptime', 'echo "$(mssh -p hunter2 web67 uptime)"',
 		'mssh web68 uptime &>/dev/null -p hunter2', 'x=$(mssh -p hunter2 web69 uptime) && echo $x']
 	for before in ('mssh ', 'mssh -u ', 'mssh -p ', 'mssh web61 ', 'mssh web61 -- ls ', 'mssh web62 '):
 		offered = tab_values(before, lines)
 		assert not [text for text in offered if S in text or '-p' in text or '2222' in text or text in ('other', 'ssh')], (before, offered)
-	# (web63 is no host: the hosts word of that line is the substitution, and web63 a word of the command)
+	# (the lines whose mssh gives the password teach nothing: web62's, web63's, web64's, web67's, web68's and web69's; web61's mssh is the outer
+	# one, which gives none)
 	hosts = set(tab_values('mssh ', lines))
-	assert {'web61', 'web62', 'web64', 'web65', 'web66', 'web67', 'web68', 'web69'} <= hosts and 'web63' not in hosts, hosts
+	assert {'web61', 'web65', 'web66'} <= hosts and not {'web62', 'web63', 'web64', 'web67', 'web68', 'web69'} & hosts, hosts
 	# the outer command of 'echo "$(mssh ...)"' is no mssh's command (the first word of the line is "echo": before, the whole line was
 	# offered as a command)
 	assert not [text for text in tab_values('mssh web67 ', lines) if 'echo' in text or '$(' in text or '(mssh' in text]
@@ -738,15 +791,17 @@ def test_a_password_in_a_line_with_a_substitution_or_a_redirection_is_not_offere
 def test_tab_offers_no_password_from_a_line_the_splitter_could_not_close_before():
 	# a line the walk cannot close teaches TAB nothing (0.37, from either reading: 0.36 judged each of them as one command, the second
 	# mssh's -p a command word after the first one's "--"); of a line it can, a comment's words teach nothing (_placed): web40 is no host
+	# (web37's and web41's lines close, a substitution before a quote ending where it ends and the quote closing, and give no password: the
+	# controls. Their twins with the password, web42's and web44's, teach nothing since 6.73: the run gives one, and the words of a comment are
+	# the run's)
 	lines = ["mssh web31 -- ls && mssh -p hunter2 web32 uptime # don't", 'mssh web33 -- ls && mssh -p hunter2 web34 uptime # :)',
-		'mssh web35 -- true; case $x in a) mssh -p hunter2 web36 uptime;; esac', "mssh web37 $(x)'a\\' -p hunter2 web38 uptime",
-		'mssh web39 uptime # -p hunter2 web40']
-	for before in ('mssh ', 'mssh -u ', 'mssh -p ', 'mssh web31 ', 'mssh web31 -- ls ', 'mssh web32 ', 'mssh web39 ', 'mssh web39 uptime '):
+		'mssh web35 -- true; case $x in a) mssh -p hunter2 web36 uptime;; esac', "mssh web37 $(x)'a\\' -t 5 web38 uptime",
+		'mssh web41 uptime # hunter2 web40', "mssh web42 $(x)'a\\' -p hunter2 web43 uptime", 'mssh web44 uptime # -p hunter2 web45']
+	for before in ('mssh ', 'mssh -u ', 'mssh -p ', 'mssh web31 ', 'mssh web31 -- ls ', 'mssh web32 ', 'mssh web41 ', 'mssh web41 uptime '):
 		offered = tab_values(before, lines)
 		assert not [text for text in offered if S in text or '#' in text or 'dont' in text], (before, offered)
 	hosts = set(tab_values('mssh ', lines))
-	# (web37's line closes: a substitution before a quote ends where it ends, and the quote closes)
-	assert {'web37', 'web39'} <= hosts and not {'web31', 'web32', 'web33', 'web34', 'web35', 'web36', 'web40'} & hosts, hosts
+	assert {'web37', 'web41'} <= hosts and not {'web31', 'web32', 'web33', 'web34', 'web35', 'web36', 'web40', 'web42', 'web43', 'web44', 'web45'} & hosts, hosts
 
 
 # lines the walk cannot close, which teach TAB nothing (0.37; 0.36 learned nothing of the first: it gave up on them): a "case" pattern's
@@ -762,7 +817,9 @@ CLOSED_TWIN = 'mssh web79 uptime # don'
 @pytest.mark.parametrize('line', UNCLOSED_TAUGHT_NOTHING, ids=repr)
 def test_a_line_the_walk_cannot_close_teaches_tab_nothing_and_mssh_s_grey_text_draws_none_of_it(line):
 	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
-	assert features == ['m:plain'] and held is (S in line)
+	# (nothing at all from one giving a password, the mode only from the others: web78's password stands after the `case` pattern's ")", in
+	# the second reading's command alone, and the first reading's mssh gives none)
+	assert features == ([] if S in line and 'web78' not in line else ['m:plain']) and held is (S in line)
 	history = [line] * 3
 	for before in ('mssh ', 'mssh -u ', 'mssh -p ', 'mssh web7', 'mssh web75 ', 'mssh web77 ', 'mssh web78 ', 'mssh web73 uptime '):
 		offered = tab_values(before, history)
@@ -817,8 +874,13 @@ def test_an_mssh_after_the_first_hash_teaches_tab_nothing_and_its_password_is_he
 # guessing where it was safe: each round found a spelling the guess missed)
 LEARNED = [
 	('mssh web1 uptime > out.txt', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
-	('mssh -p 2>/dev/null hunter2 web1 uptime', True, ['m:plain']),
+	# a run that gives a password teaches nothing (6.73's sixth round; before it a spelled password's other words were learned)
+	('mssh -p 2>/dev/null hunter2 web1 uptime', True, []),
 	('mssh web1 uptime 2>&1 | tail -3', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	# an "&" before a "<" ends the first command (0.38): each mssh is read from its own words, and the one giving a password teaches nothing
+	# (0.37 learned the first's words only, 0.38 to 6.73's fifth round each's words but the password; 0.36 offered the rest, the password
+	# included, as its command)
+	('mssh web1 -- ls &</dev/null mssh -p hunter2 web2 uptime', True, ['c:ls', 'h:web1', 'm:plain', 'p:ls', 't:web1']),
 	('mssh web1 uptime # nightly check', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	# ... and what a comment holds is read as a line of its own for the hold only: an mssh in it teaches nothing, its password no more;
 	# nor does one that starts after the first "#" wherever the first reading puts it (after a separator, in a substitution, glued)
@@ -841,13 +903,13 @@ LEARNED = [
 	('mssh web1 echo $(echo hi) "$(date)"', False, ['h:web1', 'm:plain', 't:web1']),
 	('mssh web1 -- ls $(mssh -q web2 hostname)', False, ['c:hostname', 'h:web1', 'h:web2', 'm:plain', 'o:--no_watch', 'p:hostname', 't:web1',
 		't:web2']),
-	('mssh web1 -- ls $(mssh -p hunter2 web2 uptime)', True, ['c:uptime', 'h:web1', 'h:web2', 'm:plain', 'p:uptime', 't:web1', 't:web2']),
+	('mssh web1 -- ls $(mssh -p hunter2 web2 uptime)', True, ['h:web1', 'm:plain', 't:web1']),
 	("mssh web1 $(grep case f) | grep ' -v'", False, ['h:web1', 'm:plain', 't:web1']),
 	('mssh web1 $(grep -l case f) uptime', False, ['h:web1', 'm:plain', 't:web1']),
 	# a line the walk cannot close teaches nothing, from either reading: a ")" with no "(" (a "case" pattern's, which ends the
 	# substitution early: the first reading took `echo` for the hosts and hunter2 for the command), a quote left open in a comment
 	('mssh web1 $(case $x in a) echo hi;; esac) -p hunter2 uptime', True, ['m:plain']),
-	("mssh -p $(case 'a -b' in *) echo hunter2;; esac) web1 uptime", True, ['m:plain']),
+	("mssh -p $(case 'a -b' in *) echo hunter2;; esac) web1 uptime", True, []),
 	("mssh web1 uptime # don't", False, ['m:plain']),
 	('mssh web1 uptime ) && mssh web2 df', False, ['m:plain']),
 	# ... and so is a hosts word or an option's value holding one: the option stays, with no value (0.36 learned "$" there, and TAB
@@ -874,7 +936,9 @@ LEARNED = [
 	('mssh web1 "echo $(echo \'--passwordhunter2 more\')"', False, ['h:web1', 'm:plain', 't:web1']),
 	('mssh web1 "echo $(echo \'a b\')"', False, ['h:web1', 'm:plain', 't:web1']),
 	('mssh web1 $(echo "$(echo \'-p hunter2\')") uptime', False, ['h:web1', 'm:plain', 't:web1']),
-	('mssh web1 -$(echo p hunter2) uptime', False, ['h:web1', 'm:plain', 't:web1']),
+	# (held since 0.38's second fix round: an option-looking word that names no option and holds an expansion may be a password option;
+	# its words are learned by none since the third: one of them may be the password)
+	('mssh web1 -$(echo p hunter2) uptime', True, []),
 	# a substitution left open (even inside double quotes, where no operator marks it) leaves a line the walk cannot close: it teaches
 	# nothing, an inner mssh's words no more
 	('mssh web1 "echo $(mssh -p hunter2 web2 hostname', True, ['m:plain']),
@@ -892,7 +956,7 @@ LEARNED = [
 	("mssh web1 uptime '--passwordhunter2 more'", True, []),
 	("mssh web1 ls '--password-file=x more'", True, []),
 	("mssh -u '--passwordhunter2 more' web1 uptime", True, []),
-	("mssh -p '--passwordhunter2 more' web1 uptime", True, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	("mssh -p '--passwordhunter2 more' web1 uptime", True, []),
 	("mssh -ea '--passwordhunter2 more' web1 uptime", False, ['c:uptime', 'h:web1', 'm:plain', 'o:--extraargs', 'p:uptime', 't:web1',
 		'v:extraargs=--passwordhunter2 more']),
 	("mssh web1 -- uptime '--passwordhunter2 more'", False, ['c:--passwordhunter2 more', 'c:uptime', 'h:web1', 'm:plain', 'p:--passwordhunter2',
@@ -993,11 +1057,6 @@ WORDS = sorted({lead + sep.join([first] + later) for first, later, lead, sep in 
 	if (lead + sep.join([first] + later)).split() != [lead + sep.join([first] + later)]})
 
 
-def _later_dash_parts(word):
-	'''Whether a word with no whitespace in front has a later part that starts with "-" and holds more than it ('-u -' has none).'''
-	return any(mc._dash_led(part) for part in word.split()[1:])
-
-
 # the words mssh stops at, written out: the property below takes the set of stops from mssh's own reader, so a reader that stopped
 # fewer words would only shrink what it checks. Each stops mssh's parse here (_mssh_stops: the reader and _parse_command_line); most
 # are also rows of tests/test_cli_options_quoted_together.py, which runs the real program
@@ -1021,16 +1080,22 @@ def test_the_words_mssh_stops_at_are_written_out():
 
 def test_every_word_mssh_stops_at_reads_as_a_stop_by_its_shape():
 	# the one-way property (dc671; 0.35 had a copy of mssh's reader in the engine and tested the two for the same stops): every word
-	# holding whitespace that mssh's reader stops at is taken by the engine's shape test, or by the engine's own reading of a word as a
-	# stop (a flag and more, '-q x'; short flags up to a letter that names no option, '-x y'), but for a word whose only later dash part
-	# is a lone "-" ('-u -': options quoted together to mssh, its first part -u being the option; the shape test sees no dash part of
-	# two characters in the rest, as no option is a lone "-"); the words of MSSH_STOPS are checked with the generated ones
+	# holding whitespace that mssh's reader stops at is taken by the engine's shape test (outside an option's value place, with the
+	# option table: one option still wanting a value and more, and mssh's options and a lone "-", '-u -', '-u - hunter2', '--json -',
+	# since 0.38: 0.37 left out every word whose only later dash part is a lone "-"), or by the engine's own reading of a word as a stop
+	# (a flag and more, '-q x'; short flags up to a letter that names no option, '-x y'); the words of MSSH_STOPS are checked with the
+	# generated ones
 	actions = multiSSH3.get_parser()._option_string_actions
 	assert len(WORDS) > 5000
-	missed = [word for word in WORDS + MSSH_STOPS if multiSSH3._read_word(word, actions)[0] == 'stops' and not mc.options_in_one_word(word)
-		and not mc.dash_after_whitespace(word) and mc.read_option_word(word, SPEC)[0] not in ('error', 'unknown')
-		and not ('-' in word.split()[1:] and not _later_dash_parts(word))]
+	missed = [word for word in WORDS + MSSH_STOPS if multiSSH3._read_word(word, actions)[0] == 'stops' and not mc.options_in_one_word(word, SPEC)
+		and not mc.dash_after_whitespace(word) and mc.read_option_word(word, SPEC)[0] not in ('error', 'unknown')]
 	assert missed == []
+	# ... the option table's part only where it is given (the callers give none in an option's value place, where mssh takes the word
+	# as that option's value: -p '-dt 5' is a password), and a "--" name's only with a lone "-" ('--timeout 5' among the command's
+	# words runs as typed)
+	assert mc.options_in_one_word('-u - hunter2', SPEC) and not mc.options_in_one_word('-u - hunter2')
+	assert mc.options_in_one_word('-dt 5', SPEC) and not mc.options_in_one_word('-dt 5')
+	assert mc.options_in_one_word('--json -', SPEC) and not mc.options_in_one_word('--timeout 5', SPEC)
 	# and the one shape test both copy, whitespace in front of a "-", is the same word for word (mssh's _dash_after_whitespace and the
 	# engine's dash_after_whitespace: the engine copies it for import cost, as docs/limitations.md says of importing mssh into the
 	# warnings)
@@ -1080,8 +1145,8 @@ def _quote(word):
 
 def test_every_line_mssh_stops_at_for_a_word_with_whitespace_is_held_back():
 	# a shell-history line holding a word holding whitespace that mssh stops at, wherever it stands, is held back from the grey text
-	# (refused_line, or the password it gives), but for a word the engine marks as a stop by its own reading ('-q x') and one whose
-	# only later dash part is a lone "-". Not counted: argparse's own stops ("argument -u/--username: ..."), at an option word in
+	# (refused_line, or the password it gives), but for a word the engine marks as a stop by its own reading ('-q x'; 0.37 also left out
+	# every word whose only later dash part is a lone "-", '-u - hunter2'). Not counted: argparse's own stops ("argument -u/--username: ..."), at an option word in
 	# another option's value place (-u '--config_file=<TAB>x', marked "-u needs a value"), with or without whitespace in the word,
 	# or at an option's value its type refuses, also one mssh reads as NAME=VALUE among the command's words (ls '-dt root'), which
 	# the engine's reading takes for a command word (no password can be in it but by a password option's spelling, which holds the
@@ -1097,7 +1162,7 @@ def test_every_line_mssh_stops_at_for_a_word_with_whitespace_is_held_back():
 		line = 'mssh ' + ' '.join(_quote(part) for part in argv)
 		if engine._shell_history_held_back(mc.Request('zsh', 'mssh ', '', '', history=[line])):
 			continue
-		if mc.read_option_word(word, SPEC)[0] in ('error', 'unknown') or ('-' in word.split()[1:] and not _later_dash_parts(word)):
+		if mc.read_option_word(word, SPEC)[0] in ('error', 'unknown'):
 			continue
 		missed.append(argv)
 	# checked: about 32,000 lines mssh stops at (measured on 3.14: about 5,600 words in 9 places, 6 s); a floor of 20,000 keeps a reader that
@@ -1130,23 +1195,28 @@ def tab_values(before, history):
 	return sorted(candidate.text for candidate in mc.answer(request, directory=None).candidates)
 
 
-def test_tab_offers_nothing_from_a_shell_history_line_mssh_refuses():
+def test_tab_offers_nothing_from_a_shell_history_line_mssh_refuses(monkeypatch):
+	# (TAB offers $USER after -u whatever the history holds: the login of the machine is none of the names the lines hold, which it would
+	# be on a host where the user is root, dave, zelda, eve or admin)
+	monkeypatch.delenv('USER', raising=False)
 	for before in ('mssh -u ', 'mssh -p ', 'mssh ', 'mssh --user ', 'mssh -k ', 'mssh -t ', 'mssh -X ', 'mssh web1 '):
 		offered = tab_values(before, SHELL_HISTORY + SHELL_HISTORY_MORE)
 		assert not [text for text in offered if S in text or '--pass' in text or '--ipmi_pass' in text], (before, offered)
-	# the users of refused lines are not offered; that of the line mssh runs is (a name no environment gives: $USER is offered too)
-	users = set(tab_values('mssh -u ', SHELL_HISTORY))
-	assert 'dave' in users and not {'zelda', 'eve', 'admin'} & users
-	# nor are their hosts; the hosts of lines mssh runs are ('-p -u hunter2 -q' is one password, the line no stop by its shape)
-	hosts = tab_values('mssh ', SHELL_HISTORY + SHELL_HISTORY_MORE)
-	assert {'web4', 'web15'} <= set(hosts)
-	refused = {'web1', 'web2', 'web3', 'web5', 'web6', 'web7', 'web8', 'web9', 'web10', 'web11', 'web12', 'web13', 'web14', 'web16', 'web17', 'web18',
-		'web19', 'web25'}
+	# the users of refused lines are not offered, nor that of a line mssh runs that gives a password (since 6.73 a run that gives one teaches
+	# nothing: `-u dave -p hunter2 web4 uptime`; 6.72 offered dave and web4); that of a line mssh runs with none is (frank's)
+	control = ['mssh -u frank web30 uptime']
+	users = set(tab_values('mssh -u ', SHELL_HISTORY + control))
+	assert 'frank' in users and not {'zelda', 'eve', 'admin', 'dave'} & users
+	# nor are their hosts; the hosts of lines mssh runs with no password are
+	hosts = tab_values('mssh ', SHELL_HISTORY + SHELL_HISTORY_MORE + control)
+	assert 'web30' in hosts
+	refused = {'web1', 'web2', 'web3', 'web4', 'web5', 'web6', 'web7', 'web8', 'web9', 'web10', 'web11', 'web12', 'web13', 'web14', 'web15', 'web16',
+		'web17', 'web18', 'web19', 'web25'}
 	assert not refused & set(hosts)
-	# every host of the two lists is one of those or offered (a line added to a list is judged, not left out of this check)
+	# every host of the two lists is one of those (a line added to a list is judged, not left out of this check)
 	hosted = {word for line in SHELL_HISTORY + SHELL_HISTORY_MORE for word in line.replace("'", ' ').split() if word.startswith('web')
 		and word[3:].isdigit()}
-	assert hosted == refused | {'web4', 'web15'}, hosted ^ (refused | {'web4', 'web15'})
+	assert hosted == refused, hosted ^ refused
 	assert 'unter2' not in ''.join(hosts) and 'hunter2' not in hosts
 
 
@@ -1203,8 +1273,8 @@ def test_nothing_of_a_substitution_s_text_is_learned_or_offered():
 				'mssh web1 "$(echo "', 'mssh web1 -', 'mssh web1 $(p', 'mssh web1 $(printf '):
 			offered = tab_values(before, [line])
 			assert not [text for text in offered if S in text or 'root' in text or 'more' in text or '$' in text or 'a b' in text], (line, before, offered)
-		# the line's hosts are learned
-		assert 'web1' in tab_values('mssh ', [line])
+		# the line's hosts are learned (not those of the line held for a word that may be a password option, which teaches nothing)
+		assert ('web1' in tab_values('mssh ', [line])) == (line != 'mssh web1 -$(echo p hunter2) uptime')
 
 
 def test_tab_offers_no_substitution_stand_in_as_a_host_or_a_value():
@@ -1236,15 +1306,17 @@ def test_nothing_of_the_text_of_a_substitution_left_open_is_learned_or_drawn():
 
 
 def test_tab_learns_each_mssh_of_a_shell_history_line_from_its_own_words():
-	# a line running several mssh gives each its own words: the second's hosts are learned (the first build read them as command
-	# words of the first, and offered 'ls -la && mssh -p hunter2 web21 uptime' as a command), and the words of another program after
-	# a separator are no mssh's
+	# a line running several mssh gives each its own words: the second's hosts are learned unless it gives a password (the first build read
+	# them as command words of the first, and offered 'ls -la && mssh -p hunter2 web21 uptime' as a command), and the words of another
+	# program after a separator are no mssh's
+	# (an mssh of the line that gives a password teaches nothing since 6.73, web21's: the other mssh of the line are learned, web20's)
 	history = ['mssh web20 -- ls -la && mssh -p hunter2 web21 uptime', 'mssh web22 uptime | ssh -p 2222 other', 'mssh web23 uptime;mssh web24 df']
-	assert {'web20', 'web21', 'web22', 'web23', 'web24'} <= set(tab_values('mssh ', history))
+	hosts = set(tab_values('mssh ', history))
+	assert {'web20', 'web22', 'web23', 'web24'} <= hosts and 'web21' not in hosts
 	for before in ('mssh web20 ', 'mssh web21 ', 'mssh web22 ', 'mssh web23 ', 'mssh web24 '):
 		offered = tab_values(before, history)
 		assert not [text for text in offered if S in text or '&&' in text or '|' in text or ';' in text or 'ssh' in text], (before, offered)
-	assert {'ls', 'uptime', 'df'} <= set(tab_values('mssh web20 ', history))
+	assert {'ls', 'df'} <= set(tab_values('mssh web20 ', history)) and 'uptime' in tab_values('mssh web22 ', history)
 
 
 def broken(*args, **kwargs):
@@ -1273,10 +1345,10 @@ def test_which_shell_history_lines_are_refused():
 	assert all(refused(line) for line in SHELL_HISTORY[:3] + SHELL_HISTORY[4:])
 	assert all(refused(line) for line in SHELL_HISTORY_MORE if 'web15' not in line)
 	# not refused: an ordinary line, -ea's and -ia's value (ssh's and ipmitool's), a password's own value (never learned, and held
-	# back as a password), the other words after "--" (the command's), -X's value, a lone "-", one option and its value in one word
+	# back as a password), the other words after "--" (the command's), -X's value, a lone "-", one option and its value in one word as an option's value or after the "--"
 	for line in ("-u dave -p hunter2 web4 uptime", "-ea '-i key -p 2222' web1 uptime", "-ea=' -o A=b' web1 uptime",
 			"-ia '-I lanplus -P x' bmc1 power status", "-p '-u hunter2 -q' web1 uptime", "-p ' -x' web1 uptime",
-			"web1 -- '-u root -p hunter2'", "web1 -- ' -la'", "-X 'web3 web4' web1 uptime", "web1 cat -", "'-u root' web1 uptime", "-qu root web1 uptime", "web1 ls ' - '",
+			"web1 -- '-u root -p hunter2'", "web1 -- ' -la'", "-X 'web3 web4' web1 uptime", "web1 cat -", "-p '-u root' web1 uptime", "web1 -- ls '-dt 5'", "-qu root web1 uptime", "web1 ls ' - '",
 			"web1 ls ' -'", "web1 -- ls ' - '", "web1 'ls -la /tmp'"):
 		assert not refused(line), line
 	# refused: a command word with whitespace in front of a "-", one part (mssh runs it: the shape cannot tell), more parts, a hosts
@@ -1286,7 +1358,9 @@ def test_which_shell_history_lines_are_refused():
 			"'-m -2' web1 uptime", "-- ' -pv' uptime", "'- -p hunter2' web1 uptime", "'-l my x' web1 uptime", "-k '-l my x' web1 uptime",
 			"web1 -- ls ' -u root -p hunter2'", "web1 ls ' - -p hunter2'", "-qu root 'web1 -x' uptime",
 			# a lone "-" first with more parts, whatever they are, also as the hosts and after the "--"
-			"web1 ls ' - x'", "' - x' web1 uptime", "web1 -- ls ' - x'", "-- ' - x' uptime", "-k ' - x' web1 uptime"):
+			"web1 ls ' - x'", "' - x' web1 uptime", "web1 -- ls ' - x'", "-- ' - x' uptime", "-k ' - x' web1 uptime",
+			# one option still wanting a value and more in one word, outside an option's value place (0.38; 0.37 learned '-u root' as -u's value)
+			"'-u root' web1 uptime", "'-t 5' web1 uptime", "'-u - hunter2' web1 uptime", "'-u -' web1 uptime", "web1 ls '-dt 5'", "-u root '-qu x' web1 uptime"):
 		assert refused(line), line
 
 
@@ -1341,3 +1415,932 @@ def test_the_rule_for_a_word_with_whitespace_in_front_is_one_constant(words, hyb
 		assert (stops is None and error is None) or (stops is not None and error is not None and stops in error), (rule, stops, error)
 		if stops in (W, H_):
 			assert (W in error) != (H_ in error), (rule, error)
+
+
+# A redirection takes no role (0.38): the shell takes the word out before mssh gets its words, and the next word, its target, where the
+# word ends in its operator. 0.37 (and 0.36) gave it the role of an option's value or the hosts word, so the word after it moved: a password
+# typed after one was the hosts word, queued for the prober (DNS, `ssh -G`, the host-state file) and named in "hunter2: unknown host",
+# and a hosts word after one was a command word, which the hold did not read. Each form a shell reads, glued to its target and with the
+# target as the next word (zsh's clobber forms among them, which bash refuses or reads otherwise: below); a quoted or escaped one is a word.
+# The `-u` control of the first test below pins the engine's reading, which is zsh's for the clobber forms: in bash `>! x` is the file `!`
+# and x a word, so `-u >! x root web1` gives it the user x, and the password rows hold in both readings
+REDIRECTIONS = ['2>/dev/null', '2> /dev/null', '>/dev/null', '> /dev/null', '>>log', '>> log', '&>/dev/null', '&> /dev/null', '&>>log',
+	'&>> log', '2>&1', '>&2', '2>& 1', '<&0', '</dev/null', '< /dev/null', '<>f', '<> f', '>|f', '>| f', '>&-', '2<&-', '<<<x', '<<< x',
+	'<<EOF', '<< EOF', '<<-EOF', '<<- EOF', '10>f',
+	# (the fix round) zsh's clobber forms, read so in every shell: in bash `>!x` is `>` and the file `!x` (and bash refuses `>>|x`, `&>|x`
+	# and `>&|x`), so the word after one may be a word mssh gets, and the engine takes it for the target. That costs a slot or a warning,
+	# never the password: a line giving one gets no host check (0.38's first fix round called this "the safe side": it was not, `mssh >! -p
+	# hunter2 web1` gives bash's mssh a password). The target glued or as the next word (0.38's first build read `>! x` as a redirection
+	# whose target was "!", and x as the password); the second fix round's `>&|` and `>>&|`, which the walk took for a pipe
+	'>!x', '>! x', '>>!x', '>>! x', '>>|x', '>>| x', '&>!x', '&>! x', '&>|x', '&>| x', '>&!x', '>&! x', '>&|x', '>&| x', '>>&|x', '>>&| x',
+	'>>&!x', '&>>|x', '&>>! x', '>>&x', '>>& x',
+	# ... a {name} descriptor (bash 4.1, zsh), a word holding a whole redirection that ends in another operator, which takes the next word
+	# as its target, and a typed escaped dollar, a file name (0.38's first build took it for the history's stand-in for a substitution)
+	'{fd}>x', '{fd}> x', '{fd}>>x', '{fd}<&-', '{fd}>&1', '{fd}<> x', '2>&1> /dev/null', '2>&1>/dev/null', '2>&1>> log', '>\\$log', '2>\\$log', '<\\$x']
+# what the line goes on with after the secret: hosts and a command, with and without a space typed after it, and a pipe glued to it
+# (0.37 queued hunter2 there at once, where 0.36 waited for a space: the warnings' cut at the "|"), the last two with a host in front
+# of it (the first two of the pipe have none, and a line with no host cannot show a guard)
+ENDS = [' web1 uptime ', ' web1 uptime', '|cat', '|cat ', ' web1 uptime|cat', ' web1 uptime|cat ']
+
+
+def diagnosed(line, states, after=''):
+	'''
+	(the hosts the warnings of a typed line queue for the prober, the texts of its host warnings: unknown, range and unreachable ones),
+	with what the prober learned (states). The option warnings are marks()'. The cursor is at the end of the line, or between it and
+	after.
+	'''
+	engine = mc.Engine(SPEC)
+	engine.directory = '/nonexistent'
+	queued = []
+	original, spawn = mc.queue_probes, mc.spawn_probe
+	mc.queue_probes = lambda directory, hosts: queued.extend(hosts)
+	mc.spawn_probe = lambda directory: None
+	try:
+		found, _ = engine.diagnose(mc.Request('bash', line, after, ''), probe=True, now=NOW, states=states)
+	finally:
+		mc.queue_probes, mc.spawn_probe = original, spawn
+	return queued, [item.message for item in found if item.kind in ('unknown', 'range', 'unreachable')]
+
+
+# what the prober would have learned had it been asked: each name invalid ("unknown host" is named where a host is checked)
+LEARNED_INVALID = {name: mc.HostState('invalid', NOW) for name in (S, 'root', 'web1', 'web2', 'cat', 'x', 'out', 'log', 'uptime', 'gpu017')}
+# the password options, spelled as the rows give a password with: -p, its long name and short flags written together (-qp)
+PASSWORD_SPELLINGS = ('-p', '--password', '-qp')
+
+
+def never_checked(line, after=''):
+	'''Whether a typed line gets no host check: nothing queued for the prober with nothing known, no host named with every name invalid.'''
+	return diagnosed(line, {}, after)[0] == [] and diagnosed(line, LEARNED_INVALID, after)[1] == []
+
+
+def checked(line, hosts, after=''):
+	'''Whether a typed line queues exactly hosts for the prober and, with every name invalid, names exactly those as unknown.'''
+	return diagnosed(line, {}, after)[0] == hosts and diagnosed(line, LEARNED_INVALID, after)[1] == [host + ': unknown host' for host in hosts]
+
+
+@pytest.mark.parametrize('redirection', REDIRECTIONS)
+def test_a_password_typed_after_a_redirection_is_never_looked_up_or_named(redirection):
+	# a line giving a password gets no host check, whichever way the engine reads the redirection around it (the guard: _gives_password
+	# finds the password option by its spelling): with nothing known of any name nothing is queued, and with every name learned invalid
+	# nothing is named. The password's own words are looked up never, the line's hosts no more
+	for option in PASSWORD_SPELLINGS:
+		for end in ENDS:
+			line = 'mssh {} {} {}{}'.format(option, redirection, S, end)
+			assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+	# -u root gives no password, but the redirection before the hosts word is no plain text (_PLAIN_LINE: the walk reads no redirection of
+	# the shell's; 0.38's third round read them, and each reading was one shell's: the fourth round's reading of a lone `>!` is why),
+	# so the line is not read at all: web1 is looked up and named never, and root, the user, never either (382ecda checked web1 here)
+	for end in ENDS:
+		line = 'mssh -u {} root{}'.format(redirection, end)
+		assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+@pytest.mark.parametrize('redirection', REDIRECTIONS)
+def test_a_redirection_after_the_hosts_word_leaves_the_host_check(redirection):
+	# the control of the test above: the same operators after the hosts word are no text "before" it, so web1 is looked up and named, and
+	# root, the user, never (a guard that dropped every check would pass the test above)
+	for end in (' web1 uptime {} ', ' web1 {} uptime '):
+		line = 'mssh -u root' + end.format(redirection)
+		assert checked(line, ['web1']), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+@pytest.mark.parametrize('before', ['mssh -p 2> ', 'mssh -p 2>/dev/nu', 'mssh -u 2> ', 'mssh web1 uptime > ', 'mssh web1 uptime 2>&',
+	'mssh -p >> ', 'mssh -p <<< ', 'mssh -t 5 &> ',
+	# glued after text, a clobber form, a {name} descriptor, and a word ending in a second operator (the fix round: TAB offered hosts after
+	# `mssh -p> `, where the shell takes a file name)
+	'mssh -p> ', 'mssh -u>> ', 'mssh -p&> ', 'mssh -p>/dev/nu', 'mssh web1 uptime> ', 'mssh web1>ou', 'mssh -p >! ', 'mssh -p {fd}> ', 'mssh -p 2>&1> '])
+def test_tab_and_the_grey_text_offer_nothing_at_a_redirection_or_its_target(before):
+	# the shell's word, a local file's name: mssh offers no host, no password, no command there (0.37 offered hosts after `-p 2> `, and
+	# its grey text drew one)
+	history = ['mssh -p {} web1 uptime'.format(S), 'mssh -u root web2 df', 'mssh web1 uptime > out.txt']
+	assert mc.parse_context(before, '', SPEC) is None
+	assert tab_values(before, history) == []
+	# (no history line starts with what is typed: not held either, mssh's own text is none)
+	assert grey(before, history) == []
+	# ... and past the target, the words keep their places: -p's password, then the hosts
+	if before in ('mssh -p 2> ', 'mssh -p> '):
+		assert tab_values(before + 'x ', history) == [] and mc.parse_context(before + 'x ', '', SPEC).option.long == '--password'
+		assert 'web1' in tab_values(before + 'x {} '.format(S), history)
+
+
+# a hosts word after a redirection: the hosts (0.37 read the redirection as the hosts, and this word as a command word, which mssh runs)
+HOSTS_AFTER = ["mssh {} 'web1,-p hunter2' uptime", "mssh {} 'web1 -p hunter2' uptime", "mssh {} ' -pv' uptime", "mssh -u admin {} 'web1;-x' uptime"]
+
+
+@pytest.mark.parametrize('redirection', REDIRECTIONS)
+def test_a_hosts_word_after_a_redirection_is_held_back_as_mssh_refuses_it(redirection):
+	for shape in HOSTS_AFTER:
+		line = shape.format(redirection)
+		assert mc.read_history_line(line, mc.lex(line), SPEC) == ([], True), line
+		for cut in range(len('mssh '), len(line)):
+			assert grey(line[:cut], [line]) == HOLD, line[:cut]
+	# a quoted or escaped one is a word, the hosts word itself
+	for word in ("'2>x'", '2\\>x', '"&>x"'):
+		line = 'mssh {} uptime'.format(word)
+		features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+		assert not held and 'h:' + mc.lex(word)[0].text in features, line
+
+
+# ordinary lines holding a redirection: every other word keeps its role, and TAB learns what 0.37 learned (the words before the first
+# one the shell reads itself)
+REDIRECTED = [
+	('mssh web1 uptime > out.txt', [['hosts', 'command', 'redirection', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 uptime 2>&1 | tee x', [['hosts', 'command', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -t 5 web1 uptime 2>/dev/null', [['option', 'value', 'hosts', 'command', 'redirection']],
+		['c:uptime', 'h:web1', 'm:plain', 'o:--timeout', 'p:uptime', 't:web1', 'v:timeout=5']),
+	("mssh web1 'cat > f'", [['hosts', 'command']], ['c:cat > f', 'h:web1', 'm:plain', 'p:cat', 's:cat >', 't:web1']),
+	('mssh -u 2>/dev/null root web1 uptime', [['option', 'redirection', 'value', 'hosts', 'command']], ['m:plain', 'o:--username']),
+	('mssh web1 uptime <<< x', [['hosts', 'command', 'redirection', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	# a process substitution is a word (the hold's stand-in for a substitution after a < too), whose place the next word does not take
+	('mssh -hf <(gen-hosts) uptime', [['option', 'value', 'hosts']], ['m:plain', 'o:--history_file']),
+	('mssh web1 diff <(ls a) >(cat)', [['hosts', 'command', 'command', 'command']], ['c:diff', 'h:web1', 'm:plain', 'p:diff', 't:web1']),
+	# a redirection glued after text: the text before it is a word of its own (the fix round; 0.38's first build read `web1>out` as a hosts
+	# word, and `uptime>out` as a word the shell takes: the line's command was not learned)
+	('mssh web1>out uptime', [['hosts', 'redirection', 'command']], ['h:web1', 'm:plain', 't:web1']),
+	('mssh web1 uptime>out', [['hosts', 'command', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -t 5 web1 cat>f 2>&1', [['option', 'value', 'hosts', 'command', 'redirection', 'redirection']],
+		['c:cat', 'h:web1', 'm:plain', 'o:--timeout', 'p:cat', 't:web1', 'v:timeout=5']),
+	('mssh web1 uptime 2>&1>/dev/null', [['hosts', 'command', 'redirection', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 uptime {fd}>x', [['hosts', 'command', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 uptime >! x', [['hosts', 'command', 'redirection', 'redirection']], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+]
+
+
+@pytest.mark.parametrize('line, roles, features', REDIRECTED, ids=[line for line, _, _ in REDIRECTED])
+def test_a_redirection_in_an_ordinary_line_moves_no_word_s_role(line, roles, features):
+	runs = mc.mssh_runs(line, mc.lex(line))
+	assert [[role for role, _ in mc.assign_roles(words, SPEC)] for words in runs] == roles
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == (features, False)
+
+
+# A redirection glued after text (the fix round): bash and zsh end a word at an unquoted < or >, so what comes before it is a word and the
+# operator with its target a redirection: `mssh -p>/dev/null hunter2 web1 uptime` gives mssh `-p hunter2 web1 uptime`. 0.38's first build, 0.37
+# and 0.36 read the whole word as one (an unknown option "-p>/dev/null"), so the password was the hosts word: queued for the prober (DNS,
+# `ssh -G`, the host-state file) and named in "hunter2: unknown host". {o}: the option, {s}: its value
+GLUED = ['{o}>/dev/null {s}', '{o}> /dev/null {s}', '{o}>>log {s}', '{o}>> log {s}', '{o}&>x {s}', '{o}&> x {s}', '{o}<x {s}', '{o}< x {s}',
+	'{o}<<<x {s}', '{o}<> f {s}', '{o}>|f {s}', '{o}>&2 {s}', '{o}>& 2 {s}', '{o}<&0 {s}', '{o}>!x {s}', '{o}>>| x {s}', '{o}&>! x {s}',
+	# glued twice, to a quoted or expanded target, and the same redirection before the option
+	'{o}>a>b {s}', '{o}>a 2>b {s}', '{o}>"a b" {s}', "{o}>'a b' {s}", '{o}>$(mktemp) {s}', '{o}>$HOME/x {s}', '2>/dev/null {o} {s}',
+	# zsh's `>&|` after the option (the second fix round), and the secret glued to the option's name or before a redirection
+	'{o}>&|x {s}', '{o} >>&|x {s}', '{o}={s}>out', '{o} {s}>out', '{o} {s}>out 2>&1', '{o} {s}<x', '{o} {s}>&|x']
+
+
+@pytest.mark.parametrize('form', GLUED, ids=repr)
+def test_a_password_typed_after_a_redirection_glued_to_text_is_never_looked_up_or_named(form):
+	for option in PASSWORD_SPELLINGS:
+		for end in ENDS:
+			line = 'mssh ' + form.format(o=option, s=S) + end
+			assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+	# -u root: no password, but the redirection stands before the hosts word and is no plain text (_PLAIN_LINE), so the line's hosts are
+	# not checked either, and root, the user, is looked up never (382ecda checked web1 here; the control, a redirection after the hosts
+	# word, is test_a_redirection_after_the_hosts_word_leaves_the_host_check)
+	for end in ENDS:
+		line = 'mssh ' + form.format(o='-u', s='root') + end
+		assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+# the hosts of the line are the words the shell leaves, wherever a redirection stands after the hosts word (0.38's first build looked up
+# `web1>out` as a host name, and read the secret in a later mssh and in an inner one as the hosts too: every mssh of the line is read
+# since 0.38). A redirection, a backslash and a line break, or a substitution before the hosts word is CUT_BEFORE_HOSTS' (6.73's fifth
+# round: the check is lost there, no shell's reading of it is told)
+CUT_LINES = [
+	('mssh web1>out uptime ', ['web1']), ('mssh -u root web1>out uptime ', ['web1']), ('mssh web1 uptime>out ', ['web1']),
+	('mssh -p hunter2 web1>out uptime ', ['web1']), ('mssh -p hunter2 web1 2>/dev/null uptime ', ['web1']),
+	('mssh -p hunter2 web1 {fd}>x uptime ', ['web1']), ('mssh -p hunter2 web1 >! x uptime ', ['web1']),
+	('mssh web1 \\\n  uptime \\\n', ['web1']),
+	# the text of a substitution left open is the inner command's, not the outer mssh's words
+	('mssh -p $(echo hunter2 ', []), ('mssh -p `echo hunter2 ', []), ('mssh -p (echo hunter2 ', []), ('mssh web1 uptime $(echo hunter2 ', ['web1']),
+]
+# ... and where the text before an mssh's hosts word holds a redirection, a backslash or a line break (a backslash and a line break is
+# nothing to the shell: the password is the next word, but "\" is no plain text), or a later mssh's own, the hosts are the earlier
+# mssh's alone (its own hosts word has plain text before it): 382ecda checked every one of them
+CUT_BEFORE_HOSTS = [
+	('mssh>out web1 uptime ', []), ('mssh>out -p hunter2 web1 uptime ', []), ('mssh 2>/dev/null -p hunter2 web1 uptime ', []),
+	('mssh -p {fd}>&1 hunter2 web1 uptime ', []), ('mssh -p {fd}>x hunter2 web1 uptime ', []),
+	('mssh web1 uptime && mssh -p {fd}>&1 hunter2 web2 ', ['web1']), ('mssh web1 uptime && mssh -p>/dev/null hunter2 web2 ', ['web1']),
+	('mssh web1 uptime && mssh -u>x root web2 df ', ['web1']), ('echo $(mssh -p>/dev/null hunter2 web2 uptime) ', []),
+	('mssh -p 2>&1> /dev/null hunter2 web1 uptime ', []), ('mssh -p 2>/dev/null >\\$log hunter2 web1 uptime ', []),
+	('mssh -p \\\n  hunter2 web1 uptime ', []), ('mssh -p 2>/dev/null \\\n  hunter2 web1 uptime ', []),
+	('mssh -p \\\n 2>/dev/null hunter2 web1 uptime ', []),
+	# an earlier mssh keeps its check, a later one that has text before its hosts word that is no plain text (its own or the line's) does not
+	('mssh web1 uptime && mssh -u "$USER" web2 df ', ['web1']), ("mssh web1 'ls -la' > out.txt; mssh web2 df ", ['web1']),
+	('mssh web1 uptime && mssh >! "$OPT" hunter2 web2 df ', ['web1']), ('mssh web1 uptime; mssh $OPT ${x//;/ mssh }hunter2 web2 ', ['web1']),
+	('mssh web1 uptime; $M $OPT ${x:+ mssh }hunter2 web2 df ', ['web1']), ('echo ${x:+ mssh }; mssh $OPT ${x:+ mssh }hunter2 web1 ', []),
+]
+
+
+@pytest.mark.parametrize('line, hosts', CUT_LINES + CUT_BEFORE_HOSTS, ids=[line for line, _ in CUT_LINES + CUT_BEFORE_HOSTS])
+def test_the_hosts_checked_in_a_line_are_the_words_the_shell_leaves_or_none(line, hosts):
+	# CUT_LINES' rows give the words the shell leaves (a plain hosts word, none where a substitution is left open: the three rows of
+	# `-p $(echo hunter2 ` and its twins); CUT_BEFORE_HOSTS' rows give none or the earlier mssh's
+	# alone where bash and zsh leave more (the text before the hosts word is no plain text: the decided loss). A line giving a password
+	# (-p hunter2) gets no host check at all (the guard), so those rows are read twice: with -u root in place of -p hunter2, which gives
+	# none, and as written, where nothing is checked
+	if '-p' not in line:
+		assert checked(line, hosts), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+		return
+	twin = line.replace('-p', '-u').replace(S, 'root')
+	assert checked(twin, hosts), (twin, diagnosed(twin, {}), diagnosed(twin, LEARNED_INVALID))
+	assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+# The guard (0.38's second fix round, the design check dc673; chief's question G, option (A)): a typed line where an mssh gives a password
+# (_gives_password: a word spelling a password option with a value other than "-", before the "--" and outside the value of -ea and -ia)
+# has no host looked up, queued for the prober or named, as every mssh of the line goes unchecked; the option warnings stay. The
+# rows of REDIRECTIONS and GLUED around the option, the spellings of PASSWORD_WORDS (the third fix round: each way mssh's parser reads a
+# password option, with and without the value in the word) and these
+PASSWORD_WORDS = ['-p hunter2', '-phunter2', '-p=hunter2', '--password hunter2', '--password=hunter2', '--pass hunter2', '--pass=hunter2', '-pSECRET',
+	'-qp hunter2', '-qpSECRET', '-ip hunter2', '-ipSECRET', '-ip=hunter2', '--ipmi_password hunter2', '--ipmi_password=hunter2', '--ipmi_pass hunter2']
+GUARDED = ['mssh {} web1 uptime '.format(words) for words in PASSWORD_WORDS] + [
+	'mssh web1 -p hunter2 uptime ', 'mssh web1 uptime -p hunter2 ',
+	# mssh reads its options among the command's words: `-p /srv/x` is its password
+	'mssh web1 mkdir -p /srv/x ', 'mssh web1 ps -p 1 ',
+	# another mssh of the line: its own hosts go unchecked too, and so do those of one inside a substitution
+	'mssh -p hunter2 web1 uptime && mssh web2 df ', 'mssh web2 df && mssh -p hunter2 web1 uptime ', 'echo $(mssh -p hunter2 web1 uptime) ',
+	'mssh web2 df | mssh -p hunter2 web1 uptime ',
+	# a redirection read one way by bash and the other by zsh: bash gives mssh the password, zsh redirects to the file -p
+	'mssh >! -p hunter2 web1 uptime ', 'mssh web1 >! -p hunter2 uptime ', 'mssh -p >&|x hunter2 web1 uptime ', 'mssh web1 >&| log -p hunter2 uptime ',
+	# the brace-split warning of a hosts word names the word, so it is under the guard too: in `mssh >! -p hunter{1,2} web1 uptime` bash
+	# gives mssh `-p hunter1` and hunter2 as its hosts word, where the engine reads `-p` as the clobber's target and `hunter{1,2}` as
+	# the hosts word, and the warning would say "did you mean hunter1,hunter2" (the second fix round's F2: no row held it, and a mutant
+	# with the warning outside the guard passed every test). Only the `>!` row reaches that warning: in the second, `hunter{1,2}` is -p's
+	# value in every reading, no hosts word
+	'mssh >! -p hunter{1,2} web1 uptime ', 'mssh -p hunter{1,2} web1 uptime ',
+	# a word that may be a password option once the shell expands it, and where a substitution that prints nothing moves the password
+	'mssh -$(echo p) hunter2 web1 uptime ', 'mssh --password$EMPTY hunter2 web1 uptime ', 'mssh -{q,p} hunter2 web1 uptime ',
+	'mssh -p $(echo) hunter2 web1 uptime ', "mssh -p $(printf '') hunter2 web1 uptime ", 'mssh -p $PW hunter2 web1 uptime ',
+	"mssh -p 2>/dev/null $(printf '') hunter2 web1 uptime ", 'mssh -p "$(echo mssh hunter2)" web1 uptime ', 'mssh -p 2>/dev/null "$(echo mssh hunter2)" web1 uptime ',
+	# (an unknown dash word holding an expansion after the hosts word, `web1 head -$N f`, is an ordinary line: its hosts word is web1's own,
+	# checked, UNGUARDED; the hold of its history entry is EXPANSION_HELD's, chief's question H)
+	# a brace group with an alternative that starts with "-" (the third fix round): bash and zsh give mssh `-p hunter2`; the hosts
+	# word's own warnings go too (it is the hosts word, or it follows -u)
+	'mssh {-p,hunter2} web1 uptime ', 'mssh -u root {-p,hunter2} uptime ', 'mssh {"-p",hunter2} web1 uptime ', 'mssh -u {root,-p} hunter2 web1 uptime ',
+	# ... where the "-" starts a later alternative, is quoted or escaped, an ANSI-C string spells it (`$'\x2dp'`: the hold reads lex's text too),
+	# or an empty alternative stands before it (`{,}-p` is `-p -p`): rr673f's F2 and F3, the narrowed rule's rows (_brace_dash)
+	'mssh {x,-p} hunter2 web1 uptime ', "mssh {'-p',hunter2} web1 uptime ", 'mssh {\\-p,hunter2} web1 uptime ', "mssh {$'\\x2dp',hunter2} web1 uptime ",
+	'mssh {,}-p hunter2 web1 uptime ', 'mssh {a,}-p hunter2 web1 uptime ', 'mssh -u {,}-p hunter2 web1 uptime ', 'mssh {x,{-p,y}} hunter2 web1 uptime ',
+	# empty quotes in front of the brace are no quote to the shell (rr673e's F1; bash and zsh give mssh `-p hunter2` for each of `''`, `""`
+	# and `$''`, fish for `''` and `""` (it has no `$''`); zsh makes `$-p` of `$""`, which is held all the same; the real shells:
+	# tests/test_complete_plain_words.py): a quoted hosts word gets no host check and no brace warning in any case, and the lines where the
+	# brace group stands in a value place are before the hosts word
+	"mssh ''{-p,hunter2} web1 uptime ", 'mssh ""{-p,hunter2} web1 uptime ', "mssh $''{-p,hunter2} web1 uptime ", "mssh -u root ''{-p,hunter2} uptime ",
+	"mssh -u ''{root,-p} hunter2 web1 uptime ", 'mssh -t ""{5,-p} hunter2 web1 uptime ',
+	# a password option that ends the words, and one followed by a lone operator and a lone "-": `-p > /dev/null - web1 uptime` is `-p -`
+	# to bash and zsh (a prompt, no password), but the word after a lone operator is read as typed (bash reads `>! x` as the file `!`,
+	# and mssh gets x), so it is held and unchecked: question H's named cost (the glued `-p >x -` is free of the hold, UNHELD, and has no
+	# host check either: its redirection stands before the hosts word, UNCERTAIN)
+	'mssh -p ', 'mssh web1 uptime -p ', 'mssh web1 uptime > -p ', 'mssh -p \\\n  hunter2 web1 uptime ', 'mssh -p > /dev/null - web1 uptime ',
+	'mssh -p 2>/dev/null \\\n  hunter2 web1 uptime ', 'mssh -p -ip hunter2 web1 uptime ', 'mssh -p 2>log -ip hunter2 web1 uptime ',
+	# a password option spelled in one word of mssh's options quoted together (the fifth fix round, rr673d's tq1#1): mssh stops at the
+	# word, whose parts are read each as a word (options_in_one_word), so the word after it is no hosts word as it is not after `-p`. 382ecda
+	# and 6.72 queued hunter2 and named it
+	"mssh '-u root -p' hunter2 web1 uptime ", "mssh '-u root --password' hunter2 web1 uptime ", "mssh '-q -p' hunter2 web1 uptime ",
+	"mssh '-uroot -p' hunter2 web1 uptime ", "mssh -k key '-t 5 -ip' hunter2 web1 uptime ", 'mssh "-u root -qp" hunter2 web1 uptime ']
+
+
+@pytest.mark.parametrize('line', GUARDED, ids=repr)
+def test_a_typed_line_giving_a_password_has_no_host_looked_up_queued_or_named(line):
+	assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+def warned_about(line):
+	'''Every warning of a typed line, of any kind (what each one marks and says), with every host learned invalid.'''
+	engine = mc.Engine(SPEC)
+	engine.directory = '/nonexistent'
+	found, _ = engine.diagnose(mc.Request('bash', line, '', ''), probe=False, now=NOW, states=LEARNED_INVALID)
+	return [(line[item.start:item.end], item.message) for item in found]
+
+
+@pytest.mark.parametrize('line', [line for line in GUARDED if 'hunter' in line or 'SECRET' in line] + [
+	# after the hosts word: bash gives mssh `-p hunter2` there (for the second row where $OPT holds `-p`), and the check of web1 stays as the
+	# rule says (UNGUARDED), but no warning names the word that holds the password
+	'mssh web1 -$(echo p hunter2) uptime ', 'mssh web1 uptime $OPT hunter2 '], ids=repr)
+def test_no_warning_of_any_kind_names_the_password_of_a_typed_line(line):
+	# not only the host warnings (never_checked): no option or command warning's message shows the value either (a mark spans the
+	# option's word, which may hold it, `-pSECRET`: only the message is read here; the brace-split warning of `hunter{1,2}` says both)
+	for marked, message in warned_about(line):
+		assert S not in message and 'SECRET' not in message, (line, marked, message)
+
+
+# text before the hosts word that is no plain text (the fifth fix round, _run_diagnostics: every character of the line before the hosts word
+# is in _PLAIN_LINE, but for closed single quotes with no backslash (_plain_text), or the hosts are not checked; before it the third round's
+# _hosts_uncertain read each word's expansions): a word that may
+# be several words, or none, so which word is the hosts word is not known, and the line gets no host check as a line giving a password
+# does, with no hold of its history entry. The first lines are 6.72's, and 0.38's, queuing the word after the substitution: mssh gets
+# `-p hunter2` where it prints a password option
+UNCERTAIN = ['mssh -u $(echo root -p) hunter2 web1 uptime ', 'mssh -u `echo root -p` hunter2 web1 uptime ', 'mssh -t $(echo 5 -p) hunter2 web1 uptime ',
+	"mssh -u $(printf '%s -p' root) hunter2 web1 uptime ", 'mssh -k $(echo id -p) hunter2 web1 uptime ', 'mssh -u $(echo root --password) hunter2 web1 uptime ',
+	'mssh -u {root,-p} hunter2 web1 uptime ', 'mssh -t {5,-p} hunter2 web1 uptime ', 'mssh -u $(echo -p) hunter2 web1 uptime ',
+	'mssh -u $OPT hunter2 web1 uptime ',
+	# the value of -ea and -ia is ssh's or ipmitool's word, and `-ea -p hunter2` is mssh's: the shell may make it of a variable
+	'mssh -ea -$P hunter2 web1 uptime ', 'mssh -ea -$(echo p) hunter2 web1 uptime ', 'mssh -ia -$P hunter2 web1 uptime ', 'mssh -ea -{q,p} hunter2 web1 uptime ',
+	'mssh -ea -p$PORT web1 uptime ', 'mssh -ea $OPT hunter2 web1 uptime ',
+	# the word after a lone operator (the fourth fix round): bash and zsh read a lone `>!` apart (bash: `>` and the file `!`, so $OPT is
+	# mssh's word and gives it `-p hunter2`: the third round's build queued hunter2 there, and 6.72 did not). Every redirection before the
+	# hosts word is no plain text now, so none is read (the lone operators `> $LOG` and `2> $LOG` too, which both shells read alike)
+	'mssh >! $OPT hunter2 web1 uptime ', 'mssh >! $(echo -p) hunter2 web1 uptime ', 'mssh -u root >! $OPT hunter2 web1 uptime ',
+	'mssh >>! $OPT hunter2 web1 uptime ', 'mssh &>! $OPT hunter2 web1 uptime ', 'mssh >&! $OPT hunter2 web1 uptime ', 'mssh >&| $OPT hunter2 web1 uptime ',
+	'mssh >>| $OPT hunter2 web1 uptime ', 'mssh >! `echo -p` hunter2 web1 uptime ', 'mssh -u root >! {x,-p} hunter2 web1 uptime ',
+	# an expansion in double quotes that makes several words ("$*" and "${A[*]}" make one)
+	'mssh -u "${A[@]}" hunter2 web1 uptime ', 'mssh -u "$@" hunter2 web1 uptime ', 'mssh -u "${@}" hunter2 web1 uptime ',
+	'mssh -u "${(@)A}" hunter2 web1 uptime ', 'mssh -u "$A[@]" hunter2 web1 uptime ', 'mssh -u "a$@" hunter2 web1 uptime ',
+	# an escaped quote in $'...' does not end it: the expansion after it is not quoted
+	"mssh -u $'\\''$(echo a -p) hunter2 web1 uptime ", "mssh -u $'\\\\'$(echo -p) hunter2 web1 uptime ",
+	# a dash word that names no option and holds a character the shell may expand has no mark (what it becomes is not known), and may be
+	# one mssh stops at, the word after it no password's: Grok's second opinion on the third round's build (it queued hunter2, as 6.72 did)
+	'mssh --password{x} hunter2 web1 uptime ', 'mssh --pass[ hunter2 web1 uptime ', 'mssh --passwd? hunter2 web1 uptime ',
+	# (one with a "~", which is plain text, is a stop of the check alone, and on Python 3.6 a command word: UNSURE_STOPS)
+	# the ordinary lines this costs a host check: a variable, a glob or a brace group before the hosts word, or after a lone operator (the
+	# cost in G's entry)
+	'mssh -u $USER web1 uptime ', 'mssh -u *x web1 uptime ', 'mssh -u [a-c]x web1 uptime ', 'mssh -u ? web1 uptime ', 'mssh -t {1..3} web1 uptime ',
+	'mssh -u $USER -t 5 web1 uptime ', 'mssh -u root -k $KEY web1 uptime ', 'mssh -u root > $LOG web1 uptime ', 'mssh -u root 2> $LOG web1 uptime ',
+	'mssh -u root < $IN web1 uptime ',
+	# ... and the lines 382ecda checked and this round does not (the design check dc673b's measurement): a quoted or glued variable, a
+	# redirection that holds its own target, a quoted dot, a process substitution, a glued `$`, and a substitution in a line's first words
+	'mssh -u "$USER" web1 uptime ', 'mssh -u \\$USER web1 uptime ', 'mssh -u "a$(echo b)" web1 uptime ',
+	'mssh -u "$(id -un)" web1 uptime ', 'mssh -u $(whoami) web1 uptime ', 'mssh -k "$KEY" web1 uptime ', 'mssh -k $HOME/.ssh/id web1 uptime ',
+	'mssh >$LOG -u root web1 uptime ', 'mssh -u root >$LOG web1 uptime ', 'mssh -u root 2>$(echo log) web1 uptime ', 'mssh -u root &>$LOG web1 uptime ',
+	'mssh -u root 2>>$LOG.$$ web1 uptime ', 'mssh -u root <$IN web1 uptime ', 'mssh 2>/dev/null web1 uptime ', 'mssh -u 2>/dev/null root web1 uptime ',
+	'mssh -u "${A[*]}" web1 uptime ', 'mssh -u "$*" web1 uptime ', 'mssh -u "${A[0]}" web1 uptime ', 'mssh -u "\\$@" web1 uptime ',
+	"mssh -u $'\\'' web1 uptime ", "mssh -u $'a\\'$b' web1 uptime ", "mssh -u $'a\\'{1,2}' web1 uptime ", "mssh -u {'1..3'} web1 uptime ",
+	'mssh -u root -hf <(gen-hosts) web1 uptime ', 'mssh -hf <(gen-hosts) uptime ', 'mssh -u $ web1 uptime ', 'mssh -t 5 \\\n  web1 uptime ',
+	'mssh -p - 2>/dev/null web1 uptime ', 'mssh -p 2>/dev/null - web1 uptime ', 'mssh -p >x - web1 uptime ', 'mssh -p &>log - web1 uptime ',
+	'mssh -ea -oProxyCommand={x} web1 uptime ',
+	'MSSH_PASSWORD=$PW mssh web1 uptime ', 'MSSH_PASSWORD="$PW" mssh web1 uptime ', 'MSSH_PASSWORD=$(pass show x) mssh web1 uptime ',
+	'sudo -u "$U" mssh web1 uptime ', 'echo $HOME && mssh web1 uptime ', 'cd "$D" && mssh web1 uptime ', '(cd /srv; mssh web1 uptime) ',
+	'x=$(mssh web1 hostname) ', 'echo "$(mssh web1 hostname)" ',
+	# the lines that give the password to mssh and that 6.72 or 382ecda queued or named (the design check dc673b's lines7: tq2's lone clobber
+	# operator with a double-quoted target, rr673d's zsh forms, and the split lines, where the walk's command split makes an mssh word that
+	# no shell has: `mssh $OPT ${x//;/ mssh }hunter2 web1 uptime` gives mssh `-p hunter2` in bash and zsh, and 382ecda queued and named `}hunter2`)
+	'mssh >! "$OPT" hunter2 web1 uptime ', 'mssh >! "${OPT}" hunter2 web1 uptime ', 'mssh >! "$(echo -p)" hunter2 web1 uptime ',
+	'mssh >>! "$OPT" hunter2 web1 uptime ', 'mssh &>! "$OPT" hunter2 web1 uptime ', 'mssh >&! "$OPT" hunter2 web1 uptime ',
+	'mssh -u root >! "$OPT" hunter2 web1 uptime ', 'mssh > "$OPT" hunter2 web1 uptime ', "mssh >! '-p' hunter2 web1 uptime ", 'mssh >! -"$P" hunter2 web1 uptime ',
+	'mssh $OPT ${x//;/ mssh }hunter2 web1 uptime ', 'mssh $OPT ${x:+; mssh }hunter2 web1 uptime ', '$M $OPT ${x:+ mssh }hunter2 web1 uptime ',
+	'$M -u root $OPT ${x:+ mssh -q }hunter2 web1 uptime ', 'mssh $OPT `: mssh `hunter2 web1 uptime ', 'mssh $OPT $(: ; : mssh )hunter2 web1 uptime ',
+	'mssh -u "${=S}" hunter2 web1 uptime ', 'mssh -u "${(s: :)S}" hunter2 web1 uptime ', 'mssh -u "${(f)F}" hunter2 web1 uptime ',
+	'mssh -u "${(z)S}" hunter2 web1 uptime ', 'mssh -u "${=A}" hunter2 web1 uptime ', 'mssh -u ${=S} hunter2 web1 uptime ', 'mssh -u "$S" hunter2 web1 uptime ',
+	"mssh -ea -{'q..p'} hunter2 web1 uptime ", "mssh -{'q..p'} hunter2 web1 uptime ", "mssh -u root -{'q..p'} hunter2 web1 uptime ",
+	'mssh -{"q..p"} hunter2 web1 uptime ', "mssh -{q'..'p} hunter2 web1 uptime ", 'mssh -{q.\\.p} hunter2 web1 uptime ',
+	'mssh "$OPT" hunter2 web1 uptime ', "mssh -u 'root' \"$OPT\" hunter2 web1 uptime ", 'mssh -u root -"$P" hunter2 web1 uptime ',
+	"mssh -ea '-o X=y' $OPT hunter2 web1 uptime ", 'mssh -k ~/.ssh/id $OPT hunter2 web1 uptime ', 'mssh -k ~/.ssh/id -$P hunter2 web1 uptime ',
+	'mssh -k ~ $OPT hunter2 web1 uptime ', 'mssh -u "$OPT" hunter2 web1 uptime ', 'mssh -u "$OPT" hunter2 uptime ',
+	'mssh -u "$OPT" hunter2 web1 uptime; mssh web2 df ']
+
+
+@pytest.mark.parametrize('line', UNCERTAIN, ids=repr)
+def test_a_typed_line_with_a_word_that_may_be_several_before_its_hosts_word_has_no_host_checked(line):
+	assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+# a word before the hosts word that mssh stops at, marked "mssh stops with an error" (the third fix round: the mark is the engine's
+# reading, and the word the engine takes for the hosts may be a password written as mssh refuses it): no host is checked, as the line
+# never runs. `--passwd` and a typo stop mssh on Python 3.7+ only (on 3.6 an unknown word is a command word and the line runs: the
+# hosts are checked there); a value place that wants a value stops it on every Python
+STOPPED = [('mssh --passwd hunter2 node1 uptime ', True, ['hunter2']), ('mssh --Password hunter2 node1 uptime ', True, ['hunter2']),
+	('mssh -zz web1 uptime ', True, ['web1']), ('mssh -ia -P SECRET web1 uptime ', False, None), ('mssh -ea -P SECRET web1 uptime ', False, None),
+	('mssh -u root --passwd hunter2 web1 uptime ', True, ['hunter2'])]
+
+
+@pytest.mark.parametrize('line, since_37, queued_on_36', STOPPED, ids=[line for line, _, _ in STOPPED])
+def test_a_typed_line_with_a_word_before_its_hosts_word_that_mssh_stops_at_has_no_host_checked(line, since_37, queued_on_36):
+	if since_37 and sys.version_info < (3, 7):
+		# the unknown word is a command word there, no stop and no mark: the line runs, its hosts word is the first positional (the
+		# password word among them: mssh makes it the hosts word on 3.6 as well), and it is checked as 6.72 checked it
+		assert diagnosed(line, {})[0] == queued_on_36 and not [item for item in marks(line) if STOPS in item[2]], (line, diagnosed(line, {}))
+		return
+	assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+	assert [item for item in marks(line) if item[1] == 'options' and STOPS in item[2]], marks(line)
+
+
+# the same, with the cursor inside the word mssh stops at or at its end (the fourth fix round): the word being typed is left unmarked, and the
+# guard reads the stop, not the mark shown: before it, moving the cursor into `--passwd` to correct it queued hunter2 for the prober
+STOPPED_AT_CURSOR = [('mssh --pas', 'swd hunter2 node1 uptime ', True, ['hunter2']), ('mssh --passwd', ' hunter2 node1 uptime ', True, ['hunter2']),
+	('mssh --', 'passwd hunter2 node1 uptime ', True, ['hunter2']), ('mssh -', 'zz web1 uptime ', True, ['web1']), ('mssh -z', 'z web1 uptime ', True, ['web1']),
+	('mssh -zz', ' web1 uptime ', True, ['web1']), ('mssh -u root --Passwo', 'rd hunter2 web1 uptime ', True, ['hunter2']),
+	('mssh -ia -', 'P SECRET web1 uptime ', False, None), ('mssh -ia -P', ' SECRET web1 uptime ', False, None),
+	('mssh -ea -', 'P SECRET web1 uptime ', False, None), ('mssh -ea -P', ' SECRET web1 uptime ', False, None),
+	('mssh -ia -P SECRET web1 uptime', '', False, None), ('mssh --passwd hunter2 node1 uptime', '', True, ['hunter2']),
+	# a dash word that may be one mssh stops at (it names no option and holds a "~", which is plain: the text before the hosts word is read, so
+	# the stop is what holds the check) stops it, the cursor in it or not, on Python 3.7 and later; on 3.6 `--passwd~` is a command word as
+	# `--passwd` is (the line runs: the fifth fix round). One with a character that is no plain text stops the check on every Python, whatever
+	# it becomes
+	('mssh --passwd', '~ hunter2 web1 uptime ', True, ['hunter2']), ('mssh --pass', '[ hunter2 web1 uptime ', False, None)]
+
+
+@pytest.mark.parametrize('before, after, since_37, queued_on_36', STOPPED_AT_CURSOR, ids=[before + '|' + after for before, after, _, _ in STOPPED_AT_CURSOR])
+def test_the_cursor_in_a_word_mssh_stops_at_leaves_the_hosts_unchecked_as_well(before, after, since_37, queued_on_36):
+	if since_37 and sys.version_info < (3, 7):
+		assert diagnosed(before, {}, after)[0] == queued_on_36
+		return
+	assert never_checked(before, after), (before, after, diagnosed(before, {}, after), diagnosed(before, LEARNED_INVALID, after))
+
+
+@pytest.mark.parametrize('before, after', [('mssh -u ro', 'ot web1 uptime '), ('mssh -', 'u root web1 uptime '), ('mssh -u root --time', 'out=5 web1 uptime '),
+	('mssh -u root -', 'k ~/id web1 uptime ')])
+def test_the_cursor_in_a_word_before_the_hosts_word_that_mssh_stops_at_no_more_leaves_the_check(before, after):
+	# the controls of the rows above (rr673d, tq2): a guard that dropped every host check while the cursor sits before the hosts word would
+	# pass them all. The word at the cursor is complete here and no stop, so web1 is checked, whichever way the cursor stands in it
+	assert checked(before + after, ['web1']) and checked(before, ['web1'], after), (before, after, diagnosed(before, {}, after))
+
+
+# a dash word that names no option and holds a "~" (a plain character, so the text before the hosts word is read) may be one mssh stops at:
+# the word after it is no hosts word then, as it is not where `--passwd hunter2` is (the fifth round's unsure stop, which the plain rule
+# needs once "~" is plain). On Python 3.6 it is a command word as `--passwd` is, and the line runs (eng#2: the stop kept the 3.7 rule there)
+UNSURE_STOPS = [('mssh --passwd~ hunter2 web1 uptime ', ['hunter2']), ('mssh -u root --passwd~ hunter2 web1 uptime ', ['hunter2']),
+	('mssh --password~ hunter2 web1 uptime ', ['hunter2']), ('mssh -zz~ hunter2 web1 uptime ', ['hunter2']), ('mssh --Password~ hunter2 web1 uptime ', ['hunter2'])]
+
+
+@pytest.mark.parametrize('line, queued_on_36', UNSURE_STOPS, ids=[line for line, _ in UNSURE_STOPS])
+def test_a_dash_word_with_a_tilde_that_names_no_option_is_a_stop_where_mssh_may_stop_at_it(line, queued_on_36):
+	if sys.version_info < (3, 7):
+		assert diagnosed(line, {})[0] == queued_on_36, (line, diagnosed(line, {}))
+		return
+	assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+@pytest.mark.parametrize('line, hosts', [('mssh web1 ls -la ', ['web1']), ('mssh web1 -zz uptime ', ['web1']), ('mssh -su -nsu gpu017 ', ['gpu017']),
+	('mssh web1 uptime --passwd hunter2 ', ['web1']), ('mssh -t 5 web1 df -h ', ['web1'])], ids=repr)
+def test_a_word_mssh_stops_at_after_the_hosts_word_leaves_the_host_check(line, hosts):
+	# the hosts word is the first positional whatever comes after it: the check is of no loss there (and "-su -nsu" is a conflict of
+	# options the roles read right, not a word the engine reads wrong)
+	assert checked(line, hosts), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+# What may stand on the typed line before an mssh's hosts word for its hosts to be checked: the plain sets (6.73's fifth round, the design
+# check dc673b; the engine's reading of what a shell makes of a word, _expansions with its table here, is gone). The sets are listed here
+# as they are written in the engine, and each character is tried on a line: a plain one (PLAIN_CHARACTERS, and a blank, a quote, a tab, a "~",
+# `;` `&` `|`, the rest of _PLAIN_LINE) leaves the check, any other printable ASCII character (NOT_PLAIN_CHARACTERS: and a non-ASCII one)
+# takes it away, but in a closed pair of single quotes with no backslash in it (SINGLE_QUOTED). That a shell hands mssh each plain word
+# as it is typed is the real shells' to say (tests/test_complete_plain_words.py)
+PLAIN_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' + '-_.,=/@:+%'
+NOT_PLAIN_CHARACTERS = '!#$()*<>?[\\]^`{}' + 'é'
+
+
+def test_the_plain_sets_are_these_characters():
+	assert mc._PLAIN == frozenset(PLAIN_CHARACTERS)
+	assert mc._QUOTED_PLAIN == frozenset(PLAIN_CHARACTERS + ' \'"')
+	assert mc._PLAIN_LINE == frozenset(PLAIN_CHARACTERS + ' \'"' + '\t~;&|')
+	# every other printable ASCII character stands in none
+	assert not [char for char in map(chr, range(32, 127)) if char not in PLAIN_CHARACTERS + ' \'"~;&|' and char in mc._PLAIN_LINE]
+	assert not [char for char in NOT_PLAIN_CHARACTERS if char in mc._PLAIN_LINE]
+
+
+@pytest.mark.parametrize('char', PLAIN_CHARACTERS)
+def test_a_plain_character_before_the_hosts_word_leaves_the_host_check(char):
+	# in the middle of an option's value, and at the end of another's
+	for line in ('mssh -u a{}b web1 uptime '.format(char), 'mssh -u root -k a{} web1 uptime '.format(char)):
+		assert checked(line, ['web1']), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+@pytest.mark.parametrize('char', NOT_PLAIN_CHARACTERS)
+def test_any_other_character_before_the_hosts_word_takes_the_host_check_away(char):
+	for line in ('mssh -u a{}b web1 uptime '.format(char), 'mssh -u root -k a{} web1 uptime '.format(char)):
+		assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+# What stands in a closed span of single quotes with no backslash in it is plain, whatever the characters are (rr673e's second item: no
+# shell reads anything there, bash, zsh and fish alike, which tests/test_complete_plain_words.py runs for each printable ASCII character),
+# before the hosts word and in a dash word the hold reads. A span holding a backslash (fish reads \' and \\ there), double quotes (a
+# single quote in them is text, and `$` and the backtick are read in them) and a quote left open are checked as text
+SINGLE_QUOTED = ["mssh -u '$x' web1 uptime ", "mssh -k '~/.ssh/id (x)' web1 uptime ", "mssh -u '(;)' web1 uptime ", "mssh -u '<>#!' web1 uptime ",
+	"mssh -u '`x`' web1 uptime ", "mssh -u '{a,b}' web1 uptime ", "mssh -u '*?[' web1 uptime ", "mssh -u 'é' web1 uptime ", "mssh -u '' web1 uptime ",
+	"echo '(a) > b' && mssh web1 uptime ", "cd '/srv/a;b' && mssh web1 uptime ", "mssh -u 'a''b' web1 uptime ", "mssh -u '$x' -k '${y}' web1 uptime ",
+	# the lines the fifth round lost the check of (the design check's cost list) and keep it now: a variable, `$@` and a brace group in single
+	# quotes
+	"mssh -u '$USER' web1 uptime ", "mssh -u '$@' web1 uptime ", "mssh -ea '-o ProxyCommand=nc {h}' web1 uptime ",
+	# a single quote in double quotes opens none: the span after it is the next one
+	"mssh -u \"it's\" -k '$x' web1 uptime ", "mssh -u \"'\" -k '$x' web1 uptime "]
+NOT_SINGLE_QUOTED = ["mssh -u 'a\\b' web1 uptime ", "mssh -u 'a\\' web1 uptime ", "mssh -u 'a\\'b' web1 uptime ", 'mssh -u "$x" web1 uptime ',
+	'mssh -u "(" web1 uptime ', "mssh -u \"a'$x'\" web1 uptime ", 'mssh -u "`x`" web1 uptime ', 'mssh -u "!" web1 uptime ',
+	# a single quote in double quotes opens no span: the variable after it is outside every quote (a scan that took the quote in
+	# "it's" for the start of a span would end it at the one in 'z' and hide $x)
+	"mssh -u \"it's\" -k $x 'z' web1 uptime ", "mssh -u \"'\" -k $x 'z' web1 uptime ", "mssh -u '$x' -k $y web1 uptime ", "mssh -u '$x'$y web1 uptime ",
+	"mssh -u '$x'\\ web1 uptime "]
+
+
+@pytest.mark.parametrize('line', SINGLE_QUOTED, ids=repr)
+def test_what_stands_in_closed_single_quotes_before_the_hosts_word_leaves_the_host_check(line):
+	assert checked(line, ['web1']), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+@pytest.mark.parametrize('line', NOT_SINGLE_QUOTED, ids=repr)
+def test_anything_else_before_the_hosts_word_takes_the_host_check_away_where_single_quotes_are_closed_or_not(line):
+	assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+@pytest.mark.parametrize('char', [char for char in map(chr, range(32, 127)) if char not in "'\\"] + ['é', '\t'])
+def test_any_character_in_closed_single_quotes_leaves_the_host_check_but_a_backslash(char):
+	for line in ("mssh -u 'a{}b' web1 uptime ".format(char), "mssh -u root -k '{}' web1 uptime ".format(char)):
+		assert checked(line, ['web1']), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+def test_a_backslash_in_single_quotes_takes_the_host_check_away_and_so_does_a_quote_left_open_with_text_in_it():
+	assert never_checked("mssh -u 'a\\b' web1 uptime ")
+	assert never_checked("mssh -u root -k 'a\\' web1 uptime ")
+	# (a quote left open to the end of the line swallows the rest of it: no hosts word, and no line to check)
+	assert never_checked("mssh -u 'a$b web1 uptime ")
+
+
+def test_the_option_warnings_of_a_line_with_a_word_that_may_be_several_stay():
+	# -nsu with -su and -u given twice: marked as with a known user, and the host (gpu017) none of it
+	line = 'mssh -su -nsu -u $USER -u admin gpu017 '
+	assert never_checked(line)
+	assert marks(line) == [('-nsu', 'options', '-nsu cannot be used with -su' + STOPS), ('-u', 'options', '-u given twice: mssh uses the last one')]
+	assert checked('mssh -su -nsu -u root -u admin gpu017 ', ['gpu017'])
+
+
+
+
+# lines whose hosts the guard leaves checked: no password option with a value before the hosts word (`-p -` asks for the password,
+# MSSH_PASSWORD gives it), the value of -ea and -ia (ssh's and ipmitool's words), the words after the "--", and a user: their hosts are
+# looked up and named (the controls: a guard that dropped every check would pass the rows above). The text before the hosts word is plain
+# (_PLAIN_LINE); a line with more there is no row of this table, however ordinary (UNCERTAIN's last rows: the cost, 6.73's fifth round),
+# and what the shell makes of a word after the hosts word is no matter (`-$(echo p hunter2)` gives mssh a password in bash, and the hosts
+# word before it is checked all the same: the rule is about the text before the hosts word; no warning names the password,
+# test_no_warning_of_any_kind_names_the_password_of_a_typed_line). A password option spelled there is a matter of GUARDED's: `mssh web1 -p
+# hunter2 uptime` has no check, as the spelling gives one wherever it stands
+UNGUARDED = [('mssh -p - web1 uptime ', ['web1']), ('mssh -u root web1 uptime ', ['web1']), ('mssh -ea -p2222 web1 uptime > out ', ['web1']),
+	('mssh -p - web1 uptime > out ', ['web1']), ('mssh web1 -- mkdir -p /x > log ', ['web1']), ('mssh web1 uptime >! out.txt ', ['web1']),
+	('mssh web1 uptime >&| out.txt ', ['web1']), ('mssh -p - web1 uptime 2>&1 ', ['web1']),
+	('mssh -ia -p2222 web1 uptime ', ['web1']), ('mssh -u root web1 uptime && mssh -p - web2 df ', ['web1', 'web2']),
+	('mssh -ea "-p 2222" web1 uptime ', ['web1']), ('mssh web1 -- ls -p /x ', ['web1']), ('mssh -t 5 web1 uptime ', ['web1']),
+	('mssh -su -nsu -u root -u admin gpu017 ', ['gpu017']),
+	# the controls of the third fix round: the password options' spellings with "-" as the value, and a "~" before the hosts word, one word
+	('mssh -p=- web1 uptime ', ['web1']), ('mssh --password=- web1 uptime ', ['web1']), ('mssh --password - web1 uptime ', ['web1']),
+	('mssh -ip - web1 uptime ', ['web1']), ('mssh -u ~ web1 uptime ', ['web1']),
+	# a variable, a glob, a brace group or a substitution after the hosts word is the remote command's, or no hosts word's: the hosts are
+	# the line's own, checked (the fifth fix round's controls of what 6.72 and 382ecda checked before it and still do)
+	('mssh --identity_file=~/id web1 uptime ', ['web1']), ('mssh -k ~/id web1 uptime ', ['web1']),
+	('mssh -u root web1 -u $USER uptime ', ['web1']), ('mssh -u root web1 uptime $(echo -p) ', ['web1']), ('mssh -u root web1 uptime *.txt ', ['web1']),
+	('mssh web1 xargs -I{} echo {} ', ['web1']), ("mssh web1 docker ps --format='{{.Names}}' ", ['web1']),
+	("mssh web1 grep -r --include='*.py' foo . ", ['web1']), ("mssh web1 grep -e '-[a-z]' f ", ['web1']), ('mssh web1 grep -e -[a-z] f ', ['web1']),
+	('mssh web1 ls -l* ', ['web1']), ("mssh web1 head '-$N' f ", ['web1']), ('mssh web1 head -\\$N f ', ['web1']),
+	# 382ecda read these as words that may be an option or a password: a word the shell makes several words of, after the hosts word. The hosts
+	# word is web1's, whatever follows it, so the check is kept (a lost row of 382ecda's, gained: dc673b's measurement)
+	('mssh web1 head -$N f ', ['web1']), ('mssh web1 head -"$N" f ', ['web1']), ('mssh web1 ls {-l,-a} ', ['web1']),
+	('mssh web1 -$(echo p hunter2) uptime ', ['web1']),
+	# zsh's >>&, append of both outputs (the second fix round's reading of it had no row)
+	('mssh web1 uptime >>& log ', ['web1']), ('mssh web1 uptime >>&log ', ['web1']),
+	# what README's own examples hold before the hosts word: quotes around plain words, a "~", and ; & | between commands, one word or one
+	# command in every shell (the real shells: tests/test_complete_plain_words.py)
+	("mssh -ea '-p 2222' web1 uptime ", ['web1']), ('mssh -ea "-o StrictHostKeyChecking=no" web1 uptime ', ['web1']),
+	('mssh -ea -oStrictHostKeyChecking=no web1 uptime ', ['web1']), ('mssh -ea=-p2222 web1 uptime ', ['web1']), ("mssh -u 'root' web1 uptime ", ['web1']),
+	('mssh -u "root" web1 uptime ', ['web1']), ('cd ~/work && mssh web1 uptime ', ['web1']), ('sudo -u pan mssh web1 uptime ', ['web1']),
+	('FOO=bar mssh web1 uptime ', ['web1']), ('MSSH_PASSWORD=x mssh web1 uptime ', ['web1']), ('mssh web1 uptime; mssh web2 df ', ['web1', 'web2']),
+	('mssh web1 uptime | mssh web2 df ', ['web1', 'web2']), ('mssh web1 uptime & mssh web2 df ', ['web1', 'web2']),
+	("mssh -u 'root -p' web2 web1 uptime ", ['web2']), ('mssh -u "a b" web1 uptime ', ['web1']), ("mssh -k 'a'\"b\" web1 uptime ", ['web1']),
+	('mssh -t\t5 web1 uptime ', ['web1'])]
+# `-p -` asks for the password: a redirection that holds its own target between the option and its "-" is the shell's, in every operator
+# the walk reads, and the history line keeps its grey text (UNHELD); the typed line is not read (a redirection before the hosts word is no
+# plain text: the rows of the test below read no host). The same operator alone (LONE_OPERATORS), whose target is the next word, is read as
+# typed and held, the hold's named cost (chief's decision C909): bash reads `>! x` as the file `!` and mssh gets x
+OWN_TARGET = ['2>/dev/null', '>x', '&>log', '2>&1', '>>log', '<x', '>|f', '{fd}>x', '>&2', '<<<x', '2>>x', '>!x', '>&|x', '<>f', '&>>log', '2>&1>/dev/null']
+LONE_OPERATORS = ['>', '2>', '>>', '>!', '&>', '<', '>|', '{fd}>']
+
+
+@pytest.mark.parametrize('operator', OWN_TARGET)
+def test_a_password_asked_for_behind_a_redirection_has_no_host_checked_and_its_history_line_stays_free(operator):
+	# 382ecda read `-p 2>/dev/null - web1` as `-p -` and checked web1; 6.72 held the history line (the engine's reading of a redirection is
+	# gone: the line is not read, as every line holding a redirection before its hosts word). The grey text of the history line is free
+	line = 'mssh -p {} - web1 uptime'.format(operator)
+	assert never_checked(line + ' '), (line, diagnosed(line + ' ', {}), diagnosed(line + ' ', LEARNED_INVALID))
+	assert mc.read_history_line(line, mc.lex(line), SPEC)[1] is False
+
+
+@pytest.mark.parametrize('operator', LONE_OPERATORS)
+def test_a_lone_operator_between_a_password_option_and_its_dash_is_read_as_typed_and_held(operator):
+	line = 'mssh -p {} x - web1 uptime'.format(operator)
+	assert never_checked(line + ' '), (line, diagnosed(line + ' ', {}), diagnosed(line + ' ', LEARNED_INVALID))
+	assert mc.read_history_line(line, mc.lex(line), SPEC)[1] is True
+
+
+@pytest.mark.parametrize('line, hosts', UNGUARDED, ids=[line for line, _ in UNGUARDED])
+def test_a_typed_line_giving_no_password_keeps_its_host_check(line, hosts):
+	assert checked(line, hosts), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
+
+
+def test_the_option_warnings_of_a_typed_line_giving_a_password_stay():
+	# -nsu with -su and -p given twice (`hunter2` and `swordfish` are never named, whatever the option); gpu017 is no host to look up
+	line = 'mssh -su -nsu -p hunter2 -p swordfish gpu017 '
+	assert never_checked(line)
+	assert marks(line) == [('-nsu', 'options', '-nsu cannot be used with -su' + STOPS), ('-p', 'options', '-p given twice: mssh uses the last one')]
+	# the same line with -u gives the host check too
+	line = 'mssh -su -nsu -u root -u admin gpu017 '
+	assert checked(line, ['gpu017'])
+	assert marks(line) == [('-nsu', 'options', '-nsu cannot be used with -su' + STOPS), ('-u', 'options', '-u given twice: mssh uses the last one')]
+	# a mark of the remote command's words stays on a line giving a password: mssh's own -p among the words is marked
+	assert marks('mssh web1 mkdir -p /srv/x ') == [('-p', 'command', "-p is mssh's --password here" + QUOTE)]
+	assert never_checked('mssh web1 mkdir -p /srv/x ')
+
+
+# the shell's history: a password after such a redirection is held back (the grey text of the shell's own history draws nothing of the line) and
+# learned by no feature; a line with no password stays free
+CUT_HISTORY = ['mssh>out -p hunter2 web1 uptime', 'mssh -p>/dev/null hunter2 web1 uptime', 'mssh -u>x root -p hunter2 web1 uptime',
+	'mssh -p&>x hunter2 web1 uptime', 'mssh -p >! x hunter2 web1 uptime', 'mssh -p {fd}>x hunter2 web1 uptime', 'mssh -p 2>&1> /dev/null hunter2 web1 uptime',
+	'mssh -p 2>/dev/null >\\$log hunter2 web1 uptime', 'mssh web1 uptime && mssh -p>/dev/null hunter2 web2 df', 'mssh -p>/dev/null hunter2 web1 uptime | tee x',
+	# the second fix round: zsh's `>&|` and `>>&|` (the walk took the "|" for a pipe, and 0.38's first fix round left the line unheld), and a
+	# clobber form in front of the option, which bash reads as a file `!` and mssh gets its password: held whichever shell reads the line
+	'mssh -p >&|x hunter2 web1 uptime', 'mssh -p >&| x hunter2 web1 uptime', 'mssh -p>&|x hunter2 web1 uptime', 'mssh -p >>&|x hunter2 web1 uptime',
+	'mssh --password >&|x hunter2 web1 uptime', 'mssh web1 >&| log -p hunter2 uptime', 'mssh web1 >! -p hunter2 uptime', 'mssh >! -p hunter2 web1 uptime',
+	'mssh web1 >>! -phunter2 uptime', 'mssh >&! --password=hunter2 web1 uptime', 'mssh -p >>&!x hunter2 web1 uptime', 'mssh -p &>>|x hunter2 web1 uptime',
+	'mssh -p &>>! x hunter2 web1 uptime',
+	# zsh's >>& (append of both outputs: the walk read it as an operator, and no row said so)
+	'mssh -p >>&x hunter2 web1 uptime', 'mssh -p >>& x hunter2 web1 uptime', 'mssh -p>>&x hunter2 web1 uptime',
+	# the secret glued before a redirection
+	'mssh -p hunter2>out web1 uptime', 'mssh -phunter2>out web1 uptime', 'mssh --password=hunter2>out web1 uptime', 'mssh -p hunter2 2>&1 web1 uptime']
+
+
+@pytest.mark.parametrize('line', CUT_HISTORY, ids=repr)
+def test_a_password_after_a_redirection_the_shell_cuts_is_never_looked_up_or_named_when_typed(line):
+	# the typed twin of the history rows below (the second fix round tested these lines through the hold alone): no host of the line is
+	# looked up, queued or named, a warning of any kind says nothing of the password
+	assert never_checked(line + ' '), (line, diagnosed(line + ' ', {}), diagnosed(line + ' ', LEARNED_INVALID))
+	for marked, message in warned_about(line + ' '):
+		assert S not in message, (line, marked, message)
+
+
+@pytest.mark.parametrize('line', CUT_HISTORY, ids=repr)
+def test_a_password_after_a_redirection_the_shell_cuts_is_held_back_and_learned_by_no_feature(line):
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is True and not [text for text in features if S in text], (features, held)
+	for cut in range(len('mssh') + 1, len(line)):
+		assert grey(line[:cut], [line]) == HOLD, line[:cut]
+	for before in ('mssh ', 'mssh -p ', 'mssh -u ', 'mssh web1 '):
+		assert not [text for text in tab_values(before, [line]) if S in text], before
+
+
+# A password option is told by its spelling, in any role (0.38's second fix round, _gives_password): the lines a shell-history entry holds
+# back, and the ordinary ones that go with them. A password option that ends the words is held too: the entry's next line (ble.sh keeps
+# a backslash and a line break as typed, and the glue sends the entry line by line) holds the password
+HELD_BY_SPELLING = [
+	# a password option behind a redirection the engine reads the other way than bash or zsh does (`>!` is the file `!` in bash)
+	'mssh web1 >! -p hunter2 uptime', 'mssh -p >&|x hunter2 web1 uptime',
+	# a password option that ends the words
+	'mssh -p \\', 'mssh -u root -p \\', 'mssh --password \\', 'mssh -qp \\', 'mssh web1 uptime -p',
+	# mssh reads its options among the command's words (`mkdir -p /srv/x` runs with the password /srv/x)
+	'mssh web1 mkdir -p /srv/x',
+	# a password option spelled in one word of mssh's options quoted together (the line is refused too: the entry teaches nothing)
+	"mssh '-u root -p' hunter2 web1 uptime", "mssh '-u root --password' hunter2 web1 uptime"]
+# an option-looking word that names no option and holds, before any "=", an expansion the shell performs may be one (neither 6.72 nor
+# 0.38's first fix round held `-$(echo p) hunter2`, and the typed line queued hunter2 in the second), and so may a word that starts
+# with a brace group with an alternative that starts with "-" (`{-p,hunter2}`: the shell makes `-p hunter2`). The line is held and
+# teaches TAB nothing (the third fix round; before it the password was learned as a host, h:hunter2 and t:hunter2): one of its words
+# may be the password. A glob counts (`ls -l*`: a file named like an option makes one of it, ORDINARY_HELD's cost), nothing does after a "="
+# (`--include=*.py`, `--format='{{.Names}}'`) or in a closed span of single quotes with no backslash (`head '-$N' f`: UNHELD)
+EXPANSION_HELD = ['mssh -$(echo p) hunter2 web1 uptime', 'mssh --password$(echo) hunter2 web1 uptime', 'mssh --password$EMPTY hunter2 web1 uptime',
+	'mssh -{q,p} hunter2 web1 uptime', 'mssh web1 -$(echo p hunter2) uptime', 'mssh -`echo p` hunter2 web1 uptime', 'mssh -"$P" hunter2 web1 uptime',
+	'mssh {-p,hunter2} web1 uptime', 'mssh -u root {-p,hunter2} uptime', 'mssh {"-p",hunter2} web1 uptime', 'mssh -u {root,-p} hunter2 web1 uptime',
+	'mssh web1 head -$N f', 'mssh web1 head -"$N" f', 'mssh web1 head -{1,2} f', 'mssh -p hunter2 -$X web1 uptime',
+	# empty quotes in front of a brace group (rr673e's F1: bash, zsh and fish read the group all the same behind `''` and `""`, bash and zsh
+	# behind `$''`, bash alone behind `$""`, which zsh reads as `$-p` and fish refuses; the hold is wider than a shell there; before the
+	# sixth round only a brace in the first character was held, and TAB learned h:{-p,hunter2} and t:hunter2}, or h:hunter2)
+	"mssh ''{-p,hunter2} web1 uptime", 'mssh ""{-p,hunter2} web1 uptime', "mssh $''{-p,hunter2} web1 uptime", 'mssh $""{-p,hunter2} web1 uptime',
+	"mssh -u ''{root,-p} hunter2 web1 uptime", 'mssh -t ""{5,-p} hunter2 web1 uptime', "mssh -u root ''{-p,hunter2} uptime", "mssh ''''{-p,hunter2} web1 uptime",
+	"mssh -u ''{root,-p}'' hunter2 web1 uptime",
+	# a "-" that starts a later alternative, is quoted or escaped, an ANSI-C string spells (before the seventh round the hold read the raw word
+	# for a "-": `{$'\x2dp',hunter2}` was not held, and TAB learned h:{-p,hunter2} and t:hunter2}), or follows an empty alternative (rr673f's F2, F3)
+	"mssh {$'\\x2dp',hunter2} web1 uptime", "mssh {$'\\055p',hunter2} web1 uptime", "mssh {x,'-p'} hunter2 web1 uptime", 'mssh {x,\\-p} hunter2 web1 uptime',
+	'mssh {$"-p",hunter2} web1 uptime',
+	'mssh {,}-p hunter2 web1 uptime', 'mssh {a,}-p hunter2 web1 uptime', "mssh {'',}-p hunter2 web1 uptime", 'mssh {x,{-p,y}} hunter2 web1 uptime',
+	'mssh {{-p,x},y} hunter2 web1 uptime',
+	# a brace expansion in the value of -ea or -ia (the fourth fix round): ssh's or ipmitool's word is one word, but the words the brace
+	# makes after the first are mssh's (`-ea -{q,p} hunter2` is `-ea -q -p hunter2`)
+	'mssh -ea -{q,p} hunter2 web1 uptime', 'mssh -ea {x,-p} hunter2 web1 uptime', 'mssh -ia -{q,p} hunter2 web1 uptime',
+	'mssh -ia {-p,x} hunter2 web1 uptime', 'mssh -ea -o{1..2} -p hunter2 web1 uptime']
+
+
+@pytest.mark.parametrize('line', HELD_BY_SPELLING + EXPANSION_HELD, ids=repr)
+def test_a_line_spelling_a_password_option_is_held_back_in_whatever_role_the_engine_gives_the_word(line):
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is True and not [text for text in features if S in text], (features, held)
+	for cut in range(len('mssh') + 1, len(line)):
+		assert grey(line[:cut], [line]) == HOLD, line[:cut]
+	# a password option that ends the entry's first line: the shell's history keeps the entry line by line
+	assert grey('mssh -p', ['mssh -p \\', '  hunter2 web1 uptime']) == HOLD
+
+
+@pytest.mark.parametrize('line', EXPANSION_HELD, ids=repr)
+def test_a_line_held_for_a_word_that_may_be_a_password_option_teaches_tab_nothing(line, monkeypatch):
+	# (TAB offers $USER after -u whatever the history holds, as GitHub's runners set it: that is no word the line taught)
+	monkeypatch.delenv('USER', raising=False)
+	assert mc.read_history_line(line, mc.lex(line), SPEC)[0] == []
+	for before in ('mssh ', 'mssh -p ', 'mssh -u ', 'mssh web1 ', 'mssh web1 uptime ', 'mssh -t 5 '):
+		assert tab_values(before, [line]) == [], before
+
+
+# A run that gives a password teaches TAB nothing, spelled or not (rr673e's item 5; 6.72 and 6.73's fifth round learned a spelled run's other
+# words and left only the password's own word out). Where the shell changes the number of the words before the hosts word (a variable that is
+# empty, a brace group, a glob with no match under nullglob, a substitution that prints nothing), the engine reads the password as a host
+# or a command word and learned it: `mssh -p $EMPTY hunter2 web1 uptime` taught h:hunter2 and t:uptime. The cost: `mssh -p hunter2 web1
+# uptime` no longer teaches web1 and uptime
+SPELLED_TEACHES_NOTHING = ['mssh -p hunter2 web1 uptime', 'mssh -u root -p hunter2 web1 uptime', 'mssh --password=hunter2 web1 uptime',
+	'mssh web1 uptime -p hunter2', 'mssh -qp hunter2 web1 uptime', 'mssh -phunter2 web1 uptime', 'mssh -ip hunter2 web1 uptime',
+	'mssh -p $EMPTY hunter2 web1 uptime', 'mssh -p {a,b} hunter2 web1 uptime', 'mssh -p *.none hunter2 web1 uptime', 'mssh -p "$(echo)" hunter2 web1 uptime',
+	'mssh -ip $E hunter2 web1 uptime', "mssh -p ''$E hunter2 web1 uptime", 'mssh -u root -p $E hunter2 web1 uptime', 'mssh --password $E hunter2 web1 uptime']
+
+
+@pytest.mark.parametrize('line', SPELLED_TEACHES_NOTHING, ids=repr)
+def test_a_line_that_gives_a_password_teaches_tab_nothing_spelled_or_not(line, monkeypatch):
+	monkeypatch.delenv('USER', raising=False)
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is True and features == [], (features, held)
+	for before in ('mssh ', 'mssh -p ', 'mssh -u ', 'mssh web1 ', 'mssh web1 uptime ', 'mssh -t 5 '):
+		assert tab_values(before, [line]) == [], before
+	# (the control, rr673f's tq2#6: an ordinary line beside it teaches its words, so the empty answers above are the line's, not an empty TAB's)
+	control = 'mssh -u robin web90 uptime'
+	assert 'web90' in tab_values('mssh ', [line, control]) and 'robin' in tab_values('mssh -u ', [line, control])
+	assert S not in ''.join(tab_values('mssh ', [line, control]) + tab_values('mssh -u ', [line, control]))
+
+
+def test_a_line_giving_no_password_still_teaches_tab_its_words_and_one_of_two_mssh_does_not_spoil_the_other():
+	# (the controls: a line of an ordinary mssh teaches web1, and a line that has an ordinary mssh and one giving a password teaches the
+	# ordinary one's words alone)
+	features, held = mc.read_history_line('mssh -u root web1 uptime', mc.lex('mssh -u root web1 uptime'), SPEC)
+	assert held is False and 'h:web1' in features
+	line = 'mssh web2 df && mssh -p hunter2 web1 uptime'
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is True and 'h:web2' in features and not [text for text in features if S in text or 'web1' in text], features
+
+
+# ... lines this holds back that 6.72 drew, which no operator gives a password with (the second fix round: the hold does not tell them from
+# a password by the engine's reading, and each spells a password option or may): `> -p` redirects to the file -p in bash and zsh (the
+# spelling is held in any role); `-u root web1 uptime -p` is a line mssh refuses (-p, mssh's own option, wants its value: it is the
+# password option, and no ordinary line); `head -$N f` may be `head -5 f` or an option of mssh's (chief's question H); `-p > x - web1
+# uptime` is `-p -` to bash and zsh, but a lone operator is read as typed, not as a redirection: the shells read the clobber forms
+# (`>! x`) apart (bash: the file `!`, and mssh gets x, the password; zsh: clobber), and the hold does not tell them from `>` by a rule
+# of its own. Held, question H's named cost
+ORDINARY_HELD = ['mssh web1 uptime > -p', 'mssh -u root web1 uptime -p', 'mssh -p > x - web1 uptime', 'mssh -p >! x - web1 uptime',
+	'mssh -p 2> x - web1 uptime', 'mssh -p >> x - web1 uptime',
+	# (the fifth fix round) a dash word that names no option and is not plain before any "=" may be one the shell changes into a password
+	# option (the clause is the spelling, not what any shell makes of it: a glob may match a file named -p, a brace group or a variable may
+	# make several words), so these ordinary remote commands are held too, where 382ecda read what the shell expands in them (a brace
+	# without a comma, a quoted glob or a glob freed them): the cost, question H's. A closed span of single quotes with no backslash is
+	# plain (the sixth round: `cut -d';'`, `grep -e '-[a-z]' f` and `head '-$N' f` are UNHELD), a backslash in one, double quotes and a
+	# character outside plain text elsewhere are not: `tr -d'\r'`, `awk -F'\t'`, `cut -d"|"`, `echo -é`
+	'mssh web1 xargs -I{} echo {}', 'mssh web1 grep -e -[a-z] f', 'mssh web1 ls -l*', 'mssh web1 head -\\$N f', 'mssh web1 ls {-l,-a}',
+	"mssh web1 tr -d'\\r' f", "mssh web1 awk -F'\\t' '{print $1}' f", 'mssh web1 cut -d"|" -f1 f', 'mssh web1 echo -é',
+	# ... a value of -ea or -ia that holds a brace (a quoted one too: the hold does not read quotes there: C909's cost)
+	'mssh -ea "-o {a,b}" web1 uptime', "mssh -ea '-o {a,b}' web1 uptime", 'mssh -ea -o{a} web1 uptime', 'mssh -ea -o\\{a,b\\} web1 uptime',
+	'mssh -ia -o"{a,b}" web1 uptime',
+	# ... a dash word with a "~" (it names no option; `--passwd~ hunter2` may be a line mssh stops at, with hunter2 no host)
+	'mssh --passwd~ hunter2 web1 uptime', 'mssh -u root --password~ hunter2 web1 uptime']
+# ... and the lines it leaves free (the value of -ea and -ia, ssh's words; `-p -`, which asks for the password, with a redirection of the
+# shell's own between them that holds its target; the words after the "--"; and dash words that name an option, or are quoted plain before
+# any "=" or are closed spans of single quotes with no backslash: `--include='*.py'` and `--format='{{.Names}}'` are after a "=", `-n` and
+# `-l` are plain, and so are `-d';'`, `-F'|'` and `'-$N'`, whatever the quotes hold)
+UNHELD = ['mssh -ea -p2222 web1 uptime > out', 'mssh -ia -p2222 web1 uptime', 'mssh -p - web1 uptime > out', 'mssh -p - web1 uptime',
+	'mssh web1 -- mkdir -p /x > log', 'mssh -- web1 -p', 'mssh web1 uptime >! out.txt', 'mssh web1 uptime >&| out.txt', 'mssh -u root web1 uptime',
+	'mssh -p - 2>/dev/null web1 uptime', 'mssh -ea "-p 2222" web1 uptime', 'mssh web1 ls -l', 'mssh web1 head -n 5 f',
+	"mssh web1 docker ps --format='{{.Names}}'", "mssh web1 grep -r --include='*.py' foo .", 'mssh web1 find . -name *.py', 'mssh web1 head --lines=$N f',
+	"mssh web1 sh -c '-x'", "mssh web1 cut -d' ' -f1 f", 'mssh web1 cut -d: -f1 f', 'mssh web1 ls -la', "mssh -u 'root -p' web2 web1 uptime",
+	# (the sixth round) single-quoted spans: rr673e's ordinary lines the hold drew in 6.72 and the fifth round: 7 of its 10 are free (the
+	# three left are ORDINARY_HELD's: `tr -d'\r'`, `awk -F'\t'`, `echo -é`)
+	"mssh web1 cut -d';' -f1 f", "mssh web1 cut -d'|' -f1 f", "mssh web1 awk -F'|' '{print $1}' f", "mssh web1 awk -F'[,;]' '{print $1}' f",
+	"mssh web1 ls -I'*.pyc'", "mssh web1 grep -E'^(a|b)' f", "mssh web1 curl -H'Accept: */*' u", "mssh web1 grep -e '-[a-z]' f", "mssh web1 head '-$N' f",
+	"mssh web1 awk '{print $1-$2}' f", "mssh web1 awk -F'|' '{print $1-$2}' f", "mssh web1 tr -d ''",
+	# empty quotes in front of a brace group with no "-", and a quoted brace group (what the shell makes of neither starts with "-")
+	"mssh ''{web1,web2} uptime", "mssh web1 echo '{-p,hunter2}'",
+	# a brace group that makes no word starting with "-": mssh's own hosts forms (the brace-split warning is the hosts word's)
+	'mssh {web1,web2} uptime', 'mssh web{1,2} uptime', 'mssh web{-1,2} uptime', 'mssh {1..3} uptime',
+	# ... host names with a "-" inside an alternative or after the group, which no word the shell makes of them starts with (rr673f's F2:
+	# the sixth round held every word that starts with a brace and holds a "-", and took the warning of 6.72 away: they are drawn and learned
+	# as before, and their typed warning stays, test_complete_diagnose.py)
+	'mssh {web-1,web-2} uptime', 'mssh {db,web}-01 uptime', 'mssh {web-1,web-2} rm -rf /tmp/x', 'mssh {web-1,} uptime', 'mssh {a,b}-p uptime',
+	# (the fourth fix round) the value of -ea or -ia with no brace in it
+	'mssh -ea "-o X=a b" web1 uptime', "mssh -ea '-o X' web1 uptime", 'mssh -ea -oX=1 web1 uptime', 'mssh -ia -o"X" web1 uptime']
+UNHELD += ['mssh -p {} - web1 uptime'.format(operator) for operator in OWN_TARGET]
+
+
+@pytest.mark.parametrize('line', ORDINARY_HELD, ids=repr)
+def test_an_ordinary_line_spelling_a_password_option_or_that_may_is_held_back(line):
+	assert mc.read_history_line(line, mc.lex(line), SPEC)[1] is True
+	for cut in range(len('mssh') + 1, len(line)):
+		assert grey(line[:cut], [line]) == HOLD, line[:cut]
+
+
+@pytest.mark.parametrize('line', UNHELD, ids=repr)
+def test_a_line_giving_no_password_is_not_held_back_by_the_spelling_of_a_word(line):
+	assert mc.read_history_line(line, mc.lex(line), SPEC)[1] is False
+	assert [grey(line[:cut], [line]) for cut in range(len('mssh') + 1, len(line))] == [[]] * (len(line) - len('mssh') - 1)
+
+
+@pytest.mark.parametrize('line', ['mssh web1>out uptime', 'mssh>out web1 uptime', 'mssh web1 uptime>out', 'mssh -t 5 web1 cat>f 2>&1'], ids=repr)
+def test_an_ordinary_line_with_a_redirection_glued_after_text_is_not_held_back(line):
+	assert mc.read_history_line(line, mc.lex(line), SPEC)[1] is False
+	# nothing is drawn: the engine has no mssh history of its own here, so the answer of a line not held back is none (a held line
+	# answers a G line with no text)
+	assert grey(line[:-1], [line]) == []
+
+
+# zsh runs `=mssh` as mssh: its EQUALS option, on by default, makes the word the path of the command of that name on the PATH (rr673e's
+# eng0#2; real zsh: tests/test_complete_plain_words.py; bash and fish run no command of that name, and their line is never run). The
+# hold, the learning and the warnings read it as mssh, a password given to it included
+EQUALS_MSSH = ['=mssh -p hunter2 web1 uptime', 'x=1 =mssh -u root -p hunter2 web1 uptime', '=multiSSH3 --password=hunter2 web1 uptime',
+	'sudo =mssh -p hunter2 web1 uptime', '=mssh -$(echo p) hunter2 web1 uptime', "=mssh ''{-p,hunter2} web1 uptime"]
+
+
+@pytest.mark.parametrize('line', EQUALS_MSSH, ids=repr)
+def test_zsh_s_equals_mssh_that_gives_a_password_is_held_teaches_nothing_and_has_no_host_checked(line):
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == ([], True)
+	assert never_checked(line + ' '), (line, diagnosed(line + ' ', {}), diagnosed(line + ' ', LEARNED_INVALID))
+
+
+@pytest.mark.parametrize('line', ['=mssh -u root web1 uptime', 'x=1 =mssh web1 uptime', 'sudo =multiSSH3 -t 5 web1 uptime'], ids=repr)
+def test_zsh_s_equals_mssh_that_gives_no_password_is_read_as_mssh(line):
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	# (learned as an mssh's words, not as a local command named =mssh)
+	assert held is False and 'h:web1' in features and not [text for text in features if text.startswith(('c:=', 'p:=', 's:=')) or 'c:=' in text], features
+	assert checked(line + ' ', ['web1']), (line, diagnosed(line + ' ', {}), diagnosed(line + ' ', LEARNED_INVALID))
+
+
+def test_a_word_of_two_equals_signs_is_no_name_of_mssh_and_a_quoted_equals_word_is_read_as_mssh_for_nothing():
+	# (zsh finds no `=mssh` command of that name for `==mssh`. A quoted `'=mssh'` is no expansion in zsh, and bash and fish know none: each looks
+	# for a program named `=mssh` and finds none, so no mssh runs. The engine reads lex's text, which has no quote, as mssh all the same: the
+	# hosts of such a line are checked and its words learned for nothing, and a password on it is held and unchecked as on any mssh line.
+	# Reading the raw word's "=" would drop that, for a line nobody types; the row pins the reading)
+	assert mc._mssh_start(mc.lex('==mssh -p hunter2')) is None
+	assert mc._mssh_start(mc.lex('=mssh -p hunter2')) == 0
+	assert mc._mssh_start(mc.lex("'=mssh' -p hunter2")) == 0
+	# the one reading of a command word's name (_command_name), the suggestion's and the picker's included
+	assert [mc._command_name(text) for text in ('mssh', '=mssh', '/usr/bin/mssh', '=multiSSH3', '==mssh', 'xmssh')] == ['mssh', 'mssh', 'mssh', 'multiSSH3', '=mssh', 'xmssh']
+
+
+# The residual of C895's class (chief's decisions C895, C908 and C914; the cause is a list of programs and what they take an mssh word for): an
+# mssh behind another program (`eval`, `watch`, `ssh jump mssh ...`) with a quoted `-p` in a word before its hosts, and a word named `mssh`
+# among another program's arguments (`htpasswd -b FILE mssh hunter2`, a secret typed after it; `sudo -u mssh mssh web1 uptime`, the user
+# named mssh, no secret), are read as an mssh's words: the secret is taken for a hosts word, looked up by the prober and named as unknown
+# (6.72 did the same), and TAB learns it; of the last line the engine checks `mssh` and not web1. The rows pin that decision: a change to
+# what they read is a decision to take again
+RESIDUAL = [("eval mssh -X 'x -p' hunter2 web1 uptime ", ['hunter2']), ("watch mssh -u 'root -p' hunter2 web1 uptime ", ['hunter2']),
+	("ssh jump mssh -X 'x -p' hunter2 web1 uptime ", ['hunter2']), ('htpasswd -b FILE mssh hunter2 ', ['hunter2']), ('sudo -u mssh mssh web1 uptime ', ['mssh'])]
+
+
+@pytest.mark.parametrize('line, hosts', RESIDUAL, ids=[line for line, _ in RESIDUAL])
+def test_an_mssh_behind_another_program_is_read_as_its_words_where_the_residual_decisions_say(line, hosts):
+	# the prober is asked about the word taken for the hosts (and the warnings name it, where it is no host: `hunter2: unknown host`)
+	assert diagnosed(line, {})[0] == hosts, (line, diagnosed(line, {}))
+	assert diagnosed(line, {host: mc.HostState('invalid', NOW) for host in hosts})[1] == [host + ': unknown host' for host in hosts]
+	features, held = mc.read_history_line(line.strip(), mc.lex(line.strip()), SPEC)
+	assert held is False and 'h:' + hosts[0] in features, (features, held)
+
+
+# where the shell cuts a word: (the word as typed, its pieces); a quote or a backslash hides an operator, a file descriptor is the operator's
+CUTS = [
+	('-p>/dev/null', ['-p', '>/dev/null']), ('web1>out', ['web1', '>out']), ('-p>', ['-p', '>']), ('--json>out', ['--json', '>out']), ('mssh>out', ['mssh', '>out']),
+	('a<b>c', ['a', '<b', '>c']), ('a&>x', ['a', '&>x']), ('a>&2', ['a', '>&2']), ('a>>x', ['a', '>>x']), ('a<<<x', ['a', '<<<x']), ('a<&0', ['a', '<&0']),
+	('2>&1>', ['2>&1', '>']), ('2>&1>x', ['2>&1', '>x']), ('>a>b', ['>a', '>b']), ('>>a>b', ['>>a', '>b']), ('2>&1>>x', ['2>&1', '>>x']),
+	('a>!x', ['a', '>!x']), ('a>>|x', ['a', '>>|x']), ('a&>!x', ['a', '&>!x']), ('a>&!x', ['a', '>&!x']), ('a2>x', ['a2', '>x']), ('x{fd}>y', ['x{fd}', '>y']),
+	('a>&|x', ['a', '>&|x']), ('a>>&|x', ['a', '>>&|x']), ('a>>&!x', ['a', '>>&!x']), ('a&>>|x', ['a', '&>>|x']), ('a&>>!x', ['a', '&>>!x']),
+	('>&|x', ['>&|x']), ('>>&|x', ['>>&|x']), ('2>&|x', ['2>&|x']), ('a>&|', ['a', '>&|']), ('2>&1>&|x', ['2>&1', '>&|x']),
+	# zsh's >>& (append of both outputs), and bash's >&word, with no "|" or "!"
+	('a>>&x', ['a', '>>&x']), ('>>&x', ['>>&x']), ('a>>&', ['a', '>>&']), ('2>&1>>&x', ['2>&1', '>>&x']),
+	('"a b">c', ['"a b"', '>c']), ("a'>'>b", ["a'>'", '>b']), ('a\\>b>c', ['a\\>b', '>c']), ('$HOME>x', ['$HOME', '>x']),
+	# whole: a file descriptor or a {name} before the operator, an operator at the start, a quoted or escaped one, a comment, a process substitution
+	('2>x', ['2>x']), ('{fd}>x', ['{fd}>x']), ('{fd}>>x', ['{fd}>>x']), ('{fd}<&-', ['{fd}<&-']), ('2>&1', ['2>&1']), ('>&-', ['>&-']), ('>!x', ['>!x']),
+	('>', ['>']), ('&>x', ['&>x']), ('<<<x', ['<<<x']), ('<<-EOF', ['<<-EOF']), ('<>f', ['<>f']), ('>|f', ['>|f']), ("'a>b'", ["'a>b'"]),
+	('"a>b"', ['"a>b"']), ('a\\>b', ['a\\>b']), ('$\'a>b\'', ['$\'a>b\'']), ('#a>b', ['#a>b']), ('<(cat)', ['<(cat)']), ('web1', ['web1']), ('a&b', ['a&b']),
+	('{a,b}>x', ['{a,b}', '>x']), ('{}>x', ['{}', '>x']),
+]
+
+
+@pytest.mark.parametrize('raw, pieces', CUTS, ids=[raw for raw, _ in CUTS])
+def test_the_shell_cuts_a_word_at_an_unquoted_redirection(raw, pieces):
+	assert ''.join(pieces) == raw
+	words = mc._split_redirections(mc.lex('x ' + raw))[1:]
+	assert [word.raw for word in words] == pieces
+	# each piece is the word lex gives for its text, and starts in the line where its text does
+	assert [(word.text, word.quoted, word.start) for word in words] == [(mc.lex(piece)[0].text, mc.lex(piece)[0].quoted, 2 + len(''.join(pieces[:number])))
+		for number, piece in enumerate(pieces)]
+
+
+# One option still wanting a value and more in one word, told by its shape (0.38, chief's decision C893 (A)): a shell-history line
+# holding one outside an option's value place is held back from the grey text and teaches TAB nothing, as one of options quoted
+# together does. 0.37 read such a word by its letters: it learned '-u root' as -u's value ' root', '-t 5' as ' 5', and '-u - hunter2'
+# as ' - hunter2', which TAB offered after `mssh -u `; mssh runs some of them (-ww=80, -t=5) and stops at others ('-u - hunter2')
+ONE_OPTION_LINES = ["mssh '-ww 80' web31 uptime", "mssh '-t 5' web32 uptime", "mssh '-u root' web33 uptime", "mssh '-u - hunter2' web34 uptime",
+	"mssh web35 ls '-dt 5'", "mssh '-qu root' web36 uptime", "mssh '-u -' web37 uptime", "mssh web38 ls '--json -'"]
+# ... and in an option's value place the word is that value, learned as before (a password's never, and since 6.73's sixth round nothing of
+# the line that gives one: feature None)
+VALUE_PLACE_LINES = [("mssh -k '/my keys/id' web41 uptime", 'v:identity_file=/my keys/id', False), ("mssh -u 'john smith' web42 uptime", 'v:username=john smith', False),
+	("mssh -ea '-p 2222' web43 uptime", 'v:extraargs=-p 2222', False), ("mssh -p '-dt 5' web44 uptime", None, True), ("mssh web45 -- ls '-dt 5'", 'c:ls', False)]
+
+
+@pytest.mark.parametrize('line', ONE_OPTION_LINES, ids=repr)
+def test_a_line_holding_one_option_and_its_value_in_one_word_is_held_back_and_teaches_tab_nothing(line, monkeypatch):
+	# (TAB offers $USER after -u whatever the history holds, and the rows reject `root`: a root login's shell would fail them)
+	monkeypatch.delenv('USER', raising=False)
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == ([], True)
+	history = [line] * 3
+	for before in ('mssh ', 'mssh -u ', 'mssh -t ', 'mssh -ww ', 'mssh web3'):
+		offered = tab_values(before, history)
+		assert not [text for text in offered if S in text or text.startswith('web3') or text.strip('\\ ') in ('root', '5', '80', '-')], (before, offered)
+	for cut in range(len('mssh '), len(line)):
+		assert grey(line[:cut], history) == HOLD, line[:cut]
+
+
+@pytest.mark.parametrize('line, feature, password', VALUE_PLACE_LINES, ids=[line for line, _, _ in VALUE_PLACE_LINES])
+def test_one_option_and_its_value_in_one_word_as_an_option_s_value_is_that_value(line, feature, password):
+	# (held back only where it gives a password: -p '-dt 5' is the password '-dt 5', and the line teaches nothing)
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert (feature in features if feature else features == []) and held is password, (features, held)
+	assert not [text for text in features if '-dt' in text and 'web44' in line]

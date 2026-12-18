@@ -31,6 +31,18 @@ def test_whole_line_when_one_invocation_dominates():
 	assert (ghost.kind, ghost.text) == ('line', 'u[01-16] "nvidia-smi"')
 
 
+def test_zsh_s_equals_mssh_is_suggested_as_mssh_is():
+	# zsh runs `=mssh` as mssh (its EQUALS option): the suggestion reads the program's name as the warnings and the history do (_command_name;
+	# rr673f's eng#3: the name was read without the "=" strip here, and TAB drew nothing for a line the warnings checked as mssh's)
+	for name in ('=mssh', '=multissh', '/usr/bin/mssh'):
+		ghost = suggest(name + ' gp', shell='zsh')
+		# (zsh's own escapes of the brackets: the same text as `mssh gp` gets in zsh)
+		assert ghost is not None and (ghost.kind, ghost.text) == ('line', 'u\\[01-16\\] "nvidia-smi"'), name
+		assert (ghost.kind, ghost.text) == (suggest('mssh gp', shell='zsh').kind, suggest('mssh gp', shell='zsh').text)
+	# (the controls: `==mssh`, which zsh finds no command for, and a name that only ends in mssh, are none of mssh's)
+	assert suggest('==mssh gp', shell='zsh') is None and suggest('=xmssh gp', shell='zsh') is None
+
+
 def test_only_the_word_when_what_follows_is_unclear():
 	# login1 ran uptime and w equally often: the host is clear, the command is not
 	ghost = suggest('mssh log')

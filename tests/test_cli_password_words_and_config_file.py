@@ -69,7 +69,9 @@ ROWS = [
 	([H, 'ls --pass x'], (), 'runs', '', [], False, None),
 	# the real option written with "=", and a short option's word
 	([H, '--password=my SECRET', 'uptime'], ('SECRET',), 'runs', '', [], False, None),
-	([H, '-p hunter2', 'uptime'], ('hunter2',), 'runs', '', [], False, None),
+	# ... mssh runs '-p hunter2' as -p=hunter2, and since 0.38 the warnings tell one option and its value in one word by its shape, with
+	# the mark that names nothing and claims no stop (0.37 left it unmarked)
+	([H, '-p hunter2', 'uptime'], ('hunter2',), 'runs', '', [("'-p hunter2'", ONE)], False, None),
 	([H, '-w hunter2'], ('hunter2',), 'stops', 'unrecognized arguments: -w', [("'-w hunter2'", TOGETHER.format('-w') + STOPS)], False, None),
 	# -ea's value is taken whole (the approved limitation), and after "--" every word is a command word
 	(['-ea', '--pass SECRET', H, 'uptime'], ('SECRET',), 'runs', '', [], True, None),

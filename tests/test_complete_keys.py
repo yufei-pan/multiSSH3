@@ -2599,15 +2599,26 @@ def test_fish_keys_taken_run_only_what_they_ran_before(home, pre):
 
 # ---------------------------------------------------------------- the picker's warnings, in every shell
 
-# an unknown host, two exclusive options, a password given twice
-WARNED = 'mssh -su -nsu -p hunter2 -p swordfish gpu017 '
-PASSWORDS = ('hunter2', 'swordfish')
-PICKER_WARNINGS = [
-	'⚠ gpu017: unknown host',
-	'⚠ -nsu cannot be used with -su (mssh stops with an error)',
-	'⚠ -p given twice: mssh uses the last one',
-]
-REASON = '⚠ gpu017: unknown host (+2 more)'
+# Two lines, each with two exclusive options and an option given twice (no warning names its values). The first has an unknown host too.
+# The second gives a password (`-p hunter2 -p swordfish`), and a typed line giving one gets no host check (0.38's second fix round): no
+# unknown host there, the other two warnings, and the menu and the line that Enter sends show and keep the password as typed, as they did
+# before that round (the third fix round brought this case back: the picker's test had moved off its password line)
+class Warned(object):
+	def __init__(self, line, values, warnings, reason, rows):
+		self.line = line
+		self.values = values
+		self.warnings = warnings
+		self.reason = reason
+		self.rows = rows    # where the first candidate is below the title: after the warnings
+
+WARNED_CASES = {
+	'host': Warned('mssh -su -nsu -u svcacct -u opsadmin gpu017 ', ('svcacct', 'opsadmin'),
+		['⚠ gpu017: unknown host', '⚠ -nsu cannot be used with -su (mssh stops with an error)', '⚠ -u given twice: mssh uses the last one'],
+		'⚠ gpu017: unknown host (+2 more)', 4),
+	'password': Warned('mssh -su -nsu -p hunter2 -p swordfish gpu017 ', ('hunter2', 'swordfish'),
+		['⚠ -nsu cannot be used with -su (mssh stops with an error)', '⚠ -p given twice: mssh uses the last one'],
+		'⚠ -nsu cannot be used with -su (mssh stops with an error) (+1 more)', 3),
+}
 
 
 def screen_when(session, check, timeout=40.0):
@@ -2652,8 +2663,8 @@ def picker_shell(shell, env, home):
 	return session, fish_major() >= 4
 
 
-def check_warned_picker(session):
-	"""Open the picker on WARNED (typed already) and check the warnings at its top."""
+def check_warned_picker(session, case):
+	"""Open the picker on the case's line (typed already) and check the warnings at its top."""
 	session.send('\x12')
 	session.read_until(b'type to filter')
 	grid = rendered(session)
@@ -2663,44 +2674,46 @@ def check_warned_picker(session):
 	assert len(top) == 1 and len(bottom) == 1, lines
 	top, bottom = top[0], bottom[0]
 	# the warnings come first under the title, in plain text, then the candidates
-	for number, text in enumerate(PICKER_WARNINGS):
+	for number, text in enumerate(case.warnings):
 		row = top + 1 + number
 		assert lines[row].startswith('│ ' + text + ' ') and lines[row].endswith('│'), lines[row]
 		assert set(grid.styles(row)) == {''}, (lines[row], grid.styles(row))
-	assert lines[top + 4].startswith('│> nvidia-smi '), lines[top + 4]
-	# nothing in the menu underlined (the line's marks do not leak into it), no password in it
+	assert lines[top + case.rows].startswith('│> nvidia-smi '), lines[top + case.rows]
+	# nothing in the menu underlined (the line's marks do not leak into it), none of the values typed in it
 	menu = range(top, bottom + 1)
 	assert not [lines[row] for row in menu if any('4' in style.split(';') for style in grid.styles(row))]
-	assert not [lines[row] for row in menu if any(secret in lines[row] for secret in PASSWORDS)]
+	assert not [lines[row] for row in menu if any(secret in lines[row] for secret in case.values)]
 
 
+@pytest.mark.parametrize('case', sorted(WARNED_CASES))
 @pytest.mark.parametrize('shell', ['bash', 'editor', 'zsh', 'zsh-autosuggestions', 'blesh', 'fish'])
-def test_picker_shows_the_warnings_about_the_line_at_its_top(home, shell):
+def test_picker_shows_the_warnings_about_the_line_at_its_top(home, shell, case):
 	if shell.startswith('zsh'):
 		require_zsh_5_3()
+	case = WARNED_CASES[case]
 	env, home = home
 	known(env, gpu017='invalid')
 	session, reason = picker_shell(shell, env, home)
 	try:
-		session.send(WARNED)
-		shown = REASON if reason else '@@READY@@ ' + WARNED.rstrip()
+		session.send(case.line)
+		shown = case.reason if reason else '@@READY@@ ' + case.line.rstrip()
 		assert shown in screen_when(session, lambda rows: shown in rows)
 		quiet(session)
 		before = from_the_line([row.rstrip() for row in screen(session) if row.strip()])
-		check_warned_picker(session)
+		check_warned_picker(session, case)
 		# Esc: the menu is gone, the line and what was under it are back as they were
 		session.send('\x1b')
 		after = screen_when(session, lambda rows: from_the_line(rows) == before)
 		assert from_the_line(after) == before
 		assert not [row for row in after if row[:1] in ('┌', '│', '└')]
 		# again, then Enter: the line with the chosen command, and what was under it
-		check_warned_picker(session)
+		check_warned_picker(session, case)
 		session.send('\r')
-		expected = ['@@READY@@ ' + WARNED + 'nvidia-smi'] + before[1:]
+		expected = ['@@READY@@ ' + case.line + 'nvidia-smi'] + before[1:]
 		after = screen_when(session, lambda rows: from_the_line(rows) == expected)
 		assert from_the_line(after) == expected
 		assert not [row for row in after if row[:1] in ('┌', '│', '└')]
-		assert words(printed(session, '')) == words(WARNED + 'nvidia-smi')
+		assert words(printed(session, '')) == words(case.line + 'nvidia-smi')
 	finally:
 		session.close()
 
