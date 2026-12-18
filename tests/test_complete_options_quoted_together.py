@@ -1856,9 +1856,10 @@ def test_a_word_mssh_stops_at_after_the_hosts_word_leaves_the_host_check(line, h
 
 # What may stand on the typed line before an mssh's hosts word for its hosts to be checked: the plain sets (6.73's fifth round, the design
 # check dc673b; the engine's reading of what a shell makes of a word, _expansions with its table here, is gone). The sets are listed here
-# as they are written in the engine, and each character is tried on a line: a plain one leaves the check, any other printable ASCII
-# character (and a non-ASCII one) takes it away. That a shell hands mssh each plain word as it is typed is the real shells' to say
-# (tests/test_complete_plain_words.py)
+# as they are written in the engine, and each character is tried on a line: a plain one (PLAIN_CHARACTERS, and a blank, a quote, a tab, a "~",
+# `;` `&` `|`, the rest of _PLAIN_LINE) leaves the check, any other printable ASCII character (NOT_PLAIN_CHARACTERS: and a non-ASCII one)
+# takes it away, but in a closed pair of single quotes with no backslash in it (SINGLE_QUOTED). That a shell hands mssh each plain word
+# as it is typed is the real shells' to say (tests/test_complete_plain_words.py)
 PLAIN_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' + '-_.,=/@:+%'
 NOT_PLAIN_CHARACTERS = '!#$()*<>?[\\]^`{}' + 'é'
 
@@ -1978,8 +1979,8 @@ UNGUARDED = [('mssh -p - web1 uptime ', ['web1']), ('mssh -u root web1 uptime ',
 	('mssh -t\t5 web1 uptime ', ['web1'])]
 # `-p -` asks for the password: a redirection that holds its own target between the option and its "-" is the shell's, in every operator
 # the walk reads, and the history line keeps its grey text (UNHELD); the typed line is not read (a redirection before the hosts word is no
-# plain text: UNREAD_OWN_TARGET). The same operator alone (LONE_OPERATORS), whose target is the next word, is read as typed and held, the
-# hold's named cost (question H): bash reads `>! x` as the file `!` and mssh gets x
+# plain text: the rows of the test below read no host). The same operator alone (LONE_OPERATORS), whose target is the next word, is read as
+# typed and held, the hold's named cost (chief's decision C909): bash reads `>! x` as the file `!` and mssh gets x
 OWN_TARGET = ['2>/dev/null', '>x', '&>log', '2>&1', '>>log', '<x', '>|f', '{fd}>x', '>&2', '<<<x', '2>>x', '>!x', '>&|x', '<>f', '&>>log', '2>&1>/dev/null']
 LONE_OPERATORS = ['>', '2>', '>>', '>!', '&>', '<', '>|', '{fd}>']
 

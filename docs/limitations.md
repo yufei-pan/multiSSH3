@@ -446,8 +446,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   where the shape alone cannot tell.
 - Revisit when: an operator reports a line they expected marked, or a mark on a line they run. The marks on words mssh runs
   (`'-m -2'`, `'-ww 80'`, `'-t 5'`, `'--partial --progress'`) stay, with no plan to end them.
-- Approved: chief's decision C623, 2026-12-09; the marks on words mssh runs (`'-m -2'`, `'--partial --progress'`) by chief's
-  decision C857, 2026-12-15; widened by chief's decision C893, 2026-12-16, option (A), to the words of one option and its value in one word
+- Approved: chief's decision C623, 2026-12-09, option (A) (undo: "build the engine copies of those checks in 6.66"); the marks on
+  words mssh runs (`'-m -2'`, `'--partial --progress'`) by chief's decision C857, 2026-12-15, option (A) (undo: "narrow the two
+  entries' texts to what was approved and treat the rest as open findings"); widened by chief's decision C893, 2026-12-16, option (A), to the words of one option and its value in one word
   that 6.73 marks by their shape (`'-ww 80'`, `'-t 5'`, `'-u root'`; built in 6.73, with mssh's options and a lone `-`,
   `'-u -'`, `'--json -'`), the plan to end the mark on `'-m -2'` dropped (undo:
   "have the engine copy mssh's reading of one option and its value in one word"); and by chief's decision C911, 2026-12-17,
@@ -561,17 +562,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   words are spelled before a `--`, outside the value of `-ea` and `-ia`, in whatever place the engine reads them: a word that
   spells a password option, `-p`, `-pSECRET`, `--password=SECRET`, with a value other than `-`, which `-p -` asks for; a
   password option that ends the line; a dash word that names no option and is not plain before any `=` (it may become one),
-  `-$(echo p)`, `--passwd~`; a word that starts with `{` and holds a `-`, `{-p,hunter2}`; so
+  `-$(echo p)`, `--passwd~` (not `-d';'`: whatever stands in a closed pair of single quotes with no backslash in it is plain); a
+  word that starts with `{`, or with empty quotes and then a `{`, and holds a `-`, `{-p,hunter2}`, `''{-p,hunter2}`; so
   `mssh web1 >! -p hunter2 uptime`, which bash reads one way and zsh another, is held either way), or is one mssh may have
   refused by the shape of its words, password or not
   (options and more in one word, `mssh '-u root -p hunter2' web1 uptime`; whitespace in front of a `-`, which holds back
   `mssh h mkdir ' -pv' /x` and `mssh h ls ' -la'` too, though mssh runs them; a hosts word holding a part that starts with `-`; its
   words are not read), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's sources for
   that line; TAB learns nothing from the mssh of a line that is refused by its shape (another mssh of the same line is read on its
-  own words), and from one that gives a password with a password option the words before its first redirection or comment word
-  but the password option and its value (a `--config_file` value holding one is learned, and hidden where it would be offered),
-  and nothing from one held for a word that may become a password option (since 6.73, C909, below: its other words may be the
-  password); nothing from a line the walk cannot close (a line with no `#`, `;`, `|`, `&`, parenthesis, backtick or line break is not
+  own words), nor, since 6.73 (C909, below), from one that gives a password, spelled as a password option or by a word that may
+  become one (where the shell changes the number of the words, as in `mssh -p $EMPTY hunter2 web1 uptime`, the engine reads the
+  password as a host and a command: 6.72 learned the other words of a spelled run, `mssh -p hunter2 web1 uptime` taught
+  `web1` and `uptime`, and a `--config_file` value holding one stayed in the features, hidden where it would be offered; the
+  filter that hides it stays for mssh's own history); nothing from a line the walk cannot close (a line with no `#`, `;`, `|`, `&`, parenthesis, backtick or line break is not
   walked, so an open quote alone there is learned), or from an mssh that starts after the first `#`.
   The shell still draws such a line in grey (`mssh -u admin ` draws ` -p hunter2
   web2 date`) in fish (its built-in suggestion: mssh has no hook there), in zsh-autosuggestions' synchronous mode (its default
@@ -594,10 +597,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   The other route, the glue ending the plugin's other suggestions whenever no answer came in time, would turn off grey text
   for every mssh line on such shells, whenever the engine is slow.
 - Revisit when: an operator reports it.
-- Approved: chief's decision C786, 2026-12-15, (A), as C745. Not the user's words: the user may reverse it. The README says
+- Approved: chief's decision C786, 2026-12-15, (A), as C745 (undo: "have the glue end the plugin's other sources when no answer
+  came in time"). Not the user's words: the user may reverse it. The README says
   in one line (the "Known" item of its 6.71 notes) that a password typed on a command line is in the shell's history, so use
   `-p -` or `MSSH_PASSWORD` (zsh-autosuggestions' own `ZSH_AUTOSUGGEST_HISTORY_IGNORE` named there). That ordinary lines refused by their shape, with no
-  password, are held back too (`mssh h mkdir ' -pv' /x`, `mssh h ls ' -la'`): chief's decision C857, 2026-12-15; since 6.73,
+  password, are held back too (`mssh h mkdir ' -pv' /x`, `mssh h ls ' -la'`): chief's decision C857, 2026-12-15, option (A) (undo: "narrow the two entries' texts to what was approved and
+  treat the rest as open findings"); since 6.73,
   also lines holding one option and its value in one word told by its shape (`'-t 5'`, `'-u root'`, `ls '-dt 5'`), which mssh
   runs: chief's decision C893, 2026-12-16, option (A) (undo: "have the engine copy mssh's reading of one option and its value in
   one word"). Widened by chief's decisions
@@ -652,28 +657,33 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the line held: bash and zsh read the clobber forms apart (`>! x` is the file `!` in bash, so x is mssh's), and the hold does not
   tell a plain `>` from them by a reading of its own. A password option spelled in one word of options quoted together
   (`'-u root -p' hunter2`) counts as spelled. It is held as giving one too where a password option ends the line; where a dash word
-  names no option of mssh's and is not plain before any `=` (plain: letters, digits and `-_.,=/@:+%`, blanks, and quotes around
-  those: `-$(echo p)`, `-"$X"`, `--password$EMPTY`, `-{q,p}`, `-{'q..p'}`, zsh's `-{pq}`, `--passwd~`, `-l*`: a word the shell may
-  change into another word, or into an option from a file named like one, which is read by its spelling and never by what any
-  shell makes of it, as bash and zsh differ on a quoted `..` and on `-{pq}` under `braceccl`); where a word starts with `{` and
-  holds a `-` (`mssh {-p,hunter2} web1 uptime`, which the shell makes `-p hunter2`, and `{fd}<&-`, a redirection that closes a
+  names no option of mssh's and is not plain before any `=` (plain: ASCII letters, digits and `-_.,=/@:+%`, blanks, quotes around
+  those, and whatever stands in a closed pair of single quotes with no backslash in it, which no shell reads; not plain:
+  `-$(echo p)`, `-"$X"`, `--password$EMPTY`, `-{q,p}`, `-{'q..p'}`, zsh's `-{pq}`, `--passwd~`, `-l*`, a word the shell may
+  change into other words, or into an option from a file named like one, which is read by its spelling and never by what any
+  shell makes of it, as bash and zsh differ on a quoted `..` and on `-{pq}` under `braceccl`); where a word starts with `{`, or
+  with empty quotes and then a `{` (`''{-p,hunter2}`, which bash, zsh and fish make `-p hunter2` all the same), and holds a `-`
+  (`mssh {-p,hunter2} web1 uptime`, which the shell makes `-p hunter2`, and `{fd}<&-`, a redirection that closes a
   descriptor, which the clause does not tell apart: `mssh web1 -p {fd}<&- hunter2 uptime`, held anyway, teaches TAB nothing
   now, where 382ecda learned the words before the redirection); and where the value of `-ea` or `-ia` holds a
   `{` (`mssh -ea -{q,p} hunter2 web1 uptime` is `-ea -q -p hunter2`; a quoted one is held too, `-ea '-o {a,b}'`). An mssh held for
-  one of these teaches TAB nothing (another mssh of the line is read on its own words). That holds back ordinary lines that 6.72
-  drew: `mssh web1 uptime > -p`; `mssh -u root web1 uptime -p`, which mssh refuses (`-p`, its own password option, wants a value);
-  and the dash words that are not plain, `mssh web1 head -$N f`, `mssh web1 ls {-l,-a}`, `mssh web1 ls
-  -l*`, `mssh web1 xargs -I{} echo {}`, `mssh web1 grep -e '-[a-z]' f` and `mssh web1 head '-$N' f` (the last four freed by the
-  fourth fix round's build, which read what the shell expands in them), and `mssh -ea '-o {a,b}' web1 uptime`. Words that are
-  plain before any `=` are drawn and learned, as in 6.72: `mssh web1 docker ps --format='{{.Names}}'`, `mssh web1 grep -r
-  --include='*.py' foo .`, `mssh web1 cut -d' ' -f1 f`, `mssh web1 ls -la`. Measured on the design check's 85 ordinary lines, held
-  (6.72: 3, the first fix round's build: 5, the second's: 8, the fourth's: 7): 7 now, the five lines of one option and its value
-  in one word (C893, above), `mssh web1 uptime > -p` and `mssh -u root web1 uptime -p`, which mssh refuses but the design check
-  counted among its 85; on its 70 probe lines 9 (6.72: 2), among them `xargs -I{} echo {}`, `grep -e '-[a-z]' f` and `ls -l*`
-  (mssh stops at these three on Python 3.7 and later; on 3.6 `ls -l*` runs) and `head -$N f`. `mssh -p 2>/dev/null - web1 uptime`,
-  which 6.72 and the second fix round's build held, is drawn again. `mssh web1 head -$N f`, `mssh web1 ls {-l,-a}` and `mssh -p >
-  x - web1 uptime` (a lone operator between a password option and its `-`: H's named cost) are not among the 85, and are held.
-  Written beside C896's second reading, which holds ordinary lines for the same cause.
+  one of these, or whose words spell a password option, teaches TAB nothing (another mssh of the line is read on its own words).
+  That holds back ordinary lines that 6.72 drew: `mssh web1 uptime > -p`; `mssh -u root web1 uptime -p`, which mssh refuses (`-p`,
+  its own password option, wants a value); and the dash words that are not plain, `mssh web1 head -$N f`, `mssh web1 ls
+  {-l,-a}`, `mssh web1 ls -l*`, `mssh web1 xargs -I{} echo {}`, `mssh web1 echo -é` (a letter outside ASCII), the words that
+  hold a backslash in single quotes or double quotes, `mssh web1 tr -d'\r' f`, `mssh web1 awk -F'\t' ...`, `mssh web1 cut -d"|" -f1`,
+  and `mssh -ea '-o {a,b}' web1 uptime`. Words that are plain before any `=` are drawn and learned, as in 6.72: `mssh web1 docker
+  ps --format='{{.Names}}'`, `mssh web1 grep -r --include='*.py' foo .`, `mssh web1 cut -d' ' -f1 f`, `mssh web1 ls -la`, and since
+  this clause's single-quote rule (6.73's sixth fix round, which freed what the fifth round's build held) `mssh web1 cut -d';' -f1
+  f`, `mssh web1 awk -F'|' ...`, `mssh web1 ls -I'*.pyc'`, `mssh web1 grep -e '-[a-z]' f`, `mssh web1 head '-$N' f`. Measured on the
+  design check's 85 ordinary lines, held (6.72: 3): 7 now, the five lines of one option and its value in one word (C893, above),
+  `mssh web1 uptime > -p` and `mssh -u root web1 uptime -p`, which mssh refuses but the design check counted among its 85; on its
+  70 probe lines 8 (6.72: 2; the fifth round's build: 9), among them `xargs -I{} echo {}` and `ls -l*` (mssh stops at these two on
+  Python 3.7 and later; on 3.6 `ls -l*` runs) and `head -$N f`; on a re-review's 57 everyday lines 3 (6.72: 0; the fifth round's
+  build: 10): `tr -d'\r'`, `awk -F'\t'` and `echo -é`. `mssh -p 2>/dev/null - web1 uptime`, which 6.72 and the second fix round's
+  build held, is drawn again. `mssh web1 head -$N f`, `mssh web1 ls {-l,-a}` and `mssh -p > x - web1 uptime` (a lone operator
+  between a password option and its `-`: this clause's named cost) are not among the 85, and are held. Written beside C896's second
+  reading, which holds ordinary lines for the same cause.
 - Why: telling these lines from the ones that do give a password needs shell grammar read by letters: a `#` read as a comment
   only where a word starts let `mssh web1 uptime;#mssh -p hunter2 web2` through, and a count of `case` words where a command
   starts let `time case` and `echo esac` through; each of 6.72's three reviews found a spelling past such a narrowing. The signs
@@ -683,8 +693,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator reports a line held back that the shell should draw.
 - Approved: chief's decision C896, 2026-12-16, option (A): one clause in the entry on the shell's own grey suggestion, beside
   C857's on lines refused by their shape. Undo: "let only a `)` with no `(` trigger the whole-line reading of a history line".
-  The clause on the hold by a word's spelling: chief's decision C909, 2026-12-17, option (A), one clause here for the ordinary
-  history lines it holds that 6.72 drew (the lines named above; the other route, H2, a password option's value read as typed
+  The hold by a word's spelling as a whole (the password lines it newly holds, `mssh -$(echo p) hunter2 web1 uptime` and
+  `mssh ''{-p,hunter2} web1 uptime`, and the ordinary lines): chief's decision C909, 2026-12-17, option (A), one clause here for the
+  ordinary history lines it holds that 6.72 drew (the lines named above; the other route, H2, a password option's value read as typed
   so that `mssh -p 2>/dev/null - web1 uptime` is held again as 6.72 held it, is not built); more ordinary lines are held than in
   6.72, so it touches the release gate of 2026-11-09, and chief told the user. Undo: "keep the engine's expansion reading for
   the hold, so that fewer ordinary history lines are held". Chief's decisions, not the user's words: the user may reverse them.
@@ -706,13 +717,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   longer holds: `` mssh web1 echo ${x//;/,} -p hunter2 `case x in x) echo hi;; esac` `` (6.71 gave up the whole line at the
   backtick; 6.72 reads the backtick, and the `${...}` separator hides the password, as in the line before). TAB offers no
   password from any of them. Measured on 6.71 and 6.72.
-  Since 6.73 (chief's decision C913), as in 6.72: a bare `<` or `>` (no file descriptor, no second
+  Kept as in 6.72 (chief's decision C913, 2026-12-17): a bare `<` or `>` (no file descriptor, no second
   operator character) whose target is a substitution is no redirection to the history's reading of a line, which has the stand-in
   `$` for the substitution (a `<` or `>` before it makes a word, as the history does not say whether it was `<(` or `<$(`): in
   `mssh >$(echo log) 'web1,-p hunter2' uptime` the hosts word's shape is not read, so the line is not held back from the shell's
   grey suggestion, and TAB learns none of its words, as in 6.72. With a file descriptor, or another operator, it is a redirection
   (`mssh 2>$(echo log) 'web1,-p hunter2' uptime`, `mssh >>$(echo log) ...`, `&>$(...)` and `>|$(...)` are held, their hosts word
-  read, and teach TAB nothing). A password option after such a redirection is held, whichever way the line is read (`mssh
+  read, and teach TAB nothing). A password option after any such `<` or `>` is held, whichever way the line is read (`mssh
   >$(echo log) -p hunter2 web1 uptime`).
 - Why: each needs one more rule of the shell's grammar read by letters (a `case` statement's extent, `${...}`), the state whose
   readings drew a finding in every round of 6.72; the one-command reading of a line the walk cannot close holds every other
@@ -723,10 +734,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   and C842. Undo: "keep the `case` counter in the history walk". The clause on a bare `<` or `>` whose target is a
   substitution: chief's decision C913, 2026-12-17, option (A), one more clause in this entry, as 6.72 (security-relevant: the
   shell's own grey suggestion draws such a line, its hosts word `'web1,-p hunter2'` included, which mssh stops at with exit 2,
-  so nothing is run, shown or recorded; chief told the user). Undo: "leave the redirection-to-a-substitution case an
+  so mssh runs, shows or records nothing; chief tells the user). Undo: "leave the redirection-to-a-substitution case an
   open finding until the walk reads it". Chief's decisions, not the user's words: the user may reverse them.
 - Noted: 2026-12-16, the design check dc672b (6.72's step back), from 6.72's reviews; the `${...}` form found by the design check;
-  2026-12-17, the clause on a bare `<` or `>` before a substitution, from 6.73's final review and its design check dc673.
+  2026-12-17, the clause on a bare `<` or `>` before a substitution, proposed in 6.73's second fix round, from 6.73's final review
+  and its design check dc673.
 
 ### An mssh the shell runs through another program, a variable or a substitution's output is not read
 - Kind: known limitation (a clause of the entry on the shell's own grey suggestion)
@@ -746,13 +758,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   security-relevant: the password is drawn in grey by the shell and learned by TAB): an unquoted variable or substitution before the hosts word may print words
   the line does not spell, a password option among them, and then the word after it is the password, not the user or the host the
   engine reads: `mssh -u $(echo root -p) hunter2 web1 uptime` gives mssh `-p hunter2` (with `OPT` empty, `mssh -u $OPT hunter2
-  web1 uptime` gives it `-u hunter2`, and hunter2 is the user). In the shell's history such a line is not held: the shell's own
+  web1 uptime` gives it `-u hunter2`, and hunter2 is the user). In the shell's history such a line is not held (a dash word that
+  holds the substitution, `-$(echo p)`, is held since 6.73, C909, above): the shell's own
   grey suggestion draws it, `hunter2` with it, and TAB learns `hunter2` from it as a host (`mssh -u $(echo root -p) hunter2 web1
   uptime`, `mssh -u $OPT hunter2 web1 uptime` with `OPT` holding `root -p`, and, as the value of `-ea` or `-ia`, `mssh -ea -$P
   hunter2 web1 uptime`, which mssh stops at where `$P` prints a bare option such as `p`) or, where a whole-word variable holds
   the option, as a command (`mssh "$P" hunter2 web1 uptime` with `P` holding `-p`: one word to the typed guard and to the
   history, as in 6.72): what a variable or a substitution prints is not known from the line, and holding a line for an unquoted
-  expansion before its hosts word would hold every `-u $USER` line. A brace expansion
+  expansion before its hosts word would hold every `-u $USER` line. The same stands after the hosts word, where mssh reads its own
+  options among the remote command's words: `mssh web1 uptime $OPT hunter2` with `OPT` holding `-p`, and a glob that matches a file
+  named like the option (`mssh web1 uptime ?p hunter2` beside a file `-p`), give mssh the password `hunter2`; no word of them is
+  a dash word, so the history line is not held and TAB learns `hunter2` as a command word, while the typed line keeps web1's
+  check and no warning names `hunter2`. A brace expansion
   is no such case: `mssh -ea -{q,p} hunter2 web1 uptime` is held and teaches TAB nothing since the fourth fix round, as a brace
   group is anywhere else. Typed, since 6.73 such a line gets no host check: a line with a `$`, a backtick, a brace, a glob, a
   backslash, a redirection or any other character that is not plain text before an
@@ -762,13 +779,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   host and named it (6.72 did not queue `hunter2` for `mssh -u $(echo root -p) hunter2 web1 uptime`; it did for `mssh -u $(echo
   -p) hunter2 web1 uptime`). A password option with a value before the word
   (`mssh -p $(echo) hunter2 web1 uptime`, `mssh -p $PW hunter2 web1 uptime`) gets no host check since 6.73, and is closed.
-  Through another program, as in 6.72 (a clause of this entry under C908, which leaves it): `eval mssh -X 'x -p' hunter2 web1
-  uptime` and its `-u` twin, `eval mssh -u 'root -p' hunter2 web1 uptime`. `eval` parses its words again, so a quoted word ends
-  in a password option and the word after it is the password, which no reading of the line tells. Typed, the background prober
-  looks `hunter2` up as a host (DNS, `ssh -G`, whose arguments `ps` shows to local users), a warning can name it once the prober
-  finds it unknown, and the host-state file keeps it; in the history the line is not held, and TAB learns `hunter2` from it as a
-  host. These two are the 2 of the design check's 275 adversarial lines that still reach the prober (146 on 6.72; the counts are
-  in the entry on the host check).
+  Through another program, as in 6.72 (a clause of this entry under C908, which leaves it): a program that parses its words
+  again or hands them to a shell, `eval mssh -X 'x -p' hunter2 web1 uptime` and its `-u` twin, `eval mssh -u 'root -p' hunter2 web1
+  uptime`, and the same behind `watch` and `ssh jump` (`watch mssh -u 'root -p' hunter2 web1 uptime`, `ssh jump mssh -X 'x -p'
+  hunter2 web1 uptime`): the quoted word ends in a password option and the word after it is the password, which no reading of
+  the line tells (a list of such programs never ends). Typed, the background prober looks `hunter2` up as a host (DNS, `ssh -G`,
+  whose arguments `ps` shows to local users), a warning can name it once the prober finds it unknown, and the host-state file
+  keeps it; in the history the line is not held, and TAB learns `hunter2` from it as a host. The `eval` pair is the 2 of the
+  design check's 275 adversarial lines that still reach the prober (146 on 6.72; the counts are in the entry on the host check);
+  `watch` and `ssh jump mssh ...` did the same in 6.72 and 6.73's earlier builds.
   Another program's password on a line that runs no mssh (`sshpass` given one after its own `-p`, then `ssh h hostname`) is
   learned as a local command, and mssh's own grey text offers it back as a remote command, the password included
   (`mssh web9 sshpass ` draws the rest of the line), as TAB does in a quoted remote command (`mssh web9 'sshpass `); typed
@@ -782,9 +801,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   every shape the question listed (an mssh inside another program's argument, behind a variable, or given its password only by a
   substitution's output). Undo: "add a rule that reads an mssh inside watch, sh -c and bash -c". Widened by chief's decision C912, 2026-12-17, option (A), as in 6.72, to
   a variable or substitution before the hosts word that prints a password option (security-relevant: the shell's own grey
-  suggestion draws the line with its password, and TAB learns the password as a host; chief told the user). Undo: "hold every
-  history line with an unquoted expansion before its hosts word". The `eval mssh ...` shapes (a clause of this entry, another
-  program that parses its words again) are left under chief's decision C908, 2026-12-17, option (A) (the entry "A typed line
+  suggestion draws the line with its password, and TAB learns the password as a host; chief tells the user). Undo: "hold every
+  history line with an unquoted expansion before its hosts word". The `eval`, `watch` and `ssh jump mssh ...` shapes (a clause of
+  this entry, another program that parses its words again or hands them to a shell) are left under chief's decision C908, 2026-12-17, option (A) (the entry "A typed line
   giving a password gets no host check"). The shell's own grey suggestion held back from `mssh -$(echo p) hunter2 web1 uptime`
   since 6.73: chief's decision C909 (the entry on ordinary lines held back). Chief's decisions, not the user's words: the user
   may reverse them.
@@ -918,9 +937,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   looked up only where nothing but plain text stands before its hosts word, so the walk's cut at the `;` of `${x//;/ }`, an
   `mssh` inside a `$(...)` and a here-document's body line, the walk knowing no here-document, look nothing up). Any command with
   `mssh` among its words starts an mssh for the walk: `mssh web1 uptime | grep mssh logx` looks up `logx`. 6.72 read the first
-  mssh only: it did none of these. None of these gives a password to the
+  mssh only: it did none of these. None of these gives mssh's own password to the
   prober: a name is looked up only where the text before it is plain, as the shell reads it, and no mssh of the line spells a
-  password option (the entry below).
+  password option (the entry below). One more case gives another program's password to it (chief's decision C914, as in 6.72): a
+  word named `mssh` among another program's arguments is taken for mssh, so with a secret typed after it (`htpasswd -b FILE mssh
+  hunter2 `) the warnings name `hunter2` as an unknown host once the prober finds it unknown, and the background prober looks it
+  up (DNS, `ssh -G`, whose arguments `ps` shows to local users; the host-state file keeps it); `sudo -u mssh mssh web1 uptime` checks
+  `mssh`, the user's name, and not web1. A user or file named `mssh` with a secret typed after it is rare, and telling a program's
+  argument from a command needs a list of programs and their options (the cause of C895's entry).
 - Why: a warning claims what mssh does, so it reads the one reading the walk is sure of, as the lesson of 2026-12-09 has it (a
   reading kept wide for hiding never feeds a claim); each case above needs one more rule of the shell's grammar read by letters
   (a `case` statement's extent, the shell's options, a `${...}` expansion, which command runs mssh, a here-document), the state
@@ -928,35 +952,46 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the hold").
 - Revisit when: an operator reports a warning they expected, or a name looked up that is no host.
 - Approved: chief's decision C910, 2026-12-17, option (A), a known limitation (instead of a deferral to the next version). Undo:
-  "defer the walk's cases in the warnings to the next version instead of accepting them". Chief's decision, not the user's
-  words: the user may reverse it.
+  "defer the walk's cases in the warnings to the next version instead of accepting them". The clause on a word named `mssh`
+  among another program's arguments: chief's decision C914, 2026-12-17, option (A) (security-relevant: another program's
+  password reaches the prober, as in 6.72). Undo: "check an mssh's hosts only where its word stands first in its simple command"
+  (which takes the host check from `sudo mssh`, `time mssh` and `env X=1 mssh`). Chief's decisions, not the user's words: the user
+  may reverse them.
 - Noted: 2026-12-16, from building 6.73's row W (the deferred entry "A later mssh on a typed line gets no warnings of its own",
   built in 6.73); 2026-12-17, the final review's fix round: a `#` inside a word (`a#b`, `web#1`), a comment's line break and the
   text of a substitution left open are read as the shell reads them, and are no longer part of this entry; 6.73's design
-  check dc673: the cases that handed the prober a password are gone (the next entry), `a\ #b` is added.
+  check dc673: the cases that handed the prober a password are gone (the next entry), `a\ #b` is added; the clause on a word named
+  `mssh` among another program's arguments, from 6.73's fifth re-review (the engine's `_mssh_start`, as in 6.72).
 
 ### A typed line giving a password gets no host check
 - Kind: known limitation
-- What the operator sees: a line with a variable, a substitution, a glob, a brace, a backslash or a redirection before an
-  mssh's hosts word, and a line given a password with one of mssh's password options, gets no host check for that mssh: no
-  unknown-host, unreachable, range or brace-split warning, and the background prober looks nothing up (DNS, `ssh -G`, ping, the
-  host-state file); quoting the variable or the glob changes nothing. Lost this way, as 6.72 checked them: `mssh -u
+- What the operator sees: a line given a password with one of mssh's password options (`-p hunter2`) gets no host check for any
+  mssh of it, earlier ones too (`mssh web1 uptime; mssh -p hunter2 web2 df` checks no host), and a line with anything that is not
+  plain text before an mssh's hosts word gets none for that mssh and every one after it on the line: a variable, a substitution,
+  a glob, a brace, a backslash or a redirection, also a `(`, `)`, `#`, `!`, `^` or a letter outside ASCII, any character outside
+  plain text (below). No unknown-host, unreachable, range or brace-split warning, and the background prober looks nothing up
+  (DNS, `ssh -G`, ping, the host-state file); double quotes around the variable or the glob change nothing, single quotes with
+  no backslash in them leave the check (`mssh -u '$USER' web1 uptime`). Lost this way, as 6.72 checked them: `mssh -u
   "$USER" web1 uptime`, `mssh -k "$KEY" web1 uptime`, `MSSH_PASSWORD=$PW mssh web1 uptime` typed inline, `cd "$D" && mssh web1
   uptime`, `mssh -hf <(gen-hosts) uptime`, `mssh -u 2>/dev/null root web1 uptime`; the check is lost for every mssh after such
-  text on the line too (`mssh web1 uptime && mssh -u "$USER" web2 df` checks web1 only), and for every mssh of a line that gives a
-  password with `-p hunter2`. The way out: `export MSSH_PASSWORD` once rather than typing it inline, or give `-p -`; neither is a
-  password typed on the line, and the line stays plain. The option warnings stay on every line (`-p given twice`, `-nsu cannot
-  be used with -su`). The rule is a test of the typed characters, not a reading of what the shell makes of them: the warnings and
-  the prober check an mssh's hosts only where all of these hold:
+  text on the line too (`mssh web1 uptime && mssh -u "$USER" web2 df` checks web1 only). The way out: `export MSSH_PASSWORD` once
+  rather than typing it inline, or give `-p -`; neither is a password typed on the line, and the line stays plain. The option
+  warnings stay on every line (`-p given twice`, `-nsu cannot be used with -su`). The rule is a test of the typed characters, not a
+  reading of what the shell makes of them: the warnings and the prober check an mssh's hosts only where all of these hold:
   - no mssh of the line spells one of mssh's password options with a value (`mssh -p hunter2 web1 uptime`, `--password=hunter2`,
     `-qp hunter2`, `-pSECRET`, or one spelled in a word of options quoted together, `mssh '-u root -p' hunter2 web1 uptime`; not `-p -`
     or `MSSH_PASSWORD`, which give none, nor the words after a `--` or the value of `-ea` or `-ia`);
-  - every character of the line before that mssh's hosts word is plain: letters, digits and `-_.,=/@:+%`, blanks, quotes around
-    those, a `~`, and `;` `&` `|` between commands. No `$`, backtick, brace, glob, backslash, `<`, `>`, `(`, `#` or `!` stands
-    there, so no construct is open that could make the walk's command split, its redirections or its words differ from the
-    shell's: bash 4.2 and 5.2, zsh 5.0.2 and 5.9 (14 option sets) and fish 4.0.2 hand mssh each such word as one word, and each
-    mssh call of random plain lines has the words the engine reads (tests/test_complete_plain_words.py);
-  - the hosts word does not start with `{` and hold a `-` (`{-p,hunter2}`: its brace warning would name the password), and no
+  - every character of the line before that mssh's hosts word is plain: ASCII letters, digits and `-_.,=/@:+%`, blanks and tabs,
+    quotes around those (a quote left open makes the rest of the line one word, with no hosts word after it), a `~`, and `;` `&`
+    `|` anywhere (the walk cuts there), and whatever stands in a closed pair of single quotes with no backslash in it. No `$`, backtick, brace, glob, backslash, `<`, `>`, `(`, `)`, `#`, `!`, `^` or non-ASCII character
+    stands there outside such quotes, so no construct is open that could make the walk's command split, its redirections or its
+    words differ from the shell's: bash 4.2 and 5.2, zsh 5.0.2 and 5.9 (14 option sets) and fish 4.0.2 hand mssh each such word as one
+    word, a `~` in the middle of a word stays one literal word (under extendedglob and nullglob too), everything in single quotes
+    does, and each mssh call of random lines of such words has the words the engine reads (tests/test_complete_plain_words.py).
+    Measured exceptions, none of them a password: fish makes a process id of `%self` and zsh a command's path of `=cmd` (one
+    word each, looked up as typed), fish keeps a glued `&` in its word (`mssh web1&x uptime` checks `web1`, where mssh gets
+    `web1&x`), and bash's `set -k` takes a `name=value` word out of mssh's words;
+  - the hosts word does not start with `{` (after empty quotes too) and hold a `-` (`{-p,hunter2}`: its brace warning would name the password), and no
     word before it is one mssh stops at: an unknown word, or one where an option needs its value (`mssh --passwd hunter2 node1
     uptime` on Python 3.7 and later, `mssh -ia -P SECRET web1 uptime`, whether or not the cursor is in the word), or a dash word
     that names no option and holds a `~` (`mssh --passwd~ hunter2 web1 uptime`, which may be one). Two options that conflict,
@@ -967,22 +1002,24 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `/srv/x`) gets no host check either; what else stands after the hosts word is no matter, and `mssh web1 head -$N f` and `mssh
   web1 ls {-l,-a}` are checked, as in 6.72. Not lost: README's `-ea '-p 2222'` examples, `-k ~/.ssh/id`, `cd ~/work && mssh web1
   uptime`, `mssh web1 uptime; mssh web2 df`.
-  Left, as in 6.72: a program that parses its words again (`eval mssh -X 'x -p' hunter2 web1 uptime` and its `-u` twin reach the
-  prober: another program, a clause of C895's entry, which says what the operator sees), and a `~` that expands to a HOME
+  Left, as in 6.72: another program that parses its words again or names an mssh among its arguments (`eval mssh -X 'x -p'
+  hunter2 web1 uptime`, `watch mssh ...`, `ssh jump mssh ...` reach the prober, and so does `htpasswd -b FILE mssh hunter2`:
+  the clauses of the entries of C895 and C910, which say what the operator sees), and a `~` that expands to a HOME
   starting with `-` (`mssh -k ~ hunter2 web1 uptime` with HOME `-p`: no issue, a HOME is no such word).
-  Measured (the design check dc673b, then the fifth fix round's build on the same lines; real bash 4.2 and 5.2 and zsh 5.0.2 and
+  Measured (the design check dc673b, then the sixth fix round's build on the same lines; real bash 4.2 and 5.2 and zsh 5.0.2 and
   5.9, the Python 3.14, 3.11 and 3.6 images): of 3,667 generated lines on which a shell gives mssh a password, 236 handed it to
-  the prober on 6.72, 0 do now (the EL7 shell: 237 of 3,668, 0); of 275 adversarial lines (variables, arrays and `$@` set) 146 on
-  6.72, 27 on the fourth fix round's build, 13 of them worse than 6.72 (`mssh >! "$OPT" hunter2 web1 uptime`, `mssh $OPT ${x//;/
-  mssh }hunter2 web1 uptime`, which bash and zsh give `-p hunter2`), 2 now; the real CLI leaked on 109 of 213 lines on 6.72 and on
-  none now. The host check is kept on 80 of the 91 ordinary lines of the corpus (its single-line ones and 17 everyday lines; 6.72:
-  88, the fourth round's build: 84), on 39 of 56 probe lines (51; 47) and on 30 of 39 lines with text before the mssh (36; 38).
-  Lost against 6.72 among the 91: `mssh -u $(whoami) web1 uptime`, `mssh -hf <(gen-hosts) uptime`, `mssh -u 2>/dev/null root web1
-  uptime`, `mssh -p 2>/dev/null - web1 uptime`, `mssh web1 uptime > -p`, `mssh -u root web1 uptime -p` (mssh refuses it), `mssh web1
-  mkdir -p /srv/x` and `mssh web1 ps -p 1` (mssh reads `-p` among the command's words as its own); against the fourth round's
-  build, `mssh -hf <(gen-hosts) uptime`, `mssh -u 2>/dev/null root web1 uptime`, `mssh>out web1 uptime` and `mssh -p 2>/dev/null -
-  web1 uptime`. Gained against the fourth round's build, and checked as 6.72 checked them: `mssh web1 head -$N f` and
-  `mssh web1 ls {-l,-a}`.
+  the prober on 6.72, 0 do now (the EL7 shell: 237 of 3,668, 0); of 275 adversarial lines (variables and arrays set, substitutions
+  and quoted forms) 146 on 6.72, 27 on the fourth fix round's build, 13 of them worse than 6.72 (`mssh >! "$OPT" hunter2 web1
+  uptime` in bash, `mssh $OPT ${x//;/ mssh }hunter2 web1 uptime`, which bash and zsh give `-p hunter2`), 2 now, the `eval` pair;
+  62 lines of the sixth round (a brace behind empty quotes, `=mssh`, a `~` in the middle of a word, words in single quotes), run
+  in bash, zsh and fish too, none reach the prober; the real CLI leaked on 109 of 213 lines on 6.72 and on none now. The host
+  check is kept on 80 of the 91 ordinary lines of the corpus (its single-line ones and 17 everyday lines; 6.72: 88), on 52 of 70
+  probe lines (6.72: 65; the fifth round's build: 51) and on 37 of 46 everyday lines with text before the mssh or a later mssh
+  (6.72: 43). Lost against 6.72 among the 91: `mssh -u $(whoami) web1 uptime`, `mssh -hf <(gen-hosts) uptime`, `mssh -u
+  2>/dev/null root web1 uptime`, `mssh -p 2>/dev/null - web1 uptime`, `mssh web1 uptime > -p`, `mssh -u root web1 uptime -p` (mssh
+  refuses it), `mssh web1 mkdir -p /srv/x` and `mssh web1 ps -p 1` (mssh reads `-p` among the command's words as its own). Against
+  the fifth round's build nothing more is lost, and the probe lines gain `mssh -ea '-o ProxyCommand=nc {h}' web1 uptime`, which
+  single quotes make plain; `mssh web1 head -$N f` and `mssh web1 ls {-l,-a}`, probe lines, are checked as 6.72 checked them.
 - Why: every round of 6.73 before the fifth found another spelling (a redirection glued to a word, zsh's `>!` read in bash, a quoted
   `..` that zsh still expands, `"${=A}"`, a `;` inside `${...}` that makes an mssh word no shell has) where the engine's guess at
   what bash or zsh makes of a word put the password in the hosts' place and the prober looked it up (DNS, `ssh -G`, whose arguments
@@ -994,11 +1031,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   of the shell's grammar back (what the first four rounds built). Weighed and not built: a test that counts no quote or `~` as
   plain (70 of the 91 keep their check: README's `-ea '-p 2222'` and `-k ~/.ssh/id` examples lose it), and one that counts quotes
   like expansions with the reading kept.
-- Approved: chief's decision C908, 2026-12-17, option (A): the whole line before the hosts word must be plain, with quotes and
-  `~` (the other options are not built). It takes away, on lines with a variable, a substitution, a glob, a brace, a backslash
-  or a redirection before the hosts word, the host check that 6.30's SP3 (the user's roadmap pick: the warnings and the
-  background prober) gave them, so it touches the release gate of 2026-11-09 and is security-relevant (it closes the paths by
-  which a typed password reached the prober's look-ups); chief told the user. Undo: "have the warnings check an mssh's hosts again on a line
+- Approved: chief's decision C908, 2026-12-17, option (A): the warnings before Enter and the background prober check a typed mssh's
+  hosts only where no mssh of the line gives a password option with a value, every character of the line before that mssh's hosts
+  word is plain (letters, digits, a few marks, blanks, quotes around those, a `~`, and `;` `&` `|` between commands; since the sixth
+  fix round also whatever stands in single quotes) and no word before the hosts word is one mssh stops at (the other options, B, C
+  and D, are not built). It takes away, on lines with a variable, a substitution, a glob, a brace, a backslash or a redirection
+  (any character outside plain text) before the hosts word, the host check that 6.30's SP3 (the user's roadmap pick: the warnings and
+  the background prober) gave them, so it touches the release gate of 2026-11-09 and is security-relevant (it closes the paths by
+  which a typed password reached the prober's look-ups, all but the `eval`, `watch` and `ssh jump mssh` shapes, clauses of C895's
+  entry); chief told the user. Undo: "have the warnings check an mssh's hosts again on a line
   with a variable, substitution, glob, brace, backslash or redirection before them". Chief's decision, not the user's words: the
   user may reverse it. The `eval mssh ...` residual is a clause of C895's entry, under this decision.
 - Noted: 2026-12-17, 6.73's design check dc673 (the step back after the final review and its re-review: the reading is needed for
