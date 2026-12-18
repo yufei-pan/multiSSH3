@@ -3327,15 +3327,30 @@ def _plain_text(text, allowed):
 		index += 1
 	return True
 
-def _brace_dash(raw):
+def _brace_dash(token):
 	'''
-	Whether a word, as typed, starts with "{" and holds a "-": {-p,hunter2}, which the shell makes two words of, a password option and its
-	value. Empty quotes in front of the brace are no quote to the shell, which reads the group all the same (''{-p,hunter2}, also "", $''
-	and $""); a quote around the brace is, and holds none (`awk '{print $1-$2}'`: the word is read as typed).
+	Whether a word, as typed, starts with "{" and a "-" may start a word the group makes: one of its alternatives, right after a "{" or
+	a "," with only quotes, backslashes and "$" between ({-p,hunter2}, {x,-p}, {'-p',x}, {\\-p,x}, {$'\\x2dp',x}), or what follows an
+	empty alternative ({,}-p: `-p` twice): the shell makes two words of it, a password option and its value. Empty quotes in front of
+	the brace are no quote to the shell, which reads the group all the same (''{-p,hunter2}, also "", $'' and $""); a quote around the
+	brace is, and holds none (`awk '{print $1-$2}'`: the word is read as typed). A "-" inside an alternative is none (`{web-1,web-2}`,
+	`{db,web}-01`: host names, and no word the shell makes of them starts with it). The alternatives are read in the word as typed and
+	in the text lex made of it, which holds what the quotes of an ANSI-C string spell.
 	'''
+	raw = token.raw
 	while raw[:2] in ("''", '""') or raw[:3] in ("$''", '$""'):
 		raw = raw[3:] if raw[:1] == '$' else raw[2:]
-	return raw[:1] == '{' and '-' in raw
+	if raw[:1] != '{':
+		return False
+	for text in (raw, token.text):
+		# after: the characters since the last "{" or "," are quotes, backslashes or "$"; empty: an alternative of the group is empty
+		after = empty = False
+		for char in text:
+			if char == '-' and (after or empty):
+				return True
+			empty = empty or (after and char in ',}')
+			after = char in '{,' or (after and char in '\'"\\$')
+	return False
 
 def _host_parts(token):
 	'''
@@ -3770,13 +3785,21 @@ class Response(object):
 		# whether the reason line may hold Unicode
 		self.unicode = False
 
+def _command_name(text):
+	'''
+	The name of the program a command word runs, as the engine reads it: the last part of its path, with the "=" of zsh's `=mssh` (the
+	path of the mssh on the PATH) taken out. The shells that do not run it, bash and fish, never run such a line: what is checked or
+	offered for it is for nothing there. Every reader of a command word's name asks this (_mssh_start, Engine._suggest, picker_items).
+	'''
+	return os.path.basename(text[1:] if text[:1] == '=' else text)
+
 def _mssh_start(tokens):
 	'''
-	Index of the word that runs mssh in a command line (mssh, sudo mssh, python3 multiSSH3.py, ...), or None: also `=mssh`, which zsh
-	runs from the PATH as mssh (the shells that do not run it, bash and fish, never run the line: its checks are for nothing there).
+	Index of the word that runs mssh in a command line (mssh, sudo mssh, python3 multiSSH3.py, ...), or None: also `=mssh`
+	(_command_name).
 	'''
 	for index, token in enumerate(tokens):
-		name = os.path.basename(token.text[1:] if token.text[:1] == '=' else token.text)
+		name = _command_name(token.text)
 		if name.endswith('.py'):
 			name = name[:-3]
 		if name in MSSH_NAMES:
@@ -3893,8 +3916,9 @@ def _gives_password(words, roles, spec):
 	before any "=" (_plain_text with _QUOTED_PLAIN, a closed span of single quotes with no backslash counting as plain: -$(echo p),
 	--password$EMPTY, -{q,p}, -"$X", --passwd~, -[pq], -l*: a word the shell may make another word of, or an option of mssh's from a
 	file named like one, which holds an ordinary `mssh web1 ls -l*` too; `cut -d';'` is free, and `tr -d'\\r'` held, as fish reads the
-	backslash); a word that starts with "{", or with empty quotes and then a "{", and holds a "-" (_brace_dash:
-	{-p,hunter2} and ''{-p,hunter2}, which the shell makes two words); and a value of -ea or -ia that holds a "{" (`-ea -{q,p}
+	backslash); a word that starts with "{", or with empty quotes and then a "{", and holds a "-" that starts an alternative or follows
+	an empty one (_brace_dash: {-p,hunter2}, ''{-p,hunter2} and {,}-p, which the shell makes two words; not `{web-1,web-2}`, whose
+	words start with a letter); and a value of -ea or -ia that holds a "{" (`-ea -{q,p}
 	hunter2` is -ea -q -p hunter2: the words after the first are outside the value).
 	Before the "--", which ends the options, and outside the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222), the roles
 	give only the value of a password option, read as assign_roles reads it, but for a lone operator (the word after one is read as
@@ -3933,7 +3957,7 @@ def _gives_password(words, roles, spec):
 							if kind != ROLE_REDIRECTION or _redirection(later.raw) != 1), None)
 					if attached != '-':
 						answer |= _SPELLS
-		elif _brace_dash(token.raw):
+		elif _brace_dash(token):
 			answer |= _MAY_GIVE
 		if option is not None and option.dest == 'config_file' and spec.holds_password_word((text if role == ROLE_VALUE else spec.lookup(text)[1]) or ''):
 			answer |= _SPELLS
@@ -4196,8 +4220,8 @@ class Engine(object):
 		from diagnose); not unless every character of the line before the hosts word is in _PLAIN_LINE, but for what stands in closed
 		single quotes (_plain_text: a line holding a "$", backtick, brace, glob, backslash, < > ( ) # or ! outside them there is not
 		read: `mssh -u $(echo root -p) hunter2 web1 uptime` gives mssh the password hunter2, and `mssh $OPT ${x//;/ mssh }hunter2 web1
-		uptime` has an mssh word that no shell has); not where the hosts word starts with "{" and holds a "-" (_brace_dash:
-		{-p,hunter2}: its brace warning would name the password); nor where a word before it is one mssh stops at, an unknown word or one
+		uptime` has an mssh word that no shell has); not where the hosts word starts with "{" and a "-" starts one of
+		its words (_brace_dash: {-p,hunter2}: its brace warning would name the password; `{web-1,web-2}` is checked); nor where a word before it is one mssh stops at, an unknown word or one
 		with no value (the stops of _command_diagnostics, which the cursor in the word does not change, as it does the mark shown, and a
 		dash word that holds a "~" and names no option, which may be one too: `--passwd hunter2 node1` is not a line mssh runs on
 		Python 3.7 and later, and which word is its hosts word does not matter). A word told by its shape alone (options and more in one
@@ -4209,7 +4233,7 @@ class Engine(object):
 		command, stops = self._command_diagnostics([token for token, (role, _) in zip(words, roles) if role != ROLE_REDIRECTION], typing, ends_line)
 		hosts = next((token for token, (role, _) in zip(words, roles) if role == ROLE_HOSTS), None)
 		if checked and hosts is not None and (not _plain_text((request.before + request.after)[:hosts.start], _PLAIN_LINE)
-				or _brace_dash(hosts.raw) or any(start < hosts.start for start in stops)):
+				or _brace_dash(hosts) or any(start < hosts.start for start in stops)):
 			checked = False
 		found = []
 		options = []
@@ -4729,7 +4753,7 @@ class Engine(object):
 		if request.after.strip():
 			return None
 		tokens = lex(request.before)
-		if not tokens or os.path.basename(tokens[0].text) not in MSSH_NAMES:
+		if not tokens or _command_name(tokens[0].text) not in MSSH_NAMES:
 			return None
 		context = parse_context(request.before, request.after, self.spec, request.shell)
 		if context is None or (context.slot == SLOT_VALUE and context.option.dest in PASSWORD_DESTS):
@@ -6102,7 +6126,7 @@ def picker_items(request, engine, history_lines, now=None):
 	context = parse_context(request.before, request.after, engine.spec, request.shell)
 	name = 'mssh'
 	tokens = lex(request.before)
-	if tokens and os.path.basename(tokens[0].text) in MSSH_NAMES:
+	if tokens and _command_name(tokens[0].text) in MSSH_NAMES:
 		name = tokens[0].raw
 	features = set(context.features) if context is not None else set()
 	history = _history_items(engine, history_lines, name, features)
