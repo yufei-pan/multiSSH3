@@ -549,7 +549,7 @@ def real_query(tmp_path, typed, invalid=(), after=''):
 	# the sixth fix round: a brace group behind empty quotes, zsh's `=mssh`, and a single-quoted word before a password option or its value
 	"mssh ''{-p,hunter2} web1 uptime ", 'mssh ""{-p,hunter2} web1 uptime ', "mssh -u ''{root,-p} hunter2 web1 uptime ", '=mssh -p hunter2 web1 uptime ',
 	"mssh -u '$x' -p hunter2 web1 uptime ", "mssh -u 'a b' -k $OPT hunter2 web1 uptime "])
-def test_the_real_query_never_queues_or_names_a_password_typed_after_a_redirection(tmp_path, typed):
+def test_the_real_query_never_queues_or_names_the_password_of_a_typed_line(tmp_path, typed):
 	# a line giving a password has no host looked up, queued or named (the guard): the probe queue (what the prober would look up with DNS
 	# and `ssh -G`) and the warnings hold no password, nor any host of the line (0.37 queued hunter2 and root, and once the prober had found
 	# them invalid named them in "hunter2: unknown host"; the first fix round's guard was the engine's reading of the line, and each
@@ -590,15 +590,25 @@ def test_the_real_query_queues_no_password_with_the_cursor_in_the_word_mssh_stop
 	# after the hosts word is no matter: a variable, a glob or a brace group there is the remote command's
 	"mssh -ea '-p 2222' web1 uptime ", 'mssh -ea "-o StrictHostKeyChecking=no" web1 uptime ', 'mssh -k ~/.ssh/id web1 uptime ', 'cd ~/work && mssh -u root web1 uptime ',
 	'mssh web1 head -$N f ', 'mssh web1 ls {-l,-a} ', "mssh -u 'root' web1 uptime ", 'mssh -u root web1 uptime 2>/dev/null ', 'mssh -u root web1 uptime >$LOG ',
-	# the sixth fix round: what stands in single quotes is plain whatever it holds, and zsh's `=mssh` is read as mssh
-	"mssh -u '$USER' web1 uptime ", "mssh -k '(a;b)' web1 uptime ", "mssh -ea '-o ProxyCommand=nc {h}' web1 uptime ", '=mssh -u root web1 uptime '])
+	# the sixth fix round: what stands in a closed pair of single quotes with no backslash is plain whatever it holds, and `=mssh` is read as
+	# mssh (zsh runs it so; the query asks as bash, which finds no such command and never runs the line: the engine's check is for nothing
+	# there, which is what the row shows: it reads the word as mssh's)
+	"mssh -u '$USER' web1 uptime ", "mssh -k '(a;b)' web1 uptime ", "mssh -ea '-o ProxyCommand=nc {h}' web1 uptime ", '=mssh -u root web1 uptime ',
+	# the seventh round: a hosts word that starts with a brace and holds a "-" inside a name keeps its check (`{web-1,web-2}` is two words)
+	'mssh {web-1,web-2} uptime '])
 def test_the_real_query_checks_the_hosts_of_a_line_giving_no_password(tmp_path, typed):
-	# the controls of the test above: web1 is looked up and named where the line names it, and root, the user, is not (a guard that dropped
-	# every check would pass the rows above)
+	# the controls of the test above: web1 is looked up and named where the line names it (the brace row: the brace warning names its words),
+	# and root, the user, is not (a guard that dropped every check would pass the rows above); nor is the $USER of a row, which is no host and
+	# the value of -u (the prober is asked about no word of it, and no warning names it)
 	_, out = real_query(tmp_path / 'seeded', typed, ('hunter2', 'root', 'web1', 'web2'))
+	assert b'USER' not in out, out
+	queued, unseeded = real_query(tmp_path / 'unseeded', typed)
+	assert not [name for name in queued if 'USER' in name], (queued, unseeded)
+	if '{' in typed and 'web-1' in typed:
+		assert b'{web-1,web-2}: the shell makes 2 words of this' in unseeded, unseeded
+		return
+	assert 'web1' in queued and 'root' not in queued, (queued, unseeded)
 	assert b'web1: unknown host' in out and b'root' not in out, out
-	queued, out = real_query(tmp_path / 'unseeded', typed)
-	assert 'web1' in queued and 'root' not in queued, (queued, out)
 	if 'web2' in typed:
 		assert 'web2' in queued and b'web2: unknown host' in real_query(tmp_path / 'again', typed, ('web1', 'web2'))[1]
 

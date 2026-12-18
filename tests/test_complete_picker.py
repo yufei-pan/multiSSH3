@@ -392,6 +392,16 @@ def test_options_slot_never_shows_a_configured_password(monkeypatch):
 		assert not [text for text in shown if 'Hunter2' in text or 's3cret' in text], before
 
 
+def test_history_tab_reads_zsh_s_equals_mssh_as_mssh_and_keeps_the_typed_name():
+	# zsh runs `=mssh` as mssh (EQUALS): the picker reads the name as the warnings and the history do (_command_name; rr673f's eng#3), and
+	# rebuilds the lines with the name as typed
+	req = request('=mssh -u root ', history=['ls', '=mssh -u admin login1 uptime'])
+	_, _, history, _ = mc.picker_items(req, engine(), HISTORY, NOW)
+	texts = [item.text for item in history]
+	assert texts[0] == "=mssh -su -u=root storage1 'df -h /data'"
+	assert '=mssh -su gpu[01-16] nvidia-smi' in texts and '=mssh -u admin login1 uptime' not in texts and 'ls' not in texts
+
+
 def test_history_tab_rebuilds_whole_lines_with_the_typed_name():
 	# what is typed (-u root) ranks the lines that share it first, then recency
 	req = request('multissh -u root ', history=['ls', 'multissh -u admin login1 uptime'])

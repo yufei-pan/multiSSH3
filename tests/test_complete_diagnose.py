@@ -211,6 +211,25 @@ def test_a_brace_warning_without_a_suggestion(engine):
 			(word, 'range', '{}: the shell makes 2 words of this; mssh would run {} as the command'.format(word, second))]
 
 
+@pytest.mark.parametrize('word, second, meant', [('{web-1,web-2}', 'web-2', 'web-1,web-2'), ('{db,web}-01', 'web-01', 'db-01,web-01'),
+	('{db-1,db-2,db-3}', 'db-2', 'db-1,db-2,db-3')])
+def test_a_brace_group_of_host_names_with_a_dash_inside_a_name_gets_its_warning_as_one_without(engine, word, second, meant):
+	# rr673f's F2: the sixth round held every hosts word that starts with a "{" and holds a "-" (the check a word gives a password option
+	# takes away) and so took 6.72's warning away from these: the shell makes two words of the hosts word, and `web-2` runs as the command on
+	# web-1. A "-" that starts none of the words the group makes (_brace_dash) leaves the check
+	message = '{}: the shell makes {} words of this; mssh would run {} as the command — did you mean {}?'.format(word, meant.count(',') + 1, second, meant)
+	for line in ('mssh {} uptime'.format(word), 'mssh {} rm /tmp/x'.format(word), 'mssh -u root {} uptime'.format(word)):
+		assert [item for item in warnings_if_all_unknown(engine, line) if item[1] == 'range'] == [(word, 'range', message)], line
+
+
+@pytest.mark.parametrize('line', ['mssh {-p,hunter2} web1 uptime', 'mssh {x,-p} hunter2 web1 uptime', "mssh {$'\\x2dp',hunter2} web1 uptime",
+	"mssh {'-p',hunter2} web1 uptime", 'mssh {,}-p hunter2 web1 uptime', 'mssh {web-1,web-2} -p hunter2 uptime'])
+def test_a_brace_group_that_makes_a_word_starting_with_a_dash_gets_no_host_warning(engine, line):
+	# (the typed side of the hold's rule: the line gives a password in bash and zsh, and a brace warning would name it: 6.72 said `did you
+	# mean -p,hunter2`) -- no host warning of any kind: unknown, unreachable or the brace's
+	assert [item for item in warnings_if_all_unknown(engine, line) if item[1] in ('unknown', 'unreachable', 'range')] == []
+
+
 @pytest.mark.parametrize('line', [
 	'mssh node{1..1} uptime',     # one word
 	'mssh {,node1} uptime',       # the shell drops the empty word: one word
@@ -1055,7 +1074,9 @@ def test_an_inner_or_later_mssh_s_hosts_are_not_checked_where_the_text_before_th
 	found = warnings(engine, line + ' ', probe=False)[0]
 	assert not [item for item in found if item[1] == 'unknown' and host in item[2]], found
 	# ... and the prober is asked about no host of the line that way either: the warnings read no probe queue (rr673e: a regression that
-	# queued the name of the inner or later mssh would pass the check above). The first mssh's own hosts are looked up, node01 here
+	# queued the name of the inner or later mssh would pass the check above). The first mssh's own hosts are looked up where its text before
+	# them is plain, node01 in the rows with a first mssh and no substitution before its hosts (the second row has no first mssh, and the
+	# third has `$(` before node01: no host of those two is looked up)
 	mc.write_host_states(engine.directory, {})
 	warnings(engine, line + ' ', probe=True)
 	assert host not in mc.take_probe_queue(engine.directory)
