@@ -727,7 +727,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   nothing of that mssh (6.72 taught its hosts and command, and on a misread line such as `-p$(echo) hunter2` or `-ea -p{1,2}
   hunter2` the password itself); after `mssh -p hunter2 web1 uptime` TAB no longer offers `web1` or `uptime` from that line. It
   touches the release gate: TAB offers less than 6.72 from such a line. Undo: "let a history line where an mssh gives a password
-  teach TAB its other words again, as 6.72 (cas's option B)". And part (4), the glob clause above (a glob beside a file named like an option, not
+  teach TAB its other words again, as 6.72 (option B)". And part (4), the glob clause above (a glob beside a file named like an option, not
   held, as 6.72). Undo of part (4): "leave the four cases open findings until the engine reads them" (the four are this one, the
   variable after the hosts word in C895's entry, fish's glued `&` in C910's, and the re-parse spellings in C895's).
 - Noted: 2026-12-16, the design check dc672b (6.72's step back after its second fix round), built in 6.72; 2026-12-17, the
@@ -852,7 +852,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   reverse it): part (1), the cost of counting a closed pair of single quotes with no backslash as plain text for the host check and
   the hold (the entry on the host check): a program that parses its words again reads the quotes again, so more spellings of the
   `eval`, `watch` and `ssh jump mssh ...` clause above reach the prober and TAB, as in 6.72; undo: "stop counting single-quoted text
-  as plain for the host check and the hold (cas's option C)". Part (4), as in 6.72: a variable or substitution after the hosts word that prints a
+  as plain for the host check and the hold (option C)". Part (4), as in 6.72: a variable or substitution after the hosts word that prints a
   password option (`mssh web1 uptime $OPT hunter2`, above); undo: "leave the four cases open findings until the engine reads them"
   (the four: this one, the re-parse spellings above, the glob in the entry on ordinary lines held back, and fish's glued `&` in
   the entry on the warnings).
@@ -1119,7 +1119,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   reverse it): part (1), a closed pair of single quotes with no backslash in it counts as plain text for this host check and for the
   hold (`mssh -u '$USER' web1 uptime` keeps its host check; of 57 everyday history lines 3 are held, the build before the sixth round
   10, 6.72 none), its cost a clause of C895's entry (a program that parses its words again reads the quotes again); undo: "stop
-  counting single-quoted text as plain for the host check and the hold (cas's option C)". Part (2), zsh's `=mssh` read as mssh (zsh
+  counting single-quoted text as plain for the host check and the hold (option C)". Part (2), zsh's `=mssh` read as mssh (zsh
   runs it from the PATH): a password after it is held and gets no host check, where 6.72 learned the line as a local command, password
   included; kept as built (the record gives no undo for it). The reading is of lex's text, which has no quote, so a quoted `'=mssh'`,
   which no shell runs as mssh (bash and fish know no `=` command, and zsh does not expand a quoted one), is read as mssh all the same:
