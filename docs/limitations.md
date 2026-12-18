@@ -988,7 +988,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     stands there outside such quotes, so no construct is open that could make the walk's command split, its redirections or its
     words differ from the shell's: bash 4.2 and 5.2, zsh 5.0.2 and 5.9 (14 option sets) and fish 4.0.2 hand mssh each such word as one
     word, a `~` in the middle of a word stays one literal word (under extendedglob and nullglob too), everything in single quotes
-    does, and each mssh call of random lines of such words has the words the engine reads (tests/test_complete_plain_words.py).
+    does, and each mssh call of random lines of such words has the words the engine reads (tests/test_complete_plain_words.py, which
+    also passes on bash 4.4 and 5.1, zsh 5.5.1 and 5.8 and fish 3.3.1, 3.7 and 4.2).
     Measured exceptions, none of them a password: fish makes a process id of `%self` and zsh a command's path of `=cmd` (one
     word each, looked up as typed), fish keeps a glued `&` in its word (`mssh web1&x uptime` checks `web1`, where mssh gets
     `web1&x`), and bash's `set -k` takes a `name=value` word out of mssh's words;
