@@ -1051,7 +1051,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     literal word (under extendedglob and nullglob too; after an `=` bash and zsh may expand one, to one word all the same),
     everything in a closed pair of single quotes does (a backslash apart), and so do plain characters in double quotes, and each mssh
     call bash or zsh makes of random lines of such words has the words the engine reads (tests/test_complete_plain_words.py, which
-    also passes in every image of the shell matrix (tests/shells) and in Ubuntu 24.04's own shells, as measured: bash 4.2.46, 4.4.20,
+    also passes in every image of the shell matrix (tests/shells) and in an Ubuntu 24.04 image with that release's own shells, as measured: bash 4.2.46, 4.4.20,
     5.0.18, 5.1.8, 5.1.16, 5.2.21, 5.2.26 and 5.3.20 (bash 3.2 skips it), zsh 5.0.2, 5.5.1, 5.8 and 5.9, fish 3.3.1, 3.7.0, 3.7.1,
     4.0.2 and 4.2.0; the centos7 image has no fish; not run: a newline or another control character, and a non-ASCII letter).
     Measured exceptions, none of them handing the prober a password: fish makes a process id of `%self` and zsh a command's path
