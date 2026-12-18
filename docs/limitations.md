@@ -849,7 +849,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   later (`'--passwordhunter2 more'`) stops mssh, before any `--`, on every Python since 6.72, Python 3.6 included, named by the
   option alone (but as the value of `-ea` or `-ia`, ssh's and ipmitool's words, which runs as before); a shell-history line
   holding one is held back from the shell's grey text, and the mssh that holds it teaches TAB nothing (another mssh of the line is
-  read on its own words; as a password option's own value the line is held as a password holds it, and its other words are learned).
+  read on its own words; as a password option's own value the line is held as a password holds it, and the mssh teaches TAB nothing
+  either, since 6.73).
   A cut-short name glued to text in a word that holds whitespace (`mssh web1 uptime '--passhunter2 more'`, a script's
   `"--pass$PW more"`) does not stop: it is a command word on every Python, as in 6.71, so mssh runs it on the host as a
   command of its own (`uptime`, then `--passhunter2 more`: a command word holding whitespace makes each word its own command),
