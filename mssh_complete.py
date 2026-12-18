@@ -3291,7 +3291,8 @@ _PLAIN = frozenset(_LETTERS + _LETTERS.upper() + '0123456789-_.,=/@:+%')
 # plain words, and quotes around plain words and blanks: one word in these shells too, and nothing in it is expanded
 _QUOTED_PLAIN = _PLAIN | frozenset(' \'"')
 # What may stand on the typed line before an mssh's hosts word for its hosts to be checked (_run_diagnostics): plain and quoted plain words,
-# blanks, a "~" (a word starting with one is one word, a directory's path) and ; & | between commands. No "$", backtick, brace, glob,
+# blanks and tabs, a "~" anywhere (a word starting with one is a directory's path, one inside a word stays a literal one, as measured) and
+# ; & | anywhere (the walk cuts a command there). No "$", backtick, brace, glob,
 # backslash, < > ( ) # or ! can stand there (but in single quotes: _plain_text), so no construct is open that makes the walk's command
 # split, its redirections or its words differ from the shell's: which word mssh takes for its hosts is then what the roles say
 _PLAIN_LINE = _QUOTED_PLAIN | frozenset('\t~;&|')
