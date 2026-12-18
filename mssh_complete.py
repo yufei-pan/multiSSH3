@@ -3291,7 +3291,8 @@ _PLAIN = frozenset(_LETTERS + _LETTERS.upper() + '0123456789-_.,=/@:+%')
 # plain words, and quotes around plain words and blanks: one word in these shells too, and nothing in it is expanded
 _QUOTED_PLAIN = _PLAIN | frozenset(' \'"')
 # What may stand on the typed line before an mssh's hosts word for its hosts to be checked (_run_diagnostics): plain and quoted plain words,
-# blanks and tabs, a "~" anywhere (a word starting with one is a directory's path, one inside a word stays a literal one, as measured) and
+# blanks and tabs, a "~" anywhere (a word starting with one is a directory's path, one inside a word stays a literal one, as measured; after
+# an "=" bash and zsh may expand one, to one word all the same) and
 # ; & | anywhere (the walk cuts a command there). No "$", backtick, brace, glob,
 # backslash, < > ( ) # or ! can stand there (but in single quotes: _plain_text), so no construct is open that makes the walk's command
 # split, its redirections or its words differ from the shell's: which word mssh takes for its hosts is then what the roles say
@@ -3332,7 +3333,8 @@ def _brace_dash(token):
 	Whether a word, as typed, starts with "{" and a "-" may start a word the group makes: one of its alternatives, right after a "{" or
 	a "," with only quotes, backslashes and "$" between ({-p,hunter2}, {x,-p}, {'-p',x}, {\\-p,x}, {$'\\x2dp',x}), or what follows an
 	empty alternative ({,}-p: `-p` twice): the shell makes two words of it, a password option and its value. Empty quotes in front of
-	the brace are no quote to the shell, which reads the group all the same (''{-p,hunter2}, also "", $'' and $""); a quote around the
+	the brace are no quote to the shell, which reads the group all the same (''{-p,hunter2} and "" in bash, zsh and fish, $'' in bash
+	and zsh, $"" in bash alone: zsh reads `$-p` there and fish has neither form, and the word is held all the same); a quote around the
 	brace is, and holds none (`awk '{print $1-$2}'`: the word is read as typed). A "-" inside an alternative is none (`{web-1,web-2}`,
 	`{db,web}-01`: host names, and no word the shell makes of them starts with it). The alternatives are read in the word as typed and
 	in the text lex made of it, which holds what the quotes of an ANSI-C string spell.
@@ -4226,8 +4228,8 @@ class Engine(object):
 		dash word that holds a "~" and names no option, which may be one too: `--passwd hunter2 node1` is not a line mssh runs on
 		Python 3.7 and later, and which word is its hosts word does not matter). A word told by its shape alone (options and more in one
 		word, `'-u root -k'`, a word with whitespace in front of a "-" in a value place, a hosts word holding a part that starts with "-")
-		claims no stop: the line is one mssh refuses, and its hosts are checked as typed where no password option is spelled (one that is
-		holds the check, whatever stops).
+		claims no stop: the line is one mssh refuses, and its hosts are checked as typed where no password option is spelled (where one is,
+		no host is checked, whatever stops).
 		'''
 		reach = (unavailable,) + self._line_settings(words, roles)
 		command, stops = self._command_diagnostics([token for token, (role, _) in zip(words, roles) if role != ROLE_REDIRECTION], typing, ends_line)

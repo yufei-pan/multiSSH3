@@ -685,7 +685,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   f`, `mssh web1 awk -F'|' ...`, `mssh web1 ls -I'*.pyc'`, `mssh web1 grep -e '-[a-z]' f`, `mssh web1 head '-$N' f`. Measured on the
   design check's 85 ordinary lines, held (6.72: 3): 7 now, the five lines of one option and its value in one word (C893, above),
   `mssh web1 uptime > -p` and `mssh -u root web1 uptime -p`, which mssh refuses but the design check counted among its 85; on its
-  70 probe lines 8 (6.72: 2; the fifth round's build: 9), among them `xargs -I{} echo {}` and `ls -l*` (mssh stops at these two on
+  70 probe lines 7 (6.72: 2; the fifth round's build: 9; the sixth round's: 8, with `mssh web1 echo {a-b,c}`, drawn again since the brace rule reads where a `-` starts), among them `xargs -I{} echo {}` and `ls -l*` (mssh stops at these two on
   Python 3.7 and later; on 3.6 `ls -l*` runs) and `head -$N f`; on a re-review's 57 everyday lines 3 (6.72: 0; the fifth round's
   build: 10): `tr -d'\r'`, `awk -F'\t'` and `echo -é`. `mssh -p 2>/dev/null - web1 uptime`, which 6.72 and the second fix round's
   build held, is drawn again. `mssh web1 head -$N f`, `mssh web1 ls {-l,-a}` and `mssh -p > x - web1 uptime` (a lone operator
@@ -1034,9 +1034,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     `|` anywhere (the walk cuts there), and whatever stands in a closed pair of single quotes with no backslash in it. No `$`, backtick, brace, glob, backslash, `<`, `>`, `(`, `)`, `#`, `!`, `^` or non-ASCII character
     stands there outside such quotes, so no construct is open that could make the walk's command split, its redirections or its
     words differ from the shell's: bash 4.2 and 5.2, zsh 5.0.2 and 5.9 (14 option sets) and fish 4.0.2 hand mssh each such word as one
-    word, a `~` in the middle of a word stays one literal word (under extendedglob and nullglob too), everything in single quotes
-    does, and each mssh call of random lines of such words has the words the engine reads (tests/test_complete_plain_words.py, which
-    also passes on bash 4.4 and 5.1, zsh 5.5.1 and 5.8 and fish 3.3.1, 3.7 and 4.2).
+    word, a `~` in the middle of a word stays one literal word (under extendedglob and nullglob too; after an `=` bash and zsh may
+    expand one, to one word all the same), everything in a closed pair of single quotes does (a backslash apart), and so do plain
+    characters in double quotes, and each mssh call bash or zsh makes of random lines of such words has the words the engine reads
+    (tests/test_complete_plain_words.py, which also passes on bash 4.4 and 5.1, zsh 5.5.1 and 5.8 and fish 3.3.1, 3.7 and 4.2; not
+    run: a newline or another control character, and a non-ASCII letter).
     Measured exceptions, none of them handing the prober a password: fish makes a process id of `%self` and zsh a command's path
     of `=cmd` (one word each, looked up as typed), fish keeps a glued `&` in its word (`mssh web1&x uptime` checks `web1`, where
     mssh gets `web1&x`; with a password typed after it fish's mssh gets one the engine does not read, the clause of the entry on
@@ -1062,8 +1064,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the prober on 6.72, 0 do now (the EL7 shell: 237 of 3,668, 0); of 275 adversarial lines (variables, arrays and `$@` set, substitutions
   and quoted forms) 146 on 6.72, 27 on the fourth fix round's build, 13 of them worse than 6.72 (`mssh >! "$OPT" hunter2 web1
   uptime` in bash, `mssh $OPT ${x//;/ mssh }hunter2 web1 uptime`, which bash and zsh give `-p hunter2`), 2 now, the `eval` pair;
-  62 lines of the sixth round (a brace behind empty quotes, `=mssh`, a `~` in the middle of a word, words in single quotes), run
-  in bash, zsh and fish too, none reach the prober; the real CLI leaked on 109 of 213 lines on 6.72 and on none now. The host
+  62 lines of the sixth round (a brace behind empty quotes, `=mssh`, a `~` in the middle of a word, words in single quotes) and 38 of
+  the seventh (brace groups: a `-` inside a name, after an empty alternative, quoted, escaped, spelled by an ANSI-C string), run
+  in bash, zsh and fish too, none reach the prober (of the 338 lines of the whole set a shell gives the password on, 155 reached it on
+  6.72 and 2 do now, the `eval` pair); the real CLI leaked on 109 of 213 lines on 6.72 and on none now. The host
   check is kept on 80 of the 91 ordinary lines of the corpus (its single-line ones and 17 everyday lines; 6.72: 88), on 52 of 70
   probe lines (6.72: 65; the fifth round's build: 51) and on 37 of 46 everyday lines with text before the mssh or a later mssh
   (6.72: 43). Lost against 6.72 among the 91: `mssh -u $(whoami) web1 uptime`, `mssh -hf <(gen-hosts) uptime`, `mssh -u
@@ -1131,7 +1135,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `$'...'`, not `\u`); fish's unquoted `\x2dp`, `\055p` and `\u002dp` (fish 4.0.2 reads each as `-p`; bash and zsh make `x2dp` and the
   like of it, a host name); an empty variable before a brace group, `"$E"{-p,hunter2}`, `${E}{-p,hunter2}` and `$E""{-p,hunter2}` (the
   word starts with the variable, not with the brace); a variable among the alternatives, `{$X,hunter2}` and `$X,hunter2` with `X`
-  holding `-p`; and bash's `$'\x6dssh'` and `m$'s'sh` as the name of mssh (the line is read as a local command and learned, with its
+  holding `-p`, and `{$E-p,hunter2}` with `E` empty (the sixth round's build held it, for the `-` in the word; the rule that holds a
+  `-` where an alternative starts does not: 6.72 drew it as well); and bash's `$'\x6dssh'` and `m$'s'sh` as the name of mssh (the line is read as a local command and learned, with its
   password, as one). What is typed is safe for all of them: a `$`, a brace or a backslash before the hosts word takes the host check
   away (the entry on the host check), and only `x2dp` and its like are looked up.
 - Why: each needs the hold to read one more kind of spelling by letters (an escape code, a locale quote, an empty expansion before a
