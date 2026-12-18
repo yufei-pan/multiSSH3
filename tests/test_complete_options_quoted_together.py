@@ -2098,6 +2098,7 @@ EXPANSION_HELD = ['mssh -$(echo p) hunter2 web1 uptime', 'mssh --password$(echo)
 	# a "-" that starts a later alternative, is quoted or escaped, an ANSI-C string spells (before the seventh round the hold read the raw word
 	# for a "-": `{$'\x2dp',hunter2}` was not held, and TAB learned h:{-p,hunter2} and t:hunter2}), or follows an empty alternative (rr673f's F2, F3)
 	"mssh {$'\\x2dp',hunter2} web1 uptime", "mssh {$'\\055p',hunter2} web1 uptime", "mssh {x,'-p'} hunter2 web1 uptime", 'mssh {x,\\-p} hunter2 web1 uptime',
+	'mssh {$"-p",hunter2} web1 uptime',
 	'mssh {,}-p hunter2 web1 uptime', 'mssh {a,}-p hunter2 web1 uptime', "mssh {'',}-p hunter2 web1 uptime", 'mssh {x,{-p,y}} hunter2 web1 uptime',
 	'mssh {{-p,x},y} hunter2 web1 uptime',
 	# a brace expansion in the value of -ea or -ia (the fourth fix round): ssh's or ipmitool's word is one word, but the words the brace
