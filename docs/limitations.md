@@ -729,7 +729,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   touches the release gate: TAB offers less than 6.72 from such a line. Undo: "let a history line where an mssh gives a password
   teach TAB its other words again, as 6.72 (option B)". And part (4), the glob clause above (a glob beside a file named like an option, not
   held, as 6.72). Undo of part (4): "leave the four cases open findings until the engine reads them" (the four are this one, the
-  variable after the hosts word in C895's entry, fish's glued `&` in C910's, and the re-parse spellings in C895's).
+  variable after the hosts word in C895's entry, fish's glued `&` in C910's, and the re-parse spellings in C895's). The typed
+  case of the glob clause (a glob in a brace group beside a file named like an option, `mssh {[-]p,hunter2} web1 uptime`: the
+  brace warning names the word after it, as 6.72; nothing is queued): chief's decision C924, 2026-12-17 (security-relevant;
+  chief's decision, not the user's words: the user is told and may reverse it). Undo: "have the brace warning name no word of a
+  brace group that holds a glob".
 - Noted: 2026-12-16, the design check dc672b (6.72's step back after its second fix round), built in 6.72; 2026-12-17, the
   clause on the hold by spelling, from 6.73's design checks dc673 and dc673b; approved the same day (C909); the teaching of a run
   that gives a password and the glob clause from 6.73's sixth fix round and its re-review (QF, decided C915).
