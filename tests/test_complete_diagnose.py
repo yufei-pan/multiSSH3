@@ -1061,7 +1061,7 @@ def test_an_inner_or_later_mssh_s_hosts_are_not_checked_where_the_text_before_th
 	assert host not in mc.take_probe_queue(engine.directory)
 
 
-TWICE ='--config_file given twice: mssh uses the last one'
+TWICE = '--config_file given twice: mssh uses the last one'
 ONE_WORD = "options and more in one word: mssh's options and their values go one per word, with no whitespace in front"
 
 
