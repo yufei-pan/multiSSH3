@@ -2191,7 +2191,11 @@ ORDINARY_HELD = ['mssh web1 uptime > -p', 'mssh -u root web1 uptime -p', 'mssh -
 	'mssh -ea "-o {a,b}" web1 uptime', "mssh -ea '-o {a,b}' web1 uptime", 'mssh -ea -o{a} web1 uptime', 'mssh -ea -o\\{a,b\\} web1 uptime',
 	'mssh -ia -o"{a,b}" web1 uptime',
 	# ... a dash word with a "~" (it names no option; `--passwd~ hunter2` may be a line mssh stops at, with hunter2 no host)
-	'mssh --passwd~ hunter2 web1 uptime', 'mssh -u root --password~ hunter2 web1 uptime']
+	'mssh --passwd~ hunter2 web1 uptime', 'mssh -u root --password~ hunter2 web1 uptime',
+	# ... zsh's `>!` read in bash (0.39's second rule, an option that gets no value): bash gives mssh `-qt 30`, which runs; in zsh `>! 30` is
+	# the redirection, -qt gets `-j`, and mssh stops. The hold does not tell the two apart (the first rule reads no redirection's target:
+	# FREE_AT_A_REDIRECTION)
+	'mssh -u alice -qt >! 30 -j web1 uptime']
 # ... and the lines it leaves free (the value of -ea and -ia, ssh's words; `-p -`, which asks for the password, with a redirection of the
 # shell's own between them that holds its target; the words after the "--"; and dash words that name an option, or are quoted plain before
 # any "=" or are closed spans of single quotes with no backslash: `--include='*.py'` and `--format='{{.Names}}'` are after a "=", `-n` and
@@ -2241,19 +2245,17 @@ def test_a_line_giving_no_password_is_not_held_back_by_the_spelling_of_a_word(li
 # A shell-history line mssh stops at for a word before its hosts word, or for an option of its own that gets no value (0.39, the design
 # check dc674): held back from the grey text, and the mssh that holds it teaches TAB nothing. 0.38 drew and learned these lines, the word
 # after the stop as the hosts word: `mssh --passwd hunter2 node1 uptime` taught hunter2 as a host. The two rules: before the hosts word, a
-# dash word that mssh's own reading of the one word stops at (read_option_word: 'unknown', 'error'), in any role but a value's, a
-# redirection's target included (_gives_password); and, before the hosts word, an option of mssh's named in full that needs a value, where
-# the next word has no value's role or the words end (refused_line; after the hosts word it reads none: FREE_AFTER_THE_HOSTS_WORD). Each
-# row: the line, the words mssh gets (bash's: zsh reads `>! --passwd` as clobber to the file --passwd, and its mssh runs on the host
-# hunter2, a line held all the same; of two mssh, the one that stops), and whether mssh stops there on every Python (an unknown word
-# stops it on 3.7 and later; 3.6 gives it to the commands and takes the next word for its hosts)
+# dash word that mssh's own reading of the one word stops at (read_option_word: 'unknown', 'error'), in any role but a value's or a
+# redirection's target (_gives_password; FREE_AT_A_REDIRECTION); and, before the hosts word, an option of mssh's named in full that needs
+# a value, where the next word has no value's role or the words end (refused_line; after the hosts word it reads none:
+# FREE_AFTER_THE_HOSTS_WORD). Each row: the line, the words mssh gets (of two mssh, the one that stops), and whether mssh stops there on
+# every Python (an unknown word stops it on 3.7 and later; 3.6 gives it to the commands and takes the next word for its hosts)
 STOPPED_HISTORY = [
 	('mssh --passwd hunter2 node1 uptime', ['--passwd', S, 'node1', 'uptime'], False),
 	('mssh -ia -P SECRET web1 uptime', ['-ia', '-P', 'SECRET', 'web1', 'uptime'], True),
 	('mssh -u -q hunter2 web1 uptime', ['-u', '-q', S, 'web1', 'uptime'], True),
 	('mssh -q=x hunter2 web1 uptime', ['-q=x', S, 'web1', 'uptime'], True),
 	('mssh -al hunter2 web1 uptime', ['-al', S, 'web1', 'uptime'], True),
-	('mssh >! --passwd hunter2 web1 uptime', ['--passwd', S, 'web1', 'uptime'], False),
 	('mssh web1 uptime; mssh --passwd hunter2 web2 df', ['--passwd', S, 'web2', 'df'], False),
 	# an option wanting a value at the end of the words, or before the "--" (nargs '1' and '+': --completion takes one or more)
 	('mssh -t 30 -u', ['-t', '30', '-u'], True),
@@ -2302,6 +2304,22 @@ FREE_AFTER_THE_HOSTS_WORD = [
 	('mssh web1 uptime -qu', ['web1', 'uptime', '-qu'], True),
 	('mssh web1 uptime --passwd hunter2', ['web1', 'uptime', '--passwd', S], False),
 ]
+# ... and the lines whose word spelled like an option, or one mssh stops at, is a redirection's target: the first rule reads none (the
+# shell takes it out, and bash and zsh do not read `>!` alike: bash gives mssh the word after it, zsh does not), and TAB learns nothing at or
+# after a redirection, so a hold would buy no password's safety. 0.38 drew them, learned what stands before the redirection, and so does
+# 0.39 (the first build held them: `mssh -u alice > -out.log web1 uptime` taught TAB nothing, where mssh runs it). Each row: the line, the
+# words mssh gets in bash (a lone `>!` is the file `!` there), whether mssh stops there on 3.7 and later (3.6 runs the unknown word's
+# line), and what TAB learns
+FREE_AT_A_REDIRECTION = [
+	('mssh > -out web1 uptime', ['web1', 'uptime'], False, ['m:plain']),
+	('mssh &> -log web1 uptime', ['web1', 'uptime'], False, ['m:plain']),
+	('mssh >> -o.log web1 uptime', ['web1', 'uptime'], False, ['m:plain']),
+	('mssh > "-out" web1 uptime', ['web1', 'uptime'], False, ['m:plain']),
+	('mssh > --passwd hunter2 web1 uptime', [S, 'web1', 'uptime'], False, ['m:plain']),
+	('mssh -u alice > -out.log web1 uptime', ['-u', 'alice', 'web1', 'uptime'], False, ['m:plain', 'o:--username', 'v:username=alice']),
+	('mssh -u alice > -al web1 uptime', ['-u', 'alice', 'web1', 'uptime'], False, ['m:plain', 'o:--username', 'v:username=alice']),
+	('mssh >! --passwd hunter2 web1 uptime', ['--passwd', S, 'web1', 'uptime'], True, ['m:plain']),
+]
 
 
 @pytest.mark.parametrize('line', [row[0] for row in STOPPED_HISTORY], ids=repr)
@@ -2328,9 +2346,9 @@ def test_every_history_line_held_for_a_stop_is_one_the_real_mssh_stops_at(line, 
 	# the rows are held to mssh's own parser (_mssh_stops, as for the words with whitespace above): it stops, before anything is echoed,
 	# recorded or run, on Python 3.7 and later; on 3.6 at every row but the unknown word's, which 3.6 runs with the next word as its hosts
 	assert (_mssh_stops(argv) is not None) is (every_python or sys.version_info >= (3, 7)), (line, argv, _mssh_stops(argv))
-	# (the words are the line's last mssh's as bash gives them, `>!` aside, which bash reads as a redirection to the file `!`, and the
-	# redirection `2>/dev/null` of the shell's own, which takes no word of mssh's)
-	assert [token.text for token in mc.lex(line.rpartition('; ')[2])[1:] if token.text != '>!' and not token.text.startswith('2>')] == argv
+	# (the words are the line's last mssh's as bash gives them, the redirection `2>/dev/null` of the shell's own aside, which takes no
+	# word of mssh's)
+	assert [token.text for token in mc.lex(line.rpartition('; ')[2])[1:] if not token.text.startswith('2>')] == argv
 
 
 @pytest.mark.parametrize('line, hosts', FREE_OF_THE_STOP_RULES, ids=[line for line, _ in FREE_OF_THE_STOP_RULES])
@@ -2350,6 +2368,17 @@ def test_a_line_mssh_stops_at_after_its_hosts_word_is_drawn_and_learned_with_its
 	# the rows are lines mssh stops at (before anything is echoed, recorded or run), as 0.38 drew them all the same
 	assert (_mssh_stops(argv) is not None) is (every_python or sys.version_info >= (3, 7)), (line, argv, _mssh_stops(argv))
 	assert [token.text for token in mc.lex(line)[1:len(argv) + 1]] == argv
+
+
+@pytest.mark.parametrize('line, argv, stops, learned', FREE_AT_A_REDIRECTION, ids=[row[0] for row in FREE_AT_A_REDIRECTION])
+def test_a_redirection_s_target_is_not_read_for_a_word_mssh_stops_at(line, argv, stops, learned):
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is False and features == learned, (features, held)
+	assert [grey(line[:cut], [line]) for cut in range(len('mssh') + 1, len(line))] == [[]] * (len(line) - len('mssh') - 1)
+	assert (_mssh_stops(argv) is not None) is (stops and sys.version_info >= (3, 7)), (line, argv, _mssh_stops(argv))
+	if '>!' not in line:
+		tokens = mc.lex(line)[1:]
+		assert [token.text for token, (role, _) in zip(tokens, mc.assign_roles(tokens, SPEC)) if role != mc.ROLE_REDIRECTION] == argv
 
 
 @pytest.mark.parametrize('text, owes', [('-u', True), ('--username', True), ('-t', True), ('--completion', True), ('-qu', True), ('-q', False),

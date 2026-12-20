@@ -3963,11 +3963,13 @@ def _gives_password(words, roles, spec):
 	a value of -ea or -ia that holds a "{" (`-ea -{q,p}
 	hunter2` is -ea -q -p hunter2: the words after the first are outside the value); and (since 0.39) before the hosts word, a dash
 	word in no value's role that mssh's own reading of that one word stops at (read_option_word gives 'unknown' or 'error': --passwd,
-	-al, -q=x; not -qj, short options written together), in whatever other role: `-al` and `-q=x` stop mssh on every Python, and
-	`--passwd` and the other words no option of its names on 3.7 and later (`mssh --passwd hunter2 node1 uptime`), the word after it
-	no hosts word to learn; on 3.6 mssh runs that line as `node1 uptime --passwd` on the host `hunter2`, with a warning, and it is
-	held all the same. The target of a redirection is read too, for a plain `>` as for `>!`: bash gives mssh the word after `>!` and
-	zsh does not, and the hold does not tell the two apart, so `mssh > -out web1 uptime`, which mssh runs, is held as well.
+	-al, -q=x; not -qj, short options written together), in whatever other role but a redirection's: `-al` and `-q=x` stop mssh on
+	every Python, and `--passwd` and the other words no option of its names on 3.7 and later (`mssh --passwd hunter2 node1 uptime`),
+	the word after it no hosts word to learn; on 3.6 mssh runs that line as `node1 uptime --passwd` on the host `hunter2`, with a
+	warning, and it is held all the same. The target of a redirection is not read: the shell takes it out, bash gives mssh the word
+	after `>!` and zsh does not, and the hold does not tell the two apart, so `mssh > -out web1 uptime`, which mssh runs, and `mssh >!
+	--passwd hunter2 web1 uptime`, with no password option of mssh's in it, are drawn as in 0.38 (TAB learns nothing at or after a
+	redirection either way, so reading the target would hold a line for nothing).
 	Before the "--", which ends the options, and outside the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222), the roles
 	give only the value of a password option, read as assign_roles reads it, but for a lone operator (the word after one is read as
 	typed). Nothing else hangs on which words the engine takes for the shell's redirections, which bash and zsh do not read alike
@@ -3988,10 +3990,11 @@ def _gives_password(words, roles, spec):
 			if '{' in token.raw:
 				answer |= _MAY_GIVE
 		elif text[:1] == '-':
-			if not hosts and role != ROLE_VALUE and text not in spec.by_string and read_option_word(text, spec)[0] in ('unknown', 'error'):
+			if not hosts and role not in (ROLE_VALUE, ROLE_REDIRECTION) and text not in spec.by_string and read_option_word(text, spec)[0] in ('unknown', 'error'):
 				# before the hosts word, a dash word mssh's own reading of the word stops at (read_option_word, the same on every Python:
 				# --passwd, -al, -q=x; not -qj, short options written together): the word after it is no hosts word (`-al` and `-q=x`
-				# stop mssh on every Python, `--passwd hunter2 node1` on 3.7 and later: 3.6 takes hunter2 for its hosts). A word naming an option in full,
+				# stop mssh on every Python, `--passwd hunter2 node1` on 3.7 and later: 3.6 takes hunter2 for its hosts). A redirection's target
+				# is the shell's, and bash and zsh do not read `>!` alike: it is not read. A word naming an option in full,
 				# which that reading takes at once, is not read by a call (every key reads the 1,000 lines of the shell's history: on 3.6 the
 				# call cost about 0.4 ms of them where every other line runs mssh, in b674's measure)
 				answer |= _MAY_GIVE
