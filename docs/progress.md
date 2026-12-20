@@ -45,7 +45,15 @@ The two deferred (6.74) entries in docs/limitations.md; chief's order (2026-12-1
   - Its re-review rr674 (from 21:03 PST, in by 22:23 PST): release once chief has answered QH and QS, with a test row and wording.
     - One more regression against 6.73, found by one outside second opinion only, and verified: `mssh web1 -qu=$(echo root -p) hunter2 uptime`. bash gives mssh the password `hunter2`; 6.73 learns only `web1` from the line, and 6.74 learns `hunter2` as a command, which TAB offers.
     - Its cause is row C again, so row C drew a regression in both reviews.
-  - Fix round f674b since 22:23 PST. It removes row C, the main session's call by the step-back rule: the part is not needed for the goal, and a one-condition patch would be one more rule read by letters. It also adds tests and texts.
+  - Fix round f674b (from 22:23 PST, done by 00:21 PST on 2026-12-20, feat/674 20fda71) removed row C, the main session's call by the step-back rule: the part is not needed for the goal, and a one-condition patch would be one more rule read by letters. It also added tests and texts.
+    - CI's command passed at first runs, no RERUN line: 3.14 10,604, 3.11 10,592, the 3.6 job 7,997; the shells' tests 7,441 and 7,109.
+    - On 1.03M generated history lines with substitutions, variables, braces and globs: nothing 6.73 holds is freed, and nothing newly teaches `hunter2`.
+  - Its re-review rr674b (00:21 to 00:45 PST), the step back after the second fix round: release once chief has answered QH and QS.
+    - Both password regressions sat in row C, and none has been found since its removal, in 9,050 more lines run through real bash, zsh and fish.
+    - What is left is over-holding by the two stop rules, where the hold's model of the words differs from what a shell gives mssh.
+    - Of that, reading a redirection's target buys nothing for TAB or for a password, so it goes. The end-of-words verdict stays: it keeps a password from being drawn in C892's case.
+    - A comment naming mssh with a stop after it (`mssh web1 uptime # mssh -u`) is now held, though bash runs it. That goes into QH.
+  - Fix round f674c since 00:45 PST: the target reading removed (one condition), a guard that cannot fire removed, test pins for the removed row C and the line an outside second opinion found, and wording.
   - QH was rewritten after fix round 1 (below), and gets the re-review's two newly held lines that mssh runs after this round. The texts' clause for QH is drafted, not written, until chief answers.
   - Its entry: "TAB learns the word after a word mssh stops at as a host". From: 6.73's third re-review, a deferral, not asked.
 - **S. The hold reads the rarer spellings of a password option.** These are bash's `$"-p"` and `$'\u002dp'`, fish's `\x2dp`, `\055p` and `\u002dp`, an empty variable before a brace group, a variable or substitution printing the dash inside a brace alternative, and bash's `$'\x6dssh'` as mssh's name.
