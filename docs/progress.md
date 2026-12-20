@@ -29,7 +29,16 @@ The two deferred (6.74) entries in docs/limitations.md; chief's order (2026-12-1
   - It holds 14 more of 270 ordinary lines than 6.73. mssh on 3.11 and 3.14 stops at all 14, and on 3.6 runs 6 of them. That clause waits on question QH.
   - State: built (b674, 2026-12-19, feat/674 d2bb2f2..5ae5f35, worktree .worktrees/multiSSH3-674; mssh_complete 0.39). CI's command passed at 5ae5f35 at first runs, no RERUN line: 3.14 10,564, 3.11 10,552, the 3.6 job 7,957; the shells' tests 7,401 and 7,069.
   - On the design check's sets: 23 of 96 stop lines are left unheld (6.73: 87), with the same 14 ordinary lines newly held. The adversarial, real-CLI and host-check sets give output identical to 6.73's. A request costs at most +0.5 ms on the piped history.
-  - In its final review fr674 since 18:32 PST. The texts' clause for QH is drafted in the build's hand-back, not written, until chief answers.
+  - Its final review fr674 (18:32 to 18:54 PST): release after fixes.
+    - One regression against 6.73, found by a second opinion and verified on Python 3.14 and 3.6: row C freed a quoted cluster holding whitespace before the hosts word (`mssh '-quroot hunter2' web1 uptime`, which 6.73 holds). mssh runs that line with `root hunter2` as the user.
+    - Rule (ii) after the hosts word newly holds everyday failed remote commands: 12 of 44 everyday lines, among them `mssh web1 free -m` and `date -u`. A held line holds back the grey text for every text it starts with, and its hosts word is no longer learned.
+    - Test gaps, and wording.
+  - Fix round f674 since 18:54 PST:
+    - the regression fixed;
+    - rule (ii) narrowed to before the hosts word, the main session's call: that is where all of the entry's lines stand, so the entry closes the same way;
+    - a cluster owing a value (`-qu -q hunter2`) held if small;
+    - tests and texts.
+  - QH is rewritten once the round's counts are in. The texts' clause for QH is drafted, not written, until chief answers.
   - Its entry: "TAB learns the word after a word mssh stops at as a host". From: 6.73's third re-review, a deferral, not asked.
 - **S. The hold reads the rarer spellings of a password option.** These are bash's `$"-p"` and `$'\u002dp'`, fish's `\x2dp`, `\055p` and `\u002dp`, an empty variable before a brace group, a variable or substitution printing the dash inside a brace alternative, and bash's `$'\x6dssh'` as mssh's name.
   - State: waits on question QS. Recommended: a known limitation, texts only. Each spelling is the same as 6.72, so no release waits on it.
@@ -81,7 +90,7 @@ The user's rulings on how the cas repos are worked, one line each; a line change
       - (C) The six rules, about 48 lines. 30 of the 360 are left, and the entry stays open for them.
     - What waits on it: row S's texts. Row H does not wait.
     - Your words it touches: README's "mssh never shows or stores a password given with its own password options" and "Passwords given with mssh's own password options are never completed or shown", whose exception would stop saying a fix is planned. Also the deferral rule (2026-11-05): "only ask me to approve things that are going into limitations that we do not have plans to fix it any time soon."
-  - **QH. The history lines rule H holds: a clause of "An ordinary line is held back..." (C896, C909)?**
+  - **QH. The history lines rule H holds: a clause of "An ordinary line is held back..." (C896, C909)?** (Being rewritten after 6.74's fix round 1. Its counts and option (A) below describe the build before the round. The round narrows rule (ii) to before the hosts word, and the built rule becomes an option with the final review's costs. Wait for the rewrite before deciding.)
     - What the operator sees: from 6.74, a shell-history line is not drawn by the shell's grey suggestion and teaches TAB nothing in two more cases:
       - before its hosts word stands a dash word mssh stops at (`mssh --passwd hunter2 node1 uptime`, `mssh -l root web1 uptime`, `mssh --color=auto web1 ls`);
       - an option of mssh's that needs a value gets none (`mssh -ia -P SECRET web1 uptime`, `mssh web1 grep -r --include='*.py' foo .`, `mssh web1 free -m`).
