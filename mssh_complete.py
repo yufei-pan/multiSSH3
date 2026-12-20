@@ -3971,10 +3971,12 @@ def _gives_password(words, roles, spec):
 			if '{' in token.raw:
 				answer |= _MAY_GIVE
 		elif text[:1] == '-':
-			if not hosts and role != ROLE_VALUE and read_option_word(text, spec)[0] in ('unknown', 'error'):
+			if not hosts and role != ROLE_VALUE and text not in spec.by_string and read_option_word(text, spec)[0] in ('unknown', 'error'):
 				# before the hosts word, a dash word mssh's own reading of the word stops at (read_option_word, the same on every Python:
 				# --passwd, -al, -q=x; not -qj, short options written together): the word after it is no hosts word (`--passwd hunter2
-				# node1`: mssh stops on Python 3.7 and later, and on 3.6 takes hunter2 for its hosts)
+				# node1`: mssh stops on Python 3.7 and later, and on 3.6 takes hunter2 for its hosts). A word naming an option in full,
+				# which that reading takes at once, is not read by a call (every key reads the 1,000 lines of the shell's history: on 3.6 the
+				# call cost about 0.4 ms of them where every other line runs mssh, in b674's measure)
 				answer |= _MAY_GIVE
 			# options quoted together ('-u root -p') are read part by part, each as a word of its own, the first as the whole word
 			parts = text.split() if options_in_one_word(text) else [text]
