@@ -537,7 +537,9 @@ def refused_line(words, roles, spec):
 		if not after and _glued_password_name(text, spec):
 			# mssh stops at it on every Python (since 6.72), wherever it stands before the "--": the text may be a password
 			return True
-		if role == ROLE_HOSTS or (role == ROLE_COMMAND and not hosts):
+		if role == ROLE_HOSTS or (not hosts and (role == ROLE_COMMAND or (role == ROLE_OPTION and option is None))):
+			# (short options written together, assign_roles' option with no OptionSpec, are read here as before 0.39, when they were a command
+			# word: '-quroot hunter2', -u's value 'root hunter2', is held before the hosts word)
 			if hosts_word_holds_options(text) or dash_after_whitespace(text):
 				return True
 		elif not after and (options_in_one_word(text, None if role == ROLE_VALUE else spec) or dash_after_whitespace(text)

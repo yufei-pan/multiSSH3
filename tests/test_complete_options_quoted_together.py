@@ -1365,7 +1365,9 @@ def test_which_shell_history_lines_are_refused():
 			# a lone "-" first with more parts, whatever they are, also as the hosts and after the "--"
 			"web1 ls ' - x'", "' - x' web1 uptime", "web1 -- ls ' - x'", "-- ' - x' uptime", "-k ' - x' web1 uptime",
 			# one option still wanting a value and more in one word, outside an option's value place (0.38; 0.37 learned '-u root' as -u's value)
-			"'-u root' web1 uptime", "'-t 5' web1 uptime", "'-u - hunter2' web1 uptime", "'-u -' web1 uptime", "web1 ls '-dt 5'", "-u root '-qu x' web1 uptime"):
+			"'-u root' web1 uptime", "'-t 5' web1 uptime", "'-u - hunter2' web1 uptime", "'-u -' web1 uptime", "web1 ls '-dt 5'", "-u root '-qu x' web1 uptime",
+			# ... short options written together with their last value in the same word: 0.38 held them as a command word before the hosts
+			"'-quroot hunter2' web1 uptime", "'-qt5 hunter2' web1 uptime"):
 		assert refused(line), line
 
 
@@ -2306,6 +2308,27 @@ def test_short_options_written_together_in_a_history_line_are_no_command_word(li
 	# 0.38 gave a cluster with no value left for the next word a command's role, and learned `mssh -qj web1 uptime` as the command `-qj uptime`
 	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
 	assert held is False and 'c:uptime' in features and not [text for text in features if text[:2] in ('c:', 'p:', 's:') and '-' in text], features
+
+
+# Short options written together in one quoted word that holds whitespace, before the hosts word (the fix round): 0.38 gave the word a command's
+# role, and held the line for the whitespace in it (hosts_word_holds_options); the first build of 0.39 gave it an option's role with no
+# OptionSpec and drew it, and learned its hosts and command. mssh runs `-quroot hunter2` (-u's value is 'root hunter2': the password is
+# shown) and stops at `-qt5 hunter2` (its value is no number): held as in 0.38 either way, where the same word with no whitespace
+# (`-quroot`, CLUSTER_LINES) is free
+QUOTED_CLUSTER_LINES = ["mssh '-quroot hunter2' web1 uptime", "mssh '-qt5 hunter2' web1 uptime", "mssh '-qu root' web1 uptime",
+	"mssh -t 5 '-quroot hunter2' web1 uptime"]
+
+
+@pytest.mark.parametrize('line', QUOTED_CLUSTER_LINES, ids=repr)
+def test_short_options_written_together_in_a_quoted_word_holding_whitespace_before_the_hosts_word_are_held_and_teach_tab_nothing(line, monkeypatch):
+	monkeypatch.delenv('USER', raising=False)
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is True and features == [], (features, held)
+	for cut in range(len('mssh') + 1, len(line)):
+		assert grey(line[:cut], [line]) == HOLD, line[:cut]
+	for before in ('mssh ', 'mssh web1 ', 'mssh web1 uptime '):
+		offered = tab_values(before, [line])
+		assert not [text for text in offered if S in text or 'web1' in text or 'uptime' in text], (before, offered)
 
 
 @pytest.mark.parametrize('line', ['mssh web1>out uptime', 'mssh>out web1 uptime', 'mssh web1 uptime>out', 'mssh -t 5 web1 cat>f 2>&1'], ids=repr)
