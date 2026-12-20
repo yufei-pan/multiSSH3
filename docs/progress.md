@@ -9,7 +9,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 ## Open work
 
 ### mssh 6.74's full gate
-- **6.74's full gate.** 6.74 was released 2026-12-20 (docs/progress-closed.md; its rows' history: docs/progress/mssh-674-log.md). State: running on the tag since 2026-12-20, started by 06:34 PST (M674, the main session's notes), with main's CI for the push (run 50638251105). The gate: every Python of CI's matrix in Docker (serial), the centos7 job, the EL7 VM on Python 3.11, the Mac on 3.9.6 and 3.11 (void where `pmset -g log` shows a Sleep or Wake inside a run), and the real CLI with 6.73 beside it. Then a roll-up may pin 6.74.
+- **6.74's full gate.** 6.74 was released 2026-12-20 (docs/progress-closed.md; its rows' history: docs/progress/mssh-674-log.md). State: running on the tag since 2026-12-20, started by 06:34 PST (M674, the main session's notes). Main's CI for the push (run 50638251105) is green in all six jobs at the first attempt, no RERUN line (checked 2026-12-20 08:32 PST). The gate: every Python of CI's matrix in Docker (serial), the centos7 job, the EL7 VM on Python 3.11, the Mac on 3.9.6 and 3.11 (void where `pmset -g log` shows a Sleep or Wake inside a run), and the real CLI with 6.73 beside it. Then a roll-up may pin 6.74.
 
 ### Full gates passed, waiting for a cas-toolbox roll-up to pin them
 Each row closes when a roll-up pins its version (cas/CLAUDE.md, the Monday roll-up's gate; cas-toolbox 2026.51.1 pins 6.67). Their records: docs/progress/mssh-gates.md.
