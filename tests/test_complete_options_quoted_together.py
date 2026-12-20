@@ -2268,11 +2268,16 @@ STOPPED_HISTORY = [
 # ... and the lines the two rules leave free, each with the hosts word TAB learns: short options written together, which mssh reads as its
 # options (read_option_word: 'options'; spec.lookup names no option in them, and a rule that asked it would hold these); an optional value
 # given none (-k) and -ia's value taken (-E is no ipmitool option wanting a value of its own), lines mssh runs with hunter2 as its hosts;
-# and the words after the "--", a remote command's
+# the words after the "--", a remote command's; and a dash word in an option's value place
 CLUSTER_LINES = ['mssh -qj web1 uptime', 'mssh -qu root web1 uptime', 'mssh -quroot web1 uptime', 'mssh -qu=root web1 uptime', 'mssh -qt5 web1 uptime',
 	'mssh -Mq web1 uptime', 'mssh web1 uptime -qj', 'mssh web1 -xqj uptime']
 FREE_OF_THE_STOP_RULES = [(line, 'web1') for line in CLUSTER_LINES] + [('mssh -k -q hunter2 web1 uptime', S),
-	('mssh -ia -E -P hunter2 web1 uptime', S), ('mssh web1 -- ls --passwd hunter2', 'web1'), ('mssh -- web1 ls --passwd hunter2', 'web1')]
+	('mssh -ia -E -P hunter2 web1 uptime', S), ('mssh web1 -- ls --passwd hunter2', 'web1'), ('mssh -- web1 ls --passwd hunter2', 'web1'),
+	# ... and a word in an option's value place, which the first rule does not read (-ea takes ssh's -4 and -v, and `--passwd` too: the
+	# line runs on the host hunter2)
+	('mssh -ea -4 web1 uptime', 'web1'), ('mssh -ea -v web1 uptime', 'web1'), ('mssh -ea --passwd hunter2 web1 uptime', S),
+	# ... and an option of mssh's with its value in the same word, which wants no next word
+	('mssh -t5 web1 uptime', 'web1'), ('mssh -uroot web1 uptime', 'web1'), ('mssh --timeout=5 web1 uptime', 'web1')]
 # ... and the lines mssh stops at after its hosts word, a remote command's flag read as its own option: 0.38 drew and learned them, and so do
 # 0.39's rules, which read the options before the hosts word alone (the first build held them: an everyday `free -m` or `date -u` that
 # failed taught TAB nothing, its hosts word included, and held the grey text for every text it starts). Each row: the line, the words
