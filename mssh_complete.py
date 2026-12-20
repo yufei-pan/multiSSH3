@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.38'
+version = '0.39'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -494,9 +494,9 @@ def refused_line(words, roles, spec):
 	'''
 	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words (their roles come from
 	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it but for the password
-	options' names and the first part of a word of one option and its value: spec): a shape that takes most of
-	what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`, is not read here,
-	but for the hosts word).
+	options' names, the first part of a word of one option and its value, and a word that names an option in full: spec): a shape
+	that takes most of what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`,
+	is not read here, but for the hosts word; before the hosts word _gives_password reads such a word).
 	Before the "--", options and more in one word (options_in_one_word; outside an option's value place also one option still
 	wanting a value and more, '-t 5', which mssh runs, and mssh's options and a lone "-", '-u - hunter2', where it stops), a word with
 	whitespace in front of a "-" wherever it stands (dash_after_whitespace: also ' -la' among the command's words, which mssh
@@ -507,20 +507,28 @@ def refused_line(words, roles, spec):
 	that starts with "-", split as mssh splits hosts (hosts_word_holds_options: 'web1,-phunter2' too), also after the "--", where a
 	word holding whitespace of no option of mssh's that comes before the hosts assign_roles names counts as one ('- -x', '-l my x':
 	mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
-	a "-" and more parts (' -u root -p hunter2', which mssh stops at there too). Left out: the value of -ea and -ia (ssh's and
+	a "-" and more parts (' -u root -p hunter2', which mssh stops at there too). And (since 0.39) an option of mssh's named in full
+	that needs a value and gets none: the next word that is no redirection has no value's role in assign_roles, or the words end
+	(`-ia -P SECRET`, `-u -q`, `mssh web1 free -m`), where mssh stops on every Python; a value is owed by a word alone, so short
+	options written together ('-qu -x') are not read here. Left out: the value of -ea and -ia (ssh's and
 	ipmitool's words), a password option's value, which is never learned or drawn, the other words after the "--", and a redirection
 	and its target (ROLE_REDIRECTION), which the shell takes out. Such a line
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
 	read.
 	'''
-	after = hosts = False
+	after = hosts = owed = False
 	for token, (role, option) in zip(words, roles):
 		if role == ROLE_REDIRECTION:
 			# the shell's, not mssh's (assign_roles)
 			continue
+		if owed and role != ROLE_VALUE:
+			# an option of mssh's that needs a value and is given none (-ia -P SECRET, -u -q: the roles give the next word no value's
+			# role): mssh stops on every Python
+			return True
 		after = after or role == ROLE_SEPARATOR
 		hosts = hosts or role == ROLE_HOSTS
 		text = token.text
+		owed = role == ROLE_OPTION and option is not None and option.nargs in ('1', '+') and text in spec.by_string
 		if role == ROLE_HOSTS and hosts_word_holds_options(text):
 			# whitespace or not: mssh splits hosts at , ; | / & too ('web1,-phunter2')
 			return True
@@ -539,7 +547,8 @@ def refused_line(words, roles, spec):
 			# a command word after the "--" is mssh's to run, but one with whitespace in front of a "-" and more parts stops it (a
 			# one-part one, ' -pv', runs as typed there as before the "--")
 			return True
-	return False
+	# (an option that needs a value ends the words: `mssh web1 free -m`)
+	return owed
 
 # the warnings' texts for a word told by its shape alone (options_in_one_word, hosts_word_holds_options, dash_after_whitespace in
 # an option's value place): they name nothing typed and claim no stop, as the shape also takes words mssh runs ('-m -2')
@@ -3884,9 +3893,11 @@ def read_history_line(line, tokens, spec):
 	'''
 	One line of the shell's history (lex(line) is tokens), read once for both its readers: (the features TAB and the grey text learn
 	from it, whether the grey text holds it back). Each mssh of the line is judged on its own words (mssh_runs): the line is held
-	back where one of them may have been refused by mssh (refused_line, by its words' shape alone: it teaches nothing) or gives a
+	back where one of them may have been refused by mssh (refused_line, by its words' shape alone, and an option of mssh's that needs
+	a value and gets none: it teaches nothing) or gives a
 	password (_gives_password: a word that spells a password option, or that may be one, _MAY_GIVE, which is told by spelling alone: a dash
-	word naming no option that is not plain, a word starting with "{" and holding a "-", an -ea or -ia value holding a "{"). A run that
+	word naming no option that is not plain, a word starting with "{" and holding a "-", an -ea or -ia value holding a "{"; and, before
+	the hosts word, a dash word mssh's reading of the word stops at, after which the engine's hosts word is none of mssh's). A run that
 	gives a password teaches nothing: the engine may read the password as a host or a command where the shell changes the number of the
 	words (`-p $EMPTY hunter2`, `-p {a,b} hunter2`), so no word of the run is learned. TAB learns the
 	words of each other mssh up to the first one holding an operator the shell reads itself, or one of a line read a second way
@@ -3930,7 +3941,10 @@ def _gives_password(words, roles, spec):
 	an empty one (_brace_dash: {-p,hunter2}, ''{-p,hunter2} and {,}-p, which the shell makes two words; not `{web-1,web-2}`, whose
 	words start with a letter; it holds a few words that make no dash word too, a "-" after any empty alternative or a lone `{-p}`); and
 	a value of -ea or -ia that holds a "{" (`-ea -{q,p}
-	hunter2` is -ea -q -p hunter2: the words after the first are outside the value).
+	hunter2` is -ea -q -p hunter2: the words after the first are outside the value); and (since 0.39) before the hosts word, a dash
+	word in no value's role that mssh's own reading of that one word stops at (read_option_word gives 'unknown' or 'error': --passwd,
+	-al, -q=x; not -qj, short options written together), in whatever other role, a redirection's target included: the word after it is
+	no hosts word to mssh on Python 3.7 and later (`mssh --passwd hunter2 node1 uptime`), and the hosts word on 3.6.
 	Before the "--", which ends the options, and outside the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222), the roles
 	give only the value of a password option, read as assign_roles reads it, but for a lone operator (the word after one is read as
 	typed). Nothing else hangs on which words the engine takes for the shell's redirections, which bash and zsh do not read alike
@@ -3939,9 +3953,11 @@ def _gives_password(words, roles, spec):
 	/srv/x` runs with the password /srv/x).
 	'''
 	answer = 0
+	hosts = False
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
 		if role == ROLE_SEPARATOR:
 			break
+		hosts = hosts or role == ROLE_HOSTS
 		text = token.text
 		if role == ROLE_VALUE and option.dest in PASSED_ON_DESTS:
 			# ssh's or ipmitool's words, no option of mssh's (-ea -p2222): but a brace expansion in one makes words outside the value
@@ -3949,6 +3965,11 @@ def _gives_password(words, roles, spec):
 			if '{' in token.raw:
 				answer |= _MAY_GIVE
 		elif text[:1] == '-':
+			if not hosts and role != ROLE_VALUE and read_option_word(text, spec)[0] in ('unknown', 'error'):
+				# before the hosts word, a dash word mssh's own reading of the word stops at (read_option_word, the same on every Python:
+				# --passwd, -al, -q=x; not -qj, short options written together): the word after it is no hosts word (`--passwd hunter2
+				# node1`: mssh stops on Python 3.7 and later, and on 3.6 takes hunter2 for its hosts)
+				answer |= _MAY_GIVE
 			# options quoted together ('-u root -p') are read part by part, each as a word of its own, the first as the whole word
 			parts = text.split() if options_in_one_word(text) else [text]
 			for number, part in enumerate(parts):
