@@ -8,9 +8,6 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 
 ## Open work
 
-### mssh 6.74's full gate
-- **6.74's full gate.** 6.74 was released 2026-12-20 (docs/progress-closed.md; its rows' history: docs/progress/mssh-674-log.md). State: running on the tag since 2026-12-20, started by 06:34 PST (M674, the main session's notes). Main's CI for the push (run 50638251105) is green in all six jobs at the first attempt, no RERUN line (checked 2026-12-20 08:32 PST). The gate: every Python of CI's matrix in Docker (serial), the centos7 job, the EL7 VM on Python 3.11, the Mac on 3.9.6 and 3.11 (void where `pmset -g log` shows a Sleep or Wake inside a run), and the real CLI with 6.73 beside it. Then a roll-up may pin 6.74.
-
 ### Full gates passed, waiting for a cas-toolbox roll-up to pin them
 Each row closes when a roll-up pins its version (cas/CLAUDE.md, the Monday roll-up's gate; cas-toolbox 2026.51.1 pins 6.67). Their records: docs/progress/mssh-gates.md.
 - **6.68's full gate.** State: passed 2026-12-14 at first runs, no RERUN or FAILED line. Main's CI for its push (run 49193271398) is green, with one centos7 RERUN whose cause is written. A roll-up may pin 6.68.
@@ -23,6 +20,7 @@ Each row closes when a roll-up pins its version (cas/CLAUDE.md, the Monday roll-
   - The real CLI with 6.72 beside it, in six environments: 6.72 looks up the typed password and 6.73 does not.
   - Main's CI for its push and for the docs push after it (runs 50244044020 and 50551889122) is green at the first attempt.
   - A roll-up may pin 6.73.
+- **6.74's full gate.** State: passed 2026-12-20 by 09:26 PST at first runs, no RERUN or FAILED line: Docker 3.9 and 3.12, the centos7 job, the EL7 VM on 3.11 and the Mac on 3.9.6 and 3.11; the real CLI with 6.73 beside it in six environments (6.73 offers the word after the stop, `hunter2` and `SECRET`, and 6.74 does not). Main's CI for its push (run 50638251105) is green at the first attempt. A roll-up may pin 6.74.
 
 ### mssh 6.75 (mssh_complete 0.40; starts right after 6.74's release, the deferral rule)
 The two "deferred (to 6.75)" entries 6.74 wrote in docs/limitations.md, and one texts row. The design check dc675 (2026-12-20, from 06:36 PST, in by 07:39 PST; its hand-back and prototypes in the main session's notes) gave both deferrals a route that changes no role: build them in one branch as separate commits, row A first, then row B, then the texts, so each can be reverted alone. State: the build starts 2026-12-20 on feat/675.
