@@ -434,8 +434,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - Where the line spells the option in no word the engine reads as mssh's, the engine reads the password as a host or a command
     word, and TAB can offer it back: the shell runs mssh through another program (`eval`, `watch`, `ssh host mssh ...`) or a variable
     (an mssh behind a variable is no mssh to the engine), or a substitution, a variable or a glob prints the option, or a
-    substitution or a variable prints `-ea` or `-ia` before a `--`, which mssh then takes as their value (`eval mssh -X 'x -p' hunter2 web1 uptime`, `mssh -u $(echo root
-    -p) hunter2 web1 uptime`, `mssh $(echo -ea) -- -p hunter2 web1 uptime`); through another program, typed, the background prober
+    substitution or a variable prints `-ea` or `-ia` before a `--`, or a glob matches a file of that name there, which mssh then
+    takes as their value (`eval mssh -X 'x -p' hunter2 web1 uptime`, `mssh -u $(echo root -p) hunter2 web1 uptime`, `mssh $(echo
+    -ea) -- -p hunter2 web1 uptime`, `mssh ?ea -- -p hunter2 web1 uptime`); through another program, typed, the background prober
     can look it up as a host name too (DNS, `ssh -G` and `ping`, whose arguments `ps` shows, and a host-state file):
     [its entry](#an-mssh-the-shell-runs-through-another-program-a-variable-or-a-substitutions-output-is-not-read).
   - Where a word spells the option with a quoting or an escape the engine does not read (bash's locale quotes `$"-p"` and
@@ -988,6 +989,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   command's, so mssh's own grey text draws `-p hunter2 web1 uptime` after `mssh web1 `, and TAB offers `-p` there and `hunter2`
   after `mssh web1 -- -p `, as for any remote command's words (6.73 and 6.74 the same). Typed, none of them gets a host check:
   the hosts word the engine reads is an expansion, or comes after a redirection (above).
+  A glob that matches a file named like `-ea` or `-ia` before a `--`, as in 6.74 (a clause of this entry, chief's decision C947;
+  security-relevant): with a file named `-ea` in the directory, `mssh ?ea -- -p hunter2 web1 uptime` gives mssh `-ea -- -p
+  hunter2 web1 uptime` in bash and zsh, and mssh takes the `--` as the value of `-ea` and `hunter2` as the password (fish does not
+  expand the glob there). The history line is not held, so the shell's own grey suggestion draws it; TAB learns `?ea` as a host
+  and `-p hunter2 web1 uptime` as a command, and offers `-p` after `mssh web1 ` and `hunter2` after `mssh web1 -- -p `, where
+  mssh's own grey text draws the rest. Typed, the engine looks `?ea` up as a host and warns `?ea: unknown host`, naming no
+  password. Which files a glob matches is the shell's and the directory's, as for the glob in the entry on ordinary lines held
+  back (C915, part (4)), and a hold for a glob before a `--` would hold every host range, such as `mssh node[1-4] -- uptime`.
   Through another program, as in 6.72 (a clause of this entry under C908 and, for the spellings below, chief's decision C915, part
   (1)): a program that parses its words again or hands them to a shell reads what stands in single quotes again, so the quoted
   word ends in a password option, or the shell makes one of it, and the word after it is the password, which no reading of the line
@@ -1036,11 +1045,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   undo. A variable or substitution that prints `-ea` or `-ia` before a `--` (the clause above): chief's decision C943, 2026-12-20,
   option (A), as in 6.73 and 6.74, no code (security-relevant: the shell's own grey suggestion draws the line with its password;
   told to the user). Undo: "hold a history line with an unquoted expansion before a -- that stands before its hosts word".
-  Chief's decision, not the user's words: the user may reverse it.
+  Chief's decision, not the user's words: the user may reverse it. A glob that matches a file named like `-ea` or `-ia` before a
+  `--` (the clause above): chief's decision C947, 2026-12-20, option (A), as in 6.74, no code (security-relevant; told to the
+  user). Undo: "leave it an open finding until the engine reads such a glob". Chief's decision, not the user's words: the user
+  may reverse it.
 - Noted: 2026-12-16, from 6.72's final review (fr672), its re-review (rr672) and its second final review (fr672b); 2026-12-17,
   the clauses on a substitution that prints a password option, the `eval` shapes and the shapes now held, from 6.73's design checks
   dc673 and dc673b; 2026-12-20, the clause on an expansion that prints `-ea` or `-ia` before a `--`, from 6.75's final review and
-  a second opinion (QT, decided C943).
+  a second opinion (QT, decided C943); the clause on a glob that matches a file named like `-ea` before a `--`, from the re-read
+  of 6.75's clauses (QU, decided C947).
 
 ### TAB learns nothing from a word holding a substitution
 - Kind: known limitation
