@@ -29,7 +29,7 @@ The two deferred (6.74) entries in docs/limitations.md; chief's order (2026-12-1
   - The route: two rules, by the design check (rows H1 to H3 of its plan):
     - (i) before the hosts word, a dash word that mssh's own reading of one word stops at (`read_option_word`: `--passwd`, `-al`, `-q=x`; not `-qj`) holds the line;
     - (ii) an option of mssh's that needs a value and gets none holds it (`-ia -P SECRET`, `-u -q`, `free -m`).
-  - It holds 14 more of 270 ordinary lines than 6.73. mssh on 3.11 and 3.14 stops at all 14, and on 3.6 runs 6 of them. That clause waits on question QH.
+  - It holds 14 more of 270 ordinary lines than 6.73. mssh on 3.11 and 3.14 stops at all 14, and on 3.6 runs 6 of them. That clause: chief's decision C938 (QH, option A), 2026-12-20.
   - State: built (b674, 2026-12-19, feat/674 d2bb2f2..5ae5f35, worktree .worktrees/multiSSH3-674; mssh_complete 0.39). CI's command passed at 5ae5f35 at first runs, no RERUN line: 3.14 10,564, 3.11 10,552, the 3.6 job 7,957; the shells' tests 7,401 and 7,069.
   - On the design check's sets: 23 of 96 stop lines are left unheld (6.73: 87), with the same 14 ordinary lines newly held. The adversarial, real-CLI and host-check sets give output identical to 6.73's. A request costs at most +0.5 ms on the piped history.
   - Its final review fr674 (18:32 to 18:54 PST): release after fixes.
@@ -58,13 +58,11 @@ The two deferred (6.74) entries in docs/limitations.md; chief's order (2026-12-1
   - Its re-review rr674c (02:43 to 03:03 PST): release after text fixes, once chief has answered QH and QS. Against 6.73, on 24,127 more lines with redirections run through real bash, zsh and fish, nothing is freed and no password is newly taught.
     - One case is the same as 6.73 and is deferred to 6.75, not held for: before a dash word, bash's `>&` and `<&` pass the rest of the word to mssh. So `mssh >& --phunter2 web1 uptime` runs with the password `hunter2`, and the engine, reading the word as the redirection's target, does not hold the line.
   - The texts round f674d (from 03:04 PST, done by 04:40 PST, feat/674 fa8e0ac): wording, and that deferral entry. No code change. The files that read the texts pass on 3.14 and 3.6.
-  - State: waits on chief's answers to QH and QS (below). Then:
-    - the main session writes their clauses (QH's drafted in the third fix round's hand-back);
-    - a last re-read of every 6.74 text;
-    - the merge, the release, and the push request.
+  - Chief decided QH and QS on 2026-12-20, received by 04:43 PST: (A) each, chief's decisions C938 and C937 (docs/progress/questions-decided.md). The main session wrote their clauses (feat/674 c68c30d); the files that read the texts pass on 3.14 (1,973) and 3.6 (1,917), and README's 163 anchors resolve. COMMIT_DATE 2026-12-20 (1a70c0c).
+  - State: the last re-read of every 6.74 text (fin674, from 04:50 PST) and CI's command on 3.14, 3.11 and 3.6 at 1a70c0c, running. Then the merge, the release, and the push request.
   - Its entry: "TAB learns the word after a word mssh stops at as a host". From: 6.73's third re-review, a deferral, not asked.
 - **S. The hold reads the rarer spellings of a password option.** These are bash's `$"-p"` and `$'\u002dp'`, fish's `\x2dp`, `\055p` and `\u002dp`, an empty variable before a brace group, a variable or substitution printing the dash inside a brace alternative, and bash's `$'\x6dssh'` as mssh's name.
-  - State: waits on question QS. Recommended: a known limitation, texts only. Each spelling is the same as 6.72, so no release waits on it.
+  - State: decided 2026-12-20, chief's decision C937 (QS, option A): a known limitation, texts only, written in feat/674 c68c30d. Closes with 6.74's release.
   - Its entry: "The hold misses some rarer spellings of a password option". From: 6.73's seventh fix round, a deferral, not asked.
 - **C. A history line with short options written together before its hosts teaches TAB the cluster as a command word** (`mssh -qj web1 uptime` teaches `-qj uptime`). Found by dc674 as a side finding; the same in 6.72 and 6.73, and no password involved. State: built in b674 (e31e5a1, 3 changed lines in `assign_roles`: a word `read_option_word` reads as options gets the option role). It drew a regression against 6.73 in the final review (a quoted cluster) and in the re-review (a cluster holding a substitution), so fix round f674b removed it (5873d75). The finding is a deferral to 6.75 (the 6.75 row). From: the design check, the main session's call.
 
@@ -100,47 +98,7 @@ The user's rulings on how the cas repos are worked, one line each; a line change
 - macOS (2026-11-11): tests run on the user's own always-on Mac, as a standard user made for them, never with sudo.
 
 ## Questions waiting for the user
-- Decided and answered questions, and the Calls to confirm of 6.49 to 6.71, are in docs/progress/questions-decided.md (moved there word for word on 2026-12-19). Open: QS and QH (6.74), next.
-- **6.74, two questions from the design check dc674 (written 2026-12-19 at 16:12 PST by the main session; chief may decide each, QS as a known limitation and QH as a widening of its own decisions C896 and C909):**
-  - **QS. "The hold misses some rarer spellings of a password option" (deferred to 6.74): close it, or a known limitation?**
-    - What the operator sees, as in 6.72 and 6.73: a shell-history line that gives mssh a password through one of these spellings is not held from the shell's own grey suggestion, and TAB learns the password as a host or a command word.
-      - bash's `$"-p"` and `$'\u002dp'`;
-      - fish's `\x2dp`, `\055p`, `\u002dp` outside quotes;
-      - a variable or substitution that prints the dash, or nothing in front of it, in a brace group or not: `"$E"{-p,hunter2}`, `{$X,hunter2}`, and also `$E-p hunter2`, `"$X"p hunter2`, `$(printf -)p hunter2`, which the entry does not name today;
-      - mssh's name through an escape (`$'\x6dssh'`, `m$'s'sh`).
-      - Typed, none of them is looked up: the host check needs a plain line.
-    - Why not fix, measured by the design check on 515 generated lines through real bash 4.2 and 5.2, zsh 5.0.2 and 5.9, and fish 4.0.2:
-      - The one grammar-free rule, the typed check's plain test applied to the hold, closes none of them. The odd word is itself the one the engine takes for the hosts.
-      - A coarse rule (a `$` beside a quote or brace, an escape) holds 16 to 22 of 270 ordinary lines, 14 to 18 of which mssh runs.
-      - Six rules by letters close 330 of the 360 grid lines. They leave the same expansions unheld wherever no brace stands around them, which is C912's decided limitation, and two of the rules go into `_brace_dash`, which the step back froze.
-      - No operator writes such a line by habit: each needs the dash of their own password option encoded.
-    - Revisit when: an operator reports a line of their own history drawn or offered back this way.
-    - Did you ask for it: no; the entry was written by 6.73's seventh fix round.
-    - Options:
-      - **(A, recommended)** A known limitation, no code. The entry keeps its heading and becomes a clause of the classes C912 (what a variable or a substitution prints) and C895 (an mssh through another program or a variable). README's two password sentences stop saying a fix is planned.
-      - (B) The lexer only, about 10 lines: bash's `$"..."` and `\u`/`\U` in `$'...'` are read. 33 of the 360 grid lines close, and no ordinary line is newly held. The rest is a known limitation as in (A).
-      - (C) The six rules, about 48 lines. 30 of the 360 are left, and the entry stays open for them.
-    - What waits on it: row S's texts. Row H does not wait.
-    - Your words it touches: README's "mssh never shows or stores a password given with its own password options" and "Passwords given with mssh's own password options are never completed or shown", whose exception would stop saying a fix is planned. Also the deferral rule (2026-11-05): "only ask me to approve things that are going into limitations that we do not have plans to fix it any time soon."
-  - **QH (rewritten 2026-12-20 after 03:03 PST, after 6.74's third fix round and its re-review; the earlier texts are in this file's history). The history lines 6.74 newly holds: a clause of "An ordinary line is held back..." (C896, C909) and one of C892's entry?**
-    - What the operator sees: from 6.74, a shell-history line is not drawn by the shell's grey suggestion, and teaches TAB nothing, in two more cases. Both are read before the hosts word only.
-      - A dash word mssh stops at, in no option's value place and not a redirection's target: `mssh --passwd hunter2 node1 uptime`, `mssh -l root web1 uptime`, `mssh --color=auto web1 ls`.
-      - An option of mssh's that needs a value and gets none, the last of short options written together included: `mssh -ia -P SECRET web1 uptime`, `mssh -u -q web1 uptime`, `mssh -qu -q hunter2 web1 uptime`.
-    - The cost: lines held that 6.73 drew, though mssh may run them. Measured on Python 3.14 and 3.6, and through real bash, zsh and fish, by the fix rounds and the re-reviews.
-      - Of the design check's 224 ordinary lines, 11 more are held than in 6.73. mssh on Python 3.7 and later stops at all 11 with exit 2. On 3.6 it runs 6 of them, with the word after the unknown one as its hosts (`-l root web1 uptime` runs on a host `root`).
-      - A comment, or a `#` inside a word, that names mssh with a stop after it is held, though bash and fish run only the first mssh: `mssh web1 uptime # mssh -u`, `mssh web1 -- ls a#b mssh -u`. That is the second reading C896 approved, which cannot tell a comment from `a#b` by letters. TAB is the same as 6.73.
-      - zsh's `>!` read in bash: `mssh -u alice -qt >! 30 -j web1 uptime` (bash runs it with a timeout of 30). The hold reads `>!` as zsh does, so `-qt` owes a value.
-      - For C892's entry (an entry of several lines, approved as a known limitation): a bash entry broken after an option that needs a value is held on its first line, though mssh runs the whole entry. The example is `mssh -t 30 -u \` with `root web1 uptime` on the next line; 6.73 already holds `mssh -p \` there. A rule for a trailing backslash would read shell grammar by letters, and this hold also keeps a password typed on the next line from being drawn.
-      - After the hosts word, and at a redirection's target, nothing is read: such lines are drawn and learned as in 6.73, `mssh web1 free -m` and `mssh > -out web1 uptime` among them. Of the final review's 44 everyday remote commands with flags, none is newly held.
-    - Why: such a line never ran as written on 3.7 and later, and the word after the stop was learned as a host: the deferred entry's own case. More ordinary lines are held than in 6.73, so it touches the release gate of 2026-11-09. Nothing in 6.74 draws or teaches a password that 6.73 did not, by 1.47M generated lines and 33,000 lines run through real shells.
-    - Options:
-      - **(A, recommended, as built after fix round 3)** The clauses as above, the same on every Python.
-      - (B) The first build: the second rule after the hosts word too. 12 of the 44 everyday commands are newly held (mssh stops at them).
-        - A held line holds back the grey suggestion for every text it starts with, mssh's own included (after `mssh web1 date -u`, typing `mssh w` draws nothing), and its hosts word is no longer learned.
-        - In exchange, such lines stop teaching wrong things (`journalctl -u slurmd -f` teaches `slurmd` as a user), and `mssh web1 -ia -P SECRET power status` stops teaching `SECRET` as a command word. That case is inside your approved `-ia` entry, U342.
-      - (C) As (A), but the first rule only on Python 3.7 and later. 3.6 keeps learning `hunter2` as a host from `mssh --passwd hunter2 node1 uptime`, as mssh on 3.6 itself takes it, and the closed entry stays open as a 3.6 clause.
-    - What waits on it: these clauses in docs/limitations.md, and 6.74's release. The clauses are drafted by the third fix round, in the main session's notes.
-    - Your words it touches: the release gate (2026-11-09), "releasing a new version gate is only if it does not make an existing issue worse".
+- Decided and answered questions, and the Calls to confirm of 6.49 to 6.71, are in docs/progress/questions-decided.md (moved there word for word on 2026-12-19; QS and QH of 6.74 on 2026-12-20, decided as C937 and C938). Open: none.
 - **Calls to confirm from 6.73 (released 2026-12-17; written 2026-12-19 from the 6.73 row and the rounds' notes; no answer needed unless you would reverse one):**
   - (1) The brace rule was narrowed, by the main session's call and not chief's: a brace group is held only where a `-` starts a word the group makes. So `mssh {web-1,web-2} uptime` keeps 6.72's warning that the shell makes two words of it, and its host check.
   - (2) Two items are deferred to 6.74, not written as known limitations, as the deferral rule says (the 6.74 rows): a history line mssh stops at before its hosts word, and the rarer spellings the hold misses (`$"-p"`, `$'\u002dp'`, fish's `\x2dp`, an empty variable before a brace).
