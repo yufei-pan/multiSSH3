@@ -183,6 +183,22 @@ def test_a_cluster_of_short_options_takes_its_last_value_as_the_next_word(flags,
 	assert (getattr(args, dest), args.hosts, args.commands) == (value, 'h', ['c'])
 
 
+@pytest.mark.parametrize('cluster, dest, value', [('-qj', 'json', True), ('-Mq', 'ipmi', True), ('-xqj', 'json', True), ('-quroot', 'username', 'root'),
+	('-qu=root', 'username', 'root'), ('-qt5', 'timeout', 5)])
+def test_a_cluster_of_short_options_is_mssh_s_options_wherever_its_last_value_is(cluster, dest, value):
+	# (0.39) short options written together whose last one takes no value from the next word ('-qj', '-quroot') are mssh's options too, as
+	# mssh's reading of the word has them (read_option_word), before the hosts word or after it: 0.38 gave them a command's role, and a
+	# shell-history line taught `mssh -qj web1 uptime` the command `-qj uptime`
+	for line in (cluster + ' web1 uptime', 'web1 uptime ' + cluster, 'web1 ' + cluster + ' uptime'):
+		tokens = mc.lex(line)
+		roles = mc.assign_roles(tokens, SPEC)
+		assert [(role, option) for token, (role, option) in zip(tokens, roles) if token.text == cluster] == [('option', None)], line
+		assert [(token.text, role) for token, (role, _) in zip(tokens, roles) if token.text != cluster] == [('web1', 'hosts'), ('uptime', 'command')], line
+	# and mssh reads the cluster so
+	args = multiSSH3.process_args([cluster, 'h', 'c'])
+	assert (getattr(args, dest), args.hosts, args.commands) == (value, 'h', ['c'])
+
+
 @pytest.mark.parametrize('before', ['mssh -p -', 'mssh -p -Tr', 'mssh -ip "-my se', 'mssh --password --'])
 def test_a_password_being_typed_is_the_password_slot(before):
 	context = mc.parse_context(before, '', SPEC)

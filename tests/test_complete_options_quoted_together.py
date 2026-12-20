@@ -50,7 +50,8 @@ mssh 6.71).
 - A shell-history line mssh stops at before its hosts word (a dash word mssh's own reading of the one word stops at, read_option_word:
   `--passwd`, `-al`, `-q=x`; not short options written together, `-qj`), or where an option of mssh's named in full needs a value and gets
   none (`-ia -P SECRET`, `-u -q`, `mssh web1 free -m`), is held and teaches TAB nothing (0.39, the design check dc674: STOPPED_HISTORY, each
-  row held to mssh's own parser; FREE_OF_THE_STOP_RULES holds the lines the two rules leave free).
+  row held to mssh's own parser; FREE_OF_THE_STOP_RULES holds the lines the two rules leave free). Short options written together are
+  mssh's options in assign_roles, no command word TAB learns (0.39: CLUSTER_LINES).
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
@@ -2257,8 +2258,9 @@ STOPPED_HISTORY = [
 # options (read_option_word: 'options'; spec.lookup names no option in them, and a rule that asked it would hold these); an optional value
 # given none (-k) and -ia's value taken (-E is no ipmitool option wanting a value of its own), lines mssh runs, with hunter2 as its hosts;
 # and an unknown word after the hosts word or the "--", a remote command's
-FREE_OF_THE_STOP_RULES = [('mssh -qj web1 uptime', 'web1'), ('mssh -qu root web1 uptime', 'web1'), ('mssh -quroot web1 uptime', 'web1'),
-	('mssh -qu=root web1 uptime', 'web1'), ('mssh -qt5 web1 uptime', 'web1'), ('mssh -Mq web1 uptime', 'web1'), ('mssh -k -q hunter2 web1 uptime', S),
+CLUSTER_LINES = ['mssh -qj web1 uptime', 'mssh -qu root web1 uptime', 'mssh -quroot web1 uptime', 'mssh -qu=root web1 uptime', 'mssh -qt5 web1 uptime',
+	'mssh -Mq web1 uptime', 'mssh web1 uptime -qj', 'mssh web1 -xqj uptime']
+FREE_OF_THE_STOP_RULES = [(line, 'web1') for line in CLUSTER_LINES] + [('mssh -k -q hunter2 web1 uptime', S),
 	('mssh -ia -E -P hunter2 web1 uptime', S), ('mssh web1 uptime --passwd hunter2', 'web1'), ('mssh web1 -- ls --passwd hunter2', 'web1'),
 	('mssh -- web1 ls --passwd hunter2', 'web1')]
 
@@ -2296,6 +2298,14 @@ def test_a_line_the_stop_rules_leave_free_is_drawn_and_learned(line, hosts):
 	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
 	assert held is False and 'h:' + hosts in features, (features, held)
 	assert [grey(line[:cut], [line]) for cut in range(len('mssh') + 1, len(line))] == [[]] * (len(line) - len('mssh') - 1)
+
+
+@pytest.mark.parametrize('line', CLUSTER_LINES, ids=repr)
+def test_short_options_written_together_in_a_history_line_are_no_command_word(line):
+	# (0.39) mssh's options, as assign_roles reads them (read_option_word): TAB learns the command uptime, and no command holding the cluster.
+	# 0.38 gave a cluster with no value left for the next word a command's role, and learned `mssh -qj web1 uptime` as the command `-qj uptime`
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is False and 'c:uptime' in features and not [text for text in features if text[:2] in ('c:', 'p:', 's:') and '-' in text], features
 
 
 @pytest.mark.parametrize('line', ['mssh web1>out uptime', 'mssh>out web1 uptime', 'mssh web1 uptime>out', 'mssh -t 5 web1 cat>f 2>&1'], ids=repr)

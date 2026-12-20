@@ -681,6 +681,10 @@ def assign_roles(words, spec, current=None):
 	its target, are ROLE_REDIRECTION wherever they stand: the shell takes them out before mssh gets its words, so they take no
 	role and the words around them keep theirs (`mssh -p 2>/dev/null hunter2 web1 uptime`: hunter2 is the password).
 
+	Short options written together ('-qj', '-quroot', '-qu root') are mssh's options as its reading of the word has them
+	(read_option_word), ROLE_OPTION with no OptionSpec; a dash word that reading stops at is a command word, as argparse gives an
+	unknown option to the commands.
+
 	Returns:
 		list: (role, OptionSpec or None) per word
 	'''
@@ -726,12 +730,14 @@ def assign_roles(words, spec, current=None):
 				continue
 			option, attached = spec.lookup(text)
 			if option is None and not is_current:
-				# short options written together, the last one taking its value as the next word ('-qu root'): that word is its value,
-				# as mssh's reading of the word has it (read_option_word); the cluster itself names no one option here
+				# short options written together ('-qj', '-quroot'; since 0.39 not only those whose last option takes its value as the
+				# next word, '-qu root': that word is its value), as mssh's reading of the word has it (read_option_word): mssh's options,
+				# no command word; the cluster itself names no one option here
 				cluster = read_option_word(text, spec)[1]
-				if cluster and cluster[-1][1] is None and cluster[-1][0].nargs != '0':
+				if cluster:
 					roles.append((ROLE_OPTION, None))
-					pending = cluster[-1][0]
+					if cluster[-1][1] is None and cluster[-1][0].nargs != '0':
+						pending = cluster[-1][0]
 					continue
 				# argparse gives unknown options to the commands
 				roles.append((ROLE_COMMAND, None))
