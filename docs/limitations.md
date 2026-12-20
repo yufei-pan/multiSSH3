@@ -1165,6 +1165,21 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-17, 6.73's seventh fix round: the spellings a grid of 552 words in real bash, zsh and fish shows the rule misses (the
   re-review rr673f's F3, `{$'\x2dp',hunter2}`, led to the grid and is fixed; the rest are these).
 
+### TAB learns short options written together before the hosts word as a command word
+- Kind: deferred (to 6.75)
+- What the operator sees: a line of the shell's history with short options written together before its hosts word
+  (`mssh -qj web1 uptime`, `mssh -quroot web1 uptime`; not `mssh -qu root web1 uptime`, whose value is read as `-u`'s) teaches TAB
+  the cluster as part of a command word, the command `-qj uptime`, as 6.72 and 6.73 did, so TAB can offer `-qj` or `-qj uptime`
+  as a command after the hosts. No password is in it: a line that gives a password is held back and teaches nothing.
+- Why: giving such a word the option role (6.74's first build did) changed what the hold and TAB's learning read from the line,
+  and drew a regression against 6.73 in two review rounds: a quoted cluster before the hosts word was freed, then a cluster with a
+  substitution in its attached value after the hosts word taught its password as a command (`mssh web1 -qu=$(echo root -p) hunter2
+  uptime`). It is a side fix, not what 6.74's hold needs, so 6.74 leaves the word a command's, as 6.73 does. The plan: a design
+  first, so that the hold's reading of a word does not depend on the role it is given.
+- Revisit when: 6.75, the version after this one (a deferral: no operator report is awaited).
+- Noted: 2026-12-19, 6.74's design check dc674 (a side finding), its final review (the quoted cluster) and its re-review (the
+  substitution), built and removed in the second fix round.
+
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
 - What the operator sees: on Windows, an mssh that is killed (`taskkill /f`, the Task Manager) leaves its folder `ssh-log.*` in
