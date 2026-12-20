@@ -2313,8 +2313,9 @@ FREE_AFTER_THE_HOSTS_WORD = [
 ]
 # ... and the lines whose word spelled like an option, or one mssh stops at, is a redirection's target: the first rule reads none (the
 # shell takes it out, and bash and zsh do not read `>!` alike: bash gives mssh the word after it, zsh does not), and TAB learns nothing at or
-# after a redirection. No row here gives mssh a password; one that does is bash's `[n]>&` or `[n]<&` before a dash word, which passes the
-# rest of the word to mssh (`mssh >& --phunter2 web1 uptime`): drawn as in 0.38, deferred to 6.75 (docs/limitations.md). 0.38 drew these
+# after a redirection. No row here gives mssh a password option (`--passwd hunter2` names none); the lines that do are drawn as in 0.38,
+# deferred to 6.75 (docs/limitations.md): bash's `[n]>&` or `[n]<&` before a dash word, which passes the rest of the word to mssh (`mssh >&
+# --phunter2 web1 uptime`), and bash's and fish's `>!` before `-ea --` (`mssh >! -ea -- -p hunter2 web1 uptime`). 0.38 drew these
 # rows and learned what stands before the redirection, and so does 0.39 (the first build held them: `mssh -u alice > -out.log web1
 # uptime` taught TAB nothing, where mssh runs it). Each row: the line, the
 # words mssh gets in bash (a lone `>!` is the file `!` there), whether mssh stops there on 3.7 and later (3.6 runs the unknown word's

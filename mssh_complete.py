@@ -532,8 +532,8 @@ def refused_line(words, roles, spec):
 	such a line is drawn and learned as in 0.38 (a remote command's flags are everyday words, and a hold there would blank the grey text
 	for every typed text such a line starts with). Left out: the value of -ea and -ia (ssh's and
 	ipmitool's words), a password option's value, which is never learned or drawn, the other words after the "--", and a redirection
-	and its target (ROLE_REDIRECTION), which the shell takes out, but for what bash gives mssh after `>!` (the word) and after
-	`[n]>&` and `[n]<&` (the rest of a dash word): _gives_password. Such a line
+	and its target (ROLE_REDIRECTION), which the shell takes out (a password option spelled in a target's place is _gives_password's;
+	what bash gives mssh after `>!`, `[n]>&` and `[n]<&` is drawn, deferred to 6.75: _gives_password). A line refused here
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
 	read.
 	'''
@@ -2965,7 +2965,8 @@ def _operator_end(raw, at):
 	&>! &>| &>>! &>>|. They are
 	read so in every shell: in bash `>!x` is `>` and the file `!x` (and bash refuses `>&|`), so the word after one may be a word mssh
 	gets, which this reading takes for the redirection's target. What the engine reads there costs TAB a slot or a warning; a
-	password depends on it only for the rest of a dash word after bash's `[n]>&` and `[n]<&` (_gives_password).
+	password depends on it only after bash's `[n]>&` and `[n]<&` (the rest of a dash word) and after `>!` (an -ea or -ia that takes a
+	following "--" as its value): _gives_password.
 	'''
 	end = at + 1 + (raw[at] == '&')
 	if raw[end - 1] == '<':
@@ -3973,17 +3974,19 @@ def _gives_password(words, roles, spec):
 	the word after it no hosts word to learn; on 3.6 mssh runs that line as `node1 uptime --passwd` on the host `hunter2`, with a
 	warning, and it is held all the same. The target of a redirection is not read: the shell takes a plain one out (`mssh > -out web1
 	uptime` runs in every shell, and reading the target would hold it), but bash reads `>! x` as `>` and the file `!`, so mssh gets `x`,
-	and zsh takes `x` as the file: the hold does not tell the two apart, so `mssh >! --passwd hunter2 web1 uptime`, which mssh stops at in
-	bash, is drawn as in 0.38. One kind of target gives a password: before a word starting with "-", bash's `[n]>&` and `[n]<&` pass the
-	rest of the word after its first "-" to mssh (`mssh >& --phunter2 web1 uptime` runs with the password hunter2; zsh takes the word as a
-	file), and the engine reads it as the target, so that line is drawn as in 0.38 too (deferred to 6.75: docs/limitations.md, "A
-	password after bash's `>&` or `<&` is read as a redirection's target and not held").
+	and zsh takes `x` as the file: the hold does not tell the two apart, so `mssh >! --passwd hunter2 web1 uptime`, with no password
+	option of mssh's in it, which mssh stops at in bash, is drawn as in 0.38. Two kinds of target give a password option, and the engine
+	reads each as the target, so such a line is drawn as in 0.38 too (deferred to 6.75: docs/limitations.md, "A password that bash gives
+	mssh after `>&`, `<&` or `>!` is read as a redirection's target and not held"): before a word starting with "-", bash's `[n]>&` and
+	`[n]<&` pass the rest of the word after its first "-" to mssh (`mssh >& --phunter2 web1 uptime` runs with the password hunter2; zsh
+	takes the word as a file); and an -ea or -ia that bash and fish give mssh after `>!` takes a following "--" as its value, so the
+	password option after it is mssh's (`mssh >! -ea -- -p hunter2 web1 uptime`), where the engine's "--" ends the options.
 	Before the "--", which ends the options, and outside the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222), the roles
 	give only the value of a password option, read as assign_roles reads it, but for a lone operator (the word after one is read as
 	typed). Nothing else hangs on which words the engine takes for the shell's redirections, which bash and zsh do not read alike
 	(`mssh >! -p hunter2 web1` gives a password in bash and redirects to the file -p in zsh: held either way, as a password option is
-	read in a target's place too), so a word misread there costs a hold or a warning, never a password, but for the rest of a dash word
-	after bash's `[n]>&` and `[n]<&` (above). A remote command's own -p is mssh's too: mssh reads its options among the words
+	read in a target's place too), so a word misread there costs a hold or a warning, never a password option's password, but for the
+	two kinds of target above. A remote command's own -p is mssh's too: mssh reads its options among the words
 	(`mssh web1 mkdir -p /srv/x` runs with the password /srv/x).
 	'''
 	answer = 0
@@ -4003,8 +4006,9 @@ def _gives_password(words, roles, spec):
 				# before the hosts word, a dash word mssh's own reading of the word stops at (read_option_word, the same on every Python:
 				# --passwd, -al, -q=x; -qj, two flags, is not one): the word after it is no hosts word (`-al` and `-q=x`
 				# stop mssh on every Python, `--passwd hunter2 node1` on 3.7 and later: 3.6 takes hunter2 for its hosts). A redirection's target
-				# is not read: it is the shell's, and bash and zsh do not read `>!` alike. Where it gives a password, bash's `[n]>&` and `[n]<&`
-				# before a dash word, which pass the rest of the word to mssh, it is drawn as in 0.38 (deferred to 6.75: docs/limitations.md).
+				# is not read: it is the shell's, and bash and zsh do not read `>!` alike. Where it gives a password (bash's `[n]>&` and `[n]<&`
+				# before a dash word, and `>!` before -ea or -ia and a "--": the docstring), it is drawn as in 0.38 (deferred to 6.75:
+				# docs/limitations.md).
 				# A word naming an option in full, which that reading takes at once, is not read by a call (every key reads the 1,000
 				# lines of the shell's history: on 3.6 the
 				# call cost about 0.4 ms of them where every other line runs mssh, in b674's measure)
