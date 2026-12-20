@@ -93,7 +93,7 @@ The user's rulings on how the cas repos are worked, one line each; a line change
       - (C) The six rules, about 48 lines. 30 of the 360 are left, and the entry stays open for them.
     - What waits on it: row S's texts. Row H does not wait.
     - Your words it touches: README's "mssh never shows or stores a password given with its own password options" and "Passwords given with mssh's own password options are never completed or shown", whose exception would stop saying a fix is planned. Also the deferral rule (2026-11-05): "only ask me to approve things that are going into limitations that we do not have plans to fix it any time soon."
-  - **QH (rewritten 2026-12-19 at about 21:05 PST after 6.74's fix round 1; the earlier text is in this file's history). The history lines 6.74 newly holds: a clause of "An ordinary line is held back..." (C896, C909) and one of C892's entry?**
+  - **QH (rewritten 2026-12-19 after 21:03 PST, after 6.74's fix round 1; the earlier text is in this file's history). The history lines 6.74 newly holds: a clause of "An ordinary line is held back..." (C896, C909) and one of C892's entry?**
     - What the operator sees: from 6.74, a shell-history line is not drawn by the shell's grey suggestion, and teaches TAB nothing, in two more cases. Both are read before the hosts word only.
       - A dash word mssh stops at: `mssh --passwd hunter2 node1 uptime`, `mssh -l root web1 uptime`, `mssh --color=auto web1 ls`.
       - An option of mssh's that needs a value and gets none, the last of short options written together included: `mssh -ia -P SECRET web1 uptime`, `mssh -u -q web1 uptime`, `mssh -qu -q hunter2 web1 uptime`.
