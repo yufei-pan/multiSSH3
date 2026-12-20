@@ -27,7 +27,7 @@ The two deferred (6.74) entries in docs/limitations.md; chief's order (2026-12-1
     - (i) before the hosts word, a dash word that mssh's own reading of one word stops at (`read_option_word`: `--passwd`, `-al`, `-q=x`; not `-qj`) holds the line;
     - (ii) an option of mssh's that needs a value and gets none holds it (`-ia -P SECRET`, `-u -q`, `free -m`).
   - It holds 14 more of 270 ordinary lines than 6.73. mssh on 3.11 and 3.14 stops at all 14, and on 3.6 runs 6 of them. That clause waits on question QH.
-  - State: building (b674, from 2026-12-19, on feat/674 from main ab6b36e). The texts' clause for QH is drafted, not written, until chief answers.
+  - State: building (b674, from 2026-12-19, on feat/674 from main d2bb2f2, worktree .worktrees/multiSSH3-674). The texts' clause for QH is drafted, not written, until chief answers.
   - Its entry: "TAB learns the word after a word mssh stops at as a host". From: 6.73's third re-review, a deferral, not asked.
 - **S. The hold reads the rarer spellings of a password option.** These are bash's `$"-p"` and `$'\u002dp'`, fish's `\x2dp`, `\055p` and `\u002dp`, an empty variable before a brace group, a variable or substitution printing the dash inside a brace alternative, and bash's `$'\x6dssh'` as mssh's name.
   - State: waits on question QS. Recommended: a known limitation, texts only. Each spelling is the same as 6.72, so no release waits on it.
