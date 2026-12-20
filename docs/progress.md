@@ -93,17 +93,23 @@ The user's rulings on how the cas repos are worked, one line each; a line change
       - (C) The six rules, about 48 lines. 30 of the 360 are left, and the entry stays open for them.
     - What waits on it: row S's texts. Row H does not wait.
     - Your words it touches: README's "mssh never shows or stores a password given with its own password options" and "Passwords given with mssh's own password options are never completed or shown", whose exception would stop saying a fix is planned. Also the deferral rule (2026-11-05): "only ask me to approve things that are going into limitations that we do not have plans to fix it any time soon."
-  - **QH. The history lines rule H holds: a clause of "An ordinary line is held back..." (C896, C909)?** (Being rewritten after 6.74's fix round 1. Its counts and option (A) below describe the build before the round. The round narrows rule (ii) to before the hosts word, and the built rule becomes an option with the final review's costs. Wait for the rewrite before deciding.)
-    - What the operator sees: from 6.74, a shell-history line is not drawn by the shell's grey suggestion and teaches TAB nothing in two more cases:
-      - before its hosts word stands a dash word mssh stops at (`mssh --passwd hunter2 node1 uptime`, `mssh -l root web1 uptime`, `mssh --color=auto web1 ls`);
-      - an option of mssh's that needs a value gets none (`mssh -ia -P SECRET web1 uptime`, `mssh web1 grep -r --include='*.py' foo .`, `mssh web1 free -m`).
-      - Of the design check's 270 ordinary lines, 14 are newly held. mssh on Python 3.11 and 3.14 stops at all 14 with exit 2. On 3.6 it runs 6 of them, with the word after the unknown one as its hosts (`-l root web1 uptime` runs on a host `root`).
-    - Why: such a line never ran as written, and the word after the stop was learned as a host: the deferred entry's own case. More ordinary lines are held than in 6.73, so it touches the release gate of 2026-11-09.
+  - **QH (rewritten 2026-12-19 at about 21:05 PST after 6.74's fix round 1; the earlier text is in this file's history). The history lines 6.74 newly holds: a clause of "An ordinary line is held back..." (C896, C909) and one of C892's entry?**
+    - What the operator sees: from 6.74, a shell-history line is not drawn by the shell's grey suggestion, and teaches TAB nothing, in two more cases. Both are read before the hosts word only.
+      - A dash word mssh stops at: `mssh --passwd hunter2 node1 uptime`, `mssh -l root web1 uptime`, `mssh --color=auto web1 ls`.
+      - An option of mssh's that needs a value and gets none, the last of short options written together included: `mssh -ia -P SECRET web1 uptime`, `mssh -u -q web1 uptime`, `mssh -qu -q hunter2 web1 uptime`.
+    - The cost, measured by the fix round on the design check's 224 ordinary lines given to the real mssh: 11 more are held than in 6.73.
+      - mssh on Python 3.7 and later stops at all 11 with exit 2.
+      - On 3.6 it runs 6 of them, with the word after the unknown one as its hosts (`-l root web1 uptime` runs on a host `root`).
+      - Of the final review's 44 everyday remote commands with flags (`mssh web1 free -m`, `date -u`, `ps -ef | grep slurm`), none is newly held: after the hosts word lines are read as in 6.73.
+    - One more, for C892's entry (an entry of several lines, approved as a known limitation): a bash entry broken after an option that needs a value is held on its first line, though mssh runs the whole entry. The example is `mssh -t 30 -u \` with `root web1 uptime` on the next line; 6.73 offered `30` and `0` from it. 6.73 already holds `mssh -p \` there, zsh is not affected, and no password is involved. A rule for a trailing backslash would read shell grammar by letters.
+    - Why: such a line never ran as written on 3.7 and later, and the word after the stop was learned as a host: the deferred entry's own case. More ordinary lines are held than in 6.73, so it touches the release gate of 2026-11-09.
     - Options:
-      - **(A, recommended)** As built, the same on every Python, one clause in that entry.
-      - (B) Rule (i) only on Python 3.7 and later, as the typed guard reads it. 3.6 keeps learning `hunter2` as a host from `--passwd hunter2 node1`, as mssh on 3.6 itself takes it, and the entry stays open as a 3.6 clause.
-      - (C) The entry's own plan: 10 lines newly held, and +3 to +4 ms per request, which reaches the 80 ms wait on Python 3.6.
-    - What waits on it: that clause in docs/limitations.md. The build goes on meanwhile, with the clause drafted and not written.
+      - **(A, recommended, as built after fix round 1)** The clause and the C892 clause as above, the same on every Python.
+      - (B) The first build: the second rule after the hosts word too. 12 of the 44 everyday commands are newly held (mssh stops at them).
+        - A held line holds back the grey suggestion for every text it starts with, mssh's own included (after `mssh web1 date -u`, typing `mssh w` draws nothing), and its hosts word is no longer learned.
+        - In exchange, such lines stop teaching wrong things (`journalctl -u slurmd -f` teaches `slurmd` as a user), and `mssh web1 -ia -P SECRET power status` stops teaching `SECRET` as a command word. That case is inside your approved `-ia` entry, U342.
+      - (C) As (A), but the first rule only on Python 3.7 and later. 3.6 keeps learning `hunter2` as a host from `mssh --passwd hunter2 node1 uptime`, as mssh on 3.6 itself takes it, and the closed entry stays open as a 3.6 clause.
+    - What waits on it: these clauses in docs/limitations.md, and 6.74's release. The clauses are drafted by the fix round, in the main session's notes.
     - Your words it touches: the release gate (2026-11-09), "releasing a new version gate is only if it does not make an existing issue worse".
 - **Calls to confirm from 6.73 (released 2026-12-17; written 2026-12-19 from the 6.73 row and the rounds' notes; no answer needed unless you would reverse one):**
   - (1) The brace rule was narrowed, by the main session's call and not chief's: a brace group is held only where a `-` starts a word the group makes. So `mssh {web-1,web-2} uptime` keeps 6.72's warning that the shell makes two words of it, and its host check.
