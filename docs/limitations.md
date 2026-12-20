@@ -571,12 +571,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (options and more in one word, `mssh '-u root -p hunter2' web1 uptime`; whitespace in front of a `-`, which holds back
   `mssh h mkdir ' -pv' /x` and `mssh h ls ' -la'` too, though mssh runs them; a hosts word holding a part that starts with `-`; its
   words are not read), or, since 6.74, one mssh stops at before its hosts word: at a dash word that its reading of that one word
-  stops at, in no option's value place (`mssh --passwd hunter2 node1 uptime`, `-al`, `-q=x`; not short options written together,
-  `-qj`; `-al` and `-q=x` stop mssh on every Python, `--passwd` on 3.7 and later: on Python 3.6 `--passwd hunter2 node1 uptime`
-  runs, as `node1 uptime --passwd` on the host `hunter2` with a warning, and is held all the same), or at an
+  stops at, in no option's value place and no redirection's target (`mssh --passwd hunter2 node1 uptime`, `-al`, `-q=x`; `-qj`, two
+  flags, is not one; `-al` and `-q=x` stop mssh on every Python, `--passwd` on 3.7 and later: on Python 3.6 `--passwd hunter2 node1
+  uptime` runs, as `node1 uptime --passwd` on the host `hunter2` with a warning, and is held all the same), or at an
   option of its own that needs a value and gets none, the last of short options written together too (`mssh -ia -P SECRET web1
-  uptime`, `mssh -u -q web1 uptime`, `mssh -qu -x hunter2 web1 uptime`; after its hosts word nothing of this is read, so `mssh web1
-  free -m`, where `-m` is mssh's own option and mssh stops, is drawn and learned as in 6.73), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's
+  uptime`, `mssh -u -q web1 uptime`, `mssh -qu -x hunter2 web1 uptime`; after its hosts word nothing of this is read: `mssh web1
+  free -m` is drawn and learned as in 6.73, though `-m` is mssh's own option there and mssh stops), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's
   sources for that line; TAB learns nothing from the mssh of a line that is refused by its shape, or since 6.74 stopped at as above
   (6.73 learned `hunter2` of `mssh --passwd hunter2 node1 uptime` as a host; another mssh of the same line is read on its
   own words), nor, since 6.73 (chief's decision C915, below), from one that gives a password, spelled as a password option or by a
@@ -1170,8 +1170,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (to 6.75)
 - What the operator sees: a line of the shell's history with short options written together before its hosts word
   (`mssh -qj web1 uptime`, `mssh -quroot web1 uptime`; not `mssh -qu root web1 uptime`, whose value is read as `-u`'s) teaches TAB
-  the cluster as part of a command word, the command `-qj uptime`, as 6.72 and 6.73 did, so TAB can offer `-qj` or `-qj uptime`
-  as a command after the hosts. No password is in it: a line that gives a password is held back and teaches nothing.
+  a command word that starts with the cluster, the command `-qj uptime` (`-quroot uptime` for the second), as 6.72 and 6.73 did, so
+  TAB can offer `-qj` or `-qj uptime` as a command after the hosts. No password is in it: a line that gives a password is held back
+  and teaches nothing.
 - Why: giving such a word the option role (6.74's first build did) changed what the hold and TAB's learning read from the line,
   and drew a regression against 6.73 in two review rounds: a quoted cluster before the hosts word was freed, then a cluster with a
   substitution in its attached value after the hosts word taught its password as a command (`mssh web1 -qu=$(echo root -p) hunter2

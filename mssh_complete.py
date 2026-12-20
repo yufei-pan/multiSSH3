@@ -505,7 +505,8 @@ def refused_line(words, roles, spec):
 	'''
 	Whether an mssh line of the shell's history is one mssh may have refused, by the shape of its words (their roles come from
 	assign_roles, the option table's; each word is judged by its shape alone, no option is looked up in it but for the password
-	options' names, the first part of a word of one option and its value, and a word that names an option in full: spec): a shape
+	options' names, the first part of a word of one option and its value, a word that names an option in full and, for short options
+	written together, mssh's reading of the word (read_option_word): spec): a shape
 	that takes most of what mssh stops at and some of what it runs (not every stop: a word with no whitespace, `-al`, `-q=x`, `ls -la`,
 	is not read here, but for the hosts word; before the hosts word _gives_password reads such a word).
 	Before the "--", options and more in one word (options_in_one_word; outside an option's value place also one option still
@@ -519,13 +520,14 @@ def refused_line(words, roles, spec):
 	word holding whitespace of no option of mssh's that comes before the hosts assign_roles names counts as one ('- -x', '-l my x':
 	mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
 	a "-" and more parts (' -u root -p hunter2', which mssh stops at there too). And (since 0.39), before the hosts word, an option
-	of mssh's that needs a value and gets none (the option named in full, or the last of short options written together: _wants_next_word):
+	of mssh's that needs a value and gets none (the option named in full, or the last of short options written together: _wants_next_word;
+	a password option, `-qp` too, owes none here: its next word is always its value, assign_roles):
 	the next word that is no redirection has no value's role in assign_roles, or the words end (`-ia -P SECRET`, `-u -q`, `-qu -x`,
 	`-u --`: mssh stops there on every Python; where the words end the line may be the first of several that the shell keeps as one
 	entry, `mssh -t 30 -u` with a backslash after it, which mssh runs as a whole, and it is held all the same). After the hosts word
 	nothing is owed here: `-m` and `-u` are mssh's own options there, and mssh stops at `mssh web1 free -m` and `mssh web1 date -u`, but
 	such a line is drawn and learned as in 0.38 (a remote command's flags are everyday words, and a hold there would blank the grey text
-	of every line that starts with one). Left out: the value of -ea and -ia (ssh's and
+	for every typed text such a line starts with). Left out: the value of -ea and -ia (ssh's and
 	ipmitool's words), a password option's value, which is never learned or drawn, the other words after the "--", and a redirection
 	and its target (ROLE_REDIRECTION), which the shell takes out. Such a line
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
@@ -3962,7 +3964,7 @@ def _gives_password(words, roles, spec):
 	a value of -ea or -ia that holds a "{" (`-ea -{q,p}
 	hunter2` is -ea -q -p hunter2: the words after the first are outside the value); and (since 0.39) before the hosts word, a dash
 	word in no value's role that mssh's own reading of that one word stops at (read_option_word gives 'unknown' or 'error': --passwd,
-	-al, -q=x; not -qj, short options written together), in whatever other role but a redirection's: `-al` and `-q=x` stop mssh on
+	-al, -q=x; -qj, two flags, is not one), in whatever other role but a redirection's: `-al` and `-q=x` stop mssh on
 	every Python, and `--passwd` and the other words no option of its names on 3.7 and later (`mssh --passwd hunter2 node1 uptime`),
 	the word after it no hosts word to learn; on 3.6 mssh runs that line as `node1 uptime --passwd` on the host `hunter2`, with a
 	warning, and it is held all the same. The target of a redirection is not read: the shell takes it out, bash gives mssh the word
@@ -3991,7 +3993,7 @@ def _gives_password(words, roles, spec):
 		elif text[:1] == '-':
 			if not hosts and role not in (ROLE_VALUE, ROLE_REDIRECTION) and text not in spec.by_string and read_option_word(text, spec)[0] in ('unknown', 'error'):
 				# before the hosts word, a dash word mssh's own reading of the word stops at (read_option_word, the same on every Python:
-				# --passwd, -al, -q=x; not -qj, short options written together): the word after it is no hosts word (`-al` and `-q=x`
+				# --passwd, -al, -q=x; -qj, two flags, is not one): the word after it is no hosts word (`-al` and `-q=x`
 				# stop mssh on every Python, `--passwd hunter2 node1` on 3.7 and later: 3.6 takes hunter2 for its hosts). A redirection's target
 				# is the shell's, and bash and zsh do not read `>!` alike: it is not read. A word naming an option in full,
 				# which that reading takes at once, is not read by a call (every key reads the 1,000 lines of the shell's history: on 3.6 the

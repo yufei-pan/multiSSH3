@@ -48,11 +48,11 @@ mssh 6.71).
   tests/test_complete_plain_words.py): UNCERTAIN, CUT_BEFORE_HOSTS, NOT_PLAIN_CHARACTERS and the `-p` rows of CUT_LINES hold what loses
   the check, UNGUARDED, PLAIN_CHARACTERS, SINGLE_QUOTED and the `-u` rows of CUT_LINES what keeps it.
 - A shell-history line mssh stops at before its hosts word (a dash word mssh's own reading of the one word stops at, read_option_word:
-  `--passwd`, `-al`, `-q=x`; not short options written together, `-qj`), or where an option of mssh's (named in full, or the last of
+  `--passwd`, `-al`, `-q=x`; `-qj`, two flags, is not one), or where an option of mssh's (named in full, or the last of
   short options written together), before the hosts word, needs a value and gets none (`-ia -P SECRET`, `-u -q`, `-qu -x`), is held and
   teaches TAB nothing (0.39, the design check dc674: STOPPED_HISTORY, each row held to mssh's own parser; FREE_OF_THE_STOP_RULES holds
-  the lines the two rules leave free, and FREE_AFTER_THE_HOSTS_WORD those mssh stops at after its hosts word, a remote command's flags:
-  `mssh web1 free -m`).
+  the lines the two rules leave free, FREE_AFTER_THE_HOSTS_WORD those mssh stops at after its hosts word, a remote command's flags:
+  `mssh web1 free -m`, and FREE_AT_A_REDIRECTION those where the word is a redirection's target, which the first rule reads none of).
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
