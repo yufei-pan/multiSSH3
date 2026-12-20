@@ -36,17 +36,22 @@ The two deferred (6.74) entries in docs/limitations.md; chief's order (2026-12-1
     - One regression against 6.73, found by a second opinion and verified on Python 3.14 and 3.6: row C freed a quoted cluster holding whitespace before the hosts word (`mssh '-quroot hunter2' web1 uptime`, which 6.73 holds). mssh runs that line with `root hunter2` as the user.
     - Rule (ii) after the hosts word newly holds everyday failed remote commands: 12 of 44 everyday lines, among them `mssh web1 free -m` and `date -u`. A held line holds back the grey text for every text it starts with, and its hosts word is no longer learned.
     - Test gaps, and wording.
-  - Fix round f674 since 18:54 PST:
+  - Fix round f674 (18:54 to about 20:55 PST, feat/674 292f374):
     - the regression fixed;
     - rule (ii) narrowed to before the hosts word, the main session's call: that is where all of the entry's lines stand, so the entry closes the same way;
-    - a cluster owing a value (`-qu -q hunter2`) held if small;
+    - a cluster owing a value (`-qu -q hunter2`) held;
     - tests and texts.
-  - QH is rewritten once the round's counts are in. The texts' clause for QH is drafted, not written, until chief answers.
+    - CI's command passed at first runs, no RERUN line: 3.14 10,600, 3.11 10,588, the 3.6 job 7,993; the shells' tests 7,437 and 7,105.
+  - Its re-review rr674 (21:03 to 22:20 PST): release once chief has answered QH and QS, with a test row and wording.
+    - One more regression against 6.73, found by one outside second opinion only, and verified: `mssh web1 -qu=$(echo root -p) hunter2 uptime`. bash gives mssh the password `hunter2`; 6.73 learns only `web1` from the line, and 6.74 learns `hunter2` as a command, which TAB offers.
+    - Its cause is row C again, so row C drew a regression in both reviews.
+  - Fix round f674b since 22:23 PST. It removes row C, the main session's call by the step-back rule: the part is not needed for the goal, and a one-condition patch would be one more rule read by letters. It also adds tests and texts.
+  - QH was rewritten after fix round 1 (below), and gets the re-review's two newly held lines that mssh runs after this round. The texts' clause for QH is drafted, not written, until chief answers.
   - Its entry: "TAB learns the word after a word mssh stops at as a host". From: 6.73's third re-review, a deferral, not asked.
 - **S. The hold reads the rarer spellings of a password option.** These are bash's `$"-p"` and `$'\u002dp'`, fish's `\x2dp`, `\055p` and `\u002dp`, an empty variable before a brace group, a variable or substitution printing the dash inside a brace alternative, and bash's `$'\x6dssh'` as mssh's name.
   - State: waits on question QS. Recommended: a known limitation, texts only. Each spelling is the same as 6.72, so no release waits on it.
   - Its entry: "The hold misses some rarer spellings of a password option". From: 6.73's seventh fix round, a deferral, not asked.
-- **C. A history line with short options written together before its hosts teaches TAB the cluster as a command word** (`mssh -qj web1 uptime` teaches `-qj uptime`). Found by dc674 as a side finding; the same in 6.72 and 6.73, and no password involved. State: built in b674 (e31e5a1, 3 changed lines in `assign_roles`: a word `read_option_word` reads as options gets the option role). It also changes typed lines: a cluster no longer joins the command word being completed. In the final review with H. From: the design check, the main session's call.
+- **C. A history line with short options written together before its hosts teaches TAB the cluster as a command word** (`mssh -qj web1 uptime` teaches `-qj uptime`). Found by dc674 as a side finding; the same in 6.72 and 6.73, and no password involved. State: built in b674 (e31e5a1, 3 changed lines in `assign_roles`: a word `read_option_word` reads as options gets the option role). It drew a regression against 6.73 in the final review (a quoted cluster) and in the re-review (a cluster holding a substitution), so fix round f674b removes it. The finding becomes a deferral to 6.75, with a design first: the hold's reading must not depend on the word's role. From: the design check, the main session's call.
 
 ### Autocomplete roadmap: parts after SP3 (docs/superpowers/specs/2026-10-11-mssh-autocomplete-sp1-design.md "Roadmap (decided)"; docs/superpowers/specs/2026-10-12-mssh-autocomplete-sp3-design.md "Out of scope")
 - **Remote probing: completing remote paths and commands from the remote host.** State: not started; no spec or plan (the SP3 spec calls it "a later sub-project"). Where: bound by SP3's principle 6, "Never reach a host with credentials" (no ssh session, no connection to any port; `ssh -G` only). The completion of a remote command's names from this machine's own completions (6.40 to 6.46) is not this part. From: the SP1 spec's "Roadmap (decided)".
