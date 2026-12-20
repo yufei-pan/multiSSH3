@@ -507,10 +507,13 @@ def refused_line(words, roles, spec):
 	that starts with "-", split as mssh splits hosts (hosts_word_holds_options: 'web1,-phunter2' too), also after the "--", where a
 	word holding whitespace of no option of mssh's that comes before the hosts assign_roles names counts as one ('- -x', '-l my x':
 	mssh takes it for the hosts); and, after the "--", a command word with whitespace in front of
-	a "-" and more parts (' -u root -p hunter2', which mssh stops at there too). And (since 0.39) an option of mssh's named in full
-	that needs a value and gets none: the next word that is no redirection has no value's role in assign_roles, or the words end
-	(`-ia -P SECRET`, `-u -q`, `mssh web1 free -m`), where mssh stops on every Python; a value is owed by a word alone, so short
-	options written together ('-qu -x') are not read here. Left out: the value of -ea and -ia (ssh's and
+	a "-" and more parts (' -u root -p hunter2', which mssh stops at there too). And (since 0.39), before the hosts word, an option
+	of mssh's named in full that needs a value and gets none: the next word that is no redirection has no value's role in assign_roles,
+	or the words end (`-ia -P SECRET`, `-u -q`, `-u --`: mssh stops there on every Python; where the words end the line may be the first
+	of several that the shell keeps as one entry, `mssh -t 30 -u` with a backslash after it, which mssh runs as a whole, and it is
+	held all the same); a value is owed by a word alone, so short options written together ('-qu -x') are not read here. After the
+	hosts word nothing is owed here (`mssh web1 free -m`, `date -u`: a remote command's flags, drawn and learned as in 0.38). Left
+	out: the value of -ea and -ia (ssh's and
 	ipmitool's words), a password option's value, which is never learned or drawn, the other words after the "--", and a redirection
 	and its target (ROLE_REDIRECTION), which the shell takes out. Such a line
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
@@ -528,7 +531,7 @@ def refused_line(words, roles, spec):
 		after = after or role == ROLE_SEPARATOR
 		hosts = hosts or role == ROLE_HOSTS
 		text = token.text
-		owed = role == ROLE_OPTION and option is not None and option.nargs in ('1', '+') and text in spec.by_string
+		owed = not hosts and role == ROLE_OPTION and option is not None and option.nargs in ('1', '+') and text in spec.by_string
 		if role == ROLE_HOSTS and hosts_word_holds_options(text):
 			# whitespace or not: mssh splits hosts at , ; | / & too ('web1,-phunter2')
 			return True
@@ -549,7 +552,7 @@ def refused_line(words, roles, spec):
 			# a command word after the "--" is mssh's to run, but one with whitespace in front of a "-" and more parts stops it (a
 			# one-part one, ' -pv', runs as typed there as before the "--")
 			return True
-	# (an option that needs a value ends the words: `mssh web1 free -m`)
+	# (an option before the hosts word that needs a value ends the words: `mssh -u`)
 	return owed
 
 # the warnings' texts for a word told by its shape alone (options_in_one_word, hosts_word_holds_options, dash_after_whitespace in
