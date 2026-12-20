@@ -450,7 +450,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   one whose first option has its value written in the word (`'-uroot -phunter2'`, `'-u=root -p hunter2'`: that value, as above); a
   word with whitespace in front of a `-` and more parts (`' -u root -p hunter2'`, `' - x'`), wherever it stands, after a `--` too;
   options quoted together as the first word after the `--` when no hosts came before it (`mssh -- '-u root -p hunter2' uptime`),
-  which is the hosts word and stops as one does; a hosts word holding a part of two characters or more that starts with `-`
+  which is the hosts word and stops as one does; a hosts word holding whitespace or one of `,` `;` `|` `/` `&` and a part of two characters or more that starts with `-`
   (`'web1 -p hunter2'`, `'web1,-p hunter2'`); and, before the `--`, a word holding whitespace that goes on after a password
   option's whole name with no `=` (`'--passwordhunter2 more'`). None of these stops the value of `-ea` or `-ia`, which is taken
   whole, with whitespace in front too (one part or more).
@@ -714,8 +714,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   entry above). The asynchronous mode, bash and fish are not affected.
 - Why: a longer wait is paid on every key typed. Measured for 6.75, in Docker with bytecode written, at 10,000 hosts, 20,000
   mssh-history lines and 1,000 shell-history lines sent, 6.74 and 6.75 taken in turns request by request (the median of 60
-  requests, 40 on Python 3.11, for `mssh node0` and `mssh -u admin `), on a quieter host than README's speed line, so its figures
-  are a little lower than that line's: on Python 3.6 with an everyday history the engine answers in 56 to 57 and
+  requests, 40 on Python 3.11, for `mssh node0` and `mssh -u admin `), on the quieter host whose run README's speed line ends with, so its figures
+  are a little lower than the busier-host run that line starts with: on Python 3.6 with an everyday history the engine answers in 56 to 57 and
   46 to 47 ms, as 6.74 does; with one where three lines in four hold a pipe or a substitution, one in four a redirection (`2>&1`),
   in 78 to 79 and 70 to 71 ms (6.74: 77 and 69 to 70), and for `mssh node0` one request in ten takes 80 to 82 ms or more. So on 3.6
   such a history is at the wait, and some keys miss it. On Python 3.11 the same histories take 44 and 35 ms, and 57 and 53 ms
@@ -1318,7 +1318,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: with the shell-history line `mssh -qj web1 uptime`, typing `mssh web1 -qj ` or `mssh web1 -qj up` offers
   and draws nothing, where 6.74 offered `uptime`; the same for the line `mssh -Mq node[1-4] uptime` and the typed `mssh node[1-4] -Mq `
   (6.74 offered `uptime`). Other shapes are better: `mssh web1 `, `mssh web1 -q ` and `mssh -qj web1 ` offer `uptime` since 6.75, where
-  6.74 offered `-qj`. The options of such a cluster are not learned, as in 6.74: `mssh -quroot web1 uptime` teaches no user, `mssh
+  6.74 offered `-qj`. The options of such a cluster are not learned, as in 6.74, but for a last letter that takes the next word as its value (`-qu root` teaches the user): `mssh -quroot web1 uptime` teaches no user, `mssh
   -qt5 web1 uptime` no timeout, and `mssh -Mq web1 uptime` the plain mode, where mssh runs `--ipmi`. No password is in it.
 - Why: since 6.75 a history line teaches no short options written together before its hosts word as the command's first word
   (mssh reads them as its own options). The typed text still reads such a word right after the hosts word as the command's first

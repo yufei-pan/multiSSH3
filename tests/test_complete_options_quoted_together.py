@@ -1006,7 +1006,8 @@ LEARNED = [
 	('mssh -qj web1', False, ['h:web1', 'm:plain', 't:web1']),
 	('mssh -qj -- web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh -qj -u root web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=root']),
-	# ... a cluster whose last letter takes the next word as its value is read as options with that value, before the hosts word and after it
+	# ... a cluster whose last letter takes the next word as its value is read as that last option with its value, before the hosts word and
+	# after it (its flags are not learned: no `--no_watch`)
 	('mssh -qu root web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=root']),
 	('mssh web1 -qu root uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=root']),
 	('mssh web1 -qj uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
@@ -2512,8 +2513,8 @@ BASH_GIVES_A_PASSWORD = [
 	# ... `--passwd hunter2` names no password option as one word, but after `>&` bash gives mssh `-passwd`, which mssh reads as `-p` with the
 	# value `asswd`: hunter2 is the hosts word then, and the password is `asswd`
 	('mssh >& --passwd hunter2 web1 uptime', ['-passwd', S, 'web1', 'uptime'], 'asswd'),
-	# ... the rest of the word may be quoted: bash closes the descriptor at the first `-` outside the quotes and gives mssh the rest of the
-	# word with its quotes taken off, so `>&-"-phunter2"` (the dash that stays comes from inside the quotes) and `>&--"phunter2"` (from a
+	# ... the rest of the word may be quoted: bash closes the descriptor at an unquoted `-` right after the `>&` (blanks between allowed;
+	# after a quoted one, `>&"-"--phunter2`, the word is a file's name) and gives mssh the rest of the word with its quotes taken off, so `>&-"-phunter2"` (the dash that stays comes from inside the quotes) and `>&--"phunter2"` (from a
 	# second dash outside them) both give `-phunter2`, where `>&-"phunter2"` gives `phunter2`, a hosts word; or the operator stand glued
 	# to it, as `<&` does
 	('mssh >&-"-phunter2" web1 uptime', ['-phunter2', 'web1', 'uptime'], S),
