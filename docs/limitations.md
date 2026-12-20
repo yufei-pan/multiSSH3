@@ -570,8 +570,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   refused by the shape of its words, password or not
   (options and more in one word, `mssh '-u root -p hunter2' web1 uptime`; whitespace in front of a `-`, which holds back
   `mssh h mkdir ' -pv' /x` and `mssh h ls ' -la'` too, though mssh runs them; a hosts word holding a part that starts with `-`; its
-  words are not read), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's sources for
-  that line; TAB learns nothing from the mssh of a line that is refused by its shape (another mssh of the same line is read on its
+  words are not read), or, since 6.74, one mssh stops at: before its hosts word, at a dash word its reading of that one word stops
+  at (`mssh --passwd hunter2 node1 uptime`, `-al`, `-q=x`; not short options written together, `-qj`), and before a `--`, at an
+  option of its own that needs a value and gets none (`mssh -ia -P SECRET web1 uptime`, `mssh -u -q web1 uptime`, `mssh web1 free
+  -m`), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's sources for
+  that line; TAB learns nothing from the mssh of a line that is refused by its shape, or since 6.74 stopped at as above (6.73 learned
+  `hunter2` of `mssh --passwd hunter2 node1 uptime` as a host; another mssh of the same line is read on its
   own words), nor, since 6.73 (chief's decision C915, below), from one that gives a password, spelled as a password option or by a
   word that may become one (where the shell changes the number of the words, as in `mssh -p $EMPTY hunter2 web1 uptime`, the
   engine reads the password as a host and a command, and a misread line such as `mssh -p$(echo) hunter2 web1 uptime` or `mssh -ea
@@ -615,7 +619,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   2026-12-17, option (A), with its own undo, in C896's entry below; and that an mssh that gives a password teaches TAB nothing,
   also since 6.73: chief's decision C915, 2026-12-17, option (A), part (3), in the same entry.
 - Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in its fix rounds; narrowed by 6.70 (design
-  check dc670) and 6.71 (design check dc671: a line mssh may refuse is held back by its shape; the synchronous mode's wait).
+  check dc670) and 6.71 (design check dc671: a line mssh may refuse is held back by its shape; the synchronous mode's wait);
+  narrowed by 6.74 (design check dc674: a line mssh stops at before its hosts word or for an option's missing value, the deferred
+  entry "TAB learns the word after a word mssh stops at as a host", closed).
 
 ### In zsh-autosuggestions' synchronous mode, an engine slower than 80 ms draws none of mssh's grey text
 - Kind: known limitation
@@ -1131,24 +1137,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-17, 6.73's design check dc673 (the step back after the final review and its re-review: the reading is needed for
   TAB and the warnings, and the password's safety need not hang on it) and dc673b (the step back after the fourth fix round: the
   reading removed, the typed guard one positive test of plain characters).
-
-### TAB learns the word after a word mssh stops at as a host
-- Kind: deferred (to 6.74)
-- What the operator sees: a line of the shell's history that mssh stops at before its hosts word, on Python 3.7 and later
-  (`mssh --passwd hunter2 node1 uptime`, a word that is no option of mssh's; `mssh -ia -P SECRET web1 uptime`), is not held back
-  from the shell's grey suggestion, and TAB learns its words as a line that runs: the word after the stop is read as the hosts
-  word, so `hunter2` is offered as a host (6.72 the same; on 3.6 `--passwd hunter2 node1 uptime` runs, and `hunter2` is its hosts
-  word). A dash word that names no option and is not plain (`--passwd~`, `--password{x}`, `--pass[`) is held and teaches TAB
-  nothing since 6.73's fifth fix round (the entry on ordinary lines held back). What is typed is no longer looked up, queued or
-  named since 6.73 (the guard on a word mssh stops at, in the entry above). The word is no password of mssh's own password
-  options (the README's promise is about those), but it may be one written as mssh refuses it.
-- Why: the stops are read by the warnings' reading of a line (`_command_diagnostics`, which needs the option table and the typed
-  line's words), and the history reader reads each line by shape alone (`refused_line`) and has no engine to ask. Asking it for
-  each mssh line of a history was not built or measured: every key sends the shell's history (1,000 lines in the speed
-  measurement), and the grey-text request is at 75 ms on Python 3.6 where zsh-autosuggestions' synchronous mode waits 80. It needs
-  the reading moved to a function both use.
-- Revisit when: 6.74, the version after this one (a deferral: no operator report is awaited).
-- Noted: 2026-12-17, 6.73's third re-review (a history twin of the stop guard), its second opinion (`--passwd~`, `--pass[`).
 
 ### The hold misses some rarer spellings of a password option
 - Kind: deferred (to 6.74)
