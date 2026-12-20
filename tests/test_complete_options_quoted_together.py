@@ -969,6 +969,12 @@ LEARNED = [
 		'p:uptime', 's:--passwordhunter2 more', 't:web1']),
 	('mssh web1 --passwordhunter2 uptime', False, ['c:--passwordhunter2 uptime', 'h:web1', 'm:plain', 'p:--passwordhunter2',
 		's:--passwordhunter2 uptime', 't:web1']),
+	# short options written together that give the next word no value are a command word, as in 6.73 (0.39's first build gave every cluster an
+	# option's role, and TAB learned the password of the second line as a command): `-qj uptime` is learned as the command, and a cluster
+	# holding a substitution after the hosts word leaves the command out of what is learned (docs/limitations.md, the deferred entry)
+	('mssh -qj web1 uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
+	('mssh web1 -qu=$(echo root -p) hunter2 uptime', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh -qu=', False, ['c:-qu=', 'm:plain', 'p:-qu=']),
 ]
 
 
@@ -2280,6 +2286,7 @@ STOPPED_HISTORY = [
 # word in an option's value place
 FREE_OF_THE_STOP_RULES = [('mssh -qj web1 uptime', 'web1'), ('mssh -qu root web1 uptime', 'web1'), ('mssh -quroot web1 uptime', 'web1'),
 	('mssh -qu=root web1 uptime', 'web1'), ('mssh -qt5 web1 uptime', 'web1'), ('mssh -Mq web1 uptime', 'web1'), ('mssh -qu=', None),
+	('mssh web1 uptime -qj', 'web1'), ('mssh web1 -xqj uptime', 'web1'),
 	('mssh -k -q hunter2 web1 uptime', S), ('mssh -qk -q hunter2 web1 uptime', S),
 	('mssh -ia -E -P hunter2 web1 uptime', S), ('mssh web1 -- ls --passwd hunter2', 'web1'), ('mssh -- web1 ls --passwd hunter2', 'web1'),
 	# ... and a word in an option's value place, which the first rule does not read (-ea takes ssh's -4 and -v, and `--passwd` too: the
@@ -2348,7 +2355,7 @@ def test_every_history_line_held_for_a_stop_is_one_the_real_mssh_stops_at(line, 
 	assert (_mssh_stops(argv) is not None) is (every_python or sys.version_info >= (3, 7)), (line, argv, _mssh_stops(argv))
 	# (the words are the line's last mssh's as bash gives them, the redirection `2>/dev/null` of the shell's own aside, which takes no
 	# word of mssh's)
-	assert [token.text for token in mc.lex(line.rpartition('; ')[2])[1:] if not token.text.startswith('2>')] == argv
+	assert [token.text for token in mc.lex(line.rpartition('; ')[2])[1:] if not mc._redirection(token.raw)] == argv
 
 
 @pytest.mark.parametrize('line, hosts', FREE_OF_THE_STOP_RULES, ids=[line for line, _ in FREE_OF_THE_STOP_RULES])
