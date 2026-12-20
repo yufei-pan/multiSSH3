@@ -492,13 +492,15 @@ def hosts_word_holds_options(text):
 
 def _wants_next_word(text, option, spec):
 	'''
-	Whether the word of an option of mssh's (assign_roles' ROLE_OPTION and its option: None for short options written together) leaves
-	its option, or the last of those written together, wanting the next word as its value: '-u', '-qu', not '-uroot' or '-qu=root'.
+	Whether the word of an option of mssh's (assign_roles' ROLE_OPTION and its option: None for short options written together, the last
+	of which wants the next word, or for the word being typed, assign_roles' current, which reads to nothing) leaves its option, or the
+	last of those written together, wanting the next word as its value: '-u', '-qu', not '-uroot', '-qu=root' or '-qk' (-k takes an
+	optional value).
 	'''
 	if option is not None:
 		return text in spec.by_string and option.nargs in ('1', '+')
-	last, attached, _ = read_option_word(text, spec)[1][-1]
-	return attached is None and last.nargs in ('1', '+')
+	readings = read_option_word(text, spec)[1]
+	return bool(readings) and readings[-1][1] is None and readings[-1][0].nargs in ('1', '+')
 
 def refused_line(words, roles, spec):
 	'''
@@ -550,9 +552,7 @@ def refused_line(words, roles, spec):
 		if not after and _glued_password_name(text, spec):
 			# mssh stops at it on every Python (since 6.72), wherever it stands before the "--": the text may be a password
 			return True
-		if role == ROLE_HOSTS or (not hosts and (role == ROLE_COMMAND or (role == ROLE_OPTION and option is None))):
-			# (short options written together, assign_roles' option with no OptionSpec, are read here as before 0.39, when they were a command
-			# word: '-quroot hunter2', -u's value 'root hunter2', is held before the hosts word)
+		if role == ROLE_HOSTS or (role == ROLE_COMMAND and not hosts):
 			if hosts_word_holds_options(text) or dash_after_whitespace(text):
 				return True
 		elif not after and (options_in_one_word(text, None if role == ROLE_VALUE else spec) or dash_after_whitespace(text)

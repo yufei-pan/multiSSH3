@@ -2352,6 +2352,25 @@ def test_a_line_mssh_stops_at_after_its_hosts_word_is_drawn_and_learned_with_its
 	assert [token.text for token in mc.lex(line)[1:len(argv) + 1]] == argv
 
 
+@pytest.mark.parametrize('text, owes', [('-u', True), ('--username', True), ('-t', True), ('--completion', True), ('-qu', True), ('-q', False),
+	('-k', False), ('-uroot', False), ('-t5', False), ('--timeout=5', False), ('-quroot', False), ('-qu=root', False), ('-qu=', False),
+	('-qt5', False), ('-qk', False), ('-qj', False)], ids=repr)
+def test_an_option_owes_the_next_word_as_mssh_s_reading_of_its_word_has_it(text, owes):
+	# the word of an option of mssh's as assign_roles reads it: the option (None for short options written together, whose last option's
+	# value is the next word where nothing is attached to it: `-qu`; not `-quroot`, `-qu=root`, `-qu=` or `-qk`, an optional value)
+	assert mc._wants_next_word(text, SPEC.lookup(text)[0], SPEC) is owes
+
+
+@pytest.mark.parametrize('typed', ['-', '--', '-zz'])
+def test_a_word_being_typed_that_reads_to_no_option_owes_no_value(typed):
+	# assign_roles gives the word being typed (current) the option role with no option, and read_option_word reads these to nothing: no
+	# caller gives refused_line such roles (a history line has no current word), and it answers all the same
+	tokens = mc.lex(typed)
+	roles = mc.assign_roles(tokens, SPEC, 0)
+	assert roles == [('option', None)]
+	assert mc.refused_line(tokens, roles, SPEC) is False
+
+
 # Short options written together in one quoted word that holds whitespace, before the hosts word (the fix round): assign_roles gives the word a
 # command's role, and the line is held for the whitespace in it (hosts_word_holds_options), as in 0.38. mssh runs `-quroot hunter2`
 # (-u's value is 'root hunter2': the password is shown) and stops at `-qt5 hunter2` (its value is no number): held either way, where the
