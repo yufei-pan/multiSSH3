@@ -36,13 +36,13 @@ The two deferred (6.74) entries in docs/limitations.md; chief's order (2026-12-1
     - One regression against 6.73, found by a second opinion and verified on Python 3.14 and 3.6: row C freed a quoted cluster holding whitespace before the hosts word (`mssh '-quroot hunter2' web1 uptime`, which 6.73 holds). mssh runs that line with `root hunter2` as the user.
     - Rule (ii) after the hosts word newly holds everyday failed remote commands: 12 of 44 everyday lines, among them `mssh web1 free -m` and `date -u`. A held line holds back the grey text for every text it starts with, and its hosts word is no longer learned.
     - Test gaps, and wording.
-  - Fix round f674 (18:54 to about 20:55 PST, feat/674 292f374):
+  - Fix round f674 (from 18:54 PST, done by 21:03 PST, feat/674 292f374):
     - the regression fixed;
     - rule (ii) narrowed to before the hosts word, the main session's call: that is where all of the entry's lines stand, so the entry closes the same way;
     - a cluster owing a value (`-qu -q hunter2`) held;
     - tests and texts.
     - CI's command passed at first runs, no RERUN line: 3.14 10,600, 3.11 10,588, the 3.6 job 7,993; the shells' tests 7,437 and 7,105.
-  - Its re-review rr674 (21:03 to 22:20 PST): release once chief has answered QH and QS, with a test row and wording.
+  - Its re-review rr674 (from 21:03 PST, in by 22:23 PST): release once chief has answered QH and QS, with a test row and wording.
     - One more regression against 6.73, found by one outside second opinion only, and verified: `mssh web1 -qu=$(echo root -p) hunter2 uptime`. bash gives mssh the password `hunter2`; 6.73 learns only `web1` from the line, and 6.74 learns `hunter2` as a command, which TAB offers.
     - Its cause is row C again, so row C drew a regression in both reviews.
   - Fix round f674b since 22:23 PST. It removes row C, the main session's call by the step-back rule: the part is not needed for the goal, and a one-condition patch would be one more rule read by letters. It also adds tests and texts.
