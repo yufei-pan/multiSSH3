@@ -49,10 +49,10 @@ mssh 6.71).
   the check, UNGUARDED, PLAIN_CHARACTERS, SINGLE_QUOTED and the `-u` rows of CUT_LINES what keeps it.
 - A shell-history line mssh stops at before its hosts word (a dash word mssh's own reading of the one word stops at, read_option_word:
   `--passwd`, `-al`, `-q=x`; not short options written together, `-qj`), or where an option of mssh's (named in full, or the last of
-  short options written together), before the hosts word, needs a value and gets none (`-ia -P SECRET`, `-u -q`, `-qu -x`), is held and teaches TAB nothing (0.39, the design check dc674:
-  STOPPED_HISTORY, each row held to mssh's own parser; FREE_OF_THE_STOP_RULES holds the lines the two rules leave free, and
-  FREE_AFTER_THE_HOSTS_WORD those mssh stops at after its hosts word, a remote command's flags: `mssh web1 free -m`). Short options
-  written together are mssh's options in assign_roles, no command word TAB learns (0.39: CLUSTER_LINES).
+  short options written together), before the hosts word, needs a value and gets none (`-ia -P SECRET`, `-u -q`, `-qu -x`), is held and
+  teaches TAB nothing (0.39, the design check dc674: STOPPED_HISTORY, each row held to mssh's own parser; FREE_OF_THE_STOP_RULES holds
+  the lines the two rules leave free, and FREE_AFTER_THE_HOSTS_WORD those mssh stops at after its hosts word, a remote command's flags:
+  `mssh web1 free -m`).
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
@@ -2264,14 +2264,21 @@ STOPPED_HISTORY = [
 	('mssh -qu -x hunter2 web1 uptime', ['-qu', '-x', S, 'web1', 'uptime'], True),
 	('mssh -qu -- web1 uptime', ['-qu', '--', 'web1', 'uptime'], True),
 	('mssh -qu', ['-qu'], True),
+	# ... a redirection of the shell's after the option wanting a value takes no part (mssh gets `-qu -x web1 uptime`: -x is no value; and
+	# `-u`, `-qu` alone), so the next word that is no redirection is read, or the words end
+	('mssh -qu 2>/dev/null -x web1 uptime', ['-qu', '-x', 'web1', 'uptime'], True),
+	('mssh -u 2>/dev/null', ['-u'], True),
+	('mssh -qu 2>/dev/null', ['-qu'], True),
 ]
-# ... and the lines the two rules leave free, each with the hosts word TAB learns: short options written together, which mssh reads as its
-# options (read_option_word: 'options'; spec.lookup names no option in them, and a rule that asked it would hold these); an optional value
-# given none (-k) and -ia's value taken (-E is no ipmitool option wanting a value of its own), lines mssh runs with hunter2 as its hosts;
-# the words after the "--", a remote command's; and a dash word in an option's value place
-CLUSTER_LINES = ['mssh -qj web1 uptime', 'mssh -qu root web1 uptime', 'mssh -quroot web1 uptime', 'mssh -qu=root web1 uptime', 'mssh -qt5 web1 uptime',
-	'mssh -Mq web1 uptime', 'mssh web1 uptime -qj', 'mssh web1 -xqj uptime']
-FREE_OF_THE_STOP_RULES = [(line, 'web1') for line in CLUSTER_LINES] + [('mssh -k -q hunter2 web1 uptime', S),
+# ... and the lines the two rules leave free, each with the hosts word TAB learns (None: no hosts word): short options written together,
+# which mssh reads as its options (read_option_word: 'options'; spec.lookup names no option in them, and a rule that asked it would hold
+# these), the last of them given its value in the same word (`-qu=`, which mssh runs with an empty user and learns as a command word as in
+# 0.38); an optional value given none (-k, alone or the last of short options written together) and -ia's value taken (-E is no ipmitool
+# option wanting a value of its own), lines mssh runs with hunter2 as its hosts; the words after the "--", a remote command's; and a dash
+# word in an option's value place
+FREE_OF_THE_STOP_RULES = [('mssh -qj web1 uptime', 'web1'), ('mssh -qu root web1 uptime', 'web1'), ('mssh -quroot web1 uptime', 'web1'),
+	('mssh -qu=root web1 uptime', 'web1'), ('mssh -qt5 web1 uptime', 'web1'), ('mssh -Mq web1 uptime', 'web1'), ('mssh -qu=', None),
+	('mssh -k -q hunter2 web1 uptime', S), ('mssh -qk -q hunter2 web1 uptime', S),
 	('mssh -ia -E -P hunter2 web1 uptime', S), ('mssh web1 -- ls --passwd hunter2', 'web1'), ('mssh -- web1 ls --passwd hunter2', 'web1'),
 	# ... and a word in an option's value place, which the first rule does not read (-ea takes ssh's -4 and -v, and `--passwd` too: the
 	# line runs on the host hunter2)
@@ -2321,14 +2328,15 @@ def test_every_history_line_held_for_a_stop_is_one_the_real_mssh_stops_at(line, 
 	# the rows are held to mssh's own parser (_mssh_stops, as for the words with whitespace above): it stops, before anything is echoed,
 	# recorded or run, on Python 3.7 and later; on 3.6 at every row but the unknown word's, which 3.6 runs with the next word as its hosts
 	assert (_mssh_stops(argv) is not None) is (every_python or sys.version_info >= (3, 7)), (line, argv, _mssh_stops(argv))
-	# (the words are the line's last mssh's as bash gives them, `>!` aside, which bash reads as a redirection to the file `!`)
-	assert [token.text for token in mc.lex(line.rpartition('; ')[2])[1:] if token.text != '>!'] == argv
+	# (the words are the line's last mssh's as bash gives them, `>!` aside, which bash reads as a redirection to the file `!`, and the
+	# redirection `2>/dev/null` of the shell's own, which takes no word of mssh's)
+	assert [token.text for token in mc.lex(line.rpartition('; ')[2])[1:] if token.text != '>!' and not token.text.startswith('2>')] == argv
 
 
 @pytest.mark.parametrize('line, hosts', FREE_OF_THE_STOP_RULES, ids=[line for line, _ in FREE_OF_THE_STOP_RULES])
 def test_a_line_the_stop_rules_leave_free_is_drawn_and_learned(line, hosts):
 	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
-	assert held is False and 'h:' + hosts in features, (features, held)
+	assert held is False and (hosts is None or 'h:' + hosts in features), (features, held)
 	assert [grey(line[:cut], [line]) for cut in range(len('mssh') + 1, len(line))] == [[]] * (len(line) - len('mssh') - 1)
 	# and each is a line the real mssh runs (its words are the line's: no quote or operator among them)
 	assert _mssh_stops([token.text for token in mc.lex(line)[1:]]) is None, line
@@ -2344,19 +2352,13 @@ def test_a_line_mssh_stops_at_after_its_hosts_word_is_drawn_and_learned_with_its
 	assert [token.text for token in mc.lex(line)[1:len(argv) + 1]] == argv
 
 
-@pytest.mark.parametrize('line', CLUSTER_LINES, ids=repr)
-def test_short_options_written_together_in_a_history_line_are_no_command_word(line):
-	# (0.39) mssh's options, as assign_roles reads them (read_option_word): TAB learns the command uptime, and no command holding the cluster.
-	# 0.38 gave a cluster with no value left for the next word a command's role, and learned `mssh -qj web1 uptime` as the command `-qj uptime`
-	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
-	assert held is False and 'c:uptime' in features and not [text for text in features if text[:2] in ('c:', 'p:', 's:') and '-' in text], features
-
-
-# Short options written together in one quoted word that holds whitespace, before the hosts word (the fix round): 0.38 gave the word a command's
-# role, and held the line for the whitespace in it (hosts_word_holds_options); the first build of 0.39 gave it an option's role with no
-# OptionSpec and drew it, and learned its hosts and command. mssh runs `-quroot hunter2` (-u's value is 'root hunter2': the password is
-# shown) and stops at `-qt5 hunter2` (its value is no number): held as in 0.38 either way, where the same word with no whitespace
-# (`-quroot`, CLUSTER_LINES) is free
+# Short options written together in one quoted word that holds whitespace, before the hosts word (the fix round): assign_roles gives the word a
+# command's role, and the line is held for the whitespace in it (hosts_word_holds_options), as in 0.38. mssh runs `-quroot hunter2`
+# (-u's value is 'root hunter2': the password is shown) and stops at `-qt5 hunter2` (its value is no number): held either way, where the
+# same word with no whitespace (`-quroot`, FREE_OF_THE_STOP_RULES) is free. A reading that gave the word an option's role with no OptionSpec
+# (the first build of 0.39 did, for every cluster) drew it and learned its hosts and command, and a substitution after the hosts word
+# freed more of them (the final review's and the re-review's finds): the word keeps the command's role, and TAB learns the cluster as
+# part of a command word, as in 0.38 (docs/limitations.md, the deferred entry on short options written together)
 QUOTED_CLUSTER_LINES = ["mssh '-quroot hunter2' web1 uptime", "mssh '-qt5 hunter2' web1 uptime", "mssh '-qu root' web1 uptime",
 	"mssh -t 5 '-quroot hunter2' web1 uptime"]
 
