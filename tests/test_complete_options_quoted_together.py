@@ -59,7 +59,8 @@ mssh 6.71).
   the second reading leaves drawn, HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING those it holds where no shell gives a password).
 - Short options written together before the hosts word (`mssh -qj web1 uptime`) are no word of the command TAB learns (0.40: LEARNED,
   TWIN_CLUSTERS); after the hosts word the engine still reads them as a command word, which mssh does not (`mssh web1 rpm -qa` runs
-  `rpm` with -q and -a set), so TAB loses an offer after `mssh web1 -qj ` (deferred to 6.76, docs/limitations.md; the pin: TYPED_AFTER_THE_HOSTS_WORD).
+  `rpm` with -q and -a set), so TAB loses an offer after `mssh web1 -qj ` (deferred to 6.76, docs/limitations.md; its pin, 0.39's answer as a strict expected failure:
+  TYPED_AFTER_THE_HOSTS_WORD).
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
@@ -997,13 +998,17 @@ LEARNED = [
 	('mssh -Mq web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh -M web1 uptime', False, ['c:uptime', 'h:web1', 'm:ipmi', 'o:--ipmi', 'p:uptime', 't:web1']),
 	('mssh "-qj" web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
-	# a bare negative number before the hosts word is held, with 0.39 and 6.73 alike (mssh's -11 makes argparse read every negative
-	# number as an option name: mssh stops at it on Python 3.7 and later, and on 3.6 runs `uptime -1`); the line teaches TAB nothing
+	# a bare negative number before the hosts word is held, as by 0.39 (0.38, in 6.73, learned `-1 uptime` as the command); mssh's -11
+	# makes argparse read every negative number as an option name: mssh stops at it on Python 3.7 and later, and on 3.6 runs
+	# `uptime -1`. The line teaches TAB nothing
 	('mssh -1 web1 uptime', True, []),
 	('mssh -1 web1 uptime; mssh web2 df', True, ['c:df', 'h:web2', 'm:plain', 'p:df', 't:web2']),
 	('mssh -qj web1', False, ['h:web1', 'm:plain', 't:web1']),
 	('mssh -qj -- web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh -qj -u root web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=root']),
+	# ... a cluster whose last letter takes the next word as its value is read as options with that value, before the hosts word and after it
+	('mssh -qu root web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=root']),
+	('mssh web1 -qu root uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=root']),
 	('mssh web1 -qj uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
 	('mssh web1 rpm -qa', False, ['c:rpm -qa', 'h:web1', 'm:plain', 'p:rpm', 's:rpm -qa', 't:web1']),
 	('mssh web1 -qu=$(echo root -p) hunter2 uptime', False, ['h:web1', 'm:plain', 't:web1']),
@@ -1058,20 +1063,25 @@ def test_after_short_options_written_together_before_the_hosts_word_tab_and_the_
 
 # Deferred to 6.76 (docs/limitations.md, "TAB loses an offer after short options typed right after the hosts word"): the typed text reads
 # short options written together right after the hosts word as the command's first word (parse_context, unchanged), and no history line
-# teaches a command that starts with one since 0.40 (_collect: before the hosts word a dash word is no word of the command), so TAB
-# offers and the grey text draws nothing after `mssh web1 -qj ` or `mssh web1 -qj up`, where 0.39 offered `uptime`. These rows pin that
-# answer: they are to change, with the typed side, in 6.76. Each row: the history line, and the typed texts
+# that has such a word before its hosts word teaches a command that starts with it since 0.40 (_collect: before the hosts word a dash
+# word is no word of the command; after the hosts word a history line still teaches it as a command word, as LEARNED's
+# `mssh web1 -qj uptime` shows), so TAB offers and the grey text draws nothing after `mssh web1 -qj ` or `mssh web1 -qj up`, where 0.39
+# offered `uptime`. These rows hold 0.39's answer as a strict expected failure, so 6.76's fix flips them: it removes the marker. Each
+# row: the history line, the typed text, what TAB offers and the grey text
 TYPED_AFTER_THE_HOSTS_WORD = [
-	('mssh -qj web1 uptime', ['mssh web1 -qj ', 'mssh web1 -qj up']),
-	('mssh -Mq node[1-4] df -h', ['mssh node[1-4] -Mq ', 'mssh node[1-4] -Mq d']),
+	('mssh -qj web1 uptime', 'mssh web1 -qj ', ['uptime'], ['G word\tuptime']),
+	('mssh -qj web1 uptime', 'mssh web1 -qj up', ['uptime'], ['G word\ttime']),
+	('mssh -Mq node[1-4] uptime', 'mssh node[1-4] -Mq ', ['uptime'], ['G word\tuptime']),
+	('mssh -Mq node[1-4] uptime', 'mssh node[1-4] -Mq up', ['uptime'], ['G word\ttime']),
 ]
 
 
-@pytest.mark.parametrize('line, typed_texts', TYPED_AFTER_THE_HOSTS_WORD, ids=[row[0] for row in TYPED_AFTER_THE_HOSTS_WORD])
-def test_tab_and_the_grey_text_offer_nothing_after_short_options_typed_right_after_the_hosts_word(line, typed_texts):
-	for typed in typed_texts:
-		assert tab_values(typed, [line] * 3) == [], typed
-		assert grey(typed, [line] * 3) == [], typed
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='TAB loses an offer after short options typed right after the hosts word '
+	'(docs/limitations.md, deferred to 6.76)')
+@pytest.mark.parametrize('line, typed, offered, drawn', TYPED_AFTER_THE_HOSTS_WORD, ids=[row[1] for row in TYPED_AFTER_THE_HOSTS_WORD])
+def test_tab_and_the_grey_text_offer_the_command_after_short_options_typed_right_after_the_hosts_word(line, typed, offered, drawn):
+	assert tab_values(typed, [line] * 3) == offered
+	assert grey(typed, [line] * 3) == drawn
 
 
 def test_the_hold_takes_each_line_as_the_request_s_learning_read_it():
@@ -2502,8 +2512,10 @@ BASH_GIVES_A_PASSWORD = [
 	# ... `--passwd hunter2` names no password option as one word, but after `>&` bash gives mssh `-passwd`, which mssh reads as `-p` with the
 	# value `asswd`: hunter2 is the hosts word then, and the password is `asswd`
 	('mssh >& --passwd hunter2 web1 uptime', ['-passwd', S, 'web1', 'uptime'], 'asswd'),
-	# ... the rest of the word may be quoted (bash joins it to the `-` that closed the descriptor: the quotes take no part), or the operator
-	# stand glued to it, as `<&` does
+	# ... the rest of the word may be quoted: bash closes the descriptor at the first `-` outside the quotes and gives mssh the rest of the
+	# word with its quotes taken off, so `>&-"-phunter2"` (the dash that stays comes from inside the quotes) and `>&--"phunter2"` (from a
+	# second dash outside them) both give `-phunter2`, where `>&-"phunter2"` gives `phunter2`, a hosts word; or the operator stand glued
+	# to it, as `<&` does
 	('mssh >&-"-phunter2" web1 uptime', ['-phunter2', 'web1', 'uptime'], S),
 	('mssh >&--"phunter2" web1 uptime', ['-phunter2', 'web1', 'uptime'], S),
 	('mssh <&--phunter2 web1 uptime', ['-phunter2', 'web1', 'uptime'], S),
