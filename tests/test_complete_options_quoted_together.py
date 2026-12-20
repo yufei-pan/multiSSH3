@@ -57,6 +57,8 @@ mssh 6.71).
   `mssh >! -ea -- -p hunter2 web1 uptime`) is held and teaches TAB nothing: the hold reads it a second time with its words as bash gives
   them (0.40, the design check dc675: BASH_GIVES_A_PASSWORD, each row held to mssh's own parser; DRAWN_IN_BOTH_READINGS holds the lines
   the second reading leaves drawn, HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING those it holds where no shell gives a password).
+- Short options written together before the hosts word (`mssh -qj web1 uptime`) are no word of the command TAB learns (0.40: LEARNED,
+  TWIN_CLUSTERS); after the hosts word they are a command word, as a remote command's flags are.
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
@@ -973,18 +975,66 @@ LEARNED = [
 		'p:uptime', 's:--passwordhunter2 more', 't:web1']),
 	('mssh web1 --passwordhunter2 uptime', False, ['c:--passwordhunter2 uptime', 'h:web1', 'm:plain', 'p:--passwordhunter2',
 		's:--passwordhunter2 uptime', 't:web1']),
-	# short options written together that give the next word no value are a command word, as in 6.73 (0.39's first build gave every cluster an
-	# option's role, and TAB learned the password of the second line as a command): `-qj uptime` is learned as the command, and a cluster
-	# holding a substitution after the hosts word leaves the command out of what is learned (docs/limitations.md, the deferred entry)
-	('mssh -qj web1 uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
+	# short options written together that give the next word no value keep a command word's role, as in 6.73 (0.39's first build gave every
+	# cluster an option's role, and TAB learned the password of a line as a command: `mssh web1 -qu=$(echo root -p) hunter2 uptime`), but
+	# before the hosts word such a word is no word of the command TAB learns (0.40, _collect): `mssh -qj web1 uptime` teaches the command
+	# `uptime`, where 0.39 taught `-qj uptime` (and `-qu=` alone, `-qu=`), so TAB offered `-qj` after `mssh web1 `. After the hosts word it is a
+	# command word, as a remote command's own flags are (`rpm -qa`). A cluster holding a substitution leaves the command out of what is
+	# learned, before or after the hosts word
+	('mssh -qj web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -qu=', False, ['m:plain']),
+	('mssh -quroot web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -qu=root web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -qt5 web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -Mq web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh "-qj" web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -qj web1', False, ['h:web1', 'm:plain', 't:web1']),
+	('mssh -qj -- web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -qj -u root web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=root']),
+	('mssh web1 -qj uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
+	('mssh web1 rpm -qa', False, ['c:rpm -qa', 'h:web1', 'm:plain', 'p:rpm', 's:rpm -qa', 't:web1']),
 	('mssh web1 -qu=$(echo root -p) hunter2 uptime', False, ['h:web1', 'm:plain', 't:web1']),
-	('mssh -qu=', False, ['c:-qu=', 'm:plain', 'p:-qu=']),
+	# ... before the hosts word too (the hosts word is the word after the substitution's, as the engine reads the line: 0.39 learned the
+	# same, hunter2 as a host, docs/limitations.md on a substitution's output)
+	('mssh -qu=$(echo root -p) hunter2 web1 uptime', False, ['h:hunter2', 'm:plain', 't:hunter2']),
+	# ... and a cluster in front of a substitution that prints an option teaches what the line teaches without it (0.39: the command
+	# `-qj hunter2 web1 uptime`; the same docs/limitations.md entry)
+	('mssh -qj $(echo -p) hunter2 web1 uptime', False, ['c:hunter2 web1 uptime', 'm:plain', 'p:hunter2', 's:hunter2 web1']),
+	('mssh $(echo -p) hunter2 web1 uptime', False, ['c:hunter2 web1 uptime', 'm:plain', 'p:hunter2', 's:hunter2 web1']),
 ]
 
 
 @pytest.mark.parametrize('line, held, features', LEARNED, ids=[line for line, _, _ in LEARNED])
 def test_tab_learns_an_mssh_s_words_up_to_the_shell_s_operator_each_as_the_line_has_it(line, held, features):
 	assert mc.read_history_line(line, mc.lex(line), SPEC) == (features, held)
+
+
+# (0.40) short options written together in front of an mssh's words, which give the next word no value, change nothing of what the line
+# teaches TAB or whether it is held: no option of theirs is read (assign_roles leaves them a command word's role), and they are no word of
+# the command TAB learns. The twins: each line of this file's lists that starts with `mssh `, with a cluster put in front of its words
+TWIN_CLUSTERS = ['-qj', '-Mq', '-qt5', '-quroot', '-qu=root', '"-qj"']
+
+
+def test_short_options_written_together_in_front_of_an_mssh_s_words_change_nothing_it_teaches_or_holds():
+	lines = ([line for line, _, _ in LEARNED] + ORDINARY_HELD + UNHELD + EXPANSION_HELD + QUOTED_CLUSTER_LINES + SHELL_HISTORY
+		+ SHELL_HISTORY_MORE + [line for _, history, _ in GREY for line in history] + [row[0] for row in STOPPED_HISTORY]
+		+ [row[0] for row in FREE_OF_THE_STOP_RULES] + [row[0] for row in FREE_AFTER_THE_HOSTS_WORD] + [row[0] for row in FREE_AT_A_REDIRECTION]
+		+ [row[0] for row in BASH_GIVES_A_PASSWORD] + [row[0] for row in DRAWN_IN_BOTH_READINGS]
+		+ [row[0] for row in HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING])
+	lines = [line for line in lines if line.startswith('mssh ')]
+	assert len(lines) > 300
+	for cluster in TWIN_CLUSTERS:
+		for line in lines:
+			twin = 'mssh ' + cluster + line[len('mssh'):]
+			assert mc.read_history_line(twin, mc.lex(twin), SPEC) == mc.read_history_line(line, mc.lex(line), SPEC), twin
+
+
+def test_after_short_options_written_together_before_the_hosts_word_tab_and_the_grey_text_offer_the_command():
+	# 0.39 offered `-qj` after `mssh web1 `, and the grey text drew `-qj uptime` there and `web1 "-qj uptime"` after `mssh `
+	history = ['mssh -qj web1 uptime'] * 3
+	assert tab_values('mssh web1 ', history) == ['uptime']
+	assert grey('mssh web1 ', history) == ['G word\tuptime']
+	assert grey('mssh ', history) == ['G line\tweb1 "uptime"']
 
 
 def test_the_hold_takes_each_line_as_the_request_s_learning_read_it():
@@ -2284,8 +2334,8 @@ STOPPED_HISTORY = [
 ]
 # ... and the lines the two rules leave free, each with the hosts word TAB learns (None: no hosts word): short options written together,
 # which mssh reads as its options (read_option_word: 'options'; spec.lookup names no option in them, and a rule that asked it would hold
-# these), the last of them given its value in the same word (`-qu=`, which mssh runs with an empty user and learns as a command word as in
-# 0.38); an optional value given none (-k, alone or the last of short options written together) and -ia's value taken (-E is no ipmitool
+# these), the last of them given its value in the same word (`-qu=`, which mssh runs with an empty user, and which 0.38 and 0.39 learned
+# as a command word, 0.40 as none: LEARNED); an optional value given none (-k, alone or the last of short options written together) and -ia's value taken (-E is no ipmitool
 # option wanting a value of its own), lines mssh runs with hunter2 as its hosts; the words after the "--", a remote command's; and a dash
 # word in an option's value place
 FREE_OF_THE_STOP_RULES = [('mssh -qj web1 uptime', 'web1'), ('mssh -qu root web1 uptime', 'web1'), ('mssh -quroot web1 uptime', 'web1'),
@@ -2535,8 +2585,8 @@ def test_an_option_owes_the_next_word_as_mssh_s_reading_of_its_word_has_it(text,
 # (-u's value is 'root hunter2': the password is shown) and stops at `-qt5 hunter2` (its value is no number): held either way, where the
 # same word with no whitespace (`-quroot`, FREE_OF_THE_STOP_RULES) is free. A reading that gave the word an option's role with no OptionSpec
 # (the first build of 0.39 did, for every cluster) drew it and learned its hosts and command, and a substitution after the hosts word
-# freed more of them (the final review's and the re-review's finds): the word keeps the command's role, and TAB learns the cluster as
-# part of a command word, as in 0.38 (docs/limitations.md, the deferred entry on short options written together)
+# freed more of them (the final review's and the re-review's finds): the word keeps the command's role (since 0.40 a cluster before the
+# hosts word is no word of the command TAB learns: _collect, LEARNED)
 QUOTED_CLUSTER_LINES = ["mssh '-quroot hunter2' web1 uptime", "mssh '-qt5 hunter2' web1 uptime", "mssh '-qu root' web1 uptime",
 	"mssh -t 5 '-quroot hunter2' web1 uptime"]
 

@@ -918,13 +918,17 @@ def _collect(words, roles, skip=()):
 	The options (with values), hosts and command words of a line, leaving out the words in skip. Nothing is taken from a word holding
 	a substitution (_Substituted, from a shell-history line): what the shell puts there is not known, so neither the word's own text
 	nor the hold's stand-in "$" is learned. A hosts word or an option's value holding one is left out (the option is kept, with no
-	value), and so is the whole command of a line with one among its command words.
+	value), and so is the whole command of a line with one among its command words. A command word before the hosts word (short
+	options written together, `-qj`, which mssh reads as its options and assign_roles leaves a command's role) is no word of the remote
+	command (since 0.40: `mssh -qj web1 uptime` gives the command `uptime`, where 0.39 gave `-qj uptime`).
 	'''
 	options = []
 	hosts = ''
 	commands = []
 	unknown = False      # whether a command word holds a substitution
+	placed = False       # whether the hosts word came
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
+		placed = placed or role == ROLE_HOSTS
 		if index in skip:
 			continue
 		substituted = type(token) is _Substituted
@@ -939,7 +943,11 @@ def _collect(words, roles, skip=()):
 		elif role == ROLE_HOSTS:
 			hosts = text
 		elif role == ROLE_COMMAND:
-			commands.append((text, token.quoted))
+			# a dash word before the hosts word is no word of the remote command (short options written together, -qj, which
+			# mssh reads as its options): none of the command's words is taken from it, and one holding a substitution still
+			# leaves the command out, as before
+			if placed:
+				commands.append((text, token.quoted))
 			unknown = unknown or substituted
 	return [(option, value) for option, value in options], hosts, [] if unknown else commands
 
