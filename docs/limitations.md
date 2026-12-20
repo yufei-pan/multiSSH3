@@ -1013,7 +1013,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   line, as ble.sh keeps an entry typed), is held back from the shell's grey suggestion: a password option that ends the words
   gives a password (6.72 held `mssh -p \`, not `mssh -p` with no backslash, the first fix round's build held neither, and the
   second's and this one hold both: since 6.73, chief's decision C909, in the entry above on ordinary lines held back). zsh 5.9's `fc -ln` lists the
-  break as a backslash and an `n`, bash 5.2 as a real line break (with a tab before an entry's
+  break as a backslash and an `n`, bash 5.2 with ble.sh as a real line break (with a tab before an entry's
   first line only). 6.69, 6.71 and 6.72 the same (27 of 27 such entries of the design check's corpus).
   Since 6.74 (chief's decision C938), an entry broken after an option of mssh's that needs a value, as ble.sh and fish keep an
   entry typed, is held on its first line, and TAB learns nothing from it, though mssh runs the whole entry: `mssh -t 30 -u \`, then
@@ -1257,13 +1257,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   uptime`). bash and fish also give mssh the word after `>!` (a `>` to the file `!` there), and where that word is `-ea` or `-ia`, a
   `--` after it is their value, so the password option after the `--` is mssh's: `mssh >! -ea -- -p hunter2 web1 uptime` runs with the
   password `hunter2`, while the engine reads `-ea` as the target, as zsh does, and the `--` as the end of mssh's options, so that line
-  is not held either (`-ia`, `2>!`, `&>!` and `>>!` the same, and after the hosts word). TAB learns no password from these lines. 6.73
-  does the same.
+  is not held either (`-ia`, `2>!`, `>>!`, `&>!`, `&>>!` and bash's `>&!` the same, and after the hosts word). TAB learns no
+  password from these lines. 6.73 does the same.
 - Why: found by 6.74's last two re-reads; not worse than 6.73. The plan: in `_gives_password`, read the rest of a lone `>&` or `<&`'s
   dash target, or of a glued `>&-...` word, after its first `-`, as a word of mssh's for the password spelling, before or after the hosts
-  word; and, after `>!`, read the word as bash and fish give it as well, so that a `--` after `-ea` or `-ia` there is their value.
+  word; and, after `>!` and its like (`>>!`, `&>!`, `&>>!`, bash's `>&!`), read the word as bash and fish give it as well, so that a
+  `--` after `-ea` or `-ia` there is their value.
 - Revisit when: 6.75, the version after this one (a deferral: no operator report is awaited).
-- Noted: 2026-12-20, 6.74's re-review of its third fix round (rr674c); the `>!` before `-ea --` case, 6.74's last re-read (fin674).
+- Noted: 2026-12-20, 6.74's re-review of its third fix round (rr674c); the `>!` before `-ea --` case, 6.74's last re-read (fin674);
+  `&>>!` and bash's `>&!`, the re-read of its text fixes (fin674b).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation

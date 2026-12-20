@@ -472,8 +472,8 @@ GREY = [
 	('mssh -p - w', ['mssh -p - web1 uptime', 'mssh --password=- web2 date'], []),
 	# nothing past the text typed, or text after the cursor: no grey text is drawn there
 	('mssh -p hunter2 web1 uptime', ['mssh -p hunter2 web1 uptime'], []),
-	# a password glued to --password with no "=" is a word the shape cannot tell (docs/limitations.md, "A password glued to
-	# --password or --ipmi_password with no = is run, shown and recorded on Python 3.6"): not held
+	# a password glued to --password with no "=" is a word the shape cannot tell (docs/limitations.md, "A password glued to an
+	# option's name with no `=` or space is named in mssh's error, and run, shown and recorded on Python 3.6"): not held
 	('mssh web1 ', ['mssh web1 --password' + S + ' uptime'], []),
 ]
 

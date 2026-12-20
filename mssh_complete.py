@@ -533,7 +533,8 @@ def refused_line(words, roles, spec):
 	for every typed text such a line starts with). Left out: the value of -ea and -ia (ssh's and
 	ipmitool's words), a password option's value, which is never learned or drawn, the other words after the "--", and a redirection
 	and its target (ROLE_REDIRECTION), which the shell takes out (a password option spelled in a target's place is _gives_password's;
-	what bash gives mssh after `>!`, `[n]>&` and `[n]<&` is drawn, deferred to 6.75: _gives_password). A line refused here
+	a password that bash gives mssh through a target, after `[n]>&`, `[n]<&` or `>!`, is drawn, deferred to 6.75: _gives_password). A
+	line refused here
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
 	read.
 	'''
@@ -2965,8 +2966,8 @@ def _operator_end(raw, at):
 	&>! &>| &>>! &>>|. They are
 	read so in every shell: in bash `>!x` is `>` and the file `!x` (and bash refuses `>&|`), so the word after one may be a word mssh
 	gets, which this reading takes for the redirection's target. What the engine reads there costs TAB a slot or a warning; a
-	password depends on it only after bash's `[n]>&` and `[n]<&` (the rest of a dash word) and after `>!` (an -ea or -ia that takes a
-	following "--" as its value): _gives_password.
+	password depends on it only after bash's `[n]>&` and `[n]<&` (the rest of a dash word) and after `>!` and its like, bash's `>&!`
+	too (an -ea or -ia that takes a following "--" as its value): _gives_password.
 	'''
 	end = at + 1 + (raw[at] == '&')
 	if raw[end - 1] == '<':
@@ -4011,7 +4012,7 @@ def _gives_password(words, roles, spec):
 				# docs/limitations.md).
 				# A word naming an option in full, which that reading takes at once, is not read by a call (every key reads the 1,000
 				# lines of the shell's history: on 3.6 the
-				# call cost about 0.4 ms of them where every other line runs mssh, in b674's measure)
+				# call cost about 0.4 ms of them where every other line runs mssh, in the first 6.74 build's measure)
 				answer |= _MAY_GIVE
 			# options quoted together ('-u root -p') are read part by part, each as a word of its own, the first as the whole word
 			parts = text.split() if options_in_one_word(text) else [text]
