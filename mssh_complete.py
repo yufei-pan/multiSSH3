@@ -562,7 +562,8 @@ def refused_line(words, roles, spec):
 			# a command word after the "--" is mssh's to run, but one with whitespace in front of a "-" and more parts stops it (a
 			# one-part one, ' -pv', runs as typed there as before the "--")
 			return True
-	# (an option before the hosts word that needs a value ends the words: `mssh -u`)
+	# (an option before the hosts word that needs a value ends the words: `mssh -u`, where mssh stops, or the first of several lines of
+	# one entry of the shell's history, which mssh runs as a whole: held as well)
 	return owed
 
 # the warnings' texts for a word told by its shape alone (options_in_one_word, hosts_word_holds_options, dash_after_whitespace in
@@ -579,9 +580,10 @@ def read_option_word(text, spec):
 	("-uroot", "-qu=root") or followed by more short flags ("-aux" is -a -u x); mssh takes no
 	abbreviations, and stops at a word that also starts a longer name ("-pr": -p r, or -pre). A word
 	holding a space that names no option is a positional ('-l y'), unless it starts with a name of
-	mssh's password options ('--pass hunter2': ParserSpec._password_spelling), where mssh stops. Nothing inside a word
-	holding whitespace is read past its first option: a word of mssh's options and more in one word is told by its shape
-	alone (options_in_one_word), and a word with whitespace in front is a positional here.
+	mssh's password options ('--pass hunter2': ParserSpec._password_spelling), where mssh stops. A word holding whitespace is read as
+	options up to the first one that takes a value, which takes the rest of the word ('-quroot hunter2' is -q, then -u with the value
+	'root hunter2'): a word of mssh's options and more in one word is told by its shape alone (options_in_one_word), and a word with
+	whitespace in front is a positional here.
 
 	Returns:
 		tuple: (verdict, readings). verdict: 'positional'; 'options' (readings: (OptionSpec, the value
@@ -697,8 +699,8 @@ def assign_roles(words, spec, current=None):
 	role and the words around them keep theirs (`mssh -p 2>/dev/null hunter2 web1 uptime`: hunter2 is the password).
 
 	Short options written together ('-qj', '-quroot', '-qu root') are mssh's options as its reading of the word has them
-	(read_option_word), ROLE_OPTION with no OptionSpec; a dash word that reading stops at is a command word, as argparse gives an
-	unknown option to the commands.
+	(read_option_word), ROLE_OPTION with no OptionSpec; a dash word that reading stops at is a command word, as Python 3.6's argparse
+	gives an unknown option to the commands (mssh stops at it on 3.7 and later).
 
 	Returns:
 		list: (role, OptionSpec or None) per word
@@ -3914,11 +3916,12 @@ def read_history_line(line, tokens, spec):
 	'''
 	One line of the shell's history (lex(line) is tokens), read once for both its readers: (the features TAB and the grey text learn
 	from it, whether the grey text holds it back). Each mssh of the line is judged on its own words (mssh_runs): the line is held
-	back where one of them may have been refused by mssh (refused_line, by its words' shape alone, and an option of mssh's that needs
-	a value and gets none: it teaches nothing) or gives a
+	back where one of them may have been refused by mssh (refused_line, by its words' shape alone, and an option of mssh's before
+	the hosts word that needs a value and gets none: it teaches nothing) or gives a
 	password (_gives_password: a word that spells a password option, or that may be one, _MAY_GIVE, which is told by spelling alone: a dash
 	word naming no option that is not plain, a word starting with "{" and holding a "-", an -ea or -ia value holding a "{"; and, before
-	the hosts word, a dash word mssh's reading of the word stops at, after which the engine's hosts word is none of mssh's). A run that
+	the hosts word, a dash word mssh's reading of the word stops at: mssh stops there on Python 3.7 and later, and the word after it
+	is no hosts word to learn, on 3.6 as well, where mssh takes it for its hosts). A run that
 	gives a password teaches nothing: the engine may read the password as a host or a command where the shell changes the number of the
 	words (`-p $EMPTY hunter2`, `-p {a,b} hunter2`), so no word of the run is learned. TAB learns the
 	words of each other mssh up to the first one holding an operator the shell reads itself, or one of a line read a second way
@@ -3964,8 +3967,10 @@ def _gives_password(words, roles, spec):
 	a value of -ea or -ia that holds a "{" (`-ea -{q,p}
 	hunter2` is -ea -q -p hunter2: the words after the first are outside the value); and (since 0.39) before the hosts word, a dash
 	word in no value's role that mssh's own reading of that one word stops at (read_option_word gives 'unknown' or 'error': --passwd,
-	-al, -q=x; not -qj, short options written together), in whatever other role, a redirection's target included: the word after it is
-	no hosts word to mssh on Python 3.7 and later (`mssh --passwd hunter2 node1 uptime`), and the hosts word on 3.6.
+	-al, -q=x; not -qj, short options written together), in whatever other role (the target of a redirection included: bash gives mssh
+	the word after `>!` and zsh does not, and the hold does not tell the two apart): mssh stops at it on Python 3.7 and later
+	(`mssh --passwd hunter2 node1 uptime`), and the word after it is no hosts word to learn; on 3.6 mssh runs the line, with that
+	word as its hosts.
 	Before the "--", which ends the options, and outside the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222), the roles
 	give only the value of a password option, read as assign_roles reads it, but for a lone operator (the word after one is read as
 	typed). Nothing else hangs on which words the engine takes for the shell's redirections, which bash and zsh do not read alike
