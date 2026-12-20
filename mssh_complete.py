@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.39'
+version = '0.40'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -533,7 +533,8 @@ def refused_line(words, roles, spec):
 	for every typed text such a line starts with). Left out: the value of -ea and -ia (ssh's and
 	ipmitool's words), a password option's value, which is never learned or drawn, the other words after the "--", and a redirection
 	and its target (ROLE_REDIRECTION), which the shell takes out (a password option spelled in a target's place is _gives_password's;
-	a password that bash gives mssh through a target, after `[n]>&`, `[n]<&` or `>!`, is drawn, deferred to 6.75: _gives_password). A
+	a password that bash gives mssh through a target, after `[n]>&`, `[n]<&` or `>!`, is read_history_line's second reading's,
+	_bash_words, which this function does not read). A
 	line refused here
 	teaches TAB nothing and holds the grey text back: the shell keeps a line mssh never ran or recorded, and what it gives is not
 	read.
@@ -917,13 +918,17 @@ def _collect(words, roles, skip=()):
 	The options (with values), hosts and command words of a line, leaving out the words in skip. Nothing is taken from a word holding
 	a substitution (_Substituted, from a shell-history line): what the shell puts there is not known, so neither the word's own text
 	nor the hold's stand-in "$" is learned. A hosts word or an option's value holding one is left out (the option is kept, with no
-	value), and so is the whole command of a line with one among its command words.
+	value), and so is the whole command of a line with one among its command words. A command word before the hosts word (short
+	options written together, `-qj`, which mssh reads as its options and assign_roles leaves a command's role) is no word of the remote
+	command (since 0.40: `mssh -qj web1 uptime` gives the command `uptime`, where 0.39 gave `-qj uptime`).
 	'''
 	options = []
 	hosts = ''
 	commands = []
 	unknown = False      # whether a command word holds a substitution
+	placed = False       # whether the hosts word came
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
+		placed = placed or role == ROLE_HOSTS
 		if index in skip:
 			continue
 		substituted = type(token) is _Substituted
@@ -938,7 +943,11 @@ def _collect(words, roles, skip=()):
 		elif role == ROLE_HOSTS:
 			hosts = text
 		elif role == ROLE_COMMAND:
-			commands.append((text, token.quoted))
+			# a dash word before the hosts word is no word of the remote command (short options written together, -qj, which
+			# mssh reads as its options): none of the command's words is taken from it, and one holding a substitution still
+			# leaves the command out, as before
+			if placed:
+				commands.append((text, token.quoted))
 			unknown = unknown or substituted
 	return [(option, value) for option, value in options], hosts, [] if unknown else commands
 
@@ -2967,7 +2976,8 @@ def _operator_end(raw, at):
 	read so in every shell: in bash `>!x` is `>` and the file `!x` (and bash refuses `>&|`), so the word after one may be a word mssh
 	gets, which this reading takes for the redirection's target. What the engine reads there costs TAB a slot or a warning; a
 	password depends on it only after bash's `[n]>&` and `[n]<&` (the rest of a dash word) and after `>!` and its like, bash's `>&!`
-	too (an -ea or -ia that takes a following "--" as its value): _gives_password.
+	too (an -ea or -ia that takes a following "--" as its value), where the hold reads the words a second way, as bash gives them
+	(read_history_line, _bash_words).
 	'''
 	end = at + 1 + (raw[at] == '&')
 	if raw[end - 1] == '<':
@@ -3924,7 +3934,11 @@ def read_history_line(line, tokens, spec):
 	word naming no option that is not plain, a word starting with "{" and holding a "-", an -ea or -ia value holding a "{"; and, before
 	the hosts word, a dash word mssh's reading of the word stops at: `-al` and `-q=x` stop mssh on every Python, `--passwd` and the
 	other words no option of its names on 3.7 and later; on 3.6 mssh runs those with the word after it as its hosts, and the line is
-	held there too). A run that
+	held there too). Where that reading finds no password and the line holds a "<" or ">", the run is read a second time with its words
+	as bash gives them where it reads a redirection otherwise than the roles do (_bash_words: `mssh >& --phunter2 web1 uptime` gives
+	mssh -phunter2, `mssh >! -ea -- -p hunter2 web1 uptime` gives it -ea's value "--", then the password), through _gives_password
+	without its stop rule (`mssh >! --passwd hunter2 web1 uptime` stays drawn); it can only hold a run, and nothing is learned from
+	it. A run that
 	gives a password teaches nothing: the engine may read the password as a host or a command where the shell changes the number of the
 	words (`-p $EMPTY hunter2`, `-p {a,b} hunter2`), so no word of the run is learned. TAB learns the
 	words of each other mssh up to the first one holding an operator the shell reads itself, or one of a line read a second way
@@ -3939,16 +3953,63 @@ def read_history_line(line, tokens, spec):
 		roles = assign_roles(words, spec)
 		refused = refused_line(words, roles, spec)
 		given = _gives_password(words, roles, spec)
+		if not given and ('>' in line or '<' in line):
+			# the words as bash gives them, where it reads a redirection otherwise than the roles do: read for a password too
+			other = _bash_words(words)
+			given = other and _gives_password(other, assign_roles(other, spec), spec, False)
 		held = held or refused or bool(given)
 		if not refused and not given:
 			features.update(_placed_features(words, roles))
 	return sorted(features), held
 
+def _bash_words(words):
+	'''
+	An mssh's words read a second way, as bash may give them where it reads a redirection otherwise than the roles do (assign_roles
+	reads zsh's: the word after an operator is its target), else None. Two operators differ. After one that ends in "!" (zsh's clobber
+	forms: >! >>! >&! &>! &>>!), bash's target is the "!" (fish's too), and the word after it is mssh's (`mssh >! -ea -- -p hunter2
+	web1 uptime` is -ea with the value "--", then the password). After `[n]>&` and `[n]<&`, a "-" closes the descriptor, and what
+	follows that "-" in its word is a word of mssh's (`mssh >& --phunter2 web1 uptime` and `mssh >&--phunter2 web1 uptime` are
+	-phunter2); a word after one that starts with no "-" is read as a word of its own here, though bash takes a file's name for
+	the target: it may be a redirection itself (`>& 2>& --ea` is >&2, >&- and -ea in bash), so `mssh -ea >& log -p2222 web1
+	uptime`, which bash runs with -ea's value -p2222 (ssh's port), is read as `-ea log -p2222`, a password, and held. The hold reads
+	a run both ways (read_history_line), each with _gives_password; nothing is learned from this reading, and no stop is read in it.
+	'''
+	other = []
+	changed = False
+	# what the word comes after: '' (a word), 'target' (an operator whose target it is in every shell), or the operator itself where
+	# that ends in "&" or "!"
+	state = ''
+	for token in words:
+		raw = token.raw
+		after, state = state, ''
+		if after == 'target':
+			other.append(token)
+			continue
+		if after:
+			# the operator goes alone, and the word is read as any word (another operator too: `>& 2>& --ea` is >&2, >&- and -ea);
+			# after "&", without the "-" that closes the descriptor
+			other.pop()
+			changed = True
+			if after[-1] == '&' and raw[:1] == '-':
+				other.extend(lex(raw[1:]))
+				continue
+		taken = _redirection(raw) if '>' in raw or '<' in raw else 0
+		if taken == 2:
+			state = raw if raw[-1] in '&!' else 'target'
+		elif taken:
+			end = _operator_end(raw, _fd_length(raw))
+			if raw[end - 1] == '&' and raw[end:end + 1] == '-' and raw[end + 1:]:
+				other.extend(lex(raw[end + 1:]))
+				changed = True
+				continue
+		other.append(token)
+	return other if changed else None
+
 # _gives_password's answers, as bits (both may be given): a word spells a password option, or the shell may make one of a word
 _SPELLS = 1
 _MAY_GIVE = 2
 
-def _gives_password(words, roles, spec):
+def _gives_password(words, roles, spec, stops=True):
 	'''
 	Whether an mssh's words give it a password, by how the words are spelled, in whatever role (roles: assign_roles'): 0 for none, else
 	_SPELLS, _MAY_GIVE or both. A run with _MAY_GIVE is held and teaches TAB nothing (its other words may be the password); the typed
@@ -3973,12 +4034,13 @@ def _gives_password(words, roles, spec):
 	-al, -q=x; -qj, two flags, is not one), in whatever other role but a redirection's: `-al` and `-q=x` stop mssh on
 	every Python, and `--passwd` and the other words no option of its names on 3.7 and later (`mssh --passwd hunter2 node1 uptime`),
 	the word after it no hosts word to learn; on 3.6 mssh runs that line as `node1 uptime --passwd` on the host `hunter2`, with a
-	warning, and it is held all the same. The target of a redirection is not read: the shell takes a plain one out (`mssh > -out web1
+	warning, and it is held all the same. stops=False leaves this last rule out (read_history_line's second reading, of the words as
+	bash gives them). The target of a redirection is not read: the shell takes a plain one out (`mssh > -out web1
 	uptime` runs in every shell, and reading the target would hold it), but bash reads `>! x` as `>` and the file `!`, so mssh gets `x`,
 	and zsh takes `x` as the file: the hold does not tell the two apart, so `mssh >! --passwd hunter2 web1 uptime`, with no password
-	option of mssh's in it, which mssh stops at in bash, is drawn as in 0.38. Two kinds of target give a password option, and the engine
-	reads each as the target, so such a line is drawn as in 0.38 too (deferred to 6.75: docs/limitations.md, "A password that bash gives
-	mssh after `>&`, `<&` or `>!` is read as a redirection's target and not held"): before a word starting with "-", bash's `[n]>&` and
+	option of mssh's in it, which mssh stops at in bash, is drawn as in 0.38. Two kinds of target give a password option, and these
+	words read each as the target, so read_history_line reads such a run a second time, with the words as bash gives them
+	(_bash_words): before a word starting with "-", bash's `[n]>&` and
 	`[n]<&` pass the rest of the word after its first "-" to mssh (`mssh >& --phunter2 web1 uptime` runs with the password hunter2; zsh
 	takes the word as a file); and an -ea or -ia that bash and fish give mssh after `>!` takes a following "--" as its value, so the
 	password option after it is mssh's (`mssh >! -ea -- -p hunter2 web1 uptime`), where the engine's "--" ends the options.
@@ -3987,8 +4049,8 @@ def _gives_password(words, roles, spec):
 	typed). Nothing else hangs on which words the engine takes for the shell's redirections, which bash and zsh do not read alike
 	(`mssh >! -p hunter2 web1` gives a password in bash and redirects to the file -p in zsh: held either way, as a password option is
 	read in a target's place too), so a word misread there costs a hold or a warning, never a password option's password, but for the
-	two kinds of target above. A remote command's own -p is mssh's too: mssh reads its options among the words
-	(`mssh web1 mkdir -p /srv/x` runs with the password /srv/x).
+	two kinds of target above, which the second reading holds. A remote command's own -p is mssh's too: mssh reads its options among
+	the words (`mssh web1 mkdir -p /srv/x` runs with the password /srv/x).
 	'''
 	answer = 0
 	hosts = False
@@ -4003,13 +4065,13 @@ def _gives_password(words, roles, spec):
 			if '{' in token.raw:
 				answer |= _MAY_GIVE
 		elif text[:1] == '-':
-			if not hosts and role not in (ROLE_VALUE, ROLE_REDIRECTION) and text not in spec.by_string and read_option_word(text, spec)[0] in ('unknown', 'error'):
+			if stops and not hosts and role not in (ROLE_VALUE, ROLE_REDIRECTION) and text not in spec.by_string and read_option_word(text, spec)[0] in ('unknown', 'error'):
 				# before the hosts word, a dash word mssh's own reading of the word stops at (read_option_word, the same on every Python:
 				# --passwd, -al, -q=x; -qj, two flags, is not one): the word after it is no hosts word (`-al` and `-q=x`
 				# stop mssh on every Python, `--passwd hunter2 node1` on 3.7 and later: 3.6 takes hunter2 for its hosts). A redirection's target
 				# is not read: it is the shell's, and bash and zsh do not read `>!` alike. Where it gives a password (bash's `[n]>&` and `[n]<&`
-				# before a dash word, and `>!` before -ea or -ia and a "--": the docstring), it is drawn as in 0.38 (deferred to 6.75:
-				# docs/limitations.md).
+				# before a dash word, and `>!` before -ea or -ia and a "--": the docstring), read_history_line's second reading holds the
+				# run, without this rule (stops=False): `mssh >! --passwd hunter2 web1 uptime` stays drawn.
 				# A word naming an option in full, which that reading takes at once, is not read by a call (every key reads the 1,000
 				# lines of the shell's history: on 3.6 the
 				# call cost about 0.4 ms of them where every other line runs mssh, in the first 6.74 build's measure)
