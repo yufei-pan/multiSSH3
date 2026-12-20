@@ -597,9 +597,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   entry), all measured. It also draws a line whose password mssh cannot find in the line's own words, each case with its own
   entry below: a later line of a shell-history entry of several lines; an mssh the shell runs through another program, a
   variable or a substitution's output (`watch 'mssh -p hunter2 web1 uptime'`, `$MSSH -p hunter2 web1 uptime`,
-  `mssh $(echo -p hunter2) web1 uptime`); and shell syntax the walk does not read (`mssh web1 echo ${y//;/ } -p hunter2
-  uptime`). A line of the 1,000 that starts with the typed text and gives a password, or holds such a word, in either of the
-  two readings 6.72 gives some lines (the entry on ordinary lines held back, below), holds the typed text back, so an ordinary
+  `mssh $(echo -p hunter2) web1 uptime`); shell syntax the walk does not read (`mssh web1 echo ${y//;/ } -p hunter2
+  uptime`); and, deferred to 6.75, the rest of a dash word that bash's `>&` and `<&` pass to mssh, which the engine reads as a
+  redirection's target (`mssh >& --phunter2 web1 uptime`, as in 6.73). A line of the 1,000 that starts with the typed text and gives
+  a password, or holds such a word, in either of the two readings 6.72 gives some lines (the entry on ordinary lines held back, below), holds the typed text back, so an ordinary
   line the shell would draw for it is lost with it, one with no password in it included (older lines are not read). Enter runs only what is typed. Measured on 6.70 and 6.71 with zsh 5.9 and
   zsh-autosuggestions 0.7.1, bash 5.2 with ble.sh, and fish 4.0.2; 6.69 drew it in each of these and in the default modes
   too.
@@ -1171,8 +1172,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: a line of the shell's history with short options written together before its hosts word
   (`mssh -qj web1 uptime`, `mssh -quroot web1 uptime`; not `mssh -qu root web1 uptime`, whose value is read as `-u`'s) teaches TAB
   a command word that starts with the cluster, the command `-qj uptime` (`-quroot uptime` for the second), as 6.72 and 6.73 did, so
-  TAB can offer `-qj` or `-qj uptime` as a command after the hosts. No password is in it: a line that gives a password is held back
-  and teaches nothing.
+  TAB can offer `-qj` or `-qj uptime` as a command after the hosts. The typed side reads it so too: after the hosts word, a cluster
+  counts as a command word in TAB's context (`mssh web1 -qj -` reads the typed `-` as the second word of the command `-qj -`, where
+  mssh runs `-`), as in 6.73. No password is in it: a line that gives a password is held back and teaches nothing.
 - Why: giving such a word the option role (6.74's first build did) changed what the hold and TAB's learning read from the line,
   and drew a regression against 6.73 in two review rounds: a quoted cluster before the hosts word was freed, then a cluster with a
   substitution in its attached value after the hosts word taught its password as a command (`mssh web1 -qu=$(echo root -p) hunter2
@@ -1181,6 +1183,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: 6.75, the version after this one (a deferral: no operator report is awaited).
 - Noted: 2026-12-19, 6.74's design check dc674 (a side finding), its final review (the quoted cluster) and its re-review (the
   substitution), built and removed in the second fix round.
+
+### A password after bash's `>&` or `<&` is read as a redirection's target and not held
+- Kind: deferred (to 6.75)
+- What the operator sees: before a word starting with `-`, bash's `[n]>&` and `[n]<&` pass the rest of the word to the command, so
+  `mssh >& --phunter2 web1 uptime` runs with the password `hunter2` (bash gives mssh `-phunter2 web1 uptime`). The engine reads the word
+  as the redirection's target, as zsh does, so the line is not held from the shell's own grey suggestion, which draws it with the
+  password. The same holds for the glued form (`mssh >&--phunter2 web1 uptime`) and after the hosts word (`mssh web1 >& --phunter2
+  uptime`). 6.73 does the same.
+- Why: found by 6.74's last re-review; not worse than 6.73. The plan: in `_gives_password`, read the rest of a lone `>&` or `<&`'s dash
+  target, or of a glued `>&-...` word, after its first `-`, as a word of mssh's for the password spelling, before or after the hosts word.
+- Revisit when: 6.75, the version after this one (a deferral: no operator report is awaited).
+- Noted: 2026-12-20, 6.74's re-review of its third fix round (rr674c).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
