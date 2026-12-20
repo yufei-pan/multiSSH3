@@ -47,6 +47,10 @@ mssh 6.71).
   but for what stands in closed single quotes (_PLAIN_LINE, _plain_text; the sets are checked in real shells by
   tests/test_complete_plain_words.py): UNCERTAIN, CUT_BEFORE_HOSTS, NOT_PLAIN_CHARACTERS and the `-p` rows of CUT_LINES hold what loses
   the check, UNGUARDED, PLAIN_CHARACTERS, SINGLE_QUOTED and the `-u` rows of CUT_LINES what keeps it.
+- A shell-history line mssh stops at before its hosts word (a dash word mssh's own reading of the one word stops at, read_option_word:
+  `--passwd`, `-al`, `-q=x`; not short options written together, `-qj`), or where an option of mssh's named in full needs a value and gets
+  none (`-ia -P SECRET`, `-u -q`, `mssh web1 free -m`), is held and teaches TAB nothing (0.39, the design check dc674: STOPPED_HISTORY, each
+  row held to mssh's own parser; FREE_OF_THE_STOP_RULES holds the lines the two rules leave free).
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
@@ -2183,20 +2187,25 @@ ORDINARY_HELD = ['mssh web1 uptime > -p', 'mssh -u root web1 uptime -p', 'mssh -
 	'mssh -ea "-o {a,b}" web1 uptime', "mssh -ea '-o {a,b}' web1 uptime", 'mssh -ea -o{a} web1 uptime', 'mssh -ea -o\\{a,b\\} web1 uptime',
 	'mssh -ia -o"{a,b}" web1 uptime',
 	# ... a dash word with a "~" (it names no option; `--passwd~ hunter2` may be a line mssh stops at, with hunter2 no host)
-	'mssh --passwd~ hunter2 web1 uptime', 'mssh -u root --password~ hunter2 web1 uptime']
+	'mssh --passwd~ hunter2 web1 uptime', 'mssh -u root --password~ hunter2 web1 uptime',
+	# (0.39) an option of mssh's that needs a value and gets none, also among a remote command's words, where mssh reads its options: -r
+	# (--repeat) and -e (--encoding) are given a dash word, which mssh takes for an option, and stop it on every Python (STOPPED_HISTORY).
+	# 0.38 drew and learned both, as the spelling of the next word is plain
+	"mssh web1 grep -r --include='*.py' foo .", "mssh web1 grep -e '-[a-z]' f"]
 # ... and the lines it leaves free (the value of -ea and -ia, ssh's words; `-p -`, which asks for the password, with a redirection of the
 # shell's own between them that holds its target; the words after the "--"; and dash words that name an option, or are quoted plain before
 # any "=" or are closed spans of single quotes with no backslash: `--include='*.py'` and `--format='{{.Names}}'` are after a "=", `-n` and
-# `-l` are plain, and so are `-d';'`, `-F'|'` and `'-$N'`, whatever the quotes hold)
+# `-l` are plain, and so are `-d';'`, `-F'|'` and `'-$N'`, whatever the quotes hold; 0.38's `grep -r --include='*.py'` and `grep -e '-[a-z]'`
+# are held since 0.39 for their -r and -e, ORDINARY_HELD)
 UNHELD = ['mssh -ea -p2222 web1 uptime > out', 'mssh -ia -p2222 web1 uptime', 'mssh -p - web1 uptime > out', 'mssh -p - web1 uptime',
 	'mssh web1 -- mkdir -p /x > log', 'mssh -- web1 -p', 'mssh web1 uptime >! out.txt', 'mssh web1 uptime >&| out.txt', 'mssh -u root web1 uptime',
 	'mssh -p - 2>/dev/null web1 uptime', 'mssh -ea "-p 2222" web1 uptime', 'mssh web1 ls -l', 'mssh web1 head -n 5 f',
-	"mssh web1 docker ps --format='{{.Names}}'", "mssh web1 grep -r --include='*.py' foo .", 'mssh web1 find . -name *.py', 'mssh web1 head --lines=$N f',
+	"mssh web1 docker ps --format='{{.Names}}'", "mssh web1 grep --include='*.py' foo .", 'mssh web1 find . -name *.py', 'mssh web1 head --lines=$N f',
 	"mssh web1 sh -c '-x'", "mssh web1 cut -d' ' -f1 f", 'mssh web1 cut -d: -f1 f', 'mssh web1 ls -la', "mssh -u 'root -p' web2 web1 uptime",
 	# (the sixth round) single-quoted spans: rr673e's ordinary lines the hold drew in 6.72 and the fifth round: 7 of its 10 are free (the
 	# three left are ORDINARY_HELD's: `tr -d'\r'`, `awk -F'\t'`, `echo -é`)
 	"mssh web1 cut -d';' -f1 f", "mssh web1 cut -d'|' -f1 f", "mssh web1 awk -F'|' '{print $1}' f", "mssh web1 awk -F'[,;]' '{print $1}' f",
-	"mssh web1 ls -I'*.pyc'", "mssh web1 grep -E'^(a|b)' f", "mssh web1 curl -H'Accept: */*' u", "mssh web1 grep -e '-[a-z]' f", "mssh web1 head '-$N' f",
+	"mssh web1 ls -I'*.pyc'", "mssh web1 grep -E'^(a|b)' f", "mssh web1 curl -H'Accept: */*' u", "mssh web1 grep -x '-[a-z]' f", "mssh web1 head '-$N' f",
 	"mssh web1 awk '{print $1-$2}' f", "mssh web1 awk -F'|' '{print $1-$2}' f", "mssh web1 tr -d ''",
 	# empty quotes in front of a brace group with no "-", and a quoted brace group (what the shell makes of neither starts with "-")
 	"mssh ''{web1,web2} uptime", "mssh web1 echo '{-p,hunter2}'",
@@ -2221,6 +2230,71 @@ def test_an_ordinary_line_spelling_a_password_option_or_that_may_is_held_back(li
 @pytest.mark.parametrize('line', UNHELD, ids=repr)
 def test_a_line_giving_no_password_is_not_held_back_by_the_spelling_of_a_word(line):
 	assert mc.read_history_line(line, mc.lex(line), SPEC)[1] is False
+	assert [grey(line[:cut], [line]) for cut in range(len('mssh') + 1, len(line))] == [[]] * (len(line) - len('mssh') - 1)
+
+
+# A shell-history line mssh stops at for a word before its hosts word, or for an option of its own that gets no value (0.39, the design
+# check dc674): held back from the grey text, and the mssh that holds it teaches TAB nothing. 0.38 drew and learned these lines, the word
+# after the stop as the hosts word: `mssh --passwd hunter2 node1 uptime` taught hunter2 as a host. The two rules: before the hosts word, a
+# dash word that mssh's own reading of the one word stops at (read_option_word: 'unknown', 'error'), in any role but a value's, a
+# redirection's target included (_gives_password); and an option of mssh's named in full that needs a value, where the next word has no
+# value's role or the words end (refused_line). Each row: the line, the words mssh gets (bash's: zsh reads `>! --passwd` as clobber to the
+# file --passwd, and its mssh runs on the host hunter2, a line held all the same; of two mssh, the one that stops), and whether mssh stops
+# there on every Python (an unknown word stops it on 3.7 and later; 3.6 gives it to the commands and takes the next word for its hosts)
+STOPPED_HISTORY = [
+	('mssh --passwd hunter2 node1 uptime', ['--passwd', S, 'node1', 'uptime'], False),
+	('mssh -ia -P SECRET web1 uptime', ['-ia', '-P', 'SECRET', 'web1', 'uptime'], True),
+	('mssh -u -q hunter2 web1 uptime', ['-u', '-q', S, 'web1', 'uptime'], True),
+	('mssh -q=x hunter2 web1 uptime', ['-q=x', S, 'web1', 'uptime'], True),
+	('mssh -al hunter2 web1 uptime', ['-al', S, 'web1', 'uptime'], True),
+	('mssh >! --passwd hunter2 web1 uptime', ['--passwd', S, 'web1', 'uptime'], False),
+	('mssh web1 uptime; mssh --passwd hunter2 web2 df', ['--passwd', S, 'web2', 'df'], False),
+	('mssh web1 free -m', ['web1', 'free', '-m'], True),
+	("mssh web1 grep -r --include='*.py' foo .", ['web1', 'grep', '-r', '--include=*.py', 'foo', '.'], True),
+	("mssh web1 grep -e '-[a-z]' f", ['web1', 'grep', '-e', '-[a-z]', 'f'], True),
+]
+# ... and the lines the two rules leave free, each with the hosts word TAB learns: short options written together, which mssh reads as its
+# options (read_option_word: 'options'; spec.lookup names no option in them, and a rule that asked it would hold these); an optional value
+# given none (-k) and -ia's value taken (-E is no ipmitool option wanting a value of its own), lines mssh runs, with hunter2 as its hosts;
+# and an unknown word after the hosts word or the "--", a remote command's
+FREE_OF_THE_STOP_RULES = [('mssh -qj web1 uptime', 'web1'), ('mssh -qu root web1 uptime', 'web1'), ('mssh -quroot web1 uptime', 'web1'),
+	('mssh -qu=root web1 uptime', 'web1'), ('mssh -qt5 web1 uptime', 'web1'), ('mssh -Mq web1 uptime', 'web1'), ('mssh -k -q hunter2 web1 uptime', S),
+	('mssh -ia -E -P hunter2 web1 uptime', S), ('mssh web1 uptime --passwd hunter2', 'web1'), ('mssh web1 -- ls --passwd hunter2', 'web1'),
+	('mssh -- web1 ls --passwd hunter2', 'web1')]
+
+
+@pytest.mark.parametrize('line', [row[0] for row in STOPPED_HISTORY], ids=repr)
+def test_a_history_line_mssh_stops_at_before_its_hosts_word_or_for_a_value_is_held_and_teaches_tab_nothing(line, monkeypatch):
+	# (TAB offers $USER after -u whatever the history holds: that is no word the line taught)
+	monkeypatch.delenv('USER', raising=False)
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	first = line.partition(';')[0] if ';' in line else ''
+	assert held is True, line
+	# (of two mssh, the other is read on its own words: `mssh web1 uptime` teaches web1)
+	assert features == (mc.read_history_line(first, mc.lex(first), SPEC)[0] if first else []), features
+	assert not [text for text in features if S in text or 'SECRET' in text or 'web2' in text], features
+	for cut in range(len('mssh') + 1, len(line)):
+		assert grey(line[:cut], [line]) == HOLD, line[:cut]
+	for before in ('mssh ', 'mssh -p ', 'mssh -u ', 'mssh web1 ', 'mssh web1 uptime ', 'mssh -t 5 '):
+		offered = tab_values(before, [line])
+		assert not [text for text in offered if S in text or 'SECRET' in text or 'node1' in text or 'web2' in text], (before, offered)
+		if not first:
+			assert offered == [], (before, offered)
+
+
+@pytest.mark.parametrize('line, argv, every_python', STOPPED_HISTORY, ids=[row[0] for row in STOPPED_HISTORY])
+def test_every_history_line_held_for_a_stop_is_one_the_real_mssh_stops_at(line, argv, every_python):
+	# the rows are held to mssh's own parser (_mssh_stops, as for the words with whitespace above): it stops, before anything is echoed,
+	# recorded or run, on Python 3.7 and later; on 3.6 at every row but the unknown word's, which 3.6 runs with the next word as its hosts
+	assert (_mssh_stops(argv) is not None) is (every_python or sys.version_info >= (3, 7)), (line, argv, _mssh_stops(argv))
+	# (the words are the line's last mssh's as bash gives them, `>!` aside, which bash reads as a redirection to the file `!`)
+	assert [token.text for token in mc.lex(line.rpartition('; ')[2])[1:] if token.text != '>!'] == argv
+
+
+@pytest.mark.parametrize('line, hosts', FREE_OF_THE_STOP_RULES, ids=[line for line, _ in FREE_OF_THE_STOP_RULES])
+def test_a_line_the_stop_rules_leave_free_is_drawn_and_learned(line, hosts):
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert held is False and 'h:' + hosts in features, (features, held)
 	assert [grey(line[:cut], [line]) for cut in range(len('mssh') + 1, len(line))] == [[]] * (len(line) - len('mssh') - 1)
 
 
