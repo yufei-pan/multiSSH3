@@ -48,8 +48,8 @@ mssh 6.71).
   tests/test_complete_plain_words.py): UNCERTAIN, CUT_BEFORE_HOSTS, NOT_PLAIN_CHARACTERS and the `-p` rows of CUT_LINES hold what loses
   the check, UNGUARDED, PLAIN_CHARACTERS, SINGLE_QUOTED and the `-u` rows of CUT_LINES what keeps it.
 - A shell-history line mssh stops at before its hosts word (a dash word mssh's own reading of the one word stops at, read_option_word:
-  `--passwd`, `-al`, `-q=x`; not short options written together, `-qj`), or where an option of mssh's named in full, before the hosts
-  word, needs a value and gets none (`-ia -P SECRET`, `-u -q`), is held and teaches TAB nothing (0.39, the design check dc674:
+  `--passwd`, `-al`, `-q=x`; not short options written together, `-qj`), or where an option of mssh's (named in full, or the last of
+  short options written together), before the hosts word, needs a value and gets none (`-ia -P SECRET`, `-u -q`, `-qu -x`), is held and teaches TAB nothing (0.39, the design check dc674:
   STOPPED_HISTORY, each row held to mssh's own parser; FREE_OF_THE_STOP_RULES holds the lines the two rules leave free, and
   FREE_AFTER_THE_HOSTS_WORD those mssh stops at after its hosts word, a remote command's flags: `mssh web1 free -m`). Short options
   written together are mssh's options in assign_roles, no command word TAB learns (0.39: CLUSTER_LINES).
@@ -2211,6 +2211,9 @@ UNHELD = ['mssh -ea -p2222 web1 uptime > out', 'mssh -ia -p2222 web1 uptime', 'm
 	"mssh web1 awk '{print $1-$2}' f", "mssh web1 awk -F'|' '{print $1-$2}' f", "mssh web1 tr -d ''",
 	# empty quotes in front of a brace group with no "-", and a quoted brace group (what the shell makes of neither starts with "-")
 	"mssh ''{web1,web2} uptime", "mssh web1 echo '{-p,hunter2}'",
+	# a redirection of the shell's between an option wanting a value and its value takes no part (mssh gets `-u root web1 uptime`; 0.39's rule
+	# for an option with no value, which reads the next word that is no redirection, and for the last of short options written together)
+	'mssh -u 2>/dev/null root web1 uptime', 'mssh -qu 2>/dev/null root web1 uptime',
 	# a brace group that makes no word starting with "-": mssh's own hosts forms (the brace-split warning is the hosts word's)
 	'mssh {web1,web2} uptime', 'mssh web{1,2} uptime', 'mssh web{-1,2} uptime', 'mssh {1..3} uptime',
 	# ... host names with a "-" inside an alternative or after the group, which no word the shell makes of them starts with (rr673f's F2:
@@ -2256,6 +2259,11 @@ STOPPED_HISTORY = [
 	('mssh -t 30 -u', ['-t', '30', '-u'], True),
 	('mssh -u -- web1 uptime', ['-u', '--', 'web1', 'uptime'], True),
 	('mssh --completion', ['--completion'], True),
+	# ... also the last of short options written together (`-qu` is -q -u: assign_roles' pending value), a flag with a value still to come
+	('mssh -qu -q hunter2 web1 uptime', ['-qu', '-q', S, 'web1', 'uptime'], True),
+	('mssh -qu -x hunter2 web1 uptime', ['-qu', '-x', S, 'web1', 'uptime'], True),
+	('mssh -qu -- web1 uptime', ['-qu', '--', 'web1', 'uptime'], True),
+	('mssh -qu', ['-qu'], True),
 ]
 # ... and the lines the two rules leave free, each with the hosts word TAB learns: short options written together, which mssh reads as its
 # options (read_option_word: 'options'; spec.lookup names no option in them, and a rule that asked it would hold these); an optional value
