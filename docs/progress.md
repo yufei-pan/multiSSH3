@@ -73,6 +73,7 @@ The user's rulings on how the cas repos are worked, one line each; a line change
     - a here-string, and `$(` or `$((` inside double quotes;
     - scratch copies written by read-only second opinions (removed);
     - a second opinion's probes ran interactive shells outside a container, which added dummy lines to a shell history there; reported to the user.
+  - (8) Unpushed progress commits named an outside review model; they were rewritten before the push (only unpushed commits, nothing pushed was rewritten), so the tag points at the rewritten merge 558a140, whose package files are the uploaded build's; its tree differs from 273eb69's, the merge the upload was built from, only in docs/progress.md.
 - **Calls to confirm from 6.73 (released 2026-12-17; written 2026-12-19 from the 6.73 row and the rounds' notes; no answer needed unless you would reverse one):**
   - (1) The brace rule was narrowed, by the main session's call and not chief's: a brace group is held only where a `-` starts a word the group makes. So `mssh {web-1,web-2} uptime` keeps 6.72's warning that the shell makes two words of it, and its host check.
   - (2) Two items are deferred to 6.74, not written as known limitations, as the deferral rule says (the 6.74 rows): a history line mssh stops at before its hosts word, and the rarer spellings the hold misses (`$"-p"`, `$'\u002dp'`, fish's `\x2dp`, an empty variable before a brace).
