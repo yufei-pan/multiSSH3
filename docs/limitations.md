@@ -570,12 +570,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   refused by the shape of its words, password or not
   (options and more in one word, `mssh '-u root -p hunter2' web1 uptime`; whitespace in front of a `-`, which holds back
   `mssh h mkdir ' -pv' /x` and `mssh h ls ' -la'` too, though mssh runs them; a hosts word holding a part that starts with `-`; its
-  words are not read), or, since 6.74, one mssh stops at: before its hosts word, at a dash word its reading of that one word stops
-  at (`mssh --passwd hunter2 node1 uptime`, `-al`, `-q=x`; not short options written together, `-qj`), and before a `--`, at an
-  option of its own that needs a value and gets none (`mssh -ia -P SECRET web1 uptime`, `mssh -u -q web1 uptime`, `mssh web1 free
-  -m`), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's sources for
-  that line; TAB learns nothing from the mssh of a line that is refused by its shape, or since 6.74 stopped at as above (6.73 learned
-  `hunter2` of `mssh --passwd hunter2 node1 uptime` as a host; another mssh of the same line is read on its
+  words are not read), or, since 6.74, one mssh stops at before its hosts word: at a dash word that its reading of that one word
+  stops at, in no option's value place (`mssh --passwd hunter2 node1 uptime`, `-al`, `-q=x`; not short options written together,
+  `-qj`; on Python 3.6 `--passwd hunter2 node1 uptime` runs, with `hunter2` as its hosts, and is held all the same), or at an
+  option of its own that needs a value and gets none, the last of short options written together too (`mssh -ia -P SECRET web1
+  uptime`, `mssh -u -q web1 uptime`, `mssh -qu -x hunter2 web1 uptime`; after its hosts word nothing of this is read, so `mssh web1
+  free -m` is drawn and learned as in 6.73), its answer of nothing ends zsh-autosuggestions' strategies and, with 6.71's glue, ble.sh's
+  sources for that line; TAB learns nothing from the mssh of a line that is refused by its shape, or since 6.74 stopped at as above
+  (6.73 learned `hunter2` of `mssh --passwd hunter2 node1 uptime` as a host; another mssh of the same line is read on its
   own words), nor, since 6.73 (chief's decision C915, below), from one that gives a password, spelled as a password option or by a
   word that may become one (where the shell changes the number of the words, as in `mssh -p $EMPTY hunter2 web1 uptime`, the
   engine reads the password as a host and a command, and a misread line such as `mssh -p$(echo) hunter2 web1 uptime` or `mssh -ea
@@ -905,8 +907,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `--password-Secr3t`, which may be a password that starts with `-`, is named `--password`, and so are another program's
   `rsync --password-file=x` and `docker login --password-stdin` typed unquoted among the command's words (the error's hint says
   to quote the remote command). On Python 3.6 such a word stays a command word, so it is run, shown and recorded (the Python 3.6
-  entry above). A shell-history line holding it is still offered by TAB and is not held from the shell's own grey text. All
-  this is for a word with no whitespace. A word with text glued to a password option's whole name that also holds whitespace
+  entry above). A shell-history line holding it is held back from the shell's own grey text, and its mssh teaches TAB nothing, where
+  the word stands before the hosts word (since 6.74, as a word mssh's reading stops at: `mssh -zhunter2 web1 uptime`) or holds a
+  `$` or another character outside plain text (since 6.73: `--password$PW`); one with plain text after the hosts word
+  (`mssh web1 -zhunter2 uptime`) is still offered by TAB and not held. All this is for a word with no whitespace. A word with text glued to a password option's whole name that also holds whitespace
   later (`'--passwordhunter2 more'`) stops mssh, before any `--`, on every Python since 6.72, Python 3.6 included, named by the
   option alone (but as the value of `-ea` or `-ia`, ssh's and ipmitool's words, which runs as before); a shell-history line
   holding one is held back from the shell's grey text, and the mssh that holds it teaches TAB nothing (another mssh of the line is
