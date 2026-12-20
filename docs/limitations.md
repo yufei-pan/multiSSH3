@@ -392,6 +392,55 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `--ipmi_p`) stops mssh on Python 3.6 too, with exit 2 before anything is echoed, run or recorded, and is marked before
   Enter; 6.65 printed `mssh nohost.invalid ls --pass SECRET -a`'s SECRET, wrote it to `~/.mssh_history` and ran the line.
 
+### Where a password can still be shown, recorded or offered back
+- Kind: known limitation (a list: the cases README's two password bullets name, each with its own entry and approval below, or
+  README's own text)
+- What the operator sees: mssh never shows or stores a password given with its own password options (`-p`, `-ip`), and TAB and the
+  grey text never offer one back, where mssh reads that option in the line's own words. A password can still be shown, recorded,
+  offered back or looked up in these cases:
+  - Typed on mssh's own command line, it can be seen by other local users (in `ps`) and lands in your shell history (README, the
+    `-p` option: `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off the line).
+  - The config that `--generate_config_file` prints and `--store_config_file` writes holds it, in plain text (a new system-wide
+    config file is readable by every user; an existing file is never made more open):
+    [its entry](#--store_config_file-writes-a-password-given-on-the-command-line-in-plain-text).
+  - One glued to an option's name with no `=` or space, such as `--password$PW`, is named in mssh's error, and on Python 3.6 is a
+    command word, run, shown and recorded:
+    [its entry](#a-password-glued-to-an-options-name-with-no--or-space-is-named-in-msshs-error-and-run-shown-and-recorded-on-python-36).
+  - One written into another option's value (`-u='--pass hunter2'`, `'-uroot -phunter2'` in one word; not a `--config_file` value
+    that names no file, dropped whole, nor `--store_config_file=`'s, named in that option's own messages: `Config file written to`,
+    `already exists, what to do?`, the backup choice and failure, `Config file ... content:`) is no password to mssh: it is shown
+    and recorded as typed, and TAB can offer it back from history. So is one written into a remote command's word (`mssh web1
+    uptime ' --password=hunter2'`, `mssh web1 'ls --pass SECRET -a'`), and one in a hosts word that mssh 6.69 or earlier recorded:
+    [its entry](#a-password-written-into-another-options-value-is-shown-and-recorded). Before the `--`, options quoted together in
+    one word (`mssh '-u root -p hunter2' web1 uptime`, as a script's `"$OPTS"` gives them) stop mssh before the line is echoed,
+    recorded or run, but for one whose first option has its value written in the word (`'-uroot -phunter2'`, `'-u=root -p
+    hunter2'`: that value, as above); after the `--` they are the remote command's words, but for the first word when no hosts
+    came before it, which is the hosts and stops as a hosts word does. So does a word with whitespace in front of a `-` and more
+    parts (`' -u root -p hunter2'`, `' - x'`), wherever it stands, after a `--` too, and a hosts word holding a part of two
+    characters or more that starts with `-` (`'web1 -p hunter2'`, `'web1,-p hunter2'`); and, before the `--`, a word holding
+    whitespace that goes on after a password option's whole name with no `=` (`'--passwordhunter2 more'`). The value of `-ea` or
+    `-ia` is taken whole, with whitespace in front too (one part or more).
+  - One inside the value that `-ea` or `-ia` passes on to ssh or ipmitool (`-ia '-P SECRET'`, also `-ia ' -P SECRET'`) is shown and
+    recorded as typed: give an IPMI password with `-ip`, not inside `-ia`
+    ([its entry](#a-password-inside-the-value-of--ea-or--ia-is-shown-and-recorded)).
+  - An old history line can offer one back: [its entry](#an-old-history-line-with-a-one-dash-password-written-with-no-space-is-offered-back).
+  - The shell's own grey suggestion can still draw one from its history, in fish and a few other cases:
+    [its entry](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
+  - Where the line spells the option in no word of its own, the engine reads the password as a host or a command word, and TAB
+    can offer it back: the shell runs mssh through another program (`eval`, `watch`, `ssh host mssh ...`) or a variable (an mssh
+    behind a variable is no mssh to the engine), or a substitution, a variable or a glob prints the option (`eval mssh -X 'x -p'
+    hunter2 web1 uptime`, `mssh -u $(echo root -p) hunter2 web1 uptime`); through another program, typed, the background prober
+    can look it up as a host name too (DNS, `ssh -G` and `ping`, whose arguments `ps` shows, and a host-state file):
+    [its entry](#an-mssh-the-shell-runs-through-another-program-a-variable-or-a-substitutions-output-is-not-read).
+  - Where a word spells the option with a quoting or an escape the engine does not read (bash's locale quotes `$"-p"` and
+    `$'\u002dp'`, fish's `\x2dp`), TAB can offer the password back, as in 6.72:
+    [its entry](#the-hold-misses-some-rarer-spellings-of-a-password-option).
+- Why: each case's own entry says why; the first is how a command line is kept by the shell and shown by the system.
+- Revisit when: as each case's own entry says.
+- Approved: each case's own entry (the first is README's own text). 6.75 moved the cases here from README's two password
+  bullets, so that those state the promise in a sentence or two; nothing changed in what mssh does.
+- Noted: 2026-12-20, 6.75's texts.
+
 ### A password inside the value of `-ea` or `-ia` is shown and recorded
 - Kind: known limitation
 - What the operator sees: mssh's own password options are hidden (`-p SECRET` shows as `--password=-` in the `>` echo and as
@@ -566,7 +615,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   word that starts with `{`, or with empty quotes and then a `{`, where a `-` starts an alternative or follows an empty one,
   `{-p,hunter2}`, `''{-p,hunter2}`, `{x,-p}`, `{,}-p` (not `{web-1,web-2}` or `{db,web}-01`, whose words start with a letter; a few
   words that make no dash word are held too, named in the entry on ordinary lines held back, below); so
-  `mssh web1 >! -p hunter2 uptime`, which bash reads one way and zsh another, is held either way), or is one mssh may have
+  `mssh web1 >! -p hunter2 uptime`, which bash reads one way and zsh another, is held either way; and, since 6.75, by the words as
+  bash gives them where it reads a redirection otherwise than the engine: the rest of a dash word after `>&` and `<&`, and an `-ea`
+  or `-ia` after `>!` that takes a following `--` as its value, `mssh >& --phunter2 web1 uptime`, `mssh >! -ea -- -p hunter2 web1
+  uptime`, which 6.73 and 6.74 drew), or is one mssh may have
   refused by the shape of its words, password or not
   (options and more in one word, `mssh '-u root -p hunter2' web1 uptime`; whitespace in front of a `-`, which holds back
   `mssh h mkdir ' -pv' /x` and `mssh h ls ' -la'` too, though mssh runs them; a hosts word holding a part that starts with `-`; its
@@ -598,10 +650,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   entry below: a later line of a shell-history entry of several lines; an mssh the shell runs through another program, a
   variable or a substitution's output (`watch 'mssh -p hunter2 web1 uptime'`, `$MSSH -p hunter2 web1 uptime`,
   `mssh $(echo -p hunter2) web1 uptime`); shell syntax the walk does not read (`mssh web1 echo ${y//;/ } -p hunter2
-  uptime`); a password option spelled with a quoting or an escape the engine does not read (bash's `$"-p"`, fish's `\x2dp`);
-  and, deferred to 6.75, what bash gives mssh where the engine reads a redirection's target: the rest of a dash word after `>&`
-  and `<&`, and an `-ea` or `-ia` after `>!` that takes a `--` as its value (`mssh >& --phunter2 web1 uptime`, `mssh >! -ea -- -p
-  hunter2 web1 uptime`, as in 6.73). A line of the 1,000 that starts with the typed text and gives
+  uptime`); and a password option spelled with a quoting or an escape the engine does not read (bash's `$"-p"`, fish's
+  `\x2dp`). A line of the 1,000 that starts with the typed text and gives
   a password, or holds such a word, in either of the two readings 6.72 gives some lines (the entry on ordinary lines held back, below), holds the typed text back, so an ordinary
   line the shell would draw for it is lost with it, one with no password in it included (older lines are not read). Enter runs only what is typed. Measured on 6.70 and 6.71 with zsh 5.9 and
   zsh-autosuggestions 0.7.1, bash 5.2 with ble.sh, and fish 4.0.2; 6.69 drew it in each of these and in the default modes
@@ -630,7 +680,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in its fix rounds; narrowed by 6.70 (design
   check dc670) and 6.71 (design check dc671: a line mssh may refuse is held back by its shape; the synchronous mode's wait);
   narrowed by 6.74 (design check dc674: a line mssh stops at before its hosts word or for an option's missing value, the deferred
-  entry "TAB learns the word after a word mssh stops at as a host", closed).
+  entry "TAB learns the word after a word mssh stops at as a host", closed); narrowed by 6.75 (design check dc675: the words as
+  bash gives them after `>&`, `<&` and `>!`, the deferred entry "A password that bash gives mssh after `>&`, `<&` or `>!` is read
+  as a redirection's target and not held", closed).
 
 ### In zsh-autosuggestions' synchronous mode, an engine slower than 80 ms draws none of mssh's grey text
 - Kind: known limitation
@@ -1230,42 +1282,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-17, 6.73's seventh fix round: the spellings a grid of 552 words in real bash, zsh and fish shows the rule misses (the
   re-review rr673f's F3, `{$'\x2dp',hunter2}`, led to the grid and is fixed; the rest are these), deferred to 6.74; 2026-12-19,
   6.74's design check dc674 (the routes measured, and the shapes with no brace); 2026-12-20, a known limitation (QS, decided C937).
-
-### TAB learns short options written together before the hosts word as a command word
-- Kind: deferred (to 6.75)
-- What the operator sees: a line of the shell's history with short options written together before its hosts word
-  (`mssh -qj web1 uptime`, `mssh -quroot web1 uptime`; not `mssh -qu root web1 uptime`, whose value is read as `-u`'s) teaches TAB
-  a command word that starts with the cluster, the command `-qj uptime` (`-quroot uptime` for the second), as 6.72 and 6.73 did, so
-  TAB can offer `-qj` or `-qj uptime` as a command after the hosts. The typed side reads it so too: after the hosts word, a cluster
-  counts as a command word in TAB's context (`mssh web1 -qj -` reads the typed `-` as the second word of the command `-qj -`, where
-  mssh runs `-`), as in 6.73. No password is in it: a line that gives a password is held back and teaches nothing.
-- Why: giving such a word the option role (6.74's first build did) changed what the hold and TAB's learning read from the line,
-  and drew a regression against 6.73 in two review rounds: a quoted cluster before the hosts word was freed, then a cluster with a
-  substitution in its attached value after the hosts word taught its password as a command (`mssh web1 -qu=$(echo root -p) hunter2
-  uptime`). It is a side fix, not what 6.74's hold needs, so 6.74 leaves the word a command's, as 6.73 does. The plan: a design
-  first, so that the hold's reading of a word does not depend on the role it is given.
-- Revisit when: 6.75, the version after this one (a deferral: no operator report is awaited).
-- Noted: 2026-12-19, 6.74's design check dc674 (a side finding), its final review (the quoted cluster) and its re-review (the
-  substitution), built and removed in the second fix round.
-
-### A password that bash gives mssh after `>&`, `<&` or `>!` is read as a redirection's target and not held
-- Kind: deferred (to 6.75)
-- What the operator sees: before a word starting with `-`, bash's `[n]>&` and `[n]<&` pass the rest of the word to the command, so
-  `mssh >& --phunter2 web1 uptime` runs with the password `hunter2` (bash gives mssh `-phunter2 web1 uptime`). The engine reads the word
-  as the redirection's target, as zsh does, so the line is not held from the shell's own grey suggestion, which draws it with the
-  password. The same holds for the glued form (`mssh >&--phunter2 web1 uptime`) and after the hosts word (`mssh web1 >& --phunter2
-  uptime`). bash and fish also give mssh the word after `>!` (a `>` to the file `!` there), and where that word is `-ea` or `-ia`, a
-  `--` after it is their value, so the password option after the `--` is mssh's: `mssh >! -ea -- -p hunter2 web1 uptime` runs with the
-  password `hunter2`, while the engine reads `-ea` as the target, as zsh does, and the `--` as the end of mssh's options, so that line
-  is not held either (`-ia`, `2>!`, `>>!`, `&>!`, `&>>!` and bash's `>&!` the same, and after the hosts word). TAB learns no
-  password from these lines. 6.73 does the same.
-- Why: found by 6.74's last two re-reads; not worse than 6.73. The plan: in `_gives_password`, read the rest of a lone `>&` or `<&`'s
-  dash target, or of a glued `>&-...` word, after its first `-`, as a word of mssh's for the password spelling, before or after the hosts
-  word; and, after `>!` and its like (`>>!`, `&>!`, `&>>!`, bash's `>&!`), read the word as bash and fish give it as well, so that a
-  `--` after `-ea` or `-ia` there is their value.
-- Revisit when: 6.75, the version after this one (a deferral: no operator report is awaited).
-- Noted: 2026-12-20, 6.74's re-review of its third fix round (rr674c); the `>!` before `-ea --` case, 6.74's last re-read (fin674);
-  `&>>!` and bash's `>&!`, the re-read of its text fixes (fin674b).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation

@@ -1815,7 +1815,7 @@ UNCERTAIN = ['mssh -u $(echo root -p) hunter2 web1 uptime ', 'mssh -u `echo root
 	# an escaped quote in $'...' does not end it: the expansion after it is not quoted
 	"mssh -u $'\\''$(echo a -p) hunter2 web1 uptime ", "mssh -u $'\\\\'$(echo -p) hunter2 web1 uptime ",
 	# a dash word that names no option and holds a character the shell may expand has no mark (what it becomes is not known), and may be
-	# one mssh stops at, the word after it no password's: Grok's second opinion on the third round's build (it queued hunter2, as 6.72 did)
+	# one mssh stops at, the word after it no password's: a second opinion on the third round's build (it queued hunter2, as 6.72 did)
 	'mssh --password{x} hunter2 web1 uptime ', 'mssh --pass[ hunter2 web1 uptime ', 'mssh --passwd? hunter2 web1 uptime ',
 	# (one with a "~", which is plain text, is a stop of the check alone, and on Python 3.6 a command word: UNSURE_STOPS)
 	# the ordinary lines this costs a host check: a variable, a glob or a brace group before the hosts word, or after a lone operator (the
