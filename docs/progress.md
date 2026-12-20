@@ -9,7 +9,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 ## Open work
 
 ### mssh 6.74's full gate
-- **6.74's full gate.** 6.74 was released 2026-12-20 (docs/progress-closed.md; its rows' history: docs/progress/mssh-674-log.md). State: not started; it runs after 6.74's push and main's CI for it. The gate: every Python of CI's matrix in Docker (serial), the centos7 job, the EL7 VM on Python 3.11, the Mac on 3.9.6 and 3.11 (void where `pmset -g log` shows a Sleep or Wake inside a run), and the real CLI with 6.73 beside it. Then a roll-up may pin 6.74.
+- **6.74's full gate.** 6.74 was released 2026-12-20 (docs/progress-closed.md; its rows' history: docs/progress/mssh-674-log.md). State: running on the tag since 2026-12-20, started by 06:34 PST (M674, the main session's notes), with main's CI for the push (run 50638251105). The gate: every Python of CI's matrix in Docker (serial), the centos7 job, the EL7 VM on Python 3.11, the Mac on 3.9.6 and 3.11 (void where `pmset -g log` shows a Sleep or Wake inside a run), and the real CLI with 6.73 beside it. Then a roll-up may pin 6.74.
 
 ### Full gates passed, waiting for a cas-toolbox roll-up to pin them
 Each row closes when a roll-up pins its version (cas/CLAUDE.md, the Monday roll-up's gate; cas-toolbox 2026.51.1 pins 6.67). Their records: docs/progress/mssh-gates.md.
@@ -25,7 +25,7 @@ Each row closes when a roll-up pins its version (cas/CLAUDE.md, the Monday roll-
   - A roll-up may pin 6.73.
 
 ### mssh 6.75 (starts right after 6.74's release; the deferral rule)
-The two "deferred (to 6.75)" entries 6.74 wrote in docs/limitations.md, and one texts row. State: starting 2026-12-20, right after 6.74's release, beside 6.74's gate; the first row starts with a design.
+The two "deferred (to 6.75)" entries 6.74 wrote in docs/limitations.md, and one texts row. State: its design check dc675 (rows 1 and 2) running since 2026-12-20, started by 06:36 PST, beside 6.74's gate; then the plan, the build.
 - **Short options written together, taught to TAB as a command word.** `mssh -qj web1 uptime` teaches the command `-qj uptime`, the same as 6.72 and 6.73, with no password involved.
   - 6.74's first build gave such words the option role, and that drew a regression against 6.73 in two review rounds, so it was taken out. The plan starts with a design, so that the hold's reading does not depend on the word's role.
   - Its entry: "TAB learns short options written together before the hosts word as a command word". From: 6.74's design check, a deferral, not asked.

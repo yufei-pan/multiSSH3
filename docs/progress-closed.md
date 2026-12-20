@@ -2,7 +2,7 @@
 
 The Closed list of docs/progress.md, one line each, newest first. The lines below the first two were moved here word for word on 2026-12-19, at the user's ask that day (relayed by chief): "cleanup / archive their progress file so they don't explode their context". Each row's history is in the file it names (docs/progress/).
 
-- 6.74 (mssh_complete 0.39; tag v6.74 on 558a140, the merge of feat/674, released 2026-12-20 at 06:26 PST to PyPI: wheel 6d63249f and sdist 76cb3088 match the build; the push of main, the tag and the GitHub release waits on chief's OK):
+- 6.74 (mssh_complete 0.39; tag v6.74 on 558a140, the merge of feat/674, released 2026-12-20 at 06:26 PST to PyPI: wheel 6d63249f and sdist 76cb3088 match the build; main (f2551e8..f821aa3), the tag and the GitHub release pushed 2026-12-20 at 06:36 PST with chief's OK, C939; main's CI run 50638251105):
   - A shell-history line that mssh stops at before its hosts word, at a word none of its options names or at an option given no value, is held back from the grey suggestion and teaches TAB nothing of that mssh (rows H and S; chief's decisions C938 and C937).
   - Row C (short options written together) was built and removed by the step back; its finding is a 6.75 row, beside the deferred redirection targets (`>&`, `<&`, `>!`) and README's password bullets.
   - Its design check (dc674), final review, four fix rounds, re-reviews and last re-reads: docs/progress/mssh-674-log.md. Its full gate is an open row.
