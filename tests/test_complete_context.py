@@ -183,6 +183,18 @@ def test_a_cluster_of_short_options_takes_its_last_value_as_the_next_word(flags,
 	assert (getattr(args, dest), args.hosts, args.commands) == (value, 'h', ['c'])
 
 
+@pytest.mark.parametrize('before, slot, words, index', [
+	# short options written together after the hosts word are a command's words, as in 0.38 (6.73): the word typed after one is that
+	# command's own, `rpm -qa ker` is rpm's `-qa` and `ker` (a first build of 0.39 gave a cluster an option's role, and `-qj -` an option's slot)
+	('mssh web1 -qj -', 'command', ['-qj', '-'], 1), ("mssh web1 'rpm' -qa -", 'command', ['rpm', '-qa', '-'], 2),
+	('mssh web1 rpm -qa ', 'command', ['rpm', '-qa', ''], 2), ('mssh web1 rpm -qa ker', 'command', ['rpm', '-qa', 'ker'], 2),
+	# ... and after the options of mssh's the engine reads in full (-a is --no_skip_unreachable): the next word starts a new command's words
+	('mssh web1 uname -a ', 'command', [''], 0), ('mssh web1 rpm -q ker', 'command', ['ker'], 0), ('mssh web1 uname -a -', 'command', ['-'], 0)])
+def test_the_word_typed_after_short_options_written_together_among_a_commands_words_is_read_as_in_0_38(before, slot, words, index):
+	context = mc.parse_context(before, '', SPEC)
+	assert (context.slot, context.command_words, context.command_word_index) == (slot, words, index)
+
+
 @pytest.mark.parametrize('before', ['mssh -p -', 'mssh -p -Tr', 'mssh -ip "-my se', 'mssh --password --'])
 def test_a_password_being_typed_is_the_password_slot(before):
 	context = mc.parse_context(before, '', SPEC)

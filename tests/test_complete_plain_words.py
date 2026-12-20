@@ -25,8 +25,8 @@ of brace groups and of random lines run each shell with its default options (but
 - a brace group is expanded as the hold reads it (_brace_dash): `''{-p,hunter2}` is `-p hunter2`, `{web-1,web-2}` two host names, `{,}-p`
   is `-p -p`, and the hold holds every brace word of a grid (1,200 groups of two alternatives over a few pieces in fish, 2,028 in bash and
   zsh; 720 and 1,272 of them make a word starting with a "-") whose dash the word spells (a quote, a backslash or an ANSI-C string
-  spelling one counts; one that a variable or a substitution prints is none, as docs/limitations.md says of 6.74). It holds words that make
-  no such word too, which are listed (OVER_HELD, and the grid's `{,a-}`: an empty alternative before a "-"); zsh runs `=mssh` as mssh;
+  spelling one counts; one that a variable or a substitution prints is none, as docs/limitations.md says in "The hold misses some
+  rarer spellings of a password option"). It holds words that make no such word too, which are listed (OVER_HELD, and the grid's `{,a-}`: an empty alternative before a "-"); zsh runs `=mssh` as mssh;
 - on random lines made of plain words, quoted plain words, a few single-quoted words (LINE_WORDS: `'$x'`, `'(a'`, `'<'`,
   `'a && mssh -p x'`, ...), a "~" and ; & | between commands, each mssh call bash or zsh makes is one of the calls the engine reads
   (_typed_commands, _mssh_start: the reading the warnings use): the engine may read more (a line the shell refuses, a command it does not
@@ -496,7 +496,7 @@ def brace_groups(shell):
 def test_the_hold_holds_each_brace_group_of_the_grid_that_a_shell_makes_a_word_starting_with_a_dash_of(tmp_path, shell):
 	# (rr673f's F2 and F3: the rule narrowed from "holds a -" to where a "-" starts a word; a word it misses is a password path, one it holds
 	# that gives no such word only an ordinary line held back. The grid has the pieces that spell a dash in the word; one a variable or a
-	# substitution prints is none of them: docs/limitations.md, the 6.74 entry)
+	# substitution prints is none of them: docs/limitations.md, "The hold misses some rarer spellings of a password option")
 	require_shell(shell)
 	words = brace_groups(shell)
 	assert len(words) > 1000
