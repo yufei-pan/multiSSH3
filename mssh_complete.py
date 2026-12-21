@@ -266,6 +266,24 @@ class ParserSpec(object):
 		# every option string, sorted
 		self.strings = sorted(self.by_string)
 		self._passwords = [option for option in self.options if option.dest in PASSWORD_DESTS]
+		# the letters of the password options' one-dash names of more than one letter (-ip: "ip"), and the letters of the flags
+		self._password_letters = tuple(string[1:] for option in self._passwords for string in option.strings if string[1] != '-' and len(string) > 2)
+		self._flag_letters = frozenset(string[1] for string, option in self.by_string.items() if len(string) == 2 and option.nargs == '0')
+
+	def password_after_flags(self, text):
+		'''
+		Whether a word writes a password option's one-dash name of more than one letter after short flags written together (-qip,
+		-Mqiphunter2, -qip=hunter2): mssh reads the flags, then -i with the value "p...", and stops, but a password was meant, in the
+		rest of the word or in the next one. Read by the letters alone, for the hold (_gives_password): no role and no option
+		comes of it.
+		'''
+		if text[:1] != '-':
+			return False
+		for letters in self._password_letters:
+			at = text.find(letters, 2)
+			if at > 0 and self._flag_letters.issuperset(text[1:at]):
+				return True
+		return False
 
 	def names_option(self, text):
 		'''
@@ -343,7 +361,9 @@ class ParserSpec(object):
 		follows the space is the value. Not covered: a password in a host or command word, which is no password option of mssh's
 		(a quoted remote command's own words, 'ls --pass SECRET -a', which mssh runs and records as any command; a hosts word,
 		'web1 -p hunter2') and what an older mssh wrote to its history as one; the completion offers them as they stand, but for a hosts
-		word holding a dash part, which a shell-history line teaches it nothing of (refused_line).
+		word holding a dash part, which a shell-history line teaches it nothing of (refused_line). Nor -ip's letters after short flags
+		written together ("-qip x", "-qipx": argparse reads -q, then -i with the value "p...", and mssh stops), which name no option
+		here: the hold reads them by their letters alone (password_after_flags, from _gives_password), with no role or option.
 		'''
 		end = _name_end(text) if text.startswith('--') else len(text)
 		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
@@ -3977,7 +3997,8 @@ def read_history_line(line, tokens, spec):
 	that bash names through a descriptor's close, `>&-mssh -p hunter2 web1 uptime`, none of whose words TAB learns): the line is held
 	back where one of them may have been refused by mssh (refused_line, by its words' shape alone, and an option of mssh's before
 	the hosts word that needs a value and gets none: it teaches nothing) or gives a
-	password (_gives_password: a word that spells a password option, or that may be one, _MAY_GIVE, which is told by spelling alone: a dash
+	password (_gives_password: a word that spells a password option, since 0.42 also -ip's letters after short flags written together,
+	`-qip hunter2`, which mssh stops at; or that may be one, _MAY_GIVE, which is told by spelling alone: a dash
 	word naming no option that is not plain, a word starting with "{" and holding a "-", an -ea or -ia value holding a "{"; and, before
 	the hosts word, a dash word mssh's reading of the word stops at: `-al` and `-q=x` stop mssh on every Python, `--passwd` and the
 	other words no option of its names on 3.7 and later; on 3.6 mssh runs those with the word after it as its hosts, and the line is
@@ -4069,8 +4090,11 @@ def _gives_password(words, roles, spec, stops=True):
 	read as the value), that is not a lone "-" (-p - asks for it: unlike the Ctrl-R tab's _sets_password, which holds back every line
 	with a password option); the same for a part of one word of mssh's options quoted together ('-u root -p' hunter2, which mssh stops
 	at: options_in_one_word; a part's value is the part after it, else the next word); a --config_file value holding one
-	(ParserSpec.holds_password_word); and a password option that ends the words, whose value is on the next line of the entry
-	(`mssh -p \\`) or still to be typed.
+	(ParserSpec.holds_password_word); a password option that ends the words, whose value is on the next line of the entry
+	(`mssh -p \\`) or still to be typed; and (since 0.42) a dash word naming no option that writes a password option's one-dash name
+	of more than one letter after short flags written together, a part of options quoted together too (ParserSpec.password_after_flags:
+	`-qip hunter2`, `-Mqiphunter2`, `-qip=hunter2`; mssh reads the flags, then -i with the value "p", and stops, but the password that
+	was meant is in the line), in whatever role, as the others, read by its letters alone: no role or option comes of it.
 	_MAY_GIVE, by spelling alone, as no shell's reading of a word is told here: a dash word that names no option and is not plain
 	before any "=" (_plain_text with _QUOTED_PLAIN, a closed span of single quotes with no backslash counting as plain: -$(echo p),
 	--password$EMPTY, -{q,p}, -"$X", --passwd~, -[pq], -l*: a word the shell may make another word of, or an option of mssh's from a
@@ -4135,6 +4159,9 @@ def _gives_password(words, roles, spec, stops=True):
 				if named is None:
 					if not number and not _plain_text(token.raw.partition('=')[0], _QUOTED_PLAIN):
 						answer |= _MAY_GIVE
+					if spec.password_after_flags(part if number else text):
+						# -qip hunter2: mssh reads -q, then -i with the value "p", and stops; the password that was meant is in the line
+						answer |= _SPELLS
 				elif named.dest in PASSWORD_DESTS:
 					if attached is None and number + 1 < len(parts):
 						attached = parts[number + 1]
