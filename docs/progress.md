@@ -126,7 +126,7 @@ The user's rulings on how the cas repos are worked, one line each; a line change
     - `python3 -c` with no project code, twice, outside a container;
     - a here-string, and `$(` or `$((` inside double quotes;
     - scratch copies written by read-only second opinions (removed);
-    - a second opinion's probes ran interactive shells outside a container, which added dummy lines to a shell history there; reported to the user.
+    - a second opinion's probes ran interactive shells outside a container, which added dummy lines to a shell history there; reported to the user. The user's answer, 2026-12-20 (through chief): "Remove them (Recommended)"; the 21 entries (44 lines) were removed that day, matched by the probes' exact strings and times, and nothing else; the system log's copies stay.
   - (8) Unpushed progress commits named an outside review model; they were rewritten before the push (only unpushed commits, nothing pushed was rewritten), so the tag points at the rewritten merge 558a140, whose package files are the uploaded build's; its tree differs from 273eb69's, the merge the upload was built from, only in docs/progress.md.
 - **Calls to confirm from 6.73 (released 2026-12-17; written 2026-12-19 from the 6.73 row and the rounds' notes; no answer needed unless you would reverse one):**
   - (1) The brace rule was narrowed, by the main session's call and not chief's: a brace group is held only where a `-` starts a word the group makes. So `mssh {web-1,web-2} uptime` keeps 6.72's warning that the shell makes two words of it, and its host check.
