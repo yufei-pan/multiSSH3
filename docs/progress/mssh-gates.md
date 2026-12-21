@@ -90,3 +90,20 @@ Each full-gate row's record as it stood in docs/progress.md, moved here word for
   - Every condition is met: a cas-toolbox roll-up may pin 6.75. Monday's roll-up (2026-12-21) pins 6.74, built and checked before this gate passed; the next one may pin 6.75. This row closes when one does.
   - The row as it stood while the gate ran, word for word:
   - **6.75's full gate.** State: running on the tag since 2026-12-20, started by 15:21 PST (M675, the main session's notes). The plan as for 6.74 (docs/progress/mssh-gates.md): every Python in CI's matrix (serial, the workflow's command) in Docker, the centos7 job, the EL7 VM on Python 3.11, and the Mac on 3.9.6 and 3.11, at v6.75; the real CLI with 6.74 beside it (6.74 draws the `>&` and `>!` lines with their password, 6.75 does not); main's CI for the push green. Monday's roll-up (2026-12-21) pins 6.74; a later one may pin 6.75 once this passes. From: cas/CLAUDE.md's Monday roll-up gate.
+
+### mssh 6.76's full gate (before a cas-toolbox roll-up pins it)
+- **6.76's full gate.** State: passed 2026-12-21 (M676, the main session's notes; the main session checked the counts and lines in each log by 05:27 PST). Every run was at v6.76 (`git archive`, tag on 152523a: `version = '6.76'`, COMMIT_DATE 2026-12-21, mssh_complete `'0.41'`), with v6.75 beside it for the real thing. No RERUN or FAILED line in any log.
+  - Docker, CI's matrix jobs, serial, the workflow's command: 3.9 (10,817 passed), 3.12 (10,829) and the 3.6 job (8,242), first runs. 3.14 (10,829) and 3.11 (10,817) ran before the upload at the merge.
+  - The centos7 job: 7,334, first run, no RERUN line (the one main's CI needed did not recur).
+  - The EL7 VM on 3.11.18, as cas: 8,183, first run. Every `qm` command went through systemd-run; the VM is stopped.
+  - The Mac on 3.9.6 (9,797) and on 3.11.18 (9,799), first runs; `pmset -g log` shows no Sleep, Wake or DarkWake on 2026-12-21 (the main session read it again after the gate).
+  - The real thing, through the completion engine's real CLI (`mssh_complete.py query`, a private HOME and a 0700 `XDG_RUNTIME_DIR` per line and version), in Docker 3.6, 3.9 and 3.12, the EL7 VM on 3.11 and the Mac on 3.9.6 and 3.11:
+    - the controls pass on both versions in all six;
+    - with the history line `mssh web1 uptime; >&-mssh -p hunter2 web2 df` (and the `>& -mssh` and `sudo 2>&-mssh` forms), 6.75 does not hold the grey text for typed `mssh web1 uptime; ` and 6.76 holds it;
+    - with `>&-mssh -p hunter2 web1 uptime` (three times), at `mssh web1 ` 6.75's TAB offers `\>\&-mssh` and 6.76's nothing; neither offers `hunter2`;
+    - with `mssh -qj web1 uptime` (three times), at `mssh web1 -qj ` 6.75 offers nothing and 6.76 `uptime`; at `mssh web1 ` both offer `uptime`;
+    - `mssh web1 uptime; ssh 2>&-mssh -p 2222` is held by 6.76 and not by 6.75 (the documented cost, C958);
+    - typed, the same on both versions: `mssh -p 2>/dev/null hunter2 web1 uptime ` looks up nothing; `mssh {web-1,web-2} uptime ` keeps the brace warning; `mssh --passwd hunter2 node1 uptime ` looks up nothing and warns on 3.7 and later, and on 3.6 both versions look up `hunter2` (as documented).
+  - mssh itself, the same on both versions in all six (6.75's four lines); `mssh -V` names 6.76 and 2026-12-21, mssh_complete 0.41, no stderr.
+  - Main's CI for the push (run 50781750704): green, every job at the first attempt, one centos7 RERUN line with its written cause (the glue's 300 ms grey-text limit missed on the loaded runner; reproduced with the limit forced to 1 ms; the approved limitation C786; a 6.77 test row).
+  - Every condition is met: a cas-toolbox roll-up may pin 6.76. This row closes when one does.
