@@ -56,10 +56,14 @@ mssh 6.71).
 - A run where bash gives mssh a password through a word the engine reads as a redirection's target (`mssh >& --phunter2 web1 uptime`,
   `mssh >! -ea -- -p hunter2 web1 uptime`) is held and teaches TAB nothing: the hold reads it a second time with its words as bash gives
   them (0.40, the design check dc675: BASH_GIVES_A_PASSWORD, each row held to mssh's own parser; DRAWN_IN_BOTH_READINGS holds the lines
-  the second reading leaves drawn, HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING those it holds where no shell gives a password).
+  the second reading leaves drawn, HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING those it holds where no shell gives a password), and a
+  third time with a plain word after a lone `>&` or `<&` kept as its target, as bash takes it (0.42, the design check dc677: `mssh -ea
+  >& 2>& 1 -- -p hunter2 web2 uptime`, `mssh >! -ea >& 1 -- -p hunter2 web2 uptime`, in the same tables).
 - An mssh that bash names through a descriptor's close (`>&-mssh -p hunter2 web1 uptime`, `sudo 2>&-mssh ...`), which the first reading
   finds no mssh at, is a run read for the hold only: held like any run, and TAB learns none of its words (0.41, the design check dc676:
-  BASH_NAMES_MSSH_THROUGH_A_CLOSE, each row held to mssh's own parser; CLOSE_CONTROLS holds the lines read as 0.40 reads them).
+  BASH_NAMES_MSSH_THROUGH_A_CLOSE, each row held to mssh's own parser; CLOSE_CONTROLS holds the lines read as 0.40 reads them); since
+  0.42 its words with a plain word after a lone `>&` or `<&` kept as its target are a second run (the design check dc677: `mssh web1
+  uptime; 2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime`, in the same table).
 - Short options written together before the hosts word (`mssh -qj web1 uptime`) are no word of the command TAB learns (0.40: LEARNED,
   TWIN_CLUSTERS), and nor are they after it, in front of the command's first word, on the learned side and the typed side alike
   (0.41, the design check dc676, _command_start: `mssh web1 -qj uptime` runs `uptime`; LEARNED, TYPED_AFTER_THE_HOSTS_WORD, whose
@@ -2630,6 +2634,12 @@ BASH_GIVES_A_PASSWORD = [
 	('mssh web1 >& 2>& --ea -- -p hunter2 uptime', ['web1', '-ea', '--', '-p', S, 'uptime'], S),
 	('mssh web1 >& 2>&--ea -- -p hunter2 uptime', ['web1', '-ea', '--', '-p', S, 'uptime'], S),
 	('mssh web1 <& 2>& --phunter2 uptime', ['web1', '-phunter2', 'uptime'], S),
+	# ... (0.42) a plain word after a lone `>&` or `<&` that bash takes for its target, so -ea or -ia takes the "--" after it as its value
+	# (the third reading, with the target kept: 0.40 and 0.41 read `1` or `0` as -ea's value, and the "--" as ending the options), after
+	# a second operator (`>& 2>& 1` is >&2 and >&1 in bash), or after `>!` or `>&!` in front, whose target is the "!"
+	('mssh -ea >& 2>& 1 -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S),
+	('mssh >! -ea >& 1 -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S),
+	('mssh >&! -ia <& 0 -- -p hunter2 web2 uptime', ['-ia', '--', '-p', S, 'web2', 'uptime'], S),
 	# ... held in 0.39 already
 	('mssh >! -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S),
 	('mssh -p >! x hunter2 web1 uptime', ['-p', 'x', S, 'web1', 'uptime'], 'x'),
@@ -2667,6 +2677,9 @@ DRAWN_IN_BOTH_READINGS = [
 	# ... and the control of HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING's first row: a plain `>` takes `log` for its target in every shell, so
 	# `-p2222` is -ea's value (ssh's port) and the line stays drawn, where the same with `>&` is held
 	('mssh -ea > log -p2222 web1 uptime', ['-ea', '-p2222', 'web1', 'uptime'], ['m:plain', 'o:--extraargs']),
+	# ... (0.42) and the third reading's controls: a plain word after a lone `>&` kept as its target spells no password option in these
+	('mssh web1 uptime >& log', ['web1', 'uptime'], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh -ea >& log -q web2 uptime', ['-ea', '-q', 'web2', 'uptime'], ['m:plain', 'o:--extraargs']),
 ]
 # ... and the lines the second reading holds though no shell gives mssh a password (0.39 drew them): the word after `>&` or `<&` is read
 # as a word of mssh's there, though bash takes one that starts with no "-" as the target, so `-ea >& log -p2222` reads as -ea's value
@@ -2680,7 +2693,10 @@ HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING = [
 
 
 def _mssh_password(argv):
-	'''The password mssh's own parse of a line (its words after the program name) runs with, else None (it stops, or sets none).'''
+	'''
+	The password mssh's own parse of a line (its words after the program name) runs with, else None (it stops, or sets none): -p's, else
+	-ip's (since 0.42's rows).
+	'''
 	if not _PARSER:
 		_PARSER.append(multiSSH3.get_parser())
 	parser = _PARSER[0]
@@ -2691,7 +2707,9 @@ def _mssh_password(argv):
 			namespace = multiSSH3._parse_command_line(parser, rest)
 	except SystemExit:
 		return None
-	return None if namespace.password == parser.get_default('password') else namespace.password
+	if namespace.password != parser.get_default('password'):
+		return namespace.password
+	return None if namespace.ipmi_password == parser.get_default('ipmi_password') else namespace.ipmi_password
 
 
 @pytest.mark.parametrize('line, argv, password', BASH_GIVES_A_PASSWORD, ids=[row[0] for row in BASH_GIVES_A_PASSWORD])
@@ -2769,6 +2787,14 @@ BASH_NAMES_MSSH_THROUGH_A_CLOSE = [
 	('mssh web1 uptime; >&-mssh -p hunter2 web2 df', ['-p', S, 'web2', 'df'], S, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	# ... a password given through a second close (0.40's second reading of a run's words, BASH_GIVES_A_PASSWORD)
 	('>&-mssh >& --phunter2 web1 uptime', ['-phunter2', 'web1', 'uptime'], S, []),
+	# ... (0.42) a plain word after a lone `>&` or `<&` among its words, which bash takes for the target, so -ea or -ia takes the "--" as
+	# its value and the password option after it is mssh's (its second run, with the target kept: 0.41 read the run one way, `1` as -ea's
+	# value, and drew the line), alone or after a second operator, and beside another mssh, whose words TAB learns
+	('mssh web1 uptime; 2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S,
+		['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('>&-mssh -ea <& 0 -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S, ['m:plain']),
+	('>&-mssh -ia >& log -- -M -ip hunter2 bmc2 power status', ['-ia', '--', '-M', '-ip', S, 'bmc2', 'power', 'status'], S, ['m:plain']),
+	('>&-mssh -ea >& 2>& 1 -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S, ['m:plain']),
 	# ... a later word of the command named like mssh, which the first reading takes for the mssh: the run bash names at the close is read
 	# as well
 	('>&-mssh -p hunter2 web1 ls /usr/bin/mssh', ['-p', S, 'web1', 'ls', '/usr/bin/mssh'], S, ['m:plain']),
@@ -2817,6 +2843,16 @@ def test_an_mssh_bash_names_through_a_descriptor_s_close_is_held_and_teaches_tab
 @pytest.mark.parametrize('line, held, learned', CLOSE_CONTROLS, ids=[row[0] for row in CLOSE_CONTROLS])
 def test_a_close_that_names_no_mssh_or_one_the_first_reading_has_is_read_as_in_0_40(line, held, learned):
 	assert mc.read_history_line(line, mc.lex(line), SPEC) == (learned, held)
+
+
+def test_a_close_named_mssh_whose_run_with_the_target_kept_spells_a_password_option_is_held_where_bash_s_mssh_stops():
+	# (0.42) the cost of the second run: bash gives this mssh `-ea -p - web2 uptime` (real bash 5.2 and 4.2), -ea takes `-p`, and mssh
+	# stops; the run with the target kept reads as one mssh refuses (refused_line), so the line is held (0.41 drew it). It teaches only
+	# the plain mode
+	line = '>&-mssh -ea >& 1 -p - web2 uptime'
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == (['m:plain'], True)
+	argv = ['-ea', '-p', '-', 'web2', 'uptime']
+	assert _mssh_password(argv) is None and _mssh_stops(argv) is not None
 
 
 def test_an_mssh_bash_names_through_a_close_with_no_password_teaches_tab_only_the_mode():
