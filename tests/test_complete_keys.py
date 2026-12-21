@@ -1149,7 +1149,7 @@ def test_blesh_grey_text_goes_on_with_a_limit_that_is_no_number_of_milliseconds(
 @pytest.mark.parametrize('limit, milliseconds', [
 	('0.5', 300), ('1e3', 300), ('2s', 300), ('', 300), (None, 300), ('300', 300), ('03000', 3000), ('08', 8), ('00', 0),
 ], ids=['0.5', '1e3', '2s', 'empty', 'unset', '300', '03000', '08', '00'])
-def test_blesh_grey_text_limit_is_the_clock_plus_the_milliseconds_given_or_300(limit, milliseconds):
+def test_blesh_grey_text_limit_is_the_clock_plus_the_milliseconds_given_or_300(tmp_path, limit, milliseconds):
 	# no ble.sh and no load: _mssh_complete_ble_query, cut out of the glue, with the clock and conditional-sync stubbed. The clock stands
 	# at 1000 until conditional-sync, which prints the time it was given, runs the condition the query gave it as ble.sh would at each
 	# wake: one millisecond before the limit (it goes on), at the limit (it stops), and with a key waiting (it stops); and the query's
@@ -1172,6 +1172,7 @@ ble/util/conditional-sync() {
 	waiting=$final
 	return 148
 }
+_mssh_complete_answer_file=$ANSWER
 final=1
 _mssh_complete_ble_query
 echo "status=$?"
@@ -1180,10 +1181,76 @@ _mssh_complete_ble_query >/dev/null
 echo "typing=$?"
 """
 	env = {key: value for key, value in os.environ.items() if key != 'MSSH_COMPLETE_GHOST_TIMEOUT'}
+	env['ANSWER'] = str(tmp_path / 'answer')
 	if limit is not None:
 		env['MSSH_COMPLETE_GHOST_TIMEOUT'] = limit
 	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=30)
 	assert done.stdout.decode().split() == ['until={}'.format(1000 + milliseconds), 'before=goes-on', 'at=stops', 'key=stops', 'status=142', 'typing=148'] and done.stderr == b'', (done.stdout, done.stderr)
+
+
+@pytest.mark.parametrize('answer, ran, status, waiting, result', [
+	# bash 4.2: wait said 255 for an engine that answered, its status lost (main's CI for 6.76): its whole answer is the answer
+	('MSSHC1\nG line\tu[01-16]\nE\n', 1, 255, 1, 0),
+	('MSSHC1\nE\n', 1, 255, 1, 0),
+	# no answer, or one cut short: the status stands
+	('', 1, 255, 1, 255),
+	('MSSHC1\nG line\tu[01', 1, 255, 1, 255),
+	('', 1, 1, 1, 1),
+	# conditional-sync did not run the engine (a fork that failed): the last query's answer in the file is not this one's
+	('', 0, 127, 1, 127),
+	# the engine answered, then typing or the limit ended the wait: as before
+	('MSSHC1\nE\n', 1, 148, 0, 148),
+	('MSSHC1\nE\n', 1, 148, 1, 142),
+	('MSSHC1\nG line\tu[01-16]\nE\n', 1, 0, 1, 0),
+], ids=['lost-status', 'lost-status-no-lines', 'no-answer', 'cut-short', 'engine-failed', 'not-run', 'typing', 'limit', 'answered'])
+def test_blesh_query_takes_a_whole_answer_whatever_status_bash_gives(tmp_path, answer, ran, status, waiting, result):
+	# no ble.sh: _mssh_complete_ble_query, cut out of the glue, with conditional-sync stubbed: it runs the query's command (RAN), with
+	# an engine that prints ANSWER, and says STATUS. The answer file holds the last query's whole answer before
+	glue = mc.render_glue('bash', ENGINE).split('\n')
+	start = glue.index('\t_mssh_complete_ble_query() {')
+	function = '\n'.join(glue[start:glue.index('\t}', start) + 1])
+	script = function + """
+ble/util/clock() { ret=1000; }
+ble/decode/has-input() { return $WAITING; }
+_mssh_complete_engine_exec() { printf '%s' "$ANSWER"; }
+ble/util/conditional-sync() {
+	((RAN)) && eval "$1"
+	return $STATUS
+}
+_mssh_complete_request_file=$RUN/request _mssh_complete_answer_file=$RUN/answer
+_mssh_complete_ble_query
+echo "status=$?"
+"""
+	(tmp_path / 'request').write_text('')
+	(tmp_path / 'answer').write_text('MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE\n')
+	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+		env=dict(os.environ, RUN=str(tmp_path), ANSWER=answer, RAN=str(ran), STATUS=str(status), WAITING=str(waiting)))
+	assert done.stdout.decode().split() == ['status={}'.format(result)] and done.stderr == b'', (done.stdout, done.stderr)
+
+
+# conditional-sync made to say 255 for the glue's engine where it would say 0, as bash 4.2's wait can (above)
+LOST_STATUS = '''_mssh_test_lose() {
+	ble/function#advice/do
+	[[ ${ADVICE_WORDS[1]-} == _mssh_complete_engine_exec* ]] && ((ADVICE_EXIT == 0)) && ADVICE_EXIT=255
+	return 0
+}
+ble/function#advice around ble/util/conditional-sync _mssh_test_lose'''
+
+
+def test_blesh_grey_text_and_warning_come_when_bash_loses_the_engine_s_status(home):
+	# 6.76's CI (CentOS 7, bash 4.2): no grey text for mssh gp, ble.sh's own candidate instead, when wait said 255 for the engine
+	env, home = home
+	known(env, gpu017='invalid')
+	session = blesh_session(home, env, glue_file(home, 'bash'), extra=LOST_STATUS)
+	try:
+		session.send('mssh gp')
+		assert 'nvidia-smi' in session.read_until(b'nvidia-smi')
+		session.send('\x03')
+		session.read_until(b'@@READY@@')
+		session.send('mssh gpu017 ')
+		assert 'gpu017: unknown host' in plain(session.read_until(b'unknown host', 60))
+	finally:
+		session.close()
 
 
 @pytest.mark.parametrize('answer, result', [

@@ -8309,14 +8309,21 @@ if [[ -n ${BLE_VERSION-} ]]; then
 	_mssh_complete_ble_query() {
 		# the engine, from the request file to the answer file: 0 answered, 148 typing interrupted, 142 past the limit. The limit is
 		# read off the clock: conditional-sync's timeout= counts its sleeps, which ble.sh shortens by a delay it measured as the shell
-		# started, so a shell started on a busy machine gave the engine a fraction of the limit for as long as it lived
-		local ret _mssh_complete_until _mssh_complete_status _mssh_complete_limit=${MSSH_COMPLETE_GHOST_TIMEOUT:-300}
+		# started, so a shell started on a busy machine gave the engine a fraction of the limit for as long as it lived. A whole answer
+		# (its last line E) is an answer whatever other status conditional-sync gives: on bash 4.2 its wait can say 255 for an engine
+		# that answered, the job's status lost (ble.sh sleeps there with read -t, whose alarm can cut bash's SIGCHLD handler short).
+		# The file is emptied first, so a whole answer in it is this query's
+		local ret _mssh_complete_until _mssh_complete_status _mssh_complete_answer= _mssh_complete_limit=${MSSH_COMPLETE_GHOST_TIMEOUT:-300}
 		[[ $_mssh_complete_limit =~ ^[0-9]+$ ]] || _mssh_complete_limit=300
 		ble/util/clock
 		_mssh_complete_until=$((ret + 10#$_mssh_complete_limit))
+		: 2>/dev/null >| "$_mssh_complete_answer_file" || return 1
 		ble/util/conditional-sync '_mssh_complete_engine_exec query < "$_mssh_complete_request_file" >| "$_mssh_complete_answer_file" 2>/dev/null' '! ble/decode/has-input && { ble/util/clock; ((ret < _mssh_complete_until)); }' 20
 		_mssh_complete_status=$?
 		((_mssh_complete_status == 148)) && ! ble/decode/has-input && return 142
+		((_mssh_complete_status == 0 || _mssh_complete_status == 148)) && return "$_mssh_complete_status"
+		IFS= read -r -d '' _mssh_complete_answer 2>/dev/null < "$_mssh_complete_answer_file"
+		[[ $_mssh_complete_answer == MSSHC1$'\n'* && $_mssh_complete_answer == *$'\n'E$'\n' ]] && return 0
 		return "$_mssh_complete_status"
 	}
 
