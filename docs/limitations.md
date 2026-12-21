@@ -422,17 +422,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     [its entry](#an-mssh-the-shell-runs-through-another-program-a-variable-or-a-substitutions-output-is-not-read).
   - Spelled with a quoting or an escape the engine does not read (`$"-p"`, fish's `\x2dp`):
     [its entry](#the-hold-misses-some-rarer-spellings-of-a-password-option).
-  - The ipmi password option written inside short options written together (`mssh -qip hunter2 web1 uptime`; deferred to 6.77):
-    [its entry](#the-ipmi-password-option-inside-short-options-written-together-is-not-held).
   - An mssh that bash runs from a word that closes a descriptor (`>&-mssh -p hunter2 web1 uptime`): since 6.76 TAB learns no word
     of it and mssh's own grey text draws none of it, but the shell's own grey suggestion still draws it whole, the password with
     it, for a typed text that starts with no mssh name (`>&-m`, `sudo 2>`): [the entry on the shell's own grey
     suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
-  - Drawn by the shell's own grey suggestion while the typed text is an mssh name or its first letters, with no space yet (`mssh`, `m`;
-    deferred to 6.77): [its entry](#a-typed-mssh-name-before-its-space-is-not-asked-about-so-the-shell-draws-a-password-line).
+  - Drawn by the shell's own grey suggestion while the typed text is an mssh name or its first letters, with no space yet, and in
+    zsh-autosuggestions after it too (`mssh`, `m`; deferred to 6.77):
+    [its entry](#a-typed-mssh-name-before-its-space-is-not-asked-about-so-the-shell-draws-a-password-line).
 
-  Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`,
-  `-qip`): the lines mssh stops at (exit 2) before anything is echoed, recorded or run, such as options quoted together in one word
+  Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`):
+  the lines mssh stops at (exit 2) before anything is echoed, recorded or run, such as options quoted together in one word
   before the `--` (`mssh '-u root -p hunter2' web1 uptime`; not one whose first option has its value written in the word,
   `'-uroot -phunter2'`, a case above), a word with whitespace in front of a `-` and more parts, a hosts word holding whitespace
   or one of `,` `;` `|` `/` `&` and a part of two characters or more that starts with `-` (README,
@@ -445,8 +444,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: each case's own entry (the first and the third are README's own text). Moving the cases here from README's two password bullets, in
   6.75, changed no behaviour; what 6.75 changed in what is held (the `>&` and `>!` lines that 6.74 drew) is in the entry on the
   shell's own grey suggestion. Made brief in 6.76 (one line a case, its detail in its own entry), with no behaviour change; what
-  6.76 changed in what is held is in the same entry.
-- Noted: 2026-12-20, 6.75's texts; made brief by 6.76's texts.
+  6.76 and 6.77 changed in what is held is in the same entry.
+- Noted: 2026-12-20, 6.75's texts; made brief by 6.76's texts; 6.77's texts took out the case of `-ip` written inside short options
+  written together (`mssh -qip hunter2 web1 uptime`), held since 6.77.
 
 ### A password inside the value of `-ea` or `-ia` is shown and recorded
 - Kind: known limitation
@@ -632,7 +632,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   uptime`, which 6.73 and 6.74 drew; and, since 6.76, by the words of an mssh that bash names through a descriptor's close, as
   bash gives them, `mssh web1 uptime; >&-mssh -p hunter2 web2 df`, where 6.75 found no mssh in the second command: typing `mssh
   web1 uptime; ` drew the rest of it, password included, in zsh-autosuggestions and ble.sh, and draws nothing now, measured
-  with zsh 5.9 and bash 5.2 and 4.2), or is one mssh may have refused by the shape of its words, password or not
+  with zsh 5.9 and bash 5.2 and 4.2; and, since 6.77, by those words with a plain word after a lone `>&` or `<&` kept as its
+  target, as bash takes it, `mssh -ea >& 2>& 1 -- -p hunter2 web2 uptime`, `mssh >! -ea >& 1 -- -p hunter2 web2 uptime`, `mssh web1
+  uptime; 2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime`, and by `-ip`'s letters after short flags written together, `mssh -qip
+  hunter2 web1 uptime`, which mssh stops at, all drawn with their password by 6.76), or is one mssh may have refused by the shape
+  of its words, password or not
   (options and more in one word, `mssh '-u root -p hunter2' web1 uptime`; whitespace in front of a `-`, which holds back
   `mssh h mkdir ' -pv' /x` and `mssh h ls ' -la'` too, though mssh runs them; a hosts word holding a part that starts with `-`; its
   words are not read), or, since 6.74, one mssh stops at before its hosts word: at a dash word that its reading of that one word
@@ -666,13 +670,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   entry below: a later line of a shell-history entry of several lines; an mssh the shell runs through another program, a
   variable or a substitution's output (`watch 'mssh -p hunter2 web1 uptime'`, `$MSSH -p hunter2 web1 uptime`,
   `mssh $(echo -p hunter2) web1 uptime`); shell syntax the walk does not read (`mssh web1 echo ${y//;/ } -p hunter2
-  uptime`); a redirection among the words of an mssh that bash names through a descriptor's close (`mssh web1 uptime; 2>&-mssh -ea >&
-  1 -- -p hunter2 web2 uptime`, deferred to 6.77); and a password option spelled with a quoting or an escape the engine does not
-  read (bash's `$"-p"`, fish's `\x2dp`). And it draws any line for a typed text that starts with no mssh name, as the glue asks
-  mssh for grey text only when the typed text starts with an mssh name and a space: with `sudo mssh -p hunter2 web1 uptime` or
+  uptime`); and a password option spelled with a quoting or an escape the engine does not read (bash's `$"-p"`, fish's `\x2dp`).
+  And it draws any line for a typed text that starts with no mssh name, as the glue asks mssh for grey text only when the typed text starts with an mssh name and a space: with `sudo mssh -p hunter2 web1 uptime` or
   `>&-mssh -p hunter2 web1 uptime` in the history, typing `sudo m` or `>&-m` draws the whole line, the password with it, in
   zsh-autosuggestions and in bash with ble.sh, though the engine would hold it (chief's decision C957, below); and so it does
-  for a typed mssh name or its first letters before a space, for the same reason (`mssh`, `m`; deferred to 6.77, [its
+  for a typed mssh name or its first letters before a space, for the same reason, and in zsh-autosuggestions typed key by key
+  after the space too (`mssh`, `m`; deferred to 6.77, [its
   entry](#a-typed-mssh-name-before-its-space-is-not-asked-about-so-the-shell-draws-a-password-line)). A
   line of the 1,000 that starts with the typed text and gives
   a password, or holds such a word, in any reading the entry on ordinary lines held back names (below: 6.72's two, and since 6.75
@@ -712,7 +715,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   bash gives them after `>&`, `<&` and `>!`, the deferred entry "A password that bash gives mssh after `>&`, `<&` or `>!` is read
   as a redirection's target and not held", closed); narrowed by 6.76 (design check dc676: an mssh that bash names through a
   descriptor's close, the deferred entry "An mssh named through bash's close of a descriptor is no mssh to the engine", closed);
-  2026-12-21, the clause on a typed text that starts with no mssh name, from the same design check (QW, decided C957).
+  2026-12-21, the clause on a typed text that starts with no mssh name, from the same design check (QW, decided C957); narrowed
+  by 6.77 (design check dc677: `-ip`'s letters after short flags, and a plain word after a lone `>&` or `<&` read as bash's
+  target too; the deferred entries "The ipmi password option inside short options written together is not held" and "A
+  redirection among the words of an mssh bash names through a close is read one way only", closed).
 
 ### In zsh-autosuggestions' synchronous mode, an engine slower than 80 ms draws none of mssh's grey text
 - Kind: known limitation
@@ -837,7 +843,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   and the line holds a `<` or `>`, the hold reads the line again with the words as bash gives them after a redirection (the entry
   on the shell's own grey suggestion, above): the rest of a dash word after `>&` or `<&`, and the word after a lone `>&`, `<&` or
   clobber form (`>!`, `>>!`, `&>!` and the like) read as any word. A line is held where either reading gives a password, and the
-  bash reading teaches TAB nothing.
+  bash reading teaches TAB nothing. Since 6.77 a third reading keeps a plain word after a lone `>&` or `<&` as its target, as bash
+  takes it, where the other two give no password; on the design check's grid of 103,173 lines run through real shells it newly
+  holds 8,100 lines that no shell runs with a password, each one where bash's mssh stops (`>&-mssh -ea >& 1 -p - web2 uptime`), bash
+  runs no mssh named so, or bash runs only the line's first mssh, and none of the 338 ordinary lines, the corpus's entries or the
+  earlier grids.
   The hold does not ask which shell wrote the line, so it holds lines that the shell which wrote them runs with no password, each
   with a redirection between an option and its value or a target that starts with `-`:
   - a zsh line that bash and fish read with a password: `mssh -ea >! log -p2222 web1 uptime` (zsh gives ssh the port 2222; bash
@@ -859,6 +869,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   word mssh may refuse: `mssh web1 uptime; ssh 2>&-mssh -p 2222` (bash
   closes ssh's stderr and runs ssh to the host `mssh` on port 2222, with no password) is no longer drawn for a typed `mssh web1
   uptime; `, where 6.75 left the shell free to draw it.
+  PLACEHOLDER (6.77, to be replaced before release): the clause on the ordinary lines that `-ip`'s letters after short flags hold
+  (`mssh web1 ls -aip /srv`, `mssh web1 uptime > -aip`) waits on its decision.
 - Why: telling these lines from the ones that do give a password needs shell grammar read by letters: a `#` read as a comment
   only where a word starts let `mssh web1 uptime;#mssh -p hunter2 web2` through, and a count of `case` words where a command
   starts let `time case` and `echo esac` through; each of 6.72's three reviews found a spelling past such a narrowing. The signs
@@ -1415,7 +1427,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: while the typed text is an mssh name with no space after it yet, or its first letters (`mssh`, `m`),
   zsh-autosuggestions and ble.sh draw the newest line of the shell's history that starts with it, an mssh line's password
   included: with `mssh -p hunter2 web1 uptime` in the history, typing `mssh` draws ` -p hunter2 web1 uptime`. Once the space is
-  typed the line is held. The glue asks mssh for grey text only when the typed text starts with an mssh name and a space
+  typed, ble.sh asks mssh and the line is held, but zsh-autosuggestions, typed key by key, keeps drawing after the space the
+  line it drew at the first key (`mssh `, `mssh -p h`), as it asks no strategy again while the typed text follows its suggestion
+  (6.76, real terminals). The glue asks mssh for grey text only when the typed text starts with an mssh name and a space
   (`_mssh_complete_is_mssh`), so the engine, which would hold the line, is not asked. Measured on 6.75 and 6.76 in real terminals (zsh 5.9 with
   zsh-autosuggestions, bash 5.2 and 4.2 with ble.sh); the check is unchanged since the glue's first version.
 - Why: what mssh completes starts after its name, so the glue's check, which the Ctrl-R picker and the warnings before Enter
@@ -1423,37 +1437,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `man`), and a hold there would take the shell's own suggestion from those too, at the letters they share with an mssh name (`m`, `ms`, `mss`).
 - Revisit when: 6.77, with its own design check (the engine's answer for a typed name with no space yet, and its cost on the
   keys of other commands). A deferral: no operator report is awaited.
-- Noted: 2026-12-21, 6.76's re-read rr676b (measured in real terminals) and a second opinion.
-
-### The ipmi password option inside short options written together is not held
-- Kind: deferred (to 6.77)
-- What the operator sees: `mssh -qip hunter2 web1 uptime` writes `-ip` (`--ipmi_password`) inside short options written together.
-  mssh reads `-q`, then `-i` (`--interval`) with the value `p`, and stops (exit 2) before anything is echoed, recorded or run. The
-  shell's history keeps the line, and the engine does not hold it: TAB learns `hunter2` as a host. `mssh -ip hunter2 ...`,
-  `mssh -iphunter2 ...` and `mssh -q -ip hunter2 ...` are held. Measured on 6.74 and 6.75 (Python 3.13 and 3.6), the same on
-  both. After the hosts word (`mssh web1 -qip hunter2 uptime`, which mssh stops at too) the line is not held either, and since
-  6.76 TAB learns the command `hunter2 uptime` from it (6.75: `-qip hunter2 uptime`).
-- Why: the hold reads the word as mssh does (`-i` with the value `p`), so it finds no password option in the line, though the
-  password is there (`-ip` was meant). A fix reads a cluster's letters in the hold otherwise than mssh does, the part 6.74
-  removed, so it gets its own design check.
-- Revisit when: 6.77, with its own design check (a deferral: no operator report is awaited).
-- Noted: 2026-12-20, 6.76's design check (checked in bash, zsh and fish).
-
-### A redirection among the words of an mssh bash names through a close is read one way only
-- Kind: deferred (to 6.77)
-- What the operator sees: in `mssh web1 uptime; 2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime` bash takes `>& 1` as a redirection
-  (the descriptor 1) and runs the second mssh with `-ea -- -p hunter2 web2 uptime`: `-ea` takes `--` as its value, and `-p hunter2` is
-  the password (real bash 5.2, mssh's own parse). The line is not held: typing `mssh web1 uptime; ` still lets zsh-autosuggestions
-  and ble.sh draw the rest of it, password included (measured with zsh 5.9 and bash 5.2; 6.75 drew it too, as it read no run that
-  bash names through a close). The same mssh with no close (`mssh -ea >& 1 -- -p hunter2 web2 uptime`) is held, in 6.75 and 6.76.
-- Why: the first reading, which gives words their roles, finds no mssh there, so the words of an mssh that bash names through a
-  close are read one way, as bash gives them (since 6.76, `_bash_words`), except that a word after a lone `>&` that starts with no
-  `-` is kept as one of mssh's: `1` becomes `-ea`'s value, and the `--` after it ends mssh's options. An mssh the first reading
-  finds is read both ways, that one and the roles' (`>& 1`: `1` is the redirection's target), and held where either gives a
-  password. A fix reads the run named through a close the roles' way too, one more reading in 6.76's part, so it gets its own
-  design check.
-- Revisit when: 6.77 (a deferral: no operator report is awaited).
-- Noted: 2026-12-20, 6.76's final review (checked in bash, zsh and fish).
+- Noted: 2026-12-21, 6.76's re-read rr676b (measured in real terminals) and a second opinion; the same day, the zsh case after
+  the space from 6.77's design check dc677 (typed key by key).
 
 ### On Windows, a killed mssh leaves its folder of ssh's logs
 - Kind: known limitation
