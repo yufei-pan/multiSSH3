@@ -425,6 +425,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - Drawn by the shell's own grey suggestion for a typed text that is no mssh line (`m`, `sudo m`, `>&-m`) in ble.sh without
     `ble/function#advice`, or with a glue file from before 6.77: [the entry on the shell's own grey
     suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
+  - Kept in a file in ble.sh's run folder by the bash glue, with up to 1,000 lines of the shell's history:
+    [its entry](#the-bash-glue-leaves-its-last-request-in-bleshs-run-folder).
 
   Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`):
   the lines mssh stops at (exit 2) before anything is echoed, recorded or run, such as options quoted together in one word
@@ -664,7 +666,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   mssh takes whole (`-u='--pass hunter2'`, `-u 'root -p hunter2'`: the entry above), in the value of `-ea` or `-ia` (their
   entry), in a quoted remote command's own words (`'ls --pass SECRET -a'`), or glued to an option's name with no `=` (its
   entry), all measured. The two cases of a slow answer (the 80 ms and the time limit) are those of a typed mssh line: for a typed
-  text that is no mssh line, nothing is drawn when no answer comes in time since 6.77 (below). It also draws a line whose password mssh cannot find in the line's own words, each case with its own
+  text that is no mssh line, nothing is drawn when no answer comes in time since 6.77 (below). The shell also draws a line whose password mssh cannot find in the line's own words, each case with its own
   entry below: a later line of a shell-history entry of several lines; an mssh the shell runs through another program, a
   variable or a substitution's output (`watch 'mssh -p hunter2 web1 uptime'`, `$MSSH -p hunter2 web1 uptime`,
   `mssh $(echo -p hunter2) web1 uptime`); shell syntax the walk does not read (`mssh web1 echo ${y//;/ } -p hunter2
@@ -2248,11 +2250,13 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: deferred (to 6.78)
 - What the operator sees: nothing while it runs. In ble.sh each grey-text question for an mssh line writes its request, with up to
   1,000 lines of the shell's history (`MSSH_COMPLETE_SHELL_HISTORY`), to `<pid>.mssh-complete.request` in ble.sh's own run folder (made
-  with mode 700, the operator's own), and the file keeps the last request until ble.sh's clean-up removes it (when that shell unloads
-  ble.sh, or at a later start for a shell that was killed). The lines are the ones the shell's own history file holds, a password
-  typed with `-p` included (README, the 6.71 notes' Known item on passwords in the shell's history). Since 6.77 the question about the
-  line ble.sh is about to draw for a typed text that is no mssh line writes that one line there.
-- Why: the glue never emptied the file after a query; ble.sh's clean-up is what removes it. The glue could empty the request after each
+  with mode 700, the operator's own), and each warnings query for a typed mssh line writes its own, with the same history tail, to
+  `<pid>.mssh-complete.warn.request`; the engine's answers go to `<pid>.mssh-complete.answer` and `<pid>.mssh-complete.warn.answer`.
+  The four files keep the last request or answer until ble.sh's clean-up removes them (when that shell unloads ble.sh, or at a later
+  start for a shell that was killed). The history lines are the ones the shell's own history file holds, a password typed with `-p`
+  included (README, the 6.71 notes' Known item on passwords in the shell's history). Since 6.77 the question about the line ble.sh is
+  about to draw for a typed text that is no mssh line writes that one line to `<pid>.mssh-complete.request`.
+- Why: the glue never emptied the files after a query; ble.sh's clean-up is what removes them. The glue could empty them after each
   query.
-- Revisit when: 6.78.
+- Revisit when: 6.78, for all four files (emptying only the grey text's request would leave the warnings' copy of the history).
 - Noted: 2026-12-21, 6.77's first review (a second opinion); as in 6.76.
