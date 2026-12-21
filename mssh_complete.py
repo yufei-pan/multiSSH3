@@ -8368,20 +8368,25 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		}
 		_mssh_complete_ble_held() {
 			# whether to draw what enter was given (ADVICE_WORDS: enter, the type, where the word starts, the grey text, the
-			# candidate, the whole line): 0 held back, also when no answer came in time; 1 draw it; 148 typing interrupted
+			# candidate, the whole line): 0 held back, also when no answer came in time or the request could not be written (as the
+			# answer file's failure holds, in the query); 1 draw it; 148 typing interrupted
 			[[ ${ADVICE_WORDS[1]-} == h ]] || return 1
-			local _mssh_complete_about=${ADVICE_WORDS[5]-}
-			[[ $_mssh_complete_about == *mssh* || $_mssh_complete_about == *multissh* || $_mssh_complete_about == *multiSSH* ]] || return 1
+			# the line names mssh as the engine reads names (_names_mssh): once its quotes and backslashes are taken out (m'ssh', m\ssh)
+			local _mssh_complete_about=${ADVICE_WORDS[5]-} _mssh_complete_named
+			_mssh_complete_named=${_mssh_complete_about//[\\\'\"]/}
+			[[ $_mssh_complete_named == *mssh* || $_mssh_complete_named == *multissh* || $_mssh_complete_named == *multiSSH* ]] || return 1
 			# (mssh lines have their own question: the mssh source's)
 			_mssh_complete_is_mssh "$_ble_edit_str" && return 1
 			local _mssh_complete_request_file=$_ble_base_run/$$.mssh-complete.request _mssh_complete_answer_file=$_ble_base_run/$$.mssh-complete.answer _mssh_complete_line _mssh_complete_sync_status
-			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' "$_mssh_complete_about" >| "$_mssh_complete_request_file" 2>/dev/null || return 1
+			# (2>/dev/null first: a redirection that fails says so on the stderr it has at that point)
+			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' "$_mssh_complete_about" 2>/dev/null >| "$_mssh_complete_request_file" || return 0
 			_mssh_complete_ble_query
 			_mssh_complete_sync_status=$?
 			((_mssh_complete_sync_status == 148)) && return 148
 			((_mssh_complete_sync_status == 0)) || return 0
 			while IFS= read -r _mssh_complete_line; do
-				# the engine's G line with no text
+				# any G line: the engine's hold (no text), or its own text for a typed name it reads as mssh and this glue does not
+				# (\mssh, 'mssh': the engine did not judge the line asked about, so it is not drawn). Drawn only on an answer with none
 				[[ $_mssh_complete_line == 'G '* ]] && return 0
 			done < "$_mssh_complete_answer_file"
 			return 1
@@ -10278,7 +10283,8 @@ _zsh_autosuggest_strategy_mssh() {
 			typeset -g suggestion=$1
 			return 0
 		fi
-		[[ $suggestion == *(mssh|multissh|multiSSH)* ]] || return 0
+		# naming mssh as the engine reads names (_names_mssh): once its quotes and backslashes are taken out (m'ssh', m\ssh)
+		[[ ${suggestion//[\\\'\"]/} == *(mssh|multissh|multiSSH)* ]] || return 0
 		_mssh_complete_about=("$suggestion")
 	fi
 	local _mssh_complete_qfd _mssh_complete_resp= _mssh_complete_chunk _mssh_complete_line _mssh_complete_limit=${MSSH_COMPLETE_TIMEOUT:-0.3}
@@ -10305,7 +10311,14 @@ _zsh_autosuggest_strategy_mssh() {
 	# this one, as in 6.76; a line asked about is not drawn
 	[[ $_mssh_complete_resp == MSSHC1$'\n'(|*$'\n')E$'\n' ]] || { (( $#_mssh_complete_about )) && typeset -g suggestion=$1; return 0 }
 	for _mssh_complete_line in "${(@f)_mssh_complete_resp}"; do
-		[[ $_mssh_complete_line == 'G '* ]] && typeset -g suggestion="$1${_mssh_complete_line#*$'\t'}"
+		[[ $_mssh_complete_line == 'G '* ]] || continue
+		if (( $#_mssh_complete_about )); then
+			# any G line: the engine's hold (no text), or its own text for a typed name it reads as mssh and this glue does not (\mssh,
+			# 'mssh': the engine did not judge the line asked about, so it is not drawn). The line is drawn only on an answer with none
+			typeset -g suggestion=$1
+		else
+			typeset -g suggestion="$1${_mssh_complete_line#*$'\t'}"
+		fi
 	done
 	return 0
 }

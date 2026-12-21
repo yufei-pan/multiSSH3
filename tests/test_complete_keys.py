@@ -1295,11 +1295,23 @@ BLE_ABOUT = [
 	('sudo m', 'h', 'sudo mssh -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 0, 'sudo mssh -p hunter2 web1 uptime', ['exit=0']),
 	# an answer with no line between: drawn
 	('m', 'h', 'mssh web1 uptime', 'MSSHC1\nE\n', 0, 'mssh web1 uptime', ['drawn=ssh web1 uptime', 'exit=0']),
-	# no answer within the limit (142), or a query that failed: nothing drawn
+	# no answer within the limit (142), or a query that failed: nothing drawn, a line that gives a password included
 	('m', 'h', 'mssh web1 uptime', '', 142, 'mssh web1 uptime', ['exit=0']),
 	('m', 'h', 'mssh web1 uptime', '', 1, 'mssh web1 uptime', ['exit=0']),
+	('m', 'h', 'mssh -p hunter2 web1 uptime', '', 142, 'mssh -p hunter2 web1 uptime', ['exit=0']),
+	('m', 'h', 'mssh -p hunter2 web1 uptime', '', 255, 'mssh -p hunter2 web1 uptime', ['exit=0']),
 	# typing cut it short
 	('m', 'h', 'mssh web1 uptime', '', 148, 'mssh web1 uptime', ['exit=148']),
+	# a name written with quotes or a backslash, which the engine reads as mssh (_names_mssh): asked, and held or drawn as any line
+	('m', 'h', "m'ssh' -p hunter2 web1 uptime", 'MSSHC1\nG hold\t\nE\n', 0, "m'ssh' -p hunter2 web1 uptime", ['exit=0']),
+	('m', 'h', 'm\\ssh -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 0, 'm\\ssh -p hunter2 web1 uptime', ['exit=0']),
+	('m', 'h', 'm"ssh" -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 0, 'm"ssh" -p hunter2 web1 uptime', ['exit=0']),
+	('sudo m', 'h', "sudo m'ssh' -p hunter2 web1 uptime", 'MSSHC1\nG hold\t\nE\n', 0, "sudo m'ssh' -p hunter2 web1 uptime", ['exit=0']),
+	('m', 'h', "m'ssh' web1 uptime", 'MSSHC1\nE\n', 0, "m'ssh' web1 uptime", ["drawn='ssh' web1 uptime", 'exit=0']),
+	# the engine's own text, for a typed name it reads as mssh and this glue does not (\mssh): it did not judge the line asked about,
+	# so it is not drawn (as a hold is not). Only an answer with no G line draws the line
+	('\\mssh ', 'h', '\\mssh -p hunter2 web1 uptime', 'MSSHC1\nG line\tgpu[01-16] "nvidia-smi"\nE\n', 0, '\\mssh -p hunter2 web1 uptime', ['exit=0']),
+	('\\mssh ', 'h', '\\mssh web1 uptime', 'MSSHC1\nG word\tgpu017\nE\n', 0, '\\mssh web1 uptime', ['exit=0']),
 	# not asked: a line that names no mssh, a completion (no line of the history), an mssh line (the mssh source asks for those)
 	('ma', 'h', 'make test', '', 0, None, ['drawn=ke test', 'exit=0']),
 	('m', 'c', 'mssh', '', 0, None, ['drawn=ssh', 'exit=0']),
@@ -1307,22 +1319,29 @@ BLE_ABOUT = [
 ]
 
 
-@pytest.mark.parametrize('typed, kind, line, answer, status, asked, result', BLE_ABOUT, ids=['{} {!r} {!r} {}'.format(kind, typed, line, status) for typed, kind, line, _, status, _, _ in BLE_ABOUT])
-def test_blesh_glue_asks_about_a_line_naming_mssh_before_ble_sh_draws_it(tmp_path, typed, kind, line, answer, status, asked, result):
-	# no ble.sh: the advice around enter, cut out of the glue, with the query and enter's own run stubbed; the request it wrote is kept
+def run_ble_about(tmp_path, typed, kind, line, answer, status, run_folder=None):
+	'''
+	No ble.sh: the advice around enter, cut out of the glue, with the query and enter's own run stubbed (the query keeps the request it
+	was given in tmp_path/asked, writes ANSWER and says STATUS); the folder ble.sh keeps its files in is run_folder, else tmp_path.
+	'''
 	script = '\n'.join(glue_function('bash', name, indent) for name, indent in [('_mssh_complete_is_mssh', ''), ('_mssh_complete_request', ''),
 		('_mssh_complete_ble_enter', '\t\t'), ('_mssh_complete_ble_held', '\t\t')]) + r"""
 _mssh_complete_guard() { "$@"; }
 _mssh_complete_read_locale() { _mssh_complete_locale=; }
 _mssh_complete_ble_query() { cp "$_mssh_complete_request_file" "$RUN/asked"; printf '%s' "$ANSWER" > "$_mssh_complete_answer_file"; return $STATUS; }
 function ble/function#advice/do { echo "drawn=${ADVICE_WORDS[3]}"; ADVICE_EXIT=0; }
-_ble_base_run=$RUN _ble_edit_str=$TYPED ADVICE_EXIT=127
+_ble_base_run=$BASE _ble_edit_str=$TYPED ADVICE_EXIT=127
 ADVICE_WORDS=(ble/complete/auto-complete/enter "$KIND" 0 "${LINE:${#TYPED}}" '' "$LINE")
 _mssh_complete_ble_enter
 echo "exit=$ADVICE_EXIT"
 """
-	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-		env=dict(os.environ, RUN=str(tmp_path), TYPED=typed, KIND=kind, LINE=line, ANSWER=answer, STATUS=str(status)))
+	return subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+		env=dict(os.environ, RUN=str(tmp_path), BASE=str(run_folder or tmp_path), TYPED=typed, KIND=kind, LINE=line, ANSWER=answer, STATUS=str(status)))
+
+
+@pytest.mark.parametrize('typed, kind, line, answer, status, asked, result', BLE_ABOUT, ids=['{} {!r} {!r} {}'.format(kind, typed, line, status) for typed, kind, line, _, status, _, _ in BLE_ABOUT])
+def test_blesh_glue_asks_about_a_line_naming_mssh_before_ble_sh_draws_it(tmp_path, typed, kind, line, answer, status, asked, result):
+	done = run_ble_about(tmp_path, typed, kind, line, answer, status)
 	assert done.stdout.decode().split('\n')[:-1] == result and done.stderr == b'', (done.stdout, done.stderr)
 	if asked is None:
 		assert not (tmp_path / 'asked').exists()
@@ -1330,6 +1349,15 @@ echo "exit=$ADVICE_EXIT"
 		# a grey-text request for the typed text, with that one line as its history
 		fields = (tmp_path / 'asked').read_bytes().decode().split('\0')
 		assert (fields[0], fields[3].split()[:3], fields[4], fields[5], fields[7:]) == ('MSSHC1', ['ghost=1', 'ble=1', 'nul=0'], typed, '', [asked + '\n'])
+
+
+@pytest.mark.parametrize('line', ['mssh -p hunter2 web1 uptime', 'mssh web1 uptime'])
+def test_blesh_glue_draws_nothing_when_the_request_cannot_be_written(tmp_path, line):
+	# the folder ble.sh keeps its files in is gone (a /tmp cleaner on a long-idle shell) or full: no question is asked, so no answer can
+	# come, and (A1) nothing is drawn, as when the answer file cannot be written (6.76 drew the line). The query is never reached
+	done = run_ble_about(tmp_path, 'm', 'h', line, 'MSSHC1\nE\n', 0, run_folder=tmp_path / 'gone')
+	assert done.stdout.decode().split('\n')[:-1] == ['exit=0'] and done.stderr == b'', (done.stdout, done.stderr)
+	assert not (tmp_path / 'asked').exists()
 
 
 @pytest.mark.parametrize('advice', [True, False], ids=['ble/function#advice', 'none'])
@@ -2322,10 +2350,27 @@ ZSH_ABOUT = [
 	(LONG_LIMIT, 'sudo m', 'sudo ' + PASSWORD_LINE, 'MSSHC1\nG hold\t\nE\n', 'sudo ' + PASSWORD_LINE, 'sudo m', 'after'),
 	# an answer with no line between: the line is drawn
 	(LONG_LIMIT, 'm', 'mssh web1 uptime', 'MSSHC1\nE\n', 'mssh web1 uptime', 'mssh web1 uptime', 'after'),
-	# no answer in time, in either mode, or none at all: nothing drawn
+	# ... in the synchronous mode too, with an engine that answers at once (the real engine's own time is the limit's business: the
+	# synchronous mode waits 80 ms, and a late answer is the rows below)
+	(SYNCHRONOUS, 'm', PASSWORD_LINE, 'MSSHC1\nG hold\t\nE\n', PASSWORD_LINE, 'm', 'after'),
+	(SYNCHRONOUS, 'm', 'mssh web1 uptime', 'MSSHC1\nE\n', 'mssh web1 uptime', 'mssh web1 uptime', 'after'),
+	# no answer in time, in either mode, or none at all: nothing drawn, a line that gives a password included
 	(ASYNCHRONOUS, 'm', 'mssh web1 uptime', 'late', 'mssh web1 uptime', 'm', 'after'),
 	(SYNCHRONOUS, 'm', 'mssh web1 uptime', 'late', 'mssh web1 uptime', 'm', 'after'),
 	(LONG_LIMIT, 'm', 'mssh web1 uptime', '', 'mssh web1 uptime', 'm', 'after'),
+	(ASYNCHRONOUS, 'm', PASSWORD_LINE, 'late', PASSWORD_LINE, 'm', 'after'),
+	(SYNCHRONOUS, 'm', PASSWORD_LINE, 'late', PASSWORD_LINE, 'm', 'after'),
+	(LONG_LIMIT, 'm', PASSWORD_LINE, '', PASSWORD_LINE, 'm', 'after'),
+	# a name written with quotes or a backslash, which the engine reads as mssh (_names_mssh): asked, and held or drawn as any line
+	(LONG_LIMIT, 'm', "m'ssh' -p hunter2 web1 uptime", 'MSSHC1\nG hold\t\nE\n', "m'ssh' -p hunter2 web1 uptime", 'm', 'after'),
+	(LONG_LIMIT, 'm', 'm\\ssh -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 'm\\ssh -p hunter2 web1 uptime', 'm', 'after'),
+	(LONG_LIMIT, 'm', 'm"ssh" -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 'm"ssh" -p hunter2 web1 uptime', 'm', 'after'),
+	(LONG_LIMIT, 'sudo m', "sudo m'ssh' -p hunter2 web1 uptime", 'MSSHC1\nG hold\t\nE\n', "sudo m'ssh' -p hunter2 web1 uptime", 'sudo m', 'after'),
+	(LONG_LIMIT, 'm', "m'ssh' web1 uptime", 'MSSHC1\nE\n', "m'ssh' web1 uptime", "m'ssh' web1 uptime", 'after'),
+	# the engine's own text, for a typed name it reads as mssh and this glue does not (\mssh): it did not judge the line asked about, so
+	# it is not drawn (as a hold is not), and neither is the engine's text. Only an answer with no G line draws the line
+	(LONG_LIMIT, '\\mssh ', '\\mssh -p hunter2 web1 uptime', 'MSSHC1\nG line\tgpu[01-16] "nvidia-smi"\nE\n', '\\mssh -p hunter2 web1 uptime', '\\mssh ', 'after'),
+	(LONG_LIMIT, '\\mssh ', '\\mssh web1 uptime', 'MSSHC1\nG word\tgpu017\nE\n', '\\mssh web1 uptime', '\\mssh ', 'after'),
 	# not asked: a line that names no mssh, none found, or one that does not start with the typed text (the loop's own rule)
 	(LONG_LIMIT, 'ma', 'make test', '', None, 'make test', 'after'),
 	(LONG_LIMIT, 'm', '', '', None, 'm', 'after'),
