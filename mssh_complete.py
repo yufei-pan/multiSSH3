@@ -4061,7 +4061,8 @@ def _bash_words(words, target=False):
 	the target: it may be a redirection itself (`>& 2>& --ea` is >&2, >&- and -ea in bash), so `mssh -ea >& log -p2222 web1
 	uptime`, which bash runs with -ea's value -p2222 (ssh's port), is read as `-ea log -p2222`, a password, and held. With target
 	(since 0.42) such a word that starts with no "-" and holds no unquoted "<" or ">" (_shell_operator: a quoted or escaped one is
-	part of the file's name) stays with its operator, as bash's target (`2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime`, `mssh -ea >& 2>&
+	part of the file's name, and a "#" at its start is read as part of it: bash gives such a word with `shopt -u interactive_comments`
+	only) stays with its operator, as bash's target (`2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime`, `mssh -ea >& 2>&
 	1 -- -p hunter2 web2 uptime`, `mssh -ea >& 2>& 'x>y' -- -p hunter2 web2 uptime`: -ea's value is the "--", then the password); the
 	others are read as without it. The hold reads a run both ways, and this third way where those give no password and the line holds
 	a lone `>&` or `<&` (read_history_line), each with _gives_password; nothing is learned from these readings, and no stop is read in
@@ -4081,10 +4082,12 @@ def _bash_words(words, target=False):
 			other.append(token)
 			continue
 		if after:
-			if target and after[-1] == '&' and raw[:1] != '-' and _shell_operator(raw, 0, '<>') < 0:
+			if target and after[-1] == '&' and raw[:1] != '-' and _shell_operator(raw, int(raw[:1] == '#'), '<>') < 0:
 				# target: a word after `[n]>&` or `[n]<&` that starts with no "-" and holds no unquoted "<" or ">" is the redirection's
 				# target, as bash takes it (a quoted or escaped one is part of the file's name: 'x>y', a\>b): the operator stays, and the
-				# roles read the two as the shell's
+				# roles read the two as the shell's. A "#" at the word's start is read as part of it (the search starts after it, past
+				# _shell_operator's comment rule): bash gives such a word only with `shopt -u interactive_comments`, and then it is the
+				# target (`>& 2>& #x`); with the option on, the line is a syntax error and runs nothing
 				other.append(token)
 				continue
 			# the operator goes alone, and the word is read as any word (another operator too: `>& 2>& --ea` is >&2, >&- and -ea);

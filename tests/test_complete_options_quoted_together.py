@@ -2692,6 +2692,13 @@ BASH_GIVES_A_PASSWORD = [
 	("mssh -ea >& 2>& $'x>y' -- -p hunter2 web1 uptime", ['-ea', '--', '-p', S, 'web1', 'uptime'], S),
 	("mssh >! -ea >& 'a>b' -- -p hunter2 web2 uptime", ['-ea', '--', '-p', S, 'web2', 'uptime'], S),
 	("mssh >&! -ia >& 'a>b' -- -p hunter2 web2 uptime", ['-ia', '--', '-p', S, 'web2', 'uptime'], S),
+	# ... and a target that starts with "#", which bash gives as a word with `shopt -u interactive_comments` (real bash 5.2 and 4.2 gave
+	# these words with it off; by default an interactive bash reads `#x` as a comment, and the line is a syntax error that runs nothing,
+	# so the hold costs no operator a working line). _shell_operator reads a word starting with "#" as a comment, which the target test
+	# must not
+	('mssh -ea >& 2>& #x -- -p hunter2 web1 uptime', ['-ea', '--', '-p', S, 'web1', 'uptime'], S),
+	('mssh >! -ea >& #x -- -p hunter2 web1 uptime', ['-ea', '--', '-p', S, 'web1', 'uptime'], S),
+	('mssh >&! -ia >& #x -- -p hunter2 web2 uptime', ['-ia', '--', '-p', S, 'web2', 'uptime'], S),
 	# ... held in 0.39 already
 	('mssh >! -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S),
 	('mssh -p >! x hunter2 web1 uptime', ['-p', 'x', S, 'web1', 'uptime'], 'x'),
@@ -2736,6 +2743,9 @@ DRAWN_IN_BOTH_READINGS = [
 	("mssh -ea >& 'x>y' -q web2 uptime", ['-ea', '-q', 'web2', 'uptime'], ['m:plain', 'o:--extraargs']),
 	("mssh -ea >& 2>& 'x>y' -q web2 uptime", ['-ea', '-q', 'web2', 'uptime'], ['m:plain', 'o:--extraargs']),
 	("mssh web1 uptime >& 'x>y'", ['web1', 'uptime'], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	# ... and the same with a target that starts with "#" (bash with `shopt -u interactive_comments` gave -ea the value `-q`)
+	('mssh -ea >& 2>& #x -q web2 uptime', ['-ea', '-q', 'web2', 'uptime'], ['m:plain', 'o:--extraargs']),
+	('mssh web1 uptime >& #x', ['web1', 'uptime'], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 ]
 # ... and the lines the second reading holds though no shell gives mssh a password (0.39 drew them): the word after `>&` or `<&` is read
 # as a word of mssh's there, though bash takes one that starts with no "-" as the target, so `-ea >& log -p2222` reads as -ea's value
@@ -2858,6 +2868,11 @@ BASH_NAMES_MSSH_THROUGH_A_CLOSE = [
 		['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('>&-mssh -ea >& a\\>b -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S, ['m:plain']),
 	(">&-mssh -ia >& 'x>y' -- -M -ip hunter2 bmc2 power status", ['-ia', '--', '-M', '-ip', S, 'bmc2', 'power', 'status'], S, ['m:plain']),
+	# ... and with a target that starts with "#" (bash gives these words with `shopt -u interactive_comments`, as for BASH_GIVES_A_PASSWORD)
+	('2>&-mssh -ea >& #x -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S, ['m:plain']),
+	('mssh web1 uptime; 2>&-mssh -ea >& #x -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S,
+		['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('>&-mssh -ia >& #x -- -M -ip hunter2 bmc2 power status', ['-ia', '--', '-M', '-ip', S, 'bmc2', 'power', 'status'], S, ['m:plain']),
 	# ... a later word of the command named like mssh, which the first reading takes for the mssh: the run bash names at the close is read
 	# as well
 	('>&-mssh -p hunter2 web1 ls /usr/bin/mssh', ['-p', S, 'web1', 'ls', '/usr/bin/mssh'], S, ['m:plain']),
