@@ -2,6 +2,41 @@
 
 The rows of docs/progress.md's "Questions waiting for the user" that were decided or answered, and the Calls to confirm of the releases before 6.72. They were moved here word for word on 2026-12-19, in the order they stood, newest first. Each decided known limitation's entry in docs/limitations.md carries its Approved line.
 
+- Decided 2026-12-21, received at 00:10 PST, chief's decisions C956 to C958 (not the user's words; the user may reverse each, which comes back as a fix), the recommended (A) each; chief did not re-run the figures:
+  - C956 = QV (A): a known limitation, the entry "TAB learns none of the options inside short options written together". Undo: "learn a cluster's option names and mode, never a value written in the word".
+  - C957 = QW (A): one clause in "The shell's own grey suggestion can still draw a password from its history", row A's texts worded to match. Undo: "a design row: the glue asks the engine about the line the plugin is about to draw, for any typed text".
+  - C958 = QX (A): one clause in C942's entry, as built; it touches the release gate, and chief tells the user so. Undo: "read a close-named mssh only as a command's first word, freeing that line".
+- **6.76, two questions from the design check dc676 (written 2026-12-20 at 16:33 PST by the main session; chief may decide each as a known limitation):**
+  - **QV. A cluster's own options are not learned: a known limitation, or built?**
+    - What the operator sees, the same in 6.74 and 6.75: `mssh -quroot web1 uptime` teaches no user, so `mssh -u ` offers no `root` from it; a typed `mssh -Mq bmc1 ` is completed as a plain command where mssh runs ipmitool. `-qu root` (the value as the next word) does teach the user.
+    - Why not build: it adds learning from words 6.75 learns nothing from, among them `mssh -qiphunter2 web1 uptime` (the ipmi password option mistyped inside a cluster; mssh reads `-i` and stops), which would teach the value `phunter2`, offered after `-i `; that is the part that drew two password regressions in 6.74.
+    - Revisit when: an operator reports it.
+    - Did you ask for it: no. 6.75's second fix round wrote it into the deferred entry's plan.
+    - Options:
+      - **(A, recommended)** A known limitation; row T rewrites the entry to it.
+      - (B) Learn a cluster's option names and mode, never a value written in the word (about 5 lines; `-Mq` gets the ipmi mode; `root` is still not offered, so the value half stays a limitation).
+      - (C) Learn all of it, as the entry planned (about 5 lines; the `-qiphunter2` teaching comes with it).
+    - What waits on it: row T's wording. Rows A and B do not.
+    - Words it touches: none of yours; it drops a part of a plan the main session wrote.
+  - **QW. The shell's own grey suggestion is held back only for a typed text that starts with an mssh name: a clause of "The shell's own grey suggestion can still draw a password from its history"?**
+    - What the operator sees, the same before and after 6.76: with `sudo mssh -p hunter2 web1 uptime` or `>&-mssh -p hunter2 web1 uptime` in the history, typing its start (`sudo m`, `>&-m`) draws the whole line, password included, in zsh-autosuggestions and ble.sh. The engine would hold the line, but the glues ask it for grey text only when the typed text starts with an mssh name (mssh_complete.py, `_mssh_complete_is_mssh`), so it is not asked.
+    - Why not fix now: the hook would have to run for lines that are not mssh's, on every key.
+    - Revisit when: an operator reports it.
+    - Did you ask for it: no. It touches README's "mssh never shows or stores a password given with its own password options" (this is the shell drawing its own history, as in the entry's other cases).
+    - Options:
+      - **(A, recommended)** One clause in that entry, and row A's texts worded to match (TAB learns nothing and mssh's own grey text draws nothing; the shell's own suggestion is not claimed held).
+      - (B) A later design row: the glue asks the engine about the line the plugin is about to draw, for any typed text.
+    - What waits on it: row T's wording of row A.
+  - **QX (written 2026-12-20 by the main session after 6.76's final review, from one outside second opinion; chief may decide it as a widening of C942). A line where bash closes a descriptor into an argument named like mssh is held, though no mssh runs: a clause of the entry on ordinary lines held back?**
+    - What the operator sees, new in 6.76: `mssh web1 uptime; ssh 2>&-mssh -p 2222` (bash closes ssh's stderr and runs ssh to the host `mssh` on port 2222; no password) is held, so the grey suggestion for typed `mssh web1 uptime; ` does not draw it, where 6.75 left the shell free to draw it (checked on the engine, 6.75 and 6.76 side by side).
+    - Why not fix: row A reads a word bash names through a close as an mssh wherever it stands, to cover `sudo 2>&-mssh -p hunter2 web1 uptime`, where sudo runs mssh with the password; telling `sudo` from `ssh` needs a list of the programs that run their arguments, which never ends (C895's cause).
+    - Revisit when: an operator reports it.
+    - Did you ask for it: no.
+    - Options:
+      - **(A, recommended)** One clause in "An ordinary line is held back where a second reading gives a password option or a word mssh may refuse" (C942's), as built.
+      - (B) Read a close-named mssh only as a command's first word: frees this line, and `sudo 2>&-mssh -p hunter2 web1 uptime` joins C895's class (not read; drawn with its password, as in 6.75).
+    - What waits on it: its clause's text, with 6.76's release.
+    - Your words it touches: the release gate (2026-11-09), "releasing a new version gate is only if it does not make an existing issue worse": an ordinary line 6.75 left free is held.
 - Decided 2026-12-20, received by 15:16 PST, chief's decision C947 (not the user's words; the user is told and may reverse it, which comes back as a fix), the recommended (A):
   - C947 = QU (A): one clause in C943's text (or C915 part (4)'s): a glob that matches a file named like `-ea` or `-ia` before a `--`, as in 6.74; no code; the exceptions list names it. Why (chief's): C915 part (4)'s own cause (which files a glob matches is the shell's and the directory's; a hold would catch every host range such as `node[1-4]`); it needs a file with that name in the directory; not worse than 6.74. Security-relevant, so the user is told. Undo: "leave it an open finding until the engine reads such a glob".
   - In the same message, chief's OK for 6.75's push (C948), and on the figure: "C942 STANDS. Its ground was the kind of line (a redirection between an option and its value, or a target that starts with a dash) and that none of your 338 ordinary or 70 ordinary redirection lines is newly held, not the count"; chief's record corrected to the re-run (of 5,419 newly held lines, 1,592 run in some shell with a password in none, and bash runs 54 of those; 62 lines bash runs with no password, 8 of them lines fish gives one). On C943: mssh's own grey text and TAB also offer the password back for `mssh $(echo -ea) -- -p hunter2 web1 uptime`, as in 6.73 and 6.74, inside C895's and C896's approved words; recorded with C943, and told to the user. The question as asked follows, moved here word for word on 2026-12-20.
