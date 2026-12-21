@@ -2,6 +2,11 @@
 
 The Closed list of docs/progress.md, one line each, newest first. The lines below the first two were moved here word for word on 2026-12-19, at the user's ask that day (relayed by chief): "cleanup / archive their progress file so they don't explode their context". Each row's history is in the file it names (docs/progress/).
 
+- 6.75 (mssh_complete 0.40; tag v6.75 on bb4b7ca, the merge of feat/675, released 2026-12-20 to PyPI: wheel 6e3a7f91 and sdist 7efb144d, its files built at 15:16 PST; main (f821aa3..bb4b7ca), the tag and the GitHub release pushed 2026-12-20 with chief's OK, C948; main's CI run 50693688795 green in all six jobs at the first attempt):
+  - A shell-history line where bash gives mssh a password through a word the engine read as a redirection's target is held back from the grey suggestion and teaches TAB nothing of that mssh; the hold reads such a line in both shells' ways (row A; chief's decision C942).
+  - Short options written together before the hosts word are no part of the command TAB learns (row B); the TAB offer it lost after such options typed right after the hosts word, and an mssh named through bash's close of a descriptor, are 6.76 rows.
+  - README's two password bullets made brief, the exceptions listed once in docs/limitations.md (row T); an expansion or a glob that prints `-ea` before a `--`, as in 6.74 (chief's decisions C943 and C947).
+  - Its design check (dc675), final review, two fix rounds, re-reviews and the clauses' re-read: docs/progress/mssh-675-log.md. Its full gate passed 2026-12-20 (docs/progress/mssh-gates.md).
 - 6.74 (mssh_complete 0.39; tag v6.74 on 558a140, the merge of feat/674, released 2026-12-20 at 06:26 PST to PyPI: wheel 6d63249f and sdist 76cb3088 match the build; main (f2551e8..f821aa3), the tag and the GitHub release pushed 2026-12-20 at 06:36 PST with chief's OK, C939; main's CI run 50638251105):
   - A shell-history line that mssh stops at before its hosts word, at a word none of its options names or at an option given no value, is held back from the grey suggestion and teaches TAB nothing of that mssh (rows H and S; chief's decisions C938 and C937).
   - Row C (short options written together) was built and removed by the step back; its finding is a 6.75 row, beside the deferred redirection targets (`>&`, `<&`, `>!`) and README's password bullets.
