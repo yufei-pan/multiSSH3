@@ -403,6 +403,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     the line).
   - In the config that `--generate_config_file` prints and `--store_config_file` writes:
     [its entry](#--store_config_file-writes-a-password-given-on-the-command-line-in-plain-text).
+  - A password given with `-p` reaches `redfishtool` (`--ipmi` mode) as an argument, visible in `ps` while it runs (README, [the
+    `-p` option](../README.md#-p---password-password--_default_password_)).
   - Glued to a long option's name with no `=` or space (`--password$PW`, `--pass$PW`), or in a word that starts none of mssh's
     options (`-zhunter2`):
     [its entry](#a-password-glued-to-an-options-name-with-no--or-space-is-named-in-msshs-error-and-run-shown-and-recorded-on-python-36).
@@ -430,13 +432,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`,
   `-qip`): the lines mssh stops at (exit 2) before anything is echoed, recorded or run, such as options quoted together in one word
   before the `--` (`mssh '-u root -p hunter2' web1 uptime`; not one whose first option has its value written in the word,
-  `'-uroot -phunter2'`, a case above), a word with whitespace in front of a `-` and more parts, and a hosts word holding whitespace
+  `'-uroot -phunter2'`, a case above), a word with whitespace in front of a `-` and more parts, a hosts word holding whitespace
   or one of `,` `;` `|` `/` `&` and a part of two characters or more that starts with `-` (README,
-  [Upgrading to 6.71](../README.md#upgrading-to-671-from-669) and [to 6.72](../README.md#upgrading-to-672-from-671)). None of them
-  stops the value of `-ea` or `-ia`, which is taken whole, whitespace in front too.
-- Why: each case's own entry says why; the first is how a command line is kept by the shell and shown by the system.
+  [Upgrading to 6.71](../README.md#upgrading-to-671-from-669) and [to 6.72](../README.md#upgrading-to-672-from-671)), and, before the
+  `--`, a word holding whitespace that goes on after a password option's whole name with no `=` (`'--passwordhunter2 more'`:
+  [its entry](#a-password-glued-to-an-options-name-with-no--or-space-is-named-in-msshs-error-and-run-shown-and-recorded-on-python-36)).
+  None of them stops the value of `-ea` or `-ia`, which is taken whole, whitespace in front too.
+- Why: each case's own entry says why; the first and the third are how a command line is kept by the shell and shown by the system.
 - Revisit when: as each case's own entry says.
-- Approved: each case's own entry (the first is README's own text). Moving the cases here from README's two password bullets, in
+- Approved: each case's own entry (the first and the third are README's own text). Moving the cases here from README's two password bullets, in
   6.75, changed no behaviour; what 6.75 changed in what is held (the `>&` and `>!` lines that 6.74 drew) is in the entry on the
   shell's own grey suggestion. Made brief in 6.76 (one line a case, its detail in its own entry), with no behaviour change; what
   6.76 changed in what is held is in the same entry.
@@ -1390,10 +1394,11 @@ teaches no user, `mssh -Mq web1 uptime` the plain mode).]
   and ble.sh draw the rest of it, password included (measured with zsh 5.9 and bash 5.2; 6.75 drew it too, as it read no run that
   bash names through a close). The same mssh with no close (`mssh -ea >& 1 -- -p hunter2 web2 uptime`) is held, in 6.75 and 6.76.
 - Why: the first reading, which gives words their roles, finds no mssh there, so the words of an mssh that bash names through a
-  close are read only as bash gives them (since 6.76, `_bash_words`). That reading takes the word after `>&` for a word of
-  mssh's: `1` becomes `-ea`'s value, and the `--` after it ends mssh's options. An mssh the first reading finds is read both
-  ways, that one and the roles' (`>& 1`: `1` is the redirection's target), and held where either gives a password. A fix reads
-  the run named through a close the roles' way too, one more reading in 6.76's part, so it gets its own design check.
+  close are read one way, as bash gives them (since 6.76, `_bash_words`), except that a word after a lone `>&` that starts with no
+  `-` is kept as one of mssh's: `1` becomes `-ea`'s value, and the `--` after it ends mssh's options. An mssh the first reading
+  finds is read both ways, that one and the roles' (`>& 1`: `1` is the redirection's target), and held where either gives a
+  password. A fix reads the run named through a close the roles' way too, one more reading in 6.76's part, so it gets its own
+  design check.
 - Revisit when: 6.77 (a deferral: no operator report is awaited).
 - Noted: 2026-12-20, 6.76's final review (checked in bash, zsh and fish).
 

@@ -697,7 +697,8 @@ def assign_roles(words, spec, current=None):
 
 	words[current] is the word being completed: a dash starting it means an option name,
 	except after unquoted command words, where it belongs to the remote command. Short options written together in front of the
-	command's first word (_command_start) are no command words here: the word typed next one is an option name still.
+	command's first word (_command_start) do not start the command here: a dash word typed next is an option name, as without them, and
+	any other word starts the command.
 
 	The first "--" ends the options, as in argparse (Python 3.12+; 3.6's parse_known_args too):
 	every later word is a positional, the hosts when none came before it, then command words,
@@ -761,7 +762,7 @@ def assign_roles(words, spec, current=None):
 					continue
 				# argparse gives unknown options to the commands
 				roles.append((ROLE_COMMAND, None))
-				# (a cluster that _command_start skips takes no command word: `mssh web1 -qj -q` is mssh's option -q, as the same line
+				# (a cluster that _command_start skips sets no command_seen: `mssh web1 -qj -q` is mssh's option -q, as the same line
 				# with a command after it is read, and TAB offers no command word there, such as a command's `--password=hunter2` that
 				# other lines hold)
 				if have_hosts and (command_seen or not cluster or not _EXPANDED.isdisjoint(raw)):
@@ -925,8 +926,8 @@ def _command_start(words, roles, spec):
 	text (parse_context), which read it here, so they agree: `mssh web1 -qj uptime` runs `uptime`. After the command's first word such
 	a word stays a word of the command (`mssh web1 rpm -qa`: TAB completes rpm's own flags), and so it does after the "--", which ends
 	mssh's options (`mssh web1 -- -qj uptime` runs `-qj uptime`), and where the shell may expand it (_EXPANDED: `-qu=$X` may be more
-	than one word). No role changes, but for the word typed right after such options (assign_roles: an option's name, not the command's
-	first word): the hold reads none of this.
+	than one word). No role changes here: assign_roles gives a dash word typed right after such options an option's role (see there).
+	The hold reads none of this.
 	'''
 	placed = after = False
 	for index, (token, (role, _)) in enumerate(zip(words, roles)):
@@ -3315,8 +3316,8 @@ def mssh_runs(line, tokens):
 	close (since 0.41): where the line holds `>&-`, `<&-`, or `>&` or `<&` and a blank, each command's words are also read as bash
 	gives them (_bash_words), and where that names an mssh at a word the first reading has none at (`>&-mssh -p hunter2 web1
 	uptime`, `>& -mssh ...`, `sudo 2>&-mssh ...`, `>&-mssh -p hunter2 web1 ls /usr/bin/mssh`), its words as bash gives them are a
-	run of their own: TAB learns no word of it (the line teaches only the plain mode, and TAB offers nothing from it), and the line
-	is no local command. A line with none: [] (a line that names no mssh is not walked: _names_mssh).
+	run of their own: TAB learns no word of it (a line whose only mssh it is teaches only the plain mode, and TAB offers nothing from
+	it), and the line is no local command. A line with none: [] (a line that names no mssh is not walked: _names_mssh).
 	'''
 	runs = []
 	if _names_mssh(line):
