@@ -696,7 +696,8 @@ def assign_roles(words, spec, current=None):
 	The role argparse gives each word of an mssh command line (program name excluded).
 
 	words[current] is the word being completed: a dash starting it means an option name,
-	except after unquoted command words, where it belongs to the remote command.
+	except after unquoted command words, where it belongs to the remote command. Short options written together in front of the
+	command's first word (_command_start) are no command words here: the word typed next one is an option name still.
 
 	The first "--" ends the options, as in argparse (Python 3.12+; 3.6's parse_known_args too):
 	every later word is a positional, the hosts when none came before it, then command words,
@@ -760,7 +761,10 @@ def assign_roles(words, spec, current=None):
 					continue
 				# argparse gives unknown options to the commands
 				roles.append((ROLE_COMMAND, None))
-				if have_hosts:
+				# (a cluster that _command_start skips takes no command word: `mssh web1 -qj -q` is mssh's option -q, as the same line
+				# with a command after it is read, and TAB offers no command word there, such as a command's `--password=hunter2` that
+				# other lines hold)
+				if have_hosts and (command_seen or not cluster or not _EXPANDED.isdisjoint(raw)):
 					command_seen = True
 					commands_quoted = False
 				continue

@@ -198,17 +198,36 @@ def test_the_word_typed_after_short_options_written_together_among_a_commands_wo
 
 @pytest.mark.parametrize('before, words, index, whole', [
 	# (0.41) short options written together in front of the command's first word are mssh's own (mssh_complete._command_start), no word of
-	# the command typed after them: 0.40 read `-qj` as its first word (`['-qj', '-'], 1`, and `['-qj', 'rpm', '-q'], 2`)
-	('mssh web1 -qj -', ['-'], 0, False), ('mssh web1 -qj ', [''], 0, False), ('mssh web1 -qj up', ['up'], 0, False),
+	# the command typed after them: 0.40 read `-qj` as its first word (`['-qj', 'rpm', '-q'], 2`; the word typed right after them,
+	# `mssh web1 -qj -`, is an option name: the next test)
+	('mssh web1 -qj ', [''], 0, False), ('mssh web1 -qj up', ['up'], 0, False),
 	('mssh web1 -qj rpm -q', ['rpm', '-q'], 1, False), ('mssh web1 -qj -- up', ['up'], 0, False), ('mssh web1 -qj "up', ['up'], 0, True),
 	('mssh web1 -quroot ', [''], 0, False), ('mssh node[1-4] -Mq ', [''], 0, False), ('mssh web1 -qj 2>/dev/null up', ['up'], 0, False),
 	# ... and, as in 0.40, a word of the command after the "--", or where the shell may expand it (`-qu=$X` may be more words than one), or
-	# where mssh's reading takes it for no options of its own (`-la`, `-qz`)
+	# that mssh's reading does not take as options in full (`-la` names no option, `-qz` is -q and then z, which names none: mssh stops at
+	# both, `-la` on Python 3.7 and later only): the engine keeps such a word the command's, whatever mssh does with the line
 	('mssh web1 -- -qj ', ['-qj', ''], 1, False), ('mssh -- web1 -qj up', ['-qj', 'up'], 1, False), ('mssh web1 -qu=$X ', ['-qu=$X', ''], 1, False),
 	('mssh web1 -la ', ['-la', ''], 1, False), ('mssh web1 -qz up', ['-qz', 'up'], 1, False)])
 def test_short_options_written_together_in_front_of_the_command_s_first_word_are_no_word_of_the_typed_command(before, words, index, whole):
 	context = mc.parse_context(before, '', SPEC)
 	assert (context.slot, context.command_words, context.command_word_index, context.whole) == ('command', words, index, whole)
+
+
+@pytest.mark.parametrize('before, slot', [
+	# (0.41) the word typed right after short options written together in front of the command's first word is an option's name, as it is
+	# after `mssh web1 -q ` (0.40 and 6.75 took it for the command's first word, `mssh web1 -qj -q` as `['-qj', '-q'], 1`: TAB offered it
+	# the command words other lines held there, a password a command was given included; 6.75 offered none, as `mssh web1 --password=h`)
+	('mssh web1 -qj -', 'option'), ('mssh web1 -qj -q', 'option'), ('mssh web1 -qj --', 'option'), ('mssh web1 -qj -qj -q', 'option'),
+	('mssh web1 -quroot -q', 'option'), ('mssh web1 "-qj" -q', 'option'), ('mssh web1 -qj 2>/dev/null -q', 'option'),
+	('mssh web1 -qj --password=h', 'value'), ('mssh web1 -qj -qj --password=h', 'value'), ('mssh web1 -q -q', 'option'),
+	# ... and a command's, after its first word, after the "--", after an expandable word or one mssh's reading takes for no options
+	('mssh web1 -qj up -q', 'command'), ('mssh web1 -qj -- -q', 'command'), ('mssh web1 -- -qj -q', 'command'),
+	('mssh web1 -qu=$X -q', 'command'), ('mssh web1 -qz -q', 'command'), ('mssh web1 -la -q', 'command'), ('mssh web1 rpm -qa -q', 'command')])
+def test_the_word_typed_right_after_short_options_written_together_in_front_of_the_command_s_first_word_is_an_option_name(before, slot):
+	context = mc.parse_context(before, '', SPEC)
+	assert context.slot == slot
+	if slot == 'value':
+		assert context.option.dest in mc.PASSWORD_DESTS
 
 
 @pytest.mark.parametrize('before', ['mssh -p -', 'mssh -p -Tr', 'mssh -ip "-my se', 'mssh --password --'])

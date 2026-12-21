@@ -65,7 +65,9 @@ mssh 6.71).
   (0.41, the design check dc676, _command_start: `mssh web1 -qj uptime` runs `uptime`; LEARNED, TYPED_AFTER_THE_HOSTS_WORD, whose
   rows were 0.40's strict expected failure, and ORACLE_LINES, held to mssh's own parser). After the command's first word, after the
   "--", and where the shell may expand it, such a word is a word of the command, as in 0.40 (`mssh web1 rpm -qa` teaches `rpm -qa`,
-  though mssh runs `rpm` with -q and -a set: TAB completes it as the remote command's flags).
+  though mssh runs `rpm` with -q and -a set: TAB completes it as the remote command's flags). The word typed right after them is an
+  option name, as the learned side reads it (assign_roles; tests/test_complete_context.py), so a password a remote command was given
+  is not drawn there (`mssh web1 -qj --password=h`).
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
@@ -1111,6 +1113,16 @@ TYPED_AFTER_THE_HOSTS_WORD = [
 def test_tab_and_the_grey_text_offer_the_command_after_short_options_typed_right_after_the_hosts_word(line, typed, offered, drawn):
 	assert tab_values(typed, [line] * 3) == offered
 	assert grey(typed, [line] * 3) == drawn
+
+
+@pytest.mark.parametrize('typed', ['mssh web1 --password=h', 'mssh web1 -qj --password=h', 'mssh web1 -qj -qt5 --password=h'])
+def test_a_word_typed_right_after_short_options_written_together_draws_no_password_a_command_was_given(typed):
+	# the history holds a password given to a remote command (`mysql --password=...`, after the "--"). A password option's name typed after
+	# the hosts word is mssh's option, and TAB and the grey text offer nothing there: with short options written together in front of
+	# the command's first word, 6.75 drew nothing as well, and the first 6.76 build `unter2`, reading the word as the command's first word
+	history = ["mssh db1 -- mysql --password='hunter2'"] * 3
+	assert tab_values(typed, history) == []
+	assert grey(typed, history) == []
 
 
 # (0.41) mssh's own parser as the oracle, in small: for these plain lines (no character the shell reads), the hosts and the command TAB
