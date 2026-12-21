@@ -209,7 +209,8 @@ def test_the_word_typed_after_short_options_written_together_among_a_commands_wo
 	('mssh web1 -- -qj ', ['-qj', ''], 1, False), ('mssh -- web1 -qj up', ['-qj', 'up'], 1, False), ('mssh web1 -qu=$X ', ['-qu=$X', ''], 1, False),
 	('mssh web1 -la ', ['-la', ''], 1, False), ('mssh web1 -qz up', ['-qz', 'up'], 1, False),
 	# ... and each other character the shell may expand keeps the word the command's, as in 0.40 (_EXPANDED: a glob, a brace group, a
-	# tilde, a bracket, a backtick: real bash gives mssh `-qua -qub` for `-qu{a,b}`, and the others as typed where no file matches)
+	# tilde, a bracket, a backtick: real bash gives mssh `-qua -qub` for `-qu{a,b}`, a command's output for a backtick, and the others as
+	# typed where no file matches)
 	('mssh web1 -qu* up', ['-qu*', 'up'], 1, False), ('mssh web1 -qu? up', ['-qu?', 'up'], 1, False),
 	('mssh web1 -qu{a,b} up', ['-qu{a,b}', 'up'], 1, False), ('mssh web1 -qu~ up', ['-qu~', 'up'], 1, False),
 	('mssh web1 -qu[1] up', ['-qu[1]', 'up'], 1, False), ('mssh web1 -qu`x` up', ['-qu`x`', 'up'], 1, False)])
@@ -220,11 +221,16 @@ def test_short_options_written_together_in_front_of_the_command_s_first_word_are
 
 @pytest.mark.parametrize('before, slot', [
 	# (0.41) the word typed right after short options written together in front of the command's first word is an option's name, as it is
-	# after `mssh web1 -q ` (0.40 and 6.75 took it for the command's first word, `mssh web1 -qj -q` as `['-qj', '-q'], 1`: TAB offered it
-	# the command words other lines held there, a password a command was given included; 6.75 offered none, as `mssh web1 --password=h`)
+	# after `mssh web1 -q ` (0.40, in 6.75, took it for a word of the command after `-qj`, `mssh web1 -qj -q` as `['-qj', '-q'], 1`, and
+	# offered nothing there from other lines; the first 0.41 build took it for the command's first word, `['-q'], 0`, and TAB offered it
+	# the command words other lines held there, a password a command was given included)
 	('mssh web1 -qj -', 'option'), ('mssh web1 -qj -q', 'option'), ('mssh web1 -qj --', 'option'), ('mssh web1 -qj -qj -q', 'option'),
 	('mssh web1 -quroot -q', 'option'), ('mssh web1 "-qj" -q', 'option'), ('mssh web1 -qj 2>/dev/null -q', 'option'),
 	('mssh web1 -qj --password=h', 'value'), ('mssh web1 -qj -qj --password=h', 'value'), ('mssh web1 -q -q', 'option'),
+	# ... as in the line without the cluster after a quoted command word (`mssh web1 'rpm' -q` is an option's slot in every version; 6.75
+	# and the first 0.41 build gave the cluster the command's rule: `command`), and after a word before the hosts word that names no
+	# option (`-la`), which starts no command in any version
+	("mssh web1 -qj 'rpm' -q", 'option'), ('mssh web1 -qj "up" -q', 'option'), ('mssh -la web1 -q', 'option'),
 	# ... and a command's, after its first word, after the "--", after an expandable word or one mssh's reading takes for no options
 	('mssh web1 -qj up -q', 'command'), ('mssh web1 -qj -- -q', 'command'), ('mssh web1 -- -qj -q', 'command'),
 	('mssh web1 -qu=$X -q', 'command'), ('mssh web1 -qz -q', 'command'), ('mssh web1 -la -q', 'command'), ('mssh web1 rpm -qa -q', 'command'),

@@ -1118,13 +1118,21 @@ def test_tab_and_the_grey_text_offer_the_command_after_short_options_typed_right
 	assert grey(typed, [line] * 3) == drawn
 
 
-@pytest.mark.parametrize('typed', ['mssh web1 --password=h', 'mssh web1 -qj --password=h', 'mssh web1 -qj -qt5 --password=h'])
-def test_a_word_typed_right_after_short_options_written_together_draws_no_password_a_command_was_given(typed):
-	# the history holds a password given to a remote command (`mysql --password=...`, after the "--"). A password option's name typed after
-	# the hosts word is mssh's option, and TAB and the grey text offer nothing there: with short options written together in front of
-	# the command's first word, 6.75 drew nothing as well, and the first 6.76 build `unter2`, reading the word as the command's first word
-	history = ["mssh db1 -- mysql --password='hunter2'"] * 3
-	assert tab_values(typed, history) == []
+@pytest.mark.parametrize('typed, offered', [
+	# the first row has no cluster (a control, the same in every version); the others have short options written together in front of the
+	# command's first word
+	('mssh web1 --password=h', []), ('mssh web1 -qj --password=h', []), ('mssh web1 -qj -qt5 --password=h', []),
+	# ... a password option's short spelling, and the start of its long one: mssh's own option names where TAB offers any
+	('mssh web1 -qj -p', ['-p', '-pre']), ('mssh web1 -qj -ph', []), ('mssh web1 -qj --pass', ['--password']),
+	# ... and after another option of mssh's too (6.75 drew `unter2` here: the option ended the command's words, and the word began new ones)
+	('mssh web1 -qj -q --password=h', [])])
+def test_a_password_option_typed_after_the_hosts_word_draws_no_password_a_command_was_given(typed, offered):
+	# the history holds passwords given to a remote command (`mysql --password=...` and `-phunter2`, after the "--"). A password option's
+	# name typed after the hosts word is mssh's option, and TAB and the grey text offer none of them there: with short options written
+	# together in front of the command's first word, 6.75 drew none either, but for the last row, and the first 6.76 build drew them all,
+	# reading the word as the command's first word
+	history = ["mssh db1 -- mysql --password='hunter2'", 'mssh db1 -- -phunter2 x'] * 3
+	assert tab_values(typed, history) == offered
 	assert grey(typed, history) == []
 
 
