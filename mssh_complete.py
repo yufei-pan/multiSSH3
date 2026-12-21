@@ -925,7 +925,8 @@ def _command_start(words, roles, spec):
 	text (parse_context), which read it here, so they agree: `mssh web1 -qj uptime` runs `uptime`. After the command's first word such
 	a word stays a word of the command (`mssh web1 rpm -qa`: TAB completes rpm's own flags), and so it does after the "--", which ends
 	mssh's options (`mssh web1 -- -qj uptime` runs `-qj uptime`), and where the shell may expand it (_EXPANDED: `-qu=$X` may be more
-	than one word). No role changes: the hold reads none of this.
+	than one word). No role changes, but for the word typed right after such options (assign_roles: an option's name, not the command's
+	first word): the hold reads none of this.
 	'''
 	placed = after = False
 	for index, (token, (role, _)) in enumerate(zip(words, roles)):
@@ -951,10 +952,8 @@ def _collect(words, roles, spec, skip=()):
 	hosts = ''
 	commands = []
 	unknown = False      # whether a command word holds a substitution
-	placed = False       # whether the hosts word came
-	started = False      # whether a word of the remote command was taken
+	start = None         # where the remote command's words start (_command_start): asked once, at the first dash word among them
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
-		placed = placed or role == ROLE_HOSTS
 		if index in skip:
 			continue
 		substituted = type(token) is _Substituted
@@ -970,11 +969,13 @@ def _collect(words, roles, spec, skip=()):
 			hosts = text
 		elif role == ROLE_COMMAND:
 			# the remote command's words start where _command_start says: not before the hosts word, and not at short options written
-			# together in front of the command's first word, which mssh reads as its own. It is asked only for a dash word after the
-			# hosts word while no word of the command is taken (every history line is read here: any other word after the hosts
-			# word is a command word, as it would say). One holding a substitution still leaves the command out, as before
-			if placed and (started or token.text[:1] != '-' or index >= _command_start(words, roles, spec)):
-				started = True
+			# together in front of the command's first word, which mssh reads as its own. One holding a substitution still leaves the
+			# command out, as before. A word that starts with no "-" is after the hosts word (the first one is the hosts word), so
+			# it is the command's
+			dashed = token.text[:1] == '-'
+			if dashed and start is None:
+				start = _command_start(words, roles, spec)
+			if not dashed or index >= start:
 				commands.append((text, token.quoted))
 			unknown = unknown or substituted
 	return [(option, value) for option, value in options], hosts, [] if unknown else commands

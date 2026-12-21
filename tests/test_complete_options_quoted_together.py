@@ -1148,6 +1148,17 @@ def test_the_hosts_and_command_tab_learns_from_a_plain_line_are_those_mssh_runs(
 	assert (held, sorted(feature for feature in features if feature[:2] in ('h:', 'c:'))) == (False, runs)
 
 
+def test_a_line_of_many_short_options_written_together_asks_where_the_command_starts_once(monkeypatch):
+	# (0.41) _collect asks _command_start once a line, not once a dash word: its first build asked at each of the 500 clusters of a line
+	# like this one, which a grey-text request took 668 ms to read (6.75: 3 ms; the request's limit is 300 ms)
+	line = 'mssh web1 ' + '-qj ' * 500 + 'uptime'
+	asked = []
+	command_start = mc._command_start
+	monkeypatch.setattr(mc, '_command_start', lambda *args: asked.append(1) or command_start(*args))
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == (['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1'], False)
+	assert len(asked) == 1
+
+
 def test_the_hold_takes_each_line_as_the_request_s_learning_read_it():
 	# each history line is read once a request (0.37): the hold answers from what shell_history_knowledge read, the same answer a read of
 	# its own gives, at every typed start of the line
