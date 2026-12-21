@@ -9,18 +9,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 ## Open work
 
 ### Full gates passed, waiting for a cas-toolbox roll-up to pin them
-Each row closes when a roll-up pins its version (cas/CLAUDE.md, the Monday roll-up's gate; cas-toolbox 2026.51.1 pins 6.67). Their records: docs/progress/mssh-gates.md.
-- **6.68's full gate.** State: passed 2026-12-14 at first runs, no RERUN or FAILED line. Main's CI for its push (run 49193271398) is green, with one centos7 RERUN whose cause is written. A roll-up may pin 6.68.
-- **6.69's full gate.** State: passed 2026-12-14 at first runs, no RERUN or FAILED line. Main's CI for its push (run 49430094571) is green at the first attempt. The docs push after it (run 49440578673) is green, with one centos7 RERUN whose cause is written. A roll-up may pin 6.69.
-- **6.71's full gate.** State: passed 2026-12-16 at first runs, no RERUN or FAILED line. Main's CI for the test fix (run 49744717569) is green: the 3.14 job on its second attempt, after the runner's package step was refused before any test ran. A roll-up may pin 6.71.
-- **6.72's full gate.** State: passed 2026-12-16 at first runs, no RERUN or FAILED line. Main's CI for its push (run 49973597049) is green at the first attempt. A roll-up may pin 6.72.
-- **6.73's full gate.** State: passed 2026-12-19 by 19:24 PST, no RERUN or FAILED line.
-  - At first runs: Docker 3.9 and 3.12, centos7, the EL7 VM on 3.11 and the Mac on 3.9.6.
-  - The Mac's 3.11 suite ran twice. Its first run passed but was void, because `pmset -g log` shows a Wake and a DarkWake inside it. The second run passed with nothing in `pmset -g log` inside it.
-  - The real CLI with 6.72 beside it, in six environments: 6.72 looks up the typed password and 6.73 does not.
-  - Main's CI for its push and for the docs push after it (runs 50244044020 and 50551889122) is green at the first attempt.
-  - A roll-up may pin 6.73.
-- **6.74's full gate.** State: passed 2026-12-20 by 09:26 PST at first runs, no RERUN or FAILED line: Docker 3.9 and 3.12, the centos7 job, the EL7 VM on 3.11 and the Mac on 3.9.6 and 3.11; the real CLI with 6.73 beside it in six environments (6.73 offers the word after the stop, `hunter2` and `SECRET`, and 6.74 does not). Main's CI for its push (run 50638251105) is green at the first attempt. A roll-up may pin 6.74.
+Each row closes when a roll-up pins its version (cas/CLAUDE.md, the Monday roll-up's gate; cas-toolbox 2026.52.1 pins 6.74). Their records: docs/progress/mssh-gates.md.
 - **6.75's full gate.** State: passed 2026-12-20 at first runs, no RERUN or FAILED line: Docker 3.9 and 3.12, the centos7 job, the EL7 VM on 3.11 and the Mac on 3.9.6 and 3.11; the real CLI with 6.74 beside it in six environments (6.74 does not hold the `>&` and `>!` lines, 6.75 holds them). Main's CI for its push (run 50693688795) is green at the first attempt. A roll-up may pin 6.75; Monday 2026-12-21's pins 6.74, built and checked before this gate passed. 6.75's rows are closed (docs/progress-closed.md; their history: docs/progress/mssh-675-log.md).
 
 ### mssh 6.76 (starts right after 6.75's release; the deferral rule)
