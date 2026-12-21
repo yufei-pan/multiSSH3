@@ -425,8 +425,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - The ipmi password option written inside short options written together (`mssh -qip hunter2 web1 uptime`; deferred to 6.77):
     [its entry](#the-ipmi-password-option-inside-short-options-written-together-is-not-held).
   - An mssh that bash runs from a word that closes a descriptor (`>&-mssh -p hunter2 web1 uptime`): since 6.76 TAB learns no word
-    of it and mssh's own grey text draws none of it. [Placeholder for QW, written by the main session: what the shell's own grey
-    suggestion still draws of such a line.] [The entry on the shell's own grey
+    of it and mssh's own grey text draws none of it, but the shell's own grey suggestion still draws it whole, the password with
+    it, for a typed text that starts with no mssh name (`>&-m`, `sudo 2`): [the entry on the shell's own grey
     suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
 
   Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`,
@@ -666,7 +666,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `mssh $(echo -p hunter2) web1 uptime`); shell syntax the walk does not read (`mssh web1 echo ${y//;/ } -p hunter2
   uptime`); a redirection among the words of an mssh that bash names through a descriptor's close (`mssh web1 uptime; 2>&-mssh -ea >&
   1 -- -p hunter2 web2 uptime`, deferred to 6.77); and a password option spelled with a quoting or an escape the engine does not
-  read (bash's `$"-p"`, fish's `\x2dp`). [Placeholder for QW, written by the main session: a typed text that starts with no mssh name, `sudo m`, `>&-m`.] A
+  read (bash's `$"-p"`, fish's `\x2dp`). And it draws any line for a typed text that starts with no mssh name, as the glue asks
+  mssh for grey text only when the typed text starts with one: with `sudo mssh -p hunter2 web1 uptime` or `>&-mssh -p hunter2
+  web1 uptime` in the history, typing `sudo m` or `>&-m` draws the whole line, the password with it, in zsh-autosuggestions and in
+  bash with ble.sh, though the engine would hold it (chief's decision C957, below). A
   line of the 1,000 that starts with the typed text and gives
   a password, or holds such a word, in any reading the entry on ordinary lines held back names (below: 6.72's two, and since 6.75
   the words as bash gives them), holds the typed text back, so an ordinary
@@ -694,14 +697,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   mssh stops at before its hosts word, above) and the ordinary lines they hold: chief's decision C938, 2026-12-20, option (A),
   with its own undo, in C896's entry below. The rarer spellings of a password option: chief's decision C937, 2026-12-20, option
   (A), in their own entry below. The words as bash gives them (since 6.75, above) and the lines that reading holds: chief's
-  decision C942, 2026-12-20, option (A), with its own undo, in C896's entry below.
+  decision C942, 2026-12-20, option (A), with its own undo, in C896's entry below. That the shell draws any line for a typed text
+  that starts with no mssh name (above): chief's decision C957, 2026-12-21, option (A). Undo: "a design row: the glue asks the
+  engine about the line the plugin is about to draw, for any typed text". Chief's decision, not the user's words: the user may
+  reverse it.
 - Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in its fix rounds; narrowed by 6.70 (design
   check dc670) and 6.71 (design check dc671: a line mssh may refuse is held back by its shape; the synchronous mode's wait);
   narrowed by 6.74 (design check dc674: a line mssh stops at before its hosts word or for an option's missing value, the deferred
   entry "TAB learns the word after a word mssh stops at as a host", closed); narrowed by 6.75 (design check dc675: the words as
   bash gives them after `>&`, `<&` and `>!`, the deferred entry "A password that bash gives mssh after `>&`, `<&` or `>!` is read
   as a redirection's target and not held", closed); narrowed by 6.76 (design check dc676: an mssh that bash names through a
-  descriptor's close, the deferred entry "An mssh named through bash's close of a descriptor is no mssh to the engine", closed).
+  descriptor's close, the deferred entry "An mssh named through bash's close of a descriptor is no mssh to the engine", closed);
+  2026-12-21, the clause on a typed text that starts with no mssh name, from the same design check (QW, decided C957).
 
 ### In zsh-autosuggestions' synchronous mode, an engine slower than 80 ms draws none of mssh's grey text
 - Kind: known limitation
@@ -843,6 +850,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   check's 338 ordinary lines or 70 ordinary redirection lines, nor the corpus's ordinary entries, is newly held: `mssh -u alice web1
   uptime >& log.txt` is drawn and learned as in 6.74. A line that holds a redirection costs more time to read (the entry on
   zsh-autosuggestions' synchronous mode, above).
+  An mssh that bash names through a descriptor's close (a clause of this entry, chief's decision C958): since 6.76 such a word is
+  read as an mssh wherever it stands, so a line where it runs no mssh is held too: `mssh web1 uptime; ssh 2>&-mssh -p 2222` (bash
+  closes ssh's stderr and runs ssh to the host `mssh` on port 2222, with no password) is no longer drawn for a typed `mssh web1
+  uptime; `, where 6.75 left the shell free to draw it.
 - Why: telling these lines from the ones that do give a password needs shell grammar read by letters: a `#` read as a comment
   only where a word starts let `mssh web1 uptime;#mssh -p hunter2 web2` through, and a count of `case` words where a command
   starts let `time case` and `echo esac` through; each of 6.72's three reviews found a spelling past such a narrowing. The signs
@@ -855,7 +866,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   nothing 6.73 holds is freed and no password is newly drawn or taught. The words as bash gives them (6.75): freeing the `>&` and
   `<&` lines above would need one more condition in the reading (read the word after `>&` or `<&` afresh only where it is itself a
   redirection), and freeing the others would need the hold to know which shell wrote the line; each narrowing by one shell's way
-  has drawn findings, so the hold reads a line by its spelling in both shells' ways, as C909's clause does.
+  has drawn findings, so the hold reads a line by its spelling in both shells' ways, as C909's clause does. An mssh named through
+  a close (6.76): reading such a word only as a command's first word would leave `sudo 2>&-mssh -p hunter2 web1 uptime` unread,
+  where sudo runs mssh with the password; telling `sudo` from `ssh` needs a list of the programs that run their arguments, which
+  never ends (C895's cause).
 - Revisit when: an operator reports a line held back that the shell should draw.
 - Approved: chief's decision C896, 2026-12-16, option (A): one clause in the entry on the shell's own grey suggestion, beside
   C857's on lines refused by their shape. Undo: "let only a `)` with no `(` trigger the whole-line reading of a history line".
@@ -887,12 +901,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   that bash runs and no shell runs with a password, and a request on Python 3.6 with a history where one line in four holds `2>&1` is 1.0 to 1.4 ms
   slower, so it touches the release gate of 2026-11-09: told to the user. Undo: "read the word after >& or <& afresh only where it
   is itself a redirection". Chief's decision, not the user's words: the user may reverse it.
+  An mssh named through a close, read wherever its word stands, and the lines that holds (the clause above): chief's decision
+  C958, 2026-12-21, option (A), as built in 6.76. It widens C942; an ordinary line 6.75 left free is held, so it touches the
+  release gate of 2026-11-09: told to the user. Undo: "read a close-named mssh only as a command's first word, freeing that line".
+  Chief's decision, not the user's words: the user may reverse it.
 - Noted: 2026-12-16, the design check dc672b (6.72's step back after its second fix round), built in 6.72; 2026-12-17, the
   clause on the hold by spelling, from 6.73's design checks dc673 and dc673b; approved the same day (C909); the teaching of a run
   that gives a password and the glob clause from 6.73's sixth fix round and its re-review (QF, decided C915); 2026-12-20, the
   clause on 6.74's two stop rules, from its design check dc674, its final review, three fix rounds and their re-reviews (QH,
   decided C938); the clause on the words as bash gives them, from 6.75's design check dc675 and its final review (QR, decided
-  C942).
+  C942); 2026-12-21, the clause on an mssh named through a close, from 6.76's final review (a second opinion; QX, decided C958).
 
 ### Shell syntax the walk does not read can hide a password from the hold
 - Kind: known limitation (a clause of the entry on the shell's own grey suggestion)
@@ -1369,8 +1387,23 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   re-review rr673f's F3, `{$'\x2dp',hunter2}`, led to the grid and is fixed; the rest are these), deferred to 6.74; 2026-12-19,
   6.74's design check dc674 (the routes measured, and the shapes with no brace); 2026-12-20, a known limitation (QS, decided C937).
 
-[Placeholder for QV, written by the main session: whether a cluster's own options are a known limitation (`mssh -quroot web1 uptime`
-teaches no user, `mssh -Mq web1 uptime` the plain mode).]
+### TAB learns none of the options inside short options written together
+- Kind: known limitation
+- What the operator sees: TAB learns nothing of the options inside short options written together in one word. After `mssh
+  -quroot web1 uptime`, `mssh -u ` offers no `root` from that line, and a typed `mssh -Mq bmc1 ` is completed as a plain command,
+  where mssh runs ipmitool (`-M`). `mssh -qu root web1 uptime`, with the value as the next word, teaches the user. The line's
+  hosts and command are learned (since 6.76 also with such a word after the hosts word, `mssh web1 -qj uptime`). The same in 6.74
+  and 6.75.
+- Why: learning a cluster's options means learning from words the engine learns nothing from today, among them `mssh -qiphunter2
+  web1 uptime` (the ipmi password option mistyped inside a cluster; mssh reads `-q`, then `-i` with the value `phunter2`, and
+  stops), which would teach the value `phunter2` and offer it after `-i `. Reading a cluster's letters is the part that drew two
+  password regressions in 6.74.
+- Revisit when: an operator reports it.
+- Approved: chief's decision C956, 2026-12-21, option (A): a known limitation. Undo: "learn a cluster's option names and mode,
+  never a value written in the word". Chief's decision, not the user's words: the user may reverse it.
+- Noted: 2026-12-20, written into the plan of the deferred entry "TAB loses an offer after short options typed right after the
+  hosts word" by 6.75's second fix round, and left out of 6.76's build by its design check dc676; 2026-12-21, a known limitation
+  (QV, decided C956).
 
 ### The ipmi password option inside short options written together is not held
 - Kind: deferred (to 6.77)
