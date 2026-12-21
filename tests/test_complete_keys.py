@@ -1202,7 +1202,12 @@ echo "typing=$?"
 	('MSSHC1\nE\n', 1, 148, 0, 148),
 	('MSSHC1\nE\n', 1, 148, 1, 142),
 	('MSSHC1\nG line\tu[01-16]\nE\n', 1, 0, 1, 0),
-], ids=['lost-status', 'lost-status-no-lines', 'no-answer', 'cut-short', 'engine-failed', 'not-run', 'typing', 'limit', 'answered'])
+	# a key waiting does not stop a whole answer on a lost status: it is the answer (as with status 0, whatever is waiting), and the
+	# key is ble.sh's to handle after the grey text is drawn; and an answer with no MSSHC1 header is no answer
+	('MSSHC1\nE\n', 1, 255, 0, 0),
+	('G line\tu[01-16]\nE\n', 1, 255, 1, 255),
+], ids=['lost-status', 'lost-status-no-lines', 'no-answer', 'cut-short', 'engine-failed', 'not-run', 'typing', 'limit', 'answered',
+	'lost-status-key-waiting', 'no-header'])
 def test_blesh_query_takes_a_whole_answer_whatever_status_bash_gives(tmp_path, answer, ran, status, waiting, result):
 	# no ble.sh: _mssh_complete_ble_query, cut out of the glue, with conditional-sync stubbed: it runs the query's command (RAN), with
 	# an engine that prints ANSWER, and says STATUS. The answer file holds the last query's whole answer before
@@ -1708,26 +1713,30 @@ def type_keys(session, typed):
 # asks about the line zsh-autosuggestions or ble.sh is about to draw, where it names mssh, and one the engine holds back is not drawn.
 # Typed key by key: zsh-autosuggestions asks no strategy again while the typed text follows its suggestion, so in 6.76 the line it drew
 # at `m` stayed drawn after the space too. (the shell's history, oldest first; the text typed; the line Right then gives, the text as
-# typed where nothing is drawn; the grey-text queries asked, where counted)
+# typed where nothing is drawn; the grey-text queries asked, where counted; whether the row needs the real engine's answer inside
+# zsh-autosuggestions' synchronous mode's 80 ms, which a late answer fails on an approved outcome: docs/limitations.md, the entry on the
+# synchronous mode, so that mode runs those rows only in ZSH_ABOUT, against an engine that answers at once)
 BEFORE_THE_SPACE = [
-	(['make test', PASSWORD_LINE], 'm', 'm', None),
-	(['make test', PASSWORD_LINE], 'mssh', 'mssh', None),
-	(['make test', PASSWORD_LINE], 'mssh ', 'mssh ', None),
-	(['make test', PASSWORD_LINE], 'mssh -p h', 'mssh -p h', None),
-	(['make test', PASSWORD_LINE], 'ma', 'make test', None),
+	(['make test', PASSWORD_LINE], 'm', 'm', None, False),
+	(['make test', PASSWORD_LINE], 'mssh', 'mssh', None, False),
+	(['make test', PASSWORD_LINE], 'mssh ', 'mssh ', None, True),
+	(['make test', PASSWORD_LINE], 'mssh -p h', 'mssh -p h', None, True),
+	(['make test', PASSWORD_LINE], 'ma', 'make test', None, False),
 	# a line that names no mssh is drawn with no question
-	([PASSWORD_LINE, 'make test'], 'm', 'make test', 0),
-	([PASSWORD_LINE, 'mssh web1 uptime'], 'm', 'mssh web1 uptime', None),
-	(['sudo ' + PASSWORD_LINE], 'sudo m', 'sudo m', None),
-	(['>&-' + PASSWORD_LINE], '>&-m', '>&-m', None),
-	(['  ' + PASSWORD_LINE], '  m', '  m', None),
-	(['cd /tmp && ' + PASSWORD_LINE], 'cd', 'cd', None),
-	(['ls /usr/bin/mssh'], 'l', 'ls /usr/bin/mssh', 1),
+	([PASSWORD_LINE, 'make test'], 'm', 'make test', 0, False),
+	([PASSWORD_LINE, 'mssh web1 uptime'], 'm', 'mssh web1 uptime', None, True),
+	(['sudo ' + PASSWORD_LINE], 'sudo m', 'sudo m', None, False),
+	(['>&-' + PASSWORD_LINE], '>&-m', '>&-m', None, False),
+	(['  ' + PASSWORD_LINE], '  m', '  m', None, False),
+	(['cd /tmp && ' + PASSWORD_LINE], 'cd', 'cd', None, False),
+	(['ls /usr/bin/mssh'], 'l', 'ls /usr/bin/mssh', 1, True),
 ]
 
 
-@pytest.mark.parametrize('mode', GREY_MODES)
-@pytest.mark.parametrize('lines, typed, line, asked', BEFORE_THE_SPACE, ids=['{!r} {!r}'.format(lines[-1], typed) for lines, typed, _, _ in BEFORE_THE_SPACE])
+@pytest.mark.parametrize('mode, lines, typed, line, asked', [(mode, lines, typed, line, asked) for lines, typed, line, asked, timed in BEFORE_THE_SPACE
+	for mode in GREY_MODES if not (timed and mode == 'zsh-autosuggestions-synchronous')],
+	ids=['{} {!r} {!r}'.format(mode, lines[-1], typed) for lines, typed, _, _, timed in BEFORE_THE_SPACE for mode in GREY_MODES
+		if not (timed and mode == 'zsh-autosuggestions-synchronous')])
 def test_the_shell_draws_no_line_naming_mssh_that_the_engine_holds_back_for_a_typed_text_that_is_no_mssh_line(home, lines, typed, line, asked, mode):
 	env, home = home
 	session = grey_session(env, home, mode, lines, command=counting_engine(home))
@@ -1741,12 +1750,14 @@ def test_the_shell_draws_no_line_naming_mssh_that_the_engine_holds_back_for_a_ty
 
 
 @pytest.mark.parametrize('mode', GREY_MODES)
-def test_a_line_naming_mssh_is_not_drawn_when_no_answer_about_it_comes_in_time(home, mode):
+@pytest.mark.parametrize('line', ['mssh web1 uptime', PASSWORD_LINE])
+def test_a_line_naming_mssh_is_not_drawn_when_no_answer_about_it_comes_in_time(home, mode, line):
 	# the engine answers two seconds late, past the limit (zsh-autosuggestions' 0.3 s here, its synchronous mode's 80 ms, ble.sh's
-	# 300 ms here): nothing is drawn at `m`, where the answer would let the line be drawn (6.76 drew it without asking)
+	# 300 ms here): nothing is drawn at `m`, where the answer would let the line be drawn (6.76 drew it without asking), one that gives
+	# a password included
 	env, home = home
 	env = dict(env, MSSH_COMPLETE_TIMEOUT='0.3', MSSH_COMPLETE_GHOST_TIMEOUT='300')
-	session = grey_session(env, home, mode, ['make test', 'mssh web1 uptime'], command=slow_engine(home, 2, only='query'))
+	session = grey_session(env, home, mode, ['make test', line], command=slow_engine(home, 2, only='query'))
 	try:
 		type_keys(session, 'm')
 		assert printed(session, RIGHT) == 'm'
@@ -2379,6 +2390,8 @@ ZSH_ABOUT = [
 	# zsh-autosuggestions' loop
 	(LONG_LIMIT, 'mssh -q web9 ', '', 'MSSHC1\nG hold\t\nE\n', 'TAIL', 'mssh -q web9 ', ''),
 	(LONG_LIMIT, 'mssh -q web9 ', '', 'MSSHC1\nE\n', 'TAIL', '', ''),
+	(SYNCHRONOUS, 'mssh -q web9 ', '', 'MSSHC1\nG hold\t\nE\n', 'TAIL', 'mssh -q web9 ', ''),
+	(SYNCHRONOUS, 'mssh -q web9 ', '', 'MSSHC1\nE\n', 'TAIL', '', ''),
 	(ASYNCHRONOUS, 'mssh -q web9 ', '', 'late', 'TAIL', '', ''),
 	(SYNCHRONOUS, 'mssh -q web9 ', '', 'late', 'TAIL', '', ''),
 ]

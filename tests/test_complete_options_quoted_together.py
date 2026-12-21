@@ -1231,7 +1231,7 @@ ABOUT_TO_BE_DRAWN = [
 	('cd', 'cd /tmp && mssh -p hunter2 web1 uptime', HOLD),
 	('m', "mssh '-u root -p hunter2' web1 uptime", HOLD), ('m', 'mssh -qip hunter2 web1 uptime', HOLD), ('  m', '  mssh -p hunter2 web1 uptime', HOLD),
 	# blanks alone, where zsh-autosuggestions draws the line: 0.41 answered nothing for a typed text of blanks
-	('  ', '  mssh -p hunter2 web1 uptime', HOLD), (' ', 'mssh -p hunter2 web1 uptime', HOLD),
+	('  ', '  mssh -p hunter2 web1 uptime', HOLD), (' ', ' mssh -p hunter2 web1 uptime', HOLD),
 	# drawn as found
 	('m', 'mssh web1 uptime', []), ('mssh', 'mssh web1 uptime', []), ('sudo m', 'sudo mssh web1 uptime', []), ('  ', '  mssh web1 uptime', []),
 	('cd', 'cd /tmp && mssh web1 uptime', []), ('l', 'ls /usr/bin/mssh', []), ('m', 'mssh -p - web1 uptime', []),
