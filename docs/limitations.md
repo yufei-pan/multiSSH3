@@ -674,9 +674,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   nothing there, and drew `mssh -p hunter2 web1 uptime` whole at `m`, in zsh-autosuggestions typed key by key after the space too,
   and `sudo mssh -p hunter2 web1 uptime` at `sudo m`, measured with zsh 5.9 and bash 5.2 and 4.2. When no answer to that question
   comes in time (the limits above), nothing is drawn for that key, a line that would be drawn included; a typed mssh line with no
-  answer in time is drawn as above. The shell still draws a line for a typed text that is no mssh line, as 6.76 did, in ble.sh
-  without `ble/function#advice` (ble.sh before 0.4) and with a glue file from before 6.77 (`mssh --completion install` writes the
-  new one). A
+  answer in time is drawn as above. The shell still draws a line for a typed text that is no mssh line, as 6.76 did, in a ble.sh
+  without `ble/function#advice` (0.3 and earlier; it came in 0.4.0-devel2) or with a glue file from before 6.77 (`mssh
+  --completion install` writes the new one). A
   line of the 1,000 that starts with the typed text and gives
   a password, or holds such a word, in any reading the entry on ordinary lines held back names (below: 6.72's two, and since 6.75
   the words as bash gives them), holds the typed text back, so an ordinary
