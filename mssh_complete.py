@@ -8346,8 +8346,9 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			((_ble_edit_ind == ${#_ble_edit_str})) || return 1
 			_mssh_complete_is_mssh "$_ble_edit_str" || return 1
 			local _mssh_complete_request_file=$_ble_base_run/$$.mssh-complete.request _mssh_complete_answer_file=$_ble_base_run/$$.mssh-complete.answer _mssh_complete_line _mssh_complete_text= _mssh_complete_answered=0 _mssh_complete_sync_status
-			# >|: the files are written again for every question, which > refuses under noclobber
-			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' >| "$_mssh_complete_request_file" 2>/dev/null || return 1
+			# >|: the files are written again for every question, which > refuses under noclobber. 2>/dev/null first: a redirection
+			# that fails (the run folder gone or full) says so on the stderr it has at that point, on the terminal at every key
+			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' 2>/dev/null >| "$_mssh_complete_request_file" || return 1
 			_mssh_complete_ble_query
 			_mssh_complete_sync_status=$?
 			((_mssh_complete_sync_status == 148)) && return 148
@@ -8396,10 +8397,15 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		}
 		# (with no ble/function#advice, ble.sh before 0.4.0-devel2, ble.sh draws such a line as in 6.76)
 		declare -F ble/function#advice >/dev/null 2>&1 && ble/function#advice around ble/complete/auto-complete/enter _mssh_complete_ble_enter
-		# joined by spaces, whatever IFS the shell has
-		local _mssh_complete_listed
-		printf -v _mssh_complete_listed ' %s ' ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"}
-		[[ $_mssh_complete_listed == *' mssh '* ]] || _ble_complete_auto_source=(mssh ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"})
+		# the first source, also where the operator's list names it later: a source listed before it draws its line before mssh is
+		# asked (history's, a line that gives a password), and mssh's source answers 1 where it has nothing to say, which lets the ones
+		# after it try, so none is lost by putting it first. Listed once, however many times this runs
+		local _mssh_complete_source
+		local -a _mssh_complete_others=()
+		for _mssh_complete_source in ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"}; do
+			[[ $_mssh_complete_source == mssh ]] || _mssh_complete_others+=("$_mssh_complete_source")
+		done
+		_ble_complete_auto_source=(mssh ${_mssh_complete_others[@]+"${_mssh_complete_others[@]}"})
 	}
 	blehook/eval-after-load complete '_mssh_complete_guard _mssh_complete_ble_source'
 
@@ -8430,8 +8436,8 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		local _mssh_complete_line _mssh_complete_reason= _mssh_complete_pending=0 _mssh_complete_sync_status _mssh_complete_start
 		local -a _mssh_complete_ranges=() _mssh_complete_starts=()
 		if _mssh_complete_is_mssh "$_ble_edit_str"; then
-			# >| for noclobber, as for the grey text
-			_mssh_complete_request 'diag=1 nul=0' "${_ble_edit_str::_ble_edit_ind}" "${_ble_edit_str:_ble_edit_ind}" >| "$_mssh_complete_request_file" 2>/dev/null || return 0
+			# >| for noclobber, and 2>/dev/null first, as for the grey text
+			_mssh_complete_request 'diag=1 nul=0' "${_ble_edit_str::_ble_edit_ind}" "${_ble_edit_str:_ble_edit_ind}" 2>/dev/null >| "$_mssh_complete_request_file" || return 0
 			_mssh_complete_ble_query
 			_mssh_complete_sync_status=$?
 			if ((_mssh_complete_sync_status == 148)); then
@@ -10705,14 +10711,18 @@ _mssh_complete_setup() {
 }
 
 _mssh_complete_zas_strategy() {
-	# zsh-autosuggestions asks mssh first (in zsh's options: ksh_arrays would keep only its first strategy)
+	# zsh-autosuggestions asks mssh first (in zsh's options: ksh_arrays would keep only its first strategy), also where the
+	# operator's list names it later: a strategy before it draws its line before mssh is asked (history's, a line that gives a
+	# password), and mssh's strategy runs the ones after it itself, so none is lost by putting it first
 	emulate -L zsh
 	# its strategies as words (also a list written as one string): joined and split on spaces, whatever
-	# IFS the shell has ((s) alone joins an array with IFS first). Held in an array: one word was a
-	# scalar, whose subscript looks for mssh inside it, and found it in xmssh (zsh 5.9) or not in mssh (5.5)
+	# IFS the shell has ((s) alone joins an array with IFS first). Held in an array, so that the
+	# count and the pattern below read words, also of a list of one word
 	local -a _mssh_complete_strategies
 	_mssh_complete_strategies=(${(j: :s: :)ZSH_AUTOSUGGEST_STRATEGY})
-	(( ${_mssh_complete_strategies[(Ie)mssh]} )) || ZSH_AUTOSUGGEST_STRATEGY=(mssh ${_mssh_complete_strategies:-history})
+	(( $#_mssh_complete_strategies )) || _mssh_complete_strategies=(history)
+	# listed once, however many times this runs
+	ZSH_AUTOSUGGEST_STRATEGY=(mssh ${_mssh_complete_strategies:#mssh})
 }
 
 if [[ -o interactive ]]; then

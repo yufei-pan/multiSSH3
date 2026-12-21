@@ -1259,6 +1259,21 @@ def test_blesh_grey_text_and_warning_come_when_bash_loses_the_engine_s_status(ho
 		session.close()
 
 
+@pytest.mark.parametrize('typed', ['mssh ', 'mssh -p h'])
+def test_blesh_draws_no_history_line_that_gives_a_password_when_bash_loses_the_engine_s_status(home, typed):
+	# README's example: where wait says 255 for an engine that answered (bash 4.2), 6.76 took the answer for none, its grey-text source
+	# let ble.sh's own history source try, and that drew `mssh -p hunter2 web1 uptime` at `mssh `; 6.77 takes the whole answer, which
+	# holds the line back
+	env, home = home
+	(home / '.bash_history').write_text(SHELL_HISTORY + PASSWORD_LINE + '\n')
+	session = blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash'), extra=LOST_STATUS)
+	try:
+		type_keys(session, typed)
+		assert printed(session, RIGHT) == typed
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('answer, result', [
 	# the engine's G line with no text (a line of the shell's history would draw a password): ble.sh's sources end here (6.70)
 	('MSSHC1\nG hold\t\nE\n', ['status=0']),
@@ -1366,6 +1381,28 @@ def test_blesh_glue_draws_nothing_when_the_request_cannot_be_written(tmp_path, l
 	assert not (tmp_path / 'asked').exists()
 
 
+@pytest.mark.parametrize('name, indent, typed, status', [
+	('_mssh_complete_ble_ghost', '\t\t', 'mssh -p h', 1),
+	('_mssh_complete_ble_warn_asked', '\t', 'mssh -u r', 0),
+], ids=['grey text', 'warnings'])
+def test_blesh_glue_prints_nothing_when_the_grey_text_s_or_the_warnings_request_cannot_be_written(tmp_path, name, indent, typed, status):
+	# the folder ble.sh keeps its files in is gone (a /tmp cleaner on a long-idle shell) or full: no question is asked (the grey text
+	# source lets the next source try, the warnings give up), and bash's own message for the redirection that failed stays off the
+	# terminal. It printed there at every key typed on an mssh line: the redirection to /dev/null came after the one that failed, and
+	# a redirection's message goes to the stderr it has at that point
+	script = '\n'.join(glue_function('bash', function, at) for function, at in [('_mssh_complete_is_mssh', ''), ('_mssh_complete_request', ''),
+		(name, indent)]) + r"""
+_mssh_complete_read_locale() { _mssh_complete_locale=; }
+_mssh_complete_ble_query() { echo queried; }
+_ble_base_run=$BASE _ble_edit_str=$TYPED _ble_edit_ind=${#TYPED}
+"$NAME"
+echo "status=$?"
+"""
+	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+		env=dict(os.environ, BASE=str(tmp_path / 'gone'), TYPED=typed, NAME=name))
+	assert done.stdout.decode().split() == ['status={}'.format(status)] and done.stderr == b'', (done.stdout, done.stderr)
+
+
 @pytest.mark.parametrize('advice', [True, False], ids=['ble/function#advice', 'none'])
 def test_blesh_glue_puts_its_advice_around_enter_where_ble_sh_has_advice(advice):
 	# with no ble/function#advice (ble.sh before 0.4.0-devel2), the glue sets up its source alone, as 6.76's did, and says nothing
@@ -1378,6 +1415,33 @@ echo "sources=${_ble_complete_auto_source[*]}"
 	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
 	expected = (['advice=around ble/complete/auto-complete/enter _mssh_complete_ble_enter'] if advice else []) + ['sources=mssh history syntax']
 	assert done.stdout.decode().split('\n')[:-1] == expected and done.stderr == b'', (done.stdout, done.stderr)
+
+
+@pytest.mark.parametrize('listed, sources', [
+	('(history syntax)', 'mssh history syntax'),
+	# the operator listed it: moved to the front all the same (a source listed before it draws its line before it is asked)
+	('(history mssh syntax)', 'mssh history syntax'),
+	('(history syntax mssh)', 'mssh history syntax'),
+	('(mssh history)', 'mssh history'),
+	('(mssh)', 'mssh'),
+	('(mssh history mssh)', 'mssh history'),
+	# only a source named mssh is mssh's
+	('(xmssh mssh_old)', 'mssh xmssh mssh_old'),
+	('()', 'mssh'),
+])
+@pytest.mark.parametrize('ifs', [' ', ':'], ids=['ifs-space', 'ifs-colon'])
+def test_blesh_glue_puts_its_source_first_however_the_operator_listed_it_and_lists_it_once(listed, sources, ifs):
+	# (whatever IFS the shell has: the list is read and written word by word)
+	script = glue_function('bash', '_mssh_complete_ble_source', '\t') + '\nfunction ble/complete/auto-complete/enter { :; }\n' + '''
+set -u
+IFS=''' + shlex.quote(ifs) + '''
+_ble_complete_auto_source=''' + listed + '''
+_mssh_complete_ble_source
+_mssh_complete_ble_source
+(IFS=' '; echo "sources=${_ble_complete_auto_source[*]}")
+'''
+	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+	assert done.stdout.decode().split('\n')[:-1] == ['sources=' + sources] and done.stderr == b'', (done.stdout, done.stderr)
 
 
 @pytest.mark.parametrize('shell', ['bash', 'zsh'])
@@ -1685,13 +1749,18 @@ def test_zsh_autosuggestions_still_draws_an_ordinary_shell_history_line(home):
 GREY_MODES = ['zsh-autosuggestions', 'zsh-autosuggestions-synchronous', 'ble.sh']
 
 
-def grey_session(env, home, mode, lines, command=ENGINE):
-	'''zsh with zsh-autosuggestions (its default asynchronous mode, or its synchronous one), or bash with ble.sh, the lines in its history.'''
+def grey_session(env, home, mode, lines, command=ENGINE, operator=''):
+	'''
+	zsh with zsh-autosuggestions (its default asynchronous mode, or its synchronous one), or bash with ble.sh, the lines in its history;
+	operator: the operator's own settings, which run before the glue loads (in ble.sh, once its completion module has loaded).
+	'''
 	history = SHELL_HISTORY + ''.join(line + '\n' for line in lines)
 	if mode == 'ble.sh':
 		(home / '.bash_history').write_text(history)
-		return blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash', command=command))
-	return zsh_with(env, home, zas=True, shell_history=history, command=command, extra='unset ZSH_AUTOSUGGEST_USE_ASYNC' if mode.endswith('synchronous') else '')
+		return blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash', command=command),
+			pre="blehook/eval-after-load complete '{}'".format(operator) if operator else '')
+	return zsh_with(env, home, zas=True, shell_history=history, command=command, rc_before=operator,
+		extra='unset ZSH_AUTOSUGGEST_USE_ASYNC' if mode.endswith('synchronous') else '')
 
 
 def counting_engine(home):
@@ -1703,6 +1772,27 @@ def counting_engine(home):
 	return [str(path)]
 
 
+def quick_engine(home):
+	'''
+	A stand-in engine that answers a grey-text query at once, and adds a line to home/asked for each (as counting_engine does): a request
+	holding a password gets "hold the line" (MSSHC1, G hold), any other "no objection" (MSSHC1, E). For zsh-autosuggestions' synchronous
+	mode, which waits 80 ms: the real engine takes 35 to 99 ms (docs/limitations.md, the entry on the synchronous mode), and a row there
+	would depend on that. Every other command goes to the real engine.
+	'''
+	path = home / 'quick-engine'
+	path.write_text(r'''#!/bin/sh
+if [ "$1" = query ]; then
+	cat > "$0.$$"
+	grep -aq ghost=1 "$0.$$" && echo q >> {asked}
+	if grep -aq hunter2 "$0.$$"; then printf 'MSSHC1\nG hold\t\nE\n'; else printf 'MSSHC1\nE\n'; fi
+	exit 0
+fi
+exec {engine} "$@"
+'''.format(asked=shlex.quote(str(home / 'asked')), engine=' '.join(shlex.quote(part) for part in ENGINE)))
+	path.chmod(0o755)
+	return [str(path)]
+
+
 def type_keys(session, typed):
 	'''Type the text key by key, each key once the shell is done with the one before.'''
 	for key in typed:
@@ -1710,13 +1800,14 @@ def type_keys(session, typed):
 		assert session.wait_idle(), 'the shell did not settle after {!r}'.format(key)
 
 
-# 6.77: for a typed text that is no mssh line (an mssh name or its first letters before a space, `sudo m`, `>&-m`, blanks), the glue
-# asks about the line zsh-autosuggestions or ble.sh is about to draw, where it names mssh, and one the engine holds back is not drawn.
-# Typed key by key: zsh-autosuggestions asks no strategy again while the typed text follows its suggestion, so in 6.76 the line it drew
-# at `m` stayed drawn after the space too. (the shell's history, oldest first; the text typed; the line Right then gives, the text as
-# typed where nothing is drawn; the grey-text queries asked, where counted; whether the row needs the real engine's answer inside
-# zsh-autosuggestions' synchronous mode's 80 ms, which a late answer fails on an approved outcome: docs/limitations.md, the entry on the
-# synchronous mode, so that mode runs those rows only in ZSH_ABOUT, against an engine that answers at once)
+# 6.77: for a typed text that is no mssh line (an mssh name or its first letters with no space after it, `sudo m`, `>&-m`, blanks), the
+# glue asks about the line zsh-autosuggestions or ble.sh is about to draw, where it names mssh, and one the engine holds back is not
+# drawn. Typed key by key: zsh-autosuggestions asks no strategy again while the typed text follows its suggestion, so in 6.76 the line it
+# drew at `m` stayed drawn after the space too: the rows `mssh ` and `mssh -p h`, which the glue reads as mssh lines (a name and a
+# space: the mssh source's own question, since 6.71), pin that nothing is left drawn for them. (the shell's history, oldest first; the
+# text typed; the line Right then gives, the text as typed where nothing is drawn; the grey-text queries asked, where counted; whether the
+# row needs an answer inside zsh-autosuggestions' synchronous mode's 80 ms, which the real engine's own time can miss, an approved
+# outcome: docs/limitations.md, the entry on the synchronous mode. There such a row runs against quick_engine, which answers at once)
 BEFORE_THE_SPACE = [
 	(['make test', PASSWORD_LINE], 'm', 'm', None, False),
 	(['make test', PASSWORD_LINE], 'mssh', 'mssh', None, False),
@@ -1734,18 +1825,43 @@ BEFORE_THE_SPACE = [
 ]
 
 
-@pytest.mark.parametrize('mode, lines, typed, line, asked', [(mode, lines, typed, line, asked) for lines, typed, line, asked, timed in BEFORE_THE_SPACE
-	for mode in GREY_MODES if not (timed and mode == 'zsh-autosuggestions-synchronous')],
-	ids=['{} {!r} {!r}'.format(mode, lines[-1], typed) for lines, typed, _, _, timed in BEFORE_THE_SPACE for mode in GREY_MODES
-		if not (timed and mode == 'zsh-autosuggestions-synchronous')])
-def test_the_shell_draws_no_line_naming_mssh_that_the_engine_holds_back_for_a_typed_text_that_is_no_mssh_line(home, lines, typed, line, asked, mode):
+@pytest.mark.parametrize('mode, lines, typed, line, asked, timed', [(mode, lines, typed, line, asked, timed)
+	for lines, typed, line, asked, timed in BEFORE_THE_SPACE for mode in GREY_MODES],
+	ids=['{} {!r} {!r}'.format(mode, lines[-1], typed) for lines, typed, _, _, _ in BEFORE_THE_SPACE for mode in GREY_MODES])
+def test_the_shell_draws_no_line_naming_mssh_that_the_engine_holds_back_typed_before_and_after_the_space(home, lines, typed, line, asked, timed, mode):
 	env, home = home
-	session = grey_session(env, home, mode, lines, command=counting_engine(home))
+	# (the synchronous mode's rows that need an answer inside its 80 ms run against an engine that answers at once)
+	command = quick_engine(home) if timed and mode == 'zsh-autosuggestions-synchronous' else counting_engine(home)
+	session = grey_session(env, home, mode, lines, command=command)
 	try:
 		type_keys(session, typed)
 		assert printed(session, RIGHT) == line
 		if asked is not None:
 			assert (len((home / 'asked').read_text().split()) if (home / 'asked').exists() else 0) == asked
+	finally:
+		session.close()
+
+
+# where the operator's own list has mssh after another source or strategy (history): the glue puts it first all the same (6.77; it was left
+# where the operator listed it, and history's line was drawn before mssh was asked: at `mssh `, a line that gives a password)
+LISTED_LAST = {'zsh-autosuggestions': 'ZSH_AUTOSUGGEST_STRATEGY=(history mssh)', 'ble.sh': '_ble_complete_auto_source=(history syntax mssh)'}
+
+
+@pytest.mark.parametrize('mode', list(LISTED_LAST))
+@pytest.mark.parametrize('lines, typed, line', [
+	(['make test', PASSWORD_LINE], 'm', 'm'),
+	(['make test', PASSWORD_LINE], 'mssh ', 'mssh '),
+	(['make test', PASSWORD_LINE], 'mssh -p h', 'mssh -p h'),
+	# an ordinary line is drawn, an mssh one too
+	(['make test', PASSWORD_LINE], 'ma', 'make test'),
+	([PASSWORD_LINE, 'mssh web1 uptime'], 'm', 'mssh web1 uptime'),
+])
+def test_the_shell_draws_no_password_line_where_the_operator_listed_mssh_after_another_source(home, mode, lines, typed, line):
+	env, home = home
+	session = grey_session(env, home, mode, lines, operator=LISTED_LAST[mode])
+	try:
+		type_keys(session, typed)
+		assert printed(session, RIGHT) == line
 	finally:
 		session.close()
 
