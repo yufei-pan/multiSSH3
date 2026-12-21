@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.75'
+version = '6.76'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-20'

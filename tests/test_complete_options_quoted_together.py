@@ -61,9 +61,11 @@ mssh 6.71).
   finds no mssh at, is a run read for the hold only: held like any run, and TAB learns none of its words (0.41, the design check dc676:
   BASH_NAMES_MSSH_THROUGH_A_CLOSE, each row held to mssh's own parser; CLOSE_CONTROLS holds the lines read as 0.40 reads them).
 - Short options written together before the hosts word (`mssh -qj web1 uptime`) are no word of the command TAB learns (0.40: LEARNED,
-  TWIN_CLUSTERS); after the hosts word the engine still reads them as a command word, which mssh does not (`mssh web1 rpm -qa` runs
-  `rpm` with -q and -a set), so TAB loses an offer after `mssh web1 -qj ` (deferred to 6.76, docs/limitations.md; its pin, 0.39's answer as a strict expected failure:
-  TYPED_AFTER_THE_HOSTS_WORD).
+  TWIN_CLUSTERS), and nor are they after it, in front of the command's first word, on the learned side and the typed side alike
+  (0.41, the design check dc676, _command_start: `mssh web1 -qj uptime` runs `uptime`; LEARNED, TYPED_AFTER_THE_HOSTS_WORD, whose
+  rows were 0.40's strict expected failure, and ORACLE_LINES, held to mssh's own parser). After the command's first word, after the
+  "--", and where the shell may expand it, such a word is a word of the command, as in 0.40 (`mssh web1 rpm -qa` teaches `rpm -qa`,
+  though mssh runs `rpm` with -q and -a set: TAB completes it as the remote command's flags).
 
 The rows are the design checks dc670's (2026-12-14), dc671's (2026-12-15) and dc672's (2026-12-16, the history-line splitter and what
 TAB learns from it: RUNS, LEARNED and the rows after them), with those of its two fix rounds and of its step back (dc672b, 2026-12-16).
@@ -987,9 +989,11 @@ LEARNED = [
 	# short options written together that give the next word no value keep a command word's role, as in 6.73 (0.39's first build gave every
 	# cluster an option's role, and TAB learned the password of a line as a command: `mssh web1 -qu=$(echo root -p) hunter2 uptime`), but
 	# before the hosts word such a word is no word of the command TAB learns (0.40, _collect): `mssh -qj web1 uptime` teaches the command
-	# `uptime`, where 0.39 taught `-qj uptime` (and `-qu=` alone, `-qu=`), so TAB offered `-qj` after `mssh web1 `. After the hosts word the
-	# engine still reads it as a command word (as in 6.73 and 6.74: `mssh web1 rpm -qa` teaches `rpm -qa`, where mssh runs `rpm` with -q and
-	# -a set); a cluster whose last letter takes the next word as its value (`-qu root`) is read as options there, with that value.
+	# `uptime`, where 0.39 taught `-qj uptime` (and `-qu=` alone, `-qu=`), so TAB offered `-qj` after `mssh web1 `. After the hosts word, in
+	# front of the command's first word, it is no word of that command either (0.41, _command_start: `mssh web1 -qj uptime` teaches `uptime`,
+	# where 0.40 taught `-qj uptime`); after the command's first word, after the "--", and where the shell may expand it (`-qu=$X`), it is a
+	# word of the command, as in 0.40 (`mssh web1 rpm -qa` teaches `rpm -qa`, where mssh runs `rpm` with -q and -a set); a cluster whose last
+	# letter takes the next word as its value (`-qu root`) is read as options, with that value, wherever it stands.
 	# A cluster holding a substitution leaves the command out of what is learned, before or after the hosts word
 	('mssh -qj web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh -qu=', False, ['m:plain']),
@@ -1086,13 +1090,12 @@ def test_after_short_options_written_together_before_the_hosts_word_tab_and_the_
 		assert grey(typed, history) == ['G word\tuptime'], typed
 
 
-# Deferred to 6.76 (docs/limitations.md, "TAB loses an offer after short options typed right after the hosts word"): the typed text reads
-# short options written together right after the hosts word as the command's first word (parse_context, unchanged), and no history line
-# that has such a word before its hosts word teaches a command that starts with it since 0.40 (_collect: before the hosts word a dash
-# word is no word of the command; after the hosts word a history line still teaches it as a command word, as LEARNED's
-# `mssh web1 -qj uptime` shows), so TAB offers and the grey text draws nothing after `mssh web1 -qj ` or `mssh web1 -qj up`, where 0.39
-# offered `uptime`. These rows hold 0.39's answer as a strict expected failure, so 6.76's fix flips them: it removes the marker. Each
-# row: the history line, the typed text, what TAB offers and the grey text
+# (0.41) short options written together right after the hosts word, in front of the command's first word, are mssh's own options on the
+# typed side and the learned side alike (_command_start, asked by parse_context and _collect): after `mssh web1 -qj ` or `mssh web1 -qj up`
+# TAB offers and the grey text draws the command a history line taught, `uptime`, as 0.39 did. 0.40 offered and drew nothing there: its
+# history lines taught no cluster before the hosts word as the command's first word, while its typed text still read one right after the
+# hosts word as that first word (these rows were 0.40's strict expected failure, asserting 0.39's answer). Each row: the history line,
+# the typed text, what TAB offers and the grey text
 TYPED_AFTER_THE_HOSTS_WORD = [
 	('mssh -qj web1 uptime', 'mssh web1 -qj ', ['uptime'], ['G word\tuptime']),
 	('mssh -qj web1 uptime', 'mssh web1 -qj up', ['uptime'], ['G word\ttime']),
