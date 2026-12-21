@@ -709,7 +709,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   decision C942, 2026-12-20, option (A), with its own undo, in C896's entry below. That the glue asks about the line the shell is
   about to draw for a typed text that is no mssh line, and draws nothing when no answer to that comes in time (since 6.77,
   above): chief's decision C965, 2026-12-21, QY option (A) with (A1), in place of C957 (2026-12-21, option (A): the shell drew
-  any line for a typed text that starts with no mssh name). Undo: "keep C957's clause and ask the engine only when the typed
+  any line for a typed text that starts with no mssh name); its two sentences in this entry (no answer in time draws nothing, above,
+  and the route taken, in Why), read by chief before the upload, approved as part of C965 the same day, C786's own sentence
+  unchanged. Undo: "keep C957's clause and ask the engine only when the typed
   text is an mssh line; or, for (A1) alone: draw the line when no answer comes in time". Chief's decision, not the user's words:
   the user may reverse it.
 - Noted: 2026-12-14, found by the 6.69 final review (a second opinion), measured in its fix rounds; narrowed by 6.70 (design
