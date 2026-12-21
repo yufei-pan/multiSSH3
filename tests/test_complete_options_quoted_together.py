@@ -1128,7 +1128,7 @@ def test_tab_and_the_grey_text_offer_the_command_after_short_options_typed_right
 	('mssh web1 -qj -q --password=h', [])])
 def test_a_password_option_typed_after_the_hosts_word_draws_no_password_a_command_was_given(typed, offered):
 	# the history holds passwords given to a remote command (`mysql --password=...` and `-phunter2`, after the "--"). A password option's
-	# name typed after the hosts word is mssh's option, and TAB and the grey text offer none of them there: with short options written
+	# name typed after the hosts word is mssh's option, and TAB and the grey text offer none of those passwords there: with short options written
 	# together in front of the command's first word, 6.75 drew none either, but for the last row, and the first 6.76 build drew them all,
 	# reading the word as the command's first word
 	history = ["mssh db1 -- mysql --password='hunter2'", 'mssh db1 -- -phunter2 x'] * 3

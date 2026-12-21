@@ -403,8 +403,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     the line).
   - In the config that `--generate_config_file` prints and `--store_config_file` writes:
     [its entry](#--store_config_file-writes-a-password-given-on-the-command-line-in-plain-text).
-  - A password given with `-p` reaches `redfishtool` (`--ipmi` mode) as an argument, visible in `ps` while it runs (README, [the
-    `-p` option](../README.md#-p---password-password--_default_password_)).
+  - A password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-im redfish`) as an argument, visible in
+    `ps` while it runs (README, [the `-im` option](../README.md#-im---ipmi_method-ipmi_method--_default_ipmi_method_)).
   - Glued to a long option's name with no `=` or space (`--password$PW`, `--pass$PW`), or in a word that starts none of mssh's
     options (`-zhunter2`):
     [its entry](#a-password-glued-to-an-options-name-with-no--or-space-is-named-in-msshs-error-and-run-shown-and-recorded-on-python-36).
@@ -426,8 +426,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     [its entry](#the-ipmi-password-option-inside-short-options-written-together-is-not-held).
   - An mssh that bash runs from a word that closes a descriptor (`>&-mssh -p hunter2 web1 uptime`): since 6.76 TAB learns no word
     of it and mssh's own grey text draws none of it, but the shell's own grey suggestion still draws it whole, the password with
-    it, for a typed text that starts with no mssh name (`>&-m`, `sudo 2`): [the entry on the shell's own grey
+    it, for a typed text that starts with no mssh name (`>&-m`, `sudo 2>`): [the entry on the shell's own grey
     suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
+  - Typed as an mssh name with no space after it yet (`mssh`, `m`), the newest history line that starts with it is drawn whole by
+    the shell's own grey suggestion (deferred to 6.77):
+    [its entry](#a-typed-mssh-name-before-its-space-is-not-asked-about-so-the-shell-draws-a-password-line).
 
   Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`,
   `-qip`): the lines mssh stops at (exit 2) before anything is echoed, recorded or run, such as options quoted together in one word
@@ -667,9 +670,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   uptime`); a redirection among the words of an mssh that bash names through a descriptor's close (`mssh web1 uptime; 2>&-mssh -ea >&
   1 -- -p hunter2 web2 uptime`, deferred to 6.77); and a password option spelled with a quoting or an escape the engine does not
   read (bash's `$"-p"`, fish's `\x2dp`). And it draws any line for a typed text that starts with no mssh name, as the glue asks
-  mssh for grey text only when the typed text starts with one: with `sudo mssh -p hunter2 web1 uptime` or `>&-mssh -p hunter2
-  web1 uptime` in the history, typing `sudo m` or `>&-m` draws the whole line, the password with it, in zsh-autosuggestions and in
-  bash with ble.sh, though the engine would hold it (chief's decision C957, below). A
+  mssh for grey text only after an mssh name and a space: with `sudo mssh -p hunter2 web1 uptime` or `>&-mssh -p hunter2 web1
+  uptime` in the history, typing `sudo m` or `>&-m` draws the whole line, the password with it, in zsh-autosuggestions and in
+  bash with ble.sh, though the engine would hold it (chief's decision C957, below); and, for the same reason, a typed mssh name
+  before its space (`mssh`, `m`; deferred to 6.77, [its
+  entry](#a-typed-mssh-name-before-its-space-is-not-asked-about-so-the-shell-draws-a-password-line)). A
   line of the 1,000 that starts with the typed text and gives
   a password, or holds such a word, in any reading the entry on ordinary lines held back names (below: 6.72's two, and since 6.75
   the words as bash gives them), holds the typed text back, so an ordinary
@@ -851,7 +856,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   uptime >& log.txt` is drawn and learned as in 6.74. A line that holds a redirection costs more time to read (the entry on
   zsh-autosuggestions' synchronous mode, above).
   An mssh that bash names through a descriptor's close (a clause of this entry, chief's decision C958): since 6.76 such a word is
-  read as an mssh wherever it stands, so a line where it runs no mssh is held too: `mssh web1 uptime; ssh 2>&-mssh -p 2222` (bash
+  read as an mssh wherever it stands, so a line where it runs no mssh is held too where its words give a password option or a
+  word mssh may refuse: `mssh web1 uptime; ssh 2>&-mssh -p 2222` (bash
   closes ssh's stderr and runs ssh to the host `mssh` on port 2222, with no password) is no longer drawn for a typed `mssh web1
   uptime; `, where 6.75 left the shell free to draw it.
 - Why: telling these lines from the ones that do give a password needs shell grammar read by letters: a `#` read as a comment
@@ -1387,13 +1393,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   re-review rr673f's F3, `{$'\x2dp',hunter2}`, led to the grid and is fixed; the rest are these), deferred to 6.74; 2026-12-19,
   6.74's design check dc674 (the routes measured, and the shapes with no brace); 2026-12-20, a known limitation (QS, decided C937).
 
-### TAB learns none of the options inside short options written together
+### TAB learns none of the options inside short options written together in one word
 - Kind: known limitation
-- What the operator sees: TAB learns nothing of the options inside short options written together in one word. After `mssh
-  -quroot web1 uptime`, `mssh -u ` offers no `root` from that line, and a typed `mssh -Mq bmc1 ` is completed as a plain command,
-  where mssh runs ipmitool (`-M`). `mssh -qu root web1 uptime`, with the value as the next word, teaches the user. The line's
-  hosts and command are learned (since 6.76 also with such a word after the hosts word, `mssh web1 -qj uptime`). The same in 6.74
-  and 6.75.
+- What the operator sees: TAB learns nothing of the options inside short options written together in one word, as in 6.74 and
+  6.75. After `mssh -quroot web1 uptime`, `mssh -u ` offers no `root` from that line, and a typed `mssh -Mq bmc1 ` is completed as
+  a plain command, where mssh runs ipmitool (`-M`). `mssh -qu root web1 uptime`, with the value as the next word, teaches the
+  user. The line's hosts and command are learned (since 6.76 also with such a word after the hosts word, `mssh web1 -qj
+  uptime`).
 - Why: learning a cluster's options means learning from words the engine learns nothing from today, among them `mssh -qiphunter2
   web1 uptime` (the ipmi password option mistyped inside a cluster; mssh reads `-q`, then `-i` with the value `phunter2`, and
   stops), which would teach the value `phunter2` and offer it after `-i `. Reading a cluster's letters is the part that drew two
@@ -1404,6 +1410,21 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-20, written into the plan of the deferred entry "TAB loses an offer after short options typed right after the
   hosts word" by 6.75's second fix round, and left out of 6.76's build by its design check dc676; 2026-12-21, a known limitation
   (QV, decided C956).
+
+### A typed mssh name before its space is not asked about, so the shell draws a password line
+- Kind: deferred (to 6.77)
+- What the operator sees: while the typed text is an mssh name with no space after it yet, or its first letters (`mssh`, `m`),
+  zsh-autosuggestions and ble.sh draw the newest line of the shell's history that starts with it, an mssh line's password
+  included: with `mssh -p hunter2 web1 uptime` in the history, typing `mssh` draws ` -p hunter2 web1 uptime`. Once the space is
+  typed the line is held. The glue asks mssh for grey text only after an mssh name and a space (`_mssh_complete_is_mssh`), so
+  the engine, which would hold the line, is not asked. Measured on 6.75 and 6.76 in real terminals (zsh 5.9 with
+  zsh-autosuggestions, bash 5.2 and 4.2 with ble.sh); the check is unchanged since the glue's first version.
+- Why: what mssh completes starts after its name, so the check was written for TAB and the grey text alike. Asking before the
+  space means answering for text that may become another command (`make`, `man`), and a hold there would take the shell's own
+  suggestion from those too, on every key.
+- Revisit when: 6.77, with its own design check (the engine's answer for a typed name with no space yet, and its cost on the
+  keys of other commands). A deferral: no operator report is awaited.
+- Noted: 2026-12-21, 6.76's last re-read (rr676b: its re-reader in real terminals, and a second opinion).
 
 ### The ipmi password option inside short options written together is not held
 - Kind: deferred (to 6.77)
