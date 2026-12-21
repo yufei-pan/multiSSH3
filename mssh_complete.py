@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.40'
+version = '0.41'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -696,7 +696,9 @@ def assign_roles(words, spec, current=None):
 	The role argparse gives each word of an mssh command line (program name excluded).
 
 	words[current] is the word being completed: a dash starting it means an option name,
-	except after unquoted command words, where it belongs to the remote command.
+	except after unquoted command words, where it belongs to the remote command. Short options written together in front of the
+	command's first word (_command_start) do not start the command here: a dash word typed next is an option name, as without them, and
+	any other word starts the command.
 
 	The first "--" ends the options, as in argparse (Python 3.12+; 3.6's parse_known_args too):
 	every later word is a positional, the hosts when none came before it, then command words,
@@ -760,7 +762,10 @@ def assign_roles(words, spec, current=None):
 					continue
 				# argparse gives unknown options to the commands
 				roles.append((ROLE_COMMAND, None))
-				if have_hosts:
+				# (a cluster that _command_start skips sets no command_seen: `mssh web1 -qj -q` is mssh's option -q, as the same line
+				# with a command after it is read, and TAB offers no command word there, such as a command's `--password=hunter2` that
+				# other lines hold)
+				if have_hosts and (command_seen or not cluster or not _EXPANDED.isdisjoint(raw)):
 					command_seen = True
 					commands_quoted = False
 				continue
@@ -913,22 +918,43 @@ def _attached(text, option):
 		return text[2:]
 	return None
 
-def _collect(words, roles, skip=()):
+def _command_start(words, roles, spec):
+	'''
+	Where the remote command's words start among an mssh's words: at the first command word after the hosts word that is not short
+	options written together which mssh reads as its own (read_option_word, the same on every Python: -qj, -quroot, -qu=root, -qt5),
+	or len(words). Such a word in front of the command's first word is no word of it for what TAB learns (_collect) and for the typed
+	text (parse_context), which read it here, so they agree: `mssh web1 -qj uptime` runs `uptime`. After the command's first word such
+	a word stays a word of the command (`mssh web1 rpm -qa`: TAB completes rpm's own flags), and so it does after the "--", which ends
+	mssh's options (`mssh web1 -- -qj uptime` runs `-qj uptime`), and where the shell may expand it (_EXPANDED: `-qu=$X` may be more
+	than one word). No role changes here: assign_roles gives a dash word typed right after such options an option's role (see there).
+	The hold reads none of this.
+	'''
+	placed = after = False
+	for index, (token, (role, _)) in enumerate(zip(words, roles)):
+		placed = placed or role == ROLE_HOSTS
+		after = after or role == ROLE_SEPARATOR
+		if placed and role == ROLE_COMMAND and (after or not (_dash_led(token.text) and _EXPANDED.isdisjoint(token.raw)
+				and read_option_word(token.text, spec)[0] == 'options')):
+			return index
+	return len(words)
+
+def _collect(words, roles, spec, skip=()):
 	'''
 	The options (with values), hosts and command words of a line, leaving out the words in skip. Nothing is taken from a word holding
 	a substitution (_Substituted, from a shell-history line): what the shell puts there is not known, so neither the word's own text
 	nor the hold's stand-in "$" is learned. A hosts word or an option's value holding one is left out (the option is kept, with no
 	value), and so is the whole command of a line with one among its command words. A command word before the hosts word (short
 	options written together, `-qj`, which mssh reads as its options and assign_roles leaves a command's role) is no word of the remote
-	command (since 0.40: `mssh -qj web1 uptime` gives the command `uptime`, where 0.39 gave `-qj uptime`).
+	command (since 0.40: `mssh -qj web1 uptime` gives the command `uptime`, where 0.39 gave `-qj uptime`), and nor is such a word after
+	the hosts word in front of the command's first word (since 0.41, _command_start: `mssh web1 -qj uptime` gives `uptime`, where 0.40
+	gave `-qj uptime`).
 	'''
 	options = []
 	hosts = ''
 	commands = []
 	unknown = False      # whether a command word holds a substitution
-	placed = False       # whether the hosts word came
+	start = None         # where the remote command's words start (_command_start): asked once, at the first dash word among them
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
-		placed = placed or role == ROLE_HOSTS
 		if index in skip:
 			continue
 		substituted = type(token) is _Substituted
@@ -943,10 +969,14 @@ def _collect(words, roles, skip=()):
 		elif role == ROLE_HOSTS:
 			hosts = text
 		elif role == ROLE_COMMAND:
-			# a dash word before the hosts word is no word of the remote command (short options written together, -qj, which
-			# mssh reads as its options): none of the command's words is taken from it, and one holding a substitution still
-			# leaves the command out, as before
-			if placed:
+			# the remote command's words start where _command_start says: not before the hosts word, and not at short options written
+			# together in front of the command's first word, which mssh reads as its own. One holding a substitution still leaves the
+			# command out, as before. A word that starts with no "-" is after the hosts word (the first one is the hosts word), so
+			# it is the command's
+			dashed = token.text[:1] == '-'
+			if dashed and start is None:
+				start = _command_start(words, roles, spec)
+			if not dashed or index >= start:
 				commands.append((text, token.quoted))
 			unknown = unknown or substituted
 	return [(option, value) for option, value in options], hosts, [] if unknown else commands
@@ -961,12 +991,12 @@ def line_features(words, spec, roles=None):
 	roles = assign_roles(words, spec) if roles is None else roles
 	if refused_line(words, roles, spec):
 		return []
-	return _placed_features(words, roles)
+	return _placed_features(words, roles, spec)
 
-def _placed_features(words, roles):
+def _placed_features(words, roles, spec):
 	'''The features of an mssh's words that are no line mssh may have refused (line_features): its words before _placed's cut.'''
 	placed = _placed(words)
-	options, hosts, commands = _collect(words[:placed], roles[:placed])
+	options, hosts, commands = _collect(words[:placed], roles[:placed], spec)
 	return make_features(options, hosts, _join_commands(commands))
 
 SLOT_OPTION = 'option'
@@ -1112,6 +1142,8 @@ def parse_context(before, after, spec, shell=None):
 			first -= 1
 		while first < current and roles[first][0] == ROLE_REDIRECTION:
 			first += 1
+		# short options written together in front of the command's first word are mssh's own, no words of the command (_command_start)
+		first = max(first, min(_command_start(words, roles, spec), current))
 		# a word in a quote of its own after such words, without whitespace (mssh splits a word as _joinable): a quoted
 		# argument, which mssh joins with them. Holding whitespace it is a command of its own, as a quoted command is
 		whole = cursor.current.quoted and not (first < current and len(prefix.split()) <= 1)
@@ -1133,7 +1165,7 @@ def parse_context(before, after, spec, shell=None):
 			command_words = typed + [prefix]
 			command_word_index = len(typed)
 			command_prefix = ''
-	options, hosts, commands = _collect(words, roles, skip)
+	options, hosts, commands = _collect(words, roles, spec, skip)
 	mode = _mode(option.dest for option, _ in options)
 	return Context(slot=slot, option=option, prefix=prefix, value_start=value_start,
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
@@ -3280,15 +3312,29 @@ def mssh_runs(line, tokens):
 	hunter2 web2`), and a line the walk could not close is one command (`mssh web1 $(case $x in a) echo;; esac) -p hunter2 uptime`).
 	The words of every run of a line the walk could not close, and of one that starts after the first "#" (`mssh web1 uptime # &&
 	mssh web2 df`), are read for the hold only: TAB learns none (_Substituted.opened; a line with only an open quote and no sign
-	that makes _simple_commands walk it is one run, learned). A line with none: [] (a line that names no mssh is not walked:
-	_names_mssh).
+	that makes _simple_commands walk it is one run, learned). So are the words of an mssh that bash names through a descriptor's
+	close (since 0.41): where the line holds `>&-`, `<&-`, or `>&` or `<&` and a blank, each command's words are also read as bash
+	gives them (_bash_words), and where that names an mssh at a word the first reading has none at (`>&-mssh -p hunter2 web1
+	uptime`, `>& -mssh ...`, `sudo 2>&-mssh ...`, `>&-mssh -p hunter2 web1 ls /usr/bin/mssh`), its words as bash gives them are a
+	run of their own: TAB learns no word of it (a line whose only mssh it is teaches only the plain mode, and TAB offers nothing from
+	it), and the line is no local command. A line with none: [] (a line that names no mssh is not walked: _names_mssh).
 	'''
 	runs = []
 	if _names_mssh(line):
+		# whether the line holds what bash reads as a descriptor's close before more text: `>&-x`, `<&-x`, or `>&` or `<&` and a blank
+		closes = '>&-' in line or '<&-' in line or '>& ' in line or '<& ' in line or '>&\t' in line or '<&\t' in line
 		for command in _simple_commands(line, tokens):
 			start = _mssh_start(command)
 			if start is not None:
 				runs.append(command[start + 1:])
+			# bash may name an mssh through a descriptor's close, at a word that is none as the roles' reading has the words
+			# (`>&-mssh -p hunter2 web1 uptime`, `>& -mssh ...`, `sudo 2>&-mssh ...`: _bash_words gives the command's words as bash
+			# does). Its words are read for the hold only, as bash gives them: TAB learns no word of it, and the line is no local
+			# command
+			other = closes and _bash_words(command)
+			named = _mssh_start(other) if other else None
+			if named is not None and (start is None or other[named] is not command[start]):
+				runs.append([_substituted(token, True) for token in other[named + 1:]])
 	return runs
 
 def _names_mssh(line):
@@ -3927,7 +3973,8 @@ def shell_history_knowledge(lines, spec):
 def read_history_line(line, tokens, spec):
 	'''
 	One line of the shell's history (lex(line) is tokens), read once for both its readers: (the features TAB and the grey text learn
-	from it, whether the grey text holds it back). Each mssh of the line is judged on its own words (mssh_runs): the line is held
+	from it, whether the grey text holds it back). Each mssh of the line is judged on its own words (mssh_runs; since 0.41 also one
+	that bash names through a descriptor's close, `>&-mssh -p hunter2 web1 uptime`, none of whose words TAB learns): the line is held
 	back where one of them may have been refused by mssh (refused_line, by its words' shape alone, and an option of mssh's before
 	the hosts word that needs a value and gets none: it teaches nothing) or gives a
 	password (_gives_password: a word that spells a password option, or that may be one, _MAY_GIVE, which is told by spelling alone: a dash
@@ -3943,7 +3990,8 @@ def read_history_line(line, tokens, spec):
 	words (`-p $EMPTY hunter2`, `-p {a,b} hunter2`), so no word of the run is learned. TAB learns the
 	words of each other mssh up to the first one holding an operator the shell reads itself, or one of a line read a second way
 	(_placed), and nothing of a word holding a substitution (_collect: its hosts word or option's value is left out, and its command). A
-	line running no mssh is a local command.
+	line running no mssh is a local command (a line whose only mssh is one bash names through a close is none: `>&-mssh web1 uptime`
+	teaches no word, only the plain mode).
 	'''
 	runs = mssh_runs(line, tokens)
 	if not runs:
@@ -3959,7 +4007,7 @@ def read_history_line(line, tokens, spec):
 			given = other and _gives_password(other, assign_roles(other, spec), spec, False)
 		held = held or refused or bool(given)
 		if not refused and not given:
-			features.update(_placed_features(words, roles))
+			features.update(_placed_features(words, roles, spec))
 	return sorted(features), held
 
 def _bash_words(words):
@@ -3973,6 +4021,8 @@ def _bash_words(words):
 	the target: it may be a redirection itself (`>& 2>& --ea` is >&2, >&- and -ea in bash), so `mssh -ea >& log -p2222 web1
 	uptime`, which bash runs with -ea's value -p2222 (ssh's port), is read as `-ea log -p2222`, a password, and held. The hold reads
 	a run both ways (read_history_line), each with _gives_password; nothing is learned from this reading, and no stop is read in it.
+	mssh_runs reads a whole command's words this way too, where bash may name an mssh through a descriptor's close (`>&-mssh -p
+	hunter2 web1 uptime` gives mssh, then -p): a run found so is read for the hold only, and with the stop rule, as any run is.
 	'''
 	other = []
 	changed = False
