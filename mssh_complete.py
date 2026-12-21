@@ -3280,15 +3280,28 @@ def mssh_runs(line, tokens):
 	hunter2 web2`), and a line the walk could not close is one command (`mssh web1 $(case $x in a) echo;; esac) -p hunter2 uptime`).
 	The words of every run of a line the walk could not close, and of one that starts after the first "#" (`mssh web1 uptime # &&
 	mssh web2 df`), are read for the hold only: TAB learns none (_Substituted.opened; a line with only an open quote and no sign
-	that makes _simple_commands walk it is one run, learned). A line with none: [] (a line that names no mssh is not walked:
-	_names_mssh).
+	that makes _simple_commands walk it is one run, learned). So are the words of an mssh that bash names through a descriptor's
+	close (since 0.41): where the line holds `>&-`, `<&-`, or `>&` or `<&` and a blank, each command's words are also read as bash
+	gives them (_bash_words), and where that names an mssh at a word the first reading has none at (`>&-mssh -p hunter2 web1
+	uptime`, `>& -mssh ...`, `sudo 2>&-mssh ...`, `>&-mssh -p hunter2 web1 ls /usr/bin/mssh`), its words as bash gives them are a
+	run of their own: TAB learns none, and the line is no local command (`>&-mssh web1 uptime` teaches only the mode). A line with
+	none: [] (a line that names no mssh is not walked: _names_mssh).
 	'''
 	runs = []
 	if _names_mssh(line):
+		# whether the line holds what bash reads as a descriptor's close before more text: `>&-x`, `<&-x`, or `>&` or `<&` and a blank
+		closes = '>&-' in line or '<&-' in line or '>& ' in line or '<& ' in line or '>&\t' in line or '<&\t' in line
 		for command in _simple_commands(line, tokens):
 			start = _mssh_start(command)
 			if start is not None:
 				runs.append(command[start + 1:])
+			# bash may name an mssh through a descriptor's close, at a word that is none as the roles' reading has the words
+			# (`>&-mssh -p hunter2 web1 uptime`, `>& -mssh ...`, `sudo 2>&-mssh ...`: _bash_words gives the command's words as bash
+			# does). Its words are read for the hold only, as bash gives them: TAB learns none, and the line is no local command
+			other = closes and _bash_words(command)
+			named = _mssh_start(other) if other else None
+			if named is not None and (start is None or other[named] is not command[start]):
+				runs.append([_substituted(token, True) for token in other[named + 1:]])
 	return runs
 
 def _names_mssh(line):
@@ -3927,7 +3940,8 @@ def shell_history_knowledge(lines, spec):
 def read_history_line(line, tokens, spec):
 	'''
 	One line of the shell's history (lex(line) is tokens), read once for both its readers: (the features TAB and the grey text learn
-	from it, whether the grey text holds it back). Each mssh of the line is judged on its own words (mssh_runs): the line is held
+	from it, whether the grey text holds it back). Each mssh of the line is judged on its own words (mssh_runs; since 0.41 also one
+	that bash names through a descriptor's close, `>&-mssh -p hunter2 web1 uptime`, whose words TAB learns none of): the line is held
 	back where one of them may have been refused by mssh (refused_line, by its words' shape alone, and an option of mssh's before
 	the hosts word that needs a value and gets none: it teaches nothing) or gives a
 	password (_gives_password: a word that spells a password option, or that may be one, _MAY_GIVE, which is told by spelling alone: a dash
@@ -3943,7 +3957,8 @@ def read_history_line(line, tokens, spec):
 	words (`-p $EMPTY hunter2`, `-p {a,b} hunter2`), so no word of the run is learned. TAB learns the
 	words of each other mssh up to the first one holding an operator the shell reads itself, or one of a line read a second way
 	(_placed), and nothing of a word holding a substitution (_collect: its hosts word or option's value is left out, and its command). A
-	line running no mssh is a local command.
+	line running no mssh is a local command (a line whose only mssh is one bash names through a close is none: `>&-mssh web1 uptime`
+	teaches only the mode).
 	'''
 	runs = mssh_runs(line, tokens)
 	if not runs:
@@ -3973,6 +3988,8 @@ def _bash_words(words):
 	the target: it may be a redirection itself (`>& 2>& --ea` is >&2, >&- and -ea in bash), so `mssh -ea >& log -p2222 web1
 	uptime`, which bash runs with -ea's value -p2222 (ssh's port), is read as `-ea log -p2222`, a password, and held. The hold reads
 	a run both ways (read_history_line), each with _gives_password; nothing is learned from this reading, and no stop is read in it.
+	mssh_runs reads a whole command's words this way too, where bash may name an mssh through a descriptor's close (`>&-mssh -p
+	hunter2 web1 uptime` gives mssh, then -p): a run found so is read for the hold only, and with the stop rule, as any run is.
 	'''
 	other = []
 	changed = False

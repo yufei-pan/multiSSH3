@@ -57,6 +57,9 @@ mssh 6.71).
   `mssh >! -ea -- -p hunter2 web1 uptime`) is held and teaches TAB nothing: the hold reads it a second time with its words as bash gives
   them (0.40, the design check dc675: BASH_GIVES_A_PASSWORD, each row held to mssh's own parser; DRAWN_IN_BOTH_READINGS holds the lines
   the second reading leaves drawn, HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING those it holds where no shell gives a password).
+- An mssh that bash names through a descriptor's close (`>&-mssh -p hunter2 web1 uptime`, `sudo 2>&-mssh ...`), which the first reading
+  finds no mssh at, is a run read for the hold only: held like any run, and TAB learns none of its words (0.41, the design check dc676:
+  BASH_NAMES_MSSH_THROUGH_A_CLOSE, each row held to mssh's own parser; CLOSE_CONTROLS holds the lines read as 0.40 reads them).
 - Short options written together before the hosts word (`mssh -qj web1 uptime`) are no word of the command TAB learns (0.40: LEARNED,
   TWIN_CLUSTERS); after the hosts word the engine still reads them as a command word, which mssh does not (`mssh web1 rpm -qa` runs
   `rpm` with -q and -a set), so TAB loses an offer after `mssh web1 -qj ` (deferred to 6.76, docs/limitations.md; its pin, 0.39's answer as a strict expected failure:
@@ -1041,7 +1044,8 @@ def test_short_options_written_together_in_front_of_an_mssh_s_words_change_nothi
 		+ SHELL_HISTORY_MORE + [line for _, history, _ in GREY for line in history] + [row[0] for row in STOPPED_HISTORY]
 		+ [row[0] for row in FREE_OF_THE_STOP_RULES] + [row[0] for row in FREE_AFTER_THE_HOSTS_WORD] + [row[0] for row in FREE_AT_A_REDIRECTION]
 		+ [row[0] for row in BASH_GIVES_A_PASSWORD] + [row[0] for row in DRAWN_IN_BOTH_READINGS]
-		+ [row[0] for row in HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING])
+		+ [row[0] for row in HELD_WITH_NO_PASSWORD_BY_THE_BASH_READING] + [row[0] for row in BASH_NAMES_MSSH_THROUGH_A_CLOSE]
+		+ [row[0] for row in CLOSE_CONTROLS])
 	lines = [line for line in lines if line.startswith('mssh ')]
 	assert len(lines) > 300
 	for cluster in TWIN_CLUSTERS:
@@ -2631,6 +2635,109 @@ def test_a_line_the_bash_reading_holds_with_no_password_given_teaches_tab_nothin
 	for cut in range(len('mssh') + 1, len(line)):
 		assert grey(line[:cut], [line]) == HOLD, line[:cut]
 	assert _mssh_password(argv) is None, (line, argv)
+
+
+# (0.41, mssh 6.76) An mssh that bash names through a descriptor's close: after `[n]>&` or `[n]<&` (blanks between allowed) an unquoted
+# "-" closes the descriptor, and bash runs the rest of that word, or the next word, as the command (`>&-mssh -p hunter2 web1 uptime`
+# runs mssh with the password; zsh writes a file named -mssh, fish runs nothing). The first reading finds no mssh there, so 0.40 learned
+# such a line as a local command, hunter2 and all (TAB offered `\>\&-mssh` after `mssh web1 `, and mssh's own grey text drew
+# `-p hunter2 web1 uptime` after `mssh web1 \>\&-mssh `). Where a line holds such a close, mssh_runs reads each command's words as bash
+# gives them too (_bash_words), and an mssh named so at a word the first reading has none at is a run read for the hold only: held
+# like any run, with the stop rule, and TAB learns none of its words. Each row: the line, the words bash gives that mssh (real bash gave
+# these in the design check's probe), the password mssh's own parse of them runs with (None: it stops there, on 3.7 and later), and what
+# TAB learns (another mssh's words; `m:plain` where the first reading still finds an mssh at a later word)
+BASH_NAMES_MSSH_THROUGH_A_CLOSE = [
+	('>&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('<&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('2>&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('0<&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('>& -mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('<& -mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('2>& -mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	# ... the name quoted or escaped after the "-", or another of mssh's names
+	('>&-"mssh" -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	(">&-'mssh' -p hunter2 web1 uptime", ['-p', S, 'web1', 'uptime'], S, []),
+	('>&-m"ss"h -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('>&-\\mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('>&-multissh3 -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	# ... after another redirection
+	('>&- 2>&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('2>&1>&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('>& 2>&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	# ... after other words of the command, and in a pipeline, a subshell or a substitution
+	('sudo 2>&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('X=1 >&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('true | >&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('(>&-mssh -p hunter2 web1 uptime)', ['-p', S, 'web1', 'uptime'], S, []),
+	('echo $(>&-mssh -p hunter2 web1 uptime)', ['-p', S, 'web1', 'uptime'], S, []),
+	# ... beside another mssh, whose words TAB learns
+	('mssh web1 uptime; >&-mssh -p hunter2 web2 df', ['-p', S, 'web2', 'df'], S, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	# ... a password given through a second close (0.40's second reading of a run's words, BASH_GIVES_A_PASSWORD)
+	('>&-mssh >& --phunter2 web1 uptime', ['-phunter2', 'web1', 'uptime'], S, []),
+	# ... a later word of the command named like mssh, which the first reading takes for the mssh: the run bash names at the close is read
+	# as well
+	('>&-mssh -p hunter2 web1 ls /usr/bin/mssh', ['-p', S, 'web1', 'ls', '/usr/bin/mssh'], S, ['m:plain']),
+	('>&-mssh -p hunter2 web1 cat multiSSH3.py', ['-p', S, 'web1', 'cat', 'multiSSH3.py'], S, ['m:plain']),
+	# ... and a word mssh stops at before its hosts word, read as in any run (no password: mssh stops on 3.7 and later; 3.6 runs
+	# `web1 uptime --passwd` on the host hunter2)
+	('>&-mssh --passwd hunter2 web1 uptime', ['--passwd', S, 'web1', 'uptime'], None, []),
+]
+# ... and the controls, each read as 0.40 reads it: a "-" bash does not read as a close (quoted or escaped: `>&"-"mssh`, `>&\-mssh`; after a
+# number, `>&2-mssh`, and after another operator, `&>-mssh`, `>-mssh`: the word is a file's name, and no mssh runs), a close that names no
+# mssh (`ls >&-mssh.log` runs ls), a close beside a word the first reading takes for the mssh (`>&- mssh ...`, held as in 0.40;
+# `mssh >! --passwd hunter2 web1 uptime` is FREE_AT_A_REDIRECTION's), and an mssh that closes a descriptor of its own. Each row: the line,
+# whether it is held, and what TAB learns
+CLOSE_CONTROLS = [
+	('>&"-"mssh -p hunter2 web1 uptime', False, ['c:>&"-"mssh -p hunter2 web1 uptime', 'p:>&"-"mssh', 's:>&"-"mssh -p']),
+	('>&\\-mssh -p hunter2 web1 uptime', False, ['c:>&\\-mssh -p hunter2 web1 uptime', 'p:>&\\-mssh', 's:>&\\-mssh -p']),
+	('>&2-mssh -p hunter2 web1 uptime', False, ['c:>&2-mssh -p hunter2 web1 uptime', 'p:>&2-mssh', 's:>&2-mssh -p']),
+	('&>-mssh -p hunter2 web1 uptime', False, ['c:&>-mssh -p hunter2 web1 uptime', 'p:&>-mssh', 's:&>-mssh -p']),
+	('>-mssh -p hunter2 web1 uptime', False, ['c:>-mssh -p hunter2 web1 uptime', 'p:>-mssh', 's:>-mssh -p']),
+	('cmd >&- web1', False, ['c:cmd >&- web1', 'p:cmd', 's:cmd >&-']),
+	('exec 3>&-', False, ['c:exec 3>&-', 'p:exec', 's:exec 3>&-']),
+	('ls >&-mssh.log', False, ['c:ls >&-mssh.log', 'p:ls', 's:ls >&-mssh.log']),
+	('mssh web1 uptime >&-', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('2>&- mssh web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('>&- mssh -p hunter2 web1 uptime', True, []),
+]
+
+
+@pytest.mark.parametrize('line, argv, password, learned', BASH_NAMES_MSSH_THROUGH_A_CLOSE, ids=[row[0] for row in BASH_NAMES_MSSH_THROUGH_A_CLOSE])
+def test_an_mssh_bash_names_through_a_descriptor_s_close_is_held_and_teaches_tab_nothing(line, argv, password, learned, monkeypatch):
+	monkeypatch.delenv('USER', raising=False)
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == (learned, True)
+	if line.startswith('mssh '):
+		for cut in range(len('mssh') + 1, len(line)):
+			assert grey(line[:cut], [line]) == HOLD, line[:cut]
+	for before in ('mssh ', 'mssh -u ', 'mssh web1 ', 'mssh web1 uptime ', 'mssh web2 '):
+		offered = tab_values(before, [line] * 3)
+		assert not [text for text in offered if S in text or '-mssh' in text or 'web2' in text or '&' in text], (before, offered)
+		assert not [text for text in grey(before, [line] * 3) if S in text or 'mssh' in text], before
+	# the rows are held to mssh's own parser: it runs bash's words with the password, or stops at them
+	assert _mssh_password(argv) == password, (line, argv)
+	if password is None:
+		assert (_mssh_stops(argv) is not None) is (sys.version_info >= (3, 7)), (line, argv)
+
+
+@pytest.mark.parametrize('line, held, learned', CLOSE_CONTROLS, ids=[row[0] for row in CLOSE_CONTROLS])
+def test_a_close_that_names_no_mssh_or_one_the_first_reading_has_is_read_as_in_0_40(line, held, learned):
+	assert mc.read_history_line(line, mc.lex(line), SPEC) == (learned, held)
+
+
+def test_an_mssh_bash_names_through_a_close_with_no_password_teaches_tab_only_the_mode():
+	# (0.40 learned these as local commands: `c:>&-mssh web1 uptime`, `p:>&-mssh`, `s:>&-mssh web1`)
+	for line in ('>&-mssh web1 uptime', '>& -mssh web1 uptime', 'sudo 2>&-mssh -u root web1 uptime'):
+		assert mc.read_history_line(line, mc.lex(line), SPEC) == (['m:plain'], False), line
+
+
+def test_tab_and_mssh_s_grey_text_offer_nothing_from_an_mssh_bash_names_through_a_close():
+	# 0.40 offered `\>\&-mssh` after `mssh web1 `, and drew `-p hunter2 web1 uptime` after `mssh web1 \>\&-mssh ` (the line learned as a
+	# local command)
+	history = ['>&-mssh -p hunter2 web1 uptime'] * 3
+	assert tab_values('mssh web1 ', history) == []
+	assert grey('mssh web1 ', history) == []
+	assert tab_values('mssh web1 \\>\\&-mssh ', history) == []
+	assert grey('mssh web1 \\>\\&-mssh ', history) == []
 
 
 @pytest.mark.parametrize('text, owes', [('-u', True), ('--username', True), ('-t', True), ('--completion', True), ('-qu', True), ('-q', False),
