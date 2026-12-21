@@ -2211,8 +2211,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - What the operator sees: nothing from mssh; the test matrix's centos7 image (bash 4.2) runs a ble.sh whose `conditional-sync` sends its own
   shell a SIGCHLD before each `kill -0` (`tests/shells/Dockerfile.centos7`, a `sed` whose `grep` fails the build if the line moves).
   The hang is in ble.sh's own `conditional-sync`, so an EL7 user of ble.sh can hit it without mssh too: a TAB now and then waits
-  for the next key, which cancels it.
+  for the next key, which cancels it. The same race can lose the job's exit status, which the patch does not cover: `conditional-sync`
+  then gives 255 for an engine that answered, and up to 6.76 the glue drew no grey text or warning for that key (6.76's one CI rerun,
+  about 1 run in 300 of one test under load); since 6.77 the glue takes the engine's whole answer whatever that status.
 - Why: on bash 4.2 a timed read can lose a job's SIGCHLD, so the job stays a zombie, `kill -0` keeps finding it, and ble.sh waited for
-  the next key, which cancelled TAB: 1 in 100 to 1000 of the no-answer tests' TABs failed. Not reported to ble.sh yet (its other `conditional-sync` report, a `timeout=` that expires early, is akinomyoga/ble.sh#745).
+  the next key, which cancelled TAB: 1 in 100 to 1000 of the no-answer tests' TABs failed; or `wait` gives -1 for a job that ended.
+  A report to ble.sh is drafted, not posted yet (its other `conditional-sync` report, a `timeout=` that expires early, is
+  akinomyoga/ble.sh#745).
 - Revisit when: the ble.sh pin moves to a release with the fix: drop the `sed` and its `grep`.
 - Noted: 2026-11-07.
