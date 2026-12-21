@@ -3337,9 +3337,9 @@ def mssh_runs(line, tokens):
 	gives them (_bash_words), and where that names an mssh at a word the first reading has none at (`>&-mssh -p hunter2 web1
 	uptime`, `>& -mssh ...`, `sudo 2>&-mssh ...`, `>&-mssh -p hunter2 web1 ls /usr/bin/mssh`), its words as bash gives them are a
 	run of their own: TAB learns no word of it (a line whose only mssh it is teaches only the plain mode, and TAB offers nothing from
-	it), and the line is no local command; since 0.42 so are its words with a plain word after a lone `>&` or `<&` kept as that
-	redirection's target, as bash takes it (_bash_words with target: `2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime` gives mssh -ea's
-	value "--", then the password), a second run of the same mssh. A line with none: [] (a line that names no mssh is not walked:
+	it), and the line is no local command; since 0.42 so are its words with a word that starts with no "-" and holds no unquoted
+	"<" or ">" after a lone `>&` or `<&` kept as that redirection's target, as bash takes it (_bash_words with target: `2>&-mssh -ea
+	>& 1 -- -p hunter2 web2 uptime` gives mssh -ea's value "--", then the password), a second run of the same mssh. A line with none: [] (a line that names no mssh is not walked:
 	_names_mssh).
 	'''
 	runs = []
@@ -3358,7 +3358,8 @@ def mssh_runs(line, tokens):
 			named = _mssh_start(other) if other else None
 			if named is not None and (start is None or other[named] is not command[start]):
 				runs.append([_substituted(token, True) for token in other[named + 1:]])
-				# (since 0.42) and its words with a plain word after `>&` or `<&` as that redirection's target, as bash takes it
+				# (since 0.42) and its words with a word that starts with no "-" and holds no unquoted "<" or ">" after `>&` or `<&` as that
+				# redirection's target, as bash takes it
 				# (`2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime`: -ea's value is the "--", and -p is mssh's): the same words but for
 				# the operators kept with their targets, so the same word names the mssh
 				other = _bash_words(command, True)
@@ -4016,9 +4017,9 @@ def read_history_line(line, tokens, spec):
 	as bash gives them where it reads a redirection otherwise than the roles do (_bash_words: `mssh >& --phunter2 web1 uptime` gives
 	mssh -phunter2, `mssh >! -ea -- -p hunter2 web1 uptime` gives it -ea's value "--", then the password), through _gives_password
 	without its stop rule (`mssh >! --passwd hunter2 web1 uptime` stays drawn); and (since 0.42) where that finds none either and the
-	line holds a lone `>&` or `<&` and a blank, a third time, with a plain word after it kept as its target, as bash takes it
-	(_bash_words with target: `mssh -ea >& 2>& 1 -- -p hunter2 web1 uptime` and `mssh >! -ea >& 1 -- -p hunter2 web1 uptime` give -ea
-	the value "--", then the password). These readings can only hold a run, and nothing is learned from them. A run that
+	line holds a lone `>&` or `<&` and a blank, a third time, with a word after it that starts with no "-" and holds no unquoted "<"
+	or ">" kept as its target, as bash takes it (_bash_words with target: `mssh -ea >& 2>& 1 -- -p hunter2 web1 uptime`, `mssh >! -ea >&
+	1 -- -p hunter2 web1 uptime` and `mssh -ea >& 2>& 'x>y' -- -p hunter2 web1 uptime` give -ea the value "--", then the password). These readings can only hold a run, and nothing is learned from them. A run that
 	gives a password teaches nothing: the engine may read the password as a host or a command where the shell changes the number of the
 	words (`-p $EMPTY hunter2`, `-p {a,b} hunter2`), so no word of the run is learned. TAB learns the
 	words of each other mssh up to the first one holding an operator the shell reads itself, or one of a line read a second way
@@ -4039,8 +4040,9 @@ def read_history_line(line, tokens, spec):
 			other = _bash_words(words)
 			given = other and _gives_password(other, assign_roles(other, spec), spec, False)
 			if not given and ('>& ' in line or '<& ' in line or '>&\t' in line or '<&\t' in line):
-				# (since 0.42) and with a plain word after a lone `>&` or `<&` as its target, as bash takes it (`mssh -ea >& 2>& 1 -- -p
-				# hunter2 web1 uptime`, `mssh >! -ea >& 1 -- -p hunter2 web1 uptime`: -ea's value is the "--")
+				# (since 0.42) and with a word that starts with no "-" and holds no unquoted "<" or ">" after a lone `>&` or `<&` as its
+				# target, as bash takes it (`mssh -ea >& 2>& 1 -- -p hunter2 web1 uptime`, `mssh >! -ea >& 1 -- -p hunter2 web1
+				# uptime`: -ea's value is the "--")
 				other = _bash_words(words, True)
 				given = other and _gives_password(other, assign_roles(other, spec), spec, False)
 		held = held or refused or bool(given)
@@ -4058,8 +4060,9 @@ def _bash_words(words, target=False):
 	-phunter2); a word after one that starts with no "-" is read as a word of its own here, though bash takes a file's name for
 	the target: it may be a redirection itself (`>& 2>& --ea` is >&2, >&- and -ea in bash), so `mssh -ea >& log -p2222 web1
 	uptime`, which bash runs with -ea's value -p2222 (ssh's port), is read as `-ea log -p2222`, a password, and held. With target
-	(since 0.42) such a word that starts with no "-" and holds no "<" or ">" stays with its operator, as bash's target (`2>&-mssh -ea
-	>& 1 -- -p hunter2 web2 uptime`, `mssh -ea >& 2>& 1 -- -p hunter2 web2 uptime`: -ea's value is the "--", then the password); the
+	(since 0.42) such a word that starts with no "-" and holds no unquoted "<" or ">" (_shell_operator: a quoted or escaped one is
+	part of the file's name) stays with its operator, as bash's target (`2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime`, `mssh -ea >& 2>&
+	1 -- -p hunter2 web2 uptime`, `mssh -ea >& 2>& 'x>y' -- -p hunter2 web2 uptime`: -ea's value is the "--", then the password); the
 	others are read as without it. The hold reads a run both ways, and this third way where those give no password and the line holds
 	a lone `>&` or `<&` (read_history_line), each with _gives_password; nothing is learned from these readings, and no stop is read in
 	them. mssh_runs reads a whole command's words this way too, where bash may name an mssh through a descriptor's close (`>&-mssh -p
@@ -4078,9 +4081,10 @@ def _bash_words(words, target=False):
 			other.append(token)
 			continue
 		if after:
-			if target and after[-1] == '&' and raw[:1] != '-' and '>' not in raw and '<' not in raw:
-				# target: a word after `[n]>&` or `[n]<&` that starts with no "-" and holds no operator is the redirection's target, as
-				# bash takes it: the operator stays, and the roles read the two as the shell's
+			if target and after[-1] == '&' and raw[:1] != '-' and _shell_operator(raw, 0, '<>') < 0:
+				# target: a word after `[n]>&` or `[n]<&` that starts with no "-" and holds no unquoted "<" or ">" is the redirection's
+				# target, as bash takes it (a quoted or escaped one is part of the file's name: 'x>y', a\>b): the operator stays, and the
+				# roles read the two as the shell's
 				other.append(token)
 				continue
 			# the operator goes alone, and the word is read as any word (another operator too: `>& 2>& --ea` is >&2, >&- and -ea);

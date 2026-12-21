@@ -2676,12 +2676,21 @@ BASH_GIVES_A_PASSWORD = [
 	('mssh web1 >& 2>& --ea -- -p hunter2 uptime', ['web1', '-ea', '--', '-p', S, 'uptime'], S),
 	('mssh web1 >& 2>&--ea -- -p hunter2 uptime', ['web1', '-ea', '--', '-p', S, 'uptime'], S),
 	('mssh web1 <& 2>& --phunter2 uptime', ['web1', '-phunter2', 'uptime'], S),
-	# ... (0.42) a plain word after a lone `>&` or `<&` that bash takes for its target, so -ea or -ia takes the "--" after it as its value
-	# (the third reading, with the target kept: 0.40 and 0.41 read `1` or `0` as -ea's value, and the "--" as ending the options), after
-	# a second operator (`>& 2>& 1` is >&2 and >&1 in bash), or after `>!` or `>&!` in front, whose target is the "!"
+	# ... (0.42) a word that starts with no "-" and holds no unquoted "<" or ">" after a lone `>&` or `<&`, which bash takes for its
+	# target, so -ea or -ia takes the "--" after it as its value (the third reading, with the target kept: 0.40 and 0.41 read `1` or `0`
+	# as -ea's value, and the "--" as ending the options), after a second operator (`>& 2>& 1` is >&2 and >&1 in bash), or after `>!`
+	# or `>&!` in front, whose target is the "!"
 	('mssh -ea >& 2>& 1 -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S),
 	('mssh >! -ea >& 1 -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S),
 	('mssh >&! -ia <& 0 -- -p hunter2 web2 uptime', ['-ia', '--', '-p', S, 'web2', 'uptime'], S),
+	# ... the target may hold a quoted or escaped "<" or ">", which is part of the file's name (real bash 5.2 and 4.2 gave these words; the
+	# raw word held a "<" or ">" and was not kept as the target, so -ea took the file's name and the "--" ended the options)
+	("mssh -ea >& 2>& 'x>y' -- -p hunter2 web1 uptime", ['-ea', '--', '-p', S, 'web1', 'uptime'], S),
+	('mssh -ea >& 2>& a\\>b -- -p hunter2 web1 uptime', ['-ea', '--', '-p', S, 'web1', 'uptime'], S),
+	('mssh -ea >& 2>& "x<y" -- -p hunter2 web1 uptime', ['-ea', '--', '-p', S, 'web1', 'uptime'], S),
+	("mssh -ea >& 2>& $'x>y' -- -p hunter2 web1 uptime", ['-ea', '--', '-p', S, 'web1', 'uptime'], S),
+	("mssh >! -ea >& 'a>b' -- -p hunter2 web2 uptime", ['-ea', '--', '-p', S, 'web2', 'uptime'], S),
+	("mssh >&! -ia >& 'a>b' -- -p hunter2 web2 uptime", ['-ia', '--', '-p', S, 'web2', 'uptime'], S),
 	# ... held in 0.39 already
 	('mssh >! -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S),
 	('mssh -p >! x hunter2 web1 uptime', ['-p', 'x', S, 'web1', 'uptime'], 'x'),
@@ -2722,6 +2731,10 @@ DRAWN_IN_BOTH_READINGS = [
 	# ... (0.42) and the third reading's controls: a plain word after a lone `>&` kept as its target spells no password option in these
 	('mssh web1 uptime >& log', ['web1', 'uptime'], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	('mssh -ea >& log -q web2 uptime', ['-ea', '-q', 'web2', 'uptime'], ['m:plain', 'o:--extraargs']),
+	# ... and the same with a quoted "<" or ">" in the target (real bash 5.2 and 4.2 gave -ea the value `-q`, as for `log`)
+	("mssh -ea >& 'x>y' -q web2 uptime", ['-ea', '-q', 'web2', 'uptime'], ['m:plain', 'o:--extraargs']),
+	("mssh -ea >& 2>& 'x>y' -q web2 uptime", ['-ea', '-q', 'web2', 'uptime'], ['m:plain', 'o:--extraargs']),
+	("mssh web1 uptime >& 'x>y'", ['web1', 'uptime'], ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 ]
 # ... and the lines the second reading holds though no shell gives mssh a password (0.39 drew them): the word after `>&` or `<&` is read
 # as a word of mssh's there, though bash takes one that starts with no "-" as the target, so `-ea >& log -p2222` reads as -ea's value
@@ -2837,6 +2850,12 @@ BASH_NAMES_MSSH_THROUGH_A_CLOSE = [
 	('>&-mssh -ea <& 0 -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S, ['m:plain']),
 	('>&-mssh -ia >& log -- -M -ip hunter2 bmc2 power status', ['-ia', '--', '-M', '-ip', S, 'bmc2', 'power', 'status'], S, ['m:plain']),
 	('>&-mssh -ea >& 2>& 1 -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S, ['m:plain']),
+	# ... with a quoted or escaped "<" or ">" in the target (real bash 5.2 and 4.2 gave these words)
+	("2>&-mssh -ea >& 'a>b' -- -p hunter2 web2 uptime", ['-ea', '--', '-p', S, 'web2', 'uptime'], S, ['m:plain']),
+	("mssh web1 uptime; 2>&-mssh -ea >& 'x>y' -- -p hunter2 web2 uptime", ['-ea', '--', '-p', S, 'web2', 'uptime'], S,
+		['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('>&-mssh -ea >& a\\>b -- -p hunter2 web2 uptime', ['-ea', '--', '-p', S, 'web2', 'uptime'], S, ['m:plain']),
+	(">&-mssh -ia >& 'x>y' -- -M -ip hunter2 bmc2 power status", ['-ia', '--', '-M', '-ip', S, 'bmc2', 'power', 'status'], S, ['m:plain']),
 	# ... a later word of the command named like mssh, which the first reading takes for the mssh: the run bash names at the close is read
 	# as well
 	('>&-mssh -p hunter2 web1 ls /usr/bin/mssh', ['-p', S, 'web1', 'ls', '/usr/bin/mssh'], S, ['m:plain']),
