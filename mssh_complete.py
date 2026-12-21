@@ -4123,8 +4123,8 @@ def _gives_password(words, roles, spec, stops=True):
 	(ParserSpec.holds_password_word); a password option that ends the words, whose value is on the next line of the entry
 	(`mssh -p \\`) or still to be typed; and (since 0.42) a dash word naming no option that writes a password option's one-dash name
 	of more than one letter after short flags written together, a part of options quoted together too (ParserSpec.password_after_flags:
-	`-qip hunter2`, `-Mqiphunter2`, `-qip=hunter2`; mssh reads the flags, then -i with the value "p", and stops, but the password that
-	was meant is in the line), in whatever role, as the others, read by its letters alone: no role or option comes of it.
+	`-qip hunter2`, `-Mqiphunter2`, `-qip=hunter2`; mssh reads the flags, then -i with a value that starts with "p" ("p", or "phunter2"
+	in the second), and stops, but the password that was meant is in the line), in whatever role, as the others, read by its letters alone: no role or option comes of it.
 	_MAY_GIVE, by spelling alone, as no shell's reading of a word is told here: a dash word that names no option and is not plain
 	before any "=" (_plain_text with _QUOTED_PLAIN, a closed span of single quotes with no backslash counting as plain: -$(echo p),
 	--password$EMPTY, -{q,p}, -"$X", --passwd~, -[pq], -l*: a word the shell may make another word of, or an option of mssh's from a
@@ -8391,7 +8391,7 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			done < "$_mssh_complete_answer_file"
 			return 1
 		}
-		# (with no ble/function#advice, ble.sh before 0.4, ble.sh draws such a line as in 6.76)
+		# (with no ble/function#advice, ble.sh before 0.4.0-devel2, ble.sh draws such a line as in 6.76)
 		declare -F ble/function#advice >/dev/null 2>&1 && ble/function#advice around ble/complete/auto-complete/enter _mssh_complete_ble_enter
 		# joined by spaces, whatever IFS the shell has
 		local _mssh_complete_listed

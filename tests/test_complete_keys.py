@@ -1210,7 +1210,8 @@ echo "typing=$?"
 	'lost-status-key-waiting', 'no-header'])
 def test_blesh_query_takes_a_whole_answer_whatever_status_bash_gives(tmp_path, answer, ran, status, waiting, result):
 	# no ble.sh: _mssh_complete_ble_query, cut out of the glue, with conditional-sync stubbed: it runs the query's command (RAN), with
-	# an engine that prints ANSWER, and says STATUS. The answer file holds the last query's whole answer before
+	# an engine that prints ANSWER, and says STATUS. The answer file holds the last query's whole answer before this one's, which a query
+	# whose engine did not run (RAN 0) must not take for its own
 	glue = mc.render_glue('bash', ENGINE).split('\n')
 	start = glue.index('\t_mssh_complete_ble_query() {')
 	function = '\n'.join(glue[start:glue.index('\t}', start) + 1])
@@ -1367,7 +1368,7 @@ def test_blesh_glue_draws_nothing_when_the_request_cannot_be_written(tmp_path, l
 
 @pytest.mark.parametrize('advice', [True, False], ids=['ble/function#advice', 'none'])
 def test_blesh_glue_puts_its_advice_around_enter_where_ble_sh_has_advice(advice):
-	# with no ble/function#advice (ble.sh before 0.4), the glue sets up its source alone, as 6.76's did, and says nothing
+	# with no ble/function#advice (ble.sh before 0.4.0-devel2), the glue sets up its source alone, as 6.76's did, and says nothing
 	script = glue_function('bash', '_mssh_complete_ble_source', '\t') + '\nfunction ble/complete/auto-complete/enter { :; }\n' + (
 		'function ble/function#advice { echo "advice=$*"; }\n' if advice else '') + '''
 _ble_complete_auto_source=(history syntax)
