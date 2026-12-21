@@ -913,20 +913,42 @@ def _attached(text, option):
 		return text[2:]
 	return None
 
-def _collect(words, roles, skip=()):
+def _command_start(words, roles, spec):
+	'''
+	Where the remote command's words start among an mssh's words: at the first command word after the hosts word that is not short
+	options written together which mssh reads as its own (read_option_word, the same on every Python: -qj, -quroot, -qu=root, -qt5),
+	or len(words). Such a word in front of the command's first word is no word of it for what TAB learns (_collect) and for the typed
+	text (parse_context), which read it here, so they agree: `mssh web1 -qj uptime` runs `uptime`. After the command's first word such
+	a word stays a word of the command (`mssh web1 rpm -qa`: TAB completes rpm's own flags), and so it does after the "--", which ends
+	mssh's options (`mssh web1 -- -qj uptime` runs `-qj uptime`), and where the shell may expand it (_EXPANDED: `-qu=$X` may be more
+	than one word). No role changes: the hold reads none of this.
+	'''
+	placed = after = False
+	for index, (token, (role, _)) in enumerate(zip(words, roles)):
+		placed = placed or role == ROLE_HOSTS
+		after = after or role == ROLE_SEPARATOR
+		if placed and role == ROLE_COMMAND and (after or not (_dash_led(token.text) and _EXPANDED.isdisjoint(token.raw)
+				and read_option_word(token.text, spec)[0] == 'options')):
+			return index
+	return len(words)
+
+def _collect(words, roles, spec, skip=()):
 	'''
 	The options (with values), hosts and command words of a line, leaving out the words in skip. Nothing is taken from a word holding
 	a substitution (_Substituted, from a shell-history line): what the shell puts there is not known, so neither the word's own text
 	nor the hold's stand-in "$" is learned. A hosts word or an option's value holding one is left out (the option is kept, with no
 	value), and so is the whole command of a line with one among its command words. A command word before the hosts word (short
 	options written together, `-qj`, which mssh reads as its options and assign_roles leaves a command's role) is no word of the remote
-	command (since 0.40: `mssh -qj web1 uptime` gives the command `uptime`, where 0.39 gave `-qj uptime`).
+	command (since 0.40: `mssh -qj web1 uptime` gives the command `uptime`, where 0.39 gave `-qj uptime`), and nor is such a word after
+	the hosts word in front of the command's first word (since 0.41, _command_start: `mssh web1 -qj uptime` gives `uptime`, where 0.40
+	gave `-qj uptime`).
 	'''
 	options = []
 	hosts = ''
 	commands = []
 	unknown = False      # whether a command word holds a substitution
 	placed = False       # whether the hosts word came
+	started = False      # whether a word of the remote command was taken
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
 		placed = placed or role == ROLE_HOSTS
 		if index in skip:
@@ -943,10 +965,12 @@ def _collect(words, roles, skip=()):
 		elif role == ROLE_HOSTS:
 			hosts = text
 		elif role == ROLE_COMMAND:
-			# a dash word before the hosts word is no word of the remote command (short options written together, -qj, which
-			# mssh reads as its options): none of the command's words is taken from it, and one holding a substitution still
-			# leaves the command out, as before
-			if placed:
+			# the remote command's words start where _command_start says: not before the hosts word, and not at short options written
+			# together in front of the command's first word, which mssh reads as its own. It is asked only for a dash word after the
+			# hosts word while no word of the command is taken (every history line is read here: any other word after the hosts
+			# word is a command word, as it would say). One holding a substitution still leaves the command out, as before
+			if placed and (started or token.text[:1] != '-' or index >= _command_start(words, roles, spec)):
+				started = True
 				commands.append((text, token.quoted))
 			unknown = unknown or substituted
 	return [(option, value) for option, value in options], hosts, [] if unknown else commands
@@ -961,12 +985,12 @@ def line_features(words, spec, roles=None):
 	roles = assign_roles(words, spec) if roles is None else roles
 	if refused_line(words, roles, spec):
 		return []
-	return _placed_features(words, roles)
+	return _placed_features(words, roles, spec)
 
-def _placed_features(words, roles):
+def _placed_features(words, roles, spec):
 	'''The features of an mssh's words that are no line mssh may have refused (line_features): its words before _placed's cut.'''
 	placed = _placed(words)
-	options, hosts, commands = _collect(words[:placed], roles[:placed])
+	options, hosts, commands = _collect(words[:placed], roles[:placed], spec)
 	return make_features(options, hosts, _join_commands(commands))
 
 SLOT_OPTION = 'option'
@@ -1112,6 +1136,8 @@ def parse_context(before, after, spec, shell=None):
 			first -= 1
 		while first < current and roles[first][0] == ROLE_REDIRECTION:
 			first += 1
+		# short options written together in front of the command's first word are mssh's own, no words of the command (_command_start)
+		first = max(first, min(_command_start(words, roles, spec), current))
 		# a word in a quote of its own after such words, without whitespace (mssh splits a word as _joinable): a quoted
 		# argument, which mssh joins with them. Holding whitespace it is a command of its own, as a quoted command is
 		whole = cursor.current.quoted and not (first < current and len(prefix.split()) <= 1)
@@ -1133,7 +1159,7 @@ def parse_context(before, after, spec, shell=None):
 			command_words = typed + [prefix]
 			command_word_index = len(typed)
 			command_prefix = ''
-	options, hosts, commands = _collect(words, roles, skip)
+	options, hosts, commands = _collect(words, roles, spec, skip)
 	mode = _mode(option.dest for option, _ in options)
 	return Context(slot=slot, option=option, prefix=prefix, value_start=value_start,
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
@@ -3974,7 +4000,7 @@ def read_history_line(line, tokens, spec):
 			given = other and _gives_password(other, assign_roles(other, spec), spec, False)
 		held = held or refused or bool(given)
 		if not refused and not given:
-			features.update(_placed_features(words, roles))
+			features.update(_placed_features(words, roles, spec))
 	return sorted(features), held
 
 def _bash_words(words):

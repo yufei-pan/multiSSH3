@@ -1013,8 +1013,28 @@ LEARNED = [
 	# after it (its flags are not learned: no `--no_watch`)
 	('mssh -qu root web1 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=root']),
 	('mssh web1 -qu root uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--username', 'p:uptime', 't:web1', 'v:username=root']),
-	('mssh web1 -qj uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
+	('mssh web1 -qj uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 -quroot uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 -Mq power status', False, ['c:power status', 'h:web1', 'm:plain', 'p:power', 's:power status', 't:web1']),
+	('mssh web1 -qj rpm -qa', False, ['c:rpm -qa', 'h:web1', 'm:plain', 'p:rpm', 's:rpm -qa', 't:web1']),
+	('mssh web1 -qj -- ls -la', False, ['c:ls -la', 'h:web1', 'm:plain', 'p:ls', 's:ls -la', 't:web1']),
+	('mssh web1 -qj -t 5 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--timeout', 'p:uptime', 't:web1', 'v:timeout=5']),
+	('mssh web1 -qj', False, ['h:web1', 'm:plain', 't:web1']),
+	("mssh web1 '-quroot hunter2' uptime", False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	('mssh web1 -qiphunter2 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	# ... a word after the cluster is the command's first word, as in the line without it (0.40 learned `-qj hunter2 uptime`)
+	('mssh web1 -qj hunter2 uptime', False, ['c:hunter2 uptime', 'h:web1', 'm:plain', 'p:hunter2', 's:hunter2 uptime', 't:web1']),
+	('mssh web1 hunter2 uptime', False, ['c:hunter2 uptime', 'h:web1', 'm:plain', 'p:hunter2', 's:hunter2 uptime', 't:web1']),
+	# ... and after the command's first word, after the "--", and where the shell may expand it, such a word is a word of the command, as
+	# in 0.40; so is a dash word that mssh's reading takes for no options of its own (`-la`, `-qz`)
 	('mssh web1 rpm -qa', False, ['c:rpm -qa', 'h:web1', 'm:plain', 'p:rpm', 's:rpm -qa', 't:web1']),
+	('mssh web1 -- -qj uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
+	('mssh web1 -qj -- -qj uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
+	("mssh web1 'ls -l' -qj uptime", False, ['c:-qj uptime', 'c:ls -l', 'h:web1', 'm:plain', 'p:-qj', 'p:ls', 's:-qj uptime', 's:ls -l',
+		't:web1']),
+	('mssh web1 -qu=$X hunter2 uptime', False, ['c:-qu=$X hunter2 uptime', 'h:web1', 'm:plain', 'p:-qu=$X', 's:-qu=$X hunter2', 't:web1']),
+	('mssh web1 -la', False, ['c:-la', 'h:web1', 'm:plain', 'p:-la', 't:web1']),
+	('mssh web1 -qz uptime', False, ['c:-qz uptime', 'h:web1', 'm:plain', 'p:-qz', 's:-qz uptime', 't:web1']),
 	('mssh web1 -qu=$(echo root -p) hunter2 uptime', False, ['h:web1', 'm:plain', 't:web1']),
 	# ... before the hosts word too (the hosts word is the word after the substitution's, as the engine reads the line: 0.39 learned the
 	# same, hunter2 as a host, docs/limitations.md on a substitution's output)
@@ -1078,15 +1098,39 @@ TYPED_AFTER_THE_HOSTS_WORD = [
 	('mssh -qj web1 uptime', 'mssh web1 -qj up', ['uptime'], ['G word\ttime']),
 	('mssh -Mq node[1-4] uptime', 'mssh node[1-4] -Mq ', ['uptime'], ['G word\tuptime']),
 	('mssh -Mq node[1-4] uptime', 'mssh node[1-4] -Mq up', ['uptime'], ['G word\ttime']),
+	# ... and a history line with the cluster after its hosts word (0.40 offered `-qj` after `mssh web1 ` and drew `-qj uptime`)
+	('mssh web1 -qj uptime', 'mssh web1 ', ['uptime'], ['G word\tuptime']),
+	('mssh web1 -qj uptime', 'mssh web1 -qj ', ['uptime'], ['G word\tuptime']),
 ]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='TAB loses an offer after short options typed right after the hosts word '
-	'(docs/limitations.md, deferred to 6.76)')
-@pytest.mark.parametrize('line, typed, offered, drawn', TYPED_AFTER_THE_HOSTS_WORD, ids=[row[1] for row in TYPED_AFTER_THE_HOSTS_WORD])
+@pytest.mark.parametrize('line, typed, offered, drawn', TYPED_AFTER_THE_HOSTS_WORD, ids=[row[0] + ' | ' + row[1] for row in TYPED_AFTER_THE_HOSTS_WORD])
 def test_tab_and_the_grey_text_offer_the_command_after_short_options_typed_right_after_the_hosts_word(line, typed, offered, drawn):
 	assert tab_values(typed, [line] * 3) == offered
 	assert grey(typed, [line] * 3) == drawn
+
+
+# (0.41) mssh's own parser as the oracle, in small: for these plain lines (no character the shell reads), the hosts and the command TAB
+# learns are those mssh runs (its command words joined by a space). Short options written together are mssh's own wherever they stand
+# before the "--" (_read_word): in front of the command's first word the engine reads them so too; after it (`mssh web1 rpm -qa`, which
+# runs `rpm`) it keeps them a word of the command, which TAB completes as a remote command's flag, so no such line is here
+ORACLE_LINES = ['mssh web1 uptime', 'mssh -qj web1 uptime', 'mssh web1 -qj uptime', 'mssh web1 -quroot uptime', 'mssh web1 -qt5 df /tmp',
+	'mssh web1 -qj -jq uptime', 'mssh web1 -qj uptime -q', 'mssh web1 -qj uptime -u root', 'mssh web1 -qj -t 5 uptime', 'mssh web1 -qj',
+	'mssh web1 -qj -- ls -la', 'mssh web1 -- -qj uptime', 'mssh -- web1 -qj uptime', 'mssh -q web1 -qj -- df /tmp', 'mssh web1 -qj -- -qj uptime']
+
+
+@pytest.mark.parametrize('line', ORACLE_LINES, ids=repr)
+def test_the_hosts_and_command_tab_learns_from_a_plain_line_are_those_mssh_runs(line):
+	if not _PARSER:
+		_PARSER.append(multiSSH3.get_parser())
+	parser = _PARSER[0]
+	actions = parser._option_string_actions
+	with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+		_, rest = multiSSH3._config_file_given(multiSSH3._with_passed_on_values(line.split()[1:], actions), actions)
+		namespace = multiSSH3._parse_command_line(parser, rest)
+	runs = sorted(['h:' + namespace.hosts] + (['c:' + ' '.join(namespace.commands)] if namespace.commands else []))
+	features, held = mc.read_history_line(line, mc.lex(line), SPEC)
+	assert (held, sorted(feature for feature in features if feature[:2] in ('h:', 'c:'))) == (False, runs)
 
 
 def test_the_hold_takes_each_line_as_the_request_s_learning_read_it():

@@ -184,15 +184,31 @@ def test_a_cluster_of_short_options_takes_its_last_value_as_the_next_word(flags,
 
 
 @pytest.mark.parametrize('before, slot, words, index', [
-	# short options written together after the hosts word are a command's words, as in 0.38 (6.73): the word typed after one is that
-	# command's own, `rpm -qa ker` is rpm's `-qa` and `ker` (a first build of 0.39 gave a cluster an option's role, and `-qj -` an option's slot)
-	('mssh web1 -qj -', 'command', ['-qj', '-'], 1), ("mssh web1 'rpm' -qa -", 'command', ['rpm', '-qa', '-'], 2),
+	# short options written together after the command's first word are that command's words, as in 0.38 (6.73): the word typed after one
+	# is that command's own, `rpm -qa ker` is rpm's `-qa` and `ker` (a first build of 0.39 gave a cluster an option's role, and `-qj -` an
+	# option's slot)
+	("mssh web1 'rpm' -qa -", 'command', ['rpm', '-qa', '-'], 2),
 	('mssh web1 rpm -qa ', 'command', ['rpm', '-qa', ''], 2), ('mssh web1 rpm -qa ker', 'command', ['rpm', '-qa', 'ker'], 2),
 	# ... and after the options of mssh's the engine reads in full (-a is --no_skip_unreachable): the next word starts a new command's words
 	('mssh web1 uname -a ', 'command', [''], 0), ('mssh web1 rpm -q ker', 'command', ['ker'], 0), ('mssh web1 uname -a -', 'command', ['-'], 0)])
 def test_the_word_typed_after_short_options_written_together_among_a_commands_words_is_read_as_in_0_38(before, slot, words, index):
 	context = mc.parse_context(before, '', SPEC)
 	assert (context.slot, context.command_words, context.command_word_index) == (slot, words, index)
+
+
+@pytest.mark.parametrize('before, words, index, whole', [
+	# (0.41) short options written together in front of the command's first word are mssh's own (mssh_complete._command_start), no word of
+	# the command typed after them: 0.40 read `-qj` as its first word (`['-qj', '-'], 1`, and `['-qj', 'rpm', '-q'], 2`)
+	('mssh web1 -qj -', ['-'], 0, False), ('mssh web1 -qj ', [''], 0, False), ('mssh web1 -qj up', ['up'], 0, False),
+	('mssh web1 -qj rpm -q', ['rpm', '-q'], 1, False), ('mssh web1 -qj -- up', ['up'], 0, False), ('mssh web1 -qj "up', ['up'], 0, True),
+	('mssh web1 -quroot ', [''], 0, False), ('mssh node[1-4] -Mq ', [''], 0, False), ('mssh web1 -qj 2>/dev/null up', ['up'], 0, False),
+	# ... and, as in 0.40, a word of the command after the "--", or where the shell may expand it (`-qu=$X` may be more words than one), or
+	# where mssh's reading takes it for no options of its own (`-la`, `-qz`)
+	('mssh web1 -- -qj ', ['-qj', ''], 1, False), ('mssh -- web1 -qj up', ['-qj', 'up'], 1, False), ('mssh web1 -qu=$X ', ['-qu=$X', ''], 1, False),
+	('mssh web1 -la ', ['-la', ''], 1, False), ('mssh web1 -qz up', ['-qz', 'up'], 1, False)])
+def test_short_options_written_together_in_front_of_the_command_s_first_word_are_no_word_of_the_typed_command(before, words, index, whole):
+	context = mc.parse_context(before, '', SPEC)
+	assert (context.slot, context.command_words, context.command_word_index, context.whole) == ('command', words, index, whole)
 
 
 @pytest.mark.parametrize('before', ['mssh -p -', 'mssh -p -Tr', 'mssh -ip "-my se', 'mssh --password --'])
