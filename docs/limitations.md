@@ -924,9 +924,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   C958, 2026-12-21, option (A), as built in 6.76. It widens C942; an ordinary line 6.75 left free is held, so it touches the
   release gate of 2026-11-09: told to the user. Undo: "read a close-named mssh only as a command's first word, freeing that line".
   Chief's decision, not the user's words: the user may reverse it.
-  The ipmi password option's letters after short flags, and the lines that holds (the clause above): chief's decision C966
-  (2026-12-21), not the user's words, option (A), as built in 6.77 (the other option, B, left a redirection's target out of the
-  letters rule). The user may reverse it.
+  The ipmi password option's letters after short flags, and the lines that holds (the clause above): chief's decision C966,
+  2026-12-21, option (A), as built in 6.77. Ordinary lines 6.76 drew are held, so it touches the release gate of 2026-11-09:
+  told to the user. Undo: "leave a redirection target's place out of the hold on words of flag letters then ip". Chief's
+  decision, not the user's words: the user may reverse it.
 - Noted: 2026-12-16, the design check dc672b (6.72's step back after its second fix round), built in 6.72; 2026-12-17, the
   clause on the hold by spelling, from 6.73's design checks dc673 and dc673b; approved the same day (C909); the teaching of a run
   that gives a password and the glob clause from 6.73's sixth fix round and its re-review (QF, decided C915); 2026-12-20, the
