@@ -4365,9 +4365,13 @@ class Engine(object):
 		shell keeps a line mssh never ran, and nothing inside its words is read; or one that gives mssh a password). Each line is read
 		as the shell's history knowledge of this request read it (MemoryKnowledge.held), or now. The shell's own grey suggestion
 		(zsh-autosuggestions' history strategy, ble.sh's history source) would draw such a line after mssh's answer of nothing.
+
+		Since 6.77 the glue also asks, for a typed text that is no mssh line (`m`, `sudo m`), about the one line the shell is about to
+		draw, when it names mssh: that line is the request's history. A typed text of blanks is answered too, as the shell draws
+		`  mssh -p hunter2 web1 uptime` at the blanks in front of it.
 		'''
 		typed = request.before.lstrip()
-		if not typed or request.after.strip():
+		if request.after.strip():
 			return False
 		read = {}
 		for knowledge in self.knowledges:
@@ -7991,11 +7995,16 @@ _mssh_complete_is_mssh() {
 }
 
 _mssh_complete_request() {
-	# print a request with flags $1 for the line $2 (before the cursor) $3 (after it), then the history tail
+	# print a request with flags $1 for the line $2 (before the cursor) $3 (after it), then the history tail, or with $4 that one
+	# line in its place: the line ble.sh is about to draw, asked about (since 6.77)
 	local _mssh_complete_locale
 	_mssh_complete_read_locale
 	printf '%s\0' MSSHC1 bash "$BASH_VERSION" "$1 term=${TERM-} $_mssh_complete_locale" "$2" "$3" ''
-	fc -ln -"${MSSH_COMPLETE_SHELL_HISTORY:-1000}" 2>/dev/null
+	if (($# > 3)); then
+		printf '%s\n' "$4"
+	else
+		fc -ln -"${MSSH_COMPLETE_SHELL_HISTORY:-1000}" 2>/dev/null
+	fi
 }
 
 _mssh_complete_expand_prompt() {
@@ -8336,6 +8345,38 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			[[ -n $_mssh_complete_text ]] || return $(( ! _mssh_complete_answered ))
 			ble/complete/auto-complete/enter h 0 "$_mssh_complete_text" '' "$_ble_edit_str$_mssh_complete_text"
 		}
+		_mssh_complete_ble_enter() {
+			# around ble.sh's auto-complete/enter (since 6.77): a line of ble.sh's history about to be drawn that names mssh, for a
+			# typed text that is no mssh line (m, mssh, sudo m), is asked about first, and one the engine holds back is not drawn
+			_mssh_complete_guard _mssh_complete_ble_held
+			case $? in
+				0) ADVICE_EXIT=0 ;;
+				148) ADVICE_EXIT=148 ;;
+				*) ble/function#advice/do ;;
+			esac
+		}
+		_mssh_complete_ble_held() {
+			# whether to draw what enter was given (ADVICE_WORDS: enter, the type, where the word starts, the grey text, the
+			# candidate, the whole line): 0 held back, also when no answer came in time; 1 draw it; 148 typing interrupted
+			[[ ${ADVICE_WORDS[1]-} == h ]] || return 1
+			local _mssh_complete_about=${ADVICE_WORDS[5]-}
+			[[ $_mssh_complete_about == *mssh* || $_mssh_complete_about == *multissh* || $_mssh_complete_about == *multiSSH* ]] || return 1
+			# (mssh lines have their own question: the mssh source's)
+			_mssh_complete_is_mssh "$_ble_edit_str" && return 1
+			local _mssh_complete_request_file=$_ble_base_run/$$.mssh-complete.request _mssh_complete_answer_file=$_ble_base_run/$$.mssh-complete.answer _mssh_complete_line _mssh_complete_sync_status
+			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' "$_mssh_complete_about" >| "$_mssh_complete_request_file" 2>/dev/null || return 1
+			_mssh_complete_ble_query
+			_mssh_complete_sync_status=$?
+			((_mssh_complete_sync_status == 148)) && return 148
+			((_mssh_complete_sync_status == 0)) || return 0
+			while IFS= read -r _mssh_complete_line; do
+				# the engine's G line with no text
+				[[ $_mssh_complete_line == 'G '* ]] && return 0
+			done < "$_mssh_complete_answer_file"
+			return 1
+		}
+		# (with no ble/function#advice, ble.sh before 0.4, ble.sh draws such a line as in 6.76)
+		declare -F ble/function#advice >/dev/null 2>&1 && ble/function#advice around ble/complete/auto-complete/enter _mssh_complete_ble_enter
 		# joined by spaces, whatever IFS the shell has
 		local _mssh_complete_listed
 		printf -v _mssh_complete_listed ' %s ' ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"}
@@ -10137,11 +10178,16 @@ _mssh_complete_read_locale() {
 
 _mssh_complete_request() {
 	# print a request with flags $1 (and the locale zsh runs in) for the line $2 (before the cursor) $3
-	# (after it), then the history tail
+	# (after it), then the history tail, or with $4 that one line in its place: the line zsh-autosuggestions is
+	# about to draw, asked about (since 6.77)
 	local _mssh_complete_locale
 	_mssh_complete_read_locale
 	print -rn -- "MSSHC1"$'\0'"zsh"$'\0'"$ZSH_VERSION"$'\0'"$1 term=$TERM $_mssh_complete_locale"$'\0'"$2"$'\0'"$3"$'\0'$'\0'
-	fc -ln -${MSSH_COMPLETE_SHELL_HISTORY:-1000} 2>/dev/null
+	if (( $# > 3 )); then
+		print -r -- "$4"
+	else
+		fc -ln -${MSSH_COMPLETE_SHELL_HISTORY:-1000} 2>/dev/null
+	fi
 }
 
 _mssh_complete_ctrl_r() {
@@ -10198,10 +10244,32 @@ _mssh_complete_take_ctrl_r() {
 }
 
 _zsh_autosuggest_strategy_mssh() {
-	# zsh-autosuggestions strategy: the engine's grey text for mssh lines, nothing for others
+	# zsh-autosuggestions strategy: the engine's grey text for mssh lines; for other typed text, what the strategies after this one
+	# found, unless it names mssh and the engine holds it back (since 6.77)
 	emulate -L zsh
 	zmodload zsh/zselect zsh/system zsh/datetime 2>/dev/null || return 0
-	_mssh_complete_is_mssh "$1" || return 0
+	local -a _mssh_complete_about
+	if ! _mssh_complete_is_mssh "$1"; then
+		# no mssh line (m, mssh, sudo m): the strategies listed after this one run here, as zsh-autosuggestions' own loop runs
+		# them, and the line they found is asked about when it names mssh. A suggestion set here ends that loop: the line, or the
+		# line as typed (nothing drawn) where they found none, where the engine holds it back, or where no answer came in time
+		local _mssh_complete_strategy _mssh_complete_after=
+		for _mssh_complete_strategy in ${=ZSH_AUTOSUGGEST_STRATEGY}; do
+			if [[ $_mssh_complete_strategy == mssh ]]; then
+				_mssh_complete_after=1
+			elif [[ -n $_mssh_complete_after ]]; then
+				_zsh_autosuggest_strategy_$_mssh_complete_strategy "$1"
+				[[ $suggestion == "$1"* ]] || unset suggestion
+				[[ -n $suggestion ]] && break
+			fi
+		done
+		if [[ -z $suggestion ]]; then
+			typeset -g suggestion=$1
+			return 0
+		fi
+		[[ $suggestion == *(mssh|multissh|multiSSH)* ]] || return 0
+		_mssh_complete_about=("$suggestion")
+	fi
 	local _mssh_complete_qfd _mssh_complete_resp= _mssh_complete_chunk _mssh_complete_line _mssh_complete_limit=${MSSH_COMPLETE_TIMEOUT:-0.3}
 	local -F _mssh_complete_end
 	local -i _mssh_complete_remaining
@@ -10211,7 +10279,7 @@ _zsh_autosuggest_strategy_mssh() {
 	(( ${+ZSH_AUTOSUGGEST_USE_ASYNC} )) || _mssh_complete_limit=0.08
 	# job control off while the query starts, before zsh 5.8, and Ctrl-C ignored in it (see _mssh_complete_setup)
 	(( _mssh_complete_grabs )) && setopt local_options no_monitor
-	exec {_mssh_complete_qfd}< <(trap '' INT; _mssh_complete_request 'ghost=1 zas=1 nul=0' "$1" '' | _mssh_complete_engine query 2>/dev/null)
+	exec {_mssh_complete_qfd}< <(trap '' INT; _mssh_complete_request 'ghost=1 zas=1 nul=0' "$1" '' "${_mssh_complete_about[@]}" | _mssh_complete_engine query 2>/dev/null)
 	(( _mssh_complete_end = EPOCHREALTIME + _mssh_complete_limit ))
 	while true; do
 		# whole hundredths for zselect, rounded up: truncated, a limit of 0.05 waited 40 ms
@@ -10222,7 +10290,9 @@ _zsh_autosuggest_strategy_mssh() {
 		_mssh_complete_resp+=$_mssh_complete_chunk
 	done
 	exec {_mssh_complete_qfd}<&-
-	[[ $_mssh_complete_resp == MSSHC1$'\n'*$'\n'E$'\n' ]] || return 0
+	# a whole answer, also one with no line between (MSSHC1, E): with no whole answer, an mssh line is left to the strategies after
+	# this one, as in 6.76; a line asked about is not drawn
+	[[ $_mssh_complete_resp == MSSHC1$'\n'(|*$'\n')E$'\n' ]] || { (( $#_mssh_complete_about )) && typeset -g suggestion=$1; return 0 }
 	for _mssh_complete_line in "${(@f)_mssh_complete_resp}"; do
 		[[ $_mssh_complete_line == 'G '* ]] && typeset -g suggestion="$1${_mssh_complete_line#*$'\t'}"
 	done

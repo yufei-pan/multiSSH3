@@ -26,7 +26,9 @@ mssh 6.71).
   named up to its first "=" or whitespace, and a password option's whole name glued to its value by the option alone.
 - The grey-text answer: where the engine has no suggestion and a line of the shell's history the glue sent starts with the text
   typed and gives a password, or is one mssh may have refused, the answer is a G line with no text, which ends zsh-autosuggestions'
-  strategies and (with 6.70's glue) ble.sh's sources for that line, so neither draws the shell's own history line.
+  strategies and (with 6.70's glue) ble.sh's sources for that line, so neither draws the shell's own history line. Since 0.42 the
+  6.77 glue also asks about the one line the shell is about to draw for a typed text that is no mssh line, where it names mssh (`m`,
+  `sudo m`, blanks, which 0.41 answered nothing): ABOUT_TO_BE_DRAWN.
 
 - A redirection takes no role (0.38): assign_roles gives a redirection word and, where it ends in its operator, its target the role
   ROLE_REDIRECTION, so a password typed after one stays the password option's value (REDIRECTIONS and the rows after them).
@@ -1214,6 +1216,46 @@ def test_a_line_that_names_no_mssh_is_not_walked(line, names):
 
 def test_no_grey_answer_with_text_after_the_cursor():
 	assert grey('mssh ', ['mssh -p hunter2 web1 uptime'], after=' web1') == []
+
+
+# The line about to be drawn (0.42, the design check dc677): for a typed text that is no mssh line (an mssh name or its first letters
+# before a space, `sudo m`, `>&-m`, blanks), the 6.77 glue asks about the one line the shell's own grey suggestion is about to draw,
+# where it names mssh, with that line as the request's history (tests/test_complete_keys.py: the glue's side). The engine answers as
+# for an mssh line: a G line with no text where the line gives a password or is one mssh may refuse, nothing where it may be drawn
+ABOUT_TO_BE_DRAWN = [
+	('m', 'mssh -p hunter2 web1 uptime', HOLD), ('ms', 'mssh -p hunter2 web1 uptime', HOLD), ('mssh', 'mssh -p hunter2 web1 uptime', HOLD),
+	('mu', 'multiSSH3 -p hunter2 web1 uptime', HOLD), ('mssh', 'mssh3 -p hunter2 web1 uptime', HOLD),
+	('/usr/bin/ms', '/usr/bin/mssh -p hunter2 web1 uptime', HOLD), ('./m', './multiSSH3.py -p hunter2 web1 uptime', HOLD),
+	('sudo m', 'sudo mssh -p hunter2 web1 uptime', HOLD), ('s', 'sudo mssh -p hunter2 web1 uptime', HOLD),
+	('>&-m', '>&-mssh -p hunter2 web1 uptime', HOLD), ('sudo 2>', 'sudo 2>&-mssh -p hunter2 web1 uptime', HOLD),
+	('cd', 'cd /tmp && mssh -p hunter2 web1 uptime', HOLD),
+	('m', "mssh '-u root -p hunter2' web1 uptime", HOLD), ('m', 'mssh -qip hunter2 web1 uptime', HOLD), ('  m', '  mssh -p hunter2 web1 uptime', HOLD),
+	# blanks alone, where zsh-autosuggestions draws the line: 0.41 answered nothing for a typed text of blanks
+	('  ', '  mssh -p hunter2 web1 uptime', HOLD), (' ', 'mssh -p hunter2 web1 uptime', HOLD),
+	# drawn as found
+	('m', 'mssh web1 uptime', []), ('mssh', 'mssh web1 uptime', []), ('sudo m', 'sudo mssh web1 uptime', []), ('  ', '  mssh web1 uptime', []),
+	('cd', 'cd /tmp && mssh web1 uptime', []), ('l', 'ls /usr/bin/mssh', []), ('m', 'mssh -p - web1 uptime', []),
+	# nothing past the text typed
+	('mssh', 'mssh', []),
+]
+
+
+@pytest.mark.parametrize('typed, line, expected', ABOUT_TO_BE_DRAWN, ids=['{!r} {!r}'.format(typed, line) for typed, line, _ in ABOUT_TO_BE_DRAWN])
+def test_the_grey_answer_holds_back_the_line_about_to_be_drawn_for_a_typed_text_that_is_no_mssh_line(typed, line, expected):
+	assert grey(typed, [line]) == expected
+
+
+@pytest.mark.parametrize('typed', ['m', 'mss', 'mssh', '/usr/bin/mssh', 'multiSSH3', 'sudo m', '  '])
+def test_the_engine_has_no_grey_text_of_its_own_for_a_typed_text_that_is_no_mssh_line(typed):
+	# so the glue draws the line it asked about, or nothing, and never mssh's own text in its place: here mssh's own history would
+	# suggest `gpu[01-16] "nvidia-smi"` after `mssh `
+	history = ['{}\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"'.format(NOW - 100 * number) for number in range(6)]
+	memory = mc.MemoryKnowledge()
+	memory.add_history(history, SPEC, NOW)
+	for line in ('mssh gpu[01-16] "nvidia-smi"', 'mssh -p hunter2 web1 uptime'):
+		request = mc.Request('zsh', typed, '', '', '5.9', {'ghost': '1', 'zas': '1', 'nul': '0'}, [line])
+		text = mc.format_response(mc.Engine(SPEC, [memory]).query(request), nul=False).decode()
+		assert [row for row in text.split('\n') if row.startswith('G ') and row != 'G hold\t'] == [], (typed, line)
 
 
 def test_the_engine_s_own_suggestion_comes_first():
