@@ -207,7 +207,12 @@ def test_the_word_typed_after_short_options_written_together_among_a_commands_wo
 	# that mssh's reading does not take as options in full (`-la` names no option, `-qz` is -q and then z, which names none: mssh stops at
 	# both, `-la` on Python 3.7 and later only): the engine keeps such a word the command's, whatever mssh does with the line
 	('mssh web1 -- -qj ', ['-qj', ''], 1, False), ('mssh -- web1 -qj up', ['-qj', 'up'], 1, False), ('mssh web1 -qu=$X ', ['-qu=$X', ''], 1, False),
-	('mssh web1 -la ', ['-la', ''], 1, False), ('mssh web1 -qz up', ['-qz', 'up'], 1, False)])
+	('mssh web1 -la ', ['-la', ''], 1, False), ('mssh web1 -qz up', ['-qz', 'up'], 1, False),
+	# ... and each other character the shell may expand keeps the word the command's, as in 0.40 (_EXPANDED: a glob, a brace group, a
+	# tilde, a bracket, a backtick: real bash gives mssh `-qua -qub` for `-qu{a,b}`, and the others as typed where no file matches)
+	('mssh web1 -qu* up', ['-qu*', 'up'], 1, False), ('mssh web1 -qu? up', ['-qu?', 'up'], 1, False),
+	('mssh web1 -qu{a,b} up', ['-qu{a,b}', 'up'], 1, False), ('mssh web1 -qu~ up', ['-qu~', 'up'], 1, False),
+	('mssh web1 -qu[1] up', ['-qu[1]', 'up'], 1, False), ('mssh web1 -qu`x` up', ['-qu`x`', 'up'], 1, False)])
 def test_short_options_written_together_in_front_of_the_command_s_first_word_are_no_word_of_the_typed_command(before, words, index, whole):
 	context = mc.parse_context(before, '', SPEC)
 	assert (context.slot, context.command_words, context.command_word_index, context.whole) == ('command', words, index, whole)
@@ -222,7 +227,9 @@ def test_short_options_written_together_in_front_of_the_command_s_first_word_are
 	('mssh web1 -qj --password=h', 'value'), ('mssh web1 -qj -qj --password=h', 'value'), ('mssh web1 -q -q', 'option'),
 	# ... and a command's, after its first word, after the "--", after an expandable word or one mssh's reading takes for no options
 	('mssh web1 -qj up -q', 'command'), ('mssh web1 -qj -- -q', 'command'), ('mssh web1 -- -qj -q', 'command'),
-	('mssh web1 -qu=$X -q', 'command'), ('mssh web1 -qz -q', 'command'), ('mssh web1 -la -q', 'command'), ('mssh web1 rpm -qa -q', 'command')])
+	('mssh web1 -qu=$X -q', 'command'), ('mssh web1 -qz -q', 'command'), ('mssh web1 -la -q', 'command'), ('mssh web1 rpm -qa -q', 'command'),
+	('mssh web1 -qu* -q', 'command'), ('mssh web1 -qu? -q', 'command'), ('mssh web1 -qu{a,b} -q', 'command'), ('mssh web1 -qu~ -q', 'command'),
+	('mssh web1 -qu[1] -q', 'command'), ('mssh web1 -qu`x` -q', 'command')])
 def test_the_word_typed_right_after_short_options_written_together_in_front_of_the_command_s_first_word_is_an_option_name(before, slot):
 	context = mc.parse_context(before, '', SPEC)
 	assert context.slot == slot

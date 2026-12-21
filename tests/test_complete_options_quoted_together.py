@@ -1027,12 +1027,15 @@ LEARNED = [
 	('mssh web1 -qj -t 5 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'o:--timeout', 'p:uptime', 't:web1', 'v:timeout=5']),
 	('mssh web1 -qj', False, ['h:web1', 'm:plain', 't:web1']),
 	("mssh web1 '-quroot hunter2' uptime", False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
+	# (-i is mssh's --interval: this word is -q, then -i with the value `phunter2`, which mssh refuses (exit 2, every Python), where the ipmi
+	# password option is -ip. No password is in it; 0.40 learned `-qiphunter2 uptime` from the line)
 	('mssh web1 -qiphunter2 uptime', False, ['c:uptime', 'h:web1', 'm:plain', 'p:uptime', 't:web1']),
 	# ... a word after the cluster is the command's first word, as in the line without it (0.40 learned `-qj hunter2 uptime`)
 	('mssh web1 -qj hunter2 uptime', False, ['c:hunter2 uptime', 'h:web1', 'm:plain', 'p:hunter2', 's:hunter2 uptime', 't:web1']),
 	('mssh web1 hunter2 uptime', False, ['c:hunter2 uptime', 'h:web1', 'm:plain', 'p:hunter2', 's:hunter2 uptime', 't:web1']),
 	# ... and after the command's first word, after the "--", and where the shell may expand it, such a word is a word of the command, as
-	# in 0.40; so is a dash word that mssh's reading takes for no options of its own (`-la`, `-qz`)
+	# in 0.40; so is a dash word that mssh's reading does not take as options in full (`-la` names no option, `-qz` is -q and then z, which
+	# names none: mssh stops at both, `-la` on Python 3.7 and later only, and what it learns is the same as in 0.40)
 	('mssh web1 rpm -qa', False, ['c:rpm -qa', 'h:web1', 'm:plain', 'p:rpm', 's:rpm -qa', 't:web1']),
 	('mssh web1 -- -qj uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
 	('mssh web1 -qj -- -qj uptime', False, ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
@@ -2724,12 +2727,21 @@ BASH_NAMES_MSSH_THROUGH_A_CLOSE = [
 	('>& -mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
 	('<& -mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
 	('2>& -mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	# ... a tab between the operator and the "-" (bash 5.2 and 4.2 read it as a blank: the same words)
+	('>&\t-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	('<&\t-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	# ... a named descriptor (`{fd}>&-` closes the one `fd` names: with `fd` unset bash refuses the line and runs no mssh; with it set,
+	# `fd=9; {fd}>&-mssh ...`, it gives these words)
+	('{fd}>&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
 	# ... the name quoted or escaped after the "-", or another of mssh's names
 	('>&-"mssh" -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
 	(">&-'mssh' -p hunter2 web1 uptime", ['-p', S, 'web1', 'uptime'], S, []),
 	('>&-m"ss"h -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
 	('>&-\\mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	(">&-$'mssh' -p hunter2 web1 uptime", ['-p', S, 'web1', 'uptime'], S, []),
 	('>&-multissh3 -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
+	# (6.75 held the next row too: the first reading takes the last part of a word's path for its program's name, here multiSSH3.py)
+	('>&-./multiSSH3.py -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
 	# ... after another redirection
 	('>&- 2>&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
 	('2>&1>&-mssh -p hunter2 web1 uptime', ['-p', S, 'web1', 'uptime'], S, []),
