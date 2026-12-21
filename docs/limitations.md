@@ -2225,8 +2225,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history) says.
 - Why: on bash 4.2 a timed read can lose a job's SIGCHLD, so the job stays a zombie, `kill -0` keeps finding it, and ble.sh waited for
   the next key, which cancelled TAB: 1 in 100 to 1000 of the no-answer tests' TABs failed; or `wait` gives -1 for a job that ended.
-  A report to ble.sh is drafted, not posted yet (its other `conditional-sync` report, a `timeout=` that expires early, is
-  akinomyoga/ble.sh#745).
+  Reported to ble.sh as akinomyoga/ble.sh#753 (2026-12-21), beside #745 (its other `conditional-sync` report, a `timeout=` that
+  expires early).
 - Revisit when: the ble.sh pin moves to a release with the fix: drop the `sed` and its `grep`.
 - Noted: 2026-11-07.
 
