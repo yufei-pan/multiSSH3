@@ -403,7 +403,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     the line).
   - In the config that `--generate_config_file` prints and `--store_config_file` writes:
     [its entry](#--store_config_file-writes-a-password-given-on-the-command-line-in-plain-text).
-  - A password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-im redfish`) as an argument, visible in
+  - A password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-M` with `-im redfish`) as an argument, visible in
     `ps` while it runs (README, [the `-im` option](../README.md#-im---ipmi_method-ipmi_method--_default_ipmi_method_)).
   - Glued to a long option's name with no `=` or space (`--password$PW`, `--pass$PW`), or in a word that starts none of mssh's
     options (`-zhunter2`):
@@ -428,9 +428,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     of it and mssh's own grey text draws none of it, but the shell's own grey suggestion still draws it whole, the password with
     it, for a typed text that starts with no mssh name (`>&-m`, `sudo 2>`): [the entry on the shell's own grey
     suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
-  - Typed as an mssh name with no space after it yet (`mssh`, `m`), the newest history line that starts with it is drawn whole by
-    the shell's own grey suggestion (deferred to 6.77):
-    [its entry](#a-typed-mssh-name-before-its-space-is-not-asked-about-so-the-shell-draws-a-password-line).
+  - Drawn by the shell's own grey suggestion while the typed text is an mssh name or its first letters, with no space yet (`mssh`, `m`;
+    deferred to 6.77): [its entry](#a-typed-mssh-name-before-its-space-is-not-asked-about-so-the-shell-draws-a-password-line).
 
   Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`,
   `-qip`): the lines mssh stops at (exit 2) before anything is echoed, recorded or run, such as options quoted together in one word
@@ -670,10 +669,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   uptime`); a redirection among the words of an mssh that bash names through a descriptor's close (`mssh web1 uptime; 2>&-mssh -ea >&
   1 -- -p hunter2 web2 uptime`, deferred to 6.77); and a password option spelled with a quoting or an escape the engine does not
   read (bash's `$"-p"`, fish's `\x2dp`). And it draws any line for a typed text that starts with no mssh name, as the glue asks
-  mssh for grey text only after an mssh name and a space: with `sudo mssh -p hunter2 web1 uptime` or `>&-mssh -p hunter2 web1
-  uptime` in the history, typing `sudo m` or `>&-m` draws the whole line, the password with it, in zsh-autosuggestions and in
-  bash with ble.sh, though the engine would hold it (chief's decision C957, below); and, for the same reason, a typed mssh name
-  before its space (`mssh`, `m`; deferred to 6.77, [its
+  mssh for grey text only when the typed text starts with an mssh name and a space: with `sudo mssh -p hunter2 web1 uptime` or
+  `>&-mssh -p hunter2 web1 uptime` in the history, typing `sudo m` or `>&-m` draws the whole line, the password with it, in
+  zsh-autosuggestions and in bash with ble.sh, though the engine would hold it (chief's decision C957, below); and so it does
+  for a typed mssh name or its first letters before a space, for the same reason (`mssh`, `m`; deferred to 6.77, [its
   entry](#a-typed-mssh-name-before-its-space-is-not-asked-about-so-the-shell-draws-a-password-line)). A
   line of the 1,000 that starts with the typed text and gives
   a password, or holds such a word, in any reading the entry on ordinary lines held back names (below: 6.72's two, and since 6.75
@@ -1416,15 +1415,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: while the typed text is an mssh name with no space after it yet, or its first letters (`mssh`, `m`),
   zsh-autosuggestions and ble.sh draw the newest line of the shell's history that starts with it, an mssh line's password
   included: with `mssh -p hunter2 web1 uptime` in the history, typing `mssh` draws ` -p hunter2 web1 uptime`. Once the space is
-  typed the line is held. The glue asks mssh for grey text only after an mssh name and a space (`_mssh_complete_is_mssh`), so
-  the engine, which would hold the line, is not asked. Measured on 6.75 and 6.76 in real terminals (zsh 5.9 with
+  typed the line is held. The glue asks mssh for grey text only when the typed text starts with an mssh name and a space
+  (`_mssh_complete_is_mssh`), so the engine, which would hold the line, is not asked. Measured on 6.75 and 6.76 in real terminals (zsh 5.9 with
   zsh-autosuggestions, bash 5.2 and 4.2 with ble.sh); the check is unchanged since the glue's first version.
-- Why: what mssh completes starts after its name, so the check was written for TAB and the grey text alike. Asking before the
-  space means answering for text that may become another command (`make`, `man`), and a hold there would take the shell's own
-  suggestion from those too, on every key.
+- Why: what mssh completes starts after its name, so the glue's check, which the Ctrl-R picker and the warnings before Enter
+  share, waits for the space after it. Asking before the space means answering for text that may become another command (`make`,
+  `man`), and a hold there would take the shell's own suggestion from those too, at the letters they share with an mssh name (`m`, `ms`, `mss`).
 - Revisit when: 6.77, with its own design check (the engine's answer for a typed name with no space yet, and its cost on the
   keys of other commands). A deferral: no operator report is awaited.
-- Noted: 2026-12-21, 6.76's last re-read (rr676b: its re-reader in real terminals, and a second opinion).
+- Noted: 2026-12-21, 6.76's re-read rr676b (measured in real terminals) and a second opinion.
 
 ### The ipmi password option inside short options written together is not held
 - Kind: deferred (to 6.77)
