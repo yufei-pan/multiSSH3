@@ -869,8 +869,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   word mssh may refuse: `mssh web1 uptime; ssh 2>&-mssh -p 2222` (bash
   closes ssh's stderr and runs ssh to the host `mssh` on port 2222, with no password) is no longer drawn for a typed `mssh web1
   uptime; `, where 6.75 left the shell free to draw it.
-  PLACEHOLDER (6.77, to be replaced before release): the clause on the ordinary lines that `-ip`'s letters after short flags hold
-  (`mssh web1 ls -aip /srv`, `mssh web1 uptime > -aip`) waits on its decision.
+  The ipmi password option's letters after short flags (a clause of this entry, chief's decision C966): since 6.77 a word of
+  mssh's flag letters and then `ip` is read as `-ip` with its password wherever the other spellings are read, so a remote command
+  typed as words with such a flag (`mssh web1 ls -aip /srv`, which mssh stops at: `-i` takes `p` and is refused) is held and no
+  longer offered back, and so is such a word as a redirection's target (`mssh web1 uptime > -aip`), a line that runs.
 - Why: telling these lines from the ones that do give a password needs shell grammar read by letters: a `#` read as a comment
   only where a word starts let `mssh web1 uptime;#mssh -p hunter2 web2` through, and a count of `case` words where a command
   starts let `time case` and `echo esac` through; each of 6.72's three reviews found a spelling past such a narrowing. The signs
@@ -922,12 +924,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   C958, 2026-12-21, option (A), as built in 6.76. It widens C942; an ordinary line 6.75 left free is held, so it touches the
   release gate of 2026-11-09: told to the user. Undo: "read a close-named mssh only as a command's first word, freeing that line".
   Chief's decision, not the user's words: the user may reverse it.
+  The ipmi password option's letters after short flags, and the lines that holds (the clause above): chief's decision C966
+  (2026-12-21), not the user's words, option (A), as built in 6.77 (the other option, B, left a redirection's target out of the
+  letters rule). The user may reverse it.
 - Noted: 2026-12-16, the design check dc672b (6.72's step back after its second fix round), built in 6.72; 2026-12-17, the
   clause on the hold by spelling, from 6.73's design checks dc673 and dc673b; approved the same day (C909); the teaching of a run
   that gives a password and the glob clause from 6.73's sixth fix round and its re-review (QF, decided C915); 2026-12-20, the
   clause on 6.74's two stop rules, from its design check dc674, its final review, three fix rounds and their re-reviews (QH,
   decided C938); the clause on the words as bash gives them, from 6.75's design check dc675 and its final review (QR, decided
-  C942); 2026-12-21, the clause on an mssh named through a close, from 6.76's final review (a second opinion; QX, decided C958).
+  C942); 2026-12-21, the clause on an mssh named through a close, from 6.76's final review (a second opinion; QX, decided C958);
+  2026-12-21, the clause on the ipmi password option's letters after short flags, from 6.77's design check dc677 (QZ, decided
+  C966).
 
 ### Shell syntax the walk does not read can hide a password from the hold
 - Kind: known limitation (a clause of the entry on the shell's own grey suggestion)
