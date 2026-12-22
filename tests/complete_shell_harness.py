@@ -242,6 +242,23 @@ def gone(pid):
 	assert state or not done.stderr, 'ps cannot tell whether {} is there: {}'.format(pid, done.stderr.decode(errors='replace').strip())
 	return not state or state[0] == 'Z'
 
+def until_ctrl_c_is_trapped(pid):
+	'''
+	Wait until the shell script pid has set its trap for Ctrl-C: one that comes before ends it. /proc says so (the signals it catches);
+	where there is none (macOS), a second.
+	'''
+	if not os.path.isdir('/proc/self'):
+		time.sleep(1)
+		return
+	end = time.monotonic() + WAIT
+	while True:
+		with open('/proc/{}/status'.format(pid)) as f:
+			caught = int(re.search(r'^SigCgt:\s*([0-9a-f]+)', f.read(), re.M).group(1), 16)
+		if caught >> (signal.SIGINT - 1) & 1:
+			return
+		assert time.monotonic() < end, 'the script {} set no trap for Ctrl-C within {:g} s'.format(pid, WAIT)
+		time.sleep(0.01)
+
 class Session(object):
 	'''An interactive shell on a pseudo-terminal. print_key makes the shell print its command line.'''
 	def __init__(self, argv, env, cwd=None, print_key='\x18\x10', settle=False):
