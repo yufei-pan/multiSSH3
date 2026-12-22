@@ -457,8 +457,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   line differs from the configured IPMI password, built in `admin`: with `-ip admin` and the default, `-ia` is listed, and `-ea`
   always is). A password inside the value that `-ea` or `-ia` hands to ssh or ipmitool
   is passed on, shown and kept as typed: the `>` echo shows it, `~/.mssh_history` keeps it, and the completion offers it back
-  (`mssh -ia <TAB>`, from the shell's history too). On bash, Ctrl-R's picker and the line editor list it too, since 6.78 as
-  soon as the line has run (before, one command later). For example `-ia '-I lanplus -P SECRET'` (ipmitool's own password
+  (`mssh -ia <TAB>`, from the shell's history too). On bash, Ctrl-R's picker and the line editor list it too, as soon as the
+  line has run (before 6.78 one command later for a line mssh did not record, as with `--no_history`). For example
+  `-ia '-I lanplus -P SECRET'` (ipmitool's own password
   option), or mssh's own spelling in a value written with `=` or quoted together (`-ea=--pass=SECRET`, `-ea '--pass
   SECRET'`). mssh reads nothing inside such a value; only the separate word after `-ea` or `-ia` is read
   (`-ea --pass=SECRET` stops since 6.65, as `-ea -p 2222` does; 6.64 ran it and showed the password). The rest is the same
