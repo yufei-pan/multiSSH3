@@ -127,3 +127,8 @@ Each full-gate row's record as it stood in docs/progress.md, moved here word for
   - The completion engine's real CLI, 6.76 beside 6.77, in Docker 3.6, 3.9 and 3.12, the VM's 3.11 and the Mac's 3.9.6 and 3.11: with `mssh -qip hunter2 web1 uptime` (three times), 6.76's TAB offers `hunter2` at `mssh ` and 6.77 offers nothing from that line and holds the grey text; so with `mssh web1 -qip hunter2 uptime`; the two redirection lines are held by 6.77 and not by 6.76; typed `mssh -qip hunter2 web1 uptime ` looks up `hunter2` in 6.76 and nothing in 6.77; the documented cost (`mssh web1 ls -aip /srv` held) shows; 6.76's own lines are unchanged.
   - mssh itself: the same on both versions in all six; `mssh -V` names 6.77 and 2026-12-21, mssh_complete 0.42.
   - Every condition is met: a cas-toolbox roll-up may pin 6.77. This row closes when one does.
+
+## mssh 6.78: the release's suites and one missed time limit
+
+- First runs on a1d6aff (the merge c9730a0 differs from it in COMMIT_DATE and texts only): 3.14 11,049 passed, 3.11 11,037, 3.6 8,412, the modern shells' tests (test_complete_*.py) 7,941, the centos7 ones 7,572; no failure, no RERUN. In the two shell images the files that changed ran on the tree before the last two commits (which moved one line of a test and widened two bounds), and those two files' tests again on a1d6aff.
+- One first run had a failure, on that earlier tree: `test_ctrl_c_stops_a_running_command_promptly` took 1.16 s where it allowed 1 s, at a load near 300. Cause: a bound of the wall clock taken from the good case; it is now the command's own length, 5 s.
