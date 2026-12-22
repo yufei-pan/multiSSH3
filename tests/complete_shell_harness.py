@@ -275,6 +275,19 @@ def end_session(leader):
 				pass
 		ended |= found
 
+def run_in_a_session(argv, **options):
+	'''
+	Run argv to its end in a session of its own, which end_session then ends: (its stdout, its stderr). For a shell that asks the engine.
+	WAIT seconds at most, not longer: the glue's own limit is ENGINE_LIMIT, so a late engine fails here by name before it is taken for one
+	that had nothing to say.
+	'''
+	process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, **options)
+	try:
+		return process.communicate(timeout=WAIT)
+	finally:
+		end_session(process.pid)
+		process.wait()
+
 def until_ctrl_c_is_trapped(pid):
 	'''
 	Wait until the shell script pid has set its trap for Ctrl-C: one that comes before ends it. /proc says so (the signals it catches);
@@ -575,15 +588,7 @@ def fish_complete(env, glue, line, cwd=None):
 	fish = require_shell('fish')
 	# fakecmd: a command with its own completion, for delegation tests
 	script = 'complete -c fakecmd -f -a "alpha beta"; source {}; complete -C{}'.format(glue, _fish_quote(line))
-	process = subprocess.Popen([fish, '--no-config', '-c', script], env=env, cwd=None if cwd is None else str(cwd),
-		stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-	try:
-		# (WAIT, not longer: the glue's own limit is ENGINE_LIMIT, so a late engine fails here by name before it is taken for one that had
-		# nothing to say)
-		output, printed = process.communicate(timeout=WAIT)
-	finally:
-		end_session(process.pid)
-		process.wait()
+	output, printed = run_in_a_session([fish, '--no-config', '-c', script], env=env, cwd=None if cwd is None else str(cwd))
 	assert printed == b'', 'fish printed: ' + printed.decode('utf-8', 'replace')
 	pairs = []
 	for row in output.decode('utf-8', 'replace').splitlines():

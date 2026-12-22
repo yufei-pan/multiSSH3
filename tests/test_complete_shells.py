@@ -18,7 +18,7 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import (ENGINE, GNU_TOOLS, LINUX_FILES, REPO, WITH_AND_WITHOUT_DEBUG_LOG, aged, bash_locale, bash_session, blesh_session, build_index,
-	debug_log_size, fish_complete, fish_session, gone, hold_lock, make_home, require_shell, WAIT, with_debug_log, without_command, zsh_session, zsh_version)
+	debug_log_size, fish_complete, fish_session, gone, hold_lock, make_home, require_shell, run_in_a_session, WAIT, with_debug_log, without_command, zsh_session, zsh_version)
 from conftest import signal_pid
 
 HISTORY = [
@@ -6939,10 +6939,8 @@ def test_a_new_fish_loads_the_glue_from_xdg_config_home(setup):
 	env = dict(env, XDG_CONFIG_HOME=str(home / 'xdg'), PATH=str(home / 'bin') + os.pathsep + env['PATH'])
 	assert mc.install('fish', home=str(home), environ=env, command=ENGINE)[0] == 0
 	script = 'complete -C"mssh --no_wa"; functions -q __mssh_complete_ctrl_r; and echo keys loaded'
-	result = subprocess.run([fish, '-c', script], env=env, cwd=str(home),
-		stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
-	output = result.stdout.decode('utf-8', 'replace')
-	assert '--no_watch' in output and 'keys loaded' in output
+	output, printed = run_in_a_session([fish, '-c', script], env=env, cwd=str(home), stdin=subprocess.DEVNULL)
+	assert b'--no_watch' in output and b'keys loaded' in output, (output, printed)
 
 
 def test_rc_files_that_are_links_stay_links(tmp_path):
