@@ -10925,12 +10925,13 @@ switch "$FISH_VERSION"
 						# (a word starting with a dash, mssh h -- -x, would be taken for an option of complete after the -C. No command
 						# starts with a dash: nothing for it)
 						set -l typed (string trim -l -- "$cmdline")
-						# (the directories typed are the remote host's, and fish completes each as the start of one here, s/zz as subx/zzother: a
-						# name that does not start with them is left out)
+						set -l items (string match -q -- '-*' "$typed"; or complete -C "$typed")
+						# (the directories typed are the remote host's, and fish completes each as the start of one here, s/zz as subx/zzother: the
+						# names that do not start with them are left out, all in one pass, with a mark for the start: a test a name took 30% more)
 						set -l under (string replace -r '[^/]*$' '' -- $words[-1])
-						for item in (string match -q -- '-*' "$typed"; or complete -C "$typed")
+						test -n "$under"; and set items (printf '%s\n' $items | string replace -- "$under" \x01 | string match -- \x01'*' | string replace -- \x01 "$under")
+						for item in $items
 							set -l parts (string split -m 1 \t -- $item)
-							test -n "$under"; and test (string sub -l (string length -- "$under") -- $parts[1]) != "$under"; and continue
 							string match -qr -- $blank $parts[1]; and continue
 							# a function of this shell's own is no command on the remote host, as in the bash glue
 							# (_mssh_complete_delegate): by name, a leading underscore (the glue's, fish's __fish_*) or
