@@ -15,7 +15,7 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import (ENGINE, ENGINE_LIMIT, require_zsh_5_3, WITH_AND_WITHOUT_DEBUG_LOG, with_debug_log, aged, bash_locale, bash_session, blesh_session, build_index,
-	debug_log_size, fish_session, glue_text, make_home, require_shell, Session, WAIT, without_command, zsh_session)
+	debug_log_size, fish_session, glue_text, gone, make_home, require_shell, Session, WAIT, without_command, zsh_session)
 
 HISTORY = ['17900000{:02d}\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"'.format(number) for number in range(6)] + [
 	'1790000100\t/x/multiSSH3.py\t-su -u=root\tstorage1\t"df -h /data"',
@@ -932,8 +932,7 @@ def recording_engine_pids(home, command):
 
 def running(pids):
 	'''Which of the pids in the file pids (one a line) still run: not gone, nor a zombie only its parent has to reap.'''
-	from test_complete_harness import _gone
-	return [pid for pid in (pids.read_text().split() if pids.exists() else []) if not _gone(int(pid))]
+	return [pid for pid in (pids.read_text().split() if pids.exists() else []) if not gone(int(pid))]
 
 
 def logged_out(session, timeout=WAIT):
@@ -1106,10 +1105,10 @@ def test_blesh_suggests_from_the_engine(home):
 
 
 def test_blesh_grey_text_keeps_its_limit_when_ble_sh_measured_a_busy_machine(home):
-	# conditional-sync's timeout= counts its sleeps, and ble.sh shortens each by a delay it measures as the shell starts: a shell
-	# started on a busy machine (here: 25 ms) gave the engine a fraction of the limit for as long as it lived (3 s lasted 25 ms,
-	# the grey text and the warnings never came). The glue reads the limit off the clock. (On bash 4.2 this proves nothing: the
-	# glue reading the limit the old way, as conditional-sync's timeout=, passes it on the CentOS 7 image)
+	# ble.sh shortens each of its sleeps by a delay it measures as the shell starts: where the limit was counted in sleeps (as its
+	# conditional-sync counts timeout=), a shell started on a busy machine (here: 25 ms) gave the engine a fraction of the limit for as
+	# long as it lived (3 s lasted 25 ms, the grey text and the warnings never came). The glue reads the limit off the clock (the test
+	# below counts it; this one is the real ble.sh)
 	env, home = home
 	busy = 'function ble/util/msleep/.calibrate-loop { _ble_util_msleep_delay=25000; }'
 	session = blesh_session(home, dict(env, MSSH_COMPLETE_GHOST_TIMEOUT='3000'), glue_file(home, 'bash'), extra=busy)
@@ -1145,165 +1144,148 @@ def test_blesh_grey_text_goes_on_with_a_limit_that_is_no_number_of_milliseconds(
 		session.close()
 
 
+def glue_function(shell, name, indent='', command=ENGINE):
+	'''One function of the glue, cut out: from its first line to the brace that closes it, at the same indent.'''
+	glue = mc.render_glue(shell, command).split('\n')
+	start = glue.index('{}{}() {{'.format(indent, name))
+	return '\n'.join(glue[start:glue.index(indent + '}', start) + 1])
+
+
+def ble_query(tmp_path, engine, setup='', limit=ENGINE_LIMIT * 1000):
+	'''
+	No ble.sh: the glue's question under ble.sh (_mssh_complete_ble_query), cut out of it and asked once in this bash, of the sh script
+	engine (RUN in it: tmp_path; its file, RUN/engine, goes when the question is over), with ble.sh's clock, sleep and look for a key (one
+	waits when tmp_path/key is there) stood in for; setup: bash code that runs before it; limit: MSSH_COMPLETE_GHOST_TIMEOUT, None for
+	unset. Returns what the question left: its status, the answer, and "clean" where the shell, which has nounset and noclobber on, has
+	its $!, its jobs and its descriptors as before it. bash printed nothing on stderr.
+	'''
+	path = tmp_path / 'engine'
+	path.write_text(engine.replace('RUN', str(tmp_path)) + '\n')
+	script = '\n'.join([glue_function('bash', '_mssh_complete_request'), glue_function('bash', '_mssh_complete_engine_exec', command=['/bin/sh', str(path)]),
+		glue_function('bash', '_mssh_complete_ble_query', '\t'), glue_function('bash', '_mssh_complete_ble_wait', '\t')]) + r'''
+ble/util/clock() { ret=$((SECONDS * 1000)); }
+ble/util/msleep() { sleep "0.00$1"; }
+ble/decode/has-input() { [[ -e $RUN/key ]]; }
+_mssh_complete_read_locale() { _mssh_complete_locale=; }
+fc() { echo TAIL; }
+sleep 1000 & mine=$!
+''' + setup + r'''
+set -u -o noclobber
+fds=(/dev/fd/*); before=${#fds[@]}
+_mssh_complete_answer=stale
+_mssh_complete_ble_query 'ghost=1' 'mssh gp' ''
+status=$?
+fds=(/dev/fd/*)
+printf 'status=%s\nanswer=%s\n' "$status" "$_mssh_complete_answer"
+[[ $! == "$mine" && $(jobs -p) == "$mine" && ${#fds[@]} == "$before" ]] && echo clean
+kill "$mine"
+'''
+	env = {key: value for key, value in os.environ.items() if key != 'MSSH_COMPLETE_GHOST_TIMEOUT'}
+	if limit is not None:
+		env['MSSH_COMPLETE_GHOST_TIMEOUT'] = '{:.0f}'.format(limit) if isinstance(limit, float) else limit
+	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WAIT, env=dict(env, RUN=str(tmp_path)))
+	path.unlink()
+	assert done.stderr == b'', done.stderr
+	return done.stdout.decode().split('\n')[:-1]
+
+
 @pytest.mark.parametrize('limit, milliseconds', [
 	('0.5', 300), ('1e3', 300), ('2s', 300), ('', 300), (None, 300), ('300', 300), ('03000', 3000), ('08', 8), ('00', 0),
 ], ids=['0.5', '1e3', '2s', 'empty', 'unset', '300', '03000', '08', '00'])
 def test_blesh_grey_text_limit_is_the_clock_plus_the_milliseconds_given_or_300(tmp_path, limit, milliseconds):
-	# no ble.sh and no load: _mssh_complete_ble_query, cut out of the glue, with the clock and conditional-sync stubbed. The clock stands
-	# at 1000 until conditional-sync, which prints the time it was given, runs the condition the query gave it as ble.sh would at each
-	# wake: one millisecond before the limit (it goes on), at the limit (it stops), and with a key waiting (it stops); and the query's
-	# status then says past the limit, or with a key waiting that typing cut it short
-	glue = mc.render_glue('bash', ENGINE).split('\n')
-	start = glue.index('\t_mssh_complete_ble_query() {')
-	function = '\n'.join(glue[start:glue.index('\t}', start) + 1])
-	script = function + """
-clock=1000 waiting=1
-ble/util/clock() { ret=$clock; }
-ble/decode/has-input() { return $waiting; }
-ble/util/conditional-sync() {
-	echo "until=$_mssh_complete_until"
-	clock=$((_mssh_complete_until - 1))
-	eval "$2" && echo before=goes-on || echo before=stops
-	clock=$_mssh_complete_until
-	eval "$2" && echo at=goes-on || echo at=stops
-	clock=$((_mssh_complete_until - 1)) waiting=0
-	eval "$2" && echo key=goes-on || echo key=stops
-	waiting=$final
-	return 148
-}
-_mssh_complete_answer_file=$ANSWER
-final=1
-_mssh_complete_ble_query
-echo "status=$?"
-final=0 clock=1000 waiting=1
-_mssh_complete_ble_query >/dev/null
-echo "typing=$?"
-"""
-	env = {key: value for key, value in os.environ.items() if key != 'MSSH_COMPLETE_GHOST_TIMEOUT'}
-	env['ANSWER'] = str(tmp_path / 'answer')
-	if limit is not None:
-		env['MSSH_COMPLETE_GHOST_TIMEOUT'] = limit
-	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=30)
-	assert done.stdout.decode().split() == ['until={}'.format(1000 + milliseconds), 'before=goes-on', 'at=stops', 'key=stops', 'status=142', 'typing=148'] and done.stderr == b'', (done.stdout, done.stderr)
+	# an engine that never answers, and a clock that stands at 1000 and goes on a millisecond for each of the wait's sleeps: the wait goes
+	# on one millisecond before the limit and ends at it. (Read off the clock, not counted in sleeps: ble.sh shortens each by a delay
+	# it measured as the shell started, so a shell started on a busy machine gave the engine a fraction of the limit)
+	clock = 'clock=1000\nble/util/clock() { ret=$clock; echo "$clock" >> "$RUN/looks"; }\nble/util/msleep() { ((clock += 1)); }'
+	assert ble_query(tmp_path, 'exec sleep 1000', clock, limit) == ['status=142', 'answer=', 'clean']
+	# (the first look is the question's own, which sets the limit)
+	assert [int(look) for look in (tmp_path / 'looks').read_text().split()] == [1000] + list(range(1000, 1000 + milliseconds + 1))
 
 
-@pytest.mark.parametrize('answer, ran, status, waiting, result', [
-	# bash 4.2: wait said 255 for an engine that answered, its status lost (main's CI for 6.76): its whole answer is the answer
-	('MSSHC1\nG line\tu[01-16]\nE\n', 1, 255, 1, 0),
-	('MSSHC1\nE\n', 1, 255, 1, 0),
-	# no answer, or one cut short: the status stands
-	('', 1, 255, 1, 255),
-	('MSSHC1\nG line\tu[01', 1, 255, 1, 255),
-	('', 1, 1, 1, 1),
-	# conditional-sync did not run the engine (a fork that failed): the last query's answer in the file is not this one's
-	('', 0, 127, 1, 127),
-	# the engine answered, then typing or the limit ended the wait: as before
-	('MSSHC1\nE\n', 1, 148, 0, 148),
-	('MSSHC1\nE\n', 1, 148, 1, 142),
-	('MSSHC1\nG line\tu[01-16]\nE\n', 1, 0, 1, 0),
-	# a key waiting does not stop a whole answer on a lost status: it is the answer (as with status 0, whatever is waiting), and the
-	# key is ble.sh's to handle after the grey text is drawn; and an answer with no MSSHC1 header is no answer
-	('MSSHC1\nE\n', 1, 255, 0, 0),
-	('G line\tu[01-16]\nE\n', 1, 255, 1, 255),
-], ids=['lost-status', 'lost-status-no-lines', 'no-answer', 'cut-short', 'engine-failed', 'not-run', 'typing', 'limit', 'answered',
-	'lost-status-key-waiting', 'no-header'])
-def test_blesh_query_takes_a_whole_answer_whatever_status_bash_gives(tmp_path, answer, ran, status, waiting, result):
-	# no ble.sh: _mssh_complete_ble_query, cut out of the glue, with conditional-sync stubbed: it runs the query's command (RAN), with
-	# an engine that prints ANSWER, and says STATUS. The answer file holds the last query's whole answer before this one's, which a query
-	# whose engine did not run (RAN 0) must not take for its own
-	glue = mc.render_glue('bash', ENGINE).split('\n')
-	start = glue.index('\t_mssh_complete_ble_query() {')
-	function = '\n'.join(glue[start:glue.index('\t}', start) + 1])
-	script = function + """
-ble/util/clock() { ret=1000; }
-ble/decode/has-input() { return $WAITING; }
-_mssh_complete_engine_exec() { printf '%s' "$ANSWER"; }
-ble/util/conditional-sync() {
-	((RAN)) && eval "$1"
-	return $STATUS
-}
-_mssh_complete_request_file=$RUN/request _mssh_complete_answer_file=$RUN/answer
-_mssh_complete_ble_query
-echo "status=$?"
-"""
-	(tmp_path / 'request').write_text('')
-	(tmp_path / 'answer').write_text('MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE\n')
-	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-		env=dict(os.environ, RUN=str(tmp_path), ANSWER=answer, RAN=str(ran), STATUS=str(status), WAITING=str(waiting)))
-	assert done.stdout.decode().split() == ['status={}'.format(result)] and done.stderr == b'', (done.stdout, done.stderr)
+GREY_ANSWER = r'MSSHC1\nG line\tu[01-16] nvidia-smi\nE\n'
+GREY_ANSWER_TEXT = 'MSSHC1\nG line\tu[01-16] nvidia-smi\nE'
 
 
-# conditional-sync made to say 255 for the glue's engine where it would say 0, as bash 4.2's wait can (above)
-LOST_STATUS = '''_mssh_test_lose() {
-	ble/function#advice/do
-	[[ ${ADVICE_WORDS[1]-} == _mssh_complete_engine_exec* ]] && ((ADVICE_EXIT == 0)) && ADVICE_EXIT=255
-	return 0
-}
-ble/function#advice around ble/util/conditional-sync _mssh_test_lose'''
+@pytest.mark.parametrize('engine, status, answer', [
+	("cat > /dev/null; printf '{}'".format(GREY_ANSWER), 0, GREY_ANSWER_TEXT),
+	(r"cat > /dev/null; printf 'MSSHC1\nE\n'", 0, 'MSSHC1\nE'),
+	# late, and in two writes
+	(r"cat > /dev/null; sleep 0.3; printf 'MSSHC1\nG line\tu[01'; sleep 0.2; printf -- '-16] nvidia-smi\nE\n'", 0, GREY_ANSWER_TEXT),
+	# the engine's last line is waited for, not its end; and an engine that reads no request is no error
+	("cat > /dev/null; printf '{}'; while [ -e RUN/engine ]; do sleep 0.1; done".format(GREY_ANSWER), 0, GREY_ANSWER_TEXT),
+	("printf '{}'".format(GREY_ANSWER), 0, GREY_ANSWER_TEXT),
+	(r"cat > /dev/null; printf 'MSSHC1\nE\nmore\n'", 0, 'MSSHC1\nE'),
+	# no answer, one cut short, one of another protocol
+	('cat > /dev/null; exit 3', 1, ''),
+	('exec /nowhere/engine', 1, ''),
+	(r"cat > /dev/null; printf 'MSSHC1\nG line\tu[01'", 1, 'MSSHC1'),
+	(r"cat > /dev/null; printf 'MSSHC9\nE\n'", 1, 'MSSHC9\nE'),
+], ids=['answered', 'no lines', 'late, in two writes', 'goes on after its answer', 'request not read', 'more behind it', 'no answer', 'no engine', 'cut short', 'another protocol'])
+def test_blesh_question_takes_a_whole_answer_and_leaves_nothing_in_the_shell(tmp_path, engine, status, answer):
+	assert ble_query(tmp_path, engine) == 'status={}\nanswer={}\nclean'.format(status, answer).split('\n')
+	assert os.listdir(str(tmp_path)) == []
 
 
-def test_blesh_grey_text_and_warning_come_when_bash_loses_the_engine_s_status(home):
-	# 6.76's CI (CentOS 7, bash 4.2): no grey text for mssh gp, ble.sh's own candidate instead, when wait said 255 for the engine
-	env, home = home
-	known(env, gpu017='invalid')
-	session = blesh_session(home, env, glue_file(home, 'bash'), extra=LOST_STATUS)
-	try:
-		session.send('mssh gp')
-		assert 'nvidia-smi' in session.read_until(b'nvidia-smi')
-		session.send('\x03')
-		session.read_until(b'@@READY@@')
-		session.send('mssh gpu017 ')
-		assert 'gpu017: unknown host' in plain(session.read_until(b'unknown host'))
-	finally:
-		session.close()
+@pytest.mark.parametrize('engine, setup, status, answer', [
+	# (a clock that is past the limit once the engine runs)
+	('exec sleep 1000', 'ble/util/clock() { [[ -s $RUN/pid ]] && ret=999999999 || ret=0; }', 142, ''),
+	(': > RUN/key; exec sleep 1000', '', 148, ''),
+	# in the middle of its answer: a second, whatever the limit
+	(r"printf 'MSSHC1\nG li'; exec sleep 1000", '', 1, 'MSSHC1'),
+], ids=['the limit', 'a key', 'stops in its answer'])
+def test_blesh_question_ends_with_the_engine_stopped(tmp_path, engine, setup, status, answer):
+	assert ble_query(tmp_path, 'echo $$ > RUN/pid; ' + engine, setup) == ['status={}'.format(status), 'answer=' + answer, 'clean']
+	pid = int((tmp_path / 'pid').read_text())
+	end = time.monotonic() + WAIT
+	while not gone(pid) and time.monotonic() < end:
+		time.sleep(0.01)
+	assert gone(pid)
 
 
-@pytest.mark.parametrize('typed', ['mssh ', 'mssh -p h'])
-def test_blesh_draws_no_history_line_that_gives_a_password_when_bash_loses_the_engine_s_status(home, typed):
-	# README's example: where wait says 255 for an engine that answered (bash 4.2), 6.76 took the answer for none, its grey-text source
-	# let ble.sh's own history source try, and that drew `mssh -p hunter2 web1 uptime` at `mssh `; 6.77 takes the whole answer, which
-	# holds the line back
-	env, home = home
-	(home / '.bash_history').write_text(SHELL_HISTORY + PASSWORD_LINE + '\n')
-	session = blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash'), extra=LOST_STATUS)
-	try:
-		type_keys(session, typed)
-		assert printed(session, RIGHT) == typed
-	finally:
-		session.close()
+def test_blesh_question_loses_no_answer_that_comes_as_the_wait_looks(tmp_path):
+	# 100 answers, each 10 to 38 ms after the request, by the engine's process id: a wait that reads the first byte with a short limit
+	# loses it now and then, to the alarm that comes with it (3 of 50 on bash 5.2)
+	ask = r'''
+_test_lost=0
+for ((_test_round = 0; _test_round < 100; _test_round++)); do
+	_mssh_complete_ble_query 'ghost=1' 'mssh gp' ''
+	[[ $_mssh_complete_answer == $'MSSHC1\nG line\tu[01-16] nvidia-smi\nE' ]] || ((_test_lost++))
+done
+echo "lost=$_test_lost"
+'''
+	assert ble_query(tmp_path, "cat > /dev/null; sleep 0.0$(($$ % 29 + 10)); printf '{}'".format(GREY_ANSWER), ask)[0] == 'lost=0'
 
 
-@pytest.mark.parametrize('answer, result', [
+def test_blesh_question_gives_the_engine_the_request(tmp_path):
+	ble_query(tmp_path, r"cat > RUN/asked; printf 'MSSHC1\nE\n'")
+	fields = (tmp_path / 'asked').read_bytes().decode().split('\0')
+	assert (fields[0], fields[4], fields[7]) == ('MSSHC1', 'mssh gp', 'TAIL\n')
+
+
+@pytest.mark.parametrize('answer, status, result', [
 	# the engine's G line with no text (a line of the shell's history would draw a password): ble.sh's sources end here (6.70)
-	('MSSHC1\nG hold\t\nE\n', ['status=0']),
-	('MSSHC1\nG line\tu[01-16]\nE\n', ['enter=u[01-16]', 'status=0']),
+	('MSSHC1\nG hold\t\nE', 0, 'status=0'),
+	('MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE', 0, 'enter=u[01-16] "nvidia-smi"\nstatus=0'),
 	# no G line: ble.sh's next source (its own history) may draw the line
-	('MSSHC1\nE\n', ['status=1']),
+	('MSSHC1\nE', 0, 'status=1'),
+	# no whole answer, none in time, typing
+	('MSSHC1\nG hold\t', 1, 'status=1'),
+	('', 142, 'status=1'),
+	('', 148, 'status=148'),
 ])
-def test_blesh_glue_ends_ble_sh_s_sources_on_a_grey_answer_with_no_text(tmp_path, answer, result):
-	# no ble.sh: _mssh_complete_ble_ghost, cut out of the glue, with the request, the query and ble.sh's enter stubbed
-	glue = mc.render_glue('bash', ENGINE).split('\n')
-	start = glue.index('\t\t_mssh_complete_ble_ghost() {')
-	function = '\n'.join(glue[start:glue.index('\t\t}', start) + 1])
-	script = function + """
-_ble_edit_str='mssh -p h' _ble_edit_ind=9 _ble_base_run=$RUN
+def test_blesh_glue_ends_ble_sh_s_sources_on_a_grey_answer_with_no_text(answer, status, result):
+	# no ble.sh: _mssh_complete_ble_ghost, cut out of the glue, with the query and ble.sh's enter stubbed
+	script = glue_function('bash', '_mssh_complete_ble_ghost', '\t\t') + """
+_ble_edit_str='mssh -p h' _ble_edit_ind=9
 _mssh_complete_is_mssh() { return 0; }
-_mssh_complete_request() { :; }
-_mssh_complete_ble_query() { printf '%s' "$ANSWER" > "$_mssh_complete_answer_file"; }
+_mssh_complete_ble_query() { _mssh_complete_answer=$ANSWER; return $STATUS; }
 ble/complete/auto-complete/enter() { echo "enter=$3"; }
 _mssh_complete_ble_ghost
 echo "status=$?"
 """
 	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-		env=dict(os.environ, RUN=str(tmp_path), ANSWER=answer))
-	assert done.stdout.decode().split() == result and done.stderr == b'', (done.stdout, done.stderr)
-
-
-def glue_function(shell, name, indent=''):
-	'''One function of the glue, cut out: from its first line to the brace that closes it, at the same indent.'''
-	glue = mc.render_glue(shell, ENGINE).split('\n')
-	start = glue.index('{}{}() {{'.format(indent, name))
-	return '\n'.join(glue[start:glue.index(indent + '}', start) + 1])
+		env=dict(os.environ, ANSWER=answer, STATUS=str(status)))
+	assert (done.stdout.decode(), done.stderr) == (result + '\n', b'')
 
 
 # ble.sh's enter, about to draw a line for a typed text, with the glue's advice around it (since 6.77): (the typed text, the type
@@ -1339,29 +1321,23 @@ BLE_ABOUT = [
 ]
 
 
-def run_ble_about(tmp_path, typed, kind, line, answer, status, run_folder=None):
-	'''
-	No ble.sh: the advice around enter, cut out of the glue, with the query and enter's own run stubbed (the query keeps the request it
-	was given in tmp_path/asked, writes ANSWER and says STATUS); the folder ble.sh keeps its files in is run_folder, else tmp_path.
-	'''
+@pytest.mark.parametrize('typed, kind, line, answer, status, asked, result', BLE_ABOUT, ids=['{} {!r} {!r} {}'.format(kind, typed, line, status) for typed, kind, line, _, status, _, _ in BLE_ABOUT])
+def test_blesh_glue_asks_about_a_line_naming_mssh_before_ble_sh_draws_it(tmp_path, typed, kind, line, answer, status, asked, result):
+	# no ble.sh: the advice around enter, cut out of the glue, with the query and enter's own run stubbed (the query keeps the request it
+	# would send in tmp_path/asked, answers ANSWER and says STATUS)
 	script = '\n'.join(glue_function('bash', name, indent) for name, indent in [('_mssh_complete_is_mssh', ''), ('_mssh_complete_request', ''),
 		('_mssh_complete_ble_enter', '\t\t'), ('_mssh_complete_ble_held', '\t\t')]) + r"""
 _mssh_complete_guard() { "$@"; }
 _mssh_complete_read_locale() { _mssh_complete_locale=; }
-_mssh_complete_ble_query() { cp "$_mssh_complete_request_file" "$RUN/asked"; printf '%s' "$ANSWER" > "$_mssh_complete_answer_file"; return $STATUS; }
+_mssh_complete_ble_query() { _mssh_complete_request "$@" > "$RUN/asked"; _mssh_complete_answer=${ANSWER%$'\n'}; return $STATUS; }
 function ble/function#advice/do { echo "drawn=${ADVICE_WORDS[3]}"; ADVICE_EXIT=0; }
-_ble_base_run=$BASE _ble_edit_str=$TYPED ADVICE_EXIT=127
+_ble_edit_str=$TYPED ADVICE_EXIT=127
 ADVICE_WORDS=(ble/complete/auto-complete/enter "$KIND" 0 "${LINE:${#TYPED}}" '' "$LINE")
 _mssh_complete_ble_enter
 echo "exit=$ADVICE_EXIT"
 """
-	return subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-		env=dict(os.environ, RUN=str(tmp_path), BASE=str(run_folder or tmp_path), TYPED=typed, KIND=kind, LINE=line, ANSWER=answer, STATUS=str(status)))
-
-
-@pytest.mark.parametrize('typed, kind, line, answer, status, asked, result', BLE_ABOUT, ids=['{} {!r} {!r} {}'.format(kind, typed, line, status) for typed, kind, line, _, status, _, _ in BLE_ABOUT])
-def test_blesh_glue_asks_about_a_line_naming_mssh_before_ble_sh_draws_it(tmp_path, typed, kind, line, answer, status, asked, result):
-	done = run_ble_about(tmp_path, typed, kind, line, answer, status)
+	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+		env=dict(os.environ, RUN=str(tmp_path), TYPED=typed, KIND=kind, LINE=line, ANSWER=answer, STATUS=str(status)))
 	assert done.stdout.decode().split('\n')[:-1] == result and done.stderr == b'', (done.stdout, done.stderr)
 	if asked is None:
 		assert not (tmp_path / 'asked').exists()
@@ -1369,37 +1345,6 @@ def test_blesh_glue_asks_about_a_line_naming_mssh_before_ble_sh_draws_it(tmp_pat
 		# a grey-text request for the typed text, with that one line as its history
 		fields = (tmp_path / 'asked').read_bytes().decode().split('\0')
 		assert (fields[0], fields[3].split()[:3], fields[4], fields[5], fields[7:]) == ('MSSHC1', ['ghost=1', 'ble=1', 'nul=0'], typed, '', [asked + '\n'])
-
-
-@pytest.mark.parametrize('line', ['mssh -p hunter2 web1 uptime', 'mssh web1 uptime'])
-def test_blesh_glue_draws_nothing_when_the_request_cannot_be_written(tmp_path, line):
-	# the folder ble.sh keeps its files in is gone (a /tmp cleaner on a long-idle shell) or full: no question is asked, so no answer can
-	# come, and (A1) nothing is drawn, as when the answer file cannot be written (6.76 drew the line). The query is never reached
-	done = run_ble_about(tmp_path, 'm', 'h', line, 'MSSHC1\nE\n', 0, run_folder=tmp_path / 'gone')
-	assert done.stdout.decode().split('\n')[:-1] == ['exit=0'] and done.stderr == b'', (done.stdout, done.stderr)
-	assert not (tmp_path / 'asked').exists()
-
-
-@pytest.mark.parametrize('name, indent, typed, status', [
-	('_mssh_complete_ble_ghost', '\t\t', 'mssh -p h', 1),
-	('_mssh_complete_ble_warn_asked', '\t', 'mssh -u r', 0),
-], ids=['grey text', 'warnings'])
-def test_blesh_glue_prints_nothing_when_the_grey_text_s_or_the_warnings_request_cannot_be_written(tmp_path, name, indent, typed, status):
-	# the folder ble.sh keeps its files in is gone (a /tmp cleaner on a long-idle shell) or full: no question is asked (the grey text
-	# source lets the next source try, the warnings give up), and bash's own message for the redirection that failed stays off the
-	# terminal. It printed there at every key typed on an mssh line: the redirection to /dev/null came after the one that failed, and
-	# a redirection's message goes to the stderr it has at that point
-	script = '\n'.join(glue_function('bash', function, at) for function, at in [('_mssh_complete_is_mssh', ''), ('_mssh_complete_request', ''),
-		(name, indent)]) + r"""
-_mssh_complete_read_locale() { _mssh_complete_locale=; }
-_mssh_complete_ble_query() { echo queried; }
-_ble_base_run=$BASE _ble_edit_str=$TYPED _ble_edit_ind=${#TYPED}
-"$NAME"
-echo "status=$?"
-"""
-	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-		env=dict(os.environ, BASE=str(tmp_path / 'gone'), TYPED=typed, NAME=name))
-	assert done.stdout.decode().split() == ['status={}'.format(status)] and done.stderr == b'', (done.stdout, done.stderr)
 
 
 @pytest.mark.parametrize('advice', [True, False], ids=['ble/function#advice', 'none'])
@@ -1519,8 +1464,8 @@ if newer:
 
 
 def test_blesh_a_cancelled_query_does_not_write_into_the_next_answer(home):
-	# conditional-sync signals its background shell alone: the engine it started went on and wrote its answer for the old line
-	# into the file the newer query's answer is read from (mssh gpuu[01-16] "nvidia-smi" for mssh gpu). The engine is that shell
+	# each question has a pipe of its own: an engine that went on after the key that cut its question short wrote its answer for the old
+	# line into the file the newer query's answer was read from (mssh gpuu[01-16] "nvidia-smi" for mssh gpu; up to 6.77 a file)
 	import sys
 	env, home = home
 	folder = home / 'stale'
@@ -1528,7 +1473,7 @@ def test_blesh_a_cancelled_query_does_not_write_into_the_next_answer(home):
 	wrapper = home / 'stale-engine'
 	wrapper.write_text(STALE_ENGINE.format(python=sys.executable, engine=list(ENGINE), folder=str(folder)))
 	wrapper.chmod(0o755)
-	session = blesh_session(home, dict(env, MSSH_COMPLETE_GHOST_TIMEOUT='10000'), glue_file(home, 'bash', command=[str(wrapper)]))
+	session = blesh_session(home, env, glue_file(home, 'bash', command=[str(wrapper)]))
 	try:
 		session.send('mssh gp')
 		end = time.monotonic() + WAIT
@@ -1590,23 +1535,50 @@ def test_blesh_warning_appears_when_the_prober_answers(home):
 		session.close()
 
 
-def test_blesh_keeps_suggesting_and_warning_with_noclobber(home):
-	# the glue's request and answer files are kept per shell: with noclobber, writing them with > failed
-	# from the second time on, which took the grey text and the warnings away
+# the operator's shell with a trap and noclobber of its own, and what it says of itself (_test_left): the last status, $!, its jobs, its
+# trap, noclobber, the files of the glue in ble.sh's run folder, and how many descriptors it has open
+OPERATOR_SETUP = r'''
+set -o noclobber
+trap 'echo usr1' USR1
+_test_left() {
+	local _test_status=$? _test_fds _test_files
+	_test_fds=(/dev/fd/*) _test_files=("$_ble_base_run"/$$.*mssh*)
+	[[ -e ${_test_files[0]} ]] || _test_files=()
+	printf '@@LEFT[%s|%s|%s|%s|%s|%s|%s]@@\n' "$_test_status" "$!" "$(jobs -p)" "$(trap -p USR1)" "$([[ -o noclobber ]] && echo noclobber)" "${#_test_files[@]}" "${#_test_fds[@]}"
+	return "$_test_status"
+}'''
+
+
+def test_blesh_grey_text_and_warnings_leave_the_operator_s_shell_as_it_was(home):
+	# the glue asks in a subshell, through pipes: no file, descriptor or job is left, $! (of a job that has ended) and $? are the operator's
+	# own, and noclobber, which failed the files kept per shell up to 6.77, changes nothing
 	env, home = home
 	known(env, gpu017='invalid', gpu018='invalid')
-	session = blesh_session(home, env, glue_file(home, 'bash'), extra='set -o noclobber')
+	session = blesh_session(home, env, glue_file(home, 'bash'), extra=OPERATOR_SETUP)
+
+	def left():
+		session.send('\x15')
+		session.settle_down()
+		session.send('_test_left\r')
+		text = plain(session.read_until((b'@@LEFT[', b']@@')))
+		session.settle_down()
+		return re.search(r'@@LEFT\[(.*?)\]@@', text, re.S).group(1).split('|') if '@@LEFT[' in text else text
 	try:
-		for host in ('gpu017', 'gpu018'):
+		session.settle_down('its start')
+		for line in ('true & echo "@@JOB[$!]@@"; wait', 'false'):
+			session.send(line + '\r')
+			session.settle_down(line)
+		job = re.search(r'@@JOB\[(\d+)\]@@', plain(session.output.decode('utf-8', 'replace'))).group(1)
+		seen = [left()]
+		for host in ('gpu017', 'gpu018', 'gpu017'):
 			session.send('mssh gp')
 			assert 'nvidia-smi' in session.read_until(b'nvidia-smi')
-			session.send('\x03')
-			session.read_until(b'@@READY@@')
-			session.send('mssh %s ' % host)
+			session.send('\x15mssh %s ' % host)
 			assert host + ': unknown host' in plain(session.read_until(b'unknown host'))
-			session.send('\x03')
-			session.read_until(b'@@READY@@')
-		assert b'cannot overwrite' not in session.output
+			seen.append(left())
+		assert [row[:3] + row[4:6] for row in seen] == [['1', job, '', 'noclobber', '0']] * 4 and all('usr1' in row[3] for row in seen), seen
+		assert seen[1][6] == seen[2][6] == seen[3][6], seen
+		assert not re.search(r'cannot overwrite|Terminated|Broken pipe', session.output.decode('utf-8', 'replace'))
 	finally:
 		session.close()
 

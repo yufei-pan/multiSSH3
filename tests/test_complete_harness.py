@@ -84,22 +84,6 @@ def test_the_glue_a_test_loads_waits_for_the_engine_longer_than_the_test_does():
 	assert harness.ENGINE_LIMIT > harness.WAIT and limit in harness.glue_text('zsh') and harness.SYNCHRONOUS_LIMIT in harness.glue_text('zsh', real_limits=True)
 
 
-def _gone(pid):
-	"""Whether the process is no more, or a zombie that only its parent has to reap. Where there is a /proc it says (as Session._busy reads it),
-	and elsewhere (macOS) ps does. A ps that cannot tell is no answer: busybox's, on the matrix's bash images, has no -p, printed its usage and
-	nothing else, and that was read as "gone", so the test passed with the leak back."""
-	if os.path.isdir('/proc/self'):
-		try:
-			with open('/proc/{}/stat'.format(pid)) as f:
-				return f.read().rsplit(')', 1)[1].split()[0] == 'Z'
-		except (FileNotFoundError, ProcessLookupError):
-			return True
-	done = subprocess.run(['ps', '-p', str(pid), '-o', 'stat='], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-	state = done.stdout.decode().strip()
-	assert state or not done.stderr, 'ps cannot tell whether {} is there: {}'.format(pid, done.stderr.decode(errors='replace').strip())
-	return not state or state[0] == 'Z'
-
-
 def test_a_test_that_ends_without_closing_its_session_leaves_neither_the_shell_nor_the_terminal_reader():
 	# the reader holds the terminal's master: while it ran on after its test, a test killed (the time limit, a stopped run) or ended with
 	# os._exit left the reader and the shell, which gets no hangup while a master is open, running for ever. The child ends as that test does.
@@ -114,9 +98,9 @@ def test_a_test_that_ends_without_closing_its_session_leaves_neither_the_shell_n
 	try:
 		# (the reader looks once a second; 15 s is for a machine with no CPU to spare)
 		end = time.monotonic() + 15
-		while not all(_gone(pid) for pid in pids) and time.monotonic() < end:
+		while not all(harness.gone(pid) for pid in pids) and time.monotonic() < end:
 			time.sleep(0.1)
-		assert [pid for pid in pids if not _gone(pid)] == []
+		assert [pid for pid in pids if not harness.gone(pid)] == []
 	finally:
 		for pid in pids:
 			try:
