@@ -375,7 +375,7 @@ def restore_module_globals():
 
 
 # A test that hangs (a shell that never answers, a write to a pty nobody reads, a child stuck exiting: macOS lets all three happen) fails
-# alone with a traceback of where it waits, instead of stopping the run (no pytest-timeout: CI installs pytest and nothing else).
+# alone with a traceback of where it waits, instead of stopping the run (no pytest-timeout: beside the runner CI installs only xdist).
 # 900 s: the longest a passing test may wait is ble.sh's two starts of 240 s each (complete_shell_harness.blesh_session), on a loaded
 # machine; the slowest test that passed on the Mac took 41 s. MSSH_TEST_TIME_LIMIT sets it in seconds (0: none, for a debugger).
 TEST_TIME_LIMIT = int(os.environ.get("MSSH_TEST_TIME_LIMIT", "900"))
