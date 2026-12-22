@@ -1749,10 +1749,11 @@ def test_zsh_autosuggestions_still_draws_an_ordinary_shell_history_line(home):
 GREY_MODES = ['zsh-autosuggestions', 'zsh-autosuggestions-synchronous', 'ble.sh']
 
 
-def grey_session(env, home, mode, lines, command=ENGINE, operator=''):
+def grey_session(env, home, mode, lines, command=ENGINE, operator='', extra=''):
 	'''
 	zsh with zsh-autosuggestions (its default asynchronous mode, or its synchronous one), or bash with ble.sh, the lines in its history;
-	operator: the operator's own settings, which run before the glue loads (in ble.sh, once its completion module has loaded).
+	operator: the operator's own settings, which run before the glue loads (in ble.sh, once its completion module has loaded);
+	extra: zsh code run after the glue (zsh's modes only).
 	'''
 	history = SHELL_HISTORY + ''.join(line + '\n' for line in lines)
 	if mode == 'ble.sh':
@@ -1760,7 +1761,7 @@ def grey_session(env, home, mode, lines, command=ENGINE, operator=''):
 		return blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash', command=command),
 			pre="blehook/eval-after-load complete '{}'".format(operator) if operator else '')
 	return zsh_with(env, home, zas=True, shell_history=history, command=command, rc_before=operator,
-		extra='unset ZSH_AUTOSUGGEST_USE_ASYNC' if mode.endswith('synchronous') else '')
+		extra=('unset ZSH_AUTOSUGGEST_USE_ASYNC\n' if mode.endswith('synchronous') else '') + extra)
 
 
 def counting_engine(home):
@@ -1774,23 +1775,22 @@ def counting_engine(home):
 
 def quick_engine(home):
 	'''
-	A stand-in engine that answers a grey-text query at once, and adds a line to home/asked for each (as counting_engine does): a request
-	holding a password gets "hold the line" (MSSHC1, G hold), any other "no objection" (MSSHC1, E). For zsh-autosuggestions' synchronous
-	mode, which waits 80 ms: the real engine takes 35 to 99 ms (docs/limitations.md, the entry on the synchronous mode), and a row there
-	would depend on that. Every other command goes to the real engine.
+	zsh code that puts a stand-in in place of the glue's engine function: it answers a grey-text query at once, and adds a line to
+	home/asked for each (as counting_engine does): a request holding a password gets "hold the line" (MSSHC1, G hold), any other "no
+	objection" (MSSHC1, E). For zsh-autosuggestions' synchronous mode, which waits 80 ms: the real engine takes 35 to 99 ms
+	(docs/limitations.md, the entry on the synchronous mode), and a row there would depend on that. It answers with zsh's builtins
+	only, so a query starts no program (a /bin/sh stand-in running cat and grep missed the 80 ms on a loaded machine). Every other
+	command goes to the real engine.
 	'''
-	path = home / 'quick-engine'
-	path.write_text(r'''#!/bin/sh
-if [ "$1" = query ]; then
-	cat > "$0.$$"
-	grep -aq ghost=1 "$0.$$" && echo q >> {asked}
-	if grep -aq hunter2 "$0.$$"; then printf 'MSSHC1\nG hold\t\nE\n'; else printf 'MSSHC1\nE\n'; fi
-	exit 0
-fi
-exec {engine} "$@"
-'''.format(asked=shlex.quote(str(home / 'asked')), engine=' '.join(shlex.quote(part) for part in ENGINE)))
-	path.chmod(0o755)
-	return [str(path)]
+	return r'''_mssh_complete_engine() {{
+	emulate -L zsh
+	[[ $1 == query ]] || {{ command {engine} "$@"; return }}
+	zmodload zsh/system
+	local chunk request=
+	while sysread chunk; do request+=$chunk; done
+	[[ $request == *ghost=1* ]] && print -r -- q >> {asked}
+	if [[ $request == *hunter2* ]]; then print -rn -- $'MSSHC1\nG hold\t\nE\n'; else print -rn -- $'MSSHC1\nE\n'; fi
+}}'''.format(asked=shlex.quote(str(home / 'asked')), engine=' '.join(shlex.quote(part) for part in ENGINE))
 
 
 def type_keys(session, typed):
@@ -1831,8 +1831,8 @@ BEFORE_THE_SPACE = [
 def test_the_shell_draws_no_line_naming_mssh_that_the_engine_holds_back_typed_before_and_after_the_space(home, lines, typed, line, asked, timed, mode):
 	env, home = home
 	# (the synchronous mode's rows that need an answer inside its 80 ms run against an engine that answers at once)
-	command = quick_engine(home) if timed and mode == 'zsh-autosuggestions-synchronous' else counting_engine(home)
-	session = grey_session(env, home, mode, lines, command=command)
+	quick = timed and mode == 'zsh-autosuggestions-synchronous'
+	session = grey_session(env, home, mode, lines, command=counting_engine(home), extra=quick_engine(home) if quick else '')
 	try:
 		type_keys(session, typed)
 		assert printed(session, RIGHT) == line
