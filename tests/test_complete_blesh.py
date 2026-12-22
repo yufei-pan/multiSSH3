@@ -103,7 +103,7 @@ def test_blesh_typing_is_not_held_up_by_a_slow_engine(setup):
 		end = time.monotonic() + WAIT
 		while not asked.stat().st_size and time.monotonic() < end:
 			session.read_for(0.05)
-		assert asked.stat().st_size, 'the engine was not asked about the line'
+		assert asked.stat().st_size, 'not asked about the whole line, or a key waits for an earlier question'
 		assert session.line_after('', keys='', settle=False) == line
 	finally:
 		session.close()

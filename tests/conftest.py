@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -27,6 +28,11 @@ os.environ["HOME"] = SESSION_HOME
 # who ran sudo with their rights; the tests that want that set these themselves
 for _name in ("SUDO_UID", "SUDO_GID", "SUDO_USER", "SUDO_COMMAND"):
 	os.environ.pop(_name, None)
+# A script that starts the tests with & leaves SIGINT and SIGQUIT ignored, and nohup SIGHUP, and what a test starts would be born so: no
+# sh can trap such a signal, and mssh leaves it alone. The first two go back to the default; nohup's still does nothing to the tests.
+for _name, _handler in (("SIGINT", signal.default_int_handler), ("SIGQUIT", signal.SIG_DFL), ("SIGHUP", lambda number, frame: None)):
+	if hasattr(signal, _name) and signal.getsignal(getattr(signal, _name)) == signal.SIG_IGN:
+		signal.signal(getattr(signal, _name), _handler)
 
 # ssh -G (how mssh validates names) without the developer's ssh config, whose aliases would decide
 # which test names are valid and whose Match exec lines would run commands. Every other ssh, the live

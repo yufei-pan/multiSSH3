@@ -5,8 +5,9 @@
 # whatever MSSH_MATRIX_TESTS says: that the glue stays silent and registers nothing there.
 # The images run at once (the tests mostly wait on shells, not the CPU), each in a container capped at 8 GB, and each with
 # pytest-xdist workers: three a processor (a test keeps one busy about 0.3 of its time, see pytest.ini), divided by the images started,
-# at least 1 and at most 12, as many as CI runs (MSSH_MATRIX_JOBS sets it; 1 runs the tests one after the other). Where the image's
-# xdist has worksteal (3.2 or later) they are handed out by it, as in CI. Each one's output is shown when all are done.
+# at least 1 (so 12 on CI's 4 processors) and at most 24: with 24 the modern image took a third less time than with 12 and a quarter of
+# its 8 GB (MSSH_MATRIX_JOBS sets it; 1 runs the tests one after the other). Where the image's xdist has worksteal (3.2 or later) they
+# are handed out by it, as in CI. Each one's output is shown when all are done.
 # A test that fails in the parallel run is run again alone (pytest --lf). The first run's FAILED lines stay in the log. A rerun
 # that passes is NOT evidence that the test is fine: a race that fails under load can pass alone. So the exit status tells: 0
 # when every image passed the first time, 1 when something fails on the rerun too, 3 when all passed but some test needed the
@@ -21,7 +22,7 @@ images=("$@")
 [ ${#images[@]} -gt 0 ] || images=(modern current legacy el9 el10 centos7 bash3.2 bash5.0 bash5.1 bash5.3)
 jobs=${MSSH_MATRIX_JOBS:-$(( 3 * $(nproc) / ${#images[@]} ))}
 (( jobs >= 1 )) || jobs=1
-[ -n "${MSSH_MATRIX_JOBS:-}" ] || (( jobs <= 12 )) || jobs=12
+[ -n "${MSSH_MATRIX_JOBS:-}" ] || (( jobs <= 24 )) || jobs=24
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 required=()
