@@ -44,13 +44,18 @@ def glue_file(home, shell, name=None, command=ENGINE, real_limits=False):
 
 def slow_engine(home, delay, deaf=False, only=None):
 	'''
-	The engine, delay seconds slow to start (an NFS home, a loaded machine); deaf: Ctrl-C does not stop
-	it either, as when it waits on a hung file system; only: slow for that command alone (pick), not
-	for the queries typing makes.
+	The engine, delay seconds slow to start (an NFS home, a loaded machine); delay None: it starts once the test writes home/go (after
+	ENGINE_LIMIT seconds at the latest), and home/started says it waits: a shell that waits for it fails the test's next wait, however
+	loaded the machine. deaf: Ctrl-C does not stop it either, as when it waits on a hung file system; only: slow for that command
+	alone (pick), not for the queries typing makes.
 	'''
 	import shlex
 	path = home / 'slow-engine'
-	slow = '{}sleep {}\n'.format("trap '' INT\n" if deaf else '', delay)
+	wait = 'sleep {}\n'.format(delay)
+	if delay is None:
+		wait = ': > {}\nleft={:.0f}\nwhile [ ! -e {} ] && [ $((left -= 1)) -gt 0 ]; do sleep 0.05; done\n'.format(
+			shlex.quote(str(home / 'started')), ENGINE_LIMIT / 0.05, shlex.quote(str(home / 'go')))
+	slow = '{}{}'.format("trap '' INT\n" if deaf else '', wait)
 	if only:
 		slow = 'if [ "$1" = {} ]; then\n{}fi\n'.format(only, slow)
 	path.write_text('#!/bin/sh\n{}exec {} "$@"\n'.format(slow, ' '.join(shlex.quote(part) for part in ENGINE)))
@@ -309,17 +314,16 @@ def test_bash_ctrl_r_goes_on_without_an_engine_slow_to_start(home):
 	# past MSSH_COMPLETE_START_TIMEOUT Ctrl-R does what it did before, with the keys typed meanwhile;
 	# the engine, ready later, leaves the terminal alone
 	env, home = home
-	delay = 1.5
-	session = bash_session(home, dict(env, MSSH_COMPLETE_START_TIMEOUT='0.3'), glue_file(home, 'bash', command=slow_engine(home, delay)))
+	session = bash_session(home, dict(env, MSSH_COMPLETE_START_TIMEOUT='0.3'), glue_file(home, 'bash', command=slow_engine(home, None)))
 	try:
 		session.send('mssh gpu[01-16] ')
 		time.sleep(0.3)
-		started = time.monotonic()
 		session.send('\x12aa')
 		screen_when(session, lambda rows: reverse_search_found(session, 'echo aa2'))
 		assert reverse_search_found(session, 'echo aa2'), screen(session)
-		# the engine is ready by now
-		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
+		# the shell went on: the engine may get ready now
+		(home / 'go').write_text('')
+		session.read_for(1.0)
 		session.send('\r')
 		assert re.search(r'[\r\n]aa2\r\n', session.read_until(b'aa2\r\n'))
 		assert 'type to filter' not in session.output.decode('utf-8', 'replace')
@@ -479,9 +483,10 @@ def test_bash_ctrl_r_keeps_the_last_argument(home):
 		session.close()
 
 
-@pytest.mark.parametrize('asks, keys', [('pick', 'mssh x \x12'), ('edit', 'mssh ')], ids=['ctrl-r', 'editor'])
+@pytest.mark.parametrize('asks, keys', [('pick', '/x/mssh x \x12'), ('edit', 'mssh ')], ids=['ctrl-r', 'editor'])
 def test_bash_the_picker_and_the_editor_get_the_newest_line_of_the_shell_s_history(home, asks, keys):
-	# their fc runs in a subshell, where it took the newest line for the command running it and left that out
+	# their fc runs in <( ), where it took the newest line for the command running it and left that out. (A path to mssh for the
+	# picker: its space stays a space, where the space after a bare name opens the editor)
 	env, home = home
 	if asks == 'edit' and bash_version(env) < 44:
 		pytest.skip('the mssh line editor needs bash 4.4 or later')
@@ -894,15 +899,13 @@ def test_editor_goes_on_without_an_engine_slow_to_start(home):
 	# past MSSH_COMPLETE_START_TIMEOUT the space is a space and readline reads the keys typed meanwhile;
 	# the editor, ready later, leaves the terminal alone
 	env, home = home
-	delay = 2.0
-	session = editor_session(env, home, command=slow_engine(home, delay), MSSH_COMPLETE_START_TIMEOUT='0.3')
+	session = editor_session(env, home, command=slow_engine(home, None, only='edit'), MSSH_COMPLETE_START_TIMEOUT='0.3')
 	try:
-		started = time.monotonic()
 		session.send('mssh host1 uptime\r')
 		assert '@@RAN[host1 uptime]@@' in session.read_until(b'@@RAN[host1 uptime]@@')
-		assert time.monotonic() - started < delay - 0.5
-		# the editor is ready by now
-		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
+		# the shell went on: the editor may get ready now
+		(home / 'go').write_text('')
+		session.read_for(1.0)
 		session.send('echo "[ok]"\r')
 		assert '[ok]\r\n' in session.read_until(b'[ok]\r\n')
 	finally:
@@ -1071,10 +1074,10 @@ def test_editor_ctrl_c_while_it_starts_drops_the_line_as_bash_does(home):
 		session.send('\x03')
 		session.read_until(b'^C')
 		session.read_until(b'@@READY@@')
+		# the editor is ready by now: a stopped one that still drew would show on the screen
+		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
 		rows = [row for row in screen(session) if row]
 		assert rows == ['@@READY@@ mssh ^C', '@@READY@@'], rows
-		# the editor is ready by now
-		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
 		assert printed(session, 'echo x') == 'echo x'
 	finally:
 		session.close()
@@ -1287,9 +1290,10 @@ def test_blesh_question_gives_the_engine_the_request(tmp_path):
 
 
 def test_blesh_question_holds_the_newest_line_of_the_shell_s_history(tmp_path):
-	# the question runs in subshells, where fc takes the newest line for the command running it and left it out: a password line just
-	# run was not held back, and ble.sh's history drew it. Here bash's own fc, and lines added as ble.sh adds them (history -s)
-	setup = 'unset -f fc\nset -o history\nhistory -s "echo older"\nhistory -s "{}"'.format(PASSWORD_LINE)
+	# the question runs in $( ) and <( ), where fc takes the newest line for the command running it and left it out: a password line
+	# just run was not held back, and ble.sh's history drew it. Here bash's own fc, and lines added as ble.sh adds them (history -s),
+	# asked on the line that adds them, so the password line is the newest entry (the first history -s takes that line's place)
+	setup = 'unset -f fc\nHISTFILE=\nset -o history\nhistory -s "echo older"; history -s "{}"; _mssh_complete_ble_query ghost=1 "mssh gp" ""; exit'.format(PASSWORD_LINE)
 	ble_query(tmp_path, r"cat > RUN/asked; printf 'MSSHC1\nE\n'", setup)
 	tail = (tmp_path / 'asked').read_bytes().decode().split('\0')[7]
 	assert [line.strip() for line in tail.split('\n') if line] == ['echo older', PASSWORD_LINE]
@@ -1661,16 +1665,15 @@ def test_blesh_ctrl_r_opens_the_picker_and_keeps_isearch_elsewhere(home, pre):
 def test_blesh_ctrl_r_goes_on_without_an_engine_slow_to_start(home):
 	# ble.sh reads Ctrl-C as a key: without the deadline nothing ended the wait
 	env, home = home
-	delay = 8.0
-	session = blesh_session(home, dict(env, MSSH_COMPLETE_START_TIMEOUT='0.3'), glue_file(home, 'bash', command=slow_engine(home, delay)))
+	session = blesh_session(home, dict(env, MSSH_COMPLETE_START_TIMEOUT='0.3'), glue_file(home, 'bash', command=slow_engine(home, None, only='pick')))
 	try:
 		session.send('mssh gpu[01-16] ')
 		time.sleep(0.5)
-		started = time.monotonic()
 		session.send('\x12aa')
 		assert 'echo aa2' in read_until_shown(session, 'echo aa2')
-		# the engine is ready by now
-		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
+		# the shell went on: the engine may get ready now
+		(home / 'go').write_text('')
+		session.read_for(1.0)
 		session.send('\x07\x15')
 		assert printed(session, 'echo x') == 'echo x'
 		assert 'type to filter' not in session.output.decode('utf-8', 'replace')
@@ -2421,17 +2424,20 @@ def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, hundredth
 	glue = tmp_path / 'glue.zsh'
 	glue.write_text(mc.render_glue('zsh', ENGINE))
 	script = GREY_WAIT.format(glue=shlex.quote(str(glue)), hundredths=int(WAIT * 100), mode=mode)
-	# to files, not pipes: the query still running when zsh ends would hold a pipe open, and this run would wait for it
-	with (tmp_path / 'out').open('wb') as out, (tmp_path / 'err').open('wb') as err:
-		subprocess.run([zsh, '-f', '-c', script], env=dict(os.environ, HOME=str(tmp_path)), stdout=out, stderr=err, timeout=ENGINE_LIMIT)
-	said = (tmp_path / 'out').read_text(), (tmp_path / 'err').read_text()
-	found = re.search(r'@@WAITED\[([0-9.]+)\]@@ASKED\[([0-9 ]*)\]@@GOT\[(.*)\]@@', said[0])
-	assert found, said
+	# (on a loaded machine the limit can pass before zselect is asked at all: run again then, three times at most)
+	for _ in range(3):
+		# to files, not pipes: the query still running when zsh ends would hold a pipe open, and this run would wait for it
+		with (tmp_path / 'out').open('wb') as out, (tmp_path / 'err').open('wb') as err:
+			subprocess.run([zsh, '-f', '-c', script], env=dict(os.environ, HOME=str(tmp_path)), stdout=out, stderr=err, timeout=ENGINE_LIMIT)
+		said = (tmp_path / 'out').read_text(), (tmp_path / 'err').read_text()
+		found = re.search(r'@@WAITED\[([0-9.]+)\]@@ASKED\[([0-9 ]*)\]@@GOT\[(.*)\]@@', said[0])
+		assert found, said
+		if found.group(2):
+			break
 	# no less than the limit (the glue rounds the time left up before zselect, and the two clock reads bracket the wait, which they can
-	# only lengthen; the shortest measured was 80.4 and 50.3 ms), and no more. (On a loaded machine the limit can pass before zselect
-	# is asked at all)
+	# only lengthen; the shortest measured was 80.4 and 50.3 ms), and no more: it waits in zselect, and asks it for no more
 	assert limit <= float(found.group(1)) < WAIT, found.groups()
-	assert all(int(asked) <= hundredths for asked in found.group(2).split()), found.groups()
+	assert found.group(2) and all(int(asked) <= hundredths for asked in found.group(2).split()), found.groups()
 	assert found.group(3) == ''
 
 
@@ -2749,7 +2755,8 @@ def test_fish_space_waits_for_a_slow_engine_only_until_the_time_limit(home, tmp_
 		pytest.skip('fish 3 keeps its space key: no check at a space')
 	env, home = home
 	slow = home / 'slow-engine'
-	slow.write_text('#!/bin/sh\nsleep 5\n')
+	# (an engine waited for past the limit would sleep on past every wait here; exec: the limit's signal reaches the sleep)
+	slow.write_text('#!/bin/sh\nexec sleep 600\n')
 	slow.chmod(0o755)
 	env = dict(env, MSSH_COMPLETE_TIMEOUT='0.3')
 	if timeout == 'no timeout':
@@ -2757,9 +2764,7 @@ def test_fish_space_waits_for_a_slow_engine_only_until_the_time_limit(home, tmp_
 	session = fish_session(home, env, mc.render_glue('fish-keys', [str(slow)]))
 	try:
 		start = len(session.output)
-		started = time.monotonic()
 		assert printed(session, 'mssh h ', wait=0) == 'mssh h '
-		assert time.monotonic() - started < 3
 		# and fish printed nothing of its own: no error, no report of the engine stopped in the background
 		shown = plain(session.output[start:].decode('utf-8', 'replace')).lower()
 		assert [message for message in ('job', 'signal', 'error', 'command', 'fish:') if message in shown] == []
@@ -2834,25 +2839,23 @@ def test_ctrl_r_goes_on_without_an_engine_slow_to_start(home, shell):
 	# zsh and fish froze until it started. Past MSSH_COMPLETE_START_TIMEOUT Ctrl-R does what it did
 	# before (zsh's incremental search, with the keys typed meanwhile); the picker never draws
 	env, home = home
-	delay = 1.5
-	session = slow_start_session(shell, env, home, delay, MSSH_COMPLETE_START_TIMEOUT='0.3')
+	session = slow_start_session(shell, env, home, None, MSSH_COMPLETE_START_TIMEOUT='0.3')
 	try:
 		session.send('mssh gpu[01-16] ')
 		time.sleep(0.5)
-		# (under heavy load fish's space check after typing can still be running, and Ctrl-R waits for it;
-		# start the clock once the shell is idle, so the test times the engine's start, not that check)
+		# (under heavy load fish's space check after typing can still be running, and Ctrl-R waits for it)
 		# (not asserted: on fish 3.7.0, with the engine slowed or deaf here, the shell does not read as idle within the wait,
 		# 6.69's code too, so the wait only gives the space check its time, as before 6.71)
 		session.wait_idle(10)
-		started = time.monotonic()
 		if shell == 'zsh':
 			session.send('\x12aa\r')
 			assert re.search(r'[\r\n]aa2\r\n', session.read_until(b'aa2\r\n'))
 		else:
 			session.send('\x12')
 			assert printed(session, '') == 'FISHPREV'
-		# the engine would be ready by now
-		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
+		# the shell went on: the engine may get ready now
+		(home / 'go').write_text('')
+		session.read_for(1.0)
 		assert 'type to filter' not in session.output.decode('utf-8', 'replace')
 	finally:
 		session.close()
@@ -2862,8 +2865,7 @@ def test_ctrl_r_goes_on_without_an_engine_slow_to_start(home, shell):
 def test_ctrl_c_while_the_picker_starts_keeps_the_line(home, shell):
 	# even when Ctrl-C does not stop the engine (a hung file system): it never draws
 	env, home = home
-	delay = 1.5
-	session = slow_start_session(shell, env, home, delay, deaf=True)
+	session = slow_start_session(shell, env, home, None, deaf=True)
 	try:
 		session.send('mssh gpu[01-16] ')
 		time.sleep(0.5)
@@ -2871,12 +2873,17 @@ def test_ctrl_c_while_the_picker_starts_keeps_the_line(home, shell):
 		# the line, and took the typed rest with it)
 		# (not asserted, as above: on fish 3.7.0 the shell does not read as idle within the wait)
 		session.wait_idle(10)
-		started = time.monotonic()
 		session.send('\x12')
-		time.sleep(0.3)
+		# (the Ctrl-C comes once the engine is starting: before that it would only end the command writing the request)
+		end = time.monotonic() + WAIT
+		while not (home / 'started').exists() and time.monotonic() < end:
+			session.read_for(0.05)
+		assert (home / 'started').exists()
+		session.read_for(0.3)
 		session.send('\x03')
 		assert printed(session, '', wait=0.3) == 'mssh gpu[01-16] '
-		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
+		(home / 'go').write_text('')
+		session.read_for(1.0)
 		assert printed(session, 'x') == 'mssh gpu[01-16] x'
 		assert 'type to filter' not in session.output.decode('utf-8', 'replace')
 	finally:

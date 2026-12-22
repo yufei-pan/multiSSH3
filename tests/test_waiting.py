@@ -70,7 +70,7 @@ def test_a_command_that_closes_its_output_and_runs_on_is_still_waited_for(fake_h
 	multiSSH3.run_command(host, threading.Semaphore(1), 0, None)
 
 	assert host.returncode == 0
-	assert time.monotonic() - started >= 0.5 and max(waits) <= multiSSH3._MONITOR_WAKE
+	assert time.monotonic() - started >= 0.5 and max(waits, default=0) <= multiSSH3._MONITOR_WAKE
 
 
 def test_a_silent_command_still_times_out(fake_host, monkeypatch):

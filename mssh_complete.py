@@ -7997,9 +7997,10 @@ _mssh_complete_is_mssh() {
 
 _mssh_complete_request() {
 	# print a request with flags $1 for the line $2 (before the cursor) $3 (after it), then the history tail, or with $4 that one
-	# line in its place: the line ble.sh is about to draw, asked about (since 6.77). Every caller runs it in a subshell that turns
-	# history off first (set +o history, as the editor's fc does): with it on, fc in a subshell takes the newest line for the
-	# command running it and leaves it out, so a password line just run would be missing and ble.sh would draw it
+	# line in its place: the line ble.sh is about to draw, asked about (since 6.77). Every caller runs it in <( ) and turns history
+	# off there first (set +o history, as the editor's fc does): with it on, fc in $( ) or <( ) takes the newest line for the
+	# command running it and leaves it out (TAB's fc, in a pipeline's group, does not), so a password line just run would be missing
+	# and ble.sh would draw it
 	local _mssh_complete_locale
 	_mssh_complete_read_locale
 	printf '%s\0' MSSHC1 bash "$BASH_VERSION" "$1 term=${TERM-} $_mssh_complete_locale" "$2" "$3" ''
