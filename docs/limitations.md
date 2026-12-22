@@ -2122,21 +2122,23 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
 - Approved: chief's decision, 2026-11-30 (C301).
 
-### zsh: compset -q writes outside its memory for a double-quoted word holding a backslash inside a quote of its own
+### zsh: compset -q writes outside its memory for a double-quoted word holding a backslash inside a quote of its own, and for a `$'...'` word holding one
 - Kind: known limitation
 - What the operator sees: in zsh 5.0.2 to 5.9, zsh's own `compset -q` writes outside its memory for a double-quoted word that holds a
   backslash inside a quote of its own, with or without mssh, and zsh 5.9 can end (`malloc(): invalid size`). 6.46 ran it on every quoted
   command, so it met the fault for every such command (`mssh h "grep 'a\\.b' zz<TAB>`). Since 6.47 the glue splits the command itself, and
   offers nothing where `compset -q` would still meet it: the cursor inside such a quote (`mssh h "grep 'a\\.b<TAB>`), and a word that the
   command's own completion splits after the remote shell's `\'` or `\"` and a backslash (`mssh h "make CFLAGS=-DFMT=\\\"%s\\\\n\\\"<TAB>`).
-  A backslash outside such a quote does not stop it (6.48: `"cat 'a' b\\c 'zz` completes).
+  A backslash outside such a quote does not stop it (6.48: `"cat 'a' b\\c 'zz` completes). A `$'...'` word has the same fault with any
+  backslash, so from 6.79 none of the command's own names are offered in a `$'...'` command that holds one (`mssh h $'cat a\nb; cat zz<TAB>`).
 - Why: zsh's own fault: stock zsh does it with no mssh (`_zzq() { compset -q; _files }; compdef _zzq zzq`, then `zzq "cat 'a\\b' zz<TAB>`),
   which under glibc's malloc checker (`MALLOC_CHECK_=3`, with `LD_PRELOAD=libc_malloc_debug.so.0` from glibc 2.34 on) prints
   `free(): invalid pointer` and ends. Whether the shell ends without the checker depends on what lies next to the block, so any change to
   the glue could turn it on or off. The report to the zsh maintainers is drafted (docs/progress/zsh-compset-q-report.md), not posted.
 - Revisit when: zsh fixes it: the glue's test (`_mssh_complete_qfault`) goes for the zsh versions with the fix.
 - Noted: 2026-11-17, as a deferral; the report is the user's to send.
-- Approved: 2026-11-25, chief's decision C247 (not the user's words).
+- Approved: 2026-11-25, chief's decision C247 (not the user's words). The `$'...'` word: 2026-12-22, chief's decision C1045 (not the
+  user's words).
 
 ### zsh: no names for two words whose quoting the glue cannot read back the same at every level
 - Kind: known limitation
@@ -2216,6 +2218,19 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: an operator reports it, or zsh repeats a terminal write that a signal cut.
 - Noted: 2026-11-30; the wait measured by 6.52's design, 2026-12-01.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
+
+### zsh and fish: for a remote command, a path typed in short is not written out
+- Kind: known limitation
+- What the operator sees: from 6.79, in zsh and fish, TAB in a remote command completes only inside the directories as typed.
+  With `sub/zzfile` here, `mssh h cat s/zz<TAB>` stays as typed, where plain `cat` (and 6.78) writes `sub/zzfile`; so does a
+  directory typed in another case (`Sub/` for `sub/`; in zsh under a matcher that ignores case). In zsh also `~/D/pr` for `~/Documents/project`, and a name
+  with a `/` that is no file (`git checkout fe/a` for `feature/a`). The part at the cursor still completes, so TAB at each
+  directory writes the path out (`su<TAB>zz<TAB>`). mssh's own file options (`-f s/zz`) complete as before.
+- Why: the directory is the remote host's. zsh and fish took it for the start of a name on this machine and wrote that name over
+  it: `mssh h rm sub/zz` became `rm subx/zzother`, and zsh made `/etc/cron.d/` into `/etc/cron.daily/`. Only the remote host
+  could tell a short path from a directory that is not here.
+- Revisit when: an operator whose hosts share this machine's directories (a shared home) misses it.
+- Approved: chief's decision C1044, 2026-12-22 (not the user's words).
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
