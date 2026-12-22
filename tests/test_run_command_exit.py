@@ -8,6 +8,7 @@ import time
 import pytest
 
 import multiSSH3
+from complete_shell_harness import gone, WAIT
 from conftest import signal_pid
 
 
@@ -26,7 +27,7 @@ class FakeProc:
 
 
 class PausingPipe:
-	"""A command pipe whose reader stops for a while: after its first output, or before its first read."""
+	"""A command pipe whose reader stops for a while (pause()): after its first output, or before its first read."""
 	def __init__(self, pipe, pause, before_first_read=False):
 		self.pipe = pipe
 		self.pause = pause
@@ -36,12 +37,12 @@ class PausingPipe:
 	def read1(self, size):
 		if self.before_first_read and not self.paused:
 			self.paused = True
-			time.sleep(self.pause)
+			self.pause()
 		data = self.pipe.read1(size)
 		if data and not self.paused:
 			# holds output the pipe no longer has, as a reader busy with a big chunk under load does
 			self.paused = True
-			time.sleep(self.pause)
+			self.pause()
 		return data
 
 
@@ -71,9 +72,8 @@ def run_in_shell(fake_host, command):
 	if "sh" not in multiSSH3._binPaths:
 		pytest.skip("needs sh")
 	host = fake_host("localhost", command, shell=True)
-	started = time.monotonic()
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=0)
-	return host, time.monotonic() - started
+	return host
 
 
 def kill_pid_in(path):
@@ -83,7 +83,7 @@ def kill_pid_in(path):
 		pass
 
 
-def wait_for(predicate, seconds=5):
+def wait_for(predicate, seconds=WAIT):
 	deadline = time.monotonic() + seconds
 	while not predicate() and time.monotonic() < deadline:
 		time.sleep(0.02)
@@ -91,9 +91,9 @@ def wait_for(predicate, seconds=5):
 
 
 def test_output_is_complete_when_a_reader_lags_behind_the_exit(fake_host, monkeypatch):
-	ended = watch_readers(monkeypatch, stdout_pause=1.5)
+	ended = watch_readers(monkeypatch, stdout_pause=lambda: time.sleep(1.5))
 
-	host, _elapsed = run_in_shell(fake_host, "printf 'one\\n'; sleep 0.3; printf 'two\\n'")
+	host = run_in_shell(fake_host, "printf 'one\\n'; sleep 0.3; printf 'two\\n'")
 
 	assert host.stdout == ["one", "two"]  # all of it, in order, when run_command returns
 	assert ended["stdout"].is_set()  # nothing is appended later
@@ -116,20 +116,20 @@ def test_the_stderr_filter_keeps_the_list_the_reader_appends_to(fake_host, monke
 def test_a_background_process_holding_the_pipes_does_not_hold_up_the_command(fake_host, monkeypatch, tmp_path):
 	ended = watch_readers(monkeypatch)
 	pid, go, wrote = tmp_path / "pid", tmp_path / "go", tmp_path / "wrote"
-	# the background job keeps stdout and stderr open, and writes only when the test says so
+	# the background job keeps stdout and stderr open, and writes only when the test says so (or after WAIT seconds or more)
 	command = ("echo done; printf 'no newline'; "
-		"(while [ ! -e {go} ]; do sleep 0.05; done; echo late; touch {wrote}; exec sleep 30) & "
-		"echo $! > {pid}").format(go=go, wrote=wrote, pid=pid)
+		"(left={left:.0f}; while [ ! -e {go} ] && [ $((left -= 1)) -gt 0 ]; do sleep 0.05; done; echo late; touch {wrote}; exec sleep 30) & "
+		"echo $! > {pid}").format(go=go, wrote=wrote, pid=pid, left=WAIT / 0.05)
 	try:
-		host, elapsed = run_in_shell(fake_host, command)
+		host = run_in_shell(fake_host, command)
 
-		assert elapsed < 5
+		assert not wrote.exists()  # the job still waits for go: mssh did not wait for its end
 		assert host.returncode == 0
 		assert host.stdout == ["done", "no newline"]  # the unfinished last line is kept too
 
 		go.touch()
 		assert wait_for(wrote.exists)
-		assert ended["stdout"].wait(5)  # the reader ends once the pipe has input again
+		assert ended["stdout"].wait(WAIT)  # the reader ends once the pipe has input again
 
 		assert host.stdout == ["done", "no newline"]  # what the background job wrote later is not recorded
 		assert host.output[-1] == "Command finished with return code 0"
@@ -143,38 +143,49 @@ def test_a_background_process_writing_without_end_does_not_hold_up_the_command(f
 	monkeypatch.setattr(multiSSH3, "_READER_MAX_BYTES_AFTER_EXIT", 256 * 1024)  # quicker than the real limit
 	pid = tmp_path / "pid"
 	try:
-		host, elapsed = run_in_shell(fake_host, "echo done; yes 'background line' & echo $! > {}".format(pid))
+		# (12.5 million lines stand for one without end: a reader that never stops takes them all, and does not fill the memory)
+		host = run_in_shell(fake_host, "echo done; yes 'background line' | head -c 200000000 & echo $! > {}".format(pid))
 
-		assert elapsed < 10
 		assert host.returncode == 0
 		assert host.stdout[0] == "done"
 		assert ended["stdout"].is_set()  # stopped taking in what the background job writes
 		lines = len(host.stdout)
+		assert lines < 12000000
 		time.sleep(0.3)
 		assert len(host.stdout) == lines
 	finally:
 		kill_pid_in(pid)
 
 
-def test_a_timed_out_command_that_ignores_the_signals_still_ends_with_124(fake_host):
+def test_a_timed_out_command_that_ignores_the_signals_still_ends_with_124(fake_host, tmp_path):
 	if "sh" not in multiSSH3._binPaths:
 		pytest.skip("needs sh")
-	host = fake_host("localhost", "trap '' INT TERM; echo hi; sleep 8", shell=True)
-	started = time.monotonic()
+	pid = tmp_path / "pid"
+	host = fake_host("localhost", "trap '' INT TERM; echo hi; echo $$ > {}; exec sleep {:g}".format(pid, WAIT), shell=True)
+	try:
+		multiSSH3.run_command(host, threading.Semaphore(1), timeout=3)  # it keeps its pipes open after the timeout
 
-	multiSSH3.run_command(host, threading.Semaphore(1), timeout=1)  # it keeps its pipes open after the timeout
-
-	assert time.monotonic() - started < 6  # not held up until the command ends
-	assert host.returncode == 124
-	assert host.stdout == ["hi"]
-	assert "Timeout!" in host.stderr
+		assert not gone(int(pid.read_text()))  # it still runs: mssh was not held up until the command ends
+		assert host.returncode == 124
+		assert host.stdout == ["hi"]
+		assert "Timeout!" in host.stderr
+	finally:
+		kill_pid_in(pid)
 
 
 def test_ctrl_c_does_not_wait_for_a_stuck_reader(fake_host, monkeypatch):
-	watch_readers(monkeypatch, stdout_pause=3, before_first_read=True)
-	monkeypatch.setattr(multiSSH3, "_emo", True)
+	go_on = threading.Event()
 
-	host, elapsed = run_in_shell(fake_host, "sleep 5")
+	def stuck():
+		# Ctrl C comes while the command runs: one before it would leave it unstarted, with no reader to wait for
+		multiSSH3._emo = True
+		go_on.wait(WAIT)
+	monkeypatch.setattr(multiSSH3, "_emo", False)
+	ended = watch_readers(monkeypatch, stdout_pause=stuck, before_first_read=True)
+	try:
+		host = run_in_shell(fake_host, "sleep 5")
 
-	assert elapsed < 2.5
-	assert host.returncode is not None
+		assert not ended["stdout"].is_set()  # the reader is still stuck: mssh did not wait for it
+		assert host.returncode is not None
+	finally:
+		go_on.set()

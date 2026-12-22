@@ -3,6 +3,7 @@ mssh's UserKnownHostsFile=/dev/null makes ssh print "Warning: Permanently added 
 connection. The output at the end leaves such notices out (ERROR_MESSAGES_TO_IGNORE); the curses
 display drew them, so while a command was quiet every host's line showed that warning.
 """
+import re
 import time
 
 import multiSSH3
@@ -68,17 +69,19 @@ def test_without_notices_a_window_shows_its_last_lines():
 	assert multiSSH3._tui_first_shown_line([], 3) == 0
 
 
-def test_a_huge_output_line_is_checked_quickly():
-	# a host's output line can be megabytes long, and made to be slow to search: on main the ignore list
-	# holds the unanchored "Connection to .* closed"
-	line = "Connection to " * 74898 + "x"
+def test_a_huge_output_line_is_checked_quickly(monkeypatch):
+	# a host's output line can be megabytes long, and made to be slow to search: an operator's own ignore list
+	# may hold the unanchored "Connection to .* closed", as the built-in one did up to 6.31
+	monkeypatch.setattr(multiSSH3, "__ERROR_MESSAGES_TO_IGNORE_REGEX", re.compile("Connection to .* closed"))
+	line = "Connection to " * 40000 + "x"
 
-	started = time.perf_counter()
+	# (CPU time, not the clock: searched, this line takes about 15 s, and told by its length less than a millisecond)
+	started = time.process_time()
 	assert not multiSSH3._tui_leaves_out(line)
 	assert multiSSH3._tui_first_shown_line([line, line], 1) == 1
-	elapsed = time.perf_counter() - started
+	elapsed = time.process_time() - started
 
-	assert elapsed < 0.01
+	assert elapsed < 2
 
 
 def test_a_long_line_is_output_not_a_notice():

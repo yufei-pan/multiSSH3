@@ -177,7 +177,7 @@ def _run_in_pty(argv, rows, columns, env, deadline=60):
 			process.send_signal(signal.SIGKILL)
 	finally:
 		os.close(master)
-	return output.decode('utf-8', 'replace'), process.wait(timeout=10)
+	return output.decode('utf-8', 'replace'), process.wait(timeout=deadline)
 
 
 def _scratch_home(tmp_path):

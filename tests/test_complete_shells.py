@@ -6,6 +6,7 @@ import pwd
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -17,7 +18,8 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import (ENGINE, GNU_TOOLS, LINUX_FILES, REPO, WITH_AND_WITHOUT_DEBUG_LOG, aged, bash_locale, bash_session, blesh_session, build_index,
-	debug_log_size, fish_complete, fish_session, hold_lock, make_home, require_shell, WAIT, with_debug_log, without_command, zsh_session, zsh_version)
+	debug_log_size, fish_complete, fish_session, gone, hold_lock, make_home, require_shell, WAIT, with_debug_log, without_command, zsh_session, zsh_version)
+from conftest import signal_pid
 
 HISTORY = [
 	'1790000000\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"',
@@ -6016,7 +6018,7 @@ def test_bash_glue_splitter_takes_an_empty_separator_for_a_tab(tmp_path):
 	# ${2-...} kept an empty separator, which every remainder holds: the loop never ended
 	script = '. "$1"; _mssh_complete_split $\'a b\\tc\' ""; printf "%s|" "${_mssh_complete_fields[@]}"'
 	output = subprocess.run([require_shell('bash'), '-c', script, 'probe', str(glue_file(tmp_path, 'bash'))],
-		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WAIT)
 	assert output.stdout.decode() == 'a b|c|', output
 
 
@@ -6691,10 +6693,10 @@ def _with_a_file_size_limit(limit, call, **arguments):
 	return json.loads(result.stdout.decode())
 
 def _in_a_child(call, **arguments):
-	'''What the call returns in a child process, or ['hung', []] when it did not end within 10 s.'''
+	'''What the call returns in a child process, or ['hung', []] when it did not end within WAIT seconds.'''
 	try:
 		result = subprocess.run([sys.executable, '-c', LIMITED_CALL, '-1', call, json.dumps(arguments)],
-			cwd=str(REPO), stdout=subprocess.PIPE, timeout=10)
+			cwd=str(REPO), stdout=subprocess.PIPE, timeout=WAIT)
 	except subprocess.TimeoutExpired:
 		return ['hung', []]
 	return json.loads(result.stdout.decode())
@@ -6827,10 +6829,23 @@ answer() {{
 {}
 '''
 
+def ran_on(jobs):
+	'''Whether the background jobs whose pids are in the file jobs still run: nobody waited for their end. They are ended here.'''
+	pids = [int(pid) for pid in jobs.read_text().split()]
+	running = [not gone(pid) for pid in pids]
+	for pid in pids:
+		try:
+			signal_pid(pid, signal.SIGKILL)
+		except OSError:
+			pass
+	return bool(pids) and all(running)
+
+
 @pytest.mark.parametrize('answer', ['zdotdir', 'chatty zshenv', 'holds stdout', 'none', 'fails'])
 def test_zsh_install_asks_zsh_for_zdotdir(tmp_path, answer):
 	# ZDOTDIR set in ~/.zshenv without export is not in mssh's environment: zsh itself knows it
 	env, home = make_home(tmp_path)
+	jobs = home / 'jobs'
 	zdotdir = home / '.config' / 'zsh'
 	zdotdir.mkdir(parents=True)
 	(home / 'bin').mkdir()
@@ -6839,14 +6854,14 @@ def test_zsh_install_asks_zsh_for_zdotdir(tmp_path, answer):
 		'zdotdir': 'answer {}'.format(zdotdir),
 		'chatty zshenv': 'echo "mssh-zdotdir:/wrong"; echo hello from zshenv; answer {}'.format(zdotdir),
 		# a zshenv that starts a background job without redirecting it: reading zsh's output waited for the job
-		'holds stdout': '(sleep 8) & answer {}'.format(zdotdir),
+		'holds stdout': 'sleep {:g} & echo $! >> {}; answer {}'.format(WAIT, jobs, zdotdir),
 		'none': 'answer ""',
 		'fails': 'exit 1'}[answer]))
 	fake.chmod(0o755)
 	env = dict(env, PATH=str(home / 'bin') + os.pathsep + env['PATH'])
-	started = time.monotonic()
 	code, messages = mc.install('zsh', home=str(home), environ=env, command=ENGINE)
-	assert code == 0 and time.monotonic() - started < 4
+	assert answer != 'holds stdout' or ran_on(jobs)
+	assert code == 0
 	rc = home / '.zshrc' if answer in ('none', 'fails') else zdotdir / '.zshrc'
 	assert mc.RC_BEGIN_CREATED in rc.read_text()
 	# when zsh does not answer, the operator is told which file was used
@@ -6854,6 +6869,9 @@ def test_zsh_install_asks_zsh_for_zdotdir(tmp_path, answer):
 	assert [message for message in messages if message.startswith('note: zsh')] == ([note] if answer == 'fails' else [])
 	assert mc.uninstall('zsh', home=str(home), environ=env)[0] == 0
 	assert not rc.exists()
+	if jobs.exists():
+		# (uninstall asked zsh too)
+		ran_on(jobs)
 
 
 def test_zsh_install_says_when_there_is_no_zsh_to_ask(tmp_path):
@@ -6863,7 +6881,7 @@ def test_zsh_install_says_when_there_is_no_zsh_to_ask(tmp_path):
 	assert code == 0 and 'note: zsh did not say whether ZDOTDIR is set (zsh is not on PATH): using {}'.format(home / '.zshrc') in messages
 
 
-@pytest.mark.parametrize('job', ['', '(sleep 8) &\n'])
+@pytest.mark.parametrize('job', ['', 'sleep {:g} &\necho $! >> $HOME/jobs\n'.format(WAIT)], ids=['alone', 'with a job'])
 def test_a_new_zsh_loads_the_glue_from_an_unexported_zdotdir(tmp_path, job):
 	path = require_shell('zsh')
 	env, home = make_home(tmp_path)
@@ -6873,10 +6891,11 @@ def test_a_new_zsh_loads_the_glue_from_an_unexported_zdotdir(tmp_path, job):
 	(home / '.zshenv').write_text('ZDOTDIR=$HOME/.config/zsh\n' + job)
 	(zdotdir / '.zshrc').write_text('autoload -Uz compinit && compinit -u -D\n')
 	assert 'ZDOTDIR' not in env
-	started = time.monotonic()
 	assert mc.install('zsh', home=str(home), environ=env, command=ENGINE)[0] == 0
-	assert time.monotonic() - started < 4
+	assert not job or ran_on(home / 'jobs')
 	assert not (home / '.zshrc').exists()
+	# (the shell below is read to the end of its output)
+	(home / '.zshenv').write_text('ZDOTDIR=$HOME/.config/zsh\n')
 	result = subprocess.run([path, '-i', '-c', 'print -r -- "loaded=${+functions[_mssh]}"'], env=env, cwd=str(home),
 		stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
 	assert 'loaded=1' in result.stdout.decode('utf-8', 'replace')

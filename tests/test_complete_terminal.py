@@ -12,7 +12,7 @@ import time
 import pytest
 
 import mssh_complete as mc
-from complete_shell_harness import read_terminal
+from complete_shell_harness import read_terminal, WAIT
 from vt_grid import Grid
 
 
@@ -131,7 +131,7 @@ class Pty(object):
 	def __iter__(self):
 		return iter((self.master, self.slave, self.path))
 
-	def read_until(self, marker, timeout=5.0):
+	def read_until(self, marker, timeout=WAIT):
 		'''Everything the pty has written so far, waiting up to timeout seconds for it to end with marker.'''
 		end = time.monotonic() + timeout
 		fd = self._screen.stdout.fileno()
@@ -161,20 +161,20 @@ def test_terminal_keeps_keys_typed_before_it_started(tty_pair):
 	master, slave, path = tty_pair
 	os.write(master, b'xy')
 	with mc.Terminal(path) as term:
-		assert [term.read_key(timeout=1)[0], term.read_key(timeout=1)[0]] == ['x', 'y']
+		assert [term.read_key(timeout=WAIT)[0], term.read_key(timeout=WAIT)[0]] == ['x', 'y']
 
 
 def test_terminal_reads_one_key_and_leaves_the_rest_to_the_shell(tty_pair):
 	master, slave, path = tty_pair
 	os.write(master, b'a\x1b[Ab\xc3\xa9\x1bf\x1b\x1b[Ccd')
 	with mc.Terminal(path) as term:
-		assert term.read_key(timeout=1) == ('a', b'a')
+		assert term.read_key(timeout=WAIT) == ('a', b'a')
 		assert term.has_input()
-		assert term.read_key(timeout=1) == ('up', b'\x1b[A')
-		assert term.read_key(timeout=1) == ('b', b'b')
-		assert term.read_key(timeout=1) == ('é', 'é'.encode('utf-8'))
-		assert term.read_key(timeout=1) == ('alt-f', b'\x1bf')
-		assert term.read_key(timeout=1) == ('alt-right', b'\x1b\x1b[C')
+		assert term.read_key(timeout=WAIT) == ('up', b'\x1b[A')
+		assert term.read_key(timeout=WAIT) == ('b', b'b')
+		assert term.read_key(timeout=WAIT) == ('é', 'é'.encode('utf-8'))
+		assert term.read_key(timeout=WAIT) == ('alt-f', b'\x1bf')
+		assert term.read_key(timeout=WAIT) == ('alt-right', b'\x1b\x1b[C')
 		# what nobody read is still in the terminal, for whoever reads next
 		assert os.read(term.fd, 10) == b'cd'
 		assert not term.has_input()
@@ -184,7 +184,7 @@ def test_terminal_tells_a_lone_esc_from_a_sequence(tty_pair):
 	master, slave, path = tty_pair
 	with mc.Terminal(path) as term:
 		os.write(master, b'\x1b')
-		assert term.read_key(timeout=1) == ('esc', b'\x1b')
+		assert term.read_key(timeout=WAIT) == ('esc', b'\x1b')
 		assert term.read_key(timeout=0.05) is None
 
 
@@ -200,8 +200,8 @@ def test_terminal_reads_a_csi_u_key_and_no_more(tty_pair, typed, expected):
 	master, slave, path = tty_pair
 	with mc.Terminal(path) as term:
 		os.write(master, typed + b'z')
-		assert term.read_key(timeout=1) == expected
-		assert term.read_key(timeout=1) == ('z', b'z')
+		assert term.read_key(timeout=WAIT) == expected
+		assert term.read_key(timeout=WAIT) == ('z', b'z')
 		assert term.read_key(timeout=0.05) is None
 
 
@@ -215,11 +215,11 @@ def test_terminal_reads_esc_pressed_twice_as_esc(tty_pair, typed):
 	master, slave, path = tty_pair
 	with mc.Terminal(path) as term:
 		os.write(master, typed)
-		assert term.read_key(timeout=1) == ('esc', typed)
+		assert term.read_key(timeout=WAIT) == ('esc', typed)
 		assert term.read_key(timeout=0.05) is None
 		# a key typed after the Esc presses is a key of its own
 		os.write(master, b'z')
-		assert term.read_key(timeout=1) == ('z', b'z')
+		assert term.read_key(timeout=WAIT) == ('z', b'z')
 
 
 @pytest.mark.parametrize('typed', [b'\x1b', b'\x1b\x1b', b'\x1b[27u', b'\x1b[27;1u', b'\x1b[27;1;27~', b'\x1b[103;5u', b'\x1b[99;5u'])
@@ -228,7 +228,7 @@ def test_the_picker_cancels_on_esc_ctrl_g_and_ctrl_c_however_they_are_sent(tty_p
 	fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
 	picker = mc.Picker([mc.PickItem('gpu01'), mc.PickItem('gpu02')], [], 'hosts')
 	# a picker that missed the key would wait for ever: Enter comes later and chooses
-	enter = threading.Timer(2, os.write, (master, b'\r'))
+	enter = threading.Timer(WAIT, os.write, (master, b'\r'))
 	try:
 		with mc.Terminal(path) as term:
 			os.write(master, typed)
@@ -244,11 +244,11 @@ def test_terminal_reads_a_paste_to_its_end_and_no_further(tty_pair):
 	master, slave, path = tty_pair
 	with mc.Terminal(path) as term:
 		os.write(master, b'\x1b[200~line one\r\n\tl\xc3\xa9ne \x1b[Atwo\n\x1b[201~XY')
-		assert term.read_key(timeout=1) == ('paste', b'\x1b[200~')
+		assert term.read_key(timeout=WAIT) == ('paste', b'\x1b[200~')
 		# all of the paste, line breaks and escape sequences in it included
 		assert term.read_paste() == 'line one\r\n\tléne \x1b[Atwo\n'
 		# keys typed after the paste stay in the terminal
-		assert term.read_key(timeout=1) == ('X', b'X')
+		assert term.read_key(timeout=WAIT) == ('X', b'X')
 		assert os.read(term.fd, 10) == b'Y'
 
 
@@ -260,9 +260,9 @@ def test_terminal_reads_a_paste_whose_end_comes_later(tty_pair):
 		timer = threading.Timer(0.1, os.write, (master, b'01~Z'))
 		timer.start()
 		try:
-			assert term.read_key(timeout=1)[0] == 'paste'
-			assert term.read_paste() == 'abc'
-			assert term.read_key(timeout=1) == ('Z', b'Z')
+			assert term.read_key(timeout=WAIT)[0] == 'paste'
+			assert term.read_paste(idle=WAIT) == 'abc'
+			assert term.read_key(timeout=WAIT) == ('Z', b'Z')
 		finally:
 			timer.join()
 
@@ -277,21 +277,23 @@ def test_terminal_reads_a_long_paste_whole_but_keeps_its_start(tty_pair):
 		writer = threading.Thread(target=os.write, args=(master, b'\x1b[200~' + b'x\r' * 1000 + b'\x1b[201~Z'), daemon=True)
 		writer.start()
 		try:
-			assert term.read_key(timeout=1)[0] == 'paste'
+			assert term.read_key(timeout=WAIT)[0] == 'paste'
 			assert term.read_paste(limit=10) == 'x\r' * 5
-			assert term.read_key(timeout=1) == ('Z', b'Z')
+			assert term.read_key(timeout=WAIT) == ('Z', b'Z')
 		finally:
 			writer.join(5)
 
 
-def test_terminal_ends_a_paste_that_never_says_so(tty_pair):
+def test_terminal_ends_a_paste_that_never_says_so(tty_pair, monkeypatch):
 	master, slave, path = tty_pair
 	with mc.Terminal(path) as term:
 		os.write(master, b'\x1b[200~abc')
-		assert term.read_key(timeout=1)[0] == 'paste'
-		start = time.monotonic()
+		assert term.read_key(timeout=WAIT)[0] == 'paste'
+		waits, byte = [], term._byte
+		monkeypatch.setattr(term, '_byte', lambda timeout: waits.append(timeout) or byte(timeout))
 		assert term.read_paste(idle=0.1) == 'abc'
-		assert time.monotonic() - start < 1
+		# each letter, and the end that does not come, waited for that long and once
+		assert waits == [0.1] * 4
 
 
 def test_terminal_waits_for_input_when_asked(tty_pair):
@@ -302,24 +304,35 @@ def test_terminal_waits_for_input_when_asked(tty_pair):
 		timer = threading.Timer(0.05, os.write, (master, b'a'))
 		timer.start()
 		try:
-			assert term.has_input(2)
+			assert term.has_input(WAIT)
 		finally:
 			timer.join()
 		assert term.has_input()
 
 
-def test_terminal_gives_up_after_its_idle_limit_without_a_key(tty_pair):
-	# the count starts at __enter__ and again at each key; a caller's shorter timeout still returns None
+def test_terminal_gives_up_after_its_idle_limit_without_a_key(tty_pair, monkeypatch):
+	# the count starts at __enter__ and again at each key; a caller's shorter timeout still returns None. On a clock that only the
+	# waits move, each by its time when no key came: what is counted is the wait asked for, however busy the machine
 	master, slave, path = tty_pair
-	with mc.Terminal(path, idle=1.0) as term:
-		assert term.read_key(timeout=0.3) is None
-		os.write(master, b'a')
-		assert term.read_key(timeout=1)[0] == 'a'
-		started = time.monotonic()
-		assert term.read_key(timeout=0.6) is None
-		with pytest.raises(mc.Idle):
-			term.read_key()
-		assert 0.9 <= time.monotonic() - started < 3
+	clock, really = [1000.0], select.select
+
+	def wait(reading, writing, other, timeout):
+		ready = really(reading, writing, other, 0)
+		clock[0] += 0 if ready[0] else timeout
+		return ready
+	with monkeypatch.context() as patch:
+		patch.setattr(mc.time, 'monotonic', lambda: clock[0])
+		patch.setattr(select, 'select', wait)
+		with mc.Terminal(path, idle=1.0) as term:
+			assert term.read_key(timeout=0.25) is None
+			os.write(master, b'a')
+			assert really([term.fd], [], [], WAIT)[0]
+			assert term.read_key(timeout=0.25)[0] == 'a'
+			assert clock[0] == 1000.25
+			assert term.read_key(timeout=0.5) is None
+			with pytest.raises(mc.Idle):
+				term.read_key()
+			assert clock[0] == 1001.25
 	with mc.Terminal(path) as term:
 		# no limit: as before
 		assert term.read_key(timeout=0.3) is None and term.idle is None
@@ -334,7 +347,7 @@ def test_terminal_reads_line_breaks_as_sent(tty_pair):
 	termios.tcsetattr(slave, termios.TCSANOW, mode)
 	with mc.Terminal(path) as term:
 		os.write(master, b'\r\n')
-		assert [term.read_key(timeout=1), term.read_key(timeout=1)] == [('enter', b'\r'), ('enter', b'\n')]
+		assert [term.read_key(timeout=WAIT), term.read_key(timeout=WAIT)] == [('enter', b'\r'), ('enter', b'\n')]
 	assert termios.tcgetattr(slave)[0] & termios.INLCR
 
 
@@ -368,8 +381,8 @@ def test_terminal_reports_a_resize_before_the_keys_waiting(tty_pair):
 	os.write(master, b'ab')
 	with mc.Terminal(path) as term:
 		os.kill(os.getpid(), signal.SIGWINCH)
-		assert term.read_key(timeout=1) == ('resize', b'')
-		assert [term.read_key(timeout=1), term.read_key(timeout=1)] == [('a', b'a'), ('b', b'b')]
+		assert term.read_key(timeout=WAIT) == ('resize', b'')
+		assert [term.read_key(timeout=WAIT), term.read_key(timeout=WAIT)] == [('a', b'a'), ('b', b'b')]
 		# one report for one resize
 		assert term.read_key(timeout=0.05) is None
 
@@ -382,10 +395,11 @@ def test_terminal_wakes_up_on_a_resize(tty_pair):
 		timer.start()
 		started = time.monotonic()
 		try:
-			assert term.read_key(timeout=5) == ('resize', b'')
+			assert term.read_key(timeout=WAIT) == ('resize', b'')
 		finally:
 			timer.cancel()
-		assert time.monotonic() - started < 2
+		# (one that only looked for a resize once its wait was over took all of it)
+		assert time.monotonic() - started < WAIT
 
 
 def test_terminal_puts_the_resize_handler_back(tty_pair):
@@ -395,7 +409,7 @@ def test_terminal_puts_the_resize_handler_back(tty_pair):
 	try:
 		with mc.Terminal(path) as term:
 			os.kill(os.getpid(), signal.SIGWINCH)
-			assert term.read_key(timeout=1) == ('resize', b'') and seen == []
+			assert term.read_key(timeout=WAIT) == ('resize', b'') and seen == []
 		os.kill(os.getpid(), signal.SIGWINCH)
 		assert seen == [signal.SIGWINCH]
 	finally:
@@ -406,9 +420,9 @@ def test_terminal_joins_a_character_cut_between_writes(tty_pair):
 	master, slave, path = tty_pair
 	with mc.Terminal(path) as term:
 		os.write(master, b'a\xc3')
-		assert term.read_key(timeout=1) == ('a', b'a')
+		assert term.read_key(timeout=WAIT) == ('a', b'a')
 		os.write(master, b'\xa9')
-		assert term.read_key(timeout=1) == ('é', 'é'.encode('utf-8'))
+		assert term.read_key(timeout=WAIT) == ('é', 'é'.encode('utf-8'))
 		assert term.read_key(timeout=0.05) is None
 
 

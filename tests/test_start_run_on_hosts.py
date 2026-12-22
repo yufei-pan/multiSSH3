@@ -9,6 +9,7 @@ import time
 import pytest
 
 import multiSSH3
+from complete_shell_harness import WAIT
 
 
 def _allow_threads(monkeypatch, allowed):
@@ -43,12 +44,19 @@ class Runs:
 			self.most = max(self.most, self.running)
 			self.order.append((host.name, threading.current_thread(), bool(self.gate and self.gate.is_set())))
 		if self.gate:
-			self.gate.wait(10)
+			self.gate.wait(WAIT)
 		else:
 			threading.Event().wait(0.002)  # long enough for the others to overlap (time.sleep may be faked)
 		with self.lock:
 			self.running -= 1
 		host.returncode = 0
+
+
+def _wait_until(happened):
+	'''Wait until happened() is true, WAIT seconds at most.'''
+	deadline = time.monotonic() + WAIT
+	while not happened() and time.monotonic() < deadline:
+		threading.Event().wait(0.01)
 
 
 def _hosts(fake_host, count):
@@ -60,7 +68,7 @@ def test_more_hosts_than_connections_share_that_many_threads(fake_host, monkeypa
 	hosts = _hosts(fake_host, 40)
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=4)
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 
 	assert len(threads) == 4
 	assert all(host.returncode == 0 for host in hosts)
@@ -74,7 +82,7 @@ def test_hosts_start_in_the_given_order(fake_host, monkeypatch):
 	hosts = _hosts(fake_host, 20)
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=1)
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 
 	assert [name for name, _, _ in runs.order] == [host.name for host in hosts]
 
@@ -84,7 +92,7 @@ def test_fewer_hosts_than_connections_start_a_thread_each(fake_host, monkeypatch
 	hosts = _hosts(fake_host, 3)
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=50)
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 
 	assert len(threads) == 3
 	assert all(host.returncode == 0 for host in hosts)
@@ -98,11 +106,9 @@ def test_ipmi_hosts_wait_out_their_lockouts_at_once(fake_host, monkeypatch):
 	hosts = [fake_host("bmc{}".format(number), "power status", ipmi=True) for number in range(6)]
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=2)
-	deadline = time.monotonic() + 5
-	while runs.running < 6 and time.monotonic() < deadline:
-		threading.Event().wait(0.01)
+	_wait_until(lambda: runs.running >= 6)
 	gate.set()
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 
 	assert len(threads) == 6
 	assert runs.most == 6
@@ -119,7 +125,7 @@ def test_the_call_returns_while_hosts_wait_for_a_thread(fake_host, monkeypatch):
 
 	assert all(host.returncode is None for host in hosts)
 	gate.set()
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 	assert all(host.returncode == 0 for host in hosts)
 	assert not any(thread.is_alive() for thread in threads)
 
@@ -130,7 +136,7 @@ def test_hosts_all_run_when_fewer_threads_can_start(fake_host, monkeypatch, caps
 	hosts = _hosts(fake_host, 20)
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=10)
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 
 	assert len(threads) == 3
 	assert all(host.returncode == 0 for host in hosts)
@@ -147,8 +153,10 @@ def test_out_of_threads_the_pool_shrinks_to_leave_room_for_the_commands(fake_hos
 	hosts = _hosts(fake_host, 30)
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=10)
+	# (each worker has its first host: one that took it only after the gate opened would count as one that went on)
+	_wait_until(lambda: runs.running >= 4)
 	gate.set()
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 
 	assert len(threads) == 4
 	assert all(host.returncode == 0 for host in hosts)
@@ -170,7 +178,7 @@ def test_a_thread_that_can_start_after_a_back_off_runs_the_hosts(fake_host, monk
 	hosts = _hosts(fake_host, 5)
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=4)
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 
 	assert sleeps[0] == 0.1
 	assert len(threads) == 1
@@ -223,7 +231,7 @@ def test_thread_start_delay_spaces_the_thread_starts(fake_host, monkeypatch):
 	hosts = _hosts(fake_host, 5)
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=2)
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 
 	assert sleeps == [0.25, 0.25]  # one per thread started, as it throttles starting threads
 
@@ -241,7 +249,7 @@ def test_a_worker_survives_a_host_that_exits_its_thread(fake_host, monkeypatch):
 	hosts = _hosts(fake_host, 3)
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=1)
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads, timeout=WAIT)
 
 	assert ran == ["h0", "h1", "h2"]
 	assert hosts[0].returncode == -1
@@ -252,15 +260,19 @@ def test_ctrl_c_stops_the_running_and_the_waiting_hosts(fake_host):
 	# the first Ctrl-C stops every command: the running ones, and the ones still waiting for a thread do not start
 	if "sh" not in multiSSH3._binPaths:
 		pytest.skip("needs sh")
-	hosts = [fake_host("localhost", "exec sleep 5", shell=True) for _ in range(6)]
-	started = time.monotonic()
+	hosts = [fake_host("localhost", "exec sleep {:g}".format(WAIT), shell=True) for _ in range(6)]
+	before = set(multiSSH3.__running_procs)
 
-	threads = multiSSH3.start_run_on_hosts(hosts, timeout=30, max_connections=2)
-	time.sleep(0.3)
+	def running():
+		return set(multiSSH3.__running_procs) - before
+
+	threads = multiSSH3.start_run_on_hosts(hosts, timeout=0, max_connections=2)
+	_wait_until(lambda: len(running()) >= 2)
+	commands = running()
 	multiSSH3._emo = True
-	multiSSH3.join_threads(threads, timeout=10)
+	multiSSH3.join_threads(threads)
 
-	assert time.monotonic() - started < 4
+	assert [command.wait() < 0 for command in commands] == [True, True]  # ended by a signal: they did not run out
 	assert all(host.returncode is not None for host in hosts)
 	stopped = [host for host in hosts if "Ctrl C detected, Emergency Stop!" in host.stderr]
 	not_started = [host for host in hosts if host.stderr == ["Not started: Ctrl C"]]

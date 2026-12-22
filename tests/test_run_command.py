@@ -5,6 +5,7 @@ import threading
 import pytest
 
 import multiSSH3
+from complete_shell_harness import WAIT
 
 
 class FakeProc:
@@ -198,7 +199,8 @@ def _pretend_terminal(monkeypatch, stdin_is_terminal=True):
 
 
 def _process(hosts, **overrides):
-	kwargs = dict(timeout=5, password=None, max_connections=2, hosts=hosts, return_unfinished=False, no_watch=True,
+	# (a real command that gets no end of input ends as its -t passes, with 124, however busy the machine)
+	kwargs = dict(timeout=int(WAIT), password=None, max_connections=2, hosts=hosts, return_unfinished=False, no_watch=True,
 		json=False, no_output=True, greppable=False, unavailableHosts={}, will_update_unreachable_hosts=False,
 		pre_merge=False)
 	kwargs.update(overrides)
@@ -206,17 +208,13 @@ def _process(hosts, **overrides):
 
 
 def test_command_reading_stdin_gets_eof_without_tui(fake_host):
-	import time
-
 	if "sh" not in multiSSH3._binPaths:
 		pytest.skip("needs sh")
 	host = fake_host("localhost", "cat", shell=True)
-	started = time.monotonic()
 
 	_process([host], no_watch=True)
 
 	assert host.returncode == 0  # not 124: nobody can type, so stdin must not stay open
-	assert time.monotonic() - started < 3
 
 
 def test_tui_keeps_stdin_open_for_key_presses(fake_host, monkeypatch):
@@ -307,13 +305,11 @@ def test_command_reading_stdin_ends_when_stdin_is_not_a_terminal(fake_host, monk
 
 	_pretend_terminal(monkeypatch, stdin_is_terminal=False)
 	monkeypatch.setattr(curses, "wrapper", tui)
-	started = time.monotonic()
 
 	_process([host], no_watch=False)
 
 	assert tui_runs == []  # curses would read stdin (a while-read loop's next lines) as key presses
 	assert host.returncode == 0
-	assert time.monotonic() - started < 3
 
 
 def test_interface_ip_prefix_leaves_ipv6_hosts_alone(fake_host, monkeypatch):
@@ -346,34 +342,27 @@ def test_interface_ip_prefix_with_or_without_a_trailing_dot(fake_host, monkeypat
 
 def test_stdin_closes_when_the_tui_exits_early(fake_host, monkeypatch):
 	import curses
-	import time
 
 	if "sh" not in multiSSH3._binPaths:
 		pytest.skip("needs sh")
 	host = fake_host("localhost", "sleep 0.3; cat", shell=True)
 	_pretend_terminal(monkeypatch)
 	monkeypatch.setattr(curses, "wrapper", lambda *args, **kwargs: None)  # e.g. the user pressed ESC
-	started = time.monotonic()
 
 	_process([host], no_watch=False)
 
 	assert host.returncode == 0  # cat got end of input once nobody could type any more
-	assert time.monotonic() - started < 3
 
 
 def test_hosts_started_without_process_run_get_no_stdin_pipe(fake_host):
-	import time
-
 	if "sh" not in multiSSH3._binPaths:
 		pytest.skip("needs sh")
 	host = fake_host("localhost", "cat", shell=True)
-	started = time.monotonic()
 
-	threads = multiSSH3.start_run_on_hosts([host], timeout=5)
-	multiSSH3.join_threads(threads, timeout=10)
+	threads = multiSSH3.start_run_on_hosts([host], timeout=int(WAIT))
+	multiSSH3.join_threads(threads)
 
-	assert host.returncode == 0
-	assert time.monotonic() - started < 3
+	assert host.returncode == 0  # not 124, as above
 
 
 def test_stdin_pipe_is_closed_when_the_tui_ends_during_startup(fake_host, monkeypatch):
@@ -383,12 +372,13 @@ def test_stdin_pipe_is_closed_when_the_tui_ends_during_startup(fake_host, monkey
 		def __init__(self):
 			super().__init__()
 			self.pipe = self.stdin  # run_command drops proc.stdin once it is closed
-			self.deadline = time.monotonic() + 2
+			self.deadline = time.monotonic() + WAIT
+			self.ended_by = None
 
 		def poll(self):
-			if self.stdin.closed or time.monotonic() > self.deadline:
-				return 0
-			return None
+			if self.ended_by is None:
+				self.ended_by = "the close" if self.stdin.closed else "the deadline" if time.monotonic() > self.deadline else None
+			return None if self.ended_by is None else 0
 
 	procs = []
 
@@ -402,12 +392,10 @@ def test_stdin_pipe_is_closed_when_the_tui_ends_during_startup(fake_host, monkey
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
 	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
 
-	started = time.monotonic()
-
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=0)
 
 	assert procs[0].pipe.closed  # end of input, not a pipe left open forever
-	assert time.monotonic() - started < 1.5  # ended by the close, not the safety deadline
+	assert procs[0].ended_by == "the close"  # not the safety deadline
 
 
 def test_ip_magic_string_without_an_ip_uses_the_ssh_address(fake_host, monkeypatch):

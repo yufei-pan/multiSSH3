@@ -4,6 +4,7 @@ import threading
 import pytest
 
 import multiSSH3
+from complete_shell_harness import WAIT
 
 
 def _running_host(fake_host):
@@ -601,11 +602,11 @@ def test_sent_line_echo_shows_what_was_sent(fake_host, monkeypatch):
 	stop = threading.Event()
 	writer = threading.Thread(target=multiSSH3.__handle_writing_stream, args=(io.BytesIO(), stop, host), daemon=True)
 	writer.start()
-	deadline = time.monotonic() + 5
+	deadline = time.monotonic() + WAIT
 	while not host.output and time.monotonic() < deadline:
 		time.sleep(0.01)
 	stop.set()
-	writer.join(timeout=5)
+	writer.join(timeout=WAIT)
 
 	assert host.output == ["> hé caf\\xe9↵"]
 

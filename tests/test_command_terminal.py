@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import multiSSH3
+from complete_shell_harness import WAIT
 from conftest import finish_run, run_here_in, signal_pid
 
 ROOT = str(Path(multiSSH3.__file__).resolve().parent)
@@ -55,7 +56,7 @@ def _scratch_env(tmp_path):
 	return dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(run), PYTHONDONTWRITEBYTECODE="1")
 
 
-def _run_on_new_terminal(code, env, keys=(), timeout=30):
+def _run_on_new_terminal(code, env, keys=(), timeout=WAIT):
 	'''
 	Run python code as an operator's shell runs mssh: the session leader of a new pseudo-terminal, which
 	is its controlling terminal. keys are (seconds, bytes) typed on that terminal; bytes may also be a
@@ -96,7 +97,7 @@ def _run_on_new_terminal(code, env, keys=(), timeout=30):
 			if not data:
 				break
 			output += data
-		proc.wait(timeout=10)
+		proc.wait(timeout=WAIT)
 	finally:
 		if proc.poll() is None:
 			proc.kill()
@@ -113,7 +114,7 @@ def _probe_hosts_on_terminal(tmp_path, count, max_connections=4):
 		"sys.path.insert(0, {root!r})\n"
 		"import multiSSH3\n"
 		"hosts = [multiSSH3.Host('host{{}}'.format(i), {probe!r}, shell=True, ip='127.0.0.1') for i in range({count})]\n"
-		"multiSSH3.processRunOnHosts(timeout=20, password=None, max_connections={max_connections}, hosts=hosts,\n"
+		"multiSSH3.processRunOnHosts(timeout=160, password=None, max_connections={max_connections}, hosts=hosts,\n"
 		"    return_unfinished=False, no_watch=True, json=False, no_output=True, greppable=False,\n"
 		"    unavailableHosts={{}}, will_update_unreachable_hosts=False, pre_merge=False)\n"
 		"print('RESULT ' + json.dumps([host.stdout for host in hosts]))\n"
@@ -409,8 +410,8 @@ def test_ctrl_c_on_the_terminal_stops_commands_in_their_own_sessions(tmp_path):
 	import signal
 	env = _cli_env_with_fake_ssh(tmp_path)
 	pids = tmp_path / "pids"
-	# each command records its pid and its session id (field 6 of /proc/PID/stat), then waits
-	command = "read -r _ _ _ _ _ sid _ < /proc/$$/stat; echo $$ $sid >> {}; exec sleep 60".format(pids)
+	# each command records its pid and its session id (field 6 of /proc/PID/stat), then waits, longer than any wait here
+	command = "read -r _ _ _ _ _ sid _ < /proc/$$/stat; echo $$ $sid >> {}; exec sleep 600".format(pids)
 	args = ["--no_history", "--no_skip_unreachable", "-ef", "/dev/null", "--host_file", str(tmp_path / "hosts"),
 		"-nw", "127.0.0.[1-3]", command]
 	code = "import sys\nsys.path.insert(0, {!r})\nimport multiSSH3\nmultiSSH3.main({!r})\n".format(ROOT, args)
@@ -421,12 +422,12 @@ def test_ctrl_c_on_the_terminal_stops_commands_in_their_own_sessions(tmp_path):
 
 	children = []
 	try:
-		returncode, shown = _run_on_new_terminal(code, env, keys=[(0, ctrl_c_once_all_run)], timeout=30)
+		returncode, shown = _run_on_new_terminal(code, env, keys=[(0, ctrl_c_once_all_run)])
 		records = [line.split() for line in pids.read_text().splitlines()]
 		children = [int(pid) for pid, _ in records]
 		assert all(pid == sid for pid, sid in records)  # each in a session of its own: no terminal to ask on
 		assert "Ctrl C caught" in shown
-		deadline = time.monotonic() + 5
+		deadline = time.monotonic() + WAIT
 		while time.monotonic() < deadline and any(_process_running(pid) for pid in children):
 			time.sleep(0.05)
 		assert [pid for pid in children if _process_running(pid)] == []
@@ -435,7 +436,7 @@ def test_ctrl_c_on_the_terminal_stops_commands_in_their_own_sessions(tmp_path):
 		for pid in children:
 			try:
 				with open("/proc/{}/cmdline".format(pid), "rb") as cmdline:
-					if cmdline.read().split(b"\0")[:2] == [b"sleep", b"60"]:
+					if cmdline.read().split(b"\0")[:2] == [b"sleep", b"600"]:
 						signal_pid(pid, signal.SIGKILL)
 			except OSError:
 				pass

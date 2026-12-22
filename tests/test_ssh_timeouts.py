@@ -172,7 +172,7 @@ def test_real_ssh_takes_extraargs_values_over_the_options_as_mssh_writes_them(tm
 	options = multiSSH3._ssh_timeout_options()
 	for extra, expected in (([], DEFAULTS), (["-o", "ConnectTimeout=5"], dict(DEFAULTS, connecttimeout="5"))):
 		result = subprocess.run([shutil.which("ssh"), "-F", str(config), "-G"] + extra + options + ["--", "mock-a"],
-			stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, universal_newlines=True, timeout=10)
+			stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, universal_newlines=True, timeout=60)
 
 		assert result.returncode == 0, result.stderr
 		shown = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)

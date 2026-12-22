@@ -103,8 +103,8 @@ def test_a_test_that_ends_without_closing_its_session_leaves_neither_the_shell_n
 	pids = [int(word) for word in output.split()]
 	assert len(pids) == 2, output
 	try:
-		# (the reader looks once a second; 15 s is for a machine with no CPU to spare)
-		end = time.monotonic() + 15
+		# (the reader looks once a second; both would run for 600 s)
+		end = time.monotonic() + harness.WAIT
 		while not all(harness.gone(pid) for pid in pids) and time.monotonic() < end:
 			time.sleep(0.1)
 		assert [pid for pid in pids if not harness.gone(pid)] == []

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import multiSSH3
+from complete_shell_harness import WAIT
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
 
@@ -142,7 +143,7 @@ def test_planted_fifo_does_not_hang_loading(monkeypatch, tmp_path, kind):
 	result = []
 	loader = threading.Thread(target=lambda: result.append(load()), daemon=True)
 	loader.start()
-	loader.join(timeout=5)
+	loader.join(timeout=WAIT)
 	if loader.is_alive():
 		# unblock the reader stuck in open() so it does not outlive the test
 		os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))

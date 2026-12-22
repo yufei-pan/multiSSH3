@@ -6,6 +6,7 @@ import pytest
 
 import multiSSH3
 import mssh_complete as mc
+from complete_shell_harness import WAIT
 from vt_grid import FakeTerminal, Grid, Resize
 
 SPEC = mc.spec_from_parser(multiSSH3.get_parser())
@@ -511,7 +512,7 @@ def start_on_a_terminal(args, data, env, listening, command=None, stderr=None):
 	return process, master, read_end
 
 
-def wait_reading(process, master, seconds=10):
+def wait_reading(process, master, seconds=WAIT):
 	'''
 	process.wait(seconds), reading what it draws on the terminal meanwhile, as a terminal emulator does: macOS holds only 1024 bytes of a
 	pty's output, and a process waits for the terminal to take what it wrote (a picker's drawing, when it restores the terminal as it ends).
@@ -554,9 +555,9 @@ def test_pick_and_edit_say_ready_before_they_take_the_terminal(tmp_path, args, d
 	process, master, read_end = start_on_a_terminal(args, data, env, listening=True)
 	try:
 		# start to ready took 4.7 s on a loaded machine; the read ends as soon as ready arrives
-		first = terminal_output(read_end, 10.0, until=b'\n')
+		first = terminal_output(read_end, WAIT, until=b'\n')
 		expected = b'type to filter' if args[0] == 'pick' else b'mssh '
-		drawn = terminal_output(master, 5.0, until=expected)
+		drawn = terminal_output(master, WAIT, until=expected)
 		assert first == b'ready\n' and expected in drawn
 		os.write(master, b'\x1b' if args[0] == 'pick' else b'\r')
 		assert wait_reading(process, master) in (0, 1)
@@ -574,7 +575,7 @@ def test_pick_and_edit_leave_the_terminal_alone_when_nobody_waits_any_more(tmp_p
 	env, _ = make_home(tmp_path, HISTORY)
 	process, master, _ = start_on_a_terminal(args, data, env, listening=False)
 	try:
-		assert process.wait(10) == status
+		assert process.wait(WAIT) == status
 		assert terminal_output(master, 0.3) == b''
 	finally:
 		process.kill()
@@ -625,11 +626,11 @@ def test_pick_claims_the_terminal_before_it_takes_it(tmp_path):
 	process, master, read_end = start_on_a_terminal(['pick'], CLAIM_PICK, dict(env, MSSH_COMPLETE_CLAIM=str(claim)), listening=True)
 	try:
 		# claimed first: the terminal is read only once the picker has it open
-		end = time.monotonic() + 10
+		end = time.monotonic() + WAIT
 		while not claim.is_dir() and time.monotonic() < end and process.poll() is None:
 			time.sleep(0.02)
 		assert claim.is_dir()
-		assert b'type to filter' in terminal_output(master, 5.0, until=b'type to filter')
+		assert b'type to filter' in terminal_output(master, WAIT, until=b'type to filter')
 		os.write(master, b'\x1b')
 		assert wait_reading(process, master) == 1
 	finally:
@@ -649,7 +650,7 @@ def test_pick_leaves_the_terminal_alone_when_the_shell_claimed_it(tmp_path, take
 		claim.mkdir(parents=True)
 	process, master, read_end = start_on_a_terminal(['pick'], CLAIM_PICK, dict(env, MSSH_COMPLETE_CLAIM=str(claim)), listening=True)
 	try:
-		assert process.wait(10) == 2
+		assert process.wait(WAIT) == 2
 		assert terminal_output(master, 0.3) == b'' and terminal_output(read_end, 0.3) == b''
 	finally:
 		process.kill()
@@ -669,14 +670,14 @@ def test_edit_claims_the_terminal_before_it_takes_it(tmp_path):
 	claim.parent.mkdir()
 	process, master, read_end = start_on_a_terminal(EDIT_CLAIM, b'', dict(env, MSSH_COMPLETE_CLAIM=str(claim)), listening=True)
 	try:
-		end = time.monotonic() + 10
+		end = time.monotonic() + WAIT
 		while not claim.is_dir() and time.monotonic() < end and process.poll() is None:
 			time.sleep(0.02)
 		assert claim.is_dir()
-		assert b'mssh ' in terminal_output(master, 5.0, until=b'mssh ')
+		assert b'mssh ' in terminal_output(master, WAIT, until=b'mssh ')
 		os.write(master, b'\r')
 		assert wait_reading(process, master) == 0
-		assert terminal_output(read_end, 5.0, until=b'E\n').startswith(b'MSSHC1\nL 5\tmssh \nK pass\t')
+		assert terminal_output(read_end, WAIT, until=b'E\n').startswith(b'MSSHC1\nL 5\tmssh \nK pass\t')
 	finally:
 		process.kill()
 		close_terminal(master)
@@ -695,7 +696,7 @@ def test_edit_leaves_the_terminal_alone_when_the_shell_claimed_it(tmp_path, take
 		claim.mkdir(parents=True)
 	process, master, read_end = start_on_a_terminal(EDIT_CLAIM, b'', dict(env, MSSH_COMPLETE_CLAIM=str(claim)), listening=True)
 	try:
-		assert process.wait(10) == 3
+		assert process.wait(WAIT) == 3
 		assert terminal_output(master, 0.3) == b'' and terminal_output(read_end, 0.3) == b''
 	finally:
 		process.kill()
@@ -709,22 +710,23 @@ def test_edit_leaves_the_terminal_alone_when_the_shell_claimed_it(tmp_path, take
 ], ids=['pick', 'edit'])
 def test_pick_and_edit_give_the_terminal_back_after_the_idle_limit(tmp_path, args, data, status, answer):
 	# MSSH_COMPLETE_IDLE, the shell's TMOUT from the bash glue: bash before 5.1 logs an idle shell out only once they are done.
-	# A key starts the count again; then the picker ends as cancelled, the editor hands the line back as it stands
+	# A key starts the count again; then the picker ends as cancelled, the editor hands the line back as it stands. (Only the clock
+	# can tell: each look at the running program comes 4 s before its limit, for a loaded machine)
 	import os
 	from complete_shell_harness import make_home
 	env, _ = make_home(tmp_path, HISTORY)
-	process, master, read_end = start_on_a_terminal(args, data, dict(env, MSSH_COMPLETE_IDLE='3'), listening=True)
+	process, master, read_end = start_on_a_terminal(args, data, dict(env, MSSH_COMPLETE_IDLE='9'), listening=True)
 	try:
 		drawn = b'type to filter' if args[0] == 'pick' else b'mssh '
-		assert drawn in terminal_output(master, 10.0, until=drawn)
-		terminal_output(master, 1.5)
+		assert drawn in terminal_output(master, WAIT, until=drawn)
+		terminal_output(master, 5.0)
 		assert process.poll() is None
 		os.write(master, b'gp')
-		# past 3 s from the first draw: the count started again at the key
-		terminal_output(master, 2.0)
+		# past 9 s from the first draw: the count started again at the key
+		terminal_output(master, 5.0)
 		assert process.poll() is None
 		assert wait_reading(process, master) == status
-		assert terminal_output(read_end, 2.0, until=b'E\n' if answer else None) == answer
+		assert terminal_output(read_end, WAIT if answer else 2.0, until=b'E\n' if answer else None) == answer
 	finally:
 		process.kill()
 		close_terminal(master)
