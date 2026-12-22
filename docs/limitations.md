@@ -397,7 +397,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   they leave to this list, each with its own entry (a known limitation with its approval, or a deferral), or README's own text
 - What the operator sees: mssh never shows or stores a password given with its own password options (`-p`, `-ip`), except in the
   config (the second case below), and TAB and the grey text never offer one back, where mssh reads that option in the line's own
-  words. A password can still be shown, recorded, offered back or looked up in these cases, each told in its own entry:
+  words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
   - Typed on mssh's own command line: other local users can see it in `ps`, and it lands in your shell history (README, [the `-p`
     option](../README.md#-p---password-password--_default_password_): `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off
     the line).
@@ -425,8 +425,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - Drawn by the shell's own grey suggestion for a typed text that is no mssh line (`m`, `sudo m`, `>&-m`) in ble.sh without
     `ble/function#advice`, or with a glue file from before 6.77: [the entry on the shell's own grey
     suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
-  - Kept in a file in ble.sh's run folder by the bash glue, with up to 1,000 lines of the shell's history:
+  - Kept in a file in ble.sh's run folder by the bash glue, the line as typed and up to 1,000 lines of the shell's history:
     [its entry](#the-bash-glue-leaves-its-last-request-in-bleshs-run-folder).
+  - Drawn by another grey-text source put ahead of mssh's after the glue set it first (atuin with ble.sh):
+    [its entry](#another-grey-text-source-put-ahead-of-msshs-later-can-still-draw-a-password).
 
   Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`):
   the lines mssh stops at (exit 2) before anything is echoed, recorded or run, such as options quoted together in one word
@@ -2248,15 +2250,35 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### The bash glue leaves its last request in ble.sh's run folder
 - Kind: deferred (to 6.78)
-- What the operator sees: nothing while it runs. In ble.sh each grey-text question for an mssh line writes its request, with up to
-  1,000 lines of the shell's history (`MSSH_COMPLETE_SHELL_HISTORY`), to `<pid>.mssh-complete.request` in ble.sh's own run folder (made
-  with mode 700, the operator's own), and each warnings query for a typed mssh line writes its own, with the same history tail, to
-  `<pid>.mssh-complete.warn.request`; the engine's answers go to `<pid>.mssh-complete.answer` and `<pid>.mssh-complete.warn.answer`.
-  The four files keep the last request or answer until ble.sh's clean-up removes them (when that shell unloads ble.sh, or at a later
-  start for a shell that was killed). The history lines are the ones the shell's own history file holds, a password typed with `-p`
-  included (README, the 6.71 notes' Known item on passwords in the shell's history). Since 6.77 the question about the line ble.sh is
-  about to draw for a typed text that is no mssh line writes that one line to `<pid>.mssh-complete.request`.
+- What the operator sees: nothing while it runs. In ble.sh each grey-text question for an mssh line writes its request, with the line
+  as typed and up to 1,000 lines of the shell's history (`MSSH_COMPLETE_SHELL_HISTORY`), to `<pid>.mssh-complete.request` in ble.sh's
+  own run folder (made with mode 700, the operator's own), and each warnings query for a typed mssh line writes its own, with the same
+  history tail, to `<pid>.mssh-complete.warn.request`; the engine's answers go to `<pid>.mssh-complete.answer` and
+  `<pid>.mssh-complete.warn.answer`. The four files keep the last request or answer until ble.sh's clean-up removes them (when that
+  shell unloads ble.sh, or at a later start for a shell that was killed). A password typed with `-p` on any of those lines is in
+  them, also where no history file holds it: what was typed of an mssh line stays also when the line was cancelled with Ctrl-C or
+  typed with a leading space under `HISTCONTROL=ignorespace`, and the history lines are the shell's list in memory (`fc -ln`), also
+  with `HISTFILE` unset (README, the 6.71 notes' Known item on passwords in the shell's history). Since 6.77 the question about the
+  line ble.sh is about to draw for a typed text that is no mssh line writes that text and that one line to
+  `<pid>.mssh-complete.request`.
 - Why: the glue never emptied the files after a query; ble.sh's clean-up is what removes them. The glue could empty them after each
   query.
 - Revisit when: 6.78, for all four files (emptying only the grey text's request would leave the warnings' copy of the history).
 - Noted: 2026-12-21, 6.77's first review (a second opinion); as in 6.76.
+
+### Another grey-text source put ahead of mssh's later can still draw a password
+- Kind: deferred (to 6.78)
+- What the operator sees: the common case is atuin in ble.sh. Atuin's bash integration puts its source at the front of ble.sh's list
+  after mssh's glue has put mssh's there, whether atuin's line stands before or after the mssh block in `.bashrc`, so on a typed
+  mssh line atuin draws what it finds, and mssh is then not asked: with `mssh -p hunter2 web1 uptime` in the history, `mssh ` and
+  `mssh -p h` draw it, as in 6.76; `m` draws nothing since 6.77 (6.76 drew it). The same holds for any source or strategy put ahead
+  of mssh's after the glue set the list, such as `ZSH_AUTOSUGGEST_STRATEGY=(history mssh)` typed at the prompt, where zsh draws the
+  line at `m` too. Checked with atuin's own ble.sh lines, its search replaced by a file lookup, on bash 5.2 and 4.2, not with atuin
+  itself.
+- Why: the glue puts mssh first once, as it sets up, and other tools change the same list.
+- Way round: with atuin, add this to `.bashrc` after atuin's line:
+  `ble/util/import/eval-after-load core-complete 'ble/array#remove _ble_complete_auto_source mssh; ble/array#unshift _ble_complete_auto_source mssh'`
+  (atuin's grey text then still draws where mssh has nothing to say). A list you set yourself later has to name mssh first.
+- Plan: 6.78 puts mssh first each time the shell asks.
+- Revisit when: 6.78.
+- Noted: 2026-12-21, 6.77's second re-review.

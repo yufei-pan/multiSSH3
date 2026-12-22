@@ -8398,8 +8398,9 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		# (with no ble/function#advice, ble.sh before 0.4.0-devel2, ble.sh draws such a line as in 6.76)
 		declare -F ble/function#advice >/dev/null 2>&1 && ble/function#advice around ble/complete/auto-complete/enter _mssh_complete_ble_enter
 		# the first source, also where the operator's list names it later: a source listed before it draws its line before mssh is
-		# asked (history's, a line that gives a password), and mssh's source answers 1 where it has nothing to say, which lets the ones
-		# after it try, so none is lost by putting it first. Listed once, however many times this runs
+		# asked (history's, a line that gives a password). The ones after it still draw where mssh's source answers 1 (it has nothing
+		# to say); on an mssh line its text comes before theirs and can be shorter, and where it holds the line none of them draws.
+		# Listed once, however many times this runs
 		local _mssh_complete_source
 		local -a _mssh_complete_others=()
 		for _mssh_complete_source in ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"}; do
@@ -10713,7 +10714,9 @@ _mssh_complete_setup() {
 _mssh_complete_zas_strategy() {
 	# zsh-autosuggestions asks mssh first (in zsh's options: ksh_arrays would keep only its first strategy), also where the
 	# operator's list names it later: a strategy before it draws its line before mssh is asked (history's, a line that gives a
-	# password), and mssh's strategy runs the ones after it itself, so none is lost by putting it first
+	# password). The ones after it still draw: on an mssh line where mssh's strategy sets no suggestion, and on other lines as
+	# mssh's strategy runs them itself. On an mssh line mssh's text comes before theirs and can be shorter, and where it holds the
+	# line none of them draws
 	emulate -L zsh
 	# its strategies as words (also a list written as one string): joined and split on spaces, whatever
 	# IFS the shell has ((s) alone joins an array with IFS first). Held in an array, so that the
