@@ -6,7 +6,7 @@ import time
 import pytest
 
 import mssh_complete as mc
-from complete_shell_harness import ENGINE, WITH_AND_WITHOUT_DEBUG_LOG, blesh_session, build_index, debug_log_size, make_home, with_debug_log
+from complete_shell_harness import ENGINE, WAIT, WITH_AND_WITHOUT_DEBUG_LOG, blesh_session, build_index, debug_log_size, make_home, with_debug_log
 
 HISTORY = [
 	'1790000000\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"',
@@ -92,11 +92,19 @@ def test_blesh_typing_is_not_held_up_by_a_slow_engine(setup):
 	slow.chmod(0o755)
 	session = blesh_session(home, env, glue_file(home, [str(slow)]))
 	try:
-		for char in 'mssh gpu[01-16] uptime':
+		line = 'mssh gpu[01-16] uptime'
+		for char in line[:-1]:
 			session.send(char)
 			time.sleep(0.05)
-		assert session.line_after('', keys='', settle=False) == 'mssh gpu[01-16] uptime'
-		assert asked.exists()
+		# only a question about the whole line counts, so one is open when the print key comes. ble.sh asks once it is idle: a loaded
+		# machine has it take all the keys before it asks at all, and a print key sent by then leaves nothing to ask
+		asked.write_text('')
+		session.send(line[-1])
+		end = time.monotonic() + WAIT
+		while not asked.stat().st_size and time.monotonic() < end:
+			session.read_for(0.05)
+		assert asked.stat().st_size, 'the engine was not asked about the line'
+		assert session.line_after('', keys='', settle=False) == line
 	finally:
 		session.close()
 
