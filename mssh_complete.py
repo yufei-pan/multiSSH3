@@ -8952,8 +8952,13 @@ _mssh_complete_add_texts() {
 		(( $#_mssh_complete_whole && compstate[nmatches] == _mssh_complete_matches )) || return 0
 	fi
 	if (( _mssh_complete_ticked )); then
+		# (in a single quote zsh writes a word as it is: written, zzd\&x, as the command's own names are, behind the text typed as typed. As
+		# zzd\\&x, which reads the same, TAB stopped at the zzd\ the two shared)
+		_mssh_complete_text=raw
+		(( $#_mssh_complete_textopts )) && _mssh_complete_text=written
+		[[ $_mssh_complete_open == \' ]] && _mssh_complete_text=written && _mssh_complete_whole=("${(@)_mssh_complete_whole/#"$_mssh_complete_asked"/$PREFIX}")
 		for (( _mssh_complete_at = 1; _mssh_complete_at <= $#_mssh_complete_whole; _mssh_complete_at++ )); do
-			(( $#_mssh_complete_textopts )) && _mssh_complete_tick written "$_mssh_complete_whole[_mssh_complete_at]" || _mssh_complete_tick raw "$_mssh_complete_whole[_mssh_complete_at]"
+			_mssh_complete_tick $_mssh_complete_text "$_mssh_complete_whole[_mssh_complete_at]"
 			_mssh_complete_whole[_mssh_complete_at]=$_mssh_complete_word
 		done
 	fi

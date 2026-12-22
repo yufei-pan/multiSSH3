@@ -3408,6 +3408,20 @@ def test_zsh_an_ansi_c_quoted_command_holding_a_backslash_does_not_reach_zsh_s_c
 	assert line is not None and line.startswith(opener + (expected or typed)) and (expected or line == opener + typed), line
 
 
+@pytest.mark.parametrize('typed, given, expected', [
+	("`mssh h 'cat zzd", dict(files=['zzd&x']), "`mssh h 'cat zzd\\&x"),
+	("`mssh h 'cat zzd", dict(files=['zzd&x/zzlocal']), "`mssh h 'cat zzd\\&x"),
+	# (typed as TAB writes it for the backticks, and as the backticks read it)
+	("`mssh h 'cat zzd\\\\&", {}, "`mssh h 'cat zzd\\\\&x/zzremote' "),
+	("`mssh h 'cat zzd\\&", {}, "`mssh h 'cat zzd\\&x/zzremote' "),
+])
+def test_zsh_inside_backticks_a_single_quoted_command_s_history_name_is_written_as_the_local_one(tmp_path, typed, given, expected):
+	# the history name's backslash went in doubled, the local one's did not: both read the same inside backticks, but TAB stopped at the
+	# zzd\ the two shared, and a / typed there named another path
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', history=['"cat zzd\\\\&x/zzremote"'], **given)
+	assert line == expected, line
+
+
 @pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h grep --file=', marks=GNU_TOOLS),
 	'mssh h git --git-dir=', pytest.param('mssh h cp --target-directory=', marks=GNU_TOOLS), pytest.param('sudo mssh h tar --directory=', marks=GNU_TOOLS)])
 def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_what_was_typed(tmp_path, prefix):
