@@ -477,6 +477,34 @@ def test_bash_ctrl_r_keeps_the_last_argument(home):
 		session.close()
 
 
+@pytest.mark.parametrize('asks, keys', [('pick', 'mssh x \x12'), ('edit', 'mssh ')], ids=['ctrl-r', 'editor'])
+def test_bash_the_picker_and_the_editor_get_the_newest_line_of_the_shell_s_history(home, asks, keys):
+	# their fc runs in a subshell, where it took the newest line for the command running it and left that out
+	env, home = home
+	if asks == 'edit' and bash_version(env) < 44:
+		pytest.skip('the mssh line editor needs bash 4.4 or later')
+	asked = home / 'asked'
+	engine = home / 'keeping-engine'
+	engine.write_text('#!/bin/sh\nif [ "$1" = {0} ]; then cat > {1}.new && mv {1}.new {1}; exit 1; fi\nexec {2} "$@"\n'.format(
+		asks, shlex.quote(str(asked)), ' '.join(shlex.quote(part) for part in ENGINE)))
+	engine.chmod(0o755)
+	session = bash_session(home, dict(env, MSSH_COMPLETE_EDITOR='1'), glue_file(home, 'bash', command=[str(engine)]), extra=FAKE_MSSH)
+	try:
+		session.send('echo "newest""line"\r')
+		assert 'newestline' in session.read_until(b'newestline\r\n')
+		session.settle_down()
+		session.send(keys)
+		end = time.monotonic() + WAIT
+		while not asked.exists() and time.monotonic() < end:
+			session.read_for(0.05)
+		data = asked.read_bytes()
+		# (the picker's request holds the history after its six fields; the editor's input is the history alone)
+		history = data.split(b'\0')[7] if asks == 'pick' else data
+		assert [line.strip() for line in history.decode().split('\n') if line.strip()][-1] == 'echo "newest""line"'
+	finally:
+		session.close()
+
+
 # commands holding !, which bash expands inside double quotes when it reads the line (history expansion):
 # one recorded by mssh 6.27 and later (single quotes), one recorded by 6.26 and older (double quotes)
 BANG_HISTORY = ['17900002{:02d}\t/x/multiSSH3.py\t-su -u=ops\tweb1\t\'zzcmd !important /etc/x\''.format(number) for number in range(6)]
@@ -1161,8 +1189,9 @@ def ble_query(tmp_path, engine, setup='', limit=ENGINE_LIMIT * 1000):
 	'''
 	path = tmp_path / 'engine'
 	path.write_text(engine.replace('RUN', str(tmp_path)) + '\n')
-	script = '\n'.join([glue_function('bash', '_mssh_complete_request'), glue_function('bash', '_mssh_complete_engine_exec', command=['/bin/sh', str(path)]),
-		glue_function('bash', '_mssh_complete_ble_query', '\t'), glue_function('bash', '_mssh_complete_ble_wait', '\t')]) + r'''
+	command = ['/bin/sh', str(path)]
+	script = '\n'.join([glue_function('bash', '_mssh_complete_request'), glue_function('bash', '_mssh_complete_ble_query', '\t', command),
+		glue_function('bash', '_mssh_complete_ble_wait', '\t')]) + r'''
 ble/util/clock() { ret=$((SECONDS * 1000)); }
 ble/util/msleep() { sleep "0.00$1"; }
 ble/decode/has-input() { [[ -e $RUN/key ]]; }
@@ -1260,6 +1289,15 @@ def test_blesh_question_gives_the_engine_the_request(tmp_path):
 	ble_query(tmp_path, r"cat > RUN/asked; printf 'MSSHC1\nE\n'")
 	fields = (tmp_path / 'asked').read_bytes().decode().split('\0')
 	assert (fields[0], fields[4], fields[7]) == ('MSSHC1', 'mssh gp', 'TAIL\n')
+
+
+def test_blesh_question_holds_the_newest_line_of_the_shell_s_history(tmp_path):
+	# the question runs in subshells, where fc takes the newest line for the command running it and left it out: a password line just
+	# run was not held back, and ble.sh's history drew it. Here bash's own fc, and lines added as ble.sh adds them (history -s)
+	setup = 'unset -f fc\nset -o history\nhistory -s "echo older"\nhistory -s "{}"'.format(PASSWORD_LINE)
+	ble_query(tmp_path, r"cat > RUN/asked; printf 'MSSHC1\nE\n'", setup)
+	tail = (tmp_path / 'asked').read_bytes().decode().split('\0')[7]
+	assert [line.strip() for line in tail.split('\n') if line] == ['echo older', PASSWORD_LINE]
 
 
 @pytest.mark.parametrize('answer, status, result', [
@@ -1438,6 +1476,27 @@ def test_blesh_still_draws_an_ordinary_shell_history_line(home):
 		session.send("mssh -q web9 'sys")
 		session.read_until(b'slurmd')
 		assert printed(session, RIGHT) == "mssh -q web9 'systemctl status slurmd'"
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('typed', ['mssh -p h', 'mssh '])
+def test_blesh_draws_no_password_line_just_run_in_this_shell(tmp_path, typed):
+	# the question's fc, in a subshell, left out the newest line of the shell's history: the engine held nothing back, and ble.sh's own
+	# history source drew the password. (No mssh history, so the engine has nothing of its own to suggest for 'mssh ')
+	env, home = make_home(tmp_path)
+	build_index(env)
+	(home / '.bash_history').write_text(SHELL_HISTORY)
+	session = blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash'), extra=FAKE_MSSH)
+	try:
+		session.send(PASSWORD_LINE + '\r')
+		assert '@@RAN[-p hunter2 web1 uptime]@@' in session.read_until(b'@@RAN[-p hunter2 web1 uptime]@@')
+		session.settle_down('the password line')
+		start = len(session.output)
+		session.send(typed)
+		session.settle_down(repr(typed))
+		assert printed(session, RIGHT) == typed
+		assert 'unter2' not in plain(session.output[start:].decode('utf-8', 'replace'))
 	finally:
 		session.close()
 
