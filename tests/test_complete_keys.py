@@ -14,8 +14,8 @@ import time
 import pytest
 
 import mssh_complete as mc
-from complete_shell_harness import (ENGINE, require_zsh_5_3, WITH_AND_WITHOUT_DEBUG_LOG, with_debug_log, aged, bash_locale, bash_session, blesh_session, build_index,
-	debug_log_size, fish_session, make_home, require_shell, Session, without_command, zsh_session)
+from complete_shell_harness import (ENGINE, ENGINE_LIMIT, require_zsh_5_3, WITH_AND_WITHOUT_DEBUG_LOG, with_debug_log, aged, bash_locale, bash_session, blesh_session, build_index,
+	debug_log_size, fish_session, glue_text, make_home, require_shell, Session, WAIT, without_command, zsh_session)
 
 HISTORY = ['17900000{:02d}\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"'.format(number) for number in range(6)] + [
 	'1790000100\t/x/multiSSH3.py\t-su -u=root\tstorage1\t"df -h /data"',
@@ -35,9 +35,9 @@ def home(tmp_path):
 	return env, home
 
 
-def glue_file(home, shell, name=None, command=ENGINE):
+def glue_file(home, shell, name=None, command=ENGINE, real_limits=False):
 	path = home / (name or 'glue.' + shell)
-	path.write_text(mc.render_glue(shell, command))
+	path.write_text(glue_text(shell, command, real_limits))
 	return path
 
 
@@ -73,7 +73,7 @@ def plain(text):
 	return re.sub(r'\x1b(\[[0-9;?<=>]*[ -/]*[@-~]|[()][A-Z0-9]|[=>78])', '', text).replace('\r', '')
 
 
-def read_until_shown(session, text, timeout=10.0):
+def read_until_shown(session, text, timeout=WAIT):
 	'''Read until text is on screen, whatever the shell drew between its characters; return what was read.'''
 	start = len(session.output)
 	end = time.monotonic() + timeout
@@ -315,7 +315,7 @@ def test_bash_ctrl_r_goes_on_without_an_engine_slow_to_start(home):
 		time.sleep(0.3)
 		started = time.monotonic()
 		session.send('\x12aa')
-		read_until_shown(session, 'echo aa2', 10)
+		screen_when(session, lambda rows: reverse_search_found(session, 'echo aa2'))
 		assert reverse_search_found(session, 'echo aa2'), screen(session)
 		# the engine is ready by now
 		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
@@ -338,7 +338,7 @@ def test_bash_ctrl_c_while_the_picker_starts_keeps_the_line(home):
 		session.send('\x12')
 		time.sleep(0.3)
 		session.send('\x03')
-		assert 'type to filter' in session.read_until(b'type to filter', 20)
+		assert 'type to filter' in session.read_until(b'type to filter')
 		rows = settled(session)
 		assert [row for row in rows if row] == ['@@READY@@ mssh gpu[01-16]'], rows
 		assert termios.tcgetattr(session.fd)[3] & termios.ISIG
@@ -371,7 +371,7 @@ def test_bash_ctrl_c_after_the_picker_or_the_editor_drops_the_line(home, how):
 			session.send('mssh h rm x')
 			time.sleep(0.2)
 			session.send('\x12')
-			assert 'type to filter' in session.read_until(b'type to filter', 20)
+			assert 'type to filter' in session.read_until(b'type to filter')
 			time.sleep(0.3)
 			session.send('\x1b' if how == 'ctrl-r then esc' else '\x03')
 		time.sleep(1.0)
@@ -404,16 +404,16 @@ def test_bash_a_command_ended_by_ctrl_c_after_the_picker_or_the_editor_gets_the_
 			session.send('mssh h rm x')
 			time.sleep(0.2)
 			session.send('\x12')
-			assert 'type to filter' in session.read_until(b'type to filter', 20)
+			assert 'type to filter' in session.read_until(b'type to filter')
 		time.sleep(0.3)
 		session.send('\x1b')
 		time.sleep(1.0)
 		# (the editor gives Esc to readline, which takes the first Ctrl-U for a meta key)
 		# (the marker comes from the command itself: a Ctrl-C before bash has forked it is another case)
 		session.send("\x15\x15sh -c 'printf \"@@STARTED%s@@\\n\" 1; exec sleep 30'\r")
-		assert '@@STARTED1@@' in session.read_until(b'@@STARTED1@@', 10)
+		assert '@@STARTED1@@' in session.read_until(b'@@STARTED1@@')
 		session.send('\x03')
-		assert '^C\n@@READY@@' in read_until_shown(session, '^C\n@@READY@@', 10)
+		assert '^C\n@@READY@@' in read_until_shown(session, '^C\n@@READY@@')
 		session.send('cat\r')
 		time.sleep(0.6)
 		flags = termios.tcgetattr(session.fd)[3]
@@ -444,7 +444,7 @@ def test_bash_shell_options_do_not_break_ctrl_r_or_the_editor(home, option):
 			assert printed(session, RIGHT) == 'mssh gpu[01-16] "nvidia-smi"'
 		# never ready in time: Ctrl-R searches as before, space is a space
 		session.send('\x15MSSH_COMPLETE_START_TIMEOUT=0\r/x/mssh gpu[01-16] \x12aa')
-		read_until_shown(session, 'echo aa2', 10)
+		screen_when(session, lambda rows: reverse_search_found(session, 'echo aa2'))
 		assert reverse_search_found(session, 'echo aa2'), screen(session)
 		session.send('\x07\x15mssh xy\r')
 		assert '@@RAN[xy]@@' in session.read_until(b'@@RAN[xy]@@')
@@ -455,7 +455,7 @@ def test_bash_shell_options_do_not_break_ctrl_r_or_the_editor(home, option):
 		start = len(session.output)
 		session.send('if shopt -qo {0} 2>/dev/null || shopt -q {0} 2>/dev/null; then echo "@@OPT""=on@@"; else echo "@@OPT""=off@@"; fi\r'.format(name))
 		session.read_until(b'@@OPT=o')
-		session.read_until(b'@@READY@@', 20)
+		session.read_until(b'@@READY@@')
 		assert '@@OPT=on@@' in session.output[start:].decode('utf-8', 'replace')
 	finally:
 		session.close()
@@ -495,7 +495,7 @@ def ran(session, keys, wait=1.0):
 	session.send(keys)
 	time.sleep(wait)
 	session.send('\r')
-	output = plain(session.read_until(b'@@RAN') + session.read_until(b'@@READY@@', 20))
+	output = plain(session.read_until((b'@@RAN', b'@@READY@@')))
 	found = re.search(r'@@RAN\[.*?\]@@|bash: .*', output)
 	return found.group(0).strip() if found else output
 
@@ -553,7 +553,7 @@ def editor_session(env, home, command=ENGINE, extra='', **kwargs):
 	return bash_session(home, dict(env, MSSH_COMPLETE_EDITOR='1', **kwargs), glue_file(home, 'bash', command=command), extra=FAKE_MSSH + '\n' + extra)
 
 
-def editor_has_the_terminal(env, session, timeout=20.0):
+def editor_has_the_terminal(env, session, timeout=WAIT):
 	'''Whether the editor took the terminal within timeout seconds: its line "edit: ready" in the debug log (on in every shell test).'''
 	log = os.path.join(env['XDG_RUNTIME_DIR'], 'multiSSH3', 'complete.log')
 	end = time.monotonic() + timeout
@@ -632,7 +632,7 @@ def test_editor_keeps_passwords_out_of_the_debug_log(home):
 	session = editor_session(env, home)
 	try:
 		session.send('mssh -p hunter2 host1 uptime\r')
-		assert '@@RAN[-p hunter2 host1 uptime]@@' in session.read_until(b'@@RAN[-p hunter2 host1 uptime]@@', 60)
+		assert '@@RAN[-p hunter2 host1 uptime]@@' in session.read_until(b'@@RAN[-p hunter2 host1 uptime]@@')
 	finally:
 		session.close()
 	path = os.path.join(env['XDG_RUNTIME_DIR'], 'multiSSH3', 'complete.log')
@@ -645,7 +645,7 @@ def test_editor_runs_pasted_lines_in_order(home):
 	session = editor_session(env, home)
 	try:
 		session.send('mssh host1 uptime\rmssh host2 uptime\r')
-		output = session.read_until(b'@@RAN[host2 uptime]@@', 60)
+		output = session.read_until(b'@@RAN[host2 uptime]@@')
 		assert '@@RAN[host1 uptime]@@' in output and '@@RAN[host2 uptime]@@' in output
 		assert output.index('@@RAN[host1 uptime]@@') < output.index('@@RAN[host2 uptime]@@')
 		assert 'not found' not in output
@@ -757,7 +757,7 @@ def test_editor_keeps_a_burst_of_type_ahead(home):
 	session = editor_session(env, home)
 	try:
 		session.send('mssh gpu[01-16] "nvidia-smi"\r')
-		assert '@@RAN[gpu[01-16] nvidia-smi]@@' in session.read_until(b'@@RAN') + session.read_until(b'@@READY@@')
+		assert '@@RAN[gpu[01-16] nvidia-smi]@@' in session.read_until((b'@@RAN', b'@@READY@@'))
 	finally:
 		session.close()
 
@@ -885,8 +885,7 @@ def test_bash_tab_gives_the_terminal_back_with_isig_on(home):
 	env, home = home
 	if not 43 <= bash_version(env) < 53:
 		pytest.skip('only bash 4.3 to 5.2 turn ISIG off for TAB')
-	session = bash_session(home, dict(env, MSSH_COMPLETE_TIMEOUT='5'), glue_file(home, 'bash', command=slow_engine(home, 1, only='query')),
-		extra=FAKE_MSSH)
+	session = bash_session(home, env, glue_file(home, 'bash', command=slow_engine(home, 1, only='query')), extra=FAKE_MSSH)
 	try:
 		session.send('mssh gp\t')
 		# the print key is read once TAB is done, and TAB completed the host
@@ -937,7 +936,7 @@ def running(pids):
 	return [pid for pid in (pids.read_text().split() if pids.exists() else []) if not _gone(int(pid))]
 
 
-def logged_out(session, timeout=30.0):
+def logged_out(session, timeout=WAIT):
 	'''Whether the shell logged out by TMOUT ("auto-logout") within timeout seconds (also before: a read for something else may have read it).'''
 	if b'auto-logout' not in session.output:
 		session.read_until(b'auto-logout', timeout)
@@ -955,7 +954,7 @@ def test_bash_tmout_logs_out_after_ctrl_r(home, how):
 		session.send('mssh gpu[01-16] ')
 		time.sleep(0.2)
 		session.send('\x12')
-		assert 'type to filter' in session.read_until(b'type to filter', 20)
+		assert 'type to filter' in session.read_until(b'type to filter')
 		if how == 'ctrl-r then esc':
 			session.send('\x1b')
 		assert logged_out(session)
@@ -990,21 +989,21 @@ def test_bash_tmout_with_the_menu_open_in_a_second_shell_leaves_the_first_one_wo
 	outer.write_text("PS1='@@OUTER@@ '\n")
 	session = Session([require_shell('bash'), '--noprofile', '--rcfile', str(outer), '-i'], env, cwd=home)
 	try:
-		session.read_until(b'@@OUTER@@', 20)
+		session.read_until(b'@@OUTER@@')
 		session.send('bash --noprofile --rcfile {} -i\r'.format(shlex.quote(str(inner))))
-		session.read_until(b'@@INNER@@', 20)
+		session.read_until(b'@@INNER@@')
 		session.send('mssh gpu[01-16] ')
 		time.sleep(0.2)
 		session.send('\x12')
 		assert logged_out(session)
-		session.read_until(b'@@OUTER@@', 10)
+		session.read_until(b'@@OUTER@@')
 		# gone with no key typed: the picker of 6.48 waited for the next key (bash 5.2, 5.3), the idle limit ends it (3 s)
-		end = time.monotonic() + 15
+		end = time.monotonic() + WAIT
 		while running(pids) and time.monotonic() < end:
 			session.read_for(0.2)
 		assert pids.exists() and not running(pids)
 		session.send('echo "@@O""K@@"\r')
-		assert '@@OK@@' in session.read_until(b'@@OK@@', 10)
+		assert '@@OK@@' in session.read_until(b'@@OK@@')
 	finally:
 		session.close()
 
@@ -1041,8 +1040,8 @@ def test_editor_ctrl_c_while_it_starts_drops_the_line_as_bash_does(home):
 		session.send('mssh ')
 		time.sleep(0.3)
 		session.send('\x03')
-		session.read_until(b'^C', 20)
-		session.read_until(b'@@READY@@', 20)
+		session.read_until(b'^C')
+		session.read_until(b'@@READY@@')
 		rows = [row for row in screen(session) if row]
 		assert rows == ['@@READY@@ mssh ^C', '@@READY@@'], rows
 		# the editor is ready by now
@@ -1116,30 +1115,30 @@ def test_blesh_grey_text_keeps_its_limit_when_ble_sh_measured_a_busy_machine(hom
 	session = blesh_session(home, dict(env, MSSH_COMPLETE_GHOST_TIMEOUT='3000'), glue_file(home, 'bash'), extra=busy)
 	try:
 		session.send('mssh gp')
-		assert 'nvidia-smi' in session.read_until(b'nvidia-smi', 80)
+		assert 'nvidia-smi' in session.read_until(b'nvidia-smi')
 		assert printed(session, RIGHT) == 'mssh gpu[01-16] "nvidia-smi"'
 	finally:
 		session.close()
 
 
-@pytest.mark.parametrize('limit, grey', [('0.5', False), ('1e3', False), ('2s', False), ('', False), ('03000', True), ('08', False)])
+@pytest.mark.parametrize('limit, grey', [('0.5', False), ('1e3', False), ('2s', False), ('', False), ('0{:.0f}'.format(ENGINE_LIMIT * 1000), True), ('08', False)])
 def test_blesh_grey_text_goes_on_with_a_limit_that_is_no_number_of_milliseconds(home, limit, grey):
 	# 0.5, 1e3 and 2s are syntax errors in $((ret + limit)), and 08 an arithmetic one (octal): each printed one at every key and
-	# lost the grey text. Here: no such error is printed, and with a long limit (03000: 3 s) the grey text shows. The limits the
-	# others get (300 ms; 08 is 8 ms) are checked by the test below; their grey text is not asked for, as a loaded machine misses
+	# lost the grey text. Here: no such error is printed, and with a long limit that starts with a 0 the grey text shows. The limits
+	# the others get (300 ms; 08 is 8 ms) are checked by the test below; their grey text is not asked for, as a loaded machine misses
 	# a limit that short
 	env, home = home
 	session = blesh_session(home, dict(env, MSSH_COMPLETE_GHOST_TIMEOUT=limit), glue_file(home, 'bash'))
 	try:
 		session.send('mssh gp')
 		if grey:
-			shown = session.read_until(b'nvidia-smi', 80)
+			shown = session.read_until(b'nvidia-smi')
 			assert 'nvidia-smi' in shown, shown
 			assert printed(session, RIGHT) == 'mssh gpu[01-16] "nvidia-smi"'
 		else:
-			assert session.wait_idle(), 'the shell did not settle after the line was typed'
+			session.settle_down()
 			session.send('u')
-			assert session.wait_idle(), 'the shell did not settle after the key'
+			session.settle_down('the next key')
 		output = session.output.decode('utf-8', 'replace')
 		assert 'syntax error' not in output and 'value too great' not in output and 'error token' not in output, output
 	finally:
@@ -1254,7 +1253,7 @@ def test_blesh_grey_text_and_warning_come_when_bash_loses_the_engine_s_status(ho
 		session.send('\x03')
 		session.read_until(b'@@READY@@')
 		session.send('mssh gpu017 ')
-		assert 'gpu017: unknown host' in plain(session.read_until(b'unknown host', 60))
+		assert 'gpu017: unknown host' in plain(session.read_until(b'unknown host'))
 	finally:
 		session.close()
 
@@ -1480,7 +1479,7 @@ def test_blesh_draws_no_shell_history_line_that_gives_a_password(home, typed):
 	session = blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash'))
 	try:
 		session.send(typed)
-		assert session.wait_idle(), 'the shell did not settle after the line was typed'
+		session.settle_down()
 		assert printed(session, RIGHT) == typed
 	finally:
 		session.close()
@@ -1532,12 +1531,12 @@ def test_blesh_a_cancelled_query_does_not_write_into_the_next_answer(home):
 	session = blesh_session(home, dict(env, MSSH_COMPLETE_GHOST_TIMEOUT='10000'), glue_file(home, 'bash', command=[str(wrapper)]))
 	try:
 		session.send('mssh gp')
-		end = time.monotonic() + 20
+		end = time.monotonic() + WAIT
 		while not (folder / 'older-running').exists() and time.monotonic() < end:
 			session.read_for(0.05)
 		assert (folder / 'older-running').exists()
 		session.send('u')
-		assert 'nvidia-smi' in session.read_until(b'nvidia-smi', 80)
+		assert 'nvidia-smi' in session.read_until(b'nvidia-smi')
 		assert printed(session, RIGHT) == 'mssh gpu[01-16] "nvidia-smi"'
 	finally:
 		session.close()
@@ -1549,9 +1548,9 @@ def test_blesh_marks_an_unknown_host_and_says_why(home):
 	session = blesh_session(home, env, glue_file(home, 'bash'))
 	try:
 		session.send('mssh gpu017 ')
-		assert '⚠ gpu017: unknown host' in plain(session.read_until('unknown host'.encode(), 60))
+		assert '⚠ gpu017: unknown host' in plain(session.read_until('unknown host'.encode()))
 		# the reason line is drawn at once, the underline when ble.sh ends its idle pass, after the grey text's queries
-		end = time.monotonic() + 20
+		end = time.monotonic() + WAIT
 		while not underlined(session, 'gpu017') and time.monotonic() < end:
 			session.read_for(0.2)
 		assert underlined(session, 'gpu017')
@@ -1571,7 +1570,7 @@ def test_blesh_asks_for_the_warnings_again_when_the_first_query_misses_its_limit
 	session = blesh_session(home, dict(env, MSSH_COMPLETE_GHOST_TIMEOUT='2000'), glue_file(home, 'bash', command=[str(engine)]))
 	try:
 		session.send('mssh gpu017 ')
-		assert '⚠ gpu017: unknown host' in plain(session.read_until('unknown host'.encode(), 60))
+		assert '⚠ gpu017: unknown host' in plain(session.read_until('unknown host'.encode()))
 		# it did run into the limit first
 		assert (home / 'once-slow-engine.once').exists()
 	finally:
@@ -1586,7 +1585,7 @@ def test_blesh_warning_appears_when_the_prober_answers(home):
 		time.sleep(0.2)
 		known(env, gpu099='invalid')
 		# no key pressed: the glue asks again while the prober works
-		assert 'gpu099: unknown host' in session.read_until('unknown host'.encode(), 60)
+		assert 'gpu099: unknown host' in session.read_until('unknown host'.encode())
 	finally:
 		session.close()
 
@@ -1604,7 +1603,7 @@ def test_blesh_keeps_suggesting_and_warning_with_noclobber(home):
 			session.send('\x03')
 			session.read_until(b'@@READY@@')
 			session.send('mssh %s ' % host)
-			assert host + ': unknown host' in plain(session.read_until(b'unknown host', 60))
+			assert host + ': unknown host' in plain(session.read_until(b'unknown host'))
 			session.send('\x03')
 			session.read_until(b'@@READY@@')
 		assert b'cannot overwrite' not in session.output
@@ -1644,7 +1643,7 @@ def test_blesh_ctrl_r_goes_on_without_an_engine_slow_to_start(home):
 		time.sleep(0.5)
 		started = time.monotonic()
 		session.send('\x12aa')
-		assert 'echo aa2' in read_until_shown(session, 'echo aa2', 10)
+		assert 'echo aa2' in read_until_shown(session, 'echo aa2')
 		assert time.monotonic() - started < delay - 0.5
 		# the engine is ready by now
 		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
@@ -1661,7 +1660,7 @@ ZAS = '/opt/zsh-autosuggestions/zsh-autosuggestions.zsh'
 ZSH_SH = '/opt/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh'
 
 
-def zsh_with(env, home, zas=False, after=False, late=False, shell_history=SHELL_HISTORY, extra='', rc_before='', rc_after='', command=ENGINE, **options):
+def zsh_with(env, home, zas=False, after=False, late=False, shell_history=SHELL_HISTORY, extra='', rc_before='', rc_after='', command=ENGINE, real_limits=False, **options):
 	'''
 	zsh with the glue; zsh-autosuggestions loaded before it, after it (after), or at the first prompt (late);
 	rc_before and rc_after: the operator's own rc lines before and after the glue; extra runs last;
@@ -1680,7 +1679,7 @@ def zsh_with(env, home, zas=False, after=False, late=False, shell_history=SHELL_
 			pre, after = '_mssh_test_late() {{ add-zsh-hook -d precmd _mssh_test_late; {} }}\nadd-zsh-hook precmd _mssh_test_late'.format(pre), True
 	(home / '.zsh_history').write_text(shell_history)
 	history = 'HISTFILE=~/.zsh_history; SAVEHIST=100; HISTSIZE=100; fc -R'
-	return zsh_session(home, dict(env, HISTFILE=str(home / '.zsh_history')), glue_file(home, 'zsh', command=command),
+	return zsh_session(home, dict(env, HISTFILE=str(home / '.zsh_history')), glue_file(home, 'zsh', command=command, real_limits=real_limits),
 		pre=(history if after else pre + '\n' + history) + '\n' + rc_before,
 		extra=(pre if after else '') + '\n' + rc_after + '\n' + extra, **options)
 
@@ -1708,7 +1707,7 @@ def test_zsh_autosuggestions_draws_no_shell_history_line_that_gives_a_password(h
 	session = zsh_with(env, home, zas=True, shell_history=PASSWORD_SHELL_HISTORY + "mssh --config_file='--pass hunter2' web1 uptime\n")
 	try:
 		session.send(typed)
-		assert session.wait_idle(), 'the shell did not settle after the line was typed'
+		session.settle_down()
 		assert printed(session, RIGHT) == typed
 	finally:
 		session.close()
@@ -1729,7 +1728,7 @@ def test_zsh_autosuggestions_draws_no_password_after_a_substitution_or_a_redirec
 	session = zsh_with(env, home, zas=True, shell_history=SHELL_HISTORY + NESTED_SHELL_HISTORY)
 	try:
 		session.send(typed)
-		assert session.wait_idle(), 'the shell did not settle after the line was typed'
+		session.settle_down()
 		assert printed(session, RIGHT) == typed
 	finally:
 		session.close()
@@ -1749,7 +1748,7 @@ def test_zsh_autosuggestions_still_draws_an_ordinary_shell_history_line(home):
 GREY_MODES = ['zsh-autosuggestions', 'zsh-autosuggestions-synchronous', 'ble.sh']
 
 
-def grey_session(env, home, mode, lines, command=ENGINE, operator='', extra=''):
+def grey_session(env, home, mode, lines, command=ENGINE, operator='', extra='', real_limits=False):
 	'''
 	zsh with zsh-autosuggestions (its default asynchronous mode, or its synchronous one), or bash with ble.sh, the lines in its history;
 	operator: the operator's own settings, which run before the glue loads (in ble.sh, once its completion module has loaded);
@@ -1760,7 +1759,7 @@ def grey_session(env, home, mode, lines, command=ENGINE, operator='', extra=''):
 		(home / '.bash_history').write_text(history)
 		return blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash', command=command),
 			pre="blehook/eval-after-load complete '{}'".format(operator) if operator else '')
-	return zsh_with(env, home, zas=True, shell_history=history, command=command, rc_before=operator,
+	return zsh_with(env, home, zas=True, shell_history=history, command=command, rc_before=operator, real_limits=real_limits,
 		extra=('unset ZSH_AUTOSUGGEST_USE_ASYNC\n' if mode.endswith('synchronous') else '') + extra)
 
 
@@ -1773,31 +1772,11 @@ def counting_engine(home):
 	return [str(path)]
 
 
-def quick_engine(home):
-	'''
-	zsh code that puts a stand-in in place of the glue's engine function: it answers a grey-text query at once, and adds a line to
-	home/asked for each (as counting_engine does): a request holding a password gets "hold the line" (MSSHC1, G hold), any other "no
-	objection" (MSSHC1, E). For zsh-autosuggestions' synchronous mode, which waits 80 ms: the real engine takes 35 to 99 ms
-	(docs/limitations.md, the entry on the synchronous mode), and a row there would depend on that. It answers with zsh's builtins
-	only, so a query starts no program (a /bin/sh stand-in running cat and grep missed the 80 ms on a loaded machine). Every other
-	command goes to the real engine.
-	'''
-	return r'''_mssh_complete_engine() {{
-	emulate -L zsh
-	[[ $1 == query ]] || {{ command {engine} "$@"; return }}
-	zmodload zsh/system
-	local chunk request=
-	while sysread chunk; do request+=$chunk; done
-	[[ $request == *ghost=1* ]] && print -r -- q >> {asked}
-	if [[ $request == *hunter2* ]]; then print -rn -- $'MSSHC1\nG hold\t\nE\n'; else print -rn -- $'MSSHC1\nE\n'; fi
-}}'''.format(asked=shlex.quote(str(home / 'asked')), engine=' '.join(shlex.quote(part) for part in ENGINE))
-
-
 def type_keys(session, typed):
 	'''Type the text key by key, each key once the shell is done with the one before.'''
 	for key in typed:
 		session.send(key)
-		assert session.wait_idle(), 'the shell did not settle after {!r}'.format(key)
+		session.settle_down(repr(key))
 
 
 # 6.77: for a typed text that is no mssh line (an mssh name or its first letters with no space after it, `sudo m`, `>&-m`, blanks), the
@@ -1805,34 +1784,29 @@ def type_keys(session, typed):
 # drawn. Typed key by key: zsh-autosuggestions asks no strategy again while the typed text follows its suggestion, so in 6.76 the line it
 # drew at `m` stayed drawn after the space too: the rows `mssh ` and `mssh -p h`, which the glue reads as mssh lines (a name and a
 # space: the mssh source's own question, since 6.71), pin that nothing is left drawn for them. (the shell's history, oldest first; the
-# text typed; the line Right then gives, the text as typed where nothing is drawn; the grey-text queries asked, where counted; whether the
-# row needs an answer inside zsh-autosuggestions' synchronous mode's 80 ms, which the real engine's own time can miss, an approved
-# outcome: docs/limitations.md, the entry on the synchronous mode. There such a row runs against quick_engine, which answers at once)
+# text typed; the line Right then gives, the text as typed where nothing is drawn; the grey-text queries asked, where counted)
 BEFORE_THE_SPACE = [
-	(['make test', PASSWORD_LINE], 'm', 'm', None, False),
-	(['make test', PASSWORD_LINE], 'mssh', 'mssh', None, False),
-	(['make test', PASSWORD_LINE], 'mssh ', 'mssh ', None, True),
-	(['make test', PASSWORD_LINE], 'mssh -p h', 'mssh -p h', None, True),
-	(['make test', PASSWORD_LINE], 'ma', 'make test', None, False),
+	(['make test', PASSWORD_LINE], 'm', 'm', None),
+	(['make test', PASSWORD_LINE], 'mssh', 'mssh', None),
+	(['make test', PASSWORD_LINE], 'mssh ', 'mssh ', None),
+	(['make test', PASSWORD_LINE], 'mssh -p h', 'mssh -p h', None),
+	(['make test', PASSWORD_LINE], 'ma', 'make test', None),
 	# a line that names no mssh is drawn with no question
-	([PASSWORD_LINE, 'make test'], 'm', 'make test', 0, False),
-	([PASSWORD_LINE, 'mssh web1 uptime'], 'm', 'mssh web1 uptime', None, True),
-	(['sudo ' + PASSWORD_LINE], 'sudo m', 'sudo m', None, False),
-	(['>&-' + PASSWORD_LINE], '>&-m', '>&-m', None, False),
-	(['  ' + PASSWORD_LINE], '  m', '  m', None, False),
-	(['cd /tmp && ' + PASSWORD_LINE], 'cd', 'cd', None, False),
-	(['ls /usr/bin/mssh'], 'l', 'ls /usr/bin/mssh', 1, True),
+	([PASSWORD_LINE, 'make test'], 'm', 'make test', 0),
+	([PASSWORD_LINE, 'mssh web1 uptime'], 'm', 'mssh web1 uptime', None),
+	(['sudo ' + PASSWORD_LINE], 'sudo m', 'sudo m', None),
+	(['>&-' + PASSWORD_LINE], '>&-m', '>&-m', None),
+	(['  ' + PASSWORD_LINE], '  m', '  m', None),
+	(['cd /tmp && ' + PASSWORD_LINE], 'cd', 'cd', None),
+	(['ls /usr/bin/mssh'], 'l', 'ls /usr/bin/mssh', 1),
 ]
 
 
-@pytest.mark.parametrize('mode, lines, typed, line, asked, timed', [(mode, lines, typed, line, asked, timed)
-	for lines, typed, line, asked, timed in BEFORE_THE_SPACE for mode in GREY_MODES],
-	ids=['{} {!r} {!r}'.format(mode, lines[-1], typed) for lines, typed, _, _, _ in BEFORE_THE_SPACE for mode in GREY_MODES])
-def test_the_shell_draws_no_line_naming_mssh_that_the_engine_holds_back_typed_before_and_after_the_space(home, lines, typed, line, asked, timed, mode):
+@pytest.mark.parametrize('mode, lines, typed, line, asked', [(mode,) + row for row in BEFORE_THE_SPACE for mode in GREY_MODES],
+	ids=['{} {!r} {!r}'.format(mode, lines[-1], typed) for lines, typed, _, _ in BEFORE_THE_SPACE for mode in GREY_MODES])
+def test_the_shell_draws_no_line_naming_mssh_that_the_engine_holds_back_typed_before_and_after_the_space(home, lines, typed, line, asked, mode):
 	env, home = home
-	# (the synchronous mode's rows that need an answer inside its 80 ms run against an engine that answers at once)
-	quick = timed and mode == 'zsh-autosuggestions-synchronous'
-	session = grey_session(env, home, mode, lines, command=counting_engine(home), extra=quick_engine(home) if quick else '')
+	session = grey_session(env, home, mode, lines, command=counting_engine(home))
 	try:
 		type_keys(session, typed)
 		assert printed(session, RIGHT) == line
@@ -1874,7 +1848,7 @@ def test_a_line_naming_mssh_is_not_drawn_when_no_answer_about_it_comes_in_time(h
 	# a password included
 	env, home = home
 	env = dict(env, MSSH_COMPLETE_TIMEOUT='0.3', MSSH_COMPLETE_GHOST_TIMEOUT='300')
-	session = grey_session(env, home, mode, ['make test', line], command=slow_engine(home, 2, only='query'))
+	session = grey_session(env, home, mode, ['make test', line], command=slow_engine(home, 2, only='query'), real_limits=True)
 	try:
 		type_keys(session, 'm')
 		assert printed(session, RIGHT) == 'm'
@@ -2026,7 +2000,7 @@ def test_zsh_warning_goes_away_when_the_host_is_fixed(home):
 		session.send('\x7f' * 7 + 'gpu17 ')
 		session.read_until(b'gpu17 ')
 		# until the shell is done: the marks and the reason stay until the answer for the line as it is now
-		session.wait_idle(20, window=0.5)
+		session.settle_down(window=0.5)
 		session.read_for(0.2)
 		assert not [row for row in screen(session) if 'unknown host' in row]
 	finally:
@@ -2054,6 +2028,7 @@ def line_styles(session, text):
 def test_zsh_underline_goes_away_when_the_host_is_fixed(home, typed, fixes, line):
 	# zsh rewrites the style of a mark (fg=red,underline) and moves the mark along with the text the
 	# operator edits: the glue still finds its marks
+	require_zsh_5_3()
 	env, home = home
 	known(env, gpu017='invalid', gpu01='valid', gpu17='valid')
 	session = zsh_with(env, home)
@@ -2065,7 +2040,7 @@ def test_zsh_underline_goes_away_when_the_host_is_fixed(home, typed, fixes, line
 			session.send(keys)
 			time.sleep(0.3)
 		# until the shell is done: the marks stay until the answer for the line as it is now
-		session.wait_idle(20, window=0.5)
+		session.settle_down(window=0.5)
 		session.read_for(0.2)
 		assert not [style for style in line_styles(session, line) if '4' in style.split(';')], screen(session)[:2]
 	finally:
@@ -2116,9 +2091,9 @@ def test_zsh_keys_arriving_together_do_not_take_grey_text_from_an_older_line(hom
 	try:
 		session.send('mssh gp')
 		session.read_until(b'nvidia-smi')
-		session.wait_idle(10)
+		session.settle_down()
 		session.send(keys + '\r')
-		ran = re.findall(r'@@RAN\[(.*?)\]@@', plain(ran_line(session)))
+		ran = re.findall(r'@@RAN\[(.*?)\]@@', plain(session.read_until((b'@@RAN[', b']@@'))))
 		assert len(ran) == 1, ran
 		line = ran[0].replace('\\', '')
 		# what was typed with the text of one answer at most, never a second one on top
@@ -2147,9 +2122,9 @@ def test_zsh_keys_arriving_together_do_not_take_grey_text_from_an_older_line_of_
 	try:
 		session.send(line)
 		session.read_until(b'nvidia-smi')
-		session.wait_idle(10)
+		session.settle_down()
 		session.send('x' + RIGHT + '\r')
-		ran = re.findall(r'@@RAN\[(.*?)\]@@', plain(ran_line(session)))
+		ran = re.findall(r'@@RAN\[(.*?)\]@@', plain(session.read_until((b'@@RAN[', b']@@'))))
 		assert len(ran) == 1 and ran[0].replace('\\', '') == args, ran
 	finally:
 		session.close()
@@ -2164,7 +2139,7 @@ def test_zsh_keys_arriving_together_do_not_take_grey_text_inside_backticks(home,
 	try:
 		session.send(line)
 		session.read_until(b'nvidia-smi')
-		session.wait_idle(10)
+		session.settle_down()
 		assert printed(session, 'x' + RIGHT, wait=1.0) == line + 'x'
 	finally:
 		session.close()
@@ -2179,10 +2154,10 @@ def test_zsh_keys_arriving_together_leave_the_grey_text_of_other_commands_to_zsh
 	try:
 		session.send('ranme he')
 		session.read_until(b'llo world')
-		session.wait_idle(10)
+		session.settle_down()
 		# (Left, then Right back to the end while more keys wait, then Right takes the grey text)
 		session.send(LEFT + RIGHT + RIGHT + '\r')
-		ran = re.findall(r'@@RAN\[(.*?)\]@@', plain(ran_line(session)))
+		ran = re.findall(r'@@RAN\[(.*?)\]@@', plain(session.read_until((b'@@RAN[', b']@@'))))
 		assert ran == ['hello world'], ran
 	finally:
 		session.close()
@@ -2197,9 +2172,9 @@ def test_zsh_own_grey_text_stays_when_keys_that_change_nothing_arrive_together(h
 	try:
 		session.send('mssh gp')
 		session.read_until(b'nvidia-smi')
-		session.wait_idle(10)
+		session.settle_down()
 		session.send('\x05\x05')
-		session.wait_idle(10)
+		session.settle_down()
 		assert words(printed(session, RIGHT)) == ['mssh', 'gpu[01-16]', 'nvidia-smi']
 	finally:
 		session.close()
@@ -2214,10 +2189,10 @@ def test_zsh_keys_arriving_together_ask_for_the_grey_text_once(home):
 	try:
 		session.send('mssh gp')
 		session.read_until(b'nvidia-smi')
-		session.wait_idle(10)
+		session.settle_down()
 		before = len(recorded_flags(requests).get('ghost', []))
 		session.send('\x15mssh gpu[01-16] ')
-		session.wait_idle(10, window=1.0)
+		session.settle_down(window=1.0)
 		asked = len(recorded_flags(requests).get('ghost', [])) - before
 		assert asked <= 2, asked
 	finally:
@@ -2235,11 +2210,11 @@ def test_zsh_an_accept_key_after_ctrl_c_takes_nothing(home, keys):
 	try:
 		session.send('mssh gpu[01-16] ')
 		session.read_until(b'nvidia-smi')
-		session.wait_idle(10)
+		session.settle_down()
 		session.send('\x03')
-		session.wait_idle(10)
+		session.settle_down()
 		session.send(keys + '\r')
-		session.wait_idle(10)
+		session.settle_down()
 		assert not ran.exists()
 		assert printed(session, '') == ''
 	finally:
@@ -2256,9 +2231,9 @@ def test_zsh_a_widget_taking_the_grey_text_twice_takes_it_once(home, widget):
 	try:
 		session.send('mssh gp')
 		session.read_until(b'nvidia-smi')
-		session.wait_idle(10)
+		session.settle_down()
 		session.send('\x18\x14')
-		session.wait_idle(10)
+		session.settle_down()
 		line = words(printed(session, ''))
 		assert line in (['mssh', 'gpu[01-16]', 'nvidia-smi'], ['mssh', 'gpu[01-16]']), line
 	finally:
@@ -2275,7 +2250,7 @@ def test_zsh_grey_text_comes_back_when_keys_read_together_end_on_the_line_it_was
 	try:
 		session.send('mssh gp')
 		session.read_until(b'nvidia-smi')
-		session.wait_idle(10)
+		session.settle_down()
 		session.send(keys)
 		session.read_until(b'nvidia-smi')
 		assert words(printed(session, RIGHT)) == ['mssh', 'gpu[01-16]', 'nvidia-smi']
@@ -2305,8 +2280,9 @@ def test_zsh_keys_on_a_warned_line(home, keys, below):
 	session = zsh_with(env, home)
 	try:
 		session.send('mssh gpu017 ')
-		session.read_until('unknown host'.encode())
-		time.sleep(0.5)
+		if below.startswith('⚠'):
+			session.read_until('unknown host'.encode())
+		session.settle_down()
 		session.send(keys)
 		rows = settled(session)
 		assert rows[0].startswith('@@READY@@ mssh gpu017 ') and any(below in row for row in rows[1:]), rows[:4]
@@ -2347,15 +2323,6 @@ ZSH_AUTOSUGGEST_STRATEGY=(slow)
 _zsh_autosuggest_strategy_slow() { zmodload zsh/zselect; zselect -t 100 }"""
 
 
-def ran_line(session):
-	"""What the shell printed up to the end of its @@RAN[...]@@ line: the marker's end is often in the chunk read with its start, and a second
-	wait for it found nothing more, for 40 s."""
-	text = session.read_until(b'@@RAN[')
-	if ']@@' not in text[text.find('@@RAN['):]:
-		text += session.read_until(b']@@')
-	return text
-
-
 def times_away(session, seconds):
 	'''
 	How often, sampled as fast as Python can for seconds, the terminal's foreground process group was not the
@@ -2393,29 +2360,30 @@ def test_zsh_keeps_the_terminal_while_mssh_asks(home, zas, extra, keys):
 
 
 # the zsh glue's grey-text strategy with an engine of its own that answers after {hundredths} hundredths of a second: how long the
-# strategy waited, and the grey text it got. Run as a script, not interactively: the glue then only defines its functions
+# strategy waited, the hundredths of a second each of its waits asked zselect for, and the grey text it got. Run as a script, not
+# interactively: the glue then only defines its functions
 GREY_WAIT = r'''
-zmodload zsh/datetime
+zmodload zsh/datetime zsh/zselect
 source {glue}
-_mssh_complete_engine() {{ cat > /dev/null; zselect -t {hundredths}; print -rn -- $'MSSHC1\nG line\tu[01-16] nvidia-smi\nE\n' }}
+_mssh_complete_engine() {{ cat > /dev/null; builtin zselect -t {hundredths}; print -rn -- $'MSSHC1\nG line\tu[01-16] nvidia-smi\nE\n' }}
+typeset -a _test_waits
+zselect() {{ _test_waits+=($2); builtin zselect "$@" }}
 {mode}
 typeset -F _test_start=$EPOCHREALTIME
 _zsh_autosuggest_strategy_mssh 'mssh gp'
-print -r -- "@@WAITED[$(( EPOCHREALTIME - _test_start ))]@@GOT[$suggestion]@@"
+print -r -- "@@WAITED[$(( EPOCHREALTIME - _test_start ))]@@ASKED[$_test_waits]@@GOT[$suggestion]@@"
 '''
 SYNCHRONOUS = 'unset ZSH_AUTOSUGGEST_USE_ASYNC'
 ASYNCHRONOUS = 'ZSH_AUTOSUGGEST_USE_ASYNC=1; MSSH_COMPLETE_TIMEOUT=0.05'
 
 
-# (mode, the limit it names, the longest wait that is still it). The synchronous mode waits its own 80 ms and ignores
+# (mode, the limit it names, the same in zselect's hundredths of a second). The synchronous mode waits its own 80 ms and ignores
 # MSSH_COMPLETE_TIMEOUT (default 0.3 s); the asynchronous row names 50 ms, which neither the synchronous mode's 80 ms nor the default
-# 0.3 s passes. Each bound is the limit and 25 ms (0.105 s, 0.075 s): the wait of 20 runs of zsh 5.9 measured 80.4 to 80.5 ms and 50.3
-# to 50.5 ms on an idle host, and 80.5 to 81.8 ms and 50.4 to 50.6 ms under a load average of 77 on 32 CPUs, so the 25 ms is about 14
-# times the longest overshoot seen for the synchronous bound (1.8 ms) and about 40 for the asynchronous (0.6 ms), and a wait of 0.2 s
-# (a limit set by a mistake) or the 0.3 s default fails both
-@pytest.mark.parametrize('mode, limit, longest', [(SYNCHRONOUS, 0.08, 0.105), (ASYNCHRONOUS, 0.05, 0.075)],
+# 0.3 s passes. No longer than the limit is read off what the strategy asks zselect for, not off the clock: a busy machine makes the
+# wait longer, and the time left (so the number asked for) only shorter
+@pytest.mark.parametrize('mode, limit, hundredths', [(SYNCHRONOUS, 0.08, 8), (ASYNCHRONOUS, 0.05, 5)],
 	ids=['synchronous', 'MSSH_COMPLETE_TIMEOUT=0.05'])
-def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, longest):
+def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, hundredths):
 	# the time left was cut to whole hundredths before zselect: a limit of 0.05 waited 40 ms, and the synchronous mode's 50 ms
 	# (zsh-autosuggestions waits for the strategy while the operator types) 40 ms too, where an engine with bytecode answered in 15 to
 	# 67 ms on a fast CPU (82 to 92 ms with no bytecode; docs/limitations.md, the entry on the synchronous mode, says what the range
@@ -2428,12 +2396,12 @@ def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, longest):
 	script = GREY_WAIT.format(glue=shlex.quote(str(glue)), hundredths=100, mode=mode)
 	result = subprocess.run([zsh, '-f', '-c', script], env=dict(os.environ, HOME=str(tmp_path)), stdout=subprocess.PIPE,
 		stderr=subprocess.PIPE, timeout=60)
-	found = re.search(r'@@WAITED\[([0-9.]+)\]@@GOT\[(.*)\]@@', result.stdout.decode())
+	found = re.search(r'@@WAITED\[([0-9.]+)\]@@ASKED\[([0-9]+)\]@@GOT\[(.*)\]@@', result.stdout.decode())
 	assert found, (result.stdout, result.stderr)
 	# no less than the limit (the glue rounds the time left up before zselect, and the two clock reads bracket the wait, which they can
-	# only lengthen; the shortest measured was 80.4 and 50.3 ms), and no more than longest (a busy machine only makes it longer)
-	assert limit <= float(found.group(1)) < longest, found.group(1)
-	assert found.group(2) == ''
+	# only lengthen; the shortest measured was 80.4 and 50.3 ms), and no more
+	assert limit <= float(found.group(1)) and int(found.group(2)) <= hundredths, found.groups()
+	assert found.group(3) == ''
 
 
 def test_zsh_synchronous_grey_text_arrives_from_an_engine_answering_in_50_ms(tmp_path):
@@ -2446,8 +2414,8 @@ def test_zsh_synchronous_grey_text_arrives_from_an_engine_answering_in_50_ms(tmp
 	script = GREY_WAIT.format(glue=shlex.quote(str(glue)), hundredths=5, mode=SYNCHRONOUS)
 	result = subprocess.run([zsh, '-f', '-c', script], env=dict(os.environ, HOME=str(tmp_path)), stdout=subprocess.PIPE,
 		stderr=subprocess.PIPE, timeout=60)
-	found = re.search(r'@@WAITED\[([0-9.]+)\]@@GOT\[(.*)\]@@', result.stdout.decode())
-	assert found and found.group(2) == 'mssh gpu[01-16] nvidia-smi', (result.stdout, result.stderr)
+	found = re.search(r'@@GOT\[(.*)\]@@', result.stdout.decode())
+	assert found and found.group(1) == 'mssh gpu[01-16] nvidia-smi', (result.stdout, result.stderr)
 
 
 # the zsh glue's strategy for a typed text, run as zsh-autosuggestions' loop runs it (suggestion set and empty first), between a strategy
@@ -2520,7 +2488,7 @@ def test_zsh_strategy_asks_about_a_line_naming_mssh_before_zsh_autosuggestions_d
 	# no zsh-autosuggestions: the glue's strategy with stand-ins for the plugin's loop, its other strategies and the engine (6.77)
 	zsh = require_shell('zsh')
 	glue = tmp_path / 'glue.zsh'
-	glue.write_text(mc.render_glue('zsh', ENGINE))
+	glue.write_text(glue_text('zsh', real_limits=answer == 'late'))
 	script = ABOUT_STRATEGY.format(glue=shlex.quote(str(glue)), run=shlex.quote(str(tmp_path)), mode=mode)
 	result = subprocess.run([zsh, '-f', '-c', script], env=dict(os.environ, HOME=str(tmp_path), TYPED=typed, FOUND=found, ANSWER=answer),
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
@@ -2546,7 +2514,7 @@ def test_zsh_ctrl_c_drops_a_line_while_its_grey_text_is_asked_for(home):
 		time.sleep(0.5)
 		session.send('\x03')
 		assert printed(session, '') == ''
-		deadline = time.monotonic() + 5
+		deadline = time.monotonic() + WAIT
 		while not finished.exists() and time.monotonic() < deadline:
 			time.sleep(0.05)
 		assert finished.exists()
@@ -2606,8 +2574,8 @@ def test_zsh_grey_text_stays_grey_with_zsh_syntax_highlighting(home):
 		# Ctrl-L: a key that leaves the line as it is
 		session.send('\x0c')
 		# (not a fixed sleep: on a loaded machine the redraw takes longer. Quiet first, so a repaint that turns it white is seen)
-		session.wait_idle(10, window=0.5)
-		deadline = time.monotonic() + 10
+		session.settle_down(window=0.5)
+		deadline = time.monotonic() + WAIT
 		while not greyed(session, 'nvidia-smi') and time.monotonic() < deadline:
 			session.read_for(0.2)
 		assert greyed(session, 'nvidia-smi')
@@ -2723,7 +2691,7 @@ def test_zsh_says_the_locale_it_runs_in_in_every_request(home, zas):
 		session.send('\x1b')
 		assert printed(session, '') == 'mssh gpu[01-16] '
 		session.send('\x15mssh gp\t')
-		session.wait_idle(40, window=0.5)
+		session.settle_down(window=0.5)
 	finally:
 		session.close()
 	kinds = recorded_flags(requests)
@@ -2858,7 +2826,7 @@ def test_ctrl_r_goes_on_without_an_engine_slow_to_start(home, shell):
 		# start the clock once the shell is idle, so the test times the engine's start, not that check)
 		# (not asserted: on fish 3.7.0, with the engine slowed or deaf here, the shell does not read as idle within the wait,
 		# 6.69's code too, so the wait only gives the space check its time, as before 6.71)
-		session.wait_idle()
+		session.wait_idle(10)
 		started = time.monotonic()
 		if shell == 'zsh':
 			session.send('\x12aa\r')
@@ -2886,7 +2854,7 @@ def test_ctrl_c_while_the_picker_starts_keeps_the_line(home, shell):
 		# (fish's space runs __mssh_complete_check: on a loaded host Ctrl-C, a signal, not a key in turn, came before fish had read
 		# the line, and took the typed rest with it)
 		# (not asserted, as above: on fish 3.7.0 the shell does not read as idle within the wait)
-		session.wait_idle()
+		session.wait_idle(10)
 		started = time.monotonic()
 		session.send('\x12')
 		time.sleep(0.3)
@@ -2909,7 +2877,7 @@ def test_a_picker_quick_enough_opens_after_its_start(home, shell):
 		session.send('mssh gpu[01-16] ')
 		time.sleep(0.5)
 		session.send('\x12')
-		assert 'commands for gpu[01-16]' in session.read_until(b'commands for', 160)
+		assert 'commands for gpu[01-16]' in session.read_until(b'commands for')
 		assert words(printed(session, '\r')) == PICKED
 	finally:
 		session.close()
@@ -3111,7 +3079,7 @@ WARNED_CASES = {
 }
 
 
-def screen_when(session, check, timeout=40.0):
+def screen_when(session, check, timeout=WAIT):
 	"""The screen's non-empty rows as soon as check(rows) holds (or at the timeout)."""
 	end = time.monotonic() + timeout
 	while True:
@@ -3299,7 +3267,7 @@ def test_blesh_ignores_the_operators_aliases_and_functions(home, where):
 		assert 'commands for gpu[01-16]' in session.read_until(b'commands for')
 		assert words(printed(session, '\r')) == PICKED
 		session.send('\x15mssh gpu017 ')
-		assert '⚠ gpu017: unknown host' in plain(session.read_until('unknown host'.encode(), 60))
+		assert '⚠ gpu017: unknown host' in plain(session.read_until('unknown host'.encode()))
 	finally:
 		session.close()
 

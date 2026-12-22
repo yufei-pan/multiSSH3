@@ -47,6 +47,9 @@ def test_a_running_command_is_not_polled_a_hundred_times_a_second(fake_host, mon
 
 
 def test_a_command_that_ends_is_noticed_at_once(fake_host, monkeypatch):
+	# (a monitor that did not wake as the output ended would sleep on to its next look at -t and Ctrl C, 160 s here in place of 0.1:
+	# the bound is that, as 0.6 s was missed on a loaded machine)
+	monkeypatch.setattr(multiSSH3, "_MONITOR_WAKE", 160)
 	_real_command(monkeypatch, ["sh", "-c", "sleep 0.3; echo done"])
 	host = fake_host("mock-a", command="sleep 0.3")
 	started = time.monotonic()
@@ -54,7 +57,7 @@ def test_a_command_that_ends_is_noticed_at_once(fake_host, monkeypatch):
 	multiSSH3.run_command(host, threading.Semaphore(1), 0, None)
 
 	assert host.returncode == 0 and host.stdout == ["done"]
-	assert time.monotonic() - started < 0.6
+	assert time.monotonic() - started < 160
 
 
 def test_a_command_that_closes_its_output_and_runs_on_is_still_waited_for(fake_host, monkeypatch):

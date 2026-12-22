@@ -24,6 +24,22 @@ REPO = Path(__file__).resolve().parents[1]
 ENGINE = mssh_complete.module_command(str(REPO / 'mssh_complete.py'))
 # 2026-10-13 00:00 UTC, when the histories these tests write were given their fixed times (1790000000 on)
 WRITTEN = 1791849600
+# the longest a wait for a shell lasts, in seconds: at 10 s a loaded host's TAB was cut by the next key (the longest measured was 92 s,
+# for one TAB beside busy loops at a load of 600). What is waited for ends the wait at once
+WAIT = 160.0
+# the time the glue gives the engine in these tests, in seconds: longer than WAIT, so an engine that is late fails a wait by name and is
+# never taken for one that had nothing to say (a row that expects nothing drawn then proves it). A test about a limit sets its own
+ENGINE_LIMIT = 2 * WAIT
+# zsh-autosuggestions' synchronous mode has a limit of its own and no setting for it: glue_text writes ENGINE_LIMIT in its place
+SYNCHRONOUS_LIMIT = '_mssh_complete_limit=0.08'
+
+def glue_text(shell, command=ENGINE, real_limits=False):
+	'''The glue of shell for a test's shell, ENGINE_LIMIT in place of the synchronous mode's 80 ms; real_limits: as mssh ships it, for a test about that limit.'''
+	text = mssh_complete.render_glue(shell, command)
+	if shell == 'zsh' and not real_limits:
+		assert text.count(SYNCHRONOUS_LIMIT) == 1
+		text = text.replace(SYNCHRONOUS_LIMIT, '_mssh_complete_limit={:g}'.format(ENGINE_LIMIT))
+	return text
 
 def aged(stamp):
 	'''
@@ -151,11 +167,11 @@ def make_home(tmp_path, history_lines=()):
 		'DEFAULT_ENV_FILES': [path for path in multiSSH3.DEFAULT_ENV_FILES if path.startswith('~')]}))
 	env = {
 		'HOME': str(home), 'XDG_RUNTIME_DIR': str(runtime), 'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
-		'TERM': 'xterm-256color', 'LANG': os.environ.get('LANG', 'C.UTF-8'), 'MSSH_COMPLETE_TIMEOUT': '30',
+		'TERM': 'xterm-256color', 'LANG': os.environ.get('LANG', 'C.UTF-8'), 'MSSH_COMPLETE_TIMEOUT': '{:g}'.format(ENGINE_LIMIT),
+		# (not ENGINE_LIMIT: START_SCRIPT's sleep of this many seconds outlives the picker it watched)
 		'MSSH_COMPLETE_START_TIMEOUT': '10',
-		# ble.sh reads this one, not MSSH_COMPLETE_TIMEOUT, for its grey text and warnings (milliseconds): at the operator's 300 the
-		# tests lost them on a loaded machine. A test that means to run into the limit sets its own.
-		'MSSH_COMPLETE_GHOST_TIMEOUT': '30000',
+		# ble.sh reads this one, not MSSH_COMPLETE_TIMEOUT, for its grey text and warnings (milliseconds)
+		'MSSH_COMPLETE_GHOST_TIMEOUT': '{:.0f}'.format(ENGINE_LIMIT * 1000),
 		# the debug log (runtime/multiSSH3/complete.log): a failing test shows it (conftest.py)
 		'MSSH_COMPLETE_DEBUG': '1',
 	}
@@ -224,6 +240,8 @@ class Session(object):
 				os.chdir(str(cwd))
 			os.execvpe(argv[0], argv, env)
 		self.output = b''
+		# where in output the next read_until starts to look
+		self._looked = 0
 		# (where in output, rows, columns) for each resize
 		self.resizes = []
 		self._screen = read_terminal(self.fd)
@@ -241,12 +259,19 @@ class Session(object):
 		self.output += chunk
 		return bool(chunk)
 
-	def read_until(self, marker, timeout=40.0):
-		'''Read until marker (bytes) shows up after what was read so far, for timeout seconds at most; return the new output.'''
-		start = len(self.output)
+	def read_until(self, marker, timeout=WAIT):
+		'''
+		Read until marker (bytes, or a tuple of them that come one after another) shows up, for timeout seconds at most; return the output
+		from where it looked. It looks behind the marker the last read_until found, as what comes next is often in the chunk read with
+		that one (a wait for it alone lasted the whole time), and at nothing printed before the last send or read_for.
+		'''
+		start = self._looked
 		end = time.monotonic() + timeout
-		while marker not in self.output[start:] and time.monotonic() < end and self._read(0.05):
-			pass
+		pattern = re.compile(b'.*?'.join(re.escape(one) for one in (marker if isinstance(marker, tuple) else (marker,))), re.S)
+		found = pattern.search(self.output, start)
+		while not found and time.monotonic() < end and self._read(0.05):
+			found = pattern.search(self.output, start)
+		self._looked = found.end() if found else len(self.output)
 		return self.output[start:].decode('utf-8', 'replace')
 
 	def read_for(self, seconds):
@@ -255,6 +280,7 @@ class Session(object):
 		end = time.monotonic() + seconds
 		while time.monotonic() < end and self._read(0.05):
 			pass
+		self._looked = len(self.output)
 		return self.output[start:].decode('utf-8', 'replace')
 
 	def resize(self, rows, columns):
@@ -324,13 +350,13 @@ class Session(object):
 		except (OSError, IndexError, ValueError):
 			return None
 
-	def wait_idle(self, timeout=10.0, window=0.2):
+	def wait_idle(self, timeout=WAIT, window=0.2):
 		'''
 		Wait until the shell has done with what was typed: asleep (not running, not waiting for the CPU, which
 		a loaded host makes it do for long), with no child (an engine still answering) and no CPU used for
 		window seconds. Returns whether it did; where neither /proc nor ps says, after a fixed 0.3 s. ble.sh gives up a completion
 		when a key comes while it runs, so a key sent after a time that was long enough on an idle host
-		found the line as typed on a loaded one.
+		found the line as typed on a loaded one. settle_down is this, failing the test when the shell did not settle.
 		'''
 		if self._busy() is None:
 			time.sleep(0.3)
@@ -347,10 +373,16 @@ class Session(object):
 				return True
 		return False
 
+	def settle_down(self, after='what was typed', timeout=WAIT, window=0.2):
+		'''wait_idle, failing the test with the shell's state when it gave up: the next key would come too early.'''
+		if not self.wait_idle(timeout, window) and self._busy() is not None:
+			pytest.fail('the shell did not settle within {:g} s after {}: {}'.format(timeout, after, self.state()))
+
 	def send(self, data):
+		self._looked = len(self.output)
 		os.write(self.fd, data.encode('utf-8') if isinstance(data, str) else data)
 
-	def line_after(self, typed, keys='\t', timeout=160.0, settle=None):
+	def line_after(self, typed, keys='\t', timeout=WAIT, settle=None):
 		'''
 		Type typed, press keys, then return the command line as the test binding (print_key) prints it. The
 		binding waits until the shell is idle (wait_idle) when the session settles (settle overrides), or
@@ -504,5 +536,5 @@ def fish_session(home, env, keys_glue, pre=''):
 	(config / 'conf.d' / 'mssh-complete.fish').write_text(keys_glue)
 	(config / 'config.fish').write_text(FISH_TEST_CONFIG.format(pre=pre))
 	session = Session([require_shell('fish'), '-i'], env, cwd=home)
-	session.read_until(b'@@READY@@', timeout=80)
+	session.read_until(b'@@READY@@')
 	return session

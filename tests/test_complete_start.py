@@ -48,6 +48,11 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', i
 			running.append(pid)
 		except OSError:
 			pass
+	try:
+		# what is left: the sleep of a picker that was stopped, and the time limit's
+		os.killpg(process.pid, signal.SIGKILL)
+	except OSError:
+		pass
 	return code, out.decode(), taken, running
 
 
@@ -78,10 +83,11 @@ def test_one_that_cannot_start_answers_at_once(tmp_path):
 
 @pytest.mark.parametrize('deaf', [False, True])
 def test_ctrl_c_while_it_starts_stops_it(tmp_path, deaf):
-	# also one that ignores Ctrl-C, as when it waits on a hung file system
-	code, out, taken, running = start(tmp_path, limit=5, delay=3, interrupt_after=0.4, deaf=deaf)
+	# also one that ignores Ctrl-C, as when it waits on a hung file system. (A Ctrl-C that did nothing would take the picker's 160 s,
+	# so the bound is that: 1.5 s was missed on a loaded machine)
+	code, out, taken, running = start(tmp_path, limit=320, delay=160, interrupt_after=0.4, deaf=deaf)
 
-	assert code == 130 and out == '' and taken < 1.5 and not running
+	assert code == 130 and out == '' and taken < 160 and not running
 
 
 def test_ctrl_c_once_it_has_the_terminal_is_its_own(tmp_path):

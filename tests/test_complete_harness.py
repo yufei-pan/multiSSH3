@@ -50,6 +50,40 @@ def test_read_until_stops_at_the_marker():
 		session.close()
 
 
+def test_read_until_looks_behind_the_marker_it_found_last():
+	# what comes next is often in the same chunk: a second call for it waited its whole time
+	session = harness.Session([sys.executable, '-c', 'print("two one two three four", flush=True); input(); print("five", flush=True); input()'], {})
+	try:
+		started = time.monotonic()
+		session.read_until((b'one', b'two'), 120.0)
+		assert session.read_until(b'three', 120.0).startswith(' three')
+		assert 'four' in session.read_until(b'four', 120.0)
+		assert time.monotonic() - started < 120.0
+		# not at what was there before the last key
+		assert 'two' not in session.read_until(b'two', 0.2)
+		session.send('\n')
+		assert 'two' not in session.read_until(b'five', 120.0)
+	finally:
+		session.close()
+
+
+def test_settling_down_fails_the_test_by_name_where_the_shell_stays_busy(session):
+	# wait_idle gave up on a busy shell and the test went on: its next key cut what the shell was doing. A session that is quiet settles
+	session.settle_down()
+	busy = harness.Session([sys.executable, '-c', 'while True: pass'], {})
+	try:
+		with pytest.raises(pytest.fail.Exception, match='the shell did not settle within 1 s after the TAB: '):
+			busy.settle_down('the TAB', timeout=1)
+	finally:
+		busy.close()
+
+
+def test_the_glue_a_test_loads_waits_for_the_engine_longer_than_the_test_does():
+	# so an engine that is late fails a wait, in zsh-autosuggestions' synchronous mode too, whose limit has no setting
+	limit = '_mssh_complete_limit={:g}'.format(harness.ENGINE_LIMIT)
+	assert harness.ENGINE_LIMIT > harness.WAIT and limit in harness.glue_text('zsh') and harness.SYNCHRONOUS_LIMIT in harness.glue_text('zsh', real_limits=True)
+
+
 def _gone(pid):
 	"""Whether the process is no more, or a zombie that only its parent has to reap. Where there is a /proc it says (as Session._busy reads it),
 	and elsewhere (macOS) ps does. A ps that cannot tell is no answer: busybox's, on the matrix's bash images, has no -p, printed its usage and
