@@ -1,5 +1,6 @@
 '''The pty session the autocomplete tests drive shells with.'''
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import complete_shell_harness as harness
+from waits import wait_until
 from conftest import signal_pid
 
 
@@ -114,3 +116,23 @@ def test_a_test_that_ends_without_closing_its_session_leaves_neither_the_shell_n
 				signal_pid(pid, signal.SIGKILL)
 			except OSError:
 				pass
+
+
+def test_closing_a_session_ends_what_its_shell_left_in_another_process_group():
+	# as a shell leaves a job in the background: a time limit's sleep, a slow engine. The hang-up of the closing terminal does not
+	# reach it (and this one ignores it), so it is the session's end that has to: without it the job runs on for its 600 s
+	leaves = ('import os, signal, subprocess, time\n'
+		'def away():\n\tos.setpgrp()\n\tsignal.signal(signal.SIGHUP, signal.SIG_IGN)\n'
+		"print('job', subprocess.Popen(['sleep', '600'], preexec_fn=away).pid, flush=True)\n"
+		'time.sleep(600)\n')
+	session = harness.Session([sys.executable, '-c', leaves], dict(os.environ))
+	try:
+		pid = int(re.search(r'job (\d+)', session.read_until((b'job ', b'\r'))).group(1))
+		assert not harness.gone(pid)
+	finally:
+		session.close()
+	try:
+		assert wait_until(lambda: harness.gone(pid)), 'the job {} runs on'.format(pid)
+	finally:
+		if not harness.gone(pid):
+			signal_pid(pid, signal.SIGKILL)
