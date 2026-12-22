@@ -9196,6 +9196,8 @@ _mssh_complete_in_word() {
 				fi
 			fi
 		fi
+		# (the text behind the cursor, which a call has in SUFFIX, for _mssh_complete_compadd)
+		local _mssh_complete_suffix=$SUFFIX
 		(( _mssh_complete_offset = CURRENT - _mssh_complete_dcword ))
 		if (( _mssh_complete_offset >= 1 )); then
 			words=("${(@)words[_mssh_complete_offset,-1]}")
@@ -9552,6 +9554,31 @@ _mssh_complete_compadd() {
 	else
 		_mssh_complete_in=("${(@)argv[_mssh_complete_at,-1]}")
 	fi
+	# only names that start with the directories typed: those are the remote host's, and zsh's completion of file names takes each one for
+	# the start of a name of this machine, and wrote that name over it (mssh h rm sub/zz with subx/zzother here gave subx/zzother, and
+	# /etc/cron.d/ with /etc/cron.daily here /etc/cron.daily/). _mssh_complete_under is what the names of the call must start with: the
+	# directories typed before the cursor, as names, less those the call puts in front of each itself (-p). Where two names here fit a
+	# directory typed, zsh completes that one, with the rest of the text typed in SUFFIX. A pattern among the directories, which
+	# glob_complete replaces by what it matches, is no directory typed
+	local _mssh_complete_under=
+	(( ${_mssh_complete_delegating:-0} && ! _mssh_complete_filter )) && _mssh_complete_under=${(M)${${:-$PREFIX$SUFFIX}%"${_mssh_complete_suffix-}"}##*/}
+	[[ -n $compstate[pattern_match] && ${_mssh_complete_under#\~} == (|*[^\\])[][*?\#~^\|\<\>\(]* ]] && _mssh_complete_under=
+	if [[ -n $_mssh_complete_under ]]; then
+		_mssh_complete_under=${(Q)_mssh_complete_under}
+		(( _mssh_complete_remoting )) && _mssh_complete_under=${(Q)_mssh_complete_under}
+		_mssh_complete_value=
+		(( _mssh_complete_hidden_at )) && _mssh_complete_value=${(Q)_mssh_complete_opts[_mssh_complete_hidden_at]}
+		if [[ $_mssh_complete_value == "$_mssh_complete_under"* ]]; then
+			_mssh_complete_under=
+		elif [[ $_mssh_complete_under == "$_mssh_complete_value"* ]]; then
+			_mssh_complete_under=${_mssh_complete_under#"$_mssh_complete_value"}
+			# (none of them does, the user names of chown sub/zz: left out here, not one by one in the loop below, which took zsh 5.0.2 1.0 s
+			# for 40,000 names. A call with no names has a message to show)
+			[[ $#_mssh_complete_in -eq 0 || -n ${(M)_mssh_complete_in:#"$_mssh_complete_under"*} || -n ${(M)${(@Q)_mssh_complete_in}:#"$_mssh_complete_under"*} ]] || return 1
+		else
+			return 1
+		fi
+	fi
 	# (a value after a quote at an = that the command's completion split into words of its own (compset -q, as _gcc does for make
 	# CFLAGS="-O): its names reach here without the lead and the quote, and zsh would write them CFLAGS=-ggdb, the quote gone, and
 	# quote them again for the double quote. Each call is kept for _mssh (_mssh_complete_add_split), which puts the names in the quote
@@ -9571,6 +9598,7 @@ _mssh_complete_compadd() {
 		for (( _mssh_complete_index = 1; _mssh_complete_index <= $#_mssh_complete_in; _mssh_complete_index++ )); do
 			_mssh_complete_word=$_mssh_complete_in[_mssh_complete_index]
 			(( _mssh_complete_quoted )) && _mssh_complete_word=${(Q)_mssh_complete_word}
+			[[ $_mssh_complete_word == "$_mssh_complete_under"* ]] || continue
 			_mssh_complete_unwritten=$_mssh_complete_word
 			_mssh_complete_name=$_mssh_complete_ipre$_mssh_complete_dirpart$_mssh_complete_word
 			_mssh_complete_blank "$_mssh_complete_name" && continue
@@ -9703,7 +9731,7 @@ _mssh_complete_compadd() {
 	# about 15 s for 40,000 names; 5.5.1 and later take under a second)
 	local -i _mssh_complete_count=$#_mssh_complete_in
 	if (( ! _mssh_complete_dq && ! _mssh_complete_ticked && ! _mssh_complete_banging && ! _mssh_complete_nested && ! _mssh_complete_listing && ! _mssh_complete_atcommand )) &&
-		[[ -z ${(M)_mssh_complete_in:#(\~*|*[^[:alnum:]_.,:=+@%/-]*)} ]]; then
+		[[ -z ${(M)_mssh_complete_in:#(\~*|*[^[:alnum:]_.,:=+@%/-]*)} && -z ${_mssh_complete_in:#"$_mssh_complete_under"*} ]]; then
 		_mssh_complete_out=("${_mssh_complete_in[@]}")
 		(( _mssh_complete_shown_at )) && _mssh_complete_kept=("${(@)_mssh_complete_shown[1,$#_mssh_complete_in]}")
 		_mssh_complete_count=0
@@ -9719,6 +9747,7 @@ _mssh_complete_compadd() {
 		# (where zsh keeps the double quote the word is written for it, \!, \", \$ and \` read as the quote reads them: (Q) stops at a ' that
 		# is not closed, and zz'\!x went in as zz'\\\!x)
 		(( _mssh_complete_quoted && ${_mssh_complete_qkept:-0} )) && _mssh_complete_name=${_mssh_complete_word//(#m)\\[\\\!\$\`\"]/${MATCH[2]}}
+		[[ $_mssh_complete_name == "$_mssh_complete_under"* ]] || continue
 		# (in a word the command split itself, above, that the second pass does not take: a name that (q) changes has a spelling for each
 		# level, and went in written twice, sub/zz\\\\\\\\\\\\ x for a directory "zz x": it is left out)
 		if (( _mssh_complete_nested && ! _mssh_complete_filter )) && [[ ${(q)_mssh_complete_name} != "$_mssh_complete_name" ]]; then
