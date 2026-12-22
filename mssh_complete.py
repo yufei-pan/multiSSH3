@@ -7997,16 +7997,17 @@ _mssh_complete_is_mssh() {
 
 _mssh_complete_request() {
 	# print a request with flags $1 for the line $2 (before the cursor) $3 (after it), then the history tail, or with $4 that one
-	# line in its place: the line ble.sh is about to draw, asked about (since 6.77). Every caller runs it in <( ) and turns history
-	# off there first (set +o history, as the editor's fc does): with it on, fc in $( ) or <( ) takes the newest line for the
-	# command running it and leaves it out (TAB's fc, in a pipeline's group, does not), so a password line just run would be missing
-	# and ble.sh would draw it
+	# line in its place: the line ble.sh is about to draw, asked about (since 6.77). Call it only in a subshell, as <( ) is: it turns
+	# history off (as the editor does for its own fc), which in the operator's shell would last. With history on, fc in $( ) or <( )
+	# takes the newest line for the command running it and leaves it out, so a password line just run would be missing and ble.sh
+	# would draw it (TAB's fc runs in a pipeline's group, where it gets that line with history on)
 	local _mssh_complete_locale
 	_mssh_complete_read_locale
 	printf '%s\0' MSSHC1 bash "$BASH_VERSION" "$1 term=${TERM-} $_mssh_complete_locale" "$2" "$3" ''
 	if (($# > 3)); then
 		printf '%s\n' "$4"
 	else
+		builtin set +o history
 		fc -ln -"${MSSH_COMPLETE_SHELL_HISTORY:-1000}" 2>/dev/null
 	fi
 }
@@ -8109,7 +8110,6 @@ _mssh_complete_run_pick() {
 	# the picker, for _mssh_complete_start, on _mssh_complete_pick's line; MSSH_COMPLETE_IDLE: it gives the terminal back after
 	# TMOUT seconds without a key, as bash before 5.1 logs an idle shell out only once the binding is done
 	MSSH_COMPLETE_IDLE=${TMOUT-} MSSH_COMPLETE_PROMPT=$_mssh_complete_ps1 _mssh_complete_started pick 2>/dev/null < <(
-		builtin set +o history
 		_mssh_complete_request "pick=1 redraw=1" "$_mssh_complete_before" "$_mssh_complete_after")
 }
 
@@ -8321,7 +8321,7 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		ble/util/clock
 		_mssh_complete_until=$((ret + 10#$_mssh_complete_limit))
 		# (exec: the signal that stops a question, _mssh_complete_ble_wait's, then reaches the engine)
-		_mssh_complete_answer=$(_mssh_complete_ble_wait 3< <(exec @ENGINE@ query 2>/dev/null < <(builtin set +o history; _mssh_complete_request "$@"))) || return
+		_mssh_complete_answer=$(_mssh_complete_ble_wait 3< <(exec @ENGINE@ query 2>/dev/null < <(_mssh_complete_request "$@"))) || return
 		[[ $_mssh_complete_answer == MSSHC1$'\n'* ]]
 	}
 
