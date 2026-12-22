@@ -168,8 +168,9 @@ def make_home(tmp_path, history_lines=()):
 	env = {
 		'HOME': str(home), 'XDG_RUNTIME_DIR': str(runtime), 'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
 		'TERM': 'xterm-256color', 'LANG': os.environ.get('LANG', 'C.UTF-8'), 'MSSH_COMPLETE_TIMEOUT': '{:g}'.format(ENGINE_LIMIT),
-		# (not ENGINE_LIMIT: START_SCRIPT's sleep of this many seconds outlives the picker it watched)
-		'MSSH_COMPLETE_START_TIMEOUT': '10',
+		# (also the picker's and the editor's start: at 10 s a loaded machine's was stopped as too slow. START_SCRIPT's sleep of this many
+		# seconds outlives the picker it watched, its streams on /dev/null)
+		'MSSH_COMPLETE_START_TIMEOUT': '{:g}'.format(ENGINE_LIMIT),
 		# ble.sh reads this one, not MSSH_COMPLETE_TIMEOUT, for its grey text and warnings (milliseconds)
 		'MSSH_COMPLETE_GHOST_TIMEOUT': '{:.0f}'.format(ENGINE_LIMIT * 1000),
 		# the debug log (runtime/multiSSH3/complete.log): a failing test shows it (conftest.py)
@@ -369,9 +370,9 @@ class Session(object):
 		'''
 		Wait until the shell has done with what was typed: asleep (not running, not waiting for the CPU, which
 		a loaded host makes it do for long), with no child (an engine still answering) and no CPU used for
-		window seconds. Returns whether it did; where neither /proc nor ps says, after a fixed 0.3 s. ble.sh gives up a completion
-		when a key comes while it runs, so a key sent after a time that was long enough on an idle host
-		found the line as typed on a loaded one. settle_down is this, failing the test when the shell did not settle.
+		window seconds. Returns whether it did (False at once for a shell that has exited); where neither /proc nor ps says, after a
+		fixed 0.3 s. ble.sh gives up a completion when a key comes while it runs, so a key sent after a time that was long enough
+		on an idle host found the line as typed on a loaded one. settle_down is this, failing the test when the shell did not settle.
 		'''
 		if self._busy() is None:
 			time.sleep(0.3)
@@ -382,6 +383,8 @@ class Session(object):
 			# what the shell writes meanwhile is read, so that it never waits on a full terminal
 			self.read_for(0.05)
 			now = self._busy()
+			if now is not None and now[0] == 'Z':
+				return False
 			if now is None or now[0] != 'S' or now[2] or now != seen:
 				since, seen = time.monotonic(), now
 			elif time.monotonic() - since >= window:
@@ -400,12 +403,12 @@ class Session(object):
 	def line_after(self, typed, keys='\t', timeout=WAIT, settle=None):
 		'''
 		Type typed, press keys, then return the command line as the test binding (print_key) prints it. The
-		binding waits until the shell is idle (wait_idle) when the session settles (settle overrides), or
-		0.3 s.
+		binding waits until the shell is idle (settle_down, which fails the test by name when it never is) when
+		the session settles (settle overrides), or 0.3 s.
 		'''
 		self.send(typed + keys)
 		if self.settle if settle is None else settle:
-			self.wait_idle(timeout)
+			self.settle_down(repr(typed), timeout)
 		else:
 			time.sleep(0.3)
 		self.send(self.print_key)
@@ -525,8 +528,10 @@ def fish_complete(env, glue, line, cwd=None):
 	fish = require_shell('fish')
 	# fakecmd: a command with its own completion, for delegation tests
 	script = 'complete -c fakecmd -f -a "alpha beta"; source {}; complete -C{}'.format(glue, _fish_quote(line))
+	# (WAIT, not longer: the glue's own limit is ENGINE_LIMIT, so a late engine fails here by name before it is taken for one that had
+	# nothing to say)
 	output = subprocess.run([fish, '--no-config', '-c', script], env=env, cwd=None if cwd is None else str(cwd),
-		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WAIT)
 	assert output.stderr == b'', 'fish printed: ' + output.stderr.decode('utf-8', 'replace')
 	pairs = []
 	for row in output.stdout.decode('utf-8', 'replace').splitlines():

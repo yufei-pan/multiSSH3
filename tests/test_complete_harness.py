@@ -52,7 +52,8 @@ def test_read_until_stops_at_the_marker():
 
 def test_read_until_looks_behind_the_marker_it_found_last():
 	# what comes next is often in the same chunk: a second call for it waited its whole time
-	session = harness.Session([sys.executable, '-c', 'print("two one two three four", flush=True); input(); print("five", flush=True); input()'], {})
+	session = harness.Session([sys.executable, '-c',
+		'print("two one two three four", flush=True); input(); print("five six", flush=True); input(); print("seven", flush=True); input()'], {})
 	try:
 		started = time.monotonic()
 		session.read_until((b'one', b'two'), 120.0)
@@ -63,6 +64,12 @@ def test_read_until_looks_behind_the_marker_it_found_last():
 		assert 'two' not in session.read_until(b'two', 0.2)
 		session.send('\n')
 		assert 'two' not in session.read_until(b'five', 120.0)
+		# a key looks past what was read and not yet looked at (" six", which came with "five")
+		end = time.monotonic() + 120.0
+		while b'six' not in session.output and time.monotonic() < end:
+			session._read(0.05)
+		session.send('\n')
+		assert 'six' not in session.read_until(b'seven', 120.0)
 	finally:
 		session.close()
 
