@@ -457,7 +457,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   line differs from the configured IPMI password, built in `admin`: with `-ip admin` and the default, `-ia` is listed, and `-ea`
   always is). A password inside the value that `-ea` or `-ia` hands to ssh or ipmitool
   is passed on, shown and kept as typed: the `>` echo shows it, `~/.mssh_history` keeps it, and the completion offers it back
-  (`mssh -ia <TAB>`, from the shell's history too). For example `-ia '-I lanplus -P SECRET'` (ipmitool's own password
+  (`mssh -ia <TAB>`, from the shell's history too). On bash, Ctrl-R's picker and the line editor list it too, since 6.78 as
+  soon as the line has run (before, one command later). For example `-ia '-I lanplus -P SECRET'` (ipmitool's own password
   option), or mssh's own spelling in a value written with `=` or quoted together (`-ea=--pass=SECRET`, `-ea '--pass
   SECRET'`). mssh reads nothing inside such a value; only the separate word after `-ea` or `-ia` is read
   (`-ea --pass=SECRET` stops since 6.65, as `-ea -p 2222` does; 6.64 ran it and showed the password). The rest is the same
@@ -473,7 +474,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   to every local user whatever mssh hides. `-ip` keeps an IPMI password out of `ps`,
   the echo and the history (README, the passwords).
 - Revisit when: an operator reports it.
-- Approved: the user's answer, 2026-12-09: "Known limitation (Recommended)"
+- Approved: the user's answer, 2026-12-09: "Known limitation (Recommended)"; the sentence on Ctrl-R and the editor: chief's decision C1024, 2026-12-22
 - Noted: 2026-12-08, found by the second opinion on 6.65's texts; proposed as a known limitation by 6.66's design check and
   approved by the user, 2026-12-09.
 
