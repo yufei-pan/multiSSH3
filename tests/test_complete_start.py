@@ -12,6 +12,7 @@ import time
 import pytest
 
 import mssh_complete as mc
+from complete_shell_harness import WAIT
 from conftest import signal_pid
 
 FAKE_PICKER = r'''
@@ -35,6 +36,10 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', i
 	process.stdin.write(request)
 	process.stdin.close()
 	if interrupt_after is not None:
+		# from the picker's start on: before it, a loaded machine's script may not have set its trap yet, and the Ctrl-C ends it
+		end = time.monotonic() + WAIT
+		while not pids.exists() and time.monotonic() < end:
+			time.sleep(0.01)
 		time.sleep(interrupt_after)
 		# Ctrl-C: the terminal signals the whole foreground process group
 		os.killpg(process.pid, signal.SIGINT)
@@ -48,6 +53,11 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', i
 			running.append(pid)
 		except OSError:
 			pass
+	try:
+		# what is left: the sleep of a picker that was stopped, and the time limit's
+		os.killpg(process.pid, signal.SIGKILL)
+	except OSError:
+		pass
 	return code, out.decode(), taken, running
 
 
@@ -63,25 +73,28 @@ def test_the_picker_s_exit_status_is_the_answer(tmp_path, status):
 
 
 def test_a_picker_slow_to_start_is_stopped_at_the_time_limit(tmp_path):
-	code, out, taken, running = start(tmp_path, limit=0.3, delay=3)
+	code, out, taken, running = start(tmp_path, limit=0.3, delay=160)
 
-	# the shell goes on: as soon as the time is up, and the picker is gone without drawing
-	assert code == 124 and out == '' and taken < 1.5 and not running
+	# the shell goes on: as soon as the time is up, and the picker is gone without drawing. (A picker waited for would take its
+	# 160 s, so the bound is that: 1.5 s was missed on a loaded machine)
+	assert code == 124 and out == '' and taken < 160 and not running
 
 
 def test_one_that_cannot_start_answers_at_once(tmp_path):
 	# nothing to pick, or no terminal: the picker exits 2 without claiming it
-	code, out, taken, running = start(tmp_path, limit=2, delay=0, fake_text='cat >/dev/null; exit 2\n')
+	code, out, taken, running = start(tmp_path, limit=160, delay=0, fake_text='cat >/dev/null; exit 2\n')
 
-	assert code == 2 and out == '' and taken < 1.5
+	# (an answer that waited for the time limit would take its 160 s)
+	assert code == 2 and out == '' and taken < 160
 
 
 @pytest.mark.parametrize('deaf', [False, True])
 def test_ctrl_c_while_it_starts_stops_it(tmp_path, deaf):
-	# also one that ignores Ctrl-C, as when it waits on a hung file system
-	code, out, taken, running = start(tmp_path, limit=5, delay=3, interrupt_after=0.4, deaf=deaf)
+	# also one that ignores Ctrl-C, as when it waits on a hung file system. (A Ctrl-C that did nothing would take the picker's 160 s,
+	# so the bound is that: 1.5 s was missed on a loaded machine)
+	code, out, taken, running = start(tmp_path, limit=320, delay=160, interrupt_after=0.4, deaf=deaf)
 
-	assert code == 130 and out == '' and taken < 1.5 and not running
+	assert code == 130 and out == '' and taken < 160 and not running
 
 
 def test_ctrl_c_once_it_has_the_terminal_is_its_own(tmp_path):
@@ -93,9 +106,10 @@ def test_ctrl_c_once_it_has_the_terminal_is_its_own(tmp_path):
 
 def test_no_helper_keeps_the_answer_open(tmp_path):
 	# a command substitution reads until every writer of its pipe has gone: the sleeper must not be one
-	code, out, taken, running = start(tmp_path, limit=3, delay=0)
+	code, out, taken, running = start(tmp_path, limit=160, delay=0)
 
-	assert code == 0 and taken < 1.5
+	# (a sleeper holding the pipe would keep it open for the time limit's 160 s)
+	assert code == 0 and taken < 160
 
 
 @pytest.mark.parametrize('limit', ['0', '0.0'])

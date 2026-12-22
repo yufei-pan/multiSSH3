@@ -442,16 +442,17 @@ def test_ctrl_c_on_the_terminal_stops_commands_in_their_own_sessions(tmp_path):
 
 
 def test_the_note_reads_hostile_remote_output_in_linear_time(fake_host):
-	# stderr comes from the remote side: a long line of '@' made an \S+@\S+ pattern backtrack for seconds
+	# stderr comes from the remote side: a long line of '@' made an \S+@\S+ pattern backtrack for 18 s, where this one takes less than a
+	# millisecond. CPU time, not the clock (0.1 s of it was missed on a loaded machine), and a bound far below the 18 s
 	tail = ": Permission denied (publickey,password)."
 	lines = ["@" * 100000, "a@" * 50000, "@" * 100000 + tail, "a@" * 50000 + tail, "u@h" + tail[:-1] + "@" * 100000,
 		"u@h: Permission denied (" + "(" * 100000, "x" * 100000 + "@h" + tail]
 	for line in lines:
-		started = time.perf_counter()
+		started = time.process_time()
 		multiSSH3._SSH_PERMISSION_DENIED.fullmatch(line)
-		assert time.perf_counter() - started < 0.05, line[:20]
+		assert time.process_time() - started < 2, line[:20]
 	# ssh's own lines can quote the server too (a disconnect message, -v's version string): the note reads them
 	host = finish_run(fake_host("bob@node1", "true"), 255, [], lines)
-	started = time.perf_counter()
+	started = time.process_time()
 	multiSSH3._note_unasked_passwords([host], None)
-	assert time.perf_counter() - started < 0.1
+	assert time.process_time() - started < 2

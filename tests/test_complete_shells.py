@@ -17,7 +17,7 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import (ENGINE, GNU_TOOLS, LINUX_FILES, REPO, WITH_AND_WITHOUT_DEBUG_LOG, aged, bash_locale, bash_session, blesh_session, build_index,
-	debug_log_size, fish_complete, fish_session, hold_lock, make_home, require_shell, with_debug_log, without_command, zsh_session, zsh_version)
+	debug_log_size, fish_complete, fish_session, hold_lock, make_home, require_shell, WAIT, with_debug_log, without_command, zsh_session, zsh_version)
 
 HISTORY = [
 	'1790000000\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"',
@@ -65,9 +65,9 @@ def test_bash_ignores_the_heal_a_shell_of_6_38_left_in_an_exported_prompt_comman
 	session = bash_session(home, dict(env, PROMPT_COMMAND='_mssh_complete_heal;history -a'), glue_file(home, 'bash'), False)
 	try:
 		session.send('true\r')
-		session.read_until(b'@@READY@@', 20)
+		session.read_until(b'@@READY@@')
 		session.send('true\r')
-		session.read_until(b'@@READY@@', 20)
+		session.read_until(b'@@READY@@')
 	finally:
 		session.close()
 	assert b'command not found' not in session.output
@@ -182,7 +182,7 @@ def listed_after(session, typed):
 	'''The words readline lists for typed on a second TAB.'''
 	start = len(session.output)
 	session.send(typed + '\t\t')
-	session.wait_idle()
+	session.settle_down()
 	session.read_for(0.5)
 	text = session.output[start:].decode('utf-8', 'replace')
 	session.send('\x15')
@@ -512,11 +512,11 @@ def completed_and_listed(session, typed, quoted=False):
 	quoted command (quoted) the words come with the command in front (zzsvc zza), which is taken off."""
 	line = session.line_after(typed)
 	# what the line print binding ends with (its newline) is not the list
-	session.wait_idle()
+	session.settle_down()
 	session.read_for(0.3)
 	start = len(session.output)
 	session.send(typed + '\t\t')
-	session.wait_idle()
+	session.settle_down()
 	session.read_for(0.5)
 	text = session.output[start:].decode('utf-8', 'replace')
 	session.send('\x15')
@@ -926,10 +926,10 @@ def review_line(tmp_path, shell, typed, files=(), extra='', dirs=(), home_files=
 	try:
 		if steps:
 			session.send(typed + '\t')
-			session.wait_idle()
+			session.settle_down(repr(typed))
 			for step in steps[:-1]:
 				session.send(step)
-				session.wait_idle()
+				session.settle_down(repr(step))
 			line = session.line_after(steps[-1], keys='', settle=True)
 		else:
 			line = session.line_after(typed, keys=keys)
@@ -1161,7 +1161,7 @@ def test_bash_keeps_posix_mode_after_a_tab(tmp_path):
 	session = bash_session(home, env, glue_file(home, 'bash'), extra="cd '{}'; set -o posix".format(home))
 	try:
 		session.send('mssh h ls zzp\t')
-		session.wait_idle()
+		session.settle_down()
 		session.send('\x15echo "posix=$(shopt -oq posix && echo on || echo off)="\r')
 		assert 'posix=on=' in session.read_until(b'posix=on=')
 	finally:
@@ -1183,15 +1183,15 @@ def test_bash_leaves_posixly_correct_as_it_was_after_a_tab(tmp_path, setting, sh
 	session = bash_session(home, env, glue_file(home, 'bash'), extra="cd '{}'; {}".format(home, setting))
 	try:
 		session.send('mssh h ls zzp\t')
-		session.wait_idle()
+		session.settle_down()
 		session.send('\x15echo "posix=$(shopt -oq posix && echo on || echo off)= var=$(declare -p POSIXLY_CORRECT 2>&1)="\r')
-		assert 'posix=on= var={}='.format(shown) in session.read_until(b'var=declare') + session.read_until(b'"=')
+		assert 'posix=on= var={}='.format(shown) in session.read_until((b'var=declare', b'"='))
 	finally:
 		session.close()
 
 
 SLOW_ONCE = """#!/bin/sh
-if [ -e {slow} ]; then sleep 4; fi
+if [ -e {slow} ]; then : > {slow}.running; sleep 4; fi
 exec {engine} "$@"
 """
 
@@ -1212,14 +1212,21 @@ def test_bash_gets_posix_mode_back_after_a_ctrl_c_cut_a_tab_short(tmp_path, sett
 	session = bash_session(home, env, glue_file(home, 'bash', [str(engine)]), extra="cd '{}'; {}".format(home, setting))
 	try:
 		session.send('mssh h ls zzp\t')
+		if cut > 0.05:
+			# the later cuts are counted from the call under way: on a loaded machine a fixed time can come before it, and a Ctrl-C
+			# then only drops the line, which a glue that leaves posix mode off passes
+			end = time.monotonic() + WAIT
+			while not (home / 'slow.running').exists() and time.monotonic() < end:
+				session.read_for(0.05)
+			assert (home / 'slow.running').exists()
 		time.sleep(cut)
 		session.send('\x03')
-		session.wait_idle()
+		session.settle_down()
 		slow.unlink()
 		session.send('mssh h ls zzp\t')
-		session.wait_idle()
+		session.settle_down()
 		session.send('\x15echo "posix=$(shopt -oq posix && echo on || echo off)= var=$(declare -p POSIXLY_CORRECT 2>&1)="\r')
-		got = session.read_until(b'var=declare') + session.read_until(b'"=')
+		got = session.read_until((b'var=declare', b'"='))
 		assert 'posix=on= var=' in got and ('declare -x' in got) == setting.startswith('export'), got
 	finally:
 		session.close()
@@ -1275,10 +1282,10 @@ def test_readline_possible_completions_lists_a_directory_in_a_quote_once(tmp_pat
 	session = bash_session(home, env, glue_file(home, 'bash'), bash_completion=False, extra="cd '{}'".format(home))
 	try:
 		session.send('mssh h "ls zzd')
-		session.wait_idle()
+		session.settle_down()
 		before = len(session.output)
 		session.send('\x1b?')
-		session.wait_idle()
+		session.settle_down()
 		shown = session.output[before:].decode('utf-8', 'replace')
 	finally:
 		session.close()
@@ -1737,11 +1744,11 @@ def test_zsh_inside_backticks_the_list_shows_the_names_it_offers(tmp_path, names
 		session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }')
 		try:
 			session.send('`mssh h cat zz')
-			session.wait_idle(40)
+			session.settle_down()
 			for _ in range(tabs):
 				start = len(session.output)
 				session.send('\t')
-				session.wait_idle(40)
+				session.settle_down()
 			session.read_for(0.5)
 			return None, None, session.output[start:].decode('utf-8', 'replace')
 		finally:
@@ -2755,12 +2762,12 @@ def test_zsh_a_ctrl_c_during_a_quoted_command_s_tab_leaves_the_next_tab_alone(tm
 	session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'\n{}".format(work, extra))
 	try:
 		session.send('mssh h "zzc /etc --col\t')
-		end = time.monotonic() + 60
+		end = time.monotonic() + WAIT
 		while not running.exists() and time.monotonic() < end:
 			time.sleep(0.05)
 		assert running.exists()
 		session.send('\x03')
-		session.wait_idle()
+		session.settle_down()
 		line = session.line_after('\x15echo zz')
 	finally:
 		session.close()
@@ -2807,12 +2814,12 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 		for name in ['f{:05d}'.format(index) for index in range(40000)] + (['f x'] if odd else []):
 			(work / name).write_text('')
 		session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'\n_zzc() {{ compadd -f -- f* }}; compdef _zzc zzc".format(work))
-		assert session.wait_idle(60), 'zsh did not settle after its start'
+		session.settle_down("zsh's start")
 		loop = _zsh_loop_cpu_seconds(work)
 		started = session.cpu_seconds()
 		assert started is not None, 'no /proc to read the CPU time from'
 		line = session.line_after(typed)
-		assert session.wait_idle(60), 'zsh did not settle after the TAB'
+		session.settle_down('the TAB')
 		took = session.cpu_seconds() - started
 	finally:
 		if session is not None:
@@ -3135,12 +3142,12 @@ def test_zsh_tab_leaves_no_match_variables_in_the_shell(tmp_path):
 		leaks = {}
 		for typed in LEAK_LINES:
 			session.send(typed + '\t')
-			session.wait_idle()
+			session.settle_down()
 			session.send('\x03')
-			session.wait_idle()
+			session.settle_down()
 			start = len(session.output)
 			session.send(show.format('LEAK'))
-			session.wait_idle()
+			session.settle_down()
 			session.read_for(0.3)
 			found = re.findall(r'LEAK:([^:\r\n]*):', session.output[start:].decode('utf-8', 'replace'))
 			leaks[typed] = found[-1] if found else None
@@ -3474,10 +3481,10 @@ def test_zsh_a_name_with_an_exclamation_mark_in_a_double_quote_with_an_expansion
 		work, '' if bang_hist else 'setopt no_bang_hist'))
 	try:
 		session.send(typed + '\t')
-		session.wait_idle()
+		session.settle_down()
 		start = len(session.output)
 		session.send('\r')
-		session.wait_idle()
+		session.settle_down()
 		text = session.output[start:].decode('utf-8', 'replace')
 		assert 'event not found' not in text
 		last = re.findall(r'GOT<([^>\r]*)>', text)
@@ -3502,17 +3509,17 @@ def zsh_enter(tmp_path, typed, close, files=(), history=(), extra='', steps=()):
 	session = zsh_session(home, env, glue_file(home, 'zsh'), extra="cd '{}'\n{}\nmssh() {{ printf 'GOT<%s>' \"$@\"; }}".format(work, extra))
 	try:
 		session.send(typed + '\t')
-		session.wait_idle()
+		session.settle_down()
 		for keys in steps:
 			session.send(keys)
-			session.wait_idle()
+			session.settle_down()
 		session.send(session.print_key)
 		shown = session.read_until(b']@@')
 		begin = shown.rfind('@@LINE[')
 		line = shown[begin + 7:shown.find(']@@', begin)] + close if begin >= 0 else None
 		start = len(session.output)
 		session.send(close + '\r')
-		session.wait_idle()
+		session.settle_down()
 		session.read_for(0.3)
 		text = session.output[start:].decode('utf-8', 'replace')
 	finally:
@@ -5295,7 +5302,7 @@ def nocasematch(session):
 	start = len(session.output)
 	# a space first: bash 4 can drop the first key after a Ctrl-C cut a binding short
 	session.send(' shopt -q nocasematch && echo "@@NOCASE""=on@@" || echo "@@NOCASE""=off@@"\r')
-	deadline = time.monotonic() + 10
+	deadline = time.monotonic() + WAIT
 	while time.monotonic() < deadline:
 		found = re.search(rb'@@NOCASE=(on|off)@@', session.output[start:])
 		if found:
@@ -5809,12 +5816,12 @@ NO_ANSWER_NAMES = [('mssh zzf', 'mssh zzfile_unique '), ('mssh -f zzf', 'mssh -f
 
 
 def no_answer_session(shell, home, env, engine):
-	"""A session of shell (bash, ble, zsh) whose engine is the script engine, in home, holding zzfile_unique; TAB waits 0.3 s for it."""
+	"""A session of shell (bash, ble, zsh) whose engine is the script engine, in home, holding zzfile_unique; the glue waits 0.3 s for it."""
 	stand_in = home / 'engine'
 	stand_in.write_text('#!/bin/sh\n{}\n'.format(engine))
 	stand_in.chmod(0o755)
 	(home / 'zzfile_unique').write_text('')
-	env = dict(env, MSSH_COMPLETE_TIMEOUT='0.3')
+	env = dict(env, MSSH_COMPLETE_TIMEOUT='0.3', MSSH_COMPLETE_GHOST_TIMEOUT='300')
 	if shell == 'ble':
 		import test_complete_blesh as ble
 		return blesh_session(home, env, ble.glue_file(home, [str(stand_in)]))
@@ -5864,11 +5871,10 @@ def test_no_answer_ble_asking_again_with_a_word_cut_at_an_equals_sign_or_colon_g
 @pytest.mark.parametrize('shell', ['bash', 'zsh'])
 def test_tab_past_the_limit_comes_back_within_it(setup, shell):
 	env, home = setup
-	session = no_answer_session(shell, home, env, 'sleep 5')
+	# (an engine waited for past the limit would sleep on past every wait here; a time of the clock is missed on a loaded machine)
+	session = no_answer_session(shell, home, env, 'exec sleep 600')
 	try:
-		started = time.monotonic()
 		assert session.line_after('mssh -f zzf') == 'mssh -f zzfile_unique '
-		assert time.monotonic() - started < 3
 	finally:
 		session.close()
 
@@ -6075,7 +6081,7 @@ def test_zsh_completing_a_remote_command_keeps_the_operators_options(setup):
 		assert session.line_after('mssh h ls dots/') == 'mssh h ls dots/.zzhidden '
 		session.send('\x18\x0f')
 		# the whole line: zsh's >file makes the file before print writes to it
-		deadline = time.monotonic() + 5
+		deadline = time.monotonic() + WAIT
 		written = ''
 		while not written.endswith('\n') and time.monotonic() < deadline:
 			time.sleep(0.05)
@@ -6153,13 +6159,11 @@ def test_zsh_glue_loads_with_brace_options(tmp_path, option):
 def test_zsh_gives_up_on_a_slow_engine(setup):
 	env, home = setup
 	slow = home / 'slow-engine'
-	slow.write_text('#!/bin/sh\nsleep 5\n')
+	slow.write_text('#!/bin/sh\nexec sleep 600\n')
 	slow.chmod(0o755)
 	session = zsh_session(home, dict(env, MSSH_COMPLETE_TIMEOUT='0.3'), glue_file(home, 'zsh', [str(slow)]))
 	try:
-		started = time.monotonic()
 		assert session.line_after('mssh gp') == 'mssh gp'
-		assert time.monotonic() - started < 3
 	finally:
 		session.close()
 
@@ -6257,7 +6261,8 @@ def test_fish_completes(setup, tmp_path, timeout):
 
 # engines that give no answer: the glue must fall back to file names, on time and quietly
 NO_ANSWER = {
-	'slow': '#!/bin/sh\nsleep 5\n',
+	# (exec: the limit's signal reaches the sleep, which outlasts every wait here)
+	'slow': '#!/bin/sh\nexec sleep 600\n',
 	'failing': '#!/bin/sh\nexit 1\n',
 	'missing': None,
 	'without its interpreter': '#!/nonexistent/python3\n',
@@ -6283,9 +6288,7 @@ def test_fish_offers_file_names_only_where_they_are_right_without_an_answer(setu
 		env = without_command(env, 'timeout', tmp_path / 'bin')
 	(home / 'zzfile_unique').write_text('')
 	glue = glue_file(home, 'fish', no_answer_engine(home, engine))
-	started = time.monotonic()
 	assert fish_complete(env, glue, 'mssh -f zzf', cwd=home) == [('zzfile_unique', '')]
-	assert time.monotonic() - started < 3
 	for typed in NO_ANSWER_NOTHING:
 		assert fish_complete(env, glue, typed, cwd=home) == []
 	for typed, line in NO_ANSWER_NAMES:
@@ -6319,10 +6322,7 @@ def test_fish_without_timeout_shows_nothing_but_the_completion(setup, tmp_path, 
 	session = fish_session(home, env, mc.render_glue('fish-keys', command), pre=pre)
 	try:
 		start = len(session.output)
-		started = time.monotonic()
 		assert session.line_after(typed) == expected
-		if engine == 'slow':
-			assert time.monotonic() - started < 3
 		# fish reports ended background jobs before its next prompt
 		session.send('\r')
 		session.read_until(b'@@READY@@')
@@ -7256,7 +7256,7 @@ def test_bash_tab_on_an_mssh_line_leaves_the_auto_logout_of_tmout(tmp_path, type
 	session = bash_session(home, env, glue_file(home, 'bash'), bash_completion=False, extra="cd '{}'; TMOUT=2".format(work))
 	try:
 		session.send(typed + '\t')
-		output = session.read_until(b'auto-logout', 32)
+		output = session.read_until(b'auto-logout')
 		assert 'auto-logout' in output, output
 	finally:
 		session.close()
@@ -7269,7 +7269,7 @@ def test_bash_the_first_prompt_leaves_the_auto_logout_of_tmout(tmp_path, editor)
 	env, home = make_home(tmp_path, [])
 	session = bash_session(home, dict(env, MSSH_COMPLETE_EDITOR=editor), glue_file(home, 'bash'), bash_completion=False, extra='TMOUT=2')
 	try:
-		output = session.read_until(b'auto-logout', 32)
+		output = session.read_until(b'auto-logout')
 		assert 'auto-logout' in output, output
 	finally:
 		session.close()
@@ -7289,7 +7289,7 @@ def test_bash_a_slow_engine_ends_tab_quietly(tmp_path, extra):
 		extra="cd '{}'; {}".format(work, extra))
 	try:
 		session.send('mssh zzp\t')
-		output = session.read_until(b'zzplain', 20)
+		output = session.read_until(b'zzplain')
 		assert 'zzplain' in output and 'Alarm' not in output and 'Terminated' not in output, output
 	finally:
 		session.close()
@@ -7304,12 +7304,11 @@ def test_bash_tab_sends_the_shell_s_history_to_the_engine(tmp_path):
 	engine.chmod(0o755)
 	session = bash_session(home, env, glue_file(home, 'bash', [str(engine)]), bash_completion=False)
 	try:
-		session.send("echo zz-from-history\n"); session.read_until(b"@@READY@@", 12)
+		session.send("echo zz-from-history\n"); session.read_until(b"@@READY@@")
 		session.send('mssh x\t')
-		for _ in range(40):
+		end = time.monotonic() + WAIT
+		while not (seen.exists() and b'zz-from-history' in seen.read_bytes()) and time.monotonic() < end:
 			time.sleep(0.05)
-			if seen.exists() and b'zz-from-history' in seen.read_bytes():
-				break
-		assert b'zz-from-history' in seen.read_bytes()
+		assert seen.exists() and b'zz-from-history' in seen.read_bytes()
 	finally:
 		session.close()

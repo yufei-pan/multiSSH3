@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.42'
+version = '0.43'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -7990,12 +7990,6 @@ _mssh_complete_engine() {
 	@ENGINE@ "$@"
 }
 
-_mssh_complete_engine_exec() {
-	# for ble/util/conditional-sync, which signals its background shell alone: as that shell, the engine
-	# ends when typing or the limit cancels it, and cannot write into the next query's answer
-	exec @ENGINE@ "$@"
-}
-
 _mssh_complete_is_mssh() {
 	# whether $1 is an mssh command line: an mssh name, then a space
 	[[ $1 =~ ^[[:space:]]*([^[:space:]]*/)?(mssh|mssh3|multissh|multissh3|multiSSH3)[[:space:]] ]]
@@ -8003,7 +7997,10 @@ _mssh_complete_is_mssh() {
 
 _mssh_complete_request() {
 	# print a request with flags $1 for the line $2 (before the cursor) $3 (after it), then the history tail, or with $4 that one
-	# line in its place: the line ble.sh is about to draw, asked about (since 6.77)
+	# line in its place: the line ble.sh is about to draw, asked about (since 6.77). Every caller runs it in <( ) and turns history
+	# off there first (set +o history, as the editor's fc does): with it on, fc in $( ) or <( ) takes the newest line for the
+	# command running it and leaves it out (TAB's fc, in a pipeline's group, does not), so a password line just run would be missing
+	# and ble.sh would draw it
 	local _mssh_complete_locale
 	_mssh_complete_read_locale
 	printf '%s\0' MSSHC1 bash "$BASH_VERSION" "$1 term=${TERM-} $_mssh_complete_locale" "$2" "$3" ''
@@ -8112,6 +8109,7 @@ _mssh_complete_run_pick() {
 	# the picker, for _mssh_complete_start, on _mssh_complete_pick's line; MSSH_COMPLETE_IDLE: it gives the terminal back after
 	# TMOUT seconds without a key, as bash before 5.1 logs an idle shell out only once the binding is done
 	MSSH_COMPLETE_IDLE=${TMOUT-} MSSH_COMPLETE_PROMPT=$_mssh_complete_ps1 _mssh_complete_started pick 2>/dev/null < <(
+		builtin set +o history
 		_mssh_complete_request "pick=1 redraw=1" "$_mssh_complete_before" "$_mssh_complete_after")
 }
 
@@ -8223,6 +8221,7 @@ _mssh_complete_run_edit() {
 	local _mssh_complete_locale
 	_mssh_complete_read_locale
 	MSSH_COMPLETE_IDLE=${TMOUT-} MSSH_COMPLETE_PROMPT=$_mssh_complete_ps1 _mssh_complete_started edit --claim --flags "$_mssh_complete_locale" -- "$READLINE_LINE " 2>/dev/null < <(
+		builtin set +o history
 		fc -ln -"${MSSH_COMPLETE_SHELL_HISTORY:-1000}" 2>/dev/null)
 }
 
@@ -8314,23 +8313,37 @@ if [[ -n ${BLE_VERSION-} ]]; then
 	blehook/eval-after-load keymap_vi '_mssh_complete_guard _mssh_complete_ble_bind vi_imap'
 
 	_mssh_complete_ble_query() {
-		# the engine, from the request file to the answer file: 0 answered, 148 typing interrupted, 142 past the limit. The limit is
-		# read off the clock: conditional-sync's timeout= counts its sleeps, which ble.sh shortens by a delay it measured as the shell
-		# started, so a shell started on a busy machine gave the engine a fraction of the limit for as long as it lived. A whole answer
-		# (its last line E) is an answer whatever other status conditional-sync gives: on bash 4.2 its wait can say 255 for an engine
-		# that answered, the job's status lost (ble.sh sleeps there with read -t, whose alarm can cut bash's SIGCHLD handler short).
-		# The file is emptied first, so a whole answer in it is this query's
-		local ret _mssh_complete_until _mssh_complete_status _mssh_complete_answer= _mssh_complete_limit=${MSSH_COMPLETE_GHOST_TIMEOUT:-300}
+		# ask the engine ($@: _mssh_complete_request's), its answer into _mssh_complete_answer: 0 answered, 148 typing interrupted, 142
+		# past the limit, 1 no whole answer. In a subshell, so nothing of the question stays here: no descriptor, no job, and the
+		# operator's $! as it was; and through pipes, so nothing of it (the typed line, the history) is written to a disk
+		local ret _mssh_complete_until _mssh_complete_limit=${MSSH_COMPLETE_GHOST_TIMEOUT:-300}
 		[[ $_mssh_complete_limit =~ ^[0-9]+$ ]] || _mssh_complete_limit=300
 		ble/util/clock
 		_mssh_complete_until=$((ret + 10#$_mssh_complete_limit))
-		: 2>/dev/null >| "$_mssh_complete_answer_file" || return 1
-		ble/util/conditional-sync '_mssh_complete_engine_exec query < "$_mssh_complete_request_file" >| "$_mssh_complete_answer_file" 2>/dev/null' '! ble/decode/has-input && { ble/util/clock; ((ret < _mssh_complete_until)); }' 20
-		_mssh_complete_status=$?
-		((_mssh_complete_status == 148)) && ! ble/decode/has-input && return 142
-		((_mssh_complete_status == 0 || _mssh_complete_status == 148)) && return "$_mssh_complete_status"
-		IFS= read -r -d '' _mssh_complete_answer 2>/dev/null < "$_mssh_complete_answer_file"
-		[[ $_mssh_complete_answer == MSSHC1$'\n'* && $_mssh_complete_answer == *$'\n'E$'\n' ]] && return 0
+		# (exec: the signal that stops a question, _mssh_complete_ble_wait's, then reaches the engine)
+		_mssh_complete_answer=$(_mssh_complete_ble_wait 3< <(exec @ENGINE@ query 2>/dev/null < <(builtin set +o history; _mssh_complete_request "$@"))) || return
+		[[ $_mssh_complete_answer == MSSHC1$'\n'* ]]
+	}
+
+	_mssh_complete_ble_wait() {
+		# print the engine's answer, from descriptor 3, up to its last line E: 0, or 148, 142 or 1 as above, with the engine stopped.
+		# Until there is something to read, it looks for a key and at the clock every 5 ms (a question took 49 ms so on bash 4.2, 51
+		# at 10 ms and 56 at 20). It only looks: a read with so short a limit loses the byte it read when its alarm comes with the
+		# answer, on bash 5.2 too. The engine writes its answer in one go, so the second a line gets is for one that stops in the middle
+		local ret _mssh_complete_line _mssh_complete_status=1
+		until builtin read -t 0 -u 3; do
+			ble/decode/has-input && { _mssh_complete_status=148; break; }
+			ble/util/clock
+			((ret < _mssh_complete_until)) || { _mssh_complete_status=142; break; }
+			ble/util/msleep 5
+		done
+		if ((_mssh_complete_status == 1)); then
+			while IFS= builtin read -r -t 1 -u 3 _mssh_complete_line; do
+				printf '%s\n' "$_mssh_complete_line"
+				[[ $_mssh_complete_line == E ]] && return 0
+			done
+		fi
+		builtin kill "$!" 2>/dev/null
 		return "$_mssh_complete_status"
 	}
 
@@ -8345,19 +8358,13 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		_mssh_complete_ble_ghost() {
 			((_ble_edit_ind == ${#_ble_edit_str})) || return 1
 			_mssh_complete_is_mssh "$_ble_edit_str" || return 1
-			local _mssh_complete_request_file=$_ble_base_run/$$.mssh-complete.request _mssh_complete_answer_file=$_ble_base_run/$$.mssh-complete.answer _mssh_complete_line _mssh_complete_text= _mssh_complete_answered=0 _mssh_complete_sync_status
-			# >|: the files are written again for every question, which > refuses under noclobber. 2>/dev/null first: a redirection
-			# that fails (the run folder gone or full) says so on the stderr it has at that point, on the terminal at every key
-			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' 2>/dev/null >| "$_mssh_complete_request_file" || return 1
-			_mssh_complete_ble_query
-			_mssh_complete_sync_status=$?
-			((_mssh_complete_sync_status == 148)) && return 148
-			((_mssh_complete_sync_status == 0)) || return 1
-			while IFS= read -r _mssh_complete_line; do
-				[[ $_mssh_complete_line == 'G '* ]] && { _mssh_complete_text=${_mssh_complete_line#*$'\t'}; _mssh_complete_answered=1; }
-			done < "$_mssh_complete_answer_file"
+			local _mssh_complete_answer _mssh_complete_text
+			_mssh_complete_ble_query 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' || return $(($? == 148 ? 148 : 1))
+			[[ $_mssh_complete_answer == *$'\nG '* ]] || return 1
+			_mssh_complete_text=${_mssh_complete_answer#*$'\nG '*$'\t'}
+			_mssh_complete_text=${_mssh_complete_text%%$'\n'*}
 			# a G line with no text ends ble.sh's sources for this line: its history source would draw a password (since 6.71)
-			[[ -n $_mssh_complete_text ]] || return $(( ! _mssh_complete_answered ))
+			[[ -n $_mssh_complete_text ]] || return 0
 			ble/complete/auto-complete/enter h 0 "$_mssh_complete_text" '' "$_ble_edit_str$_mssh_complete_text"
 		}
 		_mssh_complete_ble_enter() {
@@ -8372,8 +8379,7 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		}
 		_mssh_complete_ble_held() {
 			# whether to draw what enter was given (ADVICE_WORDS: enter, the type, where the word starts, the grey text, the
-			# candidate, the whole line): 0 held back, also when no answer came in time or the request could not be written (as the
-			# answer file's failure holds, in the query); 1 draw it; 148 typing interrupted
+			# candidate, the whole line): 0 held back, also when no answer came in time; 1 draw it; 148 typing interrupted
 			[[ ${ADVICE_WORDS[1]-} == h ]] || return 1
 			# the line names mssh as the engine reads names (_names_mssh): once its quotes and backslashes are taken out (m'ssh', m\ssh)
 			local _mssh_complete_about=${ADVICE_WORDS[5]-} _mssh_complete_named
@@ -8381,19 +8387,11 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			[[ $_mssh_complete_named == *mssh* || $_mssh_complete_named == *multissh* || $_mssh_complete_named == *multiSSH* ]] || return 1
 			# (mssh lines have their own question: the mssh source's)
 			_mssh_complete_is_mssh "$_ble_edit_str" && return 1
-			local _mssh_complete_request_file=$_ble_base_run/$$.mssh-complete.request _mssh_complete_answer_file=$_ble_base_run/$$.mssh-complete.answer _mssh_complete_line _mssh_complete_sync_status
-			# (2>/dev/null first: a redirection that fails says so on the stderr it has at that point)
-			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' "$_mssh_complete_about" 2>/dev/null >| "$_mssh_complete_request_file" || return 0
-			_mssh_complete_ble_query
-			_mssh_complete_sync_status=$?
-			((_mssh_complete_sync_status == 148)) && return 148
-			((_mssh_complete_sync_status == 0)) || return 0
-			while IFS= read -r _mssh_complete_line; do
-				# any G line: the engine's hold (no text), or its own text for a typed name it reads as mssh and this glue does not
-				# (\mssh, 'mssh': the engine did not judge the line asked about, so it is not drawn). Drawn only on an answer with none
-				[[ $_mssh_complete_line == 'G '* ]] && return 0
-			done < "$_mssh_complete_answer_file"
-			return 1
+			local _mssh_complete_answer
+			_mssh_complete_ble_query 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' "$_mssh_complete_about" || return $(($? == 148 ? 148 : 0))
+			# any G line: the engine's hold (no text), or its own text for a typed name it reads as mssh and this glue does not
+			# (\mssh, 'mssh': the engine did not judge the line asked about, so it is not drawn). Drawn only on an answer with none
+			[[ $_mssh_complete_answer == *$'\nG '* ]]
 		}
 		# (with no ble/function#advice, ble.sh before 0.4.0-devel2, ble.sh draws such a line as in 6.76)
 		declare -F ble/function#advice >/dev/null 2>&1 && ble/function#advice around ble/complete/auto-complete/enter _mssh_complete_ble_enter
@@ -8433,13 +8431,10 @@ if [[ -n ${BLE_VERSION-} ]]; then
 	}
 
 	_mssh_complete_ble_warn_asked() {
-		local _mssh_complete_request_file=$_ble_base_run/$$.mssh-complete.warn.request _mssh_complete_answer_file=$_ble_base_run/$$.mssh-complete.warn.answer
-		local _mssh_complete_line _mssh_complete_reason= _mssh_complete_pending=0 _mssh_complete_sync_status _mssh_complete_start
-		local -a _mssh_complete_ranges=() _mssh_complete_starts=()
+		local _mssh_complete_answer _mssh_complete_line _mssh_complete_reason= _mssh_complete_pending=0 _mssh_complete_sync_status _mssh_complete_start
+		local -a _mssh_complete_ranges=() _mssh_complete_starts=() _mssh_complete_lines=()
 		if _mssh_complete_is_mssh "$_ble_edit_str"; then
-			# >| for noclobber, and 2>/dev/null first, as for the grey text
-			_mssh_complete_request 'diag=1 nul=0' "${_ble_edit_str::_ble_edit_ind}" "${_ble_edit_str:_ble_edit_ind}" 2>/dev/null >| "$_mssh_complete_request_file" || return 0
-			_mssh_complete_ble_query
+			_mssh_complete_ble_query 'diag=1 nul=0' "${_ble_edit_str::_ble_edit_ind}" "${_ble_edit_str:_ble_edit_ind}"
 			_mssh_complete_sync_status=$?
 			if ((_mssh_complete_sync_status == 148)); then
 				# typing interrupted: ask again at the next redraw
@@ -8454,7 +8449,9 @@ if [[ -n ${BLE_VERSION-} ]]; then
 				fi
 				return 0
 			fi
-			while IFS= read -r _mssh_complete_line; do
+			_mssh_complete_split "$_mssh_complete_answer" $'\n'
+			_mssh_complete_lines=("${_mssh_complete_fields[@]}")
+			for _mssh_complete_line in "${_mssh_complete_lines[@]}"; do
 				case $_mssh_complete_line in
 					'W '*)
 						_mssh_complete_split "${_mssh_complete_line:2}"
@@ -8463,7 +8460,7 @@ if [[ -n ${BLE_VERSION-} ]]; then
 					'R '*) _mssh_complete_reason=${_mssh_complete_line:2} ;;
 					'D '*) [[ " ${_mssh_complete_line:2} " == *' pending '* ]] && _mssh_complete_pending=1 ;;
 				esac
-			done < "$_mssh_complete_answer_file"
+			done
 			for _mssh_complete_start in "${!_mssh_complete_starts[@]}"; do
 				_mssh_complete_ranges+=("$_mssh_complete_start" "${_mssh_complete_starts[_mssh_complete_start]}")
 			done

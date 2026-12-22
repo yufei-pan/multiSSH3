@@ -396,8 +396,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: a list of the entries below, adding no limitation of its own: the cases README's two password bullets name and the others
   they leave to this list, each with its own entry (a known limitation with its approval, or a deferral), or README's own text
 - What the operator sees: mssh never shows or stores a password given with its own password options (`-p`, `-ip`), except in the
-  config (the second case below) and, with ble.sh, in the request files its bash glue leaves in ble.sh's run folder (a case below), and
-  TAB and the grey text never offer one back, where mssh reads that option in the line's own words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
+  config (the second case below), and TAB and the grey text never offer one back, where mssh reads that option in the line's own
+  words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
   - Typed on mssh's own command line: other local users can see it in `ps`, and it lands in your shell history (README, [the `-p`
     option](../README.md#-p---password-password--_default_password_): `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off
     the line).
@@ -425,8 +425,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - Drawn by the shell's own grey suggestion for a typed text that is no mssh line (`m`, `sudo m`, `>&-m`) in ble.sh without
     `ble/function#advice`, or with a glue file from before 6.77: [the entry on the shell's own grey
     suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
-  - Kept in files in ble.sh's run folder, where the bash glue writes the line as typed and up to 1,000 lines of the shell's history:
-    [its entry](#the-bash-glue-leaves-its-last-request-in-bleshs-run-folder).
+  - Kept in files in ble.sh's run folder by a glue file from before 6.78, which writes the line as typed and up to 1,000 lines of the
+    shell's history there (README, [Upgrading to 6.78](../README.md#upgrading-to-678-from-677)).
   - Drawn by another grey-text source put ahead of mssh's after the glue set it first (atuin with ble.sh):
     [its entry](#another-grey-text-source-put-ahead-of-msshs-later-can-still-draw-a-password).
 
@@ -447,7 +447,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   6.76 and 6.77 changed in what is held is in the same entry.
 - Noted: 2026-12-20, 6.75's texts; made brief by 6.76's texts; 6.77's texts took out the case of `-ip` written inside short options
   written together (`mssh -qip hunter2 web1 uptime`), held since 6.77, and narrowed the cases of a typed text that is no mssh line
-  (`>&-m`, `mssh`, `m`), asked about since 6.77, to what remains of them.
+  (`>&-m`, `mssh`, `m`), asked about since 6.77, to what remains of them; 6.78's texts narrowed the files in ble.sh's run folder to
+  an older glue file's.
 
 ### A password inside the value of `-ea` or `-ia` is shown and recorded
 - Kind: known limitation
@@ -456,7 +457,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   line differs from the configured IPMI password, built in `admin`: with `-ip admin` and the default, `-ia` is listed, and `-ea`
   always is). A password inside the value that `-ea` or `-ia` hands to ssh or ipmitool
   is passed on, shown and kept as typed: the `>` echo shows it, `~/.mssh_history` keeps it, and the completion offers it back
-  (`mssh -ia <TAB>`, from the shell's history too). For example `-ia '-I lanplus -P SECRET'` (ipmitool's own password
+  (`mssh -ia <TAB>`, from the shell's history too). On bash, Ctrl-R's picker and the line editor list it too, as soon as the
+  line has run (before 6.78 one command later for a line mssh did not record, as with `--no_history`). For example
+  `-ia '-I lanplus -P SECRET'` (ipmitool's own password
   option), or mssh's own spelling in a value written with `=` or quoted together (`-ea=--pass=SECRET`, `-ea '--pass
   SECRET'`). mssh reads nothing inside such a value; only the separate word after `-ea` or `-ia` is read
   (`-ea --pass=SECRET` stops since 6.65, as `-ea -p 2222` does; 6.64 ran it and showed the password). The rest is the same
@@ -472,7 +475,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   to every local user whatever mssh hides. `-ip` keeps an IPMI password out of `ps`,
   the echo and the history (README, the passwords).
 - Revisit when: an operator reports it.
-- Approved: the user's answer, 2026-12-09: "Known limitation (Recommended)"
+- Approved: the user's answer, 2026-12-09: "Known limitation (Recommended)"; the sentence on Ctrl-R and the editor: chief's decision C1024, 2026-12-22
 - Noted: 2026-12-08, found by the second opinion on 6.65's texts; proposed as a known limitation by 6.66's design check and
   approved by the user, 2026-12-09.
 
@@ -2219,14 +2222,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - What the operator sees: nothing from mssh; the test matrix's centos7 image (bash 4.2) runs a ble.sh whose `conditional-sync` sends its own
   shell a SIGCHLD before each `kill -0` (`tests/shells/Dockerfile.centos7`, a `sed` whose `grep` fails the build if the line moves).
   The hang is in ble.sh's own `conditional-sync`, so an EL7 user of ble.sh can hit it without mssh too: a TAB now and then waits
-  for the next key, which cancels it. The same race can lose the job's exit status, which the patch does not cover: `conditional-sync`
-  then gives 255 for an engine that answered (6.76's one CI rerun, about 1 run in 300 of one test under load). Up to 6.76 the glue
-  took that for no answer, so ble.sh's own history suggestion was drawn for that key in place of mssh's grey text, a line mssh
-  holds back included (`mssh -p hunter2 web1 uptime` at `mssh `, measured with the status forced to 255 on bash 5.2 and 4.2), and
-  a warning came about 0.3 s late; since 6.77 the glue takes the engine's whole answer whatever other status, typing and the
-  limit aside. With ble.sh as shipped, without the image's patch, the zombie case makes the grey-text question wait out its 300 ms
-  limit, and ble.sh then draws as [the entry on the shell's own grey
-  suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history) says.
+  for the next key, which cancels it. mssh's grey text and warnings no longer go through it (since 6.78).
 - Why: on bash 4.2 a timed read can lose a job's SIGCHLD, so the job stays a zombie, `kill -0` keeps finding it, and ble.sh waited for
   the next key, which cancelled TAB: 1 in 100 to 1000 of the no-answer tests' TABs failed; or `wait` gives -1 for a job that ended.
   Reported to ble.sh as akinomyoga/ble.sh#753 (2026-12-21), beside #745 (its other `conditional-sync` report, a `timeout=` that
@@ -2234,40 +2230,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: the ble.sh pin moves to a release with the fix: drop the `sed` and its `grep`.
 - Noted: 2026-11-07.
 
-### With ble.sh as shipped on bash 4.2, the grey-text question waits out its limit for an engine that has answered
-- Kind: deferred (to 6.78)
-- What the operator sees: on bash 4.2 (CentOS 7) with ble.sh as shipped (the test image patches it; an operator's ble.sh has no such
-  patch), the lost SIGCHLD of the entry above can leave the engine's job a zombie that ble.sh's `conditional-sync` keeps finding, so
-  the grey-text question waits out the glue's limit (`MSSH_COMPLETE_GHOST_TIMEOUT`, 300 ms) for an engine that answered at once,
-  now and then. Nothing is drawn by mssh for that key, and ble.sh's own history suggestion draws as the entry on [the shell's own grey
-  suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history) says for a late answer, a line mssh
-  holds back included.
-- Why: the glue waits through ble.sh's `conditional-sync`, whose wait is ble.sh's own. The glue could end the wait once the answer
-  file holds a whole answer (its last line `E`) instead of waiting for the job; the limit would still apply where no answer comes.
-  6.77's glue works around the lost status only, after the wait (the entry above).
-- Revisit when: 6.78, which ends the wait on a whole answer, or earlier if ble.sh fixes its `conditional-sync`.
-- Noted: 2026-12-21, 6.77's first review (the same case as the one C786 approved for a late answer, so no new limitation).
-
-### The bash glue leaves its last request in ble.sh's run folder
-- Kind: deferred (to 6.78)
-- What the operator sees: nothing while it runs. In ble.sh each grey-text question for an mssh line writes its request, with the line
-  as typed and up to 1,000 lines of the shell's history (`MSSH_COMPLETE_SHELL_HISTORY`), to `<pid>.mssh-complete.request` in ble.sh's
-  own run folder (made with mode 700, the operator's own), and each warnings query for a typed mssh line writes its own, with the same
-  history tail, to `<pid>.mssh-complete.warn.request`; the engine's answers go to `<pid>.mssh-complete.answer` and
-  `<pid>.mssh-complete.warn.answer`. The four files keep the last request or answer until ble.sh's clean-up removes them (when that
-  shell unloads ble.sh, or at a later start for a shell that was killed). A password typed with `-p` on any of those lines is in the
-  two request files, even where no history file holds it: a line cancelled with Ctrl-C, or typed with a leading space under
-  `HISTCONTROL=ignorespace`, stays there as far as it was typed, and the history lines are the shell's list in memory (`fc -ln`),
-  kept with `HISTFILE` unset too (README, the 6.71 notes' Known item on passwords in the shell's history). Since 6.77 the question
-  about the line ble.sh is about to draw for a typed text that is no mssh line writes that text and that one line to
-  `<pid>.mssh-complete.request`.
-- Why: the glue never emptied the files after a query; ble.sh's clean-up is what removes them. The glue could empty them after each
-  query.
-- Revisit when: 6.78, for all four files (emptying only the grey text's request would leave the warnings' copy of the history).
-- Noted: 2026-12-21, 6.77's first review (a second opinion); as in 6.76.
-
 ### Another grey-text source put ahead of mssh's later can still draw a password
-- Kind: deferred (to 6.78)
+- Kind: deferred
 - What the operator sees: the common case is atuin in ble.sh. Atuin's bash integration puts its source at the front of ble.sh's list
   after mssh's glue has put mssh's there, whether atuin's line stands before or after the mssh block in `.bashrc`, so on a typed
   mssh line atuin draws what it finds, and mssh is then not asked: with `mssh -p hunter2 web1 uptime` in the history, `mssh ` and
@@ -2279,6 +2243,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Way round: with atuin, add this as the last line of `.bashrc`, after the lines that load ble.sh and atuin:
   `[[ ${BLE_VERSION-} ]] && ble/util/import/eval-after-load core-complete 'ble/array#remove _ble_complete_auto_source mssh; ble/array#unshift _ble_complete_auto_source mssh'`
   (atuin's grey text then still draws where mssh has nothing to say). A list you set yourself later has to name mssh first.
-- Plan: 6.78 puts mssh first again each time a grey suggestion is asked for.
-- Revisit when: 6.78.
+- Plan: not in 6.78; whether and how it is closed is an open question (docs/progress.md).
+- Revisit when: that question is answered.
 - Noted: 2026-12-21, 6.77's second re-review.

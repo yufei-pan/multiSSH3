@@ -36,17 +36,18 @@ def _real_command(monkeypatch, argv):
 def test_a_running_command_is_not_polled_a_hundred_times_a_second(fake_host, monkeypatch):
 	polls = _real_command(monkeypatch, ["sleep", "1"])
 	host = fake_host("mock-a", command="sleep 1")
-	started = time.monotonic()
 
 	multiSSH3.run_command(host, threading.Semaphore(1), 0, None)
 
 	assert host.returncode == 0
-	assert time.monotonic() - started < 1.5
 	# about ten checks a second (-t, Ctrl C), and a few once its output ended: it was about 130
 	assert len(polls) < 40
 
 
 def test_a_command_that_ends_is_noticed_at_once(fake_host, monkeypatch):
+	# (a monitor that did not wake as the output ended would sleep on to its next look at -t and Ctrl C, 160 s here in place of 0.1:
+	# the bound is that, as 0.6 s was missed on a loaded machine)
+	monkeypatch.setattr(multiSSH3, "_MONITOR_WAKE", 160)
 	_real_command(monkeypatch, ["sh", "-c", "sleep 0.3; echo done"])
 	host = fake_host("mock-a", command="sleep 0.3")
 	started = time.monotonic()
@@ -54,19 +55,22 @@ def test_a_command_that_ends_is_noticed_at_once(fake_host, monkeypatch):
 	multiSSH3.run_command(host, threading.Semaphore(1), 0, None)
 
 	assert host.returncode == 0 and host.stdout == ["done"]
-	assert time.monotonic() - started < 0.6
+	assert time.monotonic() - started < 160
 
 
 def test_a_command_that_closes_its_output_and_runs_on_is_still_waited_for(fake_host, monkeypatch):
-	# its output ends long before it does: the monitor keeps checking it
+	# its output ends long before it does: the monitor keeps checking it, no further apart than _MONITOR_WAKE (read off what it
+	# sleeps, not off the clock: a loaded machine missed 0.9 s)
 	_real_command(monkeypatch, ["sh", "-c", "exec >/dev/null 2>&1; sleep 0.5"])
 	host = fake_host("mock-a", command="x")
+	waits, sleep = [], time.sleep
+	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: (waits.append(seconds), sleep(seconds)))
 	started = time.monotonic()
 
 	multiSSH3.run_command(host, threading.Semaphore(1), 0, None)
 
 	assert host.returncode == 0
-	assert 0.5 <= time.monotonic() - started < 0.9
+	assert time.monotonic() - started >= 0.5 and max(waits, default=0) <= multiSSH3._MONITOR_WAKE
 
 
 def test_a_silent_command_still_times_out(fake_host, monkeypatch):
@@ -77,7 +81,8 @@ def test_a_silent_command_still_times_out(fake_host, monkeypatch):
 	multiSSH3.run_command(host, threading.Semaphore(1), 1, None)
 
 	assert host.returncode == 124
-	assert time.monotonic() - started < 2
+	# (a -t that stopped nothing would wait out the command's 5 s, so the bound is that: a loaded machine misses one near the -t)
+	assert time.monotonic() - started < 5
 
 
 def test_ctrl_c_stops_a_running_command_promptly(fake_host, monkeypatch):
@@ -90,7 +95,8 @@ def test_ctrl_c_stops_a_running_command_promptly(fake_host, monkeypatch):
 	multiSSH3.run_command(host, threading.Semaphore(1), 0, None)
 
 	assert host.returncode == 130
-	assert time.monotonic() - started < 1
+	# (the command's own 5 s, as above: 1 s was missed, by 0.16 s, at a load of 300)
+	assert time.monotonic() - started < 5
 
 
 class _Stream(io.BytesIO):
