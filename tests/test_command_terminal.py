@@ -19,7 +19,7 @@ import pytest
 
 import multiSSH3
 from waits import WAIT
-from conftest import finish_run, run_here_in, signal_pid
+from conftest import finish_run, kill_leftover_sleeps, run_here_in
 
 ROOT = str(Path(multiSSH3.__file__).resolve().parent)
 
@@ -407,7 +407,6 @@ def _process_running(pid):
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads /proc")
 def test_ctrl_c_on_the_terminal_stops_commands_in_their_own_sessions(tmp_path):
 	# the terminal's Ctrl C no longer reaches commands in a session of their own: mssh must stop them
-	import signal
 	env = _cli_env_with_fake_ssh(tmp_path)
 	pids = tmp_path / "pids"
 	# each command records its pid and its session id (field 6 of /proc/PID/stat), then waits, longer than any wait here
@@ -420,7 +419,6 @@ def test_ctrl_c_on_the_terminal_stops_commands_in_their_own_sessions(tmp_path):
 		lines = pids.read_text().splitlines() if pids.exists() else []
 		return b"\x03" if len(lines) >= 3 else None
 
-	children = []
 	try:
 		returncode, shown = _run_on_new_terminal(code, env, keys=[(0, ctrl_c_once_all_run)])
 		records = [line.split() for line in pids.read_text().splitlines()]
@@ -433,13 +431,7 @@ def test_ctrl_c_on_the_terminal_stops_commands_in_their_own_sessions(tmp_path):
 		assert [pid for pid in children if _process_running(pid)] == []
 		assert returncode == 3, shown  # the three stopped hosts count as failed, as before
 	finally:
-		for pid in children:
-			try:
-				with open("/proc/{}/cmdline".format(pid), "rb") as cmdline:
-					if cmdline.read().split(b"\0")[:2] == [b"sleep", b"600"]:
-						signal_pid(pid, signal.SIGKILL)
-			except OSError:
-				pass
+		kill_leftover_sleeps(pids)
 
 
 def test_the_note_reads_hostile_remote_output_in_linear_time(fake_host):

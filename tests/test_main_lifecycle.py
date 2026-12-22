@@ -13,7 +13,7 @@ import pytest
 
 import multiSSH3
 from waits import WAIT
-from conftest import MULTISSH3_PY, run_here_in, signal_pid
+from conftest import MULTISSH3_PY, kill_leftover_sleeps, run_here_in, signal_pid
 
 
 def test_main_runs_immediately_and_sleeps_only_between_repeats(fake_host, monkeypatch):
@@ -1123,19 +1123,6 @@ def _wait_until_gone(pids, timeout=WAIT):
 	return [pid for pid in pids if _process_running(pid)]
 
 
-def _kill_leftovers(pids):
-	'''Kill the test commands mssh left running, and only them: a pid may have been reused since.'''
-	import signal
-	for pid in pids:
-		try:
-			with open("/proc/{}/cmdline".format(pid), "rb") as cmdline:
-				if cmdline.read().split(b"\0")[:2] != [b"sleep", b"600"]:
-					continue
-			signal_pid(pid, signal.SIGKILL)
-		except OSError:
-			pass
-
-
 _needs_proc = pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads /proc")
 
 
@@ -1153,7 +1140,6 @@ def test_sigterm_and_sighup_kill_the_running_commands(tmp_path, signal_name, exi
 	proc = subprocess.Popen([sys.executable, multiSSH3.__file__] + _hermetic_args(tmp_path) + [
 		"127.0.0.[1-3]", "echo $$ >> {}; exec sleep 600".format(pids)],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(tmp_path))
-	children = []
 	try:
 		children = _wait_for_lines(pids, 3)
 		assert all(_parent_pid(pid) == proc.pid for pid in children)
@@ -1162,7 +1148,7 @@ def test_sigterm_and_sighup_kill_the_running_commands(tmp_path, signal_name, exi
 		assert (proc.returncode, _wait_until_gone(children)) == (exit_code, [])
 	finally:
 		proc.kill()
-		_kill_leftovers(children)
+		kill_leftover_sleeps(pids)
 
 
 @_needs_proc
@@ -1193,7 +1179,6 @@ def test_sigterm_starts_none_of_the_waiting_hosts(tmp_path):
 	proc = subprocess.Popen([sys.executable, str(script)] + _hermetic_args(tmp_path) + ["-m", "2",
 		"127.0.0.[1-8]", "echo $$ >> {}; exec sleep 600".format(pids)],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(tmp_path))
-	children = []
 	try:
 		children = _wait_for_lines(pids, 2)
 		proc.send_signal(signal.SIGTERM)
@@ -1202,7 +1187,7 @@ def test_sigterm_starts_none_of_the_waiting_hosts(tmp_path):
 		assert _wait_until_gone(children) == []
 	finally:
 		proc.kill()
-		_kill_leftovers(children)
+		kill_leftover_sleeps(pids)
 
 
 @_needs_proc
@@ -1233,7 +1218,6 @@ def test_first_interrupt_starts_none_of_the_waiting_hosts(tmp_path):
 	proc = subprocess.Popen([sys.executable, str(script)] + _hermetic_args(tmp_path) + ["-m", "2",
 		"127.0.0.[1-8]", "echo $$ >> {}; exec sleep 600".format(pids)],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(tmp_path))
-	children = []
 	try:
 		children = _wait_for_lines(pids, 2)
 		proc.send_signal(signal.SIGINT)
@@ -1246,7 +1230,7 @@ def test_first_interrupt_starts_none_of_the_waiting_hosts(tmp_path):
 		assert _wait_until_gone(children) == []
 	finally:
 		proc.kill()
-		_kill_leftovers(children)
+		kill_leftover_sleeps(pids)
 
 
 @_needs_proc
@@ -1263,7 +1247,6 @@ def test_sighup_stays_ignored_under_nohup(tmp_path):
 		"127.0.0.1", "echo $$ >> {}; exec sleep 600".format(pids)],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(tmp_path),
 		preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
-	children = []
 	try:
 		children = _wait_for_lines(pids, 1)
 		proc.send_signal(signal.SIGHUP)
@@ -1275,7 +1258,7 @@ def test_sighup_stays_ignored_under_nohup(tmp_path):
 		assert proc.returncode == 143
 	finally:
 		proc.kill()
-		_kill_leftovers(children)
+		kill_leftover_sleeps(pids)
 
 
 @_needs_proc
@@ -1325,7 +1308,6 @@ def test_sigterm_with_the_tui_up_kills_the_commands_and_restores_the_terminal(tm
 			screen.extend(data)
 
 	threading.Thread(target=read_screen, daemon=True).start()
-	children = []
 	try:
 		children = _wait_for_lines(pids, 3)
 		mssh_pid = _parent_pid(children[0])
@@ -1343,8 +1325,8 @@ def test_sigterm_with_the_tui_up_kills_the_commands_and_restores_the_terminal(tm
 		assert (exited and exited.group(1), _wait_until_gone(children)) == (b"143", [])
 		assert termios.tcgetattr(slave) == terminal_before
 	finally:
-		_kill_leftovers(children)
-		os.killpg(shell.pid, signal.SIGKILL)  # the shell leads its own process group
+		os.killpg(shell.pid, signal.SIGKILL)  # the shell leads its own process group, mssh in it
 		shell.wait()
+		kill_leftover_sleeps(pids)
 		os.close(slave)
 		os.close(master)

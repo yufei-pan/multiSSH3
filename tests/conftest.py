@@ -182,6 +182,24 @@ def signal_pid(pid, signum):
 	os.kill(pid, signum)
 
 
+def kill_leftover_sleeps(pids_file):
+	"""
+	Kill the commands a test's mssh left running, as a failing test finds them: each command writes its pid as the first word of a line
+	of pids_file, then becomes `sleep 600`. All of them, also the ones the test never came to read (it failed waiting for them, or
+	mssh started more than it looked for), and only them: a pid may have been reused since. Reads /proc.
+	"""
+	import signal
+	for line in (pids_file.read_text().splitlines() if pids_file.exists() else []):
+		try:
+			pid = int(line.split()[0])
+			with open("/proc/{}/cmdline".format(pid), "rb") as cmdline:
+				if cmdline.read().split(b"\0")[:2] != [b"sleep", b"600"]:
+					continue
+			signal_pid(pid, signal.SIGKILL)
+		except (OSError, ValueError, IndexError):
+			pass
+
+
 def run_cli(args, timeout=30, check=False):
 	# capture_output and text arrived in Python 3.7
 	return subprocess.run(
