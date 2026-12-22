@@ -3333,6 +3333,8 @@ HERE = dict(files=['sub/zzlocal', 'subx/zzother'], home_files=['sub/zzhome'])
 	('mssh h cat $PWD/sub/zz', HERE, 'mssh h cat $PWD/sub/zzlocal '),
 	('mssh h cat ~/sub/zz', HERE, 'mssh h cat ~/sub/zzhome '),
 	('mssh h cat zzd\\\\\\&x/zz', dict(files=['zzd&x/zzlocal']), 'mssh h cat zzd\\\\\\&x/zzlocal '),
+	# (a ' in the name of a directory typed in a double-quoted argument, as TAB wrote it: a reading of the quoting stopped at it)
+	('mssh h cat "zzd\\\\\'x/zz', dict(files=["zzd'x/zzend"]), 'mssh h cat "zzd\\\\\'x/zzend" '),
 	# (the part at the cursor is no directory typed: it completes, as before)
 	('mssh h cat su', dict(dirs=['sub']), 'mssh h cat sub/'),
 	('mssh h cat su/zz\x02\x02\x02', dict(files=['sub/zza'], extra='setopt complete_in_word'), 'mssh h cat sub/zza '),
