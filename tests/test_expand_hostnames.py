@@ -263,12 +263,16 @@ def test_ssh_config_probe_runs_once_per_prefetch(monkeypatch, hermetic_resolutio
 
 def test_first_ctrl_c_does_not_slow_host_expansion(monkeypatch, hermetic_resolution):
 	import threading
+	import time
 
 	looked_up = []
 
 	def slow_dns(hostname):
 		multiSSH3._emo = True  # Ctrl-C while resolving
 		looked_up.append((hostname, threading.current_thread()))
+		# (not a bound: a lookup that takes a while, so that some run and some wait their turn when the main thread sees the Ctrl-C; answered
+		# at once, all 64 could be done before it looked)
+		time.sleep(0.2)
 
 	monkeypatch.setattr(multiSSH3, "_resolve_dns", slow_dns)
 	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
@@ -290,12 +294,13 @@ def test_second_ctrl_c_exits_without_waiting_for_lookups(tmp_path):
 
 	script = tmp_path / "resolve.py"
 	script.write_text(
-		"import signal, sys, time\n"
+		"import os, signal, sys, time\n"
 		"sys.path.insert(0, {!r})\n"
 		"import multiSSH3\n"
 		"signal.signal(signal.SIGINT, multiSSH3.signal_handler)\n"
 		"multiSSH3._commands_started = True\n"  # e.g. a later --repeat run: the first Ctrl-C only sets the stop flag
-		"multiSSH3._resolve_dns = lambda hostname: time.sleep(600)\n"
+		"def lookup(hostname):\n\tos.write(1, b'looking up\\n')\n\ttime.sleep(600)\n"
+		"multiSSH3._resolve_dns = lookup\n"
 		"multiSSH3._ssh_config_target = lambda hostname: None\n"
 		"print('resolving', flush=True)\n"
 		"multiSSH3._prefetch_ips(['slow%d' % i for i in range(64)])\n"
@@ -304,7 +309,9 @@ def test_second_ctrl_c_exits_without_waiting_for_lookups(tmp_path):
 	proc = subprocess.Popen([sys.executable, "-u", str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=tmp_path)
 	try:
 		assert proc.stdout.readline().strip() == b"resolving"
-		time.sleep(0.3)
+		# a lookup runs, so there is something to wait for: mssh asks ssh -G before it starts them, and two Ctrl-C that came by then found
+		# none
+		assert proc.stdout.readline().strip() == b"looking up"
 		proc.send_signal(signal.SIGINT)
 		# (the handler marks the first one just after it says so)
 		assert proc.stderr.readline().strip() == b"Ctrl C caught, exiting..."
