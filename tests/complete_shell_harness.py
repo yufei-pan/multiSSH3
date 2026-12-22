@@ -273,19 +273,23 @@ def run_in_a_session(argv, **options):
 
 def until_ctrl_c_is_trapped(pid):
 	'''
-	Wait until the shell script pid has set its trap for Ctrl-C: one that comes before ends it. /proc says so (the signals it catches);
-	where there is none (macOS), a second.
+	Wait until process pid, the sh running START_SCRIPT, has set its trap for Ctrl-C: one that comes before ends it. By then it has
+	started both its children (the picker, the sleeper) and sleeps in its wait, as /proc says (the signals it catches, as /proc lists
+	them, tell nothing: dash and busybox catch Ctrl-C with no trap set). Where there is no /proc (macOS), a second. A script that has
+	ended is not waited for.
 	'''
 	if not os.path.isdir('/proc/self'):
 		time.sleep(1)
 		return
 	end = time.monotonic() + WAIT
 	while True:
-		with open('/proc/{}/status'.format(pid)) as f:
-			caught = int(re.search(r'^SigCgt:\s*([0-9a-f]+)', f.read(), re.M).group(1), 16)
-		if caught >> (signal.SIGINT - 1) & 1:
+		with open('/proc/{}/stat'.format(pid)) as f:
+			state = f.read().rsplit(')', 1)[1].split()[0]
+		with open('/proc/{0}/task/{0}/children'.format(pid)) as f:
+			children = len(f.read().split())
+		if state == 'Z' or state == 'S' and children == 2:
 			return
-		assert time.monotonic() < end, 'the script {} set no trap for Ctrl-C within {:g} s'.format(pid, WAIT)
+		assert time.monotonic() < end, 'the script {} did not come to its wait within {:g} s: state {}, {} children'.format(pid, WAIT, state, children)
 		time.sleep(0.01)
 
 class Session(object):
