@@ -9933,9 +9933,17 @@ _mssh_complete_compadd() {
 			_mssh_complete_headread=$_mssh_complete_read
 		fi
 		(( _mssh_complete_raw )) && _mssh_complete_headread=${(Q)_mssh_complete_headread}
+		# (a quote the command opened, "cat 'sub/zz, is closed behind the name, by zsh or by this call's suffix: a history name goes in less its
+		# own closing quote, which came twice, "cat 'sub/zzremote'', and one that goes on behind that quote has no place there)
+		local _mssh_complete_closes=${_mssh_complete_close%\" }
+		[[ $compstate[quote] == [\'\"] && $compstate[quote] != "$_mssh_complete_open" ]] && _mssh_complete_closes=$compstate[quote]
 		for (( _mssh_complete_index = 1; _mssh_complete_index <= $#_mssh_complete_texts; _mssh_complete_index++ )); do
 			[[ $_mssh_complete_texts[_mssh_complete_index] == "$_mssh_complete_headread"?* ]] || continue
 			_mssh_complete_rest=${_mssh_complete_texts[_mssh_complete_index]#"$_mssh_complete_headread"}
+			if [[ -n $_mssh_complete_closes ]]; then
+				_mssh_complete_rest=${_mssh_complete_rest%"$_mssh_complete_closes"}
+				[[ $_mssh_complete_rest == *"$_mssh_complete_closes"* ]] && continue
+			fi
 			_mssh_complete_word=$_mssh_complete_rest
 			_mssh_complete_part=0
 			if [[ $_mssh_complete_rest == [^/]##/* ]]; then

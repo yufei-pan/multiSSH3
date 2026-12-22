@@ -3365,6 +3365,31 @@ def test_zsh_a_quoted_path_behind_host_names_that_do_not_match_it_stays_beside_a
 	assert 'zzlocal' in shown and 'zzremote' in shown, shown
 
 
+@pytest.mark.parametrize('typed, history, picked', [
+	('mssh h "cat \'sub/zz', '"cat \'sub/zzremote\'"', 'mssh h "cat \'sub/zzremote\''),
+	('mssh h \'cat "sub/zz', '"cat \\"sub/zzremote\\""', 'mssh h \'cat "sub/zzremote"'),
+	('$(mssh h "cat \'sub/zz', '"cat \'sub/zzremote\'"', '$(mssh h "cat \'sub/zzremote\''),
+	# (an expansion in the command: there the glue closes the quote, not zsh)
+	('mssh h "echo $USER; cat \'sub/zz', '"echo \\$USER; cat \'sub/zzremote\'"', 'mssh h "echo $USER; cat \'sub/zzremote\'" '),
+	('mssh h "echo $USER; cat \\"sub/zz', '"echo \\$USER; cat \\"sub/zzremote\\""', 'mssh h "echo $USER; cat \\"sub/zzremote\\"" '),
+])
+def test_zsh_a_history_name_picked_in_a_quote_the_command_opened_closes_it_once(tmp_path, typed, history, picked):
+	# the history word went in with its own closing quote, and zsh closed the quote behind it again: "cat 'sub/zzremote'', which the remote
+	# shell does not run
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', files=['sub/zzlocal'], history=[history], steps=['\t'])
+	assert line == picked, line
+
+
+@pytest.mark.parametrize('typed, history', [
+	('mssh h "cat \'sub/zz', '"cat \'sub/zzremote\' x"'),
+	('mssh h "echo $USER; cat \'sub/zz', '"echo \\$USER; cat \'sub/zzremote\' x"'),
+])
+def test_zsh_a_history_word_that_goes_on_behind_the_quote_is_not_put_inside_it(tmp_path, typed, history):
+	# the quote closed behind it came after the x: "cat 'sub/zzremote' x'
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', files=['sub/zzlocal'], history=[history])
+	assert line.startswith(typed + "local'"), line
+
+
 @pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h grep --file=', marks=GNU_TOOLS),
 	'mssh h git --git-dir=', pytest.param('mssh h cp --target-directory=', marks=GNU_TOOLS), pytest.param('sudo mssh h tar --directory=', marks=GNU_TOOLS)])
 def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_what_was_typed(tmp_path, prefix):
