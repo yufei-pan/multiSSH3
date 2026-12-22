@@ -9020,6 +9020,8 @@ _mssh_complete_in_word() {
 		# its own, "grep 'a\.b or "cat \"a\\b, with or without mssh, and the shell can end there (5.9: malloc(): invalid size). Nothing is
 		# offered there: _mssh_complete_qfault)
 		[[ $_mssh_complete_open == \" ]] && _mssh_complete_qfault "$PREFIX" && return 0
+		# (and for any backslash in a $'...' word, $'cat a\nb: the word as typed, zsh gives PREFIX with it read)
+		[[ $_mssh_complete_open == \$\' && $_mssh_complete_word == *\\* ]] && return 0
 		compset -q
 	fi
 	# (inside backticks, a word whose directories hold a backslash is read once more first, as this shell will read the line:

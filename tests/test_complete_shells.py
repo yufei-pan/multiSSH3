@@ -3390,6 +3390,24 @@ def test_zsh_a_history_word_that_goes_on_behind_the_quote_is_not_put_inside_it(t
 	assert line.startswith(typed + "local'"), line
 
 
+@pytest.mark.parametrize('opener', ['', '$('], ids=['line', 'dollar-paren'])
+@pytest.mark.parametrize('typed, expected', [
+	("mssh h $'cat sub/zz\\\\&", None),
+	("mssh h $'echo a\\nb; cat sub/zz", None),
+	("mssh h $'cat sub/zz", "mssh h $'cat sub/zzlocal"),
+], ids=['backslash', 'newline', 'plain'])
+def test_zsh_an_ansi_c_quoted_command_holding_a_backslash_does_not_reach_zsh_s_compset_q(tmp_path, opener, typed, expected):
+	# zsh's own compset -q writes outside its memory for a $'...' word that holds a backslash, any backslash, as it does for a double-quoted
+	# one with a quote of its own; on zsh 5.0.2 a long one ended the shell
+	checker = malloc_checker()
+	if checker is None:
+		pytest.skip('no malloc checker here: it needs glibc, with libc_malloc_debug.so.0 from 2.34 on')
+	terminal = []
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, files=['sub/zzlocal'], pre='mssh() { :; }', terminal=terminal, environment=checker)
+	assert not [fault for fault in MALLOC_FAULTS if fault in terminal[0]], terminal[0][-300:]
+	assert line is not None and line.startswith(opener + (expected or typed)) and (expected or line == opener + typed), line
+
+
 @pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h grep --file=', marks=GNU_TOOLS),
 	'mssh h git --git-dir=', pytest.param('mssh h cp --target-directory=', marks=GNU_TOOLS), pytest.param('sudo mssh h tar --directory=', marks=GNU_TOOLS)])
 def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_what_was_typed(tmp_path, prefix):
