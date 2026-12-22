@@ -3424,6 +3424,48 @@ def test_zsh_inside_backticks_a_single_quoted_command_s_history_name_is_written_
 	assert line == expected, line
 
 
+def fish_offers(setup, tmp_path, typed, files):
+	'''The texts fish offers for typed in a directory holding files.'''
+	require_shell('fish')
+	env, home = setup
+	work = tmp_path / 'work'
+	work.mkdir()
+	for name in files:
+		(work / name).parent.mkdir(parents=True, exist_ok=True)
+		(work / name).write_text('')
+	return [text for text, _ in fish_complete(env, glue_file(home, 'fish'), typed, cwd=work)]
+
+
+@pytest.mark.parametrize('typed, files', [
+	('mssh h cat crn.d/', ['crn.daily/zzapt', 'crn.daily/zzdpkg']),
+	('mssh h cat s/zz', ['subx/zzother']),
+	('mssh h rm sub/zz', ['subx/zzother']),
+	('mssh h zzunknown crn.d/', ['crn.daily/zzapt']),
+	('mssh h "cat sub/zz', ['subx/zzother']),
+	('mssh h sort --output=sub/zz', ['subx/zzother']),
+])
+def test_fish_offers_no_name_of_another_directory_for_a_remote_command(setup, tmp_path, typed, files):
+	# fish completes each directory of a path as the start of a name of this machine, crn.d/ as crn.daily/, and wrote that name over
+	# the one typed, which is the remote host's (6.78)
+	found = fish_offers(setup, tmp_path, typed, files)
+	assert found == [], found
+
+
+@pytest.mark.parametrize('typed, offered', [
+	('mssh h cat sub/zz', 'sub/zzlocal'),
+	('mssh h cat ./sub/zz', './sub/zzlocal'),
+	('mssh h sort --output=sub/zz', '--output=sub/zzlocal'),
+	('mssh h "cat sub/zz', 'cat sub/zzlocal'),
+	('mssh h "cat my\\ dir/zz', 'cat my\\ dir/zzf'),
+	('mssh h cat zzd\\\\\\&x/zz', 'zzd\\&x/zzf'),
+	# (mssh's own file is this machine's: s/zz may be written out)
+	('mssh -f s/zz', 'sub/zzlocal'),
+])
+def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed, offered):
+	found = fish_offers(setup, tmp_path, typed, ['sub/zzlocal', 'my dir/zzf', 'zzd&x/zzf'])
+	assert offered in found, found
+
+
 @pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h grep --file=', marks=GNU_TOOLS),
 	'mssh h git --git-dir=', pytest.param('mssh h cp --target-directory=', marks=GNU_TOOLS), pytest.param('sudo mssh h tar --directory=', marks=GNU_TOOLS)])
 def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_what_was_typed(tmp_path, prefix):
