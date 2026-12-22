@@ -132,3 +132,11 @@ Each full-gate row's record as it stood in docs/progress.md, moved here word for
 
 - First runs on a1d6aff (the merge c9730a0 differs from it in COMMIT_DATE and texts only): 3.14 11,049 passed, 3.11 11,037, 3.6 8,412, the modern shells' tests (test_complete_*.py) 7,941, the centos7 ones 7,572; no failure, no RERUN. In the two shell images the files that changed ran on the tree before the last two commits (which moved one line of a test and widened two bounds), and those two files' tests again on a1d6aff.
 - One first run had a failure, on that earlier tree: `test_ctrl_c_stops_a_running_command_promptly` took 1.16 s where it allowed 1 s, at a load near 300. Cause: a bound of the wall clock taken from the good case; it is now the command's own length, 5 s.
+
+### mssh 6.78's full gate
+- **6.78's full gate.** State: passed 2026-12-22, all at first runs, no RERUN or FAILED line, at v6.78 (c9730a0).
+  - The matrix part is main's CI run for the push (51115578897, green at the first attempt, no RERUN line, no annotation): 3.14 and 3.12 11,048 passed each, 3.11 and 3.9 11,036 each, the 3.6 job 8,432, the centos7 job 7,572. The four serial jobs took 108 to 123 minutes (a 6.79 row).
+  - The EL7 VM on 3.11: 8,372 passed. The Mac on 3.9.6: 9,957 passed, on 3.11: 9,959, with no sleep of the machine inside the runs. Two `sleep 600` that the tests leave behind there ended by themselves within ten minutes (a 6.79 row).
+  - The real CLI, 6.77 beside 6.78, in Docker 3.6, 3.9 and 3.12, the VM's 3.11 and the Mac's 3.9.6 and 3.11: the same answers in all 32 checks, no secret shown or recorded, `-V` and the help calls clean.
+  - 6.78's own change by hand on bash 4.2: right after `mssh --no_history nohost.invalid marker1`, Ctrl-R lists the host at `mssh ` and the command after the host; 6.77 lists both only one command later.
+  - Not run in this gate: the line editor's row of the newest-line test (it needs bash 4.4; CI's Linux jobs run it), and the ble.sh tests on the VM and the Mac (no ble.sh there; the centos7 job runs them).
