@@ -1404,8 +1404,9 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.78 from 6.77
 
-In bash with ble.sh, run `mssh --completion install` again; the glue for zsh and fish did not change. mssh itself runs as in 6.77; what changed is the autocomplete (mssh_complete 0.43):
+In bash, run `mssh --completion install` again; the glue for zsh and fish did not change. mssh itself runs as in 6.77; what changed is the autocomplete (mssh_complete 0.43):
 
+- Fixed: in bash, the Ctrl-R picker and the line editor get your newest history line (the command you ran last), which they left out.
 - Fixed: in ble.sh, the glue asks for mssh's grey text and warnings without files. 6.77's wrote each question, the line as typed and up to 1,000 lines of your history, to files of your own in ble.sh's run folder; the files a shell has written there go when ble.sh cleans up after it.
 - Fixed: with ble.sh on bash 4.2 (CentOS 7), a grey-text question no longer waits out its 300 ms now and then for an answer that has come.
 - Speed: a grey-text question in ble.sh takes about 15 ms less (49 ms where 6.77 took 65 on bash 4.2, 47 and 61 on 5.2, in Docker on one host; 5 to 12 ms less with that host under load).

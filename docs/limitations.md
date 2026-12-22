@@ -2241,6 +2241,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Way round: with atuin, add this as the last line of `.bashrc`, after the lines that load ble.sh and atuin:
   `[[ ${BLE_VERSION-} ]] && ble/util/import/eval-after-load core-complete 'ble/array#remove _ble_complete_auto_source mssh; ble/array#unshift _ble_complete_auto_source mssh'`
   (atuin's grey text then still draws where mssh has nothing to say). A list you set yourself later has to name mssh first.
-- Plan: not in 6.78; which rule closes it is an open question (docs/progress.md).
+- Plan: not in 6.78; whether and how it is closed is an open question (docs/progress.md).
 - Revisit when: that question is answered.
 - Noted: 2026-12-21, 6.77's second re-review.
