@@ -8,7 +8,7 @@ import time
 import pytest
 
 import multiSSH3
-from complete_shell_harness import gone, WAIT
+from waits import gone, wait_until, WAIT
 from conftest import signal_pid
 
 
@@ -83,13 +83,6 @@ def kill_pid_in(path):
 		pass
 
 
-def wait_for(predicate, seconds=WAIT):
-	deadline = time.monotonic() + seconds
-	while not predicate() and time.monotonic() < deadline:
-		time.sleep(0.02)
-	return predicate()
-
-
 def test_output_is_complete_when_a_reader_lags_behind_the_exit(fake_host, monkeypatch):
 	ended = watch_readers(monkeypatch, stdout_pause=lambda: time.sleep(1.5))
 
@@ -128,7 +121,7 @@ def test_a_background_process_holding_the_pipes_does_not_hold_up_the_command(fak
 		assert host.stdout == ["done", "no newline"]  # the unfinished last line is kept too
 
 		go.touch()
-		assert wait_for(wrote.exists)
+		assert wait_until(wrote.exists)
 		assert ended["stdout"].wait(WAIT)  # the reader ends once the pipe has input again
 
 		assert host.stdout == ["done", "no newline"]  # what the background job wrote later is not recorded

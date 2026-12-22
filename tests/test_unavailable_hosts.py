@@ -7,7 +7,7 @@ import sys
 import pytest
 
 import multiSSH3
-from complete_shell_harness import WAIT
+from waits import WAIT
 from conftest import MULTISSH3_PY, finish_run
 
 # ssh's own line, in its log, when its connect timeout ended a try

@@ -6,7 +6,7 @@ import pytest
 
 import multiSSH3
 import mssh_complete as mc
-from complete_shell_harness import WAIT
+from waits import WAIT
 from vt_grid import FakeTerminal, Grid, Resize
 
 SPEC = mc.spec_from_parser(multiSSH3.get_parser())

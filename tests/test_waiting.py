@@ -20,20 +20,12 @@ import time
 import pytest
 
 import multiSSH3
-from complete_shell_harness import WAIT
+from waits import wait_until, WAIT
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="sh and sleep")
 
 # a command that runs on past every wait here, and ends by itself soon after them should its test be killed
 RUNS_ON = ["sleep", "{:g}".format(2 * WAIT)]
-
-
-def _wait_until(happened):
-	"""Wait until happened() is true, WAIT seconds at most; returns whether it is."""
-	end = time.monotonic() + WAIT
-	while not happened() and time.monotonic() < end:
-		time.sleep(0.005)
-	return happened()
 
 
 @pytest.fixture
@@ -182,7 +174,7 @@ def typing(monkeypatch, fake_host):
 	monkeypatch.setattr(multiSSH3.time, "sleep", counted_sleep)
 	writer = threading.Thread(target=multiSSH3.__handle_writing_stream, args=(stream, stop_event, host, wake), daemon=True)
 	writer.start()
-	assert _wait_until(lambda: wake.waits)
+	assert wait_until(lambda: wake.waits)
 	yield host, stream, stop_event, writer, sleeps
 	stop_event.set()
 	wake.set()
@@ -196,7 +188,7 @@ def test_a_typed_line_reaches_the_command_without_polling(typing):
 	multiSSH3.__keyPressesIn.append([])
 	multiSSH3._typed_lines_changed_notify()
 	# (what the window shows is the last thing the writer sets)
-	_wait_until(lambda: host.stdout)
+	wait_until(lambda: host.stdout)
 
 	assert stream.getvalue() == b"ls\n"
 	assert host.stdout == ["> ls↵"]
@@ -247,7 +239,7 @@ def test_a_command_stopping_wakes_only_its_own_typed_line_writer(monkeypatch, fa
 		thread = threading.Thread(target=multiSSH3.__handle_writing_stream, args=(_Stream(), stop_event, host, wake), daemon=True)
 		thread.start()
 		writers.append((stop_event, wake, thread))
-	assert _wait_until(lambda: all(wake.waits for _, wake, _ in writers))
+	assert wait_until(lambda: all(wake.waits for _, wake, _ in writers))
 	stop_event, wake, thread = writers[0]
 
 	# as the monitor stops its command
@@ -263,7 +255,7 @@ def test_a_command_stopping_wakes_only_its_own_typed_line_writer(monkeypatch, fa
 	multiSSH3.__keyPressesIn[-1].extend("ls\n")
 	multiSSH3.__keyPressesIn.append([])
 	multiSSH3._typed_lines_changed_notify()
-	assert _wait_until(lambda: all(other_wake.wakes >= 1 for _, other_wake, _ in writers[1:]))
+	assert wait_until(lambda: all(other_wake.wakes >= 1 for _, other_wake, _ in writers[1:]))
 	for stop_event, wake, thread in writers:
 		stop_event.set()
 		wake.set()
@@ -288,5 +280,5 @@ def test_a_command_with_the_tui_ends_without_waiting_for_its_typed_line_writer(f
 		multiSSH3._typed_line_waiters.discard(another_writer)
 
 	assert host.returncode == 0
-	assert _wait_until(lambda: not set(threading.enumerate()) - before)
+	assert wait_until(lambda: not set(threading.enumerate()) - before)
 	assert not another_writer.is_set()

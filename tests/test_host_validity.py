@@ -6,7 +6,7 @@ import threading
 import pytest
 
 import multiSSH3
-from complete_shell_harness import WAIT
+from waits import WAIT
 
 
 @pytest.fixture

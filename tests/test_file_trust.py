@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import multiSSH3
-from complete_shell_harness import WAIT
+from waits import WAIT
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
 

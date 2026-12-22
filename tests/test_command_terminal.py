@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 import multiSSH3
-from complete_shell_harness import WAIT
+from waits import WAIT
 from conftest import finish_run, run_here_in, signal_pid
 
 ROOT = str(Path(multiSSH3.__file__).resolve().parent)

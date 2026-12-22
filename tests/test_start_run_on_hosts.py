@@ -4,12 +4,11 @@ of hosts does not need a thread per host: a process / thread limit (ulimit -u, a
 limit) counts every thread, and running out of them must not crash the run or lose hosts.
 """
 import threading
-import time
 
 import pytest
 
 import multiSSH3
-from complete_shell_harness import WAIT
+from waits import wait_until, WAIT
 
 
 def _allow_threads(monkeypatch, allowed):
@@ -50,13 +49,6 @@ class Runs:
 		with self.lock:
 			self.running -= 1
 		host.returncode = 0
-
-
-def _wait_until(happened):
-	'''Wait until happened() is true, WAIT seconds at most.'''
-	deadline = time.monotonic() + WAIT
-	while not happened() and time.monotonic() < deadline:
-		threading.Event().wait(0.01)
 
 
 def _hosts(fake_host, count):
@@ -106,7 +98,7 @@ def test_ipmi_hosts_wait_out_their_lockouts_at_once(fake_host, monkeypatch):
 	hosts = [fake_host("bmc{}".format(number), "power status", ipmi=True) for number in range(6)]
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=2)
-	_wait_until(lambda: runs.running >= 6)
+	wait_until(lambda: runs.running >= 6)
 	gate.set()
 	multiSSH3.join_threads(threads, timeout=WAIT)
 
@@ -154,7 +146,7 @@ def test_out_of_threads_the_pool_shrinks_to_leave_room_for_the_commands(fake_hos
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=5, max_connections=10)
 	# (each worker has its first host: one that took it only after the gate opened would count as one that went on)
-	_wait_until(lambda: runs.running >= 4)
+	wait_until(lambda: runs.running >= 4)
 	gate.set()
 	multiSSH3.join_threads(threads, timeout=WAIT)
 
@@ -267,7 +259,7 @@ def test_ctrl_c_stops_the_running_and_the_waiting_hosts(fake_host):
 		return set(multiSSH3.__running_procs) - before
 
 	threads = multiSSH3.start_run_on_hosts(hosts, timeout=0, max_connections=2)
-	_wait_until(lambda: len(running()) >= 2)
+	wait_until(lambda: len(running()) >= 2)
 	commands = running()
 	multiSSH3._emo = True
 	multiSSH3.join_threads(threads)

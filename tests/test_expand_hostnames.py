@@ -1,7 +1,7 @@
 import pytest
 
 import multiSSH3
-from complete_shell_harness import WAIT
+from waits import WAIT
 
 
 def test_numeric_range(no_hostname_validation):
