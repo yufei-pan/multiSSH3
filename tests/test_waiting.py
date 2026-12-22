@@ -60,9 +60,17 @@ def real_command(monkeypatch):
 			process.wait()
 
 
-def test_a_running_command_is_not_polled_a_hundred_times_a_second(fake_host, real_command):
+def test_a_running_command_is_not_polled_a_hundred_times_a_second(fake_host, real_command, monkeypatch):
 	commands = real_command(["sleep", "1"])
 	host = fake_host("mock-a", command="sleep 1")
+	# nor is it looked at too seldom: -t and Ctrl C act as late as the monitor's wait is long, read off what it gives its waits
+	given, join, monitor = [], threading.Thread.join, threading.current_thread()
+
+	def recorded_join(thread, timeout=None):
+		if threading.current_thread() is monitor:
+			given.append(timeout)
+		join(thread, timeout)
+	monkeypatch.setattr(threading.Thread, "join", recorded_join)
 	started = time.monotonic()
 
 	multiSSH3.run_command(host, threading.Semaphore(1), 0, None)
@@ -71,6 +79,8 @@ def test_a_running_command_is_not_polled_a_hundred_times_a_second(fake_host, rea
 	# ten checks a second (-t, Ctrl C) at most, however long the machine makes the second, and about ten more once its output
 	# ended: it was about 130
 	assert commands[0].polls <= (time.monotonic() - started) / multiSSH3._MONITOR_WAKE + 20
+	assert multiSSH3._MONITOR_WAKE <= 0.1
+	assert given and all(timeout is not None and timeout <= multiSSH3._MONITOR_WAKE for timeout in given), given
 
 
 def test_a_command_that_ends_is_noticed_at_once(fake_host, real_command, monkeypatch):
@@ -273,12 +283,18 @@ def test_a_command_with_the_tui_ends_without_waiting_for_its_typed_line_writer(f
 	multiSSH3._typed_line_waiters.add(another_writer)
 	# (here an unwoken writer looks again only after every wait, so it is still there)
 	monkeypatch.setattr(multiSSH3.threading, "Event", _CountedWake)
+	# the monitor gives its writer a second to end: woken only after that wait, the writer would leave every command a second longer.
+	# Here that second lasts as long as every wait, so it shows as more than a loaded machine takes
+	join = threading.Thread.join
+	monkeypatch.setattr(threading.Thread, "join", lambda thread, timeout=None: join(thread, WAIT if timeout == 1 else timeout))
 	before = set(threading.enumerate())
+	started = time.monotonic()
 	try:
 		multiSSH3.run_command(host, threading.Semaphore(1), 0, None)
 	finally:
 		multiSSH3._typed_line_waiters.discard(another_writer)
 
 	assert host.returncode == 0
+	assert time.monotonic() - started < WAIT
 	assert wait_until(lambda: not set(threading.enumerate()) - before)
 	assert not another_writer.is_set()
