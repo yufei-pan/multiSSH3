@@ -156,7 +156,9 @@ def test_a_timed_out_command_that_ignores_the_signals_still_ends_with_124(fake_h
 	pid = tmp_path / "pid"
 	host = fake_host("localhost", "trap '' INT TERM; echo hi; echo $$ > {}; exec sleep {:g}".format(pid, WAIT), shell=True)
 	try:
-		multiSSH3.run_command(host, threading.Semaphore(1), timeout=3)  # it keeps its pipes open after the timeout
+		# (15 s: sh has to set its trap, print and write its pid within them, on a loaded machine too. The command runs on for WAIT seconds,
+		# so it is still there long after)
+		multiSSH3.run_command(host, threading.Semaphore(1), timeout=15)  # it keeps its pipes open after the timeout
 
 		assert not gone(int(pid.read_text()))  # it still runs: mssh was not held up until the command ends
 		assert host.returncode == 124

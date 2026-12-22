@@ -278,7 +278,8 @@ def test_terminal_reads_a_long_paste_whole_but_keeps_its_start(tty_pair):
 		writer.start()
 		try:
 			assert term.read_key(timeout=WAIT)[0] == 'paste'
-			assert term.read_paste(limit=10) == 'x\r' * 5
+			# (idle: that thread may get no processor for the half second after which a paste is taken as ended by default)
+			assert term.read_paste(limit=10, idle=WAIT) == 'x\r' * 5
 			assert term.read_key(timeout=WAIT) == ('Z', b'Z')
 		finally:
 			writer.join(5)

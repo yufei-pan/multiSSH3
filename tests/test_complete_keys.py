@@ -1023,7 +1023,8 @@ def test_editor_tmout_logs_out(home, how):
 def test_bash_tmout_with_the_menu_open_in_a_second_shell_leaves_the_first_one_working(home):
 	# as under sudo -i: the shell TMOUT logs out is not the terminal's first. A bash left waiting for the picker outlived it, and
 	# as it ended gave the terminal to the dead shell's process group, so the first shell read end-of-file and ended too; or the
-	# picker was left running until a key (bash 5.2 and 5.3)
+	# picker was left running until a key (bash 5.2 and 5.3). (10 s, as above: the picker has to be started before the shell logs out,
+	# or nothing records it)
 	env, home = home
 	command, pids = recording_engine_pids(home, 'pick')
 	inner = home / 'inner.bashrc'
@@ -1040,7 +1041,7 @@ def test_bash_tmout_with_the_menu_open_in_a_second_shell_leaves_the_first_one_wo
 		session.send('\x12')
 		assert logged_out(session)
 		session.read_until(b'@@OUTER@@')
-		# gone with no key typed: the picker of 6.48 waited for the next key (bash 5.2, 5.3), the idle limit ends it (3 s)
+		# gone with no key typed: the picker of 6.48 waited for the next key (bash 5.2, 5.3), the idle limit ends it (TMOUT, 10 s)
 		end = time.monotonic() + WAIT
 		while running(pids) and time.monotonic() < end:
 			session.read_for(0.2)
@@ -1054,7 +1055,7 @@ def test_bash_tmout_with_the_menu_open_in_a_second_shell_leaves_the_first_one_wo
 BASH_INNER_RC = r'''
 PS1='@@INNER@@ '
 [ -r {glue} ] && . {glue} 2>/dev/null
-TMOUT=3
+TMOUT=10
 '''
 
 
