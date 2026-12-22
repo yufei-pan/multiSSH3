@@ -3279,6 +3279,195 @@ def test_zsh_tab_never_takes_back_what_was_typed_in_an_option_word(tmp_path, sha
 		session.close()
 
 
+# --- a remote command's directory stays as typed, and a quote, a $'...' word and backticks around one (6.79)
+
+# (a directory here whose name starts with the one typed: with the one typed here too, but no such name in it, and without it)
+NEAR = dict(dirs=['sub'], files=['subx/zzother'])
+GONE = dict(files=['crn.daily/zzapt', 'crn.daily/zzdpkg'])
+ANOTHER_DIRECTORY = [
+	# (typed, given, the line: None as typed)
+	('mssh h cat sub/zzo', dict(NEAR, history=['"cat sub/zzone"']), 'mssh h cat sub/zzone '),
+	('mssh h cat sub/zzo', NEAR, None),
+	('mssh h cat crn.d/', dict(GONE, history=['"cat crn.d/backup"']), 'mssh h cat crn.d/backup '),
+	('mssh h cat crn.d/', GONE, None),
+	('mssh h "cat sub/zzo', dict(NEAR, history=['"cat sub/zzone"']), 'mssh h "cat sub/zzone" '),
+	("mssh h 'cat sub/zzo", NEAR, None),
+	('mssh h cat "sub/zzo', NEAR, None),
+	('mssh h sort --output=sub/zzo', NEAR, None),
+	('mssh h dd if="sub/zzo', NEAR, None),
+	('mssh h "echo $USER; cat sub/zzo', NEAR, None),
+	# (a value the command's completion splits itself, after a quote at its =)
+	('mssh h make CFLAGS="-Isub/zzo', dict(dirs=['sub', 'subx/zzother']), None),
+	# (a part that is the start of one name here, of two, and further down)
+	('mssh h cat s/zz', dict(files=['sub/zza']), None),
+	('mssh h cat s/zz', dict(files=['sub/zza', 'sux/zzb']), None),
+	('mssh h cat s/zz', dict(files=['sub/zza', 'sux/zzb'], history=['"cat s/zzhist"']), 'mssh h cat s/zzhist '),
+	('mssh h cat aa/b/zz', dict(files=['aa/bca/zzf', 'aa/bcb/zzg']), None),
+	('mssh h cat $PWD/s/zz', dict(files=['sub/zza']), None),
+	# (settings of the operator's: one that writes a directory with no name in it that matches, and one that matches it in any case)
+	('mssh h cat s/yy', dict(files=['sub/zza'], extra="zstyle ':completion:*' expand prefix suffix"), None),
+	('mssh h cat Sub/zz', dict(files=['sub/zzlocal'], extra="zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'"), None),
+	# (a completion that gives whole paths, some of them in the directory typed: bare, with descriptions, and for a value it splits itself)
+	('mssh h zzc s/zz', dict(files=['sub/zza', 's/zzb'], extra="_zzc() { compadd -f -M 'r:|/=* r:|=*' -- sub/zza s/zzb }; compdef _zzc zzc"), 'mssh h zzc s/zzb '),
+	('mssh h zzc s/zz', dict(files=['sub/zza', 's/zzb'], extra="_zzc() { local -a d; d=(one two); compadd -d d -M 'r:|/=* r:|=*' -- sub/zza s/zzb }; compdef _zzc zzc"),
+		'mssh h zzc s/zzb '),
+	('mssh h zzc X="a s/zz', dict(extra="_zzc() { compset -P 1 '*='; compset -q; compadd -M 'r:|/=* r:|=*' -- sub/zza s/zzb }; compdef _zzc zzc"), 'mssh h zzc X="a s/zzb'),
+]
+
+
+@pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
+@pytest.mark.parametrize('typed, given, expected', ANOTHER_DIRECTORY)
+def test_zsh_tab_writes_no_other_directory_over_the_one_typed_for_a_remote_command(tmp_path, opener, typed, given, expected):
+	# zsh completes each directory of a path as the start of a name of this machine, and wrote that name over the one typed, which is the
+	# remote host's: mssh h rm sub/zzo gave rm subx/zzother, also where history has a name in sub/ (6.78)
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, pre='mssh() { :; }', **given)
+	assert line == opener + (expected or typed), line
+
+
+HERE = dict(files=['sub/zzlocal', 'subx/zzother'], home_files=['sub/zzhome'])
+
+
+@pytest.mark.parametrize('typed, given, expected', [
+	('mssh h cat sub/zz', HERE, 'mssh h cat sub/zzlocal '),
+	('mssh h "cat sub/zz', HERE, 'mssh h "cat sub/zzlocal'),
+	('mssh h cat ./sub/zz', HERE, 'mssh h cat ./sub/zzlocal '),
+	('mssh h cat sub/../sub/zz', HERE, 'mssh h cat sub/../sub/zzlocal '),
+	('mssh h cat $PWD/sub/zz', HERE, 'mssh h cat $PWD/sub/zzlocal '),
+	('mssh h cat ~/sub/zz', HERE, 'mssh h cat ~/sub/zzhome '),
+	('mssh h cat zzd\\\\\\&x/zz', dict(files=['zzd&x/zzlocal']), 'mssh h cat zzd\\\\\\&x/zzlocal '),
+	# (a ' in the name of a directory typed in a double-quoted argument, as TAB wrote it: a reading of the quoting stopped at it)
+	('mssh h cat "zzd\\\\\'x/zz', dict(files=["zzd'x/zzend"]), 'mssh h cat "zzd\\\\\'x/zzend" '),
+	# (the part at the cursor is no directory typed: it completes, as before)
+	('mssh h cat su', dict(dirs=['sub']), 'mssh h cat sub/'),
+	('mssh h cat su/zz\x02\x02\x02', dict(files=['sub/zza'], extra='setopt complete_in_word'), 'mssh h cat sub/zza '),
+	# (a pattern is none either: with glob_complete it is replaced by what it matches)
+	('mssh h cat su*/zzl', dict(files=['sub/zzlocal'], extra='setopt glob_complete'), 'mssh h cat sub/zzlocal '),
+	# (mssh's own file is this machine's)
+	('`mssh -f s/zz', dict(files=['sub/zza']), '`mssh -f sub/zza '),
+])
+def test_zsh_a_directory_that_is_here_as_typed_goes_on_completing(tmp_path, typed, given, expected):
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', **given)
+	assert line == expected, line
+
+
+def test_zsh_a_message_a_completion_shows_in_place_of_names_is_shown_behind_a_directory_too(tmp_path):
+	# (a call with no name, compadd -x, offers none in another directory)
+	extra = "_zzc() { _message -e zz 'a message zz' }; compdef _zzc zzc; zstyle ':completion:*' format '[%d]'"
+	line, _, shown = zsh_listed(tmp_path, 'mssh h zzc s/zz', ['[a message zz]'], 'mssh h zzc s/zz', pre='mssh() { :; }', extra=extra)
+	assert (line, '[a message zz]' in shown) == ('mssh h zzc s/zz', True), shown
+
+
+@pytest.mark.parametrize('command', [pytest.param('mount', marks=LINUX_FILES), 'zzc'])
+@pytest.mark.parametrize('typed', ['mssh h "{} sub/zz', "mssh h '{} sub/zz", '$(mssh h "{} sub/zz'])
+def test_zsh_a_quoted_path_behind_host_names_that_do_not_match_it_stays_beside_a_history_name(tmp_path, typed, command):
+	# mount's completion gives host names first, with a matcher of their own, which match no path (zzc's here does the same): zsh kept the
+	# matcher all the same, and before 5.3 cut the line at its anchors, to mssh h "mount sub, where a history name stood beside a file here
+	typed = typed.format(command)
+	line, _, shown = zsh_listed(tmp_path, typed, ['zzlocal', 'zzremote'], typed, pre='mssh() { :; }', files=['sub/zzlocal'], history=['"{} sub/zzremote"'.format(command)],
+		extra="_zzc() { compadd -M 'm:{a-zA-Z}={A-Za-z} r:|.=* r:|=*' -S : -- localhost; _files }; compdef _zzc zzc")
+	assert line == typed, line
+	assert 'zzlocal' in shown and 'zzremote' in shown, shown
+
+
+@pytest.mark.parametrize('typed, history, picked', [
+	('mssh h "cat \'sub/zz', '"cat \'sub/zzremote\'"', 'mssh h "cat \'sub/zzremote\''),
+	('mssh h \'cat "sub/zz', '"cat \\"sub/zzremote\\""', 'mssh h \'cat "sub/zzremote"'),
+	('$(mssh h "cat \'sub/zz', '"cat \'sub/zzremote\'"', '$(mssh h "cat \'sub/zzremote\''),
+	# (an expansion in the command: there the glue closes the quote, not zsh)
+	('mssh h "echo $USER; cat \'sub/zz', '"echo \\$USER; cat \'sub/zzremote\'"', 'mssh h "echo $USER; cat \'sub/zzremote\'" '),
+	('mssh h "echo $USER; cat \\"sub/zz', '"echo \\$USER; cat \\"sub/zzremote\\""', 'mssh h "echo $USER; cat \\"sub/zzremote\\"" '),
+])
+def test_zsh_a_history_name_picked_in_a_quote_the_command_opened_closes_it_once(tmp_path, typed, history, picked):
+	# the history word went in with its own closing quote, and zsh closed the quote behind it again: "cat 'sub/zzremote'', which the remote
+	# shell does not run
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', files=['sub/zzlocal'], history=[history], steps=['\t'])
+	assert line == picked, line
+
+
+@pytest.mark.parametrize('typed, history', [
+	('mssh h "cat \'sub/zz', '"cat \'sub/zzremote\' x"'),
+	('mssh h "echo $USER; cat \'sub/zz', '"echo \\$USER; cat \'sub/zzremote\' x"'),
+])
+def test_zsh_a_history_word_that_goes_on_behind_the_quote_is_not_put_inside_it(tmp_path, typed, history):
+	# the quote closed behind it came after the x: "cat 'sub/zzremote' x'
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', files=['sub/zzlocal'], history=[history])
+	assert line.startswith(typed + "local'"), line
+
+
+@pytest.mark.parametrize('opener', ['', '$('], ids=['line', 'dollar-paren'])
+@pytest.mark.parametrize('typed, expected', [
+	("mssh h $'cat sub/zz\\\\&", None),
+	("mssh h $'echo a\\nb; cat sub/zz", None),
+	("mssh h $'cat sub/zz", "mssh h $'cat sub/zzlocal"),
+], ids=['backslash', 'newline', 'plain'])
+def test_zsh_an_ansi_c_quoted_command_holding_a_backslash_does_not_reach_zsh_s_compset_q(tmp_path, opener, typed, expected):
+	# zsh's own compset -q writes outside its memory for a $'...' word that holds a backslash, any backslash, as it does for a double-quoted
+	# one with a quote of its own; on zsh 5.0.2 a long one ended the shell
+	checker = malloc_checker()
+	if checker is None:
+		pytest.skip('no malloc checker here: it needs glibc, with libc_malloc_debug.so.0 from 2.34 on')
+	terminal = []
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, files=['sub/zzlocal'], pre='mssh() { :; }', terminal=terminal, environment=checker)
+	assert not [fault for fault in MALLOC_FAULTS if fault in terminal[0]], terminal[0][-300:]
+	assert line is not None and line.startswith(opener + (expected or typed)) and (expected or line == opener + typed), line
+
+
+@pytest.mark.parametrize('typed, given, expected', [
+	("`mssh h 'cat zzd", dict(files=['zzd&x']), "`mssh h 'cat zzd\\&x"),
+	("`mssh h 'cat zzd", dict(files=['zzd&x/zzlocal']), "`mssh h 'cat zzd\\&x"),
+	# (typed as TAB writes it for the backticks, and as the backticks read it)
+	("`mssh h 'cat zzd\\\\&", {}, "`mssh h 'cat zzd\\\\&x/zzremote' "),
+	("`mssh h 'cat zzd\\&", {}, "`mssh h 'cat zzd\\&x/zzremote' "),
+])
+def test_zsh_inside_backticks_a_single_quoted_command_s_history_name_is_written_as_the_local_one(tmp_path, typed, given, expected):
+	# the history name's backslash went in doubled, the local one's did not: both read the same inside backticks, but TAB stopped at the
+	# zzd\ the two shared, and a / typed there named another path
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', history=['"cat zzd\\\\&x/zzremote"'], **given)
+	assert line == expected, line
+
+
+def fish_offers(setup, tmp_path, typed, files):
+	'''The texts fish offers for typed in a directory holding files.'''
+	require_shell('fish')
+	env, home = setup
+	work = tmp_path / 'work'
+	work.mkdir()
+	for name in files:
+		(work / name).parent.mkdir(parents=True, exist_ok=True)
+		(work / name).write_text('')
+	return [text for text, _ in fish_complete(env, glue_file(home, 'fish'), typed, cwd=work)]
+
+
+@pytest.mark.parametrize('typed, files', [
+	('mssh h cat crn.d/', ['crn.daily/zzapt', 'crn.daily/zzdpkg']),
+	('mssh h cat s/zz', ['subx/zzother']),
+	('mssh h rm sub/zz', ['subx/zzother']),
+	('mssh h zzunknown crn.d/', ['crn.daily/zzapt']),
+	('mssh h "cat sub/zz', ['subx/zzother']),
+	('mssh h sort --output=sub/zz', ['subx/zzother']),
+])
+def test_fish_offers_no_name_of_another_directory_for_a_remote_command(setup, tmp_path, typed, files):
+	# fish completes each directory of a path as the start of a name of this machine, crn.d/ as crn.daily/, and wrote that name over
+	# the one typed, which is the remote host's (6.78)
+	found = fish_offers(setup, tmp_path, typed, files)
+	assert found == [], found
+
+
+@pytest.mark.parametrize('typed, offered', [
+	('mssh h cat sub/zz', 'sub/zzlocal'),
+	('mssh h cat ./sub/zz', './sub/zzlocal'),
+	('mssh h sort --output=sub/zz', '--output=sub/zzlocal'),
+	('mssh h "cat sub/zz', 'cat sub/zzlocal'),
+	('mssh h "cat my\\ dir/zz', 'cat my\\ dir/zzf'),
+	('mssh h cat zzd\\\\\\&x/zz', 'zzd\\&x/zzf'),
+	# (mssh's own file is this machine's: s/zz may be written out)
+	('mssh -f s/zz', 'sub/zzlocal'),
+])
+def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed, offered):
+	found = fish_offers(setup, tmp_path, typed, ['sub/zzlocal', 'my dir/zzf', 'zzd&x/zzf'])
+	assert offered in found, found
+
+
 @pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h grep --file=', marks=GNU_TOOLS),
 	'mssh h git --git-dir=', pytest.param('mssh h cp --target-directory=', marks=GNU_TOOLS), pytest.param('sudo mssh h tar --directory=', marks=GNU_TOOLS)])
 def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_what_was_typed(tmp_path, prefix):
