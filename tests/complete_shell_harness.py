@@ -169,7 +169,7 @@ def make_home(tmp_path, history_lines=()):
 		'HOME': str(home), 'XDG_RUNTIME_DIR': str(runtime), 'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
 		'TERM': 'xterm-256color', 'LANG': os.environ.get('LANG', 'C.UTF-8'), 'MSSH_COMPLETE_TIMEOUT': '{:g}'.format(ENGINE_LIMIT),
 		# (also the picker's and the editor's start: at 10 s a loaded machine's was stopped as too slow. START_SCRIPT's sleep of this many
-		# seconds outlives the picker it watched, its streams on /dev/null)
+		# seconds outlives the picker it watched, its streams on /dev/null, until the session's end: end_session)
 		'MSSH_COMPLETE_START_TIMEOUT': '{:g}'.format(ENGINE_LIMIT),
 		# ble.sh reads this one, not MSSH_COMPLETE_TIMEOUT, for its grey text and warnings (milliseconds)
 		'MSSH_COMPLETE_GHOST_TIMEOUT': '{:.0f}'.format(ENGINE_LIMIT * 1000),
@@ -241,6 +241,39 @@ def gone(pid):
 	state = done.stdout.decode().strip()
 	assert state or not done.stderr, 'ps cannot tell whether {} is there: {}'.format(pid, done.stderr.decode(errors='replace').strip())
 	return not state or state[0] == 'Z'
+
+def _session_members(leader):
+	'''The processes of the session leader leads (a shell and all it started, in whatever process group), leader too while it is there.'''
+	if os.path.isdir('/proc/self'):
+		pids = [name for name in os.listdir('/proc') if name.isdigit()]
+	else:
+		pids = subprocess.run(['ps', '-A', '-o', 'pid='], stdout=subprocess.PIPE, timeout=30).stdout.split()
+	members = set()
+	for pid in pids:
+		try:
+			if os.getsid(int(pid)) == leader:
+				members.add(int(pid))
+		except OSError:
+			pass
+	return members
+
+def end_session(leader):
+	'''
+	End a session a test started, and what is left of it: the `sleep` of a time limit nobody waits for any more (START_SCRIPT's, and fish's
+	without coreutils' timeout), a slow engine. They would run on for minutes, and a test leaves nothing running.
+	'''
+	ended = set()
+	while True:
+		# (again until nobody new is there: one may have started another meanwhile)
+		found = _session_members(leader) - ended
+		if not found:
+			return
+		for pid in found:
+			try:
+				os.kill(pid, signal.SIGKILL)
+			except OSError:
+				pass
+		ended |= found
 
 def until_ctrl_c_is_trapped(pid):
 	'''
@@ -436,10 +469,7 @@ class Session(object):
 		return text[start + 7:end] if start >= 0 and end > start else None
 
 	def close(self):
-		try:
-			os.kill(self.pid, signal.SIGKILL)
-		except OSError:
-			pass
+		end_session(self.pid)
 		# the masters before the wait: on macOS a killed shell stays in exit (state E) while what it wrote to the pty is unread,
 		# and only closing every master lets it go: waitpid(pid, 0) first waited for ever
 		self._screen.kill()
@@ -545,13 +575,18 @@ def fish_complete(env, glue, line, cwd=None):
 	fish = require_shell('fish')
 	# fakecmd: a command with its own completion, for delegation tests
 	script = 'complete -c fakecmd -f -a "alpha beta"; source {}; complete -C{}'.format(glue, _fish_quote(line))
-	# (WAIT, not longer: the glue's own limit is ENGINE_LIMIT, so a late engine fails here by name before it is taken for one that had
-	# nothing to say)
-	output = subprocess.run([fish, '--no-config', '-c', script], env=env, cwd=None if cwd is None else str(cwd),
-		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WAIT)
-	assert output.stderr == b'', 'fish printed: ' + output.stderr.decode('utf-8', 'replace')
+	process = subprocess.Popen([fish, '--no-config', '-c', script], env=env, cwd=None if cwd is None else str(cwd),
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+	try:
+		# (WAIT, not longer: the glue's own limit is ENGINE_LIMIT, so a late engine fails here by name before it is taken for one that had
+		# nothing to say)
+		output, printed = process.communicate(timeout=WAIT)
+	finally:
+		end_session(process.pid)
+		process.wait()
+	assert printed == b'', 'fish printed: ' + printed.decode('utf-8', 'replace')
 	pairs = []
-	for row in output.stdout.decode('utf-8', 'replace').splitlines():
+	for row in output.decode('utf-8', 'replace').splitlines():
 		text, _, description = row.partition('\t')
 		pairs.append((text, description))
 	return pairs
