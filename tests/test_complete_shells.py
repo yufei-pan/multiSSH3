@@ -6040,12 +6040,17 @@ def test_zsh_glue_splits_the_autosuggestion_strategies_whatever_ifs_the_shell_ha
 
 
 @pytest.mark.parametrize('strategy, strategies', [
-	('(mssh)', 'mssh'), ('mssh', 'mssh'), ('(history mssh)', 'history|mssh'),
+	('(mssh)', 'mssh'), ('mssh', 'mssh'),
+	# listed later: moved to the front (6.77; a strategy before it draws its line before mssh is asked: history's, a password line)
+	('(history mssh)', 'mssh|history'), ('"history mssh"', 'mssh|history'), ('(history mssh completion)', 'mssh|history|completion'),
+	('(mssh history mssh)', 'mssh|history'),
 	('(xmssh)', 'mssh|xmssh'), ('mssh_old', 'mssh|mssh_old'), ('"history mssh_old"', 'mssh|history|mssh_old')])
-def test_zsh_glue_finds_mssh_among_the_autosuggestion_strategies_as_a_whole_word(tmp_path, strategy, strategies):
-	# one strategy was a scalar to the subscript, which looked for mssh inside it: zsh 5.9 found it in
-	# xmssh and mssh_old (mssh never asked), zsh 5.5 not in mssh (asked twice)
-	script = 'source "$1"; ZSH_AUTOSUGGEST_STRATEGY=' + strategy + '; _mssh_complete_zas_strategy; print -r -- "${(j:|:)ZSH_AUTOSUGGEST_STRATEGY}"'
+def test_zsh_glue_puts_mssh_first_among_the_autosuggestion_strategies_finding_it_as_a_whole_word_and_lists_it_once(tmp_path, strategy, strategies):
+	# the words of the list are matched whole (an earlier test of the list took a list of one word for a scalar and looked for mssh
+	# inside it: zsh 5.9 found it in xmssh and mssh_old, so mssh was never asked, and zsh 5.5 not in mssh, so it was asked twice).
+	# Run twice: listed once
+	script = ('source "$1"; ZSH_AUTOSUGGEST_STRATEGY=' + strategy + '; _mssh_complete_zas_strategy; _mssh_complete_zas_strategy; '
+		'print -r -- "${(j:|:)ZSH_AUTOSUGGEST_STRATEGY}"')
 	output = subprocess.run([require_shell('zsh'), '-f', '-c', script, 'probe', str(glue_file(tmp_path, 'zsh'))],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
 	assert output.stdout.decode() == strategies + '\n', output

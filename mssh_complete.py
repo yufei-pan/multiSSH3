@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.41'
+version = '0.42'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -266,6 +266,24 @@ class ParserSpec(object):
 		# every option string, sorted
 		self.strings = sorted(self.by_string)
 		self._passwords = [option for option in self.options if option.dest in PASSWORD_DESTS]
+		# the letters of the password options' one-dash names of more than one letter (-ip: "ip"), and the letters of the flags
+		self._password_letters = tuple(string[1:] for option in self._passwords for string in option.strings if string[1] != '-' and len(string) > 2)
+		self._flag_letters = frozenset(string[1] for string, option in self.by_string.items() if len(string) == 2 and option.nargs == '0')
+
+	def password_after_flags(self, text):
+		'''
+		Whether a word writes a password option's one-dash name of more than one letter after short flags written together (-qip,
+		-Mqiphunter2, -qip=hunter2): mssh reads the flags, then -i with the value "p...", and stops, but a password was meant, in the
+		rest of the word or in the next one. Read by the letters alone, for the hold (_gives_password): no role and no option
+		comes of it.
+		'''
+		if text[:1] != '-':
+			return False
+		for letters in self._password_letters:
+			at = text.find(letters, 2)
+			if at > 0 and self._flag_letters.issuperset(text[1:at]):
+				return True
+		return False
 
 	def names_option(self, text):
 		'''
@@ -343,7 +361,9 @@ class ParserSpec(object):
 		follows the space is the value. Not covered: a password in a host or command word, which is no password option of mssh's
 		(a quoted remote command's own words, 'ls --pass SECRET -a', which mssh runs and records as any command; a hosts word,
 		'web1 -p hunter2') and what an older mssh wrote to its history as one; the completion offers them as they stand, but for a hosts
-		word holding a dash part, which a shell-history line teaches it nothing of (refused_line).
+		word holding a dash part, which a shell-history line teaches it nothing of (refused_line). Nor -ip's letters after short flags
+		written together ("-qip x", "-qipx": argparse reads -q, then -i with the value "p...", and mssh stops), which name no option
+		here: the hold reads them by their letters alone (password_after_flags, from _gives_password), with no role or option.
 		'''
 		end = _name_end(text) if text.startswith('--') else len(text)
 		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
@@ -3317,7 +3337,10 @@ def mssh_runs(line, tokens):
 	gives them (_bash_words), and where that names an mssh at a word the first reading has none at (`>&-mssh -p hunter2 web1
 	uptime`, `>& -mssh ...`, `sudo 2>&-mssh ...`, `>&-mssh -p hunter2 web1 ls /usr/bin/mssh`), its words as bash gives them are a
 	run of their own: TAB learns no word of it (a line whose only mssh it is teaches only the plain mode, and TAB offers nothing from
-	it), and the line is no local command. A line with none: [] (a line that names no mssh is not walked: _names_mssh).
+	it), and the line is no local command; since 0.42 so are its words with a word that starts with no "-" and holds no unquoted
+	"<" or ">" after a lone `>&` or `<&` kept as that redirection's target, as bash takes it (_bash_words with target: `2>&-mssh -ea
+	>& 1 -- -p hunter2 web2 uptime` gives mssh -ea's value "--", then the password), a second run of the same mssh. A line with none: [] (a line that names no mssh is not walked:
+	_names_mssh).
 	'''
 	runs = []
 	if _names_mssh(line):
@@ -3335,6 +3358,14 @@ def mssh_runs(line, tokens):
 			named = _mssh_start(other) if other else None
 			if named is not None and (start is None or other[named] is not command[start]):
 				runs.append([_substituted(token, True) for token in other[named + 1:]])
+				# (since 0.42) and its words with a word that starts with no "-" and holds no unquoted "<" or ">" after `>&` or `<&` as that
+				# redirection's target, as bash takes it
+				# (`2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime`: -ea's value is the "--", and -p is mssh's): the same words but for
+				# the operators kept with their targets, so the same word names the mssh
+				other = _bash_words(command, True)
+				named = _mssh_start(other) if other else None
+				if named is not None:
+					runs.append([_substituted(token, True) for token in other[named + 1:]])
 	return runs
 
 def _names_mssh(line):
@@ -3977,15 +4008,18 @@ def read_history_line(line, tokens, spec):
 	that bash names through a descriptor's close, `>&-mssh -p hunter2 web1 uptime`, none of whose words TAB learns): the line is held
 	back where one of them may have been refused by mssh (refused_line, by its words' shape alone, and an option of mssh's before
 	the hosts word that needs a value and gets none: it teaches nothing) or gives a
-	password (_gives_password: a word that spells a password option, or that may be one, _MAY_GIVE, which is told by spelling alone: a dash
+	password (_gives_password: a word that spells a password option, since 0.42 also -ip's letters after short flags written together,
+	`-qip hunter2`, which mssh stops at; or that may be one, _MAY_GIVE, which is told by spelling alone: a dash
 	word naming no option that is not plain, a word starting with "{" and holding a "-", an -ea or -ia value holding a "{"; and, before
 	the hosts word, a dash word mssh's reading of the word stops at: `-al` and `-q=x` stop mssh on every Python, `--passwd` and the
 	other words no option of its names on 3.7 and later; on 3.6 mssh runs those with the word after it as its hosts, and the line is
 	held there too). Where that reading finds no password and the line holds a "<" or ">", the run is read a second time with its words
 	as bash gives them where it reads a redirection otherwise than the roles do (_bash_words: `mssh >& --phunter2 web1 uptime` gives
 	mssh -phunter2, `mssh >! -ea -- -p hunter2 web1 uptime` gives it -ea's value "--", then the password), through _gives_password
-	without its stop rule (`mssh >! --passwd hunter2 web1 uptime` stays drawn); it can only hold a run, and nothing is learned from
-	it. A run that
+	without its stop rule (`mssh >! --passwd hunter2 web1 uptime` stays drawn); and (since 0.42) where that finds none either and the
+	line holds a lone `>&` or `<&` and a blank, a third time, with a word after it that starts with no "-" and holds no unquoted "<"
+	or ">" kept as its target, as bash takes it (_bash_words with target: `mssh -ea >& 2>& 1 -- -p hunter2 web1 uptime`, `mssh >! -ea >&
+	1 -- -p hunter2 web1 uptime` and `mssh -ea >& 2>& 'x>y' -- -p hunter2 web1 uptime` give -ea the value "--", then the password). These readings can only hold a run, and nothing is learned from them. A run that
 	gives a password teaches nothing: the engine may read the password as a host or a command where the shell changes the number of the
 	words (`-p $EMPTY hunter2`, `-p {a,b} hunter2`), so no word of the run is learned. TAB learns the
 	words of each other mssh up to the first one holding an operator the shell reads itself, or one of a line read a second way
@@ -4005,12 +4039,18 @@ def read_history_line(line, tokens, spec):
 			# the words as bash gives them, where it reads a redirection otherwise than the roles do: read for a password too
 			other = _bash_words(words)
 			given = other and _gives_password(other, assign_roles(other, spec), spec, False)
+			if not given and ('>& ' in line or '<& ' in line or '>&\t' in line or '<&\t' in line):
+				# (since 0.42) and with a word that starts with no "-" and holds no unquoted "<" or ">" after a lone `>&` or `<&` as its
+				# target, as bash takes it (`mssh -ea >& 2>& 1 -- -p hunter2 web1 uptime`, `mssh >! -ea >& 1 -- -p hunter2 web1
+				# uptime`: -ea's value is the "--")
+				other = _bash_words(words, True)
+				given = other and _gives_password(other, assign_roles(other, spec), spec, False)
 		held = held or refused or bool(given)
 		if not refused and not given:
 			features.update(_placed_features(words, roles, spec))
 	return sorted(features), held
 
-def _bash_words(words):
+def _bash_words(words, target=False):
 	'''
 	An mssh's words read a second way, as bash may give them where it reads a redirection otherwise than the roles do (assign_roles
 	reads zsh's: the word after an operator is its target), else None. Two operators differ. After one that ends in "!" (zsh's clobber
@@ -4019,10 +4059,16 @@ def _bash_words(words):
 	follows that "-" in its word is a word of mssh's (`mssh >& --phunter2 web1 uptime` and `mssh >&--phunter2 web1 uptime` are
 	-phunter2); a word after one that starts with no "-" is read as a word of its own here, though bash takes a file's name for
 	the target: it may be a redirection itself (`>& 2>& --ea` is >&2, >&- and -ea in bash), so `mssh -ea >& log -p2222 web1
-	uptime`, which bash runs with -ea's value -p2222 (ssh's port), is read as `-ea log -p2222`, a password, and held. The hold reads
-	a run both ways (read_history_line), each with _gives_password; nothing is learned from this reading, and no stop is read in it.
-	mssh_runs reads a whole command's words this way too, where bash may name an mssh through a descriptor's close (`>&-mssh -p
-	hunter2 web1 uptime` gives mssh, then -p): a run found so is read for the hold only, and with the stop rule, as any run is.
+	uptime`, which bash runs with -ea's value -p2222 (ssh's port), is read as `-ea log -p2222`, a password, and held. With target
+	(since 0.42) such a word that starts with no "-" and holds no unquoted "<" or ">" (_shell_operator: a quoted or escaped one is
+	part of the file's name, and a "#" at its start is read as part of it: bash gives such a word with `shopt -u interactive_comments`
+	only) stays with its operator, as bash's target (`2>&-mssh -ea >& 1 -- -p hunter2 web2 uptime`, `mssh -ea >& 2>&
+	1 -- -p hunter2 web2 uptime`, `mssh -ea >& 2>& 'x>y' -- -p hunter2 web2 uptime`: -ea's value is the "--", then the password); the
+	others are read as without it. The hold reads a run both ways, and this third way where those give no password and the line holds
+	a lone `>&` or `<&` (read_history_line), each with _gives_password; nothing is learned from these readings, and no stop is read in
+	them. mssh_runs reads a whole command's words this way too, where bash may name an mssh through a descriptor's close (`>&-mssh -p
+	hunter2 web1 uptime` gives mssh, then -p), with target as well: a run found so is read for the hold only, and with the stop rule,
+	as any run is.
 	'''
 	other = []
 	changed = False
@@ -4036,6 +4082,14 @@ def _bash_words(words):
 			other.append(token)
 			continue
 		if after:
+			if target and after[-1] == '&' and raw[:1] != '-' and _shell_operator(raw, int(raw[:1] == '#'), '<>') < 0:
+				# target: a word after `[n]>&` or `[n]<&` that starts with no "-" and holds no unquoted "<" or ">" is the redirection's
+				# target, as bash takes it (a quoted or escaped one is part of the file's name: 'x>y', a\>b): the operator stays, and the
+				# roles read the two as the shell's. A "#" at the word's start is read as part of it (the search starts after it, past
+				# _shell_operator's comment rule): bash gives such a word only with `shopt -u interactive_comments`, and then it is the
+				# target (`>& 2>& #x`); with the option on, the line is a syntax error and runs nothing
+				other.append(token)
+				continue
 			# the operator goes alone, and the word is read as any word (another operator too: `>& 2>& --ea` is >&2, >&- and -ea);
 			# after "&", without the "-" that closes the descriptor
 			other.pop()
@@ -4069,8 +4123,11 @@ def _gives_password(words, roles, spec, stops=True):
 	read as the value), that is not a lone "-" (-p - asks for it: unlike the Ctrl-R tab's _sets_password, which holds back every line
 	with a password option); the same for a part of one word of mssh's options quoted together ('-u root -p' hunter2, which mssh stops
 	at: options_in_one_word; a part's value is the part after it, else the next word); a --config_file value holding one
-	(ParserSpec.holds_password_word); and a password option that ends the words, whose value is on the next line of the entry
-	(`mssh -p \\`) or still to be typed.
+	(ParserSpec.holds_password_word); a password option that ends the words, whose value is on the next line of the entry
+	(`mssh -p \\`) or still to be typed; and (since 0.42) a dash word naming no option that writes a password option's one-dash name
+	of more than one letter after short flags written together, a part of options quoted together too (ParserSpec.password_after_flags:
+	`-qip hunter2`, `-Mqiphunter2`, `-qip=hunter2`; mssh reads the flags, then -i with a value that starts with "p" ("p", or "phunter2"
+	in the second), and stops, but the password that was meant is in the line), in whatever role, as the others, read by its letters alone: no role or option comes of it.
 	_MAY_GIVE, by spelling alone, as no shell's reading of a word is told here: a dash word that names no option and is not plain
 	before any "=" (_plain_text with _QUOTED_PLAIN, a closed span of single quotes with no backslash counting as plain: -$(echo p),
 	--password$EMPTY, -{q,p}, -"$X", --passwd~, -[pq], -l*: a word the shell may make another word of, or an option of mssh's from a
@@ -4135,6 +4192,9 @@ def _gives_password(words, roles, spec, stops=True):
 				if named is None:
 					if not number and not _plain_text(token.raw.partition('=')[0], _QUOTED_PLAIN):
 						answer |= _MAY_GIVE
+					if spec.password_after_flags(part if number else text):
+						# -qip hunter2: mssh reads -q, then -i with the value "p", and stops; the password that was meant is in the line
+						answer |= _SPELLS
 				elif named.dest in PASSWORD_DESTS:
 					if attached is None and number + 1 < len(parts):
 						attached = parts[number + 1]
@@ -4312,9 +4372,13 @@ class Engine(object):
 		shell keeps a line mssh never ran, and nothing inside its words is read; or one that gives mssh a password). Each line is read
 		as the shell's history knowledge of this request read it (MemoryKnowledge.held), or now. The shell's own grey suggestion
 		(zsh-autosuggestions' history strategy, ble.sh's history source) would draw such a line after mssh's answer of nothing.
+
+		Since 6.77 the glue also asks, for a typed text that is no mssh line (`m`, `sudo m`), about the one line the shell is about to
+		draw, when it names mssh: that line is the request's history. A typed text of blanks is answered too, as the shell draws
+		`  mssh -p hunter2 web1 uptime` at the blanks in front of it.
 		'''
 		typed = request.before.lstrip()
-		if not typed or request.after.strip():
+		if request.after.strip():
 			return False
 		read = {}
 		for knowledge in self.knowledges:
@@ -7938,11 +8002,16 @@ _mssh_complete_is_mssh() {
 }
 
 _mssh_complete_request() {
-	# print a request with flags $1 for the line $2 (before the cursor) $3 (after it), then the history tail
+	# print a request with flags $1 for the line $2 (before the cursor) $3 (after it), then the history tail, or with $4 that one
+	# line in its place: the line ble.sh is about to draw, asked about (since 6.77)
 	local _mssh_complete_locale
 	_mssh_complete_read_locale
 	printf '%s\0' MSSHC1 bash "$BASH_VERSION" "$1 term=${TERM-} $_mssh_complete_locale" "$2" "$3" ''
-	fc -ln -"${MSSH_COMPLETE_SHELL_HISTORY:-1000}" 2>/dev/null
+	if (($# > 3)); then
+		printf '%s\n' "$4"
+	else
+		fc -ln -"${MSSH_COMPLETE_SHELL_HISTORY:-1000}" 2>/dev/null
+	fi
 }
 
 _mssh_complete_expand_prompt() {
@@ -8247,14 +8316,21 @@ if [[ -n ${BLE_VERSION-} ]]; then
 	_mssh_complete_ble_query() {
 		# the engine, from the request file to the answer file: 0 answered, 148 typing interrupted, 142 past the limit. The limit is
 		# read off the clock: conditional-sync's timeout= counts its sleeps, which ble.sh shortens by a delay it measured as the shell
-		# started, so a shell started on a busy machine gave the engine a fraction of the limit for as long as it lived
-		local ret _mssh_complete_until _mssh_complete_status _mssh_complete_limit=${MSSH_COMPLETE_GHOST_TIMEOUT:-300}
+		# started, so a shell started on a busy machine gave the engine a fraction of the limit for as long as it lived. A whole answer
+		# (its last line E) is an answer whatever other status conditional-sync gives: on bash 4.2 its wait can say 255 for an engine
+		# that answered, the job's status lost (ble.sh sleeps there with read -t, whose alarm can cut bash's SIGCHLD handler short).
+		# The file is emptied first, so a whole answer in it is this query's
+		local ret _mssh_complete_until _mssh_complete_status _mssh_complete_answer= _mssh_complete_limit=${MSSH_COMPLETE_GHOST_TIMEOUT:-300}
 		[[ $_mssh_complete_limit =~ ^[0-9]+$ ]] || _mssh_complete_limit=300
 		ble/util/clock
 		_mssh_complete_until=$((ret + 10#$_mssh_complete_limit))
+		: 2>/dev/null >| "$_mssh_complete_answer_file" || return 1
 		ble/util/conditional-sync '_mssh_complete_engine_exec query < "$_mssh_complete_request_file" >| "$_mssh_complete_answer_file" 2>/dev/null' '! ble/decode/has-input && { ble/util/clock; ((ret < _mssh_complete_until)); }' 20
 		_mssh_complete_status=$?
 		((_mssh_complete_status == 148)) && ! ble/decode/has-input && return 142
+		((_mssh_complete_status == 0 || _mssh_complete_status == 148)) && return "$_mssh_complete_status"
+		IFS= read -r -d '' _mssh_complete_answer 2>/dev/null < "$_mssh_complete_answer_file"
+		[[ $_mssh_complete_answer == MSSHC1$'\n'* && $_mssh_complete_answer == *$'\n'E$'\n' ]] && return 0
 		return "$_mssh_complete_status"
 	}
 
@@ -8270,8 +8346,9 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			((_ble_edit_ind == ${#_ble_edit_str})) || return 1
 			_mssh_complete_is_mssh "$_ble_edit_str" || return 1
 			local _mssh_complete_request_file=$_ble_base_run/$$.mssh-complete.request _mssh_complete_answer_file=$_ble_base_run/$$.mssh-complete.answer _mssh_complete_line _mssh_complete_text= _mssh_complete_answered=0 _mssh_complete_sync_status
-			# >|: the files are written again for every question, which > refuses under noclobber
-			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' >| "$_mssh_complete_request_file" 2>/dev/null || return 1
+			# >|: the files are written again for every question, which > refuses under noclobber. 2>/dev/null first: a redirection
+			# that fails (the run folder gone or full) says so on the stderr it has at that point, on the terminal at every key
+			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' 2>/dev/null >| "$_mssh_complete_request_file" || return 1
 			_mssh_complete_ble_query
 			_mssh_complete_sync_status=$?
 			((_mssh_complete_sync_status == 148)) && return 148
@@ -8283,10 +8360,53 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			[[ -n $_mssh_complete_text ]] || return $(( ! _mssh_complete_answered ))
 			ble/complete/auto-complete/enter h 0 "$_mssh_complete_text" '' "$_ble_edit_str$_mssh_complete_text"
 		}
-		# joined by spaces, whatever IFS the shell has
-		local _mssh_complete_listed
-		printf -v _mssh_complete_listed ' %s ' ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"}
-		[[ $_mssh_complete_listed == *' mssh '* ]] || _ble_complete_auto_source=(mssh ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"})
+		_mssh_complete_ble_enter() {
+			# around ble.sh's auto-complete/enter (since 6.77): a line of ble.sh's history about to be drawn that names mssh, for a
+			# typed text that is no mssh line (m, mssh, sudo m), is asked about first, and one the engine holds back is not drawn
+			_mssh_complete_guard _mssh_complete_ble_held
+			case $? in
+				0) ADVICE_EXIT=0 ;;
+				148) ADVICE_EXIT=148 ;;
+				*) ble/function#advice/do ;;
+			esac
+		}
+		_mssh_complete_ble_held() {
+			# whether to draw what enter was given (ADVICE_WORDS: enter, the type, where the word starts, the grey text, the
+			# candidate, the whole line): 0 held back, also when no answer came in time or the request could not be written (as the
+			# answer file's failure holds, in the query); 1 draw it; 148 typing interrupted
+			[[ ${ADVICE_WORDS[1]-} == h ]] || return 1
+			# the line names mssh as the engine reads names (_names_mssh): once its quotes and backslashes are taken out (m'ssh', m\ssh)
+			local _mssh_complete_about=${ADVICE_WORDS[5]-} _mssh_complete_named
+			_mssh_complete_named=${_mssh_complete_about//[\\\'\"]/}
+			[[ $_mssh_complete_named == *mssh* || $_mssh_complete_named == *multissh* || $_mssh_complete_named == *multiSSH* ]] || return 1
+			# (mssh lines have their own question: the mssh source's)
+			_mssh_complete_is_mssh "$_ble_edit_str" && return 1
+			local _mssh_complete_request_file=$_ble_base_run/$$.mssh-complete.request _mssh_complete_answer_file=$_ble_base_run/$$.mssh-complete.answer _mssh_complete_line _mssh_complete_sync_status
+			# (2>/dev/null first: a redirection that fails says so on the stderr it has at that point)
+			_mssh_complete_request 'ghost=1 ble=1 nul=0' "$_ble_edit_str" '' "$_mssh_complete_about" 2>/dev/null >| "$_mssh_complete_request_file" || return 0
+			_mssh_complete_ble_query
+			_mssh_complete_sync_status=$?
+			((_mssh_complete_sync_status == 148)) && return 148
+			((_mssh_complete_sync_status == 0)) || return 0
+			while IFS= read -r _mssh_complete_line; do
+				# any G line: the engine's hold (no text), or its own text for a typed name it reads as mssh and this glue does not
+				# (\mssh, 'mssh': the engine did not judge the line asked about, so it is not drawn). Drawn only on an answer with none
+				[[ $_mssh_complete_line == 'G '* ]] && return 0
+			done < "$_mssh_complete_answer_file"
+			return 1
+		}
+		# (with no ble/function#advice, ble.sh before 0.4.0-devel2, ble.sh draws such a line as in 6.76)
+		declare -F ble/function#advice >/dev/null 2>&1 && ble/function#advice around ble/complete/auto-complete/enter _mssh_complete_ble_enter
+		# the first source, also where the operator's list names it later: a source listed before it draws its line before mssh is
+		# asked (history's, a line that gives a password). The ones after it still draw where mssh's source answers 1 (it has nothing
+		# to say); on an mssh line its text comes before theirs and can be shorter, and where it holds the line none of them draws.
+		# Listed once, however many times this runs
+		local _mssh_complete_source
+		local -a _mssh_complete_others=()
+		for _mssh_complete_source in ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"}; do
+			[[ $_mssh_complete_source == mssh ]] || _mssh_complete_others+=("$_mssh_complete_source")
+		done
+		_ble_complete_auto_source=(mssh ${_mssh_complete_others[@]+"${_mssh_complete_others[@]}"})
 	}
 	blehook/eval-after-load complete '_mssh_complete_guard _mssh_complete_ble_source'
 
@@ -8317,8 +8437,8 @@ if [[ -n ${BLE_VERSION-} ]]; then
 		local _mssh_complete_line _mssh_complete_reason= _mssh_complete_pending=0 _mssh_complete_sync_status _mssh_complete_start
 		local -a _mssh_complete_ranges=() _mssh_complete_starts=()
 		if _mssh_complete_is_mssh "$_ble_edit_str"; then
-			# >| for noclobber, as for the grey text
-			_mssh_complete_request 'diag=1 nul=0' "${_ble_edit_str::_ble_edit_ind}" "${_ble_edit_str:_ble_edit_ind}" >| "$_mssh_complete_request_file" 2>/dev/null || return 0
+			# >| for noclobber, and 2>/dev/null first, as for the grey text
+			_mssh_complete_request 'diag=1 nul=0' "${_ble_edit_str::_ble_edit_ind}" "${_ble_edit_str:_ble_edit_ind}" 2>/dev/null >| "$_mssh_complete_request_file" || return 0
 			_mssh_complete_ble_query
 			_mssh_complete_sync_status=$?
 			if ((_mssh_complete_sync_status == 148)); then
@@ -10084,11 +10204,16 @@ _mssh_complete_read_locale() {
 
 _mssh_complete_request() {
 	# print a request with flags $1 (and the locale zsh runs in) for the line $2 (before the cursor) $3
-	# (after it), then the history tail
+	# (after it), then the history tail, or with $4 that one line in its place: the line zsh-autosuggestions is
+	# about to draw, asked about (since 6.77)
 	local _mssh_complete_locale
 	_mssh_complete_read_locale
 	print -rn -- "MSSHC1"$'\0'"zsh"$'\0'"$ZSH_VERSION"$'\0'"$1 term=$TERM $_mssh_complete_locale"$'\0'"$2"$'\0'"$3"$'\0'$'\0'
-	fc -ln -${MSSH_COMPLETE_SHELL_HISTORY:-1000} 2>/dev/null
+	if (( $# > 3 )); then
+		print -r -- "$4"
+	else
+		fc -ln -${MSSH_COMPLETE_SHELL_HISTORY:-1000} 2>/dev/null
+	fi
 }
 
 _mssh_complete_ctrl_r() {
@@ -10145,10 +10270,33 @@ _mssh_complete_take_ctrl_r() {
 }
 
 _zsh_autosuggest_strategy_mssh() {
-	# zsh-autosuggestions strategy: the engine's grey text for mssh lines, nothing for others
+	# zsh-autosuggestions strategy: the engine's grey text for mssh lines; for other typed text, what the strategies after this one
+	# found, unless it names mssh and the engine holds it back (since 6.77)
 	emulate -L zsh
 	zmodload zsh/zselect zsh/system zsh/datetime 2>/dev/null || return 0
-	_mssh_complete_is_mssh "$1" || return 0
+	local -a _mssh_complete_about
+	if ! _mssh_complete_is_mssh "$1"; then
+		# no mssh line (m, mssh, sudo m): the strategies listed after this one run here, as zsh-autosuggestions' own loop runs
+		# them, and the line they found is asked about when it names mssh. A suggestion set here ends that loop: the line, or the
+		# line as typed (nothing drawn) where they found none, where the engine holds it back, or where no answer came in time
+		local _mssh_complete_strategy _mssh_complete_after=
+		for _mssh_complete_strategy in ${=ZSH_AUTOSUGGEST_STRATEGY}; do
+			if [[ $_mssh_complete_strategy == mssh ]]; then
+				_mssh_complete_after=1
+			elif [[ -n $_mssh_complete_after ]]; then
+				_zsh_autosuggest_strategy_$_mssh_complete_strategy "$1"
+				[[ $suggestion == "$1"* ]] || unset suggestion
+				[[ -n $suggestion ]] && break
+			fi
+		done
+		if [[ -z $suggestion ]]; then
+			typeset -g suggestion=$1
+			return 0
+		fi
+		# naming mssh as the engine reads names (_names_mssh): once its quotes and backslashes are taken out (m'ssh', m\ssh)
+		[[ ${suggestion//[\\\'\"]/} == *(mssh|multissh|multiSSH)* ]] || return 0
+		_mssh_complete_about=("$suggestion")
+	fi
 	local _mssh_complete_qfd _mssh_complete_resp= _mssh_complete_chunk _mssh_complete_line _mssh_complete_limit=${MSSH_COMPLETE_TIMEOUT:-0.3}
 	local -F _mssh_complete_end
 	local -i _mssh_complete_remaining
@@ -10158,7 +10306,7 @@ _zsh_autosuggest_strategy_mssh() {
 	(( ${+ZSH_AUTOSUGGEST_USE_ASYNC} )) || _mssh_complete_limit=0.08
 	# job control off while the query starts, before zsh 5.8, and Ctrl-C ignored in it (see _mssh_complete_setup)
 	(( _mssh_complete_grabs )) && setopt local_options no_monitor
-	exec {_mssh_complete_qfd}< <(trap '' INT; _mssh_complete_request 'ghost=1 zas=1 nul=0' "$1" '' | _mssh_complete_engine query 2>/dev/null)
+	exec {_mssh_complete_qfd}< <(trap '' INT; _mssh_complete_request 'ghost=1 zas=1 nul=0' "$1" '' "${_mssh_complete_about[@]}" | _mssh_complete_engine query 2>/dev/null)
 	(( _mssh_complete_end = EPOCHREALTIME + _mssh_complete_limit ))
 	while true; do
 		# whole hundredths for zselect, rounded up: truncated, a limit of 0.05 waited 40 ms
@@ -10169,9 +10317,18 @@ _zsh_autosuggest_strategy_mssh() {
 		_mssh_complete_resp+=$_mssh_complete_chunk
 	done
 	exec {_mssh_complete_qfd}<&-
-	[[ $_mssh_complete_resp == MSSHC1$'\n'*$'\n'E$'\n' ]] || return 0
+	# a whole answer, also one with no line between (MSSHC1, E): with no whole answer, an mssh line is left to the strategies after
+	# this one, as in 6.76; a line asked about is not drawn
+	[[ $_mssh_complete_resp == MSSHC1$'\n'(|*$'\n')E$'\n' ]] || { (( $#_mssh_complete_about )) && typeset -g suggestion=$1; return 0 }
 	for _mssh_complete_line in "${(@f)_mssh_complete_resp}"; do
-		[[ $_mssh_complete_line == 'G '* ]] && typeset -g suggestion="$1${_mssh_complete_line#*$'\t'}"
+		[[ $_mssh_complete_line == 'G '* ]] || continue
+		if (( $#_mssh_complete_about )); then
+			# any G line: the engine's hold (no text), or its own text for a typed name it reads as mssh and this glue does not (\mssh,
+			# 'mssh': the engine did not judge the line asked about, so it is not drawn). The line is drawn only on an answer with none
+			typeset -g suggestion=$1
+		else
+			typeset -g suggestion="$1${_mssh_complete_line#*$'\t'}"
+		fi
 	done
 	return 0
 }
@@ -10555,14 +10712,20 @@ _mssh_complete_setup() {
 }
 
 _mssh_complete_zas_strategy() {
-	# zsh-autosuggestions asks mssh first (in zsh's options: ksh_arrays would keep only its first strategy)
+	# zsh-autosuggestions asks mssh first (in zsh's options: ksh_arrays would keep only its first strategy), also where the
+	# operator's list names it later: a strategy before it draws its line before mssh is asked (history's, a line that gives a
+	# password). The ones after it still draw: on an mssh line where mssh's strategy sets no suggestion, and on other lines as
+	# mssh's strategy runs them itself. On an mssh line mssh's text comes before theirs and can be shorter, and where it holds the
+	# line none of them draws
 	emulate -L zsh
 	# its strategies as words (also a list written as one string): joined and split on spaces, whatever
-	# IFS the shell has ((s) alone joins an array with IFS first). Held in an array: one word was a
-	# scalar, whose subscript looks for mssh inside it, and found it in xmssh (zsh 5.9) or not in mssh (5.5)
+	# IFS the shell has ((s) alone joins an array with IFS first). Held in an array, so that the
+	# count and the pattern below read words, also of a list of one word
 	local -a _mssh_complete_strategies
 	_mssh_complete_strategies=(${(j: :s: :)ZSH_AUTOSUGGEST_STRATEGY})
-	(( ${_mssh_complete_strategies[(Ie)mssh]} )) || ZSH_AUTOSUGGEST_STRATEGY=(mssh ${_mssh_complete_strategies:-history})
+	(( $#_mssh_complete_strategies )) || _mssh_complete_strategies=(history)
+	# listed once, however many times this runs
+	ZSH_AUTOSUGGEST_STRATEGY=(mssh ${_mssh_complete_strategies:#mssh})
 }
 
 if [[ -o interactive ]]; then
