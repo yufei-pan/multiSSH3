@@ -396,8 +396,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: a list of the entries below, adding no limitation of its own: the cases README's two password bullets name and the others
   they leave to this list, each with its own entry (a known limitation with its approval, or a deferral), or README's own text
 - What the operator sees: mssh never shows or stores a password given with its own password options (`-p`, `-ip`), except in the
-  config (the second case below), and TAB and the grey text never offer one back, where mssh reads that option in the line's own
-  words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
+  config (the second case below) and, with ble.sh, in the request files its bash glue leaves in ble.sh's run folder (a case below), and
+  TAB and the grey text never offer one back, where mssh reads that option in the line's own words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
   - Typed on mssh's own command line: other local users can see it in `ps`, and it lands in your shell history (README, [the `-p`
     option](../README.md#-p---password-password--_default_password_): `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off
     the line).
@@ -425,7 +425,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - Drawn by the shell's own grey suggestion for a typed text that is no mssh line (`m`, `sudo m`, `>&-m`) in ble.sh without
     `ble/function#advice`, or with a glue file from before 6.77: [the entry on the shell's own grey
     suggestion](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
-  - Kept in a file in ble.sh's run folder by the bash glue, the line as typed and up to 1,000 lines of the shell's history:
+  - Kept in files in ble.sh's run folder, where the bash glue writes the line as typed and up to 1,000 lines of the shell's history:
     [its entry](#the-bash-glue-leaves-its-last-request-in-bleshs-run-folder).
   - Drawn by another grey-text source put ahead of mssh's after the glue set it first (atuin with ble.sh):
     [its entry](#another-grey-text-source-put-ahead-of-msshs-later-can-still-draw-a-password).
@@ -2255,11 +2255,11 @@ Ctrl-R or during TAB's query losing the line's first letter).
   own run folder (made with mode 700, the operator's own), and each warnings query for a typed mssh line writes its own, with the same
   history tail, to `<pid>.mssh-complete.warn.request`; the engine's answers go to `<pid>.mssh-complete.answer` and
   `<pid>.mssh-complete.warn.answer`. The four files keep the last request or answer until ble.sh's clean-up removes them (when that
-  shell unloads ble.sh, or at a later start for a shell that was killed). A password typed with `-p` on any of those lines is in
-  them, also where no history file holds it: what was typed of an mssh line stays also when the line was cancelled with Ctrl-C or
-  typed with a leading space under `HISTCONTROL=ignorespace`, and the history lines are the shell's list in memory (`fc -ln`), also
-  with `HISTFILE` unset (README, the 6.71 notes' Known item on passwords in the shell's history). Since 6.77 the question about the
-  line ble.sh is about to draw for a typed text that is no mssh line writes that text and that one line to
+  shell unloads ble.sh, or at a later start for a shell that was killed). A password typed with `-p` on any of those lines is in the
+  two request files, even where no history file holds it: a line cancelled with Ctrl-C, or typed with a leading space under
+  `HISTCONTROL=ignorespace`, stays there as far as it was typed, and the history lines are the shell's list in memory (`fc -ln`),
+  kept with `HISTFILE` unset too (README, the 6.71 notes' Known item on passwords in the shell's history). Since 6.77 the question
+  about the line ble.sh is about to draw for a typed text that is no mssh line writes that text and that one line to
   `<pid>.mssh-complete.request`.
 - Why: the glue never emptied the files after a query; ble.sh's clean-up is what removes them. The glue could empty them after each
   query.
@@ -2275,10 +2275,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
   of mssh's after the glue set the list, such as `ZSH_AUTOSUGGEST_STRATEGY=(history mssh)` typed at the prompt, where zsh draws the
   line at `m` too. Checked with atuin's own ble.sh lines, its search replaced by a file lookup, on bash 5.2 and 4.2, not with atuin
   itself.
-- Why: the glue puts mssh first once, as it sets up, and other tools change the same list.
-- Way round: with atuin, add this to `.bashrc` after atuin's line:
-  `ble/util/import/eval-after-load core-complete 'ble/array#remove _ble_complete_auto_source mssh; ble/array#unshift _ble_complete_auto_source mssh'`
+- Why: the glue puts mssh first in the list only once, as it sets up, and other tools add to that list later.
+- Way round: with atuin, add this as the last line of `.bashrc`, after the lines that load ble.sh and atuin:
+  `[[ ${BLE_VERSION-} ]] && ble/util/import/eval-after-load core-complete 'ble/array#remove _ble_complete_auto_source mssh; ble/array#unshift _ble_complete_auto_source mssh'`
   (atuin's grey text then still draws where mssh has nothing to say). A list you set yourself later has to name mssh first.
-- Plan: 6.78 puts mssh first each time the shell asks.
+- Plan: 6.78 puts mssh first again each time a grey suggestion is asked for.
 - Revisit when: 6.78.
 - Noted: 2026-12-21, 6.77's second re-review.
