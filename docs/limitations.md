@@ -2228,8 +2228,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   With `sub/zzfile` here, `mssh h cat s/zz<TAB>` stays as typed, where plain `cat` (and 6.78) writes `sub/zzfile`; so does a
   directory typed in another case (`Sub/` for `sub/`; in zsh under a matcher that ignores case), and a name with a `/` that is no
   file (`git checkout fe/a` for `feature/a`). In zsh also `~/D/pr` for `~/Documents/project`. The part at the cursor still completes, so TAB at each
-  directory writes the path out (`su<TAB>zz<TAB>`). Nor is a mistyped directory corrected there, with a correcting completer
-  (`_approximate`, `_correct`). mssh's own file options (`-f s/zz`) complete as before.
+  directory writes the path out (`su<TAB>zz<TAB>`). mssh's own file options (`-f s/zz`) complete as before. zsh's correcting completers,
+  `_approximate` or `_correct` ahead of `_complete`, and Ctrl-X c, still change the directory typed, as in 6.78.
 - Why: the directory is the remote host's. zsh and fish took it for the start of a name on this machine and wrote that name over
   it: `mssh h rm sub/zz` became `rm subx/zzother`, and zsh made `/etc/cron.d/` into `/etc/cron.daily/`. Only the remote host
   could tell a short path from a directory that is not here.

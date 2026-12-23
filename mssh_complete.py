@@ -9570,10 +9570,9 @@ _mssh_complete_compadd() {
 	local _mssh_complete_under=
 	(( ${_mssh_complete_delegating:-0} && ! _mssh_complete_filter )) && _mssh_complete_under=${(M)${${:-$PREFIX$SUFFIX}%"${_mssh_complete_suffix-}"}##*/}
 	[[ -n $compstate[pattern_match] && ${_mssh_complete_under#\~} == (|*[^\\])[][*?\#~^\|\<\>\(]* ]] && _mssh_complete_under=
-	# (a correcting completer adds its words unmatched, and puts the text before the word into -p: where -p is that text and then the
-	# directories typed, the names are under them, and with no -p the value is empty. One with a character a shell reads stays refused:
-	# its names would go in unquoted)
-	[[ $_mssh_complete_opts[_mssh_complete_hidden_at] == "$IPREFIX$_mssh_complete_under"* && $_mssh_complete_opts[_mssh_complete_hidden_at] != *[^[:alnum:]_.,:=+@%\~/[:blank:]-]* ]] && _mssh_complete_under=
+	# (_approximate and _correct, which set _comp_correct: they change what was typed, the directories too, and are left to it, as in 6.78:
+	# held to the rule, they lost names and took typed text back)
+	[[ -n ${_comp_correct-} ]] && _mssh_complete_under=
 	if [[ -n $_mssh_complete_under ]]; then
 		_mssh_complete_under=${_mssh_complete_under//[\\\'\"]/}
 		_mssh_complete_value=
