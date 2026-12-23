@@ -1566,5 +1566,3 @@ def test_the_shell_cuts_a_word_at_an_unquoted_redirection(raw, pieces):
 	# each piece is the word lex gives for its text, and starts in the line where its text does
 	assert [(word.text, word.quoted, word.start) for word in words] == [(mc.lex(piece)[0].text, mc.lex(piece)[0].quoted, 2 + len(''.join(pieces[:number])))
 		for number, piece in enumerate(pieces)]
-
-

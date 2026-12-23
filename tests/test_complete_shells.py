@@ -5933,8 +5933,9 @@ GLUE_LOCAL_EXCEPTIONS = {
 	# reads sel and gflags, and its bash-completion integration steps aside while BLE_ATTACHED is empty
 	'bash': {'COMP_WORDS', 'COMP_CWORD', 'COMP_LINE', 'COMP_POINT', 'COMPREPLY', 'LC_ALL', 'IFS', 'ret', 'sel', 'gflags',
 		'BLE_ATTACHED'},
-	# what zsh's pattern matching sets, kept from the shell's own
-	'zsh': {'MATCH', 'MBEGIN', 'MEND', 'match', 'mbegin', 'mend'},
+	# what zsh's pattern matching sets, kept from the shell's own; the list zsh-autosuggestions' own function reads, one strategy at a
+	# time while it runs
+	'zsh': {'MATCH', 'MBEGIN', 'MEND', 'match', 'mbegin', 'mend', 'ZSH_AUTOSUGGEST_STRATEGY'},
 }
 
 
