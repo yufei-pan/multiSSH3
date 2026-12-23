@@ -447,6 +447,16 @@ def test_history_ranges_add_their_members(home):
 	assert {'gpu{:02d}'.format(number) for number in range(1, 17)} <= names
 
 
+def test_a_variable_that_stands_for_too_many_hosts_is_not_written_out(home, monkeypatch):
+	# version=x.x.x.x in ~/.bashrc took all memory, with nothing typed. The limit is set so that a multiSSH3 without one stops here
+	monkeypatch.setattr(multiSSH3, '_HOSTS_PER_NAME_LIMIT', 8)
+	(home / 'hosts.env').write_text("version=x.x.x.x\nbig='node[1-999999999],n1'\nracks='rack[1-3]'\n")
+	hosts = mc.HostTable(build()[0])
+	assert not {'x.x.x.x', '0.0.0.1', 'node1'} & set(hosts.names)
+	members = {name: hosts.alias_members(number) for number, name in enumerate(hosts.alias_names)}
+	assert members == {'big': ['n1', 'node[1-999999999]'], 'racks': ['rack1', 'rack2', 'rack3']}
+
+
 def test_skip_hosts_offers_members_of_a_range_typed_before(home):
 	build()
 	response = mc.answer(mc.Request('bash', 'mssh gpu[01-16] -X ', '', ''), directory=mc.cache_dir(), now=NOW)
