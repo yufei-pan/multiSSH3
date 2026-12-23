@@ -2222,32 +2222,22 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-30; the wait measured by 6.52's design, 2026-12-01.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
-### zsh and fish: for a remote command, a path typed in short is not written out
+### zsh, fish and ble.sh: a path on the remote host typed in short is not written out
 - Kind: known limitation
-- What the operator sees: from 6.79, in zsh and fish, TAB in a remote command completes only inside the directories as typed.
-  With `sub/zzfile` here, `mssh h cat s/zz<TAB>` stays as typed, where plain `cat` (and 6.78) writes `sub/zzfile`; so does a
+- What the operator sees: TAB completes a path on the remote host only inside the directories as typed: in a remote command (zsh and
+  fish from 6.79, ble.sh before too), and from 6.80 in a copy (where `-f` puts the files, what `-G` fetches).
+  With `sub/zzfile` here, `mssh h cat s/zz<TAB>` stays as typed, where plain `cat` (and 6.78) writes `sub/zzfile`, and so does
+  `mssh -f a.conf h s/zz<TAB>`; so does a
   directory typed in another case (`Sub/` for `sub/`; in zsh under a matcher that ignores case), and a name with a `/` that is no
   file (`git checkout fe/a` for `feature/a`). In zsh also `~/D/pr` for `~/Documents/project`. The part at the cursor still completes, so TAB at each
-  directory writes the path out (`su<TAB>zz<TAB>`). mssh's own file options (`-f s/zz`) complete as before. zsh's correcting completers still
-  change the directory typed, as in 6.78: Ctrl-X c, `_approximate` or `_correct` ahead of `_complete`, and behind it too where another
-  command runs mssh ([`sudo mssh`, `xargs mssh`](#zsh-behind-sudo-or-xargs-a-correcting-completer-can-write-another-directory-over-the-one-typed)).
-- Why: the directory is the remote host's. zsh and fish took it for the start of a name on this machine and wrote that name over
+  directory writes the path out (`su<TAB>zz<TAB>`). This machine's own paths (`-f s/zz`, where `-G` puts the files) complete as before. zsh's
+  correcting completers still change the directory typed, as in 6.78: Ctrl-X c, `_approximate` or `_correct` ahead of `_complete`, and in one case
+  behind it, where another command runs mssh ([`sudo mssh`, `xargs mssh`](#zsh-behind-sudo-or-xargs-a-correcting-completer-can-write-another-directory-over-the-one-typed)).
+- Why: the directory is the remote host's. The shells took it for the start of a name on this machine and wrote that name over
   it: `mssh h rm sub/zz` became `rm subx/zzother`, and zsh made `/etc/cron.d/` into `/etc/cron.daily/`. Only the remote host
   could tell a short path from a directory that is not here.
 - Revisit when: an operator whose hosts share this machine's directories (a shared home) misses it.
-- Approved: chief's decision C1044, 2026-12-22 (not the user's words).
-
-### zsh and fish: TAB can write another directory over a copy's path on the remote host
-- Kind: deferred
-- What the operator sees: TAB in the path on the remote host of a copy (`-f`, `--file`; `-G`, `--gather_mode`) can still write a similar
-  directory of this machine over the one typed: with `crn.daily/` here, `mssh -f a.conf h crn.d/<TAB>` gives `crn.daily/`, and Enter
-  then copies into that directory of the remote host. In zsh for both, in fish for `-G` and `--gather_mode` only. 6.78 the same.
-  Look at the line before you press Enter.
-- Why: these words are not a remote command's, so 6.79's rule (the entry above) does not reach them: the engine does not yet tell the
-  glue that such a word is a path on the remote host. With `-G` the last path is this machine's.
-- Plan (6.80): the engine says so, and the same rule holds for them.
-- Revisit when: 6.80.
-- Noted: 2026-12-22, found by 6.79's review; a deferral, not asked.
+- Approved: chief's decision C1044, 2026-12-22 (not the user's words), for a remote command; the same rule for a copy's path (6.80) not asked yet.
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred

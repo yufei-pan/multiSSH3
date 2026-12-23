@@ -571,6 +571,50 @@ def test_path_modes_make_path_features():
 	assert 'f:/data/x' in mc.parse_context('mssh -u ', ' -G h /data/x', SPEC).features
 
 
+@pytest.mark.parametrize('before, after, mode, remote', [
+	# -f: its value is this machine's file, the words after the hosts are where it goes on them
+	('mssh -f sub/zz', '', 'push', False),
+	('mssh --file=sub/zz', ' h /r', 'plain', False),
+	('mssh -f a h sub/zz', '', 'push', True),
+	('mssh -fa h sub/zz', '', 'push', True),
+	('mssh -qf a h /r sub/zz', '', 'push', True),
+	# (made one by short options written together alone, the line stays a remote command's, whose names keep the directories typed too)
+	('mssh -qfa h sub/zz', '', 'plain', False),
+	('mssh h sub/zz', ' --file a', 'push', True),
+	# -G: the other way round, whichever comes first
+	('mssh -G -f sub/zz', '', 'gather', True),
+	('mssh -gm --file=sub/zz', '', 'gather', True),
+	('mssh -Gf sub/zz', '', 'plain', True),
+	('mssh -f sub/zz', ' h . --gather_mode', 'gather', True),
+	('mssh -G -f a h sub/zz', '', 'gather', False),
+	('mssh -Gf a h sub/zz', '', 'gather', False),
+	('mssh -G -k sub/zz', ' h', 'gather', False),
+	# (with no -f mssh runs the words on the hosts; a -f typed behind them makes them this machine's)
+	('mssh -G h sub/zz', '', 'gather', True),
+	('mssh -qG h sub/zz', '', 'plain', False),
+	('mssh -qG -f a h sub/zz', '', 'gather', False),
+	('mssh -qG -f sub/zz', '', 'gather', True),
+	('mssh -G h sub/zz', ' -f a', 'gather', False),
+	# -fs: one path for both sides, read on the side it comes from
+	('mssh -fs -- h sub/zz', '', 'sync', False),
+	('mssh -fs sub/zz', '', 'sync', False),
+	('mssh -G -fs -- h sub/zz', '', 'gather', True),
+	('mssh -G -fs sub/zz', '', 'gather', True),
+	('mssh -G -fs -f a h sub/zz', '', 'gather', True),
+	# no copy
+	('mssh h cat sub/zz', '', 'plain', False),
+	('mssh -G sub/zz', '', 'gather', False),
+	('mssh -M -f a h sub/zz', '', 'ipmi', False),
+	# (short options written together behind the command's first word are the command's, rpm's -qa)
+	('mssh h rpm -qG sub/zz', '', 'plain', False),
+	('mssh h rpm -qf sub/zz', '', 'plain', False),
+])
+def test_a_copy_s_path_on_the_remote_host_is_told_from_this_machine_s(before, after, mode, remote):
+	context = mc.parse_context(before, after, SPEC)
+	assert (context.mode, context.remote) == (mode, remote)
+	assert ('remote' in mc.Engine(SPEC).query(mc.Request('zsh', before, after, 'sub/zz')).directives) == remote
+
+
 def test_history_line():
 	entry = mc.parse_history_line('1762909714\t/x/multiSSH3.py\t-su -f="/etc/a b" -p=pw -u=root\t\'node[1-3],root@gpu1\'\t"lscpu | grep X" uptime', SPEC)
 	assert entry.ts == 1762909714
