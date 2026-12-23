@@ -991,13 +991,15 @@ class Context(object):
 		argument, which mssh joins with the command words before it)
 	mode: plain, push, sync, gather or ipmi; features: features of every other slot
 	remote: whether the word is a path on the remote host, in a copy (_remote_path)
+	files: whether the word is a value of -f or -fs behind an "=" that no slot says: behind short options written together (-Gf=PATH), or behind
+		a copy's paths (-G -f a h . --file=PATH), where a dash word keeps the slot of a command's
 	fold_start: where in prefix matching in any case may start: the last host, after mssh's last host
 		separator (_HOST_PUNCTUATION, whitespace) and "user@", a path's last part, the command word being completed;
 		what comes before is matched as typed
 	icase: how the word is matched in any case (a CaseFold: bash's completion-ignore-case), or None
 	'''
 	__slots__ = ('slot', 'option', 'prefix', 'value_start', 'open_quote', 'quoted', 'hosts', 'options',
-		'command_words', 'command_word_index', 'command_prefix', 'whole', 'mode', 'remote', 'features', 'fold_start', 'icase')
+		'command_words', 'command_word_index', 'command_prefix', 'whole', 'mode', 'remote', 'files', 'features', 'fold_start', 'icase')
 
 	def __init__(self, **values):
 		for name in self.__slots__:
@@ -1145,10 +1147,20 @@ def parse_context(before, after, spec, shell=None):
 		# its names keep the directories typed too, and with an older glue as well. A -M written so does not end the copy here: the words
 		# behind the hosts would be a command's, with the passwords its history holds, which 6.79 did not offer for them)
 		mode = _mode(dests - {'ipmi'})
+	name, sep, _ = prefix.partition('=')
+	files = False
+	if sep and (slot == SLOT_OPTION or slot == SLOT_COMMAND and mode in PATH_MODES and (ROLE_SEPARATOR, None) not in roles[:current]):
+		# mssh takes the path there for the option's value (Context.files). The word keeps its slot: mssh's old values of -f, whose names can hold
+		# a password, come in no new place
+		readings = read_option_word(name, spec)[1]
+		if readings and readings[-1][1] is None and readings[-1][0].dest in ('file', 'file_sync'):
+			files = True
+			dests.update(reading[0].dest for reading in readings)
 	return Context(slot=slot, option=option, prefix=prefix, value_start=value_start,
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
 		command_words=command_words, command_word_index=command_word_index, command_prefix=command_prefix, whole=whole,
-		mode=mode, remote=_remote_path(slot, option, mode, dests), features=make_features(options, hosts, _join_commands(commands)),
+		mode=mode, remote='gather_mode' in dests if files else _remote_path(slot, option, mode, dests), files=files,
+		features=make_features(options, hosts, _join_commands(commands)),
 		fold_start=_fold_start(slot, option, prefix, value_start, cursor.current.quoted, command_prefix, mode))
 
 def _fold_start(slot, option, prefix, value_start, quoted, command_prefix, mode):
@@ -4017,6 +4029,8 @@ class Engine(object):
 			if base is not None:
 				context.fold_start = max(context.fold_start, len(base))
 		candidates = self._slot_candidates(context, deadline, request.shell, response)
+		if context.files:
+			response.directives.add('files')
 		if context.remote:
 			# the directories typed are the remote host's: the glues let no name of this machine replace them
 			response.directives.add('remote')

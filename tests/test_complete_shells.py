@@ -3524,8 +3524,8 @@ def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed
 
 # each way of giving a copy, the word at the cursor its path on the remote host, or this machine's
 REMOTE_PATHS = ['mssh -f a.conf h {}', 'mssh --file=a.conf h {}', 'mssh -qf a.conf h {}', 'mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}',
-	'mssh -G -fs -- h {}']
-LOCAL_PATHS = ['mssh -f {}', 'mssh --file={}', 'mssh -fs -- h {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}']
+	'mssh -G -fs -- h {}', 'mssh -Gf={}', 'mssh -G -f /r/a h . --file={}']
+LOCAL_PATHS = ['mssh -f {}', 'mssh --file={}', 'mssh -fs -- h {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -qf={}', 'mssh -f a.conf h /r --file={}']
 COPY_FILES = ['a.conf', 'sub/zzlocal', 'subx/zzother', 'crn.daily/zzapt', 'crn.daily/zzdpkg', 'my d/zzblank', 'my dx/zzother']
 
 
@@ -3746,11 +3746,11 @@ def test_zsh_the_warning_for_no_match_is_shown_where_mssh_is_typed_itself(tmp_pa
 	assert (line, 'zz-none-of' in shown) == ('mssh h rm sub/zzo', True), shown
 
 
-@pytest.mark.parametrize('form', ['mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}', 'mssh -G -fs -- h {}'])
+@pytest.mark.parametrize('form', ['mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}', 'mssh -G -fs -- h {}', 'mssh -Gf={}', 'mssh -G -f /r/a h . --file={}'])
 def test_fish_offers_no_name_of_another_directory_for_a_copy_s_path_on_the_remote_host(setup, tmp_path, form):
 	# (after -f fish offers no file name of this machine for it)
 	files = ['crn.daily/zzapt', 'subx/zzother', 'my d/zzblank', "it's/zzquote", 'zz(1)/zzf']
-	lead = '--file=' if form.endswith('={}') else ''
+	lead = form.split(' ')[-1][:-2]
 	assert fish_offers(setup, tmp_path, form.format('crn.d/'), files) == []
 	env, home = setup
 	rows = [('sub/zz', []), ('s/zz', []), ('"sub/zz', []), ("'crn.d/", []), ('crn.daily/zz', ['crn.daily/zzapt']), ('./subx/zz', ['./subx/zzother']), ('cr', ['crn.daily/'])]
@@ -3763,10 +3763,10 @@ def test_fish_offers_no_name_of_another_directory_for_a_copy_s_path_on_the_remot
 		assert found == [lead + text for text in offered], (word, found)
 
 
-@pytest.mark.parametrize('form', ['mssh -f {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -fs -- h {}'])
+@pytest.mark.parametrize('form', ['mssh -f {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -fs -- h {}', 'mssh -qf={}', 'mssh -f a.conf h /r --file={}'])
 def test_fish_still_offers_a_path_of_this_machine_typed_in_short_in_a_copy(setup, tmp_path, form):
 	fish_writes_paths_out()
-	assert fish_offers(setup, tmp_path, form.format('s/zz'), ['subx/zzother']) == ['subx/zzother']
+	assert fish_offers(setup, tmp_path, form.format('s/zz'), ['subx/zzother']) == [form.split(' ')[-1][:-2] + 'subx/zzother']
 
 
 def test_fish_without_an_answer_offers_no_name_of_another_directory_for_the_file_a_gather_fetches(setup, tmp_path):
