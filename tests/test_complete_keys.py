@@ -1315,7 +1315,7 @@ def test_blesh_question_holds_the_newest_line_of_the_shell_s_history(tmp_path):
 
 
 @pytest.mark.parametrize('answer, status, result', [
-	('MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE', 0, 'enter=u[01-16] "nvidia-smi"\nstatus=0'),
+	('MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE', 0, 'enter=u[01-16] "nvidia-smi"\nown=1\nstatus=0'),
 	# no G line, or one with no text, which is for glue files from before 6.80: ble.sh's next source
 	('MSSHC1\nE', 0, 'status=1'),
 	('MSSHC1\nG hold\t\nE', 0, 'status=1'),
@@ -1330,7 +1330,7 @@ def test_blesh_glue_draws_the_engine_s_text_and_leaves_the_line_to_the_next_sour
 _ble_edit_str='mssh -p h' _ble_edit_ind=9
 _mssh_complete_is_mssh() { return 0; }
 _mssh_complete_ble_query() { _mssh_complete_answer=$ANSWER; return $STATUS; }
-ble/complete/auto-complete/enter() { echo "enter=$3"; }
+ble/complete/auto-complete/enter() { echo "enter=$3"; echo "own=${_mssh_complete_own-}"; }
 _mssh_complete_ble_ghost
 echo "status=$?"
 """

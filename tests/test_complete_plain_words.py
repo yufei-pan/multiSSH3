@@ -429,7 +429,7 @@ def test_each_mssh_a_shell_runs_on_a_plain_line_has_the_words_the_engine_reads(t
 # (`{-p,x}`, `{x,-p}`, `{'-p',x}`, behind empty quotes, `{,}-p` which is `-p -p`: a password option and its value; rr673e's F1, rr673f's
 # F2 and F3), and none of host names with a "-" in them (`{web-1,web-2}`, `{db,web}-01`: rr673f's F2: none of their words starts with one).
 # OVER_HELD are the words the rule takes that give none, the cost of reading the spelling and not what the shell makes of the word
-# (docs/limitations.md names each, and each loses the typed check or the brace warning 6.72 gave it): an "-" after an empty alternative
+# (docs/limitations.md names examples, and each loses the typed check or the brace warning 6.72 gave it): an "-" after an empty alternative
 # (`{,web-1}`, `{,web-1}x`, `{x,}web-1`, `{web1,web2}{,-p}`), a "-" that starts an alternative of a later group (`{a,b}{-p,c}`), a lone
 # `{-p}` (no group: the braces stay) and `{}` before a "-" (`{}-old`, `{}-p`: the braces stay).
 # BRACE_ALL: the arguments mssh gets for `mssh WORD` in every shell; BRACE_WORDS: the same where a shell differs: its own quote forms (zsh's

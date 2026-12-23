@@ -1053,6 +1053,8 @@ PASSWORD_WORDS = ['-p hunter2', '-phunter2', '-p=hunter2', '--password hunter2',
 	'-qp hunter2', '-qpSECRET', '-ip hunter2', '-ipSECRET', '-ip=hunter2', '--ipmi_password hunter2', '--ipmi_password=hunter2', '--ipmi_pass hunter2']
 GUARDED = ['mssh {} web1 uptime '.format(words) for words in PASSWORD_WORDS] + [
 	'mssh web1 -p hunter2 uptime ', 'mssh web1 uptime -p hunter2 ',
+	# -ip's letters behind short flags (ParserSpec.password_after_flags), and a password inside a --config_file value
+	'mssh -Mip hunter2 bmc1 power status ', 'mssh -Mqip hunter2 bmc1 power status ', "mssh --config_file='--pass hunter2' web1 uptime ",
 	# mssh reads its options among the command's words: `-p /srv/x` is its password
 	'mssh web1 mkdir -p /srv/x ', 'mssh web1 ps -p 1 ',
 	# another mssh of the line: its own hosts go unchecked too, and so do those of one inside a substitution
@@ -1361,6 +1363,8 @@ UNGUARDED = [('mssh -p - web1 uptime ', ['web1']), ('mssh -u root web1 uptime ',
 	('mssh -ia -p2222 web1 uptime ', ['web1']), ('mssh -u root web1 uptime && mssh -p - web2 df ', ['web1', 'web2']),
 	('mssh -ea "-p 2222" web1 uptime ', ['web1']), ('mssh web1 -- ls -p /x ', ['web1']), ('mssh -t 5 web1 uptime ', ['web1']),
 	('mssh -su -nsu -u root -u admin gpu017 ', ['gpu017']),
+	# a long name holding "ip" is no -ip behind short flags (ParserSpec.password_after_flags)
+	('mssh web1 tar -xf a --strip-components=1 ', ['web1']),
 	# the controls of the third fix round: the password options' spellings with "-" as the value, and a "~" before the hosts word, one word
 	('mssh -p=- web1 uptime ', ['web1']), ('mssh --password=- web1 uptime ', ['web1']), ('mssh --password - web1 uptime ', ['web1']),
 	('mssh -ip - web1 uptime ', ['web1']), ('mssh -u ~ web1 uptime ', ['web1']),
