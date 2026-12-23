@@ -619,8 +619,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     ran, from its own history, once it has run a few times. Nothing but that text comes in such a line's place: TAB's
     first candidate, which ble.sh and zsh-autosuggestions' `completion` strategy would draw next, can be the line's own command
     with another program's password in it. As in 6.79, it can still come when mssh's answer is late or the line is older than the
-    last 1,000, where the shell asks TAB before its history (`completion` listed first, ble.sh's `complete_auto_history` off) or
-    does not find the line there (one of the two, the line typed and the line kept, has a blank in front);
+    last 1,000, where the shell asks TAB before its history (`completion`, or ble.sh's `syntax`, listed ahead of it; ble.sh's
+    `complete_auto_history` off) or does not find the line there (one of the two, the line typed and the line kept, has a blank in
+    front, or the line is a later one of an entry of several); and in zsh, with `completion` listed, at any time for such a later
+    line, as zsh sends mssh the entry as one line;
   - a password given without such a word is still drawn. First ipmitool's own `-P`, typed at mssh or after a bare `-ia`
     (`mssh -M -U admin -P SECRET bmc1 power status`, `mssh -ia -P SECRET web1 power status`), which mssh stops at (on Python 3.6 it
     runs the one without `-ia`, on the host `admin`): `-iu admin -ip SECRET` is kept back, and `-ia '-U admin -P SECRET'` is not. On
@@ -659,9 +661,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   by 6.79 too, the keys after a late load and `ble-reload`; to undo: "mssh must also hold a password behind a misspelled or misplaced
   option". C1119: ipmitool's `-P` without a `-ia`; another program's password that 6.79 held for a character in it
   (`mssh web1 ldapsearch -wSECRET!`, `-ia '-P SECRET{1}'`), and what TAB learns of these; hosts and an option in one word; contrived
-  shapes and more odd spellings (an option and its value quoted as one word, `'-t 5'`, among them); to undo: "mssh must also hold
-  ipmitool's own -P typed at mssh". For fish, an older ble.sh, old glue files and a slow answer: chief's decisions C786, 2026-12-15,
-  and C965, 2026-12-21, not the user's words: the user may reverse them.
+  shapes and, by its clause on them, more odd spellings (an option and its value quoted as one word, `'-t 5'`, among them, which it did
+  not name); to undo: "mssh must also hold ipmitool's own -P typed at mssh". For fish, an older ble.sh, old glue files and a slow
+  answer: chief's decisions C786, 2026-12-15, and C965, 2026-12-21, not the user's words: the user may reverse them.
 - Noted: 2026-12-23, 6.80's plan and build; its fix rounds the same day widened the pattern to names with `pass`. It takes the
   place of the entries on ordinary lines held back, on shell syntax the walk does not read, on rarer spellings and on another
   grey-text source put ahead of mssh's, which described the reading of 6.71 to 6.79.

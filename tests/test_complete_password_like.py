@@ -14,7 +14,7 @@ import pytest
 
 import mssh_complete as mc
 import multiSSH3
-from complete_shell_harness import blesh_session, build_index, make_home, require_shell
+from complete_shell_harness import ENGINE_LIMIT, blesh_session, build_index, make_home, require_shell
 from test_complete_keys import (ENGINE, FAKE_MSSH, PICKED, RIGHT, SHELL_HISTORY, ZAS, glue_file, glue_function, home, plain, printed, slow_engine, words,  # noqa: F401 (home: a fixture)
 	zsh_with)
 
@@ -177,10 +177,12 @@ def test_ble_sh_draws_no_hidden_line_of_its_history(typed, kind, line, own, resu
 
 # where the engine said that a hidden line starts as typed: TAB's first candidate for that text is not drawn and the next source is asked (1), a line of a
 # history is judged as ever, and for another text TAB's candidate comes
-@pytest.mark.parametrize('typed, kind, line, result', [('mssh ', 'c', 'mssh web1 ', ['exit=1']), ('mssh ', 'a', 'web1 ', ['exit=1']), ('mssh ', 'h', PASSWORD_LINE, ['exit=0']),
-	('mssh ', 'h', ORDINARY_LINE, ['drawn=web1 uptime', 'exit=0']), ('mssh w', 'c', 'mssh web1 ', ['drawn=eb1 ', 'exit=0'])], ids=['candidate', 'in-any-order', 'hidden', 'ordinary', 'another-text'])
-def test_ble_sh_draws_none_of_tab_s_candidates_where_the_engine_said_that_a_hidden_line_starts_so(typed, kind, line, result):
-	assert ble_enter(typed, kind, line, held='mssh ') == result
+@pytest.mark.parametrize('held, typed, kind, line, result', [('mssh ', 'mssh ', 'c', 'mssh web1 ', ['exit=1']), ('mssh ', 'mssh ', 'a', 'web1 ', ['exit=1']),
+	('mssh gpu[01-16] ', 'mssh gpu[01-16] ', 'c', 'mssh gpu[01-16] uptime', ['exit=1']), ('mssh ', 'mssh ', 'h', PASSWORD_LINE, ['exit=0']),
+	('mssh ', 'mssh ', 'h', ORDINARY_LINE, ['drawn=web1 uptime', 'exit=0']), ('mssh ', 'mssh w', 'c', 'mssh web1 ', ['drawn=eb1 ', 'exit=0'])],
+	ids=['candidate', 'in-any-order', 'range', 'hidden', 'ordinary', 'another-text'])
+def test_ble_sh_draws_none_of_tab_s_candidates_where_the_engine_said_that_a_hidden_line_starts_so(held, typed, kind, line, result):
+	assert ble_enter(typed, kind, line, held=held) == result
 
 
 @pytest.mark.parametrize('listed, status, result', [('history mssh syntax', 0, ['asked', 'exit=0']), ('history mssh syntax', 1, ['asked', 'exit=0']),
@@ -242,7 +244,7 @@ def test_zsh_autosuggestions_draws_no_hidden_line_whichever_strategy_found_it(tm
 	assert (done.stdout.decode(), done.stderr) == ('@@GOT[' + got + ']@@' + str(int(listed != 'then first mssh second')) + '\n', b'')
 
 
-# the plugin's completion strategy, as it is from 0.6.4 on, or without the setting (READS: 0.6.0 to 0.6.3), and an engine that answers $ANSWER
+# the plugin's completion strategy, as it is from 0.6.4 on, or without the setting (READS: 0.6.0 to 0.6.3), another strategy, and an engine that answers $ANSWER
 COMPLETION = r'''
 source {glue}
 source {plugin}
@@ -256,7 +258,8 @@ if (( READS )); then
 else
 	_zsh_autosuggest_strategy_completion() {{ typeset -g suggestion="$1 SECRET" }}
 fi
-ZSH_AUTOSUGGEST_STRATEGY=(completion) ZSH_AUTOSUGGEST_USE_ASYNC=1 MSSH_COMPLETE_TIMEOUT=10
+_zsh_autosuggest_strategy_later() {{ typeset -g suggestion="$1 LATER" }}
+ZSH_AUTOSUGGEST_STRATEGY=($=LISTED) ZSH_AUTOSUGGEST_USE_ASYNC=1 MSSH_COMPLETE_TIMEOUT={limit:g}
 [[ -z $OPERATOR ]] || ZSH_AUTOSUGGEST_COMPLETION_IGNORE=$OPERATOR
 _mssh_complete_zas_strategy
 _test_ask() {{
@@ -269,18 +272,20 @@ _test_ask 'make t'
 '''
 
 
-@pytest.mark.parametrize('reads, answer, operator, got', [
-	# TAB's first match, but where the engine said that a hidden line starts as typed; and for the next text again
-	(1, 'MSSHC1\nE\n', '', [' SECRET', ' SECRET']), (1, 'MSSHC1\nG hold\t\nE\n', '', ['', ' SECRET']), (0, 'MSSHC1\nE\n', '', [' SECRET', ' SECRET']), (0, 'MSSHC1\nG hold\t\nE\n', '', ['', ' SECRET']),
+@pytest.mark.parametrize('reads, listed, answer, operator, got', [
+	# TAB's first match, but where the engine said that a hidden line starts as typed: the strategies behind it are asked then; and for the next text again
+	(1, 'completion later', 'MSSHC1\nE\n', '', [' SECRET', ' SECRET']), (1, 'completion later', 'MSSHC1\nG hold\t\nE\n', '', [' LATER', ' SECRET']),
+	# without the setting none is asked where the list names that strategy, and all are where it does not
+	(0, 'completion later', 'MSSHC1\nE\n', '', [' SECRET', ' SECRET']), (0, 'later completion', 'MSSHC1\nG hold\t\nE\n', '', ['', ' LATER']), (0, 'later', 'MSSHC1\nG hold\t\nE\n', '', [' LATER', ' LATER']),
 	# the operator's own value of the setting counts for every other text, and is there afterwards
-	(1, 'MSSHC1\nG hold\t\nE\n', 'make *', ['', '']), (1, 'MSSHC1\nE\n', 'mssh *', ['', ' SECRET']),
-], ids=['no-line', 'no-text', 'no-line-0.6.3', 'no-text-0.6.3', 'no-text-operator-s-own', 'operator-s-own'])
-def test_zsh_autosuggestions_draws_no_first_match_where_the_engine_said_that_a_hidden_line_starts_so(tmp_path, reads, answer, operator, got):
+	(1, 'completion later', 'MSSHC1\nG hold\t\nE\n', 'make *', [' LATER', ' LATER']), (1, 'completion later', 'MSSHC1\nE\n', 'mssh *', [' LATER', ' SECRET']),
+], ids=['no-line', 'no-text', 'no-line-0.6.3', 'no-text-0.6.3', 'no-text-0.6.3-not-listed', 'no-text-operator-s-own', 'operator-s-own'])
+def test_zsh_autosuggestions_draws_no_first_match_where_the_engine_said_that_a_hidden_line_starts_so(tmp_path, reads, listed, answer, operator, got):
 	plugin = tmp_path / 'plugin.zsh'
 	plugin.write_text(PLUGIN)
-	script = COMPLETION.format(glue=shlex.quote(str(glue_file(tmp_path, 'zsh'))), plugin=shlex.quote(str(plugin)))
-	done = subprocess.run([require_shell('zsh'), '-f', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
-		env={'HOME': str(tmp_path), 'PATH': os.environ['PATH'], 'ANSWER': answer, 'OPERATOR': operator, 'READS': str(reads)})
+	script = COMPLETION.format(glue=shlex.quote(str(glue_file(tmp_path, 'zsh'))), plugin=shlex.quote(str(plugin)), limit=ENGINE_LIMIT)
+	done = subprocess.run([require_shell('zsh'), '-f', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=ENGINE_LIMIT,
+		env={'HOME': str(tmp_path), 'PATH': os.environ['PATH'], 'ANSWER': answer, 'LISTED': listed, 'OPERATOR': operator, 'READS': str(reads)})
 	assert (done.stdout.decode(), done.stderr) == (''.join('@@GOT[{}]@@{}\n'.format(text, operator or 'unset') for text in got), b'')
 
 

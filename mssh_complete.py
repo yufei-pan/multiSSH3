@@ -10006,9 +10006,9 @@ _zsh_autosuggest_strategy_mssh() {
 		[[ $_mssh_complete_line == 'G '*$'\t'?* ]] && typeset -g suggestion="$1${_mssh_complete_line#*$'\t'}" && typeset -g _mssh_complete_own="$suggestion"
 		# no text: the shell's history holds a line that starts so and is not drawn. The plugin's completion strategy, where the history strategy does not
 		# find that line first, would draw TAB's first match, as said in _mssh_complete_zas_fetch: the plugin's own setting (that function's local)
-		# stops it. Where its strategy reads no such setting (0.6.0 to 0.6.3) the typed text alone ends the plugin's asking
+		# stops it. Where the list names that strategy and it reads no such setting (0.6.0 to 0.6.3) the typed text alone ends the plugin's asking
 		[[ $_mssh_complete_line == 'G '*$'\t' && -n ${_mssh_complete_fetched-} ]] && ZSH_AUTOSUGGEST_COMPLETION_IGNORE='*' &&
-			[[ ${functions[_zsh_autosuggest_strategy_completion]-_COMPLETION_IGNORE} != *_COMPLETION_IGNORE* ]] && typeset -g suggestion=$1
+			[[ "$ZSH_AUTOSUGGEST_STRATEGY" == *completion* && ${functions[_zsh_autosuggest_strategy_completion]-} != *_COMPLETION_IGNORE* ]] && typeset -g suggestion=$1
 	done
 	return 0
 }
