@@ -13,7 +13,7 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import end_session, until_ctrl_c_is_trapped, WAIT
-from waits import gone
+from waits import gone, wait_until
 
 FAKE_PICKER = r'''
 sleep "$1"
@@ -56,7 +56,11 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', c
 		out = process.stdout.read()
 		code = process.wait(WAIT)
 		taken = time.monotonic() - started
-		running = [pid for pid in (pids.read_text().split() if pids.exists() else []) if not gone(int(pid))]
+		def left():
+			return [pid for pid in (pids.read_text().split() if pids.exists() else []) if not gone(int(pid))]
+		# (a hang-up or a TERM ends the script and the picker each by itself: on a loaded machine the picker was still there for a moment)
+		wait_until(lambda: not left(), 0 if pressed == signal.SIGINT else WAIT)
+		running = left()
 		assert os.listdir(str(folder)) == []
 		made = tmp_path / 'pids.folder'
 		assert not made.exists() or not os.path.exists(made.read_text().strip())
