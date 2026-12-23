@@ -3165,14 +3165,15 @@ def _names_mssh(line):
 # The one rule for the lines a shell draws in grey from its own history: none that names mssh (MSSH_NAME, as _names_mssh) and holds a
 # word written like one of mssh's password options (PASSWORD_WORD), wherever in the line it stands and whatever would read it. Such a
 # word is, after a character that ends no name (web-prod, node[1-4]-p1 and db.-p hold none): -p or -ip, mssh's one-letter flags in
-# front and a value behind or not (-qp, -pSECRET), but for "-p -", which asks for the password; --p... or --ipmi_p... (mssh up to 6.31
-# took a name cut short); or a "$", "{" or backtick where those letters would stand (-$X, -{q,p}). Quotes and backslashes count nowhere:
-# "~" stands for any of them here. Python's re and the [[ =~ ]] of bash and zsh read the two patterns alike, so the glue files hold them
-# as they are (_mssh_complete_hides)
+# front and a value behind or not (-qp, -pSECRET), but for "-p -", which asks for the password; a long option that starts with "p"
+# (--p..., and --ipmi_p..., --ipmi-p..., --ipmip...: mssh up to 6.31 took a name cut short) or holds "pass" in its name (--ssh-password,
+# --sshpass); or a "$", "{" or backtick where the letters would stand (-$X, -{q,p}). Quotes and backslashes count nowhere: "~" stands
+# for any of them here. Python's re and the [[ =~ ]] of bash and zsh read the two patterns alike, so the glue files hold them as they
+# are (_mssh_complete_hides)
 _QUOTING = '[\\\\\'"]*'
 MSSH_NAME = 'm~s~s~h|m~u~l~t~i~(s~s~h|S~S~H)'.replace('~', _QUOTING)
-PASSWORD_WORD = ('[^]A-Za-z0-9_.:*?)}\\\\\'"-]~-~(-~(i~p~m~i~_~)?[Pp$`{]|([BCGIMPQRSTVWZaghjqwx]~)*(i~)?([$`{]|p([^ ]| [^-]| -[^ ]| ?$)))'
-	).replace('~', _QUOTING)
+PASSWORD_WORD = ('[^]A-Za-z0-9_.:*?)}\\\\\'"-]~-~(-~((i~p~m~i~[_-]?~)?[Pp$`{]|([A-Za-z0-9_.-]~)*[Pp]~[Aa]~[Ss]~[Ss])|'
+	'([BCGIMPQRSTVWZaghjqwx]~)*(i~)?([$`{]|p([^ ]| [^-]| -[^ ]| ?$)))').replace('~', _QUOTING)
 
 def password_like(line):
 	'''

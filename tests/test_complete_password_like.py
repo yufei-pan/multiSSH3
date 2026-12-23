@@ -29,6 +29,10 @@ HIDDEN = [
 	# a long name, one cut short or mistyped
 	'mssh --password hunter2 web1 uptime', 'mssh --password=hunter2 web1 uptime', 'mssh --pass hunter2 web1 uptime', 'mssh --passwd hunter2 web1 uptime',
 	'mssh --Password hunter2 web1 uptime', 'mssh --password$PW web1 uptime', 'mssh --ipmi_password hunter2 bmc1 power status', 'mssh --ipmi_pass=hunter2 bmc1 power status',
+	# a long option with "pass" in its name, and --ipmi..p however it is spelled: the typos mssh stops at, and other programs' options
+	'mssh -M --ipmi-password hunter2 bmc1 power status', 'mssh -M --ipmipass hunter2 bmc1 power status', 'mssh -M --ipmi-pwd=hunter2 bmc1 power status',
+	'mssh -M --impi_password hunter2 bmc1 power status', 'mssh --ssh-password hunter2 web1 uptime', 'mssh --sshpass hunter2 web1 uptime', 'mssh ---password hunter2 web1 uptime',
+	'mssh web1 -- mysqldump --db.password=hunter2', 'mssh --s3-PASSWORD=hunter2 web1 uptime', "mssh --ssh-p''a\"s\"s hunter2 web1 uptime",
 	# only a "-p -" with one blank on each side of the "-" (or the line's end) asks for the password
 	"mssh -p '- hunter2' web1 uptime", 'mssh -p -hunter2 web1 uptime', 'mssh -p  - web1 uptime', 'mssh -p- web1 uptime', "mssh -p '-' web1 uptime", 'mssh --password - web1 uptime',
 	'mssh -pp - web1 uptime', 'mssh -p - web1 uptime; mssh -p hunter2 web2 df',
@@ -51,13 +55,15 @@ HIDDEN = [
 	LOOP.format('-p hunter2 '), LOOP.format('-p hunter2 ').replace('do\n', 'do ').replace('\n', '; '), 'mssh web1 -- ls &&\nmssh -p hunter2 web2 uptime', 'mssh -p \\\nhunter2 web1 uptime',
 	# harmless ones (docs/limitations.md)
 	'mssh web1 -- mkdir -p /srv/x', "mssh -ea '-p 2222' web1 uptime", 'mssh web1 uptime | ssh -p 2222 other', 'mssh web1 head -$N f', 'mssh web1 xargs -I{} echo {}', 'mssh web1 rsync --partial a b',
-	'grep -p x mssh.log',
+	'grep -p x mssh.log', 'mssh -pre 10.1. web1 uptime', 'mssh login1 sbatch --partition=gpu job.sh', 'mssh web1 ansible-playbook --ask-become-pass site.yml', 'mssh web1 fio --bypass=1',
 ]
 DRAWN = [
 	ORDINARY_LINE, 'mssh -u root -t 5 web1 uptime', 'mssh -qj web1 uptime', 'mssh web1 ls -la /', 'mssh web1 ps -ef', 'mssh web1 ss -tulpn', 'mssh web1 rsync --append --inplace a b',
 	"mssh web1 docker ps --format='{{.Names}}'", 'mssh web1 "echo a - p"', 'mssh web1 uptime > out.txt 2>&1', "mssh '-t 5' web1 uptime", 'man mssh', 'vim multiSSH3.py',
 	# asks for the password
 	'mssh -p - web1 uptime', 'mssh -u admin -p - web1 uptime', 'mssh -qp - web1 uptime', 'mssh -M -ip - bmc1 power status', 'mssh web1 uptime -p -', 'mssh web1 uptime -p - ',
+	# "pass" elsewhere than in a long option's name
+	'mssh web1 passwd -S root', 'mssh web1 grep -c --include=passwd x', 'mssh web1 cat /etc/passwd',
 	# names and globs
 	'mssh web-prod,gpu-p1 uptime', 'mssh node[1-4]-p uptime', 'mssh {db,web}-p1 uptime', 'mssh db.-p uptime', 'mssh $(hosts)-p1 uptime', 'mssh gpu*-p1 uptime', "mssh 'web'-p1 uptime",
 	'mssh -k /srv/web-prod/id web1 uptime', 'mssh web1 systemctl restart my-$X',
@@ -67,6 +73,7 @@ DRAWN = [
 	# a password given without such a word: the ones docs/limitations.md names
 	'mssh $OPT hunter2 web1 uptime', 'mssh {,}-p hunter2 web1 uptime', "mssh $'\\x2dp' hunter2 web1 uptime", 'mssh -[p] hunter2 web1 uptime', 'mssh >&--qp hunter2 web1 uptime',
 	'$MSSH -p hunter2 web1 uptime', 'mssh -ia -P hunter2 web1 uptime', "mssh -ia '-P hunter2' -M bmc1 power status",
+	'mssh -P hunter2 web1 uptime', 'mssh -l hunter2 web1 uptime', 'mssh --secret hunter2 web1 uptime', 'mssh --ipmi pass hunter2 web1 uptime', 'MSSH_PASSWORD=hunter2 mssh web1 uptime',
 ]
 
 
