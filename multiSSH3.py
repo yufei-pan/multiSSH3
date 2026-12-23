@@ -2067,7 +2067,7 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 	)))
 	compact_hosts = __compact_hostnames(hostSet)
 	if verify:
-		if frozenset(expand_hostnames(compact_hosts)) != hostSet:
+		if not _expands_to(compact_hosts, hostSet):
 			if not __global_suppress_printout:
 				eprint(f"Error compacting hostnames: {hostSet} -> {compact_hosts}")
 			compact_hosts = hostSet
@@ -2148,6 +2148,8 @@ def host_validity(hostname, timeout=2.0):
 		hostname (str): One host name, user@ allowed
 		timeout (float): Seconds each DNS lookup may take (the name's, its template target's)
 	'''
+	if _too_many_hosts(hostname):
+		return 'invalid'
 	if '@' in hostname:
 		hostname = hostname.rsplit('@', 1)[1]
 	hostname = hostname.strip().strip('$')
@@ -2194,7 +2196,7 @@ def __validate_expand_hostname(hostname):
 		return _expand_alias(hostname, source)
 	return _validate_host(hostname)
 
-def _validate_host(hostname, loop=None):
+def _validate_host(hostname, loop=None, too_many=False):
 	'''
 	[hostname] when DNS or the ssh config knows it, else [] after reporting it (once per run).
 
@@ -2202,10 +2204,12 @@ def _validate_host(hostname, loop=None):
 		hostname (str): A host name that is not an IP address, hosts file name or alias
 		loop (tuple, optional): The aliases walked to reach hostname, when it is an alias met
 			inside its own expansion (see _alias_members)
+		too_many (bool, optional): hostname is known to stand for too many hosts (with a user range)
 	'''
-	if getIP(hostname,local=False):
+	too_many = too_many or _too_many_hosts(hostname)
+	if not too_many and getIP(hostname,local=False):
 		return [hostname]
-	if _ssh_config_target(hostname):
+	if not too_many and _ssh_config_target(hostname):
 		# ssh reaches it through the ssh config, e.g. a host behind a ProxyJump
 		return [hostname]
 	global __mainReturnCode
@@ -2214,6 +2218,8 @@ def _validate_host(hostname, loop=None):
 	if hostname not in _reported_invalid_hosts:
 		if loop:
 			eprint(f"Error: alias loop through {hostname!r} ({' -> '.join(loop)}): {hostname!r} is not a valid hostname or IP address!")
+		elif too_many:
+			eprint(f"Error: {hostname!r} {_TOO_MANY_HOSTS}")
 		else:
 			eprint(f"Error: {hostname!r} is not a valid hostname or IP address!")
 			defined_in = _current_dir_env_file_defining(hostname)
@@ -2242,6 +2248,9 @@ def _host_names_in(text, user=None):
 	'env_file', or None when only DNS or the ssh config could confirm the name.
 	'''
 	for token in _split_host_str(text):
+		if _too_many_hosts(token):
+			yield user, token, None
+			continue
 		token_user = user
 		if '@' in token:
 			token_user, token = token.split('@', 1)
@@ -2312,9 +2321,52 @@ def _expand_alias(alias, source):
 			continue
 		if user:
 			hosts.extend(f'{each}@{name}' for each in sorted(__expand_hostname(user, validate=False)))
+			if len(hosts) > _HOSTS_PER_NAME_LIMIT:
+				return _validate_host(alias, too_many=True)
 		else:
 			hosts.append(name)
 	return hosts
+
+# The most hosts one name given may stand for, a user range in front of it multiplied. 172.16-31.x.x, the largest private block
+# below 10/8, fits (1,040,384 hosts): a run of it needs about 2.4 GB and 6 minutes before its first connection (2.25 KB a host and
+# the time measured at 260,096 hosts, the compaction at 1,040,384). 10.x.x.x, sixteen times that, would need 37 GB and hours
+_HOSTS_PER_NAME_LIMIT = 1 << 20
+_TOO_MANY_HOSTS = f'stands for more than {_HOSTS_PER_NAME_LIMIT:,} hosts, the most mssh takes in one name: give a smaller range, such as 10.0.x.x'
+
+def _ipv4_octets(host):
+	'''The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255.'''
+	octets = []
+	for octet in host.replace('[','').replace(']','').strip().split('.'):
+		start, dash, end = octet.partition('-')
+		if dash:
+			octets.append([str(i) for i in range(0 if start in __wildCharacters else int(start), (255 if end in __wildCharacters else int(end)) + 1)])
+		else:
+			octets.append([str(i) for i in range(256)] if octet in __wildCharacters else [octet])
+	octets[-1] = [value for value in octets[-1] if value not in ('0', '255')]
+	return octets
+
+def _range_count(text):
+	'''How many names the [] ranges of text stand for, _HOSTS_PER_NAME_LIMIT + 1 when they are more than that.'''
+	names = _range_names(text, _HOSTS_PER_NAME_LIMIT) if '[' in text else (text,)
+	return _HOSTS_PER_NAME_LIMIT + 1 if names is None else len(names)
+
+def _too_many_hosts(name):
+	'''
+	Whether the ranges of a host name, a user range in front of it (u[1-3]@node[1-9]) multiplied, stand for more than
+	_HOSTS_PER_NAME_LIMIT hosts: such a name is not written out but kept as it is, and _validate_host reports it.
+	'''
+	user, _, name = name.rpartition('@')
+	if _IPV4_RANGE_RE.match(name):
+		total = 1
+		for octet in _ipv4_octets(name):
+			total *= len(octet)
+	else:
+		total = _range_count(name)
+	return total > _HOSTS_PER_NAME_LIMIT or total * _range_count(user) > _HOSTS_PER_NAME_LIMIT
+
+def _is_ipv4_range(name):
+	'''Whether __expandIPv4Address writes name out: an IPv4 range of no more hosts than mssh takes.'''
+	return bool(_IPV4_RANGE_RE.match(name)) and not _too_many_hosts(name)
 
 @cache_decorator
 def __expandIPv4Address(hosts):
@@ -2327,38 +2379,7 @@ def __expandIPv4Address(hosts):
 	Returns:
 		list: A list of expanded IP addresses
 	'''
-	expandedHosts = []
-	expandedHost = []
-	for host in hosts:
-		host = host.replace('[','').replace(']','').strip()
-		octets = host.split('.')
-		expandedOctets = []
-		for octet in octets:
-			if '-' in octet:
-				# Handle wildcards
-				octetRange = octet.split('-')
-				for i in range(len(octetRange)):
-					if not octetRange[i] or octetRange[i] in __wildCharacters:
-						if i == 0:
-							octetRange[i] = '0'
-						elif i == 1:
-							octetRange[i] = '255'
-				
-				expandedOctets.append([str(i) for i in range(int(octetRange[0]),int(octetRange[1])+1)])
-			elif octet in __wildCharacters:
-				expandedOctets.append([str(i) for i in range(0,256)])
-			else:
-				expandedOctets.append([octet])
-		# handle the first and last subnet addresses
-		if '0' in expandedOctets[-1]:
-			expandedOctets[-1].remove('0')
-		if '255' in expandedOctets[-1]:
-			expandedOctets[-1].remove('255')
-		# Generate the expanded hosts
-		for ip in list(product(expandedOctets[0],expandedOctets[1],expandedOctets[2],expandedOctets[3])):
-			expandedHost.append('.'.join(ip))
-	expandedHosts.extend(expandedHost)
-	return expandedHosts
+	return ['.'.join(address) for host in hosts for address in product(*_ipv4_octets(host))]
 
 def _has_open_range(text):
 	'''Whether a [] group of text holds a range with an end missing: node[1-], node[-3], rack[a-].'''
@@ -2368,6 +2389,52 @@ def _has_open_range(text):
 			if dash and not (range_start.strip() and range_end.strip()):
 				return True
 	return False
+
+@cache_decorator
+def _range_names(text, limit):
+	'''
+	The names the [] ranges of text stand for, as a set, or None when they are more than limit: at most
+	about that many are written before it gives up. Nothing is looked up. See __expand_hostname for the rules.
+	'''
+	expandinghosts = [text]
+	expandedhosts = set()
+	# all valid alphanumeric characters
+	alphanumeric = string.digits + string.ascii_letters
+	while len(expandinghosts) > 0:
+		hostname = expandinghosts.pop()
+		match = re.search(r'\[(.*?)]', hostname)
+		if not match:
+			expandedhosts.add(hostname)
+			continue
+		group = match.group(1)
+		for part in group.split(','):
+			part = part.strip()
+			range_start, dash, range_end = part.partition('-')
+			range_start = range_start.strip()
+			range_end = range_end.strip()
+			if not dash:
+				values = [part]
+			elif not range_start or not range_end:
+				# an open range only an earlier expansion made (a[x,[]1-]): _has_open_range saw none
+				values = None
+			elif range_start.isdigit() and range_end.isdigit():
+				padding_length = min(len(range_start), len(range_end))
+				format_str = "{:0" + str(padding_length) + "d}"
+				values = map(format_str.format, range(int(range_start), int(range_end) + 1))
+			elif all(c in string.hexdigits for c in range_start + range_end):
+				values = (format(i, 'x') for i in range(int(range_start, 16), int(range_end, 16) + 1))
+			elif range_start in alphanumeric and range_end in alphanumeric:
+				values = alphanumeric[alphanumeric.index(range_start):alphanumeric.index(range_end) + 1]
+			else:
+				values = None
+			if values is None:
+				expandedhosts.add(hostname)
+				continue
+			room = limit - len(expandedhosts) - len(expandinghosts)
+			expandinghosts.extend(hostname.replace(match.group(0), value, 1) for value in itertools.islice(values, room + 1))
+			if len(expandedhosts) + len(expandinghosts) > limit:
+				return None
+	return expandedhosts
 
 @cache_decorator 
 def __expand_hostname(text, validate=True):# -> set:
@@ -2390,53 +2457,12 @@ def __expand_hostname(text, validate=True):# -> set:
 		- Mixed alphanumeric ranges walk string.digits + string.ascii_letters in that order
 		  (0-9 then A-Z then a-z), so [9-A] yields 9,A and [Z-a] yields Z then a — not a
 		  contiguous Unicode range.
-		- A range with an end missing (node[1-], node[-3], rack[a-]) makes the name invalid: it
-		  is kept whole and unexpanded, so mssh reports it instead of guessing the other end.
+		- A range with an end missing (node[1-], node[-3], rack[a-]) makes the name invalid, and so
+		  does one that stands for more than _HOSTS_PER_NAME_LIMIT names: it is kept whole and
+		  unexpanded, so mssh reports it.
 	'''
-	if _has_open_range(text):
-		return set(__validate_expand_hostname(text)) if validate else {text}
-	expandinghosts = [text]
-	expandedhosts = set()
-	# all valid alphanumeric characters
-	alphanumeric = string.digits + string.ascii_letters
-	while len(expandinghosts) > 0:
-		hostname = expandinghosts.pop()
-		match = re.search(r'\[(.*?)]', hostname)
-		if not match:
-			expandedhosts.update(__validate_expand_hostname(hostname) if validate else [hostname])
-			continue
-		group = match.group(1)
-		parts = group.split(',')
-		for part in parts:
-			part = part.strip()
-			if '-' in part:
-				range_start, _, range_end = part.partition('-')
-				range_start = range_start.strip()
-				range_end = range_end.strip()
-				if not range_start or not range_end:
-					# an open range only an earlier expansion made (a[x,[]1-]): _has_open_range saw none
-					expandedhosts.update(__validate_expand_hostname(hostname) if validate else [hostname])
-					continue
-				if range_start.isdigit() and range_end.isdigit():
-					padding_length = min(len(range_start), len(range_end))
-					format_str = "{:0" + str(padding_length) + "d}"
-					for i in range(int(range_start), int(range_end) + 1):
-						formatted_i = format_str.format(i)
-						expandinghosts.append(hostname.replace(match.group(0), formatted_i, 1))
-				elif all(c in string.hexdigits for c in range_start + range_end):
-					for i in range(int(range_start, 16), int(range_end, 16) + 1):
-						expandinghosts.append(hostname.replace(match.group(0), format(i, 'x'), 1))
-				else:
-					try:
-						start_index = alphanumeric.index(range_start)
-						end_index = alphanumeric.index(range_end)
-						for i in range(start_index, end_index + 1):
-							expandinghosts.append(hostname.replace(match.group(0), alphanumeric[i], 1))
-					except ValueError:
-						expandedhosts.update(__validate_expand_hostname(hostname) if validate else [hostname])
-			else:
-				expandinghosts.append(hostname.replace(match.group(0), part, 1))
-	return expandedhosts
+	names = {text} if '[' not in text or _has_open_range(text) or _too_many_hosts(text) else _range_names(text, _HOSTS_PER_NAME_LIMIT)
+	return set(itertools.chain.from_iterable(__validate_expand_hostname(name) for name in names)) if validate else names
 
 # four dot separated octet fields, each a number, a wildcard (x * ?) or a range of them, optionally in []
 _IPV4_RANGE_RE = re.compile(r'^((((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?)|(\[((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?\]))(\.((((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?)(-((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?))?)|(\[((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?)(-((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?))?\]))){2}\.((((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?)|(\[((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?\]))$')
@@ -2522,7 +2548,7 @@ def __expand_hostnames(hosts) -> dict:
 			names_to_resolve.extend(__expand_hostname(host, validate=False))
 	_prefetch_ips(names_to_resolve)
 	for host in hosts:
-		host = host.strip()
+		host = given = host.strip()
 		if not host:
 			continue
 		# we seperate the username from the hostname
@@ -2534,7 +2560,7 @@ def __expand_hostnames(hosts) -> dict:
 		# first we check if the hostname is an range of IP addresses
 		# If so, we expand the IP address range
 		iplist = []
-		if _IPV4_RANGE_RE.match(host):
+		if _is_ipv4_range(host):
 			hostSetToAdd = sorted(__expandIPv4Address(frozenset([host])),key=ipaddress.IPv4Address)
 			iplist = hostSetToAdd
 		else:
@@ -2544,6 +2570,9 @@ def __expand_hostnames(hosts) -> dict:
 			for host in hostSetToAdd:
 				iplist.append(getIP(host,local=False))
 		if username:
+			if _range_count(username) * len(hostSetToAdd) > _HOSTS_PER_NAME_LIMIT:
+				_validate_host(given, too_many=True)
+				continue
 			# we expand the username
 			username = sorted(__expand_hostname(username,validate=False))
 			# we combine the username and hostname: the typed user replaces the one an alias member
@@ -2607,6 +2636,13 @@ def expand_hostnames_local(hosts):
 					unresolved.add(full)
 	return sorted(expanded, key=_natural_sort_key), sorted(unresolved, key=_natural_sort_key)
 
+def _expands_to(texts, names):
+	'''Whether the ranges in texts stand for exactly names (a set). Written out up to as many as names holds.'''
+	back = set()
+	for text in texts:
+		back.update(_range_names(text, len(names)) or ())
+	return back == names
+
 def compact_hostnames_local(names):
 	'''
 	Compact host names into range strings without DNS.
@@ -2625,10 +2661,7 @@ def compact_hostnames_local(names):
 	if not host_set:
 		return []
 	compacted = __compact_hostnames(host_set)
-	back = set()
-	for text in compacted:
-		back.update(__expand_hostname(text, validate=False))
-	if back != host_set:
+	if not _expands_to(compacted, host_set):
 		return sorted(host_set, key=_natural_sort_key)
 	return sorted(compacted, key=_natural_sort_key)
 
@@ -2671,7 +2704,7 @@ def _refresh_expansion_caches():
 	if state != __expansion_env_state or env_changed:
 		__expansion_env_state = state
 		_consulted_env.clear()
-		for cached_function in (readEnvFromFile, __validate_expand_hostname, __expand_hostname, __expand_hostnames):
+		for cached_function in (readEnvFromFile, __validate_expand_hostname, _range_names, __expand_hostname, __expand_hostnames):
 			cached_function.cache_clear()
 
 
@@ -7353,7 +7386,7 @@ def _names_a_host(token):
 	the hosts cached, so a large range costs next to nothing.
 	'''
 	name = token.rsplit('@', 1)[-1].strip()
-	if _IPV4_RANGE_RE.match(name):
+	if _is_ipv4_range(name):
 		return bool(__expandIPv4Address(frozenset([name])))
 	for member in __expand_hostname(name, validate=False):
 		member = member.strip().strip('$')
