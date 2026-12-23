@@ -1315,17 +1315,16 @@ def test_blesh_question_holds_the_newest_line_of_the_shell_s_history(tmp_path):
 
 
 @pytest.mark.parametrize('answer, status, result', [
-	# the engine's G line with no text (a line of the shell's history would draw a password): ble.sh's sources end here (6.70)
-	('MSSHC1\nG hold\t\nE', 0, 'status=0'),
 	('MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE', 0, 'enter=u[01-16] "nvidia-smi"\nstatus=0'),
-	# no G line: ble.sh's next source (its own history) may draw the line
+	# no G line, or one with no text, which is for glue files from before 6.80: ble.sh's next source
 	('MSSHC1\nE', 0, 'status=1'),
+	('MSSHC1\nG hold\t\nE', 0, 'status=1'),
 	# no whole answer, none in time, typing
 	('MSSHC1\nG hold\t', 1, 'status=1'),
 	('', 142, 'status=1'),
 	('', 148, 'status=148'),
 ])
-def test_blesh_glue_ends_ble_sh_s_sources_on_a_grey_answer_with_no_text(answer, status, result):
+def test_blesh_glue_draws_the_engine_s_text_and_leaves_the_line_to_the_next_source_else(answer, status, result):
 	# no ble.sh: _mssh_complete_ble_ghost, cut out of the glue, with the query and ble.sh's enter stubbed
 	script = glue_function('bash', '_mssh_complete_ble_ghost', '\t\t') + """
 _ble_edit_str='mssh -p h' _ble_edit_ind=9
@@ -1338,65 +1337,6 @@ echo "status=$?"
 	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
 		env=dict(os.environ, ANSWER=answer, STATUS=str(status)))
 	assert (done.stdout.decode(), done.stderr) == (result + '\n', b'')
-
-
-# ble.sh's enter, about to draw a line for a typed text, with the glue's advice around it (since 6.77): (the typed text, the type
-# ble.sh's source gives, the whole line, the engine's answer, the query's status; what the glue asked about, and what ble.sh then did:
-# drew the rest of the line, or ended its sources with nothing drawn, exit 0, or for typing, 148)
-BLE_ABOUT = [
-	# the engine holds the line back: nothing drawn
-	('m', 'h', 'mssh -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 0, 'mssh -p hunter2 web1 uptime', ['exit=0']),
-	('sudo m', 'h', 'sudo mssh -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 0, 'sudo mssh -p hunter2 web1 uptime', ['exit=0']),
-	# an answer with no line between: drawn
-	('m', 'h', 'mssh web1 uptime', 'MSSHC1\nE\n', 0, 'mssh web1 uptime', ['drawn=ssh web1 uptime', 'exit=0']),
-	# no answer within the limit (142), or a query that failed: nothing drawn, a line that gives a password included
-	('m', 'h', 'mssh web1 uptime', '', 142, 'mssh web1 uptime', ['exit=0']),
-	('m', 'h', 'mssh web1 uptime', '', 1, 'mssh web1 uptime', ['exit=0']),
-	('m', 'h', 'mssh -p hunter2 web1 uptime', '', 142, 'mssh -p hunter2 web1 uptime', ['exit=0']),
-	('m', 'h', 'mssh -p hunter2 web1 uptime', '', 255, 'mssh -p hunter2 web1 uptime', ['exit=0']),
-	# typing cut it short
-	('m', 'h', 'mssh web1 uptime', '', 148, 'mssh web1 uptime', ['exit=148']),
-	# a name written with quotes or a backslash, which the engine reads as mssh (_names_mssh): asked, and held or drawn as any line
-	('m', 'h', "m'ssh' -p hunter2 web1 uptime", 'MSSHC1\nG hold\t\nE\n', 0, "m'ssh' -p hunter2 web1 uptime", ['exit=0']),
-	('m', 'h', 'm\\ssh -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 0, 'm\\ssh -p hunter2 web1 uptime', ['exit=0']),
-	('m', 'h', 'm"ssh" -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 0, 'm"ssh" -p hunter2 web1 uptime', ['exit=0']),
-	('sudo m', 'h', "sudo m'ssh' -p hunter2 web1 uptime", 'MSSHC1\nG hold\t\nE\n', 0, "sudo m'ssh' -p hunter2 web1 uptime", ['exit=0']),
-	('m', 'h', "m'ssh' web1 uptime", 'MSSHC1\nE\n', 0, "m'ssh' web1 uptime", ["drawn='ssh' web1 uptime", 'exit=0']),
-	# the engine's own text, for a typed name it reads as mssh and this glue does not (\mssh): it did not judge the line asked about,
-	# so it is not drawn (as a hold is not). Only an answer with no G line draws the line
-	('\\mssh ', 'h', '\\mssh -p hunter2 web1 uptime', 'MSSHC1\nG line\tgpu[01-16] "nvidia-smi"\nE\n', 0, '\\mssh -p hunter2 web1 uptime', ['exit=0']),
-	('\\mssh ', 'h', '\\mssh web1 uptime', 'MSSHC1\nG word\tgpu017\nE\n', 0, '\\mssh web1 uptime', ['exit=0']),
-	# not asked: a line that names no mssh, a completion (no line of the history), an mssh line (the mssh source asks for those)
-	('ma', 'h', 'make test', '', 0, None, ['drawn=ke test', 'exit=0']),
-	('m', 'c', 'mssh', '', 0, None, ['drawn=ssh', 'exit=0']),
-	('mssh ', 'h', 'mssh web1 uptime', '', 0, None, ['drawn=web1 uptime', 'exit=0']),
-]
-
-
-@pytest.mark.parametrize('typed, kind, line, answer, status, asked, result', BLE_ABOUT, ids=['{} {!r} {!r} {}'.format(kind, typed, line, status) for typed, kind, line, _, status, _, _ in BLE_ABOUT])
-def test_blesh_glue_asks_about_a_line_naming_mssh_before_ble_sh_draws_it(tmp_path, typed, kind, line, answer, status, asked, result):
-	# no ble.sh: the advice around enter, cut out of the glue, with the query and enter's own run stubbed (the query keeps the request it
-	# would send in tmp_path/asked, answers ANSWER and says STATUS)
-	script = '\n'.join(glue_function('bash', name, indent) for name, indent in [('_mssh_complete_is_mssh', ''), ('_mssh_complete_request', ''),
-		('_mssh_complete_ble_enter', '\t\t'), ('_mssh_complete_ble_held', '\t\t')]) + r"""
-_mssh_complete_guard() { "$@"; }
-_mssh_complete_read_locale() { _mssh_complete_locale=; }
-_mssh_complete_ble_query() { _mssh_complete_request "$@" > "$RUN/asked"; _mssh_complete_answer=${ANSWER%$'\n'}; return $STATUS; }
-function ble/function#advice/do { echo "drawn=${ADVICE_WORDS[3]}"; ADVICE_EXIT=0; }
-_ble_edit_str=$TYPED ADVICE_EXIT=127
-ADVICE_WORDS=(ble/complete/auto-complete/enter "$KIND" 0 "${LINE:${#TYPED}}" '' "$LINE")
-_mssh_complete_ble_enter
-echo "exit=$ADVICE_EXIT"
-"""
-	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-		env=dict(os.environ, RUN=str(tmp_path), TYPED=typed, KIND=kind, LINE=line, ANSWER=answer, STATUS=str(status)))
-	assert done.stdout.decode().split('\n')[:-1] == result and done.stderr == b'', (done.stdout, done.stderr)
-	if asked is None:
-		assert not (tmp_path / 'asked').exists()
-	else:
-		# a grey-text request for the typed text, with that one line as its history
-		fields = (tmp_path / 'asked').read_bytes().decode().split('\0')
-		assert (fields[0], fields[3].split()[:3], fields[4], fields[5], fields[7:]) == ('MSSHC1', ['ghost=1', 'ble=1', 'nul=0'], typed, '', [asked + '\n'])
 
 
 @pytest.mark.parametrize('advice', [True, False], ids=['ble/function#advice', 'none'])
@@ -1415,50 +1355,30 @@ echo "sources=${_ble_complete_auto_source[*]}"
 
 @pytest.mark.parametrize('listed, sources', [
 	('(history syntax)', 'mssh history syntax'),
-	# the operator listed it: moved to the front all the same (a source listed before it draws its line before it is asked)
-	('(history mssh syntax)', 'mssh history syntax'),
-	('(history syntax mssh)', 'mssh history syntax'),
+	# the operator's own list names it: kept as it is (6.77 to 6.79 moved mssh to the front)
+	('(history mssh syntax)', 'history mssh syntax'),
+	('(history syntax mssh)', 'history syntax mssh'),
 	('(mssh history)', 'mssh history'),
 	('(mssh)', 'mssh'),
-	('(mssh history mssh)', 'mssh history'),
 	# only a source named mssh is mssh's
 	('(xmssh mssh_old)', 'mssh xmssh mssh_old'),
 	('()', 'mssh'),
 ])
 @pytest.mark.parametrize('ifs', [' ', ':'], ids=['ifs-space', 'ifs-colon'])
-def test_blesh_glue_puts_its_source_first_however_the_operator_listed_it_and_lists_it_once(listed, sources, ifs):
-	# (whatever IFS the shell has: the list is read and written word by word)
-	script = glue_function('bash', '_mssh_complete_ble_source', '\t') + '\nfunction ble/complete/auto-complete/enter { :; }\n' + '''
+def test_blesh_glue_puts_its_source_first_where_the_operator_s_list_does_not_name_it_and_lists_it_once(listed, sources, ifs):
+	# (whatever IFS the shell has: the function that sets it up runs in the glue's guard, as here)
+	script = '\n'.join(glue_function('bash', name, indent) for name, indent in [('_mssh_complete_guard', ''), ('_mssh_complete_ble_source', '\t')]) + '''
+function ble/complete/auto-complete/enter { :; }
+_mssh_complete_default_ifs=$' \\t\\n' _mssh_complete_posix_off=
 set -u
 IFS=''' + shlex.quote(ifs) + '''
 _ble_complete_auto_source=''' + listed + '''
-_mssh_complete_ble_source
-_mssh_complete_ble_source
+_mssh_complete_guard _mssh_complete_ble_source
+_mssh_complete_guard _mssh_complete_ble_source
 (IFS=' '; echo "sources=${_ble_complete_auto_source[*]}")
 '''
 	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
 	assert done.stdout.decode().split('\n')[:-1] == ['sources=' + sources] and done.stderr == b'', (done.stdout, done.stderr)
-
-
-@pytest.mark.parametrize('shell', ['bash', 'zsh'])
-def test_the_request_holds_the_one_line_asked_about_in_place_of_the_history_tail(tmp_path, shell):
-	# 6.77: given a fourth argument, the line the shell is about to draw, the request carries it alone; without one, fc's tail. (The
-	# zsh glue is sourced whole: it is written to be read inside single quotes)
-	if shell == 'bash':
-		script = glue_function('bash', '_mssh_complete_request')
-	else:
-		glue = tmp_path / 'glue.zsh'
-		glue.write_text(mc.render_glue('zsh', ENGINE))
-		script = 'source ' + shlex.quote(str(glue))
-	script += r'''
-_mssh_complete_read_locale() { _mssh_complete_locale=; }
-fc() { echo TAIL; }
-_mssh_complete_request 'ghost=1' m '' 'mssh -p hunter2 web1 uptime' | tr '\0' '|'
-_mssh_complete_request 'ghost=1' 'mssh ' '' | tr '\0' '|'
-'''
-	done = subprocess.run([require_shell(shell), '-f' if shell == 'zsh' else '--norc', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-	rows = done.stdout.decode().split('\n')
-	assert ([row.split('|', 4)[4] for row in rows[:-1]], done.stderr) == (['m|||mssh -p hunter2 web1 uptime', 'mssh |||TAIL'], b''), (done.stdout, done.stderr)
 
 
 # an mssh line of the shell's own history that gives a password, and one that does not (6.70)
@@ -1496,8 +1416,8 @@ def test_blesh_still_draws_an_ordinary_shell_history_line(home):
 
 @pytest.mark.parametrize('typed', ['mssh -p h', 'mssh '])
 def test_blesh_draws_no_password_line_just_run_in_this_shell(tmp_path, typed):
-	# the question's fc, in a subshell, left out the newest line of the shell's history: the engine held nothing back, and ble.sh's own
-	# history source drew the password. (No mssh history, so the engine has nothing of its own to suggest for 'mssh ')
+	# the newest line of ble.sh's own history, which no file holds yet. (No mssh history, so the engine has nothing of its own to
+	# suggest for 'mssh ')
 	env, home = make_home(tmp_path)
 	build_index(env)
 	(home / '.bash_history').write_text(SHELL_HISTORY)
@@ -1743,8 +1663,7 @@ def test_zsh_suggests_and_right_arrow_accepts(home, zas, after):
 
 @pytest.mark.parametrize('typed', ['mssh -u admin ', 'mssh -p h', "mssh --config_file='--pa", "mssh '-u r", "mssh ' -p", "mssh '--user r"])
 def test_zsh_autosuggestions_draws_no_shell_history_line_that_gives_a_password(home, typed):
-	# the engine answers with no text, which zsh-autosuggestions takes for mssh's suggestion: its history strategy is not asked
-	# (6.69 answered nothing, and that strategy drew '-p hunter2 web2 date' after 'mssh -u admin ')
+	# (6.69's history strategy drew '-p hunter2 web2 date' after 'mssh -u admin ')
 	env, home = home
 	session = zsh_with(env, home, zas=True, shell_history=PASSWORD_SHELL_HISTORY + "mssh --config_file='--pass hunter2' web1 uptime\n")
 	try:
@@ -1756,7 +1675,7 @@ def test_zsh_autosuggestions_draws_no_shell_history_line_that_gives_a_password(h
 
 
 # mssh lines of the shell's history whose password stands after a command substitution, a backtick expression, a redirection, or inside
-# a substitution: each mssh of a line is judged on its own words (mssh_runs), the outer one's words after the close included
+# a substitution
 NESTED_SHELL_HISTORY = ('mssh $(cat hosts) -p hunter2 web20 uptime\nmssh -u $(whoami) -p hunter2 web21 uptime\nmssh `cat hosts` -p hunter2 web22 uptime\n'
 	'mssh web23 uptime 2>&1 -p hunter2\nmssh &>/dev/null -p hunter2 web24 uptime\nmssh web25 -- ls $(mssh -p hunter2 web26 uptime)\n')
 
@@ -1764,8 +1683,6 @@ NESTED_SHELL_HISTORY = ('mssh $(cat hosts) -p hunter2 web20 uptime\nmssh -u $(wh
 @pytest.mark.parametrize('typed', ['mssh $(cat hosts) ', 'mssh -u $(whoami) ', 'mssh `cat hosts` ', 'mssh web23 uptime 2', 'mssh &>/dev/null ',
 	'mssh web25 -- ls $(mssh '])
 def test_zsh_autosuggestions_draws_no_password_after_a_substitution_or_a_redirection(home, typed):
-	# the words after a command substitution or a "2>&1" are still the outer mssh's, so the line is held back: a splitter that cut a
-	# word at the "(", ")", backtick or "&" left them to no mssh, and zsh-autosuggestions drew the line, the password with it
 	env, home = home
 	session = zsh_with(env, home, zas=True, shell_history=SHELL_HISTORY + NESTED_SHELL_HISTORY)
 	try:
@@ -1782,133 +1699,6 @@ def test_zsh_autosuggestions_still_draws_an_ordinary_shell_history_line(home):
 	try:
 		session.send("mssh -q web9 'sys")
 		session.read_until(b'slurmd')
-		assert printed(session, RIGHT) == "mssh -q web9 'systemctl status slurmd'"
-	finally:
-		session.close()
-
-
-GREY_MODES = ['zsh-autosuggestions', 'zsh-autosuggestions-synchronous', 'ble.sh']
-
-
-def grey_session(env, home, mode, lines, command=ENGINE, operator='', real_limits=False):
-	'''
-	zsh with zsh-autosuggestions (its default asynchronous mode, or its synchronous one), or bash with ble.sh, the lines in its history;
-	operator: the operator's own settings, which run before the glue loads (in ble.sh, once its completion module has loaded).
-	'''
-	history = SHELL_HISTORY + ''.join(line + '\n' for line in lines)
-	if mode == 'ble.sh':
-		(home / '.bash_history').write_text(history)
-		return blesh_session(home, dict(env, HISTFILE=str(home / '.bash_history')), glue_file(home, 'bash', command=command),
-			pre="blehook/eval-after-load complete '{}'".format(operator) if operator else '')
-	return zsh_with(env, home, zas=True, shell_history=history, command=command, rc_before=operator, real_limits=real_limits,
-		extra='unset ZSH_AUTOSUGGEST_USE_ASYNC\n' if mode.endswith('synchronous') else '')
-
-
-def counting_engine(home):
-	'''The engine, adding a line to home/asked for each grey-text query it answers.'''
-	path = home / 'counting-engine'
-	path.write_text('#!/bin/sh\nif [ "$1" = query ]; then\n\tcat > "$0.$$"\n\tgrep -aq ghost=1 "$0.$$" && echo q >> {}\n\texec {engine} "$@" < "$0.$$"\nfi\n'
-		'exec {engine} "$@"\n'.format(shlex.quote(str(home / 'asked')), engine=' '.join(shlex.quote(part) for part in ENGINE)))
-	path.chmod(0o755)
-	return [str(path)]
-
-
-def type_keys(session, typed):
-	'''Type the text key by key, each key once the shell is done with the one before.'''
-	for key in typed:
-		session.send(key)
-		session.settle_down(repr(key))
-
-
-# 6.77: for a typed text that is no mssh line (an mssh name or its first letters with no space after it, `sudo m`, `>&-m`, blanks), the
-# glue asks about the line zsh-autosuggestions or ble.sh is about to draw, where it names mssh, and one the engine holds back is not
-# drawn. Typed key by key: zsh-autosuggestions asks no strategy again while the typed text follows its suggestion, so in 6.76 the line it
-# drew at `m` stayed drawn after the space too: the rows `mssh ` and `mssh -p h`, which the glue reads as mssh lines (a name and a
-# space: the mssh source's own question, since 6.71), pin that nothing is left drawn for them. (the shell's history, oldest first; the
-# text typed; the line Right then gives, the text as typed where nothing is drawn; the grey-text queries asked, where counted)
-BEFORE_THE_SPACE = [
-	(['make test', PASSWORD_LINE], 'm', 'm', None),
-	(['make test', PASSWORD_LINE], 'mssh', 'mssh', None),
-	(['make test', PASSWORD_LINE], 'mssh ', 'mssh ', None),
-	(['make test', PASSWORD_LINE], 'mssh -p h', 'mssh -p h', None),
-	(['make test', PASSWORD_LINE], 'ma', 'make test', None),
-	# a line that names no mssh is drawn with no question
-	([PASSWORD_LINE, 'make test'], 'm', 'make test', 0),
-	([PASSWORD_LINE, 'mssh web1 uptime'], 'm', 'mssh web1 uptime', None),
-	(['sudo ' + PASSWORD_LINE], 'sudo m', 'sudo m', None),
-	(['>&-' + PASSWORD_LINE], '>&-m', '>&-m', None),
-	(['  ' + PASSWORD_LINE], '  m', '  m', None),
-	(['cd /tmp && ' + PASSWORD_LINE], 'cd', 'cd', None),
-	(['ls /usr/bin/mssh'], 'l', 'ls /usr/bin/mssh', 1),
-]
-
-
-@pytest.mark.parametrize('mode, lines, typed, line, asked', [(mode,) + row for row in BEFORE_THE_SPACE for mode in GREY_MODES],
-	ids=['{} {!r} {!r}'.format(mode, lines[-1], typed) for lines, typed, _, _ in BEFORE_THE_SPACE for mode in GREY_MODES])
-def test_the_shell_draws_no_line_naming_mssh_that_the_engine_holds_back_typed_before_and_after_the_space(home, lines, typed, line, asked, mode):
-	env, home = home
-	session = grey_session(env, home, mode, lines, command=counting_engine(home))
-	try:
-		type_keys(session, typed)
-		assert printed(session, RIGHT) == line
-		if asked is not None:
-			assert (len((home / 'asked').read_text().split()) if (home / 'asked').exists() else 0) == asked
-	finally:
-		session.close()
-
-
-# where the operator's own list has mssh after another source or strategy (history): the glue puts it first all the same (6.77; it was left
-# where the operator listed it, and history's line was drawn before mssh was asked: at `mssh `, a line that gives a password)
-LISTED_LAST = {'zsh-autosuggestions': 'ZSH_AUTOSUGGEST_STRATEGY=(history mssh)', 'ble.sh': '_ble_complete_auto_source=(history syntax mssh)'}
-
-
-@pytest.mark.parametrize('mode', list(LISTED_LAST))
-@pytest.mark.parametrize('lines, typed, line', [
-	(['make test', PASSWORD_LINE], 'm', 'm'),
-	(['make test', PASSWORD_LINE], 'mssh ', 'mssh '),
-	(['make test', PASSWORD_LINE], 'mssh -p h', 'mssh -p h'),
-	# an ordinary line is drawn, an mssh one too
-	(['make test', PASSWORD_LINE], 'ma', 'make test'),
-	([PASSWORD_LINE, 'mssh web1 uptime'], 'm', 'mssh web1 uptime'),
-])
-def test_the_shell_draws_no_password_line_where_the_operator_listed_mssh_after_another_source(home, mode, lines, typed, line):
-	env, home = home
-	session = grey_session(env, home, mode, lines, operator=LISTED_LAST[mode])
-	try:
-		type_keys(session, typed)
-		assert printed(session, RIGHT) == line
-	finally:
-		session.close()
-
-
-@pytest.mark.parametrize('mode', GREY_MODES)
-@pytest.mark.parametrize('line', ['mssh web1 uptime', PASSWORD_LINE])
-def test_a_line_naming_mssh_is_not_drawn_when_no_answer_about_it_comes_in_time(home, mode, line):
-	# the engine answers two seconds late, past the limit (zsh-autosuggestions' 0.3 s here, its synchronous mode's 80 ms, ble.sh's
-	# 300 ms here): nothing is drawn at `m`, where the answer would let the line be drawn (6.76 drew it without asking), one that gives
-	# a password included
-	env, home = home
-	env = dict(env, MSSH_COMPLETE_TIMEOUT='0.3', MSSH_COMPLETE_GHOST_TIMEOUT='300')
-	session = grey_session(env, home, mode, ['make test', line], command=slow_engine(home, 2, only='query'), real_limits=True)
-	try:
-		type_keys(session, 'm')
-		assert printed(session, RIGHT) == 'm'
-	finally:
-		session.close()
-
-
-@pytest.mark.parametrize('mode', ['zsh-autosuggestions', 'ble.sh'])
-def test_the_shell_still_draws_an_mssh_line_when_no_answer_comes_in_time(home, mode):
-	# as in 6.76 (docs/limitations.md, the entry on the shell's own grey suggestion: when the engine misses its time limit): for a typed
-	# mssh line the shell's own suggestion draws the line. (Not in zsh-autosuggestions' synchronous mode, whose strategy's test above
-	# covers it: there the drawn line was mostly gone by the time Right came, with 6.76's glue too)
-	env, home = home
-	env = dict(env, MSSH_COMPLETE_TIMEOUT='0.3', MSSH_COMPLETE_GHOST_TIMEOUT='300')
-	session = grey_session(env, home, mode, ["mssh -q web9 'systemctl status slurmd'"], command=slow_engine(home, 2, only='query'))
-	try:
-		session.send("mssh -q web9 'sys")
-		# (the warnings' queries, as slow, keep the shell busy: no wait for it to settle)
-		assert 'slurmd' in session.read_until(b'slurmd')
 		assert printed(session, RIGHT) == "mssh -q web9 'systemctl status slurmd'"
 	finally:
 		session.close()
@@ -2456,87 +2246,42 @@ def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, hundredth
 	assert found.group(3) == ''
 
 
-# the zsh glue's strategy for a typed text, run as zsh-autosuggestions' loop runs it (suggestion set and empty first), between a strategy
-# listed before it and one after it that finds $FOUND, with an engine of its own that keeps the request and answers $ANSWER (late: half
-# a second late, past either mode's limit), and TAIL for the shell's history tail. It prints the suggestion, and which of the other
-# strategies ran
-ABOUT_STRATEGY = r'''
+# the zsh glue's strategy for a typed text, with an engine of its own that keeps the request and answers $ANSWER (late: half a second
+# late, past either mode's limit), and TAIL for the shell's history tail
+STRATEGY = r'''
 zmodload zsh/datetime zsh/zselect
 source {glue}
 fc() {{ print -r -- TAIL }}
-_mssh_complete_engine() {{ cat > {run}/asked; [[ $ANSWER == late ]] && {{ zselect -t 50; ANSWER=$'MSSHC1\nE\n' }}; print -rn -- $ANSWER }}
-_zsh_autosuggest_strategy_before() {{ ran+=(before) }}
-_zsh_autosuggest_strategy_after() {{ ran+=(after); [[ -z $FOUND ]] || typeset -g suggestion=$FOUND }}
-ZSH_AUTOSUGGEST_STRATEGY=(before mssh after mssh)
+_mssh_complete_engine() {{ cat > {run}/asked; [[ $ANSWER == late ]] && {{ zselect -t 50; ANSWER=$'MSSHC1\nG word\tlate\nE\n' }}; print -rn -- $ANSWER }}
 {mode}
-typeset -a ran
 typeset -g suggestion
 _zsh_autosuggest_strategy_mssh "$TYPED"
-print -r -- "@@GOT[$suggestion]@@RAN[$ran]@@"
+print -r -- "@@GOT[$suggestion]@@"
 '''
 LONG_LIMIT = 'ZSH_AUTOSUGGEST_USE_ASYNC=1; MSSH_COMPLETE_TIMEOUT=10'
-# (mode, the typed text, what the later strategy finds, the engine's answer; the line asked about, None: not asked; the suggestion,
-# the typed text where nothing is drawn, empty where the loop goes on to the later strategies; the strategies run here). A suggestion
-# set here ends zsh-autosuggestions' loop
-ZSH_ABOUT = [
-	# no mssh line: the strategy after mssh's runs here (not the one before it, which the loop ran, nor mssh's own again)
-	(LONG_LIMIT, 'm', PASSWORD_LINE, 'MSSHC1\nG hold\t\nE\n', PASSWORD_LINE, 'm', 'after'),
-	(LONG_LIMIT, 'sudo m', 'sudo ' + PASSWORD_LINE, 'MSSHC1\nG hold\t\nE\n', 'sudo ' + PASSWORD_LINE, 'sudo m', 'after'),
-	# an answer with no line between: the line is drawn
-	(LONG_LIMIT, 'm', 'mssh web1 uptime', 'MSSHC1\nE\n', 'mssh web1 uptime', 'mssh web1 uptime', 'after'),
-	# ... in the synchronous mode too, with an engine that answers at once (the real engine's own time is the limit's business: the
-	# synchronous mode waits 80 ms, and a late answer is the rows below)
-	(SYNCHRONOUS, 'm', PASSWORD_LINE, 'MSSHC1\nG hold\t\nE\n', PASSWORD_LINE, 'm', 'after'),
-	(SYNCHRONOUS, 'm', 'mssh web1 uptime', 'MSSHC1\nE\n', 'mssh web1 uptime', 'mssh web1 uptime', 'after'),
-	# no answer in time, in either mode, or none at all: nothing drawn, a line that gives a password included
-	(ASYNCHRONOUS, 'm', 'mssh web1 uptime', 'late', 'mssh web1 uptime', 'm', 'after'),
-	(SYNCHRONOUS, 'm', 'mssh web1 uptime', 'late', 'mssh web1 uptime', 'm', 'after'),
-	(LONG_LIMIT, 'm', 'mssh web1 uptime', '', 'mssh web1 uptime', 'm', 'after'),
-	(ASYNCHRONOUS, 'm', PASSWORD_LINE, 'late', PASSWORD_LINE, 'm', 'after'),
-	(SYNCHRONOUS, 'm', PASSWORD_LINE, 'late', PASSWORD_LINE, 'm', 'after'),
-	(LONG_LIMIT, 'm', PASSWORD_LINE, '', PASSWORD_LINE, 'm', 'after'),
-	# a name written with quotes or a backslash, which the engine reads as mssh (_names_mssh): asked, and held or drawn as any line
-	(LONG_LIMIT, 'm', "m'ssh' -p hunter2 web1 uptime", 'MSSHC1\nG hold\t\nE\n', "m'ssh' -p hunter2 web1 uptime", 'm', 'after'),
-	(LONG_LIMIT, 'm', 'm\\ssh -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 'm\\ssh -p hunter2 web1 uptime', 'm', 'after'),
-	(LONG_LIMIT, 'm', 'm"ssh" -p hunter2 web1 uptime', 'MSSHC1\nG hold\t\nE\n', 'm"ssh" -p hunter2 web1 uptime', 'm', 'after'),
-	(LONG_LIMIT, 'sudo m', "sudo m'ssh' -p hunter2 web1 uptime", 'MSSHC1\nG hold\t\nE\n', "sudo m'ssh' -p hunter2 web1 uptime", 'sudo m', 'after'),
-	(LONG_LIMIT, 'm', "m'ssh' web1 uptime", 'MSSHC1\nE\n', "m'ssh' web1 uptime", "m'ssh' web1 uptime", 'after'),
-	# the engine's own text, for a typed name it reads as mssh and this glue does not (\mssh): it did not judge the line asked about, so
-	# it is not drawn (as a hold is not), and neither is the engine's text. Only an answer with no G line draws the line
-	(LONG_LIMIT, '\\mssh ', '\\mssh -p hunter2 web1 uptime', 'MSSHC1\nG line\tgpu[01-16] "nvidia-smi"\nE\n', '\\mssh -p hunter2 web1 uptime', '\\mssh ', 'after'),
-	(LONG_LIMIT, '\\mssh ', '\\mssh web1 uptime', 'MSSHC1\nG word\tgpu017\nE\n', '\\mssh web1 uptime', '\\mssh ', 'after'),
-	# not asked: a line that names no mssh, none found, or one that does not start with the typed text (the loop's own rule)
-	(LONG_LIMIT, 'ma', 'make test', '', None, 'make test', 'after'),
-	(LONG_LIMIT, 'm', '', '', None, 'm', 'after'),
-	(LONG_LIMIT, 'm', 'ls /usr/bin/mssh', '', None, 'm', 'after'),
-	# an mssh line, as in 6.76: the engine's answer, with the history tail; with no answer in time the later strategies are left to
-	# zsh-autosuggestions' loop
-	(LONG_LIMIT, 'mssh -q web9 ', '', 'MSSHC1\nG hold\t\nE\n', 'TAIL', 'mssh -q web9 ', ''),
-	(LONG_LIMIT, 'mssh -q web9 ', '', 'MSSHC1\nE\n', 'TAIL', '', ''),
-	(SYNCHRONOUS, 'mssh -q web9 ', '', 'MSSHC1\nG hold\t\nE\n', 'TAIL', 'mssh -q web9 ', ''),
-	(SYNCHRONOUS, 'mssh -q web9 ', '', 'MSSHC1\nE\n', 'TAIL', '', ''),
-	(ASYNCHRONOUS, 'mssh -q web9 ', '', 'late', 'TAIL', '', ''),
-	(SYNCHRONOUS, 'mssh -q web9 ', '', 'late', 'TAIL', '', ''),
-]
 
 
-@pytest.mark.parametrize('mode, typed, found, answer, asked, got, ran', ZSH_ABOUT,
-	ids=['{} {!r} {!r} {!r}'.format(mode.split(';')[-1].strip(), typed, found, answer) for mode, typed, found, answer, _, _, _ in ZSH_ABOUT])
-def test_zsh_strategy_asks_about_a_line_naming_mssh_before_zsh_autosuggestions_draws_it(tmp_path, mode, typed, found, answer, asked, got, ran):
-	# no zsh-autosuggestions: the glue's strategy with stand-ins for the plugin's loop, its other strategies and the engine (6.77)
-	zsh = require_shell('zsh')
+# (mode, the typed text, the engine's answer; whether it was asked; the suggestion, empty where the plugin asks its next strategy)
+@pytest.mark.parametrize('mode, typed, answer, asked, got', [
+	(LONG_LIMIT, 'mssh gp', 'MSSHC1\nG line\tu[01-16] nvidia-smi\nE\n', True, 'mssh gpu[01-16] nvidia-smi'), (SYNCHRONOUS, 'mssh gp', 'MSSHC1\nG word\tu017\nE\n', True, 'mssh gpu017'),
+	# no text: an answer with no G line, one for glue files from before 6.80, none in time, none at all
+	(LONG_LIMIT, 'mssh gp', 'MSSHC1\nE\n', True, ''), (LONG_LIMIT, 'mssh gp', 'MSSHC1\nG hold\t\nE\n', True, ''), (ASYNCHRONOUS, 'mssh gp', 'late', True, ''),
+	(SYNCHRONOUS, 'mssh gp', 'late', True, ''), (LONG_LIMIT, 'mssh gp', '', True, ''),
+	# no mssh line: no question
+	(LONG_LIMIT, 'm', 'MSSHC1\nG word\tssh\nE\n', False, ''), (LONG_LIMIT, 'sudo mssh gp', 'MSSHC1\nG word\tu017\nE\n', False, ''),
+], ids=['text', 'text-synchronous', 'no-line', 'no-text', 'late', 'late-synchronous', 'no-answer', 'm', 'sudo'])
+def test_zsh_strategy_gives_the_engine_s_text_for_an_mssh_line(tmp_path, mode, typed, answer, asked, got):
+	# no zsh-autosuggestions: the glue's strategy alone
 	glue = tmp_path / 'glue.zsh'
 	glue.write_text(glue_text('zsh', real_limits=answer == 'late'))
-	script = ABOUT_STRATEGY.format(glue=shlex.quote(str(glue)), run=shlex.quote(str(tmp_path)), mode=mode)
-	result = subprocess.run([zsh, '-f', '-c', script], env=dict(os.environ, HOME=str(tmp_path), TYPED=typed, FOUND=found, ANSWER=answer),
+	script = STRATEGY.format(glue=shlex.quote(str(glue)), run=shlex.quote(str(tmp_path)), mode=mode)
+	result = subprocess.run([require_shell('zsh'), '-f', '-c', script], env=dict(os.environ, HOME=str(tmp_path), TYPED=typed, ANSWER=answer),
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-	shown = re.search(r'@@GOT\[(.*)\]@@RAN\[(.*)\]@@', result.stdout.decode())
-	assert shown and shown.groups() == (got, ran) and result.stderr == b'', (result.stdout, result.stderr)
-	if asked is None:
-		assert not (tmp_path / 'asked').exists()
-	else:
+	assert (result.stdout.decode(), result.stderr) == ('@@GOT[' + got + ']@@\n', b'')
+	assert (tmp_path / 'asked').exists() == asked
+	if asked:
 		fields = (tmp_path / 'asked').read_bytes().decode().split('\0')
-		assert (fields[3].split()[:3], fields[4], fields[7:]) == (['ghost=1', 'zas=1', 'nul=0'], typed, [asked + '\n'])
+		assert (fields[3].split()[:3], fields[4], fields[7:]) == (['ghost=1', 'zas=1', 'nul=0'], typed, ['TAIL\n'])
 
 
 def test_zsh_ctrl_c_drops_a_line_while_its_grey_text_is_asked_for(home):

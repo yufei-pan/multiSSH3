@@ -6252,11 +6252,10 @@ def test_zsh_glue_splits_the_autosuggestion_strategies_whatever_ifs_the_shell_ha
 
 @pytest.mark.parametrize('strategy, strategies', [
 	('(mssh)', 'mssh'), ('mssh', 'mssh'),
-	# listed later: moved to the front (6.77; a strategy before it draws its line before mssh is asked: history's, a password line)
-	('(history mssh)', 'mssh|history'), ('"history mssh"', 'mssh|history'), ('(history mssh completion)', 'mssh|history|completion'),
-	('(mssh history mssh)', 'mssh|history'),
+	# listed later: the operator's own list, kept as it is (6.77 to 6.79 moved mssh to the front)
+	('(history mssh)', 'history|mssh'), ('"history mssh"', 'history mssh'), ('(history mssh completion)', 'history|mssh|completion'),
 	('(xmssh)', 'mssh|xmssh'), ('mssh_old', 'mssh|mssh_old'), ('"history mssh_old"', 'mssh|history|mssh_old')])
-def test_zsh_glue_puts_mssh_first_among_the_autosuggestion_strategies_finding_it_as_a_whole_word_and_lists_it_once(tmp_path, strategy, strategies):
+def test_zsh_glue_puts_mssh_first_among_the_autosuggestion_strategies_unless_the_list_names_it_as_a_whole_word_and_lists_it_once(tmp_path, strategy, strategies):
 	# the words of the list are matched whole (an earlier test of the list took a list of one word for a scalar and looked for mssh
 	# inside it: zsh 5.9 found it in xmssh and mssh_old, so mssh was never asked, and zsh 5.5 not in mssh, so it was asked twice).
 	# Run twice: listed once
