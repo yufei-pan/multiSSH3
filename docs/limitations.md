@@ -413,9 +413,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - Inside the value of `-ea` or `-ia` (`-ia '-P SECRET'`; give an IPMI password with `-ip`):
     [its entry](#a-password-inside-the-value-of--ea-or--ia-is-shown-and-recorded).
   - In an old history line: [its entry](#an-old-history-line-with-a-one-dash-password-written-with-no-space-is-offered-back).
-  - Drawn by the shell's own grey suggestion from its history: in fish, in the older ble.sh, zsh and glue cases its entry names, and
-    otherwise where the line holds no word written like a password option (another program's password, a misspelled option, the option
-    in a variable, an odd spelling): [its entry](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
+  - Drawn by the shell's own grey suggestion from its history: in fish, in the set-ups its entry names (an old ble.sh or glue file, a
+    plugin loaded late, `ble-reload`), and otherwise where the line holds no word written like a password option (another program's
+    password, a misspelled option, the option in a variable, an odd spelling): [its entry](#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history).
   - Taken for a host's name or a remote command's word where an mssh runs behind another program or a variable (`$MSSH -p hunter2 web1
     uptime`; `eval mssh -X 'x -p' hunter2 web1 uptime`, whose password the background prober can look up as a host once typed):
     [its entry](#an-mssh-the-shell-runs-through-another-program-a-variable-or-a-substitutions-output-is-not-read).
@@ -444,8 +444,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   line differs from the configured IPMI password, built in `admin`: with `-ip admin` and the default, `-ia` is listed, and `-ea`
   always is). A password inside the value that `-ea` or `-ia` hands to ssh or ipmitool
   is passed on, shown and kept as typed: the `>` echo shows it, `~/.mssh_history` keeps it, and the completion offers it back
-  (`mssh -ia <TAB>`; from the shell's history too, where the line is plain and holds no word written like a password option, as
-  ipmitool's `-P` does not). On bash, Ctrl-R's picker and the line editor list it too, as soon as the
+  (`mssh -ia <TAB>`; from the shell's history too, where the line is plain and holds no word written like a password option:
+  ipmitool's `-P` is none). On bash, Ctrl-R's picker and the line editor list it too, as soon as the
   line has run (before 6.78 one command later for a line mssh did not record, as with `--no_history`). For example
   `-ia '-I lanplus -P SECRET'` (ipmitool's own password
   option), or mssh's own spelling in a value written with `=` or quoted together (`-ea=--pass=SECRET`, `-ea '--pass
@@ -605,28 +605,31 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: since 6.80 zsh-autosuggestions, and bash with ble.sh, draw no line of a history, whichever strategy or
   source found it (atuin's too), that names mssh and holds a word written like one of mssh's password options: `-p` or `-ip`, alone,
-  after mssh's one-letter flags (`-qp`) or with a value behind (`-pSECRET`); a long option that starts with `p` or `P` (`--p...`,
-  `--ipmi_p...`, `--ipmi-p...`, `--ipmip...`) or holds `pass` in its name (`--ssh-password`, `--sshpass`); or a `$`, `{` or backtick
-  where those letters would stand (`-$X`, `-{q,p}`). Quotes and backslashes do not count, and `-p -`, which asks for the password,
-  is drawn. The rule reads letters, not the shell's grammar, so:
+  after mssh's one-letter flags (`-qp`) or with a value behind (`-pSECRET`); any option with `pass` in its name (`--ssh-password`,
+  `-PASS`); a long one that starts with `--p`, `--ipmi_p`, `--ipmi-p` or `--ipmip`; or a `$`, `{` or backtick where those letters
+  would stand (`-$X`, `-{q,p}`). Quotes and backslashes do not count, and `-p -`, which asks for the password, is drawn. The rule
+  reads letters, not the shell's grammar, so:
   - harmless lines with such a word are not drawn by the shell either: `mssh web1 -- mkdir -p /srv/x`,
-    `mssh -ea '-p 2222' web1 uptime`, `mssh web1 uptime | ssh -p 2222 other`, `mssh login1 sbatch --partition=gpu job.sh`, or mssh's
-    own `-pre` (`mssh -pre 10.1. web1 uptime`); mssh's own grey text offers what mssh ran, from its own history, from the second
-    run on (a quoted command: the third);
-  - a password given without such a word is still drawn: ipmitool's own `-P` after a bare `-ia` (`mssh -ia -P SECRET web1`, which
-    mssh stops at; also `-ia '-P SECRET'`); a misspelled password option with no `pass` in it (`mssh -l hunter2 web1`, `--secret
-    hunter2`, `--ipmi pass hunter2`), or a password glued to a word that is no option (`mssh -zhunter2 web1`), on lines mssh mostly
-    stops at; the option in a variable (`mssh $OPT hunter2 web1 uptime`) or written oddly (`{,}-p`, `$'\x2dp'`, `-[p]` beside a
-    file `-p`, bash's `>&--qp`, a line break inside the option); `MSSH_PASSWORD=hunter2 mssh web1`; and a line that names no mssh
-    (`$MSSH -p hunter2 web1`, or an alias of yours for mssh, `m -p hunter2 web1`).
+    `mssh login1 -- sbatch --partition=gpu job.sh`, `mssh -ea '-p 2222' web1 uptime`, `mssh web1 uptime | ssh -p 2222 other`, or
+    mssh's own `-pre` (`mssh -pre 10.1. web1 uptime`); mssh's own grey text offers what mssh ran, from its own history, from the
+    second run on (a quoted command: the third);
+  - a password given without such a word is still drawn. On lines mssh mostly stops at: ipmitool's own `-P`, after a bare `-ia` or
+    without one (`mssh -ia -P SECRET web1 power status`, `mssh -M -U admin -P SECRET bmc1 power status`); a misspelled password
+    option with no `pass` in it (`-l SECRET`, `--secret SECRET`, `-zSECRET`, or in capitals behind one dash, `-PWD SECRET`); options
+    quoted together (`'-u - SECRET'`; mssh runs `'-quroot SECRET'`, with that text for the user); a password behind an option that
+    lacks its value (`-u -q SECRET`); a non-breaking space behind the dash, as text copied from a web page can have it. On lines
+    mssh runs: another program's password (`mssh web1 'ipmitool -U admin -P SECRET sel list'`, `-ia '-P SECRET'`);
+    `MSSH_PASSWORD=SECRET mssh web1`; the password option in a variable (`mssh $OPT SECRET web1`) or written oddly (`{,}-p`,
+    `$'\x2dp'`, `-[p]` beside a file `-p`, bash's `>&--qp`, a line break inside it); and a line that names no mssh
+    (`$MSSH -p SECRET web1`, or an alias of yours for mssh, `m -p SECRET web1`).
 
   fish draws its own suggestion, where mssh has no hook, and so does a ble.sh from before 0.4.0-devel3 (0.3 included). Also drawn:
-  at the first key after a plugin loaded late, where no prompt came in between (zinit turbo with `_zsh_autosuggest_start` in
-  `atload`); after `ble-reload` (and `ble-update`, which ends in it), until the glue is read again or a new shell is opened; and,
-  with ble.sh's optional `contrib/histdb`, a password it completes word by word from its database (`mssh -p h` draws the rest of
-  `hunter2`). A zsh glue file from before 6.80, or a ble.sh
-  one from 6.71 to 6.79, asks mssh, which answers by the same rule for the last 1,000 lines, if in time (one from before 6.77 asks
-  only once an mssh name and a space are typed), until mssh 7.00; a ble.sh one from 6.69 or earlier draws such a line.
+  after a zsh-autosuggestions loaded late with no prompt in between (zinit turbo with `_zsh_autosuggest_start` in `atload`), at the
+  first key, or before zsh 5.3 until the next prompt; after `ble-reload` (and `ble-update`, which ends in it), until the glue is
+  read again or a new shell is opened; and, with ble.sh's optional `contrib/histdb`, a password it completes word by word from its
+  database (`mssh -p h` draws the rest of `hunter2`). A glue file from before 6.80 asks mssh, which answers by the same rule until
+  mssh 7.00: not for a line older than the last 1,000, when the answer is late, where another tool draws first (atuin's, in ble.sh),
+  or, before 6.77, until an mssh name and a space are typed; and a ble.sh one from 6.69 or earlier draws every such line.
   `mssh --completion install` writes the new one.
 - Why: 6.71 to 6.79 read each line as the shells would, and each review found another spelling, a late answer or another tool
   drawing first. Letters need no answer and no order.
@@ -635,10 +638,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   holds a word written like a password option. About 400 lines of code go. Cost: harmless lines such as mssh web1 -- mkdir -p /x are
   not drawn by the shell either (mssh still offers them), and a few oddly encoded spellings can show again." What 6.80 draws again
   that 6.79 held, contrib/histdb and the misspelled names without "pass" included: chief's decision C1108, 2026-12-23, not the
-  user's words. To undo, the user says: "mssh must also hold a line with -ia -P or a misspelled password option". For fish, an older
-  ble.sh, old glue files and a slow answer: chief's decisions C786, 2026-12-15, and C965, 2026-12-21, not the user's words: the
-  user may reverse them. The first key after a late load and `ble-reload`, which 6.79 drew too: (waiting)
-- Noted: 2026-12-23, 6.80's plan and build; its fix round the same day widened the pattern to long names with `pass`. It takes the
+  user's words. To undo, the user says: "mssh must also hold a line with -ia -P or a misspelled password option". An option in
+  capitals behind one dash, options quoted together, an option that lacks its value and a non-breaking space behind the dash; and,
+  drawn by 6.79 too, the first key after a late load and `ble-reload`: chief's decision C1116, 2026-12-23, not the user's words. To
+  undo, the user says: "mssh must also hold a password behind a misspelled or misplaced option". ipmitool's `-P` without a `-ia`,
+  and another program's password that 6.79 held for a character in it (`mssh web1 ldapsearch -wSECRET!`, `-ia '-P SECRET{1}'`):
+  (waiting). For fish, an older ble.sh, old glue files and a slow answer: chief's decisions C786, 2026-12-15, and C965, 2026-12-21,
+  not the user's words: the user may reverse them.
+- Noted: 2026-12-23, 6.80's plan and build; its fix rounds the same day widened the pattern to names with `pass`. It takes the
   place of the entries on ordinary lines held back, on shell syntax the walk does not read, on rarer spellings and on another
   grey-text source put ahead of mssh's, which described the reading of 6.71 to 6.79.
 
@@ -695,9 +702,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   but ASCII letters, digits, `-_.,=/@:+%~[]`, blanks, quotes around those, `;` `&` `|` and whatever stands in single quotes with no
   backslash, and no word written like a password option (the entry on the shell's own grey suggestion). A line with a variable, a
   substitution, a redirection, a brace, another glob or a comment teaches nothing, where 6.79 learned its other words; nor does a run
-  with options quoted together in one word (`mssh web1 '-ia -P SECRET' uptime`) or a quote left open (the first line of an entry of
-  several), whose words may hold a password. Nor does a line where, before the hosts word, an option and a value holding a space are
-  one word (`--key='/my keys/id'`, `-u='john smith'`); written as two words (`-k '/my keys/id'`) it is learned. mssh's own history
+  with options quoted together in one word (`mssh web1 '-ia -P SECRET' uptime`; the value of `-ea` or `-ia` does not count) or a
+  quote left open (the first line of an entry of several), whose words may hold a password. Nor does a line where, before the hosts
+  word, an option's word holds a space (`'-t 5'`, `--key='/my keys/id'`, `-u='john smith'`); written as two words
+  (`-k '/my keys/id'`) it is learned. mssh's own history
   has every run it recorded, so this shows for runs with `--no_history` or from before that history.
 - Why: what the shell makes of the rest is not known from the line, and guesses at it taught passwords.
 - Revisit when: an operator misses such an offer.
@@ -999,9 +1007,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`<dir>/-p hunter2`, `<dir>/-u root -p hunter2`) and every `--` spelling (`--pass hunter2`, `--password=x`), and records a
   `--config_file` value only where that file is there, so it writes no such value for a name that is no file. The lines
   already in the file stay until the operator removes them (README's `grep -n -- '--config_file=' ~/.mssh_history` lists
-  every `--config_file` line; check each one). The same spelling typed in the shell's own history (`mssh
-  --config_file=<dir>/-phunter2 ...`) teaches TAB nothing since 6.80; the shell's history is outside mssh, and the `grep` does
-  not reach it.
+  every `--config_file` line; check each one).
 - Why: a one-dash spelling with no space is a file name as well (`-prod/lab.json`, `-p.json`), and a rule on the history's
   spelling cannot tell the two: each round of 6.68 and 6.69 found another shape it missed, so 6.69 leaves the rule as it is
   and answers by the file system for the lines it writes, where nothing has to be guessed.

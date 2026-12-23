@@ -4,9 +4,11 @@ mssh's password options, read by its letters alone. One table of lines (HIDDEN, 
 glue's own test, _mssh_complete_hides, in this machine's bash and zsh; then real terminals: what zsh-autosuggestions and ble.sh draw with the glue,
 whichever of their strategies or sources found the line, in the operator's own order.
 '''
+import os
 import re
 import shlex
 import subprocess
+import sys
 
 import pytest
 
@@ -29,7 +31,9 @@ HIDDEN = [
 	# a long name, one cut short or mistyped
 	'mssh --password hunter2 web1 uptime', 'mssh --password=hunter2 web1 uptime', 'mssh --pass hunter2 web1 uptime', 'mssh --passwd hunter2 web1 uptime',
 	'mssh --Password hunter2 web1 uptime', 'mssh --password$PW web1 uptime', 'mssh --ipmi_password hunter2 bmc1 power status', 'mssh --ipmi_pass=hunter2 bmc1 power status',
-	# a long option with "pass" in its name, and --ipmi..p however it is spelled: the typos mssh stops at, and other programs' options
+	# an option with "pass" in its name, behind one dash or two, and --ipmi..p however it is spelled: the typos mssh stops at, and other programs' options
+	'mssh -PASS hunter2 web1 uptime', 'mssh -PASSWORD=hunter2 web1 uptime', 'mssh -Password hunter2 web1 uptime', 'mssh web1 java -Ddb.password=hunter2 -jar x.jar',
+	'mssh -M --ipmi_p=hunter2 bmc1 power status', 'mssh -M --ipmipwd hunter2 bmc1 power status', "mssh -M --ipmi''_''pwd hunter2 bmc1 power status",
 	'mssh -M --ipmi-password hunter2 bmc1 power status', 'mssh -M --ipmipass hunter2 bmc1 power status', 'mssh -M --ipmi-pwd=hunter2 bmc1 power status',
 	'mssh -M --impi_password hunter2 bmc1 power status', 'mssh --ssh-password hunter2 web1 uptime', 'mssh --sshpass hunter2 web1 uptime', 'mssh ---password hunter2 web1 uptime',
 	'mssh web1 -- mysqldump --db.password=hunter2', 'mssh --s3-PASSWORD=hunter2 web1 uptime', "mssh --ssh-p''a\"s\"s hunter2 web1 uptime",
@@ -62,8 +66,8 @@ DRAWN = [
 	"mssh web1 docker ps --format='{{.Names}}'", 'mssh web1 "echo a - p"', 'mssh web1 uptime > out.txt 2>&1', "mssh '-t 5' web1 uptime", 'man mssh', 'vim multiSSH3.py',
 	# asks for the password
 	'mssh -p - web1 uptime', 'mssh -u admin -p - web1 uptime', 'mssh -qp - web1 uptime', 'mssh -M -ip - bmc1 power status', 'mssh web1 uptime -p -', 'mssh web1 uptime -p - ',
-	# "pass" elsewhere than in a long option's name
-	'mssh web1 passwd -S root', 'mssh web1 grep -c --include=passwd x', 'mssh web1 cat /etc/passwd',
+	# "pass" elsewhere than in an option's name
+	'mssh web1 passwd -S root', 'mssh web1 grep -c --include=passwd x', 'mssh web1 cat /etc/passwd', 'mssh web1 gcc -I/srv/pass x.c',
 	# names and globs
 	'mssh web-prod,gpu-p1 uptime', 'mssh node[1-4]-p uptime', 'mssh {db,web}-p1 uptime', 'mssh db.-p uptime', 'mssh $(hosts)-p1 uptime', 'mssh gpu*-p1 uptime', "mssh 'web'-p1 uptime",
 	'mssh -k /srv/web-prod/id web1 uptime', 'mssh web1 systemctl restart my-$X',
@@ -74,6 +78,8 @@ DRAWN = [
 	'mssh $OPT hunter2 web1 uptime', 'mssh {,}-p hunter2 web1 uptime', "mssh $'\\x2dp' hunter2 web1 uptime", 'mssh -[p] hunter2 web1 uptime', 'mssh >&--qp hunter2 web1 uptime',
 	'$MSSH -p hunter2 web1 uptime', 'mssh -ia -P hunter2 web1 uptime', "mssh -ia '-P hunter2' -M bmc1 power status",
 	'mssh -P hunter2 web1 uptime', 'mssh -l hunter2 web1 uptime', 'mssh --secret hunter2 web1 uptime', 'mssh --ipmi pass hunter2 web1 uptime', 'MSSH_PASSWORD=hunter2 mssh web1 uptime',
+	'mssh -PWD hunter2 web1 uptime', "mssh '-quroot hunter2' web1 uptime", 'mssh -u -q hunter2 web1 uptime', 'mssh -\u00a0p hunter2 web1 uptime', 'mssh -M -U admin -P hunter2 bmc1 power status',
+	'mssh web1 ldapsearch -x -whunter2! -b dc=x',
 ]
 
 
@@ -118,6 +124,13 @@ def test_the_rule_knows_each_password_option_of_mssh_s_and_each_flag_that_may_st
 				# (and with a quote or a backslash put in at every place)
 				for at in range(len(word) + 1):
 					assert all(mc.password_like(line.format(word[:at] + char + word[at:])) for char in ('', "'", '"', '\\')), (line, word, at)
+
+
+def test_a_line_with_a_long_run_of_quotes_is_read_at_once():
+	# (with two runs of quotes side by side in the pattern, Python tried every way to share this one out: 1.8 s at 16000 quotes, minutes here)
+	script = 'import sys; sys.path.insert(0, sys.argv[1]); import mssh_complete as mc; print([mc.password_like("mssh web1 --ipmi" + quote * 200000 + "x") for quote in "\'\\"\\\\"])'
+	done = subprocess.run([sys.executable, '-c', script, os.path.dirname(os.path.abspath(mc.__file__))], stdout=subprocess.PIPE, timeout=60)
+	assert done.stdout.decode().strip() == '[False, False, False]'
 
 
 def test_the_glue_reads_the_name_of_mssh_as_the_engine_does():
@@ -331,9 +344,9 @@ def test_zsh_autosuggestions_draws_no_hidden_line_however_it_is_set_up(home, how
 	options = {'glue-twice': {'extra': 'source {}/glue.zsh'.format(home)}, 'plugin-late': {'late': True}}.get(how, {})
 	options['extra'] = options.get('extra', '') + sync
 	session = zsh_with(env, home, zas=True, shell_history=SHELL_HISTORY + PASSWORD_LINE + '\n', **options)
-	# (the plugin read again sets its asynchronous mode again)
+	# (the plugin read late or again sets its asynchronous mode itself, after the rc file)
 	at_the_prompt = {'plugin-again': ' source ' + ZAS + ('; unset ZSH_AUTOSUGGEST_USE_ASYNC' if sync else ''), 'glue-again-at-the-prompt': ' source {}/glue.zsh'.format(home),
-		'list-set-at-the-prompt': ' ZSH_AUTOSUGGEST_STRATEGY=(history)', 'plugin-late': ' true'}.get(how)
+		'list-set-at-the-prompt': ' ZSH_AUTOSUGGEST_STRATEGY=(history)', 'plugin-late': ' unset ZSH_AUTOSUGGEST_USE_ASYNC' if sync else ' true'}.get(how)
 	if at_the_prompt:
 		session.send(at_the_prompt + '\r')
 		session.settle_down(at_the_prompt)
@@ -366,8 +379,9 @@ def test_zsh_autosuggestions_own_key_says_nothing_under_nounset(home, mode):
 		session.close()
 
 
-# the plugin read again has its own function back, and another tool may wrap ours. At each prompt the plugin's own function is wrapped, a tool's
-# wrapper in front of the set-up too, and never ours or a tool's wrapper on top of ours again: each would call itself without end
+# the plugin read again has its own function back, and another tool may wrap it or ours. At each prompt whatever is there and is not ours is wrapped,
+# and nothing calls itself without end: the plugin alone, a tool's wrapper in front of the set-up and again with the rc file, one on top of ours, with
+# the glue read again too, and one whose own text names a strategy
 PLUGIN = r'''
 _zsh_autosuggest_fetch_suggestion() {
 	typeset -g suggestion
@@ -385,6 +399,8 @@ _zsh_autosuggest_strategy_second() { typeset -g suggestion="$SECOND" }
 '''
 ANOTHER_WRAPPER = r'''functions[_tool_fetched]=$functions[_zsh_autosuggest_fetch_suggestion]
 _zsh_autosuggest_fetch_suggestion() { _tool_fetched "$@"; : another tool }'''
+NAMING_WRAPPER = r'''functions[_tool_fetched]=$functions[_zsh_autosuggest_fetch_suggestion]
+_zsh_autosuggest_fetch_suggestion() { _tool_fetched "$@"; [[ -n ${suggestion-} ]] || _zsh_autosuggest_strategy_second "$1" }'''
 AT_EACH_PROMPT = r'''
 source {glue}
 source {plugin}
@@ -402,12 +418,16 @@ _test_ask m
 '''
 
 
-@pytest.mark.parametrize('before, after', [('', 'source {plugin}'), ('', ANOTHER_WRAPPER), (ANOTHER_WRAPPER, '')], ids=['plugin-read-again', 'another-tool-on-ours', 'another-tool-first'])
-def test_zsh_autosuggestions_is_wrapped_at_each_prompt_and_never_twice(tmp_path, before, after):
+@pytest.mark.parametrize('before, after', [
+	('', 'source {plugin}'), ('', ANOTHER_WRAPPER), (ANOTHER_WRAPPER, ''), (ANOTHER_WRAPPER, 'source {plugin}\n' + ANOTHER_WRAPPER),
+	('', ANOTHER_WRAPPER + '\nsource {glue}\n_mssh_complete_zas_strategy'), ('', NAMING_WRAPPER),
+], ids=['plugin-read-again', 'another-tool-on-ours', 'another-tool-first', 'another-tool-with-the-plugin-again', 'another-tool-on-ours-and-the-glue-again', 'a-tool-naming-a-strategy'])
+def test_zsh_autosuggestions_is_wrapped_at_each_prompt_and_calls_nothing_without_end(tmp_path, before, after):
 	plugin = tmp_path / 'plugin.zsh'
 	plugin.write_text(PLUGIN)
-	script = AT_EACH_PROMPT.format(glue=shlex.quote(str(glue_file(tmp_path, 'zsh'))), plugin=shlex.quote(str(plugin)), before=before,
-		after=after.replace('{plugin}', shlex.quote(str(plugin))))
+	glue = shlex.quote(str(glue_file(tmp_path, 'zsh')))
+	script = AT_EACH_PROMPT.format(glue=glue, plugin=shlex.quote(str(plugin)), before=before,
+		after=after.replace('{plugin}', shlex.quote(str(plugin))).replace('{glue}', glue))
 	# (interactive, so that the glue adds its hooks)
 	done = subprocess.run([require_shell('zsh'), '-f', '-i', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
 		env={'HOME': str(tmp_path), 'FIRST': PASSWORD_LINE, 'SECOND': ORDINARY_LINE})

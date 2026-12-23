@@ -3113,10 +3113,10 @@ def _typed_commands(line, base=0):
 	'''
 	The commands of a line (typed, or a plain one of the shell's history), cut at the shell's separators, with the words as the shell
 	makes them (_split_redirections) and no comment's (_outer_view). What is inside a substitution is a command of its own
-	('echo "$(mssh -p x b)"' holds an mssh), and the outer one's words go on after it ('mssh $(cat hosts) -p x b'); the text of a substitution left open is the inner command's alone. Each word
-	is a Token whose start is its place in the line (base: where line starts in the typed line) and whose raw is its text there, a
-	substitution's included, so a warning marks it where it is typed and _shell_expands sees the substitution; its text reads "$" for the
-	substitution (a typed "\\$" is the escaped dollar it says).
+	('echo "$(mssh -p x b)"' holds an mssh), and the outer one's words go on after it ('mssh $(cat hosts) -p x b'); the text of a
+	substitution left open is the inner command's alone. Each word is a Token whose start is its place in the line (base: where line
+	starts in the typed line) and whose raw is its text there, a substitution's included, so a warning marks it where it is typed and
+	_shell_expands sees the substitution; its text reads "$" for the substitution (a typed "\\$" is the escaped dollar it says).
 	'''
 	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
 		return [[Token(token.text, token.raw, token.quoted, token.open_quote, base + token.start) for token in _split_redirections(lex(line))]]
@@ -3170,14 +3170,15 @@ def _names_mssh(line):
 # The one rule for the lines a shell draws in grey from its own history: none that names mssh (MSSH_NAME, as _names_mssh) and holds a
 # word written like one of mssh's password options (PASSWORD_WORD), wherever in the line it stands and whatever would read it. Such a
 # word is, after a character that ends no name (web-prod, node[1-4]-p1 and db.-p hold none): -p or -ip, mssh's one-letter flags in
-# front and a value behind or not (-qp, -pSECRET), but for "-p -", which asks for the password; a long option that starts with "p"
-# (--p..., and --ipmi_p..., --ipmi-p..., --ipmip...: mssh up to 6.31 took a name cut short) or holds "pass" in its name (--ssh-password,
-# --sshpass); or a "$", "{" or backtick where the letters would stand (-$X, -{q,p}). Quotes and backslashes count nowhere: "~" stands
-# for any of them here. Python's re and the [[ =~ ]] of bash and zsh read the two patterns alike, so the glue files hold them as they
-# are (_mssh_complete_hides)
+# front and a value behind or not (-qp, -pSECRET), but for "-p -", which asks for the password; any option with "pass" in its name, behind
+# one dash or two (--ssh-password, --sshpass, -PASS); a long one that starts with "p" (--p..., and --ipmi_p..., --ipmi-p..., --ipmip...:
+# mssh up to 6.31 took a name cut short); or a "$", "{" or backtick where the letters would stand (-$X, -{q,p}). Quotes and backslashes
+# count nowhere: "~" stands for any of them here (never twice in a row, with nothing or an optional character between: Python would try
+# every way to share a run of quotes out between the two). Python's re and the [[ =~ ]] of bash and zsh read the two patterns alike, so
+# the glue files hold them as they are (_mssh_complete_hides)
 _QUOTING = '[\\\\\'"]*'
 MSSH_NAME = 'm~s~s~h|m~u~l~t~i~(s~s~h|S~S~H)'.replace('~', _QUOTING)
-PASSWORD_WORD = ('[^]A-Za-z0-9_.:*?)}\\\\\'"-]~-~(-~((i~p~m~i~[_-]?~)?[Pp$`{]|([A-Za-z0-9_.-]~)*[Pp]~[Aa]~[Ss]~[Ss])|'
+PASSWORD_WORD = ('[^]A-Za-z0-9_.:*?)}\\\\\'"-]~-~(([A-Za-z0-9_.-]~)*[Pp]~[Aa]~[Ss]~[Ss]|-~(i~p~m~i~([_-]~)?)?[Pp$`{]|'
 	'([BCGIMPQRSTVWZaghjqwx]~)*(i~)?([$`{]|p([^ ]| [^-]| -[^ ]| ?$)))').replace('~', _QUOTING)
 
 def password_like(line):
@@ -9925,15 +9926,17 @@ _mssh_complete_hides() {
 
 _mssh_complete_zas_fetch() {
 	# what zsh-autosuggestions' _zsh_autosuggest_fetch_suggestion runs (_mssh_complete_zas_wrap sees to it): the plugin's own
-	# function, for one strategy of the operator's list after the other, so that a line _mssh_complete_hides names is passed over for
-	# the next strategy's, whichever found it. mssh's own text is drawn. In the operator's options, as the plugin's own runs ([@]:
-	# under ksh_arrays the name alone is the first strategy, mssh's) but for nounset: the plugin's loop and the key autosuggest-fetch,
-	# which runs outside the plugin's emulate, read a suggestion that is not set where no line was found or the line found is hidden
+	# function, kept as $1, for one strategy of the operator's list after the other, so that a line _mssh_complete_hides names is passed
+	# over for the next strategy's, whichever found it. mssh's own text is drawn. In the operator's options, as the plugin's own runs
+	# ([@]: under ksh_arrays the name alone is the first strategy, mssh's) but for nounset: the plugin's loop and the key
+	# autosuggest-fetch, which runs outside the plugin's emulate, read a suggestion that is not set where no line was found or the line
+	# found is hidden
 	setopt local_options unset
-	local _mssh_complete_strategy
+	local _mssh_complete_strategy _mssh_complete_fetched=$1
+	shift
 	for _mssh_complete_strategy in ${=ZSH_AUTOSUGGEST_STRATEGY[@]}; do
 		local ZSH_AUTOSUGGEST_STRATEGY="$_mssh_complete_strategy"
-		_mssh_complete_zas_fetched "$@"
+		$_mssh_complete_fetched "$@"
 		[[ $_mssh_complete_strategy != mssh ]] && _mssh_complete_hides "${suggestion-}" && unset suggestion
 		[[ -n ${suggestion-} ]] && break
 	done
@@ -10334,13 +10337,15 @@ _mssh_complete_zas_strategy() {
 
 _mssh_complete_zas_wrap() {
 	# precmd, at every prompt: zsh-autosuggestions asks through _mssh_complete_zas_fetch, also once the plugin was read again, which gives it
-	# its own function back. Wrapped: the plugin's own function (it calls its strategies) and, the first time, whatever is there (another
-	# tool's wrapper in front of the set-up); never our own or a wrapper on top of it again, which would call itself without end
+	# its own function back, or another tool put its wrapper there. What is wrapped is kept under a name of its own each time: a tool's
+	# wrapper may stand on top of an earlier one of ours, which goes on finding what it wrapped (under one name the two would call each
+	# other without end)
 	emulate -L zsh
-	(( ${+functions[_zsh_autosuggest_fetch_suggestion]} )) || return 0
-	[[ $functions[_zsh_autosuggest_fetch_suggestion] == *_zsh_autosuggest_strategy_* ]] || (( ! ${+functions[_mssh_complete_zas_fetched]} )) || return 0
-	functions[_mssh_complete_zas_fetched]=$functions[_zsh_autosuggest_fetch_suggestion]
-	functions[_zsh_autosuggest_fetch_suggestion]='_mssh_complete_zas_fetch "$@"'
+	(( ${+functions[_zsh_autosuggest_fetch_suggestion]} )) && [[ $functions[_zsh_autosuggest_fetch_suggestion] != *'_mssh_complete_zas_fetch '* ]] || return 0
+	typeset -gi _mssh_complete_zas_wraps
+	(( ++_mssh_complete_zas_wraps ))
+	functions[_mssh_complete_zas_fetched_$_mssh_complete_zas_wraps]=$functions[_zsh_autosuggest_fetch_suggestion]
+	functions[_zsh_autosuggest_fetch_suggestion]="_mssh_complete_zas_fetch _mssh_complete_zas_fetched_$_mssh_complete_zas_wraps \"\$@\""
 }
 
 if [[ -o interactive ]]; then
