@@ -3070,14 +3070,14 @@ _SUBSTITUTED = '\ue001'
 
 def _outer_view(line):
 	'''
-	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner, texts, where the text of a
-	substitution left open starts in view), for any line (the walk never gives up). In view every separator the shell reads (; | & &&
+	The line as the command it is in sees it, with what is inside each substitution apart: (view, inner, texts), for any line (the walk never
+	gives up). In view every separator the shell reads (; | & &&
 	||) is a line break, and every command substitution, subshell and backtick expression is one _SUBSTITUTED (the words it gives the
 	command are not known here; inside double quotes only "$(" and a backtick open one, a "(" there is literal); inner holds the text
 	inside each of the outermost ones, commands of their own, and texts each one's own text in the line. An "&" or a "|" of a
 	redirection as bash reads one (_in_redirection: 2>&1, &>file, >|file) is no separator; any other "&" is one, also before a "<"
-	(`ls &</dev/null`). A substitution left open at the line's end keeps its text as the outer command's words, uncut, from where it
-	opened, and is in inner too. A "#" starts a comment only at a word's start (after whitespace, a separator or the line's start:
+	(`ls &</dev/null`). A substitution left open at the line's end ends view where it opens; its text is in inner alone, the last there.
+	A "#" starts a comment only at a word's start (after whitespace, a separator or the line's start:
 	`web#1` and `a#b` are words), and the comment goes to the line's end, where the next line is a command of its own: it is blanked in
 	view (spaces, so view keeps its places), with no separator or substitution read in it. The walk reads no more of the shell's
 	grammar than that: no keyword, so a "case" pattern's ")" ends a substitution early.
@@ -3145,15 +3145,11 @@ def _outer_view(line):
 		if outer and keep != '':
 			view.append(line[index:index + step] if keep is None else keep)
 		index += step
-	open_at = None
 	if levels:
-		# left open at the line's end: the outer command keeps the text from where it opened, as typed and uncut, and the text inside
-		# is read as commands too
-		open_at = len(''.join(view[:mark]))
-		view[mark:] = [line[opener:]]
+		# left open at the line's end
+		del view[mark:]
 		inner.append(line[opened:])
-	view = ''.join(view)
-	return view, inner, texts, len(view) if open_at is None else open_at
+	return ''.join(view), inner, texts
 
 def _typed_commands(line, base=0):
 	'''
@@ -3166,7 +3162,7 @@ def _typed_commands(line, base=0):
 	'''
 	if '#' not in line and _SEPARATOR_CHARS.isdisjoint(line):
 		return [[Token(token.text, token.raw, token.quoted, token.open_quote, base + token.start) for token in _split_redirections(lex(line))]]
-	view, inner, texts, open_at = _outer_view(line)
+	view, inner, texts = _outer_view(line)
 	# each closed substitution is one character of view, its own text in line: where in line a place of view is
 	marks = [at for at, char in enumerate(view) if char == _SUBSTITUTED]
 	shifts = list(itertools.accumulate([0] + [len(text) - 1 for text in texts]))
@@ -3174,16 +3170,14 @@ def _typed_commands(line, base=0):
 		return at + shifts[bisect_left(marks, at)]
 	commands = [[]]
 	end = 0
-	cut = view[:open_at]
-	for token in _split_redirections(lex(cut)):
-		if '\n' in cut[end:token.start].replace('\\\n', ''):
+	for token in _split_redirections(lex(view)):
+		if '\n' in view[end:token.start].replace('\\\n', ''):
 			commands.append([])
 		end = token.start + len(token.raw)
 		start, stop = place(token.start), place(end)
 		commands[-1].append(Token(token.text.replace(_SUBSTITUTED, '$'), line[start:stop], token.quoted, token.open_quote, base + start))
-	for number, text in enumerate(inner):
+	for text, opener in zip(inner, map(place, marks + [len(view)])):
 		# what is inside the substitution: after its "$(", "(" or backtick, the closed ones in order, then one left open
-		opener = place(marks[number]) if number < len(marks) else place(open_at)
 		commands.extend(_typed_commands(text, base + opener + (2 if line.startswith('$(', opener) else 1)))
 	return [command for command in commands if command]
 
