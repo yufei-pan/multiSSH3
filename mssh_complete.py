@@ -6835,6 +6835,9 @@ class LineEditor(object):
 START_SCRIPT = r"""limit=$1
 shift
 dir=$(mktemp -d 2>/dev/null) || exec "$@"
+# a hang-up (the terminal closed with the menu open) or a TERM ends the script here, not at its last line: the folder goes first
+trap 'rm -rf "$dir"; exit 129' HUP
+trap 'rm -rf "$dir"; exit 143' TERM
 exec 3<&0
 MSSH_COMPLETE_CLAIM=$dir/claim "$@" <&3 3<&- >"$dir/answer" &
 pid=$!
