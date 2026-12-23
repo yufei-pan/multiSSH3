@@ -3639,6 +3639,7 @@ DOLLAR = dict(files=['zza$b/zzdol', 'zza$bx/zzother'])
 	("mssh -f a.conf h 'zza$b/zz", DOLLAR, "mssh -f a.conf h 'zza$b/zzdol' "),
 	('mssh -f a.conf h "zza\\$b/zz', DOLLAR, 'mssh -f a.conf h "zza\\$b/zzdol" '),
 	("mssh -G h 'zza$b/zz", DOLLAR, "mssh -G h 'zza$b/zzdol' "),
+	("mssh -f a.conf h $'zza$b/zz", DOLLAR, "mssh -f a.conf h $'zza$b/zzdol' "),
 	("mssh -f a.conf h 'zza$b/zzo", DOLLAR, None),
 ])
 def test_blesh_a_copy_s_path_on_the_remote_host_gets_the_names_in_its_directory(tmp_path, typed, given, expected):
