@@ -2831,6 +2831,36 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 	assert took < 8 * loop, (took, loop)
 
 
+def test_zsh_before_5_3_one_tab_over_40000_names_of_a_copy_s_path_makes_no_loop(tmp_path):
+	# a copy's path on the remote host, in a directory of 40,000 names, one of them with a blank: the compadd wrapper hands them on as they
+	# came, but for the directories, with no loop over them. The line is the CPU time of a loop of zsh's own over the same names (as above):
+	# the TAB took 0.3 such loops with no loop of the wrapper's, as in 6.79, and 2.7 with it (zsh 5.0.2)
+	if zsh_version() >= (5, 3):
+		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
+	env, home = make_home(tmp_path)
+	build_index(env)
+	work = tmp_path / 'work'
+	session = None
+	try:
+		(work / 'big').mkdir(parents=True)
+		for name in ['f{:05d}'.format(index) for index in range(40000)] + ['f x']:
+			(work / 'big' / name).write_text('')
+		session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'".format(work))
+		session.settle_down("zsh's start")
+		loop = _zsh_loop_cpu_seconds(work / 'big')
+		started = session.cpu_seconds()
+		assert started is not None, 'no /proc to read the CPU time from'
+		line = session.line_after('mssh -G -f big/')
+		session.settle_down('the TAB')
+		took = session.cpu_seconds() - started
+	finally:
+		if session is not None:
+			session.close()
+		shutil.rmtree(str(work), ignore_errors=True)
+	assert line == 'mssh -G -f big/f', line
+	assert took < 1.2 * loop, (took, loop)
+
+
 def _zsh_loop_cpu_seconds(folder):
 	'''The CPU time of zsh going 20 times over the names in folder (`for f in f*; do :; done`), in a child of this process: about 0.7 s
 	alone on a 2026 desktop processor.'''
@@ -3372,7 +3402,7 @@ def test_zsh_a_message_a_completion_shows_in_place_of_names_is_shown_behind_a_di
 
 
 @pytest.mark.parametrize('command', [pytest.param('mount', marks=LINUX_FILES), 'zzc'])
-@pytest.mark.parametrize('typed', ['mssh h "{} sub/zz', "mssh h '{} sub/zz", '$(mssh h "{} sub/zz'])
+@pytest.mark.parametrize('typed', ['mssh h "{} sub/zz', "mssh h '{} sub/zz", '$(mssh h "{} sub/zz', 'sudo mssh h "{} sub/zz'])
 def test_zsh_a_quoted_path_behind_host_names_that_do_not_match_it_stays_beside_a_history_name(tmp_path, typed, command):
 	# mount's completion gives host names first, with a matcher of their own, which match no path (zzc's here does the same): zsh kept the
 	# matcher all the same, and before 5.3 cut the line at its anchors, to mssh h "mount sub, where a history name stood beside a file here
@@ -3440,6 +3470,12 @@ def test_zsh_inside_backticks_a_single_quoted_command_s_history_name_is_written_
 	assert line == expected, line
 
 
+def fish_writes_paths_out():
+	'''Skip the test before fish 3.7: fish 3.3's own function for file names (__fish_complete_path) globs the word as typed, so it finds none for a path typed in short or quoted.'''
+	if fish_version() < (3, 7):
+		pytest.skip("this fish's __fish_complete_path writes out no path typed in short")
+
+
 def fish_offers(setup, tmp_path, typed, files):
 	'''The texts fish offers for typed in a directory holding files.'''
 	require_shell('fish')
@@ -3478,8 +3514,274 @@ def test_fish_offers_no_name_of_another_directory_for_a_remote_command(setup, tm
 	('mssh -f s/zz', 'sub/zzlocal'),
 ])
 def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed, offered):
+	if typed == 'mssh -f s/zz':
+		fish_writes_paths_out()
 	found = fish_offers(setup, tmp_path, typed, ['sub/zzlocal', 'my dir/zzf', 'zzd&x/zzf'])
 	assert offered in found, found
+
+
+# --- a copy's path on the remote host, and a completer that corrects behind sudo (6.80)
+
+# each way of giving a copy, the word at the cursor its path on the remote host, or this machine's
+REMOTE_PATHS = ['mssh -f a.conf h {}', 'mssh --file=a.conf h {}', 'mssh -qf a.conf h {}', 'mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}',
+	'mssh -G -fs -- h {}']
+LOCAL_PATHS = ['mssh -f {}', 'mssh --file={}', 'mssh -fs -- h {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}']
+COPY_FILES = ['a.conf', 'sub/zzlocal', 'subx/zzother', 'crn.daily/zzapt', 'crn.daily/zzdpkg', 'my d/zzblank', 'my dx/zzother']
+
+
+def copy_session(tmp_path, shell, engine=None, extra=''):
+	'''A session of shell (readline, ble, zsh) with the glue, in a directory holding COPY_FILES, and hhx/zzother in HOME; extra: more of its rc file; engine: a
+	stand-in's script, which the glue waits 0.3 s for.'''
+	env, home = make_home(tmp_path)
+	build_index(env)
+	work = tmp_path / 'work'
+	for name in [work / name for name in COPY_FILES] + [home / 'hhx' / 'zzother']:
+		name.parent.mkdir(parents=True, exist_ok=True)
+		name.write_text('')
+	command = ENGINE
+	if engine is not None:
+		command = [str(home / 'engine')]
+		(home / 'engine').write_text('#!/bin/sh\n{}\n'.format(engine))
+		(home / 'engine').chmod(0o755)
+		env = dict(env, MSSH_COMPLETE_TIMEOUT='0.3')
+	given = dict(pre='mssh() { :; }', extra="cd '{}'\n{}".format(work, extra))
+	if shell == 'zsh':
+		return zsh_session(home, env, glue_file(home, 'zsh', command), **given)
+	if shell == 'ble':
+		import test_complete_blesh as ble
+		return blesh_session(home, env, ble.glue_file(home, command), **given)
+	return bash_session(home, env, glue_file(home, 'bash', command), bash_completion=False, **given)
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
+def test_tab_writes_no_other_directory_over_a_copy_s_path_on_the_remote_host(tmp_path, shell):
+	# zsh and ble.sh take each directory of a path for the start of a name of this machine, and wrote that name over it: mssh -f a.conf h
+	# crn.d/ gave crn.daily/, and Enter copied the file into that directory of the host (6.79). readline takes them as typed
+	session = copy_session(tmp_path, shell)
+	try:
+		for form in REMOTE_PATHS:
+			for word in ('sub/zzot', 'crn.d/', 's/zzl', "'sub/zzot", '~/hh/zz'):
+				assert session.line_after(form.format(word), settle=True) == form.format(word)
+			# (the names in the directory typed go in as before, and so does the name of a directory not typed whole)
+			for word, name in (('sub/zzl', 'sub/zzlocal '), ('my\\ d/zz', 'my\\ d/zzblank '), ('cr', 'crn.daily/')):
+				# (ble.sh ends a directory behind an = with a space, as in 6.79)
+				if shell != 'ble' or not (word == 'cr' and form.endswith('={}')):
+					assert session.line_after(form.format(word), settle=True) == form.format(name)
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('shell', ['ble', 'zsh'])
+def test_tab_still_writes_out_a_path_of_this_machine_typed_in_short_in_a_copy(tmp_path, shell):
+	session = copy_session(tmp_path, shell)
+	try:
+		for form in LOCAL_PATHS:
+			# (behind an = ble.sh leaves it as typed, as in 6.79)
+			expected = 's/zzl' if shell == 'ble' and form.endswith('={}') else 'sub/zzlocal '
+			assert session.line_after(form.format('s/zzl'), settle=True) == form.format(expected)
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('shell', ['ble', 'zsh'])
+def test_tab_without_an_answer_writes_no_other_directory_over_the_file_a_gather_fetches(tmp_path, shell):
+	session = copy_session(tmp_path, shell, 'exit 1')
+	try:
+		for typed in ('mssh -G -f sub/zzot', 'mssh -gm --file=sub/zzot', 'mssh --gather_mode --file sub/zzot'):
+			assert session.line_after(typed, settle=True) == typed
+		assert session.line_after('mssh -G -f sub/zzl', settle=True) == 'mssh -G -f sub/zzlocal '
+		# (ble.sh writes out no short path without an answer, as in 6.79)
+		if shell == 'zsh':
+			assert session.line_after('mssh -f s/zzl', settle=True) == 'mssh -f sub/zzlocal '
+			for typed in ('mssh -G -fs sub/zzot', 'mssh -gm -s sub/zzot', 'mssh -G --file_sync=sub/zzot'):
+				assert session.line_after(typed, settle=True) == typed
+			# (-G holds the values of -f and -fs alone: the key's and the host file's are this machine's)
+			for form in ('mssh -G -k {}', 'mssh -G --host_file {}', 'mssh -G --config_file={}'):
+				assert session.line_after(form.format('s/zzl'), settle=True) == form.format('sub/zzlocal ')
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('typed, given, expected', [
+	('$(mssh -f a.conf h sub/zzo', NEAR, None),
+	('`mssh -G -f sub/zzo', NEAR, None),
+	('mssh -f a.conf h "$PWD/sub/zzo', NEAR, None),
+	('mssh -f a.conf h "$PWD/sub/zzl', HERE, 'mssh -f a.conf h "$PWD/sub/zzlocal" '),
+	('mssh -G --file="$PWD/sub/zzo', NEAR, None),
+	('mssh -f a.conf h aa/b/zz', dict(files=['aa/bca/zzf', 'aa/bcb/zzg']), None),
+	# (a name mssh knows from its history, in the directory typed)
+	('mssh -f a.conf h sub/zz', dict(NEAR, history=['1790000000\t/x/multiSSH3.py\t-f a.conf\th\t"sub/zzremote"']), 'mssh -f a.conf h sub/zzremote '),
+	# (the part at the cursor is no directory typed, nor is a pattern)
+	('mssh -f a.conf h su/zz\x02\x02\x02', dict(files=['sub/zza'], extra='setopt complete_in_word'), 'mssh -f a.conf h sub/zza '),
+	('mssh -f a.conf h su*/zzl', dict(files=['sub/zzlocal'], extra='setopt glob_complete'), 'mssh -f a.conf h sub/zzlocal '),
+	# (-G behind the word, with the cursor back in it)
+	('mssh -f sub/zzo h -G' + '\x02' * 5, NEAR, 'mssh -f sub/zzo h -G'),
+])
+def test_zsh_a_copy_s_path_on_the_remote_host_keeps_its_directories_as_a_remote_command_s_does(tmp_path, typed, given, expected):
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', **given)
+	assert line == (expected or typed), line
+
+
+DOLLAR = dict(files=['zza$b/zzdol', 'zza$bx/zzother'])
+HOME_VARIABLE = dict(home_files=['zzsub/zzhome', 'zzsubx/zzother'], extra='export ZZV=zzsub')
+HERE_VARIABLE = dict(files=['sub/zzlocal'], extra='export ZZV=sub')
+
+
+@pytest.mark.parametrize('typed, given, expected', [
+	# (a destination used before stands alone, as where ble.sh gave the names: this machine's beside it stopped TAB at their common start)
+	('mssh -f a.conf h sub/zz', dict(files=['sub/zzlocal'], history=['1790000000\t/x/multiSSH3.py\t-f a.conf\th\t"sub/zzremote"']),
+		'mssh -f a.conf h sub/zzremote '),
+	# (where mssh has none of its own, this machine's go in)
+	('mssh -f a.conf h sub/zzl', dict(files=['sub/zzlocal'], history=['1790000000\t/x/multiSSH3.py\t-f a.conf\th\t"/r/x"']), 'mssh -f a.conf h sub/zzlocal '),
+	# (a name matched in any order, in ble.sh's second try, which gets every name in the directory typed)
+	('mssh -f a.conf h sub/zlc', dict(files=['sub/zzlocal']), 'mssh -f a.conf h sub/zzlocal '),
+	# (a word with no / names no directory, and is ble.sh's: a user's)
+	('mssh -f a.conf h ~roo', {}, 'mssh -f a.conf h ~root/'),
+	# (a $ of a name, typed in single quotes or behind a backslash, is no $ this shell expands)
+	("mssh -f a.conf h 'zza$b/zz", DOLLAR, "mssh -f a.conf h 'zza$b/zzdol' "),
+	('mssh -f a.conf h "zza\\$b/zz', DOLLAR, 'mssh -f a.conf h "zza\\$b/zzdol" '),
+	("mssh -G h 'zza$b/zz", DOLLAR, "mssh -G h 'zza$b/zzdol' "),
+	("mssh -f a.conf h $'zza$b/zz", DOLLAR, "mssh -f a.conf h $'zza$b/zzdol' "),
+	("mssh -f a.conf h 'zza$b/zzo", DOLLAR, None),
+	# (a $ this shell expands behind a ~ stays as typed, a backslash in front of it named another directory of the host)
+	('mssh -f a.conf h ~/$ZZV/zz', HOME_VARIABLE, 'mssh -f a.conf h ~/$ZZV/zzhome '),
+	('mssh -f a.conf h ~/${ZZV}/zz', HOME_VARIABLE, 'mssh -f a.conf h ~/${ZZV}/zzhome '),
+	('mssh -G h ~/$ZZV/zz', HOME_VARIABLE, 'mssh -G h ~/$ZZV/zzhome '),
+	('mssh --file=~/$ZZV/zz', HOME_VARIABLE, 'mssh --file=~/$ZZV/zzhome '),
+	# (a directory behind a ~ ends in its /, for the next TAB; a name there matched in any order)
+	('mssh -f a.conf h ~/zzd', dict(home_files=['zzdir/in1']), 'mssh -f a.conf h ~/zzdir/'),
+	('mssh -f a.conf h ~/zzsub/zhm', HOME_VARIABLE, 'mssh -f a.conf h ~/zzsub/zzhome '),
+	# (in single quotes no shell here expands it: no name of the directory it would give)
+	("mssh -f a.conf h '$ZZV/zz", HERE_VARIABLE, None),
+	("mssh -f '$ZZV/zz", HERE_VARIABLE, None),
+])
+def test_blesh_a_copy_s_path_on_the_remote_host_gets_the_names_in_its_directory(tmp_path, typed, given, expected):
+	line, _ = review_line(tmp_path, 'ble', typed, pre='mssh() { :; }', read_remote=False, **given)
+	assert line == (expected or typed), line
+
+
+@pytest.mark.parametrize('typed', ["mssh -f a.conf h '${x:-$(touch ran)}/a", "mssh -f a.conf h '${x:-`touch ran`}/a", "mssh -f a.conf h '${x:-<(touch ran)}/a",
+	"mssh -f a.conf h '$[x[$(touch ran)]]/a", "mssh -f a.conf h '$((1+x[$(touch ran)]))/a", "mssh -f '${x:-$(touch ran)}/a", "mssh -G h '${x:-$(touch ran)}/a",
+	"mssh --file='${x:-$(touch ran)}/a"], ids=['dollar', 'backtick', 'process', 'bracket', 'arithmetic', 'own-file', 'gathered', 'own-file-equals'])
+def test_blesh_tab_on_a_path_of_mssh_s_runs_no_command_standing_in_it(tmp_path, typed):
+	# compgen, which gives the names there, runs a command it finds in an expansion of a quoted word too (6.79, at mssh's own file words),
+	# where ble.sh's own names run none
+	line, _ = review_line(tmp_path, 'ble', typed, pre='mssh() { :; }', read_remote=False)
+	assert (line, (tmp_path / 'work' / 'ran').exists()) == (typed, False)
+
+
+DEBIAN_COMPLETERS = "zstyle ':completion:*' completer _expand _complete _correct _approximate"
+
+
+@pytest.mark.parametrize('before, completers', [('sudo ', DEBIAN_COMPLETERS), ('xargs ', DEBIAN_COMPLETERS), ('env ', DEBIAN_COMPLETERS), ('command ', DEBIAN_COMPLETERS), ('exec ', DEBIAN_COMPLETERS),
+	# (zsh's own file names as a completer behind, as the grml setup has them)
+	('sudo ', "zstyle ':completion:*' completer _complete _match _ignored _files")], ids=['sudo', 'xargs', 'env', 'command', 'exec', 'files'])
+def test_zsh_the_completers_behind_a_command_that_runs_mssh_write_no_other_directory(tmp_path, before, completers):
+	# the completion of sudo says that nothing matched where mssh refused the names, and zsh went on to the completers behind, which
+	# changed the directory: sudo mssh h rm sub/zz gave rm subx/zzother (6.79)
+	session = copy_session(tmp_path, 'zsh', extra=completers)
+	try:
+		for typed in ('mssh h rm sub/zzo', 'mssh h "rm sub/zzo', 'mssh h sort --output=sub/zzo', 'mssh h sort --output=~/hh/zz', 'mssh -f a.conf h sub/zzo', 'mssh -G -f sub/zzo'):
+			assert session.line_after(before + typed, settle=True) == before + typed
+	finally:
+		session.close()
+
+
+def test_zsh_a_completer_that_corrects_behind_sudo_still_corrects_where_no_name_was_refused(tmp_path):
+	session = copy_session(tmp_path, 'zsh', extra=DEBIAN_COMPLETERS)
+	try:
+		# (each line after one whose names were refused: that holds for one TAB)
+		for typed, expected in (('sudo mssh h rm sub/zzlcoal', 'sudo mssh h rm sub/zzlocal '), ('sudo mssh h chown root sub/zzlcoal', 'sudo mssh h chown root sub/zzlocal '),
+				('sudo mssh h chown sub/zzlcoal', 'sudo mssh h chown sub/zzlocal '), ('sudo mssh -f sub/zzlcoal', 'sudo mssh -f sub/zzlocal '),
+				('sudo mssh h sort --output=sub/zzlcoal', 'sudo mssh h sort --output=sub/zzlocal '), ('sudo rm sub/zzo', 'sudo rm subx/zzother ')):
+			assert session.line_after('sudo mssh h rm sub/zzo', settle=True) == 'sudo mssh h rm sub/zzo'
+			assert session.line_after(typed, settle=True) == expected
+	finally:
+		session.close()
+
+
+# (a completer that matches in any case, which zsh asks after the first found nothing: no completer that corrects)
+FUZZY_COMPLETERS = "zstyle ':completion:*' completer _complete _complete:-fuzzy\nzstyle ':completion:*:complete-fuzzy:*' matcher-list 'm:{a-z}={A-Z}'"
+
+
+@pytest.mark.parametrize('typed, given, expected', [
+	# (a completer behind that neither corrects nor is _files keeps its turn behind sudo: the name in the directory typed goes in)
+	('sudo mssh h cat sub/readme', dict(files=['sub/README', 'subx/readme'], extra=FUZZY_COMPLETERS), 'sudo mssh h cat sub/README '),
+	# (_prefix behind, which completes without what follows the cursor, cut the path typed to sub: it ends with them)
+	('sudo mssh -f a.conf h sub/zztail\x02\x02\x02\x02', dict(files=['a.conf', 'sub/zzlocal', 'subx/zzothertail'],
+		extra="setopt complete_in_word\nzstyle ':completion:*' completer _complete _ignored _prefix"), 'sudo mssh -f a.conf h sub/zztail'),
+	# (a name of mssh's history goes in beside the refused names, which end the completers that correct)
+	('sudo mssh h cat sub/zzo', dict(NEAR, history=['"cat sub/zzone"'], extra=DEBIAN_COMPLETERS), 'sudo mssh h cat sub/zzone '),
+	# (a call with no name, compadd -f of an empty list, refused none: the completers behind keep their turn)
+	('sudo mssh h zzc sub/zzlcoal', dict(files=['sub/zzlocal'], extra=DEBIAN_COMPLETERS +
+		"\n_zzc() { local -a none; compadd -f -a none; compadd -f -p sub/ -- zzlocal }; compdef _zzc zzc"), 'sudo mssh h zzc sub/zzlocal '),
+])
+def test_zsh_behind_sudo_the_completers_end_only_where_names_were_refused_and_one_could_change_them(tmp_path, typed, given, expected):
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', **given)
+	assert line == expected, line
+
+
+def test_zsh_the_warning_for_no_match_is_shown_where_mssh_is_typed_itself(tmp_path):
+	# (the completers are ended only where another command's completion runs mssh's: typed itself, zsh says that nothing matched, as before)
+	line, _, shown = zsh_listed(tmp_path, 'mssh h rm sub/zzo', ['zz-none-of'], 'mssh h rm sub/zzo', pre='mssh() { :; }',
+		extra=DEBIAN_COMPLETERS + "\nzstyle ':completion:*:warnings' format 'zz-none-of %d'", **NEAR)
+	assert (line, 'zz-none-of' in shown) == ('mssh h rm sub/zzo', True), shown
+
+
+@pytest.mark.parametrize('form', ['mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}', 'mssh -G -fs -- h {}'])
+def test_fish_offers_no_name_of_another_directory_for_a_copy_s_path_on_the_remote_host(setup, tmp_path, form):
+	# (after -f fish offers no file name of this machine for it)
+	files = ['crn.daily/zzapt', 'subx/zzother', 'my d/zzblank', "it's/zzquote", 'zz(1)/zzf']
+	lead = '--file=' if form.endswith('={}') else ''
+	assert fish_offers(setup, tmp_path, form.format('crn.d/'), files) == []
+	env, home = setup
+	rows = [('sub/zz', []), ('s/zz', []), ('"sub/zz', []), ("'crn.d/", []), ('crn.daily/zz', ['crn.daily/zzapt']), ('./subx/zz', ['./subx/zzother']), ('cr', ['crn.daily/'])]
+	if fish_version() >= (3, 7):
+		# (fish 3.3 offers no file name for a quoted word of mssh's own: fish_writes_paths_out)
+		# (the directory typed is matched as it is written, not as a pattern)
+		rows += [('my\\ d/zz', ['my d/zzblank']), ('"my d/zz', ['my d/zzblank']), ('"it\'s/zz', ["it's/zzquote"]), ('"zz(1)/zz', ['zz(1)/zzf'])]
+	for word, offered in rows:
+		found = [text for text, _ in fish_complete(env, glue_file(home, 'fish'), form.format(word), cwd=tmp_path / 'work')]
+		assert found == [lead + text for text in offered], (word, found)
+
+
+@pytest.mark.parametrize('form', ['mssh -f {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -fs -- h {}'])
+def test_fish_still_offers_a_path_of_this_machine_typed_in_short_in_a_copy(setup, tmp_path, form):
+	fish_writes_paths_out()
+	assert fish_offers(setup, tmp_path, form.format('s/zz'), ['subx/zzother']) == ['subx/zzother']
+
+
+def test_fish_without_an_answer_offers_no_name_of_another_directory_for_the_file_a_gather_fetches(setup, tmp_path):
+	env, home = setup
+	(tmp_path / 'work' / 'subx').mkdir(parents=True)
+	(tmp_path / 'work' / 'subx' / 'zzother').write_text('')
+	glue = glue_file(home, 'fish', no_answer_engine(home, 'failing'))
+	def offers(typed):
+		return [text for text, _ in fish_complete(env, glue, typed, cwd=tmp_path / 'work')]
+
+	typed = ('mssh -G -f sub/zz', 'mssh -G --file=sub/zz', 'mssh -G -f subx/zz', 'mssh -G -fs sub/zz', 'mssh -gm --file_sync=sub/zz')
+	assert [offers(line) for line in typed] == [[], [], ['subx/zzother'], [], []]
+	if fish_version() >= (3, 7):
+		# (-G holds the values of -f and -fs alone: the key's and the host file's are this machine's, written out from a short path)
+		typed = ('mssh -G -k s/zz', 'mssh -G --host_file s/zz', 'mssh -G --config_file=s/zz')
+		assert [offers(line) for line in typed] == [['subx/zzother'], ['subx/zzother'], ['--config_file=subx/zzother']]
+
+
+def test_fish_tab_leaves_a_copy_s_path_on_the_remote_host_as_typed(setup, tmp_path):
+	# (a real TAB: a call of string with no name left must not wait for the terminal)
+	env, home = setup
+	work = tmp_path / 'work'
+	for name in ('subx/zzother', 'crn.daily/zzapt'):
+		(work / name).parent.mkdir(parents=True)
+		(work / name).write_text('')
+	session = fish_session(home, env, '', pre="cd '{}'; function mssh; end; source '{}'".format(work, glue_file(home, 'fish')))
+	try:
+		# (zzq/zz names nothing here: the filter's call gets no name at all)
+		for typed, expected in (('mssh -G -f sub/zz', None), ('mssh -G h crn.d/', None), ('mssh h rm sub/zz', None), ('mssh -G -f zzq/zz', None), ('mssh h rm zzq/zz', None),
+				('mssh -G -f subx/zz', 'mssh -G -f subx/zzother '), ('mssh h rm subx/zz', 'mssh h rm subx/zzother ')):
+			assert session.line_after(typed) == (expected or typed)
+	finally:
+		session.close()
 
 
 @pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h grep --file=', marks=GNU_TOOLS),
@@ -3635,7 +3937,7 @@ def test_bash_with_direxpand_mssh_s_own_names_come_with_the_expanded_directory(t
 	assert os.path.exists(local_words('bash', line)[-1].split('=', 1)[-1].rstrip('/')), line
 
 
-@pytest.mark.parametrize('typed', ['mssh -f "$PWD"/zzs.', 'mssh -f "$HOME"/zzh.', 'mssh -f "${PWD}"/zzs.', 'mssh -f "$PWD/"zzs.', 'mssh --file="$PWD"/zzs.',
+@pytest.mark.parametrize('typed', ['mssh -f "$PWD"/zzs.', "mssh -f ''$PWD/zzs.", 'mssh -f "$HOME"/zzh.', 'mssh -f "${PWD}"/zzs.', 'mssh -f "$PWD/"zzs.', 'mssh --file="$PWD"/zzs.',
 	'mssh -k "$HOME"/zzh.', 'mssh -f "$PWD"/zzdir', 'mssh -f "$PWD"/zzdir/in'])
 def test_bash_a_dollar_in_a_word_whose_quote_closes_before_its_end_does_not_reach_mssh_as_a_literal(tmp_path, typed):
 	# readline escaped the $ (bash before 5.2 outside quotes too), and mssh got the literal text \$PWD/zzs.txt: no wrong word

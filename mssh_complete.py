@@ -948,6 +948,33 @@ SLOT_VALUE = 'value'
 SLOT_HOSTS = 'hosts'
 SLOT_COMMAND = 'command'
 
+def _given_dests(words, roles, spec, current):
+	'''
+	The dests of the options a typed mssh line gives, but for the word being typed (words[current]): those of short options written together
+	(-Gf, -qG), which assign_roles gives no one option, too, in front of the "--" wherever they stand, as mssh reads them.
+	'''
+	dests = set()
+	for index, (token, (role, option)) in enumerate(zip(words, roles)):
+		if role == ROLE_SEPARATOR:
+			break
+		if index == current:
+			continue
+		if option is not None:
+			dests.add(option.dest)
+		elif role in (ROLE_OPTION, ROLE_COMMAND):
+			dests.update(reading[0].dest for reading in read_option_word(token.text, spec)[1])
+	return dests
+
+def _remote_path(slot, option, mode, dests):
+	'''
+	Whether the word being typed is a path on the remote host, in a copy. With -f: the words after the hosts, where the files go. With -G:
+	the values of -f and -fs, the files fetched. The words after the hosts are then this machine's, but not with -fs, which takes one
+	path for both sides, nor where no -f is given: mssh runs them on the hosts.
+	'''
+	if slot == SLOT_VALUE:
+		return 'gather_mode' in dests and option.dest in ('file', 'file_sync')
+	return slot == SLOT_COMMAND and (mode == 'push' or mode == 'gather' and ('file' not in dests or 'file_sync' in dests))
+
 class Context(object):
 	'''
 	What the cursor is completing.
@@ -963,13 +990,14 @@ class Context(object):
 	whole: whether the current word is a quoted command, which mssh hands on whole (False for a quoted
 		argument, which mssh joins with the command words before it)
 	mode: plain, push, sync, gather or ipmi; features: features of every other slot
+	remote: whether the word is a path on the remote host, in a copy (_remote_path)
 	fold_start: where in prefix matching in any case may start: the last host, after mssh's last host
 		separator (_HOST_PUNCTUATION, whitespace) and "user@", a path's last part, the command word being completed;
 		what comes before is matched as typed
 	icase: how the word is matched in any case (a CaseFold: bash's completion-ignore-case), or None
 	'''
 	__slots__ = ('slot', 'option', 'prefix', 'value_start', 'open_quote', 'quoted', 'hosts', 'options',
-		'command_words', 'command_word_index', 'command_prefix', 'whole', 'mode', 'features', 'fold_start', 'icase')
+		'command_words', 'command_word_index', 'command_prefix', 'whole', 'mode', 'remote', 'features', 'fold_start', 'icase')
 
 	def __init__(self, **values):
 		for name in self.__slots__:
@@ -1111,10 +1139,16 @@ def parse_context(before, after, spec, shell=None):
 			command_prefix = ''
 	options, hosts, commands = _collect(words, roles, spec, skip)
 	mode = _mode(option.dest for option, _ in options)
+	dests = _given_dests(words, roles, spec, current)
+	if mode in PATH_MODES:
+		# (a copy by an option of its own. A line that only short options written together make one (-qG, -qfFILE) stays a remote command's:
+		# its names keep the directories typed too, and with an older glue as well. A -M written so does not end the copy here: the words
+		# behind the hosts would be a command's, with the passwords its history holds, which 6.79 did not offer for them)
+		mode = _mode(dests - {'ipmi'})
 	return Context(slot=slot, option=option, prefix=prefix, value_start=value_start,
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
 		command_words=command_words, command_word_index=command_word_index, command_prefix=command_prefix, whole=whole,
-		mode=mode, features=make_features(options, hosts, _join_commands(commands)),
+		mode=mode, remote=_remote_path(slot, option, mode, dests), features=make_features(options, hosts, _join_commands(commands)),
 		fold_start=_fold_start(slot, option, prefix, value_start, cursor.current.quoted, command_prefix, mode))
 
 def _fold_start(slot, option, prefix, value_start, quoted, command_prefix, mode):
@@ -3983,6 +4017,9 @@ class Engine(object):
 			if base is not None:
 				context.fold_start = max(context.fold_start, len(base))
 		candidates = self._slot_candidates(context, deadline, request.shell, response)
+		if context.remote:
+			# the directories typed are the remote host's: the glues let no name of this machine replace them
+			response.directives.add('remote')
 		if request.flags.get('nosort') == '1':
 			response.directives.add('nosort')
 		response.candidates = self._frame(candidates, context, request, base, response.directives)
@@ -6394,6 +6431,9 @@ class LineEditor(object):
 START_SCRIPT = r"""limit=$1
 shift
 dir=$(mktemp -d 2>/dev/null) || exec "$@"
+# a hang-up (the terminal closed with the menu open) or a TERM ends the script here, not at its last line: the folder goes first
+trap 'rm -rf "$dir"; exit 129' HUP
+trap 'rm -rf "$dir"; exit 143' TERM
 exec 3<&0
 MSSH_COMPLETE_CLAIM=$dir/claim "$@" <&3 3<&- >"$dir/answer" &
 pid=$!
@@ -7252,9 +7292,9 @@ _mssh_complete_tab() {
 		_mssh_complete_subword=${COMPS:${#progcomp_prefix}}
 		# the name to complete files for, in the form ble.sh takes back as a value. A word starting with ~ stays as typed,
 		# its backslashes off: ble.sh inserts a value's leading ~ bare, and the engine's candidates are for the ~. Any other
-		# word is ble.sh's own value of it, COMPV (quotes off, a $HOME expanded here); the typed $HOME/x would come back
-		# as a value, which ble.sh quotes as \$HOME/x. Else $2
-		if [[ $_mssh_complete_subword == '~'* ]]; then
+		# word, and one with a $ behind its ~, is ble.sh's own value of it, COMPV (quotes off, a $HOME expanded here); the
+		# typed $HOME/x would come back as a value, which ble.sh quotes as \$HOME/x. Else $2
+		if [[ $_mssh_complete_subword == '~'* && $_mssh_complete_subword != *\$* ]]; then
 			_mssh_complete_unescape "$_mssh_complete_subword"
 			_mssh_complete_plain=$_mssh_complete_value
 		elif [[ -n ${COMPV+set} && $COMPV == "${progcomp_prefix-}"* && ( -n ${COMPV:${#progcomp_prefix}} || -z $_mssh_complete_subword ) ]]; then
@@ -7332,6 +7372,23 @@ _mssh_complete_tab() {
 						# command's other words); whole: a quoted command's, its first one too (whose prefix is empty)
 						quoted) _mssh_complete_inquote=1 ;;
 						whole) _mssh_complete_qcommand=1 ;;
+						# a copy's path on the remote host, with a directory in it: ble.sh's own file names stay out, which take each directory
+						# typed for the start of one here (sub/zz for subx/zzother), and compgen's, which do not, go in where mssh has no
+						# name of its own (files 2, below): in ble.sh's second try, which matches in any order, every name in the directory
+						# typed, and ble.sh takes the ones that fit. These names stand alone, so they are for ble.sh's value of the word, one
+						# that starts with ~ too: it matches them with that, marks a directory and writes the word back as typed. A word with
+						# no / names no directory, and is ble.sh's (~roo)
+						remote)
+							if (( _mssh_complete_ble )) && [[ $_mssh_complete_subword == */* ]]; then
+								[[ $_mssh_complete_files == 1 && $_mssh_complete_before == *"${COMPS-}" ]] || _mssh_complete_files=2
+								compopt +o default 2>/dev/null || :
+								compopt -o ble/no-default 2>/dev/null || :
+								if (( _mssh_complete_files == 2 && _mssh_complete_typed_line && ! _mssh_complete_asked_again )) && [[ ${COMPV-} == "${progcomp_prefix-}"*/* ]]; then
+									_mssh_complete_plain=${COMPV:${#progcomp_prefix}}
+									[[ $_mssh_complete_before == *"$COMPS" ]] || _mssh_complete_plain=${_mssh_complete_plain%"${_mssh_complete_plain##*/}"}
+								fi
+							fi
+							;;
 					esac
 				done
 				;;
@@ -7439,12 +7496,18 @@ _mssh_complete_tab() {
 		fi
 		_mssh_complete_reply+=(${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"})
 	fi
+	# (2, a copy's path on the remote host: mssh's own words, a destination used before, stand alone, as where ble.sh gave the names)
+	(( _mssh_complete_files == 2 && ${#_mssh_complete_reply[@]} )) && _mssh_complete_files=0
+	# (a $ in ble.sh's value of the word is a name's. Where no such directory is here, compgen would expand it, and run a command standing in
+	# it, '${x:-$(...)}: ble.sh, asked for the names, does neither)
+	(( _mssh_complete_typed_line )) && [[ $_mssh_complete_plain == *\$*/* && ! -d ${_mssh_complete_plain%/*} ]] && _mssh_complete_files=0
 	if (( _mssh_complete_files )); then
-		if [[ ${_mssh_complete_cur//\\?/} == *\$* ]] && ! shopt -q direxpand 2>/dev/null; then
+		if (( ! _mssh_complete_typed_line )) && [[ ${_mssh_complete_cur//\\?/} == *\$* ]] && ! shopt -q direxpand 2>/dev/null; then
 			# a $ this shell expands, in mssh's own file word: readline's file name mode escaped it (in double quotes always, outside
 			# them before bash 5.2), and mssh got the literal text. The glue writes the names, as it does a remote command's, with the
 			# typed part kept. The engine's words go: they are written for that mode, and history holds such a path expanded. Not
-			# under direxpand: bash expands the word itself before completing, and the names compgen gives are the expanded ones
+			# under direxpand: bash expands the word itself before completing, and the names compgen gives are the expanded ones.
+			# Nor in ble.sh, whose value of the word has the $ expanded, and which keeps the part typed itself
 			_mssh_complete_local=1
 			_mssh_complete_head "$_mssh_complete_cur" || _mssh_complete_unsplit=1
 			mapfile -t _mssh_complete_delegated < <(compgen -f -- "$_mssh_complete_plain" 2>/dev/null || :)
@@ -8186,6 +8249,8 @@ _mssh() {
 	local -F _mssh_complete_end
 	local -i _mssh_complete_remaining _mssh_complete_files=0 _mssh_complete_nodefault=0 _mssh_complete_delegating=0 _mssh_complete_qcommand=0 _mssh_complete_inquote=0
 	local -i _mssh_complete_dcword _mssh_complete_offset _mssh_complete_matches=$compstate[nmatches] _mssh_complete_remoting=0
+	# (1 where the directories of the word at the cursor are the remote host's: a word of a remote command, or a copy's path there)
+	local -i _mssh_complete_theirs=0
 	local -a _mssh_complete_fields _mssh_complete_texts _mssh_complete_listed _mssh_complete_textopts _mssh_complete_dq_parts _mssh_complete_split _mssh_complete_split_seen
 	# a double-quoted word holding an expansion: zsh keeps no quote for it (compstate[quote] empty, PREFIX the whole text with
 	# its spaces backslashed), and what goes in replaces the word from its opening quote. The word is read from the line as
@@ -8286,6 +8351,10 @@ _mssh() {
 	if [[ $_mssh_complete_resp != MSSHC1$'\n'*$'\n'E$'\n'$'\0' ]]; then
 		_mssh_complete_resp=
 		_mssh_complete_local_word || _mssh_complete_nodefault=1
+		# (-f's value, -fs's too, is a path on the remote host with -G: the word behind the option or behind its =. Every other file option's
+		# is this machine's)
+		[[ $words[CURRENT-1] == (-f|-s|-fs|--file|--file_sync) || $words[CURRENT] == (-f|-s|-fs|--file|--file_sync)=* ]] &&
+			(( ${words[(I)(-G|-gm|--gather_mode)]} )) && _mssh_complete_theirs=1
 	fi
 	for _mssh_complete_line in "${(@f)${_mssh_complete_resp%$'\0'}}"; do
 		_mssh_complete_kind=${_mssh_complete_line[1]}
@@ -8298,6 +8367,7 @@ _mssh() {
 					[[ $_mssh_complete_item == nodefault ]] && _mssh_complete_nodefault=1
 					[[ $_mssh_complete_item == quoted ]] && _mssh_complete_inquote=1
 					[[ $_mssh_complete_item == whole ]] && _mssh_complete_qcommand=1
+					[[ $_mssh_complete_item == remote ]] && _mssh_complete_theirs=1
 				done
 				;;
 			(C)
@@ -8312,6 +8382,7 @@ _mssh() {
 			(X)
 				_mssh_complete_fields=("${(@ps:\t:)_mssh_complete_rest}")
 				_mssh_complete_delegating=1
+				_mssh_complete_theirs=1
 				_mssh_complete_dcword=$_mssh_complete_fields[1]
 				# a word of a remote command typed as words, a quoted argument too (D quoted alone, which mssh joins with the
 				# command's other words, and zsh quotes for its quote alone): what its completion adds goes in as the remote
@@ -8418,7 +8489,7 @@ _mssh() {
 	# any in a double quote (_mssh_complete_banged), compadd is _mssh_complete_compadd, which hands on to the compadd there was
 	# (fzf-tab's, the builtin). Left in place by a completion cut short, it hands on as it is outside _mssh
 	local -i _mssh_complete_wrap=0
-	(( _mssh_complete_delegating || _mssh_complete_dq || _mssh_complete_ticked )) && _mssh_complete_wrap=1
+	(( _mssh_complete_theirs || _mssh_complete_dq || _mssh_complete_ticked )) && _mssh_complete_wrap=1
 	(( _mssh_complete_bang )) && [[ $_mssh_complete_open == \" ]] && _mssh_complete_wrap=1
 	if (( _mssh_complete_wrap )) && [[ $functions[compadd] != $functions[_mssh_complete_compadd] ]]; then
 		unfunction _mssh_complete_saved_compadd 2>/dev/null
@@ -8634,6 +8705,8 @@ _mssh_complete_in_word() {
 			PREFIX=$_mssh_complete_read
 		fi
 	fi
+	# (the text behind the cursor, which a call has in SUFFIX, for _mssh_complete_compadd)
+	local _mssh_complete_suffix=$SUFFIX
 	[[ $_mssh_complete_what == names ]] && (( _mssh_complete_files )) && _files
 	if (( _mssh_complete_delegating )); then
 		if (( _mssh_complete_dq )); then
@@ -8779,8 +8852,6 @@ _mssh_complete_in_word() {
 				fi
 			fi
 		fi
-		# (the text behind the cursor, which a call has in SUFFIX, for _mssh_complete_compadd)
-		local _mssh_complete_suffix=$SUFFIX
 		(( _mssh_complete_offset = CURRENT - _mssh_complete_dcword ))
 		if (( _mssh_complete_offset >= 1 )); then
 			words=("${(@)words[_mssh_complete_offset,-1]}")
@@ -8956,7 +9027,8 @@ _mssh_complete_split_keep() {
 }
 
 _mssh_complete_compadd() {
-	# compadd while the completion of a remote command runs (_mssh_complete_delegating of _mssh). A function of this shell's
+	# compadd while the completion of a remote command runs (_mssh_complete_delegating of _mssh), and for a copy's path on the remote
+	# host (_mssh_complete_theirs), whose names go in as they come but for the directories (below). A function of this shell's
 	# own is left out, as in the bash glue (_mssh_complete_delegate): no command on the remote host (_normal's command names
 	# gave the glue's _mssh_complete_take_ctrl_r): by name, a leading underscore (zsh's completion functions, the glue's and
 	# the plugins') or what compinit and the glue autoload, unless a file here or a command on PATH has the name; the
@@ -8971,7 +9043,7 @@ _mssh_complete_compadd() {
 	# mssh's own names too. The words of -a and -k are taken from their arrays. A call storing its matches (-O, -A)
 	# goes on as it came, as every call does outside _mssh: what it stores reaches the line only through another call
 	# (compadd -a), which comes here. Then the compadd there was: fzf-tab's, the builtin
-	if (( ! ${_mssh_complete_delegating:-0} && ! ${_mssh_complete_dq:-0} && ! ${_mssh_complete_ticked:-0} )) &&
+	if (( ! ${_mssh_complete_theirs:-0} && ! ${_mssh_complete_dq:-0} && ! ${_mssh_complete_ticked:-0} )) &&
 		[[ ${_mssh_complete_bang:-0} == 0 || ${_mssh_complete_open-} != \" ]]; then
 		_mssh_complete_next_compadd "$@"
 		return
@@ -9144,7 +9216,7 @@ _mssh_complete_compadd() {
 	# ((Q) misreads the ' of zzd\\'x/ in a double quote). Where two names here fit a directory typed, zsh completes that one, with the rest
 	# of the text typed in SUFFIX. A pattern among the directories, which glob_complete replaces by what it matches, is no directory typed
 	local _mssh_complete_under=
-	(( ${_mssh_complete_delegating:-0} && ! _mssh_complete_filter )) && _mssh_complete_under=${(M)${${:-$PREFIX$SUFFIX}%"${_mssh_complete_suffix-}"}##*/}
+	(( ${_mssh_complete_theirs:-0} && ! _mssh_complete_filter )) && _mssh_complete_under=${(M)${${:-$PREFIX$SUFFIX}%"${_mssh_complete_suffix-}"}##*/}
 	[[ -n $compstate[pattern_match] && ${_mssh_complete_under#\~} == (|*[^\\])[][*?\#~^\|\<\>\(]* ]] && _mssh_complete_under=
 	# (_approximate and _correct, which set _comp_correct: they change what was typed, the directories too, and are left to it, as in 6.78:
 	# held to the rule, they lost names and took typed text back)
@@ -9155,13 +9227,19 @@ _mssh_complete_compadd() {
 		(( _mssh_complete_hidden_at )) && _mssh_complete_value=${_mssh_complete_opts[_mssh_complete_hidden_at]//[\\\'\"]/}
 		if [[ $_mssh_complete_value == "$_mssh_complete_under"* ]]; then
 			_mssh_complete_under=
-		elif [[ $_mssh_complete_under == "$_mssh_complete_value"* ]]; then
+		else
+			# (file names, of which zsh gives only those that fit the word typed: this rule alone refuses them. Where sudo or xargs runs mssh,
+			# their own completion, in _arguments, tells zsh that nothing matched, and zsh went on to the completers behind, where one that
+			# corrects, or _files, changed the directory typed, or _prefix, which completes without what follows the cursor, cut it.
+			# _comp_mesg ends them, as where zsh shows a message in place of names. Only where one of those is still to come: one behind
+			# that does none of this, _complete with a matcher of its own, can have names to give)
+			(( _mssh_complete_file && $#_mssh_complete_in && ${funcstack[(I)_arguments]} > ${funcstack[(I)_mssh]} )) &&
+				[[ -n ${(M)${(@)_completers[_completer_num+1,-1]}:#_(correct|approximate|files|prefix)*} ]] && _comp_mesg=1
+			[[ $_mssh_complete_under == "$_mssh_complete_value"* ]] || return 1
 			_mssh_complete_under=${_mssh_complete_under#"$_mssh_complete_value"}
 			# (none of them does, the user names of chown sub/zz: left out here, not one by one in the loop below, which took zsh 5.0.2 1.0 s
 			# for 40,000 names. A call with no names has a message to show)
 			[[ $#_mssh_complete_in -eq 0 || -n ${(M)${(@)_mssh_complete_in//[\\\'\"]/}:#"$_mssh_complete_under"*} ]] || return 1
-		else
-			return 1
 		fi
 	fi
 	# (a value after a quote at an = that the command's completion split into words of its own (compset -q, as _gcc does for make
@@ -9311,12 +9389,13 @@ _mssh_complete_compadd() {
 			_mssh_complete_bare+=(-I "$ISUFFIX")
 		fi
 	fi
-	# (where no rule below reads anything of the names, a command typed as words or after compset -q, outside backticks, and no name holds
-	# a character any rule reads, they go on as they came, with no loop: zsh 5.0.2 appends to an array in time that grows with its length,
-	# about 15 s for 40,000 names; 5.5.1 and later take under a second)
+	# (where no rule below reads anything of the names, they go on as they came, with no loop: zsh 5.0.2 appends to an array in time that
+	# grows with its length, about 15 s for 40,000 names; 5.5.1 and later take under a second. Such are the calls for a command typed as
+	# words or after compset -q, outside backticks, where no name holds a character any rule reads, and those for a copy's path on the
+	# remote host, where no rule but the directories' reads a name, whatever it holds)
 	local -i _mssh_complete_count=$#_mssh_complete_in
 	if (( ! _mssh_complete_dq && ! _mssh_complete_ticked && ! _mssh_complete_banging && ! _mssh_complete_nested && ! _mssh_complete_listing && ! _mssh_complete_atcommand )) &&
-		[[ -z ${(M)_mssh_complete_in:#(\~*|*[^[:alnum:]_.,:=+@%/-]*)} && -z ${_mssh_complete_in:#"$_mssh_complete_under"*} ]]; then
+		[[ ( ${_mssh_complete_delegating:-0} -eq 0 || -z ${(M)_mssh_complete_in:#(\~*|*[^[:alnum:]_.,:=+@%/-]*)} ) && -z ${_mssh_complete_in:#"$_mssh_complete_under"*} ]]; then
 		_mssh_complete_out=("${_mssh_complete_in[@]}")
 		(( _mssh_complete_shown_at )) && _mssh_complete_kept=("${(@)_mssh_complete_shown[1,$#_mssh_complete_in]}")
 		_mssh_complete_count=0
@@ -10445,23 +10524,42 @@ switch "$FISH_VERSION"
 			end
 			contains -- $words[-1] $named; and not contains -- -- $words[1..-2]
 		end
-		function __mssh_complete_file_names --argument-names word
+		function __mssh_complete_under --argument-names word
+			# the names after word that start with its directories, which are the remote host's: fish completes each as the start of one of
+			# this machine, s/zz as subx/zzother, and wrote that name over it
+			string match -r -- '(?s)^'(string escape --style=regex -- (string replace -r '[^/]*$' '' -- "$word"))'.*' $argv[2..-1]
+		end
+		function __mssh_complete_file_names --argument-names word remote
 			# the file names word starts, after an option's = too: fish 3.3's __fish_complete_path takes the whole word for a path
+			set -l names
 			if string match -q -- '-*=*' "$word"
-				__fish_complete_path (string replace -r '^[^=]*=' '' -- "$word") | string replace -r -- '^' (string replace -r '=.*' '=' -- "$word")
+				set names (__fish_complete_path (string replace -r '^[^=]*=' '' -- "$word") | string replace -r -- '^' (string replace -r '=.*' '=' -- "$word"))
 			else
-				__fish_complete_path "$word"
+				set names (__fish_complete_path "$word")
 			end
+			if test "$remote" = 1
+				# (a copy's path on the remote host. The names come without quotes: word too, which string unescape reads with a quote left open)
+				set word (string replace -r '[^/]*$' '' -- "$word")
+				set word (string unescape -- "$word")
+				set names (__mssh_complete_under "$word" $names)
+			end
+			set -q names[1]; and printf '%s\n' $names
 		end
 		function __mssh_complete
 			set -l before (string join \n -- (commandline -cp))
 			set -l full (string join \n -- (commandline -p))
 			set -l after (string sub -s (math (string length -- "$before") + 1) -- "$full")
 			set -l word (commandline -ct)
+			set -l remote 0
 			set -l lines (__mssh_complete_query nul=0 "$before" "$after" "$word")
 			or begin
-				# no answer (slow, failing or missing engine): file names where they are right, as in the bash glue
-				__mssh_complete_local_word "$word"; and __mssh_complete_file_names "$word"
+				# no answer (slow, failing or missing engine): file names where they are right, as in the bash glue (with -G, -f's value, -fs's
+				# too, is the remote host's: the word behind the option or behind its =. Every other file option's is this machine's)
+				set -l given (commandline -opc)
+				set -l option $given[-1]
+				string match -q -- '-*=*' "$word"; and set option (string replace -r '=.*' '' -- "$word")
+				string match -qr -- '^(-G|-gm|--gather_mode)$' $given; and contains -- "$option" -f -s -fs --file --file_sync; and set remote 1
+				__mssh_complete_local_word "$word"; and __mssh_complete_file_names "$word" $remote
 				return
 			end
 			set -l files 0
@@ -10473,6 +10571,7 @@ switch "$FISH_VERSION"
 						for item in (string split ' ' -- "$rest")
 							contains -- $item files; and set files 1
 							contains -- $item whole; and set whole 1
+							contains -- $item remote; and set remote 1
 						end
 					case C
 						set -l fields (string split \t -- "$rest")
@@ -10507,11 +10606,7 @@ switch "$FISH_VERSION"
 						# starts with a dash: nothing for it)
 						set -l typed (string trim -l -- "$cmdline")
 						set -l items (string match -q -- '-*' "$typed"; or complete -C "$typed")
-						# (the directories typed are the remote host's, and fish completes each as the start of one here, s/zz as subx/zzother: the
-						# names that do not start with them are left out, all in one pass, with a mark for the start: a test a name took 30% more)
-						set -l under (string replace -r '[^/]*$' '' -- $words[-1])
-						test -n "$under"; and set items (printf '%s\n' $items | string replace -- "$under" \x01 | string match -- \x01'*' | string replace -- \x01 "$under")
-						for item in $items
+						for item in (__mssh_complete_under "$words[-1]" $items)
 							set -l parts (string split -m 1 \t -- $item)
 							string match -qr -- $blank $parts[1]; and continue
 							# a function of this shell's own is no command on the remote host, as in the bash glue
@@ -10532,7 +10627,7 @@ switch "$FISH_VERSION"
 				end
 			end
 			if test $files = 1
-				__mssh_complete_file_names (commandline -ct)
+				__mssh_complete_file_names "$word" $remote
 			end
 		end
 		for name in mssh mssh3 multissh multissh3 multiSSH3

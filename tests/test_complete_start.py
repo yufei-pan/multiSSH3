@@ -13,7 +13,7 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import end_session, until_ctrl_c_is_trapped, WAIT
-from conftest import signal_pid
+from waits import gone
 
 FAKE_PICKER = r'''
 sleep "$1"
@@ -25,18 +25,20 @@ exit "$3"
 '''
 
 
-def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', ctrl_c=None, deaf=False, fake_text=FAKE_PICKER):
+def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', ctrl_c=None, deaf=False, fake_text=FAKE_PICKER, pressed=signal.SIGINT):
 	'''
 	Run START_SCRIPT on the fake picker; (exit status, stdout, seconds taken, the fake's pids still running). ctrl_c: press it once
-	the picker is 'starting' or 'picking' (it has the terminal).
+	the picker is 'starting' or 'picking' (it has the terminal), or send pressed in its place. The script leaves nothing in TMPDIR.
 	'''
 	fake = tmp_path / 'fake-picker'
 	fake.write_text(("trap '' INT\n" if deaf else '') + fake_text)
 	pids = tmp_path / 'pids'
+	folder = tmp_path / 'script-tmp'
+	folder.mkdir()
 	command = [os.environ.get('MSSH_TEST_SH', 'sh'), '-c', mc.START_SCRIPT, 'sh', str(limit), 'sh', '-c', 'echo $$ >> "$0"; exec sh "$1" "$2" "$3" "$4" "$5"',
 		str(pids), str(fake), str(delay), str(picking), str(status)]
 	started = time.monotonic()
-	process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+	process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True, env=dict(os.environ, TMPDIR=str(folder)))
 	try:
 		process.stdin.write(request)
 		process.stdin.close()
@@ -47,18 +49,13 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', c
 				time.sleep(0.01)
 			# once the picker runs, and then once the script has its trap: before it a Ctrl-C ends the script
 			until_ctrl_c_is_trapped(process.pid)
-			# Ctrl-C: the terminal signals the whole foreground process group
-			os.killpg(process.pid, signal.SIGINT)
+			# Ctrl-C: the terminal signals the whole foreground process group (as it does with SIGHUP when it is closed)
+			os.killpg(process.pid, pressed)
 		out = process.stdout.read()
 		code = process.wait(WAIT)
 		taken = time.monotonic() - started
-		running = []
-		for pid in (pids.read_text().split() if pids.exists() else []):
-			try:
-				signal_pid(int(pid), 0)
-				running.append(pid)
-			except OSError:
-				pass
+		running = [pid for pid in (pids.read_text().split() if pids.exists() else []) if not gone(int(pid))]
+		assert os.listdir(str(folder)) == []
 	finally:
 		# what is left: the sleep of a picker that was stopped and the time limit's, all of it where the test failed
 		end_session(process.pid)
@@ -109,6 +106,16 @@ def test_ctrl_c_once_it_has_the_terminal_is_its_own(tmp_path):
 	code, out, taken, running = start(tmp_path, limit=WAIT, delay=0, picking=3, ctrl_c='picking')
 
 	assert code == 0 and out == 'picked the request\n'
+
+
+@pytest.mark.parametrize('pressed', [signal.SIGHUP, signal.SIGTERM], ids=['hang-up', 'term'])
+@pytest.mark.parametrize('when', ['starting', 'picking'])
+def test_a_hang_up_or_a_term_leaves_no_folder(tmp_path, when, pressed):
+	# the terminal closed with the menu open, a hang-up to the whole foreground group: the script ended where it was, before its last line
+	# removed its folder (start: nothing is left in TMPDIR)
+	code, out, taken, running = start(tmp_path, limit=320, delay=160 if when == 'starting' else 0, picking=160, ctrl_c=when, pressed=pressed)
+
+	assert code == 128 + pressed and out == '' and taken < 160 and not running
 
 
 def test_no_helper_keeps_the_answer_open(tmp_path):
