@@ -12,7 +12,7 @@ import pytest
 
 import mssh_complete as mc
 import multiSSH3
-from complete_shell_harness import blesh_session, build_index, make_home, require_shell, require_zsh_5_3
+from complete_shell_harness import blesh_session, build_index, make_home, require_shell
 from test_complete_keys import (ENGINE, FAKE_MSSH, PICKED, RIGHT, SHELL_HISTORY, ZAS, glue_file, glue_function, home, printed, slow_engine, words,  # noqa: F401 (home: a fixture)
 	zsh_with)
 
@@ -316,16 +316,71 @@ def test_a_hidden_line_another_tool_found_is_not_drawn_either(home, mode, lines,
 	assert words(drawn(session, typed, at_once=True)) == line
 
 
+@pytest.mark.parametrize('mode', ['zsh-autosuggestions', 'zsh-autosuggestions-synchronous'])
 @pytest.mark.parametrize('how', ['glue-twice', 'plugin-again', 'plugin-late', 'glue-again-at-the-prompt', 'list-set-at-the-prompt'])
-def test_zsh_autosuggestions_draws_no_hidden_line_however_it_is_set_up(home, how):
-	if how == 'plugin-late':
-		# (the glue sees a plugin loaded after the first prompt in a hook that zsh has since 5.3)
-		require_zsh_5_3()
+def test_zsh_autosuggestions_draws_no_hidden_line_however_it_is_set_up(home, how, mode):
 	env, home = home
-	options = {'glue-twice': {'extra': 'source {}/glue.zsh'.format(home)}, 'plugin-again': {'extra': 'source ' + ZAS}, 'plugin-late': {'late': True}}.get(how, {})
+	sync = '\nunset ZSH_AUTOSUGGEST_USE_ASYNC\n' if mode.endswith('synchronous') else ''
+	options = {'glue-twice': {'extra': 'source {}/glue.zsh'.format(home)}, 'plugin-late': {'late': True}}.get(how, {})
+	options['extra'] = options.get('extra', '') + sync
 	session = zsh_with(env, home, zas=True, shell_history=SHELL_HISTORY + PASSWORD_LINE + '\n', **options)
-	at_the_prompt = {'glue-again-at-the-prompt': ' source {}/glue.zsh\r'.format(home), 'list-set-at-the-prompt': ' ZSH_AUTOSUGGEST_STRATEGY=(history)\r', 'plugin-late': ' true\r'}.get(how)
+	# (the plugin read again sets its asynchronous mode again)
+	at_the_prompt = {'plugin-again': ' source ' + ZAS + ('; unset ZSH_AUTOSUGGEST_USE_ASYNC' if sync else ''), 'glue-again-at-the-prompt': ' source {}/glue.zsh'.format(home),
+		'list-set-at-the-prompt': ' ZSH_AUTOSUGGEST_STRATEGY=(history)', 'plugin-late': ' true'}.get(how)
 	if at_the_prompt:
-		session.send(at_the_prompt)
+		session.send(at_the_prompt + '\r')
 		session.settle_down(at_the_prompt)
+	# a line of the history is still drawn (else nothing below would tell a hidden line from a dead plugin)
+	for key in 'ec':
+		session.send(key)
+		session.settle_down(repr(key))
+	assert session.line_after('', RIGHT) == 'echo bb'
 	assert drawn(session, 'mssh ') == 'mssh '
+
+
+# the plugin read again has its own function back, and another tool may wrap ours. At each prompt the plugin's own function is wrapped, a tool's
+# wrapper in front of the set-up too, and never ours or a tool's wrapper on top of ours again: each would call itself without end
+PLUGIN = r'''
+_zsh_autosuggest_fetch_suggestion() {
+	typeset -g suggestion
+	local -a strategies
+	local strategy
+	strategies=(${=ZSH_AUTOSUGGEST_STRATEGY})
+	for strategy in $strategies; do
+		_zsh_autosuggest_strategy_$strategy "$1"
+		[[ "$suggestion" != "$1"* ]] && unset suggestion
+		[[ -n "$suggestion" ]] && break
+	done
+}
+_zsh_autosuggest_strategy_first() { typeset -g suggestion="$FIRST" }
+_zsh_autosuggest_strategy_second() { typeset -g suggestion="$SECOND" }
+'''
+ANOTHER_WRAPPER = r'''functions[_tool_fetched]=$functions[_zsh_autosuggest_fetch_suggestion]
+_zsh_autosuggest_fetch_suggestion() { _tool_fetched "$@"; : another tool }'''
+AT_EACH_PROMPT = r'''
+source {glue}
+source {plugin}
+{before}
+ZSH_AUTOSUGGEST_STRATEGY=(first second)
+_mssh_complete_zas_strategy
+{after}
+for hook in ${{(M)precmd_functions:#_mssh_complete_zas*}}; do $hook; $hook; done
+_test_ask() {{
+	local suggestion
+	_zsh_autosuggest_fetch_suggestion $1
+	print -r -- "@@GOT[${{suggestion-}}]@@"
+}}
+_test_ask m
+'''
+
+
+@pytest.mark.parametrize('before, after', [('', 'source {plugin}'), ('', ANOTHER_WRAPPER), (ANOTHER_WRAPPER, '')], ids=['plugin-read-again', 'another-tool-on-ours', 'another-tool-first'])
+def test_zsh_autosuggestions_is_wrapped_at_each_prompt_and_never_twice(tmp_path, before, after):
+	plugin = tmp_path / 'plugin.zsh'
+	plugin.write_text(PLUGIN)
+	script = AT_EACH_PROMPT.format(glue=shlex.quote(str(glue_file(tmp_path, 'zsh'))), plugin=shlex.quote(str(plugin)), before=before,
+		after=after.replace('{plugin}', shlex.quote(str(plugin))))
+	# (interactive, so that the glue adds its hooks)
+	done = subprocess.run([require_shell('zsh'), '-f', '-i', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+		env={'HOME': str(tmp_path), 'FIRST': PASSWORD_LINE, 'SECOND': ORDINARY_LINE})
+	assert (done.stdout.decode(), done.stderr) == ('@@GOT[' + ORDINARY_LINE + ']@@\n', b'')

@@ -10320,17 +10320,25 @@ _mssh_complete_zas_strategy() {
 	_mssh_complete_strategies=(${(j: :s: :)ZSH_AUTOSUGGEST_STRATEGY})
 	(( $#_mssh_complete_strategies )) || _mssh_complete_strategies=(history)
 	(( ${_mssh_complete_strategies[(Ie)mssh]} )) || ZSH_AUTOSUGGEST_STRATEGY=(mssh $_mssh_complete_strategies)
-	# (once: this runs again where the rc file is read again; a plugin read again has its own function back)
-	if (( ${+functions[_zsh_autosuggest_fetch_suggestion]} )) && [[ $functions[_zsh_autosuggest_fetch_suggestion] != *_mssh_complete_zas_fetch* ]]; then
-		functions[_mssh_complete_zas_fetched]=$functions[_zsh_autosuggest_fetch_suggestion]
-		functions[_zsh_autosuggest_fetch_suggestion]='_mssh_complete_zas_fetch "$@"'
-	fi
+	_mssh_complete_zas_wrap
+}
+
+_mssh_complete_zas_wrap() {
+	# precmd, at every prompt: zsh-autosuggestions asks through _mssh_complete_zas_fetch, also once the plugin was read again, which gives it
+	# its own function back. Wrapped: the plugin's own function (it calls its strategies) and, the first time, whatever is there (another
+	# tool's wrapper in front of the set-up); never our own or a wrapper on top of it again, which would call itself without end
+	emulate -L zsh
+	(( ${+functions[_zsh_autosuggest_fetch_suggestion]} )) || return 0
+	[[ $functions[_zsh_autosuggest_fetch_suggestion] == *_zsh_autosuggest_strategy_* ]] || (( ! ${+functions[_mssh_complete_zas_fetched]} )) || return 0
+	functions[_mssh_complete_zas_fetched]=$functions[_zsh_autosuggest_fetch_suggestion]
+	functions[_zsh_autosuggest_fetch_suggestion]='_mssh_complete_zas_fetch "$@"'
 }
 
 if [[ -o interactive ]]; then
 	autoload -Uz add-zsh-hook
 	add-zsh-hook precmd _mssh_complete_register
 	add-zsh-hook precmd _mssh_complete_setup
+	add-zsh-hook precmd _mssh_complete_zas_wrap
 fi
 '''
 
