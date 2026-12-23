@@ -3638,6 +3638,9 @@ HERE_VARIABLE = dict(files=['sub/zzlocal'], extra='export ZZV=sub')
 	# (a word with no / names no directory, and is ble.sh's: a user's)
 	('mssh -f a.conf h ~roo', {}, 'mssh -f a.conf h ~root/'),
 	# (a $ of a name, typed in single quotes or behind a backslash, is no $ this shell expands)
+	("mssh -f a.conf h zza\\$b/zzoth", DOLLAR, None),
+	("mssh -f a.conf h 'q\"${x:-$(touch ran)}\"/zz", dict(files=['q"${x:-$(touch ran)}"/zzin']), "mssh -f a.conf h 'q\"${x:-$(touch ran)}\"/zzin' "),
+	("mssh -G h -f 'zza$b/zz", DOLLAR, "mssh -G h -f 'zza$b/zzdol' "),
 	("mssh -f a.conf h 'zza$b/zz", DOLLAR, "mssh -f a.conf h 'zza$b/zzdol' "),
 	('mssh -f a.conf h "zza\\$b/zz', DOLLAR, 'mssh -f a.conf h "zza\\$b/zzdol" '),
 	("mssh -G h 'zza$b/zz", DOLLAR, "mssh -G h 'zza$b/zzdol' "),
@@ -3662,12 +3665,25 @@ def test_blesh_a_copy_s_path_on_the_remote_host_gets_the_names_in_its_directory(
 
 @pytest.mark.parametrize('typed', ["mssh -f a.conf h '${x:-$(touch ran)}/a", "mssh -f a.conf h '${x:-`touch ran`}/a", "mssh -f a.conf h '${x:-<(touch ran)}/a",
 	"mssh -f a.conf h '$[x[$(touch ran)]]/a", "mssh -f a.conf h '$((1+x[$(touch ran)]))/a", "mssh -f '${x:-$(touch ran)}/a", "mssh -G h '${x:-$(touch ran)}/a",
-	"mssh --file='${x:-$(touch ran)}/a"], ids=['dollar', 'backtick', 'process', 'bracket', 'arithmetic', 'own-file', 'gathered', 'own-file-equals'])
+	"mssh --file='${x:-$(touch ran)}/a",
+	# (a backtick, which bash 4.2 runs inside double quotes that are the word's own, in single quotes; no bash runs a bare one there)
+	"mssh -f a.conf h '\"`touch ran`\"/a", "mssh -f '\"`touch ran`\"/a", "mssh -f a.conf h '`touch ran`/a"], ids=['dollar', 'backtick', 'process', 'bracket', 'arithmetic', 'own-file', 'gathered', 'own-file-equals',
+	'double-quoted-backtick', 'own-file-double-quoted-backtick', 'bare-backtick'])
 def test_blesh_tab_on_a_path_of_mssh_s_runs_no_command_standing_in_it(tmp_path, typed):
 	# compgen, which gives the names there, runs a command it finds in an expansion of a quoted word too (6.79, at mssh's own file words),
 	# where ble.sh's own names run none
 	line, _ = review_line(tmp_path, 'ble', typed, pre='mssh() { :; }', read_remote=False)
 	assert (line, (tmp_path / 'work' / 'ran').exists()) == (typed, False)
+
+
+@pytest.mark.parametrize('typed', ['mssh -f a.conf h zz', 'mssh -f zz'], ids=['copy', 'own-file'])
+@pytest.mark.parametrize('name', ['zz"${x:-$(touch ran)}"', 'zz\\${x:-$(touch ran)}'], ids=['quotes', 'backslash'])
+def test_blesh_tab_writes_a_directory_whose_name_holds_a_command_and_runs_none(tmp_path, name, typed):
+	# (from an unpacked archive, say. From bash 4.3 on compgen takes quotes and backslashes out of the text it is given, found no directory
+	# of that name and expanded it: as soon as TAB had written the name, ble.sh's grey text asked for the names inside)
+	line, words = review_line(tmp_path, 'ble', typed, pre='mssh() { :; }', read_remote=False, files=[name + '/inside'])
+	assert not (tmp_path / 'work' / 'ran').exists()
+	assert line != typed and line.endswith('/'), line
 
 
 DEBIAN_COMPLETERS = "zstyle ':completion:*' completer _expand _complete _correct _approximate"
@@ -6235,9 +6251,8 @@ GLUE_LOCAL_EXCEPTIONS = {
 	# reads sel and gflags, and its bash-completion integration steps aside while BLE_ATTACHED is empty
 	'bash': {'COMP_WORDS', 'COMP_CWORD', 'COMP_LINE', 'COMP_POINT', 'COMPREPLY', 'LC_ALL', 'IFS', 'ret', 'sel', 'gflags',
 		'BLE_ATTACHED'},
-	# what zsh's pattern matching sets, kept from the shell's own; the list zsh-autosuggestions' own function reads, one strategy at a
-	# time while it runs
-	'zsh': {'MATCH', 'MBEGIN', 'MEND', 'match', 'mbegin', 'mend', 'ZSH_AUTOSUGGEST_STRATEGY'},
+	# what zsh's pattern matching sets, kept from the shell's own; the setting that keeps zsh-autosuggestions' completion strategy from one text
+	'zsh': {'MATCH', 'MBEGIN', 'MEND', 'match', 'mbegin', 'mend', 'ZSH_AUTOSUGGEST_COMPLETION_IGNORE'},
 }
 
 

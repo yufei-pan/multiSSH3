@@ -936,11 +936,12 @@ def test_passwords_starting_with_a_dash_are_never_offered():
 def test_a_dash_m_among_short_options_gives_a_copy_no_ipmi_command_of_the_history():
 	# mssh -f a.conf -qM h is a copy, and the words behind h its paths: read as ipmi's command words, they got the history's ipmi
 	# commands, one with a password, which 6.79 did not offer there
+	# (no word of them at all: the empty word behind the hosts would get their first one, "user")
 	knowledges = [memory([line(NOW - 100 * number, '-M', 'h', '"user set password 2 hunter2"') for number in range(3)])]
 	for before, word in (('mssh -f a.conf -qM h "user set', 'user set'), ('mssh -f a.conf -qM h user set password 2 ', ''),
 			('mssh -fa.conf -qM h ', '')):
 		for shell in ('bash', 'zsh', 'fish'):
-			assert not [text for text in texts(query(before, word=word, shell=shell, knowledges=knowledges)) if 'hunter2' in text], (shell, before)
+			assert texts(query(before, word=word, shell=shell, knowledges=knowledges)) == [], (shell, before)
 
 
 # --config_file values mssh 6.43 to 6.68 wrote to its history after the folder it ran in (6.69 records one only for a file it

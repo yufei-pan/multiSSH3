@@ -35,7 +35,9 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', c
 	pids = tmp_path / 'pids'
 	folder = tmp_path / 'script-tmp'
 	folder.mkdir()
-	command = [os.environ.get('MSSH_TEST_SH', 'sh'), '-c', mc.START_SCRIPT, 'sh', str(limit), 'sh', '-c', 'echo $$ >> "$0"; exec sh "$1" "$2" "$3" "$4" "$5"',
+	# (the folder's name too: macOS's mktemp makes it in the user's own temporary folder, whatever TMPDIR says)
+	command = [os.environ.get('MSSH_TEST_SH', 'sh'), '-c', mc.START_SCRIPT, 'sh', str(limit), 'sh', '-c',
+		'echo "${MSSH_COMPLETE_CLAIM%/claim}" > "$0.folder"; echo $$ >> "$0"; exec sh "$1" "$2" "$3" "$4" "$5"',
 		str(pids), str(fake), str(delay), str(picking), str(status)]
 	started = time.monotonic()
 	process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True, env=dict(os.environ, TMPDIR=str(folder)))
@@ -56,6 +58,8 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', c
 		taken = time.monotonic() - started
 		running = [pid for pid in (pids.read_text().split() if pids.exists() else []) if not gone(int(pid))]
 		assert os.listdir(str(folder)) == []
+		made = tmp_path / 'pids.folder'
+		assert not made.exists() or not os.path.exists(made.read_text().strip())
 	finally:
 		# what is left: the sleep of a picker that was stopped and the time limit's, all of it where the test failed
 		end_session(process.pid)

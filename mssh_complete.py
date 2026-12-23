@@ -3988,7 +3988,7 @@ class Engine(object):
 			if ghost:
 				response.ghost = self.suggest(request, deadline)
 				if response.ghost is None and self._shell_history_held_back(request):
-					# an answer with no text, on which a glue file from before 6.80 has the shell draw nothing
+					# an answer with no text, on which the shell draws nothing (a glue file from before 6.80) or not TAB's first match (later ones)
 					response.ghost = Ghost('hold', '', 0.0)
 			if diag:
 				response.unicode = self.unicode
@@ -4027,9 +4027,10 @@ class Engine(object):
 
 	def _shell_history_held_back(self, request):
 		'''
-		For glue files from before 6.80, which draw a line of the shell's history unless the engine says no (later ones have the rule
-		themselves; this can go in 7.00): whether a line they sent (request.history; since 6.77 also the one line about to be drawn, for
-		a typed text that is no mssh line) goes on from the text typed and is one the shell must not draw (password_like).
+		Whether a line of the shell's history the glue sent (request.history; since 6.77 also the one line about to be drawn, for a typed
+		text that is no mssh line) goes on from the text typed and is one the shell must not draw (password_like). For glue files from before
+		6.80, which draw that line unless the engine says no; later ones judge the line themselves, and ask this only for TAB's first match,
+		where the shell would draw it before a line of its history.
 		'''
 		typed = request.before.lstrip()
 		return not request.after.strip() and any(line.startswith(typed) and password_like(line) for line in map(str.strip, request.history))
@@ -5107,7 +5108,7 @@ def format_response(response, nul=True):
 	'''
 	The response text: MSSHC1, a D line of directives, C lines (text\\tdescription\\tgroup, then
 	\\traw when bash escaping changed the text), a G line (grey text: kind\\ttext; kind hold with no
-	text is for glue files from before 6.80: Engine._shell_history_held_back), W lines
+	text: a line of the shell's history is not to be drawn, Engine._shell_history_held_back), W lines
 	(warnings: start\\tend\\tkind\\tmessage) and an R line (the reason line shown under the prompt), an
 	X line for delegation, then E, and a NUL unless nul is False.
 	'''
@@ -7498,9 +7499,6 @@ _mssh_complete_tab() {
 	fi
 	# (2, a copy's path on the remote host: mssh's own words, a destination used before, stand alone, as where ble.sh gave the names)
 	(( _mssh_complete_files == 2 && ${#_mssh_complete_reply[@]} )) && _mssh_complete_files=0
-	# (a $ in ble.sh's value of the word is a name's. Where no such directory is here, compgen would expand it, and run a command standing in
-	# it, '${x:-$(...)}: ble.sh, asked for the names, does neither)
-	(( _mssh_complete_typed_line )) && [[ $_mssh_complete_plain == *\$*/* && ! -d ${_mssh_complete_plain%/*} ]] && _mssh_complete_files=0
 	if (( _mssh_complete_files )); then
 		if (( ! _mssh_complete_typed_line )) && [[ ${_mssh_complete_cur//\\?/} == *\$* ]] && ! shopt -q direxpand 2>/dev/null; then
 			# a $ this shell expands, in mssh's own file word: readline's file name mode escaped it (in double quotes always, outside
@@ -7516,7 +7514,17 @@ _mssh_complete_tab() {
 			_mssh_complete_reply=(${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"})
 		else
 			compopt -o filenames 2>/dev/null || :
-			mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(compgen -f -- "$_mssh_complete_plain" 2>/dev/null || :)
+			if (( _mssh_complete_typed_line )); then
+				# ble.sh's value of the word is a plain text, but compgen expands a $, a ` or a ~ in front of the last /, and can run a command standing
+				# there ('${x:-$(...)}/): it gets only what is behind the /, inside that directory
+				_mssh_complete_one=${_mssh_complete_plain%"${_mssh_complete_plain##*/}"}
+				_mssh_complete_item=./$_mssh_complete_one
+				[[ $_mssh_complete_one == /* ]] && _mssh_complete_item=$_mssh_complete_one
+				[[ $_mssh_complete_one == '~/'* ]] && _mssh_complete_item=${HOME-}/${_mssh_complete_one:2}
+				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(builtin cd "$_mssh_complete_item" 2>/dev/null && compgen -P "$_mssh_complete_one" -f -- "${_mssh_complete_plain##*/}" 2>/dev/null || :)
+			else
+				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(compgen -f -- "$_mssh_complete_plain" 2>/dev/null || :)
+			fi
 		fi
 	fi
 	COMPREPLY=()
@@ -8024,19 +8032,21 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			[[ $_mssh_complete_answer == *$'\nG '* ]] || return 1
 			_mssh_complete_text=${_mssh_complete_answer#*$'\nG '*$'\t'}
 			_mssh_complete_text=${_mssh_complete_text%%$'\n'*}
-			# (a G line with no text is for glue files from before 6.80)
-			[[ -n $_mssh_complete_text ]] || return 1
+			# no text: the shell's history holds a line that starts so and is not drawn. ble.sh's history source finds it next (below), but where
+			# the operator has that one off (two names, by ble.sh's version) TAB's first candidate would come, as said below: 0 there
+			[[ -n $_mssh_complete_text ]] || { [[ ! ${bleopt_complete_auto_history-1} || :${bleopt_complete_auto_complete_opts-}: == *:history-disabled:* ]]; return; }
 			ble/complete/auto-complete/enter h 0 "$_mssh_complete_text" '' "$_ble_edit_str$_mssh_complete_text"
 		}
 		_mssh_complete_ble_enter() {
 			# around ble.sh's auto-complete/enter, by which every source draws what it found (ADVICE_WORDS: enter, the type, h for a line
 			# of a history, where the word starts, the grey text, the candidate, the whole line): a line _mssh_complete_hides names is
-			# not drawn, whichever source found it (ble.sh's own, atuin's), but for mssh's own text (_mssh_complete_own). On an mssh line
-			# the next source is asked (1: mssh's own may be listed later), on any other text none is (0: ble.sh would draw a command's
-			# name there, and keep it for the next keys over a line of the history)
+			# not drawn, whichever source found it (ble.sh's own, atuin's), but for mssh's own text (_mssh_complete_own). It ends ble.sh's
+			# sources (0): the next would draw TAB's first candidate, which can be the hidden line's command with another program's password
+			# in it, or a command's name, kept for the next keys over a line of the history. mssh's own text comes in its place where the
+			# operator's list has another source before mssh
 			if [[ ${ADVICE_WORDS[1]-} == h && ! ${_mssh_complete_own-} ]] && _mssh_complete_guard _mssh_complete_hides "${ADVICE_WORDS[5]-}"; then
 				ADVICE_EXIT=0
-				_mssh_complete_is_mssh "$_ble_edit_str" && ADVICE_EXIT=1
+				[[ ${_ble_complete_auto_source[0]-} == mssh ]] || _mssh_complete_guard _mssh_complete_ble_ghost || ADVICE_EXIT=$(($? == 148 ? 148 : 0))
 			else
 				ble/function#advice/do
 			fi
@@ -9988,8 +9998,10 @@ _zsh_autosuggest_strategy_mssh() {
 	exec {_mssh_complete_qfd}<&-
 	[[ $_mssh_complete_resp == MSSHC1$'\n'*$'\n'E$'\n' ]] || return 0
 	for _mssh_complete_line in "${(@f)_mssh_complete_resp}"; do
-		# (a G line with no text is for glue files from before 6.80)
-		[[ $_mssh_complete_line == 'G '*$'\t'?* ]] && typeset -g suggestion="$1${_mssh_complete_line#*$'\t'}"
+		[[ $_mssh_complete_line == 'G '*$'\t'?* ]] && typeset -g suggestion="$1${_mssh_complete_line#*$'\t'}" && typeset -g _mssh_complete_own="$suggestion"
+		# no text: the shell's history holds a line that starts so and is not drawn. The plugin's completion strategy, where the list has it before the
+		# history or alone, would draw TAB's first match, as said in _mssh_complete_zas_fetch: the plugin's own setting (that function's local) stops it
+		[[ $_mssh_complete_line == 'G '*$'\t' && -n ${_mssh_complete_fetched-} ]] && ZSH_AUTOSUGGEST_COMPLETION_IGNORE='*'
 	done
 	return 0
 }
@@ -10004,21 +10016,22 @@ _mssh_complete_hides() {
 }
 
 _mssh_complete_zas_fetch() {
-	# what zsh-autosuggestions' _zsh_autosuggest_fetch_suggestion runs (_mssh_complete_zas_wrap sees to it): the plugin's own
-	# function, kept as $1, for one strategy of the operator's list after the other, so that a line _mssh_complete_hides names is passed
-	# over for the next strategy's, whichever found it. mssh's own text is drawn. In the operator's options, as the plugin's own runs
-	# ([@]: under ksh_arrays the name alone is the first strategy, mssh's) but for nounset: the plugin's loop and the key
-	# autosuggest-fetch, which runs outside the plugin's emulate, read a suggestion that is not set where no line was found or the line
-	# found is hidden
-	setopt local_options unset
-	local _mssh_complete_strategy _mssh_complete_fetched=$1
+	# what zsh-autosuggestions' _zsh_autosuggest_fetch_suggestion runs (_mssh_complete_zas_wrap sees to it): the function it had, kept as
+	# $1, with the operator's whole list. A line _mssh_complete_hides names is not drawn, whichever strategy found it, and no later one is
+	# asked: completion would draw TAB's first match, which can be the hidden line's command with another program's password in it. mssh's own
+	# text (_mssh_complete_own) is drawn, also in such a line's place where the list has another strategy first. In the operator's options, as the
+	# plugin's own runs, but for two that the key autosuggest-fetch, which runs outside the plugin's emulate, brings along: nounset (the plugin's
+	# loop and that key read a suggestion that is not set where no line was found or the line found is hidden) and ksh_arrays (the plugin's loop
+	# would ask its first strategy alone)
+	setopt local_options unset no_ksh_arrays
+	local _mssh_complete_fetched=$1 ZSH_AUTOSUGGEST_COMPLETION_IGNORE="${ZSH_AUTOSUGGEST_COMPLETION_IGNORE-}"
+	typeset -g _mssh_complete_own=
 	shift
-	for _mssh_complete_strategy in ${=ZSH_AUTOSUGGEST_STRATEGY[@]}; do
-		local ZSH_AUTOSUGGEST_STRATEGY="$_mssh_complete_strategy"
-		$_mssh_complete_fetched "$@"
-		[[ $_mssh_complete_strategy != mssh ]] && _mssh_complete_hides "${suggestion-}" && unset suggestion
-		[[ -n ${suggestion-} ]] && break
-	done
+	$_mssh_complete_fetched "$@"
+	if [[ ${suggestion-} != "$_mssh_complete_own" ]] && _mssh_complete_hides "$suggestion"; then
+		unset suggestion
+		[[ "${(j: :)ZSH_AUTOSUGGEST_STRATEGY} " == 'mssh '* ]] || _zsh_autosuggest_strategy_mssh "$1"
+	fi
 	typeset -g suggestion="${suggestion-}"
 }
 

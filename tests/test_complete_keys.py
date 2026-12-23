@@ -1314,19 +1314,24 @@ def test_blesh_question_holds_the_newest_line_of_the_shell_s_history(tmp_path):
 	assert [line.strip() for line in tail.split('\n') if line] == ['echo older', PASSWORD_LINE]
 
 
-@pytest.mark.parametrize('answer, status, result', [
-	('MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE', 0, 'enter=u[01-16] "nvidia-smi"\nown=1\nstatus=0'),
-	# no G line, or one with no text, which is for glue files from before 6.80: ble.sh's next source
-	('MSSHC1\nE', 0, 'status=1'),
-	('MSSHC1\nG hold\t\nE', 0, 'status=1'),
+@pytest.mark.parametrize('options, answer, status, result', [
+	('', 'MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE', 0, 'enter=u[01-16] "nvidia-smi"\nown=1\nstatus=0'),
+	# no G line, or one with no text, a hidden line of the shell's history that ble.sh's own history source finds: ble.sh's next source
+	('', 'MSSHC1\nE', 0, 'status=1'),
+	('', 'MSSHC1\nG hold\t\nE', 0, 'status=1'),
+	('bleopt_complete_auto_history=1', 'MSSHC1\nG hold\t\nE', 0, 'status=1'),
+	# with that source off, in a newer ble.sh or an older one, TAB's first candidate would come next: none
+	("bleopt_complete_auto_history='[obsolete]' bleopt_complete_auto_complete_opts=syntax-unique:history-disabled", 'MSSHC1\nG hold\t\nE', 0, 'status=0'),
+	('bleopt_complete_auto_history=', 'MSSHC1\nG hold\t\nE', 0, 'status=0'),
+	('bleopt_complete_auto_history=', 'MSSHC1\nE', 0, 'status=1'),
 	# no whole answer, none in time, typing
-	('MSSHC1\nG hold\t', 1, 'status=1'),
-	('', 142, 'status=1'),
-	('', 148, 'status=148'),
+	('', 'MSSHC1\nG hold\t', 1, 'status=1'),
+	('', '', 142, 'status=1'),
+	('', '', 148, 'status=148'),
 ])
-def test_blesh_glue_draws_the_engine_s_text_and_leaves_the_line_to_the_next_source_else(answer, status, result):
+def test_blesh_glue_draws_the_engine_s_text_and_leaves_the_line_to_the_next_source_else(options, answer, status, result):
 	# no ble.sh: _mssh_complete_ble_ghost, cut out of the glue, with the query and ble.sh's enter stubbed
-	script = glue_function('bash', '_mssh_complete_ble_ghost', '\t\t') + """
+	script = glue_function('bash', '_mssh_complete_ble_ghost', '\t\t') + '\n' + options + """
 _ble_edit_str='mssh -p h' _ble_edit_ind=9
 _mssh_complete_is_mssh() { return 0; }
 _mssh_complete_ble_query() { _mssh_complete_answer=$ANSWER; return $STATUS; }
@@ -2247,13 +2252,13 @@ def test_zsh_grey_text_waits_the_limit_it_names(tmp_path, mode, limit, hundredth
 	assert found.group(3) == ''
 
 
-# the zsh glue's strategy for a typed text, with an engine of its own that keeps the request and answers $ANSWER (late: half a second
-# late, past either mode's limit), and TAIL for the shell's history tail
+# the zsh glue's strategy for a typed text, with an engine of its own that keeps the request and answers $ANSWER (late: two seconds
+# late, past either mode's limit on a loaded machine too), and TAIL for the shell's history tail
 STRATEGY = r'''
 zmodload zsh/datetime zsh/zselect
 source {glue}
 fc() {{ print -r -- TAIL }}
-_mssh_complete_engine() {{ cat > {run}/asked; [[ $ANSWER == late ]] && {{ zselect -t 50; ANSWER=$'MSSHC1\nG word\tlate\nE\n' }}; print -rn -- $ANSWER }}
+_mssh_complete_engine() {{ cat > {run}/asked; [[ $ANSWER == late ]] && {{ zselect -t 200; ANSWER=$'MSSHC1\nG word\tlate\nE\n' }}; print -rn -- $ANSWER }}
 {mode}
 typeset -g suggestion
 _zsh_autosuggest_strategy_mssh "$TYPED"
@@ -2265,7 +2270,7 @@ LONG_LIMIT = 'ZSH_AUTOSUGGEST_USE_ASYNC=1; MSSH_COMPLETE_TIMEOUT=10'
 # (mode, the typed text, the engine's answer; whether it was asked; the suggestion, empty where the plugin asks its next strategy)
 @pytest.mark.parametrize('mode, typed, answer, asked, got', [
 	(LONG_LIMIT, 'mssh gp', 'MSSHC1\nG line\tu[01-16] nvidia-smi\nE\n', True, 'mssh gpu[01-16] nvidia-smi'), (SYNCHRONOUS, 'mssh gp', 'MSSHC1\nG word\tu017\nE\n', True, 'mssh gpu017'),
-	# no text: an answer with no G line, one for glue files from before 6.80, none in time, none at all
+	# no text: an answer with no G line, one with no text (a hidden line of the shell's history), none in time, none at all
 	(LONG_LIMIT, 'mssh gp', 'MSSHC1\nE\n', True, ''), (LONG_LIMIT, 'mssh gp', 'MSSHC1\nG hold\t\nE\n', True, ''), (ASYNCHRONOUS, 'mssh gp', 'late', True, ''),
 	(SYNCHRONOUS, 'mssh gp', 'late', True, ''), (LONG_LIMIT, 'mssh gp', '', True, ''),
 	# no mssh line: no question

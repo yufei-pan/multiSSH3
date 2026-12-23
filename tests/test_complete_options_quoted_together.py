@@ -332,7 +332,7 @@ HOLD = ['G hold\t']
 
 # The words of each mssh of a typed line (mssh_runs), by the shell's nesting: a substitution, subshell or backtick expression is one "$" word of the
 # command it is in, what is inside runs as a command of its own (inside double quotes only "$(" and a backtick open one, a "(" there is literal),
-# and the words after the close are the outer command's; an "&" next to "<" or ">" and a "|" after ">" are redirections, no separator; a comment (a
+# and the words after the close are the outer command's; an "&" after "<" or ">" or before ">", and a "|" after ">" or ">&", are redirections, no separator; a comment (a
 # "#" at a word's start, to the line's end) holds no command. The walk reads no keyword
 RUNS = [
 	('mssh web1 uptime # -p hunter2', [['web1', 'uptime']]), ('mssh web1 -- uptime # mssh -p hunter2 web2', [['web1', '--', 'uptime']]), ('mssh web1 uptime;#mssh -p hunter2 web2', [['web1', 'uptime']]),
@@ -513,9 +513,14 @@ def test_a_password_option_typed_after_the_hosts_word_draws_no_password_a_comman
 	# name typed after the hosts word is mssh's option, and TAB and the grey text offer none of those passwords there: with short options written
 	# together in front of the command's first word, 6.75 drew none either, but for the last row, and the first 6.76 build drew them all,
 	# reading the word as the command's first word
-	history = ["mssh db1 -- mysql --password='hunter2'", 'mssh db1 -- -phunter2 x'] * 3
-	assert tab_values(typed, history) == offered
-	assert grey(typed, history) == []
+	# (from mssh's own history: of the shell's, 6.80 learns no line with such a word)
+	memory = mc.MemoryKnowledge()
+	memory.add_history(['{}\t/x/multiSSH3.py\t-su\tdb1\t{}'.format(NOW - 100 * number, command) for number in range(3)
+		for command in ("mysql --password='hunter2'", '-p' + 'hunter2 x')], SPEC, NOW)
+	engine = mc.Engine(SPEC, [memory])
+	assert sorted(candidate.text for candidate in engine.query(mc.Request('bash', typed, '', typed.rsplit(' ', 1)[-1])).candidates) == offered
+	ghost = engine.query(mc.Request('zsh', typed, '', '', '5.9', {'ghost': '1', 'zas': '1', 'nul': '0'}, [])).ghost
+	assert ghost is None
 
 
 # (0.41) mssh's own parser as the oracle, in small: for these plain lines (no character the shell reads), the hosts and the command TAB
@@ -1392,7 +1397,8 @@ UNGUARDED = [('mssh -p - web1 uptime ', ['web1']), ('mssh -u root web1 uptime ',
 	('mssh web1 uptime | mssh web2 df ', ['web1', 'web2']), ('mssh web1 uptime & mssh web2 df ', ['web1', 'web2']),
 	("mssh -u 'root -p' web2 web1 uptime ", ['web2']), ('mssh -u "a b" web1 uptime ', ['web1']), ("mssh -k 'a'\"b\" web1 uptime ", ['web1']),
 	('mssh -t\t5 web1 uptime ', ['web1'])]
-# `-p -` asks for the password, also with a redirection between the option and its "-", one that holds its own target or an operator alone
+# `-p -` asks for the password, also with a redirection between the option and its "-", one that holds its own target or an operator alone (bash
+# reads a lone `>!` as a redirect to the file `!`, so mssh gets the next word as its password there: no host checked either way)
 OWN_TARGET = ['2>/dev/null', '>x', '&>log', '2>&1', '>>log', '<x', '>|f', '{fd}>x', '>&2', '<<<x', '2>>x', '>!x', '>&|x', '<>f', '&>>log', '2>&1>/dev/null']
 LONE_OPERATORS = ['>', '2>', '>>', '>!', '&>', '<', '>|', '{fd}>']
 
