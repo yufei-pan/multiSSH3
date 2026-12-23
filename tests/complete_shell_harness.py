@@ -240,11 +240,40 @@ def _session_members(leader):
 			pass
 	return members
 
+def _runs_start_script(pid):
+	'''Whether process pid runs START_SCRIPT (the sh a picker or a line editor starts through, and its sleeper). One that has ended does not.'''
+	if os.path.isdir('/proc/self'):
+		try:
+			with open('/proc/{}/cmdline'.format(pid), 'rb') as f:
+				command = f.read()
+		except OSError:
+			return False
+	else:
+		command = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], stdout=subprocess.PIPE, timeout=30).stdout
+	return b'MSSH_COMPLETE_CLAIM=$dir/claim' in command
+
+def _hang_up_start_scripts(leader):
+	'''
+	Hang up every START_SCRIPT of the session leader leads, as a terminal closed with the menu or the editor open does, and wait for it to
+	end: it removes its folder in the temporary directory first, which a kill would leave behind.
+	'''
+	scripts = [pid for pid in _session_members(leader) if _runs_start_script(pid)]
+	for pid in scripts:
+		try:
+			os.kill(pid, signal.SIGHUP)
+		except OSError:
+			pass
+	end = time.monotonic() + WAIT
+	while any(_runs_start_script(pid) for pid in scripts) and time.monotonic() < end:
+		time.sleep(0.01)
+
 def end_session(leader):
 	'''
 	End a session a test started, and what is left of it: the `sleep` of a time limit nobody waits for any more (START_SCRIPT's, and fish's
-	without coreutils' timeout), a slow engine. They would run on for minutes, and a test leaves nothing running.
+	without coreutils' timeout), a slow engine. They would run on for minutes, and a test leaves nothing running, nor a folder of
+	START_SCRIPT's.
 	'''
+	_hang_up_start_scripts(leader)
 	ended = set()
 	while True:
 		# (again until nobody new is there: one may have started another meanwhile)
