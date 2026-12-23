@@ -73,6 +73,8 @@ DRAWN = [
 def test_the_engine_hides_the_lines_with_a_word_written_like_a_password_option_and_no_other():
 	assert [line for line in HIDDEN if not mc.password_like(line)] == []
 	assert [line for line in DRAWN if mc.password_like(line)] == []
+	# TAB and mssh's own grey text learn nothing from a hidden line (what they learn from the others: tests/test_complete_options_quoted_together.py)
+	assert [line for line in HIDDEN if mc.history_features(line, SPEC)] == []
 
 
 @pytest.mark.parametrize('shell, options', [('bash', ''), ('bash', 'shopt -s extglob'), ('zsh', ''), ('zsh', 'setopt ksh_arrays sh_word_split extended_glob glob_subst rc_quotes')])

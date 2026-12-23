@@ -225,7 +225,7 @@ def test_a_brace_group_of_host_names_with_a_dash_inside_a_name_gets_its_warning_
 @pytest.mark.parametrize('line', ['mssh {-p,hunter2} web1 uptime', 'mssh {a,}-p hunter2 web1 uptime', 'mssh {,}-p hunter2 web1 uptime',
 	'mssh -u root {-p,hunter2} uptime', 'mssh {--password,hunter2} web1 uptime', 'mssh {-p,hunter2,x} web1 uptime'])
 def test_an_unquoted_brace_group_that_makes_a_word_starting_with_a_dash_gets_no_host_warning(engine, line):
-	# (the typed side of the hold's rule, _brace_dash: the line gives a password in bash and zsh, and a brace warning would name it: 6.72 said
+	# (_brace_dash: the line gives a password in bash and zsh, and a brace warning would name it: 6.72 said
 	# `did you mean -p,hunter2`) -- no host warning of any kind: unknown, unreachable or the brace's. The hosts word is a plain brace group
 	# the engine works out, so the rule alone keeps the warning away: with it off (_brace_dash always False) these rows fail
 	assert [item for item in warnings_if_all_unknown(engine, line) if item[1] in ('unknown', 'unreachable', 'range')] == []
@@ -241,9 +241,9 @@ def test_a_quoted_brace_group_or_one_before_a_password_option_gets_no_host_warni
 
 
 @pytest.mark.parametrize('line', ['mssh {,web-1}x uptime', 'mssh {x,}web-1 uptime', 'mssh {a,b}{-p,c} uptime', 'mssh {-p} web1 uptime', 'mssh {}-old uptime'])
-def test_the_brace_words_the_hold_holds_without_making_a_dash_word_lose_their_typed_check(engine, line):
+def test_the_brace_words_the_rule_takes_that_make_no_dash_word_lose_their_typed_check(engine, line):
 	# the cost of reading the spelling (docs/limitations.md, the brace rule's cost list; OVER_HELD in test_complete_plain_words.py): 6.72
-	# warned of `{,web-1}x` that mssh would run `web-1x` as the command and looked up `{}-old` and the lone `{-p}`; the hold takes that away
+	# warned of `{,web-1}x` that mssh would run `web-1x` as the command and looked up `{}-old` and the lone `{-p}`; the rule takes that away
 	# (no password is behind it). Pinned as decided: no warning of any kind. A change that gives them back is a decision to take again
 	assert [item for item in warnings_if_all_unknown(engine, line) if item[1] in ('unknown', 'unreachable', 'range')] == []
 
@@ -1018,7 +1018,7 @@ NSU = [('-nsu', 'options', '-nsu cannot be used with -su (mssh stops with an err
 	('mssh -su node01 uptime # mssh -nsu node02', []),
 	("mssh -u root node01 'a # b' -u admin uptime", GIVEN_TWICE_U),
 	# ... the shell's comments only: a "#" starts one at a word's start (after whitespace, a separator or the line's start), and it ends at the
-	# line's end, where the next line is a command of its own (the hold reads a "#" anywhere: 0.38's first build cut every command at its first
+	# line's end, where the next line is a command of its own (0.38's first build cut every command at its first
 	# one outside a quote, so `web#1` and `a#b` ended the warnings, and a comment's line break did not end the comment)
 	('mssh -u root node01#a -u admin uptime ', GIVEN_TWICE_U),
 	('mssh -u root node01 "a"#b -u admin uptime ', GIVEN_TWICE_U),
