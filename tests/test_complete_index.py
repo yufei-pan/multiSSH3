@@ -9,7 +9,7 @@ import pytest
 
 import multiSSH3
 import mssh_complete as mc
-from complete_shell_harness import hold_lock
+from complete_shell_harness import hold_lock, WAIT
 
 NOW = 1790000000.0
 HISTORY = [
@@ -319,15 +319,18 @@ def test_queries_do_not_wait_for_a_rebuild_that_failed(home, monkeypatch):
 	mc.main(['rebuild'])
 	started = []
 	monkeypatch.setattr(subprocess, 'Popen', lambda argv, **kwargs: started.append(argv))
-	began = time.monotonic()
+	waits = []
+	monkeypatch.setattr(mc.time, 'sleep', waits.append)
 	assert mc.load_for_query(directory, time.time()) == (None, [])
-	assert time.monotonic() - began < 0.5
+	assert waits == []
 	assert started == []
 
 
 def test_the_first_query_stops_waiting_when_the_build_fails(home, monkeypatch):
 	directory = mc.cache_dir()
 	monkeypatch.setattr(mc, 'build_index', failing_build)
+	# (what one that did not see the build fail would wait)
+	monkeypatch.setattr(mc, 'FIRST_BUILD_BUDGET', WAIT)
 	runs = []
 
 	def popen(argv, **kwargs):
@@ -338,7 +341,7 @@ def test_the_first_query_stops_waiting_when_the_build_fails(home, monkeypatch):
 	monkeypatch.setattr(subprocess, 'Popen', popen)
 	began = time.monotonic()
 	assert mc.load_for_query(directory, time.time()) == (None, [])
-	assert time.monotonic() - began < 1
+	assert time.monotonic() - began < WAIT
 	runs[0].join()
 
 
@@ -385,11 +388,17 @@ def test_a_query_answers_before_its_deadline_while_the_first_build_runs(home, mo
 	directory = mc.cache_dir()
 	held = hold_lock(os.path.join(directory, mc.LOCK_NAME))
 	monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: pytest.fail('started a second build'))
-	# a wide reserve, so a loaded machine cannot make the answer late
-	monkeypatch.setattr(mc, 'FIRST_BUILD_RESERVE', 0.4)
-	started = time.monotonic()
-	response = mc.answer(mc.Request('bash', 'mssh --no_wa', '', '--no_wa'), started + 0.6, directory=directory)
-	assert time.monotonic() - started < 0.6
+	# on a clock that only the query's own waits move: a loaded machine takes any time over the rest
+	clock = [1000.0]
+
+	def sleep(seconds):
+		clock[0] += seconds
+	with monkeypatch.context() as patch:
+		patch.setattr(mc.time, 'monotonic', lambda: clock[0])
+		patch.setattr(mc.time, 'sleep', sleep)
+		response = mc.answer(mc.Request('bash', 'mssh --no_wa', '', '--no_wa'), 1000.6, directory=directory)
+	# it waited for the build, and stopped the reserve before the deadline
+	assert clock[0] == pytest.approx(1000.6 - mc.FIRST_BUILD_RESERVE)
 	# without the index: options from mssh's parser
 	assert [candidate.text for candidate in response.candidates] == ['--no_watch']
 
@@ -403,10 +412,11 @@ def test_a_query_still_waits_for_a_first_build_that_ends_in_time(home, monkeypat
 	built = mc.build_index(other, mssh=multiSSH3)
 	# (after the build above: on macOS it runs arp)
 	monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: pytest.fail('started a second build'))
+	monkeypatch.setattr(mc, 'FIRST_BUILD_BUDGET', WAIT)
 	finish = threading.Timer(0.02, os.replace, (built, os.path.join(directory, mc.INDEX_NAME)))
 	finish.start()
 	try:
-		response = mc.answer(mc.Request('bash', 'mssh jum', '', 'jum'), time.monotonic() + 2.0, directory=directory)
+		response = mc.answer(mc.Request('bash', 'mssh jum', '', 'jum'), time.monotonic() + 2 * WAIT, directory=directory)
 	finally:
 		finish.join()
 	assert [candidate.text for candidate in response.candidates] == ['jump1', 'jump2']

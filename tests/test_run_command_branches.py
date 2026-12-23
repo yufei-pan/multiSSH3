@@ -6,6 +6,7 @@ import threading
 import pytest
 
 import multiSSH3
+from waits import WAIT
 
 
 class FakeProc:
@@ -1849,7 +1850,7 @@ def test_run_command_ends_its_threads_when_the_command_cannot_start(fake_host, m
 
 	multiSSH3.run_command(host, sem, timeout=5)
 
-	deadline = time.monotonic() + 2
+	deadline = time.monotonic() + WAIT
 	while started_here() and time.monotonic() < deadline:
 		threading.Event().wait(0.01)
 	assert started_here() == []

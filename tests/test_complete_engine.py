@@ -8,6 +8,7 @@ import pytest
 
 import multiSSH3
 import mssh_complete as mc
+from waits import WAIT
 
 ENGINE = mc.module_command(str(Path(__file__).resolve().parents[1] / 'mssh_complete.py'))
 
@@ -869,9 +870,9 @@ def test_query_command_end_to_end(tmp_path):
 	(tmp_path / '.mssh_history').write_text(''.join(entry + '\n' for entry in HISTORY))
 	# no index yet: the query waits for the first build only until just before its deadline (then answers
 	# without history), so give it time to wait on a slow machine; that race has tests of its own
-	env = dict(os.environ, HOME=str(tmp_path), XDG_RUNTIME_DIR=str(runtime), MSSH_COMPLETE_SOFT_DEADLINE='5')
+	env = dict(os.environ, HOME=str(tmp_path), XDG_RUNTIME_DIR=str(runtime), MSSH_COMPLETE_SOFT_DEADLINE=str(WAIT))
 	request = b'MSSHC1\0bash\x005.2\0nosort=1\0mssh gpu[01-16] "\0\0\0'
-	result = subprocess.run(ENGINE + ['query'], input=request, env=env, stdout=subprocess.PIPE, timeout=60)
+	result = subprocess.run(ENGINE + ['query'], input=request, env=env, stdout=subprocess.PIPE, timeout=2 * WAIT)
 	assert result.returncode == 0
 	# (the delegation is a quoted command's: D quoted whole)
 	assert result.stdout.startswith(b'MSSHC1\nD nosort quoted whole\nC nvidia-smi\t')

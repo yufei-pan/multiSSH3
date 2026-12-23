@@ -1,6 +1,7 @@
 import pytest
 
 import multiSSH3
+from waits import WAIT
 
 
 def test_numeric_range(no_hostname_validation):
@@ -118,26 +119,22 @@ def hermetic_resolution(monkeypatch, tmp_path):
 
 def test_expanding_a_range_resolves_names_in_parallel(monkeypatch, hermetic_resolution):
 	import threading
-	import time
 
 	lookups = []
-	lock = threading.Lock()
+	# each lookup waits until ten run at once: one after another none would end, and all fail once the wait is over
+	ten_at_once = threading.Barrier(10)
 
 	def slow_dns(hostname):
-		time.sleep(0.2)
-		with lock:
-			lookups.append(hostname)
+		lookups.append(hostname)
+		ten_at_once.wait(WAIT)
 		return "10.0.0." + hostname[len("node"):]
 
 	monkeypatch.setattr(multiSSH3, "_resolve_dns", slow_dns)
-	started = time.monotonic()
 
 	result = multiSSH3.expand_hostnames(["node[1-20]"])
 
-	elapsed = time.monotonic() - started
 	assert result == {"node{}".format(i): "10.0.0.{}".format(i) for i in range(1, 21)}
 	assert sorted(lookups) == sorted("node{}".format(i) for i in range(1, 21))  # each name once
-	assert elapsed < 2  # one after another takes 20 x 0.2 s = 4 s
 
 
 def _fake_addrinfo(*addresses):
@@ -268,50 +265,63 @@ def test_first_ctrl_c_does_not_slow_host_expansion(monkeypatch, hermetic_resolut
 	import threading
 	import time
 
-	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda hostname: time.sleep(0.2))
+	looked_up = []
+
+	def slow_dns(hostname):
+		multiSSH3._emo = True  # Ctrl-C while resolving
+		looked_up.append((hostname, threading.current_thread()))
+		# (not a bound: a lookup that takes a while, so that some run and some wait their turn when the main thread sees the Ctrl-C; answered
+		# at once, all 64 could be done before it looked)
+		time.sleep(0.2)
+
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", slow_dns)
 	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
 	monkeypatch.setattr(multiSSH3, "_emo", False)
-	threading.Timer(0.1, setattr, args=(multiSSH3, "_emo", True)).start()  # Ctrl-C while resolving
-	started = time.monotonic()
 
 	multiSSH3.expand_hostnames(["slowhost[1-64]"])
 
-	# in parallel: 2 rounds of 0.2 s; redoing cancelled lookups one by one took (64 - 32) x 0.2 s
-	assert time.monotonic() - started < 3
+	# every lookup is one of the threads': the cancelled ones were redone here, one by one ((64 - 32) x 0.2 s for lookups of 0.2 s)
+	assert len(looked_up) == 64
+	assert threading.current_thread() not in {thread for _, thread in looked_up}
 
 
 def test_second_ctrl_c_exits_without_waiting_for_lookups(tmp_path):
 	import signal
 	import subprocess
 	import sys
-	import time
 	from pathlib import Path
 
 	script = tmp_path / "resolve.py"
 	script.write_text(
-		"import signal, sys, time\n"
+		"import os, signal, sys, time\n"
 		"sys.path.insert(0, {!r})\n"
 		"import multiSSH3\n"
-		"signal.signal(signal.SIGINT, multiSSH3.signal_handler)\n"
+		# mssh's handler, and then a line saying it has returned: the first Ctrl-C is marked by then
+		"def handle(number, frame):\n\tmultiSSH3.signal_handler(number, frame)\n\tos.write(2, b'handled\\n')\n"
+		"signal.signal(signal.SIGINT, handle)\n"
 		"multiSSH3._commands_started = True\n"  # e.g. a later --repeat run: the first Ctrl-C only sets the stop flag
-		"multiSSH3._resolve_dns = lambda hostname: time.sleep(5)\n"
+		"def lookup(hostname):\n\tos.write(1, b'looking up\\n')\n\ttime.sleep(600)\n"
+		"multiSSH3._resolve_dns = lookup\n"
 		"multiSSH3._ssh_config_target = lambda hostname: None\n"
 		"print('resolving', flush=True)\n"
 		"multiSSH3._prefetch_ips(['slow%d' % i for i in range(64)])\n"
 		"time.sleep(30)\n".format(str(Path(multiSSH3.__file__).resolve().parent)))
-	proc = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=tmp_path)
-	assert proc.stdout.readline().strip() == b"resolving"
-	time.sleep(0.3)
-	proc.send_signal(signal.SIGINT)
-	time.sleep(0.3)
-	started = time.monotonic()
-	proc.send_signal(signal.SIGINT)  # "exiting immediately"
+	# (-u: before Python 3.9 what is written to a stderr that is no terminal waits in a buffer)
+	proc = subprocess.Popen([sys.executable, "-u", str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=tmp_path)
 	try:
-		proc.wait(timeout=10)
+		assert proc.stdout.readline().strip() == b"resolving"
+		# a lookup runs, so there is something to wait for: mssh asks ssh -G before it starts them, and two Ctrl-C that came by then found
+		# none
+		assert proc.stdout.readline().strip() == b"looking up"
+		proc.send_signal(signal.SIGINT)
+		assert proc.stderr.readline().strip() == b"Ctrl C caught, exiting..."
+		# (the handler marks the first one only after it says so: a second Ctrl-C before that would be taken for a first one)
+		assert proc.stderr.readline().strip() == b"handled"
+		proc.send_signal(signal.SIGINT)  # "exiting immediately"
+		proc.wait(timeout=WAIT)  # not the 600 s the lookups still run
 	finally:
 		proc.kill()
 
-	assert time.monotonic() - started < 2  # not the 5 s lookups still running
 	assert proc.returncode == 1
 
 

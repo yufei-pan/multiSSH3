@@ -12,20 +12,24 @@ import time
 import pytest
 
 import mssh_complete as mc
-from complete_shell_harness import WAIT
+from complete_shell_harness import end_session, until_ctrl_c_is_trapped, WAIT
 from conftest import signal_pid
 
 FAKE_PICKER = r'''
 sleep "$1"
 mkdir "$MSSH_COMPLETE_CLAIM" 2>/dev/null || exit 2
+: > "$0.picks"
 printf 'picked %s\n' "$(cat)"
 sleep "$2"
 exit "$3"
 '''
 
 
-def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', interrupt_after=None, deaf=False, fake_text=FAKE_PICKER):
-	'''Run START_SCRIPT on the fake picker; (exit status, stdout, seconds taken, the fake's pids still running).'''
+def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', ctrl_c=None, deaf=False, fake_text=FAKE_PICKER):
+	'''
+	Run START_SCRIPT on the fake picker; (exit status, stdout, seconds taken, the fake's pids still running). ctrl_c: press it once
+	the picker is 'starting' or 'picking' (it has the terminal).
+	'''
 	fake = tmp_path / 'fake-picker'
 	fake.write_text(("trap '' INT\n" if deaf else '') + fake_text)
 	pids = tmp_path / 'pids'
@@ -33,43 +37,45 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', i
 		str(pids), str(fake), str(delay), str(picking), str(status)]
 	started = time.monotonic()
 	process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
-	process.stdin.write(request)
-	process.stdin.close()
-	if interrupt_after is not None:
-		# from the picker's start on: before it, a loaded machine's script may not have set its trap yet, and the Ctrl-C ends it
-		end = time.monotonic() + WAIT
-		while not pids.exists() and time.monotonic() < end:
-			time.sleep(0.01)
-		time.sleep(interrupt_after)
-		# Ctrl-C: the terminal signals the whole foreground process group
-		os.killpg(process.pid, signal.SIGINT)
-	out = process.stdout.read()
-	code = process.wait(10)
-	taken = time.monotonic() - started
-	running = []
-	for pid in (pids.read_text().split() if pids.exists() else []):
-		try:
-			signal_pid(int(pid), 0)
-			running.append(pid)
-		except OSError:
-			pass
 	try:
-		# what is left: the sleep of a picker that was stopped, and the time limit's
-		os.killpg(process.pid, signal.SIGKILL)
-	except OSError:
-		pass
+		process.stdin.write(request)
+		process.stdin.close()
+		if ctrl_c:
+			there = tmp_path / 'fake-picker.picks' if ctrl_c == 'picking' else pids
+			end = time.monotonic() + WAIT
+			while not there.exists() and time.monotonic() < end:
+				time.sleep(0.01)
+			# once the picker runs, and then once the script has its trap: before it a Ctrl-C ends the script
+			until_ctrl_c_is_trapped(process.pid)
+			# Ctrl-C: the terminal signals the whole foreground process group
+			os.killpg(process.pid, signal.SIGINT)
+		out = process.stdout.read()
+		code = process.wait(WAIT)
+		taken = time.monotonic() - started
+		running = []
+		for pid in (pids.read_text().split() if pids.exists() else []):
+			try:
+				signal_pid(int(pid), 0)
+				running.append(pid)
+			except OSError:
+				pass
+	finally:
+		# what is left: the sleep of a picker that was stopped and the time limit's, all of it where the test failed
+		end_session(process.pid)
+		process.wait()
 	return code, out.decode(), taken, running
 
 
 def test_a_picker_quick_to_start_runs_as_long_as_the_operator_takes(tmp_path):
-	code, out, taken, running = start(tmp_path, limit=0.5, delay=0, picking=1.2, status=0)
+	# past the time limit, which leaves the picker 3 s to take the terminal
+	code, out, taken, running = start(tmp_path, limit=3, delay=0, picking=4, status=0)
 
-	assert code == 0 and out == 'picked the request\n' and taken >= 1.2 and not running
+	assert code == 0 and out == 'picked the request\n' and taken >= 4 and not running
 
 
 @pytest.mark.parametrize('status', [1, 2])
 def test_the_picker_s_exit_status_is_the_answer(tmp_path, status):
-	assert start(tmp_path, limit=2, delay=0, status=status)[0] == status
+	assert start(tmp_path, limit=WAIT, delay=0, status=status)[0] == status
 
 
 def test_a_picker_slow_to_start_is_stopped_at_the_time_limit(tmp_path):
@@ -92,14 +98,15 @@ def test_one_that_cannot_start_answers_at_once(tmp_path):
 def test_ctrl_c_while_it_starts_stops_it(tmp_path, deaf):
 	# also one that ignores Ctrl-C, as when it waits on a hung file system. (A Ctrl-C that did nothing would take the picker's 160 s,
 	# so the bound is that: 1.5 s was missed on a loaded machine)
-	code, out, taken, running = start(tmp_path, limit=320, delay=160, interrupt_after=0.4, deaf=deaf)
+	code, out, taken, running = start(tmp_path, limit=320, delay=160, ctrl_c='starting', deaf=deaf)
 
 	assert code == 130 and out == '' and taken < 160 and not running
 
 
 def test_ctrl_c_once_it_has_the_terminal_is_its_own(tmp_path):
-	# the picker reads Ctrl-C as a key then; a signal (another process) does not take the terminal from it
-	code, out, taken, running = start(tmp_path, limit=5, delay=0, picking=1, interrupt_after=0.4)
+	# the picker reads Ctrl-C as a key then; a signal (another process) does not take the terminal from it. (3 s of picking: the signal
+	# comes a second after the picker took the terminal where there is no /proc, and it must still be there)
+	code, out, taken, running = start(tmp_path, limit=WAIT, delay=0, picking=3, ctrl_c='picking')
 
 	assert code == 0 and out == 'picked the request\n'
 
@@ -114,4 +121,5 @@ def test_no_helper_keeps_the_answer_open(tmp_path):
 
 @pytest.mark.parametrize('limit', ['0', '0.0'])
 def test_no_time_at_all(tmp_path, limit):
-	assert start(tmp_path, limit=limit, delay=0.5)[0] == 124
+	# (the picker would take the terminal only after every wait here: at 0.5 s a loaded machine could let it)
+	assert start(tmp_path, limit=limit, delay=160)[0] == 124

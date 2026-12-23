@@ -196,7 +196,7 @@ def _draw_in_curses(tmp_path, rows, columns, calls):
 		stdin=slave, stdout=slave, stderr=slave, env=env, cwd=str(tmp_path), close_fds=True)
 	os.close(slave)
 	printed = b''
-	deadline = time.monotonic() + 30
+	deadline = time.monotonic() + 60
 	try:
 		while time.monotonic() < deadline:
 			ready, _, _ = select.select([master], [], [], 0.5)
@@ -212,7 +212,7 @@ def _draw_in_curses(tmp_path, rows, columns, calls):
 				break
 	finally:
 		os.close(master)
-		code = process.wait(timeout=10)
+		code = process.wait(timeout=60)
 	if code == 77:
 		pytest.skip('no UTF-8 locale for curses')
 	assert code == 0, printed.decode('utf-8', 'replace')[-2000:]

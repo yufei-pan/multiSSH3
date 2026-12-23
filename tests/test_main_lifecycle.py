@@ -12,7 +12,8 @@ import time
 import pytest
 
 import multiSSH3
-from conftest import MULTISSH3_PY, run_here_in, signal_pid
+from waits import WAIT
+from conftest import MULTISSH3_PY, kill_leftover_sleeps, run_here_in, signal_pid
 
 
 def test_main_runs_immediately_and_sleeps_only_between_repeats(fake_host, monkeypatch):
@@ -309,8 +310,8 @@ def test_prompt_takes_the_default_at_once_when_stdin_is_not_a_terminal(monkeypat
 	monkeypatch.setattr(sys, "stdin", io.open(read_end, "r", closefd=False))
 	start = time.monotonic()
 	try:
-		assert multiSSH3.input_with_timeout_and_countdown(3) is None
-		assert time.monotonic() - start < 1
+		assert multiSSH3.input_with_timeout_and_countdown(int(WAIT)) is None
+		assert time.monotonic() - start < WAIT
 		assert os.read(read_end, 1024) == b"zz-nohost-2.invalid\nzz-nohost-3.invalid\n"
 	finally:
 		os.close(read_end)
@@ -326,7 +327,7 @@ log = os.environ["FAKE_SSH_LOG"]
 with open(log, "a") as f:
 	f.write("START\\n")
 got = b""
-deadline = time.monotonic() + 8
+deadline = time.monotonic() + 160
 while b"\\n" not in got and time.monotonic() < deadline:
 	if select.select([0], [], [], 0.1)[0]:
 		data = os.read(0, 1024)
@@ -393,12 +394,12 @@ def test_tui_gets_the_first_line_typed_after_the_one_word_prompt(tmp_path):
 		return log.exists() and text in log.read_text()
 
 	try:
-		assert read_until(lambda: b"Multiple one word command" in screen, 15), bytes(screen)
+		assert read_until(lambda: b"Multiple one word command" in screen, WAIT), bytes(screen)
 		# the prompt times out (3 s), the command starts, then curses takes the terminal (alternate screen)
-		assert read_until(lambda: logged("START") and b"\x1b[?1049h" in screen, 15), bytes(screen)
+		assert read_until(lambda: logged("START") and b"\x1b[?1049h" in screen, WAIT), bytes(screen)
 		read_until(lambda: False, 0.5)
 		os.write(master, b"hi\r")
-		assert read_until(lambda: logged("GOT"), 15), bytes(screen)
+		assert read_until(lambda: logged("GOT"), WAIT), bytes(screen)
 		assert "GOT b'hi\\n'" in log.read_text()
 		read_until(lambda: proc.poll() is not None, 10)
 	finally:
@@ -593,7 +594,6 @@ def test_one_ctrl_c_before_any_command_starts_runs_nothing(tmp_path):
 	import signal
 	import subprocess
 	import sys
-	import time
 	from pathlib import Path
 
 	marker = tmp_path / "ran"
@@ -602,7 +602,7 @@ def test_one_ctrl_c_before_any_command_starts_runs_nothing(tmp_path):
 		"import sys, time\n"
 		"sys.path.insert(0, {root!r})\n"
 		"import multiSSH3\n"
-		"multiSSH3._resolve_dns = lambda hostname: time.sleep(3)\n"
+		"multiSSH3._resolve_dns = lambda hostname: time.sleep(600)\n"
 		"multiSSH3._ssh_config_target = lambda hostname: None\n"
 		"prefetch = multiSSH3._prefetch_ips\n"
 		"def announce(names):\n"
@@ -615,14 +615,12 @@ def test_one_ctrl_c_before_any_command_starts_runs_nothing(tmp_path):
 	proc = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=tmp_path)
 	assert proc.stdout.readline().strip() == b"resolving"
 	time.sleep(0.3)
-	started = time.monotonic()
 	proc.send_signal(signal.SIGINT)  # once
 	try:
-		proc.wait(timeout=20)
+		proc.wait(timeout=WAIT)  # (one that waited for the lookups would run on for 600 s)
 	finally:
 		proc.kill()
 
-	assert time.monotonic() - started < 2
 	assert proc.returncode == 1
 	assert not marker.exists()  # reboot was not sent to any host
 
@@ -1104,7 +1102,8 @@ def _parent_pid(pid):
 		return int(stat.read().rsplit(")", 1)[1].split()[1])
 
 
-def _wait_for_lines(path, count, timeout=15):
+# (the commands these tests run sleep for 600 s, past every wait here: one that ended was ended by mssh)
+def _wait_for_lines(path, count, timeout=WAIT):
 	import time
 	deadline = time.monotonic() + timeout
 	while time.monotonic() < deadline:
@@ -1116,25 +1115,12 @@ def _wait_for_lines(path, count, timeout=15):
 	raise AssertionError("{} never had {} lines".format(path, count))
 
 
-def _wait_until_gone(pids, timeout=5):
+def _wait_until_gone(pids, timeout=WAIT):
 	import time
 	deadline = time.monotonic() + timeout
 	while time.monotonic() < deadline and any(_process_running(pid) for pid in pids):
 		time.sleep(0.05)
 	return [pid for pid in pids if _process_running(pid)]
-
-
-def _kill_leftovers(pids):
-	'''Kill the test commands mssh left running, and only them: a pid may have been reused since.'''
-	import signal
-	for pid in pids:
-		try:
-			with open("/proc/{}/cmdline".format(pid), "rb") as cmdline:
-				if cmdline.read().split(b"\0")[:2] != [b"sleep", b"60"]:
-					continue
-			signal_pid(pid, signal.SIGKILL)
-		except OSError:
-			pass
 
 
 _needs_proc = pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads /proc")
@@ -1152,18 +1138,17 @@ def test_sigterm_and_sighup_kill_the_running_commands(tmp_path, signal_name, exi
 	env = _cli_with_fake_ssh(tmp_path)
 	pids = tmp_path / "pids"
 	proc = subprocess.Popen([sys.executable, multiSSH3.__file__] + _hermetic_args(tmp_path) + [
-		"127.0.0.[1-3]", "echo $$ >> {}; exec sleep 60".format(pids)],
+		"127.0.0.[1-3]", "echo $$ >> {}; exec sleep 600".format(pids)],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(tmp_path))
-	children = []
 	try:
 		children = _wait_for_lines(pids, 3)
 		assert all(_parent_pid(pid) == proc.pid for pid in children)
 		proc.send_signal(getattr(signal, signal_name))
-		proc.communicate(timeout=15)
+		proc.communicate(timeout=WAIT)
 		assert (proc.returncode, _wait_until_gone(children)) == (exit_code, [])
 	finally:
 		proc.kill()
-		_kill_leftovers(children)
+		kill_leftover_sleeps(pids)
 
 
 @_needs_proc
@@ -1192,18 +1177,17 @@ def test_sigterm_starts_none_of_the_waiting_hosts(tmp_path):
 		"multiSSH3.subprocess.Popen = logged\n"
 		"multiSSH3.main(sys.argv[1:])\n".format(root=str(Path(multiSSH3.__file__).resolve().parent), started=str(started)))
 	proc = subprocess.Popen([sys.executable, str(script)] + _hermetic_args(tmp_path) + ["-m", "2",
-		"127.0.0.[1-8]", "echo $$ >> {}; exec sleep 60".format(pids)],
+		"127.0.0.[1-8]", "echo $$ >> {}; exec sleep 600".format(pids)],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(tmp_path))
-	children = []
 	try:
 		children = _wait_for_lines(pids, 2)
 		proc.send_signal(signal.SIGTERM)
-		proc.communicate(timeout=15)
+		proc.communicate(timeout=WAIT)
 		assert (proc.returncode, sorted(started.read_text().split())) == (143, ["127.0.0.1", "127.0.0.2"])
 		assert _wait_until_gone(children) == []
 	finally:
 		proc.kill()
-		_kill_leftovers(children)
+		kill_leftover_sleeps(pids)
 
 
 @_needs_proc
@@ -1232,13 +1216,12 @@ def test_first_interrupt_starts_none_of_the_waiting_hosts(tmp_path):
 		"multiSSH3.subprocess.Popen = logged\n"
 		"multiSSH3.main(sys.argv[1:])\n".format(root=str(Path(multiSSH3.__file__).resolve().parent), started=str(started)))
 	proc = subprocess.Popen([sys.executable, str(script)] + _hermetic_args(tmp_path) + ["-m", "2",
-		"127.0.0.[1-8]", "echo $$ >> {}; exec sleep 60".format(pids)],
+		"127.0.0.[1-8]", "echo $$ >> {}; exec sleep 600".format(pids)],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(tmp_path))
-	children = []
 	try:
 		children = _wait_for_lines(pids, 2)
 		proc.send_signal(signal.SIGINT)
-		output, _ = proc.communicate(timeout=15)
+		output, _ = proc.communicate(timeout=WAIT)
 		assert sorted(started.read_text().split()) == ["127.0.0.1", "127.0.0.2"]
 		# the hosts that never started say so, in one block (same output, merged)
 		block = output.decode().split("■ 127.0.0.[3-8]")[1].split("───")[0]
@@ -1247,7 +1230,7 @@ def test_first_interrupt_starts_none_of_the_waiting_hosts(tmp_path):
 		assert _wait_until_gone(children) == []
 	finally:
 		proc.kill()
-		_kill_leftovers(children)
+		kill_leftover_sleeps(pids)
 
 
 @_needs_proc
@@ -1261,10 +1244,9 @@ def test_sighup_stays_ignored_under_nohup(tmp_path):
 	env = _cli_with_fake_ssh(tmp_path)
 	pids = tmp_path / "pids"
 	proc = subprocess.Popen([sys.executable, multiSSH3.__file__] + _hermetic_args(tmp_path) + [
-		"127.0.0.1", "echo $$ >> {}; exec sleep 60".format(pids)],
+		"127.0.0.1", "echo $$ >> {}; exec sleep 600".format(pids)],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(tmp_path),
 		preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
-	children = []
 	try:
 		children = _wait_for_lines(pids, 1)
 		proc.send_signal(signal.SIGHUP)
@@ -1272,11 +1254,11 @@ def test_sighup_stays_ignored_under_nohup(tmp_path):
 		assert proc.poll() is None
 		assert all(_process_running(pid) for pid in children)
 		proc.send_signal(signal.SIGTERM)
-		proc.communicate(timeout=15)
+		proc.communicate(timeout=WAIT)
 		assert proc.returncode == 143
 	finally:
 		proc.kill()
-		_kill_leftovers(children)
+		kill_leftover_sleeps(pids)
 
 
 @_needs_proc
@@ -1301,7 +1283,7 @@ def test_sigterm_with_the_tui_up_kills_the_commands_and_restores_the_terminal(tm
 	env = dict(_cli_with_fake_ssh(tmp_path), TERM="xterm")
 	pids = tmp_path / "pids"
 	mssh = [sys.executable, multiSSH3.__file__] + _hermetic_args(tmp_path) + [
-		"127.0.0.[1-3]", "echo $$ >> {}; exec sleep 60".format(pids)]
+		"127.0.0.[1-3]", "echo $$ >> {}; exec sleep 600".format(pids)]
 	master, slave = pty.openpty()
 	fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
 	terminal_before = termios.tcgetattr(slave)
@@ -1326,26 +1308,25 @@ def test_sigterm_with_the_tui_up_kills_the_commands_and_restores_the_terminal(tm
 			screen.extend(data)
 
 	threading.Thread(target=read_screen, daemon=True).start()
-	children = []
 	try:
 		children = _wait_for_lines(pids, 3)
 		mssh_pid = _parent_pid(children[0])
-		deadline = time.monotonic() + 10
+		deadline = time.monotonic() + WAIT
 		while termios.tcgetattr(slave)[3] & termios.ICANON and time.monotonic() < deadline:
 			time.sleep(0.05)  # curses switches the terminal out of line mode
 		if termios.tcgetattr(slave)[3] & termios.ICANON:
 			pytest.skip("the TUI did not start: {!r}".format(bytes(screen[-300:])))
 		time.sleep(0.3)
 		signal_pid(mssh_pid, signal.SIGTERM)
-		deadline = time.monotonic() + 15
+		deadline = time.monotonic() + WAIT
 		while not re.search(rb"mssh-exited-\d+\r?\n", bytes(screen)) and time.monotonic() < deadline:
 			time.sleep(0.05)
 		exited = re.search(rb"mssh-exited-(\d+)", bytes(screen))
 		assert (exited and exited.group(1), _wait_until_gone(children)) == (b"143", [])
 		assert termios.tcgetattr(slave) == terminal_before
 	finally:
-		_kill_leftovers(children)
-		os.killpg(shell.pid, signal.SIGKILL)  # the shell leads its own process group
+		os.killpg(shell.pid, signal.SIGKILL)  # the shell leads its own process group, mssh in it
 		shell.wait()
+		kill_leftover_sleeps(pids)
 		os.close(slave)
 		os.close(master)

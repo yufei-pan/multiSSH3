@@ -4,8 +4,10 @@
 # Ctrl-C right after Ctrl-R runs on bash 5.0 only, no other image has a bash that fails it). bash3.2 (macOS's) runs one test only,
 # whatever MSSH_MATRIX_TESTS says: that the glue stays silent and registers nothing there.
 # The images run at once (the tests mostly wait on shells, not the CPU), each in a container capped at 8 GB, and each with
-# pytest-xdist workers: the processors divided by the images started, at least 1 and at most 8 (MSSH_MATRIX_JOBS sets it; 1 runs
-# the tests one after the other). Each one's output is shown when all are done.
+# pytest-xdist workers: three a processor (a test keeps one busy about 0.3 of its time, see pytest.ini), divided by the images started,
+# at least 1 (so 12 on CI's 4 processors) and at most 24: with 24 the modern image took a third less time than with 12 and a quarter of
+# its 8 GB (MSSH_MATRIX_JOBS sets it; 1 runs the tests one after the other). Where the image's xdist has worksteal (3.2 or later) they
+# are handed out by it, as in CI. Each one's output is shown when all are done.
 # A test that fails in the parallel run is run again alone (pytest --lf). The first run's FAILED lines stay in the log. A rerun
 # that passes is NOT evidence that the test is fine: a race that fails under load can pass alone. So the exit status tells: 0
 # when every image passed the first time, 1 when something fails on the rerun too, 3 when all passed but some test needed the
@@ -18,9 +20,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 images=("$@")
 [ ${#images[@]} -gt 0 ] || images=(modern current legacy el9 el10 centos7 bash3.2 bash5.0 bash5.1 bash5.3)
-jobs=${MSSH_MATRIX_JOBS:-$(( $(nproc) / ${#images[@]} ))}
+jobs=${MSSH_MATRIX_JOBS:-$(( 3 * $(nproc) / ${#images[@]} ))}
 (( jobs >= 1 )) || jobs=1
-[ -n "${MSSH_MATRIX_JOBS:-}" ] || (( jobs <= 8 )) || jobs=8
+[ -n "${MSSH_MATRIX_JOBS:-}" ] || (( jobs <= 24 )) || jobs=24
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 required=()
@@ -48,6 +50,7 @@ for name in "${images[@]}"; do
 			"mssh-shell-test-$name" sh -c 'export HOME=$(mktemp -d); python3 -V
 				failed_ids() { python3 -c "import json, sys; print(*sorted(json.load(open(sys.argv[1]))), sep=chr(10))" "$HOME/.pc/v/cache/lastfailed" 2>/dev/null || :; }
 				workers=; [ "$MSSH_MATRIX_JOBS_RUN" -le 1 ] || workers="-n $MSSH_MATRIX_JOBS_RUN"
+				if [ -n "$workers" ] && python3 -c "import xdist.scheduler.worksteal" 2>/dev/null; then workers="$workers --dist worksteal"; fi
 				python3 -m pytest -q -o cache_dir=$HOME/.pc $workers $MSSH_MATRIX_TESTS > $HOME/first.log 2>&1 && status=0 || status=$?
 				cat $HOME/first.log
 				if [ $status -ne 0 ]; then

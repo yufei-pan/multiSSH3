@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -27,6 +28,18 @@ os.environ["HOME"] = SESSION_HOME
 # who ran sudo with their rights; the tests that want that set these themselves
 for _name in ("SUDO_UID", "SUDO_GID", "SUDO_USER", "SUDO_COMMAND"):
 	os.environ.pop(_name, None)
+
+
+# A script that starts the tests with & leaves SIGINT and SIGQUIT ignored, and nohup SIGHUP, and what a test starts would be born so: no
+# sh can trap such a signal, and mssh leaves it alone. The first two go back to the default; nohup's still does nothing to the tests.
+# A fixture, so only a process that runs tests does this. pytest-xdist's main process reads this file too, then starts its workers: a
+# handler set there is the default again in a worker, which then died of the hang-up nohup is there to keep from it.
+@pytest.fixture(scope="session", autouse=True)
+def signals_as_at_a_terminal():
+	for name, handler in (("SIGINT", signal.default_int_handler), ("SIGQUIT", signal.SIG_DFL), ("SIGHUP", lambda number, frame: None)):
+		if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) == signal.SIG_IGN:
+			signal.signal(getattr(signal, name), handler)
+
 
 # ssh -G (how mssh validates names) without the developer's ssh config, whose aliases would decide
 # which test names are valid and whose Match exec lines would run commands. Every other ssh, the live
@@ -180,6 +193,23 @@ def signal_pid(pid, signum):
 	if pid <= 1:
 		raise AssertionError("refusing to signal pid {} (read from the test's own file or output, a child has a pid above 1)".format(pid))
 	os.kill(pid, signum)
+
+
+def kill_leftover_sleeps(pids_file):
+	"""
+	Kill the commands a test's mssh left running, as a failing test finds them: each command writes its pid as the first word of a line
+	of pids_file, then becomes `sleep 600`. All of them, also the ones the test never came to read (it failed waiting for them, or
+	mssh started more than it looked for), and only them: a pid may have been reused since. Reads /proc.
+	"""
+	for line in (pids_file.read_text().splitlines() if pids_file.exists() else []):
+		try:
+			pid = int(line.split()[0])
+			with open("/proc/{}/cmdline".format(pid), "rb") as cmdline:
+				if cmdline.read().split(b"\0")[:2] != [b"sleep", b"600"]:
+					continue
+			signal_pid(pid, signal.SIGKILL)
+		except (OSError, ValueError, IndexError):
+			pass
 
 
 def run_cli(args, timeout=30, check=False):
@@ -357,7 +387,7 @@ def restore_module_globals():
 
 
 # A test that hangs (a shell that never answers, a write to a pty nobody reads, a child stuck exiting: macOS lets all three happen) fails
-# alone with a traceback of where it waits, instead of stopping the run (no pytest-timeout: CI installs pytest and nothing else).
+# alone with a traceback of where it waits, instead of stopping the run (no pytest-timeout: beside the runner CI installs only xdist).
 # 900 s: the longest a passing test may wait is ble.sh's two starts of 240 s each (complete_shell_harness.blesh_session), on a loaded
 # machine; the slowest test that passed on the Mac took 41 s. MSSH_TEST_TIME_LIMIT sets it in seconds (0: none, for a debugger).
 TEST_TIME_LIMIT = int(os.environ.get("MSSH_TEST_TIME_LIMIT", "900"))
@@ -365,7 +395,6 @@ TEST_TIME_LIMIT = int(os.environ.get("MSSH_TEST_TIME_LIMIT", "900"))
 
 @pytest.fixture(autouse=True)
 def one_hanging_test_fails_alone():
-	import signal
 	if not TEST_TIME_LIMIT or not hasattr(signal, "SIGALRM"):
 		yield
 		return
@@ -385,7 +414,6 @@ def one_hanging_test_fails_alone():
 @pytest.fixture(autouse=True)
 def restore_signal_handlers():
 	"""main() and process_args install mssh's handlers for Ctrl C, SIGTERM, SIGHUP and SIGQUIT: keep them out of pytest."""
-	import signal
 	numbers = [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT") if hasattr(signal, name)]
 	saved = {number: signal.getsignal(number) for number in numbers}
 	yield

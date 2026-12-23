@@ -6,6 +6,7 @@ import threading
 import pytest
 
 import multiSSH3
+from waits import WAIT
 from conftest import MULTISSH3_PY
 
 
@@ -111,7 +112,7 @@ def test_completion_option_without_module(tmp_path):
 
 
 
-def _finishes(function, seconds=5):
+def _finishes(function, seconds=WAIT):
 	result = []
 	thread = threading.Thread(target=lambda: result.append(function()), daemon=True)
 	thread.start()

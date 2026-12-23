@@ -2104,7 +2104,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   until Enter. `setopt no_bang_hist` keeps it.
 - Why: zsh itself does it before any completion function runs (stock zsh 5.0.2, 5.5.1 and 5.9 do the same without `compinit`); the
   glue cannot get back what is gone.
-- Revisit when: zsh fixes it (a report to the zsh maintainers is drafted, not posted), or an operator needs `!` inside `$( )`.
+- Revisit when: zsh fixes it (the report to the zsh maintainers was sent on 2026-12-08, drafted in
+  docs/progress/zsh-bang-hist-report.md), or an operator needs `!` inside `$( )`.
 - Approved: 2026-11-16, chief's decision C61 (the user's desk session; not the user's words): "(a) approve it as a known limitation,
   with an upstream zsh report drafted for you to send".
 
@@ -2122,21 +2123,25 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28.
 - Approved: chief's decision, 2026-11-30 (C301).
 
-### zsh: compset -q writes outside its memory for a double-quoted word holding a backslash inside a quote of its own
+### zsh: compset -q writes outside its memory for a double-quoted word holding a backslash inside a quote of its own, and for a `$'...'` word holding one
 - Kind: known limitation
 - What the operator sees: in zsh 5.0.2 to 5.9, zsh's own `compset -q` writes outside its memory for a double-quoted word that holds a
   backslash inside a quote of its own, with or without mssh, and zsh 5.9 can end (`malloc(): invalid size`). 6.46 ran it on every quoted
   command, so it met the fault for every such command (`mssh h "grep 'a\\.b' zz<TAB>`). Since 6.47 the glue splits the command itself, and
   offers nothing where `compset -q` would still meet it: the cursor inside such a quote (`mssh h "grep 'a\\.b<TAB>`), and a word that the
   command's own completion splits after the remote shell's `\'` or `\"` and a backslash (`mssh h "make CFLAGS=-DFMT=\\\"%s\\\\n\\\"<TAB>`).
-  A backslash outside such a quote does not stop it (6.48: `"cat 'a' b\\c 'zz` completes).
+  A backslash outside such a quote does not stop it (6.48: `"cat 'a' b\\c 'zz` completes). A `$'...'` word has the same fault with any
+  backslash, so from 6.79 the glue does not run `compset -q` on it. As before 6.79, none of the command's own names are offered in a
+  `$'...'` command that holds one (`mssh h $'cat a\nb; cat zz<TAB>`).
 - Why: zsh's own fault: stock zsh does it with no mssh (`_zzq() { compset -q; _files }; compdef _zzq zzq`, then `zzq "cat 'a\\b' zz<TAB>`),
   which under glibc's malloc checker (`MALLOC_CHECK_=3`, with `LD_PRELOAD=libc_malloc_debug.so.0` from glibc 2.34 on) prints
   `free(): invalid pointer` and ends. Whether the shell ends without the checker depends on what lies next to the block, so any change to
-  the glue could turn it on or off. The report to the zsh maintainers is drafted (docs/progress/zsh-compset-q-report.md), not posted.
+  the glue could turn it on or off. The report to the zsh maintainers was sent on 2026-12-08 (drafted in
+  docs/progress/zsh-compset-q-report.md).
 - Revisit when: zsh fixes it: the glue's test (`_mssh_complete_qfault`) goes for the zsh versions with the fix.
-- Noted: 2026-11-17, as a deferral; the report is the user's to send.
-- Approved: 2026-11-25, chief's decision C247 (not the user's words).
+- Noted: 2026-11-17, as a deferral.
+- Approved: 2026-11-25, chief's decision C247 (not the user's words). The `$'...'` word: 2026-12-22, chief's decision C1045 (not the
+  user's words).
 
 ### zsh: no names for two words whose quoting the glue cannot read back the same at every level
 - Kind: known limitation
@@ -2183,8 +2188,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   option sets tried, 6.50 keeps the quote.
 - Why: zsh keeps no track of the list there: with `auto_list` off, a TAB that writes nothing leaves the next TAB starting nothing (an
   earlier 6.50 build kept the line as typed for good that way), and with `glob_complete` a pattern may replace the word. Each try to cover
-  them added state that the reviews found faults in. The cause is zsh's own; a report to the zsh maintainers is drafted
-  (docs/progress/zsh-mixed-matcher-quote-report.md), not posted.
+  them added state that the reviews found faults in. The cause is zsh's own; the report to the zsh maintainers was sent on
+  2026-12-01 (drafted in docs/progress/zsh-mixed-matcher-quote-report.md).
 - Revisit when: zsh changes this, or an operator asks.
 - Noted: 2026-11-29.
 - Approved: chief's decision, 2026-11-30 (C304).
@@ -2217,6 +2222,33 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-30; the wait measured by 6.52's design, 2026-12-01.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
+### zsh and fish: for a remote command, a path typed in short is not written out
+- Kind: known limitation
+- What the operator sees: from 6.79, in zsh and fish, TAB in a remote command completes only inside the directories as typed.
+  With `sub/zzfile` here, `mssh h cat s/zz<TAB>` stays as typed, where plain `cat` (and 6.78) writes `sub/zzfile`; so does a
+  directory typed in another case (`Sub/` for `sub/`; in zsh under a matcher that ignores case), and a name with a `/` that is no
+  file (`git checkout fe/a` for `feature/a`). In zsh also `~/D/pr` for `~/Documents/project`. The part at the cursor still completes, so TAB at each
+  directory writes the path out (`su<TAB>zz<TAB>`). mssh's own file options (`-f s/zz`) complete as before. zsh's correcting completers still
+  change the directory typed, as in 6.78: Ctrl-X c, `_approximate` or `_correct` ahead of `_complete`, and behind it too where another
+  command runs mssh ([`sudo mssh`, `xargs mssh`](#zsh-behind-sudo-or-xargs-a-correcting-completer-can-write-another-directory-over-the-one-typed)).
+- Why: the directory is the remote host's. zsh and fish took it for the start of a name on this machine and wrote that name over
+  it: `mssh h rm sub/zz` became `rm subx/zzother`, and zsh made `/etc/cron.d/` into `/etc/cron.daily/`. Only the remote host
+  could tell a short path from a directory that is not here.
+- Revisit when: an operator whose hosts share this machine's directories (a shared home) misses it.
+- Approved: chief's decision C1044, 2026-12-22 (not the user's words).
+
+### zsh and fish: TAB can write another directory over a copy's path on the remote host
+- Kind: deferred
+- What the operator sees: TAB in the path on the remote host of a copy (`-f`, `--file`; `-G`, `--gather_mode`) can still write a similar
+  directory of this machine over the one typed: with `crn.daily/` here, `mssh -f a.conf h crn.d/<TAB>` gives `crn.daily/`, and Enter
+  then copies into that directory of the remote host. In zsh for both, in fish for `-G` and `--gather_mode` only. 6.78 the same.
+  Look at the line before you press Enter.
+- Why: these words are not a remote command's, so 6.79's rule (the entry above) does not reach them: the engine does not yet tell the
+  glue that such a word is a path on the remote host. With `-G` the last path is this machine's.
+- Plan (6.80): the engine says so, and the same rule holds for them.
+- Revisit when: 6.80.
+- Noted: 2026-12-22, found by 6.79's review; a deferral, not asked.
+
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
 - What the operator sees: nothing from mssh; the test matrix's centos7 image (bash 4.2) runs a ble.sh whose `conditional-sync` sends its own
@@ -2229,6 +2261,19 @@ Ctrl-R or during TAB's query losing the line's first letter).
   expires early).
 - Revisit when: the ble.sh pin moves to a release with the fix: drop the `sed` and its `grep`.
 - Noted: 2026-11-07.
+
+### zsh: behind sudo or xargs, a correcting completer can write another directory over the one typed
+- Kind: deferred
+- What the operator sees: with a completer list that corrects after `_complete` (`_complete _approximate`, or Debian's suggested
+  `_expand _complete _correct _approximate`) and `subx/zzother` on this machine, `sudo mssh h rm sub/zz<TAB>` becomes
+  `sudo mssh h rm subx/zzother`, as in 6.78; without `sudo` the line stays as typed from 6.79. The same behind `xargs`, and, by zsh
+  version, `command`, `exec`, `timeout` or `env`. zsh's default list has no completer that corrects. Look at the line before you press Enter.
+- Why: the completion of `sudo` tells zsh that nothing matched where mssh refused the names, and zsh goes on to the completer that
+  corrects, which is left to itself (mssh's rule there lost names and cut the line back).
+- Plan (6.80): in a correcting pass behind `_complete`, mssh adds none of the names its rule refused. Tried whole, it also ends the
+  correction of a mistyped file name behind `sudo mssh`, so it has to tell the two apart.
+- Revisit when: 6.80.
+- Noted: 2026-12-22, a deferral, not asked.
 
 ### Another grey-text source put ahead of mssh's later can still draw a password
 - Kind: deferred
@@ -2243,6 +2288,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Way round: with atuin, add this as the last line of `.bashrc`, after the lines that load ble.sh and atuin:
   `[[ ${BLE_VERSION-} ]] && ble/util/import/eval-after-load core-complete 'ble/array#remove _ble_complete_auto_source mssh; ble/array#unshift _ble_complete_auto_source mssh'`
   (atuin's grey text then still draws where mssh has nothing to say). A list you set yourself later has to name mssh first.
-- Plan: not in 6.78; whether and how it is closed is an open question (docs/progress.md).
-- Revisit when: that question is answered.
+- Plan (6.80): the shell's own grey text draws no mssh line that holds a word written like a password option, whichever source found it.
+- Revisit when: 6.80.
 - Noted: 2026-12-21, 6.77's second re-review.

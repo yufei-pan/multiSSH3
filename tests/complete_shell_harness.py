@@ -18,15 +18,13 @@ from pathlib import Path
 import pytest
 
 import mssh_complete
+from waits import WAIT, gone  # noqa: F401 (gone: for the shell tests)
 
 REPO = Path(__file__).resolve().parents[1]
 # what the glue runs when mssh-complete is not on PATH: this python, the file from its bytecode cache
 ENGINE = mssh_complete.module_command(str(REPO / 'mssh_complete.py'))
 # 2026-10-13 00:00 UTC, when the histories these tests write were given their fixed times (1790000000 on)
 WRITTEN = 1791849600
-# the longest a wait for a shell lasts, in seconds: at 10 s a loaded host's TAB was cut by the next key (the longest measured was 92 s,
-# for one TAB beside busy loops at a load of 600). What is waited for ends the wait at once
-WAIT = 160.0
 # the time the glue gives the engine in these tests, in seconds: longer than WAIT, so an engine that is late fails a wait by name and is
 # never taken for one that had nothing to say (a row that expects nothing drawn then proves it). A test about a limit sets its own
 ENGINE_LIMIT = 2 * WAIT
@@ -169,7 +167,7 @@ def make_home(tmp_path, history_lines=()):
 		'HOME': str(home), 'XDG_RUNTIME_DIR': str(runtime), 'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
 		'TERM': 'xterm-256color', 'LANG': os.environ.get('LANG', 'C.UTF-8'), 'MSSH_COMPLETE_TIMEOUT': '{:g}'.format(ENGINE_LIMIT),
 		# (also the picker's and the editor's start: at 10 s a loaded machine's was stopped as too slow. START_SCRIPT's sleep of this many
-		# seconds outlives the picker it watched, its streams on /dev/null)
+		# seconds outlives the picker it watched, its streams on /dev/null, until the session's end: end_session)
 		'MSSH_COMPLETE_START_TIMEOUT': '{:g}'.format(ENGINE_LIMIT),
 		# ble.sh reads this one, not MSSH_COMPLETE_TIMEOUT, for its grey text and warnings (milliseconds)
 		'MSSH_COMPLETE_GHOST_TIMEOUT': '{:.0f}'.format(ENGINE_LIMIT * 1000),
@@ -227,20 +225,72 @@ def read_terminal(master):
 	'''
 	return subprocess.Popen([sys.executable, '-I', '-S', '-c', _READ_TERMINAL, str(os.getpid())], stdin=master, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
-def gone(pid):
-	"""Whether the process is no more, or a zombie that only its parent has to reap. Where there is a /proc it says (as Session._busy reads it),
-	and elsewhere (macOS) ps does. A ps that cannot tell is no answer: busybox's, on the matrix's bash images, has no -p, printed its usage and
-	nothing else, and that was read as "gone", so the test passed with the leak back."""
+def _session_members(leader):
+	'''The processes of the session leader leads (a shell and all it started, in whatever process group), leader too while it is there.'''
 	if os.path.isdir('/proc/self'):
+		pids = [name for name in os.listdir('/proc') if name.isdigit()]
+	else:
+		pids = subprocess.run(['ps', '-A', '-o', 'pid='], stdout=subprocess.PIPE, timeout=30).stdout.split()
+	members = set()
+	for pid in pids:
 		try:
-			with open('/proc/{}/stat'.format(pid)) as f:
-				return f.read().rsplit(')', 1)[1].split()[0] == 'Z'
-		except (FileNotFoundError, ProcessLookupError):
-			return True
-	done = subprocess.run(['ps', '-p', str(pid), '-o', 'stat='], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-	state = done.stdout.decode().strip()
-	assert state or not done.stderr, 'ps cannot tell whether {} is there: {}'.format(pid, done.stderr.decode(errors='replace').strip())
-	return not state or state[0] == 'Z'
+			if os.getsid(int(pid)) == leader:
+				members.add(int(pid))
+		except OSError:
+			pass
+	return members
+
+def end_session(leader):
+	'''
+	End a session a test started, and what is left of it: the `sleep` of a time limit nobody waits for any more (START_SCRIPT's, and fish's
+	without coreutils' timeout), a slow engine. They would run on for minutes, and a test leaves nothing running.
+	'''
+	ended = set()
+	while True:
+		# (again until nobody new is there: one may have started another meanwhile)
+		found = _session_members(leader) - ended
+		if not found:
+			return
+		for pid in found:
+			try:
+				os.kill(pid, signal.SIGKILL)
+			except OSError:
+				pass
+		ended |= found
+
+def run_in_a_session(argv, **options):
+	'''
+	Run argv to its end in a session of its own, which end_session then ends: (its stdout, its stderr). For a shell that asks the engine.
+	WAIT seconds at most, not longer: the glue's own limit is ENGINE_LIMIT, so a late engine fails here by name before it is taken for one
+	that had nothing to say.
+	'''
+	process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, **options)
+	try:
+		return process.communicate(timeout=WAIT)
+	finally:
+		end_session(process.pid)
+		process.wait()
+
+def until_ctrl_c_is_trapped(pid):
+	'''
+	Wait until process pid, the sh running START_SCRIPT, has set its trap for Ctrl-C: one that comes before ends it. By then it has
+	started both its children (the picker, the sleeper) and sleeps in its wait, as /proc says (the signals it catches, as /proc lists
+	them, tell nothing: dash and busybox catch Ctrl-C with no trap set). Where there is no /proc (macOS), a second. A script that has
+	ended is not waited for.
+	'''
+	if not os.path.isdir('/proc/self'):
+		time.sleep(1)
+		return
+	end = time.monotonic() + WAIT
+	while True:
+		with open('/proc/{}/stat'.format(pid)) as f:
+			state = f.read().rsplit(')', 1)[1].split()[0]
+		with open('/proc/{0}/task/{0}/children'.format(pid)) as f:
+			children = len(f.read().split())
+		if state == 'Z' or state == 'S' and children == 2:
+			return
+		assert time.monotonic() < end, 'the script {} did not come to its wait within {:g} s: state {}, {} children'.format(pid, WAIT, state, children)
+		time.sleep(0.01)
 
 class Session(object):
 	'''An interactive shell on a pseudo-terminal. print_key makes the shell print its command line.'''
@@ -419,10 +469,7 @@ class Session(object):
 		return text[start + 7:end] if start >= 0 and end > start else None
 
 	def close(self):
-		try:
-			os.kill(self.pid, signal.SIGKILL)
-		except OSError:
-			pass
+		end_session(self.pid)
 		# the masters before the wait: on macOS a killed shell stays in exit (state E) while what it wrote to the pty is unread,
 		# and only closing every master lets it go: waitpid(pid, 0) first waited for ever
 		self._screen.kill()
@@ -528,13 +575,10 @@ def fish_complete(env, glue, line, cwd=None):
 	fish = require_shell('fish')
 	# fakecmd: a command with its own completion, for delegation tests
 	script = 'complete -c fakecmd -f -a "alpha beta"; source {}; complete -C{}'.format(glue, _fish_quote(line))
-	# (WAIT, not longer: the glue's own limit is ENGINE_LIMIT, so a late engine fails here by name before it is taken for one that had
-	# nothing to say)
-	output = subprocess.run([fish, '--no-config', '-c', script], env=env, cwd=None if cwd is None else str(cwd),
-		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WAIT)
-	assert output.stderr == b'', 'fish printed: ' + output.stderr.decode('utf-8', 'replace')
+	output, printed = run_in_a_session([fish, '--no-config', '-c', script], env=env, cwd=None if cwd is None else str(cwd))
+	assert printed == b'', 'fish printed: ' + printed.decode('utf-8', 'replace')
 	pairs = []
-	for row in output.stdout.decode('utf-8', 'replace').splitlines():
+	for row in output.decode('utf-8', 'replace').splitlines():
 		text, _, description = row.partition('\t')
 		pairs.append((text, description))
 	return pairs

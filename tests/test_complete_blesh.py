@@ -1,11 +1,12 @@
 '''mssh autocomplete inside ble.sh (Bash Line Editor), which replaces readline and adds suggestions.'''
 import re
+import shlex
 import time
 
 import pytest
 
 import mssh_complete as mc
-from complete_shell_harness import ENGINE, WITH_AND_WITHOUT_DEBUG_LOG, blesh_session, build_index, debug_log_size, make_home, with_debug_log
+from complete_shell_harness import ENGINE, WAIT, WITH_AND_WITHOUT_DEBUG_LOG, blesh_session, build_index, debug_log_size, make_home, with_debug_log
 
 HISTORY = [
 	'1790000000\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"',
@@ -82,19 +83,28 @@ def test_blesh_tab_completes_with_and_without_the_debug_log(setup, debug):
 
 
 def test_blesh_typing_is_not_held_up_by_a_slow_engine(setup):
+	# the engine never answers and the glue's own limit is past every wait here (make_home): a key that waited for either would leave
+	# the line unprinted, however busy the machine
 	env, home = setup
 	slow = home / 'slow-engine'
-	slow.write_text('#!/bin/sh\nsleep 5\n')
+	asked = home / 'asked'
+	slow.write_text('#!/bin/sh\necho >> {}\nexec sleep 600\n'.format(shlex.quote(str(asked))))
 	slow.chmod(0o755)
-	session = blesh_session(home, dict(env, MSSH_COMPLETE_TIMEOUT='0.3', MSSH_COMPLETE_GHOST_TIMEOUT='300'), glue_file(home, [str(slow)]))
+	session = blesh_session(home, env, glue_file(home, [str(slow)]))
 	try:
-		started = time.monotonic()
-		for char in 'mssh gpu[01-16] uptime':
+		line = 'mssh gpu[01-16] uptime'
+		for char in line[:-1]:
 			session.send(char)
 			time.sleep(0.05)
-		# the slow engine is still running: it is what is not waited for
-		assert session.line_after('', keys='', settle=False) == 'mssh gpu[01-16] uptime'
-		assert time.monotonic() - started < 6
+		# only a question about the whole line counts, so one is open when the print key comes. ble.sh asks once it is idle: a loaded
+		# machine has it take all the keys before it asks at all, and a print key sent by then leaves nothing to ask
+		asked.write_text('')
+		session.send(line[-1])
+		end = time.monotonic() + WAIT
+		while not asked.stat().st_size and time.monotonic() < end:
+			session.read_for(0.05)
+		assert asked.stat().st_size, 'not asked about the whole line, or a key waits for an earlier question'
+		assert session.line_after('', keys='', settle=False) == line
 	finally:
 		session.close()
 

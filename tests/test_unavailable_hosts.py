@@ -7,6 +7,7 @@ import sys
 import pytest
 
 import multiSSH3
+from waits import WAIT
 from conftest import MULTISSH3_PY, finish_run
 
 # ssh's own line, in its log, when its connect timeout ended a try
@@ -205,7 +206,8 @@ def test_the_list_is_on_the_wall_clock_whatever_time_monotonic_says(fake_host, t
 		called=True)
 
 	assert ran == [] and hosts[0].skipped is True
-	assert 590 < multiSSH3._read_unavailable_hosts_file(str(path))["node1"] - multiSSH3.time.time() <= 600
+	# (600 s from when the first run listed it, less what the two runs took: a time off another clock is far from that)
+	assert 600 - WAIT < multiSSH3._read_unavailable_hosts_file(str(path))["node1"] - multiSSH3.time.time() <= 600
 
 
 def test_mssh_complete_reads_the_list_mssh_writes_by_the_same_rule(tmp_path, monkeypatch):
@@ -495,7 +497,7 @@ def test_host_skipped_as_unreachable_is_not_started_later(monkeypatch, tmp_path)
 		no_output=True, no_history=True, called=True)
 
 	for thread in multiSSH3.start_run_on_hosts(hosts, timeout=5):
-		thread.join(5)
+		thread.join()
 
 	assert ran == ["mock-b"]
 	assert sorted((host.name, host.returncode) for host in hosts) == [("mock-a", 255), ("mock-b", 0)]
@@ -552,7 +554,7 @@ def test_a_longer_expiry_than_this_run_s_is_kept(monkeypatch, tmp_path):
 		no_output=True, no_history=True, called=True)
 
 	assert ran == ["mock-b"]
-	assert 3500 < multiSSH3._read_unavailable_hosts_file(str(path))["mock-a"] - multiSSH3.time.time() <= 3600
+	assert 3600 - WAIT < multiSSH3._read_unavailable_hosts_file(str(path))["mock-a"] - multiSSH3.time.time() <= 3600
 
 
 def _boot_id():
@@ -600,7 +602,7 @@ def test_after_an_upgrade_the_hosts_6_55_listed_stay_listed(monkeypatch, capsys)
 
 	assert code == 0 and ran == ["mock-b"]
 	assert "Skipping unavailable host: mock-a" in capsys.readouterr().err
-	assert 290 < multiSSH3._read_unavailable_hosts_file(path)["mock-a"] - multiSSH3.time.time() <= 300
+	assert 300 - WAIT < multiSSH3._read_unavailable_hosts_file(path)["mock-a"] - multiSSH3.time.time() <= 300
 	with open(old) as handle:
 		assert handle.read() == text
 

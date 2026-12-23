@@ -16,7 +16,8 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import (ENGINE, ENGINE_LIMIT, require_zsh_5_3, WITH_AND_WITHOUT_DEBUG_LOG, with_debug_log, aged, bash_locale, bash_session, blesh_session, build_index,
-	debug_log_size, fish_session, glue_text, gone, make_home, require_shell, Session, WAIT, without_command, zsh_session)
+	debug_log_size, fish_session, glue_text, gone, make_home, require_shell, Session, until_ctrl_c_is_trapped, WAIT, without_command, zsh_session)
+from waits import wait_until
 
 HISTORY = ['17900000{:02d}\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"'.format(number) for number in range(6)] + [
 	'1790000100\t/x/multiSSH3.py\t-su -u=root\tstorage1\t"df -h /data"',
@@ -44,16 +45,16 @@ def glue_file(home, shell, name=None, command=ENGINE, real_limits=False):
 
 def slow_engine(home, delay, deaf=False, only=None):
 	'''
-	The engine, delay seconds slow to start (an NFS home, a loaded machine); delay None: it starts once the test writes home/go (after
-	ENGINE_LIMIT seconds at the latest), and home/started says it waits: a shell that waits for it fails the test's next wait, however
-	loaded the machine. deaf: Ctrl-C does not stop it either, as when it waits on a hung file system; only: slow for that command
-	alone (pick), not for the queries typing makes.
+	The engine, delay seconds slow to start (an NFS home, a loaded machine); delay None: it starts once the test writes home/go (by
+	itself after ENGINE_LIMIT seconds or more), and home/started says it waits (engine_waits): a shell that waits for it fails the test's
+	next wait, however loaded the machine. deaf: Ctrl-C does not stop it either, as when it waits on a hung file system; only: slow for
+	that command alone (pick), not for the queries typing makes.
 	'''
 	import shlex
 	path = home / 'slow-engine'
 	wait = 'sleep {}\n'.format(delay)
 	if delay is None:
-		wait = ': > {}\nleft={:.0f}\nwhile [ ! -e {} ] && [ $((left -= 1)) -gt 0 ]; do sleep 0.05; done\n'.format(
+		wait = 'echo "$PPID" > {0}.new && mv {0}.new {0}\nleft={1:.0f}\nwhile [ ! -e {2} ] && [ $((left -= 1)) -gt 0 ]; do sleep 0.05; done\n'.format(
 			shlex.quote(str(home / 'started')), ENGINE_LIMIT / 0.05, shlex.quote(str(home / 'go')))
 	slow = '{}{}'.format("trap '' INT\n" if deaf else '', wait)
 	if only:
@@ -61,6 +62,15 @@ def slow_engine(home, delay, deaf=False, only=None):
 	path.write_text('#!/bin/sh\n{}exec {} "$@"\n'.format(slow, ' '.join(shlex.quote(part) for part in ENGINE)))
 	path.chmod(0o755)
 	return [str(path)]
+
+
+def engine_waits(session, home):
+	'''Wait until slow_engine's engine (delay None) runs and waits for home/go; returns the process that started it (START_SCRIPT's sh).'''
+	started = home / 'started'
+	end = time.monotonic() + WAIT
+	while not started.exists() and time.monotonic() < end:
+		session.read_for(0.05)
+	return int(started.read_text())
 
 
 def printed(session, keys, wait=0.6):
@@ -335,18 +345,20 @@ def test_bash_ctrl_c_while_the_picker_starts_keeps_the_line(home):
 	# even when Ctrl-C would not stop the engine: it is a key while Ctrl-R works (no signal, which bash 4.3 to 5.0 cannot take in
 	# a binding), the picker's first, so the menu opens and closes, and the line stays
 	env, home = home
-	delay = 1.5
-	session = bash_session(home, env, glue_file(home, 'bash', command=slow_engine(home, delay, deaf=True)))
+	session = bash_session(home, env, glue_file(home, 'bash', command=slow_engine(home, None, deaf=True)))
 	try:
 		session.send('mssh gpu[01-16] ')
 		time.sleep(0.3)
 		session.send('\x12')
-		time.sleep(0.3)
+		engine_waits(session, home)
 		session.send('\x03')
+		(home / 'go').write_text('')
 		assert 'type to filter' in session.read_until(b'type to filter')
-		rows = settled(session)
-		assert [row for row in rows if row] == ['@@READY@@ mssh gpu[01-16]'], rows
-		assert termios.tcgetattr(session.fd)[3] & termios.ISIG
+		# (both waited for: how long the menu takes to close is the machine's, and the glue gives Ctrl-C back its meaning, ISIG, only once
+		# the line is drawn again)
+		rows = screen_when(session, lambda rows: rows == ['@@READY@@ mssh gpu[01-16]'])
+		assert rows == ['@@READY@@ mssh gpu[01-16]'], rows
+		assert wait_until(lambda: termios.tcgetattr(session.fd)[3] & termios.ISIG)
 		assert printed(session, 'x') == 'mssh gpu[01-16] x'
 	finally:
 		session.close()
@@ -933,21 +945,21 @@ def test_bash_ctrl_c_during_tabs_query_never_runs_the_line_without_its_first_let
 	# There the Ctrl-C is now no signal until mssh's query is answered: the line stays as shown, and Enter runs it. On 4.2 and 5.3
 	# it drops the line, as bash does
 	env, home = home
-	version = bash_version(env)
-	session = bash_session(home, dict(env, MSSH_COMPLETE_TIMEOUT='5'), glue_file(home, 'bash', command=slow_engine(home, 1, only='query')),
-		extra=FAKE_MSSH + '\n' + FAKE_SSH)
+	stays = 43 <= bash_version(env) < 53
+	session = bash_session(home, env, glue_file(home, 'bash', command=slow_engine(home, None, only='query')), extra=FAKE_MSSH + '\n' + FAKE_SSH)
 	try:
 		session.send('mssh h rm x\t')
-		time.sleep(0.3)
+		engine_waits(session, home)
 		start = len(session.output)
 		session.send('\x03')
-		# the query answers a second after TAB
-		time.sleep(3.0)
+		# the query answers now
+		(home / 'go').write_text('')
+		session.settle_down('the Ctrl-C')
 		session.send('\r')
-		session.read_until(b']@@', 3)
+		session.read_until(b']@@', WAIT if stays else 3)
 		session.read_for(0.5)
 		ran = re.findall(r'@@RAN\[(.*?)\]@@', session.output[start:].decode('utf-8', 'replace'))
-		assert ran == (['h rm x'] if 43 <= version < 53 else []), ran
+		assert ran == (['h rm x'] if stays else []), ran
 	finally:
 		session.close()
 
@@ -979,9 +991,10 @@ def logged_out(session, timeout=WAIT):
 def test_bash_tmout_logs_out_after_ctrl_r(home, how):
 	# a read in the shell (the glue's wait for the picker's "ready") cancelled the alarm of the line's TMOUT before bash 5.2: walking
 	# away stayed logged in. With the menu left open, the picker gives the terminal back after TMOUT seconds without a key
-	# (MSSH_COMPLETE_IDLE), as bash before 5.1 logs out only once the binding is done
+	# (MSSH_COMPLETE_IDLE), as bash before 5.1 logs out only once the binding is done. (10 s, as the menu has to be there first: its
+	# start took 4.7 s on a loaded machine)
 	env, home = home
-	session = bash_session(home, env, glue_file(home, 'bash'), extra='TMOUT=3')
+	session = bash_session(home, env, glue_file(home, 'bash'), extra='TMOUT=10')
 	try:
 		session.send('mssh gpu[01-16] ')
 		time.sleep(0.2)
@@ -996,8 +1009,9 @@ def test_bash_tmout_logs_out_after_ctrl_r(home, how):
 
 @pytest.mark.parametrize('how', ['left open', 'after esc', 'after its tab'])
 def test_editor_tmout_logs_out(home, how):
+	# (10 s: as above)
 	env, home = home
-	session = editor_session(env, home, TMOUT='3')
+	session = editor_session(env, home, TMOUT='10')
 	try:
 		session.send('mssh ')
 		assert editor_has_the_terminal(env, session)
@@ -1012,7 +1026,8 @@ def test_editor_tmout_logs_out(home, how):
 def test_bash_tmout_with_the_menu_open_in_a_second_shell_leaves_the_first_one_working(home):
 	# as under sudo -i: the shell TMOUT logs out is not the terminal's first. A bash left waiting for the picker outlived it, and
 	# as it ended gave the terminal to the dead shell's process group, so the first shell read end-of-file and ended too; or the
-	# picker was left running until a key (bash 5.2 and 5.3)
+	# picker was left running until a key (bash 5.2 and 5.3). (10 s, as above: the picker has to be started before the shell logs out,
+	# or nothing records it)
 	env, home = home
 	command, pids = recording_engine_pids(home, 'pick')
 	inner = home / 'inner.bashrc'
@@ -1029,7 +1044,7 @@ def test_bash_tmout_with_the_menu_open_in_a_second_shell_leaves_the_first_one_wo
 		session.send('\x12')
 		assert logged_out(session)
 		session.read_until(b'@@OUTER@@')
-		# gone with no key typed: the picker of 6.48 waited for the next key (bash 5.2, 5.3), the idle limit ends it (3 s)
+		# gone with no key typed: the picker of 6.48 waited for the next key (bash 5.2, 5.3), the idle limit ends it (TMOUT, 10 s)
 		end = time.monotonic() + WAIT
 		while running(pids) and time.monotonic() < end:
 			session.read_for(0.2)
@@ -1043,7 +1058,7 @@ def test_bash_tmout_with_the_menu_open_in_a_second_shell_leaves_the_first_one_wo
 BASH_INNER_RC = r'''
 PS1='@@INNER@@ '
 [ -r {glue} ] && . {glue} 2>/dev/null
-TMOUT=3
+TMOUT=10
 '''
 
 
@@ -1065,17 +1080,17 @@ def test_editor_beside_an_engine_without_claim_is_a_space(home):
 def test_editor_ctrl_c_while_it_starts_drops_the_line_as_bash_does(home):
 	# as Ctrl-C in the editor: the line and ^C stay on screen, a fresh prompt below
 	env, home = home
-	delay = 1.5
-	session = editor_session(env, home, command=slow_engine(home, delay, deaf=True))
+	session = editor_session(env, home, command=slow_engine(home, None, deaf=True))
 	try:
-		started = time.monotonic()
 		session.send('mssh ')
-		time.sleep(0.3)
+		engine_waits(session, home)
 		session.send('\x03')
+		# the editor gets ready now, and the Ctrl-C is the first key it reads
+		(home / 'go').write_text('')
 		session.read_until(b'^C')
 		session.read_until(b'@@READY@@')
-		# the editor is ready by now: a stopped one that still drew would show on the screen
-		time.sleep(max(started + delay + 0.5 - time.monotonic(), 0))
+		# an editor that still drew would show on the screen: what comes is read (a sleep reads nothing)
+		session.read_for(1.0)
 		rows = [row for row in screen(session) if row]
 		assert rows == ['@@READY@@ mssh ^C', '@@READY@@'], rows
 		assert printed(session, 'echo x') == 'echo x'
@@ -1893,7 +1908,7 @@ def test_the_shell_still_draws_an_mssh_line_when_no_answer_comes_in_time(home, m
 	try:
 		session.send("mssh -q web9 'sys")
 		# (the warnings' queries, as slow, keep the shell busy: no wait for it to settle)
-		assert 'slurmd' in session.read_until(b'slurmd', 20)
+		assert 'slurmd' in session.read_until(b'slurmd')
 		assert printed(session, RIGHT) == "mssh -q web9 'systemctl status slurmd'"
 	finally:
 		session.close()
@@ -2874,12 +2889,9 @@ def test_ctrl_c_while_the_picker_starts_keeps_the_line(home, shell):
 		# (not asserted, as above: on fish 3.7.0 the shell does not read as idle within the wait)
 		session.wait_idle(10)
 		session.send('\x12')
-		# (the Ctrl-C comes once the engine is starting: before that it would only end the command writing the request)
-		end = time.monotonic() + WAIT
-		while not (home / 'started').exists() and time.monotonic() < end:
-			session.read_for(0.05)
-		assert (home / 'started').exists()
-		session.read_for(0.3)
+		# (the Ctrl-C comes once the engine is starting, as before that it would only end the command writing the request, and once the
+		# script that starts it has set its trap, as before that it would end the script and leave the engine to draw)
+		until_ctrl_c_is_trapped(engine_waits(session, home))
 		session.send('\x03')
 		assert printed(session, '', wait=0.3) == 'mssh gpu[01-16] '
 		(home / 'go').write_text('')
@@ -3111,7 +3123,7 @@ def screen_when(session, check, timeout=WAIT):
 		session.read_for(0.1)
 
 
-def quiet(session, gap=0.3, timeout=5.0):
+def quiet(session, gap=0.3, timeout=WAIT):
 	"""Read until the shell has printed nothing for gap seconds."""
 	end = time.monotonic() + timeout
 	while time.monotonic() < end:
