@@ -9632,13 +9632,16 @@ _mssh_complete_compadd() {
 		(( _mssh_complete_hidden_at )) && _mssh_complete_value=${_mssh_complete_opts[_mssh_complete_hidden_at]//[\\\'\"]/}
 		if [[ $_mssh_complete_value == "$_mssh_complete_under"* ]]; then
 			_mssh_complete_under=
-		elif [[ $_mssh_complete_under == "$_mssh_complete_value"* ]]; then
+		else
+			# (file names, of which zsh gives only those that fit the word typed: this rule alone refuses them. Where sudo or xargs runs mssh,
+			# their own completion, in _arguments, tells zsh that nothing matched, and zsh went on to the completers behind, where one that
+			# corrects, or _files, changed the directory typed. _comp_mesg ends them, as where zsh shows a message in place of names)
+			(( _mssh_complete_file && $#_mssh_complete_in && ${funcstack[(I)_arguments]} > ${funcstack[(I)_mssh]} )) && _comp_mesg=1
+			[[ $_mssh_complete_under == "$_mssh_complete_value"* ]] || return 1
 			_mssh_complete_under=${_mssh_complete_under#"$_mssh_complete_value"}
 			# (none of them does, the user names of chown sub/zz: left out here, not one by one in the loop below, which took zsh 5.0.2 1.0 s
 			# for 40,000 names. A call with no names has a message to show)
 			[[ $#_mssh_complete_in -eq 0 || -n ${(M)${(@)_mssh_complete_in//[\\\'\"]/}:#"$_mssh_complete_under"*} ]] || return 1
-		else
-			return 1
 		fi
 	fi
 	# (a value after a quote at an = that the command's completion split into words of its own (compset -q, as _gcc does for make

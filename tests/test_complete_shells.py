@@ -3372,7 +3372,7 @@ def test_zsh_a_message_a_completion_shows_in_place_of_names_is_shown_behind_a_di
 
 
 @pytest.mark.parametrize('command', [pytest.param('mount', marks=LINUX_FILES), 'zzc'])
-@pytest.mark.parametrize('typed', ['mssh h "{} sub/zz', "mssh h '{} sub/zz", '$(mssh h "{} sub/zz'])
+@pytest.mark.parametrize('typed', ['mssh h "{} sub/zz', "mssh h '{} sub/zz", '$(mssh h "{} sub/zz', 'sudo mssh h "{} sub/zz'])
 def test_zsh_a_quoted_path_behind_host_names_that_do_not_match_it_stays_beside_a_history_name(tmp_path, typed, command):
 	# mount's completion gives host names first, with a matcher of their own, which match no path (zzc's here does the same): zsh kept the
 	# matcher all the same, and before 5.3 cut the line at its anchors, to mssh h "mount sub, where a history name stood beside a file here
@@ -3482,7 +3482,7 @@ def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed
 	assert offered in found, found
 
 
-# --- a copy's path on the remote host (6.80)
+# --- a copy's path on the remote host, and a completer that corrects behind sudo (6.80)
 
 # each way of giving a copy, the word at the cursor its path on the remote host, or this machine's
 REMOTE_PATHS = ['mssh -f a.conf h {}', 'mssh --file=a.conf h {}', 'mssh -qf a.conf h {}', 'mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}',
@@ -3577,6 +3577,36 @@ def test_tab_without_an_answer_writes_no_other_directory_over_the_file_a_gather_
 def test_zsh_a_copy_s_path_on_the_remote_host_keeps_its_directories_as_a_remote_command_s_does(tmp_path, typed, given, expected):
 	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', **given)
 	assert line == (expected or typed), line
+
+
+DEBIAN_COMPLETERS = "zstyle ':completion:*' completer _expand _complete _correct _approximate"
+
+
+@pytest.mark.parametrize('before, completers', [('sudo ', DEBIAN_COMPLETERS), ('xargs ', DEBIAN_COMPLETERS), ('env ', DEBIAN_COMPLETERS), ('command ', DEBIAN_COMPLETERS), ('exec ', DEBIAN_COMPLETERS),
+	# (zsh's own file names as a completer behind, as the grml setup has them)
+	('sudo ', "zstyle ':completion:*' completer _complete _match _ignored _prefix _files")], ids=['sudo', 'xargs', 'env', 'command', 'exec', 'files'])
+def test_zsh_the_completers_behind_a_command_that_runs_mssh_write_no_other_directory(tmp_path, before, completers):
+	# the completion of sudo says that nothing matched where mssh refused the names, and zsh went on to the completers behind, which
+	# changed the directory: sudo mssh h rm sub/zz gave rm subx/zzother (6.79)
+	session = copy_session(tmp_path, 'zsh', extra=completers)
+	try:
+		for typed in ('mssh h rm sub/zzo', 'mssh h "rm sub/zzo', 'mssh h sort --output=sub/zzo', 'mssh h sort --output=~/hh/zz', 'mssh -f a.conf h sub/zzo', 'mssh -G -f sub/zzo'):
+			assert session.line_after(before + typed, settle=True) == before + typed
+	finally:
+		session.close()
+
+
+def test_zsh_a_completer_that_corrects_behind_sudo_still_corrects_where_no_name_was_refused(tmp_path):
+	session = copy_session(tmp_path, 'zsh', extra=DEBIAN_COMPLETERS)
+	try:
+		# (each line after one whose names were refused: that holds for one TAB)
+		for typed, expected in (('sudo mssh h rm sub/zzlcoal', 'sudo mssh h rm sub/zzlocal '), ('sudo mssh h chown root sub/zzlcoal', 'sudo mssh h chown root sub/zzlocal '),
+				('sudo mssh h chown sub/zzlcoal', 'sudo mssh h chown sub/zzlocal '), ('sudo mssh -f sub/zzlcoal', 'sudo mssh -f sub/zzlocal '),
+				('sudo mssh h sort --output=sub/zzlcoal', 'sudo mssh h sort --output=sub/zzlocal '), ('sudo rm sub/zzo', 'sudo rm subx/zzother ')):
+			assert session.line_after('sudo mssh h rm sub/zzo', settle=True) == 'sudo mssh h rm sub/zzo'
+			assert session.line_after(typed, settle=True) == expected
+	finally:
+		session.close()
 
 
 @pytest.mark.parametrize('form', ['mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}', 'mssh -G -fs -- h {}'])

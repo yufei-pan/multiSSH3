@@ -2255,15 +2255,16 @@ Ctrl-R or during TAB's query losing the line's first letter).
 ### zsh: behind sudo or xargs, a correcting completer can write another directory over the one typed
 - Kind: deferred
 - What the operator sees: with a completer list that corrects after `_complete` (`_complete _approximate`, or Debian's suggested
-  `_expand _complete _correct _approximate`) and `subx/zzother` on this machine, `sudo mssh h rm sub/zz<TAB>` becomes
-  `sudo mssh h rm subx/zzother`, as in 6.78; without `sudo` the line stays as typed from 6.79. The same behind `xargs`, and, by zsh
-  version, `command`, `exec`, `timeout` or `env`. zsh's default list has no completer that corrects. Look at the line before you press Enter.
-- Why: the completion of `sudo` tells zsh that nothing matched where mssh refused the names, and zsh goes on to the completer that
-  corrects, which is left to itself (mssh's rule there lost names and cut the line back).
-- Plan (6.80): in a correcting pass behind `_complete`, mssh adds none of the names its rule refused. Tried whole, it also ends the
-  correction of a mistyped file name behind `sudo mssh`, so it has to tell the two apart.
-- Revisit when: 6.80.
-- Noted: 2026-12-22, a deferral, not asked.
+  `_expand _complete _correct _approximate`), a mistyped name or directory behind `sudo mssh` is corrected to the nearest on this machine, the
+  directory too: `sudo mssh h rm sub/zzothre<TAB>` becomes `sudo mssh h rm subx/zzother` where `sub/` has no such name, and `sbu/zzfile`
+  becomes `sub/zzfile`, as `sudo rm` does. The same behind `xargs`, and, by zsh version, `command`, `exec`, `timeout` or `env`; without them mssh's
+  words are not corrected. What you typed right stays from 6.80, as without `sudo`: `sudo mssh h rm sub/zz` (6.79 wrote `subx/zzother`). zsh's default
+  list has no completer that corrects.
+- Why: the completion of `sudo` tells zsh that nothing matched, and zsh goes on to the completer that corrects. mssh ends that where
+  this machine had names for the text typed, all in other directories. Where it had none, the text may be mistyped, and the correction works on the
+  whole path: held to the directories typed, it lost names, and zsh cut `--output=~/dir/na` to `--output=`.
+- Revisit when: an operator reports it.
+- Noted: 2026-12-22, a deferral, not asked; narrowed 2026-12-23 (6.80).
 
 ### Another grey-text source put ahead of mssh's later can still draw a password
 - Kind: deferred
