@@ -1411,7 +1411,7 @@ In zsh and fish, run `mssh --completion install` again; for bash nothing changed
 - Fixed: in zsh, TAB twice no longer doubles the closing quote of a name from your history (`"cat 'sub/zzremote''`), which the remote shell did not run.
 - Fixed: in zsh, a `$'...'` command that holds a backslash no longer reaches a fault of zsh's own that writes past the end of its memory; on zsh 5.0.2 (CentOS 7) a long one could end the shell.
 - Fixed: in zsh, a name with a character such as `&` is completed whole inside backticks and a single quote; and on zsh 5.0.2 TAB no longer cuts `mssh h "mount sub/zz` to `mount sub`.
-- Known, as in 6.78: a copy's path on the remote host (`-f`, `--file`, `-G`) can still be written over by a similar one of this machine; planned for 6.80.
+- Known, as in 6.78: the path on the remote host in a copy (`-f`, `--file`, `-G`; in fish only `-G`) can still be written over by a similar directory of this machine, so look at the line before you press Enter; planned for 6.80 ([limitations](docs/limitations.md#zsh-and-fish-tab-can-write-another-directory-over-a-copys-path-on-the-remote-host)).
 
 ## Upgrading to 6.78 from 6.77
 

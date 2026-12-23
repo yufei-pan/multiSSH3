@@ -2232,6 +2232,18 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: an operator whose hosts share this machine's directories (a shared home) misses it.
 - Approved: chief's decision C1044, 2026-12-22 (not the user's words).
 
+### zsh and fish: TAB can write another directory over a copy's path on the remote host
+- Kind: deferred
+- What the operator sees: TAB in the path on the remote host of a copy (`-f`, `--file`; `-G`, `--gather_mode`) can still write a similar
+  directory of this machine over the one typed: with `crn.daily/` here, `mssh -f a.conf h crn.d/<TAB>` gives `crn.daily/`, and Enter
+  then copies into that directory of the remote host. In zsh for both, in fish for `-G` and `--gather_mode` only. 6.78 the same.
+  Look at the line before you press Enter.
+- Why: these words are not a remote command's, so 6.79's rule (the entry above) does not reach them: the engine does not yet tell the
+  glue that such a word is a path on the remote host. With `-G` the last path is this machine's.
+- Plan (6.80): the engine says so, and the same rule holds for them.
+- Revisit when: 6.80.
+- Noted: 2026-12-22, found by 6.79's review; a deferral, not asked.
+
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
 - What the operator sees: nothing from mssh; the test matrix's centos7 image (bash 4.2) runs a ble.sh whose `conditional-sync` sends its own
