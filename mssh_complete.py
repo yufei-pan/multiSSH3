@@ -7305,13 +7305,11 @@ _mssh_complete_tab() {
 		_mssh_complete_before=${comp_line:0:comp_point}
 		_mssh_complete_after=${comp_line:comp_point}
 		_mssh_complete_subword=${COMPS:${#progcomp_prefix}}
-		# the name to complete files for, in the form ble.sh takes back as a value. A word starting with ~ stays as typed,
-		# its backslashes off: ble.sh inserts a value's leading ~ bare, and the engine's candidates are for the ~. Any other
-		# word, and one with a $ behind its ~, is ble.sh's own value of it, COMPV (quotes off, a $HOME expanded here); the
-		# typed $HOME/x would come back as a value, which ble.sh quotes as \$HOME/x. Else $2
-		if [[ $_mssh_complete_subword == '~'* && $_mssh_complete_subword != *\$* ]]; then
-			_mssh_complete_unescape "$_mssh_complete_subword"
-			_mssh_complete_plain=$_mssh_complete_value
+		# the name to complete files for: ble.sh's own value of the word, COMPV (quotes off, a ~ and a $HOME expanded here), which
+		# it takes the names for and puts back as typed; the typed $HOME/x would come back as a value, which ble.sh quotes as
+		# \$HOME/x. Else $2. A ~mail is a user being typed, whose value (/var/mail) starts other names: as typed
+		if [[ $_mssh_complete_subword == '~'* && $_mssh_complete_subword != */* ]]; then
+			_mssh_complete_plain=$_mssh_complete_subword
 		elif [[ -n ${COMPV+set} && $COMPV == "${progcomp_prefix-}"* && ( -n ${COMPV:${#progcomp_prefix}} || -z $_mssh_complete_subword ) ]]; then
 			# (not an empty value of a typed word: ble.sh evaluates zz!x and zz`x to nothing, and compgen -f on nothing
 			# offers every file, one of which a second TAB puts in place of the word)
@@ -7390,18 +7388,14 @@ _mssh_complete_tab() {
 						# a copy's path on the remote host, with a directory in it: ble.sh's own file names stay out, which take each directory
 						# typed for the start of one here (sub/zz for subx/zzother), and compgen's, which do not, go in where mssh has no
 						# name of its own (files 2, below): in ble.sh's second try, which matches in any order, every name in the directory
-						# typed, and ble.sh takes the ones that fit. These names stand alone, so they are for ble.sh's value of the word, one
-						# that starts with ~ too: it matches them with that, marks a directory and writes the word back as typed. A word with
-						# no / names no directory, and is ble.sh's (~roo)
+						# typed, and ble.sh takes the ones that fit. A word with no / names no directory, and is ble.sh's (~roo)
 						remote)
 							if (( _mssh_complete_ble )) && [[ $_mssh_complete_subword == */* ]]; then
 								[[ $_mssh_complete_files == 1 && $_mssh_complete_before == *"${COMPS-}" ]] || _mssh_complete_files=2
 								compopt +o default 2>/dev/null || :
 								compopt -o ble/no-default 2>/dev/null || :
-								if (( _mssh_complete_files == 2 && _mssh_complete_typed_line && ! _mssh_complete_asked_again )) && [[ ${COMPV-} == "${progcomp_prefix-}"*/* ]]; then
-									_mssh_complete_plain=${COMPV:${#progcomp_prefix}}
-									[[ $_mssh_complete_before == *"$COMPS" ]] || _mssh_complete_plain=${_mssh_complete_plain%"${_mssh_complete_plain##*/}"}
-								fi
+								(( _mssh_complete_typed_line && ! _mssh_complete_asked_again )) && [[ $_mssh_complete_before != *"$COMPS" ]] &&
+									_mssh_complete_plain=${_mssh_complete_plain%"${_mssh_complete_plain##*/}"}
 							fi
 							;;
 					esac
@@ -7530,12 +7524,21 @@ _mssh_complete_tab() {
 			compopt -o filenames 2>/dev/null || :
 			if (( _mssh_complete_typed_line )); then
 				# ble.sh's value of the word is a plain text, but compgen expands a $, a ` or a ~ in front of the last /, and can run a command standing
-				# there ('${x:-$(...)}/): it gets only what is behind the /, inside that directory
-				_mssh_complete_one=${_mssh_complete_plain%"${_mssh_complete_plain##*/}"}
+				# there ('${x:-$(...)}/): it gets only what is behind the /, inside that directory (-P: as mssh opens a .. behind a link).
+				# mssh's own words for a ~/ go as its value too. ble.sh gives a directory its /, but behind an = or a ~ that is no home to it
+				# (it looks for the whole word): there the directories come first, with a / of the glue's
+				_mssh_complete_value=${_mssh_complete_plain##*/}
+				_mssh_complete_one=${_mssh_complete_plain%"$_mssh_complete_value"}
 				_mssh_complete_item=./$_mssh_complete_one
 				[[ $_mssh_complete_one == /* ]] && _mssh_complete_item=$_mssh_complete_one
 				[[ $_mssh_complete_one == '~/'* ]] && _mssh_complete_item=${HOME-}/${_mssh_complete_one:2}
-				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(builtin cd "$_mssh_complete_item" 2>/dev/null && compgen -P "$_mssh_complete_one" -f -- "${_mssh_complete_plain##*/}" 2>/dev/null || :)
+				[[ $_mssh_complete_subword == '~/'* && $_mssh_complete_one == /* ]] &&
+					_mssh_complete_reply=(${_mssh_complete_reply[@]+"${_mssh_complete_reply[@]/#\~/${HOME-}}"})
+				[[ -n ${progcomp_prefix-} || $_mssh_complete_one == '~/'* ]] && _mssh_complete_trim=/ _mssh_complete_marked=1
+				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(builtin cd -P "$_mssh_complete_item" 2>/dev/null && {
+					(( _mssh_complete_marked )) && compgen -P "$_mssh_complete_one" -S / -d -- "$_mssh_complete_value"
+					compgen -P "$_mssh_complete_one" -f -- "$_mssh_complete_value"
+				} 2>/dev/null || :)
 			else
 				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(compgen -f -- "$_mssh_complete_plain" 2>/dev/null || :)
 			fi

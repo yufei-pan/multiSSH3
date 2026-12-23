@@ -3564,9 +3564,7 @@ def test_tab_writes_no_other_directory_over_a_copy_s_path_on_the_remote_host(tmp
 				assert session.line_after(form.format(word), settle=True) == form.format(word)
 			# (the names in the directory typed go in as before, and so does the name of a directory not typed whole)
 			for word, name in (('sub/zzl', 'sub/zzlocal '), ('my\\ d/zz', 'my\\ d/zzblank '), ('cr', 'crn.daily/')):
-				# (ble.sh ends a directory behind an = with a space, as in 6.79)
-				if shell != 'ble' or not (word == 'cr' and form.endswith('={}')):
-					assert session.line_after(form.format(word), settle=True) == form.format(name)
+				assert session.line_after(form.format(word), settle=True) == form.format(name)
 	finally:
 		session.close()
 
@@ -5503,9 +5501,9 @@ def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, wo
 
 
 @pytest.mark.parametrize('typed, candidates, directives, expected, evaluated', [
-	# ble.sh hands the function the word evaluated (/w/x), mssh's candidates are for the word as typed (~/x): the local
-	# files come for the word as typed too, or ~/xfile and $WORK/xfile are both listed
-	('~/x', ['~/xfile'], 'files', '[~/xfile]', None),
+	# ble.sh matches the names with its value of the word (/w/x) and puts them back as typed; mssh's candidates are for the word as typed (~/x):
+	# they go as the value too, or ~/xfile and $WORK/xfile are both listed
+	('~/x', ['~/xfile'], 'files', '[$WORK/xfile]', None),
 	# a word with a backslash or an open quote: the files of the name it stands for
 	('my\\ f', [], 'files', '[my file]', 'my f'),
 	('"my f', [], 'files', '[my file]', 'my f'),
@@ -5513,11 +5511,11 @@ def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, wo
 	('$HOME/x', [], 'files', '[$WORK/xfile]', '$WORK/x'),
 	('${HOME}/x', [], 'files', '[$WORK/xfile]', '$WORK/x'),
 	('"$HOME/x', [], 'files', '[$WORK/xfile]', '$WORK/x'),
-	('~/my\\ f', [], 'files', '[~/my file]', '$WORK/my f'),
-	# ignoring case: the candidate in the case typed goes in alone (the word compared is the one typed, not the evaluated)
-	('~/xf', ['~/XFILE', '~/xfile'], 'files icase', '[~/xfile]', None),
+	('~/my\\ f', [], 'files', '[$WORK/my file]', '$WORK/my f'),
+	# ignoring case: the candidate in the case typed goes in alone
+	('~/xf', ['~/XFILE', '~/xfile'], 'files icase', '[$WORK/xfile]', None),
 ])
-def test_blesh_path_value_files_are_for_the_word_as_typed(tmp_path, typed, candidates, directives, expected, evaluated):
+def test_blesh_path_value_files_are_for_ble_sh_s_value_of_the_word(tmp_path, typed, candidates, directives, expected, evaluated):
 	assert ble_path_reply(tmp_path, typed, candidates, directives, word=evaluated) == expected
 
 
