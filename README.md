@@ -1404,14 +1404,14 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.79 from 6.78
 
-In zsh and fish, run `mssh --completion install` again; for bash nothing changed that you would notice. mssh itself runs as in 6.78; what changed is the autocomplete (mssh_complete 0.44):
+In zsh and fish, run `mssh --completion install` again and open a new shell; for bash nothing changed that you would notice. mssh itself runs as in 6.78; what changed is the autocomplete (mssh_complete 0.44):
 
 - Changed: in zsh and fish, TAB no longer writes another directory over the one you typed for a remote command. That directory is the remote host's, and the shell took it for the start of a name on this machine: with a `subx/zzother` here, `mssh h rm sub/zz` became `mssh h rm subx/zzother`, and zsh made `/etc/cron.d/` into `/etc/cron.daily/`. The other side of it: a path typed in short (`~/D/pr` for `~/Documents/project` in zsh, `s/zz` for `sub/zzfile` in both) is no longer written out for a remote command; TAB at each directory still does it. mssh's own file options complete as before ([limitations](docs/limitations.md#zsh-and-fish-for-a-remote-command-a-path-typed-in-short-is-not-written-out)).
-- Changed: in zsh, where your history knows a command with the path you typed, the first TAB writes it, or lists it with others, where 6.78 wrote this machine's similar directory. In a quoted command the whole command goes in, another program's password on it included (`mount ... -o password=...`), as it already did where this machine has no such directory.
+- Changed: in zsh, where your history knows a command with the path you typed, the first TAB writes it, or lists it with others, where 6.78 wrote or listed this machine's similar directories. In a quoted command the whole command goes in, elsewhere the whole word, another program's password in it included (`mount ... -o password=...`, `smbclient -U corp/bob%...`), as it already did where this machine has no such directory.
 - Fixed: in zsh, TAB twice no longer doubles the closing quote of a name from your history (`"cat 'sub/zzremote''`), which the remote shell did not run.
-- Fixed: in zsh, a `$'...'` command that holds a backslash no longer reaches a fault of zsh's own that writes past the end of its memory; on zsh 5.0.2 (CentOS 7) a long one could end the shell.
+- Fixed: in zsh, TAB in a `$'...'` command that holds a backslash no longer reaches a fault of zsh's own, which could garble the line or end the shell (seen on zsh 5.0.2, 5.8 and 5.9). As before, such a command gets none of the command's own names.
 - Fixed: in zsh, a name with a character such as `&` is completed whole inside backticks and a single quote; and on zsh 5.0.2 TAB no longer cuts `mssh h "mount sub/zz` to `mount sub`.
-- Known, as in 6.78: the path on the remote host in a copy (`-f`, `--file`, `-G`; in fish only `-G`) can still be written over by a similar directory of this machine, so look at the line before you press Enter; planned for 6.80 ([limitations](docs/limitations.md#zsh-and-fish-tab-can-write-another-directory-over-a-copys-path-on-the-remote-host)).
+- Known, as in 6.78: in zsh (`-f`, `--file`, `-G`) and fish (`-G`), the path on the remote host in a copy can still be written over by a similar directory of this machine, so look at the line before you press Enter; planned for 6.80 ([limitations](docs/limitations.md#zsh-and-fish-tab-can-write-another-directory-over-a-copys-path-on-the-remote-host)).
 
 ## Upgrading to 6.78 from 6.77
 

@@ -64,7 +64,7 @@ jobs:
       # a test the zsh list helper ran again (a RERUN line of the pytest output, whatever the exit). Exit 1 (a failure on the rerun
       # too, or a run that died) stays red.
       - run: |
-          # (tee, so a job killed at its timeout has shown what ran; the script's own status is the first of the pipeline's)
+          # (tee, for rerun-warnings.sh to read; the script's own status is the first of the pipeline's)
           tests/shells/run_matrix.sh centos7 2>&1 | tee "$RUNNER_TEMP/matrix.log"
           code=${PIPESTATUS[0]}
           sh .github/rerun-warnings.sh "$RUNNER_TEMP/matrix.log"
