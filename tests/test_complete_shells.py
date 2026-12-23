@@ -3587,6 +3587,37 @@ def test_zsh_a_copy_s_path_on_the_remote_host_keeps_its_directories_as_a_remote_
 	assert line == (expected or typed), line
 
 
+DOLLAR = dict(files=['zza$b/zzdol', 'zza$bx/zzother'])
+
+
+@pytest.mark.parametrize('typed, given, expected', [
+	# (a destination used before stands alone, as where ble.sh gave the names: this machine's beside it stopped TAB at their common start)
+	('mssh -f a.conf h sub/zz', dict(files=['sub/zzlocal'], history=['1790000000\t/x/multiSSH3.py\t-f a.conf\th\t"sub/zzremote"']),
+		'mssh -f a.conf h sub/zzremote '),
+	# (where mssh has none of its own, this machine's go in)
+	('mssh -f a.conf h sub/zzl', dict(files=['sub/zzlocal'], history=['1790000000\t/x/multiSSH3.py\t-f a.conf\th\t"/r/x"']), 'mssh -f a.conf h sub/zzlocal '),
+	# (a word with no / names no directory, and is ble.sh's: a user's)
+	('mssh -f a.conf h ~roo', {}, 'mssh -f a.conf h ~root/'),
+	# (a $ of a name, typed in single quotes or behind a backslash, is no $ this shell expands)
+	("mssh -f a.conf h 'zza$b/zz", DOLLAR, "mssh -f a.conf h 'zza$b/zzdol' "),
+	('mssh -f a.conf h "zza\\$b/zz', DOLLAR, 'mssh -f a.conf h "zza\\$b/zzdol" '),
+	("mssh -G h 'zza$b/zz", DOLLAR, "mssh -G h 'zza$b/zzdol' "),
+	("mssh -f a.conf h 'zza$b/zzo", DOLLAR, None),
+])
+def test_blesh_a_copy_s_path_on_the_remote_host_gets_the_names_in_its_directory(tmp_path, typed, given, expected):
+	line, _ = review_line(tmp_path, 'ble', typed, pre='mssh() { :; }', read_remote=False, **given)
+	assert line == (expected or typed), line
+
+
+@pytest.mark.parametrize('typed', ["mssh -f a.conf h '${x:-$(touch ran)}/a", "mssh -f a.conf h '${x:-`touch ran`}/a", "mssh -f a.conf h '${x:-<(touch ran)}/a",
+	"mssh -f a.conf h '$[x[$(touch ran)]]/a"], ids=['dollar', 'backtick', 'process', 'arithmetic'])
+def test_blesh_tab_on_a_copy_s_path_on_the_remote_host_runs_no_command_standing_in_it(tmp_path, typed):
+	# compgen, which gives the names there, runs a command it finds in an expansion of a quoted word too, where ble.sh's own names, as 6.79
+	# gave them, ran none
+	line, _ = review_line(tmp_path, 'ble', typed, pre='mssh() { :; }', read_remote=False)
+	assert (line, (tmp_path / 'work' / 'ran').exists()) == (typed, False)
+
+
 DEBIAN_COMPLETERS = "zstyle ':completion:*' completer _expand _complete _correct _approximate"
 
 
