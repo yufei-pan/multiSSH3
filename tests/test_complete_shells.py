@@ -3350,6 +3350,25 @@ def test_zsh_a_directory_that_is_here_as_typed_goes_on_completing(tmp_path, type
 	assert line == expected, line
 
 
+@pytest.mark.parametrize('typed, given, expected', [
+	# (the two that a completer with no _complete before it lost: no name went in, and the second line was cut back to --output=)
+	('mssh h "cat sub/zzl', HERE, 'mssh h "cat sub/zzlocal'),
+	('mssh h sort --output=~/hh/zzl', dict(home_files=['hh/zzlocal']), 'mssh h sort --output=~/hh/zzlocal '),
+	# (a directory holding a character a shell reads: such a call's names go in as they are, zzd&x/ unquoted, so none does)
+	('mssh h "cat zzd\\\\&x/zzl', dict(files=['zzd&x/zzlocal']), None),
+] + [
+	# (a neighbour's name is none under the directory typed, however the command is quoted)
+	(typed, dict(files=['subx/zzother']), None) for typed in ('mssh h cat sub/zz', 'mssh h "cat sub/zz', "mssh h 'cat sub/zz",
+		'mssh h cat "sub/zz', "mssh h cat 'sub/zz", "mssh h $'cat sub/zz", 'mssh h sort --output=sub/zz', 'mssh h "sort --output=sub/zz',
+		'mssh h "echo $USER; cat sub/zz', '$(mssh h "cat sub/zz', '`mssh h "cat sub/zz')
+])
+def test_zsh_a_completer_that_corrects_offers_the_names_under_the_directory_typed(tmp_path, typed, given, expected):
+	# _approximate and _correct add a path's names with -U and put the text typed before them into -p, "cat sub/: it was no start of the
+	# directory typed, sub/, and every name was refused
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', extra="zstyle ':completion:*' completer _approximate", **given)
+	assert line == (expected or typed), line
+
+
 def test_zsh_a_message_a_completion_shows_in_place_of_names_is_shown_behind_a_directory_too(tmp_path):
 	# (a call with no name, compadd -x, offers none in another directory)
 	extra = "_zzc() { _message -e zz 'a message zz' }; compdef _zzc zzc; zstyle ':completion:*' format '[%d]'"
