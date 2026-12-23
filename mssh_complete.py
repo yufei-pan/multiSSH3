@@ -8768,8 +8768,10 @@ _mssh() {
 	if [[ $_mssh_complete_resp != MSSHC1$'\n'*$'\n'E$'\n'$'\0' ]]; then
 		_mssh_complete_resp=
 		_mssh_complete_local_word || _mssh_complete_nodefault=1
-		# (-f's value is a path on the remote host with -G)
-		(( ${words[(I)(-G|-gm|--gather_mode)]} )) && _mssh_complete_theirs=1
+		# (-f's value, -fs's too, is a path on the remote host with -G: the word behind the option or behind its =. Every other file option's
+		# is this machine's)
+		[[ $words[CURRENT-1] == (-f|-s|-fs|--file|--file_sync) || $words[CURRENT] == (-f|-s|-fs|--file|--file_sync)=* ]] &&
+			(( ${words[(I)(-G|-gm|--gather_mode)]} )) && _mssh_complete_theirs=1
 	fi
 	for _mssh_complete_line in "${(@f)${_mssh_complete_resp%$'\0'}}"; do
 		_mssh_complete_kind=${_mssh_complete_line[1]}
@@ -10962,9 +10964,12 @@ switch "$FISH_VERSION"
 			set -l remote 0
 			set -l lines (__mssh_complete_query nul=0 "$before" "$after" "$word")
 			or begin
-				# no answer (slow, failing or missing engine): file names where they are right, as in the bash glue (with -G, -f's value is
-				# the remote host's)
-				string match -qr -- '^(-G|-gm|--gather_mode)$' (commandline -opc); and set remote 1
+				# no answer (slow, failing or missing engine): file names where they are right, as in the bash glue (with -G, -f's value, -fs's
+				# too, is the remote host's: the word behind the option or behind its =. Every other file option's is this machine's)
+				set -l given (commandline -opc)
+				set -l option $given[-1]
+				string match -q -- '-*=*' "$word"; and set option (string replace -r '=.*' '' -- "$word")
+				string match -qr -- '^(-G|-gm|--gather_mode)$' $given; and contains -- "$option" -f -s -fs --file --file_sync; and set remote 1
 				__mssh_complete_local_word "$word"; and __mssh_complete_file_names "$word" $remote
 				return
 			end

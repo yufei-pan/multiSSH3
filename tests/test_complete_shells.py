@@ -3563,6 +3563,11 @@ def test_tab_without_an_answer_writes_no_other_directory_over_the_file_a_gather_
 		# (ble.sh writes out no short path without an answer, as in 6.79)
 		if shell == 'zsh':
 			assert session.line_after('mssh -f s/zzl', settle=True) == 'mssh -f sub/zzlocal '
+			for typed in ('mssh -G -fs sub/zzot', 'mssh -gm -s sub/zzot', 'mssh -G --file_sync=sub/zzot'):
+				assert session.line_after(typed, settle=True) == typed
+			# (-G holds the values of -f and -fs alone: the key's and the host file's are this machine's)
+			for form in ('mssh -G -k {}', 'mssh -G --host_file {}', 'mssh -G --config_file={}'):
+				assert session.line_after(form.format('s/zzl'), settle=True) == form.format('sub/zzlocal ')
 	finally:
 		session.close()
 
@@ -3675,8 +3680,15 @@ def test_fish_without_an_answer_offers_no_name_of_another_directory_for_the_file
 	(tmp_path / 'work' / 'subx').mkdir(parents=True)
 	(tmp_path / 'work' / 'subx' / 'zzother').write_text('')
 	glue = glue_file(home, 'fish', no_answer_engine(home, 'failing'))
-	offers = [[text for text, _ in fish_complete(env, glue, typed, cwd=tmp_path / 'work')] for typed in ('mssh -G -f sub/zz', 'mssh -G --file=sub/zz', 'mssh -G -f subx/zz')]
-	assert offers == [[], [], ['subx/zzother']]
+	def offers(typed):
+		return [text for text, _ in fish_complete(env, glue, typed, cwd=tmp_path / 'work')]
+
+	typed = ('mssh -G -f sub/zz', 'mssh -G --file=sub/zz', 'mssh -G -f subx/zz', 'mssh -G -fs sub/zz', 'mssh -gm --file_sync=sub/zz')
+	assert [offers(line) for line in typed] == [[], [], ['subx/zzother'], [], []]
+	if fish_version() >= (3, 7):
+		# (-G holds the values of -f and -fs alone: the key's and the host file's are this machine's, written out from a short path)
+		typed = ('mssh -G -k s/zz', 'mssh -G --host_file s/zz', 'mssh -G --config_file=s/zz')
+		assert [offers(line) for line in typed] == [['subx/zzother'], ['subx/zzother'], ['--config_file=subx/zzother']]
 
 
 def test_fish_tab_leaves_a_copy_s_path_on_the_remote_host_as_typed(setup, tmp_path):
