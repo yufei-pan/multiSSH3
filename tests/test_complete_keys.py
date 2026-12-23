@@ -1339,17 +1339,17 @@ echo "status=$?"
 	assert (done.stdout.decode(), done.stderr) == (result + '\n', b'')
 
 
-@pytest.mark.parametrize('advice', [True, False], ids=['ble/function#advice', 'none'])
-def test_blesh_glue_puts_its_advice_around_enter_where_ble_sh_has_advice(advice):
-	# with no ble/function#advice (ble.sh before 0.4.0-devel2), the glue sets up its source alone, as 6.76's did, and says nothing
-	script = glue_function('bash', '_mssh_complete_ble_source', '\t') + '\nfunction ble/complete/auto-complete/enter { :; }\n' + (
-		'function ble/function#advice { echo "advice=$*"; }\n' if advice else '') + '''
+def test_blesh_glue_puts_its_advice_around_enter():
+	# (every ble.sh with auto-complete/enter has ble/function#advice too: enter came in 0.4.0-devel3, the advice in devel2)
+	script = glue_function('bash', '_mssh_complete_ble_source', '\t') + '''
+function ble/complete/auto-complete/enter { :; }
+function ble/function#advice { echo "advice=$*"; }
 _ble_complete_auto_source=(history syntax)
 _mssh_complete_ble_source
 echo "sources=${_ble_complete_auto_source[*]}"
 '''
 	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-	expected = (['advice=around ble/complete/auto-complete/enter _mssh_complete_ble_enter'] if advice else []) + ['sources=mssh history syntax']
+	expected = ['advice=around ble/complete/auto-complete/enter _mssh_complete_ble_enter', 'sources=mssh history syntax']
 	assert done.stdout.decode().split('\n')[:-1] == expected and done.stderr == b'', (done.stdout, done.stderr)
 
 
@@ -1369,6 +1369,7 @@ def test_blesh_glue_puts_its_source_first_where_the_operator_s_list_does_not_nam
 	# (whatever IFS the shell has: the function that sets it up runs in the glue's guard, as here)
 	script = '\n'.join(glue_function('bash', name, indent) for name, indent in [('_mssh_complete_guard', ''), ('_mssh_complete_ble_source', '\t')]) + '''
 function ble/complete/auto-complete/enter { :; }
+function ble/function#advice { :; }
 _mssh_complete_default_ifs=$' \\t\\n' _mssh_complete_posix_off=
 set -u
 IFS=''' + shlex.quote(ifs) + '''

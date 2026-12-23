@@ -7970,8 +7970,7 @@ if [[ -n ${BLE_VERSION-} ]]; then
 				ble/function#advice/do
 			fi
 		}
-		# (with no ble/function#advice, ble.sh before 0.4.0-devel2, ble.sh draws such a line)
-		declare -F ble/function#advice >/dev/null 2>&1 && ble/function#advice around ble/complete/auto-complete/enter _mssh_complete_ble_enter
+		ble/function#advice around ble/complete/auto-complete/enter _mssh_complete_ble_enter
 		[[ " ${_ble_complete_auto_source[*]-} " == *' mssh '* ]] ||
 			_ble_complete_auto_source=(mssh ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"})
 	}
