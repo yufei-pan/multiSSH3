@@ -1412,6 +1412,7 @@ In zsh and fish, run `mssh --completion install` again and open a new shell; for
 - Fixed: in zsh, TAB in a `$'...'` command that holds a backslash no longer reaches a fault of zsh's own, which could garble the line or end the shell (seen on zsh 5.0.2, 5.8 and 5.9). As before, such a command gets none of the command's own names.
 - Fixed: in zsh, a name with a character such as `&` is completed whole inside backticks and a single quote; and on zsh 5.0.2 TAB no longer cuts `mssh h "mount sub/zz` to `mount sub`.
 - Known, as in 6.78: in zsh (`-f`, `--file`, `-G`) and fish (`-G`), the path on the remote host in a copy can still be written over by a similar directory of this machine, so look at the line before you press Enter; planned for 6.80 ([limitations](docs/limitations.md#zsh-and-fish-tab-can-write-another-directory-over-a-copys-path-on-the-remote-host)).
+- Known, as in 6.78: a grey-text source put ahead of mssh's after the shell has set up (atuin with ble.sh; a list of zsh-autosuggestions strategies set at the prompt) can still draw a password line on a typed mssh line ([limitations](docs/limitations.md#another-grey-text-source-put-ahead-of-msshs-later-can-still-draw-a-password)).
 
 ## Upgrading to 6.78 from 6.77
 
