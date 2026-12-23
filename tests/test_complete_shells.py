@@ -3631,6 +3631,8 @@ DOLLAR = dict(files=['zza$b/zzdol', 'zza$bx/zzother'])
 		'mssh -f a.conf h sub/zzremote '),
 	# (where mssh has none of its own, this machine's go in)
 	('mssh -f a.conf h sub/zzl', dict(files=['sub/zzlocal'], history=['1790000000\t/x/multiSSH3.py\t-f a.conf\th\t"/r/x"']), 'mssh -f a.conf h sub/zzlocal '),
+	# (a name matched in any order, in ble.sh's second try, which gets every name in the directory typed)
+	('mssh -f a.conf h sub/zlc', dict(files=['sub/zzlocal']), 'mssh -f a.conf h sub/zzlocal '),
 	# (a word with no / names no directory, and is ble.sh's: a user's)
 	('mssh -f a.conf h ~roo', {}, 'mssh -f a.conf h ~root/'),
 	# (a $ of a name, typed in single quotes or behind a backslash, is no $ this shell expands)

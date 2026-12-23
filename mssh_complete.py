@@ -7780,11 +7780,11 @@ _mssh_complete_tab() {
 						# typed for the start of one here (sub/zz for subx/zzother), and compgen's, which do not, go in where mssh has no
 						# name of its own (files 2, below): in ble.sh's second try, which matches in any order, every name in the directory
 						# typed, and ble.sh takes the ones that fit. A word with no / names no directory, and is ble.sh's (~roo). Nor any
-						# name for a word holding a $(, ${ or $[, or a backtick: compgen runs the commands it finds in such an expansion, of
-						# a word in quotes too (${x:-$(...)}), where ble.sh, asked for the names, ran none
+						# name for a word holding a $(, ${ or $[: compgen runs the commands it finds in such an expansion, of a word in
+						# quotes too (${x:-$(...)}, a backtick in it as well), where ble.sh, asked for the names, ran none
 						remote)
 							if (( _mssh_complete_ble )) && [[ $_mssh_complete_subword == */* ]]; then
-								(( _mssh_complete_files )) || [[ $_mssh_complete_plain == *\$[\(\{\[]* || $_mssh_complete_plain == *'`'* ]] || _mssh_complete_files=2
+								(( _mssh_complete_files )) || [[ $_mssh_complete_plain == *\$[\(\{\[]* ]] || _mssh_complete_files=2
 								compopt +o default 2>/dev/null || :
 								compopt -o ble/no-default 2>/dev/null || :
 								(( _mssh_complete_typed_line )) && [[ $_mssh_complete_before != *"$COMPS" ]] && _mssh_complete_plain=${_mssh_complete_plain%"${_mssh_complete_plain##*/}"}
