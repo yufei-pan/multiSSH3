@@ -155,3 +155,14 @@ Each full-gate row's record as it stood in docs/progress.md, moved here word for
 
 ### mssh 6.80: a test that failed before its release, and why
 - **`test_a_hang_up_or_a_term_leaves_no_folder`** (tests/test_complete_start.py) failed once each in the CentOS 7 and the EL9 image on 2026-12-23, in the last but one round of the whole suites (at 774e542: `[starting-hang-up]` and `[starting-term]`); the exit code was right and the picker was still there. Cause: in the test, not in mssh. A hang-up or a TERM reaches the script and the picker alike, and neither waits for the other; the test looked once, right after the script had ended, and on a loaded machine the picker had not been given its turn to end. Forced with a picker that takes a second to end: the test failed as it stood and passes now that it waits for the picker to go (c953bea); under load 33 of 600 runs had met it, each picker gone within 0.1 s. The whole suites on the release's code (8b11567; after it one sentence in README and in an entry): all six set-ups green at first runs, no RERUN or FAILED line: 3.14 10,460 passed, 3.11 10,448, CentOS 7 7,026, modern 7,464, EL9 7,433, 3.6 7,640; the Mac at 774e542: 9,334 on 3.11, 9,332 on 3.9.6.
+
+### mssh 6.80, the full gate (2026-12-23)
+- **Passed at first runs, no RERUN or FAILED line**, at the tag v6.80 (489cc37).
+  - The matrix part is main's CI run for the push (51452557834, green in all six jobs at the first attempt): 3.14 and 3.12 10,459 passed each, 3.11 and 3.9 10,447 each, 3.6 7,660, the centos7 job 7,026; the slowest job took 30 minutes.
+  - The EL7 VM on 3.11 (kernel 3.10.0-1160.119.1): 7,600 passed, six workers, 4:21 minutes. The Mac on 3.11: 9,335 passed, on 3.9.6: 9,333, ten workers, 9 and 10 minutes, no sleep of the machine inside the runs. The counts are lower than 6.79's by the tests that went with the code.
+  - The real CLI with 6.79 beside it on Python 3.6, 3.9, 3.12, the VM's 3.11 and the Mac's two: the same but for the version and one intended difference, a host given in a line with a redirection is not learned at TAB (README, "Upgrading to 6.80").
+  - Grey text in real shells (bash 4.2 and 5.2 with ble.sh, zsh 5.0.2 and 5.9 with zsh-autosuggestions): 60 typed texts on which a line with a word written like a password option starts, none drawn; the harmless line is drawn as in 6.79. Without mssh's glue the same shells draw them; 6.79 drew one of the lines in all four shells and two more on zsh 5.0.2.
+  - TAB on `mssh -f a.conf h crn.d/` leaves it as typed in zsh 5.0.2 and 5.9, fish 4.0.2 and ble.sh on bash 4.2 and 5.2, where 6.79 wrote `crn.daily/` in zsh and ble.sh.
+  - On plain bash 4.2 both versions behave the same at TAB and in Ctrl-R's lists, but for a line with `-p` and `$(( ))` that 6.80 does not learn from (the documented rule).
+  - 6.80 from PyPI over 6.79 works after `mssh --completion install` (Mac and VM).
+  - Left behind: nothing, no process, no folder in /tmp.
