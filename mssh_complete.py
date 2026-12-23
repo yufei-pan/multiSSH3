@@ -907,10 +907,14 @@ def _collect(words, roles, spec, skip=()):
 def line_features(words, spec):
 	'''
 	Features of a complete mssh command line (program name excluded), as the shell's history holds it: none where the hosts word is not
-	known (_hosts_word_known).
+	known (_hosts_word_known), where a quote is left open (the first line of an entry of several lines), or where a word holds options
+	quoted together (options_in_one_word, the value of -ea and -ia apart), before the hosts word or after it: mssh stops there, and a part
+	of such a word, or of the open text, may be a password (`web1 '-ia -P SECRET'`, `web1 'export PGPASSWORD=SECRET; psql -c "`).
 	'''
 	roles = assign_roles(words, spec)
-	if not _hosts_word_known(words, roles, spec):
+	if (words and words[-1].open_quote or not _hosts_word_known(words, roles, spec)
+			or any(options_in_one_word(token.text, None if role == ROLE_VALUE else spec) and (option is None or option.dest not in PASSED_ON_DESTS)
+				for token, (role, option) in zip(words, roles))):
 		return []
 	options, hosts, commands = _collect(words, roles, spec)
 	return make_features(options, hosts, _join_commands(commands))
@@ -3778,10 +3782,11 @@ def history_features(line, spec):
 	What TAB and mssh's grey text learn from one line of the shell's history: from each mssh of it, its own words (line_features), else the
 	line as a local command. A line that names mssh teaches nothing where it holds a word written like a password option (password_like)
 	or anything but plain text (_PLAIN_HISTORY): what the shell makes of the rest is not known from the line, and mssh's own history has
-	each run as mssh got it, with no password in it.
+	each run as mssh got it, with no password of mssh's own options in it.
 	'''
 	if _names_mssh(line):
-		if password_like(line) or not _plain_text(line, _PLAIN_HISTORY):
+		# (_SUBSTITUTED typed in a line is no substitution, and _typed_commands counts it as one of its own marks)
+		if password_like(line) or _SUBSTITUTED in line or not _plain_text(line, _PLAIN_HISTORY):
 			return []
 		runs = mssh_runs(line)
 		if runs:

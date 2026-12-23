@@ -415,8 +415,6 @@ LEARNED = [
 	("mssh -ea '-o A=b -o C=d' web1 uptime", ['c:uptime', 'h:web1', 'm:plain', 'o:--extraargs', 'p:uptime', 't:web1', 'v:extraargs=-o A=b -o C=d']),
 	("mssh -ea='-o A=b' web1 uptime", ['c:uptime', 'h:web1', 'm:plain', 'o:--extraargs', 'p:uptime', 't:web1', 'v:extraargs=-o A=b']),
 	("mssh -k '/my keys/id' web1 uptime", ['c:uptime', 'h:web1', 'm:plain', 'o:--identity_file', 'p:uptime', 't:web1', 'v:identity_file=/my keys/id']),
-	# (a quote left open, the first line of an entry of several: its text is the line's last word)
-	("mssh web1 'uptime", UPTIME),
 	("mssh 'web1 web2' uptime", ['c:uptime', 'h:web1 web2', 'm:plain', 'p:uptime', 't:web1', 't:web2']),
 	# a line mssh stops at behind its hosts word, a remote command's flag read as its own option: an everyday line all the same
 	('mssh web1 free -m', ['c:free', 'h:web1', 'm:plain', 'o:--max_connections', 'p:free', 't:web1']), ('mssh web1 ls -la', ['c:ls -la', 'h:web1', 'm:plain', 'p:ls', 's:ls -la', 't:web1']),
@@ -446,6 +444,12 @@ TEACHES_NOTHING = [
 	# (the word mssh stops at, or a value it may take)
 	"mssh '-u root' web1 uptime", "mssh '-quroot hunter2' web1 uptime", "mssh '-ia -P hunter2' web1 uptime", "mssh -u '-P hunter2' web1 uptime", "mssh -k ' -Phunter2' web1 uptime",
 	"mssh 'web1 -P hunter2' uptime", "mssh 'web1,-Phunter2' uptime", "mssh ' -v' web1 uptime",
+	# ... also after the hosts word, where mssh stops at such a word too
+	"mssh web1 '-ia -P hunter2' uptime", "mssh web1 -- ' -ia -P hunter2'",
+	# a quote left open: the first line of an entry of several lines, whose words may hold a password
+	"mssh web1 'uptime", 'mssh web1 \'export PGPASSWORD=hunter2; psql -c "',
+	# the engine's own placeholder for a substitution, typed in the line
+	"mssh web1 'echo \ue001; uptime'", "mssh web1 'a;\ue001'",
 ]
 
 
