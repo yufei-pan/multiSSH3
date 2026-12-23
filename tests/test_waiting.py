@@ -10,7 +10,6 @@ machine holds any thread up for longer than a bound that means "at once". Where 
 the fault would wait for lasts WAIT seconds, or for ever.
 """
 import io
-import os
 import signal
 import subprocess
 import sys

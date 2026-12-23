@@ -289,7 +289,6 @@ def test_second_ctrl_c_exits_without_waiting_for_lookups(tmp_path):
 	import signal
 	import subprocess
 	import sys
-	import time
 	from pathlib import Path
 
 	script = tmp_path / "resolve.py"
@@ -297,7 +296,9 @@ def test_second_ctrl_c_exits_without_waiting_for_lookups(tmp_path):
 		"import os, signal, sys, time\n"
 		"sys.path.insert(0, {!r})\n"
 		"import multiSSH3\n"
-		"signal.signal(signal.SIGINT, multiSSH3.signal_handler)\n"
+		# mssh's handler, and then a line saying it has returned: the first Ctrl-C is marked by then
+		"def handle(number, frame):\n\tmultiSSH3.signal_handler(number, frame)\n\tos.write(2, b'handled\\n')\n"
+		"signal.signal(signal.SIGINT, handle)\n"
 		"multiSSH3._commands_started = True\n"  # e.g. a later --repeat run: the first Ctrl-C only sets the stop flag
 		"def lookup(hostname):\n\tos.write(1, b'looking up\\n')\n\ttime.sleep(600)\n"
 		"multiSSH3._resolve_dns = lookup\n"
@@ -313,9 +314,9 @@ def test_second_ctrl_c_exits_without_waiting_for_lookups(tmp_path):
 		# none
 		assert proc.stdout.readline().strip() == b"looking up"
 		proc.send_signal(signal.SIGINT)
-		# (the handler marks the first one just after it says so)
 		assert proc.stderr.readline().strip() == b"Ctrl C caught, exiting..."
-		time.sleep(0.3)
+		# (the handler marks the first one only after it says so: a second Ctrl-C before that would be taken for a first one)
+		assert proc.stderr.readline().strip() == b"handled"
 		proc.send_signal(signal.SIGINT)  # "exiting immediately"
 		proc.wait(timeout=WAIT)  # not the 600 s the lookups still run
 	finally:

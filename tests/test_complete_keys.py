@@ -353,8 +353,9 @@ def test_bash_ctrl_c_while_the_picker_starts_keeps_the_line(home):
 		session.send('\x03')
 		(home / 'go').write_text('')
 		assert 'type to filter' in session.read_until(b'type to filter')
-		rows = settled(session)
-		assert [row for row in rows if row] == ['@@READY@@ mssh gpu[01-16]'], rows
+		# (waited for: how long the menu takes to close and bash to draw the line again is the machine's)
+		rows = screen_when(session, lambda rows: rows == ['@@READY@@ mssh gpu[01-16]'])
+		assert rows == ['@@READY@@ mssh gpu[01-16]'], rows
 		assert termios.tcgetattr(session.fd)[3] & termios.ISIG
 		assert printed(session, 'x') == 'mssh gpu[01-16] x'
 	finally:

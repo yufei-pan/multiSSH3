@@ -141,7 +141,8 @@ def test_a_background_process_writing_without_end_does_not_hold_up_the_command(f
 
 		assert host.returncode == 0
 		assert host.stdout[0] == "done"
-		assert ended["stdout"].is_set()  # stopped taking in what the background job writes
+		# stops taking in what the background job writes (a reader given up while it waits for input ends once it has some)
+		assert ended["stdout"].wait(WAIT)
 		lines = len(host.stdout)
 		assert lines < 12000000
 		time.sleep(0.3)

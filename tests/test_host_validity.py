@@ -57,18 +57,24 @@ def test_dns_answers_in_three_ways(hermetic, monkeypatch, answer, verdict):
 	assert multiSSH3.host_validity('gpu17', timeout=WAIT) == verdict
 
 
-def given_timeouts(monkeypatch):
-	'''The timeouts host_validity gives its lookups from now on, one a lookup: read off, not timed.'''
-	given, answer = [], multiSSH3._dns_answer
-	monkeypatch.setattr(multiSSH3, '_dns_answer', lambda hostname, timeout: given.append(timeout) or answer(hostname, timeout))
-	return given
+def join_timeouts(monkeypatch):
+	'''The timeout each thread started from now on is joined with, one a join: how long a lookup is waited for, read off, not timed.'''
+	joined = []
+
+	class JoinRecordingThread(threading.Thread):
+		def join(self, timeout=None):
+			joined.append(timeout)
+			super().join(timeout)
+
+	monkeypatch.setattr(multiSSH3.threading, 'Thread', JoinRecordingThread)
+	return joined
 
 
 def test_a_lookup_that_hangs_is_unsure(hermetic, monkeypatch):
 	ended = fake_dns(monkeypatch, {'slow': 'hang'})
-	given = given_timeouts(monkeypatch)
+	joined = join_timeouts(monkeypatch)
 	assert multiSSH3.host_validity('slow', timeout=0.2) == 'unsure'
-	assert given == [0.2]  # the caller's, not the 2 s it takes by default
+	assert joined == [0.2]  # the caller's, not the 2 s it takes by default
 	assert ended == []  # it did not wait for the lookup
 
 
@@ -119,10 +125,10 @@ def test_a_hostname_template_counts_when_its_target_resolves(hermetic, monkeypat
 	# that lookup has the same timeout as the name's own (the prober's batches must not hang on it)
 	ssh_with_config(hermetic, monkeypatch, 'Host *\n  HostName %h.corp.example\n')
 	ended = fake_dns(monkeypatch, {'node1.corp.example': target_answer})
-	given, timeout = given_timeouts(monkeypatch), 0.2 if target_answer == 'hang' else WAIT
+	joined, timeout = join_timeouts(monkeypatch), 0.2 if target_answer == 'hang' else WAIT
 	assert multiSSH3.host_validity('node1', timeout=timeout) == verdict
 	# (the name's lookup, then its target's)
-	assert given == [timeout, timeout]
+	assert joined == [timeout, timeout]
 	assert ended == []
 
 
