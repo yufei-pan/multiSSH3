@@ -2998,7 +2998,7 @@ def _split_redirections(tokens):
 	'''
 	The words of a command from the tokens of its line (lex): a token that bash and zsh cut at an unquoted "<", ">" or "&>" is its
 	pieces, each as lex gives it, its start in the line where the piece starts (_cut_redirections: `mssh -p>/dev/null hunter2 web1`
-	is the words -p, >/dev/null, hunter2, web1; `web1>out` web1 and >out). The words the engine reads are made here: the typed line
+	is the words -p, >/dev/null, hunter2, web1; `web1>out` web1 and >out). The words the engine reads are made here: a line's commands
 	(_typed_commands) and the word being completed (parse_context).
 	'''
 	words = []
@@ -3111,9 +3111,9 @@ def _outer_view(line):
 
 def _typed_commands(line, base=0):
 	'''
-	The commands of a typed line, cut at the shell's separators, with the words as the shell makes them (_split_redirections) and no
-	comment's (_outer_view). What is inside a substitution is a command of its own ('echo "$(mssh -p x b)"' holds an mssh), and the outer
-	one's words go on after it ('mssh $(cat hosts) -p x b'); the text of a substitution left open is the inner command's alone. Each word
+	The commands of a line (typed, or a plain one of the shell's history), cut at the shell's separators, with the words as the shell
+	makes them (_split_redirections) and no comment's (_outer_view). What is inside a substitution is a command of its own
+	('echo "$(mssh -p x b)"' holds an mssh), and the outer one's words go on after it ('mssh $(cat hosts) -p x b'); the text of a substitution left open is the inner command's alone. Each word
 	is a Token whose start is its place in the line (base: where line starts in the typed line) and whose raw is its text there, a
 	substitution's included, so a warning marks it where it is typed and _shell_expands sees the substitution; its text reads "$" for the
 	substitution (a typed "\\$" is the escaped dollar it says).
@@ -3144,7 +3144,7 @@ def _typed_commands(line, base=0):
 def mssh_runs(line):
 	'''
 	The words after each mssh of a line, one list each, up to the shell's separator (_typed_commands): `mssh web1 -- ls -la && mssh -p
-	hunter2 web2 uptime` has two, and each is read on its own words. None for a line that names no mssh.
+	hunter2 web2 uptime` has two, and each is read on its own words. [] for a line that names no mssh.
 	'''
 	runs = []
 	if _names_mssh(line):
@@ -3990,8 +3990,8 @@ class Engine(object):
 	def _shell_history_held_back(self, request):
 		'''
 		For glue files from before 6.80, which draw a line of the shell's history unless the engine says no (later ones have the rule
-		themselves): whether a line they sent (request.history; since 6.77 also the one line about to be drawn, for a typed text that is
-		no mssh line) goes on from the text typed and is one the shell must not draw (password_like).
+		themselves; this can go in 7.00): whether a line they sent (request.history; since 6.77 also the one line about to be drawn, for
+		a typed text that is no mssh line) goes on from the text typed and is one the shell must not draw (password_like).
 		'''
 		typed = request.before.lstrip()
 		return not request.after.strip() and any(line.startswith(typed) and password_like(line) for line in map(str.strip, request.history))

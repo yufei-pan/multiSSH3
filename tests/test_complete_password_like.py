@@ -33,7 +33,7 @@ HIDDEN = [
 	'mssh -M --ipmi-password hunter2 bmc1 power status', 'mssh -M --ipmipass hunter2 bmc1 power status', 'mssh -M --ipmi-pwd=hunter2 bmc1 power status',
 	'mssh -M --impi_password hunter2 bmc1 power status', 'mssh --ssh-password hunter2 web1 uptime', 'mssh --sshpass hunter2 web1 uptime', 'mssh ---password hunter2 web1 uptime',
 	'mssh web1 -- mysqldump --db.password=hunter2', 'mssh --s3-PASSWORD=hunter2 web1 uptime', "mssh --ssh-p''a\"s\"s hunter2 web1 uptime",
-	# only a "-p -" with one blank on each side of the "-" (or the line's end) asks for the password
+	# of the ways to ask for the password, only "-p -" with one blank on each side of the "-" (or the line's end) is drawn
 	"mssh -p '- hunter2' web1 uptime", 'mssh -p -hunter2 web1 uptime', 'mssh -p  - web1 uptime', 'mssh -p- web1 uptime', "mssh -p '-' web1 uptime", 'mssh --password - web1 uptime',
 	'mssh -pp - web1 uptime', 'mssh -p - web1 uptime; mssh -p hunter2 web2 df',
 	# quotes and backslashes anywhere in the word
