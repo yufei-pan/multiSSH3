@@ -143,3 +143,12 @@ Each full-gate row's record as it stood in docs/progress.md, moved here word for
 
 ### mssh 6.79, before its upload
 - **The cause of the one centos7 failure at bd61733** (`test_query_command_end_to_end`, 7,676 others passed; the five other whole suites passed at first runs; written 2026-12-22): a limit of the wall clock in the test, one that 6.79's own sweep of such limits had missed. The test's query has no history index yet, so it waits for the first build of one, by design at most until its deadline, and then answers without history. The test gave it 5 s; on a host that ran four suites of 24 workers each the build took longer, and the answer held no name. Shown: the test alone passes 20 of 20 times on the same image, and with the wait cut to 0.05 s it fails the same way 3 of 3. The test now gives it the suite's own long wait (160 s), which costs nothing, as the query answers once the index is there. No code of mssh changed.
+
+### mssh 6.79, the full gate (2026-12-22 to 2026-12-23)
+- **Passed at first runs, no RERUN or FAILED line**, at the tag v6.79 (7c49c24).
+  - The matrix part is main's CI run for the push (51278287522, green in all six jobs at the first attempt), the first with the suite side by side: the slowest job took 24 minutes, where the serial suite took 105 to 113.
+  - The EL7 VM on 3.11 (kernel 3.10.0-1160.119.1): 8,373 passed, six workers, 3:33 minutes. The Mac on 3.11: 10,055 passed, on 3.9.6: 10,053, ten workers, 9 and 10 minutes.
+  - The real CLI with 6.78 beside it on Python 3.6, 3.9, 3.12, the VM's 3.11 and the Mac's two: the same but for the version.
+  - Real shells: on zsh (the Mac's 5.9, and 5.9 and 5.0.2 in containers) and fish 4.0.2 `mssh h rm sub/zz` with a `subx/zzother` here stays as typed at TAB, where 6.78 wrote the other directory over it; a path typed in short stays too (the approved limitation). On bash 4.2 both versions behave the same, Ctrl-R's lists too.
+  - 6.79 from PyPI over 6.78 in one venv works after `mssh --completion install` (Mac and VM).
+  - Left behind: no process. One small empty folder in the VM's /tmp, as earlier gates left too, unnoticed (a 6.80 row).
