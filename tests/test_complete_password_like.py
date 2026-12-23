@@ -146,7 +146,6 @@ echo "exit=$ADVICE_EXIT"
 # with the typed text. Two strategies find the lines FIRST and SECOND, and mssh's own finds OWN
 FETCH = r'''
 source {glue}
-{options}
 _zsh_autosuggest_fetch_suggestion() {{
 	typeset -g suggestion
 	local -a strategies
@@ -169,11 +168,13 @@ _test_ask() {{
 	_zsh_autosuggest_fetch_suggestion $1
 	print -r -- "@@GOT[${{suggestion-}}]@@"
 }}
+{options}
 _test_ask m
 '''
 
 
-@pytest.mark.parametrize('options', ['', 'setopt sh_word_split extended_glob warn_create_global'], ids=['zsh', 'options'])
+@pytest.mark.parametrize('options', ['', 'setopt sh_word_split extended_glob warn_create_global', 'setopt ksh_arrays', 'ZSH_AUTOSUGGEST_STRATEGY="$ZSH_AUTOSUGGEST_STRATEGY"'],
+	ids=['zsh', 'options', 'ksh-arrays', 'list-in-one-string'])
 @pytest.mark.parametrize('listed, first, second, own, got', [
 	('first second', PASSWORD_LINE, ORDINARY_LINE, '', ORDINARY_LINE), ('first second', PASSWORD_LINE, PASSWORD_LINE, '', ''), ('first second', 'make test', PASSWORD_LINE, '', 'make test'),
 	# (a line that does not start with the typed text is the plugin's to leave out)
