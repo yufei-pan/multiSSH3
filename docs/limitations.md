@@ -2104,7 +2104,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   until Enter. `setopt no_bang_hist` keeps it.
 - Why: zsh itself does it before any completion function runs (stock zsh 5.0.2, 5.5.1 and 5.9 do the same without `compinit`); the
   glue cannot get back what is gone.
-- Revisit when: zsh fixes it (a report to the zsh maintainers is drafted, not posted), or an operator needs `!` inside `$( )`.
+- Revisit when: zsh fixes it (the report to the zsh maintainers was sent on 2026-12-08, drafted in
+  docs/progress/zsh-bang-hist-report.md), or an operator needs `!` inside `$( )`.
 - Approved: 2026-11-16, chief's decision C61 (the user's desk session; not the user's words): "(a) approve it as a known limitation,
   with an upstream zsh report drafted for you to send".
 
@@ -2186,8 +2187,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   option sets tried, 6.50 keeps the quote.
 - Why: zsh keeps no track of the list there: with `auto_list` off, a TAB that writes nothing leaves the next TAB starting nothing (an
   earlier 6.50 build kept the line as typed for good that way), and with `glob_complete` a pattern may replace the word. Each try to cover
-  them added state that the reviews found faults in. The cause is zsh's own; a report to the zsh maintainers is drafted
-  (docs/progress/zsh-mixed-matcher-quote-report.md), not posted.
+  them added state that the reviews found faults in. The cause is zsh's own; the report to the zsh maintainers was sent on
+  2026-12-01 (drafted in docs/progress/zsh-mixed-matcher-quote-report.md).
 - Revisit when: zsh changes this, or an operator asks.
 - Noted: 2026-11-29.
 - Approved: chief's decision, 2026-11-30 (C304).
