@@ -22,11 +22,10 @@ of brace groups and of random lines run each shell with its default options (but
   and nullglob with and without a file named like its first part; only `~name` may be refused (zsh: no such user). Its text is judged
   where the shells agree on it: a "~" inside a word stays, one that starts a word is HOME (`~/x` a path in it, `~root` root's); after an
   "=" bash and zsh (magicequalsubst) may expand one, and the text is not judged there;
-- a brace group is expanded as the hold reads it (_brace_dash): `''{-p,hunter2}` is `-p hunter2`, `{web-1,web-2}` two host names, `{,}-p`
-  is `-p -p`, and the hold holds every brace word of a grid (1,200 groups of two alternatives over a few pieces in fish, 2,028 in bash and
+- a brace group is expanded as the typed line's rule reads it (_brace_dash): `''{-p,hunter2}` is `-p hunter2`, `{web-1,web-2}` two host names, `{,}-p`
+  is `-p -p`, and the rule takes every brace word of a grid (1,200 groups of two alternatives over a few pieces in fish, 2,028 in bash and
   zsh; 720 and 1,272 of them make a word starting with a "-") whose dash the word spells (a quote, a backslash or an ANSI-C string
-  spelling one counts; one that a variable or a substitution prints is none, as docs/limitations.md says in "The hold misses some
-  rarer spellings of a password option"). It holds words that make no such word too, which are listed (OVER_HELD, and the grid's `{,a-}`: an empty alternative before a "-"); zsh runs `=mssh` as mssh;
+  spelling one counts; one that a variable or a substitution prints is none). It takes words that make no such word too, which are listed (OVER_HELD, and the grid's `{,a-}`: an empty alternative before a "-"); zsh runs `=mssh` as mssh;
 - on random lines made of plain words, quoted plain words, a few single-quoted words (LINE_WORDS: `'$x'`, `'(a'`, `'<'`,
   `'a && mssh -p x'`, ...), a "~" and ; & | between commands, each mssh call bash or zsh makes is one of the calls the engine reads
   (_typed_commands, _mssh_start: the reading the warnings use): the engine may read more (a line the shell refuses, a command it does not
@@ -86,7 +85,7 @@ TILDE_WORDS = ['~', '~/', '~/x', '~/.ssh/id', 'a~', 'a~b', '~a', '~root', '~nobo
 	'~~', '~/~', '-~', '--passwd~', '--password~', '-p~', 'a:~', 'a:~/x', '~,a', '~.', '~@', '~%', '~=', '~:', '~_', '~/a_b',
 	# a "~" in the middle of a word (rr673e's item 4: zsh's extendedglob reads `a~b` as "a but not b" only where the word holds a glob
 	# character, `^` or `*` or a parenthesis, none of them plain): the words beside the files a, b and ab of every run (`ab~cd` matches ab, `zz~y` no
-	# file: nullglob would remove the word), and the dash words the hold reads
+	# file: nullglob would remove the word), and dash words
 	'ab~cd', 'zz~y', 'a~b~c', 'ab~ab', 'zz~~y', 'zz~', 'x=a~b', 'x=zz~y', '-p~zz', '--passwd~y', 'zz~y~', 'a~/b', 'p~1', '1~p', '-p~b', 'a~z',
 	# (rr673f's tplain#3: a "~" after an "=" or ":", where bash expands one in a word like an assignment and zsh's magicequalsubst in any: one
 	# word all the same, its text not judged)
@@ -426,11 +425,11 @@ def test_each_mssh_a_shell_runs_on_a_plain_line_has_the_words_the_engine_reads(t
 	assert problems == []
 
 
-# What a shell makes of a brace group, and which of them the hold (mc._brace_dash) holds: every word that gives a word starting with a "-"
+# What a shell makes of a brace group, and which of them the typed line's rule (mc._brace_dash) takes: every word that gives a word starting with a "-"
 # (`{-p,x}`, `{x,-p}`, `{'-p',x}`, behind empty quotes, `{,}-p` which is `-p -p`: a password option and its value; rr673e's F1, rr673f's
 # F2 and F3), and none of host names with a "-" in them (`{web-1,web-2}`, `{db,web}-01`: rr673f's F2: none of their words starts with one).
-# OVER_HELD are the words the hold holds that give none, the cost of reading the spelling and not what the shell makes of the word
-# (docs/limitations.md names each, and each loses the typed check or the brace warning 6.72 gave it): an "-" after an empty alternative
+# OVER_HELD are the words the rule takes that give none, the cost of reading the spelling and not what the shell makes of the word
+# (docs/limitations.md names examples, and each loses the typed check or the brace warning 6.72 gave it): an "-" after an empty alternative
 # (`{,web-1}`, `{,web-1}x`, `{x,}web-1`, `{web1,web2}{,-p}`), a "-" that starts an alternative of a later group (`{a,b}{-p,c}`), a lone
 # `{-p}` (no group: the braces stay) and `{}` before a "-" (`{}-old`, `{}-p`: the braces stay).
 # BRACE_ALL: the arguments mssh gets for `mssh WORD` in every shell; BRACE_WORDS: the same where a shell differs: its own quote forms (zsh's
@@ -465,25 +464,25 @@ BRACE_WORDS = {
 
 
 @pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
-def test_a_brace_group_is_expanded_as_the_hold_reads_it_and_one_in_quotes_is_not(tmp_path, shell):
+def test_a_brace_group_is_expanded_as_the_typed_rule_reads_it_and_one_in_quotes_is_not(tmp_path, shell):
 	require_shell(shell)
 	rows = dict(BRACE_ALL)
 	rows.update(BRACE_WORDS[shell])
 	words = list(rows)
 	got = hand_over(tmp_path, shell, '', words, tmp_path)
 	assert {word: calls for word, calls in zip(words, got)} == {word: [rows[word]] for word in words}
-	# the hold holds each word the shell makes a word starting with "-" of (a password option or its value), as the shell does, and the
-	# host-name groups it leaves alone: the words it holds without one are OVER_HELD, listed
+	# the rule takes each word the shell makes a word starting with "-" of (a password option or its value), as the shell does, and leaves
+	# the host-name groups alone: the words it takes without one are OVER_HELD, listed
 	for word in words:
-		held = mc._brace_dash(mc.lex(word)[0])
-		assert held == (any(argument[:1] == '-' for argument in rows[word]) or word in OVER_HELD), (shell, word, held)
+		taken = mc._brace_dash(mc.lex(word)[0])
+		assert taken == (any(argument[:1] == '-' for argument in rows[word]) or word in OVER_HELD), (shell, word, taken)
 
 
 def brace_groups(shell):
 	'''
 	Every brace group of two alternatives over a few pieces (none, a letter, a dash, a dash and a letter, a dash quoted or escaped, a letter
 	and a dash, empty quotes, a group in a group; in bash and zsh a dash an ANSI-C string spells too, which fish has no form of), in front
-	of nothing, empty quotes and a letter, with a few suffixes: the shapes of a "-" in a brace group that the hold has to read (the rule is
+	of nothing, empty quotes and a letter, with a few suffixes: the shapes of a "-" in a brace group that the rule has to read (the rule is
 	_brace_dash's, told by the shells' own reading).
 	'''
 	pieces = ['', 'a', '-', '-p', "'-'", '\\-', "'-p'", 'a-', "''", '{-,a}'] + ([] if shell == 'fish' else ["$'\\x2d'", "$'\\055'", "$'-'"])
@@ -493,10 +492,10 @@ def brace_groups(shell):
 
 
 @pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
-def test_the_hold_holds_each_brace_group_of_the_grid_that_a_shell_makes_a_word_starting_with_a_dash_of(tmp_path, shell):
-	# (rr673f's F2 and F3: the rule narrowed from "holds a -" to where a "-" starts a word; a word it misses is a password path, one it holds
-	# that gives no such word only an ordinary line held back. The grid has the pieces that spell a dash in the word; one a variable or a
-	# substitution prints is none of them: docs/limitations.md, "The hold misses some rarer spellings of a password option")
+def test_the_typed_rule_takes_each_brace_group_of_the_grid_that_a_shell_makes_a_word_starting_with_a_dash_of(tmp_path, shell):
+	# (rr673f's F2 and F3: the rule narrowed from "holds a -" to where a "-" starts a word; a word it misses is a password path, one it takes
+	# that gives no such word only a host check lost. The grid has the pieces that spell a dash in the word; one a variable or a substitution
+	# prints is none of them)
 	require_shell(shell)
 	words = brace_groups(shell)
 	assert len(words) > 1000
@@ -504,16 +503,15 @@ def test_the_hold_holds_each_brace_group_of_the_grid_that_a_shell_makes_a_word_s
 	makes_dash = [word for word, calls in zip(words, got) if calls and any(argument[:1] == '-' for call in calls for argument in call)]
 	assert len(makes_dash) > 300
 	assert [word for word in makes_dash if not mc._brace_dash(mc.lex(word)[0])] == []
-	# ... and the groups that make none are held for nothing but an empty alternative before a "-" (`{,a-}`: the grid's only such words, 8
-	# of them; OVER_HELD lists the other shapes of that cost); `{a-,b}` and `{a,b}-` are host names, and not held
+	# ... and the groups that make none are taken for nothing but an empty alternative before a "-" (`{,a-}`: the grid's only such words, 8
+	# of them; OVER_HELD lists the other shapes of that cost); `{a-,b}` and `{a,b}-` are host names, and not taken
 	over_held = [word for word, calls in zip(words, got) if calls and word not in makes_dash and mc._brace_dash(mc.lex(word)[0])]
 	assert over_held and all(',a-}' in word for word in over_held), over_held
 	assert not mc._brace_dash(mc.lex('{a-,b}-')[0]) and not mc._brace_dash(mc.lex('{a,b}-')[0]) and not mc._brace_dash(mc.lex('{a-,a-}a')[0])
 
 
-def test_a_brace_group_behind_empty_quotes_is_expanded_by_zsh_as_the_hold_reads_it_but_not_under_emulate_sh(tmp_path):
-	# (the hold is wider than a shell here: zsh in sh emulation and ksh's options do no brace expansion; a hold of a line a shell does not
-	# expand is the cost, a line it does is the hold's)
+def test_a_brace_group_behind_empty_quotes_is_expanded_by_zsh_as_the_typed_rule_reads_it_but_not_under_emulate_sh(tmp_path):
+	# (the rule is wider than a shell here: zsh in sh emulation and ksh's options do no brace expansion)
 	require_shell('zsh')
 	words = ["''{-p,x}"]
 	for number, (setup, expected) in enumerate([('emulate sh', ['{-p,x}']), ('setopt braceccl', ['-p', 'x'])]):
