@@ -4029,8 +4029,8 @@ class Engine(object):
 		'''
 		Whether a line of the shell's history the glue sent (request.history; since 6.77 also the one line about to be drawn, for a typed
 		text that is no mssh line) goes on from the text typed and is one the shell must not draw (password_like). For glue files from before
-		6.80, which draw that line unless the engine says no; later ones judge the line themselves, and ask this only for TAB's first match,
-		where the shell would draw it before a line of its history.
+		6.80, which draw that line unless the engine says no; later ones judge the line themselves, and keep TAB's first match out by this
+		answer, for the shell does not always find that line itself (a blank in front of one of the two, its own history source off).
 		'''
 		typed = request.before.lstrip()
 		return not request.after.strip() and any(line.startswith(typed) and password_like(line) for line in map(str.strip, request.history))
@@ -8017,7 +8017,7 @@ if [[ -n ${BLE_VERSION-} ]]; then
 	}
 
 	_mssh_complete_ble_source() {
-		# define ble.sh's mssh suggestion source, and list it first unless the operator's list names it
+		# define ble.sh's mssh suggestion source, and list it first
 		declare -F ble/complete/auto-complete/enter >/dev/null 2>&1 || return 0
 		function ble/complete/auto-complete/source:mssh {
 			# grey text for mssh lines: 0 ends ble.sh's sources (the engine's text is drawn), 1 lets the next source try, 148 when
@@ -8032,9 +8032,9 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			[[ $_mssh_complete_answer == *$'\nG '* ]] || return 1
 			_mssh_complete_text=${_mssh_complete_answer#*$'\nG '*$'\t'}
 			_mssh_complete_text=${_mssh_complete_text%%$'\n'*}
-			# no text: the shell's history holds a line that starts so and is not drawn. ble.sh's history source finds it next (below), but where
-			# the operator has that one off (two names, by ble.sh's version) TAB's first candidate would come, as said below: 0 there
-			[[ -n $_mssh_complete_text ]] || { [[ ! ${bleopt_complete_auto_history-1} || :${bleopt_complete_auto_complete_opts-}: == *:history-disabled:* ]]; return; }
+			# no text: the shell's history holds a line that starts so and is not drawn, and nor is TAB's first candidate for this typed text
+			# (_mssh_complete_ble_enter)
+			[[ -n $_mssh_complete_text ]] || { _mssh_complete_held=$_ble_edit_str; return 1; }
 			ble/complete/auto-complete/enter h 0 "$_mssh_complete_text" '' "$_ble_edit_str$_mssh_complete_text"
 		}
 		_mssh_complete_ble_enter() {
@@ -8042,9 +8042,13 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			# of a history, where the word starts, the grey text, the candidate, the whole line): a line _mssh_complete_hides names is
 			# not drawn, whichever source found it (ble.sh's own, atuin's), but for mssh's own text (_mssh_complete_own). It ends ble.sh's
 			# sources (0): the next would draw TAB's first candidate, which can be the hidden line's command with another program's password
-			# in it, or a command's name, kept for the next keys over a line of the history. mssh's own text comes in its place where the
-			# operator's list has another source before mssh
-			if [[ ${ADVICE_WORDS[1]-} == h && ! ${_mssh_complete_own-} ]] && _mssh_complete_guard _mssh_complete_hides "${ADVICE_WORDS[5]-}"; then
+			# in it, or a command's name, kept for the next keys over a line of the history. mssh's own text comes in its place where another
+			# source was put ahead of mssh's later (atuin's). Nor is that candidate drawn (1: the next source is asked) for a text of which the
+			# engine said that a hidden line starts so (_mssh_complete_held): ble.sh's history source does not find the line where one of the two
+			# has a blank in front, where it is a later line of an entry, or where that source is off or listed last
+			if [[ ${ADVICE_WORDS[1]-} != h && ${_mssh_complete_held-} == "$_ble_edit_str" ]]; then
+				ADVICE_EXIT=1
+			elif [[ ${ADVICE_WORDS[1]-} == h && ! ${_mssh_complete_own-} ]] && _mssh_complete_guard _mssh_complete_hides "${ADVICE_WORDS[5]-}"; then
 				ADVICE_EXIT=0
 				[[ ${_ble_complete_auto_source[0]-} == mssh ]] || _mssh_complete_guard _mssh_complete_ble_ghost || ADVICE_EXIT=$(($? == 148 ? 148 : 0))
 			else
@@ -8052,8 +8056,9 @@ if [[ -n ${BLE_VERSION-} ]]; then
 			fi
 		}
 		ble/function#advice around ble/complete/auto-complete/enter _mssh_complete_ble_enter
-		[[ " ${_ble_complete_auto_source[*]-} " == *' mssh '* ]] ||
-			_ble_complete_auto_source=(mssh ${_ble_complete_auto_source[@]+"${_ble_complete_auto_source[@]}"})
+		# (first, also where the operator's list names it later: ble.sh's syntax source ahead of it would draw before the engine is asked)
+		local _mssh_complete_sources=" ${_ble_complete_auto_source[*]-} "
+		_ble_complete_auto_source=(mssh ${_mssh_complete_sources// mssh / })
 	}
 	blehook/eval-after-load complete '_mssh_complete_guard _mssh_complete_ble_source'
 
@@ -9999,9 +10004,11 @@ _zsh_autosuggest_strategy_mssh() {
 	[[ $_mssh_complete_resp == MSSHC1$'\n'*$'\n'E$'\n' ]] || return 0
 	for _mssh_complete_line in "${(@f)_mssh_complete_resp}"; do
 		[[ $_mssh_complete_line == 'G '*$'\t'?* ]] && typeset -g suggestion="$1${_mssh_complete_line#*$'\t'}" && typeset -g _mssh_complete_own="$suggestion"
-		# no text: the shell's history holds a line that starts so and is not drawn. The plugin's completion strategy, where the list has it before the
-		# history or alone, would draw TAB's first match, as said in _mssh_complete_zas_fetch: the plugin's own setting (that function's local) stops it
-		[[ $_mssh_complete_line == 'G '*$'\t' && -n ${_mssh_complete_fetched-} ]] && ZSH_AUTOSUGGEST_COMPLETION_IGNORE='*'
+		# no text: the shell's history holds a line that starts so and is not drawn. The plugin's completion strategy, where the history strategy does not
+		# find that line first, would draw TAB's first match, as said in _mssh_complete_zas_fetch: the plugin's own setting (that function's local)
+		# stops it. Where its strategy reads no such setting (0.6.0 to 0.6.3) the typed text alone ends the plugin's asking
+		[[ $_mssh_complete_line == 'G '*$'\t' && -n ${_mssh_complete_fetched-} ]] && ZSH_AUTOSUGGEST_COMPLETION_IGNORE='*' &&
+			[[ ${functions[_zsh_autosuggest_strategy_completion]-_COMPLETION_IGNORE} != *_COMPLETION_IGNORE* ]] && typeset -g suggestion=$1
 	done
 	return 0
 }
@@ -10414,8 +10421,8 @@ _mssh_complete_setup() {
 }
 
 _mssh_complete_zas_strategy() {
-	# zsh-autosuggestions asks mssh first, unless the operator's list names it, and asks through _mssh_complete_zas_fetch. (In zsh's
-	# options: ksh_arrays would keep only its first strategy)
+	# zsh-autosuggestions asks mssh first, also where the operator's list names it later (completion ahead of it would draw before the engine
+	# is asked), and asks through _mssh_complete_zas_fetch. (In zsh's options: ksh_arrays would keep only its first strategy)
 	emulate -L zsh
 	# its strategies as words (also a list written as one string): joined and split on spaces, whatever
 	# IFS the shell has ((s) alone joins an array with IFS first). Held in an array, so that the
@@ -10423,7 +10430,7 @@ _mssh_complete_zas_strategy() {
 	local -a _mssh_complete_strategies
 	_mssh_complete_strategies=(${(j: :s: :)ZSH_AUTOSUGGEST_STRATEGY})
 	(( $#_mssh_complete_strategies )) || _mssh_complete_strategies=(history)
-	(( ${_mssh_complete_strategies[(Ie)mssh]} )) || ZSH_AUTOSUGGEST_STRATEGY=(mssh $_mssh_complete_strategies)
+	ZSH_AUTOSUGGEST_STRATEGY=(mssh ${_mssh_complete_strategies:#mssh})
 	_mssh_complete_zas_wrap
 }
 

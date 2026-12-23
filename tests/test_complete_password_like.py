@@ -2,7 +2,7 @@
 The one rule for the lines a shell draws in grey from its own history (since 6.80): none that names mssh and holds a word written like one of
 mssh's password options, read by its letters alone. One table of lines (HIDDEN, DRAWN) goes through the engine's password_like and through the
 glue's own test, _mssh_complete_hides, in this machine's bash and zsh; then real terminals: what zsh-autosuggestions and ble.sh draw with the glue,
-whichever of their strategies or sources found the line, in the operator's own order.
+whichever of their strategies or sources found the line.
 '''
 import os
 import re
@@ -141,16 +141,17 @@ def test_the_glue_reads_the_name_of_mssh_as_the_engine_does():
 
 # ---------------------------------------------------------------- the glue's functions, with no plugin
 
-def ble_enter(typed, kind, line, own='', listed='mssh history syntax', status=1):
+def ble_enter(typed, kind, line, own='', listed='mssh history syntax', status=1, held=''):
 	'''
 	What the glue's advice does with a line ble.sh is about to draw: its output, a row each. No ble.sh: `enter` (drawn=) and mssh's own source (asked, which ends
-	with status) are stubbed; listed: ble.sh's list of sources.
+	with status) are stubbed; listed: ble.sh's list of sources; held: the last text for which the engine said that a hidden line starts so.
 	'''
 	script = '\n'.join(glue_function('bash', name, indent) for name, indent in [('_mssh_complete_hides', '\t'), ('_mssh_complete_ble_enter', '\t\t')]) + r'''
 _mssh_complete_guard() { "$@"; }
 _mssh_complete_ble_ghost() { echo asked; return $STATUS; }
 function ble/function#advice/do { echo "drawn=${ADVICE_WORDS[3]}"; ADVICE_EXIT=0; }
 _ble_edit_str=$TYPED ADVICE_EXIT=127 _mssh_complete_own=$OWN
+[[ ! $HELD ]] || _mssh_complete_held=$HELD
 ADVICE_WORDS=(ble/complete/auto-complete/enter "$KIND" 0 "${LINE:${#TYPED}}" '' "$LINE")
 _ble_complete_auto_source=($LISTED)
 set -u
@@ -158,7 +159,7 @@ _mssh_complete_ble_enter
 echo "exit=$ADVICE_EXIT"
 '''
 	done = subprocess.run([require_shell('bash'), '--norc', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-		env={'TYPED': typed, 'KIND': kind, 'LINE': line, 'OWN': own, 'LISTED': listed, 'STATUS': str(status)})
+		env={'TYPED': typed, 'KIND': kind, 'LINE': line, 'OWN': own, 'LISTED': listed, 'STATUS': str(status), 'HELD': held})
 	assert done.stderr == b'', done
 	return done.stdout.decode().split('\n')[:-1]
 
@@ -172,6 +173,14 @@ echo "exit=$ADVICE_EXIT"
 ])
 def test_ble_sh_draws_no_hidden_line_of_its_history(typed, kind, line, own, result):
 	assert ble_enter(typed, kind, line, own) == result
+
+
+# where the engine said that a hidden line starts as typed: TAB's first candidate for that text is not drawn and the next source is asked (1), a line of a
+# history is judged as ever, and for another text TAB's candidate comes
+@pytest.mark.parametrize('typed, kind, line, result', [('mssh ', 'c', 'mssh web1 ', ['exit=1']), ('mssh ', 'a', 'web1 ', ['exit=1']), ('mssh ', 'h', PASSWORD_LINE, ['exit=0']),
+	('mssh ', 'h', ORDINARY_LINE, ['drawn=web1 uptime', 'exit=0']), ('mssh w', 'c', 'mssh web1 ', ['drawn=eb1 ', 'exit=0'])], ids=['candidate', 'in-any-order', 'hidden', 'ordinary', 'another-text'])
+def test_ble_sh_draws_none_of_tab_s_candidates_where_the_engine_said_that_a_hidden_line_starts_so(typed, kind, line, result):
+	assert ble_enter(typed, kind, line, held='mssh ') == result
 
 
 @pytest.mark.parametrize('listed, status, result', [('history mssh syntax', 0, ['asked', 'exit=0']), ('history mssh syntax', 1, ['asked', 'exit=0']),
@@ -207,6 +216,7 @@ _test_ask() {{
 	_zsh_autosuggest_fetch_suggestion $1
 	print -r -- "@@GOT[${{suggestion-}}]@@${{asked}}"
 }}
+{later}
 {options}
 _test_ask m
 '''
@@ -219,15 +229,59 @@ _test_ask m
 	('first second', PASSWORD_LINE, ORDINARY_LINE, '', ''), ('first second', PASSWORD_LINE, PASSWORD_LINE, '', ''), ('first second', 'make test', PASSWORD_LINE, '', 'make test'),
 	# (a line that does not start with the typed text is the plugin's to leave out)
 	('first second', 'ls', 'make test', '', 'make test'),
-	# mssh's own text is drawn whatever it holds, first where the operator's list does not name mssh, else in its place there
-	('first second', ORDINARY_LINE, 'make test', 'mssh web1 -- mkdir -p /srv/x', 'mssh web1 -- mkdir -p /srv/x'),
-	('first mssh second', ORDINARY_LINE, 'make test', 'mssh web1 -- mkdir -p /srv/x', ORDINARY_LINE), ('first mssh', PASSWORD_LINE, '', 'mssh web1 -- mkdir -p /srv/x', 'mssh web1 -- mkdir -p /srv/x'),
+	# mssh's own text is drawn whatever it holds, and first also where the operator's list names mssh later
+	('first second', ORDINARY_LINE, 'make test', 'mssh web1 -- mkdir -p /srv/x', 'mssh web1 -- mkdir -p /srv/x'), ('first mssh second', ORDINARY_LINE, 'make test', 'mssh web1 -- mkdir -p /srv/x', 'mssh web1 -- mkdir -p /srv/x'),
+	# a list set once the glue is there ("then"), with another strategy ahead of mssh's: its line, or in a hidden line's place mssh's own text
+	('then first mssh second', ORDINARY_LINE, 'make test', 'mssh web1 -- mkdir -p /srv/x', ORDINARY_LINE), ('then first mssh', PASSWORD_LINE, '', 'mssh web1 -- mkdir -p /srv/x', 'mssh web1 -- mkdir -p /srv/x'),
 ])
 def test_zsh_autosuggestions_draws_no_hidden_line_whichever_strategy_found_it(tmp_path, options, listed, first, second, own, got):
-	script = FETCH.format(glue=shlex.quote(str(glue_file(tmp_path, 'zsh'))), listed=listed, options=options)
+	later = 'ZSH_AUTOSUGGEST_STRATEGY=({})'.format(listed[5:]) if listed.startswith('then ') else ''
+	script = FETCH.format(glue=shlex.quote(str(glue_file(tmp_path, 'zsh'))), listed='' if later else listed, later=later, options=options)
 	done = subprocess.run([require_shell('zsh'), '-f', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, env={'HOME': str(tmp_path), 'FIRST': first, 'SECOND': second, 'OWN': own})
-	# (mssh is asked once at most for one text, also where the line found is hidden: in the synchronous mode the operator waits for each answer)
-	assert (done.stdout.decode(), done.stderr) == ('@@GOT[' + got + ']@@' + str(int(listed != 'first mssh second')) + '\n', b'')
+	# (mssh is asked once in each row but the one whose first strategy finds a line to draw: in the synchronous mode the operator waits for each answer)
+	assert (done.stdout.decode(), done.stderr) == ('@@GOT[' + got + ']@@' + str(int(listed != 'then first mssh second')) + '\n', b'')
+
+
+# the plugin's completion strategy, as it is from 0.6.4 on, or without the setting (READS: 0.6.0 to 0.6.3), and an engine that answers $ANSWER
+COMPLETION = r'''
+source {glue}
+source {plugin}
+fc() {{ print -r -- TAIL }}
+_mssh_complete_engine() {{ cat > /dev/null; print -rn -- $ANSWER }}
+if (( READS )); then
+	_zsh_autosuggest_strategy_completion() {{
+		[[ -n "$ZSH_AUTOSUGGEST_COMPLETION_IGNORE" ]] && [[ "$1" == $~ZSH_AUTOSUGGEST_COMPLETION_IGNORE ]] && return
+		typeset -g suggestion="$1 SECRET"
+	}}
+else
+	_zsh_autosuggest_strategy_completion() {{ typeset -g suggestion="$1 SECRET" }}
+fi
+ZSH_AUTOSUGGEST_STRATEGY=(completion) ZSH_AUTOSUGGEST_USE_ASYNC=1 MSSH_COMPLETE_TIMEOUT=10
+[[ -z $OPERATOR ]] || ZSH_AUTOSUGGEST_COMPLETION_IGNORE=$OPERATOR
+_mssh_complete_zas_strategy
+_test_ask() {{
+	local suggestion
+	_zsh_autosuggest_fetch_suggestion $1
+	print -r -- "@@GOT[${{suggestion#$1}}]@@${{ZSH_AUTOSUGGEST_COMPLETION_IGNORE-unset}}"
+}}
+_test_ask "mssh db1 'c"
+_test_ask 'make t'
+'''
+
+
+@pytest.mark.parametrize('reads, answer, operator, got', [
+	# TAB's first match, but where the engine said that a hidden line starts as typed; and for the next text again
+	(1, 'MSSHC1\nE\n', '', [' SECRET', ' SECRET']), (1, 'MSSHC1\nG hold\t\nE\n', '', ['', ' SECRET']), (0, 'MSSHC1\nE\n', '', [' SECRET', ' SECRET']), (0, 'MSSHC1\nG hold\t\nE\n', '', ['', ' SECRET']),
+	# the operator's own value of the setting counts for every other text, and is there afterwards
+	(1, 'MSSHC1\nG hold\t\nE\n', 'make *', ['', '']), (1, 'MSSHC1\nE\n', 'mssh *', ['', ' SECRET']),
+], ids=['no-line', 'no-text', 'no-line-0.6.3', 'no-text-0.6.3', 'no-text-operator-s-own', 'operator-s-own'])
+def test_zsh_autosuggestions_draws_no_first_match_where_the_engine_said_that_a_hidden_line_starts_so(tmp_path, reads, answer, operator, got):
+	plugin = tmp_path / 'plugin.zsh'
+	plugin.write_text(PLUGIN)
+	script = COMPLETION.format(glue=shlex.quote(str(glue_file(tmp_path, 'zsh'))), plugin=shlex.quote(str(plugin)))
+	done = subprocess.run([require_shell('zsh'), '-f', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+		env={'HOME': str(tmp_path), 'PATH': os.environ['PATH'], 'ANSWER': answer, 'OPERATOR': operator, 'READS': str(reads)})
+	assert (done.stdout.decode(), done.stderr) == (''.join('@@GOT[{}]@@{}\n'.format(text, operator or 'unset') for text in got), b'')
 
 
 # ---------------------------------------------------------------- real terminals
@@ -311,37 +365,47 @@ def test_mssh_s_own_grey_text_offers_a_harmless_line_the_shell_does_not_draw(tmp
 	assert words(drawn(grey_session(env, home, mode, ['make test', line]), 'mssh node7 "mk')) == ['mssh', 'node7', 'mkdir -p /srv/zz']
 
 
-# the operator's own order: mssh after the shell's history
+# where the operator's own list names mssh behind another source or strategy
 LISTED_LAST = {'zsh-autosuggestions': 'ZSH_AUTOSUGGEST_STRATEGY=(history mssh)', 'ble.sh': '_ble_complete_auto_source=(history mssh syntax)'}
 
 
 @pytest.mark.parametrize('mode', list(LISTED_LAST))
 @pytest.mark.parametrize('lines, typed, listed_last, line', [
-	# an ordinary line of the history: mssh's own text comes first, or the history's where the operator has it first
-	(['mssh gpu[01-16] date'], 'mssh gp', False, PICKED), (['mssh gpu[01-16] date'], 'mssh gp', True, ['mssh', 'gpu[01-16]', 'date']),
-	# a hidden one: mssh's own text in either order, or nothing where it has none
+	# mssh's own text comes first however the list names it, over an ordinary line of the history and in a hidden one's place, or nothing where it has none
+	(['mssh gpu[01-16] date'], 'mssh gp', False, PICKED), (['mssh gpu[01-16] date'], 'mssh gp', True, PICKED),
 	(['mssh gpu[01-16] -p hunter2 date'], 'mssh gp', False, PICKED), (['mssh gpu[01-16] -p hunter2 date'], 'mssh gp', True, PICKED),
 	(['make test', PASSWORD_LINE], 'mssh ', True, ['mssh']), (['make test', PASSWORD_LINE], 'm', True, ['m']), (['make test', PASSWORD_LINE], 'ma', True, ['make', 'test']),
-], ids=['ordinary-mssh-first', 'ordinary-history-first', 'hidden-mssh-first', 'hidden-history-first', 'mssh', 'm', 'ma'])
-def test_the_operator_s_own_order_of_sources_is_kept(home, mode, lines, typed, listed_last, line):
+], ids=['ordinary', 'ordinary-listed-last', 'hidden', 'hidden-listed-last', 'mssh', 'm', 'ma'])
+def test_mssh_s_own_text_comes_first_however_the_operator_listed_it(home, mode, lines, typed, listed_last, line):
 	env, home = home
 	assert words(drawn(grey_session(env, home, mode, lines, operator=LISTED_LAST[mode] if listed_last else ''), typed, at_once=True)) == line
 
 
-@pytest.mark.parametrize('operator', ['', LISTED_LAST['ble.sh'], 'bleopt complete_auto_history='], ids=['mssh-first', 'history-first', 'history-off'])
-def test_ble_sh_draws_no_command_of_a_hidden_line_from_tab_s_candidates(tmp_path, operator):
-	# ble.sh's last source draws TAB's first candidate: here the hidden line's command, once run and in mssh's own history, with a password of
-	# another program's in it (6.79 drew nothing there, and draws the command itself from its second run on). Where the operator has ble.sh's
-	# own history suggestions off, the engine's answer says that such a line is there
+@pytest.mark.parametrize('operator', ['', 'bleopt complete_auto_history=', '_ble_complete_auto_source=(syntax history)', '_ble_complete_auto_source=(syntax mssh history)'],
+	ids=['as-it-comes', 'history-off', 'syntax-first', 'syntax-first-and-mssh-listed'])
+@pytest.mark.parametrize('kept, typed', [('', ''), (' ', ''), ('', ' ')], ids=['the-same', 'kept-with-a-blank', 'typed-with-a-blank'])
+def test_ble_sh_draws_no_command_of_a_hidden_line_from_tab_s_candidates(tmp_path, operator, kept, typed):
+	# ble.sh's syntax source draws TAB's first candidate: here the hidden line's command, once run and in mssh's own history, with a password of
+	# another program's in it (6.79 drew nothing there, and draws the command itself from its second run on). ble.sh's history source finds the hidden
+	# line first where that one is asked first, and where the line typed and the one kept (bash keeps one with a blank in front, but under
+	# HISTCONTROL=ignorespace) start alike: else the engine's answer says that it is there
 	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\tdb1\t"curl -u admin:SECRET https://x"'])
 	build_index(env)
-	lines = ['make test', "mssh -p hunter2 db1 'curl -u admin:SECRET https://x'"]
-	typed = "mssh -p hunter2 db1 'c"
-	assert drawn(grey_session(env, home, 'ble.sh', lines, operator=operator), typed) == typed
+	session = grey_session(env, home, 'ble.sh', ['make test', kept + "mssh db1 'curl -u admin:SECRET https://x' -p hunter2"], operator=operator)
+	try:
+		# (TAB's candidate comes where no hidden line starts as typed, also after a text where one does)
+		for text, more in (("mssh db1 'curl ", ''), ("mssh db2 'curl ", "-u admin:SECRET https://x' "), ("mssh db1 'curl ", '')):
+			session.send(typed + text)
+			session.settle_down(repr(text))
+			assert printed(session, RIGHT) == typed + text + more
+			session.send('\x15')
+			session.settle_down('the line emptied')
+	finally:
+		session.close()
 
 
 @pytest.mark.parametrize('mode', ['zsh-autosuggestions', 'zsh-autosuggestions-synchronous'])
-@pytest.mark.parametrize('listed', ['history completion', 'completion history', 'completion'])
+@pytest.mark.parametrize('listed', ['history completion', 'completion history', 'completion', 'completion mssh history'])
 def test_zsh_autosuggestions_draws_no_command_of_a_hidden_line_from_its_completion_strategy(tmp_path, mode, listed):
 	# the same in zsh, where the operator lists the plugin's completion strategy, which gives TAB's first match, behind the history, before it or alone
 	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\tdb1\t"curl -u admin:SECRET https://x"'])

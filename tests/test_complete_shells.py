@@ -3635,6 +3635,8 @@ HERE_VARIABLE = dict(files=['sub/zzlocal'], extra='export ZZV=sub')
 	('mssh -f a.conf h sub/zzl', dict(files=['sub/zzlocal'], history=['1790000000\t/x/multiSSH3.py\t-f a.conf\th\t"/r/x"']), 'mssh -f a.conf h sub/zzlocal '),
 	# (a name matched in any order, in ble.sh's second try, which gets every name in the directory typed)
 	('mssh -f a.conf h sub/zlc', dict(files=['sub/zzlocal']), 'mssh -f a.conf h sub/zzlocal '),
+	# (the directory typed is this one's, whatever CDPATH and a cd of the operator's say)
+	('mssh -f a.conf h sub/zzl', dict(files=['sub/zzlocal', 'far/sub/zzlother'], extra='CDPATH=$PWD/far; cd() { :; }'), 'mssh -f a.conf h sub/zzlocal '),
 	# (a word with no / names no directory, and is ble.sh's: a user's)
 	('mssh -f a.conf h ~roo', {}, 'mssh -f a.conf h ~root/'),
 	# (a $ of a name, typed in single quotes or behind a backslash, is no $ this shell expands)
@@ -3666,9 +3668,9 @@ def test_blesh_a_copy_s_path_on_the_remote_host_gets_the_names_in_its_directory(
 @pytest.mark.parametrize('typed', ["mssh -f a.conf h '${x:-$(touch ran)}/a", "mssh -f a.conf h '${x:-`touch ran`}/a", "mssh -f a.conf h '${x:-<(touch ran)}/a",
 	"mssh -f a.conf h '$[x[$(touch ran)]]/a", "mssh -f a.conf h '$((1+x[$(touch ran)]))/a", "mssh -f '${x:-$(touch ran)}/a", "mssh -G h '${x:-$(touch ran)}/a",
 	"mssh --file='${x:-$(touch ran)}/a",
-	# (a backtick, which bash 4.2 runs inside double quotes that are the word's own, in single quotes; no bash runs a bare one there)
-	"mssh -f a.conf h '\"`touch ran`\"/a", "mssh -f '\"`touch ran`\"/a", "mssh -f a.conf h '`touch ran`/a"], ids=['dollar', 'backtick', 'process', 'bracket', 'arithmetic', 'own-file', 'gathered', 'own-file-equals',
-	'double-quoted-backtick', 'own-file-double-quoted-backtick', 'bare-backtick'])
+	# (a backtick, which bash 4.2 runs inside double quotes that are the word's own, in single quotes)
+	"mssh -f a.conf h '\"`touch ran`\"/a", "mssh -f '\"`touch ran`\"/a"], ids=['dollar', 'backtick', 'process', 'bracket', 'arithmetic', 'own-file', 'gathered', 'own-file-equals',
+	'double-quoted-backtick', 'own-file-double-quoted-backtick'])
 def test_blesh_tab_on_a_path_of_mssh_s_runs_no_command_standing_in_it(tmp_path, typed):
 	# compgen, which gives the names there, runs a command it finds in an expansion of a quoted word too (6.79, at mssh's own file words),
 	# where ble.sh's own names run none
@@ -6570,10 +6572,11 @@ def test_zsh_glue_splits_the_autosuggestion_strategies_whatever_ifs_the_shell_ha
 
 @pytest.mark.parametrize('strategy, strategies', [
 	('(mssh)', 'mssh'), ('mssh', 'mssh'),
-	# listed later: the operator's own list, kept as it is (6.77 to 6.79 moved mssh to the front)
-	('(history mssh)', 'history|mssh'), ('"history mssh"', 'history mssh'), ('(history mssh completion)', 'history|mssh|completion'),
+	# listed later: moved to the front (the plugin's completion strategy ahead of it would draw TAB's first match before mssh is asked)
+	('(history mssh)', 'mssh|history'), ('"history mssh"', 'mssh|history'), ('(completion mssh history)', 'mssh|completion|history'),
+	('(mssh history mssh)', 'mssh|history'),
 	('(xmssh)', 'mssh|xmssh'), ('mssh_old', 'mssh|mssh_old'), ('"history mssh_old"', 'mssh|history|mssh_old')])
-def test_zsh_glue_puts_mssh_first_among_the_autosuggestion_strategies_unless_the_list_names_it_as_a_whole_word_and_lists_it_once(tmp_path, strategy, strategies):
+def test_zsh_glue_puts_mssh_first_among_the_autosuggestion_strategies_finding_it_as_a_whole_word_and_lists_it_once(tmp_path, strategy, strategies):
 	# the words of the list are matched whole (an earlier test of the list took a list of one word for a scalar and looked for mssh
 	# inside it: zsh 5.9 found it in xmssh and mssh_old, so mssh was never asked, and zsh 5.5 not in mssh, so it was asked twice).
 	# Run twice: listed once

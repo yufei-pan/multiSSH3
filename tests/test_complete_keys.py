@@ -1314,30 +1314,26 @@ def test_blesh_question_holds_the_newest_line_of_the_shell_s_history(tmp_path):
 	assert [line.strip() for line in tail.split('\n') if line] == ['echo older', PASSWORD_LINE]
 
 
-@pytest.mark.parametrize('options, answer, status, result', [
-	('', 'MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE', 0, 'enter=u[01-16] "nvidia-smi"\nown=1\nstatus=0'),
-	# no G line, or one with no text, a hidden line of the shell's history that ble.sh's own history source finds: ble.sh's next source
-	('', 'MSSHC1\nE', 0, 'status=1'),
-	('', 'MSSHC1\nG hold\t\nE', 0, 'status=1'),
-	('bleopt_complete_auto_history=1', 'MSSHC1\nG hold\t\nE', 0, 'status=1'),
-	# with that source off, in a newer ble.sh or an older one, TAB's first candidate would come next: none
-	("bleopt_complete_auto_history='[obsolete]' bleopt_complete_auto_complete_opts=syntax-unique:history-disabled", 'MSSHC1\nG hold\t\nE', 0, 'status=0'),
-	('bleopt_complete_auto_history=', 'MSSHC1\nG hold\t\nE', 0, 'status=0'),
-	('bleopt_complete_auto_history=', 'MSSHC1\nE', 0, 'status=1'),
+@pytest.mark.parametrize('answer, status, result', [
+	('MSSHC1\nG line\tu[01-16] "nvidia-smi"\nE', 0, 'enter=u[01-16] "nvidia-smi"\nown=1\nstatus=0 held='),
+	# no G line: ble.sh's next source. One with no text, a hidden line of the shell's history: the next source too, and the text typed is kept (for it
+	# the advice around enter lets only a line of a history through: test_complete_password_like.py)
+	('MSSHC1\nE', 0, 'status=1 held='),
+	('MSSHC1\nG hold\t\nE', 0, 'status=1 held=mssh -p h'),
 	# no whole answer, none in time, typing
-	('', 'MSSHC1\nG hold\t', 1, 'status=1'),
-	('', '', 142, 'status=1'),
-	('', '', 148, 'status=148'),
+	('MSSHC1\nG hold\t', 1, 'status=1 held='),
+	('', 142, 'status=1 held='),
+	('', 148, 'status=148 held='),
 ])
-def test_blesh_glue_draws_the_engine_s_text_and_leaves_the_line_to_the_next_source_else(options, answer, status, result):
+def test_blesh_glue_draws_the_engine_s_text_and_leaves_the_line_to_the_next_source_else(answer, status, result):
 	# no ble.sh: _mssh_complete_ble_ghost, cut out of the glue, with the query and ble.sh's enter stubbed
-	script = glue_function('bash', '_mssh_complete_ble_ghost', '\t\t') + '\n' + options + """
+	script = glue_function('bash', '_mssh_complete_ble_ghost', '\t\t') + """
 _ble_edit_str='mssh -p h' _ble_edit_ind=9
 _mssh_complete_is_mssh() { return 0; }
 _mssh_complete_ble_query() { _mssh_complete_answer=$ANSWER; return $STATUS; }
 ble/complete/auto-complete/enter() { echo "enter=$3"; echo "own=${_mssh_complete_own-}"; }
 _mssh_complete_ble_ghost
-echo "status=$?"
+echo "status=$? held=${_mssh_complete_held-}"
 """
 	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
 		env=dict(os.environ, ANSWER=answer, STATUS=str(status)))
@@ -1360,17 +1356,18 @@ echo "sources=${_ble_complete_auto_source[*]}"
 
 @pytest.mark.parametrize('listed, sources', [
 	('(history syntax)', 'mssh history syntax'),
-	# the operator's own list names it: kept as it is (6.77 to 6.79 moved mssh to the front)
-	('(history mssh syntax)', 'history mssh syntax'),
-	('(history syntax mssh)', 'history syntax mssh'),
+	# the operator listed it: moved to the front all the same (ble.sh's syntax source ahead of it would draw TAB's first candidate before mssh is asked)
+	('(history mssh syntax)', 'mssh history syntax'),
+	('(syntax history mssh)', 'mssh syntax history'),
 	('(mssh history)', 'mssh history'),
 	('(mssh)', 'mssh'),
+	('(mssh history mssh)', 'mssh history'),
 	# only a source named mssh is mssh's
 	('(xmssh mssh_old)', 'mssh xmssh mssh_old'),
 	('()', 'mssh'),
 ])
 @pytest.mark.parametrize('ifs', [' ', ':'], ids=['ifs-space', 'ifs-colon'])
-def test_blesh_glue_puts_its_source_first_where_the_operator_s_list_does_not_name_it_and_lists_it_once(listed, sources, ifs):
+def test_blesh_glue_puts_its_source_first_however_the_operator_listed_it_and_lists_it_once(listed, sources, ifs):
 	# (whatever IFS the shell has: the function that sets it up runs in the glue's guard, as here)
 	script = '\n'.join(glue_function('bash', name, indent) for name, indent in [('_mssh_complete_guard', ''), ('_mssh_complete_ble_source', '\t')]) + '''
 function ble/complete/auto-complete/enter { :; }

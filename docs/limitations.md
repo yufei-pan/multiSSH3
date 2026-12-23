@@ -618,8 +618,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     mssh's own `-pre` (`mssh -pre 10.1. web1 uptime`); mssh's own grey text can still offer the hosts and the command of what mssh
     ran, from its own history, once it has run a few times. Nothing but that text comes in such a line's place: TAB's
     first candidate, which ble.sh and zsh-autosuggestions' `completion` strategy would draw next, can be the line's own command
-    with another program's password in it. Where they look there before the history (`completion` listed first, ble.sh's
-    `complete_auto_history` off), it can still come when mssh's answer is late;
+    with another program's password in it. As in 6.79, it can still come when mssh's answer is late or the line is older than the
+    last 1,000, where the shell asks TAB before its history (`completion` listed first, ble.sh's `complete_auto_history` off) or
+    does not find the line there (one of the two, the line typed and the line kept, has a blank in front);
   - a password given without such a word is still drawn. First ipmitool's own `-P`, typed at mssh or after a bare `-ia`
     (`mssh -M -U admin -P SECRET bmc1 power status`, `mssh -ia -P SECRET web1 power status`), which mssh stops at (on Python 3.6 it
     runs the one without `-ia`, on the host `admin`): `-iu admin -ip SECRET` is kept back, and `-ia '-U admin -P SECRET'` is not. On
@@ -629,17 +630,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     that lacks its value (`-u -q SECRET`) or given to a flag (`-q=SECRET`); a non-breaking space behind the dash, as text copied from
     a web page can have it, or another script's letter in place of the `p`; another program's password that 6.79 held for a character
     in it (`mssh web1 ldapsearch -wSECRET!`). On lines mssh runs: another program's password
-    (`mssh web1 'ipmitool -U admin -P SECRET sel list'`, `-ia '-P SECRET'`); `MSSH_PASSWORD=SECRET mssh web1`; the password option in
-    a variable (`mssh $OPT SECRET web1`) or written oddly (`{,}-p`, `$'\x2dp'`, `-[p]` beside a file `-p`, bash's `>&--qp`, a line
-    break inside it; in a UTF-8 shell, a password right behind the `-p` that starts with a byte of another encoding, and on Alpine
-    Linux any line with such a byte in front of the option); and a line that names no mssh (`$MSSH -p SECRET web1`, or an alias of
-    yours for mssh, `m -p SECRET web1`).
+    (`mssh web1 'ipmitool -U admin -P SECRET sel list'`, `-ia '-P SECRET'`), also on a line that 6.79 held for its shape alone
+    (`mssh '-t 5' web1 'curl -u admin:SECRET https://x'`, which 6.79 drew with `-t 5` as two words); `MSSH_PASSWORD=SECRET mssh web1`;
+    the password option in a variable (`mssh $OPT SECRET web1`) or written oddly (`{,}-p`, `$'\x2dp'`, `-[p]` beside a file `-p`,
+    bash's `>&--qp`, a line break inside it; in a UTF-8 shell, a password right behind the `-p` that starts with a byte of another
+    encoding, and on Alpine Linux any line with such a byte in front of the option); and a line that names no mssh
+    (`$MSSH -p SECRET web1`, or an alias of yours for mssh, `m -p SECRET web1`).
 
   fish draws its own suggestion, where mssh has no hook, and so does a ble.sh from before 0.4.0-devel3 (0.3 included). Also drawn:
   after a zsh-autosuggestions loaded late with no prompt in between (zinit turbo with `_zsh_autosuggest_start` in `atload`), at the
   first key and on for as long as you type what it shows, or before zsh 5.3 at every key until the next prompt; after `ble-reload`
-  (and `ble-update`, which ends in it), until the glue is read again or a new shell is opened; and, with ble.sh's optional `contrib/histdb`, a password it completes word by word from its
-  database (`mssh -p h` draws the rest of `hunter2`). A glue file from before 6.80 asks mssh, which answers by the same rule:
+  (and `ble-update`, which ends in it), until the glue is read again or a new shell is opened; and, as in 6.79, with ble.sh's
+  optional `contrib/histdb`, a password it completes word by word from its database where no line of the history starts as typed
+  (`mssh web2 -p h` draws the rest of `hunter2`). A glue file from before 6.80 asks mssh, which answers by the same rule:
   not for a line older than the last 1,000, when the answer is late, where another tool draws first (atuin's, in ble.sh),
   or, before 6.77, until an mssh name and a space are typed; and a ble.sh one from 6.69 or earlier draws every such line.
   `mssh --completion install` writes the new one.
@@ -650,14 +653,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   holds a word written like a password option. About 400 lines of code go. Cost: harmless lines such as mssh web1 -- mkdir -p /x are
   not drawn by the shell either (mssh still offers them), and a few oddly encoded spellings can show again." What 6.80 draws again
   that 6.79 held: chief's decisions of 2026-12-23, not the user's words. C1108: the odd spellings, the option in a variable,
-  `-ia -P SECRET`, misspelled options (names without "pass" too) and contrib/histdb; to undo, the user says: "mssh must also hold a
-  line with -ia -P or a misspelled password option". C1116: an option in capitals behind one dash, options quoted together, an
-  option that lacks its value, a non-breaking space behind the dash; and, drawn by 6.79 too, the keys after a late load and
-  `ble-reload`; to undo: "mssh must also hold a password behind a misspelled or misplaced option". C1119: ipmitool's `-P` without a
-  `-ia`; another program's password that 6.79 held for a character in it (`mssh web1 ldapsearch -wSECRET!`, `-ia '-P SECRET{1}'`),
-  and what TAB learns of these; hosts and an option in one word; contrived shapes and more odd spellings; to undo: "mssh must also
-  hold ipmitool's own -P typed at mssh". For fish, an older ble.sh, old glue files and a slow answer: chief's decisions C786,
-  2026-12-15, and C965, 2026-12-21, not the user's words: the user may reverse them.
+  `-ia -P SECRET`, misspelled options (names without "pass" too) and contrib/histdb (which draws no more than with 6.79 since the last
+  fix round); to undo, the user says: "mssh must also hold a line with -ia -P or a misspelled password option". C1116: an option in
+  capitals behind one dash, options quoted together, an option that lacks its value, a non-breaking space behind the dash; and, drawn
+  by 6.79 too, the keys after a late load and `ble-reload`; to undo: "mssh must also hold a password behind a misspelled or misplaced
+  option". C1119: ipmitool's `-P` without a `-ia`; another program's password that 6.79 held for a character in it
+  (`mssh web1 ldapsearch -wSECRET!`, `-ia '-P SECRET{1}'`), and what TAB learns of these; hosts and an option in one word; contrived
+  shapes and more odd spellings (an option and its value quoted as one word, `'-t 5'`, among them); to undo: "mssh must also hold
+  ipmitool's own -P typed at mssh". For fish, an older ble.sh, old glue files and a slow answer: chief's decisions C786, 2026-12-15,
+  and C965, 2026-12-21, not the user's words: the user may reverse them.
 - Noted: 2026-12-23, 6.80's plan and build; its fix rounds the same day widened the pattern to names with `pass`. It takes the
   place of the entries on ordinary lines held back, on shell syntax the walk does not read, on rarer spellings and on another
   grey-text source put ahead of mssh's, which described the reading of 6.71 to 6.79.
@@ -721,13 +725,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   passwords that 6.79 left out: another program's, glued to its option in a remote command typed as words with no `--`, with a `~`, `[`
   or `]` in it (`mssh web1 redis-cli -aSEC~RET ping`), in double quotes a `;`, `&`, `|` or a tab too, and in single quotes any
   character where a `=` follows it; the value of one of mssh's options that starts with a dash and holds a space
-  (`mssh web1 -u '-x SECRET' uptime`); one with a `{` in a single-quoted value of `-ia` or `-ea`; and mssh's own, where a glob behind
-  the hosts word makes the option of a file's name (`mssh web1 -[p] SECRET uptime` beside a file `-p`).
+  (`mssh web1 -u '-x SECRET' uptime`); one with a `{` in a single-quoted value of `-ia` or `-ea`; one in an mssh in front of a quote
+  left open further on in the line (`mssh web1 redis-cli -aSECRET ping; echo 'x`), which 6.79 learned from the closed line alone; and
+  mssh's own, where a glob behind the hosts word makes the option of a file's name (`mssh web1 -[p] SECRET uptime` beside a file `-p`).
 - Why: what the shell makes of the rest is not known from the line, and guesses at it taught passwords.
 - Revisit when: an operator misses such an offer.
 - Approved: chief's decision C1109, 2026-12-23, not the user's words; it takes the place of C898 and of part (3) of C915. To undo,
   the user says: "TAB must learn from every mssh line of the shell's history". The passwords it learns that 6.79 left out: chief's
-  decision C1119, 2026-12-23 (undo: "mssh must also hold ipmitool's own -P typed at mssh").
+  decision C1119, 2026-12-23 (the tab, the single quotes in front of a `=`, `-u '-x SECRET'` and the quote left open by its clause on
+  more odd spellings; undo: "mssh must also hold ipmitool's own -P typed at mssh").
 - Noted: 2026-12-23, 6.80's plan and build; its fix round the same day added the quote left open and the options quoted together. It
   takes the place of the entry of 6.72 on a word holding a substitution.
 
