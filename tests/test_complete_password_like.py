@@ -13,7 +13,7 @@ import pytest
 import mssh_complete as mc
 import multiSSH3
 from complete_shell_harness import blesh_session, build_index, make_home, require_shell
-from test_complete_keys import (ENGINE, FAKE_MSSH, PICKED, RIGHT, SHELL_HISTORY, ZAS, glue_file, glue_function, home, printed, slow_engine, words,  # noqa: F401 (home: a fixture)
+from test_complete_keys import (ENGINE, FAKE_MSSH, PICKED, RIGHT, SHELL_HISTORY, ZAS, glue_file, glue_function, home, plain, printed, slow_engine, words,  # noqa: F401 (home: a fixture)
 	zsh_with)
 
 SPEC = mc.spec_from_parser(multiSSH3.get_parser())
@@ -336,6 +336,27 @@ def test_zsh_autosuggestions_draws_no_hidden_line_however_it_is_set_up(home, how
 		session.settle_down(repr(key))
 	assert session.line_after('', RIGHT) == 'echo bb'
 	assert drawn(session, 'mssh ') == 'mssh '
+
+
+# the plugin's autosuggest-fetch runs outside its emulate, in the operator's options, and reads "suggestion" after mssh's wrapper: under nounset it
+# is set whatever was found or hidden (else the key says "parameter not set", and the typed line is lost in the synchronous mode)
+@pytest.mark.parametrize('mode', ['zsh-autosuggestions', 'zsh-autosuggestions-synchronous'])
+def test_zsh_autosuggestions_own_key_says_nothing_under_nounset(home, mode):
+	env, home = home
+	sync = '\nunset ZSH_AUTOSUGGEST_USE_ASYNC\n' if mode.endswith('synchronous') else ''
+	session = zsh_with(env, home, zas=True, shell_history=SHELL_HISTORY + PASSWORD_LINE + '\n', extra=sync)
+	try:
+		session.send(" setopt nounset; bindkey '^O' autosuggest-fetch\r")
+		session.settle_down('the option')
+		# a line of the history, a hidden one, and a text no line starts with
+		for typed, line in (('ec', 'echo bb'), ('mssh ', 'mssh '), ('zz', 'zz')):
+			for key in typed + '\x0f':
+				session.send(key)
+				session.settle_down(repr(key))
+			assert session.line_after('', RIGHT) == line
+		assert 'parameter not set' not in plain(session.output.decode('utf-8', 'replace'))
+	finally:
+		session.close()
 
 
 # the plugin read again has its own function back, and another tool may wrap ours. At each prompt the plugin's own function is wrapped, a tool's

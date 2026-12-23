@@ -9918,10 +9918,12 @@ _mssh_complete_hides() {
 }
 
 _mssh_complete_zas_fetch() {
-	# what zsh-autosuggestions' _zsh_autosuggest_fetch_suggestion runs (_mssh_complete_zas_strategy sees to it): the plugin's own
+	# what zsh-autosuggestions' _zsh_autosuggest_fetch_suggestion runs (_mssh_complete_zas_wrap sees to it): the plugin's own
 	# function, for one strategy of the operator's list after the other, so that a line _mssh_complete_hides names is passed over for
 	# the next strategy's, whichever found it. mssh's own text is drawn. In the operator's options, as the plugin's own runs ([@]:
-	# under ksh_arrays the name alone is the first strategy, mssh's)
+	# under ksh_arrays the name alone is the first strategy, mssh's) but for nounset: the plugin's loop and the key autosuggest-fetch,
+	# which runs outside the plugin's emulate, read a suggestion that is not set where no line was found or the line found is hidden
+	setopt local_options unset
 	local _mssh_complete_strategy
 	for _mssh_complete_strategy in ${=ZSH_AUTOSUGGEST_STRATEGY[@]}; do
 		local ZSH_AUTOSUGGEST_STRATEGY="$_mssh_complete_strategy"
@@ -9929,6 +9931,7 @@ _mssh_complete_zas_fetch() {
 		[[ $_mssh_complete_strategy != mssh ]] && _mssh_complete_hides "${suggestion-}" && unset suggestion
 		[[ -n ${suggestion-} ]] && break
 	done
+	typeset -g suggestion="${suggestion-}"
 }
 
 _mssh_complete_ghost_unmark() {
