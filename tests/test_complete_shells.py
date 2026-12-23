@@ -3693,6 +3693,9 @@ FUZZY_COMPLETERS = "zstyle ':completion:*' completer _complete _complete:-fuzzy\
 @pytest.mark.parametrize('typed, given, expected', [
 	# (a completer behind that neither corrects nor is _files keeps its turn behind sudo: the name in the directory typed goes in)
 	('sudo mssh h cat sub/readme', dict(files=['sub/README', 'subx/readme'], extra=FUZZY_COMPLETERS), 'sudo mssh h cat sub/README '),
+	# (_prefix behind, which completes without what follows the cursor, cut the path typed to sub: it ends with them)
+	('sudo mssh -f a.conf h sub/zztail\x02\x02\x02\x02', dict(files=['a.conf', 'sub/zzlocal', 'subx/zzothertail'],
+		extra="setopt complete_in_word\nzstyle ':completion:*' completer _complete _ignored _prefix"), 'sudo mssh -f a.conf h sub/zztail'),
 	# (a name of mssh's history goes in beside the refused names, which end the completers that correct)
 	('sudo mssh h cat sub/zzo', dict(NEAR, history=['"cat sub/zzone"'], extra=DEBIAN_COMPLETERS), 'sudo mssh h cat sub/zzone '),
 	# (a call with no name, compadd -f of an empty list, refused none: the completers behind keep their turn)

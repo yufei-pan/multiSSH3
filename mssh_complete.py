@@ -9650,10 +9650,11 @@ _mssh_complete_compadd() {
 		else
 			# (file names, of which zsh gives only those that fit the word typed: this rule alone refuses them. Where sudo or xargs runs mssh,
 			# their own completion, in _arguments, tells zsh that nothing matched, and zsh went on to the completers behind, where one that
-			# corrects, or _files, changed the directory typed. _comp_mesg ends them, as where zsh shows a message in place of names. Only
-			# where one of those is still to come: one behind that does neither, _complete with a matcher of its own, can have names to give)
+			# corrects, or _files, changed the directory typed, or _prefix, which completes without what follows the cursor, cut it.
+			# _comp_mesg ends them, as where zsh shows a message in place of names. Only where one of those is still to come: one behind
+			# that does none of this, _complete with a matcher of its own, can have names to give)
 			(( _mssh_complete_file && $#_mssh_complete_in && ${funcstack[(I)_arguments]} > ${funcstack[(I)_mssh]} )) &&
-				[[ -n ${(M)${(@)_completers[_completer_num+1,-1]}:#_(correct|approximate|files)*} ]] && _comp_mesg=1
+				[[ -n ${(M)${(@)_completers[_completer_num+1,-1]}:#_(correct|approximate|files|prefix)*} ]] && _comp_mesg=1
 			[[ $_mssh_complete_under == "$_mssh_complete_value"* ]] || return 1
 			_mssh_complete_under=${_mssh_complete_under#"$_mssh_complete_value"}
 			# (none of them does, the user names of chown sub/zz: left out here, not one by one in the loop below, which took zsh 5.0.2 1.0 s
