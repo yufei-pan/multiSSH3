@@ -450,6 +450,8 @@ TEACHES_NOTHING = [
 	"mssh web1 'uptime", 'mssh web1 \'export PGPASSWORD=hunter2; psql -c "',
 	# the engine's own placeholder for a substitution, typed in the line
 	"mssh web1 'echo \ue001; uptime'", "mssh web1 'a;\ue001'",
+	# no hosts word, and the last option still wants its value: mssh stops there
+	'mssh -ia hunter2 -t', 'mssh -u=hunter2 -u', "mssh -ea '-v hunter2' -t",
 ]
 
 

@@ -924,6 +924,7 @@ def _hosts_word_known(words, roles, spec):
 	Whether the word the roles take for the hosts is the one mssh takes: it runs each word before it, its own options, each with the value
 	it needs. Where it stops, the word may be a password (`mssh --passwd SECRET web1`, `mssh -ia -P SECRET web1`), and so may a part of
 	a word of options and more quoted together ('-ia -P SECRET') or of a hosts word with a part that starts with "-" ('web1,-PSECRET').
+	With no hosts word, mssh stops too where the last option still wants its value (`mssh -ia SECRET -t`).
 	'''
 	owed = False
 	for token, (role, option) in zip(words, roles):
@@ -940,7 +941,7 @@ def _hosts_word_known(words, roles, spec):
 			if verdict != 'options':
 				return False
 			owed = readings[-1][1] is None and readings[-1][0].nargs in ('1', '+')
-	return True
+	return not owed
 
 SLOT_OPTION = 'option'
 SLOT_VALUE = 'value'
