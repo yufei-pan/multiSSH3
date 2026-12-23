@@ -3623,6 +3623,8 @@ def test_zsh_a_copy_s_path_on_the_remote_host_keeps_its_directories_as_a_remote_
 
 
 DOLLAR = dict(files=['zza$b/zzdol', 'zza$bx/zzother'])
+HOME_VARIABLE = dict(home_files=['zzsub/zzhome', 'zzsubx/zzother'], extra='export ZZV=zzsub')
+HERE_VARIABLE = dict(files=['sub/zzlocal'], extra='export ZZV=sub')
 
 
 @pytest.mark.parametrize('typed, given, expected', [
@@ -3641,6 +3643,17 @@ DOLLAR = dict(files=['zza$b/zzdol', 'zza$bx/zzother'])
 	("mssh -G h 'zza$b/zz", DOLLAR, "mssh -G h 'zza$b/zzdol' "),
 	("mssh -f a.conf h $'zza$b/zz", DOLLAR, "mssh -f a.conf h $'zza$b/zzdol' "),
 	("mssh -f a.conf h 'zza$b/zzo", DOLLAR, None),
+	# (a $ this shell expands behind a ~ stays as typed, a backslash in front of it named another directory of the host)
+	('mssh -f a.conf h ~/$ZZV/zz', HOME_VARIABLE, 'mssh -f a.conf h ~/$ZZV/zzhome '),
+	('mssh -f a.conf h ~/${ZZV}/zz', HOME_VARIABLE, 'mssh -f a.conf h ~/${ZZV}/zzhome '),
+	('mssh -G h ~/$ZZV/zz', HOME_VARIABLE, 'mssh -G h ~/$ZZV/zzhome '),
+	('mssh --file=~/$ZZV/zz', HOME_VARIABLE, 'mssh --file=~/$ZZV/zzhome '),
+	# (a directory behind a ~ ends in its /, for the next TAB; a name there matched in any order)
+	('mssh -f a.conf h ~/zzd', dict(home_files=['zzdir/in1']), 'mssh -f a.conf h ~/zzdir/'),
+	('mssh -f a.conf h ~/zzsub/zhm', HOME_VARIABLE, 'mssh -f a.conf h ~/zzsub/zzhome '),
+	# (in single quotes no shell here expands it: no name of the directory it would give)
+	("mssh -f a.conf h '$ZZV/zz", HERE_VARIABLE, None),
+	("mssh -f '$ZZV/zz", HERE_VARIABLE, None),
 ])
 def test_blesh_a_copy_s_path_on_the_remote_host_gets_the_names_in_its_directory(tmp_path, typed, given, expected):
 	line, _ = review_line(tmp_path, 'ble', typed, pre='mssh() { :; }', read_remote=False, **given)
@@ -3648,10 +3661,11 @@ def test_blesh_a_copy_s_path_on_the_remote_host_gets_the_names_in_its_directory(
 
 
 @pytest.mark.parametrize('typed', ["mssh -f a.conf h '${x:-$(touch ran)}/a", "mssh -f a.conf h '${x:-`touch ran`}/a", "mssh -f a.conf h '${x:-<(touch ran)}/a",
-	"mssh -f a.conf h '$[x[$(touch ran)]]/a"], ids=['dollar', 'backtick', 'process', 'arithmetic'])
-def test_blesh_tab_on_a_copy_s_path_on_the_remote_host_runs_no_command_standing_in_it(tmp_path, typed):
-	# compgen, which gives the names there, runs a command it finds in an expansion of a quoted word too, where ble.sh's own names, as 6.79
-	# gave them, ran none
+	"mssh -f a.conf h '$[x[$(touch ran)]]/a", "mssh -f a.conf h '$((1+x[$(touch ran)]))/a", "mssh -f '${x:-$(touch ran)}/a", "mssh -G h '${x:-$(touch ran)}/a",
+	"mssh --file='${x:-$(touch ran)}/a"], ids=['dollar', 'backtick', 'process', 'bracket', 'arithmetic', 'own-file', 'gathered', 'own-file-equals'])
+def test_blesh_tab_on_a_path_of_mssh_s_runs_no_command_standing_in_it(tmp_path, typed):
+	# compgen, which gives the names there, runs a command it finds in an expansion of a quoted word too (6.79, at mssh's own file words),
+	# where ble.sh's own names run none
 	line, _ = review_line(tmp_path, 'ble', typed, pre='mssh() { :; }', read_remote=False)
 	assert (line, (tmp_path / 'work' / 'ran').exists()) == (typed, False)
 
@@ -3661,7 +3675,7 @@ DEBIAN_COMPLETERS = "zstyle ':completion:*' completer _expand _complete _correct
 
 @pytest.mark.parametrize('before, completers', [('sudo ', DEBIAN_COMPLETERS), ('xargs ', DEBIAN_COMPLETERS), ('env ', DEBIAN_COMPLETERS), ('command ', DEBIAN_COMPLETERS), ('exec ', DEBIAN_COMPLETERS),
 	# (zsh's own file names as a completer behind, as the grml setup has them)
-	('sudo ', "zstyle ':completion:*' completer _complete _match _ignored _prefix _files")], ids=['sudo', 'xargs', 'env', 'command', 'exec', 'files'])
+	('sudo ', "zstyle ':completion:*' completer _complete _match _ignored _files")], ids=['sudo', 'xargs', 'env', 'command', 'exec', 'files'])
 def test_zsh_the_completers_behind_a_command_that_runs_mssh_write_no_other_directory(tmp_path, before, completers):
 	# the completion of sudo says that nothing matched where mssh refused the names, and zsh went on to the completers behind, which
 	# changed the directory: sudo mssh h rm sub/zz gave rm subx/zzother (6.79)
@@ -3923,7 +3937,7 @@ def test_bash_with_direxpand_mssh_s_own_names_come_with_the_expanded_directory(t
 	assert os.path.exists(local_words('bash', line)[-1].split('=', 1)[-1].rstrip('/')), line
 
 
-@pytest.mark.parametrize('typed', ['mssh -f "$PWD"/zzs.', 'mssh -f "$HOME"/zzh.', 'mssh -f "${PWD}"/zzs.', 'mssh -f "$PWD/"zzs.', 'mssh --file="$PWD"/zzs.',
+@pytest.mark.parametrize('typed', ['mssh -f "$PWD"/zzs.', "mssh -f ''$PWD/zzs.", 'mssh -f "$HOME"/zzh.', 'mssh -f "${PWD}"/zzs.', 'mssh -f "$PWD/"zzs.', 'mssh --file="$PWD"/zzs.',
 	'mssh -k "$HOME"/zzh.', 'mssh -f "$PWD"/zzdir', 'mssh -f "$PWD"/zzdir/in'])
 def test_bash_a_dollar_in_a_word_whose_quote_closes_before_its_end_does_not_reach_mssh_as_a_literal(tmp_path, typed):
 	# readline escaped the $ (bash before 5.2 outside quotes too), and mssh got the literal text \$PWD/zzs.txt: no wrong word

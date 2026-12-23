@@ -7696,9 +7696,9 @@ _mssh_complete_tab() {
 		_mssh_complete_subword=${COMPS:${#progcomp_prefix}}
 		# the name to complete files for, in the form ble.sh takes back as a value. A word starting with ~ stays as typed,
 		# its backslashes off: ble.sh inserts a value's leading ~ bare, and the engine's candidates are for the ~. Any other
-		# word is ble.sh's own value of it, COMPV (quotes off, a $HOME expanded here); the typed $HOME/x would come back
-		# as a value, which ble.sh quotes as \$HOME/x. Else $2
-		if [[ $_mssh_complete_subword == '~'* ]]; then
+		# word, and one with a $ behind its ~, is ble.sh's own value of it, COMPV (quotes off, a $HOME expanded here); the
+		# typed $HOME/x would come back as a value, which ble.sh quotes as \$HOME/x. Else $2
+		if [[ $_mssh_complete_subword == '~'* && $_mssh_complete_subword != *\$* ]]; then
 			_mssh_complete_unescape "$_mssh_complete_subword"
 			_mssh_complete_plain=$_mssh_complete_value
 		elif [[ -n ${COMPV+set} && $COMPV == "${progcomp_prefix-}"* && ( -n ${COMPV:${#progcomp_prefix}} || -z $_mssh_complete_subword ) ]]; then
@@ -7779,15 +7779,18 @@ _mssh_complete_tab() {
 						# a copy's path on the remote host, with a directory in it: ble.sh's own file names stay out, which take each directory
 						# typed for the start of one here (sub/zz for subx/zzother), and compgen's, which do not, go in where mssh has no
 						# name of its own (files 2, below): in ble.sh's second try, which matches in any order, every name in the directory
-						# typed, and ble.sh takes the ones that fit. A word with no / names no directory, and is ble.sh's (~roo). Nor any
-						# name for a word holding a $(, ${ or $[: compgen runs the commands it finds in such an expansion, of a word in
-						# quotes too (${x:-$(...)}, a backtick in it as well), where ble.sh, asked for the names, ran none
+						# typed, and ble.sh takes the ones that fit. These names stand alone, so they are for ble.sh's value of the word, one
+						# that starts with ~ too: it matches them with that, marks a directory and writes the word back as typed. A word with
+						# no / names no directory, and is ble.sh's (~roo)
 						remote)
 							if (( _mssh_complete_ble )) && [[ $_mssh_complete_subword == */* ]]; then
-								(( _mssh_complete_files )) || [[ $_mssh_complete_plain == *\$[\(\{\[]* ]] || _mssh_complete_files=2
+								[[ $_mssh_complete_files == 1 && $_mssh_complete_before == *"${COMPS-}" ]] || _mssh_complete_files=2
 								compopt +o default 2>/dev/null || :
 								compopt -o ble/no-default 2>/dev/null || :
-								(( _mssh_complete_typed_line )) && [[ $_mssh_complete_before != *"$COMPS" ]] && _mssh_complete_plain=${_mssh_complete_plain%"${_mssh_complete_plain##*/}"}
+								if (( _mssh_complete_files == 2 && _mssh_complete_typed_line && ! _mssh_complete_asked_again )) && [[ ${COMPV-} == "${progcomp_prefix-}"*/* ]]; then
+									_mssh_complete_plain=${COMPV:${#progcomp_prefix}}
+									[[ $_mssh_complete_before == *"$COMPS" ]] || _mssh_complete_plain=${_mssh_complete_plain%"${_mssh_complete_plain##*/}"}
+								fi
 							fi
 							;;
 					esac
@@ -7899,15 +7902,16 @@ _mssh_complete_tab() {
 	fi
 	# (2, a copy's path on the remote host: mssh's own words, a destination used before, stand alone, as where ble.sh gave the names)
 	(( _mssh_complete_files == 2 && ${#_mssh_complete_reply[@]} )) && _mssh_complete_files=0
+	# (a $ in ble.sh's value of the word is a name's. Where no such directory is here, compgen would expand it, and run a command standing in
+	# it, '${x:-$(...)}: ble.sh, asked for the names, does neither)
+	(( _mssh_complete_typed_line )) && [[ $_mssh_complete_plain == *\$*/* && ! -d ${_mssh_complete_plain%/*} ]] && _mssh_complete_files=0
 	if (( _mssh_complete_files )); then
-		if [[ ${_mssh_complete_cur//\\?/} == *\$* && ${_mssh_complete_subword//\\?/} == *\$* && ${_mssh_complete_subword#\$} != \'* ]] &&
-			! shopt -q direxpand 2>/dev/null; then
+		if (( ! _mssh_complete_typed_line )) && [[ ${_mssh_complete_cur//\\?/} == *\$* ]] && ! shopt -q direxpand 2>/dev/null; then
 			# a $ this shell expands, in mssh's own file word: readline's file name mode escaped it (in double quotes always, outside
 			# them before bash 5.2), and mssh got the literal text. The glue writes the names, as it does a remote command's, with the
 			# typed part kept. The engine's words go: they are written for that mode, and history holds such a path expanded. Not
 			# under direxpand: bash expands the word itself before completing, and the names compgen gives are the expanded ones.
-			# Nor for a $ of a name, typed behind a backslash or in single quotes, which ble.sh's typed word shows (readline's has
-			# no quote): the names then go in as any other
+			# Nor in ble.sh, whose value of the word has the $ expanded, and which keeps the part typed itself
 			_mssh_complete_local=1
 			_mssh_complete_head "$_mssh_complete_cur" || _mssh_complete_unsplit=1
 			mapfile -t _mssh_complete_delegated < <(compgen -f -- "$_mssh_complete_plain" 2>/dev/null || :)

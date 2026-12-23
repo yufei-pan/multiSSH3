@@ -2240,7 +2240,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   could tell a short path from a directory that is not here.
 - Revisit when: an operator whose hosts share this machine's directories (a shared home) misses it.
 - Approved: chief's decision C1044, 2026-12-22, for a remote command, and C1110, 2026-12-23, for a copy's path; not the user's words. To undo, the
-  user says: 'write out a short path in a copy again'.
+  user says: 'mssh must write out short remote paths at one TAB again', or, for a copy alone, 'write out a short path in a copy again'.
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
@@ -2263,9 +2263,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
   where `sub/` here has no such name, and `sbu/zzfile` becomes `sub/zzfile`, as `sudo rm` does. Where this machine has names for the text typed,
   all in other directories, the line stays as typed from 6.80: `sudo mssh h rm sub/zz` (6.79 wrote `subx/zzother`). A path that is right on the
   remote host but has no name on this machine counts as mistyped, and its directory can be changed. The same behind `xargs`, `strace` and the
-  other commands whose completion goes on to mssh's, which ones by zsh version; mssh typed by itself is not corrected. Behind a command zsh has
-  no completion for (`flock`, `taskset`; `timeout` on zsh 5.0.2) mssh is not asked, and zsh's own file names change a directory as for any
-  command. zsh's default list has no completer that corrects. Look at the line before you press Enter.
+  other commands whose completion goes on to mssh's, which ones by zsh version; mssh typed by itself is not corrected. zsh's default list has
+  no completer that corrects. Look at the line before you press Enter.
 - Why: the completion of `sudo` tells zsh that nothing matched, and zsh goes on to the completer that corrects. mssh ends that where
   this machine had file names for the text typed, all in other directories. Where it had none, the text may be mistyped or a name only the host
   has, and the correction works on the whole path: held to the directories typed, it lost names, and zsh cut `--output=~/dir/na` to `--output=`.

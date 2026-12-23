@@ -13,7 +13,7 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import end_session, until_ctrl_c_is_trapped, WAIT
-from conftest import signal_pid
+from waits import gone
 
 FAKE_PICKER = r'''
 sleep "$1"
@@ -54,13 +54,7 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', c
 		out = process.stdout.read()
 		code = process.wait(WAIT)
 		taken = time.monotonic() - started
-		running = []
-		for pid in (pids.read_text().split() if pids.exists() else []):
-			try:
-				signal_pid(int(pid), 0)
-				running.append(pid)
-			except OSError:
-				pass
+		running = [pid for pid in (pids.read_text().split() if pids.exists() else []) if not gone(int(pid))]
 		assert os.listdir(str(folder)) == []
 	finally:
 		# what is left: the sleep of a picker that was stopped and the time limit's, all of it where the test failed

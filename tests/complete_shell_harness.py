@@ -249,7 +249,7 @@ def _runs_start_script(pid):
 		except OSError:
 			return False
 	else:
-		command = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], stdout=subprocess.PIPE, timeout=30).stdout
+		command = subprocess.run(['ps', '-ww', '-o', 'command=', '-p', str(pid)], stdout=subprocess.PIPE, timeout=30).stdout
 	return b'MSSH_COMPLETE_CLAIM=$dir/claim' in command
 
 def _hang_up_start_scripts(leader):
