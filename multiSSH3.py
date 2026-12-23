@@ -7579,6 +7579,12 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		hosts = frozenset(hosts.keys())
 	# no hosts: none to look up (formHostStr's EMPTY_HOSTS is a name for the echoed command only)
 	hostStr = formHostStr(hosts) if hostTokens else ''
+	# a skip host whose range cannot be written out: going on would run on the hosts meant to be left out
+	for name in expand_hostnames_local(_host_tokens_in_order(skip_hosts))[1] if skip_hosts else ():
+		if _too_many_hosts(name):
+			_abort(1, f'-X, --skip_hosts: {name!r} {_TOO_MANY_HOSTS}', called=called)
+		if _has_open_range(name.rpartition('@')[2]):
+			_abort(1, f'-X, --skip_hosts: {name!r} has a range with an end missing: give both ends, such as node[2-9]', called=called)
 	skipHostStr = formHostStr(skip_hosts) if skip_hosts else ''
 	if files:
 		if not file:
