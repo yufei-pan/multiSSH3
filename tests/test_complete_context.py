@@ -608,6 +608,15 @@ def test_path_modes_make_path_features():
 	# (short options written together behind the command's first word are the command's, rpm's -qa)
 	('mssh h rpm -qG sub/zz', '', 'plain', False),
 	('mssh h rpm -qf sub/zz', '', 'plain', False),
+	# (in a copy mssh reads them as its own wherever they stand, up to the "--"; behind it every word is a path. The word being typed
+	# gives none, unfinished as it is)
+	('mssh -f a h x -qG sub/zz', '', 'gather', False),
+	('mssh -f sub/zz', ' h x -qG', 'gather', True),
+	('mssh -f a h -- -qG sub/zz', '', 'push', True),
+	('mssh -f a h x -qG', '', 'push', True),
+	# (a -M written so ends no copy: read as ipmi's, its words were a command's, with the passwords its history holds)
+	('mssh -f a -qM h sub/zz', '', 'push', True),
+	('mssh -fa -qM h sub/zz', '', 'push', True),
 ])
 def test_a_copy_s_path_on_the_remote_host_is_told_from_this_machine_s(before, after, mode, remote):
 	context = mc.parse_context(before, after, SPEC)

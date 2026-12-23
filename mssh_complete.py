@@ -1027,16 +1027,17 @@ SLOT_COMMAND = 'command'
 def _given_dests(words, roles, spec, current):
 	'''
 	The dests of the options a typed mssh line gives, but for the word being typed (words[current]): those of short options written together
-	(-Gf, -qG), which assign_roles gives no one option, too.
+	(-Gf, -qG), which assign_roles gives no one option, too, in front of the "--" wherever they stand, as mssh reads them.
 	'''
-	start = _command_start(words, roles, spec)
 	dests = set()
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
+		if role == ROLE_SEPARATOR:
+			break
 		if index == current:
 			continue
 		if option is not None:
 			dests.add(option.dest)
-		elif role == ROLE_OPTION or role == ROLE_COMMAND and index < start:
+		elif role in (ROLE_OPTION, ROLE_COMMAND):
 			dests.update(reading[0].dest for reading in read_option_word(token.text, spec)[1])
 	return dests
 
@@ -1217,8 +1218,9 @@ def parse_context(before, after, spec, shell=None):
 	dests = _given_dests(words, roles, spec, current)
 	if mode in PATH_MODES:
 		# (a copy by an option of its own. A line that only short options written together make one (-qG, -qfFILE) stays a remote command's:
-		# its names keep the directories typed too, and with an older glue as well)
-		mode = _mode(dests)
+		# its names keep the directories typed too, and with an older glue as well. A -M written so does not end the copy here: the words
+		# behind the hosts would be a command's, with the passwords its history holds, which 6.79 did not offer for them)
+		mode = _mode(dests - {'ipmi'})
 	return Context(slot=slot, option=option, prefix=prefix, value_start=value_start,
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
 		command_words=command_words, command_word_index=command_word_index, command_prefix=command_prefix, whole=whole,
