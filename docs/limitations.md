@@ -730,12 +730,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`mssh web1 -u '-x SECRET' uptime`); one with a `{` in a single-quoted value of `-ia` or `-ea`; one in an mssh in front of a quote
   left open further on in the line (`mssh web1 redis-cli -aSECRET ping; echo 'x`), which 6.79 learned from the closed line alone; and
   mssh's own, where a glob behind the hosts word makes the option of a file's name (`mssh web1 -[p] SECRET uptime` beside a file `-p`).
+  mssh's own grey text can also offer a command of mssh's own history sooner than with 6.79, another program's password in it
+  (`echo SECRET | sudo -S reboot`, after a few runs on the same hosts): a line of the shell's history that now teaches nothing stood
+  against it before. `--no_history` keeps a run out of that history; a space in front of the line does not.
 - Why: what the shell makes of the rest is not known from the line, and guesses at it taught passwords.
 - Revisit when: an operator misses such an offer.
 - Approved: chief's decision C1109, 2026-12-23, not the user's words; it takes the place of C898 and of part (3) of C915. To undo,
   the user says: "TAB must learn from every mssh line of the shell's history". The passwords it learns that 6.79 left out: chief's
   decision C1119, 2026-12-23 (the tab, the single quotes in front of a `=`, `-u '-x SECRET'` and the quote left open by its clause on
-  more odd spellings; undo: "mssh must also hold ipmitool's own -P typed at mssh").
+  more odd spellings; undo: "mssh must also hold ipmitool's own -P typed at mssh"). The command of mssh's own history offered sooner:
+  chief's decision C1140, 2026-12-23 (undo: "mssh must not offer a command that holds another program's password").
 - Noted: 2026-12-23, 6.80's plan and build; its fix round the same day added the quote left open and the options quoted together. It
   takes the place of the entry of 6.72 on a word holding a substitution.
 
