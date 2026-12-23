@@ -17,6 +17,7 @@ import pytest
 import mssh_complete as mc
 from complete_shell_harness import (ENGINE, ENGINE_LIMIT, require_zsh_5_3, WITH_AND_WITHOUT_DEBUG_LOG, with_debug_log, aged, bash_locale, bash_session, blesh_session, build_index,
 	debug_log_size, fish_session, glue_text, gone, make_home, require_shell, Session, until_ctrl_c_is_trapped, WAIT, without_command, zsh_session)
+from waits import wait_until
 
 HISTORY = ['17900000{:02d}\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"'.format(number) for number in range(6)] + [
 	'1790000100\t/x/multiSSH3.py\t-su -u=root\tstorage1\t"df -h /data"',
@@ -353,10 +354,11 @@ def test_bash_ctrl_c_while_the_picker_starts_keeps_the_line(home):
 		session.send('\x03')
 		(home / 'go').write_text('')
 		assert 'type to filter' in session.read_until(b'type to filter')
-		# (waited for: how long the menu takes to close and bash to draw the line again is the machine's)
+		# (both waited for: how long the menu takes to close is the machine's, and the glue gives Ctrl-C back its meaning, ISIG, only once
+		# the line is drawn again)
 		rows = screen_when(session, lambda rows: rows == ['@@READY@@ mssh gpu[01-16]'])
 		assert rows == ['@@READY@@ mssh gpu[01-16]'], rows
-		assert termios.tcgetattr(session.fd)[3] & termios.ISIG
+		assert wait_until(lambda: termios.tcgetattr(session.fd)[3] & termios.ISIG)
 		assert printed(session, 'x') == 'mssh gpu[01-16] x'
 	finally:
 		session.close()
