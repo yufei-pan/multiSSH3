@@ -2228,8 +2228,9 @@ Ctrl-R or during TAB's query losing the line's first letter).
   With `sub/zzfile` here, `mssh h cat s/zz<TAB>` stays as typed, where plain `cat` (and 6.78) writes `sub/zzfile`; so does a
   directory typed in another case (`Sub/` for `sub/`; in zsh under a matcher that ignores case), and a name with a `/` that is no
   file (`git checkout fe/a` for `feature/a`). In zsh also `~/D/pr` for `~/Documents/project`. The part at the cursor still completes, so TAB at each
-  directory writes the path out (`su<TAB>zz<TAB>`). mssh's own file options (`-f s/zz`) complete as before. zsh's correcting completers,
-  `_approximate` or `_correct` ahead of `_complete`, and Ctrl-X c, still change the directory typed, as in 6.78.
+  directory writes the path out (`su<TAB>zz<TAB>`). mssh's own file options (`-f s/zz`) complete as before. zsh's correcting completers still
+  change the directory typed, as in 6.78: Ctrl-X c, `_approximate` or `_correct` ahead of `_complete`, and behind it too where another
+  command runs mssh ([`sudo mssh`, `xargs mssh`](#zsh-behind-sudo-or-xargs-a-correcting-completer-can-write-another-directory-over-the-one-typed)).
 - Why: the directory is the remote host's. zsh and fish took it for the start of a name on this machine and wrote that name over
   it: `mssh h rm sub/zz` became `rm subx/zzother`, and zsh made `/etc/cron.d/` into `/etc/cron.daily/`. Only the remote host
   could tell a short path from a directory that is not here.
@@ -2261,6 +2262,19 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: the ble.sh pin moves to a release with the fix: drop the `sed` and its `grep`.
 - Noted: 2026-11-07.
 
+### zsh: behind sudo or xargs, a correcting completer can write another directory over the one typed
+- Kind: deferred
+- What the operator sees: with a completer list that corrects after `_complete` (`_complete _approximate`, or Debian's suggested
+  `_expand _complete _correct _approximate`) and `subx/zzother` on this machine, `sudo mssh h rm sub/zz<TAB>` becomes
+  `sudo mssh h rm subx/zzother`, as in 6.78; without `sudo` the line stays as typed from 6.79. The same behind `xargs`, and, by zsh
+  version, `command`, `exec`, `timeout` or `env`. zsh's default list has no completer that corrects. Look at the line before you press Enter.
+- Why: the completion of `sudo` tells zsh that nothing matched where mssh refused the names, and zsh goes on to the completer that
+  corrects, which is left to itself (mssh's rule there lost names and cut the line back).
+- Plan (6.80): in a correcting pass behind `_complete`, mssh adds none of the names its rule refused. Tried whole, it also ends the
+  correction of a mistyped file name behind `sudo mssh`, so it has to tell the two apart.
+- Revisit when: 6.80.
+- Noted: 2026-12-22, a deferral, not asked.
+
 ### Another grey-text source put ahead of mssh's later can still draw a password
 - Kind: deferred
 - What the operator sees: the common case is atuin in ble.sh. Atuin's bash integration puts its source at the front of ble.sh's list
@@ -2274,6 +2288,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Way round: with atuin, add this as the last line of `.bashrc`, after the lines that load ble.sh and atuin:
   `[[ ${BLE_VERSION-} ]] && ble/util/import/eval-after-load core-complete 'ble/array#remove _ble_complete_auto_source mssh; ble/array#unshift _ble_complete_auto_source mssh'`
   (atuin's grey text then still draws where mssh has nothing to say). A list you set yourself later has to name mssh first.
-- Plan: not in 6.78; whether and how it is closed is an open question (docs/progress.md).
-- Revisit when: that question is answered.
+- Plan (6.80): the shell's own grey text draws no mssh line that holds a word written like a password option, whichever source found it.
+- Revisit when: 6.80.
 - Noted: 2026-12-21, 6.77's second re-review.
