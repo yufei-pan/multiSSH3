@@ -3756,7 +3756,9 @@ def test_fish_tab_leaves_a_copy_s_path_on_the_remote_host_as_typed(setup, tmp_pa
 		(work / name).write_text('')
 	session = fish_session(home, env, '', pre="cd '{}'; function mssh; end; source '{}'".format(work, glue_file(home, 'fish')))
 	try:
-		for typed, expected in (('mssh -G -f sub/zz', None), ('mssh -G h crn.d/', None), ('mssh h rm sub/zz', None), ('mssh -G -f subx/zz', 'mssh -G -f subx/zzother '), ('mssh h rm subx/zz', 'mssh h rm subx/zzother ')):
+		# (zzq/zz names nothing here: the filter's call gets no name at all)
+		for typed, expected in (('mssh -G -f sub/zz', None), ('mssh -G h crn.d/', None), ('mssh h rm sub/zz', None), ('mssh -G -f zzq/zz', None), ('mssh h rm zzq/zz', None),
+				('mssh -G -f subx/zz', 'mssh -G -f subx/zzother '), ('mssh h rm subx/zz', 'mssh h rm subx/zzother ')):
 			assert session.line_after(typed) == (expected or typed)
 	finally:
 		session.close()

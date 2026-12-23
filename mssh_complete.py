@@ -10952,9 +10952,9 @@ switch "$FISH_VERSION"
 				set names (__fish_complete_path "$word")
 			end
 			if test "$remote" = 1
-				# (a copy's path on the remote host. The names come without quotes: word too, a quote left open closed first)
+				# (a copy's path on the remote host. The names come without quotes: word too, which string unescape reads with a quote left open)
 				set word (string replace -r '[^/]*$' '' -- "$word")
-				set word (string unescape -- "$word"; or string unescape -- "$word\""; or string unescape -- "$word'")
+				set word (string unescape -- "$word")
 				set names (__mssh_complete_under "$word" $names)
 			end
 			set -q names[1]; and printf '%s\n' $names
