@@ -2831,6 +2831,36 @@ def test_zsh_before_5_3_one_tab_over_40000_names_takes_seconds(tmp_path, typed, 
 	assert took < 8 * loop, (took, loop)
 
 
+def test_zsh_before_5_3_one_tab_over_40000_names_of_a_copy_s_path_makes_no_loop(tmp_path):
+	# a copy's path on the remote host, in a directory of 40,000 names, one of them with a blank: the compadd wrapper hands them on as they
+	# came, but for the directories, with no loop over them. The line is the CPU time of a loop of zsh's own over the same names (as above):
+	# the TAB took 0.3 such loops with no loop of the wrapper's, as in 6.79, and 2.7 with it (zsh 5.0.2)
+	if zsh_version() >= (5, 3):
+		pytest.skip('zsh 5.3 and later append in time that does not grow with the length')
+	env, home = make_home(tmp_path)
+	build_index(env)
+	work = tmp_path / 'work'
+	session = None
+	try:
+		(work / 'big').mkdir(parents=True)
+		for name in ['f{:05d}'.format(index) for index in range(40000)] + ['f x']:
+			(work / 'big' / name).write_text('')
+		session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }', extra="cd '{}'".format(work))
+		session.settle_down("zsh's start")
+		loop = _zsh_loop_cpu_seconds(work / 'big')
+		started = session.cpu_seconds()
+		assert started is not None, 'no /proc to read the CPU time from'
+		line = session.line_after('mssh -G -f big/')
+		session.settle_down('the TAB')
+		took = session.cpu_seconds() - started
+	finally:
+		if session is not None:
+			session.close()
+		shutil.rmtree(str(work), ignore_errors=True)
+	assert line == 'mssh -G -f big/f', line
+	assert took < 1.2 * loop, (took, loop)
+
+
 def _zsh_loop_cpu_seconds(folder):
 	'''The CPU time of zsh going 20 times over the names in folder (`for f in f*; do :; done`), in a child of this process: about 0.7 s
 	alone on a 2026 desktop processor.'''
@@ -3653,17 +3683,43 @@ def test_zsh_a_completer_that_corrects_behind_sudo_still_corrects_where_no_name_
 		session.close()
 
 
+# (a completer that matches in any case, which zsh asks after the first found nothing: no completer that corrects)
+FUZZY_COMPLETERS = "zstyle ':completion:*' completer _complete _complete:-fuzzy\nzstyle ':completion:*:complete-fuzzy:*' matcher-list 'm:{a-z}={A-Z}'"
+
+
+@pytest.mark.parametrize('typed, given, expected', [
+	# (a completer behind that neither corrects nor is _files keeps its turn behind sudo: the name in the directory typed goes in)
+	('sudo mssh h cat sub/readme', dict(files=['sub/README', 'subx/readme'], extra=FUZZY_COMPLETERS), 'sudo mssh h cat sub/README '),
+	# (a name of mssh's history goes in beside the refused names, which end the completers that correct)
+	('sudo mssh h cat sub/zzo', dict(NEAR, history=['"cat sub/zzone"'], extra=DEBIAN_COMPLETERS), 'sudo mssh h cat sub/zzone '),
+	# (a call with no name, compadd -f of an empty list, refused none: the completers behind keep their turn)
+	('sudo mssh h zzc sub/zzlcoal', dict(files=['sub/zzlocal'], extra=DEBIAN_COMPLETERS +
+		"\n_zzc() { local -a none; compadd -f -a none; compadd -f -p sub/ -- zzlocal }; compdef _zzc zzc"), 'sudo mssh h zzc sub/zzlocal '),
+])
+def test_zsh_behind_sudo_the_completers_end_only_where_names_were_refused_and_one_could_change_them(tmp_path, typed, given, expected):
+	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', **given)
+	assert line == expected, line
+
+
+def test_zsh_the_warning_for_no_match_is_shown_where_mssh_is_typed_itself(tmp_path):
+	# (the completers are ended only where another command's completion runs mssh's: typed itself, zsh says that nothing matched, as before)
+	line, _, shown = zsh_listed(tmp_path, 'mssh h rm sub/zzo', ['zz-none-of'], 'mssh h rm sub/zzo', pre='mssh() { :; }',
+		extra=DEBIAN_COMPLETERS + "\nzstyle ':completion:*:warnings' format 'zz-none-of %d'", **NEAR)
+	assert (line, 'zz-none-of' in shown) == ('mssh h rm sub/zzo', True), shown
+
+
 @pytest.mark.parametrize('form', ['mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}', 'mssh -G -fs -- h {}'])
 def test_fish_offers_no_name_of_another_directory_for_a_copy_s_path_on_the_remote_host(setup, tmp_path, form):
 	# (after -f fish offers no file name of this machine for it)
-	files = ['crn.daily/zzapt', 'subx/zzother', 'my d/zzblank', "it's/zzquote"]
+	files = ['crn.daily/zzapt', 'subx/zzother', 'my d/zzblank', "it's/zzquote", 'zz(1)/zzf']
 	lead = '--file=' if form.endswith('={}') else ''
 	assert fish_offers(setup, tmp_path, form.format('crn.d/'), files) == []
 	env, home = setup
 	rows = [('sub/zz', []), ('s/zz', []), ('"sub/zz', []), ("'crn.d/", []), ('crn.daily/zz', ['crn.daily/zzapt']), ('./subx/zz', ['./subx/zzother']), ('cr', ['crn.daily/'])]
 	if fish_version() >= (3, 7):
 		# (fish 3.3 offers no file name for a quoted word of mssh's own: fish_writes_paths_out)
-		rows += [('my\\ d/zz', ['my d/zzblank']), ('"my d/zz', ['my d/zzblank']), ('"it\'s/zz', ["it's/zzquote"])]
+		# (the directory typed is matched as it is written, not as a pattern)
+		rows += [('my\\ d/zz', ['my d/zzblank']), ('"my d/zz', ['my d/zzblank']), ('"it\'s/zz', ["it's/zzquote"]), ('"zz(1)/zz', ['zz(1)/zzf'])]
 	for word, offered in rows:
 		found = [text for text, _ in fish_complete(env, glue_file(home, 'fish'), form.format(word), cwd=tmp_path / 'work')]
 		assert found == [lead + text for text in offered], (word, found)

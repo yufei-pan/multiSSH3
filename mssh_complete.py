@@ -9647,8 +9647,10 @@ _mssh_complete_compadd() {
 		else
 			# (file names, of which zsh gives only those that fit the word typed: this rule alone refuses them. Where sudo or xargs runs mssh,
 			# their own completion, in _arguments, tells zsh that nothing matched, and zsh went on to the completers behind, where one that
-			# corrects, or _files, changed the directory typed. _comp_mesg ends them, as where zsh shows a message in place of names)
-			(( _mssh_complete_file && $#_mssh_complete_in && ${funcstack[(I)_arguments]} > ${funcstack[(I)_mssh]} )) && _comp_mesg=1
+			# corrects, or _files, changed the directory typed. _comp_mesg ends them, as where zsh shows a message in place of names. Only
+			# where one of those is still to come: one behind that does neither, _complete with a matcher of its own, can have names to give)
+			(( _mssh_complete_file && $#_mssh_complete_in && ${funcstack[(I)_arguments]} > ${funcstack[(I)_mssh]} )) &&
+				[[ -n ${(M)${(@)_completers[_completer_num+1,-1]}:#_(correct|approximate|files)*} ]] && _comp_mesg=1
 			[[ $_mssh_complete_under == "$_mssh_complete_value"* ]] || return 1
 			_mssh_complete_under=${_mssh_complete_under#"$_mssh_complete_value"}
 			# (none of them does, the user names of chown sub/zz: left out here, not one by one in the loop below, which took zsh 5.0.2 1.0 s
@@ -9803,12 +9805,13 @@ _mssh_complete_compadd() {
 			_mssh_complete_bare+=(-I "$ISUFFIX")
 		fi
 	fi
-	# (where no rule below reads anything of the names, a command typed as words or after compset -q, outside backticks, and no name holds
-	# a character any rule reads, they go on as they came, with no loop: zsh 5.0.2 appends to an array in time that grows with its length,
-	# about 15 s for 40,000 names; 5.5.1 and later take under a second)
+	# (where no rule below reads anything of the names, they go on as they came, with no loop: zsh 5.0.2 appends to an array in time that
+	# grows with its length, about 15 s for 40,000 names; 5.5.1 and later take under a second. Such are the calls for a command typed as
+	# words or after compset -q, outside backticks, where no name holds a character any rule reads, and those for a copy's path on the
+	# remote host, where no rule but the directories' reads a name, whatever it holds)
 	local -i _mssh_complete_count=$#_mssh_complete_in
 	if (( ! _mssh_complete_dq && ! _mssh_complete_ticked && ! _mssh_complete_banging && ! _mssh_complete_nested && ! _mssh_complete_listing && ! _mssh_complete_atcommand )) &&
-		[[ -z ${(M)_mssh_complete_in:#(\~*|*[^[:alnum:]_.,:=+@%/-]*)} && -z ${_mssh_complete_in:#"$_mssh_complete_under"*} ]]; then
+		[[ ( ${_mssh_complete_delegating:-0} -eq 0 || -z ${(M)_mssh_complete_in:#(\~*|*[^[:alnum:]_.,:=+@%/-]*)} ) && -z ${_mssh_complete_in:#"$_mssh_complete_under"*} ]]; then
 		_mssh_complete_out=("${_mssh_complete_in[@]}")
 		(( _mssh_complete_shown_at )) && _mssh_complete_kept=("${(@)_mssh_complete_shown[1,$#_mssh_complete_in]}")
 		_mssh_complete_count=0
