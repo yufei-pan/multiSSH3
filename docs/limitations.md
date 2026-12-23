@@ -2223,8 +2223,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: known limitation
 - What the operator sees: from 6.79, in zsh and fish, TAB in a remote command completes only inside the directories as typed.
   With `sub/zzfile` here, `mssh h cat s/zz<TAB>` stays as typed, where plain `cat` (and 6.78) writes `sub/zzfile`; so does a
-  directory typed in another case (`Sub/` for `sub/`; in zsh under a matcher that ignores case). In zsh also `~/D/pr` for `~/Documents/project`, and a name
-  with a `/` that is no file (`git checkout fe/a` for `feature/a`). The part at the cursor still completes, so TAB at each
+  directory typed in another case (`Sub/` for `sub/`; in zsh under a matcher that ignores case), and a name with a `/` that is no
+  file (`git checkout fe/a` for `feature/a`). In zsh also `~/D/pr` for `~/Documents/project`. The part at the cursor still completes, so TAB at each
   directory writes the path out (`su<TAB>zz<TAB>`). mssh's own file options (`-f s/zz`) complete as before.
 - Why: the directory is the remote host's. zsh and fish took it for the start of a name on this machine and wrote that name over
   it: `mssh h rm sub/zz` became `rm subx/zzother`, and zsh made `/etc/cron.d/` into `/etc/cron.daily/`. Only the remote host
