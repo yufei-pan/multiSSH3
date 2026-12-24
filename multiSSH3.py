@@ -1321,8 +1321,8 @@ def readEnvFromFile():
 	if not envfs:
 		return {}
 	translator = str.maketrans('&|"', ';;\'')
-	# a value in quotes that goes on over several lines is read as one line. Not one with a quote, a = or a # in it, nor one whose last quote starts a
-	# word (module load "gcc"): there the quote in front of it may be a slip, or one of its lines a comment, so its first line is read alone
+	# a value in quotes that goes on over several lines is read as one line. Not one with a quote, a = or a # in it, nor one whose last quote does
+	# not end a word (module load "gcc"): there the quote in front of it may be a slip, or one of its lines a comment, so its first line is read alone
 	lines_re = re.compile(r'''^[^#\n]*=(["'])[^"'=#\n]*\n[^"'=#]*\1(?![^\s;&|])''', re.MULTILINE)
 	# a line up to its comment: to an unquoted # that starts a word, as the shell reads it. (But for a backslash, which the splits below do not know
 	# either: known here alone, it loses as many settings as it saves)
@@ -1360,8 +1360,8 @@ def readEnvFromFile():
 			while joined:
 				# (again, as the last line of one value may be the first of the next)
 				text, joined = lines_re.subn(lambda value: re.sub(r',\s*\\?\n\s*', ',', value.group()).replace('\\\n', '').replace('\n', ' '), text)
-			# each name that this file has set -> where the lines since then use it: (value, place)
-			uses = {}
+			# the names that this file has set, and where its lines use a name that has a value there: name -> (value, place), up to its next setting
+			own, uses = set(), {}
 			for line in text.split('\n'):
 				line = code_re.match(line.strip()).group().strip()
 				if '=' not in line:
@@ -1384,20 +1384,24 @@ def readEnvFromFile():
 							key = key[:-1] if added else key
 							# an empty value is kept: an empty host group (eu='') stands for no hosts
 							if key and (added or key != values):
-								# set anew in one file: the lines above keep the value that the name had there, as in the shell
-								for used_in, at in uses.get(key, ()):
-									used_in[at] = environemnt[key]
+								# += to a name that nothing has set is a plain setting, as in the shell. What only the environment has is put in front as a word of its
+								# own: a shell that has read this line exports it with these hosts in it. (With --no_env it is reported: the list lacks it)
+								value = variable_re.split(values)
+								if added and (key in environemnt or _consult_env(key)):
+									value = ['', '$' + key, ('' if key in environemnt else ' ') + value[0]] + value[1:]
+								# set anew in one file, or added to: the lines above keep the value that the name had there, as in the shell
+								if key in own or any(piece.strip('${}') == key for piece in value[1::2]):
+									for used_in, at in uses.get(key, ()):
+										used_in[at] = environemnt[key]
+								own.add(key)
 								uses[key] = []
-								# += to a name that nothing has set is a plain setting, as in the shell. (One that only the environment has, and --no_env leaves
-								# out, stays and is reported: the list lacks it)
-								value = (['', '${' + key + '}'] if added and (key in environemnt or _consult_env(key)) else []) + variable_re.split(values)
 								for at in range(1, len(value), 2):
 									name = value[at].strip('${}')
 									if name == key:
 										# web="$web,web2" adds to what web is so far, in this file or one before it, or else in the environment
 										value[at] = environemnt.get(key) or [of_environment(value[at])]
-									elif name in uses:
-										uses[name].append((value, at))
+									elif name in environemnt:
+										uses.setdefault(name, []).append((value, at))
 								environemnt[key] = value
 						except Exception:
 							continue

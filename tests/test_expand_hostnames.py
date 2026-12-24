@@ -597,6 +597,11 @@ def test_a_variable_of_the_environment_is_filled_in_where_the_env_file_has_none(
 	(["b=we\nb+=b\nall=${b}1\n"], "all", ["web1"]),
 	(["web=web1\nold=$web\nweb+=,web2\n"], "old", ["web1"]),
 	(["web=web1\nall=$web\n", "web+=,web2\n"], "all", ["web1", "web2"]),
+	# but not the lines above it in its own file
+	(["web=web1\n", "all=$web\nweb+=,web2\n"], "all", ["web1"]),
+	(["web=web1\n", 'all=$web\nweb="$web,web2"\n'], "all", ["web1"]),
+	# (no name in a shell, but one in a file that mssh alone reads)
+	(["gpu-nodes=web1\ngpu-nodes+=,web2\n"], "gpu-nodes", ["web1", "web2"]),
 	# a list may start so, as in the shell
 	(["web+=web1\nweb+=,web2\n"], "web", ["web1", "web2"]),
 	(["unset web\nweb+='web1 '\nweb+='web2 '\n"], "web", ["web1", "web2"]),
@@ -658,16 +663,22 @@ def test_a_name_added_to_that_no_line_sets_before_is_the_environment_s_or_a_loop
 	env_aliases(text)
 	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "web1,web2,web3"}
 
-	env_aliases("MSSH_TEST_WEB+=,web2\n")
-	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "web1,web2"}
-	# with --no_env, which --script sets, the list lacks what the environment has: that is said (and no $MSSH_TEST_WEBweb2 looked up, another name)
+	# a shell that has read the file exports the whole list: no web2web1
+	text = "MSSH_TEST_WEB+=web1\nMSSH_TEST_WEB+=,web2\nall=$MSSH_TEST_WEB,web3\n"
+	monkeypatch.setenv("MSSH_TEST_WEB", "web1,web2")
+	known = env_aliases(text, dns=["web1", "web2", "web3"])
+	assert multiSSH3.expand_hostnames(["all"]) == known
+	assert capsys.readouterr().err == ""
+	# with --no_env, which --script sets, a list may lack what the environment has: that is said, and no host of the file's is lost
 	monkeypatch.setattr(multiSSH3, "_no_env", True)
-	env_aliases("MSSH_TEST_WEB+=web2\n")
-	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "${MSSH_TEST_WEB}web2"}
+	env_aliases(text, dns=["web1", "web2", "web3"])
+	assert multiSSH3.expand_hostnames(["all"]) == known
+	assert multiSSH3.readEnvFromFile()["MSSH_TEST_WEB"] == "$MSSH_TEST_WEB web1,web2"
 	# where the environment has it no more, it lacks nothing
 	monkeypatch.delenv("MSSH_TEST_WEB")
 	multiSSH3._refresh_expansion_caches()
-	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "web2"}
+	assert multiSSH3.expand_hostnames(["all"]) == known
+	assert capsys.readouterr().err == ""
 
 
 def test_a_list_of_an_env_file_may_grow_over_thousands_of_lines(env_aliases):

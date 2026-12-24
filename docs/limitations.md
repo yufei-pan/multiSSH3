@@ -1046,11 +1046,28 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### In an env file, a function's own variable counts as a setting
 - Kind: deferred
 - What the operator sees: with `rack() { local rack=$1; ...; }`, or a function that uses a name for something of its own, in `~/.bashrc` or another env file, that
-  setting counts too: where it is the last one of `rack`, `mssh rack` goes to a host named `1`. In 6.86 and before too. And a list without quotes that goes on behind a
-  `\` at the end of a line (`web=web1,\`) is read by its first line, and the `\` is reported as a host that no one knows (exit code 1).
-- The way out: use names in functions that no host group has, or keep the groups in a file of their own (`-ef`, `DEFAULT_ENV_FILES`); put the list in quotes.
+  setting counts too: where it is the last one of `rack`, `mssh rack` goes to a host named `1`. In 6.86 and before too.
+- The way out: use names in functions that no host group has, or keep the groups in a file of their own (`-ef`, `DEFAULT_ENV_FILES`).
 - Why: mssh reads an env file line by line and does not know what stands in a function. What stands behind the word `local` could be left out; but zsh takes `local`
   outside a function too, so that needs a look first.
+- Revisit when: 6.88.
+- Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
+
+### In an env file, a list without quotes that goes on behind a `\` is read by its first line
+- Kind: deferred
+- What the operator sees: with `web=web1,\` and `web2` on the next line, mssh runs on web1, reports `\` as a host that no one knows, and ends with exit code 1. In
+  6.86 and before too.
+- The way out: put the list in quotes.
+- Why: mssh reads an env file line by line, and joins only a value in quotes.
+- Revisit when: 6.88.
+- Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
+
+### In an env file, `${web:+,}` in a line that adds to a list is not read
+- Kind: deferred
+- What the operator sees: with `web=web1` and then `web+="${web:+,}web2"`, `mssh web` runs on neither: it reports `web1${web:+` and `}web2` as hosts that no one
+  knows, and ends with exit code 2. Up to 6.86 it left such a line out, and ran on web1 alone, with exit code 0.
+- The way out: write `web+=,web2` (behind an empty `web=` too: a comma too many does no harm), or set `web` in `~/hosts.env`, which is read last.
+- Why: mssh fills in `$name` and `${name}`, and reads nothing else that starts with a `$`.
 - Revisit when: 6.88.
 - Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
 

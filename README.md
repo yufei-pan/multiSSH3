@@ -346,11 +346,11 @@ Later files take precedence over earlier files.
 mssh runs nothing in these files. It reads the settings in them ( `name=value` and `name+=value`, behind `export` too ) and fills in `$name` and `${name}`:
 
 - `$name` is the last setting of that name in all the files, or your environment's where no file sets it. But where its own file sets the name above it and again below it, it is the setting above, as in your shell: with `rack=web1`, `all=$rack` and then `rack=web2`, `all` is web1.
-- `web="$web,web2"`, or `web+=,web2`, adds web2 to what `web` is so far. Start such a list with `web=`: a `$web` that nothing has set is reported.
+- `web="$web,web2"`, or `web+=,web2`, adds web2 to what `web` is so far; a `$web` above it in the same file does not get it. Start such a list with `web=`: a `$web` that nothing has set is reported.
 - A list in quotes may go on over several lines. Where it holds a `#`, a `=` or another quote, mssh reads its first line alone.
 - Every setting counts, whether your shell runs its line or not: in an `if`, a `case`, a loop or a function, and behind `&&` or `||`. `unset`, `source`, `$( )`, `${name:-other}` and arrays are not read.
 
-Where a name has other hosts in your shell than in mssh, `export` it there: for a name that you type, your environment comes before the files ( not with `--script` or `-C` ).
+Where a name then has other hosts in mssh than in your shell, set it in `~/hosts.env`, which is read last: `web=web1,web2`.
 
 > The current directory is not searched, as files there could redirect host aliases. Use `--env_files hosts.env` to add one. mssh points this out when a host name it cannot find is defined in `./.env`, `./host.env` or `./hosts.env` (read automatically up to 6.26).
 
@@ -1426,11 +1426,11 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.87 from 6.86
 
-A name from an env file can stand for other hosts than up to 6.86, on the line and behind `-X`, and a password ( `-p` ) goes to them. Look at the files that set a name more than once, add to one, or hold a list over several lines:
+A name from an env file can stand for other hosts than up to 6.86, on the line and behind `-X`, and a password ( `-p` ) goes to them. Look in `~/.bashrc`, `~/hosts.env` and your [other env files](#default-env-files) for a name that is set more than once or added to, and for a list over several lines:
 
 - Changed: a variable is what the lines above it say, as in your shell, where the file sets the name again further down. With `rack=web1`, `all=$rack` and then `rack=web2`, `mssh all` ran on web2 up to 6.86, and runs on web1 now, whatever a later file sets `rack` to. If you set a name anew at the end of a file to change the aliases above, move that line up, or write them without the `$`: `all=rack` is what `rack` is last.
-- Changed: a line that adds to a name, `web="$web,web2"` or `web+=,web2`, does so. Up to 6.86 the first was reported as an alias loop, and mssh ran on web2 alone; the second was left out without a word. mssh runs no conditions: after `[ -n "$MAINT" ] && web+=,web3`, or with such a line in an `if` or a function, `mssh web` runs on web3 too, whatever your shell does. With an `export web` below it, your shell's `web` counts ( not with `--script` or `-C` ).
-- Fixed: a list in quotes may go on over several lines. Up to 6.86 mssh read its first line alone, and ran on none of the other hosts, with exit code 0.
+- Changed: a line that adds to a name, `web="$web,web2"` or `web+=,web2`, does so. Up to 6.86 the first was reported as an alias loop, and mssh ran on web2 alone; the second was left out without a word. mssh runs no conditions: after `[ -n "$MAINT" ] && web+=,web3`, or with such a line in an `if` or a function, `mssh web` runs on web3 too, whatever your shell does. To keep web3 out, set `web` in `~/hosts.env`, which is read last: `web=web1,web2`.
+- Fixed: a list in quotes may go on over several lines. Up to 6.86 mssh read its first line alone, and ran on none of the other hosts, with exit code 0. It still does where the list holds a `#`, a `=` or another quote.
 
 Other files are read as before. The completion's glue files did not change: nothing to install again.
 
