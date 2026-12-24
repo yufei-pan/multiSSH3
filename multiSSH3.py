@@ -7289,6 +7289,17 @@ def _cli_option_defaults():
 	'''The CLI's option defaults: those of the parser this run's options were read with, else a new one's.'''
 	return __cli_option_defaults or _parser_defaults(get_parser())
 
+def _absolute_path(path):
+	'''
+	os.path.abspath(path), but of the file the system finds at path: a .. behind a link leads to what is around the link's target,
+	where abspath takes link/.. off as text. Without a link in front of a .. it is abspath's own answer, other links as typed.
+	'''
+	path = os.fspath(path)
+	up = re.match(r'.*/\.\.(?=/|\Z)', path, re.S)
+	if up and os.path.realpath(up.group()) != os.path.realpath(os.path.abspath(up.group())):
+		path = os.path.realpath(up.group()) + path[up.end():]
+	return os.path.abspath(path)
+
 def __formCommandArgStr(shortend = False, **kwargs) -> str:
 	'''
 	The options of a run as mssh command line options.
@@ -7365,11 +7376,11 @@ def __formCommandArgStr(shortend = False, **kwargs) -> str:
 	host_file = kwargs.get('host_file')
 	if host_file is not None and host_file != defaults.get('host_file'):
 		# absolute (mssh does not expand ~ in it): a replay in another directory reads the same hosts
-		argsList.append('--host_file={}'.format(_shell_quote(os.path.abspath(host_file) if host_file else host_file)))
+		argsList.append('--host_file={}'.format(_shell_quote(_absolute_path(host_file) if host_file else host_file)))
 	if kwargs.get('config_file'):
 		# a config file can set any global (even the ssh binary): a replay elsewhere must load this one,
 		# not one a relative path finds in the directory it runs in
-		argsList.append('--config_file={}'.format(_shell_quote(os.path.abspath(os.path.expanduser(kwargs['config_file'])))))
+		argsList.append('--config_file={}'.format(_shell_quote(_absolute_path(os.path.expanduser(kwargs['config_file'])))))
 	flag('no_history', '--no_history', '-nh')
 	option('history_file', '--history_file', '-hf')
 	flag('greppable', '--greppable', '-g')
@@ -7837,7 +7848,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			pathSet = set(file)
 		if file_sync:
 			# use abosolute path for file sync
-			commands = [os.path.abspath(file) for file in pathSet]
+			commands = [_absolute_path(file) for file in pathSet]
 			file = []
 		else:
 			file = list(pathSet)

@@ -308,6 +308,18 @@ def test_host_file_is_recorded_with_its_absolute_path(replay_env, capsys):
 	assert '--host_file={}'.format(replay_env / 'hosts') in shlex.split(echo)
 
 
+def test_a_recorded_file_name_with_a_link_and_a_double_dot_names_the_same_file(replay_env, capsys):
+	# taken off as text, link/../hosts was the hosts file beside the link: a replay ran on other hosts
+	(replay_env / 'real' / 'below').mkdir(parents=True)
+	(replay_env / 'link').symlink_to('real/below')
+	for name in ('hosts', 'replay.config.json'):
+		(replay_env / 'real' / name).write_text((replay_env / name).read_text())
+	_run_main(_case_argv(['--host_file', 'link/../hosts', '--config_file', 'link/../replay.config.json'], 'replay-node', ['true'], replay_env), capsys)
+	recorded = shlex.split((replay_env / 'history').read_text().splitlines()[-1].split('\t')[2])
+	assert '--host_file={}'.format(replay_env / 'real' / 'hosts') in recorded
+	assert '--config_file={}'.format(replay_env / 'real' / 'replay.config.json') in recorded
+
+
 def test_file_sync_does_not_take_the_hosts_as_a_path(replay_env, capsys):
 	# -fs takes an optional path: recorded last, it would read the hosts field as one
 	_run_main(_case_argv(['-s', 'T/a.txt'], '127.0.0.1', ['/tmp/dst/'], replay_env), capsys)

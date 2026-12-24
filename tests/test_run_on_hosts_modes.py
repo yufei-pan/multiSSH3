@@ -385,12 +385,12 @@ def test_missing_globs_error_names_every_pattern(monkeypatch, tmp_path):
 	assert second in str(ei.value)
 
 
-def _copied_files(monkeypatch, files, **kwargs):
+def _copied_files(monkeypatch, files, commands="/dest/", **kwargs):
 	'''The source files each host is given for -f files (no copy is run).'''
 	_mock_run(monkeypatch)
 	hosts = multiSSH3.run_command_on_hosts(
 		hosts="mock-a",
-		commands="/dest/",
+		commands=commands,
 		file=files,
 		no_start=True,
 		no_watch=True,
@@ -425,6 +425,61 @@ def test_existing_path_with_glob_characters_is_synced_as_written(monkeypatch, tm
 	literal.write_text("wanted")
 
 	assert _copied_files(monkeypatch, [str(literal)], file_sync=True) == [str(literal)]
+
+
+@pytest.fixture
+def releases(monkeypatch, tmp_path):
+	'''data/current -> releases/7, a file x beside each of the two, and top -> data: the working directory is data.'''
+	(tmp_path / "data" / "releases" / "7" / "conf").mkdir(parents=True)
+	(tmp_path / "data" / "current").symlink_to("releases/7")
+	(tmp_path / "top").symlink_to("data")
+	for place in ("data", "data/releases", "data/releases/7"):
+		(tmp_path / place / "x").write_text(place)
+	monkeypatch.chdir(tmp_path / "data")
+	return tmp_path
+
+
+@pytest.mark.parametrize("typed,synced", [
+	("current/../x", "data/releases/x"),  # abspath: data/x, the file beside the link
+	("T/data/current/../x", "data/releases/x"),
+	("current/..//./x", "data/releases/x"),
+	("current/../7/../x", "data/releases/x"),
+	("current/..", "data/releases"),
+	("current/../7/", "data/releases/7"),
+	("current/../[x]", "data/releases/x"),  # expanded by mssh
+	# no link in front of the .. : the path as typed, its links too, which the host may have pointing elsewhere
+	("T/top/current/conf/../x", "top/current/x"),
+	("T/top/current/x", "top/current/x"),
+	("./current/x", "data/current/x"),
+	("releases/../x", "data/x"),
+	("../data/x", "data/x"),
+	("current..", None),
+])
+def test_sync_puts_the_file_the_system_finds_at_its_own_path(monkeypatch, releases, typed, synced):
+	if synced is None:
+		(releases / "data" / typed).write_text("a name that ends in dots")
+		synced = "data/" + typed
+	typed = typed.replace("T/", str(releases) + "/")
+
+	assert _copied_files(monkeypatch, [typed], file_sync=True) == [str(releases / synced)]
+
+
+def test_sync_from_a_directory_reached_through_a_link(monkeypatch, releases):
+	# $PWD is data/current, which the system does not know: ../x is what is beside releases/7
+	monkeypatch.chdir(releases / "data" / "current")
+
+	for typed in ("../x", "./../x", "conf/../../x"):
+		assert _copied_files(monkeypatch, [typed], file_sync=True) == [str(releases / "data" / "releases" / "x")]
+
+
+def test_a_fetched_sync_reads_the_path_with_this_machines_links(monkeypatch, releases):
+	# (nothing here says what gone is on the host)
+	for typed, fetched in (("current/../y", "data/releases/y"), ("gone/../y", "data/y")):
+		assert _copied_files(monkeypatch, [typed], None, file_sync=True, gather_mode=True) == [str(releases / fetched)]
+
+
+def test_sync_takes_a_path_object(monkeypatch, releases):
+	assert _copied_files(monkeypatch, [releases / "data" / "x"], file_sync=True) == [str(releases / "data" / "x")]
 
 
 def test_pattern_that_is_no_path_is_still_expanded(monkeypatch, tmp_path):
