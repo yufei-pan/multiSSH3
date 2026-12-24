@@ -677,7 +677,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-G, -gm, --gather_mode` | False
 - Gather files from the hosts instead of sending files to the hosts.
-- Will send remote files specified in `<FILE>` to local path specified in `<COMMANDS>`.
+- Will send remote files specified in `<FILE>` to local path specified in `<COMMANDS>`. With no `-f` or `-fs` to name them, mssh stops with exit code 66.
 - Likely you will need to combine with the [Command String Replacement](#command-string-replacement) feature to let each host transfer to a different local path.
 - A source that rsync brings back as a symbolic link (it is one on the host, as `/etc/os-release` is on Debian) would point into this machine, or nowhere: mssh copies it again as the file it points to (`--copy-links`), as on push. A link to a directory, or one that points to nothing on the host, stays the link, with a warning (and, for a link to nothing, rsync's exit code 23). Not for a `dir/` or glob source, nor when the local destination is itself a link.
 
@@ -962,7 +962,7 @@ A host skipped because it was unreachable in a recent run ( see `-x, --skip_unre
 
 The count stops at 255, as an exit status only has 8 bits. `-Z, --return_zero` makes it 0. When no host is left to run on ( every host you gave does not resolve or names no host ), mssh stops with `Exiting: no hosts to run on` and the same count. If `-X, --skip_hosts` excludes every host, nothing runs, mssh warns and exits 0 if nothing else failed.
 
-Before anything runs, mssh can also stop with: 2 for a bad option, 66 when none of the paths to copy is there ( an empty path never is ), 255 when `-11, --oneonone` gets a different number of commands and hosts, or in a sync a path that is not there, and 1 for Ctrl-C ( 130 at the `-p` password prompt ).
+Before anything runs, mssh can also stop with: 2 for a bad option, 66 when there is no path to copy: none is given, or none of them is there ( an empty path never is ), 255 when `-11, --oneonone` gets a different number of commands and hosts, or in a sync a path that is not there, and 1 for Ctrl-C ( 130 at the `-p` password prompt ).
 
 The return code shown for each host is the command's own, or: 255 when ssh could not connect ( or the host was skipped as unreachable ), 124 when `-t, --timeout` stopped it, 130 when Ctrl-C stopped it ( the first Ctrl-C also keeps hosts still waiting for a connection slot from starting: they say `Not started: Ctrl C` ), and -1 for an error in mssh itself.
 
@@ -1422,6 +1422,7 @@ In a script whose variable is empty, a copy stays a copy. An empty path is a fil
 - Fixed: a fetch of an empty path stops too. Up to 6.83 `mssh -G -f "$FROM" web1 DIR` copied the home directory of web1 into `DIR`, with exit code 0; with no `DIR`, it wrote web1's directory of the same path over the working directory here. To fetch a home directory, write `-f .`.
 - Changed: in a sync one on one ( `-11` ), a path given twice is for two hosts: `mssh -11 -f a.conf -f a.conf -f b.conf web1,web2,web3` copies `a.conf` to web1 and web2. 6.83 counted it once and stopped; a line that ran because of that ( the same paths for `web1,web2` ) stops now, with exit code 255.
 - Changed: a sync one on one stops wherever a path is not there, with exit code 255. 6.83 went on where the number still fitted, and gave hosts the files of others: `-11 -f nothere -f 'web*.conf' web1,web2`, with two such files.
+- Changed: `mssh -G web1 /path`, with no `-f` or `-fs` to name what to fetch, stops with exit code 66. Up to 6.83 it ran `/path` on web1 as a command. A `-G` typed among the words of a command ( `mssh web1 ls -G` ) is taken off it with a note, as before. A sync with no path at all ( `mssh -fs -- web1` ) exits with 66 too, no longer with 0.
 - New: a library call's `file` takes one path or any iterable of them ( a tuple, a set, a generator ), each a string, bytes or a `Path`, in every kind of copy; 6.83 failed on many of these. `''`, `None` and `[]` are no file, as before: `commands` runs on the hosts. A list whose only path is empty ( `['']` ), or a generator that gives none, stops the call with 66.
 - Fixed: a library call with `no_history=False` runs the commands or copies the files that a generator gives. Up to 6.83 the history used it up: mssh then logged in to the hosts with no command, stopped with 66, or, in a fetch, ran the destination as a command.
 

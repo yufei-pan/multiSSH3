@@ -7930,6 +7930,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			for host in targetHostDic:
 				if file_sync:
 					eprint("Error: file sync mode need to be specified with at least one path to sync.")
+					if not called:
+						_exit_with_code(66)
 					return []
 				elif file:
 					eprint("Error: files need to be specified with at least one path to sync")
@@ -9429,6 +9431,10 @@ def main(args = None):
 		_stop_at_ea_wanting_a_value(args)
 		args = _ask_for_password(args)
 		args = process_config_file(args)
+		# a fetch with no path to fetch: the words behind the hosts are meant as paths, and would run on them as a command. (Not where the -G was the
+		# command's own, as in `mssh web1 ls -G`: the note says that mssh took it)
+		if args.gather_mode and not (args.file or args.file_sync or '--gather_mode' in (note or '')):
+			_exit_with_code(0 if args.return_zero else 66, 'no path to fetch: name it with -f (or -fs)')
 		args = process_commands(args)
 		args = process_keys(args)
 		args = process_control_master_config(args)

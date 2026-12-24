@@ -449,3 +449,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: a tuple, a set or a generator worked in a push and was a `TypeError` in a sync, a `Path` in a list ended a copy with -1, and with the history on a generator was empty by the time the copy read it: a push stopped, and a fetch ran the destination on the hosts as a command.
 - Original design was wrong because: the argument was passed on as given, and each later step (the history, the sync, the copy) read it in its own way, so what worked hung on which of them came first.
 - Lesson: read an argument that may come in several kinds once, at the entry, into the one form the rest of the code uses. "Nothing given" and "given, and it holds nothing" are two answers: where the first changes what the call does, the second must not turn into it.
+
+## 2026-12-24 multiSSH3: a copy with no path to copy fails
+- Changed: `mssh -G web1 /path` with neither `-f` nor `-fs` stops with 66 before anything runs, and says to name the path; `mssh -fs -- web1` exits with 66 after its error, no longer with 0. A `-G` among a remote command's own words (`mssh web1 ls -G`) goes on as before, with the note, and so does a library call with `gather_mode=True` and no file.
+- Why we had to change: `-G` says that the line is a fetch, and without a file mssh ran the word meant as a path on every host as a command. The sync with no path printed an error, and a script read success.
+- Original design was wrong because: `-G` only changed the direction of a copy that `-f` had asked for, so alone it did nothing, without a word; and an error on the way out of a function is no exit code.
+- Lesson: an option that needs another one says so when that is missing, where the words on the line mean something else without it. Every error a command prints and stops at has its exit code, given in the same place.

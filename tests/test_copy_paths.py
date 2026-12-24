@@ -36,7 +36,9 @@ def _main(monkeypatch, capsys, argv):
 	monkeypatch.setattr(multiSSH3, "run_command", succeed)
 	with pytest.raises(SystemExit) as exc_info:
 		multiSSH3.main(["--no_watch", "--no_history"] + argv)
-	return exc_info.value.code, sorted(ran), [line for line in capsys.readouterr().err.splitlines() if line.startswith(("Error", "Warning", "Exiting"))]
+	# (on Python 3.6 a word behind the hosts and an option gets a warning of its own, which says nothing of the copy)
+	return exc_info.value.code, sorted(ran), [line for line in capsys.readouterr().err.splitlines()
+		if line.startswith(("Error", "Warning", "Exiting")) and not line.startswith("Warning: Unknown arguments, treating all as commands: ")]
 
 
 @pytest.mark.parametrize("argv", [
@@ -130,6 +132,35 @@ def test_elsewhere_a_path_given_twice_is_copied_once(here, monkeypatch, capsys, 
 def test_one_on_one_a_path_that_is_not_there_stops_the_run(here, monkeypatch, capsys, argv, missing):
 	assert _main(monkeypatch, capsys, ["-11"] + argv) == (255, [],
 		["Exiting: no source files at {}: one on one, each host gets the path in its place, so nothing is copied".format(missing)])
+
+
+@pytest.mark.parametrize("argv", [["-G", "h1", "/opt/tools/restart.sh"], ["h1", "-G", "/opt/tools/restart.sh"], ["--script", "-G", "h1", "a", "b"], ["-G", "h1"]], ids=" ".join)
+def test_a_fetch_with_no_path_to_fetch_stops_before_anything_runs(here, monkeypatch, capsys, argv):
+	# up to 6.83 the word behind the hosts, meant as a path, ran on them as a command
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args: pytest.fail("asked whether a and b are one command"))
+
+	assert _main(monkeypatch, capsys, argv) == (66, [], ["Exiting: no path to fetch: name it with -f (or -fs)"])
+	assert _main(monkeypatch, capsys, ["-Z"] + argv)[:2] == (0, [])
+
+
+@pytest.mark.parametrize("argv, command", [(["h1", "ls", "-G", "/data"], "ls /data"), (["h1", "ls", "-G"], "ls")], ids=["among its words", "last"])
+def test_a_command_with_a_G_of_its_own_runs_as_before(here, monkeypatch, capsys, argv, command):
+	# (mssh takes the -G off it, with a note)
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args: "1")
+
+	assert _main(monkeypatch, capsys, argv) == (0, [("h1", command, None)], [])
+
+
+@pytest.mark.parametrize("argv", [["-fs", "--", "h1"], ["-G", "-fs", "--", "h1,h2"], ["--script", "-fs", "--", "h1"]], ids=" ".join)
+def test_a_sync_with_no_path_at_all_fails(here, monkeypatch, capsys, argv):
+	# up to 6.83 with exit code 0
+	assert _main(monkeypatch, capsys, argv) == (66, [], ["Error: file sync mode need to be specified with at least one path to sync."])
+
+
+def test_the_library_goes_on_where_it_is_given_no_path(here):
+	# (a program may always pass gather_mode)
+	assert [host.command for host in multiSSH3.run_command_on_hosts("h1", "true", gather_mode=True, no_start=True)] == ["true"]
+	assert multiSSH3.run_command_on_hosts("h1", file_sync=True, no_start=True) == []
 
 
 KINDS = {
