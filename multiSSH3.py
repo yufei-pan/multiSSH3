@@ -7417,10 +7417,12 @@ def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSepe
 		tokens = _host_tokens_in_order(hosts)
 		hostStr = formHostStr(hosts if isinstance(hosts,str) else tokens)
 		if tokens and kwargs.get('oneonone'):
-			# one on one the order counts: the run's own answer, where the ranges, run again, would give another
-			targets, again = (list(expand_hostnames(words, username=kwargs.get('username'))) for words in (tokens, hostStr.split(',')))
-			if again != targets:
-				hostStr = ','.join(targets)
+			# one on one the order counts: the ranges, or else the names, where these, run again, give the run's own order. (Not always
+			# where -u is a range: then with the users)
+			username = kwargs.get('username')
+			targets = list(expand_hostnames(tokens, username=username))
+			hostStr = next((names for names in (hostStr, ','.join(expand_hostnames(tokens)))
+				if list(expand_hostnames(names.split(','), username=username)) == targets), ','.join(targets))
 	argsStr = __formCommandArgStr(shortend = shortend, **kwargs)
 	commands = format_commands(commands)
 	commandStr = ' '.join(_shell_quote(command) for command in commands)

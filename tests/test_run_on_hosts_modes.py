@@ -300,24 +300,28 @@ def test_oneonone_takes_the_hosts_of_an_alias_in_its_place_and_so_does_the_line_
 	assert run(echoed) == paired
 
 
-@pytest.mark.parametrize("hosts, echoed", [
-	# in ranges, as for every other run, where these keep the order
-	("10.0.0.2,10.0.0.1", "10.0.0.2,10.0.0.1"),
-	("10.0.0.[1-2],10.0.0.3", "10.0.0.[1-3]"),
-	("10.[1-2].0.1,10.1.0.2", "10.1.0.1,10.2.0.1,10.1.0.2"),
+@pytest.mark.parametrize("hosts, user, echoed", [
+	# in ranges, as for every other run, where these keep the order, else by name
+	("10.0.0.[1-2],10.0.0.3", None, "10.0.0.[1-3]"),
+	("10.0.0.2,10.0.0.1", None, "10.0.0.2,10.0.0.1"),
+	("10.[1-2].0.1,10.1.0.2", None, "10.1.0.1,10.2.0.1,10.1.0.2"),
+	# the line has its --username: in front of the hosts only where a range of users needs it
+	("10.0.0.2,admin@10.0.0.1", "root", "10.0.0.2,admin@10.0.0.1"),
+	("10.0.0.[1-2]", "u[1-2]", "10.0.0.[1-2]"),
+	("10.0.0.3,10.0.0.[1-2]", "u[1-2]", "u1@10.0.0.3,u2@10.0.0.3,u1@10.0.0.1,u1@10.0.0.2,u2@10.0.0.1,u2@10.0.0.2"),
 	# a line for the wrong number of commands comes before the error: not 65,024 names
-	("10.0.x.x", "10.0.[0-255].[1-254]"),
+	("10.0.x.x", None, "10.0.[0-255].[1-254]"),
 	# a name that does not resolve, with what may be a password in front of it, is left out as from every line
-	("10.0.0.2,root:hunter2@no-such-host.invalid,10.0.0.1", "10.0.0.2,10.0.0.1"),
-	("root:hunter2@no-such-host.invalid", ""),
-	([], "EMPTY_HOSTS"),
+	("10.0.0.2,root:hunter2@no-such-host.invalid,10.0.0.1", "root", "10.0.0.2,10.0.0.1"),
+	("root:hunter2@no-such-host.invalid", None, ""),
+	([], None, "EMPTY_HOSTS"),
 ])
-def test_the_line_of_a_run_one_on_one_names_the_hosts_in_their_order(monkeypatch, hosts, echoed):
+def test_the_line_of_a_run_one_on_one_names_the_hosts_in_their_order(monkeypatch, hosts, user, echoed):
 	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda hostname: None)
 	monkeypatch.setattr(multiSSH3, "__mainReturnCode", 0)
 	monkeypatch.setattr(multiSSH3, "__failedHosts", set())
-	assert _echoed_hosts(hosts, ["echo 1", "echo 2"], oneonone=True) == echoed
-	assert _echoed_hosts("10.0.0.2,10.0.0.1", ["echo 1", "echo 2"]) == "10.0.0.[1-2]"
+	assert _echoed_hosts(hosts, ["echo 1", "echo 2"], oneonone=True, username=user) == echoed
+	assert _echoed_hosts("10.0.0.2,10.0.0.1", ["echo 1", "echo 2"], username=user) == "10.0.0.[1-2]"
 
 
 @pytest.mark.parametrize("no_history", [True, False])
