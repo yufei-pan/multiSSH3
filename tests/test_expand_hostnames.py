@@ -594,11 +594,19 @@ def test_a_variable_of_the_environment_is_filled_in_where_the_env_file_has_none(
 	(["web=web1\n", 'web="$web,web2"\nweb="$web,web3"\n'], "web", ["web1", "web2", "web3"]),
 	# += was dropped without a word
 	(["web=web1\nweb+=,web2\nexport web+=' web3'\n"], "web", ["web1", "web2", "web3"]),
-	(["base=we\nbase+=b\nall=${base}1\n"], "all", ["web1"]),
+	(["b=we\nb+=b\nall=${b}1\n"], "all", ["web1"]),
 	(["web=web1\nold=$web\nweb+=,web2\n"], "old", ["web1"]),
 	(["web=web1\nall=$web\n", "web+=,web2\n"], "all", ["web1", "web2"]),
+	# a list may start so, as in the shell
+	(["web+=web1\nweb+=,web2\n"], "web", ["web1", "web2"]),
+	(["unset web\nweb+='web1 '\nweb+='web2 '\n"], "web", ["web1", "web2"]),
+	# mssh runs no condition: each line counts
+	(['web=web1\n[ -n "$MAINT" ] && web+=,web2\n'], "web", ["web1", "web2"]),
+	(['web=web1\nif [ -n "$MAINT" ]; then\n\tweb="$web,web2"\nelse\n\tweb="$web,web3"\nfi\n'], "web", ["web1", "web2", "web3"]),
 ])
-def test_a_line_of_an_env_file_adds_to_the_name_it_sets(env_aliases, capsys, texts, name, hosts):
+def test_a_line_of_an_env_file_adds_to_the_name_it_sets(env_aliases, monkeypatch, capsys, texts, name, hosts):
+	# (one that this machine exports would be left out, and that is said)
+	monkeypatch.delenv("web", raising=False)
 	known = env_aliases(texts[0], ["web1", "web2", "web3", "web4"], *texts[1:])
 
 	assert multiSSH3.expand_hostnames([name]) == {host: known[host] for host in hosts}
@@ -608,6 +616,7 @@ def test_a_line_of_an_env_file_adds_to_the_name_it_sets(env_aliases, capsys, tex
 @pytest.mark.parametrize("texts, name, hosts", [
 	# up to 6.86 the last setting counted for the lines above it too: the command, and a password, went there
 	(["rack=web1\nall=$rack\nrack=web2\n"], "all", ["web1"]),
+	(["rack=web1\nall=$rack\nrack=web2\nrack=web3\n"], "all", ["web1"]),
 	(["rack=web1 all=$rack; rack=web2\n"], "all", ["web1"]),
 	(["base=web\nab=\"${base}1,${base}2\"\nbase=db\ncd=\"${base}7\"\n"], "ab", ["web1", "web2"]),
 	(["base=web\nab=\"${base}1,${base}2\"\nbase=db\ncd=\"${base}7\"\n"], "cd", ["db7"]),
@@ -651,9 +660,14 @@ def test_a_name_added_to_that_no_line_sets_before_is_the_environment_s_or_a_loop
 
 	env_aliases("MSSH_TEST_WEB+=,web2\n")
 	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "web1,web2"}
+	# with --no_env, which --script sets, the list lacks what the environment has: that is said (and no $MSSH_TEST_WEBweb2 looked up, another name)
 	monkeypatch.setattr(multiSSH3, "_no_env", True)
-	env_aliases("MSSH_TEST_WEB+=,web2\n")
-	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "$MSSH_TEST_WEB,web2"}
+	env_aliases("MSSH_TEST_WEB+=web2\n")
+	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "${MSSH_TEST_WEB}web2"}
+	# where the environment has it no more, it lacks nothing
+	monkeypatch.delenv("MSSH_TEST_WEB")
+	multiSSH3._refresh_expansion_caches()
+	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "web2"}
 
 
 def test_a_list_of_an_env_file_may_grow_over_thousands_of_lines(env_aliases):
@@ -669,19 +683,23 @@ def test_a_list_of_an_env_file_may_grow_over_thousands_of_lines(env_aliases):
 @pytest.mark.parametrize("text, web, db", [
 	# up to 6.86 the first line alone was read, without a word on the others
 	("web=\"web1,\n\tweb2,\n  web3\"\ndb=db7\n", "web1,web2,web3", "db7"),
-	("export web='\nweb1\nweb2\n'; db=db7\n", " web1 web2 ", "db7"),
+	("export web='\nweb1\nweb2\n'; db=db7\n", " web1 web2", "db7"),
+	# (TAB offers no value with a blank in it; where another name uses the list, its last line end still parts the hosts)
+	("web=\"web1,\nweb2\n\"\ndb=\"${web}db7\"\n", "web1,web2", "web1,web2 db7"),
 	("web=\"web1,\\\nweb2\"\n", "web1,web2", None),
 	("web=\"web1,web\\\n2\"\n", "web1,web2", None),
 	("db=\"db7\" web=\"$db\nweb2\"\n", "db7 web2", "db7"),
 	("web=\"web1\nweb2\" db=\"db7,\ndb8\"; x=\"1\n2\"\n", "web1 web2", "db7,db8"),
 	# a quote that is a slip, and a value with a comment in it: the first line alone, as before
-	("web=\"web1,\ndb=db7\nx=\"web2\"\n", "web1,", "db7"),
+	("web=\"web1,\ndb=db7\nx=\" web2\"\n", "web1,", "db7"),
+	("web=\"web1,\nmodule load \"gcc\"\ndb=db7\n", "web1,", "db7"),
+	("web='web1,\nthis isn't for a shell\ndb=db7\n", "web1,", "db7"),
 	("web=\"web1,\n#web2,\nweb3\"\ndb=db7\n", "web1,", "db7"),
 	# no value starts here
 	("#web=\"web1,\nx=1\"; web=web2\ndb=db7\n", "web2", "db7"),
-	("db=db7 # web=\"\necho \"x\"; web=web1\n", "web1", "db7"),
-	("web=\"\"\necho \"x\"; db=db7\n", "", "db7"),
-	("echo \"web=\"\necho \"x\"; db=db7\n", "", "db7"),
+	("db=db7 # web=\"\necho \" x\"; web=web1\n", "web1", "db7"),
+	("web=\"\"\necho \" x\"; db=db7\n", "", "db7"),
+	("echo \"web=\"\necho \" x\"; db=db7\n", "", "db7"),
 ])
 def test_a_quoted_value_of_an_env_file_may_go_on_over_several_lines(env_aliases, text, web, db):
 	env_aliases(text)

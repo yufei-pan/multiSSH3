@@ -1321,9 +1321,9 @@ def readEnvFromFile():
 	if not envfs:
 		return {}
 	translator = str.maketrans('&|"', ';;\'')
-	# a value in quotes that goes on over several lines is read as one line. Not one with a quote, a = or a # in it: there the quote in front of it may
-	# be a slip, or one of its lines a comment, so its first line is read alone
-	lines_re = re.compile(r'''^[^#\n]*=(["'])[^"'=#\n]*\n[^"'=#]*\1''', re.MULTILINE)
+	# a value in quotes that goes on over several lines is read as one line. Not one with a quote, a = or a # in it, nor one whose last quote starts a
+	# word (module load "gcc"): there the quote in front of it may be a slip, or one of its lines a comment, so its first line is read alone
+	lines_re = re.compile(r'''^[^#\n]*=(["'])[^"'=#\n]*\n[^"'=#]*\1(?![^\s;&|])''', re.MULTILINE)
 	# a line up to its comment: to an unquoted # that starts a word, as the shell reads it. (But for a backslash, which the splits below do not know
 	# either: known here alone, it loses as many settings as it saves)
 	code_re = re.compile(r'''(?:[^"'#]+|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|(?<=[^\s;&|])#)*''')
@@ -1388,7 +1388,9 @@ def readEnvFromFile():
 								for used_in, at in uses.get(key, ()):
 									used_in[at] = environemnt[key]
 								uses[key] = []
-								value = (['', '$' + key] if added else []) + variable_re.split(values)
+								# += to a name that nothing has set is a plain setting, as in the shell. (One that only the environment has, and --no_env leaves
+								# out, stays and is reported: the list lacks it)
+								value = (['', '${' + key + '}'] if added and (key in environemnt or _consult_env(key)) else []) + variable_re.split(values)
 								for at in range(1, len(value), 2):
 									name = value[at].strip('${}')
 									if name == key:
@@ -1419,7 +1421,8 @@ def readEnvFromFile():
 				else:
 					inside.add(name)
 					values.append((name, enumerate(environemnt.get(name) or variable_re.split(of_environment(piece)))))
-		return ''.join(text)
+		# (a list whose last quote stands on a line of its own ends in a blank, and TAB offers no value with one in it)
+		return ''.join(text).rstrip()
 	return {name: fill_in(name) for name in environemnt}
 
 def replace_magic_strings(string,keys,value,case_sensitive=False):
