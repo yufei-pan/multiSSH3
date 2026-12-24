@@ -662,6 +662,29 @@ def test_a_list_of_an_env_file_may_grow_over_thousands_of_lines(env_aliases):
 	assert multiSSH3.readEnvFromFile() == {"web": ",".join("web{}".format(number) for number in range(3000))}
 
 
+@pytest.mark.parametrize("text, web, db", [
+	# up to 6.86 the first line alone was read, without a word on the others
+	("web=\"web1,\n\tweb2,\n  web3\"\ndb=db7\n", "web1,web2,web3", "db7"),
+	("export web='\nweb1\nweb2\n'; db=db7\n", " web1 web2 ", "db7"),
+	("web=\"web1,\\\nweb2\"\n", "web1,web2", None),
+	("web=\"web1,web\\\n2\"\n", "web1,web2", None),
+	("db=\"db7\" web=\"$db\nweb2\"\n", "db7 web2", "db7"),
+	("web=\"web1\nweb2\" db=\"db7,\ndb8\"; x=\"1\n2\"\n", "web1 web2", "db7,db8"),
+	# a quote that is a slip, and a value with a comment in it: the first line alone, as before
+	("web=\"web1,\ndb=db7\nx=\"web2\"\n", "web1,", "db7"),
+	("web=\"web1,\n#web2,\nweb3\"\ndb=db7\n", "web1,", "db7"),
+	# no value starts here
+	("#web=\"web1,\nx=1\"; web=web2\ndb=db7\n", "web2", "db7"),
+	("db=db7 # web=\"\necho \"x\"; web=web1\n", "web1", "db7"),
+	("web=\"\"\necho \"x\"; db=db7\n", "", "db7"),
+	("echo \"web=\"\necho \"x\"; db=db7\n", "", "db7"),
+])
+def test_a_quoted_value_of_an_env_file_may_go_on_over_several_lines(env_aliases, text, web, db):
+	env_aliases(text)
+	variables = multiSSH3.readEnvFromFile()
+	assert (variables.get("web"), variables.get("db")) == (web, db)
+
+
 @pytest.mark.parametrize("line, value", [
 	# up to 6.85 the settings in a comment behind another were read: the command, and a password, went to web2
 	("db=web1 # was db=web2", "web1"),

@@ -515,3 +515,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `mssh web` left web2 out, with exit code 0 and no word on stderr, where a shell that reads the same file has it in the list.
 - Original design was wrong because: all in front of the first `=` was taken for the name, whatever it was.
 - Lesson: what a reader does not understand of a line whose sense is clear, it reads as the form it knows, or says that it left it out. Kept under a name that nobody asks for, the line is lost, and nobody hears of it.
+
+## 2026-12-24 multiSSH3: a quoted value of an env file may go on over several lines
+- Changed: a value in quotes that ends on a later line is read whole, its line ends as blanks ( none behind a comma, so that TAB offers the list as it does one on a single line ), a `\` at a line's end left out. Not where a quote, a `=` or a `#` stands in it: its first line is read alone, as before.
+- Why we had to change: `web="web1,` with `web2"` on the next line was web1 alone. The command ran there and nowhere else, with exit code 0. A list that starts on the line behind the quote was empty.
+- Original design was wrong because: the file was read line by line, and an open quote at the end of a line was closed there, without a word.
+- Lesson: a reader that takes a file line by line looks at what a line leaves open: a value cut at the line's end looks whole. Where the open mark may be a slip ( a quote never closed took the rest of the file with it ), take in only lines that meant nothing by themselves, so that no line that was read is lost.

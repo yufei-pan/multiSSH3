@@ -1321,6 +1321,9 @@ def readEnvFromFile():
 	if not envfs:
 		return {}
 	translator = str.maketrans('&|"', ';;\'')
+	# a value in quotes that goes on over several lines is read as one line. Not one with a quote, a = or a # in it: there the quote in front of it may
+	# be a slip, or one of its lines a comment, so its first line is read alone
+	lines_re = re.compile(r'''^[^#\n]*=(["'])[^"'=#\n]*\n[^"'=#]*\1''', re.MULTILINE)
 	# a line up to its comment: to an unquoted # that starts a word, as the shell reads it. (But for a backslash, which the splits below do not know
 	# either: known here alone, it loses as many settings as it saves)
 	code_re = re.compile(r'''(?:[^"'#]+|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|(?<=[^\s;&|])#)*''')
@@ -1347,10 +1350,14 @@ def readEnvFromFile():
 			if f is None:
 				continue
 			with f:
-				lines = f.readlines()
+				text = f.read()
+			joined = True
+			while joined:
+				# (again, as the last line of one value may be the first of the next)
+				text, joined = lines_re.subn(lambda value: re.sub(r',\s*\\?\n\s*', ',', value.group()).replace('\\\n', '').replace('\n', ' '), text)
 			# each name that this file has set -> where the lines since then use it: (value, place)
 			uses = {}
-			for line in lines:
+			for line in text.split('\n'):
 				line = code_re.match(line.strip()).group().strip()
 				if '=' not in line:
 					continue

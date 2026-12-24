@@ -343,7 +343,7 @@ Inside its own expansion, directly or through other aliases, an alias's name is 
 
 Later files take precedence over earlier files: a name that a later file sets anew is new for the aliases of the earlier files too.
 
-Within a file, a variable is what the lines above it say, as in your shell: with `rack=web1`, `all=$rack` and then `rack=web2`, `all` is web1. A line can add to a name: `web="$web,web2"`, or `web+=,web2`, is what `web` is so far, in this file or an earlier one, and web2. Unlike your shell, mssh also fills in a variable that is set only further down. Without its `$` a name is an alias: with `all=rack`, `all` is always what `rack` is last.
+Within a file, a variable is what the lines above it say, as in your shell: with `rack=web1`, `all=$rack` and then `rack=web2`, `all` is web1. A line can add to a name: `web="$web,web2"`, or `web+=,web2`, is what `web` is so far, in this file or an earlier one, and web2. Unlike your shell, mssh also fills in a variable that is set only further down. Without its `$` a name is an alias: with `all=rack`, `all` is always what `rack` is last. A list in quotes may go on over several lines.
 
 > The current directory is not searched, as files there could redirect host aliases. Use `--env_files hosts.env` to add one. mssh points this out when a host name it cannot find is defined in `./.env`, `./host.env` or `./hosts.env` (read automatically up to 6.26).
 
@@ -1423,6 +1423,7 @@ An env file that sets a name twice is read as your shell reads it: a variable is
 
 - Fixed: a second line `web="$web,web2"` in an env file adds web2 to `web`, whether this file or an earlier one sets it. Up to 6.86 it was reported as an alias loop, and mssh ran on web2 alone.
 - Fixed: `web+=,web2` in an env file does the same. Up to 6.86 such a line was dropped without a word: `mssh web` left web2 out, with exit code 0.
+- Fixed: a list in quotes in an env file may go on over several lines. Up to 6.86 mssh read its first line alone: the command ran on those hosts, and on none of the others, with exit code 0. A list with a `#`, a `=` or another quote in it is still read so.
 
 ## Upgrading to 6.86 from 6.85
 
