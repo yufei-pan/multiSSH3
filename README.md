@@ -1422,6 +1422,7 @@ A user name with an `@` in it is used whole: the user is all that stands in fron
 - Fixed: a network behind such a user, `alice@corp.example@10.0.0.0/24`, is one network, among the hosts to skip too. Up to 6.85 it was cut at its `/`.
 - Fixed: the variables in an env file are filled in as bash does. Up to 6.85 `all="$rack2,$rack"`, with `rack=web1` and `rack2=db7`, was `web12,web1`, as the `$rack` in `$rack2` was filled in too: the command went to another machine, or to none. Some of more than 16 variables in one value could stay unfilled, and three that name each other took all the memory. Variables that your shell exports were right.
 - Changed: a `-fs` with no path at all, as `mssh -ci -fs $FROM -- web1` has where `$FROM` is empty, stops mssh with exit code 66 before anything runs. Up to 6.85 this line copied the key and no file, with exit code 0.
+- Changed: an empty path for `-efs` or `--host_file` ( a script's variable with nothing in it ) still counts as not given, and a warning now says so, as for `-ef`. `--store_config_file` no longer writes it into the config file.
 
 ## Upgrading to 6.85 from 6.84
 

@@ -8917,10 +8917,17 @@ def process_args(args = None):
 		if getattr(args, dest, None) == []:
 			setattr(args, dest, '--')
 	args.config_file = given_config_file
+	# an empty path to a file to read (a script's variable with nothing in it) counts as not given, and a warning says so. The line echoed and
+	# recorded leaves it out: run again, it says nothing
 	if args.env_file == '':
 		eprint('Warning: -ef, --env_file has an empty path: the default env files are read.')
-		# the line echoed and recorded leaves it out: run again, it says nothing
 		args.env_file = None
+	if '' in args.env_files:
+		eprint('Warning: -efs, --env_files has an empty path: it adds no file.')
+		args.env_files = [path for path in args.env_files if path]
+	if args.host_file == '' and DEFAULT_HOST_FILE:
+		eprint(f'Warning: --host_file has an empty path: {DEFAULT_HOST_FILE} is read.')
+		args.host_file = DEFAULT_HOST_FILE
 	try:
 		args.repeat = _positive_int(args.repeat)
 	except (TypeError, ValueError, argparse.ArgumentTypeError) as exc:
