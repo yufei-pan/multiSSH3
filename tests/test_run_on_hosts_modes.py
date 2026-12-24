@@ -258,6 +258,80 @@ def test_oneonone_keeps_list_order_and_username(monkeypatch, tmp_path):
 	assert [(h.name, h.command) for h in hosts] == [("bob@mock-b", "cb"), ("root@mock-a", "ca")]
 
 
+def _echoed_hosts(hosts, commands, **kwargs):
+	'''The hosts in the "> mssh ..." line of a run.'''
+	return shlex.split(multiSSH3.getStrCommand(hosts, commands, **kwargs))[-1 - len(commands)]
+
+
+# (addresses, which need no DNS: .1 is 10.0.0.1)
+@pytest.mark.parametrize("group, hosts, user, pairs", [
+	# up to 6.84 a host to which an alias gives another user than -u went to the end of the list, and .3 got another host's command
+	("admin@.1,.2", "GROUP,.3", "root", "admin@.1 root@.2 root@.3"),
+	("admin@.1,admin@.2", "GROUP,.3", "root", "admin@.1 admin@.2 root@.3"),
+	("admin@.2,.1", ["GROUP", ".3"], "root", "root@.1 admin@.2 root@.3"),
+	# the hosts of an alias in ascending order, whatever their users: who runs the script (DEFAULT_USERNAME) does not change which host is the first
+	("root@.1,.2", "GROUP", "alice", "root@.1 alice@.2"),
+	("root@.1,.2", "GROUP", "zoe", "root@.1 zoe@.2"),
+	("root@.1,admin@.2,.10,.9", "GROUP", None, "root@.1 admin@.2 .9 .10"),
+	("b@.1,a@.1", "GROUP", None, "a@.1 b@.1"),
+	# a user typed with the alias takes the place of its hosts' own
+	("root@.1,.2", ".3,admin@GROUP", "zoe", "zoe@.3 admin@.1 admin@.2"),
+	# a range of users: the hosts of a word for each of them
+	("", ".3,.[1-2]", "u[1-2]", "u1@.3 u2@.3 u1@.1 u1@.2 u2@.1 u2@.2"),
+	("root@.1,.2", "u[9-10]@.3,GROUP", "u[1-2]", "u9@.3 u10@.3 root@.1 u1@.2 u2@.2"),
+	# each host once, where it comes first
+	(".1,.2", ".2,GROUP,.1,.2", None, ".2 .1"),
+])
+def test_oneonone_takes_the_hosts_of_an_alias_in_its_place_and_so_does_the_line_printed(monkeypatch, tmp_path, group, hosts, user, pairs):
+	def written_out(text):
+		return text.replace(".", "10.0.0.")
+	monkeypatch.setattr(multiSSH3, "_no_env", False)
+	monkeypatch.setenv("GROUP", written_out(group))
+	hosts = written_out(hosts) if isinstance(hosts, str) else [written_out(host) for host in hosts]
+	paired = [(name, "echo {}".format(number)) for number, name in enumerate(written_out(pairs).split())]
+	commands = [command for _, command in paired]
+
+	def run(hosts):
+		return [(h.name, h.command) for h in multiSSH3.run_command_on_hosts(hosts, commands, oneonone=True, username=user, no_start=True, called=True, quiet=True)]
+	assert run(hosts) == paired
+	# "> mssh ..." copied from a log and run again, also where GROUP is not set
+	echoed = _echoed_hosts(hosts, commands, oneonone=True, username=user)
+	monkeypatch.delenv("GROUP")
+	assert run(echoed) == paired
+
+
+@pytest.mark.parametrize("hosts, echoed", [
+	# in ranges, as for every other run, where these keep the order
+	("10.0.0.2,10.0.0.1", "10.0.0.2,10.0.0.1"),
+	("10.0.0.[1-2],10.0.0.3", "10.0.0.[1-3]"),
+	("10.[1-2].0.1,10.1.0.2", "10.1.0.1,10.2.0.1,10.1.0.2"),
+	# a line for the wrong number of commands comes before the error: not 65,024 names
+	("10.0.x.x", "10.0.[0-255].[1-254]"),
+	# a name that does not resolve, with what may be a password in front of it, is left out as from every line
+	("10.0.0.2,root:hunter2@no-such-host.invalid,10.0.0.1", "10.0.0.2,10.0.0.1"),
+	("root:hunter2@no-such-host.invalid", ""),
+	([], "EMPTY_HOSTS"),
+])
+def test_the_line_of_a_run_one_on_one_names_the_hosts_in_their_order(monkeypatch, hosts, echoed):
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda hostname: None)
+	monkeypatch.setattr(multiSSH3, "__mainReturnCode", 0)
+	monkeypatch.setattr(multiSSH3, "__failedHosts", set())
+	assert _echoed_hosts(hosts, ["echo 1", "echo 2"], oneonone=True) == echoed
+	assert _echoed_hosts("10.0.0.2,10.0.0.1", ["echo 1", "echo 2"]) == "10.0.0.[1-2]"
+
+
+@pytest.mark.parametrize("no_history", [True, False])
+@pytest.mark.parametrize("kind", [list, iter])
+def test_the_library_takes_any_iterable_of_host_strings(tmp_path, kind, no_history):
+	# up to 6.84 an item with a blank was no host, and a generator a TypeError, or with the history on no hosts at all
+	history = tmp_path / "history"
+	ran = multiSSH3.run_command_on_hosts(kind(["10.0.0.2 10.0.0.3", "10.0.0.1"]), ["echo 1", "echo 2", "echo 3"], oneonone=True, no_start=True, called=True,
+		no_history=no_history, history_file=str(history))
+
+	assert [h.name for h in ran] == ["10.0.0.2", "10.0.0.3", "10.0.0.1"]
+	assert no_history or history.read_text().split("\t")[3] == "'10.0.0.2 10.0.0.3,10.0.0.1'"
+
+
 def test_oneonone_skip_hosts_are_left_out_before_pairing(monkeypatch, tmp_path):
 	hosts = _oneonone(monkeypatch, tmp_path, "mock-a,mock-b,mock-c", ["cb", "cc"], skip_hosts="mock-a")
 

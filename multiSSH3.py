@@ -2591,17 +2591,14 @@ def _run_in_threads(function, items, max_workers=32):
 		while thread.is_alive():
 			thread.join(0.1)
 
+def _host_sort_key(name):
+	'''Sort key for hosts in ascending order: by the host, then by the user@ in front of it, numbers as numbers.'''
+	user, _, host = name.rpartition('@')
+	return _natural_sort_key(host), _natural_sort_key(user)
+
 @cache_decorator
-def __expand_hostnames(hosts) -> dict:
-	'''
-	Expand the hostnames in the hosts into a dictionary
-
-	Args:
-		hosts (list): A list of hostnames
-
-	Returns:
-		dict: A dictionary of expanded hostnames with key: hostname, value: resolved IP address
-	'''
+def __expand_hostnames(hosts, username='') -> dict:
+	'''expand_hostnames, for hosts and a username that can be cached.'''
 	expandedhosts = {}
 	if isinstance(hosts, str):
 		hosts = [hosts]
@@ -2618,56 +2615,53 @@ def __expand_hostnames(hosts) -> dict:
 		if not host:
 			continue
 		# we seperate the username from the hostname
-		username = None
+		typed = ''
 		if '@' in host:
-			username, host = host.split('@',1)
-			username = username.strip()
+			typed, host = host.split('@',1)
+			typed = typed.strip()
 			host = host.strip()
 		if '/' in host:
 			_warn_of_length(host)
 		# first we check if the hostname is an range of IP addresses
 		# If so, we expand the IP address range
-		iplist = []
 		if _IPV4_RANGE_RE.match(host) and not _too_many_hosts(host):
-			hostSetToAdd = sorted(__expandIPv4Address(frozenset([host])),key=ipaddress.IPv4Address)
-			iplist = hostSetToAdd
+			# (in ascending order already)
+			ips = {address: address for address in __expandIPv4Address(frozenset([host]))}
 		else:
 			# validate the names expanded (and cached) for the prefetch instead of expanding again
-			hostSetToAdd = sorted(set(itertools.chain.from_iterable(
-				__validate_expand_hostname(name) for name in __expand_hostname(host, validate=False))))
-			for host in hostSetToAdd:
-				iplist.append(getIP(host,local=False))
-		if username:
-			if _range_count(username) * len(hostSetToAdd) > _HOSTS_PER_NAME_LIMIT:
-				_validate_host(given, why=_TOO_MANY_HOSTS)
-				continue
-			# we expand the username
-			username = sorted(__expand_hostname(username,validate=False))
-			# we combine the username and hostname: the typed user replaces the one an alias member
-			# is written with, as the command line wins over ssh config's User
-			for user in username:
-				[expandedhosts.update({f'{user}@{host.rpartition("@")[2]}':ip}) for host,ip in zip(hostSetToAdd,iplist)]
-		else:
-			[expandedhosts.update({host:ip}) for host,ip in zip(hostSetToAdd,iplist)]
+			names = set(itertools.chain.from_iterable(__validate_expand_hostname(name) for name in __expand_hostname(host, validate=False)))
+			ips = {name: getIP(name,local=False) for name in sorted(names, key=_host_sort_key)}
+		users = typed or username
+		if users and _range_count(users) * len(ips) > _HOSTS_PER_NAME_LIMIT:
+			_validate_host(given if typed else f'{users}@{given}', why=_TOO_MANY_HOSTS)
+			continue
+		for user in sorted(__expand_hostname(users,validate=False), key=_natural_sort_key) if users else ['']:
+			for name, ip in ips.items():
+				own, _, host = name.rpartition('@')
+				# the user an alias member is written with goes before username (-u), but the user typed with the
+				# alias replaces it, as the command line wins over ssh config's User
+				login = own if own and not typed else user
+				expandedhosts.setdefault(f'{login}@{host}' if login else host, ip)
 	return expandedhosts
 
-def expand_hostnames(hosts, hosts_only=False):
+def expand_hostnames(hosts, hosts_only=False, username=None):
 	'''
-	Expand the hostnames in the hosts into a dictionary
+	The hosts that host strings stand for, in the order in which a run one on one pairs them with its commands: the strings as
+	given, the hosts of each (a range, an alias) in its place in ascending order, whatever their users, for each user of a range
+	of users in turn; a host named twice comes where it is named first.
 
 	Args:
-		hosts (list): A list of hostnames
+		hosts (list): Host strings, one name, range or alias each (a set has no order)
 		hosts_only (bool): Ignored, kept for callers of 6.32 to 6.38
+		username (str, optional): The user of each host that is given none (-u)
 
 	Returns:
 		dict: A dictionary of expanded hostnames with key: hostname, value: resolved IP address
 	'''
 	if isinstance(hosts, str):
 		hosts = [hosts]
-	# change data type to frozenset if it is not hashable
-	if not isinstance(hosts, frozenset):
-		hosts = frozenset(hosts)
-	return __expand_hostnames(hosts)
+	# (a username ends at an @, as one typed in front of a host does)
+	return __expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), (username or '').partition('@')[0].strip())
 
 def _shown(part):
 	'''A part of a skip list as it may be shown and looked up: an option to its first letter, else all to a "=": a password may follow.'''
@@ -7274,33 +7268,6 @@ def _host_tokens_in_order(hosts):
 			tokens.append('localhost' if token == 'local_shell' else token)
 	return tokens
 
-def _order_target_hosts(host_tokens, target_host_dic, username=None):
-	'''
-	Order the expanded target hosts by the order their tokens were given in.
-
-	Hosts expanded from one token (a range or an env variable) are in natural sort order.
-	Hosts in target_host_dic that no token produced are appended in natural sort order.
-
-	Args:
-		host_tokens (list): The host tokens from _host_tokens_in_order
-		target_host_dic (dict): The expanded target hosts
-		username (str, optional): Username prefixed to tokens without one, like run_command_on_hosts does
-
-	Returns:
-		list: The keys of target_host_dic in order
-	'''
-	ordered = []
-	seen = set()
-	for token in host_tokens:
-		if username and '@' not in token:
-			token = f'{username.strip()}@{token}'
-		for host in sorted(expand_hostnames([token]), key=_natural_sort_key):
-			if host in target_host_dic and host not in seen:
-				seen.add(host)
-				ordered.append(host)
-	ordered.extend(sorted((host for host in target_host_dic if host not in seen), key=_natural_sort_key))
-	return ordered
-
 # The CLI default of each option (dest -> value) of the parser process_args built, config files applied:
 # what a replayed command line gets for an option it leaves out. main() overwrites some DEFAULT_*
 # globals with the options given (set_global_with_args), so those cannot tell.
@@ -7447,8 +7414,13 @@ def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSepe
 		# the history keeps what was typed: aliases and ranges unexpanded, unresolvable names kept
 		hostStr = _typed_host_str(hosts) or 'EMPTY_HOSTS'
 	else:
-		hosts = hosts if isinstance(hosts,str) else frozenset(hosts)
-		hostStr = formHostStr(hosts)
+		tokens = _host_tokens_in_order(hosts)
+		hostStr = formHostStr(hosts if isinstance(hosts,str) else tokens)
+		if tokens and kwargs.get('oneonone'):
+			# one on one the order counts: the run's own answer, where the ranges, run again, would give another
+			targets, again = (list(expand_hostnames(words, username=kwargs.get('username'))) for words in (tokens, hostStr.split(',')))
+			if again != targets:
+				hostStr = ','.join(targets)
 	commandArgKwargs = dict(kwargs)
 	# run_command_on_hosts' deprecated files= adds to file=
 	if commandArgKwargs.get('files'):
@@ -7688,6 +7660,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	# processRunOnHosts switches sharing on for each command: not here, as no_start runs none
 	_reset_shared_lines(sharing=False)
 	# read once, before the history writes them: a generator is empty then
+	if hosts is not None and not isinstance(hosts, (str, set, frozenset)):
+		hosts = list(hosts)
 	if not isinstance(skip_hosts, str):
 		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or ()))
 	file, files = _paths_given(file) + _paths_given(files), None
@@ -7733,17 +7707,12 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		hosts = DEFAULT_HOSTS
 	# the hosts as given: one on one mode pairs commands with them in this order
 	hostTokens = _host_tokens_in_order(hosts)
-	if isinstance(hosts, list):
-		hosts = frozenset(hosts)
-	elif isinstance(hosts, dict):
-		hosts = frozenset(hosts.keys())
 	# the skip hosts first: until they are read, another thread's call with no_env can take a variable's name in them for a host's
 	skipNames, skipRanges, skipHostStr = _read_skip_hosts(skip_hosts)
-	# no hosts: none to look up (formHostStr's EMPTY_HOSTS is a name for the echoed command only)
-	hostStr = formHostStr(hosts) if hostTokens else ''
-	if username and hostStr:
-		hostStr = ','.join(host if '@' in host else f'{username.strip()}@{host}' for host in hostStr.split(','))
-	targetHostDic = expand_hostnames(hostStr.split(',')) if hostStr else {}
+	targetHostDic = namedHosts = expand_hostnames(hostTokens, username=username)
+	def on_hosts():
+		'''The hosts named and those skipped, for the lines that say what runs. (A million hosts take a minute: not where no line does)'''
+		return f"on hosts: {','.join(compact_hostnames_local(namedHosts))}" + (f"; skipping: {skipHostStr}" if skipHostStr else '')
 	if __DEBUG_MODE:
 		eprint(f"Target hosts: {targetHostDic!r}")
 	if _emo:
@@ -7794,7 +7763,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			copied = []
 			for host in targetHostDic:
 				under_sshpass = bool(password and 'sshpass' in _binPaths)
-				# host already carries user@ when username is set, see hostStr above
+				# host already carries user@ when username is set, see expand_hostnames
 				command = _copy_id_command(host, identity_file, extraargs)
 				expiry = listed(host)
 				if expiry is not None:
@@ -7904,16 +7873,15 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if oneonone:
 		hosts = []
 		# skipped hosts get no command, unreachable hosts keep their command slot and are skipped below
-		orderedHosts = _order_target_hosts(hostTokens, targetHostDic, username)
-		if len(commands) != len(orderedHosts):
+		if len(commands) != len(targetHostDic):
 			eprint("Error: the number of commands must be the same as the number of hosts")
 			eprint(f"Number of commands: {len(commands)}")
-			eprint(f"Number of hosts: {len(orderedHosts)}")
+			eprint(f"Number of hosts: {len(targetHostDic)}")
 			_abort(255, "Number of commands and hosts do not match", called=called)
 		if not __global_suppress_printout:
 			eprint('-'*80)
 			eprint("Running in one on one mode")
-		for host, command in zip(orderedHosts, commands):
+		for host, command in zip(targetHostDic, commands):
 			hosts.append(new_host(host, command))
 			if not hosts[-1].skipped and not __global_suppress_printout:
 				eprint(f"Running command: {command!r} on host: {host!r}")
@@ -7939,7 +7907,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					hosts.append(new_host(host, ''))
 			if not __global_suppress_printout:
 				eprint('-'*80)
-				eprint(f"Running in interactive mode on hosts: {hostStr}" + (f"; skipping: {skipHostStr}" if skipHostStr else ''))
+				eprint(f"Running in interactive mode {on_hosts()}")
 				eprint('-'*80)
 			if no_start:
 				eprint("Warning: no_start is set, the command will not be started. As we are in interactive mode, no action will be done.")
@@ -7953,7 +7921,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			hosts = [new_host(host, command) for host in targetHostDic]
 			if not __global_suppress_printout and len(commands) > 1:
 				eprint('-'*80)
-				eprint(f"Running command: {command} on hosts: {hostStr}" + (f"; skipping: {skipHostStr}" if skipHostStr else ''))
+				eprint(f"Running command: {command} {on_hosts()}")
 				eprint('-'*80)
 			if not no_start: 
 				run(hosts)
