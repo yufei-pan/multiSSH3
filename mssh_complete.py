@@ -7286,7 +7286,7 @@ _mssh_complete_tab() {
 	local _mssh_complete_marking= _mssh_complete_marked=0 _mssh_complete_quote= _mssh_complete_head_name= _mssh_complete_head_text=
 	local _mssh_complete_unsplit=0 _mssh_complete_head_path= _mssh_complete_head_read=0 _mssh_complete_qcommand=0 _mssh_complete_inquote=0
 	local _mssh_complete_raw _mssh_complete_lead _mssh_complete_dot= _mssh_complete_again= _mssh_complete_asked_again=0 _mssh_complete_request
-	local _mssh_complete_local=0 _mssh_complete_there=0
+	local _mssh_complete_local=0 _mssh_complete_there=0 _mssh_complete_own=0
 	local -a _mssh_complete_reply=() _mssh_complete_xfields=() _mssh_complete_fields=() _mssh_complete_delegated=() _mssh_complete_words=()
 	local -A _mssh_complete_seen=()
 	if (( BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3 )); then
@@ -7544,7 +7544,7 @@ _mssh_complete_tab() {
 				[[ $_mssh_complete_one == /* ]] && _mssh_complete_item=$_mssh_complete_one
 				[[ $_mssh_complete_one == '~/'* ]] && _mssh_complete_item=${HOME-}/${_mssh_complete_one:2}
 				[[ -n ${progcomp_prefix-} || $_mssh_complete_one == '~/'* ]] && _mssh_complete_trim=/ _mssh_complete_marked=1
-				(( _mssh_complete_there )) && _mssh_complete_there=${#_mssh_complete_reply[@]}
+				_mssh_complete_own=${#_mssh_complete_reply[@]}
 				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(builtin cd -P "$_mssh_complete_item" 2>/dev/null && {
 					compgen -P "$_mssh_complete_one" -f -- "$_mssh_complete_value"
 					(( _mssh_complete_marked )) && compgen -P "$_mssh_complete_one" -S / -d -- "$_mssh_complete_value"
@@ -7554,16 +7554,18 @@ _mssh_complete_tab() {
 			fi
 		fi
 	fi
+	# each word once. mssh's own beside names of this machine (the first _mssh_complete_own) are all different, and a / at the end of one is part
+	# of what it says (to rsync, what the directory holds): both conf and conf/ stay. A name of this machine is known with its / and without: a
+	# directory comes once more, with its /, in the place of its name, or of mssh's own word for it, unless mssh has that with its / too, or it is
+	# a path on the remote host, of which a directory here says nothing
 	COMPREPLY=()
 	for _mssh_complete_item in ${_mssh_complete_reply[@]+"${_mssh_complete_reply[@]}"}; do
 		_mssh_complete_one=x${_mssh_complete_item%"$_mssh_complete_trim"}
 		_mssh_complete_value=${_mssh_complete_seen[$_mssh_complete_one]-}
-		if [[ -z $_mssh_complete_value ]]; then
+		if [[ -z $_mssh_complete_value ]] || (( ${#COMPREPLY[@]} < _mssh_complete_own )); then
 			COMPREPLY+=("$_mssh_complete_item")
-			_mssh_complete_seen[$_mssh_complete_one]=${#COMPREPLY[@]}
-		elif [[ $_mssh_complete_trim == / && $_mssh_complete_item == */ ]] && (( _mssh_complete_value > _mssh_complete_there )); then
-			# (a directory once more, with its /: in the place of its name, or of mssh's own word for it, but not where that is a path on the
-			# remote host, the first _mssh_complete_there: a directory here says nothing of it, and to rsync a / behind it is the contents alone)
+			[[ -n $_mssh_complete_value && $_mssh_complete_item != */ ]] || _mssh_complete_seen[$_mssh_complete_one]=${#COMPREPLY[@]}
+		elif [[ $_mssh_complete_trim == / && $_mssh_complete_item == */ ]] && (( ! _mssh_complete_there || _mssh_complete_value > _mssh_complete_own )); then
 			COMPREPLY[_mssh_complete_value-1]=$_mssh_complete_item
 		fi
 	done
@@ -7641,6 +7643,11 @@ _mssh_complete_tab() {
 	# in its case goes in, else the first. test's = compares exactly, whatever nocasematch says
 	if (( _mssh_complete_icase && ${#COMPREPLY[@]} > 1 )); then
 		_mssh_complete_one=${COMPREPLY[0]}
+		if (( _mssh_complete_typed_line )) && [[ $_mssh_complete_subword == '~'* && $_mssh_complete_one == '~'* ]]; then
+			# (mssh's own words with no name of this machine beside them keep the ~ typed: the word they start with does too)
+			_mssh_complete_unescape "$_mssh_complete_subword"
+			_mssh_complete_plain=$_mssh_complete_value
+		fi
 		for _mssh_complete_item in "${COMPREPLY[@]}"; do
 			if [ "${_mssh_complete_item,,}" != "${_mssh_complete_one,,}" ]; then
 				_mssh_complete_one=

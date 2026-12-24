@@ -296,7 +296,9 @@ def signal_handler(sig, frame):
 	'''
 	global _emo
 	if not _commands_started:
-		# still resolving hosts: nothing runs yet, so stop before anything does
+		# still resolving hosts: nothing runs yet, so stop before anything does. Python can drop the exit (one raised in a __del__): _emo
+		# then keeps the run from starting
+		_emo = True
 		_exit_with_code(1, 'Ctrl C caught before any command started, nothing was run')
 	if not _emo:
 		eprint('Ctrl C caught, exiting...')
@@ -342,19 +344,21 @@ def _stop_signal_handler(sig, frame):
 	# not _exit_with_code: --return_zero is for failed hosts, a stopped mssh did not succeed
 	raise SystemExit(128 + sig)
 
-def _raise_exit_replaced_by(error):
+def _raise_exit_replaced_by(error, handled):
 	'''
 	Raise the exit (SystemExit, or KeyboardInterrupt in a library caller) that error replaced, if it did.
 
 	A signal handler's exit passes through the clean-up of what it interrupted, and an error there takes
 	its place: from curses, or from Thread.start(), which can find its lock not taken back yet
 	(RuntimeError: release unlocked lock).
+
+	handled is sys.exc_info()[1] from before the call that gave error: a program that calls mssh while it
+	handles a Ctrl-C has that one in error's chain too, and error replaced nothing.
 	'''
-	exiting = error
-	while exiting is not None:
-		if isinstance(exiting, (SystemExit, KeyboardInterrupt)):
-			raise exiting
-		exiting = exiting.__context__
+	while error is not None and error is not handled:
+		if isinstance(error, (SystemExit, KeyboardInterrupt)):
+			raise error
+		error = error.__context__
 
 def _install_signal_handlers():
 	'''
@@ -2399,8 +2403,8 @@ def __expandIPv4Address(hosts):
 
 def _has_open_range(text):
 	'''Whether a [] group of text holds a range with an end missing: node[1-], node[-3], rack[a-].'''
-	for group in re.findall(r'\[(.*?)]', text):
-		for part in group.split(','):
+	for before in text.split(']')[:-1]:
+		for part in before.partition('[')[2].split(','):
 			range_start, dash, range_end = part.partition('-')
 			if dash and not (range_start.strip() and range_end.strip()):
 				return True
@@ -2420,11 +2424,11 @@ def _range_names(text, limit):
 	alphanumeric = string.digits + string.ascii_letters
 	while len(expandinghosts) > 0:
 		hostname = expandinghosts.pop()
-		match = re.search(r'\[(.*?)]', hostname)
-		if not match:
+		head, _, rest = hostname.partition('[')
+		group, closed, tail = rest.partition(']')
+		if not closed:
 			expandedhosts.add(hostname)
 			continue
-		group = match.group(1)
 		for part in group.split(','):
 			part = part.strip()
 			range_start, dash, range_end = part.partition('-')
@@ -2432,10 +2436,10 @@ def _range_names(text, limit):
 			range_end = range_end.strip()
 			if not dash:
 				values = [part]
-			elif not range_start or not range_end:
-				# an open range only an earlier expansion made (a[x,[]1-]): _has_open_range saw none
+			elif not range_start or not range_end or len(part) > 253:
+				# an open range only an earlier expansion made (a[x,[]1-]): _has_open_range saw none. Or longer than any host name
 				values = None
-			elif range_start.isdigit() and range_end.isdigit():
+			elif range_start.isdecimal() and range_end.isdecimal():
 				padding_length = min(len(range_start), len(range_end))
 				format_str = "{:0" + str(padding_length) + "d}"
 				values = map(format_str.format, range(int(range_start), int(range_end) + 1))
@@ -2447,11 +2451,12 @@ def _range_names(text, limit):
 				values = None
 			if values is None:
 				expandedhosts.add(hostname)
-				continue
+				values = ()
 			before = len(expandinghosts)
-			size = 1 + (len(hostname) - len(match.group(0)) + len(part)) // 253
-			expandinghosts.extend(hostname.replace(match.group(0), value, 1) for value in itertools.islice(values, room // size + 1))
-			room -= size * (len(expandinghosts) - before)
+			size = 1 + (len(head) + len(part) + len(tail)) // 253
+			expandinghosts.extend(head + value + tail for value in itertools.islice(values, room // size + 1))
+			# (a part that names nothing costs as one name: a[1-1000000][5-1,5-1,...] kept a CPU busy for minutes)
+			room -= size * max(1, len(expandinghosts) - before)
 			if room < 0:
 				return None
 	return expandedhosts if len(expandedhosts) <= limit else None
@@ -2481,7 +2486,9 @@ def __expand_hostname(text, validate=True):# -> set:
 		  does one that stands for more than _HOSTS_PER_NAME_LIMIT names: it is kept whole and
 		  unexpanded, so mssh reports it.
 	'''
-	names = {text} if '[' not in text or _has_open_range(text) or _too_many_hosts(text) else _range_names(text, _HOSTS_PER_NAME_LIMIT)
+	names = None if '[' not in text or _has_open_range(text) or _too_many_hosts(text) else _range_names(text, _HOSTS_PER_NAME_LIMIT)
+	if names is None:
+		names = {text}
 	return set(itertools.chain.from_iterable(__validate_expand_hostname(name) for name in names)) if validate else names
 
 # four dot separated octet fields, each a number, a wildcard (x * ?) or a range of them, optionally in []
@@ -2529,12 +2536,13 @@ def _run_in_threads(function, items, max_workers=32):
 			except Exception:
 				pass
 	threads = []
+	handled = sys.exc_info()[1]
 	for _ in range(min(max_workers, len(items))):
 		thread = threading.Thread(target=worker, daemon=True)
 		try:
 			thread.start()
 		except RuntimeError as error:
-			_raise_exit_replaced_by(error)
+			_raise_exit_replaced_by(error, handled)
 			# no more threads allowed (pids limit, ulimit -u): the running ones take the rest
 			break
 		threads.append(thread)
@@ -4961,6 +4969,7 @@ def start_run_on_hosts(hosts, timeout=60,password=None,max_connections=4 * _cpu_
 				pass
 	threads = []
 	back_offs = 0
+	handled = sys.exc_info()[1]
 	while len(threads) < pool['workers']:
 		thread = threading.Thread(target=worker, daemon=True)
 		with lock:
@@ -4968,7 +4977,7 @@ def start_run_on_hosts(hosts, timeout=60,password=None,max_connections=4 * _cpu_
 		try:
 			thread.start()
 		except RuntimeError as error:
-			_raise_exit_replaced_by(error)
+			_raise_exit_replaced_by(error, handled)
 			# no more threads allowed (ulimit -u, pids limit)
 			with lock:
 				pool['alive'] -= 1
@@ -7050,12 +7059,13 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 				if total_sleeped > 0.1:
 					break
 			if any([host.returncode is None for host in hosts]):
+				handled = sys.exc_info()[1]
 				try:
 					curses.wrapper(curses_print, hosts, threads, min_char_len = window_width, min_line_len = window_height, single_window = single_window)
 				except Exception as error:
 					# mssh was exiting (SIGHUP, SIGTERM) and curses failed to restore the terminal, which
 					# hung up: exit as asked, drawing on it again would fail the same way
-					_raise_exit_replaced_by(error)
+					_raise_exit_replaced_by(error, handled)
 					try:
 						os.environ['TERM'] = 'xterm-256color'
 						curses.wrapper(curses_print, hosts, threads, min_char_len = window_width, min_line_len = window_height, single_window = single_window)
@@ -9354,8 +9364,8 @@ def main(args = None):
 	# the command line runs its hosts and waits for them, whatever a config file sets for scripts
 	runArgs = dict(vars(args), no_history=True, return_unfinished=False, no_start=False)
 	for i in range(args.repeat):
-		if _emo:
-			# Ctrl-C during an earlier run: no more repeats
+		if _emo and i > 0:
+			# Ctrl-C during an earlier run: no more repeats. (Before the first one, the run itself stops, and says so)
 			break
 		if i > 0 and args.interval > 0:
 			eprint(f"Sleeping for {args.interval} seconds")

@@ -5518,8 +5518,12 @@ def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, wo
 	('${HOME}/x', [], 'files', '[$WORK/xfile]', '$WORK/x'),
 	('"$HOME/x', [], 'files', '[$WORK/xfile]', '$WORK/x'),
 	('~/my\\ f', [], 'files', '[$WORK/my file]', '$WORK/my f'),
-	# ignoring case: the candidate in the case typed goes in alone
+	# a user being typed: the names start with what is typed, not with its home (/var/mail for ~mail)
+	('~zz', [], 'files', '[]', '$WORK/x'),
+	# ignoring case: the candidate in the case typed goes in alone, also where no name here is beside mssh's own words, which keep the ~ then
 	('~/xf', ['~/XFILE', '~/xfile'], 'files icase', '[$WORK/xfile]', None),
+	('~/xf', ['~/XFILE', '~/xfile'], 'remote icase', '[~/xfile]', None),
+	('~/my\\ f', ['~/my FILE', '~/my file'], 'remote icase', '[~/my file]', '$WORK/my f'),
 ])
 def test_blesh_path_value_files_are_for_ble_sh_s_value_of_the_word(tmp_path, typed, candidates, directives, expected, evaluated):
 	assert ble_path_reply(tmp_path, typed, candidates, directives, word=evaluated) == expected
@@ -5531,6 +5535,14 @@ def test_blesh_a_directory_behind_an_equals_sign_takes_its_slash_and_keeps_its_p
 	reply = ble_path_reply(tmp_path, '', ['zold', 'zdir'], option='--file=')
 	here = [name + '/' if name == 'ydir' else name for name in os.listdir(str(tmp_path / 'work')) if name != 'zdir']
 	assert reply == ''.join('[{}]'.format(name) for name in ['zold', 'zdir/'] + here)
+
+
+@pytest.mark.parametrize('directives', ['files', 'files remote'])
+@pytest.mark.parametrize('candidates', [['zdir', 'zdir/'], ['zdir/', 'zdir'], ['zdir/'], ['zold', 'zold/']])
+def test_blesh_mssh_s_own_words_that_differ_only_by_a_slash_both_stay(tmp_path, candidates, directives):
+	# (to rsync zdir is the directory, zdir/ what it holds. A directory of the name is here)
+	here = [] if 'zdir/' in candidates else ['zdir/']
+	assert ble_path_reply(tmp_path, 'z', candidates, directives, option='--file=') == ''.join('[{}]'.format(name) for name in candidates + here)
 
 
 @pytest.mark.parametrize('typed, candidates, expected', [

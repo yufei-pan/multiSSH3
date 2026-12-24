@@ -627,8 +627,9 @@ def test_one_ctrl_c_before_any_command_starts_runs_nothing(tmp_path):
 
 @pytest.mark.parametrize("exiting", [SystemExit(1), KeyboardInterrupt()], ids=["mssh", "a library caller"])
 @pytest.mark.parametrize("start_threads", [
-	lambda host: multiSSH3._run_in_threads(lambda name: None, ["a", "b"]),
-	lambda host: multiSSH3.start_run_on_hosts([host]),
+	# (two threads each: on a loaded machine one in some thousands has started before start() waits for it, and nothing is raised there)
+	lambda hosts: multiSSH3._run_in_threads(lambda name: None, ["a", "b"]),
+	lambda hosts: multiSSH3.start_run_on_hosts(hosts),
 ], ids=["lookups", "commands"])
 def test_a_ctrl_c_while_a_thread_starts_ends_mssh(fake_host, monkeypatch, start_threads, exiting):
 	import threading
@@ -643,14 +644,70 @@ def test_a_ctrl_c_while_a_thread_starts_ends_mssh(fake_host, monkeypatch, start_
 			raise exiting
 		return take_back(self, state)
 
-	host = fake_host("mock-a", "reboot")
+	hosts = [fake_host(name, "reboot") for name in ("mock-a", "mock-b")]
 	monkeypatch.setattr(multiSSH3, "_run_command_thread", lambda host, *args: setattr(host, "returncode", 0))
 	monkeypatch.setattr(threading.Condition, "_acquire_restore", interrupted)
 
 	with pytest.raises(type(exiting)) as raised:
-		start_threads(host)
+		start_threads(hosts)
 
 	assert raised.value is exiting
+
+
+@pytest.mark.parametrize("handling", [KeyboardInterrupt, SystemExit])
+def test_no_more_threads_in_a_clean_up_after_ctrl_c_is_no_new_ctrl_c(fake_host, monkeypatch, handling):
+	# a program that calls mssh while it handles its own: Python chains that one to every error raised meanwhile
+	started = []
+	start = threading.Thread.start
+
+	def start_one(self):
+		if started:
+			raise RuntimeError("can't start new thread")
+		started.append(self)
+		start(self)
+
+	hosts = [fake_host(name, "scancel -u me") for name in ("mock-a", "mock-b")]
+	monkeypatch.setattr(multiSSH3, "_run_command_thread", lambda host, *args: setattr(host, "returncode", 0))
+	monkeypatch.setattr(threading.Thread, "start", start_one)
+	looked_up = []
+
+	try:
+		raise handling()
+	except handling:
+		try:
+			multiSSH3._run_in_threads(looked_up.append, ["a", "b"])
+			started.clear()
+			threads = multiSSH3.start_run_on_hosts(hosts)
+		except handling:
+			pytest.fail("the program's own came again")
+
+	assert sorted(looked_up) == ["a", "b"] and len(threads) == 1
+	threads[0].join(WAIT)
+	assert [host.returncode for host in hosts] == [0, 0]
+
+
+@pytest.mark.parametrize("options", [[], ["--no_output"], ["--repeat", "2"]], ids=["the echo's lookups", "the run's", "repeats"])
+def test_nothing_runs_after_a_ctrl_c_whose_exit_python_dropped(monkeypatch, capsys, options):
+	# an exception raised in a __del__ goes nowhere (Popen's runs after each ssh -G): mssh said "nothing was run", and ran
+	class Dropped:
+		def __del__(self):
+			multiSSH3.signal_handler(None, None)
+
+	def lookup(hostname):
+		Dropped()
+		return "127.0.0.2"
+
+	ran = []
+	monkeypatch.setattr(sys, "unraisablehook", lambda unraisable: None, raising=False)
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", lookup)
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda **kwargs: ran.append(1))
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["--no_watch", "--no_history"] + options + ["looked-up", "reboot"])
+
+	assert (exc_info.value.code, ran) == (1, [])
+	err = capsys.readouterr().err
+	assert "nothing was run" in err and "Complete" not in err
 
 
 def test_ctrl_c_during_a_run_skips_the_remaining_repeats(fake_host, monkeypatch):

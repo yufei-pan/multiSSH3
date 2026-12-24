@@ -1005,11 +1005,25 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: one range or wildcard name stands for at most 1,048,576 hosts, but a list of many names that each fit
   (`10.0-15.x.x,11.0-15.x.x,12.0-15.x.x`), a variable of an env file that lists as many, or a user name of thousands of characters in front of
-  a range adds up: three such names ran out of 2 GB. Before 6.81 one name was enough.
+  a range adds up: three such names ran out of 2 GB (a run on one alone needs an estimated 2.4 GB). Before 6.81 one name was enough.
 - The way out: a program that passes host names from outside to mssh bounds their number itself, or runs under a memory limit.
 - Why: it takes a bound for the whole call, and a rule for which names to drop. Nobody types such a list by accident.
 - Revisit when: someone meets it.
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
+
+### Some ways to write a skip list skip fewer hosts than you meant
+- Kind: deferred
+- What the operator sees: the command runs on hosts that `-X, --skip_hosts` was to leave out. Without an error: `-X 10.0.0.0/24` skips nobody
+  (mssh splits hosts at the `/`), `-X 10.0.0.1,3` only `.1` (a bare number is taken for an address), `-X 'node[10-1]'` nobody (the range counts
+  down), and of two `-X` only the last counts. A host with no address on this machine (one behind a ProxyJump) is compared by user and name:
+  `-X db1` skips `db1`, not `admin@db1`, and `-X 'u[1-]@db1'`, a user range with an end missing, skips neither. With an error line, and the run
+  goes on: names in a form mssh does not read (`node[1:3]`, `node[1..3]`, `node{1..3}`, `10.0.0.X`, `10.0.0.1O`).
+  In a program that calls mssh from several threads, a call whose skip list mssh cannot read can now and then run instead of raising
+  `MultiSSHError`: where another thread's call has another `no_env`, or an env file changed, at that moment. 6.80 did all of this.
+- The way out: one `-X`, with hosts as `10.0.0.1-254`, `10.0.0.1,10.0.0.3` or `node[1-3]`, and `admin@db1` for a host without an address.
+- Plan (6.82): one design for what a skip list says, from the option to the hosts it is compared with.
+- Revisit when: 6.82.
+- Noted: 2026-12-23, found by 6.81's reviews; a deferral, not asked.
 
 ## Autocomplete
 
@@ -1823,3 +1837,13 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: an operator reports it.
 - Noted: 2026-12-22; narrowed 2026-12-23 (6.80).
 - Approved: chief's decision C1111, 2026-12-23, not the user's words. To undo, the user says: 'end every correction behind sudo mssh'.
+
+### bash: the line editor's TAB lists no files behind options written together with an =
+- Kind: deferred
+- What the operator sees: with the plain-bash line editor turned on (`mssh --completion install bash editor`), TAB lists no file names at
+  `-qf=PATH`, `-Gf=PATH` and `-qk=PATH`, nor at a file option's `=` behind a copy's paths (`mssh -f a h /dst --key=PATH`). At `-f PATH`, `-f=PATH`
+  and `--key=PATH` in front of the hosts it does, and bash's own TAB, without the editor, lists them everywhere.
+- Why: the editor looks for the names from where the engine says the option's value starts, and the engine says that of an option word of its
+  own only. 6.80 did the same.
+- Revisit when: 6.82.
+- Noted: 2026-12-23, found by 6.81's reviews; a deferral, not asked.

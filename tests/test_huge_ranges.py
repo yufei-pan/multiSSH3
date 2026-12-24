@@ -18,7 +18,7 @@ from waits import WAIT
 ROOT = str(Path(multiSSH3.__file__).resolve().parent)
 TOO_MANY = "Error: {!r} stands for more than 1,048,576 hosts, the most mssh takes in one name: give a smaller range, such as 10.0.x.x\n"
 
-# every public function that takes host names, on argv's names; what they give, as JSON
+# every public function that takes host names, and the command line's look at one that names no host, on argv's names; what they give, as JSON
 _EVERY_FUNCTION = r'''
 import json, os, resource, sys
 sys.path.insert(0, sys.argv[1])
@@ -33,7 +33,7 @@ given = {}
 for name in sys.argv[3:]:
 	try:
 		given[name] = [m.expand_hostnames([name]), m.expand_hostnames_local(name), m.compact_hostnames([name]), m.compact_hostnames_local([name]),
-			m.formHostStr(name), m.getStrCommand(name, ['true']).endswith(" '' true"), m.host_validity(name),
+			m.formHostStr(name), m.getStrCommand(name, ['true']).endswith(" '' true"), m.host_validity(name), m._names_a_host(name),
 			[host.name for host in m.run_command_on_hosts(name + ',127.0.0.1', ['true'], no_start=True)]]
 	except MemoryError:
 		given[name] = 'out of memory'
@@ -56,10 +56,10 @@ def test_no_public_function_writes_a_huge_name_out(tmp_path):
 	for line in run.stdout.splitlines():
 		given.update(json.loads(line))
 	for name in names:
-		assert given.pop(name) == [{}, [[name], [name]], [], [name], "", True, "invalid", ["127.0.0.1"]], name
+		assert given.pop(name) == [{}, [[name], [name]], [], [name], "", True, "invalid", True, ["127.0.0.1"]], name
 		assert TOO_MANY.format(name) in run.stderr
 	# the alias itself is a name mssh knows, its member is not
-	assert given == {"placeholder": [{}, [["x.x.x.x"], ["x.x.x.x"]], [], ["placeholder"], "", True, "valid", ["127.0.0.1"]]}
+	assert given == {"placeholder": [{}, [["x.x.x.x"], ["x.x.x.x"]], [], ["placeholder"], "", True, "valid", True, ["127.0.0.1"]]}
 
 
 @pytest.fixture
@@ -102,10 +102,11 @@ def test_a_name_past_the_limit_is_an_invalid_host(six_hosts_a_name, capsys, fits
 
 @pytest.mark.parametrize("name", ["10.0.0.1-7", "node[1-7]"])
 def test_a_name_past_the_limit_is_not_looked_up(six_hosts_a_name, monkeypatch, name):
-	# a search domain that answers for every name would make a host of it
+	# a search domain that answers for every name, or an ssh config that takes any (Host * with a ProxyJump), would make a host of it
 	asked = []
 	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda hostname: asked.append(hostname) or "10.9.9.9")
 	monkeypatch.setattr(multiSSH3, "_dns_answer", lambda hostname, timeout: asked.append(hostname) or "yes")
+	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: asked.append(hostname) or hostname)
 
 	assert multiSSH3.expand_hostnames([name]) == {}
 	assert multiSSH3.host_validity(name) == "invalid"
@@ -150,10 +151,18 @@ def test_a_name_kept_whole_leaves_the_others_compacted(six_hosts_a_name, whole):
 def test_what_is_written_on_the_way_is_bounded(six_hosts_a_name):
 	# n[1-1000][1-1000][1-1000][5-1] names nobody, but kept a CPU busy for an hour; 'a' * 4000 + '[1-999999]' took 4 GB
 	assert multiSSH3._range_names("n[1-2][1-2][1-2][1-2][5-1]", 6) is None
+	# nor is a part that names nothing free: 250 characters of a[1-1000000][5-1,5-1,...] took minutes
+	assert multiSSH3._range_names("n[1-2][5-1,5-1,x-!,5-1,5-1,5-1]", 6) is None
 	assert multiSSH3._range_names("n" * 600 + "[1-5]", 6) is None
 	assert len(multiSSH3._range_names("n" * 200 + "[1-6]", 6)) == 6
 	numbers = ["n{}".format(number) for number in range(1000, 3000)]
 	assert multiSSH3._range_names("n[" + ",".join(name[1:] for name in numbers) + "]", len(numbers)) == set(numbers)
+
+
+@pytest.mark.parametrize("name", ["n[1-{}]".format("9" * 5000), "n[1-\u00b2]", "[1-6].[0-0].[0-0].[1]"], ids=["5000 digits", "a superscript", "an address range"])
+def test_a_name_whose_ranges_cannot_be_written_out_is_kept_whole(six_hosts_a_name, name):
+	# (int() takes neither of the first two; the third is six hosts, but writing them out group by group takes too long)
+	assert getattr(multiSSH3, "__expand_hostname")(name, validate=False) == {name}
 
 
 def _run_main(monkeypatch, tmp_path, capsys, argv):
@@ -207,6 +216,7 @@ SKIP_STOPS = [
 	("10.0.0.256", ["10.0.0.256"]),
 	("node*", ["node*"]),
 	("\x07node[1-7]", ["\x07node[1-7]"]),
+	("[1-6].[0-0].[0-0].[1],node[2-]", ["node[2-]"]),
 ]
 
 
@@ -237,6 +247,16 @@ def test_such_a_skip_host_raises_in_the_library(six_hosts_a_name, monkeypatch, s
 			multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], skip_hosts=skipped.split(","))
 		assert error.value.code == 1 and str(error.value) == _cannot_expand(names)
 	assert len(multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], no_start=True)) == 3
+
+
+def test_an_alias_made_smaller_skips_its_hosts_in_a_program_that_goes_on(six_hosts_a_name, tmp_path):
+	with pytest.raises(multiSSH3.MultiSSHError):
+		multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], skip_hosts="users", no_start=True)
+	(tmp_path / "hosts.env").write_text("users='u[1-2]@10.0.0.2'\n")
+
+	ran = multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], skip_hosts="users", no_start=True)
+
+	assert sorted(host.name for host in ran) == ["10.0.0.1", "10.0.0.3"]
 
 
 @pytest.mark.parametrize("skipped", ["node[2-]", "node*", "10.0.0.2-", "10.0.0.256"])
