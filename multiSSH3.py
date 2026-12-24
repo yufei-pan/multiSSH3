@@ -7319,7 +7319,6 @@ def _absolute_path(path):
 	os.path.abspath(path), but of the file the system finds at path: a .. behind a link leads to what is around the link's target,
 	where abspath takes link/.. off as text. Without a link in front of a .. it is abspath's own answer, other links as typed.
 	'''
-	path = os.fspath(path)
 	up = re.match(r'.*/\.\.(?=/|\Z)', path, re.S)
 	if up and os.path.realpath(up.group()) != os.path.realpath(os.path.abspath(up.group())):
 		path = os.path.join(os.path.realpath(up.group()), path[up.end():].lstrip('/'))
@@ -7430,6 +7429,18 @@ def _typed_host_str(hosts):
 	if isinstance(hosts, (set, frozenset)):
 		hosts = sorted(hosts)
 	return ','.join(str(host) for host in hosts)
+
+def _paths_given(given):
+	'''
+	The paths a program gives as run_command_on_hosts' file, as a list of texts: one path, or any iterable of them (a set has no order: sorted, as
+	hosts are). '', None and [] are no file. Read once: a generator is empty then. One that gives no path is not known to be empty before, and counts
+	as an empty path, which stops the copy: taken for no file, the destination would run on the hosts as a command.
+	'''
+	if not given:
+		return []
+	# (a string is no list of its letters: /etc/hosts was /, e, t, c ..., and all of / went to the hosts)
+	paths = [os.fsdecode(path) for path in ([given] if isinstance(given, (str, bytes, os.PathLike)) else given)]
+	return (sorted(paths) if isinstance(given, (set, frozenset)) else paths) or ['']
 
 def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSeperated = False,typed_hosts = False,**kwargs) -> str:
 	if typed_hosts:
@@ -7614,8 +7625,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
 		max_connections (int): Maximum concurrent SSH sessions. Default: 4 * os.cpu_count().
-		file (list, str or None): Files to copy to hosts, or one as a string. Default: None.
-		files (list or None): Deprecated: Files to copy to hosts. Default: None.
+		file (path, iterable of paths or None): Files to copy to hosts. An empty path is a file that is not there. Default: None.
+		files: Deprecated: more files, as file. Default: None.
 		ipmi (bool): Use IPMI instead of SSH. Default: DEFAULT_IPMI.
 		interface_ip_prefix (str or None): Override IP prefix for host connection. Default: DEFAULT_INTERFACE_IP_PREFIX.
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
@@ -7676,11 +7687,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	_refresh_expansion_caches()
 	# processRunOnHosts switches sharing on for each command: not here, as no_start runs none
 	_reset_shared_lines(sharing=False)
+	# read once, before the history writes them: a generator is empty then
 	if not isinstance(skip_hosts, str):
-		# read once, before the history writes it: a generator is empty then
 		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or ()))
-	# (a program may give its one file as a string, an empty one for none. Read letter by letter, /etc/hosts was /, e, t, c ...: all of / went to the hosts)
-	file, files = ([given] if given and isinstance(given, str) else given for given in (file, files))
+	file, files = _paths_given(file) + _paths_given(files), None
+	commands = format_commands(commands)
 	if not no_history:
 		record_command_history(dict(locals(), skip_hosts=_typed_host_str(skip_hosts)))
 	if error_only:
@@ -7699,7 +7710,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if loaded_unavailable and not __global_suppress_printout:
 			eprint("Read unavailable hosts from the file {}".format(read_from))
 	max_connections = _normalize_max_connections(max_connections)
-	commands = format_commands(commands)
 	this_run_only = False
 	if called and skip_unreachable is None:
 		skip_unreachable = True
@@ -7733,11 +7743,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	hostStr = formHostStr(hosts) if hostTokens else ''
 	if username and hostStr:
 		hostStr = ','.join(host if '@' in host else f'{username.strip()}@{host}' for host in hostStr.split(','))
-	if files:
-		if not file:
-			file = files
-		else:
-			file = list(file) + list(files)
 	targetHostDic = expand_hostnames(hostStr.split(',')) if hostStr else {}
 	if __DEBUG_MODE:
 		eprint(f"Target hosts: {targetHostDic!r}")
@@ -7841,7 +7846,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		file_sync = True
 	if file_sync:
 		# the words behind the hosts are paths too, in the order given
-		file = list(file or []) + commands
+		file = file + _paths_given(commands)
 	if file:
 		# try to resolve files first (like * etc)
 		paths, missing = [], []
@@ -7887,7 +7892,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if file_sync:
 			command, files = os.path.dirname(command) + os.path.sep, [command]
 		else:
-			files = file
+			files = file or None
 		new = Host(host, command, files=files, ipmi=ipmi, interface_ip_prefix=interface_ip_prefix, scp=scp, extraargs=extraargs,
 			gatherMode=gather_mode, identity_file=identity_file, ip=targetHostDic[host])
 		expiry = None if ipmi else listed(host)

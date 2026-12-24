@@ -443,3 +443,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `mssh -11 -f a.conf -f a.conf -f b.conf web1,web2,web3` says which host gets what, and copied nothing; `-11 -f nothere -f 'web*.conf' web1,web2` with two such files gave web1 the file meant for web2.
 - Original design was wrong because: the paths were cleaned up (no doubles, no missing ones) for the copy to every host, where their places mean nothing, and the pairing by place came after that.
 - Lesson: where the place in a list means something, take nothing out of the list before the places are used.
+
+## 2026-12-24 multiSSH3: file takes a path or any iterable of paths
+- Changed: `run_command_on_hosts(file=...)` and `files=...` are read once, as the call starts, into a list of texts: one path (a string, bytes, a `Path`) or any iterable of them, a set sorted as `hosts` is. `commands` is read before the history is written too. An iterable that turns out to hold no path counts as an empty path and stops the call (66); `''`, `None` and `[]` stay "no file".
+- Why we had to change: a tuple, a set or a generator worked in a push and was a `TypeError` in a sync, a `Path` in a list ended a copy with -1, and with the history on a generator was empty by the time the copy read it: a push stopped, and a fetch ran the destination on the hosts as a command.
+- Original design was wrong because: the argument was passed on as given, and each later step (the history, the sync, the copy) read it in its own way, so what worked hung on which of them came first.
+- Lesson: read an argument that may come in several kinds once, at the entry, into the one form the rest of the code uses. "Nothing given" and "given, and it holds nothing" are two answers: where the first changes what the call does, the second must not turn into it.

@@ -1230,7 +1230,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
 		max_connections (int): Maximum concurrent SSH sessions. Default: 4 * os.cpu_count().
-		file (list, str or None): Files to copy to hosts, or one as a string. Default: None.
+		file (path, iterable of paths or None): Files to copy to hosts. An empty path is a file that is not there. Default: None.
 		ipmi (bool): Use IPMI instead of SSH. Default: DEFAULT_IPMI.
 		interface_ip_prefix (str or None): Override IP prefix for host connection. Default: DEFAULT_INTERFACE_IP_PREFIX.
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
@@ -1422,6 +1422,8 @@ In a script whose variable is empty, a copy stays a copy. An empty path is a fil
 - Fixed: a fetch of an empty path stops too. Up to 6.83 `mssh -G -f "$FROM" web1 DIR` copied the home directory of web1 into `DIR`, with exit code 0; with no `DIR`, it wrote web1's directory of the same path over the working directory here. To fetch a home directory, write `-f .`.
 - Changed: in a sync one on one ( `-11` ), a path given twice is for two hosts: `mssh -11 -f a.conf -f a.conf -f b.conf web1,web2,web3` copies `a.conf` to web1 and web2. 6.83 counted it once and stopped; a line that ran because of that ( the same paths for `web1,web2` ) stops now, with exit code 255.
 - Changed: a sync one on one stops wherever a path is not there, with exit code 255. 6.83 went on where the number still fitted, and gave hosts the files of others: `-11 -f nothere -f 'web*.conf' web1,web2`, with two such files.
+- New: a library call's `file` takes one path or any iterable of them ( a tuple, a set, a generator ), each a string, bytes or a `Path`, in every kind of copy; 6.83 failed on many of these. `''`, `None` and `[]` are no file, as before: `commands` runs on the hosts. A list whose only path is empty ( `['']` ), or a generator that gives none, stops the call with 66.
+- Fixed: a library call with `no_history=False` runs the commands or copies the files that a generator gives. Up to 6.83 the history used it up: mssh then logged in to the hosts with no command, stopped with 66, or, in a fetch, ran the destination as a command.
 
 ## Upgrading to 6.83 from 6.82
 

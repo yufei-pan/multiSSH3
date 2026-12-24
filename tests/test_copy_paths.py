@@ -6,6 +6,7 @@ anything runs, among others a warning names it. A word that is a path stays one:
 behind the hosts ran on them as a command. One on one, each path given is for the host in its place.
 '''
 import os
+import pathlib
 
 import pytest
 
@@ -131,9 +132,62 @@ def test_one_on_one_a_path_that_is_not_there_stops_the_run(here, monkeypatch, ca
 		["Exiting: no source files at {}: one on one, each host gets the path in its place, so nothing is copied".format(missing)])
 
 
+KINDS = {
+	"str": lambda a, b: a,
+	"bytes": lambda a, b: os.fsencode(a),
+	"Path": lambda a, b: pathlib.Path(a),
+	"list": lambda a, b: [a, b],
+	"bytes and Path": lambda a, b: [os.fsencode(a), pathlib.Path(b)],
+	"tuple": lambda a, b: (a, b),
+	"set": lambda a, b: {b, a},  # (as hosts are: a set has no order)
+	"dict": lambda a, b: {a: 1, b: 2},
+	"generator": lambda a, b: (path for path in (a, b)),
+}
+
+
+@pytest.mark.parametrize("name", ["file", "files"])
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_the_library_takes_a_path_or_any_iterable_of_paths(here, tmp_path, kind, name):
+	paths = [str(here / "a"), str(here / "b")]
+	expected = paths[:1] if kind in ("str", "bytes", "Path") else paths
+	history = tmp_path / "history"
+
+	def run(commands, **kwargs):
+		history.write_text("")
+		hosts = multiSSH3.run_command_on_hosts("h1", commands, no_start=True, no_history=False, history_file=str(history), **dict(kwargs, **{name: KINDS[kind](*paths)}))
+		# the history has each path once, and reading them for it leaves a generator's to the run
+		recorded = [word for word in history.read_text().split() if word.startswith("-f=")]
+		assert recorded == ["-f=" + path for path in expected]
+		return [host.files for host in hosts]
+
+	for gather_mode in (False, True):
+		assert run("/dest/", gather_mode=gather_mode) == [expected]
+		assert run(None, gather_mode=gather_mode) == [[path] for path in expected]
+		assert run([str(here / "n1")], gather_mode=gather_mode, file_sync=True) == [[path] for path in expected + [str(here / "n1")]]
+
+
 @pytest.mark.parametrize("gather_mode", [False, True], ids=["push", "fetch"])
-def test_a_library_call_whose_only_path_is_empty_stops(here, gather_mode):
+@pytest.mark.parametrize("file", [lambda: [""], lambda: (path for path in ()), lambda: filter(None, [""])], ids=["list", "generator", "filter"])
+def test_a_library_call_whose_paths_come_to_nothing_stops(here, file, gather_mode):
+	# (a generator is not known to be empty before it is read. Taken for no file then, the destination ran on the host as a command)
 	for commands in ("/opt/tools/restart.sh", None):
 		with pytest.raises(multiSSH3.MultiSSHError) as exc_info:
-			multiSSH3.run_command_on_hosts("h1", commands, file=[""], gather_mode=gather_mode, no_start=True)
+			multiSSH3.run_command_on_hosts("h1", commands, file=file(), gather_mode=gather_mode, no_start=True)
 		assert (exc_info.value.code, EMPTY in str(exc_info.value)) == (66, True)
+
+
+@pytest.mark.parametrize("nothing", ["", None, [], ()], ids=repr)
+def test_no_file_in_the_library_is_no_copy(here, nothing):
+	# as before: a program passes its own default on
+	for more in ({}, {"gather_mode": True}):
+		hosts = multiSSH3.run_command_on_hosts("h1", "true", file=nothing, files=nothing, no_start=True, **more)
+		assert [(host.command, bool(host.files)) for host in hosts] == [("true", False)]
+
+
+def test_a_generator_of_commands_is_run_with_the_history_on(here, tmp_path):
+	# the history's writer used it up, and mssh logged in to the hosts with no command
+	history = tmp_path / "history"
+	hosts = multiSSH3.run_command_on_hosts("h1", (command for command in ("true", "date")), no_start=True, no_history=False, history_file=str(history))
+
+	assert [host.command for host in hosts] == ["true", "date"]
+	assert history.read_text().endswith("\ttrue date\n")
