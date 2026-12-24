@@ -361,3 +361,26 @@ def test_library_run_records_the_timeout_the_cli_would_not_use(tmp_path):
 	assert '-t={}'.format(multiSSH3.DEFAULT_TIMEOUT) in options
 	assert '-f=/tmp/x' in options
 	assert '-no' not in options
+
+
+@pytest.mark.parametrize('skip_hosts, recorded, ran', [
+	(['127.0.0.9', '127.0.0.[1, 3] fd00::/64'], '127.0.0.9,127.0.0.[1, 3],fd00::/64', '248'),
+	# (a program may give a generator, which can be read only once)
+	((host for host in ['127.0.0.9', '127.0.0.1-3']), '127.0.0.9,127.0.0.1-3', '48'),
+	({'127.0.0.9', '127.0.0.1-3'}, '127.0.0.1-3,127.0.0.9', '48'),
+	('127.0.0.9 127.0.0.1-3', '127.0.0.9 127.0.0.1-3', '48'),
+	# a call that skips none, where the command line's default skips one
+	([], '', '2489'), (None, '', '2489'),
+], ids=['list', 'generator', 'set', 'str', 'empty', 'none'])
+def test_library_run_records_a_list_of_skip_hosts_as_mssh_reads_it(replay_env, monkeypatch, skip_hosts, recorded, ran):
+	# 6.82 wrote what Python shows for the list
+	path = replay_env / 'history'
+	monkeypatch.setattr(multiSSH3, '__cli_option_defaults', dict(multiSSH3._parser_defaults(multiSSH3.get_parser()), skip_hosts='127.0.0.8'))
+
+	def run(skip_hosts, **kwargs):
+		return ''.join(sorted(host.name[-1] for host in multiSSH3.run_command_on_hosts('127.0.0.[2,4,8-9]', ['true'], skip_hosts=skip_hosts, no_start=True, **kwargs)))
+
+	assert run(skip_hosts, no_history=False, history_file=str(path)) == ran
+	argv = _history_argv(path.read_text())
+	assert '-sh=' + recorded in argv
+	assert run(multiSSH3.process_args(argv).skip_hosts) == ran

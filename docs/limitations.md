@@ -1011,17 +1011,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
 
-### A library call that records its history writes a list of skip hosts as Python shows it
-- Kind: deferred
-- What the operator sees: a program that calls `run_command_on_hosts` with `skip_hosts` as a list and `no_history=False` leaves a line in mssh's
-  history that holds `-sh="['web1', 'web2']"`. Typed again from there, mssh takes the quotes out, with a warning, and skips a list of plain names. The
-  command can run on the hosts of one that holds an address, a range, or a name with a `-` or a `.`, mostly with the words `hosts NOT skipped` (6.81
-  stopped at a list of two or more).
-- The way out: give `skip_hosts` as one string (`web1,web2`).
-- Why: the history writes the value it was given; the hosts are joined, the skip list is not.
-- Revisit when: 6.83.
-- Noted: 2026-12-23, found by 6.82's first review; a deferral, not asked.
-
 ### A fetch of a synced path with a `..` behind a link can bring the file beside the link
 - Kind: deferred
 - What the operator sees: `mssh -G -fs /data/current/../x web1`, where `current` is a link to `releases/7` on web1, fetches `/data/x`, not the

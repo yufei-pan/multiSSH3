@@ -7676,8 +7676,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	_refresh_expansion_caches()
 	# processRunOnHosts switches sharing on for each command: not here, as no_start runs none
 	_reset_shared_lines(sharing=False)
+	if not isinstance(skip_hosts, str):
+		# read once, before the history writes it: a generator is empty then
+		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or ()))
 	if not no_history:
-		record_command_history(locals())
+		record_command_history(dict(locals(), skip_hosts=_typed_host_str(skip_hosts)))
 	if error_only:
 		__global_suppress_printout = True
 	unavailable_path = _unavailable_hosts_file_path()
@@ -7723,7 +7726,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	elif isinstance(hosts, dict):
 		hosts = frozenset(hosts.keys())
 	# the skip hosts first: until they are read, another thread's call with no_env can take a variable's name in them for a host's
-	skipNames, skipRanges, skipHostStr = _read_skip_hosts(skip_hosts if isinstance(skip_hosts, str) else tuple(_host_tokens_in_order(skip_hosts or ())))
+	skipNames, skipRanges, skipHostStr = _read_skip_hosts(skip_hosts)
 	# no hosts: none to look up (formHostStr's EMPTY_HOSTS is a name for the echoed command only)
 	hostStr = formHostStr(hosts) if hostTokens else ''
 	if username and hostStr:
