@@ -4997,7 +4997,7 @@ class Engine(object):
 		# the history's names, which its lookup found starting with the host typed
 		names.update(name for name in scores if '[' not in name)
 		names -= aliases
-		# mssh's list is keyed by the name a host runs as: the user typed with it, else -u's (-X hosts get it too)
+		# mssh's list is keyed by the name a host runs as: the user typed with it, else -u's (for -X's too: the label says how the run would find them)
 		unavailable = self.hosts.unavailable
 		line_user = self._line_user(next((value for option, value in reversed(context.options or ())
 			if option.dest == 'username' and value is not None), None))

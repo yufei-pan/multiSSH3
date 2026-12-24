@@ -861,7 +861,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Note: mssh stores the expire times on the wall clock, and the time the file was written. After a clock set back since then, each host keeps the time it had left at the write.
 
 ### `-X, -sh, --skip_hosts SKIP_HOSTS` | _`DEFAULT_SKIP_HOSTS`_
-- A list of hosts to leave out, written as hosts are: names, ranges, networks, aliases. On the command line it takes the place of `DEFAULT_SKIP_HOSTS` ( `-X ''` skips none ). Give the option once: of two, the last one counts.
+- A list of hosts to leave out, written as hosts are: names, ranges, networks, aliases. Given again, it adds to the list; on the command line it takes the place of `DEFAULT_SKIP_HOSTS` ( `-X ''` alone skips none ).
 - A host is left out by its name and by its address, whatever the user in front of it.
 - A part that is not written as a host ( `node[2-]`, `node*`, a lone `3`, `10.0.0.256`, `10.0.0.5/24`, a quote, a `#` ) stops mssh before anything runs, as going on would run on hosts meant to be skipped. A name that does not resolve is reported and the run goes on, so look at a name you mistyped ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
 - Useful when you want to skip some hosts temporarily without modifying the host list.
@@ -1092,7 +1092,7 @@ options:
   -uhe, --unavailable_host_expiry UNAVAILABLE_HOST_EXPIRY
                         Time in seconds to expire the unavailable hosts (default: 600)
   -X, -sh, --skip_hosts SKIP_HOSTS
-                        Skip the hosts in the list. (default: None)
+                        Skip the hosts in the list. Given again, it adds to the list. (default: None)
   --generate_config_file
                         Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout
   --config_file [CONFIG_FILE]
@@ -1421,6 +1421,7 @@ A skip list can stop a script that ran before: each part of `-X, --skip_hosts` m
   - `10.0.0.5/24` for the host `10.0.0.5`, and short addresses (`10.0.2`, `127.1`): write the address in full, with no `/24`.
   - a list with comments (`web1 # down`), whatever they say: take them out.
   - a name with characters other than letters, digits, `_`, `-` and `.` (`a+b`), or of digits alone (`12`), that only DNS or your ssh config knows: use its address or full name, or give it a line in the hosts file (`/etc/hosts` or `--host_file`), whose names mssh takes as they are.
+- Changed: a second `-X` adds to the first. 6.81 took the last one alone, without a word: `mssh web[1-3] -X web1 -X web2 reboot` ran on web1. A script that gives a second one to replace the first skips the hosts of both now.
 - Changed: a host is left out whatever the user in front of it, on either side. `-X admin@db1` also skips `db1` and `root@db1`, and `-X db1` also `admin@db1`, where mssh finds no address for db1 (a host behind a ProxyJump); one with an address was always compared so. The `Skipping hosts:` line shows the names without their users.
 - Changed: a range in `-X` that counts down (`node[10-1]`) skips nobody, as before, and mssh says so in a warning.
 - New: `node[1,3]` and `node[1-3,7]`, as Slurm writes hosts, are one name each, and a network such as `10.0.0.0/24` ( or `10.0.0.0/255.255.255.0` ) is its hosts, wherever mssh takes hosts, in an alias too. 6.81 split them at the `,` and the `/`. So `10.0.0.5/24`, which ran on `10.0.0.5` and on a host `24`, is an invalid host name now: write `10.0.0.5`.

@@ -156,6 +156,7 @@ ROUND_TRIPS = [
 	(['-i', '0', '-r', '2'], {'DEFAULT_INTERVAL': 5}, '127.0.0.1', ['true']),
 	(['-m', '0'], {}, '127.0.0.1', ['true']),
 	(['-X', ''], {'DEFAULT_SKIP_HOSTS': '127.0.0.9'}, '127.0.0.1', ['true']),
+	(['-X', '127.0.0.7', '-X=127.0.0.8,127.0.0.6'], {'DEFAULT_SKIP_HOSTS': '127.0.0.1'}, '127.0.0.1', ['true']),
 	(['-pre', ''], {'DEFAULT_INTERFACE_IP_PREFIX': '10.0.'}, '127.0.0.1', ['true']),
 	(['-u', '', '-ea', ''], {'DEFAULT_USERNAME': 'root', 'DEFAULT_EXTRA_ARGS': '-o Port=2222'}, '127.0.0.1', ['true']),
 	(['-p', 'secret'], {}, '127.0.0.1', ['true']),

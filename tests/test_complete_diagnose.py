@@ -980,6 +980,8 @@ def test_an_option_given_twice(engine):
 	assert warnings(engine, "mssh -u admin -u='--pass hunter2' node01 uptime")[0] == [('-u', 'options', '-u given twice: mssh uses the last one')]
 	assert warnings(engine, 'mssh -t 5 -t 6 node01 uptime')[0] == [('-t', 'options', '-t given twice: mssh uses the last one')]
 	assert warnings(engine, 'mssh -u root -u root node01 uptime')[0] == []
+	# -X adds up since 6.82
+	assert warnings(engine, 'mssh -X node02 --skip_hosts=node03 node01 uptime')[0] == []
 	# a password never shows
 	assert warnings(engine, 'mssh -p one --password=two node01 uptime')[0] == [('-p', 'options', '-p given twice: mssh uses the last one')]
 	assert warnings(engine, 'mssh web1 -p a -p b uptime', probe=False)[0] == [('-p', 'options', '-p given twice: mssh uses the last one')]

@@ -321,3 +321,36 @@ def test_an_alias_mended_is_read_again_in_a_program_that_goes_on(known, tmp_path
 def test_names_are_looked_up_once_each(known):
 	assert _library("web[1-2],10.0.0.1", "web[1,3],1-12,gone1,web1") == ["10.0.0.1", "web2"]
 	assert sorted(known) == ["1-12", "gone1", "web1", "web2", "web3"]
+
+
+@pytest.mark.parametrize("options, ran", [
+	(["-X", "web1", "-X", "web2"], ["web3"]),
+	(["-X=web1", "--skip_hosts", "db1", "-sh=web2"], ["web3"]),
+	(["-Xweb1", "-X web2"], ["web3"]),
+	(["-X", "web1", "-X", ""], ["web2", "web3"]),
+	(["-X", "", "-X", "web1"], ["web2", "web3"]),
+	(["-X", ""], ["web1", "web2", "web3"]),
+])
+@pytest.mark.parametrize("configured", ["", "web3", None])
+def test_a_second_list_adds_to_the_first(known, monkeypatch, tmp_path, capsys, options, ran, configured):
+	# on the command line -X takes the place of the config file's list, however often it is given
+	monkeypatch.setattr(multiSSH3, "DEFAULT_SKIP_HOSTS", configured)
+
+	assert _main(monkeypatch, tmp_path, capsys, options + ["web[1-3]"])[:2] == (0, ran)
+
+
+def test_a_second_list_adds_to_a_first_that_is_the_configured_one(known, monkeypatch, tmp_path, capsys):
+	# (Python keeps one object for each text of one letter: the first -X is the very default)
+	multiSSH3._etc_hosts.update({"a": "10.2.0.1", "b": "10.2.0.2"})
+	monkeypatch.setattr(multiSSH3, "DEFAULT_SKIP_HOSTS", "a")
+
+	assert _main(monkeypatch, tmp_path, capsys, ["-X", "a", "-X", "b", "a,b,web1"])[:2] == (0, ["web1"])
+	assert _main(monkeypatch, tmp_path, capsys, ["a,b,web1"])[:2] == (0, ["b", "web1"])
+
+
+def test_the_joined_list_is_echoed_and_stored_as_one(known, monkeypatch, tmp_path, capsys):
+	args = multiSSH3.process_args(["-X", "web1", "-X", "", "-X=web2", "web3", "true"])
+	assert args.skip_hosts == "web1,web2"
+	assert multiSSH3.generate_default_config(args)["DEFAULT_SKIP_HOSTS"] == "web1,web2"
+	assert " --skip_hosts=web1,web2 " in multiSSH3.getStrCommand(**vars(args))
+	assert multiSSH3.process_args(["web3", "true"]).skip_hosts == multiSSH3.DEFAULT_SKIP_HOSTS

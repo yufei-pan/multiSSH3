@@ -8406,6 +8406,16 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 				hint = _PASSED_ON_HINTS[action.dest]
 		super(_MsshArgumentParser, self).error('{}\n{}'.format(message, hint))
 
+class _AddHosts(argparse._AppendAction):
+	'''
+	-X: one given again adds its hosts to the list (the last one alone would run on the first one's hosts), and the first takes the place of the
+	default. The value stays a hosts string. argparse's append by its class, which tells mssh_complete that the option may be given again; its
+	own way would make a list, and add to the default.
+	'''
+	def __call__(self, parser, namespace, values, option_string=None):
+		given = getattr(namespace, self.dest)
+		setattr(namespace, self.dest, values if given is self.default else ','.join(filter(None, (given, values))))
+
 def get_parser():
 	parser = _MsshArgumentParser(
 		description='Run a command on multiple hosts, Use #HOST# or #HOSTNAME# to replace the host name in the command.',
@@ -8461,7 +8471,7 @@ def get_parser():
 	su_group.add_argument('-x',"-su","--skip_unreachable", action='store_true', help=_plain_help(f"Skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {DEFAULT_SKIP_UNREACHABLE})"), default=DEFAULT_SKIP_UNREACHABLE)
 	su_group.add_argument('-a',"-nsu","--no_skip_unreachable",dest = 'skip_unreachable', action='store_false', help=_plain_help(f"Do not skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {not DEFAULT_SKIP_UNREACHABLE})"), default=not DEFAULT_SKIP_UNREACHABLE)
 	parser.add_argument('-uhe','--unavailable_host_expiry', type=_whole_number, help=_plain_help(f"Time in seconds to expire the unavailable hosts (default: {DEFAULT_UNAVAILABLE_HOST_EXPIRY})"), default=DEFAULT_UNAVAILABLE_HOST_EXPIRY)
-	parser.add_argument('-X',"-sh","--skip_hosts", type=str, help=_plain_help(f"Skip the hosts in the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
+	parser.add_argument('-X',"-sh","--skip_hosts", type=str, action=_AddHosts, help=_plain_help(f"Skip the hosts in the list. Given again, it adds to the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
 	parser.add_argument('--generate_config_file', action='store_true', help='Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout')
 	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, Warning: will over write CLI options. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
 	parser.add_argument('--store_config_file',type = str,nargs='?',help=_plain_help(f'Refresh / store the specified config file with new params and command line args into the config file. Defaults to the first config file found in search path: {__working_config_file}'),const=...)
@@ -8859,12 +8869,16 @@ def process_args(args = None):
 	ipmi_option_defaults = {dest: parser.get_default(dest) for dest, _ in _IPMI_OPTIONS}
 	# and whether -ea is given: _stop_at_ea_wanting_a_value names DEFAULT_EXTRA_ARGS only where it is not
 	extraargs_default = parser.get_default('extraargs')
-	parser.set_defaults(extraargs=_NOT_GIVEN, **{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
+	# and whether -X is: a second one adds to the first, also where that repeats the default (_AddHosts)
+	skip_hosts_default = parser.get_default('skip_hosts')
+	parser.set_defaults(extraargs=_NOT_GIVEN, skip_hosts=_NOT_GIVEN, **{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
 	_install_signal_handlers()
 	args = _parse_command_line(parser, args)
 	_extraargs_given = args.extraargs is not _NOT_GIVEN
 	if not _extraargs_given:
 		args.extraargs = extraargs_default
+	if args.skip_hosts is _NOT_GIVEN:
+		args.skip_hosts = skip_hosts_default
 	for dest in ('extraargs', 'ipmi_args'):
 		# argparse before Python 3.11 drops a "--" given as an option's value (the echo said --extraargs='[]')
 		if getattr(args, dest, None) == []:
