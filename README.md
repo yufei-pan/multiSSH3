@@ -1425,6 +1425,7 @@ A skip list can stop a script that ran before: each part of `-X, --skip_hosts` m
 - Changed: a host is left out whatever the user in front of it, on either side. `-X admin@db1` also skips `db1` and `root@db1`, and `-X db1` also `admin@db1`, where mssh finds no address for db1 (a host behind a ProxyJump); one with an address was always compared so. The `Skipping hosts:` line shows the names without their users.
 - Changed: a range in `-X` that counts down (`node[10-1]`) skips nobody, as before, and mssh says so in a warning.
 - New: `node[1,3]` and `node[1-3,7]`, as Slurm writes hosts, are one name each, and a network such as `10.0.0.0/24` ( or `10.0.0.0/255.255.255.0` ) is its hosts, wherever mssh takes hosts, in an alias too. 6.81 split them at the `,` and the `/`. So `10.0.0.5/24`, which ran on `10.0.0.5` and on a host `24`, is an invalid host name now: write `10.0.0.5`.
+- Fixed: an IPv6 address in `-X` skips its host however either of them is written (`FD00::1`, `fd00::1`).
 
 ## Upgrading to 6.81 from 6.80
 

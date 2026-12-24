@@ -2700,8 +2700,9 @@ def _read_skip_hosts(skip_hosts):
 			if not reason:
 				wrong = host
 			elif not _local_hostname_source(host.strip('$')):
-				# a range that counts down, as a script may work out an empty one. (An empty alias is empty on purpose)
-				eprint('Warning: -X, --skip_hosts: {} names no hosts: {}'.format(shown(host), reason))
+				# a range that counts down, as a script may work out an empty one; named alone, not the word around it. (An empty alias is empty on
+				# purpose)
+				eprint('Warning: -X, --skip_hosts: {} and names no hosts'.format(reason))
 		if wrong is not None:
 			why = 'too many hosts' if _too_many_hosts(wrong) else _host_or_network(wrong)
 			unread.append(shown(host) + ('' if wrong in host else ' ({})'.format(shown(wrong))) + (' ({})'.format(why) if why else ''))

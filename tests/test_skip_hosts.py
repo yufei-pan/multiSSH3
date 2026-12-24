@@ -243,8 +243,8 @@ def test_the_parts_of_a_list_in_the_library_may_hold_commas(known):
 	("gone1,web2", 1, ["web1", "web3"], ["Error: 'gone1' is not a valid hostname or IP address!", 'Skipping hosts: "10.1.0.2 web2"']),
 	("admin@gone[1,2]", 2, ["web1", "web2", "web3"], ["Error: 'gone1' is not a valid hostname or IP address!", "Error: 'gone2' is not a valid hostname or IP address!"]),
 	# a range that counts down, as a script may work out an empty one
-	("web[3-1]", 0, ["web1", "web2", "web3"], ["Warning: -X, --skip_hosts: 'web[3-1]' names no hosts: the range [3-1] counts down"]),
-	("root:hunter2@10.0.0.3-2,web1", 0, ["web2", "web3"], ["Warning: -X, --skip_hosts: '10.0.0.3-2' names no hosts: the range 3-2 counts down",
+	("web[3-1]", 0, ["web1", "web2", "web3"], ["Warning: -X, --skip_hosts: the range [3-1] counts down and names no hosts"]),
+	("root:hunter2@10.0.0.3-2,web1", 0, ["web2", "web3"], ["Warning: -X, --skip_hosts: the range 3-2 counts down and names no hosts",
 		'Skipping hosts: "10.1.0.1 web1"']),
 	# names without their users
 	("root@web[1-2],admin@db1", 0, ["web3"], ['Skipping hosts: "10.1.0.[1-2] db1 web[1-2]"']),
