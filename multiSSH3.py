@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.86'
+version = '6.87'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-24'
@@ -1321,10 +1321,23 @@ def readEnvFromFile():
 	if not envfs:
 		return {}
 	translator = str.maketrans('&|"', ';;\'')
+	# a value in quotes that goes on over several lines is read as one line. Not one with a quote, a = or a # in it, nor one whose last quote does
+	# not end a word (module load "gcc"): there the quote in front of it may be a slip, or one of its lines a comment, so its first line is read alone
+	lines_re = re.compile(r'''^[^#\n]*=(["'])[^"'=#\n]*\n[^"'=#]*\1(?![^\s;&|])''', re.MULTILINE)
 	# a line up to its comment: to an unquoted # that starts a word, as the shell reads it. (But for a backslash, which the splits below do not know
 	# either: known here alone, it loses as many settings as it saves)
 	code_re = re.compile(r'''(?:[^"'#]+|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|(?<=[^\s;&|])#)*''')
 	variable_re = re.compile(r'(\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\}))')
+	def split_outside_quotes(line, separator):
+		'''line split at each separator with an even number of quotes behind it. (Looked for with a pattern, each took a look at the whole rest of the line)'''
+		pieces = line.split("'")
+		pieces[::-2] = [piece.replace(separator, '\n') for piece in pieces[::-2]]
+		return "'".join(pieces).split('\n')
+	def of_environment(variable):
+		'''The text of a variable ($name, ${name}) in the environment. One that is not set there stays as it is; one set to nothing is nothing, as in the shell.'''
+		text = None if _no_env else _consult_env(variable.strip('${}'))
+		return variable if text is None else text
+	# name -> its value, cut at its variables: at every second place stands one, as it is written (its value is filled in below) or as the value it stands for
 	environemnt = {}
 	for envf in envfs:
 		envf = os.path.expanduser(os.path.expandvars(envf))
@@ -1342,18 +1355,22 @@ def readEnvFromFile():
 			if f is None:
 				continue
 			with f:
-				lines = f.readlines()
-			for line in lines:
+				text = f.read()
+			joined = True
+			while joined:
+				# (again, as the last line of one value may be the first of the next)
+				text, joined = lines_re.subn(lambda value: re.sub(r',\s*\\?\n\s*', ',', value.group()).replace('\\\n', '').replace('\n', ' '), text)
+			# the names that this file has set, and where its lines use a name that has a value there: name -> (value, place), up to its next setting
+			own, uses = set(), {}
+			for line in text.split('\n'):
 				line = code_re.match(line.strip()).group().strip()
 				if '=' not in line:
 					continue
 				line = line.translate(translator)
-				commands = re.split(r";(?=(?:[^']*'[^']*')*[^']*$)", line)
-				for command in commands:
+				for command in split_outside_quotes(line, ';'):
 					if not command or command.startswith('#') or '=' not in command or command.startswith('alias '):
 						continue
-					fields = re.split(r" (?=(?:[^']*'[^']*')*[^']*$)", command)
-					for field in fields:
+					for field in split_outside_quotes(command, ' '):
 						try:
 							if field.startswith('export '):
 								field = field.replace('export ', '', 1).strip()
@@ -1364,22 +1381,46 @@ def readEnvFromFile():
 							values = values.strip().strip("'")
 							# an empty value is kept: an empty host group (eu='') stands for no hosts
 							if key and key != values:
-								environemnt[key] = values
+								value = variable_re.split(values)
+								# set anew in one file, or added to (web="$web,web2"): the lines above keep the value that the name had there, as in the shell
+								if key in own or any(piece.strip('${}') == key for piece in value[1::2]):
+									for used_in, at in uses.get(key, ()):
+										used_in[at] = environemnt[key]
+								own.add(key)
+								uses[key] = []
+								for at in range(1, len(value), 2):
+									name = value[at].strip('${}')
+									if name == key:
+										# web="$web,web2" adds to what web is so far, in this file or one before it, or else in the environment
+										value[at] = environemnt.get(key) or [of_environment(value[at])]
+									elif name in environemnt:
+										uses.setdefault(name, []).append((value, at))
+								environemnt[key] = value
 						except Exception:
 							continue
-	def fill_in(text, inside):
-		'''text with its variables filled in, inside the text of those named. One met inside its own (PATH=$PATH:/x) is the environment's.'''
-		parts = variable_re.split(text)
-		for at in range(1, len(parts), 2):
-			name = parts[at].strip('${}')
-			value = environemnt.get(name) if name not in inside else None
-			if value is None and not _no_env:
-				value = _consult_env(name)
-			# one set to nothing is replaced by nothing, as the shell does; one that is not set stays
-			if value is not None:
-				parts[at] = value if name in inside else fill_in(value, inside + (name,))
-		return ''.join(parts)
-	return {name: fill_in(text, (name,)) for name, text in environemnt.items()}
+	def fill_in(name):
+		'''The text of a name, with the text of each variable in the variable's place. One met inside its own text is the environment's.'''
+		text = []
+		# a stack, not recursion: a list may grow over thousands of lines
+		inside, values = {name}, [(name, enumerate(environemnt[name]))]
+		while values:
+			at, piece = next(values[-1][1], (0, None))
+			if piece is None:
+				inside.discard(values.pop()[0])
+			elif at % 2 == 0:
+				text.append(piece)
+			elif isinstance(piece, list):
+				values.append((None, enumerate(piece)))
+			else:
+				name = piece.strip('${}')
+				if name in inside:
+					text.append(of_environment(piece))
+				else:
+					inside.add(name)
+					values.append((name, enumerate(environemnt.get(name) or variable_re.split(of_environment(piece)))))
+		# (a list whose last quote stands on a line of its own ends in a blank, and TAB offers no value with one in it)
+		return ''.join(text).rstrip()
+	return {name: fill_in(name) for name in environemnt}
 
 def replace_magic_strings(string,keys,value,case_sensitive=False):
 	'''

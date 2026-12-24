@@ -1043,17 +1043,44 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: a site whose domain has no dot uses mssh.
 - Approved: chief's decision C1233, 2026-12-24 (not the user's words; to undo: "use ssh's own rule in front of a host").
 
-### In an env file, the last setting of a name counts for every use of it
+### In an env file, a function's own variable counts as a setting
 - Kind: deferred
-- What the operator sees: an env file with `rack=web1`, then `all=$rack`, then `rack=web2`: `mssh all` runs on web2, with exit code 0, where a shell that reads the
-  same file has web1 in `all`. And a second line `web="$web,web2"` adds nothing to the first: it is reported as an alias loop, and mssh runs on web2 alone.
-  6.85 and before do the same.
-- The way out: set each name once in the files that mssh reads. Or export the name that you type on the line (`all`, `web`) from the shell that reads the file: for
-  that name the environment wins over the files, but not with `--script` or `-C`. To export one that they use inside another value (`rack`) does not help.
-- Why: mssh reads all its env files first and fills the variables in after that, so that a later file can set a name anew for the aliases of an earlier one. A
-  mend has to keep that, so it needs a design of its own.
-- Revisit when: 6.87.
-- Noted: 2026-12-24, found by the review of 6.86; a deferral, not asked.
+- What the operator sees: with `rack() { local rack=$1; ...; }`, or a function that uses a name for something of its own, in `~/.bashrc` or another env file, that
+  setting counts too: where it is the last one of `rack`, `mssh rack` goes to a host named `1`. In 6.86 and before too.
+- The way out: use names in functions that no host group has, or keep the groups in a file of their own (`-ef`, `DEFAULT_ENV_FILES`).
+- Why: mssh reads an env file line by line and does not know what stands in a function. What stands behind the word `local` could be left out; but zsh takes `local`
+  outside a function too, so that needs a look first.
+- Revisit when: 6.88.
+- Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
+
+### In an env file, a list without quotes that goes on behind a `\` is read by its first line
+- Kind: deferred
+- What the operator sees: with `web=web1,\` and `web2` on the next line, mssh runs on web1, reports `\` as a host that no one knows, and ends with exit code 1. In
+  6.86 and before too.
+- The way out: put the list in quotes.
+- Why: mssh reads an env file line by line, and joins only a value in quotes.
+- Revisit when: 6.88.
+- Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
+
+### In an env file no `+=` is read, and every other setting counts, whether your shell runs its line or not
+- Kind: known limitation
+- What the operator sees: with `web=web1` and then `web+=,web2` (or an array, `web+=(web2)`), `mssh web` runs on web1 alone, without a word and with exit code 0, as
+  before 6.87. A line `web="$web,web2"` adds web2, also in an `if` or a function, or behind `&&`, where your shell does not run it: web2 then gets the command, and
+  the password of `-p`. Before 6.87 mssh ran on web2 alone there, with an error; a plain `web=web2` there has always counted.
+- The way out: if web2 shall always count, write `web="$web,web2"`. To keep a host out, set the name in a file that is read later (`~/hosts.env`).
+- Why: mssh runs nothing in these files, and cannot tell whether a condition holds. A build that read `web+=,web2` sent the command and a password to web2 where the
+  shell does not have it and 6.86 left it out; a host left out is the smaller harm.
+- Revisit when: somebody misses a host this way. 6.88 looks at a word on stderr where a name with such a line is used, and at a rule for a `+=` that a shell surely runs.
+- Approved: chief's decision C1247, 2026-12-24 (not the user's words; to undo: "count a += at the start of a line").
+
+### In an env file, quotes around a part of a value are taken for a part of a host's name
+- Kind: deferred
+- What the operator sees: with `web=web1` and then `web="$web",web2`, `mssh web` runs on web2 alone, reports `web1'` as a host that no one knows, and ends with exit
+  code 1. In 6.86 and before too, there with `web'`.
+- The way out: put the quotes around the whole value, `web="$web,web2"`.
+- Why: mssh takes quotes off the two ends of a value only.
+- Revisit when: 6.88.
+- Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
 
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation

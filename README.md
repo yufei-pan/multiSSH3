@@ -132,6 +132,7 @@ Need Python 3.6+
 - On EL7 and EL8, run `python3 -m pip install --user -U pip` once before a `--user` install or upgrade: the stock pip (pip 9, `pip3 --version`) leaves the old version's record behind, and a later `pip3 uninstall multiSSH3` leaves the old version listed. Without `--user`, upgrade pip the same way without `--user` (`python3 -m pip install -U pip`).
 - With pip 9, upgrading from 6.43 or earlier and `pip3 uninstall multiSSH3` of those releases stop with `configparser.DuplicateOptionError: ... option 'multissh3' in section 'console_scripts' already exists`, and nothing changes: the installed release keeps working. Upgrade pip as above, then upgrade or uninstall ([limitations](docs/limitations.md#pip-9-cannot-upgrade-from-or-uninstall-643-and-earlier)).
 - With `--user` the same happens, except that `pip3 install --user -U multiSSH3` with no version does not stop: it installs the new release, which works, and leaves the old release's metadata behind. `pip3 list` then shows the old release after `pip3 uninstall multiSSH3`, and the next uninstall stops with that error. Upgrading pip first, as above, avoids it. If it has already happened, upgrade pip, run `pip3 uninstall multiSSH3` until it says multiSSH3 is not installed, and install again.
+- On a Mac, `pip install -U multiSSH3` or `pip uninstall multiSSH3` can stop at the first run with `No such file or directory: .../bin/multissh3`: `multissh3` and `multiSSH3` are one file there, and pip looks for it twice. The commands are gone until the same command is run again. `uv` upgrades at the first run.
 - With pip 10 or later, in a venv whose path has a space or is too long for the kernel's `#!` line, the `multiSSH3` spelling does not start (the error varies: "bad interpreter", `import: command not found`), because pip gives a script file a plain `#!` line: use `multissh3`. With pip 9 no spelling starts in such a venv, as in 6.43. uv and system or `--user` installs are not affected ([limitations](docs/limitations.md#the-multissh3-spelling-in-a-venv-with-a-space-in-its-path)).
 
 ## Configuration
@@ -343,6 +344,16 @@ Inside its own expansion, directly or through other aliases, an alias's name is 
 
 Later files take precedence over earlier files.
 
+mssh runs nothing in these files. It reads the settings in them ( `name=value`, behind `export` too ) and fills in `$name` and `${name}`:
+
+- `$name` is the last setting of that name in all the files, or your environment's where no file sets it. But where its own file sets the name above it and again below it, it is the setting above, as in your shell: with `rack=web1`, `all=$rack` and then `rack=web2`, `all` is web1.
+- `web="$web,web2"` adds web2 to what `web` is so far; a `$web` above that line in the same file, but below `web=`, does not get it. Start such a list with `web=`: a `$web` that nothing has set is reported.
+- `web+=,web2` is not read. Where web2 shall always count, write `web="$web,web2"`.
+- A list in quotes may go on over several lines. Where it holds a `#`, a `=` or another quote, mssh reads its first line alone.
+- Every other setting counts, whether your shell runs its line or not: in an `if`, a `case`, a loop or a function, and behind `&&` or `||`. `$( )`, `${name:-other}` and arrays are not read: mssh takes what it sees of their text for host names. `unset` and `source` do nothing here.
+
+Where a name then has other hosts in mssh than in your shell, set it in a file that is read later ( `~/hosts.env` is the last of the default files ): `web=web1,web2`.
+
 > The current directory is not searched, as files there could redirect host aliases. Use `--env_files hosts.env` to add one. mssh points this out when a host name it cannot find is defined in `./.env`, `./host.env` or `./hosts.env` (read automatically up to 6.26).
 
 ### Example Env Hostname File
@@ -358,7 +369,7 @@ eu=''
 rhel8="$asia,$us_east"
 all="$us,$asia,$eu"
 ```
-( You can use bash replacements for grouping. )
+( You can use bash variables for grouping. )
 
 ### Hostname Range Expansion
 
@@ -1414,6 +1425,17 @@ __DEBUG_MODE = False
 > mssh's ssh writes its own messages (its warnings, `-v`'s lines, why it could not connect) to a file of mssh's (`ssh -E`), and mssh adds them to the host's stderr after the remote command's lines; only `Warning: Identity file ... not accessible` comes first, as ssh prints it to stderr while it reads its options. Whether ssh could connect is read from those lines only: a remote command's own lines, its own ssh's included (`mssh nodes 'ssh far uptime'`), are shown as printed and never put the host on the unreachable list. With your own `-E`, `-q` or `-y` in `-ea`, mssh sees none of ssh's lines for a command (with `-y` mssh passes no `-E`: ssh refuses the two together); for a copy by rsync, `-E` hides them too, and a lone `-q` or `-y` goes to rsync, but behind ssh's flags with an option and its value (`-qi KEY`, `-yi KEY`) it is ssh's and hides them too. Without mssh's runtime directory, where the unreachable list cannot be kept between runs either, ssh runs without `-E` and its lines are shown where it printed them; so does a host whose file cannot be made (too many open files, a full filesystem), and the next host tries again. When ssh's own lines say it cannot connect to a host (it exits with 255 after `ssh: connect to host HOST port PORT: REASON`; scp and rsync, which run no remote command, add a line of their own after it), the default output shows that line as `SSH not reachable!`, `SSH connection timed out!` or `Cannot find host!` followed by the port and ssh's reason, e.g. `SSH connection timed out! (port 22: Connection timed out)`. Without the host name, unreachable hosts whose lines are the same merge into one block. A command's line ssh printed without its file, and a ProxyJump child's line about the jump host, are shown as printed. `--json` and `--greppable` output keep ssh's line. `Network is unreachable` (no route from this machine) is shown as `Cannot find host!` but does not put the host on the unreachable list, so mssh tries it on every run; a name whose IPv4 address does not answer and whose IPv6 address has no route waits out the connect timeout each time ([limitations](docs/limitations.md#a-dual-stack-host-that-is-down-is-waited-out-on-every-run)).
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
+
+## Upgrading to 6.87 from 6.86
+
+A name from an env file can stand for other hosts than up to 6.86, on the line and behind `-X`, and a password ( `-p` ) goes to them. Look in `~/.bashrc`, `~/hosts.env` and your [other env files](#default-env-files) for a name that is set more than once or added to, and for a list over several lines:
+
+- Changed: a variable is what the lines above it say, as in your shell, where the file sets the name again further down. With `rack=web1`, `all=$rack` and then `rack=web2`, `mssh all` ran on web2 up to 6.86, and runs on web1 now, whatever a later file sets `rack` to. If you set a name anew at the end of a file to change the aliases above, move that line up, or write them without the `$`: `all=rack` is what `rack` is last.
+- Changed: `web="$web,web2"` adds web2 to `web`. Up to 6.86 it was reported as an alias loop, and mssh ran on web2 alone. As any `web=` it counts in an `if` or a function too, whatever your shell does. To keep web2 out, set `web` in a file that is read later ( `~/hosts.env` is the last of the default files ).
+- `web+=,web2` is left out without a word, as before: it may hang on a condition, and mssh runs none. If web2 shall always count, write `web="$web,web2"`.
+- Fixed: a list in quotes may go on over several lines. Up to 6.86 mssh read its first line alone, and ran on none of the other hosts, with exit code 0. It still does where the list holds a `#`, a `=` or another quote.
+
+Other files are read as before. The completion's glue files did not change: nothing to install again.
 
 ## Upgrading to 6.86 from 6.85
 
