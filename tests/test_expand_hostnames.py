@@ -600,6 +600,39 @@ def test_a_line_of_an_env_file_adds_to_the_name_it_sets(env_aliases, capsys, tex
 	assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize("texts, name, hosts", [
+	# up to 6.86 the last setting counted for the lines above it too: the command, and a password, went there
+	(["rack=web1\nall=$rack\nrack=web2\n"], "all", ["web1"]),
+	(["rack=web1 all=$rack; rack=web2\n"], "all", ["web1"]),
+	(["base=web\nab=\"${base}1,${base}2\"\nbase=db\ncd=\"${base}7\"\n"], "ab", ["web1", "web2"]),
+	(["base=web\nab=\"${base}1,${base}2\"\nbase=db\ncd=\"${base}7\"\n"], "cd", ["db7"]),
+	(["rack=web1\nall=$rack\nf() {\n\tlocal rack=$1\n}\n"], "all", ["web1"]),
+	(["rack=web1\nall=$rack\nrack=web2 ./run.sh\n"], "all", ["web1"]),
+	(["web=web1\nold=$web\nweb=\"$web,web2\"\n"], "old", ["web1"]),
+	(["web=\nall=\"$web,db7\"\nweb=web1\n"], "all", ["db7"]),
+	# also inside a value that another line uses
+	(["rack=web1\nall=$rack\nmore=$all\nrack=web2\nall=\"$all,$rack,$more\"\n"], "all", ["web1", "web2"]),
+	(["rack=web1\nall=$rack\nall=\"$all,db7\"\nrack=web2\n"], "all", ["web1", "db7"]),
+	# one that no line above has set is the last setting, as before (it is empty in the shell, where such a file does not work)
+	(["all=$rack\nrack=web1\n"], "all", ["web1"]),
+	(["all=$rack\nrack=web1\nrack=web2\n"], "all", ["web2"]),
+	(["rack=web1\n", "all=$rack\nrack=web2\n"], "all", ["web2"]),
+	# and so is one that a later file sets, so that ~/hosts.env can set a name anew for the aliases of /etc/profile.d/hosts.sh
+	(["rack=web1\nall=$rack\n", "rack=web2\n"], "all", ["web2"]),
+	(["rack=web1\nall=$rack\nrack=web3\nmore=$rack\n", "rack=web2\n"], "more", ["web2"]),
+	# but where the file itself set it anew: that value was gone before the later file came
+	(["rack=web1\nall=$rack\nrack=web3\n", "rack=web2\n"], "all", ["web1"]),
+	(["rack=web1\nall=$rack\nrack=web2\n"] * 2, "all", ["web1"]),
+	# a name without its $ is an alias, looked up when it is used: its last setting
+	(["rack=web1\nall=rack,db7\nrack=web2\n"], "all", ["web2", "db7"]),
+])
+def test_a_variable_of_an_env_file_is_the_setting_above_it(env_aliases, capsys, texts, name, hosts):
+	known = env_aliases(texts[0], ["web1", "web2", "web3", "db7"], *texts[1:])
+
+	assert multiSSH3.expand_hostnames([name]) == {host: known[host] for host in hosts}
+	assert capsys.readouterr().err == ""
+
+
 def test_a_name_added_to_that_no_line_sets_before_is_the_environment_s_or_a_loop(env_aliases, monkeypatch, capsys):
 	text = 'MSSH_TEST_WEB="$MSSH_TEST_WEB,web2"\nMSSH_TEST_WEB="$MSSH_TEST_WEB,web3"\n'
 	known = env_aliases(text, dns=["web1", "web2", "web3"])

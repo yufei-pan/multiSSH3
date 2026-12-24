@@ -1348,6 +1348,8 @@ def readEnvFromFile():
 				continue
 			with f:
 				lines = f.readlines()
+			# each name that this file has set -> where the lines since then use it: (value, place)
+			uses = {}
 			for line in lines:
 				line = code_re.match(line.strip()).group().strip()
 				if '=' not in line:
@@ -1369,11 +1371,18 @@ def readEnvFromFile():
 							values = values.strip().strip("'")
 							# an empty value is kept: an empty host group (eu='') stands for no hosts
 							if key and key != values:
+								# set anew in one file: the lines above keep the value that the name had there, as in the shell
+								for used_in, at in uses.get(key, ()):
+									used_in[at] = environemnt[key]
+								uses[key] = []
 								value = variable_re.split(values)
 								for at in range(1, len(value), 2):
-									if value[at].strip('${}') == key:
+									name = value[at].strip('${}')
+									if name == key:
 										# web="$web,web2" adds to what web is so far, in this file or one before it, or else in the environment
 										value[at] = environemnt.get(key) or [of_environment(value[at])]
+									elif name in uses:
+										uses[name].append((value, at))
 								environemnt[key] = value
 						except Exception:
 							continue
