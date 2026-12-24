@@ -1022,6 +1022,25 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1196, 2026-12-24 (not the user's words; to undo: "ask the host for the path before a fetch").
 
+### A fetch of an empty path brings the home directory of each host
+- Kind: deferred
+- What the operator sees: `mssh -G -f "$FROM" web1 DIR` in a script where `$FROM` is empty copies the home directory of web1 into `DIR`, with exit code 0.
+  In 6.82 and before too. A push of an empty path stops with exit code 66.
+- The way out: write `"${FROM:?}"` in the script: the shell stops there when it is empty.
+- Why: mssh looks at the paths it finds on this machine; one on a host goes as typed, and `web1:` with nothing behind it is the home directory
+  to rsync and scp.
+- Revisit when: 6.84.
+- Noted: 2026-12-24, found by the last review of 6.83; a deferral, not asked.
+
+### One on one, a path given twice counts once
+- Kind: deferred
+- What the operator sees: `mssh -11 -f a.conf -f a.conf -f b.conf web1,web2,web3` copies nothing and exits with 255 (`Number of commands: 2, Number
+  of hosts: 3`). In 6.82 and before too.
+- The way out: a run for the hosts that get the same file, and one for the others.
+- Why: the paths are made unique before they are paired with the hosts.
+- Revisit when: 6.84.
+- Noted: 2026-12-24, found by the last review of 6.83; a deferral, not asked.
+
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation
 - What the operator sees: a part of `-X, --skip_hosts` that mssh cannot read (`node[2-]`, `node[1:3]`, `web1:22`), or that does not resolve, is reported
