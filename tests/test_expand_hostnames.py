@@ -592,30 +592,16 @@ def test_a_variable_of_the_environment_is_filled_in_where_the_env_file_has_none(
 	(["web=web1\n", 'web="$web,web2"\n', 'web="$web,web3"\n'], "web", ["web1", "web2", "web3"]),
 	(["web=web1\nall=$web\n", 'web="$web,web2"\n'], "all", ["web1", "web2"]),
 	(["web=web1\n", 'web="$web,web2"\nweb="$web,web3"\n'], "web", ["web1", "web2", "web3"]),
-	# += was dropped without a word
-	(["web=web1\nweb+=,web2\nexport web+=' web3'\n"], "web", ["web1", "web2", "web3"]),
-	(["b=we\nb+=b\nall=${b}1\n"], "all", ["web1"]),
-	(["web=web1\nold=$web\nweb+=,web2\n"], "old", ["web1"]),
-	(["web=web1\nall=$web\n", "web+=,web2\n"], "all", ["web1", "web2"]),
-	# but not the lines above it in its own file
-	(["web=web1\n", "all=$web\nweb+=,web2\n"], "all", ["web1"]),
+	# but not for the lines above it in its own file
 	(["web=web1\n", 'all=$web\nweb="$web,web2"\n'], "all", ["web1"]),
-	# (no name in a shell, but one in a file that mssh alone reads)
-	(["gpu-nodes=web1\ngpu-nodes+=,web2\n"], "gpu-nodes", ["web1", "web2"]),
-	# mssh runs no condition: a += that may hang on one is left out, as before
-	(['web=web1\n[ -n "$MAINT" ] && web+=,web2\nweb+=,web3\n'], "web", ["web1", "web3"]),
-	(['web=web1\nif [ -n "$MAINT" ]; then\n\tweb+=,web2\nfi\nif false; then web+=,web3; fi\n'], "web", ["web1"]),
-	(["web=web1\nspare() {\n  export web+=,web2\n}\n"], "web", ["web1"]),
-	(["web=web1\nweb+=,web2; false && web+=,web3\n"], "web", ["web1", "web2"]),
-	# and one that holds more than text and variables: its words were hosts that no one knows, and web1 one of them
-	(['web=web1\nweb+=(web2)\nweb+="${web:+,}web2"\nweb+=",$(cat /etc/extra 2>/dev/null)"\nweb+=,`cat extra`\nweb+=,"web2"\nweb+=,web2,\\\nweb3\n'], "web", ["web1"]),
-	(["rack=web2\nweb=web1\nweb+=\",${rack},$rack\" # and more ($(cat extra))\n"], "web", ["web1", "web2"]),
+	# a += is not read, as ever: it may hang on a condition, and mssh runs none
+	(["web=web1\nweb+=,web2\nexport web+=,web3\n"], "web", ["web1"]),
+	(['web=web1\n[ -n "$MAINT" ] &&\nweb+=,web2\nif false; then\n\tweb+=(web3)\nfi\n'], "web", ["web1"]),
+	(["web=web1\nall=$web\nweb+=,web2\n", "web+=,web3\n"], "all", ["web1"]),
 	# every line that names its list counts: up to 6.86 it did too, but in place of the list
 	(['web=web1\nif [ -n "$MAINT" ]; then\n\tweb="$web,web2"\nelse\n\tweb="$web,web3"\nfi\n'], "web", ["web1", "web2", "web3"]),
 ])
-def test_a_line_of_an_env_file_adds_to_the_name_it_sets(env_aliases, monkeypatch, capsys, texts, name, hosts):
-	# (one that this machine exports would be left out, and that is said)
-	monkeypatch.delenv("web", raising=False)
+def test_a_line_of_an_env_file_adds_to_the_name_it_sets(env_aliases, capsys, texts, name, hosts):
 	known = env_aliases(texts[0], ["web1", "web2", "web3", "web4"], *texts[1:])
 
 	assert multiSSH3.expand_hostnames([name]) == {host: known[host] for host in hosts}
@@ -666,18 +652,6 @@ def test_a_name_added_to_that_no_line_sets_before_is_the_environment_s_or_a_loop
 	monkeypatch.setenv("MSSH_TEST_WEB", "web1")
 	env_aliases(text)
 	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "web1,web2,web3"}
-
-	# a += to a name that no file has set is left out: a shell that has read the file exports the whole list (no web1,web2web1)
-	text = "MSSH_TEST_LIST+=web1\nMSSH_TEST_LIST+=,web2\nall=$MSSH_TEST_LIST,web3\n"
-	monkeypatch.setenv("MSSH_TEST_LIST", "web1,web2")
-	known = env_aliases(text, dns=["web1", "web2", "web3"])
-	assert multiSSH3.expand_hostnames(["all"]) == known
-	assert capsys.readouterr().err == ""
-	# and without the environment that is said
-	monkeypatch.setattr(multiSSH3, "_no_env", True)
-	env_aliases(text, dns=["web1", "web2", "web3"])
-	assert multiSSH3.expand_hostnames(["all"]) == {"web3": known["web3"]}
-	assert "Error: 'MSSH_TEST_LIST' is not a valid hostname" in capsys.readouterr().err
 
 
 def test_a_list_of_an_env_file_may_grow_over_thousands_of_lines(env_aliases):

@@ -343,11 +343,11 @@ Inside its own expansion, directly or through other aliases, an alias's name is 
 
 Later files take precedence over earlier files.
 
-mssh runs nothing in these files. It reads the settings in them ( `name=value` and `name+=value`, behind `export` too ) and fills in `$name` and `${name}`:
+mssh runs nothing in these files. It reads the settings in them ( `name=value`, behind `export` too ) and fills in `$name` and `${name}`:
 
 - `$name` is the last setting of that name in all the files, or your environment's where no file sets it. But where its own file sets the name above it and again below it, it is the setting above, as in your shell: with `rack=web1`, `all=$rack` and then `rack=web2`, `all` is web1.
 - `web="$web,web2"` adds web2 to what `web` is so far; a `$web` above that line in the same file, but below `web=`, does not get it. Start such a list with `web=`: a `$web` that nothing has set is reported.
-- `web+=,web2` does the same at the start of a line ( behind `export` too ), below a setting of `web` in these files, whether your shell runs that line or not. Any other `+=` is left out without a word: one that is indented or behind something else on its line, as your shell may not run it, and one that mssh cannot read ( `web+=(web2)`, `web+=,"web2"`, `web+="${web:+,}web2"` ).
+- `web+=,web2` is not read: write `web="$web,web2"`.
 - A list in quotes may go on over several lines. Where it holds a `#`, a `=` or another quote, mssh reads its first line alone.
 - Every other setting counts, whether your shell runs its line or not: in an `if`, a `case`, a loop or a function, and behind `&&` or `||`. `$( )`, `${name:-other}` and arrays are not read: mssh takes what it sees of their text for host names. `unset` and `source` do nothing here.
 
@@ -1431,7 +1431,7 @@ A name from an env file can stand for other hosts than up to 6.86, on the line a
 
 - Changed: a variable is what the lines above it say, as in your shell, where the file sets the name again further down. With `rack=web1`, `all=$rack` and then `rack=web2`, `mssh all` ran on web2 up to 6.86, and runs on web1 now, whatever a later file sets `rack` to. If you set a name anew at the end of a file to change the aliases above, move that line up, or write them without the `$`: `all=rack` is what `rack` is last.
 - Changed: `web="$web,web2"` adds web2 to `web`. Up to 6.86 it was reported as an alias loop, and mssh ran on web2 alone. As any `web=` it counts in an `if` or a function too, whatever your shell does. To keep web2 out, set `web` in a file that is read later ( `~/hosts.env` is the last of the default files ).
-- Changed: `web+=,web2` does the same at the start of a line, below a setting of `web`. Up to 6.86 it was left out without a word. Indented, or behind anything but `export` on its line ( `[ -n "$MAINT" ] && web+=,web3` ), it still is: if web3 shall always count, write `web="$web,web3"`. At the start of a line it counts even where your shell does not run it: in an `if` or a function written without indentation, or below a line that ends in `&&`.
+- `web+=,web2` is left out without a word, as before: it may hang on a condition, and mssh runs none. Write `web="$web,web2"`.
 - Fixed: a list in quotes may go on over several lines. Up to 6.86 mssh read its first line alone, and ran on none of the other hosts, with exit code 0. It still does where the list holds a `#`, a `=` or another quote.
 
 Other files are read as before. The completion's glue files did not change: nothing to install again.
