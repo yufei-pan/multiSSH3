@@ -151,6 +151,8 @@ UNREAD = [
 	# a slip in the length or the mask of a network: 6.80 left out the address in front of it, without a word
 	("10.1.0.0/42,10.1.0.4/255.255.25.0", 0, [_no_length("10.1.0.0/42"), _no_length("10.1.0.4/255.255.25.0")]),
 	("fd00::/129", 0, [_no_length("fd00::/129")]),
+	# one that starts otherwise, or ends early: 6.82 took it for a second host, without a word
+	("10.1.0.0/225.255.255.0,10.1.0.0/255.255.255", 0, [_no_length("10.1.0.0/225.255.255.0"), _no_length("10.1.0.0/255.255.255")]),
 	# a range that counts down names nobody, as a script may work out an empty one
 	("web[3-1]", 0, ["Warning: {}the range [3-1] counts down and names no hosts".format(X)]),
 	("root:hunter2@10.0.0.3-2", 0, ["Warning: {}the range 3-2 counts down and names no hosts".format(X)]),
@@ -217,6 +219,8 @@ def test_the_library_raises_nothing(known, capsys, skipped, code, said):
 	("u[1-9]@*.*.*.*", "10.0.0.1-3,web1,db1,::1", ["::1", "db1"]),
 	("10.0.0.0/24", "10.0.0.1-3,web1", ["web1"]),
 	("10.0.0.0/255.255.255.0", "10.0.0.1-3,web1", ["web1"]),
+	# (the mask as access lists write it)
+	("10.0.0.0/0.0.0.255", "10.0.0.1-3,web1", ["web1"]),
 	("10.0.0.0/8", "10.0.0.1-3,web1,localhost,db1", ["db1", "localhost"]),
 	("0.0.0.0/0", "10.0.0.1-3,web1,db1,::1", ["::1", "db1"]),
 	("10.0.0.2/31", "10.0.0.1-3", ["10.0.0.1"]),

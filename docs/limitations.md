@@ -1047,8 +1047,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     In a variable or alias that `-X` names, it says nothing.
   - `10.0.1.*` (also `10.0.1.x`, `10.0.1.?`) names `10.0.1.1` to `10.0.1.254`, as among the hosts. In a run on a larger network (`10.0.0.0/22`)
     `10.0.1.0` and `10.0.1.255` are hosts too: `10.0.1.0/24` skips all of them.
-  - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a length or a `255.` mask that no network has
-    (`10.0.0.0/42`): mssh warns, and does not count it.
+  - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a length or a mask that no network has
+    (`10.0.0.0/42`, `10.0.0.0/225.255.255.0`): mssh warns, and does not count it. A mask that starts as a host's address can (`/155.255.255.0`) is read
+    as a second host, without a word.
   - What stands behind an option typed into the list (`-X 'web1 -q db3'`) may be a password, so mssh does not ask DNS for it, and leaves it out of its
     messages, the `Skipping hosts:` line too: it skips a host given by that very name, or by an address this machine knows without DNS. The option is
     reported; the command runs on db3 where the hosts name it by its address or another name (6.81 looked db3 up, and a password too).

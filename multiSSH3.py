@@ -7235,9 +7235,11 @@ def formHostStr(host) -> str:
 	return ','.join(compact_hostnames(host))
 
 # one host of a hosts string: what stands between two separators (whitespace and , ; | / &), but a network (10.0.0.0/24, 10.0.0.0/255.255.255.0,
-# fd00::/64) and the list in a range's [] (node[1,3], node[1-3, 7], as Slurm writes hosts) stay whole. mssh_complete holds the same text (a test
-# compares them). Each [ starts one turn of the loop and nothing else does, so there is one way to share a text out: a long name costs its length
-_HOST_WORD = (r'(?:[^\s,;|/&@]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|255(?:\.\d+){3})|[\da-fA-F]*:[\da-fA-F]*:[\da-fA-F:.]*/\d{1,3})(?![^\s,;|/&])'
+# fd00::/64) and the list in a range's [] (node[1,3], node[1-3, 7], as Slurm writes hosts) stay whole. A mask starts as no host's address does (0 or
+# 224 to 255), so one with a slip in it is none either (225.255.255.0, 255.255.255). mssh_complete holds the same text (a test compares them). Each [
+# starts one turn of the loop and nothing else does, so there is one way to share a text out: a long name costs its length
+_HOST_WORD = (r'(?:[^\s,;|/&@]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|(?:0|22[4-9]|2[34]\d|25[0-5])(?:\.\d+){1,3})'
+	r'|[\da-fA-F]*:[\da-fA-F]*:[\da-fA-F:.]*/\d{1,3})(?![^\s,;|/&])'
 	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
 _HOST_WORD_RE = re.compile(_HOST_WORD)
 
