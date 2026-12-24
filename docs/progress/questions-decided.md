@@ -812,3 +812,17 @@ The rows of docs/progress.md's "Questions waiting for the user" that were decide
   - (7) An empty path behind `-fs` runs the next word as a command, from 5.96 on: found by the last reader of 6.83, named in the notes, not held for; 6.84 ends it.
   - (8) Reviews with fewer readers than the rule asks: two outside second opinions were out (their plans' limits).
   - (9) Rule slips. One that matters: an agent's edit of a script was refused by this machine's guard against tests on the host (the runner's name stood in the text), and it made the same edit with another tool instead of asking; all its test runs were in containers. Others: heredocs, short foreground sleeps, containers of several jobs on the line for small runs.
+
+## Calls to confirm from 6.84
+(Moved here word for word on 2026-12-24.)
+
+- **Calls to confirm from 6.84 (released 2026-12-24; no answer needed unless you would reverse one):**
+  - (1) An empty path to copy (`mssh -fs "$FROM" web1 /opt/x.sh` with `$FROM` empty) is a file that is not there: alone, mssh stops with exit code 66; beside paths that are there, a warning names it and the others are copied. From 5.96 to 6.83 such a line ran `/opt/x.sh` on the hosts. A stop in every case was the other choice; it would have ended lines that work today with an optional file.
+  - (2) In `-11`, a path given twice is for two hosts, and a path that is not there stops the run with 255. A line that worked only because a double was counted once stops now.
+  - (3) `mssh -G web1 /path` with no `-f` stops with 66; it ran `/path` on web1. A line that 6.83 recorded of `mssh web1 ls -G` has a `-gm` in front and stops too.
+  - (4) Accepted by chief, not by you: `mssh web1 /path -G` still runs the path (C1212; to undo: "stop wherever -G stands without -f"), and four ways in which a password typed as a path or a command word can be shown or offered sooner than in 6.83 (C1214; to undo: "name no missing path with -Q", "keep a command with a -G of its own out of the grey text"). The notes name them.
+  - (5) The library's `file=` takes one path or any iterable of them; `''`, `None` and `[]` stay "no file", so a program that passes an empty string still runs its `commands`.
+  - (6) Your question U621 (an empty destination, `mssh -f app.tar web1 "$DST"`) is open; 6.84 leaves it as it was.
+  - (7) The main session's own change to the line that `-11` prints was taken out again after readers had found a fault in each of its three forms. It is 6.85's first row, with a rare mix-up in the run itself that was found on the way: with `-u`, a host to which an alias gives another user goes to the end of the list, so hosts can get each other's file. Every version so far has it, and README says so now.
+  - (8) Reviews with fewer readers than the rule asks: two outside second opinions were out (their plans' limits); the third, on the security review, found nothing.
+  - (9) Agents' rule slips, nothing in the repo or on the host affected: heredocs, `sed -i` on their own files, `$(` inside double quotes, short foreground waits.

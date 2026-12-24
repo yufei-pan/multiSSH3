@@ -2,6 +2,10 @@
 
 Each full-gate row's record as it stood in docs/progress.md, moved here word for word on 2026-12-19. The open rows there now say only whether the gate passed and what closes them: a cas-toolbox roll-up that pins the version.
 
+### mssh 6.86, runs before its upload (2026-12-24)
+- First runs on the code that is released (bc8521a), no failure and no RERUN line: Python 3.14 11,198 passed, 3.11 11,186, 3.6 8,373; the CentOS 7 shells 7,103, the modern ones 7,547, EL9's 7,516; the Mac on 3.11 10,048 and on 3.9.6 10,046.
+- By the reviews: some 13,000 random host lists beside 6.85 (only what the notes name differs); env files beside bash, some 10,000 settings without a backslash read alike; real ssh servers with an account `alice@corp.example`, from OpenSSH 7.4, 8.0 and 10.0.
+
 ### mssh 6.85, runs before its upload (2026-12-24)
 - First runs on the code that is released (e972bba), no failure and no RERUN line: Python 3.14 11,135 passed, 3.11 11,123, 3.6 8,310; the CentOS 7 shells 7,098, the modern ones 7,542, EL9's 7,511; the Mac on 3.11 9,985 and on 3.9.6 9,983.
 - Beside 6.84: 4,000 random host lists on 3.11 and 4,000 on 3.6 (only what the notes name differs), 396 list items with blanks on each; real ssh servers with the clients of Debian and EL8 (commands, rsync, `-W`, a sync, `-ci`).
