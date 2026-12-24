@@ -2174,6 +2174,9 @@ def _in_environ(name):
 		return False
 
 _ALIAS_VALUE_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-,[]@*?:$')
+# An alias of more hosts than this, a /16 network's, is left out of the index. With that many the build takes 1.4 s, with four times as
+# many 29 s (mssh's compaction takes the most), with a million minutes, each time the env file changes; and each TAB reads them all
+ALIAS_HOSTS_LIMIT = 1 << 16
 
 def collect_aliases(mssh, history_tokens, known):
 	'''
@@ -2187,9 +2190,10 @@ def collect_aliases(mssh, history_tokens, known):
 		dict: name -> (source, member host names, the user each member is written with or '')
 	'''
 	def expand(name):
-		'''(member host names, their users): mssh keeps a member's user@ over -u.'''
+		'''(member host names, their users): mssh keeps a member's user@ over -u. None of an alias past ALIAS_HOSTS_LIMIT.'''
 		members, users = [], []
-		for member in mssh.expand_hostnames_local([name])[0]:
+		expanded = mssh.expand_hostnames_local([name])[0]
+		for member in expanded if len(expanded) <= ALIAS_HOSTS_LIMIT else ():
 			user, at, host = member.partition('@')
 			members.append(host if at else member)
 			users.append(user if at else '')

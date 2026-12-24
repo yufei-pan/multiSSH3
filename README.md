@@ -1416,6 +1416,7 @@ __DEBUG_MODE = False
 ## Upgrading to 6.83 from 6.82
 
 - Fixed: a sync (`-fs`, or `-f` with no destination) of a path with a `..` behind a link copies the file the path names. With `/data/current` a link to `/data/releases/7`, `mssh -fs /data/current/../x web1` copies `/data/releases/x`, to that place on `web1`; 6.82 sent `/data/x`, another file, or failed. Any other path goes where it went before. The history line of a run with such a path in `--host_file` or `--config_file` names the right file too.
+- Changed: a variable of an env file that stands for more than 65,536 hosts (`10.0.x.x` has 65,024) is left out of what TAB knows: its name comes at TAB once you have used it, its hosts do not. With a million hosts each build of TAB's index took three minutes in the background, and TAB a second.
 
 ## Upgrading to 6.82 from 6.81
 
