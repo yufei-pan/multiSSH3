@@ -36,6 +36,9 @@ def _split_as_6_81(text):
 	("root@10.0.0.0/24 10.0.0.5/24", ["root@10.0.0.0/24", "10.0.0.5/24"]),
 	("10.0.0.0/24/web1", ["10.0.0.0/24", "web1"]),
 	("10.0.0.0/255.255.255.0", ["10.0.0.0/255.255.255.0"]),
+	("fd00::/64,web1", ["fd00::/64", "web1"]),
+	("root@FD00:0:0:1::5/64 ::/0/fd00::/129", ["root@FD00:0:0:1::5/64", "::/0", "fd00::/129"]),
+	("::ffff:10.0.0.0/120", ["::ffff:10.0.0.0/120"]),
 	# everything else as before
 	("node[1,3", ["node[1", "3"]),
 	("node[1 ,3]", ["node[1", "3]"]),
@@ -49,7 +52,10 @@ def _split_as_6_81(text):
 	("10.0.0.0/240", ["10.0.0.0", "240"]),
 	("1.10.0.0.0/24", ["1.10.0.0.0", "24"]),
 	("web1/24", ["web1", "24"]),
-	("fd00::/120", ["fd00::", "120"]),
+	("fd00::1/fd00::2/web1", ["fd00::1", "fd00::2", "web1"]),
+	("fd00::/1200", ["fd00::", "1200"]),
+	# (one ":": a port)
+	("db1:22/24", ["db1:22", "24"]),
 	(",node[1-3],, ;", ["node[1-3]"]),
 	("", []),
 	(" , ", []),
@@ -63,7 +69,7 @@ def test_the_engine_holds_mssh_s_own_text_for_a_host():
 
 
 def test_a_string_with_neither_form_is_split_as_in_6_81():
-	pieces = ["a", "1", "-", ".", "@", "[", "]", "1-3", "10.0.0.1", "x", "*", "$n", ",", " ", "/", ";", "|", "&", "\t", "\n", "\x1f", "\u00a0", ", ", "[1,3]", "[a, b]"]
+	pieces = ["a", "1", "-", ".", ":", "@", "[", "]", "1-3", "10.0.0.1", "fd00::", "x", "*", "$n", ",", " ", "/", ";", "|", "&", "\t", "\n", "\x1f", "\u00a0", ", ", "[1,3]", "[a, b]"]
 	rng = random.Random(682)
 	texts = itertools.chain(map("".join, itertools.product(pieces, repeat=3)), ("".join(rng.choice(pieces) for _ in range(rng.randint(4, 12))) for _ in range(20000)))
 	for text in texts:
@@ -80,7 +86,8 @@ import contextlib, io, sys
 sys.path.insert(0, sys.argv[1])
 import multiSSH3, mssh_complete
 word = mssh_complete._host_word()
-for text in ('a' * 60 + '/x', 'a' * 1000000, '[' * 1000000, '[a,' * 300000, '[' + 'a,' * 500000, '[a,' + ' ' * 1000000, '1' * 1000000 + '/', '1.1.1.1/' + '1' * 1000000, 'a@' * 500000, '[a,b]' * 200000 + '/'):
+for text in ('a' * 60 + '/x', 'a' * 1000000, '[' * 1000000, '[a,' * 300000, '[' + 'a,' * 500000, '[a,' + ' ' * 1000000, '1' * 1000000 + '/', '1.1.1.1/' + '1' * 1000000, 'a@' * 500000, '[a,b]' * 200000 + '/',
+		'a:' * 500000, ':' * 1000000 + '/', '::' + 'a' * 1000000 + '/64x', 'a::/64 ' * 100000):
 	assert ''.join(multiSSH3._split_host_str(text)).count('a') == text.count('a')
 	mssh_complete._last_host_start(text)
 	word.fullmatch(text)
@@ -115,25 +122,25 @@ def no_lookups(monkeypatch):
 	multiSSH3._refresh_expansion_caches()
 
 
-@pytest.mark.parametrize("prefix", [16, 22, 23, 24, 25, 29, 30, 31, 32])
-def test_a_network_is_its_hosts_and_compacts_to_a_range_of_them(no_lookups, prefix):
-	name = "10.0.0.0/{}".format(prefix)
+@pytest.mark.parametrize("name", ["10.0.0.0/{}".format(prefix) for prefix in (16, 22, 23, 24, 25, 29, 30, 31, 32)] + ["fd00::/{}".format(prefix) for prefix in (120, 126, 127, 128)])
+def test_a_network_is_its_hosts_and_compacts_to_a_range_of_them(no_lookups, name):
 	network = ipaddress.ip_network(name)
 	hosts = {str(address) for address in network}
-	if prefix < 31:
-		hosts -= {str(network.network_address), str(network.broadcast_address)}
+	if len(hosts) > 2:
+		# (IPv6 has no broadcast address)
+		hosts -= {str(network.network_address)} | ({str(network.broadcast_address)} if network.version == 4 else set())
 
 	assert set(multiSSH3.expand_hostnames([name])) == hosts
 	assert set(multiSSH3.expand_hostnames_local("root@" + name)[0]) == {"root@" + host for host in hosts}
 	# the echoed command names the same hosts, and so does a run, which expands them again
 	shown = multiSSH3.formHostStr(name)
 	assert "/" not in shown and set(multiSSH3.expand_hostnames(shown.split(","))) == hosts
-	if prefix == 24:
+	if name == "10.0.0.0/24":
 		assert shown == "10.0.0.[1-254]"
 
 
 def test_a_network_of_too_many_hosts_is_an_invalid_name(no_lookups, capsys):
-	for name in ("10.0.0.0/11", "0.0.0.0/0"):
+	for name in ("10.0.0.0/11", "0.0.0.0/0", "fd00::/64", "::/0"):
 		assert multiSSH3.expand_hostnames([name, "10.0.0.1"]) == {"10.0.0.1": "10.0.0.1"}
 		assert capsys.readouterr().err == "Error: {!r} {}\n".format(name, multiSSH3._TOO_MANY_HOSTS)
 		assert multiSSH3.host_validity(name) == "invalid"
@@ -157,6 +164,13 @@ def test_a_host_s_address_with_the_length_of_its_network_is_the_host(no_lookups,
 	assert capsys.readouterr().err == ("Warning: {!r} is read as the host 10.0.0.5{}\n".format(name, said) if said else "")
 	assert multiSSH3.__mainReturnCode == 0
 	assert multiSSH3.expand_hostnames_local(name) == (["10.0.0.5"], [])
+
+
+def test_an_ipv6_address_with_the_length_of_its_network_is_the_host(no_lookups, capsys):
+	hosts = multiSSH3.run_command_on_hosts("fd00::5/64,FD00::6/129,10.0.0.1", ["true"], no_start=True)
+
+	assert sorted((host.name, host.ip) for host in hosts) == [("10.0.0.1", "10.0.0.1"), ("fd00::5", "fd00::5"), ("fd00::6", "fd00::6")]
+	assert sorted(capsys.readouterr().err.splitlines()) == ["Warning: 'FD00::6/129' is read as the host FD00::6" + _NO_LENGTH, "Warning: 'fd00::5/64' is read as the host fd00::5" + _NETWORK + "fd00::/64"]
 
 
 def test_lists_and_networks_in_the_library(monkeypatch):

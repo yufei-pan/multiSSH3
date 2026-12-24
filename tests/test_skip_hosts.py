@@ -17,6 +17,7 @@ commas=', ,'
 back='web[3-1]'
 listed='web[1,3]'
 net='10.0.0.0/30'
+net6='fd00::/64,web1'
 users='admin@db1,root@web2'
 loop='loop,web1'
 host='10.0.0.2/24'
@@ -39,7 +40,7 @@ def known(monkeypatch, tmp_path):
 	'''
 	asked = []
 	addresses = {"web1": "10.1.0.1", "web2": "10.1.0.2", "web3": "10.1.0.3", "web1.": "10.1.0.1", "WEB1": "10.1.0.1", "www": "10.1.0.1", "web1-": "10.1.0.1", "a+b": "10.1.0.1",
-		"1-12": "10.1.0.12", "3": "0.0.0.3", "24": "0.0.0.24", "120": "0.0.0.120", "10.1.2": "10.1.0.2", "010.001.000.002": "10.1.0.2", "_x": "10.1.0.20", "узел": "10.1.0.21"}
+		"six": "fd00::5", "link": "fe80::1%eth0", "1-12": "10.1.0.12", "3": "0.0.0.3", "24": "0.0.0.24", "10.1.2": "10.1.0.2", "010.001.000.002": "10.1.0.2", "_x": "10.1.0.20", "узел": "10.1.0.21"}
 	monkeypatch.setattr(multiSSH3, "_HOSTS_PER_NAME_LIMIT", 300)
 	monkeypatch.setattr(multiSSH3, "_etc_hosts", {"localhost": "127.0.0.1", "7": "10.1.0.7", "web+9": "10.1.0.9"})
 	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda name: asked.append(name) or addresses.get(name))
@@ -146,10 +147,10 @@ UNREAD = [
 	("10.0.0.X", 0, [_one_host("10.0.0.X")]),
 	("10.0.0.5-255", 0, [_one_host("10.0.0.5-255")]),
 	("3", 0, [_one_host("3", address="0.0.0.3")]),
-	("fd00::/120", 0, [_one_host("120", address="0.0.0.120")]),
 	("open", 0, [_one_host("10.0.0.[2-]", "open")]),
 	# a slip in the length or the mask of a network: 6.80 left out the address in front of it, without a word
 	("10.1.0.0/42,10.1.0.4/255.255.25.0", 0, [_no_length("10.1.0.0/42"), _no_length("10.1.0.4/255.255.25.0")]),
+	("fd00::/129", 0, [_no_length("fd00::/129")]),
 	# a range that counts down names nobody, as a script may work out an empty one
 	("web[3-1]", 0, ["Warning: {}the range [3-1] counts down and names no hosts".format(X)]),
 	("root:hunter2@10.0.0.3-2", 0, ["Warning: {}the range 3-2 counts down and names no hosts".format(X)]),
@@ -246,6 +247,14 @@ def test_the_library_raises_nothing(known, capsys, skipped, code, said):
 	("[::1]", "::1,web1", ["web1"]),
 	("FD00::0001", "fd00::1,web1", ["web1"]),
 	("fd00::1", "[FD00:0::1],web1", ["web1"]),
+	# a network of any size, by the address of a name too; one of the other kind holds nobody
+	("fd00::/64", "fd00::,FD00::ffff:0:0:1,six,fd00:0:0:1::1,web1,db1", ["db1", "fd00:0:0:1::1", "web1"]),
+	("root@FD00:0::4/127,web1", "fd00::[3-6],web1", ["fd00::3", "fd00::6"]),
+	("fd00::5/128", "fd00::[4-5],six", ["fd00::4"]),
+	("fe80::/10", "link,six", ["six"]),
+	("::/0", "::1,six,link,10.0.0.1,db1", ["10.0.0.1", "db1"]),
+	("0.0.0.0/0,10.x.x.x", "::a00:1,10.0.0.1,web1", ["::a00:1"]),
+	("net6", "six,web[1-2]", ["web2"]),
 	# lists of nobody
 	("", "web1", ["web1"]),
 	(" , ", "web1", ["web1"]),
@@ -280,7 +289,8 @@ def test_the_parts_of_a_list_in_the_library(known, capsys, monkeypatch):
 	("root@web[1-2],admin@db1,root@10.0.0.0/24,10.0.x.x", 0, ["web3"], ['Skipping hosts: "10.1.0.[1-2] db1 web[1-2] 10.0.0.0/24 10.0.x.x"']),
 	# a host's address with the length of its network, as "ip addr" prints it
 	("10.1.0.1/24", 0, ["web2", "web3"], ["Warning: {}'10.1.0.1/24' is read as the host 10.1.0.1: for its network, write 10.1.0.0/24".format(X), 'Skipping hosts: "10.1.0.1/24"']),
-	("host", 0, ["web1", "web2", "web3"], ["Warning: {}'10.0.0.2/24' is read as the host 10.0.0.2: for its network, write 10.0.0.0/24".format(X), 'Skipping hosts: "10.0.0.2/24"']),
+	("fd00::5/64", 0, ["web1", "web2", "web3"], ["Warning: {}'fd00::5/64' is read as the host fd00::5: for its network, write fd00::/64".format(X), 'Skipping hosts: "fd00::5/64"']),
+	("host", 0, ["web1", "web2", "web3"],["Warning: {}'10.0.0.2/24' is read as the host 10.0.0.2: for its network, write 10.0.0.0/24".format(X), 'Skipping hosts: "10.0.0.2/24"']),
 	("10.1.0.1/33", 0, ["web2", "web3"], [_no_length("10.1.0.1/33"), 'Skipping hosts: "10.1.0.1/33"']),
 	# OPTS="-X 'web1,web2'"; mssh $OPTS: the shell takes the quotes for part of the list
 	("'web1,web2'", 0, ["web3"], [QUOTES, 'Skipping hosts: "10.1.0.[1-2] web[1-2]"']),
@@ -288,6 +298,7 @@ def test_the_parts_of_a_list_in_the_library(known, capsys, monkeypatch):
 	# (they go before the list is split: a network is told by where it ends)
 	("'web1,10.1.0.2/31'", 0, [], [QUOTES, 'Skipping hosts: "10.1.0.1 web1 10.1.0.2/31"', "Warning: -X, --skip_hosts leaves no hosts to run on"]),
 	("'10.1.0.2/255.255.255.254'", 0, ["web1"], [QUOTES, 'Skipping hosts: "10.1.0.2/255.255.255.254"']),
+	("'fd00::/64,web1'", 0, ["web2", "web3"], [QUOTES, 'Skipping hosts: "10.1.0.1 web1 fd00::/64"']),
 	# names as Python writes a list of them
 	("['web1', 'web2']", 0, ["web3"], [QUOTES, 'Skipping hosts: "10.1.0.[1-2] web[1-2]"']),
 ])

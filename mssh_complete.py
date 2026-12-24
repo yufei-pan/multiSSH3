@@ -719,7 +719,7 @@ def assign_roles(words, spec, current=None):
 
 # one host of a hosts argument, what stands between two separators (whitespace and , ; | / &), mssh's own text (multiSSH3._HOST_WORD, which
 # says more): a network and the list in a range's [] stay whole
-HOST_WORD = (r'(?:[^\s,;|/&@]*@)?\d+(?:\.\d+){3}/(?:\d\d?|255(?:\.\d+){3})(?![^\s,;|/&])'
+HOST_WORD = (r'(?:[^\s,;|/&@]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|255(?:\.\d+){3})|[\da-fA-F]*:[\da-fA-F]*:[\da-fA-F:.]*/\d{1,3})(?![^\s,;|/&])'
 	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
 _HOST_WORD_RE = None
 

@@ -370,9 +370,9 @@ mssh testrig[1-10] lsblk
 mssh ww[a-c],10.100.0.* 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /etc/fstab'
 ```
 
-`node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. An IPv4 network, `10.0.0.0/24`, is its hosts, `10.0.0.1` to `10.0.0.254`. A host's address with the length of its network, `10.0.0.5/24`, is the host: mssh warns, and says how to write the network.
+`node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. A network is its hosts: `10.0.0.0/24` is `10.0.0.1` to `10.0.0.254`, and an IPv6 one ( `fd00::/120` ) is read the same way. A host's address with the length of its network, `10.0.0.5/24`, is the host: mssh warns, and says how to write the network.
 
-A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range, wildcard or network, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way ( `-X, --skip_hosts` takes an IPv4 one of any size, see below ).
+A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range, wildcard or network, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way ( `-X, --skip_hosts` takes a network or an IPv4 range of any size, see below ).
 
 A host you give that names no host at all, such as a range counting down ( `node[10-1]`, `10.0.0.20-10` ) or an empty alias, is an error like a name that does not resolve: mssh says why, counts it as a failed host and lists it in `failed_hosts`. When none of the hosts you gave names a host, mssh stops with `Exiting: no hosts to run on` without running anything. Empty groups inside an alias ( like `eu=''` in the example above ) are fine. If `-X, --skip_hosts` excludes every host, mssh warns.
 
@@ -862,7 +862,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-X, -sh, --skip_hosts SKIP_HOSTS` | _`DEFAULT_SKIP_HOSTS`_
 - A list of hosts to leave out, written as hosts are: names, ranges, networks, aliases. Given again, it adds to the list; on the command line it takes the place of `DEFAULT_SKIP_HOSTS` ( `-X ''` alone skips none ).
-- A host is left out by its name and by its address, whatever the user in front of it. An IPv4 range, wildcard or network can have any size here, and a network is every address in it, the first and the last too.
+- A host is left out by its name and by its address ( the IPv4 one where it has both kinds ), whatever the user in front of it. An IPv4 range or wildcard and a network ( `10.0.0.0/8`, `fd00::/64` ) can have any size here, and a network is every address in it, the first and the last too.
 - The run goes on where a part of the list cannot be read ( `node[2-]`, `10.0.0.256` ) or does not resolve: mssh says `hosts NOT skipped for` it, and the command runs on the hosts it was to skip. It counts as a failed host, but not where DNS or your ssh config takes it for some host ( the `3` of `10.0.0.1,3` is `0.0.0.3` ): a script looks for those words too ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
 - Useful when you want to skip some hosts temporarily without modifying the host list.
 
@@ -1418,6 +1418,7 @@ __DEBUG_MODE = False
 The completion's glue files did not change: nothing to install again.
 
 - Fixed: a sync (`-fs`, or `-f` with no destination) of a path with a `..` behind a link copies the file the path names. With `/data/current` a link to `/data/releases/7`, `mssh -fs /data/current/../x web1` copies `/data/releases/x`, to that place on `web1`; 6.82 sent `/data/x`, another file, or failed. Other links in front of such a `..` are written out too: the hosts need the real directories. Any other path goes where it went before, and a fetch (`-G`) reads every path as before ([limitations](docs/limitations.md#a-fetch-of-a-synced-path-with-a--behind-a-link-can-bring-the-file-beside-the-link)). The history line of a run with such a path in `--host_file` or `--config_file` names the right file too.
+- New: an IPv6 network is read as one: `-X fd00::/64` leaves out every host whose address lies in it, whatever its size. 6.82 left out `fd00::` alone, with a warning that named the `64`. As hosts to run on it is its hosts, up to the limit of 1,048,576; `fd00::5/64`, a host's address with the length of its network, is the host, with a warning.
 - Changed: a variable of an env file that stands for more than 65,536 hosts (`10.0.x.x` has 65,024) is left out of what TAB knows: its name comes at TAB once you have used it, its hosts do not. With a million hosts each build of TAB's index took three minutes in the background, and TAB a second.
 - Fixed: with the plain-bash line editor on, TAB lists file names behind the `=` of short options written together (`-qf=PATH`, `-qk=PATH`) and of a file option behind a copy's paths (`mssh -f a h /dst --key=PATH`) too, as bash's own TAB does.
 - Fixed: TAB reads `10.0.0.0/24` and `node[1,3]` as one host each, also half typed, as mssh does since 6.82: it took what follows the `/` or the `,` for the start of another host, and made `mssh 10.0.0.0/` into `mssh 10.0.0.0/10.0.0.0/24`.

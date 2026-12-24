@@ -2215,12 +2215,12 @@ def __validate_expand_hostname(hostname):
 
 def _network(name):
 	'''
-	The IPv4 network that name is (10.0.0.0/24, 10.0.0.0/255.255.255.0), else None. An address with another number behind it, like
+	The network that name is (10.0.0.0/24, 10.0.0.0/255.255.255.0, fd00::/64), else None. An address with another number behind it, like
 	10.0.0.5/24 from "ip addr", is that host alone.
 	'''
 	for text in (name, name.partition('/')[0]) if re.search(r'/[\d.]+$', name) else ():
 		try:
-			return ipaddress.IPv4Network(text)
+			return ipaddress.ip_network(text)
 		except ValueError:
 			pass
 	return None
@@ -2232,7 +2232,7 @@ def _warn_of_length(name, where='', not_skipped=''):
 	network has (10.0.0.0/42). For a host to skip, where and not_skipped are what the first and the second start with.
 	'''
 	try:
-		given = ipaddress.IPv4Interface(name)
+		given = ipaddress.ip_interface(name)
 	except ValueError:
 		if _network(name):
 			eprint(f"Warning: {not_skipped}{name!r} is read as the host {name.partition('/')[0]} alone: no network has that length or mask")
@@ -2310,7 +2310,7 @@ _OPTION_RE = re.compile('-+[A-Za-z]')
 
 def _skip_names_in(words, user=None):
 	'''
-	_host_names_in for hosts to skip, whose user says nothing. An IPv4 range or network comes whole (source 'range'), to be compared with. An
+	_host_names_in for hosts to skip, whose user says nothing. A network or IPv4 range comes whole (source 'range'), to be compared with. An
 	option typed into the list gives first what may be shown of it, -p for -pPASSWORD (source 'option').
 	'''
 	for word in words:
@@ -2320,7 +2320,7 @@ def _skip_names_in(words, user=None):
 			yield None, option.group(), 'option'
 		if getIP(host, local=True) or not (_network(host) or _IPV4_RANGE_RE.match(host)):
 			yield from _host_names_in([host])
-		elif all(_ipv4_octets(host)):
+		elif _network(host) or all(_ipv4_octets(host)):
 			# (one that counts down has none for its last)
 			yield None, host, 'range'
 
@@ -2389,11 +2389,7 @@ _HOSTS_PER_NAME_LIMIT = 1 << 20
 _TOO_MANY_HOSTS = f'stands for more than {_HOSTS_PER_NAME_LIMIT:,} hosts, the most mssh takes in one name: give a smaller range, such as 10.0.x.x'
 
 def _ipv4_octets(host):
-	'''The values each octet of an IPv4 range (_IPV4_RANGE_RE), or of a network to skip, stands for, as text. A range's last holds no 0 and no 255.'''
-	network = _network(host)
-	if network is not None:
-		# its first and last address too: they can be hosts of a larger network
-		return [list(map(str, range(first, last + 1))) for first, last in zip(network.network_address.packed, network.broadcast_address.packed)]
+	'''The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255.'''
 	octets = []
 	for octet in host.replace('[','').replace(']','').strip().split('.'):
 		start, dash, end = octet.partition('-')
@@ -2454,8 +2450,8 @@ def _range_names(text, limit):
 	'''
 	network = _network(text)
 	if network is not None:
-		# (/31 and /32 have no address of their own to leave out, and hosts() gives none for them before Python 3.9)
-		return None if network.num_addresses > limit else set(map(str, network.hosts() if network.prefixlen < 31 else network))
+		# (/31 and /32, or /127 and /128, have no address of their own to leave out, and hosts() gives none for some before Python 3.9)
+		return None if network.num_addresses > limit else set(map(str, network.hosts() if network.num_addresses > 2 else network))
 	room = 2 * limit
 	expandinghosts = [text]
 	expandedhosts = set()
@@ -2684,8 +2680,8 @@ def _without_quotes(text):
 @cache_decorator
 def _read_skip_hosts(given):
 	'''
-	(names and addresses, _ipv4_octets of each range and network, a text of them all) that a skip list, a hosts string or a tuple of host words, leaves
-	out, under any user.
+	(names and addresses, each network and the _ipv4_octets of each range, a text of them all) that a skip list, a hosts string or a tuple of host
+	words, leaves out, under any user.
 
 	What mssh cannot read is reported and counted once (the answer is cached), and the run goes on: a script's list outlives its hosts and its DNS.
 	'''
@@ -2711,7 +2707,7 @@ def _read_skip_hosts(given):
 						'it is neither looked up nor named here, and skips at most a host of that very name')
 				hidden = True
 			elif source == 'range':
-				ranges[name, hidden] = _ipv4_octets(name)
+				ranges[name, hidden] = _network(name) or _ipv4_octets(name)
 				if not hidden:
 					_warn_of_length(name, where, not_skipped(host))
 			elif hidden or source == 'ip':
@@ -7238,10 +7234,10 @@ def formHostStr(host) -> str:
 		host.add('localhost')
 	return ','.join(compact_hostnames(host))
 
-# one host of a hosts string: what stands between two separators (whitespace and , ; | / &), but a network (10.0.0.0/24, 10.0.0.0/255.255.255.0)
-# and the list in a range's [] (node[1,3], node[1-3, 7], as Slurm writes hosts) stay whole. mssh_complete holds the same text (a test compares
-# them). Each [ starts one turn of the loop and nothing else does, so there is one way to share a text out: a long name costs its length
-_HOST_WORD = (r'(?:[^\s,;|/&@]*@)?\d+(?:\.\d+){3}/(?:\d\d?|255(?:\.\d+){3})(?![^\s,;|/&])'
+# one host of a hosts string: what stands between two separators (whitespace and , ; | / &), but a network (10.0.0.0/24, 10.0.0.0/255.255.255.0,
+# fd00::/64) and the list in a range's [] (node[1,3], node[1-3, 7], as Slurm writes hosts) stay whole. mssh_complete holds the same text (a test
+# compares them). Each [ starts one turn of the loop and nothing else does, so there is one way to share a text out: a long name costs its length
+_HOST_WORD = (r'(?:[^\s,;|/&@]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|255(?:\.\d+){3})|[\da-fA-F]*:[\da-fA-F]*:[\da-fA-F:.]*/\d{1,3})(?![^\s,;|/&])'
 	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
 _HOST_WORD_RE = re.compile(_HOST_WORD)
 
@@ -7748,9 +7744,13 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			# every host is a name that does not resolve or names no host: nothing would run
 			_abort(max(1, __mainReturnCode), 'no hosts to run on', called=called)
 	if skipNames or skipRanges:
-		# left out here, once: by name whatever the user, and by address
+		def in_range(ip):
+			# (DNS may give fe80::1%eth0, which no Python before 3.9 reads)
+			address, octets = ipaddress.ip_address(ip.partition('%')[0]), ip.split('.')
+			return any(all(map(operator.contains, skipped, octets)) if isinstance(skipped, list) else address in skipped for skipped in skipRanges)
+		# left out here, once: by name whatever the user, and by address (every one in a network: its first and last can be hosts of a larger one)
 		targetHostDic = {host: ip for host, ip in targetHostDic.items() if not (host.rpartition('@')[2] in skipNames or ip in skipNames
-			or ip and any(all(map(operator.contains, octets, ip.split('.'))) for octets in skipRanges))}
+			or ip and skipRanges and in_range(ip))}
 		if not targetHostDic and not called:
 			eprint('Warning: -X, --skip_hosts leaves no hosts to run on')
 	if interface_ip_prefix and not __global_suppress_printout:

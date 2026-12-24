@@ -806,9 +806,10 @@ def test_members_of_ranges_typed_before_are_not_listed_beside_them(tmp_path):
 def test_a_network_and_a_list_in_brackets_are_completed_as_one_host(tmp_path, before):
 	# cut at their "/" and ",", TAB took 24 and 3] for the start of another host, and wrote every host behind 10.0.0.0/ and node[1,
 	table = _host_table(tmp_path, ['24x', '3x', '3]x', 'web1', 'web10'])
-	knowledges = [memory([line(NOW, '-su', hosts, '"uptime"') for hosts in ('10.0.0.0/24', 'node[1,3]', 'node[1,3]-ib')])]
+	knowledges = [memory([line(NOW, '-su', hosts, '"uptime"') for hosts in ('10.0.0.0/24', 'fd00::/124', 'node[1,3]', 'node[1,3]-ib')])]
 	lead = before.rpartition(' ')[2]
 	for typed, hosts in (('10.0.0.0/24', ['10.0.0.0/24']), ('10.0.0.0/2', ['10.0.0.0/24']), ('10.0.0.0/', ['10.0.0.0/24']), ('root@10.0.0.0/2', ['root@10.0.0.0/24']),
+			('fd00::/12', ['fd00::/124']), ('fd00::/', ['fd00::/124']), ('fd00::/web10', ['fd00::/web10']), ('fd00:/24', ['fd00:/24x']),
 			('node[1,3]', ['node[1,3]', 'node[1,3]-ib']), ('node[1,3]-', ['node[1,3]-ib']), ('node[1,3', ['node[1,3]', 'node[1,3]-ib']),
 			('node[1,', ['node[1,3]', 'node[1,3]-ib']), ('node[1,2', []), ('10.0.0.0/24,web1', ['10.0.0.0/24,web1', '10.0.0.0/24,web10']),
 			('node[1,3]/root@web10', ['node[1,3]/root@web10']), ('10.0.0.0/web10', ['10.0.0.0/web10']), ('web1/24', ['web1/24x']),

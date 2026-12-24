@@ -419,3 +419,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `mssh web[1-3] -X web1 -X web2 reboot` ran on web1.
 - Original design was wrong because: the option took the parser's default for an option given twice, the last one wins, which fits a single value. A list of what to leave out is no single value, and there losing one means acting on what it named.
 - Lesson: an option that holds a list adds up when it is given again, from the first version: the last one alone is right only for a single value, and where the list protects something, losing part of it does the harm the option is there to prevent.
+
+## 2026-12-24 multiSSH3: an IPv6 network is one host name
+- Changed: `fd00::/64` is one name wherever mssh takes hosts, in mssh and in the completion engine (the pattern of what a host is). Among the hosts to skip it stands for every address in it, of any size; among the hosts to run on for its hosts, within the bound of 1,048,576; `fd00::5/64` is the host, with the warning that `10.0.0.5/24` gets. A network to skip is compared by `ipaddress`'s own `address in network`, no longer octet by octet (a call for 65,536 hosts with 100 networks to skip takes 2.4 s, with the octets 3.0 s; on Python 3.6 3.9 and 3.3 s).
+- Why we had to change: 6.82 split it at the `/`, so `-X fd00::/64` left out `fd00::` alone, and the command ran on the network.
+- Original design was wrong because: 6.82 accepted networks in the terms it had for IPv4 ranges, four lists of octets, so the form held for one kind of address only.
+- Lesson: a form accepted for one kind of value is accepted for every kind the tool takes (here IPv4 and IPv6): ask the library that reads both, not a representation made for one of them. That was also less code.

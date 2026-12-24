@@ -1049,13 +1049,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     `10.0.1.0` and `10.0.1.255` are hosts too: `10.0.1.0/24` skips all of them.
   - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a length or a `255.` mask that no network has
     (`10.0.0.0/42`): mssh warns, and does not count it.
-  - An IPv6 network (`fd00::/64`) is not read as one: of its addresses only `fd00::` is skipped, and the warning names the `64` alone.
   - What stands behind an option typed into the list (`-X 'web1 -q db3'`) may be a password, so mssh does not ask DNS for it, and leaves it out of its
     messages, the `Skipping hosts:` line too: it skips a host given by that very name, or by an address this machine knows without DNS. The option is
     reported; the command runs on db3 where the hosts name it by its address or another name (6.81 looked db3 up, and a password too).
   - Another name of a host for which mssh finds no address (one behind a ProxyJump): it is compared by the name typed alone, so `-X db1` does
     not skip `db1.example.com`.
-  - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address.
+  - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address. So `-X fd00::/64`
+    does not skip a name that has an IPv4 address too.
   - In a program that calls mssh from several threads, a skip list kept in an environment variable, while another thread's call has
     `no_env=True`: mssh now and then takes the variable's name for a host that does not resolve (2 to 9 of 100 calls aimed at it, 6.81 as often).
 
@@ -1083,7 +1083,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   grey text and `--store_config_file` do with it, and quotes around a variable's name.
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
-  not read: they are reported, with the word that their hosts are not skipped. The IPv6 network is a deferral to 6.83, not asked.
+  not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
 
 ## Autocomplete
 
