@@ -1362,11 +1362,11 @@ def readEnvFromFile():
 				text, joined = lines_re.subn(lambda value: re.sub(r',\s*\\?\n\s*', ',', value.group()).replace('\\\n', '').replace('\n', ' '), text)
 			# the names that this file has set, and where its lines use a name that has a value there: name -> (value, place), up to its next setting
 			own, uses = set(), {}
-			for line in text.split('\n'):
-				line = code_re.match(line.strip()).group().strip()
+			for whole_line in text.split('\n'):
+				line = code_re.match(whole_line.strip()).group().strip()
 				if '=' not in line:
 					continue
-				line = line.translate(translator)
+				whole_line, line = whole_line.translate(translator), line.translate(translator)
 				for command in split_outside_quotes(line, ';'):
 					if not command or command.startswith('#') or '=' not in command or command.startswith('alias '):
 						continue
@@ -1379,16 +1379,16 @@ def readEnvFromFile():
 							key, _, values = field.partition('=')
 							key = key.strip().strip("'")
 							values = values.strip().strip("'")
-							# web+=,web2 is web="${web},web2"
+							# web+=,web2 is web="${web},web2", at the start of a line and below a setting of web. Any other += is left out, as before 6.87: one behind
+							# something on its line, or further in, may hang on a condition, and mssh runs none; and it cannot read a (, a `, a $( or a ${web:+,}
 							added = key.endswith('+')
-							key = key[:-1] if added else key
+							if added:
+								key = key[:-1]
+								if key not in environemnt or not whole_line.startswith((field, 'export ' + field)) or re.search(r'''[$`(\\']''', variable_re.sub('', values)):
+									continue
 							# an empty value is kept: an empty host group (eu='') stands for no hosts
 							if key and (added or key != values):
-								# += to a name that nothing has set is a plain setting, as in the shell. What only the environment has is put in front as a word of its
-								# own: a shell that has read this line exports it with these hosts in it. (With --no_env it is reported: the list lacks it)
-								value = variable_re.split(values)
-								if added and (key in environemnt or _consult_env(key)):
-									value = ['', '$' + key, ('' if key in environemnt else ' ') + value[0]] + value[1:]
+								value = (['', '$' + key] if added else []) + variable_re.split(values)
 								# set anew in one file, or added to: the lines above keep the value that the name had there, as in the shell
 								if key in own or any(piece.strip('${}') == key for piece in value[1::2]):
 									for used_in, at in uses.get(key, ()):

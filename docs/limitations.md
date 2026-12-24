@@ -1062,12 +1062,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: 6.88.
 - Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
 
-### In an env file, `${web:+,}` in a line that adds to a list is not read
+### In an env file, a `+=` that mssh cannot read is left out without a word
 - Kind: deferred
-- What the operator sees: with `web=web1` and then `web+="${web:+,}web2"`, `mssh web` runs on neither: it reports `web1${web:+` and `}web2` as hosts that no one
-  knows, and ends with exit code 2. Up to 6.86 it left such a line out, and ran on web1 alone, with exit code 0.
-- The way out: write `web+=,web2` (behind an empty `web=` too: a comma too many does no harm), or set `web` in `~/hosts.env`, which is read last.
-- Why: mssh fills in `$name` and `${name}`, and reads nothing else that starts with a `$`.
+- What the operator sees: with `web=web1` and then `web+="${web:+,}web2"`, `web+=(web2)` or `web+=",$(cat more)"`, `mssh web` runs on web1 alone, with exit code
+  0. In 6.86 and before too.
+- The way out: write `web+=,web2` (behind an empty `web=` too: a comma too many does no harm), or `web="$web,web2"`.
+- Why: mssh fills in `$name` and `${name}`, and reads nothing else that starts with a `$`. A word on it belongs where the name is used, also inside another one: a
+  `~/.bashrc` holds many such lines that no host stands in.
 - Revisit when: 6.88.
 - Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
 
