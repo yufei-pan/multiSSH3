@@ -1011,6 +1011,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
 
+### A fetch typed with `-G` behind the path, and no `-f`, runs the path as a command
+- Kind: known limitation
+- What the operator sees: `mssh web1 /path -G`, meant as a fetch, runs `/path` on web1, with a note that mssh took the `-G` for its own option.
+- The way out: name the path with `-f` (`mssh -G -f /path web1 DIR`), or put the `-G` in front: `mssh -G web1 /path` stops with exit code 66 and
+  says so.
+- Why: mssh cannot tell it from `mssh web1 ls -G`, a command with a `-G` of its own, which scripts may hold.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1212, 2026-12-24 (not the user's words; to undo: "stop wherever -G stands without -f").
+
 ### A fetch of a synced path with a `..` behind a link can bring the file beside the link
 - Kind: known limitation
 - What the operator sees: `mssh -G -fs /data/current/../x web1`, where `current` is a link to `releases/7` on web1, fetches `/data/x`, not the
