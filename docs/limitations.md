@@ -1064,11 +1064,20 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### In an env file, a `+=` that mssh cannot read is left out without a word
 - Kind: deferred
-- What the operator sees: with `web=web1` and then `web+="${web:+,}web2"`, `web+=(web2)` or `web+=",$(cat more)"`, `mssh web` runs on web1 alone, with exit code
+- What the operator sees: with `web=web1` and then `web+="${web:+,}web2"`, `web+=(web2)`, `web+=,"web2"` or `web+=",$(cat more)"`, `mssh web` runs on web1 alone, with exit code
   0. In 6.86 and before too.
-- The way out: write `web+=,web2` (behind an empty `web=` too: a comma too many does no harm), or `web="$web,web2"`.
+- The way out: below a `web=` (an empty one will do: a comma too many does no harm), write `web+=,web2` or `web="$web,web2"`.
 - Why: mssh fills in `$name` and `${name}`, and reads nothing else that starts with a `$`. A word on it belongs where the name is used, also inside another one: a
   `~/.bashrc` holds many such lines that no host stands in.
+- Revisit when: 6.88.
+- Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
+
+### In an env file, quotes around a part of a value are taken for a part of a host's name
+- Kind: deferred
+- What the operator sees: with `web=web1` and then `web="$web",web2`, `mssh web` runs on web2 alone, reports `web1'` as a host that no one knows, and ends with exit
+  code 1. In 6.86 and before too, there with `web'`.
+- The way out: put the quotes around the whole value, `web="$web,web2"`.
+- Why: mssh takes quotes off the two ends of a value only.
 - Revisit when: 6.88.
 - Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
 
