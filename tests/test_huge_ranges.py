@@ -33,7 +33,8 @@ for name in sys.argv[3:]:
 	try:
 		given[name] = [m.expand_hostnames([name]), m.expand_hostnames_local(name), m.compact_hostnames([name]), m.compact_hostnames_local([name]),
 			m.formHostStr(name), m.getStrCommand(name, ['true']).endswith(" '' true"), m.host_validity(name), m._names_a_host(name),
-			[host.name for host in m.run_command_on_hosts(name + ',127.0.0.1', ['true'], no_start=True)]]
+			[host.name for host in m.run_command_on_hosts(name + ',127.0.0.1', ['true'], no_start=True)],
+			sorted(host.name for host in m.run_command_on_hosts('10.1.2.3,127.0.0.1', ['true'], skip_hosts=name, no_start=True))]
 	except MemoryError:
 		given[name] = 'out of memory'
 	sys.stdout.write(json.dumps({name: given[name]}) + '\n')
@@ -43,22 +44,27 @@ for name in sys.argv[3:]:
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="macOS keeps no process to RLIMIT_AS, and 6.80 would take all memory")
 def test_no_public_function_writes_a_huge_name_out(tmp_path):
-	names = ["x.x.x.x", "10.x.x.x", "*.*.*.*", "1-254.x.x.x", "node[1-999999999]", "a[1-99999]b[1-99999]", "n[[]1-999999999]", "u[1-99999]@10.0.x.x"]
+	# (each name, and which of 10.1.2.3 and 127.0.0.1 a run that skips it goes to: addresses are compared with a range, names are written out)
+	both = ["10.1.2.3", "127.0.0.1"]
+	names = {"x.x.x.x": [], "10.x.x.x": both[1:], "*.*.*.*": [], "1-126.x.x.x": both[1:], "10.0.0.0/8": both[1:], "0.0.0.0/0": [], "u[1-99999]@10.0.x.x": both,
+		"node[1-999999999]": both, "a[1-99999]b[1-99999]": both, "n[[]1-999999999]": both,
+		# each range of a list alone fits: written out one by one, to say whether it counts down, they took gigabytes
+		"n[" + ",".join("1-{}".format(1000000 - number) for number in range(20)) + "]": both}
 	env_file = tmp_path / "hosts.env"
 	env_file.write_text("placeholder=x.x.x.x\n")
 
-	run = subprocess.run([sys.executable, "-c", _EVERY_FUNCTION, ROOT, str(env_file)] + names + ["placeholder"], stdout=subprocess.PIPE,
+	run = subprocess.run([sys.executable, "-c", _EVERY_FUNCTION, ROOT, str(env_file)] + list(names) + ["placeholder"], stdout=subprocess.PIPE,
 		stderr=subprocess.PIPE, universal_newlines=True, timeout=WAIT)
 
 	assert run.returncode == 0, run.stderr[-2000:]
 	given = {}
 	for line in run.stdout.splitlines():
 		given.update(json.loads(line))
-	for name in names:
-		assert given.pop(name) == [{}, [[name], [name]], [], [name], "", True, "invalid", True, ["127.0.0.1"]], name
+	for name, ran in names.items():
+		assert given.pop(name) == [{}, [[name], [name]], [], [name], "", True, "invalid", True, ["127.0.0.1"], ran], name
 		assert TOO_MANY.format(name) in run.stderr
 	# the alias itself is a name mssh knows, its member is not
-	assert given == {"placeholder": [{}, [["x.x.x.x"], ["x.x.x.x"]], [], ["placeholder"], "", True, "valid", True, ["127.0.0.1"]]}
+	assert given == {"placeholder": [{}, [["x.x.x.x"], ["x.x.x.x"]], [], ["placeholder"], "", True, "valid", True, ["127.0.0.1"], []]}
 
 
 @pytest.fixture

@@ -45,6 +45,8 @@ S = 'hunter2'
 HINTS = {"The word starting with it holds more words: mssh's options and their values go one per word, not quoted together.": 'more',
 	"mssh reads words starting with '-' as its own options, also after the hosts. To pass options to the remote command, quote the "
 	"whole command: mssh web1 'ls -la'": ''}
+# mssh's error for a host to skip that nothing knows
+NOT_SKIPPED = "Error: -X, --skip_hosts: hosts NOT skipped for {0!r}: {0!r} is not a valid hostname or IP address!"
 # 6.71's errors for a word with whitespace in front of a "-" and for a hosts word holding a part that starts with "-": no typed text
 REFUSED = {'whitespace': "a word with whitespace in front of a '-': mssh's options and their values go one per word, with no whitespace in front",
 	'hosts': "the hosts word holds a part starting with '-': mssh's options and their values go one per word, not in the hosts word"}
@@ -217,8 +219,8 @@ ROWS = [
 	# -X's value names two hosts to skip, in one word or as the next word: neither resolves (.invalid never does, and the stand-in
 	# ssh -G names no host), so mssh reports each as not a valid hostname and exits with the number of hosts that failed
 	(['-X web3.invalid web4.invalid', H, 'uptime'], runs('---', ran(H), code=2, errors=[
-		"Error: 'web3.invalid' is not a valid hostname or IP address!", "Error: 'web4.invalid' is not a valid hostname or IP address!"])),
-	(['-X web3.invalid', H, 'uptime'], runs('---', ran(H), code=1, errors=["Error: 'web3.invalid' is not a valid hostname or IP address!"])),
+		NOT_SKIPPED.format('web3.invalid'), NOT_SKIPPED.format('web4.invalid')])),
+	(['-X web3.invalid', H, 'uptime'], runs('---', ran(H), code=1, errors=[NOT_SKIPPED.format('web3.invalid')])),
 	(['-k=/my keys/id', H, 'uptime'], runs('---', ran(H, extra=['-i', '/my keys/id']))),
 	# (6.69 and 6.70 looked for the key ' /my keys/id', with its leading space)
 	(['-k /my keys/id', H, 'uptime'], runs('---', ran(H, extra=['-i', '/my keys/id']))),
@@ -323,9 +325,10 @@ ROWS = [
 	([H, 'cat', ' -'], runs('---', ran(H, ('cat  -',)))),
 	([H, '--', 'cat', ' -'], runs('---', ran(H, ('cat  -',)))),
 	([H, 'cat', ' - '], runs('---', ran(H, ('cat  - ',)))),
-	# ... and -X's value, which names hosts to skip, stops mssh where a part of it is no host, once the line is echoed and recorded
-	# (docs/limitations.md, "A password written into another option's value ..."). 6.81 ran on, looked hunter2 up and named it in an error
-	(['-X', 'web3.invalid -p hunter2', H, 'uptime'], runs('-YY', code=1)),
+	# ... but not -X's value, which names hosts to skip (docs/limitations.md, "A password written into another option's value ..."): from 6.82 what stands
+	# behind an option in it is not looked up or named (6.81 did both)
+	(['-X', 'web3.invalid -p hunter2', H, 'uptime'], runs('-YY', ran(H), code=2, errors=["Error: -X, --skip_hosts: hosts NOT skipped for '-p': '-p' is an option, not a host. "
+		"What stands behind it may be a password: it is neither looked up nor named here, and skips at most a host of that very name", NOT_SKIPPED.format('web3.invalid')])),
 	# a word with whitespace in front of a "-", one part, in an option's value place stops (6.69 and 6.70 took ' -x' and ' -Secr3t'
 	# as the value; 6.70 stopped at those that read as a password option); it is counted, not compared: ' -pv' is -u's value here
 	# and a command word too
