@@ -1423,7 +1423,7 @@ In front of a host only a domain with a dot counts ( `-u` takes `alice@corp` too
 
 - Fixed: a network behind such a user, `alice@corp.example@10.0.0.0/24`, is one network, among the hosts to skip too. Up to 6.85 it was cut at its `/`.
 - Fixed: a variable in an env file is read by its whole name and filled in once. Up to 6.85 `all="$rack2,$rack"`, with `rack=web1` and `rack2=db7`, was `web12,web1`, as the `$rack` in `$rack2` was filled in too: the command went to another machine, or to none. Some of more than 16 variables in one value could stay unfilled, and a few that name each other took all the memory. Variables that your shell exports were right.
-- Fixed: a comment behind a setting in an env file is no setting. Up to 6.85 `db=db7 # was db=db3` made `db` the host db3: the command, and a password, went there.
+- Fixed: a comment behind a setting in an env file is no setting. Up to 6.85 `db=db7 # was db=db3` made `db` the host db3: the command, and a password, went there. With an apostrophe in it, its words were hosts: `db=db7 # not db3, it's down` ran on db3 too.
 - Fixed: with `--ipmi`, a definition's `hostname_keyword` is looked for in the host's name alone. Up to 6.85 `-u gpuadmin` made a definition for `gpu` apply to every host.
 - Changed: a `-fs` with no path at all, as `mssh -ci -fs $FROM -- web1` has where `$FROM` is empty, stops mssh with exit code 66 before anything runs. Up to 6.85 this line copied the key and no file, with exit code 0. ( Where a config file turns `DEFAULT_FILE_SYNC` on, it still does. )
 - Changed: an empty path for `-efs` or `--host_file` ( a script's variable with nothing in it ) still counts as not given, and a warning now says so, as for `-ef`. `--store_config_file` no longer writes it into the config file.
