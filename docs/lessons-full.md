@@ -467,3 +467,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: with no command on the line mssh went on to log in to every host of `DEFAULT_HOSTS`, where the line was to write a file.
 - Original design was wrong because: whether the option was given was read from whether its value was true, as with `-fs` (2026-12-24, an empty path is a path that is not there).
 - Lesson: for an option whose value may be left out, "given with nothing" is a third answer. Do not take it for "left out" where that writes to a place that later runs read: the script named a place, and it is not known which.
+
+## 2026-12-24 multiSSH3: an empty name for --env_file is a file that is not there
+- Changed: `-ef ''` ( `-ef "$ENV_FILE"` with nothing in it ) reads no env file, as with the name of one that is not there. Before, mssh read the default env files.
+- Why we had to change: `-ef` says that no other file decides what an alias stands for. Where the default files hold the alias too, the command ran on their hosts, with exit code 0.
+- Original design was wrong because: the option's default was an empty text, so "not given" and "given with nothing" were one value.
+- Lesson: the default of an option that takes a text is None, never an empty text, which is something a script can give.

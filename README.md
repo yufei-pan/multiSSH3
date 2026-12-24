@@ -802,7 +802,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-ef, --env_file ENV_FILE` | None
 - Replace the env file look up chain with this env_file. ( Still work with `--no_env` )
-- Only this file will be used for env file hostname resolution.
+- Only this file will be used for env file hostname resolution. An empty name ( a script's `"$ENV_FILE"` with nothing in it ) is a file that is not there: no env file is read.
 - Useful when you want to use a specific env file for hostname resolution.
 
 ### `-efs, --env_files ENV_FILES` | _`DEFAULT_ENV_FILES`_
@@ -1422,6 +1422,7 @@ If a script runs one on one ( `-11` ) on an alias that gives hosts a user ( `GRP
 - Changed: the hosts of an alias come in ascending order whatever their users: `GRP='root@web1,admin@web2'` is web1, then web2. Up to 6.84 the user counted first ( web2, then web1 ), so the order could depend on who ran the script. A script that gives its commands or files in that order has to turn them round.
 - Fixed: the `>` line that mssh prints of a run one on one keeps the order of the hosts. Up to 6.84 it wrote `web2,web1` as `web[1-2]`, and that line, copied from a log and run again, gave each of the two the command or the file of the other.
 - Changed: `mssh --store_config_file "$CONF" -u root` with `$CONF` empty stops with exit code 2. Up to 6.84 it stored nothing and, with no command on the line, logged in to every host of `DEFAULT_HOSTS`.
+- Changed: `mssh -ef "$ENV_FILE" ...` with `$ENV_FILE` empty reads no env file, so an alias that only the default env files hold is no host. Up to 6.84 it read the default ones, where the alias can stand for other hosts than in the file that was meant. A script that wants the default files leaves `-ef` out.
 - New: a library call's `hosts` takes any iterable of host strings: a generator too, and an item can hold several hosts with blanks between them ( `['web1 web2']` ).
 
 ## Upgrading to 6.84 from 6.83

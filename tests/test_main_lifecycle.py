@@ -559,6 +559,27 @@ def test_history_records_the_cli_options_not_the_default_env_files(monkeypatch, 
 	assert "-r=2" in line
 
 
+@pytest.mark.parametrize("given, host", [([], "127.0.0.1"), (["-ef", "{own}"], "127.0.0.2"), (["-ef", ""], None), (["--env_file="], None)],
+	ids=["none", "file", "empty", "empty behind ="])
+def test_an_empty_env_file_is_one_that_is_not_there(monkeypatch, tmp_path, capsys, given, host):
+	# up to 6.84 mssh read the default files then, and ran on the hosts that the alias has there
+	(tmp_path / "default.env").write_text("MSSH_TEST_RACK=127.0.0.1\n")
+	(tmp_path / "own.env").write_text("MSSH_TEST_RACK=127.0.0.2\n")
+	(tmp_path / "default.env").chmod(0o600)
+	monkeypatch.setattr(multiSSH3, "DEFAULT_ENV_FILES", [str(tmp_path / "default.env")])
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda hostname: None)
+	ran = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: ran.extend(host.name for host in hosts))
+	history = tmp_path / "history"
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main([word.replace("{own}", str(tmp_path / "own.env")) for word in given] + ["-hf", str(history), "MSSH_TEST_RACK", "true"])
+
+	assert (ran, exc_info.value.code) == ([host] if host else [], 0 if host else 1)
+	# the line recorded reads no file either
+	assert (" -ef='' " in history.read_text() + capsys.readouterr().err) == (host is None)
+
+
 def test_main_repeat_counts_hosts_failing_in_different_runs(fake_host, monkeypatch, capsys):
 	failing = iter(["hostA", "hostB"])
 
