@@ -2277,6 +2277,11 @@ def _alias_words(name, source):
 	'''The host words an alias holds: source 'env' (an environment variable) or 'env_file'.'''
 	return _split_host_str((_consult_env(name) if source == 'env' else readEnvFromFile().get(name)) or '')
 
+def _user_and_host(word):
+	'''(user, or an empty text, and host) of a host word: the user ends at its first @, the host starts behind the last (alice@corp@web1 is alice on web1).'''
+	user, _, host = word.rpartition('@')
+	return user.strip(' @').partition('@')[0].strip(), host.strip()
+
 def _host_names_in(words, user=None):
 	'''
 	(user, name, source) for each host name in host words (see _split_host_str), ranges expanded, aliases not.
@@ -2288,11 +2293,8 @@ def _host_names_in(words, user=None):
 		if _too_many_hosts(token):
 			yield user, token, None
 			continue
-		token_user = user
-		if '@' in token:
-			token_user, token = token.split('@', 1)
-			token_user = token_user.strip() or user
-		token = token.strip()
+		token_user, token = _user_and_host(token)
+		token_user = token_user or user
 		if not token:
 			continue
 		if _IPV4_RANGE_RE.match(token):
@@ -2591,11 +2593,6 @@ def _run_in_threads(function, items, max_workers=32):
 		while thread.is_alive():
 			thread.join(0.1)
 
-def _host_sort_key(name):
-	'''Sort key for hosts in ascending order: by the host, then by the user@ in front of it, numbers as numbers.'''
-	user, _, host = name.rpartition('@')
-	return _natural_sort_key(host), _natural_sort_key(user)
-
 @cache_decorator
 def __expand_hostnames(hosts, username='') -> dict:
 	'''expand_hostnames, for hosts and a username that can be cached.'''
@@ -2603,25 +2600,20 @@ def __expand_hostnames(hosts, username='') -> dict:
 	if isinstance(hosts, str):
 		hosts = [hosts]
 	names_to_resolve = []
-	for host in hosts:
-		host = host.strip()
-		if '@' in host:
-			host = host.split('@',1)[1].strip()
+	for given in hosts:
+		host = _user_and_host(given)[1]
 		if host and not _IPV4_RANGE_RE.match(host):
 			names_to_resolve.extend(__expand_hostname(host, validate=False))
 	_prefetch_ips(names_to_resolve)
-	for host in hosts:
-		host = given = host.strip()
-		if not host:
+	for given in map(str.strip, hosts):
+		if not given:
 			continue
-		# we seperate the username from the hostname
-		typed = ''
-		if '@' in host:
-			typed, host = host.split('@',1)
-			typed = typed.strip()
-			host = host.strip()
+		typed, host = _user_and_host(given)
 		if '/' in host:
 			_warn_of_length(host)
+		# the users to log in as, each in turn (a dict: many can be asked for)
+		given_users = typed or username
+		users = dict.fromkeys(sorted(__expand_hostname(given_users,validate=False), key=_natural_sort_key) if given_users else [''])
 		# first we check if the hostname is an range of IP addresses
 		# If so, we expand the IP address range
 		if _IPV4_RANGE_RE.match(host) and not _too_many_hosts(host):
@@ -2630,25 +2622,32 @@ def __expand_hostnames(hosts, username='') -> dict:
 		else:
 			# validate the names expanded (and cached) for the prefetch instead of expanding again
 			names = set(itertools.chain.from_iterable(__validate_expand_hostname(name) for name in __expand_hostname(host, validate=False)))
-			ips = {name: getIP(name,local=False) for name in sorted(names, key=_host_sort_key)}
-		users = typed or username
-		if users and _range_count(users) * len(ips) > _HOSTS_PER_NAME_LIMIT:
-			_validate_host(given if typed else f'{users}@{given}', why=_TOO_MANY_HOSTS)
+			if typed:
+				# it replaces the user an alias member is written with, as the command line wins over ssh config's User
+				names = {name.rpartition('@')[2] for name in names}
+			def place(name):
+				# as the alias writes it (user@host), before -u is put in front: the same whoever runs the script. A user that -u gives too
+				# does not count, so hosts that all log in as one user are sorted by host
+				own, _, member = name.rpartition('@')
+				return _natural_sort_key(member if own in users else name)
+			ips = {name: getIP(name,local=False) for name in sorted(names, key=place)}
+		if given_users and _range_count(given_users) * len(ips) > _HOSTS_PER_NAME_LIMIT:
+			_validate_host(given if typed else f'{given_users}@{given}', why=_TOO_MANY_HOSTS)
 			continue
-		for user in sorted(__expand_hostname(users,validate=False), key=_natural_sort_key) if users else ['']:
+		for user in users:
 			for name, ip in ips.items():
+				# the user an alias member is written with goes before username (-u): it comes in its own turn, else in the first
 				own, _, host = name.rpartition('@')
-				# the user an alias member is written with goes before username (-u), but the user typed with the
-				# alias replaces it, as the command line wins over ssh config's User
-				login = own if own and not typed else user
-				expandedhosts.setdefault(f'{login}@{host}' if login else host, ip)
+				if own in ('', user) or own not in users:
+					expandedhosts.setdefault(f'{own or user}@{host}' if own or user else host, ip)
 	return expandedhosts
 
 def expand_hostnames(hosts, hosts_only=False, username=None):
 	'''
 	The hosts that host strings stand for, in the order in which a run one on one pairs them with its commands: the strings as
-	given, the hosts of each (a range, an alias) in its place in ascending order, whatever their users, for each user of a range
-	of users in turn; a host named twice comes where it is named first.
+	given, the hosts of each (a range, an alias) in its place in ascending order, a host that an alias writes with another user than
+	username sorted with it (admin@web2 before root@web1), for each user of a range of users in turn; a host named twice comes where
+	it is named first.
 
 	Args:
 		hosts (list): Host strings, one name, range or alias each (a set has no order)
@@ -2660,8 +2659,8 @@ def expand_hostnames(hosts, hosts_only=False, username=None):
 	'''
 	if isinstance(hosts, str):
 		hosts = [hosts]
-	# (a username ends at an @, as one typed in front of a host does)
-	return __expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), (username or '').partition('@')[0].strip())
+	# (the username is read as one typed in front of a host is)
+	return __expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), _user_and_host(f'{username or ""}@')[0])
 
 def _shown(part):
 	'''A part of a skip list as it may be shown and looked up: an option to its first letter, else all to a "=": a password may follow.'''
@@ -7242,8 +7241,8 @@ def _split_host_str(text):
 	return _HOST_WORD_RE.findall(text)
 
 def _natural_sort_key(text):
-	'''Sort key that compares the numbers inside a string numerically (node2 before node10).'''
-	return tuple((0, int(part), '') if part.isdecimal() else (1, 0, part) for part in re.split(r'(\d+)', text) if part)
+	'''Sort key that compares the numbers inside a string numerically (node2 before node10), then as text (node01 before node1: a set has no order).'''
+	return tuple((0, int(part), '') if part.isdecimal() else (1, 0, part) for part in re.split(r'(\d+)', text) if part) + ((-1, 0, text),)
 
 def _host_tokens_in_order(hosts):
 	'''
@@ -7657,9 +7656,10 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	_refresh_expansion_caches()
 	# processRunOnHosts switches sharing on for each command: not here, as no_start runs none
 	_reset_shared_lines(sharing=False)
-	# read once, before the history writes them: a generator is empty then
-	if hosts is not None and not isinstance(hosts, (str, set, frozenset)):
-		hosts = list(hosts)
+	# read once, before the history writes them: a generator is empty then. (str.strip: an item that is no text is an error, as up to 6.84. The Host of
+	# an earlier run, written out as text, would make a host of every word of its output, and of its return code 0 this machine)
+	if hosts is not None and not isinstance(hosts, str):
+		hosts = list(map(str.strip, sorted(hosts) if isinstance(hosts, (set, frozenset)) else hosts))
 	if not isinstance(skip_hosts, str):
 		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or ()))
 	file, files = _paths_given(file) + _paths_given(files), None
@@ -7916,9 +7916,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			hosts = [new_host(host, command) for host in targetHostDic]
 			if not __global_suppress_printout and len(commands) > 1:
 				eprint('-'*80)
-				# (as typed, but for an escape sequence, which the name of a file to sync can hold)
-				shown = _shell_quote(command) if re.search(r'[\0-\x08\x0b-\x1f\x7f]', command) else command
-				eprint(f"Running command: {shown} {on_hosts()}")
+				# (a command as typed. The path of a sync is quoted: the name of a file can hold an escape sequence)
+				eprint(f"Running command: {_shell_quote(command) if file_sync else command} {on_hosts()}")
 				eprint('-'*80)
 			if not no_start: 
 				run(hosts)
@@ -8172,10 +8171,13 @@ def _number(value):
 	except (TypeError, ValueError):
 		raise argparse.ArgumentTypeError("must be a number")
 
-def _path_to_write(value):
-	'''argparse type of --store_config_file. An empty path is no "no path given", which writes the config every later run reads.'''
+# an empty path (a script's "$CONF" with nothing in it) is not taken for "none given": the default files, read or written in its place, are not the one meant
+_EMPTY_PATH_ERROR = 'the path is empty: a variable with nothing in it?'
+
+def _nonempty_path(value):
+	'''argparse type of --store_config_file and --env_file. (--config_file is read before the parser: process_args)'''
 	if not value:
-		raise argparse.ArgumentTypeError("the path is empty: a variable with nothing in it?")
+		raise argparse.ArgumentTypeError(_EMPTY_PATH_ERROR)
 	return value
 
 
@@ -8487,7 +8489,7 @@ def get_parser():
 	parser.add_argument('-Q',"-no","--no_output","--quiet", action='store_true', help=_plain_help(f"Do not print the output. (default: {DEFAULT_NO_OUTPUT})"), default=DEFAULT_NO_OUTPUT)
 	parser.add_argument('-Z','-rz','--return_zero', action='store_true', help=_plain_help(f"Return 0 even if there are errors. (default: {DEFAULT_RETURN_ZERO})"), default=DEFAULT_RETURN_ZERO)
 	parser.add_argument('-C','--no_env', action='store_true', help=_plain_help(f'Do not load the command line environment variables. (default: {DEFAULT_NO_ENV})'), default=DEFAULT_NO_ENV)
-	parser.add_argument('-ef',"--env_file", type=str, help="Replace the env file look up chain with this env_file. ( Still work with --no_env ) (default: None)", default=None)
+	parser.add_argument('-ef',"--env_file", type=_nonempty_path, help="Replace the env file look up chain with this env_file. ( Still work with --no_env ) (default: None)", default=None)
 	parser.add_argument('-efs',"--env_files", action='append', help="The files to load the mssh file based environment variables from. Can specify multiple. Load first to last. ( Still work with --no_env ) (default: [])", default=[])
 	parser.add_argument("-m","--max_connections", type=_whole_number, help="Max number of connections to use (default: 4 * cpu_count)", default=DEFAULT_MAX_CONNECTIONS)
 	parser.add_argument("-j","--json", action='store_true', help=_plain_help(f"Output in json format. (default: {DEFAULT_JSON_MODE})"), default=DEFAULT_JSON_MODE)
@@ -8500,7 +8502,7 @@ def get_parser():
 	parser.add_argument('-X',"-sh","--skip_hosts", type=str, action=_AddHosts, help=_plain_help(f"Skip the hosts in the list. Given again, it adds to the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
 	parser.add_argument('--generate_config_file', action='store_true', help='Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout')
 	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, Warning: will over write CLI options. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
-	parser.add_argument('--store_config_file',type = _path_to_write,nargs='?',help=_plain_help(f'Refresh / store the specified config file with new params and command line args into the config file. Defaults to the first config file found in search path: {__working_config_file}'),const=...)
+	parser.add_argument('--store_config_file',type = _nonempty_path,nargs='?',help=_plain_help(f'Refresh / store the specified config file with new params and command line args into the config file. Defaults to the first config file found in search path: {__working_config_file}'),const=...)
 	parser.add_argument('--debug', action='store_true', help='Print debug information')
 	parser.add_argument('-ci','--copy_id', action='store_true', help='Copy the ssh id to the hosts')
 	parser.add_argument('-I','-nh','--no_history', action='store_true', help=_plain_help(f'Do not record the command to history. Default: {DEFAULT_NO_HISTORY}'), default=DEFAULT_NO_HISTORY)
@@ -8865,6 +8867,8 @@ def process_args(args = None):
 	# the options' names, before --config_file's settings become the parser's defaults
 	actions = get_parser()._option_string_actions
 	given_config_file, args = _config_file_given(_with_passed_on_values(sys.argv[1:] if args is None else args, actions), actions)
+	if given_config_file == '':
+		get_parser().error('argument --config_file: ' + _EMPTY_PATH_ERROR)
 	try:
 		if given_config_file:
 			# expanded here: the shell leaves a ~ after --config_file= as it is
@@ -9210,8 +9214,7 @@ def set_global_with_args(args):
 	global DEFAULT_HOST_FILE
 	_emo = False
 	_stopping = False
-	if args.env_file is not None:
-		# (an empty one is a file that is not there: the default files may name other hosts)
+	if args.env_file:
 		_env_files = [args.env_file]
 	else:
 		_env_files = DEFAULT_ENV_FILES + args.env_files if args.env_files else DEFAULT_ENV_FILES

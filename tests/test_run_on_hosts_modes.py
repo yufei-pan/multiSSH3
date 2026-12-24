@@ -266,19 +266,30 @@ def _echoed_hosts(hosts, commands, **kwargs):
 # (addresses, which need no DNS: .1 is 10.0.0.1)
 @pytest.mark.parametrize("group, hosts, user, pairs", [
 	# up to 6.84 a host to which an alias gives another user than -u went to the end of the list, and .3 got another host's command
-	("admin@.1,.2", "GROUP,.3", "root", "admin@.1 root@.2 root@.3"),
+	("admin@.1,.2", "GROUP,.3", "root", "root@.2 admin@.1 root@.3"),
 	("admin@.1,admin@.2", "GROUP,.3", "root", "admin@.1 admin@.2 root@.3"),
 	("admin@.2,.1", ["GROUP", ".3"], "root", "root@.1 admin@.2 root@.3"),
-	# the hosts of an alias in ascending order, whatever their users: who runs the script (DEFAULT_USERNAME) does not change which host is the first
-	("root@.1,.2", "GROUP", "alice", "root@.1 alice@.2"),
-	("root@.1,.2", "GROUP", "zoe", "root@.1 zoe@.2"),
-	("root@.1,admin@.2,.10,.9", "GROUP", None, "root@.1 admin@.2 .9 .10"),
+	# where -u holds an @, every host of an alias did. The user is what stands in front of it
+	("root@.1,.2", "GROUP,.3", "alice@corp", "alice@.2 root@.1 alice@.3"),
+	# the hosts of an alias are sorted as it writes them (user@host), whoever runs the script (DEFAULT_USERNAME)
+	("root@.1,admin@.2,.10,.9", "GROUP", None, ".9 .10 admin@.2 root@.1"),
+	("root@.1,.2", "GROUP", "alice", "alice@.2 root@.1"),
+	("root@.1,.2", "GROUP", "zoe", "zoe@.2 root@.1"),
 	("b@.1,a@.1", "GROUP", None, "a@.1 b@.1"),
+	# but a user that -u gives too does not count: 6.84 paired these so, with no host at the end
+	("root@.1,.2", "GROUP,.3", "root", "root@.1 root@.2 root@.3"),
+	("u2@.1,.2", "GROUP,.3", "u[1-2]", "u1@.2 u2@.1 u2@.2 u1@.3 u2@.3"),
 	# a user typed with the alias takes the place of its hosts' own
 	("root@.1,.2", ".3,admin@GROUP", "zoe", "zoe@.3 admin@.1 admin@.2"),
+	# a user ends at its first @, in an alias too (an env file's root@$web, where web holds admin@web1, comes as root@admin@web1), and in front of
+	# an alias or a range
+	("alice@corp@.1,.2", "GROUP,.3", None, ".2 alice@.1 .3"),
+	("root@.1,.2", "alice@corp@GROUP,.3", None, "alice@.1 alice@.2 .3"),
+	("", "alice@corp@.1-2,.3", "root", "alice@.1 alice@.2 root@.3"),
 	# a range of users: the hosts of a word for each of them
 	("", ".3,.[1-2]", "u[1-2]", "u1@.3 u2@.3 u1@.1 u1@.2 u2@.1 u2@.2"),
-	("root@.1,.2", "u[9-10]@.3,GROUP", "u[1-2]", "u9@.3 u10@.3 root@.1 u1@.2 u2@.2"),
+	("", ".[1-2]", "u[1,3]", "u1@.1 u1@.2 u3@.1 u3@.2"),
+	("root@.1,.2", "u[9-10]@.3,GROUP", "u[1-2]", "u9@.3 u10@.3 u1@.2 root@.1 u2@.2"),
 	# each host once, where it comes first
 	(".1,.2", ".2,GROUP,.1,.2", None, ".2 .1"),
 ])
@@ -314,6 +325,7 @@ def test_oneonone_takes_the_hosts_of_an_alias_in_its_place_and_so_does_the_line_
 	# a name that does not resolve, with what may be a password in front of it, is left out as from every line
 	("10.0.0.2,root:hunter2@no-such-host.invalid,10.0.0.1", "root", "10.0.0.2,10.0.0.1"),
 	("root:hunter2@no-such-host.invalid", None, ""),
+	("10.0.0.2,alice@corp@no-such-host.invalid,10.0.0.1", None, "10.0.0.2,10.0.0.1"),
 	([], None, "EMPTY_HOSTS"),
 ])
 def test_the_line_of_a_run_one_on_one_names_the_hosts_in_their_order(monkeypatch, hosts, user, echoed):
@@ -334,6 +346,26 @@ def test_the_library_takes_any_iterable_of_host_strings(tmp_path, kind, no_histo
 
 	assert [h.name for h in ran] == ["10.0.0.2", "10.0.0.3", "10.0.0.1"]
 	assert no_history or history.read_text().split("\t")[3] == "'10.0.0.2 10.0.0.3,10.0.0.1'"
+
+
+@pytest.mark.parametrize("kind", [list, tuple, set, iter])
+def test_an_item_of_the_hosts_that_is_no_text_is_an_error(monkeypatch, kind):
+	# the hosts of an earlier run: written out as text, the words of their output would be hosts to run on, and a return code 0 this machine
+	looked_up = []
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", looked_up.append)
+	earlier = multiSSH3.Host("10.0.0.1", "echo 1", ip="10.0.0.1")
+	earlier.returncode = 0
+
+	with pytest.raises(TypeError):
+		multiSSH3.run_command_on_hosts(kind([earlier]), ["echo 1"], no_start=True, called=True, quiet=True)
+	assert looked_up == []
+
+
+def test_names_that_differ_in_leading_zeros_alone_have_one_order(monkeypatch, tmp_path):
+	# (names of equal numbers come out of a set, whose order is another one in another process)
+	hosts = _oneonone(monkeypatch, tmp_path, "mock-[1,01,001,0001,00001]", ["c1", "c2", "c3", "c4", "c5"])
+
+	assert [h.name for h in hosts] == ["mock-00001", "mock-0001", "mock-001", "mock-01", "mock-1"]
 
 
 def test_oneonone_skip_hosts_are_left_out_before_pairing(monkeypatch, tmp_path):
@@ -655,14 +687,16 @@ def test_sync_warns_of_a_link_to_a_directory(monkeypatch, tmp_path, capsys, link
 
 def test_an_escape_sequence_in_a_file_name_does_not_reach_the_terminal(monkeypatch, tmp_path, capsys):
 	title = "\x1b]0;x\x07"
-	for name in ("a" + title, "b"):
+	names = ("a" + title, "b", "c d;$(e)\nf")
+	for name in names:
 		(tmp_path / name).symlink_to("nothing" + title)
-	err = _copy_warnings(monkeypatch, tmp_path, capsys, [str(tmp_path / name) for name in ("a" + title, "b")], commands=None)
+	err = _copy_warnings(monkeypatch, tmp_path, capsys, [str(tmp_path / name) for name in names], commands=None)
 
 	assert "\x1b" not in err and "\x07" not in err
-	# the line can be copied: a shell reads the name back
+	# the path can be copied: a shell reads the name back
 	assert "Running command: $'{}/a\\x1b]0;x\\x07' on hosts: mock-a\n".format(tmp_path) in err
 	assert "Running command: {}/b on hosts: mock-a\n".format(tmp_path) in err
+	assert "Running command: $'{}/c d;$(e)\\nf' on hosts: mock-a\n".format(tmp_path) in err
 
 
 def test_a_command_is_shown_as_typed(monkeypatch, tmp_path, capsys):
