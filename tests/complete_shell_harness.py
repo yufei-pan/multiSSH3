@@ -430,8 +430,20 @@ class Session(object):
 				described.append('{} {} {}'.format(child, name, rest.split()[0]))
 			except (OSError, IndexError):
 				described.append(child + ' gone')
-		return 'state {}, {:.2f} s of CPU, children: {}'.format(fields[0], (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK'),
+		text = 'state {}, {:.2f} s of CPU, children: {}'.format(fields[0], (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK'),
 			', '.join(described) or 'none')
+		if fields[0] == 'Z':
+			# (left for close to reap)
+			ended = os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+			text += '; it ended with {} {}, last wrote {!r}'.format('status' if ended.si_code == os.CLD_EXITED else 'signal', ended.si_status, self.output[-200:])
+		return text
+
+	def foreground(self):
+		'''The process group the terminal belongs to, as its master says it: 0 once the shell has ended, None where the master does not say.'''
+		try:
+			return os.tcgetpgrp(self.fd)
+		except OSError:
+			return None
 
 	def cpu_seconds(self):
 		'''
@@ -474,6 +486,10 @@ class Session(object):
 		'''wait_idle, failing the test with the shell's state when it gave up: the next key would come too early.'''
 		if not self.wait_idle(timeout, window) and self._busy() is not None:
 			pytest.fail('the shell did not settle within {:g} s after {}: {}'.format(timeout, after, self.state()))
+		# an idle shell whose terminal belongs to another process group ends at the next key, with status 0: its read of it fails (EIO)
+		group = self.foreground()
+		if group not in (None, 0, self.pid):
+			pytest.fail('after {} the terminal belongs to process group {}, not to the shell, {}: {}'.format(after, group, self.pid, self.state()))
 
 	def send(self, data):
 		self._looked = len(self.output)
