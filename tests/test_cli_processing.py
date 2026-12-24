@@ -113,17 +113,25 @@ def test_words_after_double_dash_follow_the_intermixed_ones(line, commands, user
 
 
 def test_process_commands_joins_one_word_default(monkeypatch):
-	args = multiSSH3.get_parser().parse_args(["127.0.0.1", "echo", "hi"])
+	args = multiSSH3.process_args(["127.0.0.1", "echo", "hi"])
 	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *a, **k: "1")
 	args = multiSSH3.process_commands(args)
 	assert args.commands == ["echo hi"]
 
 
 def test_process_commands_keeps_multiple(monkeypatch):
-	args = multiSSH3.get_parser().parse_args(["127.0.0.1", "echo", "hi"])
+	args = multiSSH3.process_args(["127.0.0.1", "echo", "hi"])
 	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *a, **k: "m")
 	args = multiSSH3.process_commands(args)
 	assert args.commands == ["echo", "hi"]
+
+
+@pytest.mark.parametrize("line, file", [("-fs -- h a b", None), ("-G -fs -- h a b", None), ("-fs c h a b", ["c"]), ("-f c h a b", ["c"])])
+def test_the_paths_of_a_copy_are_no_words_of_one_command(monkeypatch, line, file):
+	# -fs -- h a b synced one path, "a b"
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *a, **k: pytest.fail("asked"))
+	args = multiSSH3.process_commands(multiSSH3.process_args(line.split()))
+	assert (args.file, args.commands) == (file, ["a", "b"])
 
 
 def test_set_global_with_args():
