@@ -2300,8 +2300,8 @@ def build_index(directory, now=None, mssh=None):
 	host_word, _ = _host_patterns()
 	def add(name, source, address=''):
 		# mssh splits a hosts word where a separator is: a name holding one (machine/.host in
-		# systemd's ssh config) is never one host
-		if not name or not safe_field(name) or not host_word.fullmatch(name):
+		# systemd's ssh config) is never one host, nor is a network, which groups would write as 10.0.[0-1].0/24: mssh reads no such text
+		if not name or not safe_field(name) or '/' in name or not host_word.fullmatch(name):
 			return
 		entry = hosts.setdefault(name, [0, ''])
 		entry[0] |= source
@@ -4995,7 +4995,7 @@ class Engine(object):
 			out.append(Candidate(lead + name, 'alias, {} hosts'.format(self.hosts.alias_size(number)), 'aliases', scores.get(name, 0.0) + 2 * PRIOR))
 		names = set(self.hosts.names_with_prefix(host_prefix, icase, fold))
 		# the history's names, which its lookup found starting with the host typed
-		names.update(name for name in scores if '[' not in name)
+		names.update(name for name in scores if '[' not in name and '/' not in name)
 		names -= aliases
 		# mssh's list is keyed by the name a host runs as: the user typed with it, else -u's (for -X's too: the label says how the run would find them)
 		unavailable = self.hosts.unavailable
@@ -5013,13 +5013,13 @@ class Engine(object):
 			return score
 		def single(name):
 			return Candidate(lead + name, 'unreachable recently' if unreachable(name) else '', 'hosts', host_score(name))
-		# ranges typed before, e.g. node[1-3]: their members are not listed beside them, unless typed
+		# ranges and networks typed before, e.g. node[1-3]: a range's members are not listed beside them, unless typed
 		# on their own before or named by the hosts argument (-X). range_union writes each member
 		# once (expanding hundreds of wide ranges one by one outlasted the shells' wait), up to
 		# HIDDEN_MEMBERS_LIMIT members.
 		ranges = []
 		for name, score in scores.items():
-			if '[' in name and name not in aliases:
+			if ('[' in name or '/' in name) and name not in aliases:
 				out.append(Candidate(lead + name, 'used before', 'groups', score))
 				ranges.append((-score, name))
 		in_ranges = range_union([name for _, name in sorted(ranges)], RANGE_MEMBERS_LIMIT, HIDDEN_MEMBERS_LIMIT)

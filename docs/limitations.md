@@ -1025,22 +1025,26 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: the command runs on a host that `-X, --skip_hosts` was to leave out:
   - A slip that could be a host's name or address (`wbe1`, `node1-3`, `10.0.0.1O`, `10.0.0.11` for `10.0.0.1`). mssh reports a name that does not
-    resolve and counts it, and the run goes on; it says nothing where the slip is another host (`[fd00::1]:22` is the address `fd00::1:22`), or
-    where your DNS answers for any name.
+    resolve and counts it, and the run goes on; it says nothing where the slip is another host (`[fd00::1]:22` is the address `fd00::1:22`),
+    where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
+  - A range that counts down (`node[10-1]`) names no host: mssh warns, and the run goes on, as a script's `node[1-$N]` with N of 0 is meant so.
+  - `10.0.1.*` names `10.0.1.1` to `10.0.1.254`, as among the hosts. In a run on a larger network (`10.0.0.0/23`) `10.0.1.0` and `10.0.1.255`
+    are hosts too: `10.0.1.0/24` skips all of them.
   - Another name of a host for which mssh finds no address (one behind a ProxyJump): it is compared by the name typed alone, so `-X db1` does
     not skip `db1.example.com`.
   - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address.
   - In a program that calls mssh from several threads, a skip list kept in an environment variable, while another thread's call has
-    `no_env=True`: mssh now and then takes the variable's name for a host that does not resolve (19 of 300 calls aimed at it). 6.81 the same.
+    `no_env=True`: mssh now and then takes the variable's name for a host that does not resolve (19 of 300 calls aimed at it). 6.81 does it too.
 
   The other way round, hosts that share an address (ports behind one gateway) are left out together.
-- The way out: look at the `Skipping hosts:` line, which names what is left out, and at the exit code. Give a host in `-X` as you give it among
-  the hosts.
+- The way out: look at the exit code, and at the `Skipping hosts:` line, which shows the names and addresses mssh compares the hosts with. Give a
+  host in `-X` as you give it among the hosts. In a program with threads, give `skip_hosts` the hosts, not a variable's name.
 - Why: only you know that `wbe1` was to be web1, and scripts keep names of hosts that are gone in their lists for years: stopping at each name
-  that does not resolve would stop them all. For the rest mssh would have to look up every name and address of every host.
+  that does not resolve would stop them all. To see another name or address of a host, mssh would have to look up every one of every host.
+  `no_env` is one setting for the whole process.
 - Revisit when: a command ran on a host to be skipped, in one of these ways or another.
 - Approved: open: QAS
-- Noted: 2026-12-23. What was deferred here in 6.81 (networks, a bare number, a range that counts down, a second `-X`, a user in front of a host
+- Noted: 2026-12-23. What was deferred here in 6.81 (networks, a bare number, the silence about a range that counts down, a second `-X`, a user in front of a host
   with no address, names in a form mssh does not read, calls from several threads but for the one above) is mended in 6.82.
 
 ## Autocomplete

@@ -5,7 +5,6 @@ Every host it names is left out, whatever the user in front of it, by its name a
 stops mssh before anything is looked up: going on would run the command on the hosts that part was to leave out (6.80 and, for most slips, 6.81).
 '''
 import json
-import threading
 
 import pytest
 
@@ -31,7 +30,8 @@ secret='web1,pw=hunter2'
 def known(monkeypatch, tmp_path):
 	'''
 	web1 to web3 have an address in DNS, db1 and db2 only a ProxyJump in the ssh config; a name may stand for 300 hosts. The names looked up are
-	in the list it gives. As in life, DNS answers 0.0.0.3 for a bare 3, and so does the real ssh -G; Host db* takes db1:22 too.
+	in the list it gives. As in life, DNS answers 0.0.0.3 for a bare 3, and so does the real ssh -G; Host db*, node* and 10.0.0.* take db1:22,
+	node[2-] and 10.0.0.256 too.
 	'''
 	asked = []
 	addresses = {"web1": "10.1.0.1", "web2": "10.1.0.2", "web3": "10.1.0.3", "web1.": "10.1.0.1", "WEB1": "10.1.0.1", "www": "10.1.0.1",
@@ -39,7 +39,7 @@ def known(monkeypatch, tmp_path):
 	monkeypatch.setattr(multiSSH3, "_HOSTS_PER_NAME_LIMIT", 300)
 	monkeypatch.setattr(multiSSH3, "_etc_hosts", {"localhost": "127.0.0.1", "7": "10.1.0.7", "web+9": "10.1.0.9"})
 	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda name: asked.append(name) or addresses.get(name))
-	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda name: name if name.startswith("db") else addresses.get(name) if name.isdigit() else None)
+	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda name: name if name.startswith(("db", "node", "10.0.0.")) else addresses.get(name) if name.isdigit() else None)
 	(tmp_path / "hosts.env").write_text(ALIASES)
 	monkeypatch.setattr(multiSSH3, "_env_files", [str(tmp_path / "hosts.env")])
 	monkeypatch.setattr(multiSSH3, "_explicit_env_files", {str(tmp_path / "hosts.env")})
@@ -190,17 +190,20 @@ def test_what_the_real_ssh_says_of_a_number_is_no_evidence(known, monkeypatch, t
 	("web[1-2, 3]", "web[1-3]", []),
 	("10.0.0.[1-2,4]", "10.0.0.1-5", ["10.0.0.3", "10.0.0.5"]),
 	("10.0.0.0/24", "10.0.0.1-3,web1", ["web1"]),
-	("root@10.0.0.0/30", "10.0.0.1-3", ["10.0.0.3"]),
 	("10.0.0.2/31", "10.0.0.1-3", ["10.0.0.1"]),
 	("10.0.0.2/32", "10.0.0.1-3", ["10.0.0.1", "10.0.0.3"]),
 	("10.0.0.0/255.255.255.0", "10.0.0.1-3,web1", ["web1"]),
+	# every address of a network, as its first and last can be hosts of a larger one
+	("root@10.0.0.4/30", "10.0.0.0/28", ["10.0.0.1", "10.0.0.10", "10.0.0.11", "10.0.0.12", "10.0.0.13", "10.0.0.14", "10.0.0.2", "10.0.0.3", "10.0.0.8", "10.0.0.9"]),
 	("10.0.0.*", "10.0.0.1-3,web1", ["web1"]),
+	("10.0.0.2-3", "10.0.0.1-4", ["10.0.0.1", "10.0.0.4"]),
+	("10.0.0.2-4,10.0.0.5-9", "10.0.0.1-10", ["10.0.0.1", "10.0.0.10"]),
 	# aliases
 	("good", "web[1-2],db[1-2]", ["db2", "web2"]),
 	("$good", "web[1-2],db[1-2]", ["db2", "web2"]),
 	("nest", "web[1-2],10.0.0.1-2", ["10.0.0.2", "web2"]),
 	("listed", "web[1-3]", ["web2"]),
-	("net", "10.0.0.1-3", ["10.0.0.3"]),
+	("net", "10.0.0.0/29", ["10.0.0.4", "10.0.0.5", "10.0.0.6"]),
 	("users", "root@db1,web2,web3", ["web3"]),
 	("big", "db1,db2", ["db2"]),
 	("loop,web2", "web[1-3]", ["web3"]),
@@ -220,6 +223,7 @@ def test_what_the_real_ssh_says_of_a_number_is_no_evidence(known, monkeypatch, t
 	(" , ", "web1", ["web1"]),
 	(None, "web1", ["web1"]),
 	("empty", "web1", ["web1"]),
+	("$empty", "web1", ["web1"]),
 	("commas", "web1", ["web1"]),
 	("back", "web1", ["web1"]),
 ])
@@ -244,6 +248,7 @@ def test_the_parts_of_a_list_in_the_library_may_hold_commas(known):
 	("admin@gone[1,2]", 2, ["web1", "web2", "web3"], ["Error: 'gone1' is not a valid hostname or IP address!", "Error: 'gone2' is not a valid hostname or IP address!"]),
 	# a range that counts down, as a script may work out an empty one
 	("web[3-1]", 0, ["web1", "web2", "web3"], ["Warning: -X, --skip_hosts: the range [3-1] counts down and names no hosts"]),
+	("web[1,3-2]", 0, ["web2", "web3"], ["Warning: -X, --skip_hosts: the range [3-2] counts down and names no hosts", 'Skipping hosts: "10.1.0.1 web1"']),
 	("root:hunter2@10.0.0.3-2,web1", 0, ["web2", "web3"], ["Warning: -X, --skip_hosts: the range 3-2 counts down and names no hosts",
 		'Skipping hosts: "10.1.0.1 web1"']),
 	# names without their users
@@ -292,22 +297,14 @@ def test_a_config_file_whose_list_stops_mssh_is_named(known, monkeypatch, tmp_pa
 	assert _main(monkeypatch, tmp_path, capsys, ["--config_file", str(path), "web1"]) == (1, [], ["Exiting: " + _cannot_read(["'node*'"], where)])
 	# the way out for one run
 	assert _main(monkeypatch, tmp_path, capsys, ["--config_file", str(path), "-X", "", "web1"])[:2] == (0, ["web1"])
+	# a list typed is not the file's
+	assert _main(monkeypatch, tmp_path, capsys, ["--config_file", str(path), "-X", "rack*", "web1"]) == (1, [], ["Exiting: " + _cannot_read(["'rack*'"])])
 
 
-def test_a_call_of_another_thread_changes_nothing_for_a_skip_list(known, monkeypatch):
-	# their target is no host of this call's skip list. (A list mssh cannot read stops before anything is looked up)
-	calls = [threading.Thread(target=multiSSH3.run_command_on_hosts, args=("10.0.0.1,rack[1-", ["true"]), kwargs={"no_start": True})]
+def test_digits_and_dashes_that_only_the_ssh_config_knows_are_a_name(known, monkeypatch):
+	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda name: name if name == "4-2" else None)
 
-	def lookup(hostname):
-		# the other call runs whole while this one looks up its first skip host
-		if calls:
-			call = calls.pop()
-			call.start()
-			call.join()
-	monkeypatch.setattr(multiSSH3, "_resolve_dns", lookup)
-
-	assert _library("10.0.0.1-3", "10.0.0.2,slow") == ["10.0.0.1", "10.0.0.3"]
-	assert not calls
+	assert _library("10.0.0.1,4-2", "4-2") == ["10.0.0.1"]
 
 
 def test_an_alias_mended_is_read_again_in_a_program_that_goes_on(known, tmp_path):

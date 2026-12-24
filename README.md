@@ -372,7 +372,7 @@ mssh ww[a-c],10.100.0.* 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /e
 
 `node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. `10.0.0.0/24` is the network's hosts, `10.0.0.1` to `10.0.0.254`. `10.0.0.5/24`, a host's address in its network, can mean either: mssh rejects it and says what to write.
 
-A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range, wildcard or network, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way. Among the hosts to skip, such a name stops mssh ( see [`-X, --skip_hosts`](#-x--sh---skip_hosts-skip_hosts--_default_skip_hosts_) ).
+A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range, wildcard or network, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way. Among the hosts to skip, such a name stops mssh ( see `-X, --skip_hosts` below ).
 
 A host you give that names no host at all, such as a range counting down ( `node[10-1]`, `10.0.0.20-10` ) or an empty alias, is an error like a name that does not resolve: mssh says why, counts it as a failed host and lists it in `failed_hosts`. When none of the hosts you gave names a host, mssh stops with `Exiting: no hosts to run on` without running anything. Empty groups inside an alias ( like `eu=''` in the example above ) are fine. If `-X, --skip_hosts` excludes every host, mssh warns.
 
@@ -862,8 +862,8 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-X, -sh, --skip_hosts SKIP_HOSTS` | _`DEFAULT_SKIP_HOSTS`_
 - A list of hosts to leave out, written as hosts are: names, ranges, networks, aliases. Given again, it adds to the list; on the command line it takes the place of `DEFAULT_SKIP_HOSTS` ( `-X ''` alone skips none ).
-- A host is left out by its name and by its address, whatever the user in front of it.
-- A part that is not written as a host ( `node[2-]`, `node*`, a lone `3`, `10.0.0.256`, `10.0.0.5/24`, a quote, a `#` ) stops mssh before anything runs, as going on would run on hosts meant to be skipped. A name that does not resolve is reported and the run goes on, so look at a name you mistyped ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
+- A host is left out by its name and by its address, whatever the user in front of it. A network leaves out every address in it, the first and the last too.
+- A part that is not written as a host ( `node[2-]`, `node*`, a lone `3`, `10.0.0.256`, `10.0.0.5/24`, a quote, a `#` ) stops mssh before anything runs, as going on would run on hosts meant to be skipped. A name that does not resolve is reported and the run goes on: a mistyped name skips nothing, so read the errors and the `Skipping hosts:` line ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
 - Useful when you want to skip some hosts temporarily without modifying the host list.
 
 ### `--generate_config_file` | False
@@ -1415,17 +1415,19 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.82 from 6.81
 
-A skip list can stop a script that ran before: each part of `-X, --skip_hosts` must be written as a host now, or nothing runs (the first point below).
+Two changes can stop a script that ran before: each part of `-X, --skip_hosts` must be written as a host now, or nothing runs (the first point below), and `10.0.0.5/24`, an address with the length of its network as `ip addr` prints it, is no host to run on any more: write `10.0.0.5`.
 
-- Changed: a part of `-X, --skip_hosts` (also from `DEFAULT_SKIP_HOSTS` in a config file, or inside an alias) that is not written as a host stops mssh before anything is looked up or run, with exit code 1 (0 with `-Z`; `MultiSSHError` in the library) and one line that names it: `Exiting: -X, --skip_hosts: mssh cannot read 'node[1:3]' ('node1:3'): write hosts as node[1-3,7],10.0.0.1-9,10.0.1.0/24`. 6.81 stopped at some of these alone and ran the command on the hosts the others were to skip: `node[1:3]`, `web1:22`, `10.0.0.1,3`, `10.0.0.1 - 10.0.0.3`, `root@` from an empty variable, or quotes that reach mssh, as in `OPTS="-X 'web1,web2'"; mssh $OPTS ...`. A name that does not resolve is still reported and the run goes on. These lists skipped the right hosts and stop now:
-  - `10.0.0.5/24` for the host `10.0.0.5`, and short addresses (`10.0.2`, `127.1`): write the address in full, with no `/24`.
+- Changed: a part of `-X, --skip_hosts` (also in `DEFAULT_SKIP_HOSTS` or an alias) that is not written as a host stops mssh before anything runs, with exit code 1 (0 with `-Z`; `MultiSSHError` in the library) and one line that names it: `Exiting: -X, --skip_hosts: mssh cannot read 'node[1:3]' ('node1:3'): write hosts as node[1-3,7],10.0.0.1-9,10.0.1.0/24`. 6.81 stopped only at a range it could not expand or an impossible address. With `node[1:3]`, `web1:22`, `10.0.0.1,3`, `10.0.0.1 - 10.0.0.3`, `root@` from an empty variable, or quotes that reach mssh (`OPTS="-X 'web1,web2'"; mssh $OPTS ...`), it ran the command on hosts that were to be skipped. A name that does not resolve is still reported and the run goes on. These lists skipped the right hosts and stop now:
+  - `10.0.0.5/24` for the host `10.0.0.5`, short addresses (`10.0.2`, `127.1`) and ones padded with zeros (`192.168.001.005`): write all four numbers, with no `/24` and no zeros in front.
   - a list with comments (`web1 # down`), whatever they say: take them out.
-  - a name with characters other than letters, digits, `_`, `-` and `.` (`a+b`), or of digits alone (`12`), that only DNS or your ssh config knows: use its address or full name, or give it a line in the hosts file (`/etc/hosts` or `--host_file`), whose names mssh takes as they are.
-- Changed: a second `-X` adds to the first. 6.81 took the last one alone, without a word: `mssh web[1-3] -X web1 -X web2 reboot` ran on web1. A script that gives a second one to replace the first skips the hosts of both now.
-- Changed: a host is left out whatever the user in front of it, on either side. `-X admin@db1` also skips `db1` and `root@db1`, and `-X db1` also `admin@db1`, where mssh finds no address for db1 (a host behind a ProxyJump); one with an address was always compared so. The `Skipping hosts:` line shows the names without their users.
+  - a name with a character other than letters, digits, `_`, `-` and `.` (`a+b`), one that ends in `-`, or one of digits alone (`12`), that only DNS or your ssh config knows: use its address, or give it a line in the hosts file (`/etc/hosts` or `--host_file`), whose names mssh takes as they are.
+  - a dead name of digits and dashes alone (`1-12`), as it could be a range: take it out.
+- Changed: `10.0.0.5/24` among the hosts ran on `10.0.0.5` and on a host `24`. It is an invalid host name now: mssh says what to write, counts it as a failed host, and the other hosts run.
+- Changed: a second `-X` adds to the first. 6.81 took the last one alone, without a word: `mssh web[1-3] -X web1 -X web2 reboot` rebooted web1. A script that gives a second one to replace the first skips the hosts of both now.
+- Changed: the user in front of a host to skip, or of a host to run on, no longer matters where mssh finds no address for the host (one behind a ProxyJump): `-X admin@db1` also skips `db1` and `root@db1`, and `-X db1` also `admin@db1`. With an address it never did. The `Skipping hosts:` line shows the names without their users.
 - Changed: a range in `-X` that counts down (`node[10-1]`) skips nobody, as before, and mssh says so in a warning.
-- New: `node[1,3]` and `node[1-3,7]`, as Slurm writes hosts, are one name each, and a network such as `10.0.0.0/24` ( or `10.0.0.0/255.255.255.0` ) is its hosts, wherever mssh takes hosts, in an alias too. 6.81 split them at the `,` and the `/`. So `10.0.0.5/24`, which ran on `10.0.0.5` and on a host `24`, is an invalid host name now: write `10.0.0.5`.
-- Fixed: an IPv6 address in `-X` skips its host however either of them is written (`FD00::1`, `fd00::1`).
+- New: `node[1,3]` and `node[1-3,7]`, as Slurm writes hosts, are one name each, and a network such as `10.0.0.0/24` ( or `10.0.0.0/255.255.255.0` ) is its hosts, wherever mssh takes hosts, in an alias too; in `-X` it is every address in it. 6.81 split them at the `,` and the `/`.
+- Fixed: an IPv6 address in `-X` skips its host however either of them is written (`FD00::1`, `fd00::1`). `#IP#` gives an IPv6 address in the short form too.
 
 ## Upgrading to 6.81 from 6.80
 

@@ -168,6 +168,7 @@ ROUND_TRIPS = [
 	(['-u', 'root', '-ea=-o Port=2222', '-ci', '-j', '-g', '-eo', '-uhe', '42', '-r', '2', '-a'], {}, '127.0.0.1', ['true']),
 	(['-C', '-efs', 'T/hosts.env', '-X', '127.0.0.7', '-pre', '10.0.', '-q'], {'DEFAULT_ENV_FILES': []}, 'replay_group', ['true']),
 	(['-ef', 'T/hosts.env'], {}, 'replay_group,127.0.0.1', ['true']),
+	([], {}, '127.0.0.[1, 3],127.1.0.0/30', ['true']),
 	# a command word starting with "-" follows a "--", else it is read as an mssh option (-x, -a)
 	(['-q'], {}, '127.0.0.1', ['--', '-x']),
 	(['-a'], {}, '127.0.0.1', ['--', '-x', 'ls -l']),

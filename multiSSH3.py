@@ -2212,6 +2212,13 @@ def __validate_expand_hostname(hostname):
 		return _expand_alias(hostname, source)
 	return _validate_host(hostname)
 
+def _network(name):
+	'''The IPv4 network that name is (10.0.0.0/24, 10.0.0.0/255.255.255.0), else None: also for a host's address in its network (10.0.0.5/24).'''
+	try:
+		return ipaddress.IPv4Network(name) if '/' in name else None
+	except ValueError:
+		return None
+
 def _host_or_network(name):
 	'''What to write in place of a host's address in its network (10.0.0.5/24), which can mean either; '' for any other name.'''
 	if '/' not in name:
@@ -2234,7 +2241,7 @@ def _validate_host(hostname, loop=None, too_many=False):
 	'''
 	too_many = too_many or _too_many_hosts(hostname)
 	either = _host_or_network(hostname)
-	# (neither is looked up: Host 10.* in the ssh config takes 10.0.0.5/24)
+	# (whatever they would answer: Host 10.* in the ssh config takes 10.0.0.5/24)
 	if not too_many and not either and (getIP(hostname,local=False) or _ssh_config_target(hostname)):
 		# DNS knows it, or ssh reaches it through the ssh config, e.g. a host behind a ProxyJump
 		return [hostname]
@@ -2265,13 +2272,14 @@ def _alias_value(name, source):
 	value = _consult_env(name) if source == 'env' else readEnvFromFile().get(name)
 	return value or ''
 
-def _host_names_in(text, user=None):
+def _host_names_in(text, user=None, to_skip=False):
 	'''
 	(user, name, source) for each host name in a hosts string, ranges expanded, aliases not.
 
 	The string is split as the hosts argument is (, space ; | / &). user is the name's user@
 	prefix, else the user given; source is _local_hostname_source(name): 'ip', 'env',
 	'env_file', or None when only DNS or the ssh config could confirm the name.
+	to_skip: a network is every address in it: its first and last can be hosts of a larger one (10.0.0.0/23 -X 10.0.1.0/24).
 	'''
 	for token in _split_host_str(text):
 		if _too_many_hosts(token):
@@ -2288,13 +2296,14 @@ def _host_names_in(text, user=None):
 			for address in __expandIPv4Address(frozenset([token])):
 				yield token_user, address, 'ip'
 			continue
+		network = _network(token) if to_skip else None
 		# sorted: which name closes an alias loop must not depend on the order of a set
-		for name in sorted(__expand_hostname(token, validate=False)):
+		for name in sorted(__expand_hostname(token, validate=False)) if network is None else map(str, network):
 			name = name.strip().strip('$')
 			if name:
 				yield token_user, name, _local_hostname_source(name)
 
-def _alias_members(alias, source, user=None):
+def _alias_members(alias, source, user=None, to_skip=False):
 	'''
 	The host names an alias stands for, with the aliases inside it expanded, without DNS.
 
@@ -2308,6 +2317,7 @@ def _alias_members(alias, source, user=None):
 		alias (str): The alias name
 		source (str): 'env' or 'env_file', as _local_hostname_source gives it
 		user (str, optional): The user@ the alias was given with
+		to_skip (bool, optional): For a list of hosts to skip (_host_names_in)
 
 	Returns:
 		list: (user, name, source, loop) per member. source is 'ip' (an IP address or hosts file
@@ -2318,7 +2328,7 @@ def _alias_members(alias, source, user=None):
 	walked = {(alias, user)}
 	path = [alias]
 	# a stack instead of recursion: a long chain of aliases cannot reach the recursion limit
-	walks = [_host_names_in(_alias_value(alias, source), user)]
+	walks = [_host_names_in(_alias_value(alias, source), user, to_skip)]
 	while walks:
 		item = next(walks[-1], None)
 		if item is None:
@@ -2333,7 +2343,7 @@ def _alias_members(alias, source, user=None):
 		elif (name, name_user) not in walked:
 			walked.add((name, name_user))
 			path.append(name)
-			walks.append(_host_names_in(_alias_value(name, name_source), name_user))
+			walks.append(_host_names_in(_alias_value(name, name_source), name_user, to_skip))
 	return members
 
 def _expand_alias(alias, source):
@@ -2423,11 +2433,7 @@ def _range_names(text, limit):
 	limit to write (n[1-1000][1-1000][1-1000][5-1], which names nobody): ranges of two names or more each take less. A
 	name longer than DNS allows (253 characters) counts as several. Nothing is looked up. See __expand_hostname for the rules.
 	'''
-	try:
-		network = ipaddress.IPv4Network(text) if '/' in text else None
-	except ValueError:
-		# also a host's address in its network (10.0.0.5/24)
-		network = None
+	network = _network(text)
 	if network is not None:
 		# (/31 and /32 have no address of their own to leave out, and hosts() gives none for them before Python 3.9)
 		return None if network.num_addresses > limit else set(map(str, network.hosts() if network.prefixlen < 31 else network))
@@ -2497,7 +2503,8 @@ def __expand_hostname(text, validate=True):# -> set:
 		  (0-9 then A-Z then a-z), so [9-A] yields 9,A and [Z-a] yields Z then a — not a
 		  contiguous Unicode range.
 		- A network (10.0.0.0/24) stands for the addresses of its hosts: all but its own and the broadcast
-		  address (/31 and /32: all). A host's address in its network (10.0.0.5/24) is an invalid name.
+		  address (/31 and /32: all; among the hosts to skip always all, _host_names_in). A host's address
+		  in its network (10.0.0.5/24) is an invalid name.
 		- A range with an end missing (node[1-], node[-3], rack[a-]) makes the name invalid, and so
 		  does one that stands for more than _HOSTS_PER_NAME_LIMIT names: it is kept whole and
 		  unexpanded, so mssh reports it.
@@ -2646,11 +2653,11 @@ def expand_hostnames(hosts, hosts_only=False):
 		hosts = frozenset(hosts)
 	return __expand_hostnames(hosts)
 
-def _members_in(text, user=None):
+def _members_in(text, to_skip=False):
 	'''(user, name, source) for each host name in a hosts string, its ranges and aliases expanded (_host_names_in, _alias_members).'''
-	for name_user, name, source in _host_names_in(text, user):
+	for name_user, name, source in _host_names_in(text, to_skip=to_skip):
 		if source in ('env', 'env_file'):
-			for member_user, member, member_source, _ in _alias_members(name, source, name_user):
+			for member_user, member, member_source, _ in _alias_members(name, source, name_user, to_skip):
 				# a typed user replaces a member's own, as in expand_hostnames
 				yield name_user or member_user, member, member_source
 		else:
@@ -2662,7 +2669,7 @@ _HOST_NAME_RE = re.compile(r'\w(?:[\w-]*\w)?(?:\.\w(?:[\w-]*\w)?)*\.?')
 def _is_host_name(name):
 	'''
 	Whether name, which is no IP address, hosts file name or alias (they are known as written), is written as a host's name is: _HOST_NAME_RE, with
-	a letter in it, one that is not an x where it holds a "." (3, 10.0.0.256, 10.0.0.x and 10.0.0.1-255 are slips in an address or a range). Nobody
+	a letter in it, one that is not an x where it holds a "." (3, 10.0.0.256, 10.0.0.X and 10.0.0.1-255 are slips in an address or a range). Nobody
 	is asked: DNS and ssh -G take 3 for 0.0.0.3, and Host web* in the ssh config takes web1:22. Digits and dashes alone (1-12) can be a name or a
 	slip: true here, and _read_skip_hosts asks about them.
 	'''
@@ -2686,7 +2693,7 @@ def _read_skip_hosts(skip_hosts):
 			unread.append("'@' (no host behind it)")
 			continue
 		wrong, names_one = None, False
-		for _, name, source in _members_in(host):
+		for _, name, source in _members_in(host, to_skip=True):
 			name, names_one = name.rpartition('@')[2], True
 			if source == 'ip':
 				left_out.update((name, getIP(name, local=True)))
@@ -2695,14 +2702,13 @@ def _read_skip_hosts(skip_hosts):
 			else:
 				wrong = name
 				break
-		if not names_one:
-			reason = _why_names_no_hosts(host)
-			if not reason:
-				wrong = host
-			elif not _local_hostname_source(host.strip('$')):
-				# a range that counts down, as a script may work out an empty one; named alone, not the word around it. (An empty alias is empty on
-				# purpose)
-				eprint('Warning: -X, --skip_hosts: {} and names no hosts'.format(reason))
+		reason = _why_names_no_hosts(host) if not names_one or ',' in host else None
+		if reason and not _local_hostname_source(host.strip('$')):
+			# a range that counts down, as a script may work out an empty one, also in a list (node[1,9-3]); named alone, not the word around it.
+			# (An empty alias is empty on purpose)
+			eprint('Warning: -X, --skip_hosts: {} and names no hosts'.format(reason))
+		elif not names_one and not reason:
+			wrong = host
 		if wrong is not None:
 			why = 'too many hosts' if _too_many_hosts(wrong) else _host_or_network(wrong)
 			unread.append(shown(host) + ('' if wrong in host else ' ({})'.format(shown(wrong))) + (' ({})'.format(why) if why else ''))
@@ -2711,7 +2717,9 @@ def _read_skip_hosts(skip_hosts):
 				break
 	if not unread:
 		# last, as nothing is looked up for a list that stops
-		unread = [repr(name) for name in sorted(unsure) if not name.strip('0123456789-') and not (getIP(name) or _ssh_config_target(name))]
+		numbers = [name for name in sorted(unsure) if not name.strip('0123456789-')]
+		_prefetch_ips(numbers)
+		unread = [repr(name) for name in numbers if not (getIP(name) or _ssh_config_target(name))]
 	return left_out, unsure, unread
 
 def expand_hostnames_local(hosts):

@@ -64,7 +64,7 @@ def test_the_engine_holds_mssh_s_own_text_for_a_host():
 
 
 def test_a_string_with_neither_form_is_split_as_in_6_81():
-	pieces = ["a", "1", "-", ".", "@", "[", "]", "1-3", "10.0.0.1", "x", "*", "$n", ",", " ", "/", ";", "|", "&", "\t", "\n", "\x1f", "\u00a0", ", "]
+	pieces = ["a", "1", "-", ".", "@", "[", "]", "1-3", "10.0.0.1", "x", "*", "$n", ",", " ", "/", ";", "|", "&", "\t", "\n", "\x1f", "\u00a0", ", ", "[1,3]", "[a, b]"]
 	rng = random.Random(682)
 	texts = itertools.chain(map("".join, itertools.product(pieces, repeat=3)), ("".join(rng.choice(pieces) for _ in range(rng.randint(4, 12))) for _ in range(20000)))
 	for text in texts:
