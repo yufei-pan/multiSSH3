@@ -1028,7 +1028,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   is another file of that name, or does not exist. In 6.80 too. `../x` typed in a folder reached through a link is right.
 - The way out: give the path without the `..`.
 - Why: a sync puts each file at the same absolute path on the remote host, and that path is made from the text.
-- Revisit when: 6.82.
+- Revisit when: 6.83.
 - Noted: 2026-12-23, found by 6.81's last review; a deferral, not asked.
 
 ### Some ways to write a skip list skip fewer hosts than you meant
@@ -1877,5 +1877,5 @@ Ctrl-R or during TAB's query losing the line's first letter).
   and `--key=PATH` in front of the hosts it does, and bash's own TAB, without the editor, lists them everywhere.
 - Why: the editor looks for the names from where the engine says the option's value starts, and the engine says that of an option word of its
   own only. 6.80 did the same.
-- Revisit when: 6.82.
+- Revisit when: 6.83.
 - Noted: 2026-12-23, found by 6.81's reviews; a deferral, not asked.
