@@ -2689,7 +2689,7 @@ def _read_skip_hosts(given):
 	unquoted = _without_quotes(given) if isinstance(given, str) else tuple(map(_without_quotes, given))
 	if unquoted != given:
 		eprint(f'Warning: {where}the list came with quotes in it, and is read without them')
-	for part in _host_tokens_in_order(unquoted, to_skip=True):
+	for part in _host_tokens_in_order(unquoted):
 		# ("@": a variable that is empty, behind a user)
 		host = part if _OPTION_RE.match(part) else part.rpartition('@')[2] or '@'
 		names_one = False
