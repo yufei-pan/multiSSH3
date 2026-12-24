@@ -717,29 +717,29 @@ def assign_roles(words, spec, current=None):
 			roles.append((ROLE_COMMAND, None))
 	return roles
 
-# what separates hosts in a hosts argument for mssh: this punctuation, which it replaces with spaces,
-# and then any whitespace str.split() splits on
+# what separates hosts in a hosts argument for mssh: this punctuation and any whitespace str.split() splits on
 _HOST_PUNCTUATION = ',;|/&'
+# one host of a hosts argument, mssh's own text (multiSSH3._HOST_WORD, which says more): a network and the list in a range's [] stay whole
+HOST_WORD = (r'(?:[^\s,;|/&@]*@)?\d+(?:\.\d+){3}/(?:\d\d?|255(?:\.\d+){3})(?![^\s,;|/&])'
+	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
 _HOST_PATTERNS = None
 
 def _host_patterns():
 	'''
-	(word, cut), compiled at the first use from _HOST_PUNCTUATION and \\s, which takes what str.split()
-	splits on (a test checks them against mssh over every code point): the pattern of a host word (a run
-	of characters that are no separator), and of a hosts text up to its last separator.
+	(word, cut), compiled at the first use: the pattern of a host word (HOST_WORD), and of a hosts text up to its
+	last separator, from _HOST_PUNCTUATION and \\s, which takes what str.split() splits on (a test checks them
+	against mssh over every code point).
 	'''
 	global _HOST_PATTERNS
 	if _HOST_PATTERNS is None:
 		import re
 		separators = re.escape(_HOST_PUNCTUATION) + '\\s'
-		_HOST_PATTERNS = re.compile('[^' + separators + ']+'), re.compile('.*[' + separators + ']', re.S)
+		_HOST_PATTERNS = re.compile(HOST_WORD), re.compile('.*[' + separators + ']', re.S)
 	return _HOST_PATTERNS
 
 def split_hosts(text):
-	'''Split a hosts argument into host words, as mssh does: its punctuation made spaces, then str.split().'''
-	for separator in _HOST_PUNCTUATION:
-		text = text.replace(separator, ' ')
-	return text.split()
+	'''Split a hosts argument into host words, as mssh does.'''
+	return _host_patterns()[0].findall(text)
 
 def _last_host_start(text):
 	'''
@@ -4238,7 +4238,7 @@ class Engine(object):
 		'''
 		(members, how many, the user each member is written with or '') for an alias or a range, the
 		members up to RANGE_MEMBERS_LIMIT; None for one host; () for a range that cannot be expanded or
-		counted here (letters, hex, _range_size): nothing is said about it. The members of an IPv4 range
+		counted here (letters, hex, _range_size) and for a network: nothing is said about it. The members of an IPv4 range
 		are addresses: they are only pinged, never unknown. Only alias members have users (an env file's
 		dbs=postgres@db1). A range makes each name once, as mssh checks it once (n[1-11][1-11] makes n111
 		twice); an alias lists a host once per user it is written with (a@node1,b@node1 are two runs of
@@ -4255,6 +4255,9 @@ class Engine(object):
 			# the member limit, as a range is
 			pairs = _unique(list(zip(members, self.hosts.alias_member_users(number))))[:RANGE_MEMBERS_LIMIT]
 			return [member for member, _ in pairs], len(set(members)), [user for _, user in pairs]
+		if '/' in name:
+			# a network (10.0.0.0/24): addresses, never unknown
+			return ()
 		if '[' not in name or _has_open_range(name):
 			return None
 		total = _range_size(name)

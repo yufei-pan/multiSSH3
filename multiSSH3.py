@@ -2073,7 +2073,8 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 	hostSet = frozenset(expand_hostnames((
 		hostname.strip()
 		for hostnames_str in Hostnames
-		for hostname in hostnames_str.split(',')
+		# (an item with no "," is one name as it is: a program may give vsock/3, a name of its ssh config)
+		for hostname in (_split_host_str(hostnames_str) if ',' in hostnames_str else [hostnames_str])
 	)))
 	compact_hosts = __compact_hostnames(hostSet)
 	if any(_too_many_hosts(name) for name in compact_hosts):
@@ -2163,7 +2164,7 @@ def host_validity(hostname, timeout=2.0):
 		hostname (str): One host name, user@ allowed
 		timeout (float): Seconds each DNS lookup may take (the name's, its template target's)
 	'''
-	if _too_many_hosts(hostname):
+	if _too_many_hosts(hostname) or _host_or_network(hostname.rpartition('@')[2]):
 		return 'invalid'
 	if '@' in hostname:
 		hostname = hostname.rsplit('@', 1)[1]
@@ -2211,6 +2212,16 @@ def __validate_expand_hostname(hostname):
 		return _expand_alias(hostname, source)
 	return _validate_host(hostname)
 
+def _host_or_network(name):
+	'''What to write in place of a host's address in its network (10.0.0.5/24), which can mean either; '' for any other name.'''
+	if '/' not in name:
+		return ''
+	try:
+		address = ipaddress.IPv4Interface(name)
+	except ValueError:
+		return ''
+	return '{} for the host, {} for its network'.format(address.ip, address.network)
+
 def _validate_host(hostname, loop=None, too_many=False):
 	'''
 	[hostname] when DNS or the ssh config knows it, else [] after reporting it (once per run).
@@ -2227,10 +2238,10 @@ def _validate_host(hostname, loop=None, too_many=False):
 	if too_many or any(char in hostname for char in '[]*?') or (octets and (hostname.strip('0123456789.') or not _resolve_dns(hostname))):
 		# whatever the ssh config makes of it: Host node* or Host 10.* may take it for a host
 		_rejected_ranges.add(hostname)
-	if not too_many and getIP(hostname,local=False):
-		return [hostname]
-	if not too_many and _ssh_config_target(hostname):
-		# ssh reaches it through the ssh config, e.g. a host behind a ProxyJump
+	either = _host_or_network(hostname)
+	# (neither is looked up: Host 10.* in the ssh config takes 10.0.0.5/24)
+	if not too_many and not either and (getIP(hostname,local=False) or _ssh_config_target(hostname)):
+		# DNS knows it, or ssh reaches it through the ssh config, e.g. a host behind a ProxyJump
 		return [hostname]
 	global __mainReturnCode
 	global __failedHosts
@@ -2241,7 +2252,7 @@ def _validate_host(hostname, loop=None, too_many=False):
 		elif too_many:
 			eprint(f"Error: {hostname!r} {_TOO_MANY_HOSTS}")
 		else:
-			eprint(f"Error: {hostname!r} is not a valid hostname or IP address!")
+			eprint(f"Error: {hostname!r} is not a valid hostname or IP address!" + (f' Write {either}' if either else ''))
 			defined_in = _current_dir_env_file_defining(hostname)
 			if defined_in:
 				eprint(f"Note: {hostname!r} is defined in ./{defined_in}, which is no longer read automatically; use --env_files {defined_in}")
@@ -2367,7 +2378,7 @@ def _ipv4_octets(host):
 
 def _range_count(text):
 	'''How many names the [] ranges of text stand for, _HOSTS_PER_NAME_LIMIT + 1 when they are more than that.'''
-	names = _range_names(text, _HOSTS_PER_NAME_LIMIT) if '[' in text else (text,)
+	names = _range_names(text, _HOSTS_PER_NAME_LIMIT) if '[' in text or '/' in text else (text,)
 	return _HOSTS_PER_NAME_LIMIT + 1 if names is None else len(names)
 
 def _too_many_hosts(name):
@@ -2417,6 +2428,14 @@ def _range_names(text, limit):
 	limit to write (n[1-1000][1-1000][1-1000][5-1], which names nobody): ranges of two names or more each take less. A
 	name longer than DNS allows (253 characters) counts as several. Nothing is looked up. See __expand_hostname for the rules.
 	'''
+	try:
+		network = ipaddress.IPv4Network(text) if '/' in text else None
+	except ValueError:
+		# also a host's address in its network (10.0.0.5/24)
+		network = None
+	if network is not None:
+		# (/31 and /32 have no address of their own to leave out, and hosts() gives none for them before Python 3.9)
+		return None if network.num_addresses > limit else set(map(str, network.hosts() if network.prefixlen < 31 else network))
 	room = 2 * limit
 	expandinghosts = [text]
 	expandedhosts = set()
@@ -2482,11 +2501,13 @@ def __expand_hostname(text, validate=True):# -> set:
 		- Mixed alphanumeric ranges walk string.digits + string.ascii_letters in that order
 		  (0-9 then A-Z then a-z), so [9-A] yields 9,A and [Z-a] yields Z then a — not a
 		  contiguous Unicode range.
+		- A network (10.0.0.0/24) stands for the addresses of its hosts: all but its own and the broadcast
+		  address (/31 and /32: all). A host's address in its network (10.0.0.5/24) is an invalid name.
 		- A range with an end missing (node[1-], node[-3], rack[a-]) makes the name invalid, and so
 		  does one that stands for more than _HOSTS_PER_NAME_LIMIT names: it is kept whole and
 		  unexpanded, so mssh reports it.
 	'''
-	names = None if '[' not in text or _has_open_range(text) or _too_many_hosts(text) else _range_names(text, _HOSTS_PER_NAME_LIMIT)
+	names = None if ('[' not in text and '/' not in text) or _has_open_range(text) or _too_many_hosts(text) else _range_names(text, _HOSTS_PER_NAME_LIMIT)
 	if names is None:
 		names = {text}
 	return set(itertools.chain.from_iterable(__validate_expand_hostname(name) for name in names)) if validate else names
@@ -7150,9 +7171,16 @@ def formHostStr(host) -> str:
 		host.add('localhost')
 	return ','.join(compact_hostnames(host))
 
+# one host of a hosts string: what stands between two separators (whitespace and , ; | / &), but a network (10.0.0.0/24, 10.0.0.0/255.255.255.0)
+# and the list in a range's [] (node[1,3], node[1-3, 7], as Slurm writes hosts) stay whole. mssh_complete holds the same text (a test compares
+# them). Each [ starts one turn of the loop and nothing else does, so there is one way to share a text out: a long name costs its length
+_HOST_WORD = (r'(?:[^\s,;|/&@]*@)?\d+(?:\.\d+){3}/(?:\d\d?|255(?:\.\d+){3})(?![^\s,;|/&])'
+	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
+_HOST_WORD_RE = re.compile(_HOST_WORD)
+
 def _split_host_str(text):
 	'''Split a hosts string on the separators accepted between hosts.'''
-	return text.replace(',',' ').replace('\n',' ').replace('\r',' ').replace('\t',' ').replace(';', ' ').replace('|', ' ').replace('/', ' ').replace('&',' ').split()
+	return _HOST_WORD_RE.findall(text)
 
 def _natural_sort_key(text):
 	'''Sort key that compares the numbers inside a string numerically (node2 before node10).'''
