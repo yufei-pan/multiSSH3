@@ -966,7 +966,8 @@ def _remote_path(slot, option, mode, dests):
 	'''
 	Whether the word being typed is a path on the remote host, in a copy. With -f: the words after the hosts, where the files go. With -G:
 	the values of -f and -fs, the files fetched. The words after the hosts are then this machine's, but not with -fs, which takes one
-	path for both sides, nor where no -f is given: mssh runs them on the hosts.
+	path for both sides, nor where no -f is given: the -G may be the command's own (mssh web1 ls -G /path), which mssh runs on the
+	hosts. (In front of the hosts, with no -f to follow, mssh stops at it.)
 	'''
 	if slot == SLOT_VALUE:
 		return 'gather_mode' in dests and option.dest in ('file', 'file_sync')
