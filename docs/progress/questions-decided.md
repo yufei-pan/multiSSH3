@@ -835,3 +835,17 @@ The rows of docs/progress.md's "Questions waiting for the user" that were decide
   - (7) The main session's own change to the line that `-11` prints was taken out again after readers had found a fault in each of its three forms. It is 6.85's first row, with a rare mix-up in the run itself that was found on the way: with `-u`, a host to which an alias gives another user goes to the end of the list, so hosts can get each other's file. Every version so far has it, and README says so now.
   - (8) Reviews with fewer readers than the rule asks: two outside second opinions were out (their plans' limits); the third, on the security review, found nothing.
   - (9) Agents' rule slips, nothing in the repo or on the host affected: heredocs, `sed -i` on their own files, `$(` inside double quotes, short foreground waits.
+
+## Calls to confirm from 6.85
+(Moved here word for word on 2026-12-24.)
+
+- **Calls to confirm from 6.85 (released 2026-12-24; no answer needed unless you would reverse one):**
+  - (1) One on one (`-11`) with `-u`, or a `DEFAULT_USERNAME`, on an alias that gives a host another user: every version so far gave hosts each other's commands or files there, with exit code 0. If a script of yours runs such a line, look at what the hosts got. The `>` line printed of such runs was wrong too.
+  - (2) Accepted by chief, not by you: four cases in which 6.85 sends a password that 6.84 did not (C1225; to undo the first: "-ci copies nothing without a destination"). The notes name them; the one that a script can meet is `-ci -p PW -f FILE HOST`, which makes the copy now.
+  - (3) An empty `--store_config_file ""` stops with exit code 2. An empty `-ef ""` or `--config_file ""` goes on as before and says so: the main session had first decided to stop there too, and took it back after a reader held it against your words on scripts ("at least in script mode, I definitely want it to go on").
+  - (4) Inside an alias the order of the hosts stays as in 6.84 (by `user@host` as the alias writes it). The build had sorted by host, which reads better; it would have given the hosts of scripts without a fault each other's files.
+  - (5) The build of this version sent passwords to a machine named like an alias (`alice@corp@GRP`) and to other accounts in three rare forms. Its reviews found them; none was released.
+  - (6) Deferred to 6.86, each with its entry: a user name with an `@` in it (`-u alice@corp` logs in as `alice`, as ever), and a sync with no path behind `-ci`, which ends with 0.
+  - (7) Your question U621 (an empty destination, `mssh -f app.tar web1 "$DST"`) is still open; 6.85 leaves it as it was.
+  - (8) Reviews with fewer readers than the rule asks: two outside second opinions were out (their plans' limits); the third, on the security review, found one true thing.
+  - (9) Agents' rule slips, nothing in the repo or on the host affected: three containers at once for a minute or two, a timing run in the wrong queue.

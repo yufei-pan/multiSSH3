@@ -1,0 +1,7 @@
+# mssh 6.87: its row as it stood at the release
+
+Moved here word for word from docs/progress.md on 2026-12-24.
+
+### mssh 6.87 (after 6.86)
+- **An env file that sets a name twice is read otherwise than by the shell:** `rack=web1`, `all=$rack`, `rack=web2`: `mssh all` runs on web2, with exit code 0, where a shell has web1; a second line `web="$web,web2"` is reported as an alias loop, and web1 is left out. In every version so far. State: built (feat/687, 1a3b824, 2026-12-24): within a file a variable is what the lines above it say, `web="$web,web2"` adds, a quoted list may go on over several lines; a later env file sets a name anew as before. Its first, final and security review found that it may go out with the review's mend (f76ecfc; ab9e787 with the version): `+=` may start a list, a forgotten quote takes no word of the next line, README says which lines count. Its re-review wrote a second mend (f941588): a line that adds leaves the uses above it alone. As both rounds' faults lay in the lines that add, a step back from the top took them down to what is clear, and chief's decision then took `web+=,web2` out (C1247, 4760db4): no `+=` is read, as in 6.86, a known limitation. The password cases are accepted (C1248). The suites and the Mac run on it, a reader looks at the last change; then the push request. Entry: "In an env file, the last setting of a name counts for every use of it" (goes with 6.87). From: the review of 6.86, 2026-12-24, a deferral, not asked.
+
