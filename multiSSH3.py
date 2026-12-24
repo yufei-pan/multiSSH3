@@ -7840,42 +7840,44 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		# if files are specified but not target dir, we default to file sync mode
 		file_sync = True
 	if file_sync:
-		# the union of files and commands. Each path once, in the order given (a dict keeps it): one on one mode pairs them with the hosts
-		file = dict.fromkeys(file+commands if file else commands)
+		# the words behind the hosts are paths too, in the order given
+		file = list(file or []) + commands
 	if file:
 		# try to resolve files first (like * etc)
-		if not gather_mode:
-			paths, missing = {}, []
-			for pattern in file:
-				# a path that exists is meant as written: the shell expanded the user's globs already,
-				# and glob would read report[1].txt as report1.txt
-				if os.path.lexists(pattern):
-					paths[pattern] = None
-					continue
-				try:
-					found = glob.glob(pattern,include_hidden=True,recursive=True)
-				except Exception:
-					found = glob.glob(pattern,recursive=True)
-				# (glob gives them as they lie in the directory)
-				paths.update(dict.fromkeys(sorted(found, key=_natural_sort_key)))
-				if not found:
-					missing.append(pattern)
-			if not paths:
-				_abort(66, f'No source files at {sorted(file)!r} are found after resolving globs!', called=called)
-			if missing and not (quiet or no_output):
-				# (a script reads it too, as it does a host that does not resolve)
-				eprint(f'Warning: no source files at {sorted(missing)!r}: only the others are copied')
-		else:
-			paths = dict.fromkeys(file)
+		paths, missing = [], []
+		for pattern in file:
+			# a path that exists is meant as written: the shell expanded the user's globs already, and glob would read report[1].txt as
+			# report1.txt. A path to fetch is on the hosts, where an empty one is the home directory to rsync and scp, which nobody named
+			if pattern and (gather_mode or os.path.lexists(pattern)):
+				paths.append(pattern)
+				continue
+			try:
+				found = glob.glob(pattern,include_hidden=True,recursive=True)
+			except Exception:
+				found = glob.glob(pattern,recursive=True)
+			# (glob gives them as they lie in the directory, and one that ** finds in two ways twice)
+			paths += sorted(dict.fromkeys(found), key=_natural_sort_key)
+			if not found:
+				missing.append(pattern)
+		named = repr(sorted(set(missing))) + (" ('' is an empty path: a variable with nothing in it?)" if '' in missing else '')
+		if not paths:
+			_abort(66, f'No source files at {named} are found after resolving globs!', called=called)
+		if not (oneonone and file_sync):
+			paths = list(dict.fromkeys(paths))
+		elif missing:
+			_abort(255, f'no source files at {named}: one on one, each host gets the path in its place, so nothing is copied', called=called)
+		if missing and not (quiet or no_output):
+			# (a script reads it too, as it does a host that does not resolve)
+			eprint(f'Warning: no source files at {named}: only the others are copied')
 		if file_sync:
 			# use abosolute path for file sync (a fetched path is on the hosts: this machine's links say nothing of it)
 			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in paths]
 			file = []
 		else:
-			file = list(paths)
+			file = paths
 		if not gather_mode and not __global_suppress_printout and 'rsync' in _binPaths and not (scp and 'scp' in _binPaths):
 			# -s copies each path on its own, -f all files together
-			for sources in ([[path] for path in commands] if file_sync else [file]):
+			for sources in ([[path] for path in dict.fromkeys(commands)] if file_sync else [file]):
 				for path, target, why in _rsync_link_sources(sources)[1]:
 					eprint('Warning: ' + _KEPT_LINK_WARNINGS[why].format(path=path, target=target))
 		if __DEBUG_MODE:
@@ -8941,17 +8943,11 @@ def process_args(args = None):
 		args.greppable = True
 		args.error_only = True
 	
-	if args.file_sync:
-		for path in args.file_sync:
-			if path and isinstance(path, str):
-				if args.file:
-					if path not in args.file:
-						args.file.append(path)
-				else:
-					args.file = [path]
-		args.file_sync = any(args.file_sync)
-	else:
-		args.file_sync = False
+	# -fs's default, then what each -fs gave: a path, or True for none. An empty path (a script's variable with nothing in it) makes a sync
+	# too: without one, the words behind the hosts, which are paths, would run on them as a command
+	configured, *synced = args.file_sync
+	args.file = (args.file or []) + [path for path in synced if path is not True] or None
+	args.file_sync = bool(configured or synced)
 	if args.unavailable_host_expiry <= 0:
 		eprint(f"Warning: The unavailable host expiry time {args.unavailable_host_expiry} is less than 0, setting it to 10 seconds.")
 		args.unavailable_host_expiry = 10

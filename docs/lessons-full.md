@@ -431,3 +431,15 @@ entries go last, in the same commit as the change:
 - Why we had to change: `file='/etc/hosts'` was `/`, `e`, `t`, `c` and so on. Of these `/` exists, so all of `/` was copied to the hosts; of `app.conf` the `.` does, so the working directory was, with return code 0 (found by 6.83's final review; in 6.81 and before too).
 - Original design was wrong because: the argument was written for the command line, whose parser always gives a list, and Python reads a string as a list of letters without a word.
 - Lesson: an argument of a library that takes a list of texts takes one text too, from the first version: a string is a list to Python, and what comes of its letters can do harm.
+
+## 2026-12-24 multiSSH3: an empty path is a path that is not there
+- Changed: an empty path given to `-f` or `-fs`, behind the hosts of a sync, or in the library's list counts as a file that is not there, in a push, a sync and a fetch: alone, mssh stops with 66; among others, the warning names it and the others are copied. `-fs ''` is a sync, as `-fs` with any path is. Before, a push alone did so.
+- Why we had to change: in a script where `$FROM` is empty, `mssh -fs "$FROM" web1 /opt/tools/restart.sh` ran `restart.sh` on every host: an empty path was no `-fs` at all, and the words behind the hosts, meant as paths, were a command. `mssh -G -f "$FROM" web1 DIR` copied the host's home directory, with exit code 0 (found by 6.83's last reviews; in 6.82 and before too).
+- Original design was wrong because: whether `-fs` was given was read from whether its value was true, so an empty value took the option off the line; and a path to fetch went to rsync as typed, for which nothing behind the `web1:` is the home directory.
+- Lesson: an option given with an empty value is given. Where an option decides what the other words mean, ask whether it is there, never whether its value is true, and hand no empty value on to a program that gives it a meaning of its own.
+
+## 2026-12-24 multiSSH3: one on one, each path given counts
+- Changed: under `-11` a sync pairs the paths with the hosts as they were given: one given twice is for two hosts, and one that is not there stops the run (255) also where the number of the others fits. Before, each path was taken once, and the missing ones were left out, before the pairing. Without `-11` a path given twice is copied once, as before.
+- Why we had to change: `mssh -11 -f a.conf -f a.conf -f b.conf web1,web2,web3` says which host gets what, and copied nothing; `-11 -f nothere -f 'web*.conf' web1,web2` with two such files gave web1 the file meant for web2.
+- Original design was wrong because: the paths were cleaned up (no doubles, no missing ones) for the copy to every host, where their places mean nothing, and the pairing by place came after that.
+- Lesson: where the place in a list means something, take nothing out of the list before the places are used.
