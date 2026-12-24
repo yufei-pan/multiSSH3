@@ -7277,7 +7277,7 @@ _mssh_complete_tab() {
 	local _mssh_complete_marking= _mssh_complete_marked=0 _mssh_complete_quote= _mssh_complete_head_name= _mssh_complete_head_text=
 	local _mssh_complete_unsplit=0 _mssh_complete_head_path= _mssh_complete_head_read=0 _mssh_complete_qcommand=0 _mssh_complete_inquote=0
 	local _mssh_complete_raw _mssh_complete_lead _mssh_complete_dot= _mssh_complete_again= _mssh_complete_asked_again=0 _mssh_complete_request
-	local _mssh_complete_local=0
+	local _mssh_complete_local=0 _mssh_complete_there=0
 	local -a _mssh_complete_reply=() _mssh_complete_xfields=() _mssh_complete_fields=() _mssh_complete_delegated=() _mssh_complete_words=()
 	local -A _mssh_complete_seen=()
 	if (( BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3 )); then
@@ -7384,6 +7384,7 @@ _mssh_complete_tab() {
 						# name of its own (files 2, below): in ble.sh's second try, which matches in any order, every name in the directory
 						# typed, and ble.sh takes the ones that fit. A word with no / names no directory, and is ble.sh's (~roo)
 						remote)
+							_mssh_complete_there=1
 							if (( _mssh_complete_ble )) && [[ $_mssh_complete_subword == */* ]]; then
 								[[ $_mssh_complete_files == 1 && $_mssh_complete_before == *"${COMPS-}" ]] || _mssh_complete_files=2
 								compopt +o default 2>/dev/null || :
@@ -7520,8 +7521,8 @@ _mssh_complete_tab() {
 				# ble.sh's value of the word is a plain text, but compgen expands a $, a ` or a ~ in front of the last /, and can run a command standing
 				# there ('${x:-$(...)}/): it gets only what is behind the /, inside that directory (-P: as mssh opens a .. behind a link).
 				# mssh's own words for a ~ go as its value too: the directories typed, as many as the word holds a /, by ble.sh's value of them.
-				# ble.sh gives a directory its /, but behind an = or a ~ that is no home to it (it looks for the whole word): there the
-				# directories come once more, with a / of the glue's (below)
+				# ble.sh gives a directory its /, but not behind an =, nor behind a ~ it does not expand (it looks for the whole word): there
+				# the directories come once more, behind all the names, with a / of the glue's (below)
 				_mssh_complete_value=${_mssh_complete_plain##*/}
 				_mssh_complete_one=${_mssh_complete_plain%"$_mssh_complete_value"}
 				if [[ $_mssh_complete_subword == '~'*/* && $_mssh_complete_one == /* ]]; then
@@ -7534,6 +7535,7 @@ _mssh_complete_tab() {
 				[[ $_mssh_complete_one == /* ]] && _mssh_complete_item=$_mssh_complete_one
 				[[ $_mssh_complete_one == '~/'* ]] && _mssh_complete_item=${HOME-}/${_mssh_complete_one:2}
 				[[ -n ${progcomp_prefix-} || $_mssh_complete_one == '~/'* ]] && _mssh_complete_trim=/ _mssh_complete_marked=1
+				(( _mssh_complete_there )) && _mssh_complete_there=${#_mssh_complete_reply[@]}
 				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(builtin cd -P "$_mssh_complete_item" 2>/dev/null && {
 					compgen -P "$_mssh_complete_one" -f -- "$_mssh_complete_value"
 					(( _mssh_complete_marked )) && compgen -P "$_mssh_complete_one" -S / -d -- "$_mssh_complete_value"
@@ -7550,8 +7552,9 @@ _mssh_complete_tab() {
 		if [[ -z $_mssh_complete_value ]]; then
 			COMPREPLY+=("$_mssh_complete_item")
 			_mssh_complete_seen[$_mssh_complete_one]=${#COMPREPLY[@]}
-		elif [[ $_mssh_complete_trim == / && $_mssh_complete_item == */ ]]; then
-			# (a directory once more, with its /: in the place of its name, or of mssh's own word for it)
+		elif [[ $_mssh_complete_trim == / && $_mssh_complete_item == */ ]] && (( _mssh_complete_value > _mssh_complete_there )); then
+			# (a directory once more, with its /: in the place of its name, or of mssh's own word for it, but not where that is a path on the
+			# remote host, the first _mssh_complete_there: a directory here says nothing of it, and to rsync a / behind it is the contents alone)
 			COMPREPLY[_mssh_complete_value-1]=$_mssh_complete_item
 		fi
 	done

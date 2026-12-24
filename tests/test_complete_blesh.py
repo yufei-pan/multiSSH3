@@ -202,6 +202,7 @@ def test_blesh_tab_closes_the_quote_of_a_git_style_command(tmp_path):
 	('mssh -f ~/"zzd', 'mssh -f ~/"zzdir/'),
 	('mssh -f "~/zzd', 'mssh -f "~/zzdir/"'),
 	('mssh --file=zzd', 'mssh --file=zzdir/'),
+	('mssh -qf=zzd', 'mssh -qf=zzdir/'),
 	('mssh --key=~/zzd', 'mssh --key=~/zzdir/'),
 	# a word ble.sh cannot evaluate has the empty value: no file name is offered for it, nothing replaces the word on a
 	# second TAB (compgen -f on nothing offered every file, zzother among them)

@@ -3762,7 +3762,7 @@ def test_fish_offers_no_name_of_another_directory_for_a_copy_s_path_on_the_remot
 		assert found == [lead + text for text in offered], (word, found)
 
 
-@pytest.mark.parametrize('form', ['mssh -f {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -fs -- h {}', 'mssh -qf={}', 'mssh -f a.conf h /r --file={}'])
+@pytest.mark.parametrize('form', ['mssh -f {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -fs -- h {}', 'mssh -qf={}', 'mssh -f a.conf h /r --file={}', 'mssh -f a.conf h /r --key={}'])
 def test_fish_still_offers_a_path_of_this_machine_typed_in_short_in_a_copy(setup, tmp_path, form):
 	fish_writes_paths_out()
 	assert fish_offers(setup, tmp_path, form.format('s/zz'), ['subx/zzother']) == [form.split(' ')[-1][:-2] + 'subx/zzother']
@@ -5476,16 +5476,18 @@ def test_bash_a_nospace_spec_with_words_ending_in_a_space_gives_no_second_space_
 
 def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, word=None, option=''):
 	"""COMPREPLY of the glue's TAB for the path word typed (as ble.sh keeps it: COMPS) when the engine answers with
-	candidates (text only) and directives, in a directory holding the files xfile and 'my file' and the directory zdir that is
-	also HOME; ble.sh hands the function the word evaluated ($2: ~ and $VAR expanded here, quotes and backslashes gone, the whole in
-	single quotes when it holds a special character) and keeps its value in COMPV, unquoted; readline hands the word as typed.
+	candidates (text only) and directives, in a directory, also HOME, that holds the files xfile and 'my file' and the
+	directories zdir and ydir; ble.sh hands the function the word evaluated ($2: ~ and $VAR expanded here, quotes and backslashes gone, the
+	whole in single quotes when it holds a special character) and keeps its value in COMPV, unquoted; readline hands the word as typed.
 	word, the evaluated one, may name the directory as $WORK; option: what ble.sh split off in front of the word (--file=).
 	Each reply word in brackets."""
 	import shlex
 	work = tmp_path / 'work'
 	(work / 'zdir').mkdir(parents=True)
-	for name in ('xfile', 'my file'):
-		(work / name).write_text('')
+	# (ydir between the files, in the order made and in the reverse one, in which a small directory is listed on some file systems)
+	(work / 'xfile').write_text('')
+	(work / 'ydir').mkdir()
+	(work / 'my file').write_text('')
 	response = 'MSSHC1\\nD {}\\n{}E\\n'.format(directives, ''.join('C {}\\t\\tx\\n'.format(text) for text in candidates))
 	evaluated = (typed.replace('~', '$WORK') if word is None else word).replace('$WORK', str(work))
 	handed = evaluated if re.match(r'^[\w/.,+@%:=-]*$', evaluated) else "'" + evaluated + "'"
@@ -5524,8 +5526,21 @@ def test_blesh_path_value_files_are_for_ble_sh_s_value_of_the_word(tmp_path, typ
 
 
 def test_blesh_a_directory_behind_an_equals_sign_takes_its_slash_and_keeps_its_place(tmp_path):
-	# (mssh's own words first, in the engine's order, then the names here: the grey text is the first match, and none comes sooner than it did)
-	assert ble_path_reply(tmp_path, '', ['zold', 'zdir'], option='--file=').startswith('[zold][zdir/][')
+	# (mssh's own words first, in the engine's order, then the names here, files and directories as the folder lists them: the grey text is the first
+	# match, and a directory's name, which can hold a password, comes no sooner than it did)
+	reply = ble_path_reply(tmp_path, '', ['zold', 'zdir'], option='--file=')
+	here = [name + '/' if name == 'ydir' else name for name in os.listdir(str(tmp_path / 'work')) if name != 'zdir']
+	assert reply == ''.join('[{}]'.format(name) for name in ['zold', 'zdir/'] + here)
+
+
+@pytest.mark.parametrize('typed, candidates, expected', [
+	('z', ['zdir'], '[zdir]'), ('~/z', ['~/zdir'], '[~/zdir]'), ('z', [], '[zdir/]'),
+	# (a directory here beside it, that mssh has no word for)
+	('', ['zdir', 'xfile', 'my file'], '[zdir][xfile][my file][ydir/]'),
+])
+def test_blesh_a_directory_here_puts_no_slash_behind_mssh_s_own_word_for_a_path_on_the_remote_host(tmp_path, typed, candidates, expected):
+	# (what -G fetches: to rsync results/ is what the directory holds, results the directory)
+	assert ble_path_reply(tmp_path, typed, candidates, 'files remote', word=typed, option='--file=') == expected
 
 
 def test_readline_path_value_files_are_for_the_word_readline_hands_over(tmp_path):
