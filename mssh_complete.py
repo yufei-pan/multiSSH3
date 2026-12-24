@@ -951,7 +951,7 @@ SLOT_COMMAND = 'command'
 def _given_dests(words, roles, spec, current):
 	'''
 	The dests of the options a typed mssh line gives, but for the word being typed (words[current]): those of short options written together
-	(-Gf, -qG), which assign_roles gives no one option, too, in front of the "--" wherever they stand, as mssh reads them.
+	(-Gf, -qG; -Gp, of which assign_roles gives the password's alone), too, in front of the "--" wherever they stand, as mssh reads them.
 	'''
 	dests = set()
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
@@ -961,7 +961,7 @@ def _given_dests(words, roles, spec, current):
 			continue
 		if option is not None:
 			dests.add(option.dest)
-		elif role in (ROLE_OPTION, ROLE_COMMAND):
+		if role in (ROLE_OPTION, ROLE_COMMAND):
 			dests.update(reading[0].dest for reading in read_option_word(token.text, spec)[1])
 	return dests
 
@@ -991,8 +991,8 @@ class Context(object):
 		argument, which mssh joins with the command words before it)
 	mode: plain, push, sync, gather or ipmi; features: features of every other slot
 	remote: whether the word is a path on the remote host, in a copy (_remote_path)
-	files: whether the word is a value of -f or -fs behind an "=" that no slot says: behind short options written together (-Gf=PATH), or behind
-		a copy's paths (-G -f a h . --file=PATH), where a dash word keeps the slot of a command's
+	files: the OptionSpec of a file option whose value, behind an "=", the word holds where no slot says so: behind short options written
+		together (-Gf=PATH), or behind a copy's paths (-G -f a h . --file=PATH), where a dash word keeps the slot of a command's; else None
 	fold_start: where in prefix matching in any case may start: the last host, after mssh's last host
 		separator (_HOST_PUNCTUATION, whitespace) and "user@", a path's last part, the command word being completed;
 		what comes before is matched as typed
@@ -1148,18 +1148,18 @@ def parse_context(before, after, spec, shell=None):
 		# behind the hosts would be a command's, with the passwords its history holds, which 6.79 did not offer for them)
 		mode = _mode(dests - {'ipmi'})
 	name, sep, _ = prefix.partition('=')
-	files = False
+	files = None
 	if sep and (slot == SLOT_OPTION or slot == SLOT_COMMAND and mode in PATH_MODES and (ROLE_SEPARATOR, None) not in roles[:current]):
-		# mssh takes the path there for the option's value (Context.files). The word keeps its slot: mssh's old values of -f, whose names can hold
-		# a password, come in no new place
+		# mssh takes the path there for the option's value (Context.files). The word keeps its slot: mssh's old values of the option, whose names
+		# can hold a password, come in no new place
 		readings = read_option_word(name, spec)[1]
-		if readings and readings[-1][1] is None and readings[-1][0].dest in ('file', 'file_sync'):
-			files = True
+		if readings and readings[-1][1] is None and (readings[-1][0].dest in PATH_DESTS or readings[-1][0].dest == 'identity_file'):
+			files = readings[-1][0]
 			dests.update(reading[0].dest for reading in readings)
 	return Context(slot=slot, option=option, prefix=prefix, value_start=value_start,
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
 		command_words=command_words, command_word_index=command_word_index, command_prefix=command_prefix, whole=whole,
-		mode=mode, remote='gather_mode' in dests if files else _remote_path(slot, option, mode, dests), files=files,
+		mode=mode, remote=_remote_path(SLOT_VALUE if files else slot, files or option, mode, dests), files=files,
 		features=make_features(options, hosts, _join_commands(commands)),
 		fold_start=_fold_start(slot, option, prefix, value_start, cursor.current.quoted, command_prefix, mode))
 
@@ -7519,19 +7519,24 @@ _mssh_complete_tab() {
 			if (( _mssh_complete_typed_line )); then
 				# ble.sh's value of the word is a plain text, but compgen expands a $, a ` or a ~ in front of the last /, and can run a command standing
 				# there ('${x:-$(...)}/): it gets only what is behind the /, inside that directory (-P: as mssh opens a .. behind a link).
-				# mssh's own words for a ~/ go as its value too. ble.sh gives a directory its /, but behind an = or a ~ that is no home to it
-				# (it looks for the whole word): there the directories come first, with a / of the glue's
+				# mssh's own words for a ~ go as its value too: the directories typed, as many as the word holds a /, by ble.sh's value of them.
+				# ble.sh gives a directory its /, but behind an = or a ~ that is no home to it (it looks for the whole word): there the
+				# directories come once more, with a / of the glue's (below)
 				_mssh_complete_value=${_mssh_complete_plain##*/}
 				_mssh_complete_one=${_mssh_complete_plain%"$_mssh_complete_value"}
+				if [[ $_mssh_complete_subword == '~'*/* && $_mssh_complete_one == /* ]]; then
+					_mssh_complete_raw=${_mssh_complete_subword//[!\/]/}
+					for (( _mssh_complete_item = 0; _mssh_complete_item < ${#_mssh_complete_reply[@]}; _mssh_complete_item++ )); do
+						_mssh_complete_reply[_mssh_complete_item]=$_mssh_complete_one${_mssh_complete_reply[_mssh_complete_item]#${_mssh_complete_raw//?/*/}}
+					done
+				fi
 				_mssh_complete_item=./$_mssh_complete_one
 				[[ $_mssh_complete_one == /* ]] && _mssh_complete_item=$_mssh_complete_one
 				[[ $_mssh_complete_one == '~/'* ]] && _mssh_complete_item=${HOME-}/${_mssh_complete_one:2}
-				[[ $_mssh_complete_subword == '~/'* && $_mssh_complete_one == /* ]] &&
-					_mssh_complete_reply=(${_mssh_complete_reply[@]+"${_mssh_complete_reply[@]/#\~/${HOME-}}"})
 				[[ -n ${progcomp_prefix-} || $_mssh_complete_one == '~/'* ]] && _mssh_complete_trim=/ _mssh_complete_marked=1
 				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(builtin cd -P "$_mssh_complete_item" 2>/dev/null && {
-					(( _mssh_complete_marked )) && compgen -P "$_mssh_complete_one" -S / -d -- "$_mssh_complete_value"
 					compgen -P "$_mssh_complete_one" -f -- "$_mssh_complete_value"
+					(( _mssh_complete_marked )) && compgen -P "$_mssh_complete_one" -S / -d -- "$_mssh_complete_value"
 				} 2>/dev/null || :)
 			else
 				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(compgen -f -- "$_mssh_complete_plain" 2>/dev/null || :)
@@ -7540,9 +7545,15 @@ _mssh_complete_tab() {
 	fi
 	COMPREPLY=()
 	for _mssh_complete_item in ${_mssh_complete_reply[@]+"${_mssh_complete_reply[@]}"}; do
-		[[ -n ${_mssh_complete_seen[x${_mssh_complete_item%"$_mssh_complete_trim"}]-} ]] && continue
-		_mssh_complete_seen[x${_mssh_complete_item%"$_mssh_complete_trim"}]=1
-		COMPREPLY+=("$_mssh_complete_item")
+		_mssh_complete_one=x${_mssh_complete_item%"$_mssh_complete_trim"}
+		_mssh_complete_value=${_mssh_complete_seen[$_mssh_complete_one]-}
+		if [[ -z $_mssh_complete_value ]]; then
+			COMPREPLY+=("$_mssh_complete_item")
+			_mssh_complete_seen[$_mssh_complete_one]=${#COMPREPLY[@]}
+		elif [[ $_mssh_complete_trim == / && $_mssh_complete_item == */ ]]; then
+			# (a directory once more, with its /: in the place of its name, or of mssh's own word for it)
+			COMPREPLY[_mssh_complete_value-1]=$_mssh_complete_item
+		fi
 	done
 	# nothing for a remote command's word (not even the empty answer of a command's completion), and mssh offers nothing
 	# either: the local file names mssh's own -o default gives, for bash's word (_mssh_complete_subword: readline's, or

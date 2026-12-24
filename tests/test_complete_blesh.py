@@ -200,6 +200,7 @@ def test_blesh_tab_closes_the_quote_of_a_git_style_command(tmp_path):
 	('mssh -f ~/zzd', 'mssh -f ~/zzdir/'),
 	('mssh -G h -f /r ~/zzd', 'mssh -G h -f /r ~/zzdir/'),
 	('mssh -f ~/"zzd', 'mssh -f ~/"zzdir/'),
+	('mssh -f "~/zzd', 'mssh -f "~/zzdir/"'),
 	('mssh --file=zzd', 'mssh --file=zzdir/'),
 	('mssh --key=~/zzd', 'mssh --key=~/zzdir/'),
 	# a word ble.sh cannot evaluate has the empty value: no file name is offered for it, nothing replaces the word on a
@@ -222,14 +223,14 @@ def test_blesh_tab_completes_the_file_names_of_a_path_value_as_ble_sh_inserts_th
 
 @pytest.mark.parametrize('typed, expected', [
 	# (one word where the file is there too, its / where it is a directory)
-	('mssh -f ~/zzx', 'mssh -f ~/zzxfile '), ('mssh -f ~/zzd', 'mssh -f ~/zzdir/'), ('mssh -f ~/zzg', 'mssh -f ~/zzgone '),
+	('mssh -f ~/zzx', 'mssh -f ~/zzxfile '), ('mssh -f ~/zzd', 'mssh -f ~/zzdir/'), ('mssh --file=~/zzd', 'mssh --file=~/zzdir/'), ('mssh -f ~/zzg', 'mssh -f ~/zzgone '),
 	# (beside the names of a folder reached through a link, as mssh opens them: zzlogical is where the shell says the folder is)
-	('mssh -f ../zzp', 'mssh -f ../zzphysical '), ('mssh -f ../zzlo', 'mssh -f ../zzlo'),
+	('mssh -f ../zzphysi', 'mssh -f ../zzphysical '), ('mssh -f ../zzphysf', 'mssh -f ../zzphysfile '), ('mssh -f ../zzlo', 'mssh -f ../zzlo'),
 	# (and of a user's home: root's cannot be read, so bin's, which is /bin)
 	pytest.param('mssh -f ~bin/bas', 'mssh -f ~bin/bas', marks=LINUX_FILES), pytest.param('mssh -f ~bin/basena', 'mssh -f ~bin/basename ', marks=LINUX_FILES),
 ])
 def test_blesh_tab_completes_a_path_value_from_mssh_s_history_and_the_files_here(tmp_path, typed, expected):
-	history = ['1790000000\t/x/multiSSH3.py\t-f={}\th\t"/r"'.format(path) for path in ('~/zzxfile', '~/zzdir', '~/zzgone', '../zzphysical', '~bin/basXold')]
+	history = ['1790000000\t/x/multiSSH3.py\t-f={}\th\t"/r"'.format(path) for path in ('~/zzxfile', '~/zzdir', '~/zzgone', '../zzphysical', '~bin/basXold', '~bin/basename')]
 	env, home = make_home(tmp_path, history)
 	build_index(env)
 	(home / 'zzxfile').write_text('')
@@ -237,6 +238,7 @@ def test_blesh_tab_completes_a_path_value_from_mssh_s_history_and_the_files_here
 	(home / 'zzdir').mkdir()
 	(home / 'far' / 'here').mkdir(parents=True)
 	(home / 'far' / 'zzphysical').write_text('')
+	(home / 'far' / 'zzphysfile').write_text('')
 	(home / 'link').symlink_to('far/here')
 	session = blesh_session(home, env, glue_file(home), extra='cd link')
 	try:

@@ -628,6 +628,11 @@ def test_path_modes_make_path_features():
 	('mssh -f a h /r --file=sub/zz', '', 'push', False),
 	('mssh -f a h /r -fs=sub/zz', '', 'push', False),
 	('mssh -f a h /r -Gf=sub/zz', '', 'push', True),
+	# (every other file option's is this machine's)
+	('mssh -f a h /r --key=sub/zz', '', 'push', False),
+	('mssh -G h . -qk=sub/zz', '', 'gather', False),
+	# (a -G written together with a password)
+	('mssh -GpSECRET -f sub/zz', ' h .', 'gather', True),
 	# (behind the "--" it is a path, and in a remote command the command's word)
 	('mssh -f a h -- /r --file=sub/zz', '', 'push', True),
 	('mssh h grep --file=sub/zz', '', 'plain', False),
@@ -640,19 +645,18 @@ def test_a_copy_s_path_on_the_remote_host_is_told_from_this_machine_s(before, af
 
 @pytest.mark.parametrize('line', ['mssh {}=sub/zz h .', 'mssh -G -f a h . {}=sub/zz', 'mssh -f a h /r {}=sub/zz', 'mssh -f a h "/r" {}=sub/zz', 'mssh -qf a h /r {}=sub/zz'])
 def test_the_glue_gets_file_names_behind_an_equals_sign_where_mssh_reads_a_copy_s_path_there_and_whose_they_are(line):
-	named = [string for dest in ('file', 'file_sync') for option in SPEC.options if option.dest == dest for string in option.strings]
-	for name in named + ['-Gf', '-qGf', '-Gqs', '-qf', '-Gfs', '-qfs', '-gmf', '-Gqx', '-q', '-xqf', '--fil', '--files']:
+	for name in list(mc.FILE_OPTION_WORDS) + ['-Gf', '-qGf', '-Gqs', '-qf', '-Gfs', '-qfs', '-gmf', '-Gqx', '-q', '-xqf', '-qk', '--fil', '--files']:
 		typed = line.format(name)
 		at = typed.index('=') + len('=sub/zz')
 		try:
 			parsed = multiSSH3._parse_command_line(multiSSH3.get_parser(), [token.text for token in mc.lex(typed)][1:])
-			read = any('sub/zz' in (getattr(parsed, dest) or ()) for dest in ('file', 'file_sync'))
-			remote = read and parsed.gather_mode
+			read = [dest for dest in mc.PATH_DESTS | {'identity_file'} if 'sub/zz' in (getattr(parsed, dest) or ())]
+			remote = parsed.gather_mode and read[:1] in (['file'], ['file_sync'])
 		except SystemExit:
-			read = False
+			read = []
 		response = mc.Engine(SPEC).query(mc.Request('zsh', typed[:at], typed[at:], name + '=sub/zz'))
-		value = 'files' in response.directives and (response.context.files or response.context.slot == mc.SLOT_VALUE)
-		assert value == read, typed
+		value = 'files' in response.directives and (response.context.files is not None or response.context.slot == mc.SLOT_VALUE)
+		assert value == bool(read), typed
 		# (behind the paths of a push a word mssh stops at stays one of the paths, the host's)
 		assert not read or ('remote' in response.directives) == remote, typed
 
@@ -660,10 +664,10 @@ def test_the_glue_gets_file_names_behind_an_equals_sign_where_mssh_reads_a_copy_
 def test_no_old_value_is_offered_where_mssh_s_options_were_not_read_before():
 	# (an old value of -ia can hold ipmitool's password, the name of an old file one too, a command that goes on after the value another program's)
 	knowledge = mc.MemoryKnowledge()
-	for options, commands in (([('ipmi_args', '-P SECRET'), ('file', '/etc/hosts%SECRET')], ['/dst']), ([], ['echo SECRET'])):
+	for options, commands in (([('ipmi_args', '-P SECRET'), ('file', '/etc/hosts%SECRET'), ('identity_file', '/etc/hosts%SECRET')], ['/dst']), ([], ['echo SECRET'])):
 		knowledge.add(mc.make_features([(next(option for option in SPEC.options if option.dest == dest), value) for dest, value in options], 'h', commands), 5.0)
 	engine = mc.Engine(SPEC, [knowledge])
-	for typed in ('mssh -f a h /r -ia=', 'mssh -f a h /r -qf=/etc/ho', 'mssh -f a h /r --file=/etc/ho', 'mssh -qf=/etc/ho', 'mssh -Gf=/etc/ho'):
+	for typed in ('mssh -f a h /r -ia=', 'mssh -f a h /r -qf=/etc/ho', 'mssh -f a h /r --file=/etc/ho', 'mssh -f a h /r --key=/etc/ho', 'mssh -qf=/etc/ho', 'mssh -Gf=/etc/ho'):
 		response = engine.query(mc.Request('zsh', typed, '', typed.split(' ')[-1]))
 		assert (response.candidates, engine.suggest(mc.Request('zsh', typed, ''))) == ([], None), typed
 	# (where they were, they are)

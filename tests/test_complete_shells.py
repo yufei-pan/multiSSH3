@@ -3525,7 +3525,8 @@ def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed
 # each way of giving a copy, the word at the cursor its path on the remote host, or this machine's
 REMOTE_PATHS = ['mssh -f a.conf h {}', 'mssh --file=a.conf h {}', 'mssh -qf a.conf h {}', 'mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}',
 	'mssh -G -fs -- h {}', 'mssh -Gf={}', 'mssh -G -f /r/a h . --file={}']
-LOCAL_PATHS = ['mssh -f {}', 'mssh --file={}', 'mssh -fs -- h {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -qf={}', 'mssh -f a.conf h /r --file={}']
+LOCAL_PATHS = ['mssh -f {}', 'mssh --file={}', 'mssh -fs -- h {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -qf={}', 'mssh -f a.conf h /r --file={}',
+	'mssh -f a.conf h /r --key={}']
 COPY_FILES = ['a.conf', 'sub/zzlocal', 'subx/zzother', 'crn.daily/zzapt', 'crn.daily/zzdpkg', 'my d/zzblank', 'my dx/zzother']
 
 
@@ -5473,26 +5474,27 @@ def test_bash_a_nospace_spec_with_words_ending_in_a_space_gives_no_second_space_
 	assert fresh_line(tmp_path, 'ble', 'ble', typed, keys=keys, options=options, history=history) == completed
 
 
-def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, word=None):
+def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, word=None, option=''):
 	"""COMPREPLY of the glue's TAB for the path word typed (as ble.sh keeps it: COMPS) when the engine answers with
-	candidates (text only) and directives, in a directory holding the files xfile and 'my file' that is also HOME; ble.sh
-	hands the function the word evaluated ($2: ~ and $VAR expanded here, quotes and backslashes gone, the whole in single
-	quotes when it holds a special character) and keeps its value in COMPV, unquoted; readline hands the word as typed.
-	word, the evaluated one, may name the directory as $WORK. Each reply word in brackets."""
+	candidates (text only) and directives, in a directory holding the files xfile and 'my file' and the directory zdir that is
+	also HOME; ble.sh hands the function the word evaluated ($2: ~ and $VAR expanded here, quotes and backslashes gone, the whole in
+	single quotes when it holds a special character) and keeps its value in COMPV, unquoted; readline hands the word as typed.
+	word, the evaluated one, may name the directory as $WORK; option: what ble.sh split off in front of the word (--file=).
+	Each reply word in brackets."""
 	import shlex
 	work = tmp_path / 'work'
-	work.mkdir()
+	(work / 'zdir').mkdir(parents=True)
 	for name in ('xfile', 'my file'):
 		(work / name).write_text('')
 	response = 'MSSHC1\\nD {}\\n{}E\\n'.format(directives, ''.join('C {}\\t\\tx\\n'.format(text) for text in candidates))
 	evaluated = (typed.replace('~', '$WORK') if word is None else word).replace('$WORK', str(work))
 	handed = evaluated if re.match(r'^[\w/.,+@%:=-]*$', evaluated) else "'" + evaluated + "'"
-	line = 'mssh -f ' + typed
+	line = 'mssh ' + (option or '-f ') + typed
 	script = ('. "$1"; HOME=$PWD; _mssh_complete_engine() {{ cat >/dev/null; printf "{}\\0"; }}; '
 		'{} COMP_LINE={} COMP_POINT={}; '
 		'_mssh_complete_guard _mssh_complete_tab mssh {} -f; printf "[%s]" "${{COMPREPLY[@]}}"'
-		).format(response, 'BLE_VERSION=1 comp_line={0} comp_point={1} COMPS={2} progcomp_prefix=;'.format(
-			shlex.quote(line), len(line), shlex.quote(typed)) + ' COMPV=' + shlex.quote(evaluated) + ';' if ble else '',
+		).format(response, 'BLE_VERSION=1 comp_line={0} comp_point={1} COMPS={2} progcomp_prefix={3};'.format(
+			shlex.quote(line), len(line), shlex.quote(option + typed), option) + ' COMPV=' + shlex.quote(option + evaluated) + ';' if ble else '',
 		shlex.quote(line), len(line), shlex.quote(handed))
 	output = subprocess.run([require_shell('bash'), '-c', script, 'probe', str(glue_file(tmp_path, 'bash'))],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, cwd=str(work))
@@ -5502,8 +5504,10 @@ def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, wo
 
 @pytest.mark.parametrize('typed, candidates, directives, expected, evaluated', [
 	# ble.sh matches the names with its value of the word (/w/x) and puts them back as typed; mssh's candidates are for the word as typed (~/x):
-	# they go as the value too, or ~/xfile and $WORK/xfile are both listed
+	# they go as the value too, or ~/xfile and $WORK/xfile are both listed (and with no start in common TAB puts in nothing)
 	('~/x', ['~/xfile'], 'files', '[$WORK/xfile]', None),
+	('~zz/x', ['~zz/xold', '~zz/xfile'], 'files', '[$WORK/xold][$WORK/xfile]', '$WORK/x'),
+	('~zz/zdir/../x', ['~zz/zdir/../xfile'], 'files', '[$WORK/zdir/../xfile]', '$WORK/zdir/../x'),
 	# a word with a backslash or an open quote: the files of the name it stands for
 	('my\\ f', [], 'files', '[my file]', 'my f'),
 	('"my f', [], 'files', '[my file]', 'my f'),
@@ -5517,6 +5521,11 @@ def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, wo
 ])
 def test_blesh_path_value_files_are_for_ble_sh_s_value_of_the_word(tmp_path, typed, candidates, directives, expected, evaluated):
 	assert ble_path_reply(tmp_path, typed, candidates, directives, word=evaluated) == expected
+
+
+def test_blesh_a_directory_behind_an_equals_sign_takes_its_slash_and_keeps_its_place(tmp_path):
+	# (mssh's own words first, in the engine's order, then the names here: the grey text is the first match, and none comes sooner than it did)
+	assert ble_path_reply(tmp_path, '', ['zold', 'zdir'], option='--file=').startswith('[zold][zdir/][')
 
 
 def test_readline_path_value_files_are_for_the_word_readline_hands_over(tmp_path):
