@@ -115,6 +115,14 @@ def test_one_on_one_a_path_given_twice_is_for_two_hosts(here, monkeypatch, capsy
 	assert ran == [("h{}".format(number), str(here) + os.sep, [str(here / name)]) for number, name in enumerate(pairs, 1)]
 
 
+def test_one_on_one_a_file_that_one_glob_finds_twice_is_for_one_host(here, monkeypatch, capsys):
+	(here / "d" / "d").mkdir(parents=True)
+	(here / "d" / "d" / "x").write_text("x")
+
+	# (d/ with d/x behind it, and d/d/ with x)
+	assert _main(monkeypatch, capsys, ["-11", "-f", "**/d/**/x", "h1"]) == (0, [("h1", str(here / "d" / "d") + os.sep, [str(here / "d" / "d" / "x")])], [])
+
+
 @pytest.mark.parametrize("argv", [["-f", "a", "h1"], ["-fs", "a", "h1", "a"], ["-11", "-f", "a", "h1", "/dest"]], ids=" ".join)
 def test_elsewhere_a_path_given_twice_is_copied_once(here, monkeypatch, capsys, argv):
 	code, ran, _ = _main(monkeypatch, capsys, ["-f", "a"] + argv)
@@ -134,12 +142,13 @@ def test_one_on_one_a_path_that_is_not_there_stops_the_run(here, monkeypatch, ca
 		["Exiting: no source files at {}: one on one, each host gets the path in its place, so nothing is copied".format(missing)])
 
 
-@pytest.mark.parametrize("argv", [["-G", "h1", "/opt/tools/restart.sh"], ["h1", "-G", "/opt/tools/restart.sh"], ["--script", "-G", "h1", "a", "b"], ["-G", "h1"]], ids=" ".join)
+@pytest.mark.parametrize("argv", [["-G", "h1", "/opt/tools/restart.sh"], ["h1", "-G", "/opt/tools/restart.sh"], ["--script", "-G", "h1", "a", "b"], ["-G", "h1"],
+	["-G", "-p", "-", "h1", "a"]], ids=" ".join)
 def test_a_fetch_with_no_path_to_fetch_stops_before_anything_runs(here, monkeypatch, capsys, argv):
-	# up to 6.83 the word behind the hosts, meant as a path, ran on them as a command
+	# up to 6.83 the word behind the hosts, meant as a path, ran on them as a command. (-p - is not asked for first: with no terminal here, that is an exit of 2)
 	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args: pytest.fail("asked whether a and b are one command"))
 
-	assert _main(monkeypatch, capsys, argv) == (66, [], ["Exiting: no path to fetch: name it with -f (or -fs)"])
+	assert _main(monkeypatch, capsys, argv) == (66, [], ["Exiting: -G with no path to fetch: name it with -f (or -fs)"])
 	assert _main(monkeypatch, capsys, ["-Z"] + argv)[:2] == (0, [])
 
 
@@ -163,6 +172,12 @@ def test_the_library_goes_on_where_it_is_given_no_path(here):
 	assert multiSSH3.run_command_on_hosts("h1", file_sync=True, no_start=True) == []
 
 
+class Backwards(set):
+	'''A set that gives its paths the wrong way round, as a plain one does now and then.'''
+	def __iter__(self):
+		return iter(sorted(set.__iter__(self), reverse=True))
+
+
 KINDS = {
 	"str": lambda a, b: a,
 	"bytes": lambda a, b: os.fsencode(a),
@@ -170,7 +185,7 @@ KINDS = {
 	"list": lambda a, b: [a, b],
 	"bytes and Path": lambda a, b: [os.fsencode(a), pathlib.Path(b)],
 	"tuple": lambda a, b: (a, b),
-	"set": lambda a, b: {b, a},  # (as hosts are: a set has no order)
+	"set": lambda a, b: Backwards((a, b)),  # (sorted, as hosts are: a set has no order)
 	"dict": lambda a, b: {a: 1, b: 2},
 	"generator": lambda a, b: (path for path in (a, b)),
 }

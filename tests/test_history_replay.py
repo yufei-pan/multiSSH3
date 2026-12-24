@@ -166,6 +166,8 @@ ROUND_TRIPS = [
 	(['-fs', ''], {}, '127.0.0.1', ['/tmp/dst/']),
 	(['-11', '-fs', 'T/a.txt', '-fs', 'T/a.txt'], {}, '127.0.0.1,127.0.0.2', []),
 	(['-G', '-f', '/remote/x'], {}, '127.0.0.1', ['T/']),
+	# the command's own -G is no fetch: a -gm in front of the line would stop it
+	([], {}, '127.0.0.1', ['ls', '-G']),
 	(['-11'], {}, '127.0.0.1,127.0.0.2', ['echo a', 'echo b']),
 	(['-u', 'root', '-ea=-o Port=2222', '-ci', '-j', '-g', '-eo', '-uhe', '42', '-r', '2', '-a'], {}, '127.0.0.1', ['true']),
 	(['-C', '-efs', 'T/hosts.env', '-X', '127.0.0.7', '-pre', '10.0.', '-q'], {'DEFAULT_ENV_FILES': []}, 'replay_group', ['true']),
