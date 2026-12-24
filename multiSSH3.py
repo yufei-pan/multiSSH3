@@ -7679,8 +7679,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if not isinstance(skip_hosts, str):
 		# read once, before the history writes it: a generator is empty then
 		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or ()))
-	# (a program may give its one file as a string. Read letter by letter, /etc/hosts was /, e, t, c ...: all of / went to the hosts)
-	file, files = ([given] if isinstance(given, str) else given for given in (file, files))
+	# (a program may give its one file as a string, an empty one for none. Read letter by letter, /etc/hosts was /, e, t, c ...: all of / went to the hosts)
+	file, files = ([given] if given and isinstance(given, str) else given for given in (file, files))
 	if not no_history:
 		record_command_history(dict(locals(), skip_hosts=_typed_host_str(skip_hosts)))
 	if error_only:
