@@ -190,3 +190,9 @@ Each full-gate row's record as it stood in docs/progress.md, moved here word for
 ### mssh 6.84, before its upload (2026-12-24)
 - The whole suites at first runs, no RERUN line, on the released code: Python 3.14 11,064 passed, 3.11 11,052, 3.6 8,239, the CentOS 7 shell image 7,098, the current shells 7,542, EL9 7,511; the Mac on 3.11 9,914 and on 3.9.6 9,912.
 - By hand on the Mac, 6.83 beside it, on both Pythons: seven forms of copies, fetches and `-G` with an empty variable: what 6.83 ran or fetched stops or is named, as README says.
+
+### mssh 6.86, the rest of its full gate (2026-12-24)
+- CentOS 7 (kernel 3.10.0-1160.119.1, Python 3.11), the whole suite at first run: 8,332 passed, no FAILED or RERUN line (the skips: no zsh, fish, ble.sh or bash-completion there).
+- The released package beside 6.80, the last with a full gate, in six environments (Python 3.6, 3.9 and 3.12 in containers, CentOS 7 on 3.11, a Mac on 3.9.6 and 3.11): the 32 checks and 4 lines of 6.80's own gate are the same in all; nine new cases differ (`-11` with an alias and its printed line, a user with a domain, two env files, an empty `-fs`, `-X` with a wrong range and with a network, `-ci -f`), each as "Upgrading to 6.81" to "6.86" say; nothing that they do not name.
+- Real shells with 6.86 installed over 6.80, beside 6.80 alone: bash 4.2 with ble.sh and without, bash 5.2 with ble.sh, zsh 5.0.2 and 5.9, fish: TAB, the grey text and the list of Ctrl-R are the same; nothing of a password line is drawn but in fish, which draws every line (README says so).
+- The upgrade from PyPI on CentOS 7: every step at the first run, the files equal the tag, and all commands of cas-toolbox 2026.52.1 start with it. On a Mac `uv` upgrades at the first run and `pip` at the second (cas-toolbox's docs/progress.md, QC1; 6.74 to 6.80 do the same).
