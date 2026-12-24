@@ -1011,6 +1011,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
 
+### A sync of a path with a `..` behind a link sends the file beside the link, or fails
+- Kind: deferred
+- What the operator sees: a sync (`-fs`, or `-f` with no destination) of `link/../x`, where `link` is a link to a directory. mssh finds the
+  file as the system does (beside what the link points to), then takes `link/..` off as text: rsync is given the path beside the link, which
+  is another file of that name, or does not exist. In 6.80 too. `../x` typed in a folder reached through a link is right.
+- The way out: give the path without the `..`.
+- Why: a sync puts each file at the same absolute path on the remote host, and that path is made from the text.
+- Revisit when: 6.82.
+- Noted: 2026-12-23, found by 6.81's last review; a deferral, not asked.
+
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation
 - What the operator sees: the command runs on a host that `-X, --skip_hosts` was to leave out:
