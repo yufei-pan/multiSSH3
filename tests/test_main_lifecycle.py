@@ -625,6 +625,34 @@ def test_one_ctrl_c_before_any_command_starts_runs_nothing(tmp_path):
 	assert not marker.exists()  # reboot was not sent to any host
 
 
+@pytest.mark.parametrize("exiting", [SystemExit(1), KeyboardInterrupt()], ids=["mssh", "a library caller"])
+@pytest.mark.parametrize("start_threads", [
+	lambda host: multiSSH3._run_in_threads(lambda name: None, ["a", "b"]),
+	lambda host: multiSSH3.start_run_on_hosts([host]),
+], ids=["lookups", "commands"])
+def test_a_ctrl_c_while_a_thread_starts_ends_mssh(fake_host, monkeypatch, start_threads, exiting):
+	import threading
+
+	here = threading.current_thread()
+	take_back = threading.Condition._acquire_restore
+
+	def interrupted(self, state):
+		# the handler's exit comes as Thread.start() takes its lock back: out of start() comes Python's own
+		# "RuntimeError: release unlocked lock", which was taken for "no more threads", and the run went on
+		if threading.current_thread() is here:
+			raise exiting
+		return take_back(self, state)
+
+	host = fake_host("mock-a", "reboot")
+	monkeypatch.setattr(multiSSH3, "_run_command_thread", lambda host, *args: setattr(host, "returncode", 0))
+	monkeypatch.setattr(threading.Condition, "_acquire_restore", interrupted)
+
+	with pytest.raises(type(exiting)) as raised:
+		start_threads(host)
+
+	assert raised.value is exiting
+
+
 def test_ctrl_c_during_a_run_skips_the_remaining_repeats(fake_host, monkeypatch):
 	runs = []
 

@@ -1420,6 +1420,7 @@ In bash with ble.sh, run `mssh --completion install` again and open a new shell;
 - Fixed: in bash with ble.sh, TAB at mssh's own file words ends a directory with `/`, not a space, behind a `~` and an `=` too (`mssh -f ~/Doc`, `mssh --file=Doc`), so the next TAB goes on into it. To rsync, a `/` at the end means what the directory holds; take it off to copy the directory itself. A path on the remote host that you used before and give with `=` stays as you used it. `mssh -f ~/"Doc` keeps its `~` outside the quote; it gave `"~/Documents"`, which names nothing.
 - Fixed: in bash with ble.sh, names in `~user/`, and behind `../` in a folder reached through a link, come beside the paths you used before.
 - Fixed: TAB, the check before Enter and the index build no longer hang on `node[1-999999999][5-1]`, a huge range that names no host.
+- Fixed: a Ctrl-C or SIGTERM in the moment mssh starts its threads could be lost, on every Python. mssh said that it was exiting and went on: after a first Ctrl-C while host names were looked up it said "nothing was run" and ran the command on every host. In the library a `KeyboardInterrupt` could be lost the same way.
 - Known, as in 6.80: `-X 10.0.0.0/24` skips nobody and says nothing, and `-X 10.0.0.1,3` skips only `.1`, as mssh splits hosts at the `/` and the `,` and takes a bare number for an address: write `10.0.0.1-254` and `10.0.0.1,10.0.0.3`. `-X 'node[10-1]'` skips nobody either. Planned for 6.82.
 
 ## Upgrading to 6.80 from 6.79

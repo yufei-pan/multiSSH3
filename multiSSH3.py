@@ -342,13 +342,19 @@ def _stop_signal_handler(sig, frame):
 	# not _exit_with_code: --return_zero is for failed hosts, a stopped mssh did not succeed
 	raise SystemExit(128 + sig)
 
-def _exit_replaced_by(error):
-	'''The SystemExit that error replaced while it was being raised, None if there is none.'''
-	while error is not None:
-		if isinstance(error, SystemExit):
-			return error
-		error = error.__context__
-	return None
+def _raise_exit_replaced_by(error):
+	'''
+	Raise the exit (SystemExit, or KeyboardInterrupt in a library caller) that error replaced, if it did.
+
+	A signal handler's exit passes through the clean-up of what it interrupted, and an error there takes
+	its place: from curses, or from Thread.start(), which can find its lock not taken back yet
+	(RuntimeError: release unlocked lock).
+	'''
+	exiting = error
+	while exiting is not None:
+		if isinstance(exiting, (SystemExit, KeyboardInterrupt)):
+			raise exiting
+		exiting = exiting.__context__
 
 def _install_signal_handlers():
 	'''
@@ -2527,7 +2533,8 @@ def _run_in_threads(function, items, max_workers=32):
 		thread = threading.Thread(target=worker, daemon=True)
 		try:
 			thread.start()
-		except RuntimeError:
+		except RuntimeError as error:
+			_raise_exit_replaced_by(error)
 			# no more threads allowed (pids limit, ulimit -u): the running ones take the rest
 			break
 		threads.append(thread)
@@ -4960,7 +4967,8 @@ def start_run_on_hosts(hosts, timeout=60,password=None,max_connections=4 * _cpu_
 			pool['alive'] += 1
 		try:
 			thread.start()
-		except RuntimeError:
+		except RuntimeError as error:
+			_raise_exit_replaced_by(error)
 			# no more threads allowed (ulimit -u, pids limit)
 			with lock:
 				pool['alive'] -= 1
@@ -7045,11 +7053,9 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 				try:
 					curses.wrapper(curses_print, hosts, threads, min_char_len = window_width, min_line_len = window_height, single_window = single_window)
 				except Exception as error:
-					exiting = _exit_replaced_by(error)
-					if exiting is not None:
-						# mssh was exiting (SIGHUP, SIGTERM) and curses failed to restore the terminal, which
-						# hung up: exit as asked, drawing on it again would fail the same way
-						raise exiting
+					# mssh was exiting (SIGHUP, SIGTERM) and curses failed to restore the terminal, which
+					# hung up: exit as asked, drawing on it again would fail the same way
+					_raise_exit_replaced_by(error)
 					try:
 						os.environ['TERM'] = 'xterm-256color'
 						curses.wrapper(curses_print, hosts, threads, min_char_len = window_width, min_line_len = window_height, single_window = single_window)
