@@ -894,7 +894,7 @@ mssh -f ./data/ allServers /tmp/data/
 - A host on the unreachable list is skipped, as for a command (`-a` tries it): no `ssh-copy-id` runs for it, mssh says `Skipping unavailable host: HOST`, and it does not count toward the exit code. A failed copy leaves the list as it is; one that succeeded takes the host off.
 - `ssh-copy-id` checks host keys as every ssh mssh runs does: unless `SSH_STRICT_HOST_KEY_CHECKING` is true, it gets `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`, so new nodes, not yet in `known_hosts`, need no answer to a host key question (with `-p`, sshpass cannot give one). With `SSH_STRICT_HOST_KEY_CHECKING` true, it checks them as your ssh config says.
 - From `-ea, --extraargs` it gets what every `ssh-copy-id` takes (that of OpenSSH 7.4 on CentOS 7 and later): ssh's `-o` and `-p`, and its `-J` as `-o ProxyJump=`, alone, behind ssh's flags (`-vp 2222`) or with the value attached (`-Jhost`), and scp's `-P PORT` (`-P2222` too) as `-p PORT`. The other words are left out: ssh's `-i` (the `-i` of `ssh-copy-id` names the key to install), `-F` (the `ssh-copy-id` of OpenSSH 8.0 and older fails on it) and rsync's options.
-- A host `ssh-copy-id` failed on is a failed host: it counts towards the exit code and is listed in `failed_hosts`, also when a command runs after the copy. Without a command, mssh exits with 127 if it finds no `ssh-copy-id`.
+- A host `ssh-copy-id` failed on is a failed host: it counts towards the exit code and is listed in `failed_hosts`, also when a command runs after the copy. With no command and no files, mssh exits with 127 if it finds no `ssh-copy-id`.
 - Example: `mssh -ci -u admin -p 'PASSWORD' newnode[01-20]`
 
 ### `-I, -nh, --no_history` | _`DEFAULT_NO_HISTORY`_
