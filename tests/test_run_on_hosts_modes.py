@@ -271,6 +271,10 @@ def _echoed_hosts(hosts, commands, **kwargs):
 	("admin@.2,.1", ["GROUP", ".3"], "root", "root@.1 admin@.2 root@.3"),
 	# where -u holds an @, every host of an alias did. The user is what stands in front of it
 	("root@.1,.2", "GROUP,.3", "alice@corp", "alice@.2 root@.1 alice@.3"),
+	# and behind one that it starts with (taken for no user, your own login would get the password)
+	("", ".1,.2", "@corp", "corp@.1 corp@.2"),
+	# a host typed with an empty user ("$U@web1" with nothing in it) went to the end too
+	("", "@.2,.1", "root", "root@.2 root@.1"),
 	# the hosts of an alias are sorted as it writes them (user@host), whoever runs the script (DEFAULT_USERNAME)
 	("root@.1,admin@.2,.10,.9", "GROUP", None, ".9 .10 admin@.2 root@.1"),
 	("root@.1,.2", "GROUP", "alice", "alice@.2 root@.1"),
@@ -339,13 +343,27 @@ def test_the_line_of_a_run_one_on_one_names_the_hosts_in_their_order(monkeypatch
 @pytest.mark.parametrize("no_history", [True, False])
 @pytest.mark.parametrize("kind", [list, iter])
 def test_the_library_takes_any_iterable_of_host_strings(tmp_path, kind, no_history):
-	# up to 6.84 an item with a blank was no host, and a generator a TypeError, or with the history on no hosts at all
+	# up to 6.84 a generator was a TypeError, or with the history on no hosts at all
 	history = tmp_path / "history"
-	ran = multiSSH3.run_command_on_hosts(kind(["10.0.0.2 10.0.0.3", "10.0.0.1"]), ["echo 1", "echo 2", "echo 3"], oneonone=True, no_start=True, called=True,
+	ran = multiSSH3.run_command_on_hosts(kind(["10.0.0.2,10.0.0.3", "10.0.0.1"]), ["echo 1", "echo 2", "echo 3"], oneonone=True, no_start=True, called=True,
 		no_history=no_history, history_file=str(history))
 
 	assert [h.name for h in ran] == ["10.0.0.2", "10.0.0.3", "10.0.0.1"]
-	assert no_history or history.read_text().split("\t")[3] == "'10.0.0.2 10.0.0.3,10.0.0.1'"
+	assert no_history or history.read_text().split("\t")[3] == "10.0.0.2,10.0.0.3,10.0.0.1"
+
+
+@pytest.mark.parametrize("kind", [list, set, iter])
+@pytest.mark.parametrize("item, names", [
+	("john smith@10.0.0.1", ["john smith@10.0.0.1"]), ("10.0.0.[1 - 3]", ["10.0.0.1", "10.0.0.2", "10.0.0.3"]), ("10.0.0.1 10.0.0.2", []),
+], ids=["a user with a blank", "a range with blanks", "two hosts"])
+def test_an_item_of_a_list_with_no_comma_is_one_name(kind, item, names):
+	# as in 6.84, blanks and all: split there, web1's password for "john smith" would go to smith, and to a machine called john
+	def run(hosts, commands, **kwargs):
+		return [h.name for h in multiSSH3.run_command_on_hosts(hosts, commands, no_start=True, called=True, quiet=True, **kwargs)]
+
+	assert run(kind([item]), ["echo 1"]) == names
+	# (one on one 6.84 put it at the end, and looked its words up one by one)
+	assert run([item, "10.0.0.9"], ["echo 1"] * (len(names) + 1), oneonone=True) == names + ["10.0.0.9"]
 
 
 @pytest.mark.parametrize("kind", [list, tuple, set, iter])

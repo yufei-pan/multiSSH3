@@ -635,7 +635,7 @@ mssh -ea="-o ProxyCommand='ssh -W %h:%p bastion'" allServers uptime
 
 ### `-11, --oneonone` | _`DEFAULT_ONE_ON_ONE`_
 - Run commands in one-on-one mode, where each command corresponds to each host, front to back.
-- Hosts are taken in the order they are given. A range or an environment variable expands in its place in ascending order, e.g. `b,a[1-2]` pairs the commands with `b`, `a1`, `a2`. A host that the variable writes with a user other than `-u`'s is sorted with it ( `GRP='root@web1,admin@web2'` is `web2`, then `web1` ), and a range of users takes the hosts once for each user. The `>` line that mssh prints keeps that order: run again, it pairs the hosts as the run did.
+- Hosts are taken in the order they are given. A range or an environment variable expands in its place in ascending order, e.g. `b,a[1-2]` pairs the commands with `b`, `a1`, `a2`. A host that the variable writes with a user other than `-u`'s is sorted with it ( `GRP='root@web1,admin@web2'` is `web2`, then `web1` ), and a range of users takes the hosts once for each user ( one to which the variable gives a user comes once ). The `>` line that mssh prints keeps that order: run again, it pairs the hosts as the run did.
 - Hosts skipped with `-X, --skip_hosts` are left out before pairing, so give one command per remaining host. An unreachable host keeps its command, which is skipped.
 - With a sync ( `-fs`, or `-f` with no destination ) each host gets the path in its place: those of `-f` come first, then those of `-fs`, then the words behind the hosts, each in the order given. Quote a glob ( `'web*.conf'` ): mssh puts its files in ascending order in its place, as the hosts of a range, where the shell puts `web10.conf` before `web2.conf`. A path given twice is for two hosts. Where a path to send is not there, or one is empty, mssh stops and copies nothing.
 - If command list length is not equal to expanded host list length, an error will be raised.
@@ -803,7 +803,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-ef, --env_file ENV_FILE` | None
 - Replace the env file look up chain with this env_file. ( Still work with `--no_env` )
-- Only this file will be used for env file hostname resolution. An empty name ( a script's `"$ENV_FILE"` with nothing in it ) stops mssh with exit code 2.
+- Only this file will be used for env file hostname resolution. Where its name is empty ( a script's `"$ENV_FILE"` with nothing in it ), mssh says so and reads the default env files.
 - Useful when you want to use a specific env file for hostname resolution.
 
 ### `-efs, --env_files ENV_FILES` | _`DEFAULT_ENV_FILES`_
@@ -875,7 +875,7 @@ mssh -f ./data/ allServers /tmp/data/
 ### `--config_file [CONFIG_FILE]` | None
 - Additional config file path to load options from.
 - Will be loaded last thus overwriting other config file values.
-- Use without value to use `multiSSH3.config.json` in the current working directory. An empty name ( a script's `"$CONF"` with nothing in it ) stops mssh with exit code 2.
+- Use without value to use `multiSSH3.config.json` in the current working directory. Where the name given is empty ( a script's `"$CONF"` with nothing in it ), mssh says so and reads only the default config files.
 - The file is named after `=` (`--config_file=FILE`), or as the next word unless mssh reads that word as an option or stops at it, or on Python 3.6 takes it as a command word ([the rules](#remote-commands-with-options)). A file whose name starts with `-` is therefore given as `--config_file=FILE`: after a bare `--config_file`, `-p.json` is `-p` with the value `.json` ([limitations](docs/limitations.md#a-bare---config_file-cannot-name-a-file-whose-name-starts-like-a-short-option)). `--config_file` in an option's value place is an error, except after `-ea` and `-ia`, which take it as their value (`-p --config_file=x` exits 2), and an option whose value is optional (`-k`, `-s`, `--store_config_file`) reads the line without `--config_file` and its file (`--store_config_file --config_file=base.json out.json` writes `out.json`).
 - It only names a file to read, also with `--generate_config_file`, which still prints to stdout. A `CONFIG_FILE` that does not exist, or is a directory, is ignored whole and not created: the warning, `Warning: The file given with --config_file was not found, ignoring it.`, names nothing, and the `> mssh ...` line and the history leave the option out. Only mssh's default name, `multiSSH3.config.json` (what a bare `--config_file` takes), is named when it is missing: `Warning: Config file 'multiSSH3.config.json' not found, ignoring it.`
 
@@ -1417,15 +1417,16 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.85 from 6.84
 
-One on one ( `-11` ), some hosts went to the end of the list up to 6.84, or to a later word that names them too, and have their place in it now. If a script runs such a line, look at who gets what: with `-u`, or a `DEFAULT_USERNAME` in a config file, a host to which an alias gives another user ( `GRP='admin@web1,web2'` ) or one typed with an empty user ( `@web1` ); and any host that ends up with two `@` in front of it ( `-u alice@corp`, or an env file's `root@$GRP` ). Every other line pairs as before. The completion's glue files did not change: nothing to install again.
+One on one ( `-11` ), some hosts went to the end of the list up to 6.84, or to a later word that names them too, and have their place in it now. If a script runs such a line, look at who gets what: with `-u`, or a `DEFAULT_USERNAME` in a config file, a host to which an alias gives another user ( `GRP='admin@web1,web2'` ) or one typed with an empty user ( `@web1` ); and the hosts of an alias or of a range of addresses with two `@` in front of them ( `-u alice@corp`, or an env file's `root@$GRP` ). Every other line pairs as before. The completion's glue files did not change: nothing to install again.
 
 - Fixed: `mssh -u root -11 GRP,web3 'echo 1' 'echo 2' 'echo 3'`, with that alias, gives web1 `echo 1`, web2 `echo 2` and web3 `echo 3`. Up to 6.84 web2 got `echo 1`, web3 `echo 2` and web1 `echo 3`, with exit code 0: if you ran such a line, look at what the hosts got.
 - Fixed: the `>` line that mssh prints of a run one on one keeps the order of the hosts. Up to 6.84 it wrote `web2,web1` as `web[1-2]`: copied from a log and run again, it gave each of the two what the other had.
-- Changed: an empty path for `-ef`, `--config_file` or `--store_config_file` ( a script's `"$CONF"` with nothing in it ) stops mssh with exit code 2. Up to 6.84 the option counted as not given: the default files decided on the hosts and the login, and an empty `--store_config_file` with no command on the line logged in to every host of `DEFAULT_HOSTS`. A script that wants the default files leaves the option out.
-- Fixed: `mssh -ci -f a.conf web1` copies `a.conf` once `ssh-copy-id` is done. Up to 6.84 it copied nothing, with exit code 0. A password ( `-p`, `MSSH_PASSWORD`, `DEFAULT_PASSWORD` ) goes to the hosts for this copy too. A fetch runs as well: `mssh -ci -G -f /etc/x web1` writes web1's `/etc/x` over this machine's.
+- Changed: an empty path for `--store_config_file` ( a script's `"$CONF"` with nothing in it ) stops mssh with exit code 2. Up to 6.84 it counted as not given: with no hosts and no command on the line, mssh logged in to every host of `DEFAULT_HOSTS`.
+- Changed: an empty path for `-ef` or `--config_file` still counts as not given, and a warning now says that the default files are read.
+- Fixed: `mssh -ci -f a.conf web1` ( and `-ci -fs a.conf web1` ) copies `a.conf` once `ssh-copy-id` is done. Up to 6.84 it copied nothing, with exit code 0. A password ( `-p`, `MSSH_PASSWORD`, `DEFAULT_PASSWORD` ) goes to the hosts for this copy too. A fetch runs as well: `mssh -ci -G -f /etc/x web1` writes web1's `/etc/x` over this machine's.
 - Fixed: `-u 'u[1,3]'` logs in as `u1` and `u3` ( with `-p`, the password goes to both ). Up to 6.84 it was cut at the comma, and mssh logged in as `3]`.
 - Changed: the path in the `Running command: PATH on hosts:` lines of a sync and the names in the warnings on links that a push keeps as links are quoted: an escape sequence in a file's name no longer reaches the terminal there.
-- New: a library call's `hosts` takes any iterable of host strings, a generator too, and an item can hold several hosts with blanks between them ( `['web1 web2']` ). A user whose name holds a blank goes in `username=`.
+- New: a library call's `hosts` takes any iterable of host strings, a generator too.
 
 ## Upgrading to 6.84 from 6.83
 

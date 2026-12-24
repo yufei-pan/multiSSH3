@@ -2688,7 +2688,7 @@ def _read_skip_hosts(given):
 	unquoted = _without_quotes(given) if isinstance(given, str) else tuple(map(_without_quotes, given))
 	if unquoted != given:
 		eprint(f'Warning: {where}the list came with quotes in it, and is read without them')
-	for part in _host_tokens_in_order(unquoted):
+	for part in _host_tokens_in_order(unquoted, to_skip=True):
 		# ("@": a variable that is empty, behind a user)
 		host = part if _OPTION_RE.match(part) else part.rpartition('@')[2] or '@'
 		names_one = False
@@ -7244,12 +7244,13 @@ def _natural_sort_key(text):
 	'''Sort key that compares the numbers inside a string numerically (node2 before node10), then as text (node01 before node1: a set has no order).'''
 	return tuple((0, int(part), '') if part.isdecimal() else (1, 0, part) for part in re.split(r'(\d+)', text) if part) + ((-1, 0, text),)
 
-def _host_tokens_in_order(hosts):
+def _host_tokens_in_order(hosts, to_skip=False):
 	'''
 	Split the hosts argument into host tokens, keeping the order they were given in.
 
 	Args:
 		hosts: A hosts string, or an iterable of host strings. Sets have no order and are sorted.
+		to_skip (bool): Hosts to skip: an item of a list is split at its blanks too
 
 	Returns:
 		list: The host tokens, with local_shell mapped to localhost like formHostStr
@@ -7262,9 +7263,12 @@ def _host_tokens_in_order(hosts):
 		items = list(hosts)
 	tokens = []
 	for item in map(str, items):
-		# (an item of a list with no "," is one name: vsock/3)
-		for token in _split_host_str(item) if isinstance(hosts, str) or ',' in item else item.split():
-			tokens.append('localhost' if token == 'local_shell' else token)
+		if isinstance(hosts, str) or ',' in item:
+			words = _split_host_str(item)
+		else:
+			# one name as it is: vsock/3, john smith@web1 (split, the password would go to smith), node[1 - 3]
+			words = item.split() if to_skip else [item.strip()]
+		tokens.extend('localhost' if word == 'local_shell' else word for word in words if word)
 	return tokens
 
 # The CLI default of each option (dest -> value) of the parser process_args built, config files applied:
@@ -7661,7 +7665,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if hosts is not None and not isinstance(hosts, str):
 		hosts = list(map(str.strip, sorted(hosts) if isinstance(hosts, (set, frozenset)) else hosts))
 	if not isinstance(skip_hosts, str):
-		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or ()))
+		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or (), to_skip=True))
 	file, files = _paths_given(file) + _paths_given(files), None
 	commands = format_commands(commands)
 	if not no_history:
@@ -8171,13 +8175,10 @@ def _number(value):
 	except (TypeError, ValueError):
 		raise argparse.ArgumentTypeError("must be a number")
 
-# an empty path (a script's "$CONF" with nothing in it) is not taken for "none given": the default files, read or written in its place, are not the one meant
-_EMPTY_PATH_ERROR = 'the path is empty: a variable with nothing in it?'
-
-def _nonempty_path(value):
-	'''argparse type of --store_config_file and --env_file. (--config_file is read before the parser: process_args)'''
+def _path_to_write(value):
+	'''argparse type of --store_config_file. An empty path is no "no path given", which writes the config every later run reads.'''
 	if not value:
-		raise argparse.ArgumentTypeError(_EMPTY_PATH_ERROR)
+		raise argparse.ArgumentTypeError("the path is empty: a variable with nothing in it?")
 	return value
 
 
@@ -8489,7 +8490,7 @@ def get_parser():
 	parser.add_argument('-Q',"-no","--no_output","--quiet", action='store_true', help=_plain_help(f"Do not print the output. (default: {DEFAULT_NO_OUTPUT})"), default=DEFAULT_NO_OUTPUT)
 	parser.add_argument('-Z','-rz','--return_zero', action='store_true', help=_plain_help(f"Return 0 even if there are errors. (default: {DEFAULT_RETURN_ZERO})"), default=DEFAULT_RETURN_ZERO)
 	parser.add_argument('-C','--no_env', action='store_true', help=_plain_help(f'Do not load the command line environment variables. (default: {DEFAULT_NO_ENV})'), default=DEFAULT_NO_ENV)
-	parser.add_argument('-ef',"--env_file", type=_nonempty_path, help="Replace the env file look up chain with this env_file. ( Still work with --no_env ) (default: None)", default=None)
+	parser.add_argument('-ef',"--env_file", type=str, help="Replace the env file look up chain with this env_file. ( Still work with --no_env ) (default: None)", default=None)
 	parser.add_argument('-efs',"--env_files", action='append', help="The files to load the mssh file based environment variables from. Can specify multiple. Load first to last. ( Still work with --no_env ) (default: [])", default=[])
 	parser.add_argument("-m","--max_connections", type=_whole_number, help="Max number of connections to use (default: 4 * cpu_count)", default=DEFAULT_MAX_CONNECTIONS)
 	parser.add_argument("-j","--json", action='store_true', help=_plain_help(f"Output in json format. (default: {DEFAULT_JSON_MODE})"), default=DEFAULT_JSON_MODE)
@@ -8502,7 +8503,7 @@ def get_parser():
 	parser.add_argument('-X',"-sh","--skip_hosts", type=str, action=_AddHosts, help=_plain_help(f"Skip the hosts in the list. Given again, it adds to the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
 	parser.add_argument('--generate_config_file', action='store_true', help='Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout')
 	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, Warning: will over write CLI options. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
-	parser.add_argument('--store_config_file',type = _nonempty_path,nargs='?',help=_plain_help(f'Refresh / store the specified config file with new params and command line args into the config file. Defaults to the first config file found in search path: {__working_config_file}'),const=...)
+	parser.add_argument('--store_config_file',type = _path_to_write,nargs='?',help=_plain_help(f'Refresh / store the specified config file with new params and command line args into the config file. Defaults to the first config file found in search path: {__working_config_file}'),const=...)
 	parser.add_argument('--debug', action='store_true', help='Print debug information')
 	parser.add_argument('-ci','--copy_id', action='store_true', help='Copy the ssh id to the hosts')
 	parser.add_argument('-I','-nh','--no_history', action='store_true', help=_plain_help(f'Do not record the command to history. Default: {DEFAULT_NO_HISTORY}'), default=DEFAULT_NO_HISTORY)
@@ -8868,7 +8869,8 @@ def process_args(args = None):
 	actions = get_parser()._option_string_actions
 	given_config_file, args = _config_file_given(_with_passed_on_values(sys.argv[1:] if args is None else args, actions), actions)
 	if given_config_file == '':
-		get_parser().error('argument --config_file: ' + _EMPTY_PATH_ERROR)
+		# (a script's "$CONF" with nothing in it. As a name that no file has, it does not stop the run)
+		eprint('Warning: --config_file has an empty path: only the default config files are read.')
 	try:
 		if given_config_file:
 			# expanded here: the shell leaves a ~ after --config_file= as it is
@@ -8914,6 +8916,10 @@ def process_args(args = None):
 		if getattr(args, dest, None) == []:
 			setattr(args, dest, '--')
 	args.config_file = given_config_file
+	if args.env_file == '':
+		eprint('Warning: -ef, --env_file has an empty path: the default env files are read.')
+		# the line echoed and recorded leaves it out: run again, it says nothing
+		args.env_file = None
 	try:
 		args.repeat = _positive_int(args.repeat)
 	except (TypeError, ValueError, argparse.ArgumentTypeError) as exc:

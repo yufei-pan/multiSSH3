@@ -178,21 +178,15 @@ def test_store_config_file_keeps_locked_down_system_config_locked(monkeypatch, t
 	assert _store_config(monkeypatch, system_config) == 0o600
 
 
-@pytest.mark.parametrize("argv, option", [
-	(["--store_config_file", ""], "--store_config_file"), (["--store_config_file="], "--store_config_file"),
-	(["--generate_config_file", "--store_config_file", ""], "--store_config_file"),
-	(["-ef", ""], "-ef/--env_file"), (["--env_file="], "-ef/--env_file"),
-	(["--config_file", ""], "--config_file"), (["--config_file="], "--config_file"),
-], ids=["store", "store=", "generate and store", "ef", "env_file=", "config_file", "config_file="])
-def test_an_empty_path_stops_mssh(capsys, argv, option):
-	# up to 6.84 the option counted as not given: the default files decided which hosts an alias names, or, with no command on the line, mssh
-	# logged in to every host of DEFAULT_HOSTS
+@pytest.mark.parametrize("argv", [["--store_config_file", ""], ["--store_config_file="], ["--generate_config_file", "--store_config_file", ""]], ids=" ".join)
+def test_an_empty_path_to_store_the_config_at_stops_mssh(capsys, argv):
+	# up to 6.84 it was no --store_config_file: with no hosts and no command on the line, mssh logged in to every host of DEFAULT_HOSTS
 	with pytest.raises(SystemExit) as exc_info:
 		multiSSH3.main(argv + ["-u", "root", "-p", "hunter2"])
 
 	said = capsys.readouterr()
 	assert (exc_info.value.code, said.out) == (2, "")
-	assert "argument {}: the path is empty: a variable with nothing in it?".format(option) in said.err
+	assert "argument --store_config_file: the path is empty: a variable with nothing in it?" in said.err
 	assert "hunter2" not in said.err
 
 

@@ -36,6 +36,16 @@ def test_process_args_warns_for_missing_explicit_config(tmp_path, capsys):
 	assert err == "Warning: The file given with --config_file was not found, ignoring it.\n"
 
 
+@pytest.mark.parametrize("argv", [["--config_file", ""], ["--config_file="]], ids=["word", "="])
+def test_an_empty_config_file_is_said_once_and_the_run_goes_on(capsys, argv):
+	# a script's "$CONF" with nothing in it, of which 6.84 said nothing. The echo and the history leave it out: run again, the line says nothing
+	args = multiSSH3.process_args(argv + ["127.0.0.1", "true"])
+
+	assert (args.hosts, args.commands) == ("127.0.0.1", ["true"])
+	assert capsys.readouterr().err == "Warning: --config_file has an empty path: only the default config files are read.\n"
+	assert "--config_file" not in multiSSH3.getStrCommand(**vars(args))
+
+
 def test_process_keys_missing_file_warns(tmp_path, monkeypatch, capsys):
 	missing = tmp_path / "no-such-key"
 	args = multiSSH3.get_parser().parse_args(
