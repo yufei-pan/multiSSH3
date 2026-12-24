@@ -345,6 +345,8 @@ Later files take precedence over earlier files: a name that a later file sets an
 
 Within a file, a variable is what the lines above it say, as in your shell: with `rack=web1`, `all=$rack` and then `rack=web2`, `all` is web1. A line can add to a name: `web="$web,web2"`, or `web+=,web2`, is what `web` is so far, in this file or an earlier one, and web2. Unlike your shell, mssh also fills in a variable that is set only further down. Without its `$` a name is an alias: with `all=rack`, `all` is always what `rack` is last. A list in quotes may go on over several lines.
 
+mssh reads the settings in these files ( `name=value`, behind `export` too ) and the variables in them ( `$name`, `${name}` ), and runs nothing: it does not follow `unset`, `source`, `$( )` or `${name:-other}`, and all settings in an `if`, a `case`, a loop or a function count, those of every branch, as they stand one after the other. Where your shell makes more of such a file, `export` the name there: the environment comes first ( but not with `--script` or `-C`, which leave it out ).
+
 > The current directory is not searched, as files there could redirect host aliases. Use `--env_files hosts.env` to add one. mssh points this out when a host name it cannot find is defined in `./.env`, `./host.env` or `./hosts.env` (read automatically up to 6.26).
 
 ### Example Env Hostname File
@@ -360,7 +362,7 @@ eu=''
 rhel8="$asia,$us_east"
 all="$us,$asia,$eu"
 ```
-( You can use bash replacements for grouping. )
+( You can use bash variables for grouping. )
 
 ### Hostname Range Expansion
 
@@ -1421,7 +1423,7 @@ __DEBUG_MODE = False
 
 An env file that sets a name twice is read as your shell reads it: a variable is what the lines above it say. Up to 6.86 the last setting in the file counted for the lines above it too: with `rack=web1`, `all=$rack` and then `rack=web2`, `mssh all` ran on web2. It runs on web1 now, and a password ( `-p` ) goes there. A `local rack=...` in a function of `~/.bashrc` counted as such a setting too. If a file that no shell reads sets a name anew at its end, to change the aliases above, move that line up, or write the aliases without the `$`: `all=rack` is what `rack` is last. A name that is set once, one used above its first setting, and one that a later file sets anew are read as before. The completion's glue files did not change: nothing to install again.
 
-- Fixed: a second line `web="$web,web2"` in an env file adds web2 to `web`, whether this file or an earlier one sets it. Up to 6.86 it was reported as an alias loop, and mssh ran on web2 alone.
+- Fixed: a second line `web="$web,web2"` in an env file adds web2 to `web`, whether this file or an earlier one sets it. Up to 6.86 it was reported as an alias loop, and mssh ran on web2 alone. ( mssh runs no `if`: where both of its branches add to `web`, `web` has the hosts of both. )
 - Fixed: `web+=,web2` in an env file does the same. Up to 6.86 such a line was dropped without a word: `mssh web` left web2 out, with exit code 0.
 - Fixed: a list in quotes in an env file may go on over several lines. Up to 6.86 mssh read its first line alone: the command ran on those hosts, and on none of the others, with exit code 0. A list with a `#`, a `=` or another quote in it is still read so.
 
