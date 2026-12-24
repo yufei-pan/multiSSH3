@@ -1075,8 +1075,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   grey text and `--store_config_file` do with it, and quotes around a variable's name.
 - Widened: 2026-12-24, chief's decision C1200 (not the user's words; to undo: "look up both addresses of each host when a skip list holds an IPv6 network"): a
   name with addresses of both kinds beside an IPv6 network, and a mask that starts as a host's address can.
-- Widened: 2026-12-24, chief's decision C1199 (not the user's words; to undo: "leave a skip list with an option in it out of the history"): the words of a list that
-  a library call records in the history.
+- Widened: 2026-12-24, chief's decisions C1199 and C1204 (not the user's words; to undo: "leave a skip list with an option in it out of the history", "a password typed in
+  the wrong place must never be shown"): the words of a list that a library call records in the history, of a generator too.
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
