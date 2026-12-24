@@ -728,6 +728,18 @@ def test_a_command_is_shown_as_typed(monkeypatch, tmp_path, capsys):
 	assert "Running command: cd '/a b'\nmake\t$X on hosts: mock-a\n" in err
 
 
+@pytest.mark.parametrize("command, files, shown", [
+	("/a\x1b]0;x\x07 b\nc/", ["f"], "$'/a\\x1b]0;x\\x07 b\\nc/'"),
+	("/a b/", ["f"], "/a b/"),
+	("printf '\x1b[1m'", None, "printf '\x1b[1m'"),
+], ids=["copy", "plain path", "command"])
+def test_the_output_shows_no_escape_sequence_of_a_copy_s_path(command, files, shown):
+	host = multiSSH3.Host("127.0.0.1", command, files=files)
+	host.returncode = 0
+
+	assert " EXECUTED COMMAND:\n {}\n".format(shown) in multiSSH3.generate_output([host])
+
+
 # (error_only: --script sets it)
 @pytest.mark.parametrize("kwargs, warned", [(dict(), True), (dict(commands=None, file_sync=True), True), (dict(error_only=True), True), (dict(gather_mode=True), False), (dict(quiet=True), False),
 	(dict(no_output=True), False)], ids=["copy", "sync", "script", "gather", "quiet", "no_output"])

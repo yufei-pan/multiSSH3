@@ -6226,7 +6226,8 @@ def _host_output_pieces(hosts, terminal_width):
 	for host in hosts:
 		max_length = max(max_length, len(max(host.name.split(','), key=len)) + 3)
 		commandLines = [f"{cyan_str}█{color_reset_str} EXECUTED COMMAND:"]
-		for line in host.command.splitlines():
+		# (of a copy it is a path: the name of a directory can hold an escape sequence)
+		for line in (_shell_quote(host.command) if host.files and re.search(r'[\0-\x1f\x7f]', host.command) else host.command).splitlines():
 			commandLines.extend(wrap(line))
 		hostPrintOut = [('', commandLines)]
 		lineBag = {(0,host.command)}
