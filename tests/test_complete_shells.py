@@ -3524,8 +3524,9 @@ def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed
 
 # each way of giving a copy, the word at the cursor its path on the remote host, or this machine's
 REMOTE_PATHS = ['mssh -f a.conf h {}', 'mssh --file=a.conf h {}', 'mssh -qf a.conf h {}', 'mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}',
-	'mssh -G -fs -- h {}']
-LOCAL_PATHS = ['mssh -f {}', 'mssh --file={}', 'mssh -fs -- h {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}']
+	'mssh -G -fs -- h {}', 'mssh -Gf={}', 'mssh -G -f /r/a h . --file={}']
+LOCAL_PATHS = ['mssh -f {}', 'mssh --file={}', 'mssh -fs -- h {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -qf={}', 'mssh -f a.conf h /r --file={}',
+	'mssh -f a.conf h /r --key={}']
 COPY_FILES = ['a.conf', 'sub/zzlocal', 'subx/zzother', 'crn.daily/zzapt', 'crn.daily/zzdpkg', 'my d/zzblank', 'my dx/zzother']
 
 
@@ -3564,9 +3565,7 @@ def test_tab_writes_no_other_directory_over_a_copy_s_path_on_the_remote_host(tmp
 				assert session.line_after(form.format(word), settle=True) == form.format(word)
 			# (the names in the directory typed go in as before, and so does the name of a directory not typed whole)
 			for word, name in (('sub/zzl', 'sub/zzlocal '), ('my\\ d/zz', 'my\\ d/zzblank '), ('cr', 'crn.daily/')):
-				# (ble.sh ends a directory behind an = with a space, as in 6.79)
-				if shell != 'ble' or not (word == 'cr' and form.endswith('={}')):
-					assert session.line_after(form.format(word), settle=True) == form.format(name)
+				assert session.line_after(form.format(word), settle=True) == form.format(name)
 	finally:
 		session.close()
 
@@ -3746,11 +3745,11 @@ def test_zsh_the_warning_for_no_match_is_shown_where_mssh_is_typed_itself(tmp_pa
 	assert (line, 'zz-none-of' in shown) == ('mssh h rm sub/zzo', True), shown
 
 
-@pytest.mark.parametrize('form', ['mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}', 'mssh -G -fs -- h {}'])
+@pytest.mark.parametrize('form', ['mssh -G h {}', 'mssh -G -f {}', 'mssh --gather_mode --file={}', 'mssh -Gf {}', 'mssh -G -fs -- h {}', 'mssh -Gf={}', 'mssh -G -f /r/a h . --file={}'])
 def test_fish_offers_no_name_of_another_directory_for_a_copy_s_path_on_the_remote_host(setup, tmp_path, form):
 	# (after -f fish offers no file name of this machine for it)
 	files = ['crn.daily/zzapt', 'subx/zzother', 'my d/zzblank', "it's/zzquote", 'zz(1)/zzf']
-	lead = '--file=' if form.endswith('={}') else ''
+	lead = form.split(' ')[-1][:-2]
 	assert fish_offers(setup, tmp_path, form.format('crn.d/'), files) == []
 	env, home = setup
 	rows = [('sub/zz', []), ('s/zz', []), ('"sub/zz', []), ("'crn.d/", []), ('crn.daily/zz', ['crn.daily/zzapt']), ('./subx/zz', ['./subx/zzother']), ('cr', ['crn.daily/'])]
@@ -3763,10 +3762,10 @@ def test_fish_offers_no_name_of_another_directory_for_a_copy_s_path_on_the_remot
 		assert found == [lead + text for text in offered], (word, found)
 
 
-@pytest.mark.parametrize('form', ['mssh -f {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -fs -- h {}'])
+@pytest.mark.parametrize('form', ['mssh -f {}', 'mssh -G -f /r/a h {}', 'mssh -Gf /r/a h {}', 'mssh -fs -- h {}', 'mssh -qf={}', 'mssh -f a.conf h /r --file={}', 'mssh -f a.conf h /r --key={}'])
 def test_fish_still_offers_a_path_of_this_machine_typed_in_short_in_a_copy(setup, tmp_path, form):
 	fish_writes_paths_out()
-	assert fish_offers(setup, tmp_path, form.format('s/zz'), ['subx/zzother']) == ['subx/zzother']
+	assert fish_offers(setup, tmp_path, form.format('s/zz'), ['subx/zzother']) == [form.split(' ')[-1][:-2] + 'subx/zzother']
 
 
 def test_fish_without_an_answer_offers_no_name_of_another_directory_for_the_file_a_gather_fetches(setup, tmp_path):
@@ -5475,26 +5474,29 @@ def test_bash_a_nospace_spec_with_words_ending_in_a_space_gives_no_second_space_
 	assert fresh_line(tmp_path, 'ble', 'ble', typed, keys=keys, options=options, history=history) == completed
 
 
-def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, word=None):
+def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, word=None, option=''):
 	"""COMPREPLY of the glue's TAB for the path word typed (as ble.sh keeps it: COMPS) when the engine answers with
-	candidates (text only) and directives, in a directory holding the files xfile and 'my file' that is also HOME; ble.sh
-	hands the function the word evaluated ($2: ~ and $VAR expanded here, quotes and backslashes gone, the whole in single
-	quotes when it holds a special character) and keeps its value in COMPV, unquoted; readline hands the word as typed.
-	word, the evaluated one, may name the directory as $WORK. Each reply word in brackets."""
+	candidates (text only) and directives, in a directory, also HOME, that holds the files xfile and 'my file' and the
+	directories zdir and ydir; ble.sh hands the function the word evaluated ($2: ~ and $VAR expanded here, quotes and backslashes gone, the
+	whole in single quotes when it holds a special character) and keeps its value in COMPV, unquoted; readline hands the word as typed.
+	word, the evaluated one, may name the directory as $WORK; option: what ble.sh split off in front of the word (--file=).
+	Each reply word in brackets."""
 	import shlex
 	work = tmp_path / 'work'
-	work.mkdir()
-	for name in ('xfile', 'my file'):
-		(work / name).write_text('')
+	(work / 'zdir').mkdir(parents=True)
+	# (ydir between the files, in the order made and in the reverse one, in which a small directory is listed on some file systems)
+	(work / 'xfile').write_text('')
+	(work / 'ydir').mkdir()
+	(work / 'my file').write_text('')
 	response = 'MSSHC1\\nD {}\\n{}E\\n'.format(directives, ''.join('C {}\\t\\tx\\n'.format(text) for text in candidates))
 	evaluated = (typed.replace('~', '$WORK') if word is None else word).replace('$WORK', str(work))
 	handed = evaluated if re.match(r'^[\w/.,+@%:=-]*$', evaluated) else "'" + evaluated + "'"
-	line = 'mssh -f ' + typed
+	line = 'mssh ' + (option or '-f ') + typed
 	script = ('. "$1"; HOME=$PWD; _mssh_complete_engine() {{ cat >/dev/null; printf "{}\\0"; }}; '
 		'{} COMP_LINE={} COMP_POINT={}; '
 		'_mssh_complete_guard _mssh_complete_tab mssh {} -f; printf "[%s]" "${{COMPREPLY[@]}}"'
-		).format(response, 'BLE_VERSION=1 comp_line={0} comp_point={1} COMPS={2} progcomp_prefix=;'.format(
-			shlex.quote(line), len(line), shlex.quote(typed)) + ' COMPV=' + shlex.quote(evaluated) + ';' if ble else '',
+		).format(response, 'BLE_VERSION=1 comp_line={0} comp_point={1} COMPS={2} progcomp_prefix={3};'.format(
+			shlex.quote(line), len(line), shlex.quote(option + typed), option) + ' COMPV=' + shlex.quote(option + evaluated) + ';' if ble else '',
 		shlex.quote(line), len(line), shlex.quote(handed))
 	output = subprocess.run([require_shell('bash'), '-c', script, 'probe', str(glue_file(tmp_path, 'bash'))],
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, cwd=str(work))
@@ -5503,9 +5505,11 @@ def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, wo
 
 
 @pytest.mark.parametrize('typed, candidates, directives, expected, evaluated', [
-	# ble.sh hands the function the word evaluated (/w/x), mssh's candidates are for the word as typed (~/x): the local
-	# files come for the word as typed too, or ~/xfile and $WORK/xfile are both listed
-	('~/x', ['~/xfile'], 'files', '[~/xfile]', None),
+	# ble.sh matches the names with its value of the word (/w/x) and puts them back as typed; mssh's candidates are for the word as typed (~/x):
+	# they go as the value too, or ~/xfile and $WORK/xfile are both listed (and with no start in common TAB puts in nothing)
+	('~/x', ['~/xfile'], 'files', '[$WORK/xfile]', None),
+	('~zz/x', ['~zz/xold', '~zz/xfile'], 'files', '[$WORK/xold][$WORK/xfile]', '$WORK/x'),
+	('~zz/zdir/../x', ['~zz/zdir/../xfile'], 'files', '[$WORK/zdir/../xfile]', '$WORK/zdir/../x'),
 	# a word with a backslash or an open quote: the files of the name it stands for
 	('my\\ f', [], 'files', '[my file]', 'my f'),
 	('"my f', [], 'files', '[my file]', 'my f'),
@@ -5513,12 +5517,42 @@ def ble_path_reply(tmp_path, typed, candidates, directives='files', ble=True, wo
 	('$HOME/x', [], 'files', '[$WORK/xfile]', '$WORK/x'),
 	('${HOME}/x', [], 'files', '[$WORK/xfile]', '$WORK/x'),
 	('"$HOME/x', [], 'files', '[$WORK/xfile]', '$WORK/x'),
-	('~/my\\ f', [], 'files', '[~/my file]', '$WORK/my f'),
-	# ignoring case: the candidate in the case typed goes in alone (the word compared is the one typed, not the evaluated)
-	('~/xf', ['~/XFILE', '~/xfile'], 'files icase', '[~/xfile]', None),
+	('~/my\\ f', [], 'files', '[$WORK/my file]', '$WORK/my f'),
+	# a user being typed: the names start with what is typed, not with its home (/var/mail for ~mail)
+	('~zz', [], 'files', '[]', '$WORK/x'),
+	# ignoring case: the candidate in the case typed goes in alone, also where no name here is beside mssh's own words, which keep the ~ then
+	('~/xf', ['~/XFILE', '~/xfile'], 'files icase', '[$WORK/xfile]', None),
+	('~/xf', ['~/XFILE', '~/xfile'], 'remote icase', '[~/xfile]', None),
+	('~/my\\ f', ['~/my FILE', '~/my file'], 'remote icase', '[~/my file]', '$WORK/my f'),
 ])
-def test_blesh_path_value_files_are_for_the_word_as_typed(tmp_path, typed, candidates, directives, expected, evaluated):
+def test_blesh_path_value_files_are_for_ble_sh_s_value_of_the_word(tmp_path, typed, candidates, directives, expected, evaluated):
 	assert ble_path_reply(tmp_path, typed, candidates, directives, word=evaluated) == expected
+
+
+def test_blesh_a_directory_behind_an_equals_sign_takes_its_slash_and_keeps_its_place(tmp_path):
+	# (mssh's own words first, in the engine's order, then the names here, files and directories as the folder lists them: the grey text is the first
+	# match, and a directory's name, which can hold a password, comes no sooner than it did)
+	reply = ble_path_reply(tmp_path, '', ['zold', 'zdir'], option='--file=')
+	here = [name + '/' if name == 'ydir' else name for name in os.listdir(str(tmp_path / 'work')) if name != 'zdir']
+	assert reply == ''.join('[{}]'.format(name) for name in ['zold', 'zdir/'] + here)
+
+
+@pytest.mark.parametrize('directives', ['files', 'files remote'])
+@pytest.mark.parametrize('candidates', [['zdir', 'zdir/'], ['zdir/', 'zdir'], ['zdir/'], ['zold', 'zold/']])
+def test_blesh_mssh_s_own_words_that_differ_only_by_a_slash_both_stay(tmp_path, candidates, directives):
+	# (to rsync zdir is the directory, zdir/ what it holds. A directory of the name is here)
+	here = [] if 'zdir/' in candidates else ['zdir/']
+	assert ble_path_reply(tmp_path, 'z', candidates, directives, option='--file=') == ''.join('[{}]'.format(name) for name in candidates + here)
+
+
+@pytest.mark.parametrize('typed, candidates, expected', [
+	('z', ['zdir'], '[zdir]'), ('~/z', ['~/zdir'], '[~/zdir]'), ('z', [], '[zdir/]'),
+	# (a directory here beside it, that mssh has no word for)
+	('', ['zdir', 'xfile', 'my file'], '[zdir][xfile][my file][ydir/]'),
+])
+def test_blesh_a_directory_here_puts_no_slash_behind_mssh_s_own_word_for_a_path_on_the_remote_host(tmp_path, typed, candidates, expected):
+	# (what -G fetches: to rsync results/ is what the directory holds, results the directory)
+	assert ble_path_reply(tmp_path, typed, candidates, 'files remote', word=typed, option='--file=') == expected
 
 
 def test_readline_path_value_files_are_for_the_word_readline_hands_over(tmp_path):

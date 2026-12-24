@@ -1001,6 +1001,40 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: a Windows operator reports it.
 - Approved: chief's decision 2026-12-04 (C430), option (a): a few small files per killed run, Windows only, and no Windows machine tests mssh.
 
+### Many large host names in one list can still take the memory of the machine
+- Kind: known limitation
+- What the operator sees: one range or wildcard name stands for at most 1,048,576 hosts, but a list of many names that each fit
+  (`10.0-15.x.x,11.0-15.x.x,12.0-15.x.x`), a variable of an env file that lists as many, or a user name of thousands of characters in front of
+  a range adds up: three such names ran out of 2 GB (a run on one alone needs an estimated 2.4 GB). Before 6.81 one name was enough.
+- The way out: a program that passes host names from outside to mssh bounds their number itself, or runs under a memory limit.
+- Why: it takes a bound for the whole call, and a rule for which names to drop. Nobody types such a list by accident.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
+
+### A sync of a path with a `..` behind a link sends the file beside the link, or fails
+- Kind: deferred
+- What the operator sees: a sync (`-fs`, or `-f` with no destination) of `link/../x`, where `link` is a link to a directory. mssh finds the
+  file as the system does (beside what the link points to), then takes `link/..` off as text: rsync is given the path beside the link, which
+  is another file of that name, or does not exist. In 6.80 too. `../x` typed in a folder reached through a link is right.
+- The way out: give the path without the `..`.
+- Why: a sync puts each file at the same absolute path on the remote host, and that path is made from the text.
+- Revisit when: 6.82.
+- Noted: 2026-12-23, found by 6.81's last review; a deferral, not asked.
+
+### Some ways to write a skip list skip fewer hosts than you meant
+- Kind: deferred
+- What the operator sees: the command runs on hosts that `-X, --skip_hosts` was to leave out. Without an error: `-X 10.0.0.0/24` skips nobody
+  (mssh splits hosts at the `/`), `-X 10.0.0.1,3` only `.1` (a bare number is taken for an address), `-X 'node[10-1]'` nobody (the range counts
+  down), and of two `-X` only the last counts. A host with no address on this machine (one behind a ProxyJump) is compared by user and name:
+  `-X db1` skips `db1`, not `admin@db1`, and `-X 'u[1-]@db1'`, a user range with an end missing, skips neither. With an error line, and the run
+  goes on: names in a form mssh does not read (`node[1:3]`, `node[1..3]`, `node{1..3}`, `10.0.0.X`, `10.0.0.1O`).
+  In a program that calls mssh from several threads, a call whose skip list mssh cannot read can now and then run instead of raising
+  `MultiSSHError`: where another thread's call has another `no_env`, or an env file changed, at that moment. 6.80 did all of this.
+- The way out: one `-X`, with hosts as `10.0.0.1-254`, `10.0.0.1,10.0.0.3` or `node[1-3]`, and `admin@db1` for a host without an address.
+- Plan (6.82): one design for what a skip list says, from the option to the hosts it is compared with.
+- Revisit when: 6.82.
+- Noted: 2026-12-23, found by 6.81's reviews; a deferral, not asked.
+
 ## Autocomplete
 
 ### Older glue files draw the Ctrl-R menu and warnings in ASCII
@@ -1140,12 +1174,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: with ble.sh, one of mssh's own remote words (from its history) that names a
   directory existing on this machine goes in with `/` and no space: with `othercmd srcx` in mssh's history and a
   local directory `srcx`, `mssh h othercmd sr<TAB>` gives `srcx/`. Plain bash gives `srcx ` since 6.38. On a
-  remote that has the directory too, the word still names it.
+  remote that has the directory too, the word still names it. In a path that `-G` fetches, the `/` means to rsync what the directory holds: take it
+  off to fetch the directory itself (`mssh -G h -f res`; from 6.81 behind a `~/` too).
 - Why: ble.sh marks every word a completion function returns that names a directory here; its switch for that
   (`ble/no-mark-directories`) applies to the whole reply, and would cost the remote command's local directory
   names their `/` and missing space.
 - Revisit when: an operator hits it with a word that is not a directory on the remote.
-- Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
+- Approved: 2026-11-01, the user chose "Known limitation (Recommended)"; the sentence on `-G`: chief's decision C1179, 2026-12-23, not the
+  user's words (to undo: 'mssh must not complete file names in more places').
 
 ### ble.sh: a remote ~/ path from mssh's history goes in with a bare ~
 - Kind: known limitation
@@ -1766,8 +1802,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 ### zsh, fish and ble.sh: a path on the remote host typed in short is not written out
 - Kind: known limitation
 - What the operator sees: TAB completes a path on the remote host only inside the directories as typed: in a remote command (zsh and
-  fish from 6.79, ble.sh before too), and from 6.80 in a copy (where `-f` puts the files, what `-G` fetches), but not yet for a copy's path
-  given with `=` in a rarer way ([its entry](#a-copys-path-on-the-remote-host-given-with--can-still-be-written-over)).
+  fish from 6.79, ble.sh before too), and from 6.80 in a copy (where `-f` puts the files, what `-G` fetches; from 6.81 also where its path
+  is given with `=` behind short options written together, `-Gf=PATH`, or behind the command words, `--file=PATH`).
   With `sub/zzfile` here, `mssh h cat s/zz<TAB>` and `mssh -f a.conf h s/zz<TAB>` stay as typed, where plain `cat` writes `sub/zzfile`; so does a
   directory typed in another case (`Sub/` for `sub/`; in zsh under a matcher that ignores case), and a name with a `/` that is no
   file (`git checkout fe/a` for `feature/a`). In zsh also `~/D/pr` for `~/Documents/project`. The part at the cursor still completes, so TAB at each
@@ -1775,14 +1811,17 @@ Ctrl-R or during TAB's query losing the line's first letter).
   correcting completers still change the directory typed, as in 6.78: Ctrl-X c, `_approximate` or `_correct` ahead of `_complete`, and in one case
   behind it, where another command runs mssh ([`sudo mssh`, `xargs mssh`](#zsh-behind-sudo-or-xargs-a-correcting-completer-can-write-another-directory-over-the-one-typed)).
   In zsh one path of mssh's history comes sooner than in 6.79: with `mssh -G --file=sub/zz<TAB>`, where that history holds a path in `sub/` and
-  this machine has only a neighbour (`subx/`), it goes in at the first TAB, where 6.79 wrote the neighbour and never showed it (it matters only if
+  this machine has only a neighbour (`subx/`), it goes in at the first TAB, where 6.79 wrote the neighbour and never showed it; from 6.81, in
+  zsh and fish, also where the `-G` is written together with a password (`-Gp SECRET`), where 6.80 wrote the neighbour (it matters only if
   that file's own name holds a password).
 - Why: the directory is the remote host's. The shells took it for the start of a name on this machine and wrote that name over
   it: `mssh h rm sub/zz` became `rm subx/zzother`, and zsh made `/etc/cron.d/` into `/etc/cron.daily/`. Only the remote host
   could tell a short path from a directory that is not here.
 - Revisit when: an operator whose hosts share this machine's directories (a shared home) misses it.
-- Approved: chief's decision C1044, 2026-12-22, for a remote command, and C1110, 2026-12-23, for a copy's path; not the user's words. To undo, the
-  user says: 'mssh must write out short remote paths at one TAB again', or, for a copy alone, 'write out a short path in a copy again'.
+- Approved: chief's decisions C1044, 2026-12-22, for a remote command, C1110, 2026-12-23, for a copy's path, and C1179, 2026-12-23, for
+  `-Gp SECRET`; not the user's words. To undo, the
+  user says: 'mssh must write out short remote paths at one TAB again', for a copy alone 'write out a short path in a copy again', or, for
+  C1179, 'mssh must not complete file names in more places'.
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
@@ -1814,15 +1853,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-12-22; narrowed 2026-12-23 (6.80).
 - Approved: chief's decision C1111, 2026-12-23, not the user's words. To undo, the user says: 'end every correction behind sudo mssh'.
 
-### A copy's path on the remote host given with = can still be written over
+### bash: the line editor's TAB lists no files behind options written together with an =
 - Kind: deferred
-- What the operator sees: in zsh and fish, TAB can still write a similar directory of this machine over a copy's path on the remote host given
-  in one of the rarer ways: attached with `=` to options written together (`mssh -Gf=s/zz<TAB>` gives `-Gf=subx/zzother` in zsh), or as
-  `--file=` or `-f=` behind the command words (`mssh -G -f a h . --file=sub/zzo` gives `--file=subx/zzother`). The other way round, a file of
-  this machine given so behind the command words of a push is no longer written out from a short path, as 6.79 did
-  (`mssh -f a.conf h /dst --file=s/zz`). Look at the line before you press Enter.
-- Why: the engine reads such a word as a command word or as an option's name, not as the option's value, so it does not say whose path it is.
-- Plan (6.81): the engine reads it as the value of the option, as mssh does.
-- Revisit when: 6.81.
-- Noted: 2026-12-23, found by 6.80's review; a deferral, not asked.
-
+- What the operator sees: with the plain-bash line editor turned on (`mssh --completion install bash editor`), TAB lists no file names at
+  `-qf=PATH`, `-Gf=PATH` and `-qk=PATH`, nor at a file option's `=` behind a copy's paths (`mssh -f a h /dst --key=PATH`). At `-f PATH`, `-f=PATH`
+  and `--key=PATH` in front of the hosts it does, and bash's own TAB, without the editor, lists them everywhere.
+- Why: the editor looks for the names from where the engine says the option's value starts, and the engine says that of an option word of its
+  own only. 6.80 did the same.
+- Revisit when: 6.82.
+- Noted: 2026-12-23, found by 6.81's reviews; a deferral, not asked.

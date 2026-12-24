@@ -267,6 +267,34 @@ def test_exit_from_the_tui_stands_when_the_terminal_hung_up(fake_host, monkeypat
 	assert tries == [1]
 
 
+def test_tui_that_cannot_start_in_a_clean_up_after_an_exit_tries_again(fake_host, monkeypatch):
+	# a program that calls mssh while it handles its own exit has that one in the chain of curses' error: mssh is not exiting
+	import curses
+
+	tries = []
+
+	def unknown_terminal(*args, **kwargs):
+		tries.append(os.environ["TERM"])
+		if len(tries) == 1:
+			raise curses.error("setupterm: could not find terminal")
+		host.returncode = 0
+
+	host = fake_host("mock-a", "scancel -u me")
+	_pretend_terminal(monkeypatch)
+	monkeypatch.setenv("TERM", "no-such-terminal")
+	finished = threading.Thread(target=lambda: None)
+	finished.start()
+	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", lambda hosts, **kwargs: [finished])
+	monkeypatch.setattr(curses, "wrapper", unknown_terminal)
+
+	try:
+		raise SystemExit(3)
+	except SystemExit:
+		_process([host], no_watch=False)
+
+	assert tries == ["no-such-terminal", "xterm-256color"]
+
+
 @pytest.mark.parametrize("stdin", [_Stream(False), None], ids=["redirected", "closed"])
 def test_no_tui_and_no_stdin_pipe_when_stdin_is_not_a_terminal(fake_host, monkeypatch, stdin):
 	seen = []

@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.80'
+version = '6.81'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-23'
@@ -296,7 +296,9 @@ def signal_handler(sig, frame):
 	'''
 	global _emo
 	if not _commands_started:
-		# still resolving hosts: nothing runs yet, so stop before anything does
+		# still resolving hosts: nothing runs yet, so stop before anything does. Python can drop the exit (one raised in a __del__): _emo
+		# then keeps the run from starting
+		_emo = True
 		_exit_with_code(1, 'Ctrl C caught before any command started, nothing was run')
 	if not _emo:
 		eprint('Ctrl C caught, exiting...')
@@ -342,13 +344,21 @@ def _stop_signal_handler(sig, frame):
 	# not _exit_with_code: --return_zero is for failed hosts, a stopped mssh did not succeed
 	raise SystemExit(128 + sig)
 
-def _exit_replaced_by(error):
-	'''The SystemExit that error replaced while it was being raised, None if there is none.'''
-	while error is not None:
-		if isinstance(error, SystemExit):
-			return error
+def _raise_exit_replaced_by(error, handled):
+	'''
+	Raise the exit (SystemExit, or KeyboardInterrupt in a library caller) that error replaced, if it did.
+
+	A signal handler's exit passes through the clean-up of what it interrupted, and an error there takes
+	its place: from curses, or from Thread.start(), which can find its lock not taken back yet
+	(RuntimeError: release unlocked lock).
+
+	handled is sys.exc_info()[1] from before the call that gave error: a program that calls mssh while it
+	handles a Ctrl-C has that one in error's chain too, and error replaced nothing.
+	'''
+	while error is not None and error is not handled:
+		if isinstance(error, (SystemExit, KeyboardInterrupt)):
+			raise error
 		error = error.__context__
-	return None
 
 def _install_signal_handlers():
 	'''
@@ -2066,8 +2076,11 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 		for hostname in hostnames_str.split(',')
 	)))
 	compact_hosts = __compact_hostnames(hostSet)
-	if verify:
-		if frozenset(expand_hostnames(compact_hosts)) != hostSet:
+	if any(_too_many_hosts(name) for name in compact_hosts):
+		# names that fit joined into one that does not: a run, which expands them again, would reject it
+		compact_hosts = hostSet
+	elif verify:
+		if not _expands_to(compact_hosts, hostSet):
 			if not __global_suppress_printout:
 				eprint(f"Error compacting hostnames: {hostSet} -> {compact_hosts}")
 			compact_hosts = hostSet
@@ -2076,6 +2089,8 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 #%% ------------ Expanding Hostnames ----------------
 # invalid host names reported during the current run_command_on_hosts call
 _reported_invalid_hosts = set()
+# ranges mssh cannot expand, noted by _validate_host in any call since the expansion caches were cleared (see _rejected_among)
+_rejected_ranges = set()
 # aliases met inside themselves that are no host either, each counted once towards the exit code
 _counted_alias_loops = set()
 
@@ -2148,6 +2163,8 @@ def host_validity(hostname, timeout=2.0):
 		hostname (str): One host name, user@ allowed
 		timeout (float): Seconds each DNS lookup may take (the name's, its template target's)
 	'''
+	if _too_many_hosts(hostname):
+		return 'invalid'
 	if '@' in hostname:
 		hostname = hostname.rsplit('@', 1)[1]
 	hostname = hostname.strip().strip('$')
@@ -2194,7 +2211,7 @@ def __validate_expand_hostname(hostname):
 		return _expand_alias(hostname, source)
 	return _validate_host(hostname)
 
-def _validate_host(hostname, loop=None):
+def _validate_host(hostname, loop=None, too_many=False):
 	'''
 	[hostname] when DNS or the ssh config knows it, else [] after reporting it (once per run).
 
@@ -2202,10 +2219,17 @@ def _validate_host(hostname, loop=None):
 		hostname (str): A host name that is not an IP address, hosts file name or alias
 		loop (tuple, optional): The aliases walked to reach hostname, when it is an alias met
 			inside its own expansion (see _alias_members)
+		too_many (bool, optional): hostname is known to stand for too many hosts (with a user range)
 	'''
-	if getIP(hostname,local=False):
+	too_many = too_many or _too_many_hosts(hostname)
+	# digits, x, dashes and dots alone: a slip in an IPv4 range or address (10.0.0.2-, 10.0.0.256), unless it resolves (1.2.3)
+	octets = '.' in hostname and not hostname.strip('0123456789x.-')
+	if too_many or any(char in hostname for char in '[]*?') or (octets and (hostname.strip('0123456789.') or not _resolve_dns(hostname))):
+		# whatever the ssh config makes of it: Host node* or Host 10.* may take it for a host
+		_rejected_ranges.add(hostname)
+	if not too_many and getIP(hostname,local=False):
 		return [hostname]
-	if _ssh_config_target(hostname):
+	if not too_many and _ssh_config_target(hostname):
 		# ssh reaches it through the ssh config, e.g. a host behind a ProxyJump
 		return [hostname]
 	global __mainReturnCode
@@ -2214,6 +2238,8 @@ def _validate_host(hostname, loop=None):
 	if hostname not in _reported_invalid_hosts:
 		if loop:
 			eprint(f"Error: alias loop through {hostname!r} ({' -> '.join(loop)}): {hostname!r} is not a valid hostname or IP address!")
+		elif too_many:
+			eprint(f"Error: {hostname!r} {_TOO_MANY_HOSTS}")
 		else:
 			eprint(f"Error: {hostname!r} is not a valid hostname or IP address!")
 			defined_in = _current_dir_env_file_defining(hostname)
@@ -2242,6 +2268,9 @@ def _host_names_in(text, user=None):
 	'env_file', or None when only DNS or the ssh config could confirm the name.
 	'''
 	for token in _split_host_str(text):
+		if _too_many_hosts(token):
+			yield user, token, None
+			continue
 		token_user = user
 		if '@' in token:
 			token_user, token = token.split('@', 1)
@@ -2312,9 +2341,52 @@ def _expand_alias(alias, source):
 			continue
 		if user:
 			hosts.extend(f'{each}@{name}' for each in sorted(__expand_hostname(user, validate=False)))
+			if len(hosts) > _HOSTS_PER_NAME_LIMIT:
+				return _validate_host(alias, too_many=True)
 		else:
 			hosts.append(name)
 	return hosts
+
+# The most hosts one name given may stand for, a user range in front of it multiplied. 172.16-31.x.x, the largest private block
+# below 10/8, fits (1,040,384 hosts): a run of it needs an estimated 2.4 GB and 6 minutes before its first connection (from 2.25 KB a
+# host and the time at 260,096 hosts, and the compaction at 1,040,384). 10.x.x.x, sixteen times that, would need 37 GB and hours
+_HOSTS_PER_NAME_LIMIT = 1 << 20
+_TOO_MANY_HOSTS = f'stands for more than {_HOSTS_PER_NAME_LIMIT:,} hosts, the most mssh takes in one name: give a smaller range, such as 10.0.x.x'
+
+def _ipv4_octets(host):
+	'''The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255.'''
+	octets = []
+	for octet in host.replace('[','').replace(']','').strip().split('.'):
+		start, dash, end = octet.partition('-')
+		if dash:
+			octets.append([str(i) for i in range(0 if start in __wildCharacters else int(start), (255 if end in __wildCharacters else int(end)) + 1)])
+		else:
+			octets.append([str(i) for i in range(256)] if octet in __wildCharacters else [octet])
+	octets[-1] = [value for value in octets[-1] if value not in ('0', '255')]
+	return octets
+
+def _range_count(text):
+	'''How many names the [] ranges of text stand for, _HOSTS_PER_NAME_LIMIT + 1 when they are more than that.'''
+	names = _range_names(text, _HOSTS_PER_NAME_LIMIT) if '[' in text else (text,)
+	return _HOSTS_PER_NAME_LIMIT + 1 if names is None else len(names)
+
+def _too_many_hosts(name):
+	'''
+	Whether the ranges of a host name, a user range in front of it (u[1-3]@node[1-9]) multiplied, stand for more than
+	_HOSTS_PER_NAME_LIMIT hosts: such a name is not written out but kept as it is, and _validate_host reports it.
+	'''
+	user, _, name = name.rpartition('@')
+	if _IPV4_RANGE_RE.match(name):
+		total = 1
+		for octet in _ipv4_octets(name):
+			total *= len(octet)
+	else:
+		total = _range_count(name)
+	return total > _HOSTS_PER_NAME_LIMIT or total * _range_count(user) > _HOSTS_PER_NAME_LIMIT
+
+def _is_ipv4_range(name):
+	'''Whether __expandIPv4Address writes name out: an IPv4 range of no more hosts than mssh takes.'''
+	return bool(_IPV4_RANGE_RE.match(name)) and not _too_many_hosts(name)
 
 @cache_decorator
 def __expandIPv4Address(hosts):
@@ -2327,47 +2399,67 @@ def __expandIPv4Address(hosts):
 	Returns:
 		list: A list of expanded IP addresses
 	'''
-	expandedHosts = []
-	expandedHost = []
-	for host in hosts:
-		host = host.replace('[','').replace(']','').strip()
-		octets = host.split('.')
-		expandedOctets = []
-		for octet in octets:
-			if '-' in octet:
-				# Handle wildcards
-				octetRange = octet.split('-')
-				for i in range(len(octetRange)):
-					if not octetRange[i] or octetRange[i] in __wildCharacters:
-						if i == 0:
-							octetRange[i] = '0'
-						elif i == 1:
-							octetRange[i] = '255'
-				
-				expandedOctets.append([str(i) for i in range(int(octetRange[0]),int(octetRange[1])+1)])
-			elif octet in __wildCharacters:
-				expandedOctets.append([str(i) for i in range(0,256)])
-			else:
-				expandedOctets.append([octet])
-		# handle the first and last subnet addresses
-		if '0' in expandedOctets[-1]:
-			expandedOctets[-1].remove('0')
-		if '255' in expandedOctets[-1]:
-			expandedOctets[-1].remove('255')
-		# Generate the expanded hosts
-		for ip in list(product(expandedOctets[0],expandedOctets[1],expandedOctets[2],expandedOctets[3])):
-			expandedHost.append('.'.join(ip))
-	expandedHosts.extend(expandedHost)
-	return expandedHosts
+	return ['.'.join(address) for host in hosts for address in product(*_ipv4_octets(host))]
 
 def _has_open_range(text):
 	'''Whether a [] group of text holds a range with an end missing: node[1-], node[-3], rack[a-].'''
-	for group in re.findall(r'\[(.*?)]', text):
-		for part in group.split(','):
+	for before in text.split(']')[:-1]:
+		for part in before.partition('[')[2].split(','):
 			range_start, dash, range_end = part.partition('-')
 			if dash and not (range_start.strip() and range_end.strip()):
 				return True
 	return False
+
+@cache_decorator
+def _range_names(text, limit):
+	'''
+	The names the [] ranges of text stand for, as a set, or None when they are more than limit or take more than twice
+	limit to write (n[1-1000][1-1000][1-1000][5-1], which names nobody): ranges of two names or more each take less. A
+	name longer than DNS allows (253 characters) counts as several. Nothing is looked up. See __expand_hostname for the rules.
+	'''
+	room = 2 * limit
+	expandinghosts = [text]
+	expandedhosts = set()
+	# all valid alphanumeric characters
+	alphanumeric = string.digits + string.ascii_letters
+	while len(expandinghosts) > 0:
+		hostname = expandinghosts.pop()
+		head, _, rest = hostname.partition('[')
+		group, closed, tail = rest.partition(']')
+		if not closed:
+			expandedhosts.add(hostname)
+			continue
+		for part in group.split(','):
+			part = part.strip()
+			range_start, dash, range_end = part.partition('-')
+			range_start = range_start.strip()
+			range_end = range_end.strip()
+			if not dash:
+				values = [part]
+			elif not range_start or not range_end or len(part) > 253:
+				# an open range only an earlier expansion made (a[x,[]1-]): _has_open_range saw none. Or longer than any host name
+				values = None
+			elif range_start.isdecimal() and range_end.isdecimal():
+				padding_length = min(len(range_start), len(range_end))
+				format_str = "{:0" + str(padding_length) + "d}"
+				values = map(format_str.format, range(int(range_start), int(range_end) + 1))
+			elif all(c in string.hexdigits for c in range_start + range_end):
+				values = (format(i, 'x') for i in range(int(range_start, 16), int(range_end, 16) + 1))
+			elif range_start in alphanumeric and range_end in alphanumeric:
+				values = alphanumeric[alphanumeric.index(range_start):alphanumeric.index(range_end) + 1]
+			else:
+				values = None
+			if values is None:
+				expandedhosts.add(hostname)
+				values = ()
+			before = len(expandinghosts)
+			size = 1 + (len(head) + len(part) + len(tail)) // 253
+			expandinghosts.extend(head + value + tail for value in itertools.islice(values, room // size + 1))
+			# (a part that names nothing costs as one name: a[1-1000000][5-1,5-1,...] kept a CPU busy for minutes)
+			room -= size * max(1, len(expandinghosts) - before)
+			if room < 0:
+				return None
+	return expandedhosts if len(expandedhosts) <= limit else None
 
 @cache_decorator 
 def __expand_hostname(text, validate=True):# -> set:
@@ -2390,53 +2482,14 @@ def __expand_hostname(text, validate=True):# -> set:
 		- Mixed alphanumeric ranges walk string.digits + string.ascii_letters in that order
 		  (0-9 then A-Z then a-z), so [9-A] yields 9,A and [Z-a] yields Z then a — not a
 		  contiguous Unicode range.
-		- A range with an end missing (node[1-], node[-3], rack[a-]) makes the name invalid: it
-		  is kept whole and unexpanded, so mssh reports it instead of guessing the other end.
+		- A range with an end missing (node[1-], node[-3], rack[a-]) makes the name invalid, and so
+		  does one that stands for more than _HOSTS_PER_NAME_LIMIT names: it is kept whole and
+		  unexpanded, so mssh reports it.
 	'''
-	if _has_open_range(text):
-		return set(__validate_expand_hostname(text)) if validate else {text}
-	expandinghosts = [text]
-	expandedhosts = set()
-	# all valid alphanumeric characters
-	alphanumeric = string.digits + string.ascii_letters
-	while len(expandinghosts) > 0:
-		hostname = expandinghosts.pop()
-		match = re.search(r'\[(.*?)]', hostname)
-		if not match:
-			expandedhosts.update(__validate_expand_hostname(hostname) if validate else [hostname])
-			continue
-		group = match.group(1)
-		parts = group.split(',')
-		for part in parts:
-			part = part.strip()
-			if '-' in part:
-				range_start, _, range_end = part.partition('-')
-				range_start = range_start.strip()
-				range_end = range_end.strip()
-				if not range_start or not range_end:
-					# an open range only an earlier expansion made (a[x,[]1-]): _has_open_range saw none
-					expandedhosts.update(__validate_expand_hostname(hostname) if validate else [hostname])
-					continue
-				if range_start.isdigit() and range_end.isdigit():
-					padding_length = min(len(range_start), len(range_end))
-					format_str = "{:0" + str(padding_length) + "d}"
-					for i in range(int(range_start), int(range_end) + 1):
-						formatted_i = format_str.format(i)
-						expandinghosts.append(hostname.replace(match.group(0), formatted_i, 1))
-				elif all(c in string.hexdigits for c in range_start + range_end):
-					for i in range(int(range_start, 16), int(range_end, 16) + 1):
-						expandinghosts.append(hostname.replace(match.group(0), format(i, 'x'), 1))
-				else:
-					try:
-						start_index = alphanumeric.index(range_start)
-						end_index = alphanumeric.index(range_end)
-						for i in range(start_index, end_index + 1):
-							expandinghosts.append(hostname.replace(match.group(0), alphanumeric[i], 1))
-					except ValueError:
-						expandedhosts.update(__validate_expand_hostname(hostname) if validate else [hostname])
-			else:
-				expandinghosts.append(hostname.replace(match.group(0), part, 1))
-	return expandedhosts
+	names = None if '[' not in text or _has_open_range(text) or _too_many_hosts(text) else _range_names(text, _HOSTS_PER_NAME_LIMIT)
+	if names is None:
+		names = {text}
+	return set(itertools.chain.from_iterable(__validate_expand_hostname(name) for name in names)) if validate else names
 
 # four dot separated octet fields, each a number, a wildcard (x * ?) or a range of them, optionally in []
 _IPV4_RANGE_RE = re.compile(r'^((((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?)|(\[((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?\]))(\.((((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?)(-((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?))?)|(\[((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?)(-((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?))?\]))){2}\.((((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?)|(\[((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?\]))$')
@@ -2483,11 +2536,13 @@ def _run_in_threads(function, items, max_workers=32):
 			except Exception:
 				pass
 	threads = []
+	handled = sys.exc_info()[1]
 	for _ in range(min(max_workers, len(items))):
 		thread = threading.Thread(target=worker, daemon=True)
 		try:
 			thread.start()
-		except RuntimeError:
+		except RuntimeError as error:
+			_raise_exit_replaced_by(error, handled)
 			# no more threads allowed (pids limit, ulimit -u): the running ones take the rest
 			break
 		threads.append(thread)
@@ -2522,7 +2577,7 @@ def __expand_hostnames(hosts) -> dict:
 			names_to_resolve.extend(__expand_hostname(host, validate=False))
 	_prefetch_ips(names_to_resolve)
 	for host in hosts:
-		host = host.strip()
+		host = given = host.strip()
 		if not host:
 			continue
 		# we seperate the username from the hostname
@@ -2534,7 +2589,7 @@ def __expand_hostnames(hosts) -> dict:
 		# first we check if the hostname is an range of IP addresses
 		# If so, we expand the IP address range
 		iplist = []
-		if _IPV4_RANGE_RE.match(host):
+		if _is_ipv4_range(host):
 			hostSetToAdd = sorted(__expandIPv4Address(frozenset([host])),key=ipaddress.IPv4Address)
 			iplist = hostSetToAdd
 		else:
@@ -2544,6 +2599,9 @@ def __expand_hostnames(hosts) -> dict:
 			for host in hostSetToAdd:
 				iplist.append(getIP(host,local=False))
 		if username:
+			if _range_count(username) * len(hostSetToAdd) > _HOSTS_PER_NAME_LIMIT:
+				_validate_host(given, too_many=True)
+				continue
 			# we expand the username
 			username = sorted(__expand_hostname(username,validate=False))
 			# we combine the username and hostname: the typed user replaces the one an alias member
@@ -2571,6 +2629,28 @@ def expand_hostnames(hosts, hosts_only=False):
 	if not isinstance(hosts, frozenset):
 		hosts = frozenset(hosts)
 	return __expand_hostnames(hosts)
+
+def _rejected_among(hosts):
+	'''
+	The ranges mssh cannot expand among host names that expand_hostnames was given. Asked by name: the caches keep an answer
+	of an earlier call, and another thread's hosts are not these.
+
+	Args:
+		hosts (iterable): The host names, as given to expand_hostnames
+
+	Returns:
+		set: The names _validate_host noted
+	'''
+	names = set()
+	for given in map(str.strip, hosts if _rejected_ranges else ()):
+		names.add(given)
+		for name in __expand_hostname(given.split('@', 1)[-1].strip(), validate=False):
+			name = name.strip().strip('$')
+			names.add(name)
+			source = _local_hostname_source(name)
+			if source in ('env', 'env_file'):
+				names.update(member.strip().strip('$') for _, member, _, _ in _alias_members(name, source))
+	return names & _rejected_ranges
 
 def expand_hostnames_local(hosts):
 	'''
@@ -2607,6 +2687,14 @@ def expand_hostnames_local(hosts):
 					unresolved.add(full)
 	return sorted(expanded, key=_natural_sort_key), sorted(unresolved, key=_natural_sort_key)
 
+def _expands_to(texts, names):
+	'''Whether the ranges in texts stand for exactly names (a set).'''
+	back = set()
+	for text in texts:
+		# a name kept whole (node[1-]) stands for itself
+		back.update((text,) if text in names else _range_names(text, max(len(names), _HOSTS_PER_NAME_LIMIT)) or ())
+	return back == names
+
 def compact_hostnames_local(names):
 	'''
 	Compact host names into range strings without DNS.
@@ -2625,10 +2713,7 @@ def compact_hostnames_local(names):
 	if not host_set:
 		return []
 	compacted = __compact_hostnames(host_set)
-	back = set()
-	for text in compacted:
-		back.update(__expand_hostname(text, validate=False))
-	if back != host_set:
+	if not _expands_to(compacted, host_set):
 		return sorted(host_set, key=_natural_sort_key)
 	return sorted(compacted, key=_natural_sort_key)
 
@@ -2667,11 +2752,12 @@ def _refresh_expansion_caches():
 			env_file_signatures.append((env_file, None))
 	state = (_no_env, tuple(env_file_signatures), frozenset(_explicit_env_files))
 	# only the variables expansion looked up matter, not e.g. TERM set by the curses fallback
-	env_changed = any(os.environ.get(name) != value for name, value in _consulted_env.items())
+	env_changed = any(os.environ.get(name) != value for name, value in list(_consulted_env.items()))
 	if state != __expansion_env_state or env_changed:
 		__expansion_env_state = state
 		_consulted_env.clear()
-		for cached_function in (readEnvFromFile, __validate_expand_hostname, __expand_hostname, __expand_hostnames):
+		_rejected_ranges.clear()
+		for cached_function in (readEnvFromFile, __validate_expand_hostname, _range_names, __expand_hostname, __expand_hostnames):
 			cached_function.cache_clear()
 
 
@@ -4883,13 +4969,15 @@ def start_run_on_hosts(hosts, timeout=60,password=None,max_connections=4 * _cpu_
 				pass
 	threads = []
 	back_offs = 0
+	handled = sys.exc_info()[1]
 	while len(threads) < pool['workers']:
 		thread = threading.Thread(target=worker, daemon=True)
 		with lock:
 			pool['alive'] += 1
 		try:
 			thread.start()
-		except RuntimeError:
+		except RuntimeError as error:
+			_raise_exit_replaced_by(error, handled)
 			# no more threads allowed (ulimit -u, pids limit)
 			with lock:
 				pool['alive'] -= 1
@@ -6971,14 +7059,13 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 				if total_sleeped > 0.1:
 					break
 			if any([host.returncode is None for host in hosts]):
+				handled = sys.exc_info()[1]
 				try:
 					curses.wrapper(curses_print, hosts, threads, min_char_len = window_width, min_line_len = window_height, single_window = single_window)
 				except Exception as error:
-					exiting = _exit_replaced_by(error)
-					if exiting is not None:
-						# mssh was exiting (SIGHUP, SIGTERM) and curses failed to restore the terminal, which
-						# hung up: exit as asked, drawing on it again would fail the same way
-						raise exiting
+					# mssh was exiting (SIGHUP, SIGTERM) and curses failed to restore the terminal, which
+					# hung up: exit as asked, drawing on it again would fail the same way
+					_raise_exit_replaced_by(error, handled)
 					try:
 						os.environ['TERM'] = 'xterm-256color'
 						curses.wrapper(curses_print, hosts, threads, min_char_len = window_width, min_line_len = window_height, single_window = single_window)
@@ -7353,7 +7440,7 @@ def _names_a_host(token):
 	the hosts cached, so a large range costs next to nothing.
 	'''
 	name = token.rsplit('@', 1)[-1].strip()
-	if _IPV4_RANGE_RE.match(name):
+	if _is_ipv4_range(name):
 		return bool(__expandIPv4Address(frozenset([name])))
 	for member in __expand_hostname(name, validate=False):
 		member = member.strip().strip('$')
@@ -7450,7 +7537,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		greppable (bool): Output in greppable table format. Default: DEFAULT_GREPPABLE_MODE.
 		will_update_unreachable_hosts (bool): Update global unreachable hosts file. Default: _DEFAULT_UPDATE_UNREACHABLE_HOSTS.
 		no_start (bool): If True, return Host objects without running commands. Default: _DEFAULT_NO_START.
-		skip_hosts (str or None): Hosts to skip. Default: DEFAULT_SKIP_HOSTS.
+		skip_hosts (str or None): Hosts to skip. A range mssh cannot expand raises MultiSSHError, and nothing runs. Default: DEFAULT_SKIP_HOSTS.
 		window_width (int): Minimum width per curses window. Default: DEFAULT_WINDOW_WIDTH.
 		window_height (int): Minimum height per curses window. Default: DEFAULT_WINDOW_HEIGHT.
 		single_window (bool): Use a single curses window for all hosts. Default: DEFAULT_SINGLE_WINDOW.
@@ -7544,32 +7631,29 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		hosts = frozenset(hosts)
 	elif isinstance(hosts, dict):
 		hosts = frozenset(hosts.keys())
+	def with_user(hostStr):
+		'''hostStr with username in front of each host that has no user of its own.'''
+		if not username or not hostStr:
+			return hostStr
+		return ','.join(host if '@' in host else f'{username.strip()}@{host}' for host in hostStr.split(','))
+	# the skip hosts first: with a range among them that mssh cannot expand, going on would run on hosts meant to be left out
+	skipTokens = _split_host_str(skip_hosts) if isinstance(skip_hosts, str) else ','.join(skip_hosts or ()).split(',')
+	skipHostStr = with_user(formHostStr(skip_hosts)) if skip_hosts else ''
+	skipHostsDic = expand_hostnames(skipHostStr.split(','))
+	rejected = _rejected_among(skipTokens + skipHostStr.split(','))
+	if rejected:
+		_abort(1, '-X, --skip_hosts: mssh cannot expand {}: write hosts as node[1-3],node[7-9],10.0.0.1-9'.format(
+			', '.join(map(repr, sorted(rejected)))), called=called)
 	# no hosts: none to look up (formHostStr's EMPTY_HOSTS is a name for the echoed command only)
-	hostStr = formHostStr(hosts) if hostTokens else ''
-	skipHostStr = formHostStr(skip_hosts) if skip_hosts else ''
+	hostStr = with_user(formHostStr(hosts)) if hostTokens else ''
 	if files:
 		if not file:
 			file = files
 		else:
 			file = list(file) + list(files)
-	if username and hostStr:
-		userStr = f'{username.strip()}@'
-		# we also append this userStr to all hostStr which does not have username already defined
-		hostStr = hostStr.split(',')
-		for i, host in enumerate(hostStr):
-			if '@' not in host:
-				hostStr[i] = userStr + host
-		hostStr = ','.join(hostStr)
-		if skipHostStr:
-			skipHostStr = skipHostStr.split(',')
-			for i, host in enumerate(skipHostStr):
-				if '@' not in host:
-					skipHostStr[i] = userStr + host
-			skipHostStr = ','.join(skipHostStr)
 	targetHostDic = expand_hostnames(hostStr.split(',')) if hostStr else {}
 	if __DEBUG_MODE:
 		eprint(f"Target hosts: {targetHostDic!r}")
-	skipHostsDic = expand_hostnames(skipHostStr.split(','))
 	if _emo:
 		_abort(1, 'Ctrl C caught, not starting the command', called=called)
 	# hosts reachable only through the ssh config have no IP (None), which must not match other such hosts
@@ -9280,8 +9364,8 @@ def main(args = None):
 	# the command line runs its hosts and waits for them, whatever a config file sets for scripts
 	runArgs = dict(vars(args), no_history=True, return_unfinished=False, no_start=False)
 	for i in range(args.repeat):
-		if _emo:
-			# Ctrl-C during an earlier run: no more repeats
+		if _emo and i > 0:
+			# Ctrl-C during an earlier run: no more repeats. (Before the first one, the run itself stops, and says so)
 			break
 		if i > 0 and args.interval > 0:
 			eprint(f"Sleeping for {args.interval} seconds")

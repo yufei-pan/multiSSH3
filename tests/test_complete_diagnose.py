@@ -583,6 +583,24 @@ def test_a_host_an_alias_lists_twice_counts_once(engine, tmp_path):
 	assert warnings(engine, 'mssh pair uptime')[0] == [('pair', 'range', 'pair: 1 of 2 hosts unknown (ghost1)')]
 
 
+def test_a_name_for_more_hosts_than_mssh_takes_is_marked(engine, monkeypatch):
+	# and none of its members is queued for a ping, as 4096 of x.x.x.x were
+	assert mc.HOSTS_PER_NAME_LIMIT == multiSSH3._HOSTS_PER_NAME_LIMIT
+	assert warnings(engine, 'mssh x.x.x.x,root@node[1-999999999] uptime') == ([
+		('x.x.x.x', 'range', 'x.x.x.x: more than 1,048,576 hosts, mssh rejects it'),
+		('root@node[1-999999999]', 'range', 'node[1-999999999]: more than 1,048,576 hosts, mssh rejects it')], False)
+	monkeypatch.setattr(mc, 'HOSTS_PER_NAME_LIMIT', 4)
+	found, _ = warnings(engine, 'mssh 10.0.0.1-4,10.0.0.1-5,node[01-04],node[01-02]x[1-3] uptime')
+	assert [text for text, _, _ in found] == ['10.0.0.1-5', 'node[01-02]x[1-3]']
+
+
+def test_a_range_that_names_no_host_is_not_walked(engine, monkeypatch):
+	# a billion names were walked to find that out, at each TAB, before Enter and when the index was built
+	monkeypatch.setattr(mc, '_range_names', lambda text: pytest.fail('walked ' + text))
+	assert mc.expand_ranges('n[1-999999999][5-1]') == []
+	assert warnings(engine, 'mssh n[1-999999999][5-1] uptime') == ([], False)
+
+
 def test_a_range_past_the_member_limit_is_counted_without_expanding_it(monkeypatch):
 	def expand(text):
 		raise AssertionError('expanded ' + text)
