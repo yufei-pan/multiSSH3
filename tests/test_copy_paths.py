@@ -161,10 +161,36 @@ def test_a_command_with_a_G_of_its_own_runs_as_before(here, monkeypatch, capsys,
 	assert _main(monkeypatch, capsys, argv) == (0, [("h1", command, None)], [])
 
 
-@pytest.mark.parametrize("argv", [["-fs", "--", "h1"], ["-G", "-fs", "--", "h1,h2"], ["--script", "-fs", "--", "h1"]], ids=" ".join)
-def test_a_sync_with_no_path_at_all_fails(here, monkeypatch, capsys, argv):
-	# up to 6.83 with exit code 0
-	assert _main(monkeypatch, capsys, argv) == (66, [], ["Error: file sync mode need to be specified with at least one path to sync."])
+@pytest.fixture
+def keys(monkeypatch):
+	'''The ssh-copy-id lines run on the terminal, each with exit code 0.'''
+	lines = []
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh-copy-id", "/bin/ssh-copy-id")
+	monkeypatch.setattr(multiSSH3.os, "system", lambda command: lines.append(command) or 0)
+	return lines
+
+
+@pytest.mark.parametrize("argv", [["-fs", "--", "h1"], ["-G", "-fs", "--", "h1,h2"], ["--script", "-fs", "--", "h1"], ["h1", "-fs"], ["-ci", "-fs", "--", "h1"]], ids=" ".join)
+def test_a_sync_with_no_path_at_all_stops_before_anything_runs(here, monkeypatch, capsys, keys, argv):
+	# up to 6.83 with exit code 0, and with -ci up to 6.85: the key was copied, and no file
+	assert _main(monkeypatch, capsys, argv) == (66, [], ["Exiting: -fs with no path: name it behind -fs, or behind the hosts"])
+	assert _main(monkeypatch, capsys, ["-Z"] + argv)[:2] == (0, [])
+	assert keys == []
+
+
+def test_where_a_config_file_makes_every_copy_a_sync_a_key_is_copied_alone(here, monkeypatch, capsys, keys):
+	monkeypatch.setattr(multiSSH3, "DEFAULT_FILE_SYNC", True)
+
+	assert _main(monkeypatch, capsys, ["-ci", "h1"]) == (0, [], [])
+	# (the line that mssh prints of it has the -fs)
+	assert _main(monkeypatch, capsys, ["-ci", "-fs", "--", "h1"]) == (0, [], [])
+	assert len(keys) == 2
+	assert _main(monkeypatch, capsys, ["h1"]) == (66, [], ["Error: file sync mode need to be specified with at least one path to sync."])
+
+
+@pytest.mark.parametrize("argv", [["-fs", "--store_config_file", "conf.json"], ["-fs", "--generate_config_file"]], ids=" ".join)
+def test_a_sync_can_be_made_the_default_with_no_path(here, monkeypatch, capsys, argv):
+	assert _main(monkeypatch, capsys, argv)[:2] == (0, [])
 
 
 def test_the_library_goes_on_where_it_is_given_no_path(here):

@@ -1031,15 +1031,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1196, 2026-12-24 (not the user's words; to undo: "ask the host for the path before a fetch").
 
-### With `-ci`, a sync with no path copies the key and nothing else, and exits with 0
-- Kind: deferred
-- What the operator sees: `mssh -ci -fs -- web1` runs `ssh-copy-id`, copies no file and exits with 0, as in 6.84. Without `-ci` such a line stops with 66.
-- The way out: name the path; in a script, `"${FROM:?}"` stops it where the variable is empty.
-- Why: a line like `mssh -ci web1` is the same to mssh where `DEFAULT_FILE_SYNC` is on in a config file: the short mend ends that one with 66 too, after the
-  key is copied.
-- Revisit when: 6.86.
-- Noted: 2026-12-24, found by the build and the reviews of 6.85; a deferral, not asked.
-
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation
 - What the operator sees: a part of `-X, --skip_hosts` that mssh cannot read (`node[2-]`, `node[1:3]`, `web1:22`), or that does not resolve, is reported

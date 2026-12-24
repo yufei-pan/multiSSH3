@@ -479,3 +479,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: on a machine joined to a directory (sssd, winbind) users log in as `alice@corp.example`. No spelling of `-u` or of a host gave that user: mssh logged in as `alice`, another account or none, with `-p`'s password.
 - Original design was wrong because: mssh cut the name by a rule of its own, where ssh, scp, rsync and ssh-copy-id all take the last `@`. The cut then hid a fault elsewhere: an env file's `root@$web` came out as text with two users in it, and the cut happened to leave the one that was meant.
 - Lesson: read a name that is handed on to another program by that program's rule. Where a step of your own puts two values into one text, settle there which of them counts, while the parts are still known: a rule on the finished text has to guess, and what it guesses wrong is a value that looks like two.
+
+## 2026-12-24 multiSSH3: a sync with no path stops before the key is copied
+- Changed: `mssh -fs -- web1`, with no path anywhere on the line, stops with 66 before anything runs, with `-ci` too. Before, `mssh -ci -fs -- web1` ran `ssh-copy-id`, copied no file and exited with 0; without `-ci` the exit code was 66 already, given only where the copy was to start. With `DEFAULT_FILE_SYNC` on in a config file, `mssh -ci web1` copies the key as before, and so does the line that mssh prints of it, which has the `-fs`. A library call goes on as before.
+- Why we had to change: a script whose `$FROM` is empty read success, and the hosts had no file.
+- Original design was wrong because: the missing path was noticed where the copy is built, behind `-ci`'s own early return for "nothing else to do".
+- Lesson: a check of whether a line is complete stands once, in front of the first step that does something. Where an option and a setting give one value, and only the option is a fault, ask the setting; the lines the tool prints itself hold the option for either.

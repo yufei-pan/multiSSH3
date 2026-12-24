@@ -9422,6 +9422,9 @@ def main(args = None):
 		args = process_commands(args)
 		args = process_keys(args)
 		args = process_control_master_config(args)
+		if args.file_sync and not (args.file or args.commands or DEFAULT_FILE_SYNC):
+			# with -ci the key alone would be copied, and the exit code be 0. (A config file that makes every copy a sync asks for none)
+			_exit_with_code(0 if args.return_zero else 66, '-fs with no path: name it behind -fs, or behind the hosts')
 	finally:
 		if sigpipe is not None:
 			# what an exit (-h, -V, a usage error) printed reaches the reader while SIGPIPE still ends mssh
