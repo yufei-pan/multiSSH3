@@ -78,6 +78,7 @@ def _main(monkeypatch, tmp_path, capsys, argv, commands=("true",)):
 
 
 X = "-X, --skip_hosts: "
+QUOTES = "Warning: {}the list came with quotes in it, and is read without them".format(X)
 
 
 def _unknown(name, part=None, where=X):
@@ -86,6 +87,10 @@ def _unknown(name, part=None, where=X):
 
 def _one_host(name, part=None, address=""):
 	return "Warning: {}hosts NOT skipped for {!r}: {!r} is read as the name of one host{}".format(X, part or name, name, address and ", " + address)
+
+
+def _no_length(name):
+	return "Warning: {}hosts NOT skipped for {!r}: {!r} is read as the host {} alone: no network has that length or mask".format(X, name, name, name.partition("/")[0])
 
 
 def _option(name, part=None):
@@ -106,6 +111,9 @@ UNREAD = [
 	("10.1.0.256", 1, [_unknown("10.1.0.256")]),
 	("10.1.0.X", 1, [_unknown("10.1.0.X")]),
 	("5-7", 1, [_unknown("5-7")]),
+	("10.0.0.5 -10.0.0.7", 1, [_unknown("-10.0.0.7")]),
+	# (a digit to Python's isdigit, and no number)
+	("rack1\u00b2", 1, [_unknown("rack1\u00b2")]),
 	("rack1:22", 1, [_unknown("rack1:22")]),
 	("!rack1", 1, [_unknown("!rack1")]),
 	("# down", 2, [_unknown("#"), _unknown("down")]),
@@ -114,6 +122,7 @@ UNREAD = [
 	("$", 1, [_unknown("$")]),
 	("[]", 1, [_unknown("[]")]),
 	("root:hunter2@", 1, [_unknown("@")]),
+	("10.1.0.9 -9hunter2@", 1, [_unknown("@")]),
 	("root:hunter2@10.1.0.256", 1, [_unknown("10.1.0.256")]),
 	("$mixed", 1, [_unknown("web!2", "$mixed")]),
 	("loop", 1, ["Error: {}hosts NOT skipped for 'loop': alias loop through 'loop' (loop -> loop): 'loop' is not a valid hostname or IP address!".format(X)]),
@@ -138,6 +147,8 @@ UNREAD = [
 	("3", 0, [_one_host("3", address="0.0.0.3")]),
 	("fd00::/120", 0, [_one_host("120", address="0.0.0.120")]),
 	("open", 0, [_one_host("10.0.0.[2-]", "open")]),
+	# a slip in the length or the mask of a network: 6.80 left out the address in front of it, without a word
+	("10.1.0.0/42,10.1.0.4/255.255.25.0", 0, [_no_length("10.1.0.0/42"), _no_length("10.1.0.4/255.255.25.0")]),
 	# a range that counts down names nobody, as a script may work out an empty one
 	("web[3-1]", 0, ["Warning: {}the range [3-1] counts down and names no hosts".format(X)]),
 	("root:hunter2@10.0.0.3-2", 0, ["Warning: {}the range 3-2 counts down and names no hosts".format(X)]),
@@ -163,8 +174,8 @@ def test_a_part_that_cannot_be_read_is_reported_and_the_run_goes_on(known, monke
 def test_the_library_raises_nothing(known, capsys, skipped, code, said):
 	for given in (skipped + ",web3", [skipped + ",", "web3"], {skipped + ",": None, "web3": None}):
 		assert _library("10.0.0.1-3,web3", given) == ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
-	err = capsys.readouterr().err.splitlines()
-	assert [line for line in err if not line.startswith("Skipping")] == said
+	# (a warning comes again for a list in another form)
+	assert list(dict.fromkeys(line for line in capsys.readouterr().err.splitlines() if not line.startswith("Skipping"))) == said
 
 
 @pytest.mark.parametrize("skipped, hosts, ran", [
@@ -191,6 +202,7 @@ def test_the_library_raises_nothing(known, capsys, skipped, code, said):
 	("u[1-400]@db1", "db1,db2", ["db2"]),
 	("admin@db[1-2]", "db1,db2,web1", ["web1"]),
 	("node*", "node*,node1", ["node1"]),
+	("db\u00b2", "db1,db\u00b2", ["db1"]),
 	# lists, ranges and networks, whatever their size: an address is compared with them
 	("web[1,3]", "web[1-3]", ["web2"]),
 	("web[1-2, 3]", "web[1-3]", []),
@@ -239,21 +251,26 @@ def test_the_library_raises_nothing(known, capsys, skipped, code, said):
 	(None, "web1", ["web1"]),
 	("''", "web1", ["web1"]),
 ])
-def test_who_is_left_out(known, skipped, hosts, ran):
+def test_who_is_left_out(known, capsys, skipped, hosts, ran):
 	assert _library(hosts, skipped) == ran
 	# (a list's item with no "," is one name)
 	assert _library(hosts, [(skipped or "") + ","]) == ran
 	assert _library(hosts, skipped, username="root") == sorted(name if "@" in name else "root@" + name for name in ran)
+	# nothing is said of a list that mssh can read
+	said = [line for line in capsys.readouterr().err.splitlines() if line.startswith(("Error", "Warning"))]
+	assert bool(said) == (skipped in ("3", "node*", "''", "loop,web2")), said
 
 
-def test_the_parts_of_a_list_in_the_library(known, monkeypatch):
+def test_the_parts_of_a_list_in_the_library(known, capsys, monkeypatch):
 	assert _library("web[1-3],db1", ["web1,web2", "db1 web[3,4]"]) == []
 	assert _library("web[1-3]", ("web[1,3]",)) == ["web2"]
 	assert _library("web[1-3]", frozenset(["web1 web3"])) == ["web2"]
 	assert _library("web[1-3]", (name for name in ("web1", "web3"))) == ["web2"]
 	# an item with no "," is one name, as among the hosts: systemd's ssh config has a Host vsock/*
 	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda name: name if name.startswith("vsock/") else None)
+	capsys.readouterr()
 	assert _library(["vsock/7", "vsock/8", "web1"], ["vsock/7"]) == ["vsock/8", "web1"]
+	assert capsys.readouterr().err == 'Skipping hosts: "vsock/7"\n'
 
 
 @pytest.mark.parametrize("skipped, code, ran, said", [
@@ -263,10 +280,15 @@ def test_the_parts_of_a_list_in_the_library(known, monkeypatch):
 	# a host's address with the length of its network, as "ip addr" prints it
 	("10.1.0.1/24", 0, ["web2", "web3"], ["Warning: {}'10.1.0.1/24' is read as the host 10.1.0.1: for its network, write 10.1.0.0/24".format(X), 'Skipping hosts: "10.1.0.1/24"']),
 	("host", 0, ["web1", "web2", "web3"], ["Warning: {}'10.0.0.2/24' is read as the host 10.0.0.2: for its network, write 10.0.0.0/24".format(X), 'Skipping hosts: "10.0.0.2/24"']),
-	("10.1.0.1/33", 0, ["web2", "web3"], ['Skipping hosts: "10.1.0.1/33"']),
+	("10.1.0.1/33", 0, ["web2", "web3"], [_no_length("10.1.0.1/33"), 'Skipping hosts: "10.1.0.1/33"']),
 	# OPTS="-X 'web1,web2'"; mssh $OPTS: the shell takes the quotes for part of the list
-	("'web1,web2'", 0, ["web3"], ["Warning: {}the list came with quotes in it, and is read without them".format(X), 'Skipping hosts: "10.1.0.[1-2] web[1-2]"']),
-	('"web1', 0, ["web2", "web3"], ["Warning: {}the list came with quotes in it, and is read without them".format(X), 'Skipping hosts: "10.1.0.1 web1"']),
+	("'web1,web2'", 0, ["web3"], [QUOTES, 'Skipping hosts: "10.1.0.[1-2] web[1-2]"']),
+	('"web1', 0, ["web2", "web3"], [QUOTES, 'Skipping hosts: "10.1.0.1 web1"']),
+	# (they go before the list is split: a network is told by where it ends)
+	("'web1,10.1.0.2/31'", 0, [], [QUOTES, 'Skipping hosts: "10.1.0.1 web1 10.1.0.2/31"', "Warning: -X, --skip_hosts leaves no hosts to run on"]),
+	("'10.1.0.2/255.255.255.254'", 0, ["web1"], [QUOTES, 'Skipping hosts: "10.1.0.2/255.255.255.254"']),
+	# names as Python writes a list of them
+	("['web1', 'web2']", 0, ["web3"], [QUOTES, 'Skipping hosts: "10.1.0.[1-2] web[1-2]"']),
 ])
 def test_what_is_said(known, monkeypatch, tmp_path, capsys, skipped, code, ran, said):
 	got, hosts, err = _main(monkeypatch, tmp_path, capsys, ["-X", skipped, "web[1-3]"])
@@ -306,12 +328,27 @@ def test_what_stands_behind_an_option_may_be_a_password(known, monkeypatch, tmp_
 	assert not [name for name in known if "hunter2" in name or name in ("r2", "root", "www") or name.startswith("-")]
 	assert [line for line in err if line.startswith("Skipping")] == (['Skipping hosts: "10.1.0.1 web1"'] if skipped.startswith(("web1", "pasted")) else [])
 	assert "hunter2" not in "".join(err) and "r2" not in "".join(err)
+	# (what the summary lists as failed)
+	assert multiSSH3.__failedHosts == {shown[0]}
 
 
-def test_a_dash_or_two_alone_are_no_option(known, capsys):
-	# as in "10.0.0.1 - 10.0.0.3": they hide nothing behind them
-	assert _library("web[1-3]", "web1 - web2 -- web3") == []
-	assert capsys.readouterr().err.splitlines()[:2] == [_unknown("-"), _unknown("--")]
+def test_a_dash_with_no_letter_behind_it_is_no_option(known, capsys):
+	# as in "10.0.0.1 - 10.0.0.3", "10.0.0.1 -10.0.0.3": what stands behind it is looked up
+	assert _library("10.1.0.1-3", "web1 - web2 -- -10.1.0.9 web3") == []
+	assert capsys.readouterr().err.splitlines()[:3] == [_unknown("-"), _unknown("--"), _unknown("-10.1.0.9")]
+
+
+def test_the_list_is_read_before_the_hosts_are_looked_up(known, monkeypatch):
+	# a call with no_env in another thread, made here while a host is looked up: a variable is no name of hosts from then on
+	monkeypatch.setenv("mssh_rack", "web1")
+	addresses = multiSSH3._resolve_dns
+
+	def resolve(name):
+		monkeypatch.setattr(multiSSH3, "_no_env", True)
+		return addresses(name)
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", resolve)
+
+	assert _library("web[1-2]", "mssh_rack") == ["web2"]
 
 
 def test_each_repeat_leaves_the_same_hosts_out_and_a_part_is_reported_once(known, monkeypatch, tmp_path, capsys):
@@ -418,6 +455,9 @@ def test_a_second_list_adds_to_a_first_that_is_the_configured_one(known, monkeyp
 	(["web1 --password=hunt@er2 pw=hunter2", "web2"], "web1,web2,--p"),
 	(["web1 pw=hunter2", "web2"], "web1,pw=,web2"),
 	(["web1 -- - web3", "web2"], "web1,--,-,web3,web2"),
+	(["10.0.0.1 -10.0.0.3 web3", "web2"], "10.0.0.1,-10.0.0.3,web3,web2"),
+	(["'web1,10.0.0.0/24'", "web2"], "web1,10.0.0.0/24,web2"),
+	(['"10.0.0.0/255.255.255.0"', "web2"], "10.0.0.0/255.255.255.0,web2"),
 	(["web1", "web2 -p hunter2"], "web1,web2 -p hunter2"),
 ])
 def test_the_joined_list_is_echoed_and_stored_as_one(known, lists, joined):

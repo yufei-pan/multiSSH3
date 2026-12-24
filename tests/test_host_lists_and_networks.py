@@ -140,16 +140,20 @@ def test_a_network_of_too_many_hosts_is_an_invalid_name(no_lookups, capsys):
 	assert not multiSSH3._too_many_hosts("172.16.0.0/12") and multiSSH3._too_many_hosts("u[1-2]@172.16.0.0/12")
 
 
-@pytest.mark.parametrize("name, network", [("10.0.0.5/24", "10.0.0.0/24"), ("root@10.0.0.5/24", "10.0.0.0/24"), ("10.0.0.5/255.255.0.0", "10.0.0.0/16"), ("10.0.0.5/31", "10.0.0.4/31"),
-	("10.0.0.5/32", None), ("10.0.0.5/33", None), ("10.0.0.5/255.0.255.0", None)])
-def test_a_host_s_address_with_the_length_of_its_network_is_the_host(no_lookups, capsys, name, network):
+_NETWORK = ": for its network, write "
+_NO_LENGTH = " alone: no network has that length or mask"
+
+
+@pytest.mark.parametrize("name, said", [("10.0.0.5/24", _NETWORK + "10.0.0.0/24"), ("root@10.0.0.5/24", _NETWORK + "10.0.0.0/24"), ("10.0.0.5/255.255.0.0", _NETWORK + "10.0.0.0/16"),
+	("10.0.0.5/31", _NETWORK + "10.0.0.4/31"), ("10.0.0.5/32", ""), ("10.0.0.5/33", _NO_LENGTH), ("10.0.0.5/255.0.255.0", _NO_LENGTH)])
+def test_a_host_s_address_with_the_length_of_its_network_is_the_host(no_lookups, capsys, name, said):
 	# as "ip addr" prints it. (6.81 ran on 10.0.0.5, and tried a host 24.) A warning, once, says what the network is
 	for user in (None, "root"):
 		hosts = multiSSH3.run_command_on_hosts("10.0.0.9," + name + ",10.0.0.1", list("abc"), oneonone=True, username=user, no_start=True)
 		assert [(host.name.rpartition("@")[2], host.command) for host in hosts] == [("10.0.0.9", "a"), ("10.0.0.5", "b"), ("10.0.0.1", "c")]
 
 	name = name.rpartition("@")[2]
-	assert capsys.readouterr().err == ("Warning: {!r} is read as the host 10.0.0.5: for its network, write {}\n".format(name, network) if network else "")
+	assert capsys.readouterr().err == ("Warning: {!r} is read as the host 10.0.0.5{}\n".format(name, said) if said else "")
 	assert multiSSH3.__mainReturnCode == 0
 	assert multiSSH3.expand_hostnames_local(name) == (["10.0.0.5"], [])
 

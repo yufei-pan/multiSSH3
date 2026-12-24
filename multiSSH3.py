@@ -1782,7 +1782,8 @@ def __hashTokens(tokens):
 		>>> tuple(hashTokens(('192', '.', '168', '.', '1', '.', '1')))
 		(192, -5047856122680242044, 168, -5047856122680242044, 1, -5047856122680242044, 1)
 	"""
-	return tuple(int(token) if token.isdigit() else hash(token) for token in tokens)
+	# (isdecimal: a superscript 2 is a digit to isdigit, and int() fails on it)
+	return tuple(int(token) if token.isdecimal() else hash(token) for token in tokens)
 
 def __findDiffIndex(token1, token2):
 	"""
@@ -1823,7 +1824,7 @@ def __findDiffIndex(token1, token2):
 	rtn = -1
 	for i, (subToken1, subToken2) in enumerate(zip(token1, token2)):
 		if subToken1 != subToken2:
-			if rtn == -1 and subToken1.isdigit() and subToken2.isdigit():
+			if rtn == -1 and subToken1.isdecimal() and subToken2.isdecimal():
 				rtn = i
 			else:
 				return -1
@@ -2225,11 +2226,16 @@ def _network(name):
 	return None
 
 @cache_decorator
-def _warn_of_length(name, where=''):
-	'''Say once that a host's address with the length of its network (10.0.0.5/24) is read as the host.'''
+def _warn_of_length(name, where='', not_skipped=''):
+	'''
+	Say once that an address is read as that host alone: one with the length of its network (10.0.0.5/24), or one with a length or mask that no
+	network has (10.0.0.0/42). For a host to skip, where and not_skipped are what the first and the second start with.
+	'''
 	try:
 		given = ipaddress.IPv4Interface(name)
 	except ValueError:
+		if _network(name):
+			eprint(f"Warning: {not_skipped}{name!r} is read as the host {name.partition('/')[0]} alone: no network has that length or mask")
 		return
 	if given.ip != given.network.network_address:
 		eprint(f'Warning: {where}{name!r} is read as the host {given.ip}: for its network, write {given.network}')
@@ -2299,6 +2305,9 @@ def _host_names_in(words, user=None):
 			if name:
 				yield token_user, name, _local_hostname_source(name)
 
+# how an option typed into a skip list starts. (A range with a blank in it, 10.0.0.1 -10.0.0.3, holds none)
+_OPTION_RE = re.compile('-+[A-Za-z]')
+
 def _skip_names_in(words, user=None):
 	'''
 	_host_names_in for hosts to skip, whose user says nothing. An IPv4 range or network comes whole (source 'range'), to be compared with. An
@@ -2306,7 +2315,7 @@ def _skip_names_in(words, user=None):
 	'''
 	for word in words:
 		host = word.rpartition('@')[2]
-		option = re.match('-+[^-]', word) or re.match('-+[^-]', host)
+		option = _OPTION_RE.match(word) or _OPTION_RE.match(host)
 		if option:
 			yield None, option.group(), 'option'
 		if getIP(host, local=True) or not (_network(host) or _IPV4_RANGE_RE.match(host)):
@@ -2665,28 +2674,34 @@ def expand_hostnames(hosts, hosts_only=False):
 	return __expand_hostnames(hosts)
 
 def _shown(part):
-	'''A part of a skip list as it may be shown and looked up: to a "=", or the letter behind its first "-": a password may follow.'''
-	return re.match('-+.?|[^=]*=?', part).group()
+	'''A part of a skip list as it may be shown and looked up: an option to its first letter, else all to a "=": a password may follow.'''
+	return (_OPTION_RE.match(part) or re.match('[^=]*=?', part)).group()
+
+def _without_quotes(text):
+	'''A skip list before it is split, without quotes: OPTS="-X '10.0.0.0/24'"; mssh $OPTS ... passes them on, and no host's name holds one.'''
+	return re.sub('[\'"]', '', text)
 
 @cache_decorator
-def _read_skip_hosts(parts):
+def _read_skip_hosts(given):
 	'''
-	(names and addresses, _ipv4_octets of each range and network, a text of them all) that the host words of a skip list leave out, under any user.
+	(names and addresses, _ipv4_octets of each range and network, a text of them all) that a skip list, a hosts string or a tuple of host words, leaves
+	out, under any user.
 
 	What mssh cannot read is reported and counted once (the answer is cached), and the run goes on: a script's list outlives its hosts and its DNS.
 	'''
-	configured = parts == tuple(_host_tokens_in_order(__configs_from_file.get('DEFAULT_SKIP_HOSTS') or ())) and __config_file_of.get('DEFAULT_SKIP_HOSTS')
+	configured = given == __configs_from_file.get('DEFAULT_SKIP_HOSTS') and __config_file_of.get('DEFAULT_SKIP_HOSTS')
 	where = f'DEFAULT_SKIP_HOSTS in config file {configured!r}: ' if configured else '-X, --skip_hosts: '
+	@functools.lru_cache(maxsize=None)
 	def not_skipped(host):
+		# (cached: one long part, node[1,3,5, ...], can hold every name)
 		return f'{where}hosts NOT skipped for {_shown(host)!r}: '
 	names, shown, ranges, lookups, hidden = set(), set(), {}, {}, False
-	unquoted = [part.strip('\'"') for part in parts]
-	if unquoted != list(parts):
-		# OPTS="-X 'web1,web2'"; mssh $OPTS: the shell leaves the quotes in
+	unquoted = _without_quotes(given) if isinstance(given, str) else tuple(map(_without_quotes, given))
+	if unquoted != given:
 		eprint(f'Warning: {where}the list came with quotes in it, and is read without them')
-	for part in filter(None, unquoted):
+	for part in _host_tokens_in_order(unquoted):
 		# ("@": a variable that is empty, behind a user)
-		host = part if part[0] == '-' else part.rpartition('@')[2] or '@'
+		host = part if _OPTION_RE.match(part) else part.rpartition('@')[2] or '@'
 		names_one = False
 		for _, name, source, loop in _alias_members([host], names_in=_skip_names_in):
 			names_one = True
@@ -2698,7 +2713,7 @@ def _read_skip_hosts(parts):
 			elif source == 'range':
 				ranges[name, hidden] = _ipv4_octets(name)
 				if not hidden:
-					_warn_of_length(name, where)
+					_warn_of_length(name, where, not_skipped(host))
 			elif hidden or source == 'ip':
 				(names if hidden else shown).update((name, getIP(name, local=True)))
 			else:
@@ -2719,7 +2734,7 @@ def _read_skip_hosts(parts):
 		if _validate_host(name, loop, to_skip=part):
 			ip = getIP(name)
 			shown.update((name, ip))
-			if not re.search(r'[^\w.+-]|\.\.', name) and (ip and not ip.startswith('0.') or name.strip('0123456789-.xX' if '.' in name else '0123456789-')):
+			if not re.search(r'[^\w.+/-]|\.\.', name) and (ip and not ip.startswith('0.') or name.strip('0123456789-.xX' if '.' in name else '0123456789-')):
 				continue
 			# known, but no host's name: DNS takes 3 for 0.0.0.3, Host node* in the ssh config takes node*, node[2-] and node1:22
 			eprint(f'Warning: {part}{name!r} is read as the name of one host' + (f', {ip}' if ip else ''))
@@ -7236,7 +7251,7 @@ def _split_host_str(text):
 
 def _natural_sort_key(text):
 	'''Sort key that compares the numbers inside a string numerically (node2 before node10).'''
-	return tuple((0, int(part), '') if part.isdigit() else (1, 0, part) for part in re.split(r'(\d+)', text) if part)
+	return tuple((0, int(part), '') if part.isdecimal() else (1, 0, part) for part in re.split(r'(\d+)', text) if part)
 
 def _host_tokens_in_order(hosts):
 	'''
@@ -7699,7 +7714,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	elif isinstance(hosts, dict):
 		hosts = frozenset(hosts.keys())
 	# the skip hosts first: until they are read, another thread's call with no_env can take a variable's name in them for a host's
-	skipNames, skipRanges, skipHostStr = _read_skip_hosts(tuple(_host_tokens_in_order(skip_hosts or ())))
+	skipNames, skipRanges, skipHostStr = _read_skip_hosts(skip_hosts if isinstance(skip_hosts, str) else tuple(_host_tokens_in_order(skip_hosts or ())))
 	# no hosts: none to look up (formHostStr's EMPTY_HOSTS is a name for the echoed command only)
 	hostStr = formHostStr(hosts) if hostTokens else ''
 	if username and hostStr:
@@ -8412,8 +8427,8 @@ class _AddHosts(argparse._AppendAction):
 	def __call__(self, parser, namespace, values, option_string=None):
 		given = getattr(namespace, self.dest)
 		if given is not self.default:
-			parts = [_shown(part.strip('\'"')) for part in _split_host_str(given)]
-			option = next((place for place, part in enumerate(parts) if re.match('-+[^-]', part)), len(parts))
+			parts = [_shown(part) for part in _split_host_str(_without_quotes(given))]
+			option = next((place for place, part in enumerate(parts) if _OPTION_RE.match(part)), len(parts))
 			values = ','.join(filter(None, parts[:option] + [values] + parts[option:option + 1]))
 		setattr(namespace, self.dest, values)
 
