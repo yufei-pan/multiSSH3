@@ -143,9 +143,10 @@ def test_one_on_one_a_path_that_is_not_there_stops_the_run(here, monkeypatch, ca
 
 
 @pytest.mark.parametrize("argv", [["-G", "h1", "/opt/tools/restart.sh"], ["h1", "-G", "/opt/tools/restart.sh"], ["--script", "-G", "h1", "a", "b"], ["-G", "h1"],
-	["-G", "-p", "-", "h1", "a"]], ids=" ".join)
+	["-G", "-p", "-", "h1", "a"], ["-G", "h1", "a", "-u", "root"]], ids=" ".join)
 def test_a_fetch_with_no_path_to_fetch_stops_before_anything_runs(here, monkeypatch, capsys, argv):
-	# up to 6.83 the word behind the hosts, meant as a path, ran on them as a command. (-p - is not asked for first: with no terminal here, that is an exit of 2)
+	# up to 6.83 the word behind the hosts, meant as a path, ran on them as a command. (-p - is not asked for first: with no terminal here, that is an exit of 2. The note of the last
+	# line names -u, not -G)
 	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args: pytest.fail("asked whether a and b are one command"))
 
 	assert _main(monkeypatch, capsys, argv) == (66, [], ["Exiting: -G with no path to fetch: name it with -f (or -fs)"])
@@ -244,3 +245,15 @@ def test_the_line_echoed_of_a_one_on_one_run_keeps_the_order_of_the_hosts():
 	for hosts in ("127.0.0.2,127.0.0.1", ["127.0.0.2", "127.0.0.1"]):
 		assert multiSSH3.getStrCommand(hosts, ["a", "b"], oneonone=True).endswith(" 127.0.0.2,127.0.0.1 a b")
 	assert "127.0.0.[1-2]" in multiSSH3.getStrCommand("127.0.0.2,127.0.0.1", ["a"])
+
+
+def test_the_line_echoed_of_a_one_on_one_run_writes_an_alias_out(monkeypatch):
+	# a script's log names its hosts, and the line runs the same where the alias is not set
+	monkeypatch.setattr(multiSSH3, "_no_env", False)
+	monkeypatch.setenv("PAIRED_RANGE", "127.0.0.3 127.0.0.1,127.0.0.2")
+	# (as ranges, 10.1.0.2,10.[1-3].0.1, it would be another order)
+	monkeypatch.setenv("PAIRED_RACKS", "10.1.0.1,10.1.0.2,10.2.0.1,10.3.0.1")
+
+	line = multiSSH3.getStrCommand("127.0.0.9,PAIRED_RANGE,PAIRED_RACKS", ["a"], oneonone=True)
+
+	assert line.endswith(" 127.0.0.9,127.0.0.1,127.0.0.2,127.0.0.3,10.1.0.1,10.1.0.2,10.2.0.1,10.3.0.1 a")

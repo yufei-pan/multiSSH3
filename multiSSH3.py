@@ -7443,9 +7443,13 @@ def _paths_given(given):
 	return (sorted(paths) if isinstance(given, (set, frozenset)) else paths) or ['']
 
 def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSeperated = False,typed_hosts = False,**kwargs) -> str:
-	if typed_hosts or kwargs.get('oneonone'):
-		# the history keeps what was typed: aliases and ranges unexpanded, unresolvable names kept; so does the echo one on one, whose hosts' order counts
+	if typed_hosts:
+		# the history keeps what was typed: aliases and ranges unexpanded, unresolvable names kept
 		hostStr = _typed_host_str(hosts) or 'EMPTY_HOSTS'
+	elif kwargs.get('oneonone'):
+		# one on one the order of the hosts counts, and ranges do not always keep it: their names, in the order in which the run pairs them
+		tokens = _host_tokens_in_order(hosts)
+		hostStr = ','.join(_order_target_hosts(tokens, expand_hostnames(tokens))) if tokens else 'EMPTY_HOSTS'
 	else:
 		hosts = hosts if isinstance(hosts,str) else frozenset(hosts)
 		hostStr = formHostStr(hosts)
