@@ -1325,6 +1325,11 @@ def readEnvFromFile():
 	# either: known here alone, it loses as many settings as it saves)
 	code_re = re.compile(r'''(?:[^"'#]+|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|(?<=[^\s;&|])#)*''')
 	variable_re = re.compile(r'(\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\}))')
+	def of_environment(variable):
+		'''The text of a variable ($name, ${name}) in the environment. One that is not set there stays as it is; one set to nothing is nothing, as in the shell.'''
+		text = None if _no_env else _consult_env(variable.strip('${}'))
+		return variable if text is None else text
+	# name -> its value, cut at its variables: at every second place stands one, as it is written (its value is filled in below) or as the value it stands for
 	environemnt = {}
 	for envf in envfs:
 		envf = os.path.expanduser(os.path.expandvars(envf))
@@ -1364,22 +1369,36 @@ def readEnvFromFile():
 							values = values.strip().strip("'")
 							# an empty value is kept: an empty host group (eu='') stands for no hosts
 							if key and key != values:
-								environemnt[key] = values
+								value = variable_re.split(values)
+								for at in range(1, len(value), 2):
+									if value[at].strip('${}') == key:
+										# web="$web,web2" adds to what web is so far, in this file or one before it, or else in the environment
+										value[at] = environemnt.get(key) or [of_environment(value[at])]
+								environemnt[key] = value
 						except Exception:
 							continue
-	def fill_in(text, inside):
-		'''text with its variables filled in, inside the text of those named. One met inside its own (PATH=$PATH:/x) is the environment's.'''
-		parts = variable_re.split(text)
-		for at in range(1, len(parts), 2):
-			name = parts[at].strip('${}')
-			value = environemnt.get(name) if name not in inside else None
-			if value is None and not _no_env:
-				value = _consult_env(name)
-			# one set to nothing is replaced by nothing, as the shell does; one that is not set stays
-			if value is not None:
-				parts[at] = value if name in inside else fill_in(value, inside + (name,))
-		return ''.join(parts)
-	return {name: fill_in(text, (name,)) for name, text in environemnt.items()}
+	def fill_in(name):
+		'''The text of a name, with the text of each variable in the variable's place. One met inside its own text is the environment's.'''
+		text = []
+		# a stack, not recursion: a list may grow over thousands of lines
+		inside, values = {name}, [(name, enumerate(environemnt[name]))]
+		while values:
+			at, piece = next(values[-1][1], (0, None))
+			if piece is None:
+				inside.discard(values.pop()[0])
+			elif at % 2 == 0:
+				text.append(piece)
+			elif isinstance(piece, list):
+				values.append((None, enumerate(piece)))
+			else:
+				name = piece.strip('${}')
+				if name in inside:
+					text.append(of_environment(piece))
+				else:
+					inside.add(name)
+					values.append((name, enumerate(environemnt.get(name) or variable_re.split(of_environment(piece)))))
+		return ''.join(text)
+	return {name: fill_in(name) for name in environemnt}
 
 def replace_magic_strings(string,keys,value,case_sensitive=False):
 	'''

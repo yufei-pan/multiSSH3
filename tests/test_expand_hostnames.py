@@ -429,14 +429,15 @@ def test_names_a_host_agrees_with_local_expansion(monkeypatch, tmp_path, token):
 @pytest.fixture
 def env_aliases(monkeypatch, tmp_path, hermetic_resolution):
 	'''
-	setup(text, dns): text as mssh's only env file, and a DNS that knows only the names in dns
-	(no ssh config). Returns the address each name in dns resolves to.
+	setup(text, dns, *later): text as mssh's only env file, but for the texts of files read after it, and a DNS
+	that knows only the names in dns (no ssh config). Returns the address each name in dns resolves to.
 	'''
-	def setup(text, dns=()):
-		env_file = tmp_path / "hosts.env"
-		env_file.write_text(text)
-		monkeypatch.setattr(multiSSH3, "_env_files", [str(env_file)])
-		monkeypatch.setattr(multiSSH3, "_explicit_env_files", {str(env_file)})
+	def setup(text, dns=(), *later):
+		env_files = [tmp_path / "hosts{}.env".format(number or "") for number in range(1 + len(later))]
+		for env_file, content in zip(env_files, (text,) + later):
+			env_file.write_text(content)
+		monkeypatch.setattr(multiSSH3, "_env_files", [str(env_file) for env_file in env_files])
+		monkeypatch.setattr(multiSSH3, "_explicit_env_files", {str(env_file) for env_file in env_files})
 		known = {name: "10.0.0.{}".format(number) for number, name in enumerate(dns, 1)}
 		monkeypatch.setattr(multiSSH3, "_resolve_dns", known.get)
 		monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
@@ -579,6 +580,42 @@ def test_a_variable_of_the_environment_is_filled_in_where_the_env_file_has_none(
 	monkeypatch.setattr(multiSSH3, "_no_env", True)
 	env_aliases(text)
 	assert multiSSH3.readEnvFromFile()["all"] == "root@$MSSH_TEST_WEB,web2"
+
+
+@pytest.mark.parametrize("texts, name, hosts", [
+	# up to 6.86 each was reported as an alias loop, and only the last line's own hosts ran
+	(['web=web1\nweb="$web,web2"\nweb="web3,${web}"\n'], "web", ["web1", "web2", "web3"]),
+	(['web=\nweb="$web,web1"\nweb="$web,web2"\n'], "web", ["web1", "web2"]),
+	(['web=web1; rack=web3\nweb="$rack,$web"\nall="$web,web4"\n'], "all", ["web1", "web3", "web4"]),
+	(['rack=web1\nweb=$rack\nweb="$web,$nested"\nnested=$rack2\nrack2=web2\n'], "web", ["web1", "web2"]),
+	# added to what an earlier file holds, whose own aliases have the longer list too
+	(["web=web1\n", 'web="$web,web2"\n', 'web="$web,web3"\n'], "web", ["web1", "web2", "web3"]),
+	(["web=web1\nall=$web\n", 'web="$web,web2"\n'], "all", ["web1", "web2"]),
+	(["web=web1\n", 'web="$web,web2"\nweb="$web,web3"\n'], "web", ["web1", "web2", "web3"]),
+])
+def test_a_line_of_an_env_file_adds_to_the_name_it_sets(env_aliases, capsys, texts, name, hosts):
+	known = env_aliases(texts[0], ["web1", "web2", "web3", "web4"], *texts[1:])
+
+	assert multiSSH3.expand_hostnames([name]) == {host: known[host] for host in hosts}
+	assert capsys.readouterr().err == ""
+
+
+def test_a_name_added_to_that_no_line_sets_before_is_the_environment_s_or_a_loop(env_aliases, monkeypatch, capsys):
+	text = 'MSSH_TEST_WEB="$MSSH_TEST_WEB,web2"\nMSSH_TEST_WEB="$MSSH_TEST_WEB,web3"\n'
+	known = env_aliases(text, dns=["web1", "web2", "web3"])
+	assert multiSSH3.expand_hostnames(["MSSH_TEST_WEB"]) == {"web2": known["web2"], "web3": known["web3"]}
+	assert "Error: alias loop through 'MSSH_TEST_WEB'" in capsys.readouterr().err
+
+	monkeypatch.setattr(multiSSH3, "_no_env", False)
+	monkeypatch.setenv("MSSH_TEST_WEB", "web1")
+	env_aliases(text)
+	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "web1,web2,web3"}
+
+
+def test_a_list_of_an_env_file_may_grow_over_thousands_of_lines(env_aliases):
+	# more than Python's recursion limit
+	env_aliases("web=web0\n" + "".join('web="$web,web{}"\n'.format(number) for number in range(1, 3000)))
+	assert multiSSH3.readEnvFromFile() == {"web": ",".join("web{}".format(number) for number in range(3000))}
 
 
 @pytest.mark.parametrize("line, value", [

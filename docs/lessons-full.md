@@ -497,3 +497,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: the settings in such a comment were read, and the last one counts: `db` was db3, and the command, with `-p`'s password, went there. With an apostrophe in it the comment was part of the value, and `#` and `don't` were hosts that no one knows.
 - Original design was wrong because: it looked for the `#` in the pieces, after the line had been cut at blanks and `;`. Whether a `#` starts a comment is known only from the line read from its start.
 - Lesson: read a line from the left, as the shell does, and take off first what decides how the rest is read (here the comment, which needs the quotes in front of it). A comparison with the program whose rule it follows finds only what its input holds: the one for the variables had no comment in it, and with them 6.85 read 2,125 of 6,691 random settings otherwise.
+
+## 2026-12-24 multiSSH3: a line of an env file adds to the name it sets
+- Changed: a variable that stands in the value of its own name is what the name held until then: by a line above it, by an earlier file, or else in the environment. Where none has it, it stays and is reported as an alias loop, as before. Before, it was the environment's, or a loop, whatever stood above it.
+- Why we had to change: people write a long list line by line, `web="$web,web2"`. mssh ran on the hosts of the last line alone, with an error that spoke of a loop.
+- Original design was wrong because: the reader kept one text for each name, the last, and filled the variables in when all files were read. What a line adds to was gone by then.
+- Lesson: a line that names itself speaks of what was there before it, and is no circle: put that in when the line is read, while it is at hand, and leave for the end only what no line has set yet. What grows line by line is as deep as the file is long: walk it with a stack, not by recursion.
