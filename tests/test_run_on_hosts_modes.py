@@ -639,14 +639,32 @@ def test_copy_warns_of_links_rsync_copies_as_links(monkeypatch, tmp_path, capsys
 	lines = [line for line in err.splitlines() if "symbolic link" in line]
 	assert len(lines) == len(warned)
 	for line, link in zip(lines, warned):
-		assert line.startswith("Warning: " + str(links / link.split(" ")[0]) + " ")
-		assert link.split(" -> ")[1] in line
+		assert line.startswith("Warning: {!r} ".format(str(links / link.split(" ")[0])))
+		assert repr(link.split(" -> ")[1]) in line
 
 
 def test_sync_warns_of_a_link_to_a_directory(monkeypatch, tmp_path, capsys, links):
 	err = _copy_warnings(monkeypatch, tmp_path, capsys, [str(links / "current")], commands=None, file_sync=True)
 
-	assert "Warning: " + str(links / "current") + " " in err
+	assert "Warning: {!r} ".format(str(links / "current")) in err
+
+
+def test_an_escape_sequence_in_a_file_name_does_not_reach_the_terminal(monkeypatch, tmp_path, capsys):
+	title = "\x1b]0;x\x07"
+	for name in ("a" + title, "b"):
+		(tmp_path / name).symlink_to("nothing" + title)
+	err = _copy_warnings(monkeypatch, tmp_path, capsys, [str(tmp_path / name) for name in ("a" + title, "b")], commands=None)
+
+	assert "\x1b" not in err and "\x07" not in err
+	# the line can be copied: a shell reads the name back
+	assert "Running command: $'{}/a\\x1b]0;x\\x07' on hosts: mock-a\n".format(tmp_path) in err
+	assert "Running command: {}/b on hosts: mock-a\n".format(tmp_path) in err
+
+
+def test_a_command_is_shown_as_typed(monkeypatch, tmp_path, capsys):
+	err = _copy_warnings(monkeypatch, tmp_path, capsys, None, commands=["cd '/a b'\nmake\t$X", "true"])
+
+	assert "Running command: cd '/a b'\nmake\t$X on hosts: mock-a\n" in err
 
 
 # (error_only: --script sets it)

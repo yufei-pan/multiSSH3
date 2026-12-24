@@ -3782,9 +3782,9 @@ def _scp_uses_remote_shell(scp_argv):
 		return _scp_protocol_cache[key]
 
 _KEPT_LINK_WARNINGS = {
-	'directory': '{path} is a symbolic link to a directory, rsync copies the link (-> {target}), not the directory.',
-	'nothing': '{path} is a symbolic link to nothing here, rsync copies the link (-> {target}).',
-	'with_directory': '{path} is a symbolic link, rsync copies the link (-> {target}), not the file, as a directory is copied with it. Copy the link on its own to copy the file.',
+	'directory': '{path!r} is a symbolic link to a directory, rsync copies the link (-> {target!r}), not the directory.',
+	'nothing': '{path!r} is a symbolic link to nothing here, rsync copies the link (-> {target!r}).',
+	'with_directory': '{path!r} is a symbolic link, rsync copies the link (-> {target!r}), not the file, as a directory is copied with it. Copy the link on its own to copy the file.',
 }
 
 def _gather_copy_paths(host):
@@ -7921,7 +7921,9 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			hosts = [new_host(host, command) for host in targetHostDic]
 			if not __global_suppress_printout and len(commands) > 1:
 				eprint('-'*80)
-				eprint(f"Running command: {command} {on_hosts()}")
+				# (as typed, but for an escape sequence, which the name of a file to sync can hold)
+				shown = _shell_quote(command) if re.search(r'[\0-\x08\x0b-\x1f\x7f]', command) else command
+				eprint(f"Running command: {shown} {on_hosts()}")
 				eprint('-'*80)
 			if not no_start: 
 				run(hosts)

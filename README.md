@@ -1424,6 +1424,7 @@ If a script runs one on one ( `-11` ) on an alias that gives hosts a user ( `GRP
 - Changed: `mssh --store_config_file "$CONF" -u root` with `$CONF` empty stops with exit code 2. Up to 6.84 it stored nothing and, with no command on the line, logged in to every host of `DEFAULT_HOSTS`.
 - Changed: `mssh -ef "$ENV_FILE" ...` with `$ENV_FILE` empty reads no env file, so an alias that only the default env files hold is no host. Up to 6.84 it read the default ones, where the alias can stand for other hosts than in the file that was meant. A script that wants the default files leaves `-ef` out.
 - Fixed: `mssh -ci -f a.conf web1`, a sync with `--copy_id`, copies `a.conf` once `ssh-copy-id` is done, as it does with a destination on the line. Up to 6.84 it stopped after `ssh-copy-id`, with exit code 0 and nothing copied. With `-p`, the password goes to the hosts for this copy too.
+- Changed: the warnings on links that a copy keeps as links name the files in quotes. An escape sequence in a file's name no longer reaches the terminal there, nor in the `Running command:` lines.
 - New: a library call's `hosts` takes any iterable of host strings: a generator too, and an item can hold several hosts with blanks between them ( `['web1 web2']` ).
 
 ## Upgrading to 6.84 from 6.83
