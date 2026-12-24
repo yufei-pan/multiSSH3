@@ -178,3 +178,7 @@ Each full-gate row's record as it stood in docs/progress.md, moved here word for
 ### mssh 6.83, before its upload (2026-12-24)
 - The whole suites at first runs, no RERUN line, on the release's code (1661837; after it README, entries and the progress file): Python 3.14 10,965 passed, 3.11 10,953, 3.6 8,140, the CentOS 7 shell image 7,098, the current shells 7,542, EL9 7,511; the Mac on 3.11 9,815 and on 3.9.6 9,813.
 - By hand on the Mac, 6.82 beside it: `-11` with two files, 80 runs: 6.82 gave the hosts each other's file in 18 of 40, 6.83 in none; `-X fd00::/64` skips the host in it, where 6.82 ran on it.
+
+### mssh 6.84, before its upload (2026-12-24)
+- The whole suites at first runs, no RERUN line, on the released code: Python 3.14 11,064 passed, 3.11 11,052, 3.6 8,239, the CentOS 7 shell image 7,098, the current shells 7,542, EL9 7,511; the Mac on 3.11 9,914 and on 3.9.6 9,912.
+- By hand on the Mac, 6.83 beside it, on both Pythons: seven forms of copies, fetches and `-G` with an empty variable: what 6.83 ran or fetched stops or is named, as README says.
