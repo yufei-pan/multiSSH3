@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import shlex
 
 import pytest
@@ -269,9 +270,9 @@ def _echoed_hosts(hosts, commands, **kwargs):
 	("admin@.1,.2", "GROUP,.3", "root", "root@.2 admin@.1 root@.3"),
 	("admin@.1,admin@.2", "GROUP,.3", "root", "admin@.1 admin@.2 root@.3"),
 	("admin@.2,.1", ["GROUP", ".3"], "root", "root@.1 admin@.2 root@.3"),
-	# where -u holds an @, every host of an alias did. The user is what stands in front of it
-	("root@.1,.2", "GROUP,.3", "alice@corp", "alice@.2 root@.1 alice@.3"),
-	# and behind one that it starts with (taken for no user, your own login would get the password)
+	# where -u holds an @, every host of an alias did
+	("root@.1,.2", "GROUP,.3", "alice@corp", "alice@corp@.2 root@.1 alice@corp@.3"),
+	# an @ that it starts with is none of it (taken for no user, your own login would get the password)
 	("", ".1,.2", "@corp", "corp@.1 corp@.2"),
 	# a host typed with an empty user ("$U@web1" with nothing in it) went to the end too
 	("", "@.2,.1", "root", "root@.2 root@.1"),
@@ -285,11 +286,24 @@ def _echoed_hosts(hosts, commands, **kwargs):
 	("u2@.1,.2", "GROUP,.3", "u[1-2]", "u1@.2 u2@.1 u2@.2 u1@.3 u2@.3"),
 	# a user typed with the alias takes the place of its hosts' own
 	("root@.1,.2", ".3,admin@GROUP", "zoe", "zoe@.3 admin@.1 admin@.2"),
-	# a user ends at its first @, in an alias too (an env file's root@$web, where web holds admin@web1, comes as root@admin@web1), and in front of
-	# an alias or a range
-	("alice@corp@.1,.2", "GROUP,.3", None, ".2 alice@.1 .3"),
-	("root@.1,.2", "alice@corp@GROUP,.3", None, "alice@.1 alice@.2 .3"),
-	("", "alice@corp@.1-2,.3", "root", "alice@.1 alice@.2 root@.3"),
+	# a user ends at its first @, in an alias too, and in front of an alias, a range or a network: the shell makes root@admin@web1 of root@$web
+	("root@admin@.1,.2", "GROUP,.3", None, ".2 root@.1 .3"),
+	("root@.1,.2", "alice@admin@GROUP,.3", None, "alice@.1 alice@.2 .3"),
+	("", "root@admin@.1-2,.3", "zoe", "root@.1 root@.2 zoe@.3"),
+	("", "root@admin@.0/30,.3", None, "root@.1 root@.2 .3"),
+	# but for a domain behind it, which holds a dot. (Up to 6.85 it ended there too)
+	("alice@corp.example@.1,.2", "GROUP,.3", None, ".2 alice@corp.example@.1 .3"),
+	("root@.1,.2", "alice@corp.example@GROUP,.3", None, "alice@corp.example@.1 alice@corp.example@.2 .3"),
+	("", "alice@corp.example@.1-2,.3", "root", "alice@corp.example@.1 alice@corp.example@.2 root@.3"),
+	("", "u[1-2]@corp.example@.0/30", None, "u1@corp.example@.1 u1@corp.example@.2 u2@corp.example@.1 u2@corp.example@.2"),
+	("", "alice@corp.example@admin@.1,root@bob@corp.example@.2", None, "alice@corp.example@.1 root@.2"),
+	# right behind the first @, and with no ":" in it: a second user's domain, or password, is none
+	("", "ops@bob@corp.example@.1,ops@admin:p.w@.2", None, "ops@.1 ops@.2"),
+	# -u's is whole without a dot too: no second user is ever part of it
+	("", ".1", "u[1-2]@corp", "u1@corp@.1 u2@corp@.1"),
+	# behind a ":" stands a password, of which no more is shown than before
+	("", "root:p@ss.word@.1,.2", "admin:p@ss.word", "root:p@.1 admin:p@.2"),
+	("root:p@ss.word@.1", "GROUP", None, "root:p@.1"),
 	# a range of users: the hosts of a word for each of them
 	("", ".3,.[1-2]", "u[1-2]", "u1@.3 u2@.3 u1@.1 u1@.2 u2@.1 u2@.2"),
 	("", ".[1-2]", "u[1,3]", "u1@.1 u1@.2 u3@.1 u3@.2"),
@@ -299,7 +313,8 @@ def _echoed_hosts(hosts, commands, **kwargs):
 ])
 def test_oneonone_takes_the_hosts_of_an_alias_in_its_place_and_so_does_the_line_printed(monkeypatch, tmp_path, group, hosts, user, pairs):
 	def written_out(text):
-		return text.replace(".", "10.0.0.")
+		# (not the dot of a domain)
+		return re.sub(r"(?<![a-z])\.", "10.0.0.", text)
 	monkeypatch.setattr(multiSSH3, "_no_env", False)
 	monkeypatch.setenv("GROUP", written_out(group))
 	hosts = written_out(hosts) if isinstance(hosts, str) else [written_out(host) for host in hosts]
@@ -721,6 +736,18 @@ def test_a_command_is_shown_as_typed(monkeypatch, tmp_path, capsys):
 	err = _copy_warnings(monkeypatch, tmp_path, capsys, None, commands=["cd '/a b'\nmake\t$X", "true"])
 
 	assert "Running command: cd '/a b'\nmake\t$X on hosts: mock-a\n" in err
+
+
+@pytest.mark.parametrize("command, files, shown", [
+	("/a\x1b]0;x\x07 b\nc/", ["f"], "$'/a\\x1b]0;x\\x07 b\\nc/'"),
+	("/a b/", ["f"], "/a b/"),
+	("printf '\x1b[1m'", None, "printf '\x1b[1m'"),
+], ids=["copy", "plain path", "command"])
+def test_the_output_shows_no_escape_sequence_of_a_copy_s_path(command, files, shown):
+	host = multiSSH3.Host("127.0.0.1", command, files=files)
+	host.returncode = 0
+
+	assert " EXECUTED COMMAND:\n {}\n".format(shown) in multiSSH3.generate_output([host])
 
 
 # (error_only: --script sets it)

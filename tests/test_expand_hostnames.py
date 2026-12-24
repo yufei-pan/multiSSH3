@@ -1,3 +1,5 @@
+import string
+
 import pytest
 
 import multiSSH3
@@ -531,6 +533,114 @@ def test_the_readme_example_env_file_expands_without_errors(env_aliases, capsys)
 	assert capsys.readouterr().err == ""
 	assert sorted(us) == sorted(["100.100.0.1", "100.100.0.2", "100.100.0.3", "100.101.0.1", "100.101.0.2"] + prod)
 	assert len(everything) == len(us) + 18  # asia: 100.90.0-1.1-9
+
+
+@pytest.mark.parametrize("value, hosts", [
+	# up to 6.85 a $rack behind $rack2 was filled in there too: web1 and a 2, another machine
+	("$rack2,$rack", ["db7", "web1"]),
+	("$rack,$rack2", ["db7", "web1"]),
+	("${rack2} $rack ${rack2}", ["db7", "web1"]),
+	# and a 2 that was filled in made $rack a $rack2, which was filled in once more
+	("$rack$two,web9", ["web12", "web9"]),
+	("$nested,${none}web9", ["web12", "web1", "web9"]),
+	# and no more of them were filled in than sixteen for each value that holds one: here two do
+	(",".join("web$n{}".format(number) for number in range(1, 41)), ["web{}".format(number) for number in range(1, 41)]),
+], ids=["longer first", "shorter first", "braces", "side by side", "nested", "forty"])
+def test_the_variables_of_an_env_file_are_filled_in_as_bash_does(env_aliases, capsys, value, hosts):
+	known = env_aliases("rack='web1'\nrack2='db7'\ntwo=2\nnone=\nnested='$rack$two,$rack'\n" + "".join("n{0}={0}\n".format(number) for number in range(1, 41))
+		+ "all='{}'\n".format(value), dns=["db7"] + ["web{}".format(number) for number in range(1, 41)])
+
+	assert multiSSH3.expand_hostnames(["all"]) == {host: known[host] for host in hosts}
+	assert capsys.readouterr().err == ""
+
+
+def test_variables_of_an_env_file_that_name_each_other_are_filled_in_once(env_aliases, monkeypatch):
+	# up to 6.85 round after round: three that name each other took all the memory of the machine
+	text = "a='$b,web1'\nb='$a,web2'\nMSSH_TEST_PATH=$MSSH_TEST_PATH:/x\nc='$a,$b,$c'\n"
+	env_aliases(text)
+	assert multiSSH3.readEnvFromFile() == {"a": "$a,web2,web1", "b": "$b,web1,web2", "MSSH_TEST_PATH": "$MSSH_TEST_PATH:/x", "c": "$a,web2,web1,$b,web1,web2,$c"}
+
+	# as in a shell, one in its own text is the environment's
+	monkeypatch.setattr(multiSSH3, "_no_env", False)
+	monkeypatch.setenv("MSSH_TEST_PATH", "/bin")
+	env_aliases(text)
+	assert multiSSH3.readEnvFromFile()["MSSH_TEST_PATH"] == "/bin:/x"
+
+
+def test_a_variable_of_the_environment_is_filled_in_where_the_env_file_has_none(env_aliases, monkeypatch):
+	monkeypatch.setattr(multiSSH3, "_no_env", False)
+	monkeypatch.setenv("MSSH_TEST_WEB", "admin@web1")
+	monkeypatch.setenv("MSSH_TEST_RACK", "web9")
+	text = "MSSH_TEST_RACK=web2\nall='root@$MSSH_TEST_WEB,$MSSH_TEST_RACK'\n"
+	env_aliases(text)
+	assert multiSSH3.readEnvFromFile()["all"] == "root@admin@web1,web2"
+
+	# --no_env, which --script sets
+	monkeypatch.setattr(multiSSH3, "_no_env", True)
+	env_aliases(text)
+	assert multiSSH3.readEnvFromFile()["all"] == "root@$MSSH_TEST_WEB,web2"
+
+
+@pytest.mark.parametrize("line, value", [
+	# up to 6.85 the settings in a comment behind another were read: the command, and a password, went to web2
+	("db=web1 # was db=web2", "web1"),
+	("db=web1 # old; db=web2", "web1"),
+	("db=web1;# old; db=web2", "web1"),
+	("db=\"web1\" # it's \"db=web2\"", "web1"),
+	("  # old; db=web2", None),
+	# and with an apostrophe in it the comment was part of the value
+	("export db=web1\t# don't", "web1"),
+	# in a word or in quotes it is no comment
+	("db=web#1", "web#1"),
+	("db='web1 #2'; x=1", "web1 #2"),
+	("db=\"it's #2\"", "it's #2"),
+	# quotes that the line leaves open: read as before
+	("db=\"web1,", "web1,"),
+])
+def test_a_comment_in_an_env_file_ends_with_its_line_and_sets_nothing(env_aliases, line, value):
+	env_aliases("x=2\n{}\n".format(line))
+	assert multiSSH3.readEnvFromFile().get("db") == value
+
+
+@pytest.mark.parametrize("value, hosts", [
+	("root@$web", ["root@web1", "web2"]),
+	("root@${web}", ["root@web1", "web2"]),
+	("web2,root@$web", ["web2", "root@web1"]),
+	("root@$nested", ["root@web1", "web2"]),
+	("alice@corp.example@$web", ["alice@corp.example@web1", "web2"]),
+	("$user@$web", ["alice@corp.example@web1", "web2"]),
+	("root@$empty@$web", ["root@web1", "web2"]),
+	("u[1, 2]@$web", ["u1@web1", "u2@web1", "web2"]),
+	# the first host's alone, and the whole of it
+	("root@$ad", ["root@web1", "ops@web2"]),
+	# no user in front of it: it keeps its own
+	("$web", ["admin@web1", "web2"]),
+	("$empty@$web", ["admin@web1", "web2"]),
+	("$user@web2,$web", ["alice@corp.example@web2", "admin@web1", "web2"]),
+	("root@web2,$web", ["root@web2", "admin@web1", "web2"]),
+	("root@ $web", ["admin@web1", "web2"]),
+	("root@$plain", ["root@web2", "web1"]),
+	("root@$empty$web", ["root@web1", "web2"]),
+	# a name with a dot in it counts as a domain, but behind root (admin on web1 up to 6.85)
+	("root@$dotted", ["root@web1"]),
+	("admin@$dotted", ["admin@john.doe@web1"]),
+])
+def test_a_user_in_front_of_a_variable_takes_the_place_of_the_one_in_it(env_aliases, monkeypatch, capsys, value, hosts):
+	variables = dict(web="admin@web1,web2", ad="alice@corp.example@web1,ops@web2", dotted="john.doe@web1", plain="web2,web1", nested="$web", user="alice@corp.example", empty="")
+	known = env_aliases("".join("{}='{}'\n".format(*variable) for variable in variables.items()) + "all='{}'\n".format(value), dns=["web1", "web2"])
+	expected = {host: known[host.rpartition("@")[2]] for host in hosts}
+	assert multiSSH3.expand_hostnames(["all"]) == expected
+
+	# and where the shell fills it in: in an alias that it exports, as it does of ~/.bashrc, which mssh reads too, and on the line
+	by_shell = string.Template(string.Template(value).substitute(variables)).substitute(variables)
+	assert multiSSH3.readEnvFromFile()["all"] == by_shell
+	monkeypatch.setattr(multiSSH3, "_no_env", False)
+	monkeypatch.setenv("all", by_shell)
+	multiSSH3._refresh_expansion_caches()
+	assert multiSSH3._local_hostname_source("all") == "env"
+	assert multiSSH3.expand_hostnames(["all"]) == expected
+	assert capsys.readouterr().err == ""
+	assert multiSSH3.expand_hostnames(multiSSH3._split_host_str(by_shell)) == expected
 
 
 @pytest.mark.parametrize("name", ["node[1-]", "node[-3]", "rack[a-]", "rack[x-]", "rack[-x]", "node[ 1 - ]", "node[1-3,5-]", "node[1-2]-[a-]"])

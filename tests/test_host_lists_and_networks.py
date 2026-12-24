@@ -40,6 +40,8 @@ def _split_as_6_81(text):
 	("fd00::/64,web1", ["fd00::/64", "web1"]),
 	("root@FD00:0:0:1::5/64 ::/0/fd00::/129", ["root@FD00:0:0:1::5/64", "::/0", "fd00::/129"]),
 	("::ffff:10.0.0.0/120", ["::ffff:10.0.0.0/120"]),
+	# (up to 6.85 two @ in front of a network cut it at its /)
+	("alice@corp.example@10.0.0.0/24,alice@corp@fd00::/64", ["alice@corp.example@10.0.0.0/24", "alice@corp@fd00::/64"]),
 	# everything else as before
 	("node[1,3", ["node[1", "3"]),
 	("node[1 ,3]", ["node[1", "3]"]),
@@ -90,7 +92,7 @@ import contextlib, io, sys
 sys.path.insert(0, sys.argv[1])
 import multiSSH3, mssh_complete
 word = mssh_complete._host_word()
-for text in ('a' * 60 + '/x', 'a' * 1000000, '[' * 1000000, '[a,' * 300000, '[' + 'a,' * 500000, '[a,' + ' ' * 1000000, '1' * 1000000 + '/', '1.1.1.1/' + '1' * 1000000, 'a@' * 500000, '[a,b]' * 200000 + '/',
+for text in ('a' * 60 + '/x', 'a' * 1000000, '[' * 1000000, '[a,' * 300000, '[' + 'a,' * 500000, '[a,' + ' ' * 1000000, '1' * 1000000 + '/', '1.1.1.1/' + '1' * 1000000, 'a@' * 500000, '1.1.1.1@' * 200000 + '/', '[a,b]' * 200000 + '/',
 		'1.1.1.1/255' + '.1' * 500000, 'a:' * 500000, ':' * 1000000 + '/', '::' + 'a' * 1000000 + '/64x', 'a::/64 ' * 100000):
 	assert ''.join(multiSSH3._split_host_str(text)).count('a') == text.count('a')
 	mssh_complete._last_host_start(text)

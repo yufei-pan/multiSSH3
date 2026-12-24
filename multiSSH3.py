@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.85'
+version = '6.86'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-24'
@@ -1321,9 +1321,11 @@ def readEnvFromFile():
 	if not envfs:
 		return {}
 	translator = str.maketrans('&|"', ';;\'')
-	replacement_re = re.compile(r'\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})')
+	# a line up to its comment: to an unquoted # that starts a word, as the shell reads it. (But for a backslash, which the splits below do not know
+	# either: known here alone, it loses as many settings as it saves)
+	code_re = re.compile(r'''(?:[^"'#]+|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|(?<=[^\s;&|])#)*''')
+	variable_re = re.compile(r'(\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\}))')
 	environemnt = {}
-	scrubCounter = 0
 	for envf in envfs:
 		envf = os.path.expanduser(os.path.expandvars(envf))
 		if os.path.isdir(envf):
@@ -1342,8 +1344,8 @@ def readEnvFromFile():
 			with f:
 				lines = f.readlines()
 			for line in lines:
-				line = line.strip()
-				if not line or line.startswith('#') or '=' not in line:
+				line = code_re.match(line.strip()).group().strip()
+				if '=' not in line:
 					continue
 				line = line.translate(translator)
 				commands = re.split(r";(?=(?:[^']*'[^']*')*[^']*$)", line)
@@ -1360,30 +1362,24 @@ def readEnvFromFile():
 							key, _, values = field.partition('=')
 							key = key.strip().strip("'")
 							values = values.strip().strip("'")
-							if '$' in values:
-								scrubCounter += 16
 							# an empty value is kept: an empty host group (eu='') stands for no hosts
 							if key and key != values:
 								environemnt[key] = values
 						except Exception:
 							continue
-	while scrubCounter:
-		scrubCounter -= 1
-		found = False
-		for key, value in environemnt.items():
-			if '$' in value:
-				for match in replacement_re.findall(value):
-					ref_key = match.strip('${}')
-					ref_value = environemnt.get(ref_key) if ref_key != key else None
-					if ref_value is None and not _no_env:
-						ref_value = _consult_env(ref_key)
-					# a variable set to nothing is replaced by nothing, as the shell does
-					if ref_value is not None:
-						environemnt[key] = value.replace(match, ref_value)
-						found = True
-		if not found:
-			break
-	return environemnt
+	def fill_in(text, inside):
+		'''text with its variables filled in, inside the text of those named. One met inside its own (PATH=$PATH:/x) is the environment's.'''
+		parts = variable_re.split(text)
+		for at in range(1, len(parts), 2):
+			name = parts[at].strip('${}')
+			value = environemnt.get(name) if name not in inside else None
+			if value is None and not _no_env:
+				value = _consult_env(name)
+			# one set to nothing is replaced by nothing, as the shell does; one that is not set stays
+			if value is not None:
+				parts[at] = value if name in inside else fill_in(value, inside + (name,))
+		return ''.join(parts)
+	return {name: fill_in(text, (name,)) for name, text in environemnt.items()}
 
 def replace_magic_strings(string,keys,value,case_sensitive=False):
 	'''
@@ -2278,9 +2274,16 @@ def _alias_words(name, source):
 	return _split_host_str((_consult_env(name) if source == 'env' else readEnvFromFile().get(name)) or '')
 
 def _user_and_host(word):
-	'''(user, or an empty text, and host) of a host word: the user ends at its first @, the host starts behind the last (alice@corp@web1 is alice on web1).'''
+	'''
+	(user, or an empty text, and host) of a host word. The host stands behind the last @. The user ends at the first, but for a domain behind it, which
+	holds a dot (alice@corp.example@web1). Anything else there is a second user, and dropped: root@$web, with admin@web1 in web, is root@admin@web1 to
+	the shell and in an env file, and means root on web1. Root is no directory's user, so with john.doe@web1 in web too. Behind a ":" stands a password
+	(root:p@ss.word@web1): no more of it is shown.
+	'''
 	user, _, host = word.rpartition('@')
-	return user.strip(' @').partition('@')[0].strip(), host.strip()
+	user, _, rest = user.strip(' @').partition('@')
+	domain = rest.partition('@')[0]
+	return f'{user}@{domain}' if '.' in domain and user != 'root' and ':' not in user + domain else user.strip(), host.strip()
 
 def _host_names_in(words, user=None):
 	'''
@@ -2659,8 +2662,9 @@ def expand_hostnames(hosts, hosts_only=False, username=None):
 	'''
 	if isinstance(hosts, str):
 		hosts = [hosts]
-	# (the username is read as one typed in front of a host is)
-	return __expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), _user_and_host(f'{username or ""}@')[0])
+	# (whole, with a dot in its domain or without: no second user is ever part of it. But behind a ":" stands a password)
+	username = str(username or '').strip(string.whitespace + '@')
+	return __expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), username.partition('@')[0] if ':' in username else username)
 
 def _shown(part):
 	'''A part of a skip list as it may be shown and looked up: an option to its first letter, else all to a "=": a password may follow.'''
@@ -2688,7 +2692,7 @@ def _read_skip_hosts(given):
 	unquoted = _without_quotes(given) if isinstance(given, str) else tuple(map(_without_quotes, given))
 	if unquoted != given:
 		eprint(f'Warning: {where}the list came with quotes in it, and is read without them')
-	for part in _host_tokens_in_order(unquoted, to_skip=True):
+	for part in _host_tokens_in_order(unquoted):
 		# ("@": a variable that is empty, behind a user)
 		host = part if _OPTION_RE.match(part) else part.rpartition('@')[2] or '@'
 		names_one = False
@@ -3882,7 +3886,7 @@ def _ipmi_definitions_for_host(hostname):
 	- a login is tried once, however many definitions hold it
 
 	Args:
-		hostname (str): The host's name as given (hostname_keyword is looked for in it)
+		hostname (str): The host's name as given, without a user (hostname_keyword is looked for in it)
 
 	Returns:
 		list: The definitions (dicts), first to try first
@@ -4052,7 +4056,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 			username, host.address = host.name.rsplit('@',1)
 		if host.ipmi:
 			if ipmi_definitions_list is ...:
-				ipmi_definitions_list = _ipmi_definitions_for_host(host.name)
+				ipmi_definitions_list = _ipmi_definitions_for_host(host.address)
 			if not ipmi_definitions_list:
 				_report(host, 'Error: Exhausted all matching ipmi definitions!')
 				host.returncode = 1
@@ -6225,7 +6229,8 @@ def _host_output_pieces(hosts, terminal_width):
 	for host in hosts:
 		max_length = max(max_length, len(max(host.name.split(','), key=len)) + 3)
 		commandLines = [f"{cyan_str}█{color_reset_str} EXECUTED COMMAND:"]
-		for line in host.command.splitlines():
+		# (of a copy it is a path: the name of a directory can hold an escape sequence)
+		for line in (_shell_quote(host.command) if host.files and re.search(r'[\0-\x1f\x7f]', host.command) else host.command).splitlines():
 			commandLines.extend(wrap(line))
 		hostPrintOut = [('', commandLines)]
 		lineBag = {(0,host.command)}
@@ -6411,10 +6416,10 @@ def _output_chunks(hosts, usejson, greppable, quiet, encoding, keyPressesIn, err
 
 # ssh's own last word when no login method worked: "Permission denied (publickey,password)." (OpenSSH 7.4), from 8.0 on after
 # the user and the name it connected to ("bob@node1: Permission denied (publickey,password).").
-# Remote output can hold any line: no part may match an '@' or the ':', so a long line of them costs linear
-# time (a user name with an '@' in it gets no note). Use it anchored (fullmatch / match): search() retries at
-# every start and rescans a long word each time, seconds for one 100 kB line
-_SSH_PERMISSION_DENIED = re.compile(r'(?:[^\s@]+@[^\s@:]+: )?Permission denied \(([^)]*)\)\.')
+# Remote output can hold any line: the name behind an '@' may match no '@' and no ':', so a long line of them costs
+# linear time. Use it anchored (fullmatch / match): search() retries at every start and rescans a long word each
+# time, seconds for one 100 kB line
+_SSH_PERMISSION_DENIED = re.compile(r'(?:\S+@[^\s@:]+: )?Permission denied \(([^)]*)\)\.')
 
 def _note_unasked_passwords(hosts, password):
 	'''
@@ -6443,7 +6448,7 @@ def _note_unasked_passwords(hosts, password):
 		# a key's passphrase it could not ask for leaves the same line: the key is skipped, password is next
 		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only when one command '
 			'runs at a time without the curses display. Use -p, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
-			','.join(compact_hostnames(names))))
+			','.join(compact_hostnames_local(names))))
 
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''
@@ -7231,7 +7236,7 @@ def formHostStr(host) -> str:
 # fd00::/64) and the list in a range's [] (node[1,3], node[1-3, 7], as Slurm writes hosts) stay whole. A mask starts as no host's address does (0 or
 # 224 to 255), so one with a slip in it is none either (225.255.255.0, 255.255.255). mssh_complete holds the same text (a test compares them). Each [
 # starts one turn of the loop and nothing else does, so there is one way to share a text out: a long name costs its length
-_HOST_WORD = (r'(?:[^\s,;|/&@]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|(?:0|22[4-9]|2[34]\d|25[0-5])(?:\.\d+){1,3})'
+_HOST_WORD = (r'(?:[^\s,;|/&]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|(?:0|22[4-9]|2[34]\d|25[0-5])(?:\.\d+){1,3})'
 	r'|[\da-fA-F]*:[\da-fA-F]*:[\da-fA-F:.]*/\d{1,3})(?![^\s,;|/&])'
 	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
 _HOST_WORD_RE = re.compile(_HOST_WORD)
@@ -8916,10 +8921,17 @@ def process_args(args = None):
 		if getattr(args, dest, None) == []:
 			setattr(args, dest, '--')
 	args.config_file = given_config_file
+	# an empty path to a file to read (a script's variable with nothing in it) counts as not given, and a warning says so. The line echoed and
+	# recorded leaves it out: run again, it says nothing
 	if args.env_file == '':
 		eprint('Warning: -ef, --env_file has an empty path: the default env files are read.')
-		# the line echoed and recorded leaves it out: run again, it says nothing
 		args.env_file = None
+	if '' in args.env_files:
+		eprint('Warning: -efs, --env_files has an empty path: it adds no file.')
+		args.env_files = [path for path in args.env_files if path]
+	if args.host_file == '' and DEFAULT_HOST_FILE:
+		eprint(f'Warning: --host_file has an empty path: {DEFAULT_HOST_FILE} is read.')
+		args.host_file = DEFAULT_HOST_FILE
 	try:
 		args.repeat = _positive_int(args.repeat)
 	except (TypeError, ValueError, argparse.ArgumentTypeError) as exc:
@@ -9421,6 +9433,9 @@ def main(args = None):
 		args = process_commands(args)
 		args = process_keys(args)
 		args = process_control_master_config(args)
+		if args.file_sync and not (args.file or args.commands or DEFAULT_FILE_SYNC):
+			# with -ci the key alone would be copied, and the exit code be 0. (A config file that makes every copy a sync asks for none)
+			_exit_with_code(0 if args.return_zero else 66, '-fs with no path: name it behind -fs, or behind the hosts')
 	finally:
 		if sigpipe is not None:
 			# what an exit (-h, -V, a usage error) printed reaches the reader while SIGPIPE still ends mssh

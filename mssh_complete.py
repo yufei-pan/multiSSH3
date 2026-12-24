@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.49'
+version = '0.50'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -719,7 +719,7 @@ def assign_roles(words, spec, current=None):
 
 # one host of a hosts argument, what stands between two separators (whitespace and , ; | / &), mssh's own text (multiSSH3._HOST_WORD, which
 # says more): a network and the list in a range's [] stay whole
-HOST_WORD = (r'(?:[^\s,;|/&@]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|(?:0|22[4-9]|2[34]\d|25[0-5])(?:\.\d+){1,3})'
+HOST_WORD = (r'(?:[^\s,;|/&]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|(?:0|22[4-9]|2[34]\d|25[0-5])(?:\.\d+){1,3})'
 	r'|[\da-fA-F]*:[\da-fA-F]*:[\da-fA-F:.]*/\d{1,3})(?![^\s,;|/&])'
 	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
 _HOST_WORD_RE = None
@@ -2193,9 +2193,9 @@ def collect_aliases(mssh, history_tokens, known):
 		members, users = [], []
 		expanded = mssh.expand_hostnames_local([name])[0]
 		for member in expanded if len(expanded) <= ALIAS_HOSTS_LIMIT else ():
-			user, at, host = member.partition('@')
-			members.append(host if at else member)
-			users.append(user if at else '')
+			user, _, host = member.rpartition('@')
+			members.append(host)
+			users.append(user)
 		return members, users
 	aliases = {}
 	try:

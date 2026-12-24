@@ -581,6 +581,35 @@ def test_an_empty_env_file_is_said_once_and_the_default_ones_are_read(monkeypatc
 	assert "-ef=''" not in history.read_text() and "--env_file=''" not in said
 
 
+@pytest.mark.parametrize("given, warning", [
+	(["-efs", "", "-efs", "{own}"], "Warning: -efs, --env_files has an empty path: it adds no file."),
+	(["-efs", "{own}", "--host_file", ""], "Warning: --host_file has an empty path: {default} is read."),
+	(["-efs", "{own}", "--host_file", "{default}"], None),
+], ids=["env files", "hosts file", "none"])
+def test_an_empty_path_to_an_added_env_file_or_a_hosts_file_is_said_once(monkeypatch, tmp_path, capsys, given, warning):
+	# up to 6.85 nothing was said, and --store_config_file wrote the empty path into the config file
+	own, default = tmp_path / "own.env", tmp_path / "hosts"
+	own.write_text("MSSH_TEST_RACK=127.0.0.2\n")
+	default.write_text("127.0.0.3 mssh-test-node\n")
+	given = [word.replace("{own}", str(own)).replace("{default}", str(default)) for word in given]
+	monkeypatch.setattr(multiSSH3, "DEFAULT_HOST_FILE", str(default))
+	monkeypatch.setattr(multiSSH3, "_etc_hosts", {})
+	ran = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: ran.extend(host.ip for host in hosts))
+	history = tmp_path / "history"
+
+	stored = multiSSH3.generate_default_config(multiSSH3.process_args(given))
+	assert stored["DEFAULT_HOST_FILE"] == str(default) and "" not in stored["DEFAULT_ENV_FILES"]
+	capsys.readouterr()
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(given + ["-hf", str(history), "-r", "2", "MSSH_TEST_RACK,mssh-test-node", "true"])
+
+	said = capsys.readouterr().err.splitlines()
+	assert (ran, exc_info.value.code) == (["127.0.0.2", "127.0.0.3"] * 2, 0)
+	assert [line for line in said if line.startswith("Warning")] == ([warning.replace("{default}", str(default))] if warning else [])
+	assert not [line for line in said + history.read_text().splitlines() if "=''" in line]
+
+
 def test_main_repeat_counts_hosts_failing_in_different_runs(fake_host, monkeypatch, capsys):
 	failing = iter(["hostA", "hostB"])
 

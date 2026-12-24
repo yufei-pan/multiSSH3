@@ -1031,25 +1031,29 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1196, 2026-12-24 (not the user's words; to undo: "ask the host for the path before a fetch").
 
-### A user name with an @ in it logs in as what stands before it
-- Kind: deferred
-- What the operator sees: `mssh -u alice@corp.example web1 id` logs in to web1 as `alice`, and so does `alice@corp.example@web1`, on the line and in an alias, as in
-  6.84. With `-p`, the password goes to `alice`. ssh itself takes all that stands in front of the last `@` for the user.
-- The way out: name no user to mssh ( no `-u`, no `DEFAULT_USERNAME`, no `user@` in front of the host, on the line or in the alias ), and give ssh the name:
-  `User alice@corp.example` for these hosts in your ssh config, or `-ea '-o User=alice@corp.example'`.
-- Why: mssh cuts what stands in front of a host at its first `@`, and an env file's `all='root@$web'`, where `web` holds `admin@web1`, counts on it (root on web1). A
-  mend has to tell the two apart, and changes who logs in, so it is a change of its own.
-- Revisit when: 6.86.
-- Noted: 2026-12-24, found by the build and the reviews of 6.85; a deferral, not asked.
+### In front of a host, a user is cut at an `@` that no domain with a dot follows
+- Kind: known limitation
+- What the operator sees: `alice@corp@web1` logs in to web1 as `alice`, with the password of `-p`, as in every version before. After `-u alice@corp`, which is taken
+  whole, mssh names the host `alice@corp@web1` (`failed_hosts:`, `-j`, `-g`, a library's `Host.name`): a script that hands this name back logs in as `alice`, with
+  `-u alice@corp` on the line too, since a typed user wins. The same after `-u root@corp.example`, which is read back as `root`. And `admin@$web`, with
+  `john.doe@web1` in `web`, is the user `admin@john.doe`; it was admin up to 6.85.
+- The way out: give such a user with `-u`, and the hosts without one; on a retry, take the user off the names. Write `admin@web`, without the `$`, where `web` is in an
+  env file, or exported with neither `--script` nor `-C` on the line.
+- Why: the shell makes `root@admin@web1` of `root@$web`, and such lines mean root on web1. Only the dot tells a domain from a second user.
+- Revisit when: a site whose domain has no dot uses mssh.
+- Approved: chief's decision C1233, 2026-12-24 (not the user's words; to undo: "use ssh's own rule in front of a host").
 
-### With `-ci`, a sync with no path copies the key and nothing else, and exits with 0
+### In an env file, the last setting of a name counts for every use of it
 - Kind: deferred
-- What the operator sees: `mssh -ci -fs -- web1` runs `ssh-copy-id`, copies no file and exits with 0, as in 6.84. Without `-ci` such a line stops with 66.
-- The way out: name the path; in a script, `"${FROM:?}"` stops it where the variable is empty.
-- Why: a line like `mssh -ci web1` is the same to mssh where `DEFAULT_FILE_SYNC` is on in a config file: the short mend ends that one with 66 too, after the
-  key is copied.
-- Revisit when: 6.86.
-- Noted: 2026-12-24, found by the build and the reviews of 6.85; a deferral, not asked.
+- What the operator sees: an env file with `rack=web1`, then `all=$rack`, then `rack=web2`: `mssh all` runs on web2, with exit code 0, where a shell that reads the
+  same file has web1 in `all`. And a second line `web="$web,web2"` adds nothing to the first: it is reported as an alias loop, and mssh runs on web2 alone.
+  6.85 and before do the same.
+- The way out: set each name once in the files that mssh reads. Or export the name that you type on the line (`all`, `web`) from the shell that reads the file: for
+  that name the environment wins over the files, but not with `--script` or `-C`. To export one that they use inside another value (`rack`) does not help.
+- Why: mssh reads all its env files first and fills the variables in after that, so that a later file can set a name anew for the aliases of an earlier one. A
+  mend has to keep that, so it needs a design of its own.
+- Revisit when: 6.87.
+- Noted: 2026-12-24, found by the review of 6.86; a deferral, not asked.
 
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation

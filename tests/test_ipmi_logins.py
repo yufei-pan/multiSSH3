@@ -217,6 +217,8 @@ def test_host_no_definition_applies_to_gets_the_default_login(monkeypatch):
 	config = {'DEFAULT_IPMI_DEFINITIONS': [{'hostname_keyword': 'gpu', 'username': 'root', 'password': 'x'}]}
 	assert logins_tried(monkeypatch, config, host='gpu1') == [('root', 'x', '')]
 	assert logins_tried(monkeypatch, config, host='cpu1') == [('admin', 'admin', '')]
+	# (-u's user is no part of the host's name)
+	assert logins_tried(monkeypatch, config, host='alice@gpu.example@cpu1') == [('admin', 'admin', '')]
 
 
 def test_generated_config_with_a_definition_added(monkeypatch):
