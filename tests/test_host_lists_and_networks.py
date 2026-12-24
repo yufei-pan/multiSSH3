@@ -84,7 +84,7 @@ for text in ('a' * 60 + '/x', 'a' * 1000000, '[' * 1000000, '[a,' * 300000, '[' 
 	assert ''.join(multiSSH3._split_host_str(text)).count('a') == text.count('a')
 	word.fullmatch(text)
 for text in ('x[a,b]' + '[' * 300000, 'x[5-1]' + '[' * 300000):
-	with contextlib.suppress(multiSSH3.MultiSSHError), contextlib.redirect_stderr(io.StringIO()):
+	with contextlib.redirect_stderr(io.StringIO()):
 		multiSSH3.run_command_on_hosts('127.0.0.1', ['true'], skip_hosts=text, no_start=True)
 '''
 
