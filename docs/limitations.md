@@ -1031,20 +1031,25 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1196, 2026-12-24 (not the user's words; to undo: "ask the host for the path before a fetch").
 
-### One on one, a printed line run again, or -u with an alias, can give a host the file or command of another
+### A user name with an @ in it logs in as what stands before it
 - Kind: deferred
-- What the operator sees: both with exit code 0, in 6.83 and before too.
-  (1) The `>` line that mssh prints of a run one on one (`-11`) writes the hosts sorted: `mssh -11 web2,web1 'echo 2' 'echo 1'` prints them as
-  `web[1-2]`. Copied from the terminal or a log and run again, it gives each of the two what the other had. The line in mssh's history is right.
-  (2) With `-u` (or a `DEFAULT_USERNAME` of a config file), a host to which an alias (an environment variable, exported or from an env file) gives
-  another user goes to the end of the list: with `GRP='admin@web1,web2'`, `mssh -u root -11 GRP,web3 'echo 1' 'echo 2' 'echo 3'` gives web2
-  `echo 1`, web3 `echo 2` and admin@web1 `echo 3`.
-- The way out: (1) run the line of the history again, or put your own host list back into the printed line (`--script` and `--no_history` record
-  none). (2) Write the hosts on the line in place of the alias: `mssh -u root -11 admin@web1,web2,web3 ...` pairs them in that order.
-- Why: (1) the line is written from the hosts as a set, apart from the run, which pairs them. (2) the order is read with `-u` in front of the alias,
-  where it takes the place of the users that the alias gives its hosts.
-- Revisit when: 6.85: one function is to say the order, for the run and for the line.
-- Noted: 2026-12-24, found by the reviews of 6.84; a deferral, not asked.
+- What the operator sees: `mssh -u alice@corp.example web1 id` logs in to web1 as `alice`, and so does `alice@corp.example@web1`, on the line and in an alias, as in
+  6.84. With `-p`, the password goes to `alice`. ssh itself takes all that stands in front of the last `@` for the user.
+- The way out: name no user to mssh ( no `-u`, no `DEFAULT_USERNAME`, no `user@` in front of the host, on the line or in the alias ), and give ssh the name:
+  `User alice@corp.example` for these hosts in your ssh config, or `-ea '-o User=alice@corp.example'`.
+- Why: mssh cuts what stands in front of a host at its first `@`, and an env file's `all='root@$web'`, where `web` holds `admin@web1`, counts on it (root on web1). A
+  mend has to tell the two apart, and changes who logs in, so it is a change of its own.
+- Revisit when: 6.86.
+- Noted: 2026-12-24, found by the build and the reviews of 6.85; a deferral, not asked.
+
+### With `-ci`, a sync with no path copies the key and nothing else, and exits with 0
+- Kind: deferred
+- What the operator sees: `mssh -ci -fs -- web1` runs `ssh-copy-id`, copies no file and exits with 0, as in 6.84. Without `-ci` such a line stops with 66.
+- The way out: name the path; in a script, `"${FROM:?}"` stops it where the variable is empty.
+- Why: a line like `mssh -ci web1` is the same to mssh where `DEFAULT_FILE_SYNC` is on in a config file: the short mend ends that one with 66 too, after the
+  key is copied.
+- Revisit when: 6.86.
+- Noted: 2026-12-24, found by the build and the reviews of 6.85; a deferral, not asked.
 
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation

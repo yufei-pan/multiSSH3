@@ -559,6 +559,28 @@ def test_history_records_the_cli_options_not_the_default_env_files(monkeypatch, 
 	assert "-r=2" in line
 
 
+@pytest.mark.parametrize("given, host, warnings", [([], "127.0.0.1", 0), (["-ef", "{own}"], "127.0.0.2", 0), (["-ef", ""], "127.0.0.1", 1), (["--env_file="], "127.0.0.1", 1)],
+	ids=["none", "file", "empty", "empty behind ="])
+def test_an_empty_env_file_is_said_once_and_the_default_ones_are_read(monkeypatch, tmp_path, capsys, given, host, warnings):
+	# a script's "$ENV_FILE" with nothing in it: 6.84 read the default files too, and said nothing
+	(tmp_path / "default.env").write_text("MSSH_TEST_RACK=127.0.0.1\n")
+	(tmp_path / "own.env").write_text("MSSH_TEST_RACK=127.0.0.2\n")
+	(tmp_path / "default.env").chmod(0o600)
+	monkeypatch.setattr(multiSSH3, "DEFAULT_ENV_FILES", [str(tmp_path / "default.env")])
+	ran = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: ran.extend(host.name for host in hosts))
+	history = tmp_path / "history"
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main([word.replace("{own}", str(tmp_path / "own.env")) for word in given] + ["-hf", str(history), "-r", "2", "MSSH_TEST_RACK", "true"])
+
+	said = capsys.readouterr().err
+	assert (ran, exc_info.value.code) == ([host] * 2, 0)
+	assert said.count("Warning: -ef, --env_file has an empty path: the default env files are read.\n") == warnings
+	# run again, neither the line printed nor the one recorded warns
+	assert "-ef=''" not in history.read_text() and "--env_file=''" not in said
+
+
 def test_main_repeat_counts_hosts_failing_in_different_runs(fake_host, monkeypatch, capsys):
 	failing = iter(["hostA", "hostB"])
 

@@ -596,6 +596,7 @@ mssh -q -- web1 grep -r TODO /srv
 
 ### `-u, --username USERNAME` | _`DEFAULT_USERNAME`_
 - You can specify the username for all hosts using this option and / or specifying username@hostname per host in the host list.
+- A user name ends at its first `@`: `-u alice@corp` logs in as `alice`, and so does `alice@corp@web1` ( [limitations](docs/limitations.md#a-user-name-with-an--in-it-logs-in-as-what-stands-before-it) ).
 
 ### `-p, --password PASSWORD` | _`DEFAULT_PASSWORD`_
 - You can specify the password for all hosts using this option. Although it is recommended to use SSH keys / store password in config file for authentication.
@@ -634,8 +635,7 @@ mssh -ea="-o ProxyCommand='ssh -W %h:%p bastion'" allServers uptime
 
 ### `-11, --oneonone` | _`DEFAULT_ONE_ON_ONE`_
 - Run commands in one-on-one mode, where each command corresponds to each host, front to back.
-- Hosts are taken in the order they are given. A range or an environment variable expands in ascending order in its place, e.g. `b,a[1-2]` pairs the commands with `b`, `a1`, `a2`.
-- Known, to be mended in 6.85: with `-u`, a host to which an alias gives another user goes to the end of the list, and the printed `>` line writes the hosts sorted, so do not run it again ([limitations](docs/limitations.md#one-on-one-a-printed-line-run-again-or--u-with-an-alias-can-give-a-host-the-file-or-command-of-another)).
+- Hosts are taken in the order they are given. A range or an environment variable expands in its place in ascending order, e.g. `b,a[1-2]` pairs the commands with `b`, `a1`, `a2`. A host that the variable writes with a user other than `-u`'s is sorted with it ( `GRP='root@web1,admin@web2'` is `web2`, then `web1` ), and a range of users takes the hosts once for each user ( with `-u`, one to which the variable gives a user comes once ). The `>` line that mssh prints keeps that order: run again, it pairs the hosts as the run did.
 - Hosts skipped with `-X, --skip_hosts` are left out before pairing, so give one command per remaining host. An unreachable host keeps its command, which is skipped.
 - With a sync ( `-fs`, or `-f` with no destination ) each host gets the path in its place: those of `-f` come first, then those of `-fs`, then the words behind the hosts, each in the order given. Quote a glob ( `'web*.conf'` ): mssh puts its files in ascending order in its place, as the hosts of a range, where the shell puts `web10.conf` before `web2.conf`. A path given twice is for two hosts. Where a path to send is not there, or one is empty, mssh stops and copies nothing.
 - If command list length is not equal to expanded host list length, an error will be raised.
@@ -803,7 +803,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-ef, --env_file ENV_FILE` | None
 - Replace the env file look up chain with this env_file. ( Still work with `--no_env` )
-- Only this file will be used for env file hostname resolution.
+- Only this file will be used for env file hostname resolution. Where its name is empty ( a script's `"$ENV_FILE"` with nothing in it ), mssh says so and reads the default env files.
 - Useful when you want to use a specific env file for hostname resolution.
 
 ### `-efs, --env_files ENV_FILES` | _`DEFAULT_ENV_FILES`_
@@ -875,13 +875,13 @@ mssh -f ./data/ allServers /tmp/data/
 ### `--config_file [CONFIG_FILE]` | None
 - Additional config file path to load options from.
 - Will be loaded last thus overwriting other config file values.
-- Use without value to use `multiSSH3.config.json` in the current working directory.
+- Use without value to use `multiSSH3.config.json` in the current working directory. Where the name given is empty ( a script's `"$CONF"` with nothing in it ), mssh says so and reads only the default config files.
 - The file is named after `=` (`--config_file=FILE`), or as the next word unless mssh reads that word as an option or stops at it, or on Python 3.6 takes it as a command word ([the rules](#remote-commands-with-options)). A file whose name starts with `-` is therefore given as `--config_file=FILE`: after a bare `--config_file`, `-p.json` is `-p` with the value `.json` ([limitations](docs/limitations.md#a-bare---config_file-cannot-name-a-file-whose-name-starts-like-a-short-option)). `--config_file` in an option's value place is an error, except after `-ea` and `-ia`, which take it as their value (`-p --config_file=x` exits 2), and an option whose value is optional (`-k`, `-s`, `--store_config_file`) reads the line without `--config_file` and its file (`--store_config_file --config_file=base.json out.json` writes `out.json`).
 - It only names a file to read, also with `--generate_config_file`, which still prints to stdout. A `CONFIG_FILE` that does not exist, or is a directory, is ignored whole and not created: the warning, `Warning: The file given with --config_file was not found, ignoring it.`, names nothing, and the `> mssh ...` line and the history leave the option out. Only mssh's default name, `multiSSH3.config.json` (what a bare `--config_file` takes), is named when it is missing: `Warning: Config file 'multiSSH3.config.json' not found, ignoring it.`
 
 ### `--store_config_file [STORE_CONFIG_FILE]` | None
 - Store the current command line options to a config file: what `--generate_config_file` prints, readable by you only (`0600`, or `0644` for the `/etc` locations).
-- Without a path, writes to the config file mssh loaded, or to `~/.multiSSH3.config.json` if none was loaded.
+- Without a path, writes to the config file mssh loaded, or to `~/.multiSSH3.config.json` if none was loaded. An empty path ( a script's `"$CONF"` with nothing in it ) stops mssh with exit code 2.
 - If the file exists, asks whether to overwrite it, move it to `STORE_CONFIG_FILE.bak` first (the answer after 10 seconds) or stop.
 
 ### `--debug` | False
@@ -889,13 +889,13 @@ mssh -f ./data/ allServers /tmp/data/
 - Print host specific debug messages to hosts's stderr.
 
 ### `-ci, --copy_id` | False
-- `copy_id` mode, use `ssh-copy-id` to copy public key to the hosts.
+- `copy_id` mode, use `ssh-copy-id` to copy public key to the hosts. A command or a copy of files ( `-f`, `-fs` ) on the same line runs after it.
 - Will use the identity file if specified in `-k, --key, --identity [KEY]` as the key to install.
 - Will respect `-u, --username` and `-p, --password` options for username and password. With `-p` and `sshpass`, the hosts get the key at once; without them, `ssh-copy-id` asks for the password on the terminal, one host after the other, and Ctrl-C stops before the next host. With `-p`, a Ctrl-C while ssh still connects can leave an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX` behind (`rmdir ~/.ssh/ssh-copy-id.*`; [limitations](docs/limitations.md#an-interrupted---copy_id--p-can-leave-an-empty-sshssh-copy-idxxxxxxxxxx)).
 - A host on the unreachable list is skipped, as for a command (`-a` tries it): no `ssh-copy-id` runs for it, mssh says `Skipping unavailable host: HOST`, and it does not count toward the exit code. A failed copy leaves the list as it is; one that succeeded takes the host off.
 - `ssh-copy-id` checks host keys as every ssh mssh runs does: unless `SSH_STRICT_HOST_KEY_CHECKING` is true, it gets `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`, so new nodes, not yet in `known_hosts`, need no answer to a host key question (with `-p`, sshpass cannot give one). With `SSH_STRICT_HOST_KEY_CHECKING` true, it checks them as your ssh config says.
 - From `-ea, --extraargs` it gets what every `ssh-copy-id` takes (that of OpenSSH 7.4 on CentOS 7 and later): ssh's `-o` and `-p`, and its `-J` as `-o ProxyJump=`, alone, behind ssh's flags (`-vp 2222`) or with the value attached (`-Jhost`), and scp's `-P PORT` (`-P2222` too) as `-p PORT`. The other words are left out: ssh's `-i` (the `-i` of `ssh-copy-id` names the key to install), `-F` (the `ssh-copy-id` of OpenSSH 8.0 and older fails on it) and rsync's options.
-- A host `ssh-copy-id` failed on is a failed host: it counts towards the exit code and is listed in `failed_hosts`, also when a command runs after the copy. Without a command, mssh exits with 127 if it finds no `ssh-copy-id`.
+- A host `ssh-copy-id` failed on is a failed host: it counts towards the exit code and is listed in `failed_hosts`, also when a command runs after the copy. With no command and no files, mssh exits with 127 if it finds no `ssh-copy-id`.
 - Example: `mssh -ci -u admin -p 'PASSWORD' newnode[01-20]`
 
 ### `-I, -nh, --no_history` | _`DEFAULT_NO_HISTORY`_
@@ -1252,7 +1252,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		error_only (bool): Only print error output. Default: DEFAULT_ERROR_ONLY.
 		quiet (bool): Suppress all output (overrides other output options). Default: False.
 		identity_file (str or None): SSH identity file. Default: DEFAULT_IDENTITY_FILE.
-		copy_id (bool): Use ssh-copy-id to copy public key to hosts first. Without commands, the ssh-copy-id runs are returned as the hosts. Default: False.
+		copy_id (bool): Use ssh-copy-id to copy public key to hosts first. Without commands and files, the ssh-copy-id runs are returned as the hosts. Default: False.
 		unavailable_host_expiry (int): Seconds to keep hosts marked as unavailable. Default: DEFAULT_UNAVAILABLE_HOST_EXPIRY.
 		no_history (bool): Do not record command history. Default: True.
 		history_file (str): File to store command history. Default: DEFAULT_HISTORY_FILE.
@@ -1414,6 +1414,19 @@ __DEBUG_MODE = False
 > mssh's ssh writes its own messages (its warnings, `-v`'s lines, why it could not connect) to a file of mssh's (`ssh -E`), and mssh adds them to the host's stderr after the remote command's lines; only `Warning: Identity file ... not accessible` comes first, as ssh prints it to stderr while it reads its options. Whether ssh could connect is read from those lines only: a remote command's own lines, its own ssh's included (`mssh nodes 'ssh far uptime'`), are shown as printed and never put the host on the unreachable list. With your own `-E`, `-q` or `-y` in `-ea`, mssh sees none of ssh's lines for a command (with `-y` mssh passes no `-E`: ssh refuses the two together); for a copy by rsync, `-E` hides them too, and a lone `-q` or `-y` goes to rsync, but behind ssh's flags with an option and its value (`-qi KEY`, `-yi KEY`) it is ssh's and hides them too. Without mssh's runtime directory, where the unreachable list cannot be kept between runs either, ssh runs without `-E` and its lines are shown where it printed them; so does a host whose file cannot be made (too many open files, a full filesystem), and the next host tries again. When ssh's own lines say it cannot connect to a host (it exits with 255 after `ssh: connect to host HOST port PORT: REASON`; scp and rsync, which run no remote command, add a line of their own after it), the default output shows that line as `SSH not reachable!`, `SSH connection timed out!` or `Cannot find host!` followed by the port and ssh's reason, e.g. `SSH connection timed out! (port 22: Connection timed out)`. Without the host name, unreachable hosts whose lines are the same merge into one block. A command's line ssh printed without its file, and a ProxyJump child's line about the jump host, are shown as printed. `--json` and `--greppable` output keep ssh's line. `Network is unreachable` (no route from this machine) is shown as `Cannot find host!` but does not put the host on the unreachable list, so mssh tries it on every run; a name whose IPv4 address does not answer and whose IPv6 address has no route waits out the connect timeout each time ([limitations](docs/limitations.md#a-dual-stack-host-that-is-down-is-waited-out-on-every-run)).
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
+
+## Upgrading to 6.85 from 6.84
+
+One on one ( `-11` ), some hosts went to the end of the list up to 6.84, or to a later word that names them too, and have their place in it now. If a script runs such a line, look at who gets what: with `-u`, or a `DEFAULT_USERNAME` in a config file, a host to which an alias gives another user ( `GRP='admin@web1,web2'` ) or one typed with an empty user ( `@web1` ); and the hosts of an alias or of a range of addresses with two `@` in front of them ( `-u alice@corp`, or an env file's `root@$GRP` where `GRP` holds `admin@web1` ). Every other line pairs as before. A line with `-ci` and `-f` or `-fs`, but no destination, copied nothing up to 6.84 and copies now: with `-G` it writes over this machine's file. Where its path is empty or not there, it now ends with exit code 66. The completion's glue files did not change: nothing to install again.
+
+- Fixed: `mssh -u root -11 GRP,web3 'echo 1' 'echo 2' 'echo 3'`, with that alias, gives web1 `echo 1`, web2 `echo 2` and web3 `echo 3`. Up to 6.84 web2 got `echo 1`, web3 `echo 2` and web1 `echo 3`, with exit code 0: if you ran such a line, look at what the hosts got.
+- Fixed: the `>` line that mssh prints of a run one on one keeps the order of the hosts. Up to 6.84 it wrote `web2,web1` as `web[1-2]`: copied from a log and run again, it gave each of the two what the other had.
+- Changed: an empty path for `--store_config_file` ( a script's `"$CONF"` with nothing in it ) stops mssh with exit code 2. Up to 6.84 it counted as not given: with no hosts and no command on the line, mssh logged in to every host of `DEFAULT_HOSTS`.
+- Changed: an empty path for `-ef` or `--config_file` still counts as not given, and a warning now says that the default files are read.
+- Fixed: `mssh -ci -f a.conf web1` ( and `-ci -fs a.conf web1` ) copies `a.conf` once `ssh-copy-id` is done. Up to 6.84 it copied nothing, with exit code 0. A password ( `-p`, `MSSH_PASSWORD`, `DEFAULT_PASSWORD` ) goes to the hosts for this copy too. A fetch runs as well: `mssh -ci -G -f /etc/x web1` writes web1's `/etc/x` over this machine's.
+- Fixed: `-u 'u[1,3]'` logs in as `u1` and `u3` ( with `-p`, the password goes to both ). Up to 6.84 it was cut at the comma, and mssh logged in as `3]`.
+- Changed: the path in the `Running command: PATH on hosts:` lines of a sync and the names in the warnings on links that a push keeps as links are quoted: an escape sequence in a file's name no longer reaches the terminal there.
+- New: a library call's `hosts` takes any iterable of host strings, a generator too. One on one, the hosts of an item with a blank in it ( `'web[1 - 3]'` ) have their place in the list: up to 6.84 they went to its end.
 
 ## Upgrading to 6.84 from 6.83
 

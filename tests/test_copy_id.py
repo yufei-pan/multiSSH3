@@ -159,8 +159,9 @@ def _failed_hosts(err):
 
 
 def _main(*args):
+	# (in front: behind a "--" of args they would be words of the command)
 	with pytest.raises(SystemExit) as exit_info:
-		multiSSH3.main(list(args) + ["--no_watch", "--no_history"])
+		multiSSH3.main(["--no_watch", "--no_history"] + list(args))
 	return exit_info.value.code
 
 
@@ -188,6 +189,50 @@ def test_cli_copy_id_with_a_command_counts_failed_copies(monkeypatch, tmp_path, 
 	assert code == 2
 	assert "mock-a" not in _failed_hosts(err) and "mock-b" in _failed_hosts(err) and "mock-c" in _failed_hosts(err)
 	assert sum(argv[-1] == "hostname" for argv in argvs) == 3
+
+
+@pytest.mark.parametrize("words", [["-f", "a.conf", "mock-a"], ["-fs", "a.conf", "mock-a"], ["-fs", "--", "mock-a", "a.conf"], ["-f", "a.conf", "mock-a", "DIR"]], ids=" ".join)
+@pytest.mark.parametrize("installed", [True, False], ids=["ssh-copy-id", "none"])
+def test_cli_copy_id_copies_the_files_on_the_line_after_the_key(monkeypatch, tmp_path, capsys, words, installed):
+	# up to 6.84 a sync, a copy with no destination, never ran, with exit code 0 (127 with no ssh-copy-id, which a command does not stop at)
+	(tmp_path / "a.conf").write_text("a")
+	monkeypatch.chdir(tmp_path)
+	argvs = _fake_tools(monkeypatch, tmp_path, bins={name: path for name, path in dict(BINS, rsync="/bin/rsync").items() if installed or name != "ssh-copy-id"})
+
+	code = _main("-ci", "-p", "pw", *words)
+
+	assert code == 0
+	assert len(_copy_id_lines(argvs)) == installed
+	copied = "a.conf" if "DIR" in words else str(tmp_path / "a.conf")
+	assert [argv[-2:] for argv in argvs[installed:]] == [[copied, "mock-a:" + ("DIR" if "DIR" in words else str(tmp_path) + os.sep)]]
+
+
+def test_cli_copy_id_that_failed_on_a_host_still_copies_the_files_there_and_counts(monkeypatch, tmp_path, capsys):
+	(tmp_path / "a.conf").write_text("a")
+	monkeypatch.chdir(tmp_path)
+	argvs = _fake_tools(monkeypatch, tmp_path, results={"mock-a": (b"", b"", 6)}, bins=dict(BINS, rsync="/bin/rsync"))
+
+	assert _main("-ci", "-p", "pw", "-f", "a.conf", "mock-[a-b]") == 1
+	assert "mock-a" in _failed_hosts(capsys.readouterr().err)
+	assert len(_copy_id_lines(argvs)) == 2
+	assert sorted(argv[-1] for argv in argvs[2:]) == ["mock-{}:{}".format(name, str(tmp_path) + os.sep) for name in "ab"]
+
+
+def test_cli_copy_id_fetches_the_files_on_the_line_after_the_key(monkeypatch, tmp_path):
+	monkeypatch.chdir(tmp_path)
+	argvs = _fake_tools(monkeypatch, tmp_path, bins=dict(BINS, rsync="/bin/rsync"))
+
+	assert _main("-ci", "-p", "pw", "-G", "-f", "a.conf", "mock-a") == 0
+	assert len(_copy_id_lines(argvs)) == 1
+	assert [argv[-2:] for argv in argvs[1:]] == [["mock-a:" + str(tmp_path / "a.conf"), str(tmp_path) + os.sep]]
+
+
+def test_cli_copy_id_with_a_file_that_is_not_there_stops_after_the_key(monkeypatch, tmp_path):
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.chdir(tmp_path)
+
+	assert _main("-ci", "-p", "pw", "-f", "nothere", "mock-a") == 66
+	assert len(argvs) == len(_copy_id_lines(argvs)) == 1
 
 
 def test_cli_copy_id_without_password_counts_failed_copies(monkeypatch, tmp_path, capsys):
