@@ -7421,11 +7421,7 @@ def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSepe
 			targets, again = (list(expand_hostnames(words, username=kwargs.get('username'))) for words in (tokens, hostStr.split(',')))
 			if again != targets:
 				hostStr = ','.join(targets)
-	commandArgKwargs = dict(kwargs)
-	# run_command_on_hosts' deprecated files= adds to file=
-	if commandArgKwargs.get('files'):
-		commandArgKwargs['file'] = list(commandArgKwargs.get('file') or []) + list(commandArgKwargs['files'])
-	argsStr = __formCommandArgStr(shortend = shortend, **commandArgKwargs)
+	argsStr = __formCommandArgStr(shortend = shortend, **kwargs)
 	commands = format_commands(commands)
 	commandStr = ' '.join(_shell_quote(command) for command in commands)
 	hostStr = _shell_quote(hostStr)
@@ -7901,10 +7897,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					if not called:
 						_exit_with_code(66)
 					return []
-				elif file:
-					eprint("Error: files need to be specified with at least one path to sync")
-				else:
-					hosts.append(new_host(host, ''))
+				hosts.append(new_host(host, ''))
 			if not __global_suppress_printout:
 				eprint('-'*80)
 				eprint(f"Running in interactive mode {on_hosts()}")

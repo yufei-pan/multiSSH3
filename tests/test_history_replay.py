@@ -360,7 +360,7 @@ def test_library_run_records_the_timeout_the_cli_would_not_use(tmp_path):
 	# run_command_on_hosts defaults to DEFAULT_TIMEOUT, the CLI to DEFAULT_CLI_TIMEOUT
 	path = tmp_path / 'history'
 	multiSSH3.record_command_history({'hosts': '127.0.0.1', 'commands': ['true'], 'history_file': str(path),
-		'timeout': multiSSH3.DEFAULT_TIMEOUT, 'no_output': ..., 'files': ['/tmp/x']})
+		'timeout': multiSSH3.DEFAULT_TIMEOUT, 'no_output': ..., 'file': ['/tmp/x']})
 	options = shlex.split(path.read_text().split('\t')[2])
 	assert '-t={}'.format(multiSSH3.DEFAULT_TIMEOUT) in options
 	assert '-f=/tmp/x' in options
