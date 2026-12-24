@@ -880,7 +880,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `--store_config_file [STORE_CONFIG_FILE]` | None
 - Store the current command line options to a config file: what `--generate_config_file` prints, readable by you only (`0600`, or `0644` for the `/etc` locations).
-- Without a path, writes to the config file mssh loaded, or to `~/.multiSSH3.config.json` if none was loaded.
+- Without a path, writes to the config file mssh loaded, or to `~/.multiSSH3.config.json` if none was loaded. An empty path ( a script's `"$CONF"` with nothing in it ) stops mssh with exit code 2.
 - If the file exists, asks whether to overwrite it, move it to `STORE_CONFIG_FILE.bak` first (the answer after 10 seconds) or stop.
 
 ### `--debug` | False
@@ -1421,6 +1421,7 @@ If a script runs one on one ( `-11` ) on an alias that gives hosts a user ( `GRP
 - Fixed: with `-u`, or a `DEFAULT_USERNAME` in a config file, a host to which an alias gives another user is paired in its place: `mssh -u root -11 GRP,web3 'echo 1' 'echo 2' 'echo 3'` gives web1 `echo 1`, web2 `echo 2` and web3 `echo 3`. Up to 6.84 such a host went to the end of the list ( every host of an alias did where the user holds an `@`, `-u alice@corp` ), so hosts got the command or the file of another, with exit code 0: if you used it, look at what they got.
 - Changed: the hosts of an alias come in ascending order whatever their users: `GRP='root@web1,admin@web2'` is web1, then web2. Up to 6.84 the user counted first ( web2, then web1 ), so the order could depend on who ran the script. A script that gives its commands or files in that order has to turn them round.
 - Fixed: the `>` line that mssh prints of a run one on one keeps the order of the hosts. Up to 6.84 it wrote `web2,web1` as `web[1-2]`, and that line, copied from a log and run again, gave each of the two the command or the file of the other.
+- Changed: `mssh --store_config_file "$CONF" -u root` with `$CONF` empty stops with exit code 2. Up to 6.84 it stored nothing and, with no command on the line, logged in to every host of `DEFAULT_HOSTS`.
 - New: a library call's `hosts` takes any iterable of host strings: a generator too, and an item can hold several hosts with blanks between them ( `['web1 web2']` ).
 
 ## Upgrading to 6.84 from 6.83
