@@ -501,8 +501,10 @@ def read_hosts_file(path):
 					continue
 				address = fields[0]
 				ipv4 = ':' not in address
+				family = socket.AF_INET if ipv4 else socket.AF_INET6
 				try:
-					socket.inet_pton(socket.AF_INET if ipv4 else socket.AF_INET6, address)
+					# (written as DNS answers are: FD00::0001 as fd00::1)
+					address = socket.inet_ntop(family, socket.inet_pton(family, address))
 				except (OSError, ValueError):
 					continue
 				for name in fields[1:]:
@@ -559,8 +561,8 @@ def _getIP(hostname, local):
 	global DEFAULT_HOST_FILE
 	# First we check if the hostname is an IP address
 	try:
-		ipaddress.ip_address(hostname)
-		return hostname
+		# one text for one address, however it is written (FD00::0001): the hosts to skip are compared by it
+		return str(ipaddress.ip_address(hostname))
 	except ValueError:
 		pass
 	# Then we check DEFAULT_HOST_FILE
@@ -2090,8 +2092,6 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 #%% ------------ Expanding Hostnames ----------------
 # invalid host names reported during the current run_command_on_hosts call
 _reported_invalid_hosts = set()
-# ranges mssh cannot expand, noted by _validate_host in any call since the expansion caches were cleared (see _rejected_among)
-_rejected_ranges = set()
 # aliases met inside themselves that are no host either, each counted once towards the exit code
 _counted_alias_loops = set()
 
@@ -2233,11 +2233,6 @@ def _validate_host(hostname, loop=None, too_many=False):
 		too_many (bool, optional): hostname is known to stand for too many hosts (with a user range)
 	'''
 	too_many = too_many or _too_many_hosts(hostname)
-	# digits, x, dashes and dots alone: a slip in an IPv4 range or address (10.0.0.2-, 10.0.0.256), unless it resolves (1.2.3)
-	octets = '.' in hostname and not hostname.strip('0123456789x.-')
-	if too_many or any(char in hostname for char in '[]*?') or (octets and (hostname.strip('0123456789.') or not _resolve_dns(hostname))):
-		# whatever the ssh config makes of it: Host node* or Host 10.* may take it for a host
-		_rejected_ranges.add(hostname)
 	either = _host_or_network(hostname)
 	# (neither is looked up: Host 10.* in the ssh config takes 10.0.0.5/24)
 	if not too_many and not either and (getIP(hostname,local=False) or _ssh_config_target(hostname)):
@@ -2651,27 +2646,72 @@ def expand_hostnames(hosts, hosts_only=False):
 		hosts = frozenset(hosts)
 	return __expand_hostnames(hosts)
 
-def _rejected_among(hosts):
-	'''
-	The ranges mssh cannot expand among host names that expand_hostnames was given. Asked by name: the caches keep an answer
-	of an earlier call, and another thread's hosts are not these.
+def _members_in(text, user=None):
+	'''(user, name, source) for each host name in a hosts string, its ranges and aliases expanded (_host_names_in, _alias_members).'''
+	for name_user, name, source in _host_names_in(text, user):
+		if source in ('env', 'env_file'):
+			for member_user, member, member_source, _ in _alias_members(name, source, name_user):
+				# a typed user replaces a member's own, as in expand_hostnames
+				yield name_user or member_user, member, member_source
+		else:
+			yield name_user, name, source
 
-	Args:
-		hosts (iterable): The host names, as given to expand_hostnames
+# letters of any script, digits, "_" and "-", in labels set apart by a "." that neither start nor end with a "-"
+_HOST_NAME_RE = re.compile(r'\w(?:[\w-]*\w)?(?:\.\w(?:[\w-]*\w)?)*\.?')
+
+def _is_host_name(name):
+	'''
+	Whether name, which is no IP address, hosts file name or alias (they are known as written), is written as a host's name is: _HOST_NAME_RE, with
+	a letter in it, one that is not an x where it holds a "." (3, 10.0.0.256, 10.0.0.x and 10.0.0.1-255 are slips in an address or a range). Nobody
+	is asked: DNS and ssh -G take 3 for 0.0.0.3, and Host web* in the ssh config takes web1:22. Digits and dashes alone (1-12) can be a name or a
+	slip: true here, and _read_skip_hosts asks about them.
+	'''
+	return bool(_HOST_NAME_RE.fullmatch(name) and re.search(r'[^\W\dxX]' if '.' in name else r'[^\W\d]|-', name))
+
+def _read_skip_hosts(skip_hosts):
+	'''
+	What a list of hosts to skip says, read before any of it is looked up. A host is left out under any user: one in front of it says nothing here.
 
 	Returns:
-		set: The names _validate_host noted
+		tuple: (the names and addresses to leave out, the names only DNS or the ssh config can tell, a text for each part that is no host)
 	'''
-	names = set()
-	for given in map(str.strip, hosts if _rejected_ranges else ()):
-		names.add(given)
-		for name in __expand_hostname(given.split('@', 1)[-1].strip(), validate=False):
-			name = name.strip().strip('$')
-			names.add(name)
-			source = _local_hostname_source(name)
-			if source in ('env', 'env_file'):
-				names.update(member.strip().strip('$') for _, member, _, _ in _alias_members(name, source))
-	return names & _rejected_ranges
+	def shown(part):
+		# up to a "=", or the letter behind a "-": what follows may be a password typed into the list
+		return repr(re.match('-.?|[^=]*=?', part).group())
+	left_out, unsure, unread = set(), set(), []
+	for token in _host_tokens_in_order(skip_hosts or ()):
+		host = token.rpartition('@')[2]
+		if not host:
+			# a variable that is empty, behind the user
+			unread.append("'@' (no host behind it)")
+			continue
+		wrong, names_one = None, False
+		for _, name, source in _members_in(host):
+			name, names_one = name.rpartition('@')[2], True
+			if source == 'ip':
+				left_out.update((name, getIP(name, local=True)))
+			elif _is_host_name(name):
+				unsure.add(name)
+			else:
+				wrong = name
+				break
+		if not names_one:
+			reason = _why_names_no_hosts(host)
+			if not reason:
+				wrong = host
+			elif not _local_hostname_source(host.strip('$')):
+				# a range that counts down, as a script may work out an empty one. (An empty alias is empty on purpose)
+				eprint('Warning: -X, --skip_hosts: {} names no hosts: {}'.format(shown(host), reason))
+		if wrong is not None:
+			why = 'too many hosts' if _too_many_hosts(wrong) else _host_or_network(wrong)
+			unread.append(shown(host) + ('' if wrong in host else ' ({})'.format(shown(wrong))) + (' ({})'.format(why) if why else ''))
+			if host[0] == '-':
+				# an option typed into the list: nothing behind it is shown
+				break
+	if not unread:
+		# last, as nothing is looked up for a list that stops
+		unread = [repr(name) for name in sorted(unsure) if not name.strip('0123456789-') and not (getIP(name) or _ssh_config_target(name))]
+	return left_out, unsure, unread
 
 def expand_hostnames_local(hosts):
 	'''
@@ -2694,18 +2734,11 @@ def expand_hostnames_local(hosts):
 	expanded = set()
 	unresolved = set()
 	for host in hosts:
-		for user, name, source in _host_names_in(str(host)):
-			if source in ('env', 'env_file'):
-				members = _alias_members(name, source, user)
-			else:
-				members = [(user, name, source, None)]
-			for member_user, member, member_source, _ in members:
-				# a typed user replaces a member's own, as in expand_hostnames
-				member_user = user or member_user
-				full = '{}@{}'.format(member_user, member) if member_user else member
-				expanded.add(full)
-				if member_source is None:
-					unresolved.add(full)
+		for user, name, source in _members_in(str(host)):
+			full = '{}@{}'.format(user, name) if user else name
+			expanded.add(full)
+			if source is None:
+				unresolved.add(full)
 	return sorted(expanded, key=_natural_sort_key), sorted(unresolved, key=_natural_sort_key)
 
 def _expands_to(texts, names):
@@ -2777,7 +2810,6 @@ def _refresh_expansion_caches():
 	if state != __expansion_env_state or env_changed:
 		__expansion_env_state = state
 		_consulted_env.clear()
-		_rejected_ranges.clear()
 		for cached_function in (readEnvFromFile, __validate_expand_hostname, _range_names, __expand_hostname, __expand_hostnames):
 			cached_function.cache_clear()
 
@@ -7565,7 +7597,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		greppable (bool): Output in greppable table format. Default: DEFAULT_GREPPABLE_MODE.
 		will_update_unreachable_hosts (bool): Update global unreachable hosts file. Default: _DEFAULT_UPDATE_UNREACHABLE_HOSTS.
 		no_start (bool): If True, return Host objects without running commands. Default: _DEFAULT_NO_START.
-		skip_hosts (str or None): Hosts to skip. A range mssh cannot expand raises MultiSSHError, and nothing runs. Default: DEFAULT_SKIP_HOSTS.
+		skip_hosts (str or iterable or None): Hosts to skip, under any user, by name and by address. A part that is not written as a host raises MultiSSHError, and nothing runs. Default: DEFAULT_SKIP_HOSTS.
 		window_width (int): Minimum width per curses window. Default: DEFAULT_WINDOW_WIDTH.
 		window_height (int): Minimum height per curses window. Default: DEFAULT_WINDOW_HEIGHT.
 		single_window (bool): Use a single curses window for all hosts. Default: DEFAULT_SINGLE_WINDOW.
@@ -7664,14 +7696,16 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if not username or not hostStr:
 			return hostStr
 		return ','.join(host if '@' in host else f'{username.strip()}@{host}' for host in hostStr.split(','))
-	# the skip hosts first: with a range among them that mssh cannot expand, going on would run on hosts meant to be left out
-	skipTokens = _split_host_str(skip_hosts) if isinstance(skip_hosts, str) else ','.join(skip_hosts or ()).split(',')
-	skipHostStr = with_user(formHostStr(skip_hosts)) if skip_hosts else ''
-	skipHostsDic = expand_hostnames(skipHostStr.split(','))
-	rejected = _rejected_among(skipTokens + skipHostStr.split(','))
-	if rejected:
-		_abort(1, '-X, --skip_hosts: mssh cannot expand {}: write hosts as node[1-3],node[7-9],10.0.0.1-9'.format(
-			', '.join(map(repr, sorted(rejected)))), called=called)
+	# the skip hosts first: with a part among them that is no host, going on would run on hosts meant to be left out
+	skipHostSet, unsure, unread = _read_skip_hosts(skip_hosts)
+	if unread:
+		# (a config file's list stops lines with no -X on them)
+		configured = __config_file_of.get('DEFAULT_SKIP_HOSTS') if skip_hosts == __configs_from_file.get('DEFAULT_SKIP_HOSTS') else None
+		_abort(1, '{}: mssh cannot read {}: write hosts as node[1-3,7],10.0.0.1-9,10.0.1.0/24'.format(
+			'DEFAULT_SKIP_HOSTS in config file {!r}'.format(configured) if configured else '-X, --skip_hosts', ', '.join(dict.fromkeys(unread))), called=called)
+	for host, ip in expand_hostnames(unsure).items():
+		# hosts reachable only through the ssh config have no IP (None), which must not match other such hosts
+		skipHostSet.update((host.rpartition('@')[2],) + ((ip,) if ip else ()))
 	# no hosts: none to look up (formHostStr's EMPTY_HOSTS is a name for the echoed command only)
 	hostStr = with_user(formHostStr(hosts)) if hostTokens else ''
 	if files:
@@ -7684,21 +7718,22 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		eprint(f"Target hosts: {targetHostDic!r}")
 	if _emo:
 		_abort(1, 'Ctrl C caught, not starting the command', called=called)
-	# hosts reachable only through the ssh config have no IP (None), which must not match other such hosts
-	skipHostSet = set(skipHostsDic).union(ip for ip in skipHostsDic.values() if ip)
+	skipHostStr = ' '.join(compact_hostnames_local(skipHostSet))
 	if skipHostSet:
-		eprint(f"Skipping hosts: \"{' '.join(compact_hostnames_local(skipHostSet))}\"")
+		eprint(f'Skipping hosts: "{skipHostStr}"')
 	if not called:
 		_report_tokens_naming_no_hosts(hostTokens)
 		if not targetHostDic:
 			# every host is a name that does not resolve or names no host: nothing would run
 			_abort(max(1, __mainReturnCode), 'no hosts to run on', called=called)
-		if all(host in skipHostSet or targetHostDic[host] in skipHostSet for host in targetHostDic):
+	if skipHostSet:
+		# left out here, once: by name whatever the user, and by address
+		targetHostDic = {host: ip for host, ip in targetHostDic.items() if host.rpartition('@')[2] not in skipHostSet and ip not in skipHostSet}
+		if not targetHostDic and not called:
 			eprint('Warning: -X, --skip_hosts leaves no hosts to run on')
 	if interface_ip_prefix and not __global_suppress_printout:
 		# said once here: run_command's own warning only reaches the TUI
-		unprefixed = [host for host, ip in targetHostDic.items()
-			if not _interface_prefix_applies(ip) and host not in skipHostSet and ip not in skipHostSet]
+		unprefixed = [host for host, ip in targetHostDic.items() if not _interface_prefix_applies(ip)]
 		if unprefixed:
 			eprint(_interface_prefix_warning(interface_ip_prefix, unprefixed))
 	def run(hosts):
@@ -7719,8 +7754,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			# the ssh-copy-id runs: their results are the hosts' results, a failed one is a failed host
 			copied = []
 			for host in targetHostDic:
-				if host in skipHostSet or targetHostDic[host] in skipHostSet:
-					continue
 				under_sshpass = bool(password and 'sshpass' in _binPaths)
 				# host already carries user@ when username is set, see hostStr above
 				command = _copy_id_command(host, identity_file, extraargs)
@@ -7823,8 +7856,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if oneonone:
 		hosts = []
 		# skipped hosts get no command, unreachable hosts keep their command slot and are skipped below
-		orderedHosts = [host for host in _order_target_hosts(hostTokens, targetHostDic, username)
-						if host not in skipHostSet and targetHostDic[host] not in skipHostSet]
+		orderedHosts = _order_target_hosts(hostTokens, targetHostDic, username)
 		if len(commands) != len(orderedHosts):
 			eprint("Error: the number of commands must be the same as the number of hosts")
 			eprint(f"Number of commands: {len(commands)}")
@@ -7848,8 +7880,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			# run in interactive mode ssh mode
 			hosts = []
 			for host in targetHostDic:
-				if host in skipHostSet or targetHostDic[host] in skipHostSet:
-					continue
 				if file_sync:
 					eprint("Error: file sync mode need to be specified with at least one path to sync.")
 					return []
@@ -7870,11 +7900,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			if _emo:
 				# Ctrl-C during an earlier command: run no more
 				break
-			hosts = []
-			for host in targetHostDic:
-				if host in skipHostSet or targetHostDic[host] in skipHostSet:
-					continue
-				hosts.append(new_host(host, command))
+			hosts = [new_host(host, command) for host in targetHostDic]
 			if not __global_suppress_printout and len(commands) > 1:
 				eprint('-'*80)
 				eprint(f"Running command: {command} on hosts: {hostStr}" + (f"; skipping: {skipHostStr}" if skipHostStr else ''))

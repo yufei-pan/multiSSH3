@@ -372,7 +372,7 @@ mssh ww[a-c],10.100.0.* 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /e
 
 `node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. `10.0.0.0/24` is the network's hosts, `10.0.0.1` to `10.0.0.254`. `10.0.0.5/24`, a host's address in its network, can mean either: mssh rejects it and says what to write.
 
-A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range, wildcard or network, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way. In `-X, --skip_hosts` a range mssh cannot expand stops mssh before anything runs, as going on would run on hosts meant to be skipped.
+A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range, wildcard or network, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way. Among the hosts to skip, such a name stops mssh ( see [`-X, --skip_hosts`](#-x--sh---skip_hosts-skip_hosts--_default_skip_hosts_) ).
 
 A host you give that names no host at all, such as a range counting down ( `node[10-1]`, `10.0.0.20-10` ) or an empty alias, is an error like a name that does not resolve: mssh says why, counts it as a failed host and lists it in `failed_hosts`. When none of the hosts you gave names a host, mssh stops with `Exiting: no hosts to run on` without running anything. Empty groups inside an alias ( like `eu=''` in the example above ) are fine. If `-X, --skip_hosts` excludes every host, mssh warns.
 
@@ -861,8 +861,9 @@ mssh -f ./data/ allServers /tmp/data/
 - Note: mssh stores the expire times on the wall clock, and the time the file was written. After a clock set back since then, each host keeps the time it had left at the write.
 
 ### `-X, -sh, --skip_hosts SKIP_HOSTS` | _`DEFAULT_SKIP_HOSTS`_
-- A comma separated list of hosts to skip. 
-- This field will be expanded in the same way as the host list. A range mssh cannot expand ( `node[2-]`, `node[1,3]`, `node*`, `10.0.0.1-255`, or more than 1,048,576 hosts ) or an impossible address ( `10.0.0.256` ) stops mssh before anything runs; any other name that does not resolve is reported and the run goes on. Give the option once, and write hosts as `node[1-3],node7,10.0.0.1-9`: some other ways skip fewer hosts than you meant ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
+- A list of hosts to leave out, written as hosts are: names, ranges, networks, aliases. On the command line it takes the place of `DEFAULT_SKIP_HOSTS` ( `-X ''` skips none ). Give the option once: of two, the last one counts.
+- A host is left out by its name and by its address, whatever the user in front of it.
+- A part that is not written as a host ( `node[2-]`, `node*`, a lone `3`, `10.0.0.256`, `10.0.0.5/24`, a quote, a `#` ) stops mssh before anything runs, as going on would run on hosts meant to be skipped. A name that does not resolve is reported and the run goes on, so look at a name you mistyped ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
 - Useful when you want to skip some hosts temporarily without modifying the host list.
 
 ### `--generate_config_file` | False
@@ -960,7 +961,7 @@ A host skipped because it was unreachable in a recent run ( see `-x, --skip_unre
 
 The count stops at 255, as an exit status only has 8 bits. `-Z, --return_zero` makes it 0. When no host is left to run on ( every host you gave is one of the last kind ), mssh stops with `Exiting: no hosts to run on` and the same count. If `-X, --skip_hosts` excludes every host, nothing runs, mssh warns and exits 0.
 
-Before anything runs, mssh can also stop with: 2 for a bad option, 66 when the `-f, --file` sources are not found, 255 when `-11, --oneonone` gets a different number of commands and hosts, and 1 for a range that mssh cannot expand or an impossible address in `-X, --skip_hosts`, and for Ctrl-C ( 130 at the `-p` password prompt ).
+Before anything runs, mssh can also stop with: 2 for a bad option, 66 when the `-f, --file` sources are not found, 255 when `-11, --oneonone` gets a different number of commands and hosts, and 1 for a part of `-X, --skip_hosts` that is not written as a host, and for Ctrl-C ( 130 at the `-p` password prompt ).
 
 The return code shown for each host is the command's own, or: 255 when ssh could not connect ( or the host was skipped as unreachable ), 124 when `-t, --timeout` stopped it, 130 when Ctrl-C stopped it ( the first Ctrl-C also keeps hosts still waiting for a connection slot from starting: they say `Not started: Ctrl C` ), and -1 for an error in mssh itself.
 
@@ -1241,7 +1242,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		greppable (bool): Output in greppable table format. Default: DEFAULT_GREPPABLE_MODE.
 		will_update_unreachable_hosts (bool): Update global unreachable hosts file. Default: _DEFAULT_UPDATE_UNREACHABLE_HOSTS.
 		no_start (bool): If True, return Host objects without running commands. Default: _DEFAULT_NO_START.
-		skip_hosts (str or None): Hosts to skip. A range mssh cannot expand raises MultiSSHError, and nothing runs. Default: DEFAULT_SKIP_HOSTS.
+		skip_hosts (str or iterable or None): Hosts to skip, under any user, by name and by address. A part that is not written as a host raises MultiSSHError, and nothing runs. Default: DEFAULT_SKIP_HOSTS.
 		window_width (int): Minimum width per curses window. Default: DEFAULT_WINDOW_WIDTH.
 		window_height (int): Minimum height per curses window. Default: DEFAULT_WINDOW_HEIGHT.
 		single_window (bool): Use a single curses window for all hosts. Default: DEFAULT_SINGLE_WINDOW.
@@ -1414,6 +1415,14 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.82 from 6.81
 
+A skip list can stop a script that ran before: each part of `-X, --skip_hosts` must be written as a host now, or nothing runs (the first point below).
+
+- Changed: a part of `-X, --skip_hosts` (also from `DEFAULT_SKIP_HOSTS` in a config file, or inside an alias) that is not written as a host stops mssh before anything is looked up or run, with exit code 1 (0 with `-Z`; `MultiSSHError` in the library) and one line that names it: `Exiting: -X, --skip_hosts: mssh cannot read 'node[1:3]' ('node1:3'): write hosts as node[1-3,7],10.0.0.1-9,10.0.1.0/24`. 6.81 stopped at some of these alone and ran the command on the hosts the others were to skip: `node[1:3]`, `web1:22`, `10.0.0.1,3`, `10.0.0.1 - 10.0.0.3`, `root@` from an empty variable, or quotes that reach mssh, as in `OPTS="-X 'web1,web2'"; mssh $OPTS ...`. A name that does not resolve is still reported and the run goes on. These lists skipped the right hosts and stop now:
+  - `10.0.0.5/24` for the host `10.0.0.5`, and short addresses (`10.0.2`, `127.1`): write the address in full, with no `/24`.
+  - a list with comments (`web1 # down`), whatever they say: take them out.
+  - a name with characters other than letters, digits, `_`, `-` and `.` (`a+b`), or of digits alone (`12`), that only DNS or your ssh config knows: use its address or full name, or give it a line in the hosts file (`/etc/hosts` or `--host_file`), whose names mssh takes as they are.
+- Changed: a host is left out whatever the user in front of it, on either side. `-X admin@db1` also skips `db1` and `root@db1`, and `-X db1` also `admin@db1`, where mssh finds no address for db1 (a host behind a ProxyJump); one with an address was always compared so. The `Skipping hosts:` line shows the names without their users.
+- Changed: a range in `-X` that counts down (`node[10-1]`) skips nobody, as before, and mssh says so in a warning.
 - New: `node[1,3]` and `node[1-3,7]`, as Slurm writes hosts, are one name each, and a network such as `10.0.0.0/24` ( or `10.0.0.0/255.255.255.0` ) is its hosts, wherever mssh takes hosts, in an alias too. 6.81 split them at the `,` and the `/`. So `10.0.0.5/24`, which ran on `10.0.0.5` and on a host `24`, is an invalid host name now: write `10.0.0.5`.
 
 ## Upgrading to 6.81 from 6.80

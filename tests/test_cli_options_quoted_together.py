@@ -323,9 +323,9 @@ ROWS = [
 	([H, 'cat', ' -'], runs('---', ran(H, ('cat  -',)))),
 	([H, '--', 'cat', ' -'], runs('---', ran(H, ('cat  -',)))),
 	([H, 'cat', ' - '], runs('---', ran(H, ('cat  - ',)))),
-	# ... but not -X's value, which names hosts to skip (docs/limitations.md, "A password written into another option's value ...")
-	(['-X', 'web3.invalid -p hunter2', H, 'uptime'], runs('YYY', ran(H), code=3, errors=["Error: '-p' is not a valid hostname or IP address!",
-		"Error: 'hunter2' is not a valid hostname or IP address!", "Error: 'web3.invalid' is not a valid hostname or IP address!"])),
+	# ... and -X's value, which names hosts to skip, stops mssh where a part of it is no host, once the line is echoed and recorded
+	# (docs/limitations.md, "A password written into another option's value ..."). 6.81 ran on, looked hunter2 up and named it in an error
+	(['-X', 'web3.invalid -p hunter2', H, 'uptime'], runs('-YY', code=1)),
 	# a word with whitespace in front of a "-", one part, in an option's value place stops (6.69 and 6.70 took ' -x' and ' -Secr3t'
 	# as the value; 6.70 stopped at those that read as a password option); it is counted, not compared: ' -pv' is -u's value here
 	# and a command word too

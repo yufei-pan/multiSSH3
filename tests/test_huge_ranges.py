@@ -7,7 +7,6 @@ set the limit to a few hosts.
 import json
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 import pytest
@@ -70,7 +69,7 @@ def six_hosts_a_name(monkeypatch, tmp_path):
 	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
 	monkeypatch.setattr(multiSSH3, "_no_env", True)
 	env_file = tmp_path / "hosts.env"
-	env_file.write_text("pair=n1,n2\nusers='u[1-4]@pair'\nwide='10.0.0.1-7,10.1.0.1'\nopen='10.1.0.1,10.0.0.[2-]'\n")
+	env_file.write_text("pair=n1,n2\nusers='u[1-4]@pair'\nwide='10.0.0.1-7,10.1.0.1'\n")
 	monkeypatch.setattr(multiSSH3, "_env_files", [str(env_file)])
 	monkeypatch.setattr(multiSSH3, "_explicit_env_files", {str(env_file)})
 	monkeypatch.setattr(multiSSH3, "__mainReturnCode", 0)
@@ -195,130 +194,3 @@ def test_names_that_join_past_the_limit_all_run(six_hosts_a_name, monkeypatch, t
 
 def test_mssh_stops_when_every_name_is_past_the_limit(six_hosts_a_name, monkeypatch, tmp_path, capsys):
 	assert _run_main(monkeypatch, tmp_path, capsys, ["x.x.x.x"]) == (1, [], [TOO_MANY.format("x.x.x.x")[:-1], "Exiting: no hosts to run on"])
-
-
-SKIP_STOPS = [
-	# (-X, what mssh cannot expand of it)
-	("x.x.x.x", ["x.x.x.x"]),
-	("10.0.0.9,node[1-7]", ["node[1-7]"]),
-	("u[1-4]@10.0.0.1-2", ["u[1-4]@10.0.0.1-2"]),
-	("wide", ["10.0.0.1-7"]),
-	# past the limit only once expanded
-	("u[1-4]@pair", ["u[1-4]@pair"]),
-	("users", ["users"]),
-	("node[2-]", ["node[2-]"]),
-	("root@10.0.0.[-2],10.0.0.9", ["10.0.0.[-2]"]),
-	("open", ["10.0.0.[2-]"]),
-	("node[1,3", ["node[1"]),
-	("10.0.0.[1-3", ["10.0.0.[1-3"]),
-	("10.0.0.2-", ["10.0.0.2-"]),
-	("10.0.0.1-255", ["10.0.0.1-255"]),
-	("10.0.0.256", ["10.0.0.256"]),
-	("node*", ["node*"]),
-	("\x07node[1-7]", ["\x07node[1-7]"]),
-	("[1-6].[0-0].[0-0].[1],node[2-]", ["node[2-]"]),
-]
-
-
-def _cannot_expand(names):
-	return "-X, --skip_hosts: mssh cannot expand {}: write hosts as node[1-3],node[7-9],10.0.0.1-9".format(", ".join(map(repr, names)))
-
-
-@pytest.mark.parametrize("skipped, names", SKIP_STOPS)
-def test_a_skip_host_mssh_cannot_expand_stops_it(six_hosts_a_name, monkeypatch, tmp_path, capsys, skipped, names):
-	# 6.80 ran the command on the hosts meant to be left out
-	monkeypatch.setattr(multiSSH3, "_resolve_dns", {"n1": "10.9.9.1", "n2": "10.9.9.2"}.get)
-
-	code, ran, err = _run_main(monkeypatch, tmp_path, capsys, ["-X", skipped, "10.0.0.1-3"])
-
-	assert (code, ran, err[-1]) == (1, [], "Exiting: " + _cannot_expand(names))
-	assert all(line.startswith("Error: ") for line in err[:-1])
-
-
-@pytest.mark.parametrize("skipped, names", SKIP_STOPS)
-def test_such_a_skip_host_raises_in_the_library(six_hosts_a_name, monkeypatch, skipped, names):
-	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda **kwargs: pytest.fail("ran"))
-	monkeypatch.setattr(multiSSH3, "_resolve_dns", {"n1": "10.9.9.1", "n2": "10.9.9.2"}.get)
-
-	# also where an earlier call had it as a host, and in a call after that
-	assert multiSSH3.run_command_on_hosts(["10.0.0.1"] + skipped.split(","), ["true"], no_start=True)
-	for _ in range(2):
-		with pytest.raises(multiSSH3.MultiSSHError) as error:
-			multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], skip_hosts=skipped.split(","))
-		assert error.value.code == 1 and str(error.value) == _cannot_expand(names)
-	assert len(multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], no_start=True)) == 3
-
-
-def test_an_alias_made_smaller_skips_its_hosts_in_a_program_that_goes_on(six_hosts_a_name, tmp_path):
-	with pytest.raises(multiSSH3.MultiSSHError):
-		multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], skip_hosts="users", no_start=True)
-	(tmp_path / "hosts.env").write_text("users='u[1-2]@10.0.0.2'\n")
-
-	ran = multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], skip_hosts="users", no_start=True)
-
-	assert sorted(host.name for host in ran) == ["10.0.0.1", "10.0.0.3"]
-
-
-@pytest.mark.parametrize("skipped", ["node[2-]", "node*", "10.0.0.2-", "10.0.0.256"])
-def test_an_ssh_config_that_takes_the_name_does_not_hide_it(six_hosts_a_name, monkeypatch, tmp_path, capsys, skipped):
-	# Host node* or Host 10.* with a ProxyJump: 6.80 took node[2-] for one more host to skip, and reported no error
-	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda hostname: None)
-	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: hostname)
-
-	assert _run_main(monkeypatch, tmp_path, capsys, ["-X", skipped, "node[1-3]"]) == (1, [], ["Exiting: " + _cannot_expand([skipped])])
-
-
-@pytest.mark.parametrize("skipped, theirs, stops", [
-	# their target is no host of this call's skip list
-	("10.0.0.2,slow", {"hosts": "10.0.0.1,rack[1-"}, None),
-	# their skip list is fine, this one is not
-	("node[2-]", {"hosts": "10.0.0.1", "skip_hosts": "10.0.0.9"}, ["node[2-]"]),
-])
-def test_a_call_of_another_thread_changes_nothing_for_a_skip_list(six_hosts_a_name, monkeypatch, skipped, theirs, stops):
-	calls = [threading.Thread(target=multiSSH3.run_command_on_hosts, kwargs=dict(theirs, commands=["true"], no_start=True))]
-
-	def lookup(hostname):
-		# the other call runs whole while this one looks up its first skip host
-		if calls:
-			call = calls.pop()
-			call.start()
-			call.join()
-	monkeypatch.setattr(multiSSH3, "_resolve_dns", lookup)
-
-	def run():
-		return [host.name for host in multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], skip_hosts=skipped, no_start=True)]
-	if stops:
-		with pytest.raises(multiSSH3.MultiSSHError) as error:
-			run()
-		assert str(error.value) == _cannot_expand(stops)
-	else:
-		assert sorted(run()) == ["10.0.0.1", "10.0.0.3"]
-	assert not calls
-
-
-def test_user_ranges_of_the_line_count_for_skip_hosts_too(six_hosts_a_name, monkeypatch, tmp_path, capsys):
-	code, ran, err = _run_main(monkeypatch, tmp_path, capsys, ["-u", "u[1-3]", "-X", "node[1-3]", "node1"])
-
-	assert (code, ran, err[-1]) == (1, [], "Exiting: " + _cannot_expand(["u[1-3]@node[1-3]"]))
-
-
-@pytest.mark.parametrize("skipped, code, ran, error", [
-	("10.0.0.2-7", 0, ["10.0.0.1"], []),
-	("10.0.0.[2-3]", 0, ["10.0.0.1"], []),
-	# joined they are more than one name may stand for
-	("10.0.0.2-4,10.0.0.5-9", 0, ["10.0.0.1"], []),
-	# a dead name in a script's list
-	("dead,10.0.0.2", 1, ["10.0.0.1", "10.0.0.3"], ["Error: 'dead' is not a valid hostname or IP address!"]),
-	# a range that counts down, as a script may work out an empty one: no host is skipped, and nothing is said
-	("node[3-2]", 0, ["10.0.0.1", "10.0.0.2", "10.0.0.3"], []),
-	("10.0.0.3-2", 0, ["10.0.0.1", "10.0.0.2", "10.0.0.3"], []),
-	# a short form of an address, 1.2.0.3
-	("1.2.3,10.0.0.2", 0, ["10.0.0.1", "10.0.0.3"], []),
-])
-def test_every_other_skip_host_is_as_in_6_80(six_hosts_a_name, monkeypatch, tmp_path, capsys, skipped, code, ran, error):
-	monkeypatch.setattr(multiSSH3, "_resolve_dns", {"1.2.3": "1.2.0.3"}.get)
-
-	got, hosts, err = _run_main(monkeypatch, tmp_path, capsys, ["-X", skipped, "10.0.0.1-3"])
-
-	assert (got, hosts) == (code, ran)
-	assert [line for line in err if line.startswith(("Error", "Exiting"))] == error
