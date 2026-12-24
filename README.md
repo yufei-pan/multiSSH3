@@ -1415,9 +1415,12 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.83 from 6.82
 
+The completion's glue files did not change: nothing to install again.
+
 - Fixed: a sync (`-fs`, or `-f` with no destination) of a path with a `..` behind a link copies the file the path names. With `/data/current` a link to `/data/releases/7`, `mssh -fs /data/current/../x web1` copies `/data/releases/x`, to that place on `web1`; 6.82 sent `/data/x`, another file, or failed. Any other path goes where it went before. The history line of a run with such a path in `--host_file` or `--config_file` names the right file too.
 - Changed: a variable of an env file that stands for more than 65,536 hosts (`10.0.x.x` has 65,024) is left out of what TAB knows: its name comes at TAB once you have used it, its hosts do not. With a million hosts each build of TAB's index took three minutes in the background, and TAB a second.
 - Fixed: with the plain-bash line editor on, TAB lists file names wherever mssh reads a path behind an `=`: behind short options written together (`-qf=PATH`, `-qk=PATH`) and behind a copy's paths too (`mssh -f a h /dst --key=PATH`), as bash's own TAB does.
+- Fixed: TAB reads `10.0.0.0/24` and `node[1,3]` as one host each, also half typed, as mssh does since 6.82: it took what follows the `/` or the `,` for the start of another host, and made `mssh 10.0.0.0/` into `mssh 10.0.0.0/10.0.0.0/24`. It also offers a variable of an env file that holds a network of up to 4,096 addresses (`lab='10.0.0.0/24'`; beside other hosts only where TAB knows them all) or a list with a blank (`rack='node[1, 3]'`) before you have used it.
 
 ## Upgrading to 6.82 from 6.81
 

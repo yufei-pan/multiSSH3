@@ -614,10 +614,7 @@ def test_hosts_are_split_as_mssh_splits_them_at_every_code_point():
 	everything = ''.join(map(chr, range(0x110000)))
 	text = 'x'.join(everything)
 	split = multiSSH3._split_host_str(text)
-	word, cut = mc._host_patterns()
-	assert len(split) > 1 and mc.split_hosts(text) == split and word.findall(text) == split
-	# the cut stops after a code point exactly where a host word cannot hold it
-	assert [char for char in everything if cut.match('a' + char + 'b')] == [char for char in everything if not word.fullmatch(char)]
+	assert len(split) > 1 and mc.split_hosts(text) == split
 
 
 def test_frame_drops_candidates_matching_earlier_text_in_any_case():
@@ -803,6 +800,23 @@ def _ranges_typed_before():
 def test_members_of_ranges_typed_before_are_not_listed_beside_them(tmp_path):
 	table = _host_table(tmp_path, ['n{}'.format(number) for number in range(1, 10)])
 	assert texts(query('mssh n', knowledges=_ranges_typed_before(), hosts=table)) == ['n[1-3]', 'n[4-6]', 'n7', 'n8', 'n9']
+
+
+@pytest.mark.parametrize('before', ['mssh ', 'mssh web1,', 'mssh web1/', 'mssh web1 -X ', 'mssh web1 -X=web10,'])
+def test_a_network_and_a_list_in_brackets_are_completed_as_one_host(tmp_path, before):
+	# cut at their "/" and ",", TAB took 24 and 3] for the start of another host, and wrote every host behind 10.0.0.0/ and node[1,
+	table = _host_table(tmp_path, ['24x', '3x', '3]x', 'web1', 'web10'])
+	knowledges = [memory([line(NOW, '-su', hosts, '"uptime"') for hosts in ('10.0.0.0/24', 'node[1,3]', 'node[1,3]-ib')])]
+	lead = before.rpartition(' ')[2]
+	for typed, hosts in (('10.0.0.0/24', ['10.0.0.0/24']), ('10.0.0.0/2', ['10.0.0.0/24']), ('10.0.0.0/', ['10.0.0.0/24']), ('root@10.0.0.0/2', ['root@10.0.0.0/24']),
+			('node[1,3]', ['node[1,3]', 'node[1,3]-ib']), ('node[1,3]-', ['node[1,3]-ib']), ('node[1,3', ['node[1,3]', 'node[1,3]-ib']),
+			('node[1,', ['node[1,3]', 'node[1,3]-ib']), ('node[1,2', []), ('10.0.0.0/24,web1', ['10.0.0.0/24,web1', '10.0.0.0/24,web10']),
+			('node[1,3]/root@web10', ['node[1,3]/root@web10']), ('10.0.0.0/web10', ['10.0.0.0/web10']), ('web1/24', ['web1/24x']),
+			('web1/web10', ['web1/web10']), ('web1,3', ['web1,3]x', 'web1,3x'])):
+		assert sorted(texts(query(before + typed, knowledges=knowledges, hosts=table, shell='zsh'))) == [lead + host for host in hosts], typed
+	for typed in ('10.0.0.0/24,', 'node[1,3],', 'web1/', 'node[1,3]/'):
+		offered = texts(query(before + typed, knowledges=knowledges, hosts=table, shell='zsh'))
+		assert {lead + typed + host for host in ('10.0.0.0/24', 'node[1,3]', '24x', 'web1')} <= set(offered), typed
 
 
 def test_hiding_members_of_ranges_stops_at_its_limit(tmp_path, monkeypatch):

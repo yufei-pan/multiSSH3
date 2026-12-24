@@ -717,39 +717,35 @@ def assign_roles(words, spec, current=None):
 			roles.append((ROLE_COMMAND, None))
 	return roles
 
-# what separates hosts in a hosts argument for mssh: this punctuation and any whitespace str.split() splits on
-_HOST_PUNCTUATION = ',;|/&'
-# one host of a hosts argument, mssh's own text (multiSSH3._HOST_WORD, which says more): a network and the list in a range's [] stay whole
+# one host of a hosts argument, what stands between two separators (whitespace and , ; | / &), mssh's own text (multiSSH3._HOST_WORD, which
+# says more): a network and the list in a range's [] stay whole
 HOST_WORD = (r'(?:[^\s,;|/&@]*@)?\d+(?:\.\d+){3}/(?:\d\d?|255(?:\.\d+){3})(?![^\s,;|/&])'
 	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
-_HOST_PATTERNS = None
+_HOST_WORD_RE = None
 
-def _host_patterns():
-	'''
-	(word, cut), compiled at the first use: the pattern of a host word (HOST_WORD), and of a hosts text up to its
-	last separator, from _HOST_PUNCTUATION and \\s, which takes what str.split() splits on (a test checks them
-	against mssh over every code point).
-	'''
-	global _HOST_PATTERNS
-	if _HOST_PATTERNS is None:
+def _host_word():
+	'''HOST_WORD's pattern, compiled at the first use.'''
+	global _HOST_WORD_RE
+	if _HOST_WORD_RE is None:
 		import re
-		separators = re.escape(_HOST_PUNCTUATION) + '\\s'
-		_HOST_PATTERNS = re.compile(HOST_WORD), re.compile('.*[' + separators + ']', re.S)
-	return _HOST_PATTERNS
+		_HOST_WORD_RE = re.compile(HOST_WORD)
+	return _HOST_WORD_RE
 
 def split_hosts(text):
 	'''Split a hosts argument into host words, as mssh does.'''
-	return _host_patterns()[0].findall(text)
+	return _host_word().findall(text)
 
 def _last_host_start(text):
 	'''
-	(cut, start) for the last host of a hosts text: where its word starts (after the last separator, as
-	split_hosts splits) and where its name does (after "user@"). The cut pattern goes to the end at once
-	and steps back over the last word alone.
+	(cut, start) for the last host of a hosts text, as split_hosts splits: where its word starts (the text's end behind a
+	separator, where a new one starts) and where its name does (after "user@"). A text that goes on to be one host is one:
+	10.0.0.0/ of a network, node[1, of a list in [].
 	'''
-	_, cut_pattern = _host_patterns()
-	found = cut_pattern.match(text)
-	cut = found.end() if found else 0
+	cut = len(text)
+	for whole in (text + '0' if text[-1:] == '/' else text, text + '0]'):
+		for found in _host_word().finditer(whole):
+			if found.end() == len(whole):
+				cut = min(cut, found.start())
 	return cut, text.rfind('@', cut) + 1 or cut
 
 def words_as_typed(command):
@@ -994,7 +990,7 @@ class Context(object):
 	files: the OptionSpec of a file option whose value, behind an "=", the word holds where no slot says so: behind short options written
 		together (-Gf=PATH), or behind a copy's paths (-G -f a h . --file=PATH), where a dash word keeps the slot of a command's; else None
 	fold_start: where in prefix matching in any case may start: the last host, after mssh's last host
-		separator (_HOST_PUNCTUATION, whitespace) and "user@", a path's last part, the command word being completed;
+		separator (HOST_WORD) and "user@", a path's last part, the command word being completed;
 		what comes before is matched as typed
 	icase: how the word is matched in any case (a CaseFold: bash's completion-ignore-case), or None
 	'''
@@ -2183,8 +2179,9 @@ def collect_aliases(mssh, history_tokens, known):
 	Host aliases: env file variables that look like host lists, and environment variables used as hosts.
 
 	An env file variable counts when it was used as a host, when its value holds a "," or a
-	range, or when everything it expands to is an IP address or a known host. Values with other
-	characters (paths, prompts, ...) never count.
+	range (and no network), or when everything it expands to is an IP address or a known host. Values
+	with other characters (paths, prompts, ...) never count, but for the "/" of a network of up to 4,096
+	addresses (a no_proxy often lists 172.16.0.0/12) and the blanks of a list in [].
 
 	Returns:
 		dict: name -> (source, member host names, the user each member is written with or '')
@@ -2203,13 +2200,16 @@ def collect_aliases(mssh, history_tokens, known):
 		variables = mssh.readEnvFromFile()
 	except Exception:
 		variables = {}
+	import re
 	for name, value in variables.items():
-		if not name.isidentifier() or not value or not set(value) <= _ALIAS_VALUE_CHARS:
+		# (of the host words only a network holds a "/", and only a list in [] a blank)
+		plain = _host_word().sub(lambda word: re.sub(' |/(?=(?:2[0-9]|3[0-2])$)', '', word.group()), value)
+		if not name.isidentifier() or not value or not set(plain) <= _ALIAS_VALUE_CHARS:
 			continue
 		members, users = expand(name)
 		if not members or members == [name]:
 			continue
-		if name in history_tokens or ',' in value or '[' in value or all(_is_ip(member) or member in known for member in members):
+		if name in history_tokens or '/' not in value and (',' in value or '[' in value) or all(_is_ip(member) or member in known for member in members):
 			aliases[name] = ('env_file', members, users)
 	for name in history_tokens:
 		if name in aliases or not name.isidentifier() or not _in_environ(name):
@@ -2301,11 +2301,10 @@ def build_index(directory, now=None, mssh=None):
 	features, record_rows, postings, fweights, fcounts, flast = serialize_knowledge(memory)
 	history_tokens = {feature[2:] for feature in features if feature.startswith('t:')}
 	hosts = {}
-	host_word, _ = _host_patterns()
 	def add(name, source, address=''):
 		# mssh splits a hosts word where a separator is: a name holding one (machine/.host in
 		# systemd's ssh config) is never one host, nor is a network, which groups would write as 10.0.[0-1].0/24: mssh reads no such text
-		if not name or not safe_field(name) or '/' in name or not host_word.fullmatch(name):
+		if not name or not safe_field(name) or '/' in name or not _host_word().fullmatch(name):
 			return
 		entry = hosts.setdefault(name, [0, ''])
 		entry[0] |= source
@@ -3323,8 +3322,7 @@ def _host_parts(token):
 	text = token.text
 	exact = token.raw == text and token.start >= 0
 	parts = []
-	word, _ = _host_patterns()
-	for found in word.finditer(text):
+	for found in _host_word().finditer(text):
 		position, end = found.span()
 		user, _, name = found.group().rpartition('@')
 		span = (token.start + position, token.start + end) if exact else (token.start, token.start + len(token.raw))

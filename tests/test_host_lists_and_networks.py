@@ -79,9 +79,10 @@ _LONG = '''
 import sys
 sys.path.insert(0, sys.argv[1])
 import multiSSH3, mssh_complete
-word, _ = mssh_complete._host_patterns()
+word = mssh_complete._host_word()
 for text in ('a' * 60 + '/x', 'a' * 1000000, '[' * 1000000, '[a,' * 300000, '[' + 'a,' * 500000, '[a,' + ' ' * 1000000, '1' * 1000000 + '/', '1.1.1.1/' + '1' * 1000000, 'a@' * 500000, '[a,b]' * 200000 + '/'):
 	assert ''.join(multiSSH3._split_host_str(text)).count('a') == text.count('a')
+	mssh_complete._last_host_start(text)
 	word.fullmatch(text)
 '''
 
