@@ -308,6 +308,18 @@ def test_host_file_is_recorded_with_its_absolute_path(replay_env, capsys):
 	assert '--host_file={}'.format(replay_env / 'hosts') in shlex.split(echo)
 
 
+def test_a_recorded_file_name_with_a_link_and_a_double_dot_names_the_same_file(replay_env, capsys):
+	# taken off as text, link/../hosts was the hosts file beside the link: a replay ran on other hosts
+	(replay_env / 'real' / 'below').mkdir(parents=True)
+	(replay_env / 'link').symlink_to('real/below')
+	for name in ('hosts', 'replay.config.json'):
+		(replay_env / 'real' / name).write_text((replay_env / name).read_text())
+	_run_main(_case_argv(['--host_file', 'link/../hosts', '--config_file', 'link/../replay.config.json'], 'replay-node', ['true'], replay_env), capsys)
+	recorded = shlex.split((replay_env / 'history').read_text().splitlines()[-1].split('\t')[2])
+	assert '--host_file={}'.format(replay_env / 'real' / 'hosts') in recorded
+	assert '--config_file={}'.format(replay_env / 'real' / 'replay.config.json') in recorded
+
+
 def test_file_sync_does_not_take_the_hosts_as_a_path(replay_env, capsys):
 	# -fs takes an optional path: recorded last, it would read the hosts field as one
 	_run_main(_case_argv(['-s', 'T/a.txt'], '127.0.0.1', ['/tmp/dst/'], replay_env), capsys)
@@ -349,3 +361,26 @@ def test_library_run_records_the_timeout_the_cli_would_not_use(tmp_path):
 	assert '-t={}'.format(multiSSH3.DEFAULT_TIMEOUT) in options
 	assert '-f=/tmp/x' in options
 	assert '-no' not in options
+
+
+@pytest.mark.parametrize('skip_hosts, recorded, ran', [
+	(['127.0.0.9', '127.0.0.[1, 3] fd00::/64'], '127.0.0.9,127.0.0.[1, 3],fd00::/64', '248'),
+	# (a program may give a generator, which can be read only once: the test makes it)
+	(lambda: (host for host in ['127.0.0.9', '127.0.0.1-3']), '127.0.0.9,127.0.0.1-3', '48'),
+	({'127.0.0.9', '127.0.0.1-3'}, '127.0.0.1-3,127.0.0.9', '48'),
+	('127.0.0.9 127.0.0.1-3', '127.0.0.9 127.0.0.1-3', '48'),
+	# a call that skips none, where the command line's default skips one
+	([], '', '2489'), (None, '', '2489'),
+], ids=['list', 'generator', 'set', 'str', 'empty', 'none'])
+def test_library_run_records_a_list_of_skip_hosts_as_mssh_reads_it(replay_env, monkeypatch, skip_hosts, recorded, ran):
+	# 6.82 wrote what Python shows for the list
+	path = replay_env / 'history'
+	monkeypatch.setattr(multiSSH3, '__cli_option_defaults', dict(multiSSH3._parser_defaults(multiSSH3.get_parser()), skip_hosts='127.0.0.8'))
+
+	def run(skip_hosts, **kwargs):
+		return ''.join(sorted(host.name[-1] for host in multiSSH3.run_command_on_hosts('127.0.0.[2,4,8-9]', ['true'], skip_hosts=skip_hosts, no_start=True, **kwargs)))
+
+	assert run(skip_hosts() if callable(skip_hosts) else skip_hosts, no_history=False, history_file=str(path)) == ran
+	argv = _history_argv(path.read_text())
+	assert '-sh=' + recorded in argv
+	assert run(multiSSH3.process_args(argv).skip_hosts) == ran

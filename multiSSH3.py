@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.82'
+version = '6.83'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-24'
@@ -502,9 +502,9 @@ def read_hosts_file(path):
 				address = fields[0]
 				ipv4 = ':' not in address
 				try:
-					socket.inet_pton(socket.AF_INET if ipv4 else socket.AF_INET6, address)
-					# (as _getIP writes it: FD00::0001 as fd00::1)
-					address = address if ipv4 else str(ipaddress.ip_address(address))
+					packed = socket.inet_pton(socket.AF_INET if ipv4 else socket.AF_INET6, address)
+					# (as _getIP writes it: FD00::0001 as fd00::1, and 010.0.0.1, which a Mac reads and ipaddress does not, as 10.0.0.1)
+					address = socket.inet_ntop(socket.AF_INET, packed) if ipv4 else str(ipaddress.ip_address(address))
 				except (OSError, ValueError):
 					continue
 				for name in fields[1:]:
@@ -2215,12 +2215,12 @@ def __validate_expand_hostname(hostname):
 
 def _network(name):
 	'''
-	The IPv4 network that name is (10.0.0.0/24, 10.0.0.0/255.255.255.0), else None. An address with another number behind it, like
+	The network that name is (10.0.0.0/24, 10.0.0.0/255.255.255.0, fd00::/64), else None. An address with another number behind it, like
 	10.0.0.5/24 from "ip addr", is that host alone.
 	'''
 	for text in (name, name.partition('/')[0]) if re.search(r'/[\d.]+$', name) else ():
 		try:
-			return ipaddress.IPv4Network(text)
+			return ipaddress.ip_network(text)
 		except ValueError:
 			pass
 	return None
@@ -2232,7 +2232,7 @@ def _warn_of_length(name, where='', not_skipped=''):
 	network has (10.0.0.0/42). For a host to skip, where and not_skipped are what the first and the second start with.
 	'''
 	try:
-		given = ipaddress.IPv4Interface(name)
+		given = ipaddress.ip_interface(name)
 	except ValueError:
 		if _network(name):
 			eprint(f"Warning: {not_skipped}{name!r} is read as the host {name.partition('/')[0]} alone: no network has that length or mask")
@@ -2310,7 +2310,7 @@ _OPTION_RE = re.compile('-+[A-Za-z]')
 
 def _skip_names_in(words, user=None):
 	'''
-	_host_names_in for hosts to skip, whose user says nothing. An IPv4 range or network comes whole (source 'range'), to be compared with. An
+	_host_names_in for hosts to skip, whose user says nothing. A network or IPv4 range comes whole (source 'range'), to be compared with. An
 	option typed into the list gives first what may be shown of it, -p for -pPASSWORD (source 'option').
 	'''
 	for word in words:
@@ -2320,7 +2320,7 @@ def _skip_names_in(words, user=None):
 			yield None, option.group(), 'option'
 		if getIP(host, local=True) or not (_network(host) or _IPV4_RANGE_RE.match(host)):
 			yield from _host_names_in([host])
-		elif all(_ipv4_octets(host)):
+		elif _network(host) or all(_ipv4_octets(host)):
 			# (one that counts down has none for its last)
 			yield None, host, 'range'
 
@@ -2389,11 +2389,7 @@ _HOSTS_PER_NAME_LIMIT = 1 << 20
 _TOO_MANY_HOSTS = f'stands for more than {_HOSTS_PER_NAME_LIMIT:,} hosts, the most mssh takes in one name: give a smaller range, such as 10.0.x.x'
 
 def _ipv4_octets(host):
-	'''The values each octet of an IPv4 range (_IPV4_RANGE_RE), or of a network to skip, stands for, as text. A range's last holds no 0 and no 255.'''
-	network = _network(host)
-	if network is not None:
-		# its first and last address too: they can be hosts of a larger network
-		return [list(map(str, range(first, last + 1))) for first, last in zip(network.network_address.packed, network.broadcast_address.packed)]
+	'''The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255.'''
 	octets = []
 	for octet in host.replace('[','').replace(']','').strip().split('.'):
 		start, dash, end = octet.partition('-')
@@ -2454,8 +2450,8 @@ def _range_names(text, limit):
 	'''
 	network = _network(text)
 	if network is not None:
-		# (/31 and /32 have no address of their own to leave out, and hosts() gives none for them before Python 3.9)
-		return None if network.num_addresses > limit else set(map(str, network.hosts() if network.prefixlen < 31 else network))
+		# (/31 and /32, or /127 and /128, have no address of their own to leave out, and hosts() gives none for some before Python 3.9)
+		return None if network.num_addresses > limit else set(map(str, network.hosts() if network.num_addresses > 2 else network))
 	room = 2 * limit
 	expandinghosts = [text]
 	expandedhosts = set()
@@ -2684,8 +2680,8 @@ def _without_quotes(text):
 @cache_decorator
 def _read_skip_hosts(given):
 	'''
-	(names and addresses, _ipv4_octets of each range and network, a text of them all) that a skip list, a hosts string or a tuple of host words, leaves
-	out, under any user.
+	(names and addresses, each network and the _ipv4_octets of each range, a text of them all) that a skip list, a hosts string or a tuple of host
+	words, leaves out, under any user.
 
 	What mssh cannot read is reported and counted once (the answer is cached), and the run goes on: a script's list outlives its hosts and its DNS.
 	'''
@@ -2711,7 +2707,7 @@ def _read_skip_hosts(given):
 						'it is neither looked up nor named here, and skips at most a host of that very name')
 				hidden = True
 			elif source == 'range':
-				ranges[name, hidden] = _ipv4_octets(name)
+				ranges[name, hidden] = _network(name) or _ipv4_octets(name)
 				if not hidden:
 					_warn_of_length(name, where, not_skipped(host))
 			elif hidden or source == 'ip':
@@ -7238,10 +7234,12 @@ def formHostStr(host) -> str:
 		host.add('localhost')
 	return ','.join(compact_hostnames(host))
 
-# one host of a hosts string: what stands between two separators (whitespace and , ; | / &), but a network (10.0.0.0/24, 10.0.0.0/255.255.255.0)
-# and the list in a range's [] (node[1,3], node[1-3, 7], as Slurm writes hosts) stay whole. mssh_complete holds the same text (a test compares
-# them). Each [ starts one turn of the loop and nothing else does, so there is one way to share a text out: a long name costs its length
-_HOST_WORD = (r'(?:[^\s,;|/&@]*@)?\d+(?:\.\d+){3}/(?:\d\d?|255(?:\.\d+){3})(?![^\s,;|/&])'
+# one host of a hosts string: what stands between two separators (whitespace and , ; | / &), but a network (10.0.0.0/24, 10.0.0.0/255.255.255.0,
+# fd00::/64) and the list in a range's [] (node[1,3], node[1-3, 7], as Slurm writes hosts) stay whole. A mask starts as no host's address does (0 or
+# 224 to 255), so one with a slip in it is none either (225.255.255.0, 255.255.255). mssh_complete holds the same text (a test compares them). Each [
+# starts one turn of the loop and nothing else does, so there is one way to share a text out: a long name costs its length
+_HOST_WORD = (r'(?:[^\s,;|/&@]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|(?:0|22[4-9]|2[34]\d|25[0-5])(?:\.\d+){1,3})'
+	r'|[\da-fA-F]*:[\da-fA-F]*:[\da-fA-F:.]*/\d{1,3})(?![^\s,;|/&])'
 	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
 _HOST_WORD_RE = re.compile(_HOST_WORD)
 
@@ -7315,6 +7313,17 @@ def _parser_defaults(parser):
 def _cli_option_defaults():
 	'''The CLI's option defaults: those of the parser this run's options were read with, else a new one's.'''
 	return __cli_option_defaults or _parser_defaults(get_parser())
+
+def _absolute_path(path):
+	'''
+	os.path.abspath(path), but of the file the system finds at path: a .. behind a link leads to what is around the link's target,
+	where abspath takes link/.. off as text. Without a link in front of a .. it is abspath's own answer, other links as typed.
+	'''
+	path = os.fspath(path)
+	up = re.match(r'.*/\.\.(?=/|\Z)', path, re.S)
+	if up and os.path.realpath(up.group()) != os.path.realpath(os.path.abspath(up.group())):
+		path = os.path.join(os.path.realpath(up.group()), path[up.end():].lstrip('/'))
+	return os.path.abspath(path)
 
 def __formCommandArgStr(shortend = False, **kwargs) -> str:
 	'''
@@ -7392,11 +7401,11 @@ def __formCommandArgStr(shortend = False, **kwargs) -> str:
 	host_file = kwargs.get('host_file')
 	if host_file is not None and host_file != defaults.get('host_file'):
 		# absolute (mssh does not expand ~ in it): a replay in another directory reads the same hosts
-		argsList.append('--host_file={}'.format(_shell_quote(os.path.abspath(host_file) if host_file else host_file)))
+		argsList.append('--host_file={}'.format(_shell_quote(_absolute_path(host_file) if host_file else host_file)))
 	if kwargs.get('config_file'):
 		# a config file can set any global (even the ssh binary): a replay elsewhere must load this one,
 		# not one a relative path finds in the directory it runs in
-		argsList.append('--config_file={}'.format(_shell_quote(os.path.abspath(os.path.expanduser(kwargs['config_file'])))))
+		argsList.append('--config_file={}'.format(_shell_quote(_absolute_path(os.path.expanduser(kwargs['config_file'])))))
 	flag('no_history', '--no_history', '-nh')
 	option('history_file', '--history_file', '-hf')
 	flag('greppable', '--greppable', '-g')
@@ -7605,7 +7614,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
 		max_connections (int): Maximum concurrent SSH sessions. Default: 4 * os.cpu_count().
-		file (list or None): Files to copy to hosts. Default: None.
+		file (list, str or None): Files to copy to hosts, or one as a string. Default: None.
 		files (list or None): Deprecated: Files to copy to hosts. Default: None.
 		ipmi (bool): Use IPMI instead of SSH. Default: DEFAULT_IPMI.
 		interface_ip_prefix (str or None): Override IP prefix for host connection. Default: DEFAULT_INTERFACE_IP_PREFIX.
@@ -7667,8 +7676,13 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	_refresh_expansion_caches()
 	# processRunOnHosts switches sharing on for each command: not here, as no_start runs none
 	_reset_shared_lines(sharing=False)
+	if not isinstance(skip_hosts, str):
+		# read once, before the history writes it: a generator is empty then
+		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or ()))
+	# (a program may give its one file as a string, an empty one for none. Read letter by letter, /etc/hosts was /, e, t, c ...: all of / went to the hosts)
+	file, files = ([given] if given and isinstance(given, str) else given for given in (file, files))
 	if not no_history:
-		record_command_history(locals())
+		record_command_history(dict(locals(), skip_hosts=_typed_host_str(skip_hosts)))
 	if error_only:
 		__global_suppress_printout = True
 	unavailable_path = _unavailable_hosts_file_path()
@@ -7714,7 +7728,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	elif isinstance(hosts, dict):
 		hosts = frozenset(hosts.keys())
 	# the skip hosts first: until they are read, another thread's call with no_env can take a variable's name in them for a host's
-	skipNames, skipRanges, skipHostStr = _read_skip_hosts(skip_hosts if isinstance(skip_hosts, str) else tuple(_host_tokens_in_order(skip_hosts or ())))
+	skipNames, skipRanges, skipHostStr = _read_skip_hosts(skip_hosts)
 	# no hosts: none to look up (formHostStr's EMPTY_HOSTS is a name for the echoed command only)
 	hostStr = formHostStr(hosts) if hostTokens else ''
 	if username and hostStr:
@@ -7737,9 +7751,18 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			# every host is a name that does not resolve or names no host: nothing would run
 			_abort(max(1, __mainReturnCode), 'no hosts to run on', called=called)
 	if skipNames or skipRanges:
-		# left out here, once: by name whatever the user, and by address
+		def in_range(ip):
+			octets = ip.split('.')
+			try:
+				# (DNS may give fe80::1%eth0, which no Python before 3.9 reads)
+				address = ipaddress.ip_address(ip.partition('%')[0])
+			except ValueError:
+				# (a name, which an _etc_hosts of your own may hold, is in no network)
+				address = None
+			return any(all(map(operator.contains, skipped, octets)) if isinstance(skipped, list) else address and address in skipped for skipped in skipRanges)
+		# left out here, once: by name whatever the user, and by address (every one in a network: its first and last can be hosts of a larger one)
 		targetHostDic = {host: ip for host, ip in targetHostDic.items() if not (host.rpartition('@')[2] in skipNames or ip in skipNames
-			or ip and any(all(map(operator.contains, octets, ip.split('.'))) for octets in skipRanges))}
+			or ip and skipRanges and in_range(ip))}
 		if not targetHostDic and not called:
 			eprint('Warning: -X, --skip_hosts leaves no hosts to run on')
 	if interface_ip_prefix and not __global_suppress_printout:
@@ -7817,32 +7840,39 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		# if files are specified but not target dir, we default to file sync mode
 		file_sync = True
 	if file_sync:
-		# set the files to the union of files and commands
-		file = set(file+commands) if file else set(commands)
+		# the union of files and commands. Each path once, in the order given (a dict keeps it): one on one mode pairs them with the hosts
+		file = dict.fromkeys(file+commands if file else commands)
 	if file:
 		# try to resolve files first (like * etc)
 		if not gather_mode:
-			pathSet = set()
+			paths, missing = {}, []
 			for pattern in file:
 				# a path that exists is meant as written: the shell expanded the user's globs already,
 				# and glob would read report[1].txt as report1.txt
 				if os.path.lexists(pattern):
-					pathSet.add(pattern)
+					paths[pattern] = None
 					continue
 				try:
-					pathSet.update(glob.glob(pattern,include_hidden=True,recursive=True))
+					found = glob.glob(pattern,include_hidden=True,recursive=True)
 				except Exception:
-					pathSet.update(glob.glob(pattern,recursive=True))
-			if not pathSet:
+					found = glob.glob(pattern,recursive=True)
+				# (glob gives them as they lie in the directory)
+				paths.update(dict.fromkeys(sorted(found, key=_natural_sort_key)))
+				if not found:
+					missing.append(pattern)
+			if not paths:
 				_abort(66, f'No source files at {sorted(file)!r} are found after resolving globs!', called=called)
+			if missing and not (quiet or no_output):
+				# (a script reads it too, as it does a host that does not resolve)
+				eprint(f'Warning: no source files at {sorted(missing)!r}: only the others are copied')
 		else:
-			pathSet = set(file)
+			paths = dict.fromkeys(file)
 		if file_sync:
-			# use abosolute path for file sync
-			commands = [os.path.abspath(file) for file in pathSet]
+			# use abosolute path for file sync (a fetched path is on the hosts: this machine's links say nothing of it)
+			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in paths]
 			file = []
 		else:
-			file = list(pathSet)
+			file = list(paths)
 		if not gather_mode and not __global_suppress_printout and 'rsync' in _binPaths and not (scp and 'scp' in _binPaths):
 			# -s copies each path on its own, -f all files together
 			for sources in ([[path] for path in commands] if file_sync else [file]):
@@ -8990,7 +9020,8 @@ def process_config_file(args):
 	# we will ask the user to confirm if they want to run multiple commands or just one command.
 
 def process_commands(args):
-	if not args.file and len(args.commands) > 1 and all([len(command.split()) == 1 for command in args.commands]):
+	# (the words behind the hosts are paths in a copy)
+	if not (args.file or args.file_sync) and len(args.commands) > 1 and all([len(command.split()) == 1 for command in args.commands]):
 		eprint("Multiple one word command detected, what to do? (1/m/n)")
 		eprint(f"1:  Run 1 command [{' '.join(args.commands)}] on all hosts ( default )")
 		eprint(f"m:  Run multiple commands [{', '.join(args.commands)}] on all hosts")

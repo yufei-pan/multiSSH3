@@ -471,6 +471,32 @@ def test_a_variable_that_stands_for_too_many_hosts_is_not_written_out(home, monk
 	assert members == {'big': ['n1', 'node[1-999999999]'], 'racks': ['rack1', 'rack2', 'rack3']}
 
 
+def test_a_network_in_an_env_file_brings_no_hosts(home):
+	# taken for host lists, these put 10.9.9.[1-254] at TAB in place of 10.9.9.9, the one host known there
+	(home / 'hosts.env').write_text("export no_proxy=127.0.0.1,10.9.9.0/24\nSUBNET=10.9.9.0/24\nracks='rack[1-3]'\n")
+	hosts = mc.HostTable(build()[0])
+	assert hosts.alias_names == ['racks']
+	assert [name for name in hosts.names if name.startswith('10.9.9.')] == ['10.9.9.9']
+
+
+def test_an_alias_of_more_hosts_than_the_index_takes_is_left_out(home, monkeypatch):
+	# a million hosts took minutes at each build, most of them mssh's compaction
+	(home / 'hosts.env').write_text("site='10.4-5.x.x'\nracks='rack[1-3]'\n")
+	compacted = []
+	monkeypatch.setattr(multiSSH3, 'compact_hostnames_local', lambda names: compacted.extend(names) or [])
+	hosts = mc.HostTable(build()[0])
+	assert hosts.alias_names == ['racks']
+	assert 'rack1' in compacted and not [name for name in compacted if name.startswith('10.4.')]
+	# up to the limit it is taken; used before, it is offered by its name all the same
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write('1789990500\t/x/multiSSH3.py\t-su\tsite\t"uptime"\n')
+	monkeypatch.setattr(mc, 'ALIAS_HOSTS_LIMIT', 3)
+	hosts = mc.HostTable(build()[0])
+	assert hosts.alias_names == ['racks'] and 'site' in hosts.names
+	monkeypatch.setattr(mc, 'ALIAS_HOSTS_LIMIT', 2)
+	assert mc.HostTable(build()[0]).alias_names == []
+
+
 def test_skip_hosts_offers_members_of_a_range_typed_before(home):
 	build()
 	response = mc.answer(mc.Request('bash', 'mssh gpu[01-16] -X ', '', ''), directory=mc.cache_dir(), now=NOW)

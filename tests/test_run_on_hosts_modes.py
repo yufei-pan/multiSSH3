@@ -274,6 +274,31 @@ def test_oneonone_unreachable_host_keeps_its_command_slot(monkeypatch, tmp_path)
 		("mock-a", "ca", True, 255), ("mock-b", "cb", False, None)]
 
 
+@pytest.mark.parametrize("gather_mode", [False, True], ids=["sync", "fetch"])
+@pytest.mark.parametrize("files", [0, 5, 12], ids=["words", "both", "files"])
+def test_oneonone_pairs_the_paths_of_a_sync_in_the_order_given(monkeypatch, tmp_path, files, gather_mode):
+	# they went through a set: in another order in each run, a host got another host's file. (Twelve, as a set gives them in this order once in
+	# 479,001,600 runs)
+	monkeypatch.chdir(tmp_path)
+	paths = ["n{}.conf".format(number) for number in range(12, 0, -1)]
+	for path in paths:
+		(tmp_path / path).write_text(path)
+	hosts = _oneonone(monkeypatch, tmp_path, "mock-[1-12]", paths[files:], file=paths[:files], file_sync=True, gather_mode=gather_mode)
+
+	assert [(h.name, h.files) for h in hosts] == [("mock-{}".format(number), [str(tmp_path / path)]) for number, path in enumerate(paths, 1)]
+
+
+def test_oneonone_takes_the_files_of_a_pattern_in_ascending_order_in_its_place(monkeypatch, tmp_path):
+	# as the hosts of a range. (A directory lists its names in any order: here the wrong one)
+	for name in ("a", "n1", "n2", "n10", "z"):
+		(tmp_path / name).write_text(name)
+	expand = multiSSH3.glob.glob
+	monkeypatch.setattr(multiSSH3.glob, "glob", lambda *args, **kwargs: sorted(expand(*args, **kwargs), reverse=True))
+	hosts = _oneonone(monkeypatch, tmp_path, "mock-[1-5]", [str(tmp_path / name) for name in ("z", "n*", "a")], file_sync=True)
+
+	assert [os.path.basename(h.files[0]) for h in hosts] == ["z", "n1", "n2", "n10", "a"]
+
+
 def test_copy_id_does_not_repeat_username_and_quotes_arguments(monkeypatch, tmp_path):
 	_mock_run(monkeypatch)
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
@@ -385,12 +410,12 @@ def test_missing_globs_error_names_every_pattern(monkeypatch, tmp_path):
 	assert second in str(ei.value)
 
 
-def _copied_files(monkeypatch, files, **kwargs):
+def _copied_files(monkeypatch, files, commands="/dest/", **kwargs):
 	'''The source files each host is given for -f files (no copy is run).'''
 	_mock_run(monkeypatch)
 	hosts = multiSSH3.run_command_on_hosts(
 		hosts="mock-a",
-		commands="/dest/",
+		commands=commands,
 		file=files,
 		no_start=True,
 		no_watch=True,
@@ -401,6 +426,20 @@ def _copied_files(monkeypatch, files, **kwargs):
 		**kwargs
 	)
 	return hosts[0].files
+
+
+@pytest.mark.parametrize("name", ["file", "files"])
+def test_a_file_given_as_a_string_is_that_file(monkeypatch, tmp_path, name):
+	# read letter by letter, /etc/hosts was /, e, t, c ...: all of / went to the hosts
+	path = str(tmp_path / "app.conf")
+	(tmp_path / "app.conf").write_text("wanted")
+	_mock_run(monkeypatch)
+
+	for commands in ("/dest/", None):
+		assert [host.files for host in multiSSH3.run_command_on_hosts("mock-a", commands, no_start=True, **{name: path})] == [[path]]
+	# an empty one is no file (taken for one, it ended the call, and with gather_mode it was each host's home directory)
+	for gather_mode in (False, True):
+		assert [(host.command, bool(host.files)) for host in multiSSH3.run_command_on_hosts("mock-a", "true", gather_mode=gather_mode, no_start=True, **{name: ""})] == [("true", False)]
 
 
 def test_existing_path_with_glob_characters_is_copied_as_written(monkeypatch, tmp_path):
@@ -425,6 +464,64 @@ def test_existing_path_with_glob_characters_is_synced_as_written(monkeypatch, tm
 	literal.write_text("wanted")
 
 	assert _copied_files(monkeypatch, [str(literal)], file_sync=True) == [str(literal)]
+
+
+@pytest.fixture
+def releases(monkeypatch, tmp_path):
+	'''data/current -> releases/7, a file x beside each of the two, top -> data, and data/tousr -> /usr: the working directory is data.'''
+	(tmp_path / "data" / "releases" / "7" / "conf").mkdir(parents=True)
+	(tmp_path / "data" / "current").symlink_to("releases/7")
+	(tmp_path / "data" / "tousr").symlink_to("/usr")
+	(tmp_path / "top").symlink_to("data")
+	for place in ("data", "data/releases", "data/releases/7"):
+		(tmp_path / place / "x").write_text(place)
+	(tmp_path / "data" / "releases" / "7" / "..x").write_text("a name that starts with dots")
+	monkeypatch.chdir(tmp_path / "data")
+	return tmp_path
+
+
+@pytest.mark.parametrize("typed,synced", [
+	("current/../x", "data/releases/x"),  # abspath: data/x, the file beside the link
+	("T/data/current/../x", "data/releases/x"),
+	("current/..//./x", "data/releases/x"),
+	("current/../7/../x", "data/releases/x"),
+	("releases/../current/../x", "data/releases/x"),
+	("tousr/../usr", "/usr"),
+	("current/..", "data/releases"),
+	("current/../7/", "data/releases/7"),
+	("current/../[x]", "data/releases/x"),  # expanded by mssh
+	("T/top/current/../x", "data/releases/x"),  # another link in front of it is written out too
+	# no link in front of the .. : the path as typed, its links too, which the host may have pointing elsewhere
+	("T/top/current/conf/../x", "top/current/x"),
+	("T/top/current/x", "top/current/x"),
+	("./current/x", "data/current/x"),
+	("releases/../x", "data/x"),
+	("../data/x", "data/x"),
+	("current/..x", "data/current/..x"),
+])
+def test_sync_puts_the_file_the_system_finds_at_its_own_path(monkeypatch, releases, typed, synced):
+	typed = typed.replace("T/", str(releases) + "/")
+
+	assert _copied_files(monkeypatch, [typed], file_sync=True) == [str(releases / synced)]
+
+
+def test_sync_from_a_directory_reached_through_a_link(monkeypatch, releases):
+	# $PWD is data/current, which the system does not know: ../x is what is beside releases/7
+	monkeypatch.chdir(releases / "data" / "current")
+	monkeypatch.setenv("PWD", str(releases / "data" / "current"))
+
+	for typed in ("../x", "./../x", "conf/../../x"):
+		assert _copied_files(monkeypatch, [typed], file_sync=True) == [str(releases / "data" / "releases" / "x")]
+
+
+def test_a_fetched_sync_asks_no_link_of_this_machine(monkeypatch, releases):
+	# current can be a directory on the host: its data/y is fetched to data/y
+	for typed, fetched in (("current/../y", "data/y"), ("gone/../y", "data/y"), ("current/y", "data/current/y")):
+		assert _copied_files(monkeypatch, [typed], None, file_sync=True, gather_mode=True) == [str(releases / fetched)]
+
+
+def test_sync_takes_a_path_object(monkeypatch, releases):
+	assert _copied_files(monkeypatch, [releases / "data" / "x"], file_sync=True) == [str(releases / "data" / "x")]
 
 
 def test_pattern_that_is_no_path_is_still_expanded(monkeypatch, tmp_path):
@@ -476,6 +573,16 @@ def test_sync_warns_of_a_link_to_a_directory(monkeypatch, tmp_path, capsys, link
 	err = _copy_warnings(monkeypatch, tmp_path, capsys, [str(links / "current")], commands=None, file_sync=True)
 
 	assert "Warning: " + str(links / "current") + " " in err
+
+
+# (error_only: --script sets it)
+@pytest.mark.parametrize("kwargs, warned", [(dict(), True), (dict(commands=None, file_sync=True), True), (dict(error_only=True), True), (dict(gather_mode=True), False), (dict(quiet=True), False),
+	(dict(no_output=True), False)], ids=["copy", "sync", "script", "gather", "quiet", "no_output"])
+def test_a_source_that_is_not_there_is_named_where_the_others_are_copied(monkeypatch, tmp_path, capsys, links, kwargs, warned):
+	missing = [str(links / "typo"), str(links / "*.none")]
+	err = _copy_warnings(monkeypatch, tmp_path, capsys, [str(links / "dir")] + missing, **kwargs)
+
+	assert err.count("Warning: no source files at {!r}: only the others are copied\n".format(sorted(missing))) == warned
 
 
 @pytest.mark.parametrize("kwargs", [dict(scp=True), dict(gather_mode=True), dict(quiet=True)], ids=["scp", "gather", "quiet"])

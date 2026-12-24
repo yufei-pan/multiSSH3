@@ -1011,26 +1011,37 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
 
-### A library call that records its history writes a list of skip hosts as Python shows it
-- Kind: deferred
-- What the operator sees: a program that calls `run_command_on_hosts` with `skip_hosts` as a list and `no_history=False` leaves a line in mssh's
-  history that holds `-sh="['web1', 'web2']"`. Typed again from there, mssh takes the quotes out, with a warning, and skips a list of plain names. The
-  command can run on the hosts of one that holds an address, a range, or a name with a `-` or a `.`, mostly with the words `hosts NOT skipped` (6.81
-  stopped at a list of two or more).
-- The way out: give `skip_hosts` as one string (`web1,web2`).
-- Why: the history writes the value it was given; the hosts are joined, the skip list is not.
-- Revisit when: 6.83.
-- Noted: 2026-12-23, found by 6.82's first review; a deferral, not asked.
+### A fetch of a synced path with a `..` behind a link can bring the file beside the link
+- Kind: known limitation
+- What the operator sees: `mssh -G -fs /data/current/../x web1`, where `current` is a link to `releases/7` on web1, fetches `/data/x`, not the
+  `/data/releases/x` the path names there. In 6.81 and before too. A push is right since 6.83.
+- The way out: give the path without the `..`, or a destination of its own (`mssh -G -f /data/current/../x web1 /data/releases/`): the host then
+  reads the path.
+- Why: the path is on the host, whose links this machine does not know. Read with this machine's links it would fetch another file, or none, where the
+  host has a directory in the link's place.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1196, 2026-12-24 (not the user's words; to undo: "ask the host for the path before a fetch").
 
-### A sync of a path with a `..` behind a link sends the file beside the link, or fails
+### An empty path is not always stopped: a sync of one runs the next words as a command, a fetch brings the home directory
 - Kind: deferred
-- What the operator sees: a sync (`-fs`, or `-f` with no destination) of `link/../x`, where `link` is a link to a directory. mssh finds the
-  file as the system does (beside what the link points to), then takes `link/..` off as text: rsync is given the path beside the link, which
-  is another file of that name, or does not exist. In 6.80 too. `../x` typed in a folder reached through a link is right.
-- The way out: give the path without the `..`.
-- Why: a sync puts each file at the same absolute path on the remote host, and that path is made from the text.
-- Revisit when: 6.83.
-- Noted: 2026-12-23, found by 6.81's last review; a deferral, not asked.
+- What the operator sees: in a script where `$FROM` is empty, `mssh -fs "$FROM" web1 /opt/tools/restart.sh` is no sync at all: the words behind the
+  hosts run on them as a command, here `restart.sh` on web1, and with none mssh only logs in to each host. `mssh -G -f "$FROM" web1 DIR` copies the
+  home directory of web1 into `DIR`, with exit code 0; with no `DIR` it fetches the folder of the host that has the same path as the working
+  directory here, and writes it over that one. In 6.82 and before too. A push whose only path is empty (`-f "$FROM"`) stops with exit code 66.
+- The way out: write `"${FROM:?}"` in the script: the shell stops there when it is empty.
+- Why: an empty `-fs` path is dropped as the options are read. mssh checks that the paths of a push are there on this machine; a path on a host
+  goes as typed, and `web1:` with nothing behind it is the home directory to rsync and scp.
+- Revisit when: 6.84.
+- Noted: 2026-12-24, found by the last reviews of 6.83; a deferral, not asked.
+
+### One on one, a path given twice counts once
+- Kind: deferred
+- What the operator sees: `mssh -11 -f a.conf -f a.conf -f b.conf web1,web2,web3` copies nothing and exits with 255 (`Number of commands: 2, Number
+  of hosts: 3`). In 6.82 and before too.
+- The way out: without `-11`, one run for the hosts that get the same file (`mssh -f a.conf web1,web2`) and one for the others (`mssh -f b.conf web3`).
+- Why: the paths are made unique before they are paired with the hosts.
+- Revisit when: 6.84.
+- Noted: 2026-12-24, found by the last review of 6.83; a deferral, not asked.
 
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation
@@ -1046,15 +1057,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     In a variable or alias that `-X` names, it says nothing.
   - `10.0.1.*` (also `10.0.1.x`, `10.0.1.?`) names `10.0.1.1` to `10.0.1.254`, as among the hosts. In a run on a larger network (`10.0.0.0/22`)
     `10.0.1.0` and `10.0.1.255` are hosts too: `10.0.1.0/24` skips all of them.
-  - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a two-digit length or a `255.x.x.x` mask that no network has
-    (`10.0.0.0/42`): mssh warns, and does not count it.
-  - An IPv6 network (`fd00::/64`) is not read as one: of its addresses only `fd00::` is skipped, and the warning names the `64` alone.
+  - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a length or a mask that no network has
+    (`10.0.0.0/42`, `10.0.0.0/225.255.255.0`): mssh warns, and does not count it. A mask that starts as a host's address can (`/155.255.255.0`) is read
+    as a second host, without a word.
   - What stands behind an option typed into the list (`-X 'web1 -q db3'`) may be a password, so mssh does not ask DNS for it, and leaves it out of its
     messages, the `Skipping hosts:` line too: it skips a host given by that very name, or by an address this machine knows without DNS. The option is
     reported; the command runs on db3 where the hosts name it by its address or another name (6.81 looked db3 up, and a password too).
   - Another name of a host for which mssh finds no address (one behind a ProxyJump): it is compared by the name typed alone, so `-X db1` does
     not skip `db1.example.com`.
-  - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address.
+  - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address. So `-X fd00::/64`
+    does not skip a name that has an IPv4 address too.
   - In a program that calls mssh from several threads, a skip list kept in an environment variable, while another thread's call has
     `no_env=True`: mssh now and then takes the variable's name for a host that does not resolve (2 to 9 of 100 calls aimed at it, 6.81 as often).
 
@@ -1065,6 +1077,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the grey text can offer it at `-X`; a word of its own is looked up in DNS and named in an error too. One `-X` always did so; of two, 6.81 dropped the
   first whole. Behind an option or a `=`, a password in the first list is cut off before the line is echoed. A variable that `-X` names is read too,
   since 6.82 also where quotes reach mssh with its name (`OPTS="-X 'MYVAR'"`): a password among its words is looked up and named.
+  A library call that records its history (`no_history=False`) leaves the words of a `skip_hosts` list in it, of a generator too from 6.83 on, as
+  `-sh=web1,-p,hunter2`, where TAB and the grey text can offer them.
 - The way out: read the errors, the warnings and the `Skipping hosts:` line, which shows what mssh compares the hosts with. Give a
   host in `-X` as you give it among the hosts. In a program with threads, give `skip_hosts` the hosts, not a variable's name.
 - Why: a script keeps the names of hosts that are gone in its list for years, and no name resolves while DNS is down: stopping would cost the whole
@@ -1080,9 +1094,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   two `-X`.
 - Widened: 2026-12-23, chief's decision C1195 (not the user's words; to undo: "a password in a skip list must never be offered or stored"): what TAB, the
   grey text and `--store_config_file` do with it, and quotes around a variable's name.
+- Widened: 2026-12-24, chief's decision C1200 (not the user's words; to undo: "look up both addresses of each host when a skip list holds an IPv6 network"): a
+  name with addresses of both kinds beside an IPv6 network, and a mask that starts as a host's address can.
+- Widened: 2026-12-24, chief's decisions C1199 and C1204 (not the user's words; to undo: "leave a skip list with an option in it out of the history", "a password typed in
+  the wrong place must never be shown"): the words of a list that a library call records in the history, of a generator too.
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
-  not read: they are reported, with the word that their hosts are not skipped. The IPv6 network is a deferral to 6.83, not asked.
+  not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
 
 ## Autocomplete
 
@@ -1902,23 +1920,23 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-12-22; narrowed 2026-12-23 (6.80).
 - Approved: chief's decision C1111, 2026-12-23, not the user's words. To undo, the user says: 'end every correction behind sudo mssh'.
 
-### bash: the line editor's TAB lists no files behind options written together with an =
-- Kind: deferred
-- What the operator sees: with the plain-bash line editor turned on (`mssh --completion install bash editor`), TAB lists no file names at
-  `-qf=PATH`, `-Gf=PATH` and `-qk=PATH`, nor at a file option's `=` behind a copy's paths (`mssh -f a h /dst --key=PATH`). At `-f PATH`, `-f=PATH`
-  and `--key=PATH` in front of the hosts it does, and bash's own TAB, without the editor, lists them everywhere.
-- Why: the editor looks for the names from where the engine says the option's value starts, and the engine says that of an option word of its
-  own only. 6.80 did the same.
-- Revisit when: 6.83.
-- Noted: 2026-12-23, found by 6.81's reviews; a deferral, not asked.
+### TAB offers a variable of an env file that holds a network only once you have used it
+- Kind: known limitation
+- What the operator sees: with `lab='10.0.0.0/24'` or `rack='node[1, 3]'` (a list with a blank) in an env file, `mssh lab uptime` works, but TAB does not offer
+  `lab` before its first use.
+- The way out: type the name once.
+- Why: `no_proxy` and `SUBNET` hold networks too, and their addresses would stand at TAB in place of the few hosts known in them: `mssh 192.` and TAB
+  wrote `192.168.1.[1-254]` in a build that took them.
+- Revisit when: someone wants it, with a sign that tells such a variable from a `no_proxy`.
+- Approved: chief's decision C1197, 2026-12-24 (not the user's words; to undo: "TAB must offer network variables at once").
+- Noted: 2026-12-23, by 6.82's and 6.83's reviews. TAB behind the `/` of a network or a `,` inside brackets, which belonged here, is mended in 6.83.
 
-### TAB knows the networks and lists of 6.82 only in part
-- Kind: deferred
-- What the operator sees: TAB does not offer an alias of an env file that holds a network (`lab='10.0.0.0/24'`) or a list with a blank
-  (`rack='node[1, 3]'`), though mssh runs it. Right behind the `/` of a network or a `,` inside brackets (`node[1,`), TAB starts a new host: with `10.0.0.0/24` used
-  before, it makes `mssh 10.0.0.0/` into `mssh 10.0.0.0/10.0.0.0/24`.
-- The way out: type the alias; press TAB in front of the `/` (`mssh 10.0.` becomes `mssh 10.0.0.0/24`).
-- Why: a value of an env file counts as hosts only where it holds the characters of host names and ranges alone, so that a path is none, and a `/` or a
-  blank needs a rule of its own there. The host being typed is found by the last separator, not by the pattern mssh splits by.
-- Revisit when: 6.83.
-- Noted: 2026-12-23, found by 6.82's final review; a deferral, not asked.
+### TAB offers the parts of a password with a comma in an env file as hosts
+- Kind: known limitation
+- What the operator sees: with `MYPASS='hunter2,x9'` in `~/.bashrc` or another env file that mssh reads, TAB offers `MYPASS`, `hunter2` and `x9` as hosts. Only a
+  value of letters, digits and `._-,[]@*?:$` counts. In 6.82 and before too.
+- The way out: keep passwords out of the env files mssh reads, or name the files that hold hosts in `DEFAULT_ENV_FILES`.
+- Why: `login='login1,login2'` looks the same, and its hosts may be known to DNS alone. A rule that asks for an address, a range or a known host drops such groups
+  from TAB until their first use.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").

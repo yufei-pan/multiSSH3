@@ -60,6 +60,28 @@ def test_an_ipv6_address_has_one_text_however_it_is_written(hosts_file):
 	assert multiSSH3.run_command_on_hosts('node5,FD00::1', ['true'], skip_hosts='fd00::1', no_start=True) == []
 
 
+def left(hosts, skip_hosts):
+	'''The names a library call with skip_hosts would run on.'''
+	return sorted(host.name for host in multiSSH3.run_command_on_hosts(hosts, ['true'], skip_hosts=skip_hosts, no_start=True))
+
+
+def test_an_ipv4_address_with_a_zero_in_front_is_the_one_a_mac_reads(hosts_file, monkeypatch):
+	# macOS's inet_pton takes 010.0.0.1 for 10.0.0.1, glibc's does not. ipaddress reads no such text: kept as written, it ended each run with a
+	# network in -X
+	real = socket.inet_pton
+	monkeypatch.setattr(socket, 'inet_pton', lambda family, text: real(family, '.'.join(str(int(part)) for part in text.split('.')) if family == socket.AF_INET else text))
+	hosts_file('010.0.0.1 node5\n10.0.0.02 node6\nnode7 node8\n')
+	assert local('node5', 'node6', 'node8') == ['10.0.0.1', '10.0.0.2', None]
+	assert left('node5,node6', '10.0.0.0/31') == ['node6']
+
+
+def test_a_name_in_a_table_of_your_own_is_in_no_network(monkeypatch):
+	# (README: _etc_hosts.) A network or a range in -X ended the run where the table gives another name in place of an address
+	monkeypatch.setattr(multiSSH3, '_etc_hosts', {'node5': 'node5.lab', 'node6': '10.0.0.6'})
+	for skip_hosts in ('10.0.0.0/24', '10.0.0.*', 'fd00::/64,node6'):
+		assert left('node5,node6', skip_hosts) == ['node5']
+
+
 def test_debian_s_stock_hosts_file_keeps_localhost_on_ipv4(hosts_file):
 	hosts_file('127.0.0.1\tlocalhost\n127.0.1.1\tworkstation\n\n'
 		'# The following lines are desirable for IPv6 capable hosts\n'
