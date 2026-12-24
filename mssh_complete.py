@@ -2179,9 +2179,9 @@ def collect_aliases(mssh, history_tokens, known):
 	Host aliases: env file variables that look like host lists, and environment variables used as hosts.
 
 	An env file variable counts when it was used as a host, when its value holds a "," or a
-	range (and no network), or when everything it expands to is an IP address or a known host. Values
-	with other characters (paths, prompts, ...) never count, but for the "/" of a network of up to 4,096
-	addresses (a no_proxy often lists 172.16.0.0/12) and the blanks of a list in [].
+	range, or when everything it expands to is an IP address or a known host. Values with other
+	characters (paths, prompts, ...) never count, nor does a network: a no_proxy's or a SUBNET's
+	addresses would stand at TAB in place of the few hosts known in it.
 
 	Returns:
 		dict: name -> (source, member host names, the user each member is written with or '')
@@ -2200,16 +2200,13 @@ def collect_aliases(mssh, history_tokens, known):
 		variables = mssh.readEnvFromFile()
 	except Exception:
 		variables = {}
-	import re
 	for name, value in variables.items():
-		# (of the host words only a network holds a "/", and only a list in [] a blank)
-		plain = _host_word().sub(lambda word: re.sub(' |/(?=(?:2[0-9]|3[0-2])$)', '', word.group()), value)
-		if not name.isidentifier() or not value or not set(plain) <= _ALIAS_VALUE_CHARS:
+		if not name.isidentifier() or not value or not set(value) <= _ALIAS_VALUE_CHARS:
 			continue
 		members, users = expand(name)
 		if not members or members == [name]:
 			continue
-		if name in history_tokens or '/' not in value and (',' in value or '[' in value) or all(_is_ip(member) or member in known for member in members):
+		if name in history_tokens or ',' in value or '[' in value or all(_is_ip(member) or member in known for member in members):
 			aliases[name] = ('env_file', members, users)
 	for name in history_tokens:
 		if name in aliases or not name.isidentifier() or not _in_environ(name):

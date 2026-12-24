@@ -471,19 +471,12 @@ def test_a_variable_that_stands_for_too_many_hosts_is_not_written_out(home, monk
 	assert members == {'big': ['n1', 'node[1-999999999]'], 'racks': ['rack1', 'rack2', 'rack3']}
 
 
-def test_an_alias_can_hold_a_network_or_a_list_with_a_blank(home, monkeypatch):
-	expanded = []
-	expand = multiSSH3.expand_hostnames_local
-	monkeypatch.setattr(multiSSH3, 'expand_hostnames_local', lambda names: expanded.extend(names) or expand(names))
-	(home / 'hosts.env').write_text("lab='10.0.0.0/24'\nlabs='10.0.0.0/30,root@10.0.1.0/30,jump1'\nrack='node[1, 3],web1'\nlarge='10.8.0.0/20'\n"
-		# none of these is a list of hosts: a network with a name mssh does not know, networks too large to write out, paths, prose
-		"some_proxy='localhost,.corp,10.0.0.0/24'\nno_proxy='10.0.0.0/8,172.16.0.0/12'\nhuge='10.8.0.0/19'\n"
-		"dirs='/opt/a,/opt/b'\nPATH=/usr/bin:/bin\nratio='1/24,2/24'\nhello='well, hello'\nprompt='[a b, c]'\n")
+def test_a_network_in_an_env_file_brings_no_hosts(home):
+	# taken for host lists, these put 10.9.9.[1-254] at TAB in place of 10.9.9.9, the one host known there
+	(home / 'hosts.env').write_text("export no_proxy=127.0.0.1,10.9.9.0/24\nSUBNET=10.9.9.0/24\nracks='rack[1-3]'\n")
 	hosts = mc.HostTable(build()[0])
-	sizes = {name: hosts.alias_size(number) for number, name in enumerate(hosts.alias_names)}
-	assert sizes == {'lab': 254, 'labs': 5, 'rack': 3, 'large': 4094}
-	assert hosts.alias_members(hosts.alias_index('rack')) == ['node1', 'node3', 'web1']
-	assert not {'no_proxy', 'huge', 'dirs', 'ratio', 'hello', 'prompt'} & set(expanded)
+	assert hosts.alias_names == ['racks']
+	assert [name for name in hosts.names if name.startswith('10.9.9.')] == ['10.9.9.9']
 
 
 def test_an_alias_of_more_hosts_than_the_index_takes_is_left_out(home, monkeypatch):

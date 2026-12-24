@@ -656,7 +656,7 @@ mssh -ea="-o ProxyCommand='ssh -W %h:%p bastion'" allServers uptime
 ### `-s, -fs, --file_sync [FILE_SYNC]` | _`DEFAULT_FILE_SYNC`_
 - Operate in file sync mode, sync path in `<COMMANDS>` from this machine to `<HOSTS>`.
 - Treat `--file <FILE>` and `<COMMANDS>` both as source and source
-- Destination path will be inferred from source path ( Absolute Path ). A `..` is read as this machine reads it: with `current` a link to `releases/7`, `current/../x` is `releases/x`, here and on the hosts (with `-G` too).
+- Destination path will be inferred from source path ( Absolute Path ). A `..` behind a link is read by this machine's links, whatever the hosts' are: with `/data/current` a link to `/data/releases/7`, `/data/current/../x` goes to `/data/releases/x`. With `-G` a `..` takes off the name in front of it, link or not: `/data/x`.
 - Each path is copied on its own, so a path that is a symbolic link to a file is copied as that file (see `-f`): a link such as `/etc/localtime` becomes a plain copy of the file it points to.
 - `-fs` can also be followed by a path, a syntaxic sugar for specifying the path after the option.
 - Example:
@@ -1417,10 +1417,10 @@ __DEBUG_MODE = False
 
 The completion's glue files did not change: nothing to install again.
 
-- Fixed: a sync (`-fs`, or `-f` with no destination) of a path with a `..` behind a link copies the file the path names. With `/data/current` a link to `/data/releases/7`, `mssh -fs /data/current/../x web1` copies `/data/releases/x`, to that place on `web1`; 6.82 sent `/data/x`, another file, or failed. Any other path goes where it went before. The history line of a run with such a path in `--host_file` or `--config_file` names the right file too.
+- Fixed: a sync (`-fs`, or `-f` with no destination) of a path with a `..` behind a link copies the file the path names. With `/data/current` a link to `/data/releases/7`, `mssh -fs /data/current/../x web1` copies `/data/releases/x`, to that place on `web1`; 6.82 sent `/data/x`, another file, or failed. Other links in front of such a `..` are written out too: the hosts need the real directories. Any other path goes where it went before, and a fetch (`-G`) reads every path as before ([limitations](docs/limitations.md#a-fetch-of-a-synced-path-with-a--behind-a-link-can-bring-the-file-beside-the-link)). The history line of a run with such a path in `--host_file` or `--config_file` names the right file too.
 - Changed: a variable of an env file that stands for more than 65,536 hosts (`10.0.x.x` has 65,024) is left out of what TAB knows: its name comes at TAB once you have used it, its hosts do not. With a million hosts each build of TAB's index took three minutes in the background, and TAB a second.
-- Fixed: with the plain-bash line editor on, TAB lists file names wherever mssh reads a path behind an `=`: behind short options written together (`-qf=PATH`, `-qk=PATH`) and behind a copy's paths too (`mssh -f a h /dst --key=PATH`), as bash's own TAB does.
-- Fixed: TAB reads `10.0.0.0/24` and `node[1,3]` as one host each, also half typed, as mssh does since 6.82: it took what follows the `/` or the `,` for the start of another host, and made `mssh 10.0.0.0/` into `mssh 10.0.0.0/10.0.0.0/24`. It also offers a variable of an env file that holds a network of up to 4,096 addresses (`lab='10.0.0.0/24'`; beside other hosts only where TAB knows them all) or a list with a blank (`rack='node[1, 3]'`) before you have used it.
+- Fixed: with the plain-bash line editor on, TAB lists file names behind the `=` of short options written together (`-qf=PATH`, `-qk=PATH`) and of a file option behind a copy's paths (`mssh -f a h /dst --key=PATH`) too, as bash's own TAB does.
+- Fixed: TAB reads `10.0.0.0/24` and `node[1,3]` as one host each, also half typed, as mssh does since 6.82: it took what follows the `/` or the `,` for the start of another host, and made `mssh 10.0.0.0/` into `mssh 10.0.0.0/10.0.0.0/24`.
 
 ## Upgrading to 6.82 from 6.81
 

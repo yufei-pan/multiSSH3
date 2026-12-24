@@ -7297,7 +7297,7 @@ def _absolute_path(path):
 	path = os.fspath(path)
 	up = re.match(r'.*/\.\.(?=/|\Z)', path, re.S)
 	if up and os.path.realpath(up.group()) != os.path.realpath(os.path.abspath(up.group())):
-		path = os.path.realpath(up.group()) + path[up.end():]
+		path = os.path.join(os.path.realpath(up.group()), path[up.end():].lstrip('/'))
 	return os.path.abspath(path)
 
 def __formCommandArgStr(shortend = False, **kwargs) -> str:
@@ -7847,8 +7847,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		else:
 			pathSet = set(file)
 		if file_sync:
-			# use abosolute path for file sync
-			commands = [_absolute_path(file) for file in pathSet]
+			# use abosolute path for file sync (a fetched path is on the hosts: this machine's links say nothing of it)
+			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in pathSet]
 			file = []
 		else:
 			file = list(pathSet)

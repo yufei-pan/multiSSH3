@@ -429,12 +429,14 @@ def test_existing_path_with_glob_characters_is_synced_as_written(monkeypatch, tm
 
 @pytest.fixture
 def releases(monkeypatch, tmp_path):
-	'''data/current -> releases/7, a file x beside each of the two, and top -> data: the working directory is data.'''
+	'''data/current -> releases/7, a file x beside each of the two, top -> data, and data/tousr -> /usr: the working directory is data.'''
 	(tmp_path / "data" / "releases" / "7" / "conf").mkdir(parents=True)
 	(tmp_path / "data" / "current").symlink_to("releases/7")
+	(tmp_path / "data" / "tousr").symlink_to("/usr")
 	(tmp_path / "top").symlink_to("data")
 	for place in ("data", "data/releases", "data/releases/7"):
 		(tmp_path / place / "x").write_text(place)
+	(tmp_path / "data" / "releases" / "7" / "..x").write_text("a name that starts with dots")
 	monkeypatch.chdir(tmp_path / "data")
 	return tmp_path
 
@@ -444,6 +446,8 @@ def releases(monkeypatch, tmp_path):
 	("T/data/current/../x", "data/releases/x"),
 	("current/..//./x", "data/releases/x"),
 	("current/../7/../x", "data/releases/x"),
+	("releases/../current/../x", "data/releases/x"),
+	("tousr/../usr", "/usr"),
 	("current/..", "data/releases"),
 	("current/../7/", "data/releases/7"),
 	("current/../[x]", "data/releases/x"),  # expanded by mssh
@@ -453,12 +457,9 @@ def releases(monkeypatch, tmp_path):
 	("./current/x", "data/current/x"),
 	("releases/../x", "data/x"),
 	("../data/x", "data/x"),
-	("current..", None),
+	("current/..x", "data/current/..x"),
 ])
 def test_sync_puts_the_file_the_system_finds_at_its_own_path(monkeypatch, releases, typed, synced):
-	if synced is None:
-		(releases / "data" / typed).write_text("a name that ends in dots")
-		synced = "data/" + typed
 	typed = typed.replace("T/", str(releases) + "/")
 
 	assert _copied_files(monkeypatch, [typed], file_sync=True) == [str(releases / synced)]
@@ -467,14 +468,15 @@ def test_sync_puts_the_file_the_system_finds_at_its_own_path(monkeypatch, releas
 def test_sync_from_a_directory_reached_through_a_link(monkeypatch, releases):
 	# $PWD is data/current, which the system does not know: ../x is what is beside releases/7
 	monkeypatch.chdir(releases / "data" / "current")
+	monkeypatch.setenv("PWD", str(releases / "data" / "current"))
 
 	for typed in ("../x", "./../x", "conf/../../x"):
 		assert _copied_files(monkeypatch, [typed], file_sync=True) == [str(releases / "data" / "releases" / "x")]
 
 
-def test_a_fetched_sync_reads_the_path_with_this_machines_links(monkeypatch, releases):
-	# (nothing here says what gone is on the host)
-	for typed, fetched in (("current/../y", "data/releases/y"), ("gone/../y", "data/y")):
+def test_a_fetched_sync_asks_no_link_of_this_machine(monkeypatch, releases):
+	# current can be a directory on the host: its data/y is fetched to data/y
+	for typed, fetched in (("current/../y", "data/y"), ("gone/../y", "data/y"), ("current/y", "data/current/y")):
 		assert _copied_files(monkeypatch, [typed], None, file_sync=True, gather_mode=True) == [str(releases / fetched)]
 
 

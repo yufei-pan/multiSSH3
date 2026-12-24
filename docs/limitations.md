@@ -1021,6 +1021,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: 6.83.
 - Noted: 2026-12-23, found by 6.82's first review; a deferral, not asked.
 
+### A fetch of a synced path with a `..` behind a link can bring the file beside the link
+- Kind: deferred
+- What the operator sees: `mssh -G -fs /data/current/../x web1`, where `current` is a link to `releases/7` on web1, fetches `/data/x`, not the
+  `/data/releases/x` the path names there. In 6.81 and before too. A push is right since 6.83.
+- The way out: give the path without the `..`, or a destination of its own (`mssh -G -f /data/current/../x web1 /data/releases/`): the host then
+  reads the path.
+- Why: the path is on the host, whose links this machine does not know. Read with this machine's links it fetched another file, or none, where the host
+  has a directory in the link's place.
+- Revisit when: 6.84.
+- Noted: 2026-12-23, found by 6.83's first review; a deferral, not asked.
+
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation
 - What the operator sees: the command runs on a host that `-X, --skip_hosts` was to leave out:
