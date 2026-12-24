@@ -1415,7 +1415,7 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.82 from 6.81
 
-A skip list no longer stops mssh. A part of `-X, --skip_hosts` that mssh cannot read is reported, as in 6.80, and the command runs on every host that the rest of the list does not leave out; 6.81 stopped there, with exit code 1, before anything ran. A script that must not touch a host checks the exit code ( `mssh -X "$LIST" HOSTS true` tells before the real command ), or gives the host in a form mssh reads. The glue files for the shells did not change: no `mssh --completion install` is needed.
+A skip list no longer stops mssh. A part of `-X, --skip_hosts` that mssh cannot read is reported, as in 6.80, and the command runs on every host that the rest of the list does not leave out; 6.81 stopped there, with exit code 1, before anything ran. A script that must not touch a host gives it in a form mssh reads, or looks at the exit code and the errors of `mssh -X "$LIST" HOSTS true` before the real command. The glue files for the shells did not change: no `mssh --completion install` is needed.
 
 - Changed: such a part, also in `DEFAULT_SKIP_HOSTS` or an alias, gets a line that names it, `Error: -X, --skip_hosts: hosts NOT skipped for 'node[2-]': 'node[2-]' is not a valid hostname or IP address!`, and counts as a failed host. Where DNS or your ssh config takes it for a host ( the `3` of `10.0.0.1,3` is `0.0.0.3`; `node*` under a `Host node*` ), it is a warning and not counted, as in 6.80. In the library nothing is raised for a skip list any more.
 - Changed: an IPv4 range, wildcard or network to skip can have any size ( `-X 10.x.x.x`, `-X 10.0.0.0/8` ). The `Skipping hosts:` line shows it as it was given.

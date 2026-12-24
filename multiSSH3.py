@@ -2214,8 +2214,8 @@ def __validate_expand_hostname(hostname):
 
 def _network(name):
 	'''
-	The IPv4 network that name is (10.0.0.0/24, 10.0.0.0/255.255.255.0), else None. An address with another number behind it, as the
-	length of its network (10.0.0.5/24, from "ip addr"), is that host alone.
+	The IPv4 network that name is (10.0.0.0/24, 10.0.0.0/255.255.255.0), else None. An address with another number behind it, like
+	10.0.0.5/24 from "ip addr", is that host alone.
 	'''
 	for text in (name, name.partition('/')[0]) if re.search(r'/[\d.]+$', name) else ():
 		try:
@@ -2226,7 +2226,7 @@ def _network(name):
 
 @cache_decorator
 def _warn_of_length(name, where=''):
-	'''Say (once: it is cached) that a host's address with the length of its network (10.0.0.5/24) is read as the host.'''
+	'''Say once that a host's address with the length of its network (10.0.0.5/24) is read as the host.'''
 	try:
 		given = ipaddress.IPv4Interface(name)
 	except ValueError:
@@ -2247,14 +2247,14 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	'''
 	why = why or (_TOO_MANY_HOSTS if _too_many_hosts(hostname) else '')
 	if not why and (getIP(hostname,local=False) or _ssh_config_target(hostname)):
-		# DNS knows it, or ssh reaches it through the ssh config, e.g. a host behind a ProxyJump
+		# (ssh config: a host behind a ProxyJump)
 		return [hostname]
 	global __mainReturnCode
 	global __failedHosts
 	# count once towards the exit code. The failed hosts are expanded again to be listed:
 	# an alias name there would list the alias's members, so a loop is counted on its own
 	counted = _counted_alias_loops if loop else __failedHosts
-	# validated again after the caches refresh: report once per run_command_on_hosts call. (One to skip: not where it failed as a host already)
+	# validated again after the caches refresh: report once per run_command_on_hosts call (one to skip: not if it failed as a host)
 	if hostname not in (counted if to_skip else _reported_invalid_hosts):
 		through = f"alias loop through {hostname!r} ({' -> '.join(loop)}): " if loop else ''
 		eprint(f"Error: {to_skip}{through}{hostname!r} {why or 'is not a valid hostname or IP address!'}")
@@ -2268,7 +2268,7 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	return []
 
 def _alias_words(name, source):
-	'''The host words an alias holds, split as the hosts argument is: source 'env' (an environment variable) or 'env_file'.'''
+	'''The host words an alias holds: source 'env' (an environment variable) or 'env_file'.'''
 	return _split_host_str((_consult_env(name) if source == 'env' else readEnvFromFile().get(name)) or '')
 
 def _host_names_in(words, user=None):
@@ -2301,15 +2301,15 @@ def _host_names_in(words, user=None):
 
 def _skip_names_in(words, user=None):
 	'''
-	_host_names_in for hosts to skip, whose user says nothing. An IPv4 range or network comes as it stands (source 'range'), to be compared with, not
-	written out, and an option typed into the list as what may be shown of it, -p for -pPASSWORD (source 'option').
+	_host_names_in for hosts to skip, whose user says nothing. An IPv4 range or network comes whole (source 'range'), to be compared with. An
+	option typed into the list gives first what may be shown of it, -p for -pPASSWORD (source 'option').
 	'''
 	for word in words:
 		host = word.rpartition('@')[2]
 		option = re.match('-+[^-]', word) or re.match('-+[^-]', host)
 		if option:
 			yield None, option.group(), 'option'
-		elif getIP(host, local=True) or not (_network(host) or _IPV4_RANGE_RE.match(host)):
+		if getIP(host, local=True) or not (_network(host) or _IPV4_RANGE_RE.match(host)):
 			yield from _host_names_in([host])
 		elif all(_ipv4_octets(host)):
 			# (one that counts down has none for its last)
@@ -2413,10 +2413,6 @@ def _too_many_hosts(name):
 	else:
 		total = _range_count(name)
 	return total > _HOSTS_PER_NAME_LIMIT or total * _range_count(user) > _HOSTS_PER_NAME_LIMIT
-
-def _is_ipv4_range(name):
-	'''Whether __expandIPv4Address writes name out: an IPv4 range of no more hosts than mssh takes.'''
-	return bool(_IPV4_RANGE_RE.match(name)) and not _too_many_hosts(name)
 
 @cache_decorator
 def __expandIPv4Address(hosts):
@@ -2627,7 +2623,7 @@ def __expand_hostnames(hosts) -> dict:
 		# first we check if the hostname is an range of IP addresses
 		# If so, we expand the IP address range
 		iplist = []
-		if _is_ipv4_range(host):
+		if _IPV4_RANGE_RE.match(host) and not _too_many_hosts(host):
 			hostSetToAdd = sorted(__expandIPv4Address(frozenset([host])),key=ipaddress.IPv4Address)
 			iplist = hostSetToAdd
 		else:
@@ -2669,7 +2665,7 @@ def expand_hostnames(hosts, hosts_only=False):
 	return __expand_hostnames(hosts)
 
 def _shown(part):
-	'''What may be shown and looked up of a part of a skip list: up to a "=", or the letter behind the first "-", as a password may follow.'''
+	'''A part of a skip list as it may be shown and looked up: to a "=", or the letter behind its first "-": a password may follow.'''
 	return re.match('-+.?|[^=]*=?', part).group()
 
 @cache_decorator
@@ -2681,14 +2677,15 @@ def _read_skip_hosts(parts):
 	'''
 	configured = parts == tuple(_host_tokens_in_order(__configs_from_file.get('DEFAULT_SKIP_HOSTS') or ())) and __config_file_of.get('DEFAULT_SKIP_HOSTS')
 	where = f'DEFAULT_SKIP_HOSTS in config file {configured!r}: ' if configured else '-X, --skip_hosts: '
-	def not_skipped(host): return f'{where}hosts NOT skipped for {_shown(host)!r}: '
+	def not_skipped(host):
+		return f'{where}hosts NOT skipped for {_shown(host)!r}: '
 	names, shown, ranges, lookups, hidden = set(), set(), {}, {}, False
 	unquoted = [part.strip('\'"') for part in parts]
 	if unquoted != list(parts):
 		# OPTS="-X 'web1,web2'"; mssh $OPTS: the shell leaves the quotes in
 		eprint(f'Warning: {where}the list came with quotes in it, and is read without them')
 	for part in filter(None, unquoted):
-		# (behind a user there may be nothing but an empty variable)
+		# ("@": a variable that is empty, behind a user)
 		host = part if part[0] == '-' else part.rpartition('@')[2] or '@'
 		names_one = False
 		for _, name, source, loop in _alias_members([host], names_in=_skip_names_in):
@@ -2715,13 +2712,18 @@ def _read_skip_hosts(parts):
 			elif not names_one:
 				lookups.setdefault(_shown(host), (host, None))
 	_prefetch_ips(lookups)
+	named = set()
 	for name, (host, loop) in lookups.items():
-		if _validate_host(name, loop, to_skip=not_skipped(host)):
+		# (a part is named once: node[1,3,5, ...] can be long)
+		part = not_skipped(name if host in named else host)
+		if _validate_host(name, loop, to_skip=part):
 			ip = getIP(name)
 			shown.update((name, ip))
-			# known, but not as a host's name: DNS takes 3 for 0.0.0.3, and Host node* in the ssh config takes node*, node[2-] and node1:22
-			if re.search(r'[^\w.+-]|\.\.', name) or (not ip or ip.startswith('0.')) and not name.strip('0123456789-.xX' if '.' in name else '0123456789-'):
-				eprint(f'Warning: {not_skipped(host)}{name!r} is read as the name of one host' + (f', {ip}' if ip else ''))
+			if not re.search(r'[^\w.+-]|\.\.', name) and (ip and not ip.startswith('0.') or name.strip('0123456789-.xX' if '.' in name else '0123456789-')):
+				continue
+			# known, but no host's name: DNS takes 3 for 0.0.0.3, Host node* in the ssh config takes node*, node[2-] and node1:22
+			eprint(f'Warning: {part}{name!r} is read as the name of one host' + (f', {ip}' if ip else ''))
+		named.add(host)
 	# hosts reachable only through the ssh config have no IP (None), which must not match other such hosts
 	return (names | shown) - {None}, list(ranges.values()), ' '.join(compact_hostnames_local(shown) + [name for name, unshown in ranges if not unshown])
 
@@ -7254,7 +7256,7 @@ def _host_tokens_in_order(hosts):
 		items = list(hosts)
 	tokens = []
 	for item in map(str, items):
-		# (in a list, an item with no "," is one name, as compact_hostnames takes it: vsock/3)
+		# (an item of a list with no "," is one name: vsock/3)
 		for token in _split_host_str(item) if isinstance(hosts, str) or ',' in item else item.split():
 			tokens.append('localhost' if token == 'local_shell' else token)
 	return tokens
@@ -7501,7 +7503,7 @@ def _why_names_no_hosts(token):
 		for before in name.split(']')[:-1]:
 			for part in before.partition('[')[2].split(','):
 				part = part.strip()
-				# read alone, exactly as __expand_hostname reads it, with a few names written at most: the reason may not cost more than the run
+				# read alone, as __expand_hostname does, a few names at most: the reason may not cost more than the run
 				if '-' in part and _range_names('[{}]'.format(part), 1) == set():
 					return 'the range [{}] counts down'.format(part)
 	source = _local_hostname_source(name)
@@ -7512,7 +7514,7 @@ def _why_names_no_hosts(token):
 	return None
 
 def _names_a_host(token):
-	'''Whether a host token names at least one host, without DNS (like expand_hostnames_local): it stops at the first.'''
+	'''Whether a host token names at least one host, without DNS: it stops at the first.'''
 	return any(True for _ in _alias_members([token], names_in=_skip_names_in))
 
 def _report_tokens_naming_no_hosts(tokens):
@@ -8403,8 +8405,8 @@ class _AddHosts(argparse._AppendAction):
 	'''
 	-X: one given again adds its hosts to the list (the last one alone would run on the first one's hosts), and the first takes the place of the
 	default. The value stays a hosts string. argparse's append by its class, which tells mssh_complete that the option may be given again; its
-	own way would make a list, and add to the default. The list is echoed and recorded: of an earlier one, what stands behind an option or a "="
-	(-X 'web1 -p PASSWORD' -X web2) goes, as all of it did up to 6.81, and the option comes last, as nothing behind one is looked up.
+	own way would make a list, and add to the default. It is echoed and recorded: of an earlier list, what stands behind an option or a "="
+	(-X 'web1 -p PASSWORD' -X web2) goes, as all of it did up to 6.81. The option comes last: nothing behind one is looked up.
 	'''
 	def __call__(self, parser, namespace, values, option_string=None):
 		given = getattr(namespace, self.dest)

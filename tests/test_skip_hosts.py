@@ -118,8 +118,8 @@ UNREAD = [
 	("$mixed", 1, [_unknown("web!2", "$mixed")]),
 	("loop", 1, ["Error: {}hosts NOT skipped for 'loop': alias loop through 'loop' (loop -> loop): 'loop' is not a valid hostname or IP address!".format(X)]),
 	("\x07rack*,rack*,rack*", 2, [_unknown("\x07rack*"), _unknown("rack*")]),
-	# a list a script has kept for years
-	("gone[1-2]", 2, [_unknown("gone1", "gone[1-2]"), _unknown("gone2", "gone[1-2]")]),
+	# a list a script has kept for years. (A part is named once)
+	("gone[1-2]", 2, [_unknown("gone1", "gone[1-2]"), _unknown("gone2")]),
 	# up to a "=": what follows may be a password
 	("pw=hunter2", 1, [_unknown("pw=")]),
 	("secret", 1, [_unknown("pw=", "secret")]),
@@ -291,6 +291,7 @@ def test_what_is_said(known, monkeypatch, tmp_path, capsys, skipped, code, ran, 
 	("web1 -phun[2-1]ter2 hunter2", ["web1"], ["-p"]),
 	# hosts behind an option: by the name typed, and by the address this machine knows by itself
 	("web1 -q web2 db1", ["db1", "web1", "web2"], ["-q"]),
+	("-u@web1 web2", ["web1", "web2"], ["-u"]),
 	("-q 10.1.0.2,www 10.1.0.3/32", ["web2", "web3"], ["-q"]),
 	("-q good", ["db1", "web1"], ["-q"]),
 	("-q 10.1.x.x", ["web1", "web2", "web3"], ["-q"]),
