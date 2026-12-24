@@ -661,6 +661,10 @@ def test_a_list_of_an_env_file_may_grow_over_thousands_of_lines(env_aliases):
 	env_aliases("web=web0\n" + "".join('web="$web,web{}"\n'.format(number) for number in range(1, 3000)))
 	assert multiSSH3.readEnvFromFile() == {"web": ",".join("web{}".format(number) for number in range(3000))}
 
+	# and one host on each: read in 0.1 s, where each blank looked for the quotes behind it in 54 s
+	env_aliases("web=\"\n" + "".join("web{}\n".format(number) for number in range(65000)) + "\"\n")
+	assert multiSSH3.readEnvFromFile()["web"].split() == ["web{}".format(number) for number in range(65000)]
+
 
 @pytest.mark.parametrize("text, web, db", [
 	# up to 6.86 the first line alone was read, without a word on the others

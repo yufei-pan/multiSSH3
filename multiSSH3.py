@@ -1328,6 +1328,11 @@ def readEnvFromFile():
 	# either: known here alone, it loses as many settings as it saves)
 	code_re = re.compile(r'''(?:[^"'#]+|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|(?<=[^\s;&|])#)*''')
 	variable_re = re.compile(r'(\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\}))')
+	def split_outside_quotes(line, separator):
+		'''line split at each separator with an even number of quotes behind it. (Looked for with a pattern, each took a look at the whole rest of the line)'''
+		pieces = line.split("'")
+		pieces[::-2] = [piece.replace(separator, '\n') for piece in pieces[::-2]]
+		return "'".join(pieces).split('\n')
 	def of_environment(variable):
 		'''The text of a variable ($name, ${name}) in the environment. One that is not set there stays as it is; one set to nothing is nothing, as in the shell.'''
 		text = None if _no_env else _consult_env(variable.strip('${}'))
@@ -1362,12 +1367,10 @@ def readEnvFromFile():
 				if '=' not in line:
 					continue
 				line = line.translate(translator)
-				commands = re.split(r";(?=(?:[^']*'[^']*')*[^']*$)", line)
-				for command in commands:
+				for command in split_outside_quotes(line, ';'):
 					if not command or command.startswith('#') or '=' not in command or command.startswith('alias '):
 						continue
-					fields = re.split(r" (?=(?:[^']*'[^']*')*[^']*$)", command)
-					for field in fields:
+					for field in split_outside_quotes(command, ' '):
 						try:
 							if field.startswith('export '):
 								field = field.replace('export ', '', 1).strip()
