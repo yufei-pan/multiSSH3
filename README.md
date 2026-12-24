@@ -370,7 +370,9 @@ mssh testrig[1-10] lsblk
 mssh ww[a-c],10.100.0.* 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /etc/fstab'
 ```
 
-A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range or wildcard name, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way. In `-X, --skip_hosts` a range mssh cannot expand stops mssh before anything runs, as going on would run on hosts meant to be skipped.
+`node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. An IPv4 network, `10.0.0.0/24`, is its hosts, `10.0.0.1` to `10.0.0.254`. A host's address with the length of its network, `10.0.0.5/24`, is the host: mssh warns, and says how to write the network.
+
+A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range, wildcard or network, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way ( `-X, --skip_hosts` takes an IPv4 one of any size, see below ).
 
 A host you give that names no host at all, such as a range counting down ( `node[10-1]`, `10.0.0.20-10` ) or an empty alias, is an error like a name that does not resolve: mssh says why, counts it as a failed host and lists it in `failed_hosts`. When none of the hosts you gave names a host, mssh stops with `Exiting: no hosts to run on` without running anything. Empty groups inside an alias ( like `eu=''` in the example above ) are fine. If `-X, --skip_hosts` excludes every host, mssh warns.
 
@@ -859,8 +861,9 @@ mssh -f ./data/ allServers /tmp/data/
 - Note: mssh stores the expire times on the wall clock, and the time the file was written. After a clock set back since then, each host keeps the time it had left at the write.
 
 ### `-X, -sh, --skip_hosts SKIP_HOSTS` | _`DEFAULT_SKIP_HOSTS`_
-- A comma separated list of hosts to skip. 
-- This field will be expanded in the same way as the host list. A range mssh cannot expand ( `node[2-]`, `node[1,3]`, `node*`, `10.0.0.1-255`, or more than 1,048,576 hosts ) or an impossible address ( `10.0.0.256` ) stops mssh before anything runs; any other name that does not resolve is reported and the run goes on. Give the option once, and write hosts as `node[1-3],node7,10.0.0.1-9`: some other ways skip fewer hosts than you meant ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
+- A list of hosts to leave out, written as hosts are: names, ranges, networks, aliases. Given again, it adds to the list; on the command line it takes the place of `DEFAULT_SKIP_HOSTS` ( `-X ''` alone skips none ).
+- A host is left out by its name and by its address, whatever the user in front of it. An IPv4 range, wildcard or network can have any size here, and a network is every address in it, the first and the last too.
+- The run goes on where a part of the list cannot be read ( `node[2-]`, `10.0.0.256` ) or does not resolve: mssh says `hosts NOT skipped for` it, and the command runs on the hosts it was to skip. It counts as a failed host, but not where DNS or your ssh config takes it for some host ( the `3` of `10.0.0.1,3` is `0.0.0.3` ): a script looks for those words too ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
 - Useful when you want to skip some hosts temporarily without modifying the host list.
 
 ### `--generate_config_file` | False
@@ -952,13 +955,13 @@ mssh -f ./data/ allServers /tmp/data/
 
 mssh exits with the number of failed hosts, so `0` means no host failed. A failed host is one that:
 - ran and returned non-zero ( counted once, however many commands or `-r, --repeat` runs it failed ),
-- or is a host name that does not resolve, or a host you gave that names no host ( like `node[10-1]` ).
+- or is a host name that does not resolve, a host you gave that names no host ( like `node[10-1]` ), or a part of `-X, --skip_hosts` that mssh reports as an error.
 
 A host skipped because it was unreachable in a recent run ( see `-x, --skip_unreachable` ) was not run and does not count: its own output says so, the summary names it in a `Skipped ...` line ( not shown with `--error_only` or `--script` ), and mssh exits 0 if nothing else failed. To have such a host fail, pass `-a, --no_skip_unreachable`: mssh tries it, and a failure counts as any other.
 
-The count stops at 255, as an exit status only has 8 bits. `-Z, --return_zero` makes it 0. When no host is left to run on ( every host you gave is one of the last kind ), mssh stops with `Exiting: no hosts to run on` and the same count. If `-X, --skip_hosts` excludes every host, nothing runs, mssh warns and exits 0.
+The count stops at 255, as an exit status only has 8 bits. `-Z, --return_zero` makes it 0. When no host is left to run on ( every host you gave does not resolve or names no host ), mssh stops with `Exiting: no hosts to run on` and the same count. If `-X, --skip_hosts` excludes every host, nothing runs, mssh warns and exits 0 if nothing else failed.
 
-Before anything runs, mssh can also stop with: 2 for a bad option, 66 when the `-f, --file` sources are not found, 255 when `-11, --oneonone` gets a different number of commands and hosts, and 1 for a range that mssh cannot expand or an impossible address in `-X, --skip_hosts`, and for Ctrl-C ( 130 at the `-p` password prompt ).
+Before anything runs, mssh can also stop with: 2 for a bad option, 66 when the `-f, --file` sources are not found, 255 when `-11, --oneonone` gets a different number of commands and hosts, and 1 for Ctrl-C ( 130 at the `-p` password prompt ).
 
 The return code shown for each host is the command's own, or: 255 when ssh could not connect ( or the host was skipped as unreachable ), 124 when `-t, --timeout` stopped it, 130 when Ctrl-C stopped it ( the first Ctrl-C also keeps hosts still waiting for a connection slot from starting: they say `Not started: Ctrl C` ), and -1 for an error in mssh itself.
 
@@ -1089,7 +1092,7 @@ options:
   -uhe, --unavailable_host_expiry UNAVAILABLE_HOST_EXPIRY
                         Time in seconds to expire the unavailable hosts (default: 600)
   -X, -sh, --skip_hosts SKIP_HOSTS
-                        Skip the hosts in the list. (default: None)
+                        Skip the hosts in the list. Given again, it adds to the list. (default: None)
   --generate_config_file
                         Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout
   --config_file [CONFIG_FILE]
@@ -1239,7 +1242,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		greppable (bool): Output in greppable table format. Default: DEFAULT_GREPPABLE_MODE.
 		will_update_unreachable_hosts (bool): Update global unreachable hosts file. Default: _DEFAULT_UPDATE_UNREACHABLE_HOSTS.
 		no_start (bool): If True, return Host objects without running commands. Default: _DEFAULT_NO_START.
-		skip_hosts (str or None): Hosts to skip. A range mssh cannot expand raises MultiSSHError, and nothing runs. Default: DEFAULT_SKIP_HOSTS.
+		skip_hosts (str or iterable or None): Hosts to skip, under any user, by name and by address. A part mssh cannot read is reported, and the run goes on. Default: DEFAULT_SKIP_HOSTS.
 		window_width (int): Minimum width per curses window. Default: DEFAULT_WINDOW_WIDTH.
 		window_height (int): Minimum height per curses window. Default: DEFAULT_WINDOW_HEIGHT.
 		single_window (bool): Use a single curses window for all hosts. Default: DEFAULT_SINGLE_WINDOW.
@@ -1410,9 +1413,23 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.82 from 6.81
+
+A skip list no longer stops mssh. A part of `-X, --skip_hosts` that mssh cannot read is reported, as in 6.80, and the command runs on every host that the rest of the list does not leave out; 6.81 stopped at some of these ( `node[2-]`, `10.0.0.256` ), with exit code 1, before anything ran. A script that must not touch a host gives it in a form mssh reads, or runs `mssh -X "$LIST" HOSTS true` first, and the real command only when that exits with 0 and prints no `hosts NOT skipped`. The glue files for the shells did not change: no `mssh --completion install` is needed.
+
+- Changed: such a part, also in `DEFAULT_SKIP_HOSTS` or an alias, gets a line that names it, `Error: -X, --skip_hosts: hosts NOT skipped for 'node[2-]': 'node[2-]' is not a valid hostname or IP address!`, and counts as a failed host. Where DNS or your ssh config takes it for a host ( the `3` of `10.0.0.1,3` is `0.0.0.3`; `node*` under a `Host node*` with a ProxyJump ), the line is a warning and the exit code does not tell, as in 6.80. In the library nothing is raised for a skip list any more.
+- Changed: an IPv4 range, wildcard or network to skip can have any size ( `-X 10.x.x.x`, `-X 10.0.0.0/8` ). The `Skipping hosts:` line shows it as it was given.
+- Changed: a second `-X` adds to the first. 6.81 took the last one alone, without a word: `mssh web[1-3] -X web1 -X web2 reboot` rebooted web1. A script that gives a second one to replace the first skips the hosts of both now.
+- Changed: the user in front of a host to skip, or of a host to run on, no longer matters where mssh finds no address for the host ( one behind a ProxyJump ): `-X admin@db1` also skips `db1` and `root@db1`, and `-X db1` also `admin@db1`. The `Skipping hosts:` line shows the names without their users.
+- Changed: `10.0.0.5/24`, a host's address with the length of its network, is the host `10.0.0.5`, among the hosts and in `-X`, and mssh warns and says how to write the network. 6.81 also tried to run on a host `24`. A two-digit length or a `255.x.x.x` mask that no network has ( `10.0.0.0/42` ) gets a warning too: it is the address in front of it alone.
+- Changed: quotes that reach mssh with the list, as in `OPTS="-X 'web1,web2'"; mssh $OPTS ...`, are taken out with a warning; 6.81 ran the command on web1 and web2. A range that counts down ( `node[10-1]` ) skips nobody, as before, and gets a warning.
+- Changed: what stands behind an option typed into the list ( `-X 'web1 -p PASSWORD'` ) is no longer looked up in DNS or named in mssh's messages ( the echoed `>` line and mssh's history hold the list as typed, as before ), and skips a host only by that very name, or by an address that this machine knows without DNS. With a second `-X`, it is dropped from the first list, as is what stands behind a `=` there; the rest of that list, a password that stands in it by itself too, is now looked up, shown and recorded as with one `-X`, where 6.81 dropped it all.
+- New: `node[1,3]` and `node[1-3,7]`, as Slurm writes hosts, are one name each, and a network such as `10.0.0.0/24` ( or `10.0.0.0/255.255.255.0` ) is its hosts, wherever mssh takes hosts, in an alias too; in `-X` it is every address in it. 6.81 split them at the `,` and the `/`.
+- Fixed: an IPv6 address in `-X` skips its host however either of them is written ( `FD00::1`, `fd00::1` ). `#IP#` gives an IPv6 address in the short form too.
+
 ## Upgrading to 6.81 from 6.80
 
-Two changes can stop a script that ran before: a skip list that mssh cannot read ends mssh before anything runs, and one name stands for at most 1,048,576 hosts (the first two points below). In bash with ble.sh, run `mssh --completion install` again and open a new shell; until then TAB ends a directory with a space at `-Gf=`, `-qf=`, `-qk=` and behind the paths of a push (`--file=`, `--key=`), where 6.80 gave `/`. The glue file for zsh and fish did not change, nor does plain bash need a new one.
+Two changes can stop a script that ran before: a skip list that mssh cannot read ends mssh before anything runs ( 6.82 takes this back ), and one name stands for at most 1,048,576 hosts (the first two points below). In bash with ble.sh, run `mssh --completion install` again and open a new shell; until then TAB ends a directory with a space at `-Gf=`, `-qf=`, `-qk=` and behind the paths of a push (`--file=`, `--key=`), where 6.80 gave `/`. The glue file for zsh and fish did not change, nor does plain bash need a new one.
 
 - Changed: a range in `-X, --skip_hosts` (also from `DEFAULT_SKIP_HOSTS` in a config file, or inside an alias) that mssh cannot expand, such as `node[2-]`, `node[1,3]` (mssh splits hosts at the `,`), `node*`, `10.0.0.1-255` or one for more than 1,048,576 hosts, or an impossible address such as `10.0.0.256`, stops mssh before anything runs, with exit code 1 (0 with `-Z`; `MultiSSHError` in the library). Before, the command ran on the hosts you meant to skip (only a range for more than 1,048,576 hosts was skipped, given the memory), mostly with an error, but with none where your ssh config takes such a name (`Host node*`). Any other name that does not resolve is still reported and the run goes on. `-X` knows no comments: in a list read from a file, any word that reads as such a range or address stops the run, a comment's too (`*`, `[old`, `10.x`, `...`).
 - Changed: one range or wildcard name now stands for at most 1,048,576 hosts (`172.16-31.x.x` fits). 6.80 wrote out any size, given the memory; `x.x.x.x` or `node[1-999999999]` took all of the machine's. A larger one is reported as an invalid host, counts as one failed host, and the other hosts run. In the library `expand_hostnames` and `compact_hostnames` leave it out and `host_validity` says `invalid`. The completion index no longer writes it out, which a variable of an env file (`~/.bashrc` is one) holding such a value was enough to trip. Many large names in one list still add up ([limitations](docs/limitations.md#many-large-host-names-in-one-list-can-still-take-the-memory-of-the-machine)).

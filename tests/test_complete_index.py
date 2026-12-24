@@ -447,6 +447,20 @@ def test_history_ranges_add_their_members(home):
 	assert {'gpu{:02d}'.format(number) for number in range(1, 17)} <= names
 
 
+def test_lists_and_networks_typed_before_come_as_mssh_reads_them(home):
+	# 10.7.0.0/24 and 10.7.1.0/24 are no hosts to write as one range: mssh reads 10.7.[0-1].0/24 as three hosts, 24 among them
+	with open(str(home / '.mssh_history'), 'a') as f:
+		for number, hosts in enumerate(['n[1,3]', '10.7.0.0/24', '10.7.0.0/25', '10.7.1.0/24'] + ['10.8.{}.7'.format(2 * net) for net in range(mc.GROUP_THRESHOLD + 1)]):
+			f.write('{}\t/x/multiSSH3.py\t-su\t{}\t"uptime"\n'.format(1789990400 + number, hosts))
+	names = set(mc.HostTable(build()[0]).names)
+	assert {'n1', 'n3'} <= names and not [name for name in names if name in ('n[1', '3]', '24', '10.7.0.0') or '/' in name]
+	for line in ('mssh 10.', 'mssh h1,10.', 'mssh h1 -X 10.'):
+		word = line.split(' ')[-1]
+		response = mc.answer(mc.Request('bash', line, '', word), directory=mc.cache_dir(), now=NOW)
+		lead = word[:-3]
+		assert sorted(candidate.text for candidate in response.candidates if '/' in candidate.text) == [lead + net for net in ('10.7.0.0/24', '10.7.0.0/25', '10.7.1.0/24')]
+
+
 def test_a_variable_that_stands_for_too_many_hosts_is_not_written_out(home, monkeypatch):
 	# version=x.x.x.x in ~/.bashrc took all memory, with nothing typed. The limit is set so that a multiSSH3 without one stops here
 	monkeypatch.setattr(multiSSH3, '_HOSTS_PER_NAME_LIMIT', 8)

@@ -742,7 +742,7 @@ def test_unreachable_recently_is_for_the_user_of_the_mssh_config(tmp_path, monke
 
 
 def test_skip_hosts_are_labeled_for_the_user_of_the_line(tmp_path):
-	# mssh gives the -X hosts the same user
+	# the label says how the run would find the host, as root@node05 (-X leaves it out whatever the user)
 	table = _host_table(tmp_path, ['node04', 'node05'], unavailable=['root@node05', 'node04'])
 	assert unreachable_labels('mssh -u root node[04-05] -X node0', table) == {'node04': '', 'node05': 'unreachable recently'}
 

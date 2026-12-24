@@ -156,6 +156,7 @@ ROUND_TRIPS = [
 	(['-i', '0', '-r', '2'], {'DEFAULT_INTERVAL': 5}, '127.0.0.1', ['true']),
 	(['-m', '0'], {}, '127.0.0.1', ['true']),
 	(['-X', ''], {'DEFAULT_SKIP_HOSTS': '127.0.0.9'}, '127.0.0.1', ['true']),
+	(['-X', '127.0.0.7', '-X=127.0.0.8,127.0.0.6'], {'DEFAULT_SKIP_HOSTS': '127.0.0.1'}, '127.0.0.1', ['true']),
 	(['-pre', ''], {'DEFAULT_INTERFACE_IP_PREFIX': '10.0.'}, '127.0.0.1', ['true']),
 	(['-u', '', '-ea', ''], {'DEFAULT_USERNAME': 'root', 'DEFAULT_EXTRA_ARGS': '-o Port=2222'}, '127.0.0.1', ['true']),
 	(['-p', 'secret'], {}, '127.0.0.1', ['true']),
@@ -167,6 +168,7 @@ ROUND_TRIPS = [
 	(['-u', 'root', '-ea=-o Port=2222', '-ci', '-j', '-g', '-eo', '-uhe', '42', '-r', '2', '-a'], {}, '127.0.0.1', ['true']),
 	(['-C', '-efs', 'T/hosts.env', '-X', '127.0.0.7', '-pre', '10.0.', '-q'], {'DEFAULT_ENV_FILES': []}, 'replay_group', ['true']),
 	(['-ef', 'T/hosts.env'], {}, 'replay_group,127.0.0.1', ['true']),
+	([], {}, '127.0.0.[1, 3],127.1.0.0/30', ['true']),
 	# a command word starting with "-" follows a "--", else it is read as an mssh option (-x, -a)
 	(['-q'], {}, '127.0.0.1', ['--', '-x']),
 	(['-a'], {}, '127.0.0.1', ['--', '-x', 'ls -l']),

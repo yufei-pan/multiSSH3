@@ -53,6 +53,13 @@ def test_ipv4_is_preferred_when_a_name_has_both(hosts_file, content):
 	assert local('node5') == ['10.0.0.5']
 
 
+def test_an_ipv6_address_has_one_text_however_it_is_written(hosts_file):
+	# the hosts to skip are compared by address: -X fd00::1 ran on a host the file has as FD00::0001
+	hosts_file('FD00::0001 node5\n')
+	assert local('node5', 'fd00:0::1', 'FD00::1') == ['fd00::1'] * 3
+	assert multiSSH3.run_command_on_hosts('node5,FD00::1', ['true'], skip_hosts='fd00::1', no_start=True) == []
+
+
 def test_debian_s_stock_hosts_file_keeps_localhost_on_ipv4(hosts_file):
 	hosts_file('127.0.0.1\tlocalhost\n127.0.1.1\tworkstation\n\n'
 		'# The following lines are desirable for IPv6 capable hosts\n'
