@@ -7698,6 +7698,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		hosts = frozenset(hosts)
 	elif isinstance(hosts, dict):
 		hosts = frozenset(hosts.keys())
+	# the skip hosts first: until they are read, another thread's call with no_env can take a variable's name in them for a host's
+	skipNames, skipRanges, skipHostStr = _read_skip_hosts(tuple(_host_tokens_in_order(skip_hosts or ())))
 	# no hosts: none to look up (formHostStr's EMPTY_HOSTS is a name for the echoed command only)
 	hostStr = formHostStr(hosts) if hostTokens else ''
 	if username and hostStr:
@@ -7710,7 +7712,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	targetHostDic = expand_hostnames(hostStr.split(',')) if hostStr else {}
 	if __DEBUG_MODE:
 		eprint(f"Target hosts: {targetHostDic!r}")
-	skipNames, skipRanges, skipHostStr = _read_skip_hosts(tuple(_host_tokens_in_order(skip_hosts or ())))
 	if _emo:
 		_abort(1, 'Ctrl C caught, not starting the command', called=called)
 	if skipHostStr:

@@ -1048,7 +1048,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     not skip `db1.example.com`.
   - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address.
   - In a program that calls mssh from several threads, a skip list kept in an environment variable, while another thread's call has
-    `no_env=True`: mssh now and then takes the variable's name for a host that does not resolve (about 1 in 12 calls aimed at it, as in 6.81).
+    `no_env=True`: mssh now and then takes the variable's name for a host that does not resolve (2 to 9 of 100 calls aimed at it, 6.81 as often).
 
   The other way round, hosts that share an address (ports behind one gateway) are left out together.
 - The way out: read the errors, the warnings and the `Skipping hosts:` line, which shows what mssh compares the hosts with. Give a
