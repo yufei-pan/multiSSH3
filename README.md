@@ -319,7 +319,7 @@ When hostname need to be resolved, mssh will check in the following order:
 
 An alias's value is split into hosts as the hosts argument is (`,`, spaces, `;`, ...). An alias with an empty value (`eu=''`) stands for no hosts.
 
-A member can name its user: with `dbs="postgres@db1,db2"`, mssh logs in to db1 as postgres, and `-u` changes only db2's user. A user typed with the alias replaces it: `mssh root@dbs` logs in to both as root, as a user on the command line wins over ssh config's `User`. In an env file, `all="root@$dbs"` is text, as in bash: root for the first host of `dbs` alone, in place of the user written there ( `root@db1,db2` ).
+A member can name its user: with `dbs="postgres@db1,db2"`, mssh logs in to db1 as postgres, and `-u` changes only db2's user. A user typed with the alias replaces it: `mssh root@dbs` logs in to both as root, as a user on the command line wins over ssh config's `User`. With a `$` it is text, on the line and in an env file: `root@$dbs` is `root@postgres@db1,db2`, root on db1 alone ( a user ends at its first `@`, see `-u` ).
 
 Inside its own expansion, directly or through other aliases, an alias's name is not expanded again but taken as a host name, as bash does with aliases: `web="web,web-b"` runs on the host `web` and on `web-b`. When no host has that name, mssh reports the loop and runs on the rest: `Error: alias loop through 'web' (web -> app -> web): 'web' is not a valid hostname or IP address!`
 
@@ -596,7 +596,7 @@ mssh -q -- web1 grep -r TODO /srv
 
 ### `-u, --username USERNAME` | _`DEFAULT_USERNAME`_
 - You can specify the username for all hosts using this option and / or specifying username@hostname per host in the host list.
-- The user is all that stands in front of the last `@`, as ssh reads it: `-u alice@corp.example`, or `alice@corp.example@web1`, logs in as `alice@corp.example`.
+- A user name can hold a domain: `-u alice@corp.example`, or `alice@corp.example@web1`, logs in as `alice@corp.example`. In front of a host only a domain with a dot counts, and none behind `root`; else the user ends at its first `@`. So `root@admin@web1`, which your shell makes of `root@$web` with `web=admin@web1`, is root on web1. Give a user such as `alice@corp` with `-u`, and the hosts without it.
 
 ### `-p, --password PASSWORD` | _`DEFAULT_PASSWORD`_
 - You can specify the password for all hosts using this option. Although it is recommended to use SSH keys / store password in config file for authentication.
@@ -1417,11 +1417,15 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.86 from 6.85
 
-A user name with an `@` in it is used whole: the user is all that stands in front of the last `@`, as ssh reads it. Up to 6.85 it ended at its first `@`. So `-u alice@corp.example` ( `DEFAULT_USERNAME`, a library's `username` ) and `alice@corp.example@web1`, on the line or in an alias, log in as `alice@corp.example`, where they logged in as `alice`, and a password ( `-p`, `MSSH_PASSWORD`, `DEFAULT_PASSWORD` ) goes to that account. If your scripts rely on `alice`, write `alice`. Look also for a user in front of a variable that holds one: with `web=admin@web1` your shell makes `root@admin@web1` of `root@$web`, on the line or in an exported alias. That is the user `root@admin` now, whom web1 will most likely refuse, and was root up to 6.85. In an env file that mssh reads, `root@$web` stays root on web1. The completion's glue files did not change: nothing to install again.
+A user name can hold a domain, as on machines joined to a directory: `-u alice@corp.example` ( `DEFAULT_USERNAME`, a library's `username` ) and `alice@corp.example@web1`, on the line or in an alias, log in as `alice@corp.example`. Up to 6.85 they logged in as `alice`. A password ( `-p`, `MSSH_PASSWORD`, `DEFAULT_PASSWORD` ) goes to that account, and the output, `-j` and `-g` name it. If your scripts rely on `alice`, write `alice`.
+
+In front of a host only a domain with a dot counts ( `-u` takes `alice@corp` too ), and none behind `root`: `root@admin@web1`, which your shell makes of `root@$web` with `web=admin@web1`, is root on web1 as before, whatever user `web` names. Behind another user, a name with a dot counts as a domain: `admin@john.doe@web1` was admin up to 6.85, and is the user `admin@john.doe` now, whom web1 will most likely refuse. With `web` exported or in an env file, write `admin@web`, without the `$`: admin on every host of `web`. The completion's glue files did not change: nothing to install again.
 
 - Fixed: a network behind such a user, `alice@corp.example@10.0.0.0/24`, is one network, among the hosts to skip too. Up to 6.85 it was cut at its `/`.
-- Fixed: the variables in an env file are filled in as bash does. Up to 6.85 `all="$rack2,$rack"`, with `rack=web1` and `rack2=db7`, was `web12,web1`, as the `$rack` in `$rack2` was filled in too: the command went to another machine, or to none. Some of more than 16 variables in one value could stay unfilled, and three that name each other took all the memory. Variables that your shell exports were right.
-- Changed: a `-fs` with no path at all, as `mssh -ci -fs $FROM -- web1` has where `$FROM` is empty, stops mssh with exit code 66 before anything runs. Up to 6.85 this line copied the key and no file, with exit code 0.
+- Fixed: a variable in an env file is read by its whole name and filled in once. Up to 6.85 `all="$rack2,$rack"`, with `rack=web1` and `rack2=db7`, was `web12,web1`, as the `$rack` in `$rack2` was filled in too: the command went to another machine, or to none. Some of more than 16 variables in one value could stay unfilled, and a few that name each other took all the memory. Variables that your shell exports were right.
+- Fixed: a comment behind a setting in an env file is no setting. Up to 6.85 `db=db7 # was db=db3` made `db` the host db3: the command, and a password, went there.
+- Fixed: with `--ipmi`, a definition's `hostname_keyword` is looked for in the host's name alone. Up to 6.85 `-u gpuadmin` made a definition for `gpu` apply to every host.
+- Changed: a `-fs` with no path at all, as `mssh -ci -fs $FROM -- web1` has where `$FROM` is empty, stops mssh with exit code 66 before anything runs. Up to 6.85 this line copied the key and no file, with exit code 0. ( Where a config file turns `DEFAULT_FILE_SYNC` on, it still does. )
 - Changed: an empty path for `-efs` or `--host_file` ( a script's variable with nothing in it ) still counts as not given, and a warning now says so, as for `-ef`. `--store_config_file` no longer writes it into the config file.
 - Changed: under `EXECUTED COMMAND`, the path of a copy is quoted where it holds a control character: an escape sequence in the name of a directory no longer reaches the terminal there.
 

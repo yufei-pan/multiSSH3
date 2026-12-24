@@ -311,10 +311,11 @@ def test_a_note_says_why_ssh_did_not_ask_for_the_password(fake_host, monkeypatch
 		"bob@node2": _denied("bob", "node2", "publickey,keyboard-interactive"),
 		"bob@node3": ["ok"],
 		"bob@corp.example@node4": _denied("bob@corp.example", "node4"),
+		"bob@corp@node5": _denied("bob@corp", "node5"),
 	})
 	notes = [line for line in err.splitlines() if line.startswith("Note:")]
 	assert len(notes) == 1  # one line for the run, not one per host
-	assert "ssh could not ask for the password (or key passphrase) of bob@corp.example@node4,bob@node[1-2]" in notes[0]
+	assert "ssh could not ask for the password (or key passphrase) of bob@corp.example@node4,bob@corp@node5,bob@node[1-2]" in notes[0]
 	assert "-p" in notes[0] and "-nw -m 1" in notes[0]
 
 
@@ -330,7 +331,7 @@ def test_the_note_reads_openssh_7_4_s_denial_which_names_no_host(fake_host, monk
 	notes = [line for line in err.splitlines() if line.startswith("Note:")]
 
 	assert len(notes) == 1
-	assert " of {}:".format(",".join(multiSSH3.compact_hostnames(["node10", "node7"]))) in notes[0], notes
+	assert " of node7,node10:" in notes[0], notes
 
 
 @pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")

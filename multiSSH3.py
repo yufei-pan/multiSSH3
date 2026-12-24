@@ -1321,6 +1321,8 @@ def readEnvFromFile():
 	if not envfs:
 		return {}
 	translator = str.maketrans('&|"', ';;\'')
+	# a line up to its comment: to an unquoted # that starts a word, as the shell reads it
+	code_re = re.compile(r'''(?:[^"'#]+|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|(?<=[^\s;&|])#)*''')
 	variable_re = re.compile(r'(\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\}))')
 	environemnt = {}
 	for envf in envfs:
@@ -1341,8 +1343,8 @@ def readEnvFromFile():
 			with f:
 				lines = f.readlines()
 			for line in lines:
-				line = line.strip()
-				if not line or line.startswith('#') or '=' not in line:
+				line = code_re.match(line.strip()).group().strip()
+				if '=' not in line:
 					continue
 				line = line.translate(translator)
 				commands = re.split(r";(?=(?:[^']*'[^']*')*[^']*$)", line)
@@ -1375,10 +1377,6 @@ def readEnvFromFile():
 			# one set to nothing is replaced by nothing, as the shell does; one that is not set stays
 			if value is not None:
 				parts[at] = value if name in inside else fill_in(value, inside + (name,))
-				# behind a user, its first host comes without its own: all='root@$web' with web='admin@web1' is root on web1, not root@admin
-				first = _HOST_WORD_RE.match(parts[at])
-				if first and re.search(r'[^\s,;|/&@]@+\Z', ''.join(parts[:at])):
-					parts[at] = parts[at][first.group().rfind('@') + 1:]
 		return ''.join(parts)
 	return {name: fill_in(text, (name,)) for name, text in environemnt.items()}
 
@@ -2276,12 +2274,15 @@ def _alias_words(name, source):
 
 def _user_and_host(word):
 	'''
-	(user, or an empty text, and host) of a host word: the user is all in front of the last @, as ssh reads it (alice@corp.example@web1). One with a
-	":", which no user's name holds, has a password typed behind it (root:p@ss@web1): cut at its first @, so that no more of it is shown.
+	(user, or an empty text, and host) of a host word. The host stands behind the last @. The user ends at the first, but for a domain behind it, which
+	holds a dot (alice@corp.example@web1). Anything else there is a second user, and dropped: root@$web, with admin@web1 in web, is root@admin@web1 to
+	the shell and in an env file, and means root on web1. Root is no directory's user, so with john.doe@web1 in web too. Behind a ":" stands a password
+	(root:p@ss.word@web1): no more of it is shown.
 	'''
 	user, _, host = word.rpartition('@')
-	user = user.strip(string.whitespace + '@')
-	return user.partition('@')[0] if ':' in user else user, host.strip()
+	user, _, rest = user.strip(' @').partition('@')
+	domain = rest.partition('@')[0]
+	return f'{user}@{domain}' if '.' in domain and user != 'root' and ':' not in user + domain else user.strip(), host.strip()
 
 def _host_names_in(words, user=None):
 	'''
@@ -2660,8 +2661,9 @@ def expand_hostnames(hosts, hosts_only=False, username=None):
 	'''
 	if isinstance(hosts, str):
 		hosts = [hosts]
-	# (the username is read as one typed in front of a host is)
-	return __expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), _user_and_host(f'{username or ""}@')[0])
+	# (whole, with a dot in its domain or without: no second user is ever part of it. But behind a ":" stands a password)
+	username = str(username or '').strip(string.whitespace + '@')
+	return __expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), username.partition('@')[0] if ':' in username else username)
 
 def _shown(part):
 	'''A part of a skip list as it may be shown and looked up: an option to its first letter, else all to a "=": a password may follow.'''
@@ -3883,7 +3885,7 @@ def _ipmi_definitions_for_host(hostname):
 	- a login is tried once, however many definitions hold it
 
 	Args:
-		hostname (str): The host's name as given (hostname_keyword is looked for in it)
+		hostname (str): The host's name as given, without a user (hostname_keyword is looked for in it)
 
 	Returns:
 		list: The definitions (dicts), first to try first
@@ -4053,7 +4055,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 			username, host.address = host.name.rsplit('@',1)
 		if host.ipmi:
 			if ipmi_definitions_list is ...:
-				ipmi_definitions_list = _ipmi_definitions_for_host(host.name)
+				ipmi_definitions_list = _ipmi_definitions_for_host(host.address)
 			if not ipmi_definitions_list:
 				_report(host, 'Error: Exhausted all matching ipmi definitions!')
 				host.returncode = 1
@@ -6445,7 +6447,7 @@ def _note_unasked_passwords(hosts, password):
 		# a key's passphrase it could not ask for leaves the same line: the key is skipped, password is next
 		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only when one command '
 			'runs at a time without the curses display. Use -p, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
-			','.join(compact_hostnames(names))))
+			','.join(compact_hostnames_local(names))))
 
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''
