@@ -1410,6 +1410,18 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.81 from 6.80
+
+In bash with ble.sh, run `mssh --completion install` again and open a new shell; until then TAB ends a directory with a space at `-Gf=`, `-qf=` and behind a push's paths, where 6.80 gave `/`. The glue file for zsh and fish did not change, nor does plain bash need a new one.
+
+- Changed: a range in `-X, --skip_hosts` (also from `DEFAULT_SKIP_HOSTS` in a config file, or inside an alias) that mssh cannot expand, such as `node[2-]`, `node[1,3]` (mssh splits hosts at the `,`), `node*`, `10.0.0.1-255` or one for more than 1,048,576 hosts, or a mistyped address such as `10.0.0.256`, stops mssh before anything runs, with exit code 1 (0 with `-Z`; `MultiSSHError` in the library). Before, the command ran on the hosts you meant to skip, mostly with an error, but with none where your ssh config takes such a name (`Host node*`). Any other name that does not resolve is still reported and the run goes on. A list read from a file stops the run too when a line of it is a lone `*`, `?` or `...`.
+- Changed: one range or wildcard name now stands for at most 1,048,576 hosts (`172.16-31.x.x` fits). 6.80 wrote out any size, given the memory; `x.x.x.x` or `node[1-999999999]` took all of the machine's. A larger one is reported as an invalid host, counts as one failed host, and the other hosts run. In the library `expand_hostnames` and `compact_hostnames` leave it out and `host_validity` says `invalid`. The completion index no longer writes it out, which a variable of an env file (`~/.bashrc` is one) holding such a value was enough to trip. Many large names in one list still add up ([limitations](docs/limitations.md#many-large-host-names-in-one-list-can-still-take-the-memory-of-the-machine)).
+- Fixed: in zsh and fish, TAB no longer writes another directory of this machine over a copy's path on the remote host given with `=` in the ways 6.80 left out: `mssh -Gf=PATH`, and `--file=PATH` or `-f=PATH` behind the command words of a `-G`; nor where the `-G` is written together with a password (`-Gp`). This machine's own files given so (`mssh -f a.conf h /dst --file=s/zz`, `--key=s/zz`) are written out from a short path again, and fish completes file names there.
+- Fixed: in bash with ble.sh, TAB at mssh's own file words ends a directory with `/`, not a space, behind a `~` and an `=` too (`mssh -f ~/Doc`, `mssh --file=Doc`), so the next TAB goes on into it. To rsync, a `/` at the end means what the directory holds; take it off to copy the directory itself. A path on the remote host that you used before and give with `=` stays as you used it. `mssh -f ~/"Doc` keeps its `~` outside the quote; it gave `"~/Documents"`, which names nothing.
+- Fixed: in bash with ble.sh, names in `~user/`, and behind `../` in a folder reached through a link, come beside the paths you used before.
+- Fixed: TAB, the check before Enter and the index build no longer hang on `node[1-999999999][5-1]`, a huge range that names no host.
+- Known, as in 6.80: `-X 10.0.0.0/24` skips nobody and says nothing, and `-X 10.0.0.1,3` skips only `.1`, as mssh splits hosts at the `/` and the `,` and takes a bare number for an address: write `10.0.0.1-254` and `10.0.0.1,10.0.0.3`. `-X 'node[10-1]'` skips nobody either. Planned for 6.82.
+
 ## Upgrading to 6.80 from 6.79
 
 mssh itself runs as in 6.79; what changed is the autocomplete (mssh_complete 0.45). In bash, zsh and fish, run `mssh --completion install` again and open a new shell: most of the fixes below are in the new glue file, and until then an old one keeps back fewer password lines (in ble.sh, one from 6.69 or earlier none).
