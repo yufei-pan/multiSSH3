@@ -1795,7 +1795,8 @@ def expand_ranges(text, limit=100000):
 	count = _range_size(text)
 	if count is None or count > limit:
 		return [text]
-	return list(_range_names(text))
+	# none: n[1-999999999][5-1] would be walked name by name to find that out
+	return list(_range_names(text)) if count else []
 
 def range_union(texts, limit, budget):
 	'''
@@ -2239,6 +2240,9 @@ def _import_mssh():
 #%% ------------ Building the index ----------------
 MAX_RECORDS = 50000
 RANGE_MEMBERS_LIMIT = 4096   # a range typed before adds its members as hosts up to this many
+# as multiSSH3._HOSTS_PER_NAME_LIMIT, a test compares them: mssh rejects a name that stands for more. A copy, as importing multiSSH3
+# in each query to ask takes 36 ms where the engine takes 11
+HOSTS_PER_NAME_LIMIT = 1 << 20
 
 def serialize_knowledge(memory):
 	'''
@@ -4194,6 +4198,10 @@ class Engine(object):
 		for user, name, (start, end) in _host_parts(token):
 			if not name:
 				continue
+			size = _ipv4_members(name, 0)[1] if _ipv4_range(name) else _range_size(name)
+			if size is not None and size > HOSTS_PER_NAME_LIMIT:
+				found.append(Diagnostic(start, end, 'range', '{}: more than {:,} hosts, mssh rejects it'.format(name, HOSTS_PER_NAME_LIMIT)))
+				continue
 			members = self._host_members(name)
 			if members is None:
 				if verdict(name) == 'invalid':
@@ -4242,7 +4250,8 @@ class Engine(object):
 		if '[' not in name or _has_open_range(name):
 			return None
 		total = _range_size(name)
-		if total is None:
+		if not total:
+			# none is as none counted: a range counting down (n[1-999999999][5-1]) is walked for no member
 			return ()
 		members = list(itertools.islice(_iter_range(name), RANGE_MEMBERS_LIMIT + 1))
 		if len(members) > RANGE_MEMBERS_LIMIT:

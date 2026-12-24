@@ -1826,3 +1826,13 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: 6.81.
 - Noted: 2026-12-23, found by 6.80's review; a deferral, not asked.
 
+
+### Many large host names in one list can still take the memory of the machine
+- Kind: known limitation
+- What the operator sees: one range or wildcard name stands for at most 1,048,576 hosts, but a list of many names that each fit
+  (`10.0-15.x.x,11.0-15.x.x,12.0-15.x.x`), a variable of an env file that lists as many, or a user name of thousands of characters in front of
+  a range adds up: three such names ran out of 2 GB. Before 6.81 one name was enough.
+- The way out: a program that passes host names from outside to mssh bounds their number itself, or runs under a memory limit.
+- Why: it takes a bound for the whole call, and a rule for which names to drop. Nobody types such a list by accident.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
