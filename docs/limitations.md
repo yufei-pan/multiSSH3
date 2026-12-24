@@ -1046,7 +1046,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     In a variable or alias that `-X` names, it says nothing.
   - `10.0.1.*` (also `10.0.1.x`, `10.0.1.?`) names `10.0.1.1` to `10.0.1.254`, as among the hosts. In a run on a larger network (`10.0.0.0/22`)
     `10.0.1.0` and `10.0.1.255` are hosts too: `10.0.1.0/24` skips all of them.
-  - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a length or a `255.` mask that no network has
+  - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a two-digit length or a `255.x.x.x` mask that no network has
     (`10.0.0.0/42`): mssh warns, and does not count it.
   - An IPv6 network (`fd00::/64`) is not read as one: of its addresses only `fd00::` is skipped, and the warning names the `64` alone.
   - What stands behind an option typed into the list (`-X 'web1 -q db3'`) may be a password, so mssh does not ask DNS for it, and leaves it out of its
