@@ -274,6 +274,31 @@ def test_oneonone_unreachable_host_keeps_its_command_slot(monkeypatch, tmp_path)
 		("mock-a", "ca", True, 255), ("mock-b", "cb", False, None)]
 
 
+@pytest.mark.parametrize("gather_mode", [False, True], ids=["sync", "fetch"])
+@pytest.mark.parametrize("files", [0, 5, 12], ids=["words", "both", "files"])
+def test_oneonone_pairs_the_paths_of_a_sync_in_the_order_given(monkeypatch, tmp_path, files, gather_mode):
+	# they went through a set: in another order in each run, a host got another host's file. (Twelve, as a set gives them in this order once in
+	# 479,001,600 runs)
+	monkeypatch.chdir(tmp_path)
+	paths = ["n{}.conf".format(number) for number in range(12, 0, -1)]
+	for path in paths:
+		(tmp_path / path).write_text(path)
+	hosts = _oneonone(monkeypatch, tmp_path, "mock-[1-12]", paths[files:], file=paths[:files], file_sync=True, gather_mode=gather_mode)
+
+	assert [(h.name, h.files) for h in hosts] == [("mock-{}".format(number), [str(tmp_path / path)]) for number, path in enumerate(paths, 1)]
+
+
+def test_oneonone_takes_the_files_of_a_pattern_in_ascending_order_in_its_place(monkeypatch, tmp_path):
+	# as the hosts of a range. (A directory lists its names in any order: here the wrong one)
+	for name in ("a", "n1", "n2", "n10", "z"):
+		(tmp_path / name).write_text(name)
+	expand = multiSSH3.glob.glob
+	monkeypatch.setattr(multiSSH3.glob, "glob", lambda *args, **kwargs: sorted(expand(*args, **kwargs), reverse=True))
+	hosts = _oneonone(monkeypatch, tmp_path, "mock-[1-5]", [str(tmp_path / name) for name in ("z", "n*", "a")], file_sync=True)
+
+	assert [os.path.basename(h.files[0]) for h in hosts] == ["z", "n1", "n2", "n10", "a"]
+
+
 def test_copy_id_does_not_repeat_username_and_quotes_arguments(monkeypatch, tmp_path):
 	_mock_run(monkeypatch)
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
@@ -451,6 +476,7 @@ def releases(monkeypatch, tmp_path):
 	("current/..", "data/releases"),
 	("current/../7/", "data/releases/7"),
 	("current/../[x]", "data/releases/x"),  # expanded by mssh
+	("T/top/current/../x", "data/releases/x"),  # another link in front of it is written out too
 	# no link in front of the .. : the path as typed, its links too, which the host may have pointing elsewhere
 	("T/top/current/conf/../x", "top/current/x"),
 	("T/top/current/x", "top/current/x"),
@@ -535,8 +561,9 @@ def test_sync_warns_of_a_link_to_a_directory(monkeypatch, tmp_path, capsys, link
 	assert "Warning: " + str(links / "current") + " " in err
 
 
-@pytest.mark.parametrize("kwargs, warned", [(dict(), True), (dict(commands=None, file_sync=True), True), (dict(gather_mode=True), False), (dict(quiet=True), False)],
-	ids=["copy", "sync", "gather", "quiet"])
+# (error_only: --script sets it)
+@pytest.mark.parametrize("kwargs, warned", [(dict(), True), (dict(commands=None, file_sync=True), True), (dict(error_only=True), True), (dict(gather_mode=True), False), (dict(quiet=True), False),
+	(dict(no_output=True), False)], ids=["copy", "sync", "script", "gather", "quiet", "no_output"])
 def test_a_source_that_is_not_there_is_named_where_the_others_are_copied(monkeypatch, tmp_path, capsys, links, kwargs, warned):
 	missing = [str(links / "typo"), str(links / "*.none")]
 	err = _copy_warnings(monkeypatch, tmp_path, capsys, [str(links / "dir")] + missing, **kwargs)

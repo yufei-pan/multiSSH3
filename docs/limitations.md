@@ -1017,8 +1017,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `/data/releases/x` the path names there. In 6.81 and before too. A push is right since 6.83.
 - The way out: give the path without the `..`, or a destination of its own (`mssh -G -f /data/current/../x web1 /data/releases/`): the host then
   reads the path.
-- Why: the path is on the host, whose links this machine does not know. Read with this machine's links it fetched another file, or none, where the host
-  has a directory in the link's place.
+- Why: the path is on the host, whose links this machine does not know. Read with this machine's links it would fetch another file, or none, where the
+  host has a directory in the link's place.
 - Revisit when: 6.84.
 - Noted: 2026-12-23, found by 6.83's first review; a deferral, not asked.
 

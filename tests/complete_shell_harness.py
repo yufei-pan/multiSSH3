@@ -327,6 +327,7 @@ class Session(object):
 		self.print_key = print_key
 		# line_after waits for the shell to go idle after the keys (wait_idle) instead of a fixed time
 		self.settle = settle
+		self.bash = os.path.basename(argv[0]) == 'bash'
 		self.pid, self.fd = pty.fork()
 		if self.pid == 0:
 			# a real terminal has a size (ble.sh sizes its panels from it)
@@ -486,8 +487,9 @@ class Session(object):
 		'''wait_idle, failing the test with the shell's state when it gave up: the next key would come too early.'''
 		if not self.wait_idle(timeout, window) and self._busy() is not None:
 			pytest.fail('the shell did not settle within {:g} s after {}: {}'.format(timeout, after, self.state()))
-		# an idle shell whose terminal belongs to another process group ends at the next key, with status 0: its read of it fails (EIO)
-		group = self.foreground()
+		# an idle bash whose terminal belongs to another process group ends at the next key, with status 0: its read of it fails (EIO). zsh
+		# takes the terminal back at that read (before 5.8 the process of an `exec {fd}< <(...)`, as a plugin runs one, can hold it)
+		group = self.foreground() if self.bash else None
 		if group not in (None, 0, self.pid):
 			pytest.fail('after {} the terminal belongs to process group {}, not to the shell, {}: {}'.format(after, group, self.pid, self.state()))
 

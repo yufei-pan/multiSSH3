@@ -502,9 +502,9 @@ def read_hosts_file(path):
 				address = fields[0]
 				ipv4 = ':' not in address
 				try:
-					socket.inet_pton(socket.AF_INET if ipv4 else socket.AF_INET6, address)
-					# (as _getIP writes it: FD00::0001 as fd00::1)
-					address = address if ipv4 else str(ipaddress.ip_address(address))
+					packed = socket.inet_pton(socket.AF_INET if ipv4 else socket.AF_INET6, address)
+					# (as _getIP writes it: FD00::0001 as fd00::1, and 010.0.0.1, which a Mac reads and ipaddress does not, as 10.0.0.1)
+					address = socket.inet_ntop(socket.AF_INET, packed) if ipv4 else str(ipaddress.ip_address(address))
 				except (OSError, ValueError):
 					continue
 				for name in fields[1:]:
@@ -7750,9 +7750,14 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			_abort(max(1, __mainReturnCode), 'no hosts to run on', called=called)
 	if skipNames or skipRanges:
 		def in_range(ip):
-			# (DNS may give fe80::1%eth0, which no Python before 3.9 reads)
-			address, octets = ipaddress.ip_address(ip.partition('%')[0]), ip.split('.')
-			return any(all(map(operator.contains, skipped, octets)) if isinstance(skipped, list) else address in skipped for skipped in skipRanges)
+			octets = ip.split('.')
+			try:
+				# (DNS may give fe80::1%eth0, which no Python before 3.9 reads)
+				address = ipaddress.ip_address(ip.partition('%')[0])
+			except ValueError:
+				# (a name, which an _etc_hosts of your own may hold, is in no network)
+				address = None
+			return any(all(map(operator.contains, skipped, octets)) if isinstance(skipped, list) else address and address in skipped for skipped in skipRanges)
 		# left out here, once: by name whatever the user, and by address (every one in a network: its first and last can be hosts of a larger one)
 		targetHostDic = {host: ip for host, ip in targetHostDic.items() if not (host.rpartition('@')[2] in skipNames or ip in skipNames
 			or ip and skipRanges and in_range(ip))}
@@ -7833,37 +7838,39 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		# if files are specified but not target dir, we default to file sync mode
 		file_sync = True
 	if file_sync:
-		# set the files to the union of files and commands
-		file = set(file+commands) if file else set(commands)
+		# the union of files and commands. Each path once, in the order given (a dict keeps it): one on one mode pairs them with the hosts
+		file = dict.fromkeys(file+commands if file else commands)
 	if file:
 		# try to resolve files first (like * etc)
 		if not gather_mode:
-			pathSet, missing = set(), []
+			paths, missing = {}, []
 			for pattern in file:
 				# a path that exists is meant as written: the shell expanded the user's globs already,
 				# and glob would read report[1].txt as report1.txt
 				if os.path.lexists(pattern):
-					pathSet.add(pattern)
+					paths[pattern] = None
 					continue
 				try:
 					found = glob.glob(pattern,include_hidden=True,recursive=True)
 				except Exception:
 					found = glob.glob(pattern,recursive=True)
-				pathSet.update(found)
+				# (glob gives them as they lie in the directory)
+				paths.update(dict.fromkeys(sorted(found, key=_natural_sort_key)))
 				if not found:
 					missing.append(pattern)
-			if not pathSet:
+			if not paths:
 				_abort(66, f'No source files at {sorted(file)!r} are found after resolving globs!', called=called)
-			if missing and not __global_suppress_printout:
+			if missing and not (quiet or no_output):
+				# (a script reads it too, as it does a host that does not resolve)
 				eprint(f'Warning: no source files at {sorted(missing)!r}: only the others are copied')
 		else:
-			pathSet = set(file)
+			paths = dict.fromkeys(file)
 		if file_sync:
 			# use abosolute path for file sync (a fetched path is on the hosts: this machine's links say nothing of it)
-			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in pathSet]
+			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in paths]
 			file = []
 		else:
-			file = list(pathSet)
+			file = list(paths)
 		if not gather_mode and not __global_suppress_printout and 'rsync' in _binPaths and not (scp and 'scp' in _binPaths):
 			# -s copies each path on its own, -f all files together
 			for sources in ([[path] for path in commands] if file_sync else [file]):

@@ -255,6 +255,8 @@ def test_the_library_raises_nothing(known, capsys, skipped, code, said):
 	("fd00::/64", "fd00::,FD00::ffff:0:0:1,six,fd00:0:0:1::1,web1,db1", ["db1", "fd00:0:0:1::1", "web1"]),
 	("root@FD00:0::4/127,web1", "fd00::[3-6],web1", ["fd00::3", "fd00::6"]),
 	("fd00::5/128", "fd00::[4-5],six", ["fd00::4"]),
+	# (with the length of its network: that host, with a warning)
+	("fd00::5/64", "fd00::[4-5],six", ["fd00::4"]),
 	("fe80::/10", "link,six", ["six"]),
 	("::/0", "::1,six,link,10.0.0.1,db1", ["10.0.0.1", "db1"]),
 	("0.0.0.0/0,10.x.x.x", "::a00:1,10.0.0.1,web1", ["::a00:1"]),
@@ -272,7 +274,7 @@ def test_who_is_left_out(known, capsys, skipped, hosts, ran):
 	assert _library(hosts, skipped, username="root") == sorted(name if "@" in name else "root@" + name for name in ran)
 	# nothing is said of a list that mssh can read
 	said = [line for line in capsys.readouterr().err.splitlines() if line.startswith(("Error", "Warning"))]
-	assert bool(said) == (skipped in ("3", "node*", "''", "loop,web2")), said
+	assert bool(said) == (skipped in ("3", "node*", "''", "loop,web2", "fd00::5/64")), said
 
 
 def test_the_parts_of_a_list_in_the_library(known, capsys, monkeypatch):

@@ -370,7 +370,7 @@ mssh testrig[1-10] lsblk
 mssh ww[a-c],10.100.0.* 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /etc/fstab'
 ```
 
-`node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. A network is its hosts: `10.0.0.0/24` is `10.0.0.1` to `10.0.0.254`, and an IPv6 one ( `fd00::/120` ) is read the same way. A host's address with the length of its network, `10.0.0.5/24`, is the host: mssh warns, and says how to write the network.
+`node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. A network is its hosts: `10.0.0.0/24` is `10.0.0.1` to `10.0.0.254`, and `fd00::/120` is `fd00::1` to `fd00::ff`. A host's address with the length of its network, `10.0.0.5/24`, is the host: mssh warns, and says how to write the network.
 
 A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range, wildcard or network, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way ( `-X, --skip_hosts` takes a network or an IPv4 range of any size, see below ).
 
@@ -636,12 +636,13 @@ mssh -ea="-o ProxyCommand='ssh -W %h:%p bastion'" allServers uptime
 - Run commands in one-on-one mode, where each command corresponds to each host, front to back.
 - Hosts are taken in the order they are given. A range or an environment variable expands in ascending order in its place, e.g. `b,a[1-2]` pairs the commands with `b`, `a1`, `a2`.
 - Hosts skipped with `-X, --skip_hosts` are left out before pairing, so give one command per remaining host. An unreachable host keeps its command, which is skipped.
+- With a sync ( `-fs`, or `-f` with no destination ) each host gets the path in its place: those of `-f` come first, then those of `-fs`, then the words behind the hosts, each in the order given. Quote a glob ( `'web*.conf'` ): mssh puts its files in ascending order in its place, as the hosts of a range, where the shell puts `web10.conf` before `web2.conf`.
 - If command list length is not equal to expanded host list length, an error will be raised.
 
 ### `-f, --file FILE` | None
 - The file to be copied to the hosts. Use -f multiple times to copy multiple files.
 - When file is specified, the command(s) will be treated as the destination path(s) on the remote hosts.
-- A path that exists is copied as written, glob characters in its name included (`report[1].txt`); any other is expanded as a glob, so a quoted glob (`-f '*.log'`) is expanded by mssh.
+- A path that exists is copied as written, glob characters in its name included (`report[1].txt`); any other is expanded as a glob, so a quoted glob (`-f '*.log'`) is expanded by mssh. Where some of the files are not there, the others are copied, with a warning ( not with `-Q` ) that names the missing ones, and the exit code is theirs.
 - Files are copied with rsync when it is installed on this machine, else with scp as with `-W, --scp`.
 - rsync writes each file under a temporary name and renames it into place once it is complete, so a running program can be replaced and nobody reads a half-written file.
 - A copy that is stopped (`-t`, Ctrl-C, a lost connection) leaves the old file in place and keeps the part already copied in a `.rsync-partial` directory beside it; the next copy of that file continues from there and removes the directory.
@@ -656,7 +657,7 @@ mssh -ea="-o ProxyCommand='ssh -W %h:%p bastion'" allServers uptime
 ### `-s, -fs, --file_sync [FILE_SYNC]` | _`DEFAULT_FILE_SYNC`_
 - Operate in file sync mode, sync path in `<COMMANDS>` from this machine to `<HOSTS>`.
 - Treat `--file <FILE>` and `<COMMANDS>` both as source and source
-- Destination path will be inferred from source path ( Absolute Path ). A `..` behind a link is read by this machine's links, whatever the hosts' are: with `/data/current` a link to `/data/releases/7`, `/data/current/../x` goes to `/data/releases/x`. With `-G` a `..` takes off the name in front of it, link or not: `/data/x`.
+- Destination path will be inferred from source path ( Absolute Path ). A `..` behind a link is read by this machine's links, whatever the hosts' are: with `/data/current` a link to `/data/releases/7`, `/data/current/../x` goes to `/data/releases/x` ( every link in front of that `..` is written out, so the hosts need the real directories ). With `-G` a `..` takes off the name in front of it, link or not: `/data/x`.
 - Each path is copied on its own, so a path that is a symbolic link to a file is copied as that file (see `-f`): a link such as `/etc/localtime` becomes a plain copy of the file it points to.
 - `-fs` can also be followed by a path, a syntaxic sugar for specifying the path after the option.
 - Example:
@@ -1417,13 +1418,14 @@ __DEBUG_MODE = False
 
 The completion's glue files did not change: nothing to install again.
 
-- Fixed: a sync (`-fs`, or `-f` with no destination) of a path with a `..` behind a link copies the file the path names. With `/data/current` a link to `/data/releases/7`, `mssh -fs /data/current/../x web1` copies `/data/releases/x`, to that place on `web1`; 6.82 sent `/data/x`, another file, or failed. Other links in front of such a `..` are written out too: the hosts need the real directories. Any other path goes where it went before, and a fetch (`-G`) reads every path as before ([limitations](docs/limitations.md#a-fetch-of-a-synced-path-with-a--behind-a-link-can-bring-the-file-beside-the-link)). The history line of a run with such a path in `--host_file` or `--config_file` names the right file too.
-- New: an IPv6 network is read as one: `-X fd00::/64` leaves out every host whose address lies in it, whatever its size. 6.82 left out `fd00::` alone, with a warning that named the `64`. Among the hosts to run on it stands for its hosts, up to the limit of 1,048,576; `fd00::5/64`, a host's address with the length of its network, is the host, with a warning.
-- Fixed: a mask with a slip in it ( `-X 10.0.0.0/225.255.255.0`, `/255.255.255` ) gets the warning `hosts NOT skipped`, as `10.0.0.0/42` does; 6.82 took it for a second host, without a word. `10.0.0.0/0.0.0.255`, the mask as access lists write it, is the network `10.0.0.0/24`.
+- Fixed: `-11` with a sync gives each host the path in its place: `mssh -11 -f web1.conf -f web2.conf web1,web2` copies `web1.conf` to `web1`. 6.82 and before paired the paths with the hosts in an order that changed from run to run, with exit code 0: if you used it, look at what the hosts got.
+- Fixed: a sync (`-fs`, or `-f` with no destination) of a path with a `..` behind a link copies the file the path names. With `/data/current` a link to `/data/releases/7`, `mssh -fs /data/current/../x web1` copies `/data/releases/x`, to that place on `web1`; 6.82 sent `/data/x`, another file, or failed. Other links in front of such a `..` are written out too: the hosts need the real directories. Any other path goes where it went before, and a fetch (`-G`) reads every path as before ([limitations](docs/limitations.md#a-fetch-of-a-synced-path-with-a--behind-a-link-can-bring-the-file-beside-the-link)).
+- New: an IPv6 network is read as one: `-X fd00::/64` leaves out every host whose address lies in it, whatever its size ( a host that has an IPv4 address too is compared by that one, and is not left out ). 6.82 left out `fd00::` alone, with a warning that named the `64`. Among the hosts to run on it stands for its hosts, up to the limit of 1,048,576; `fd00::5/64`, a host's address with the length of its network, is the host, with a warning.
+- Fixed: a mask that no network has ( `-X 10.0.0.0/225.255.255.0`, `/255.255.255` ) gets the warning `hosts NOT skipped`, as `10.0.0.0/42` does, where it starts as no host's address does ( 0, 224 to 255 ). 6.82 took it for a second host, without a word, as mssh still takes one that starts otherwise ( `/25.255.255.0` ). `10.0.0.0/0.0.0.255`, the mask as access lists write it, is the network `10.0.0.0/24`.
 - Fixed: a library call with `skip_hosts` as a list and `no_history=False` records it as mssh reads it, `-sh=web1,web2`; 6.82 wrote `-sh="['web1', 'web2']"`, and a run of such a line did not skip an address or a range in the list. Lines recorded before stay as they are.
 - Fixed: `mssh -fs -- web1 a b` syncs `a` and `b`, as `mssh -fs a web1 b` does; 6.82 took the two words for one command and looked for a path `a b` (exit code 66).
-- New: where some of the paths to copy or sync are not there and the others are, a warning names the missing ones. The others are copied and the exit code is theirs, as before.
-- Changed: a variable of an env file that stands for more than 65,536 hosts (`10.0.x.x` has 65,024) is left out of what TAB knows: its name comes at TAB once you have used it, its hosts do not. With a million hosts each build of TAB's index took three minutes in the background, and TAB a second.
+- New: where some of the paths to send are not there and the others are, a warning names the missing ones, with `--script` too ( not with `-Q` ). The others are copied and the exit code is theirs, as before.
+- Changed: a variable of an env file that stands for more than 65,536 hosts (`10.0.x.x` has 65,024) is left out of what TAB knows: its name comes at TAB once you have used it, its hosts do not.
 - Fixed: with the plain-bash line editor on, TAB lists file names behind the `=` of short options written together (`-qf=PATH`, `-qk=PATH`) and of a file option behind a copy's paths (`mssh -f a h /dst --key=PATH`) too, as bash's own TAB does.
 - Fixed: TAB reads `10.0.0.0/24` and `node[1,3]` as one host each, also half typed, as mssh does since 6.82: it took what follows the `/` or the `,` for the start of another host, and made `mssh 10.0.0.0/` into `mssh 10.0.0.0/10.0.0.0/24`.
 
