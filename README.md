@@ -319,7 +319,7 @@ When hostname need to be resolved, mssh will check in the following order:
 
 An alias's value is split into hosts as the hosts argument is (`,`, spaces, `;`, ...). An alias with an empty value (`eu=''`) stands for no hosts.
 
-A member can name its user: with `dbs="postgres@db1,db2"`, mssh logs in to db1 as postgres, and `-u` changes only db2's user. A user typed with the alias replaces it: `mssh root@dbs` logs in to both as root, as a user on the command line wins over ssh config's `User`.
+A member can name its user: with `dbs="postgres@db1,db2"`, mssh logs in to db1 as postgres, and `-u` changes only db2's user. A user typed with the alias replaces it: `mssh root@dbs` logs in to both as root, as a user on the command line wins over ssh config's `User`. In an env file, `all="root@$dbs"` is text, as in bash: root for the first host of `dbs` alone, in place of the user written there ( `root@db1,db2` ).
 
 Inside its own expansion, directly or through other aliases, an alias's name is not expanded again but taken as a host name, as bash does with aliases: `web="web,web-b"` runs on the host `web` and on `web-b`. When no host has that name, mssh reports the loop and runs on the rest: `Error: alias loop through 'web' (web -> app -> web): 'web' is not a valid hostname or IP address!`
 
@@ -596,7 +596,7 @@ mssh -q -- web1 grep -r TODO /srv
 
 ### `-u, --username USERNAME` | _`DEFAULT_USERNAME`_
 - You can specify the username for all hosts using this option and / or specifying username@hostname per host in the host list.
-- A user name ends at its first `@`: `-u alice@corp` logs in as `alice`, and so does `alice@corp@web1` ( [limitations](docs/limitations.md#a-user-name-with-an--in-it-logs-in-as-what-stands-before-it) ).
+- The user is all that stands in front of the last `@`, as ssh reads it: `-u alice@corp.example`, or `alice@corp.example@web1`, logs in as `alice@corp.example`.
 
 ### `-p, --password PASSWORD` | _`DEFAULT_PASSWORD`_
 - You can specify the password for all hosts using this option. Although it is recommended to use SSH keys / store password in config file for authentication.
@@ -1417,6 +1417,9 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.86 from 6.85
 
+A user name with an `@` in it is used whole: the user is all that stands in front of the last `@`, as ssh reads it. Up to 6.85 it ended at its first `@`. So `-u alice@corp.example` ( `DEFAULT_USERNAME`, a library's `username` ) and `alice@corp.example@web1`, on the line or in an alias, log in as `alice@corp.example`, where they logged in as `alice`, and a password ( `-p`, `MSSH_PASSWORD`, `DEFAULT_PASSWORD` ) goes to that account. If your scripts rely on `alice`, write `alice`. Look also for a user in front of a variable that holds one: with `web=admin@web1` your shell makes `root@admin@web1` of `root@$web`, on the line or in an exported alias. That is the user `root@admin` now, whom web1 will most likely refuse, and was root up to 6.85. In an env file that mssh reads, `root@$web` stays root on web1. The completion's glue files did not change: nothing to install again.
+
+- Fixed: a network behind such a user, `alice@corp.example@10.0.0.0/24`, is one network, among the hosts to skip too. Up to 6.85 it was cut at its `/`.
 - Fixed: the variables in an env file are filled in as bash does. Up to 6.85 `all="$rack2,$rack"`, with `rack=web1` and `rack2=db7`, was `web12,web1`, as the `$rack` in `$rack2` was filled in too: the command went to another machine, or to none. Some of more than 16 variables in one value could stay unfilled, and three that name each other took all the memory. Variables that your shell exports were right.
 
 ## Upgrading to 6.85 from 6.84

@@ -565,6 +565,33 @@ def test_variables_of_an_env_file_that_name_each_other_are_filled_in_once(env_al
 	assert multiSSH3.readEnvFromFile()["MSSH_TEST_PATH"] == "/bin:/x"
 
 
+@pytest.mark.parametrize("value, hosts", [
+	# filled in, the text is root@admin@web1, whose user is root@admin to ssh
+	("root@$web", ["root@web1", "web2"]),
+	("root@${web}", ["root@web1", "web2"]),
+	("web2,root@$web", ["web2", "root@web1"]),
+	("root@$nested", ["root@web1", "web2"]),
+	("alice@corp.example@$web", ["alice@corp.example@web1", "web2"]),
+	("$user@$web", ["alice@corp.example@web1", "web2"]),
+	("root@$empty@$web", ["root@web1", "web2"]),
+	("u[1, 2]@$web", ["u1@web1", "u2@web1", "web2"]),
+	# no user in front of it: it keeps its own
+	("$web", ["admin@web1", "web2"]),
+	("$empty@$web", ["admin@web1", "web2"]),
+	("$user@web2,$web", ["alice@corp.example@web2", "admin@web1", "web2"]),
+	("root@web2,$web", ["root@web2", "admin@web1", "web2"]),
+	("root@ $web", ["admin@web1", "web2"]),
+	("root@$plain", ["root@web2", "web1"]),
+	("root@$empty$web", ["root@web1", "web2"]),
+])
+def test_the_user_in_front_of_a_variable_of_an_env_file_takes_the_place_of_the_one_in_it(env_aliases, capsys, value, hosts):
+	known = env_aliases("web='admin@web1,web2'\nplain='web2,web1'\nnested='$web'\nuser='alice@corp.example'\nempty=''\nall='{}'\n".format(value),
+		dns=["web1", "web2"])
+
+	assert multiSSH3.expand_hostnames(["all"]) == {host: known[host.rpartition("@")[2]] for host in hosts}
+	assert capsys.readouterr().err == ""
+
+
 @pytest.mark.parametrize("name", ["node[1-]", "node[-3]", "rack[a-]", "rack[x-]", "rack[-x]", "node[ 1 - ]", "node[1-3,5-]", "node[1-2]-[a-]"])
 def test_a_range_with_an_end_missing_is_an_invalid_host_name(hermetic_resolution, monkeypatch, capsys, name):
 	# every name without brackets exists: none of the range's would-be members may be used

@@ -1031,17 +1031,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1196, 2026-12-24 (not the user's words; to undo: "ask the host for the path before a fetch").
 
-### A user name with an @ in it logs in as what stands before it
-- Kind: deferred
-- What the operator sees: `mssh -u alice@corp.example web1 id` logs in to web1 as `alice`, and so does `alice@corp.example@web1`, on the line and in an alias, as in
-  6.84. With `-p`, the password goes to `alice`. ssh itself takes all that stands in front of the last `@` for the user.
-- The way out: name no user to mssh ( no `-u`, no `DEFAULT_USERNAME`, no `user@` in front of the host, on the line or in the alias ), and give ssh the name:
-  `User alice@corp.example` for these hosts in your ssh config, or `-ea '-o User=alice@corp.example'`.
-- Why: mssh cuts what stands in front of a host at its first `@`, and an env file's `all='root@$web'`, where `web` holds `admin@web1`, counts on it (root on web1). A
-  mend has to tell the two apart, and changes who logs in, so it is a change of its own.
-- Revisit when: 6.86.
-- Noted: 2026-12-24, found by the build and the reviews of 6.85; a deferral, not asked.
-
 ### With `-ci`, a sync with no path copies the key and nothing else, and exits with 0
 - Kind: deferred
 - What the operator sees: `mssh -ci -fs -- web1` runs `ssh-copy-id`, copies no file and exits with 0, as in 6.84. Without `-ci` such a line stops with 66.

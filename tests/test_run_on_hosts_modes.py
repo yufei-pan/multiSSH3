@@ -269,9 +269,9 @@ def _echoed_hosts(hosts, commands, **kwargs):
 	("admin@.1,.2", "GROUP,.3", "root", "root@.2 admin@.1 root@.3"),
 	("admin@.1,admin@.2", "GROUP,.3", "root", "admin@.1 admin@.2 root@.3"),
 	("admin@.2,.1", ["GROUP", ".3"], "root", "root@.1 admin@.2 root@.3"),
-	# where -u holds an @, every host of an alias did. The user is what stands in front of it
-	("root@.1,.2", "GROUP,.3", "alice@corp", "alice@.2 root@.1 alice@.3"),
-	# and behind one that it starts with (taken for no user, your own login would get the password)
+	# where -u holds an @, every host of an alias did
+	("root@.1,.2", "GROUP,.3", "alice@corp", "alice@corp@.2 root@.1 alice@corp@.3"),
+	# an @ that it starts with is none of it (taken for no user, your own login would get the password)
 	("", ".1,.2", "@corp", "corp@.1 corp@.2"),
 	# a host typed with an empty user ("$U@web1" with nothing in it) went to the end too
 	("", "@.2,.1", "root", "root@.2 root@.1"),
@@ -285,11 +285,16 @@ def _echoed_hosts(hosts, commands, **kwargs):
 	("u2@.1,.2", "GROUP,.3", "u[1-2]", "u1@.2 u2@.1 u2@.2 u1@.3 u2@.3"),
 	# a user typed with the alias takes the place of its hosts' own
 	("root@.1,.2", ".3,admin@GROUP", "zoe", "zoe@.3 admin@.1 admin@.2"),
-	# a user ends at its first @, in an alias too (an env file's root@$web, where web holds admin@web1, comes as root@admin@web1), and in front of
-	# an alias or a range
-	("alice@corp@.1,.2", "GROUP,.3", None, ".2 alice@.1 .3"),
-	("root@.1,.2", "alice@corp@GROUP,.3", None, "alice@.1 alice@.2 .3"),
-	("", "alice@corp@.1-2,.3", "root", "alice@.1 alice@.2 root@.3"),
+	# the user is all in front of the last @, as ssh reads it, in an alias too, and in front of an alias, a range or a network. (Up to 6.85 it ended
+	# at its first @)
+	("alice@corp@.1,.2", "GROUP,.3", None, ".2 alice@corp@.1 .3"),
+	("root@.1,.2", "alice@corp@GROUP,.3", None, "alice@corp@.1 alice@corp@.2 .3"),
+	("", "alice@corp@.1-2,.3", "root", "alice@corp@.1 alice@corp@.2 root@.3"),
+	("", "alice@corp@.0/30,.3", "bob@corp", "alice@corp@.1 alice@corp@.2 bob@corp@.3"),
+	("", ".1", "u[1-2]@corp", "u1@corp@.1 u2@corp@.1"),
+	# but where it holds a ":", what follows is a password, of which no more is shown than before
+	("", "root:p@ss@.1,.2", "admin:p@ss", "root:p@.1 admin:p@.2"),
+	("root:p@ss@.1", "GROUP", None, "root:p@.1"),
 	# a range of users: the hosts of a word for each of them
 	("", ".3,.[1-2]", "u[1-2]", "u1@.3 u2@.3 u1@.1 u1@.2 u2@.1 u2@.2"),
 	("", ".[1-2]", "u[1,3]", "u1@.1 u1@.2 u3@.1 u3@.2"),

@@ -310,10 +310,11 @@ def test_a_note_says_why_ssh_did_not_ask_for_the_password(fake_host, monkeypatch
 		"bob@node1": _denied("bob", "node1"),
 		"bob@node2": _denied("bob", "node2", "publickey,keyboard-interactive"),
 		"bob@node3": ["ok"],
+		"bob@corp.example@node4": _denied("bob@corp.example", "node4"),
 	})
 	notes = [line for line in err.splitlines() if line.startswith("Note:")]
 	assert len(notes) == 1  # one line for the run, not one per host
-	assert "ssh could not ask for the password (or key passphrase) of bob@node[1-2]" in notes[0]
+	assert "ssh could not ask for the password (or key passphrase) of bob@corp.example@node4,bob@node[1-2]" in notes[0]
 	assert "-p" in notes[0] and "-nw -m 1" in notes[0]
 
 

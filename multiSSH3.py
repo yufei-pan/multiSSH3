@@ -1375,6 +1375,10 @@ def readEnvFromFile():
 			# one set to nothing is replaced by nothing, as the shell does; one that is not set stays
 			if value is not None:
 				parts[at] = value if name in inside else fill_in(value, inside + (name,))
+				# behind a user, its first host comes without its own: all='root@$web' with web='admin@web1' is root on web1, not root@admin
+				first = _HOST_WORD_RE.match(parts[at])
+				if first and re.search(r'[^\s,;|/&@]@+\Z', ''.join(parts[:at])):
+					parts[at] = parts[at][first.group().rfind('@') + 1:]
 		return ''.join(parts)
 	return {name: fill_in(text, (name,)) for name, text in environemnt.items()}
 
@@ -2271,9 +2275,13 @@ def _alias_words(name, source):
 	return _split_host_str((_consult_env(name) if source == 'env' else readEnvFromFile().get(name)) or '')
 
 def _user_and_host(word):
-	'''(user, or an empty text, and host) of a host word: the user ends at its first @, the host starts behind the last (alice@corp@web1 is alice on web1).'''
+	'''
+	(user, or an empty text, and host) of a host word: the user is all in front of the last @, as ssh reads it (alice@corp.example@web1). One with a
+	":", which no user's name holds, has a password typed behind it (root:p@ss@web1): cut at its first @, so that no more of it is shown.
+	'''
 	user, _, host = word.rpartition('@')
-	return user.strip(' @').partition('@')[0].strip(), host.strip()
+	user = user.strip(string.whitespace + '@')
+	return user.partition('@')[0] if ':' in user else user, host.strip()
 
 def _host_names_in(words, user=None):
 	'''
@@ -6404,10 +6412,10 @@ def _output_chunks(hosts, usejson, greppable, quiet, encoding, keyPressesIn, err
 
 # ssh's own last word when no login method worked: "Permission denied (publickey,password)." (OpenSSH 7.4), from 8.0 on after
 # the user and the name it connected to ("bob@node1: Permission denied (publickey,password).").
-# Remote output can hold any line: no part may match an '@' or the ':', so a long line of them costs linear
-# time (a user name with an '@' in it gets no note). Use it anchored (fullmatch / match): search() retries at
-# every start and rescans a long word each time, seconds for one 100 kB line
-_SSH_PERMISSION_DENIED = re.compile(r'(?:[^\s@]+@[^\s@:]+: )?Permission denied \(([^)]*)\)\.')
+# Remote output can hold any line: the name behind an '@' may match no '@' and no ':', so a long line of them costs
+# linear time. Use it anchored (fullmatch / match): search() retries at every start and rescans a long word each
+# time, seconds for one 100 kB line
+_SSH_PERMISSION_DENIED = re.compile(r'(?:\S+@[^\s@:]+: )?Permission denied \(([^)]*)\)\.')
 
 def _note_unasked_passwords(hosts, password):
 	'''
@@ -7224,7 +7232,7 @@ def formHostStr(host) -> str:
 # fd00::/64) and the list in a range's [] (node[1,3], node[1-3, 7], as Slurm writes hosts) stay whole. A mask starts as no host's address does (0 or
 # 224 to 255), so one with a slip in it is none either (225.255.255.0, 255.255.255). mssh_complete holds the same text (a test compares them). Each [
 # starts one turn of the loop and nothing else does, so there is one way to share a text out: a long name costs its length
-_HOST_WORD = (r'(?:[^\s,;|/&@]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|(?:0|22[4-9]|2[34]\d|25[0-5])(?:\.\d+){1,3})'
+_HOST_WORD = (r'(?:[^\s,;|/&]*@)?(?:\d+(?:\.\d+){3}/(?:\d\d?|(?:0|22[4-9]|2[34]\d|25[0-5])(?:\.\d+){1,3})'
 	r'|[\da-fA-F]*:[\da-fA-F]*:[\da-fA-F:.]*/\d{1,3})(?![^\s,;|/&])'
 	r'|(?=[^\s,;|/&])[^\s,;|/&\[]*(?:\[(?:\w[\w-]*(?:, *\w[\w-]*)+\])?[^\s,;|/&\[]*)*')
 _HOST_WORD_RE = re.compile(_HOST_WORD)

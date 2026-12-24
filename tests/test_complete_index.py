@@ -130,10 +130,12 @@ def test_the_index_holds_the_hosts_file_names_mssh_resolves(home, tmp_path, monk
 def test_alias_members_keep_their_users(home):
 	# mssh runs postgres@db1 for dbs, and records its failures under that name
 	with open(str(home / 'hosts.env'), 'a') as f:
-		f.write('dbs=postgres@db1,db2\n')
+		f.write('dbs=postgres@db1,db2\nads=alice@corp.example@db1,db2\n')
 	hosts = mc.HostTable(build()[0])
-	dbs = hosts.alias_index('dbs')
+	dbs, ads = hosts.alias_index('dbs'), hosts.alias_index('ads')
 	assert sorted(zip(hosts.alias_members(dbs), hosts.alias_member_users(dbs))) == [('db1', 'postgres'), ('db2', '')]
+	# (cut at the first @, corp.example@db1 would stand at TAB as a host)
+	assert sorted(zip(hosts.alias_members(ads), hosts.alias_member_users(ads))) == [('db1', 'alice@corp.example'), ('db2', '')]
 	assert hosts.alias_member_users(hosts.alias_index('racks')) == ['', '', '']
 
 

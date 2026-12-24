@@ -926,6 +926,11 @@ def test_an_alias_listing_a_host_for_two_users_counts_it_once_as_unknown(skippin
 	'mssh dbs uptime',
 	'mssh -u root dbs uptime',
 	'mssh root@dbs uptime',
+	'mssh alice@corp.example@node05 uptime',
+	'mssh -u alice@corp.example node[04-05] uptime',
+	'mssh alice@corp.example@dbs uptime',
+	'mssh ads uptime',
+	'mssh -u alice@corp.example ads uptime',
 ])
 def test_warnings_follow_what_mssh_skips(skipping, monkeypatch, tmp_path, line):
 	# mssh itself (run_command_on_hosts, nothing started) decides which hosts it skips for each recorded name
@@ -933,11 +938,12 @@ def test_warnings_follow_what_mssh_skips(skipping, monkeypatch, tmp_path, line):
 	monkeypatch.setattr(multiSSH3, '_env_files', [str(tmp_path / 'none.env')])
 	monkeypatch.setattr(multiSSH3, '_unavailable_hosts_file_path', lambda create=True: os.path.join(skipping.directory, mc.UNAVAILABLE_NAME))
 	monkeypatch.setenv('dbs', 'postgres@node04,node05')
+	monkeypatch.setenv('ads', 'bob@corp.example@node04,node05')
 	multiSSH3.getIP.cache_clear()
 	# the index as build_index makes it
-	_, members, users = mc.collect_aliases(multiSSH3, {'dbs'}, set())['dbs']
+	aliases = mc.collect_aliases(multiSSH3, {'dbs', 'ads'}, set())
 	hosts = {'node04': HOSTS_FILE, 'node05': HOSTS_FILE}
-	skipping.hosts = mc.HostTable(index(tmp_path, hosts, {'dbs': members}, {'dbs': users}))
+	skipping.hosts = mc.HostTable(index(tmp_path, hosts, {name: aliases[name][1] for name in aliases}, {name: aliases[name][2] for name in aliases}))
 	words = line.split()
 	word = words[-2]
 	def mssh_runs():
@@ -950,13 +956,14 @@ def test_warnings_follow_what_mssh_skips(skipping, monkeypatch, tmp_path, line):
 	every = mssh_runs()
 	skips = 0
 	try:
-		for recorded in [user + host for host in ('node04', 'node05') for user in ('', 'root@', 'admin@', 'postgres@', 'root@postgres@')]:
+		for recorded in [user + host for host in ('node04', 'node05') for user in ('', 'root@', 'admin@', 'postgres@', 'root@postgres@', 'alice@', 'alice@corp.example@',
+				'bob@corp.example@')]:
 			unavailable(skipping, recorded)
 			skipped = sorted(name.rpartition('@')[2] for name in every - mssh_runs())
 			skips += len(skipped)
 			if not skipped:
 				expected = []
-			elif '[' in word or 'dbs' in word:
+			elif '[' in word or word.endswith(('dbs', 'ads')):
 				expected = [(word, 'unreachable', '{}: 1 unreachable ({})'.format(word.rpartition('@')[2], skipped[0]))]
 			else:
 				expected = [(word, 'unreachable', '{}: will be skipped — unreachable in a recent mssh run'.format(skipped[0]))]
