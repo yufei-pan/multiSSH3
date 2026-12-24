@@ -7446,10 +7446,6 @@ def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSepe
 	if typed_hosts:
 		# the history keeps what was typed: aliases and ranges unexpanded, unresolvable names kept
 		hostStr = _typed_host_str(hosts) or 'EMPTY_HOSTS'
-	elif kwargs.get('oneonone'):
-		# one on one the order of the hosts counts, and ranges do not always keep it: their names, in the order in which the run pairs them
-		tokens = _host_tokens_in_order(hosts)
-		hostStr = ','.join(_order_target_hosts(tokens, expand_hostnames(tokens))) if tokens else 'EMPTY_HOSTS'
 	else:
 		hosts = hosts if isinstance(hosts,str) else frozenset(hosts)
 		hostStr = formHostStr(hosts)

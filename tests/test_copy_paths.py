@@ -238,22 +238,3 @@ def test_a_generator_of_commands_is_run_with_the_history_on(here, tmp_path):
 
 	assert [host.command for host in hosts] == ["true", "date"]
 	assert history.read_text().endswith("\ttrue date\n")
-
-
-def test_the_line_echoed_of_a_one_on_one_run_keeps_the_order_of_the_hosts():
-	# up to 6.83 it was 127.0.0.[1-2], and run again, each host got the other's path or command, with exit code 0
-	for hosts in ("127.0.0.2,127.0.0.1", ["127.0.0.2", "127.0.0.1"]):
-		assert multiSSH3.getStrCommand(hosts, ["a", "b"], oneonone=True).endswith(" 127.0.0.2,127.0.0.1 a b")
-	assert "127.0.0.[1-2]" in multiSSH3.getStrCommand("127.0.0.2,127.0.0.1", ["a"])
-
-
-def test_the_line_echoed_of_a_one_on_one_run_writes_an_alias_out(monkeypatch):
-	# a script's log names its hosts, and the line runs the same where the alias is not set
-	monkeypatch.setattr(multiSSH3, "_no_env", False)
-	monkeypatch.setenv("PAIRED_RANGE", "127.0.0.3 127.0.0.1,127.0.0.2")
-	# (as ranges, 10.1.0.2,10.[1-3].0.1, it would be another order)
-	monkeypatch.setenv("PAIRED_RACKS", "10.1.0.1,10.1.0.2,10.2.0.1,10.3.0.1")
-
-	line = multiSSH3.getStrCommand("127.0.0.9,PAIRED_RANGE,PAIRED_RACKS", ["a"], oneonone=True)
-
-	assert line.endswith(" 127.0.0.9,127.0.0.1,127.0.0.2,127.0.0.3,10.1.0.1,10.1.0.2,10.2.0.1,10.3.0.1 a")
