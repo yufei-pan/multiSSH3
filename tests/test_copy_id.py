@@ -190,6 +190,30 @@ def test_cli_copy_id_with_a_command_counts_failed_copies(monkeypatch, tmp_path, 
 	assert sum(argv[-1] == "hostname" for argv in argvs) == 3
 
 
+@pytest.mark.parametrize("words", [["-f", "a.conf", "mock-a"], ["-fs", "a.conf", "mock-a"], ["-fs", "--", "mock-a", "a.conf"], ["-f", "a.conf", "mock-a", "DIR"]], ids=" ".join)
+@pytest.mark.parametrize("installed", [True, False], ids=["ssh-copy-id", "none"])
+def test_cli_copy_id_copies_the_files_on_the_line_after_the_key(monkeypatch, tmp_path, capsys, words, installed):
+	# up to 6.84 a sync, a copy with no destination, never ran, with exit code 0 (127 with no ssh-copy-id, which a command does not stop at)
+	(tmp_path / "a.conf").write_text("a")
+	monkeypatch.chdir(tmp_path)
+	argvs = _fake_tools(monkeypatch, tmp_path, bins={name: path for name, path in dict(BINS, rsync="/bin/rsync").items() if installed or name != "ssh-copy-id"})
+
+	code = _main("-ci", "-p", "pw", *words)
+
+	assert code == 0
+	assert len(_copy_id_lines(argvs)) == installed
+	copied = "a.conf" if "DIR" in words else str(tmp_path / "a.conf")
+	assert [argv[-2:] for argv in argvs[installed:]] == [[copied, "mock-a:" + ("DIR" if "DIR" in words else str(tmp_path) + os.sep)]]
+
+
+def test_cli_copy_id_with_a_file_that_is_not_there_stops_after_the_key(monkeypatch, tmp_path):
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.chdir(tmp_path)
+
+	assert _main("-ci", "-p", "pw", "-f", "nothere", "mock-a") == 66
+	assert len(argvs) == len(_copy_id_lines(argvs)) == 1
+
+
 def test_cli_copy_id_without_password_counts_failed_copies(monkeypatch, tmp_path, capsys):
 	_fake_tools(monkeypatch, tmp_path, bins={k: v for k, v in BINS.items() if k != "sshpass"})
 	# os.system returns a wait status: exit status 1 is 256

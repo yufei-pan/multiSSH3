@@ -473,3 +473,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `-ef` says that no other file decides what an alias stands for. Where the default files hold the alias too, the command ran on their hosts, with exit code 0.
 - Original design was wrong because: the option's default was an empty text, so "not given" and "given with nothing" were one value.
 - Lesson: the default of an option that takes a text is None, never an empty text, which is something a script can give.
+
+## 2026-12-24 multiSSH3: a copy with no destination runs behind --copy_id
+- Changed: `mssh -ci -f a.conf web1` ( and `-ci -fs a.conf web1`, `copy_id=True` with `file` in the library ) copies the file once `ssh-copy-id` is done, and a library call gets the copy's hosts back, as with a destination. Before, mssh ended after `ssh-copy-id`.
+- Why we had to change: nothing was copied, nothing said so, and the exit code was 0.
+- Original design was wrong because: `--copy_id` asked "is there a command?" to learn whether anything was left to do, a question from before `-f` alone was a sync; what makes a run a copy is worked out only further down.
+- Lesson: a step that ends the run early because nothing is left to do asks for everything that the line can hold, not for the one thing it knew when it was written. When an option learns to work alone, look at every early return in front of it.

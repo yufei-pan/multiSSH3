@@ -888,7 +888,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Print host specific debug messages to hosts's stderr.
 
 ### `-ci, --copy_id` | False
-- `copy_id` mode, use `ssh-copy-id` to copy public key to the hosts.
+- `copy_id` mode, use `ssh-copy-id` to copy public key to the hosts. A command or a copy of files ( `-f`, `-fs` ) on the same line runs after it.
 - Will use the identity file if specified in `-k, --key, --identity [KEY]` as the key to install.
 - Will respect `-u, --username` and `-p, --password` options for username and password. With `-p` and `sshpass`, the hosts get the key at once; without them, `ssh-copy-id` asks for the password on the terminal, one host after the other, and Ctrl-C stops before the next host. With `-p`, a Ctrl-C while ssh still connects can leave an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX` behind (`rmdir ~/.ssh/ssh-copy-id.*`; [limitations](docs/limitations.md#an-interrupted---copy_id--p-can-leave-an-empty-sshssh-copy-idxxxxxxxxxx)).
 - A host on the unreachable list is skipped, as for a command (`-a` tries it): no `ssh-copy-id` runs for it, mssh says `Skipping unavailable host: HOST`, and it does not count toward the exit code. A failed copy leaves the list as it is; one that succeeded takes the host off.
@@ -1251,7 +1251,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		error_only (bool): Only print error output. Default: DEFAULT_ERROR_ONLY.
 		quiet (bool): Suppress all output (overrides other output options). Default: False.
 		identity_file (str or None): SSH identity file. Default: DEFAULT_IDENTITY_FILE.
-		copy_id (bool): Use ssh-copy-id to copy public key to hosts first. Without commands, the ssh-copy-id runs are returned as the hosts. Default: False.
+		copy_id (bool): Use ssh-copy-id to copy public key to hosts first. Without commands and files, the ssh-copy-id runs are returned as the hosts. Default: False.
 		unavailable_host_expiry (int): Seconds to keep hosts marked as unavailable. Default: DEFAULT_UNAVAILABLE_HOST_EXPIRY.
 		no_history (bool): Do not record command history. Default: True.
 		history_file (str): File to store command history. Default: DEFAULT_HISTORY_FILE.
@@ -1423,6 +1423,7 @@ If a script runs one on one ( `-11` ) on an alias that gives hosts a user ( `GRP
 - Fixed: the `>` line that mssh prints of a run one on one keeps the order of the hosts. Up to 6.84 it wrote `web2,web1` as `web[1-2]`, and that line, copied from a log and run again, gave each of the two the command or the file of the other.
 - Changed: `mssh --store_config_file "$CONF" -u root` with `$CONF` empty stops with exit code 2. Up to 6.84 it stored nothing and, with no command on the line, logged in to every host of `DEFAULT_HOSTS`.
 - Changed: `mssh -ef "$ENV_FILE" ...` with `$ENV_FILE` empty reads no env file, so an alias that only the default env files hold is no host. Up to 6.84 it read the default ones, where the alias can stand for other hosts than in the file that was meant. A script that wants the default files leaves `-ef` out.
+- Fixed: `mssh -ci -f a.conf web1`, a sync with `--copy_id`, copies `a.conf` once `ssh-copy-id` is done, as it does with a destination on the line. Up to 6.84 it stopped after `ssh-copy-id`, with exit code 0 and nothing copied. With `-p`, the password goes to the hosts for this copy too.
 - New: a library call's `hosts` takes any iterable of host strings: a generator too, and an item can hold several hosts with blanks between them ( `['web1 web2']` ).
 
 ## Upgrading to 6.84 from 6.83
