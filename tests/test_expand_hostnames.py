@@ -533,6 +533,38 @@ def test_the_readme_example_env_file_expands_without_errors(env_aliases, capsys)
 	assert len(everything) == len(us) + 18  # asia: 100.90.0-1.1-9
 
 
+@pytest.mark.parametrize("value, hosts", [
+	# up to 6.85 a $rack behind $rack2 was filled in there too: web1 and a 2, another machine
+	("$rack2,$rack", ["db7", "web1"]),
+	("$rack,$rack2", ["db7", "web1"]),
+	("${rack2} $rack ${rack2}", ["db7", "web1"]),
+	# and a 2 that was filled in made $rack a $rack2, which was filled in once more
+	("$rack$two,web9", ["web12", "web9"]),
+	("$nested,${none}web9", ["web12", "web1", "web9"]),
+	# and no more of them were filled in than sixteen for each value that holds one: here two do
+	(",".join("web$n{}".format(number) for number in range(1, 41)), ["web{}".format(number) for number in range(1, 41)]),
+], ids=["longer first", "shorter first", "braces", "side by side", "nested", "forty"])
+def test_the_variables_of_an_env_file_are_filled_in_as_bash_does(env_aliases, capsys, value, hosts):
+	known = env_aliases("rack='web1'\nrack2='db7'\ntwo=2\nnone=\nnested='$rack$two,$rack'\n" + "".join("n{0}={0}\n".format(number) for number in range(1, 41))
+		+ "all='{}'\n".format(value), dns=["db7"] + ["web{}".format(number) for number in range(1, 41)])
+
+	assert multiSSH3.expand_hostnames(["all"]) == {host: known[host] for host in hosts}
+	assert capsys.readouterr().err == ""
+
+
+def test_variables_of_an_env_file_that_name_each_other_are_filled_in_once(env_aliases, monkeypatch):
+	# up to 6.85 round after round: three that name each other took all the memory of the machine
+	text = "a='$b,web1'\nb='$a,web2'\nMSSH_TEST_PATH=$MSSH_TEST_PATH:/x\nc='$a,$b,$c'\n"
+	env_aliases(text)
+	assert multiSSH3.readEnvFromFile() == {"a": "$a,web2,web1", "b": "$b,web1,web2", "MSSH_TEST_PATH": "$MSSH_TEST_PATH:/x", "c": "$a,web2,web1,$b,web1,web2,$c"}
+
+	# as in a shell, one in its own text is the environment's
+	monkeypatch.setattr(multiSSH3, "_no_env", False)
+	monkeypatch.setenv("MSSH_TEST_PATH", "/bin")
+	env_aliases(text)
+	assert multiSSH3.readEnvFromFile()["MSSH_TEST_PATH"] == "/bin:/x"
+
+
 @pytest.mark.parametrize("name", ["node[1-]", "node[-3]", "rack[a-]", "rack[x-]", "rack[-x]", "node[ 1 - ]", "node[1-3,5-]", "node[1-2]-[a-]"])
 def test_a_range_with_an_end_missing_is_an_invalid_host_name(hermetic_resolution, monkeypatch, capsys, name):
 	# every name without brackets exists: none of the range's would-be members may be used

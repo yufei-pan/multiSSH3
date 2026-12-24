@@ -1321,9 +1321,8 @@ def readEnvFromFile():
 	if not envfs:
 		return {}
 	translator = str.maketrans('&|"', ';;\'')
-	replacement_re = re.compile(r'\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})')
+	variable_re = re.compile(r'(\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\}))')
 	environemnt = {}
-	scrubCounter = 0
 	for envf in envfs:
 		envf = os.path.expanduser(os.path.expandvars(envf))
 		if os.path.isdir(envf):
@@ -1360,30 +1359,24 @@ def readEnvFromFile():
 							key, _, values = field.partition('=')
 							key = key.strip().strip("'")
 							values = values.strip().strip("'")
-							if '$' in values:
-								scrubCounter += 16
 							# an empty value is kept: an empty host group (eu='') stands for no hosts
 							if key and key != values:
 								environemnt[key] = values
 						except Exception:
 							continue
-	while scrubCounter:
-		scrubCounter -= 1
-		found = False
-		for key, value in environemnt.items():
-			if '$' in value:
-				for match in replacement_re.findall(value):
-					ref_key = match.strip('${}')
-					ref_value = environemnt.get(ref_key) if ref_key != key else None
-					if ref_value is None and not _no_env:
-						ref_value = _consult_env(ref_key)
-					# a variable set to nothing is replaced by nothing, as the shell does
-					if ref_value is not None:
-						environemnt[key] = value.replace(match, ref_value)
-						found = True
-		if not found:
-			break
-	return environemnt
+	def fill_in(text, inside):
+		'''text with its variables filled in, inside the text of those named. One met inside its own (PATH=$PATH:/x) is the environment's.'''
+		parts = variable_re.split(text)
+		for at in range(1, len(parts), 2):
+			name = parts[at].strip('${}')
+			value = environemnt.get(name) if name not in inside else None
+			if value is None and not _no_env:
+				value = _consult_env(name)
+			# one set to nothing is replaced by nothing, as the shell does; one that is not set stays
+			if value is not None:
+				parts[at] = value if name in inside else fill_in(value, inside + (name,))
+		return ''.join(parts)
+	return {name: fill_in(text, (name,)) for name, text in environemnt.items()}
 
 def replace_magic_strings(string,keys,value,case_sensitive=False):
 	'''

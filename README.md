@@ -1415,6 +1415,10 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.86 from 6.85
+
+- Fixed: the variables in an env file are filled in as bash does. Up to 6.85 `all="$rack2,$rack"`, with `rack=web1` and `rack2=db7`, was `web12,web1`, as the `$rack` in `$rack2` was filled in too: the command went to another machine, or to none. Some of more than 16 variables in one value could stay unfilled, and three that name each other took all the memory. Variables that your shell exports were right.
+
 ## Upgrading to 6.85 from 6.84
 
 One on one ( `-11` ), some hosts went to the end of the list up to 6.84, or to a later word that names them too, and have their place in it now. If a script runs such a line, look at who gets what: with `-u`, or a `DEFAULT_USERNAME` in a config file, a host to which an alias gives another user ( `GRP='admin@web1,web2'` ) or one typed with an empty user ( `@web1` ); and the hosts of an alias or of a range of addresses with two `@` in front of them ( `-u alice@corp`, or an env file's `root@$GRP` where `GRP` holds `admin@web1` ). Every other line pairs as before. A line with `-ci` and `-f` or `-fs`, but no destination, copied nothing up to 6.84 and copies now: with `-G` it writes over this machine's file. The completion's glue files did not change: nothing to install again.
