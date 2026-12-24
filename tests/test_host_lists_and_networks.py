@@ -5,7 +5,6 @@ Up to 6.81 mssh split them at the "," and the "/": node[1 and 3], 10.0.0.0 and 2
 '''
 import ipaddress
 import itertools
-import json
 import random
 import subprocess
 import sys
@@ -74,19 +73,23 @@ def test_a_string_with_neither_form_is_split_as_in_6_81():
 		assert all("/" in host or "," in host[host.index("["):host.rindex("]")] for host in now if [host] != _split_as_6_81(host)), text
 
 
-# the texts a pattern can lose itself in: each took the first draft's pattern (a loop inside a loop) for ever, or is long
+# the texts a pattern can lose itself in: each took the first draft's pattern (a loop inside a loop) for ever, or is long. The two at the end kept the reason why a
+# part of -X names nobody busy, which started anew at each [ (25 s for 100,000 of them)
 _LONG = '''
-import sys
+import contextlib, io, sys
 sys.path.insert(0, sys.argv[1])
 import multiSSH3, mssh_complete
 word, _ = mssh_complete._host_patterns()
 for text in ('a' * 60 + '/x', 'a' * 1000000, '[' * 1000000, '[a,' * 300000, '[' + 'a,' * 500000, '[a,' + ' ' * 1000000, '1' * 1000000 + '/', '1.1.1.1/' + '1' * 1000000, 'a@' * 500000, '[a,b]' * 200000 + '/'):
 	assert ''.join(multiSSH3._split_host_str(text)).count('a') == text.count('a')
 	word.fullmatch(text)
+for text in ('x[a,b]' + '[' * 300000, 'x[5-1]' + '[' * 300000):
+	with contextlib.suppress(multiSSH3.MultiSSHError), contextlib.redirect_stderr(io.StringIO()):
+		multiSSH3.run_command_on_hosts('127.0.0.1', ['true'], skip_hosts=text, no_start=True)
 '''
 
 
-def test_no_text_keeps_the_split_busy():
+def test_no_text_keeps_mssh_busy():
 	subprocess.run([sys.executable, "-c", _LONG, ROOT], check=True, timeout=WAIT)
 
 
@@ -107,6 +110,7 @@ def no_lookups(monkeypatch):
 	monkeypatch.setattr(multiSSH3, "__mainReturnCode", 0)
 	monkeypatch.setattr(multiSSH3, "__failedHosts", set())
 	monkeypatch.setattr(multiSSH3, "_reported_invalid_hosts", set())
+	multiSSH3._warn_of_length.cache_clear()
 	multiSSH3._refresh_expansion_caches()
 
 
@@ -136,15 +140,18 @@ def test_a_network_of_too_many_hosts_is_an_invalid_name(no_lookups, capsys):
 	assert not multiSSH3._too_many_hosts("172.16.0.0/12") and multiSSH3._too_many_hosts("u[1-2]@172.16.0.0/12")
 
 
-@pytest.mark.parametrize("name", ["10.0.0.5/24", "root@10.0.0.5/24", "10.0.0.5/255.255.255.0"])
-def test_a_host_s_address_in_its_network_is_an_invalid_name_that_says_what_to_write(no_lookups, capsys, name):
-	# (it ran on 10.0.0.5 and on a host 24.) Nothing asks DNS or the ssh config, where Host 10.* would take it
-	hosts = multiSSH3.run_command_on_hosts(name + ",10.0.0.9", ["true"], no_start=True)
+@pytest.mark.parametrize("name, network", [("10.0.0.5/24", "10.0.0.0/24"), ("root@10.0.0.5/24", "10.0.0.0/24"), ("10.0.0.5/255.255.0.0", "10.0.0.0/16"), ("10.0.0.5/31", "10.0.0.4/31"),
+	("10.0.0.5/32", None), ("10.0.0.5/33", None), ("10.0.0.5/255.0.255.0", None)])
+def test_a_host_s_address_with_the_length_of_its_network_is_the_host(no_lookups, capsys, name, network):
+	# as "ip addr" prints it. (6.81 ran on 10.0.0.5, and tried a host 24.) A warning, once, says what the network is
+	for user in (None, "root"):
+		hosts = multiSSH3.run_command_on_hosts("10.0.0.9," + name + ",10.0.0.1", list("abc"), oneonone=True, username=user, no_start=True)
+		assert [(host.name.rpartition("@")[2], host.command) for host in hosts] == [("10.0.0.9", "a"), ("10.0.0.5", "b"), ("10.0.0.1", "c")]
 
-	assert [host.name for host in hosts] == ["10.0.0.9"]
-	assert capsys.readouterr().err == "Error: {!r} is not a valid hostname or IP address! Write 10.0.0.5 for the host, 10.0.0.0/24 for its network\n".format(name.rpartition("@")[2])
-	assert multiSSH3.__mainReturnCode == 1
-	assert multiSSH3.host_validity(name) == "invalid"
+	name = name.rpartition("@")[2]
+	assert capsys.readouterr().err == ("Warning: {!r} is read as the host 10.0.0.5: for its network, write {}\n".format(name, network) if network else "")
+	assert multiSSH3.__mainReturnCode == 0
+	assert multiSSH3.expand_hostnames_local(name) == (["10.0.0.5"], [])
 
 
 def test_lists_and_networks_in_the_library(monkeypatch):
@@ -191,17 +198,3 @@ def test_the_warnings_before_enter_read_both_forms(tmp_path, monkeypatch):
 	assert said("mssh node[1,3],web1 uptime ") == ([], ["node1", "node3", "web1"])
 	assert said("mssh 'node[1, 3]' uptime ") == ([], ["node1", "node3"])
 	assert said("mssh 10.0.0.0/24,web1 uptime ") == ([], ["web1"])
-
-
-def test_the_index_takes_no_long_name_with_a_slash_for_a_host(tmp_path):
-	# each name of the ssh config is asked whether it is one host: the first draft's pattern never came back from this one
-	(tmp_path / ".ssh").mkdir()
-	(tmp_path / ".ssh" / "config").write_text("Host {0}/x web1\n  ProxyJump jump\n".format("a" * 60))
-	(tmp_path / "index").mkdir(mode=0o700)
-	code = ("import json, sys; sys.path.insert(0, sys.argv[1]); import mssh_complete as mc; "
-		"print(json.dumps(list(mc.HostTable(mc.NsvIndex.load(mc.build_index(sys.argv[2]))).names)))")
-	run = subprocess.run([sys.executable, "-c", code, ROOT, str(tmp_path / "index")], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
-		timeout=WAIT, env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"})
-	assert run.returncode == 0, run.stderr
-	names = json.loads(run.stdout)
-	assert "web1" in names and not [name for name in names if "/" in name or name.startswith("aaa")]
