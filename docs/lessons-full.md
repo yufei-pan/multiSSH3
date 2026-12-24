@@ -431,3 +431,27 @@ entries go last, in the same commit as the change:
 - Why we had to change: `file='/etc/hosts'` was `/`, `e`, `t`, `c` and so on. Of these `/` exists, so all of `/` was copied to the hosts; of `app.conf` the `.` does, so the working directory was, with return code 0 (found by 6.83's final review; in 6.81 and before too).
 - Original design was wrong because: the argument was written for the command line, whose parser always gives a list, and Python reads a string as a list of letters without a word.
 - Lesson: an argument of a library that takes a list of texts takes one text too, from the first version: a string is a list to Python, and what comes of its letters can do harm.
+
+## 2026-12-24 multiSSH3: an empty path is a path that is not there
+- Changed: an empty path given to `-f` or `-fs`, behind the hosts of a sync, or in the library's list counts as a file that is not there, in a push, a sync and a fetch: alone, mssh stops with 66; among others, the warning names it and the others are copied. `-fs ''` is a sync, as `-fs` with any path is. Before, `-fs ''` and a fetch did not.
+- Why we had to change: in a script where `$FROM` is empty, `mssh -fs "$FROM" web1 /opt/tools/restart.sh` ran `restart.sh` on every host: an empty path was no `-fs` at all, and the words behind the hosts, meant as paths, were a command. `mssh -G -f "$FROM" web1 DIR` copied the host's home directory, with exit code 0 (found by 6.83's last reviews; in 6.82 and before too).
+- Original design was wrong because: whether `-fs` was given was read from whether its value was true, so an empty value took the option off the line; and a path to fetch went to rsync as typed, for which nothing behind the `web1:` is the home directory.
+- Lesson: an option given with an empty value is given. Where an option decides what the other words mean, ask whether it is there, never whether its value is true, and hand no empty value on to a program that gives it a meaning of its own.
+
+## 2026-12-24 multiSSH3: one on one, each path given counts
+- Changed: under `-11` a sync pairs the paths with the hosts as they were given: one given twice is for two hosts, and one that is not there stops the run (255) also where the number of the others fits. Before, each path was taken once, and the missing ones were left out, before the pairing. Without `-11` a path given twice is copied once, as before.
+- Why we had to change: `mssh -11 -f a.conf -f a.conf -f b.conf web1,web2,web3` says which host gets what, and copied nothing; `-11 -f nothere -f 'web*.conf' web1,web2` with two such files gave web1 the file meant for web2.
+- Original design was wrong because: the paths were cleaned up (no doubles, no missing ones) for the copy to every host, where their places mean nothing, and the pairing by place came after that.
+- Lesson: where the place in a list means something, take nothing out of the list before the places are used.
+
+## 2026-12-24 multiSSH3: file takes a path or any iterable of paths
+- Changed: `run_command_on_hosts(file=...)` and `files=...` are read once, as the call starts, into a list of texts: one path (a string, bytes, a `Path`) or any iterable of them, a set sorted as `hosts` is. `commands` is read before the history is written too. A generator that turns out to give no path counts as an empty path and stops the call (66); `''`, `None` and `[]` stay "no file".
+- Why we had to change: a tuple, a set or a generator worked in a push and was a `TypeError` in a sync, a `Path` in a list ended a copy with -1, and with the history on a generator was empty by the time the copy read it: a push stopped, and a fetch ran the destination on the hosts as a command.
+- Original design was wrong because: the argument was passed on as given, and each later step (the history, the sync, the copy) read it in its own way, so what worked hung on which of them came first.
+- Lesson: read an argument that may come in several kinds once, at the entry, into the one form the rest of the code uses. "Nothing given" and "given, and it holds nothing" are two answers: where the first changes what the call does, the second must not turn into it.
+
+## 2026-12-24 multiSSH3: a copy with no path to copy fails
+- Changed: `mssh -G web1 /path` with neither `-f` nor `-fs` stops with 66 before anything runs, and says to name the path; `mssh -fs -- web1` exits with 66 after its error, no longer with 0. A `-G` among a remote command's own words (`mssh web1 ls -G`) is no fetch: the command runs as before, with the note, and the line echoed and recorded of it no longer has a `-gm` in front, at which its replay would stop. A library call with `gather_mode=True` and no file goes on too.
+- Why we had to change: `-G` says that the line is a fetch, and without a file mssh ran the word meant as a path on every host as a command. The sync with no path printed an error, and a script read success.
+- Original design was wrong because: `-G` only changed the direction of a copy that `-f` had asked for, so alone it did nothing, without a word; and an error on the way out of a function is no exit code.
+- Lesson: an option that needs another one says so when that is missing, where the words on the line mean something else without it. Every error a command prints and stops at has its exit code, given in the same place. Run a new stop against the lines the tool writes itself (its echo, its history): they are its input again.

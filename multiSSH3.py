@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.83'
+version = '6.84'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-24'
@@ -7319,7 +7319,6 @@ def _absolute_path(path):
 	os.path.abspath(path), but of the file the system finds at path: a .. behind a link leads to what is around the link's target,
 	where abspath takes link/.. off as text. Without a link in front of a .. it is abspath's own answer, other links as typed.
 	'''
-	path = os.fspath(path)
 	up = re.match(r'.*/\.\.(?=/|\Z)', path, re.S)
 	if up and os.path.realpath(up.group()) != os.path.realpath(os.path.abspath(up.group())):
 		path = os.path.join(os.path.realpath(up.group()), path[up.end():].lstrip('/'))
@@ -7430,6 +7429,18 @@ def _typed_host_str(hosts):
 	if isinstance(hosts, (set, frozenset)):
 		hosts = sorted(hosts)
 	return ','.join(str(host) for host in hosts)
+
+def _paths_given(given):
+	'''
+	The paths a program gives as run_command_on_hosts' file, as a list of texts: one path, or any iterable of them (a set has no order: sorted, as
+	hosts are). '', None and [] are no file. Read once: a generator is empty then. One that gives no path is not known to be empty before, and counts
+	as an empty path, which stops the copy: taken for no file, the destination would run on the hosts as a command.
+	'''
+	if not given:
+		return []
+	# (a string is no list of its letters: /etc/hosts was /, e, t, c ..., and all of / went to the hosts)
+	paths = [os.fsdecode(path) for path in ([given] if isinstance(given, (str, bytes, os.PathLike)) else given)]
+	return (sorted(paths) if isinstance(given, (set, frozenset)) else paths) or ['']
 
 def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSeperated = False,typed_hosts = False,**kwargs) -> str:
 	if typed_hosts:
@@ -7614,8 +7625,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
 		max_connections (int): Maximum concurrent SSH sessions. Default: 4 * os.cpu_count().
-		file (list, str or None): Files to copy to hosts, or one as a string. Default: None.
-		files (list or None): Deprecated: Files to copy to hosts. Default: None.
+		file (path, iterable of paths or None): Files to copy to hosts. '', None and [] are no file: commands run on the hosts. An empty path in a list is a file that is not there. Default: None.
+		files: Deprecated: more files, as file. Default: None.
 		ipmi (bool): Use IPMI instead of SSH. Default: DEFAULT_IPMI.
 		interface_ip_prefix (str or None): Override IP prefix for host connection. Default: DEFAULT_INTERFACE_IP_PREFIX.
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
@@ -7676,11 +7687,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	_refresh_expansion_caches()
 	# processRunOnHosts switches sharing on for each command: not here, as no_start runs none
 	_reset_shared_lines(sharing=False)
+	# read once, before the history writes them: a generator is empty then
 	if not isinstance(skip_hosts, str):
-		# read once, before the history writes it: a generator is empty then
 		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or ()))
-	# (a program may give its one file as a string, an empty one for none. Read letter by letter, /etc/hosts was /, e, t, c ...: all of / went to the hosts)
-	file, files = ([given] if given and isinstance(given, str) else given for given in (file, files))
+	file, files = _paths_given(file) + _paths_given(files), None
+	commands = format_commands(commands)
 	if not no_history:
 		record_command_history(dict(locals(), skip_hosts=_typed_host_str(skip_hosts)))
 	if error_only:
@@ -7699,7 +7710,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if loaded_unavailable and not __global_suppress_printout:
 			eprint("Read unavailable hosts from the file {}".format(read_from))
 	max_connections = _normalize_max_connections(max_connections)
-	commands = format_commands(commands)
 	this_run_only = False
 	if called and skip_unreachable is None:
 		skip_unreachable = True
@@ -7733,11 +7743,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	hostStr = formHostStr(hosts) if hostTokens else ''
 	if username and hostStr:
 		hostStr = ','.join(host if '@' in host else f'{username.strip()}@{host}' for host in hostStr.split(','))
-	if files:
-		if not file:
-			file = files
-		else:
-			file = list(file) + list(files)
 	targetHostDic = expand_hostnames(hostStr.split(',')) if hostStr else {}
 	if __DEBUG_MODE:
 		eprint(f"Target hosts: {targetHostDic!r}")
@@ -7840,42 +7845,44 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		# if files are specified but not target dir, we default to file sync mode
 		file_sync = True
 	if file_sync:
-		# the union of files and commands. Each path once, in the order given (a dict keeps it): one on one mode pairs them with the hosts
-		file = dict.fromkeys(file+commands if file else commands)
+		# the words behind the hosts are paths too, in the order given
+		file = file + _paths_given(commands)
 	if file:
 		# try to resolve files first (like * etc)
-		if not gather_mode:
-			paths, missing = {}, []
-			for pattern in file:
-				# a path that exists is meant as written: the shell expanded the user's globs already,
-				# and glob would read report[1].txt as report1.txt
-				if os.path.lexists(pattern):
-					paths[pattern] = None
-					continue
-				try:
-					found = glob.glob(pattern,include_hidden=True,recursive=True)
-				except Exception:
-					found = glob.glob(pattern,recursive=True)
-				# (glob gives them as they lie in the directory)
-				paths.update(dict.fromkeys(sorted(found, key=_natural_sort_key)))
-				if not found:
-					missing.append(pattern)
-			if not paths:
-				_abort(66, f'No source files at {sorted(file)!r} are found after resolving globs!', called=called)
-			if missing and not (quiet or no_output):
-				# (a script reads it too, as it does a host that does not resolve)
-				eprint(f'Warning: no source files at {sorted(missing)!r}: only the others are copied')
-		else:
-			paths = dict.fromkeys(file)
+		paths, missing = [], []
+		for pattern in file:
+			# a path that exists is meant as written: the shell expanded the user's globs already, and glob would read report[1].txt as
+			# report1.txt. A path to fetch is on the hosts, where an empty one is the home directory to rsync and scp, which nobody named
+			if pattern and (gather_mode or os.path.lexists(pattern)):
+				paths.append(pattern)
+				continue
+			try:
+				found = glob.glob(pattern,include_hidden=True,recursive=True)
+			except Exception:
+				found = glob.glob(pattern,recursive=True)
+			# (glob gives them as they lie in the directory, and one that ** finds in two ways twice)
+			paths += sorted(dict.fromkeys(found), key=_natural_sort_key)
+			if not found:
+				missing.append(pattern)
+		named = repr(sorted(set(missing))) + (" ('' is an empty path: a variable with nothing in it?)" if '' in missing else '')
+		if not paths:
+			_abort(66, f'No source files at {named} are found after resolving globs!', called=called)
+		if not (oneonone and file_sync):
+			paths = list(dict.fromkeys(paths))
+		elif missing:
+			_abort(255, f'no source files at {named}: one on one, each host gets the path in its place, so nothing is copied', called=called)
+		if missing and not (quiet or no_output):
+			# (a script reads it too, as it does a host that does not resolve)
+			eprint(f'Warning: no source files at {named}: only the others are copied')
 		if file_sync:
 			# use abosolute path for file sync (a fetched path is on the hosts: this machine's links say nothing of it)
 			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in paths]
 			file = []
 		else:
-			file = list(paths)
+			file = paths
 		if not gather_mode and not __global_suppress_printout and 'rsync' in _binPaths and not (scp and 'scp' in _binPaths):
 			# -s copies each path on its own, -f all files together
-			for sources in ([[path] for path in commands] if file_sync else [file]):
+			for sources in ([[path] for path in dict.fromkeys(commands)] if file_sync else [file]):
 				for path, target, why in _rsync_link_sources(sources)[1]:
 					eprint('Warning: ' + _KEPT_LINK_WARNINGS[why].format(path=path, target=target))
 		if __DEBUG_MODE:
@@ -7885,7 +7892,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if file_sync:
 			command, files = os.path.dirname(command) + os.path.sep, [command]
 		else:
-			files = file
+			files = file or None
 		new = Host(host, command, files=files, ipmi=ipmi, interface_ip_prefix=interface_ip_prefix, scp=scp, extraargs=extraargs,
 			gatherMode=gather_mode, identity_file=identity_file, ip=targetHostDic[host])
 		expiry = None if ipmi else listed(host)
@@ -7923,6 +7930,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			for host in targetHostDic:
 				if file_sync:
 					eprint("Error: file sync mode need to be specified with at least one path to sync.")
+					if not called:
+						_exit_with_code(66)
 					return []
 				elif file:
 					eprint("Error: files need to be specified with at least one path to sync")
@@ -8941,17 +8950,11 @@ def process_args(args = None):
 		args.greppable = True
 		args.error_only = True
 	
-	if args.file_sync:
-		for path in args.file_sync:
-			if path and isinstance(path, str):
-				if args.file:
-					if path not in args.file:
-						args.file.append(path)
-				else:
-					args.file = [path]
-		args.file_sync = any(args.file_sync)
-	else:
-		args.file_sync = False
+	# -fs's default, then what each -fs gave: a path, or True for none. An empty path (a script's variable with nothing in it) makes a sync
+	# too: without one, the words behind the hosts, which are paths, would run on them as a command
+	configured, *synced = args.file_sync
+	args.file = (args.file or []) + [path for path in synced if path is not True] or None
+	args.file_sync = bool(configured or synced)
 	if args.unavailable_host_expiry <= 0:
 		eprint(f"Warning: The unavailable host expiry time {args.unavailable_host_expiry} is less than 0, setting it to 10 seconds.")
 		args.unavailable_host_expiry = 10
@@ -9424,8 +9427,14 @@ def main(args = None):
 		args = process_args(args)
 		if args.completion:
 			_exit_with_code(_completion_command(args.completion))
-		# before -p - asks for the password, a config file is written and the line is echoed or recorded
+		# both before -p - asks for the password, a config file is written and the line is echoed or recorded
 		_stop_at_ea_wanting_a_value(args)
+		if args.gather_mode and not (args.file or args.file_sync):
+			# no path to fetch: the words behind the hosts are meant as paths, and would run on them as a command. Not where the -G was the command's
+			# own, as in `mssh web1 ls -G` (the note says that mssh took it): that is no fetch, and a line recorded as one would not run again
+			if '--gather_mode' not in (note or ''):
+				_exit_with_code(0 if args.return_zero else 66, '-G with no path to fetch: name it with -f (or -fs)')
+			args.gather_mode = False
 		args = _ask_for_password(args)
 		args = process_config_file(args)
 		args = process_commands(args)

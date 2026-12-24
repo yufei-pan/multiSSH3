@@ -635,14 +635,15 @@ mssh -ea="-o ProxyCommand='ssh -W %h:%p bastion'" allServers uptime
 ### `-11, --oneonone` | _`DEFAULT_ONE_ON_ONE`_
 - Run commands in one-on-one mode, where each command corresponds to each host, front to back.
 - Hosts are taken in the order they are given. A range or an environment variable expands in ascending order in its place, e.g. `b,a[1-2]` pairs the commands with `b`, `a1`, `a2`.
+- Known, to be mended in 6.85: with `-u`, a host to which an alias gives another user goes to the end of the list, and the printed `>` line writes the hosts sorted, so do not run it again ([limitations](docs/limitations.md#one-on-one-a-printed-line-run-again-or--u-with-an-alias-can-give-a-host-the-file-or-command-of-another)).
 - Hosts skipped with `-X, --skip_hosts` are left out before pairing, so give one command per remaining host. An unreachable host keeps its command, which is skipped.
-- With a sync ( `-fs`, or `-f` with no destination ) each host gets the path in its place: those of `-f` come first, then those of `-fs`, then the words behind the hosts, each in the order given. Quote a glob ( `'web*.conf'` ): mssh puts its files in ascending order in its place, as the hosts of a range, where the shell puts `web10.conf` before `web2.conf`.
+- With a sync ( `-fs`, or `-f` with no destination ) each host gets the path in its place: those of `-f` come first, then those of `-fs`, then the words behind the hosts, each in the order given. Quote a glob ( `'web*.conf'` ): mssh puts its files in ascending order in its place, as the hosts of a range, where the shell puts `web10.conf` before `web2.conf`. A path given twice is for two hosts. Where a path to send is not there, or one is empty, mssh stops and copies nothing.
 - If command list length is not equal to expanded host list length, an error will be raised.
 
 ### `-f, --file FILE` | None
 - The file to be copied to the hosts. Use -f multiple times to copy multiple files.
 - When file is specified, the command(s) will be treated as the destination path(s) on the remote hosts.
-- A path that exists is copied as written, glob characters in its name included (`report[1].txt`); any other is expanded as a glob, so a quoted glob (`-f '*.log'`) is expanded by mssh. Where some of the files are not there, the others are copied, with a warning ( not with `-Q` ) that names the missing ones, and the exit code is theirs.
+- A path that exists is copied as written, glob characters in its name included (`report[1].txt`); any other is expanded as a glob, so a quoted glob (`-f '*.log'`) is expanded by mssh. Where some of the files are not there, the others are copied ( a sync with `-11` stops ), with a warning ( not with `-Q` ) that names the missing ones, and the exit code is theirs. An empty path, as a script's `"$FROM"` with nothing in it gives, is a file that is not there, with `-G` too.
 - Files are copied with rsync when it is installed on this machine, else with scp as with `-W, --scp`.
 - rsync writes each file under a temporary name and renames it into place once it is complete, so a running program can be replaced and nobody reads a half-written file.
 - A copy that is stopped (`-t`, Ctrl-C, a lost connection) leaves the old file in place and keeps the part already copied in a `.rsync-partial` directory beside it; the next copy of that file continues from there and removes the directory.
@@ -659,7 +660,7 @@ mssh -ea="-o ProxyCommand='ssh -W %h:%p bastion'" allServers uptime
 - Treat `--file <FILE>` and `<COMMANDS>` both as source and source
 - Destination path will be inferred from source path ( Absolute Path ). A `..` behind a link is read by this machine's links, whatever the hosts' are: with `/data/current` a link to `/data/releases/7`, `/data/current/../x` goes to `/data/releases/x` ( every link in front of that `..` is written out, so the hosts need the real directories ). With `-G` a `..` takes off the name in front of it, link or not: `/data/x`.
 - Each path is copied on its own, so a path that is a symbolic link to a file is copied as that file (see `-f`): a link such as `/etc/localtime` becomes a plain copy of the file it points to.
-- `-fs` can also be followed by a path, a syntaxic sugar for specifying the path after the option.
+- `-fs` can also be followed by a path, a syntaxic sugar for specifying the path after the option. After an empty one ( `-fs "$FROM"` ) it is a sync all the same: the words behind the hosts are paths.
 - Example:
 ```bash
 mssh -fs -- allServers ./data/ # is equivalent to
@@ -677,7 +678,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-G, -gm, --gather_mode` | False
 - Gather files from the hosts instead of sending files to the hosts.
-- Will send remote files specified in `<FILE>` to local path specified in `<COMMANDS>`.
+- Will send remote files specified in `<FILE>` to local path specified in `<COMMANDS>`. With no `-f` or `-fs` to name them, mssh stops with exit code 66. A `-G` among the words of a command ( `mssh web1 ls -G` ) is no fetch: mssh takes it off with a note, and the command runs, so put the `-G` of a fetch in front of the hosts.
 - Likely you will need to combine with the [Command String Replacement](#command-string-replacement) feature to let each host transfer to a different local path.
 - A source that rsync brings back as a symbolic link (it is one on the host, as `/etc/os-release` is on Debian) would point into this machine, or nowhere: mssh copies it again as the file it points to (`--copy-links`), as on push. A link to a directory, or one that points to nothing on the host, stays the link, with a warning (and, for a link to nothing, rsync's exit code 23). Not for a `dir/` or glob source, nor when the local destination is itself a link.
 
@@ -962,7 +963,7 @@ A host skipped because it was unreachable in a recent run ( see `-x, --skip_unre
 
 The count stops at 255, as an exit status only has 8 bits. `-Z, --return_zero` makes it 0. When no host is left to run on ( every host you gave does not resolve or names no host ), mssh stops with `Exiting: no hosts to run on` and the same count. If `-X, --skip_hosts` excludes every host, nothing runs, mssh warns and exits 0 if nothing else failed.
 
-Before anything runs, mssh can also stop with: 2 for a bad option, 66 when the `-f, --file` sources are not found, 255 when `-11, --oneonone` gets a different number of commands and hosts, and 1 for Ctrl-C ( 130 at the `-p` password prompt ).
+Before anything runs, mssh can also stop with: 2 for a bad option, 66 when a copy has no path to copy: none is given, or none of them is there ( an empty path never is ), 255 when `-11, --oneonone` gets a different number of commands and hosts, or in a sync a path that is not there, and 1 for Ctrl-C ( 130 at the `-p` password prompt ).
 
 The return code shown for each host is the command's own, or: 255 when ssh could not connect ( or the host was skipped as unreachable ), 124 when `-t, --timeout` stopped it, 130 when Ctrl-C stopped it ( the first Ctrl-C also keeps hosts still waiting for a connection slot from starting: they say `Not started: Ctrl C` ), and -1 for an error in mssh itself.
 
@@ -1230,7 +1231,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
 		max_connections (int): Maximum concurrent SSH sessions. Default: 4 * os.cpu_count().
-		file (list, str or None): Files to copy to hosts, or one as a string. Default: None.
+		file (path, iterable of paths or None): Files to copy to hosts. '', None and [] are no file: commands run on the hosts. An empty path in a list is a file that is not there. Default: None.
 		ipmi (bool): Use IPMI instead of SSH. Default: DEFAULT_IPMI.
 		interface_ip_prefix (str or None): Override IP prefix for host connection. Default: DEFAULT_INTERFACE_IP_PREFIX.
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
@@ -1413,6 +1414,18 @@ __DEBUG_MODE = False
 > mssh's ssh writes its own messages (its warnings, `-v`'s lines, why it could not connect) to a file of mssh's (`ssh -E`), and mssh adds them to the host's stderr after the remote command's lines; only `Warning: Identity file ... not accessible` comes first, as ssh prints it to stderr while it reads its options. Whether ssh could connect is read from those lines only: a remote command's own lines, its own ssh's included (`mssh nodes 'ssh far uptime'`), are shown as printed and never put the host on the unreachable list. With your own `-E`, `-q` or `-y` in `-ea`, mssh sees none of ssh's lines for a command (with `-y` mssh passes no `-E`: ssh refuses the two together); for a copy by rsync, `-E` hides them too, and a lone `-q` or `-y` goes to rsync, but behind ssh's flags with an option and its value (`-qi KEY`, `-yi KEY`) it is ssh's and hides them too. Without mssh's runtime directory, where the unreachable list cannot be kept between runs either, ssh runs without `-E` and its lines are shown where it printed them; so does a host whose file cannot be made (too many open files, a full filesystem), and the next host tries again. When ssh's own lines say it cannot connect to a host (it exits with 255 after `ssh: connect to host HOST port PORT: REASON`; scp and rsync, which run no remote command, add a line of their own after it), the default output shows that line as `SSH not reachable!`, `SSH connection timed out!` or `Cannot find host!` followed by the port and ssh's reason, e.g. `SSH connection timed out! (port 22: Connection timed out)`. Without the host name, unreachable hosts whose lines are the same merge into one block. A command's line ssh printed without its file, and a ProxyJump child's line about the jump host, are shown as printed. `--json` and `--greppable` output keep ssh's line. `Network is unreachable` (no route from this machine) is shown as `Cannot find host!` but does not put the host on the unreachable list, so mssh tries it on every run; a name whose IPv4 address does not answer and whose IPv6 address has no route waits out the connect timeout each time ([limitations](docs/limitations.md#a-dual-stack-host-that-is-down-is-waited-out-on-every-run)).
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
+
+## Upgrading to 6.84 from 6.83
+
+In a script whose variable is empty, a copy stays a copy. An empty path to copy is a file that is not there: alone, it stops mssh with exit code 66, and no command runs; beside others, a warning names it and the others are copied, with their exit code, as a push with `-f` did ( a sync with `-11` stops, below ). A script that must stop there writes `"${FROM:?}"`. The completion's glue files did not change: nothing to install again.
+
+- Fixed: `mssh -fs "$FROM" web1 /opt/tools/restart.sh` with `$FROM` empty syncs `/opt/tools/restart.sh`, or stops where this machine has none. Up to 6.83 it was no sync: it ran `restart.sh` on web1, and with no word behind the hosts it logged in to each of them.
+- Fixed: a fetch whose only path is empty stops too. Up to 6.83 `mssh -G -f "$FROM" web1 DIR` copied the home directory of web1 into `DIR`, with exit code 0; with no `DIR`, it wrote web1's directory of the same path over the working directory here. To fetch a home directory, write `.` and always a `DIR`: `mssh -G -f . web1 DIR`.
+- Changed: in a sync one on one ( `-11` ), a path given twice is for two hosts: `mssh -11 -f a.conf -f a.conf -f b.conf web1,web2,web3` copies `a.conf` to web1 and web2. 6.83 counted it once and stopped; a line that ran because of that ( the same paths for `web1,web2` ) stops now, with exit code 255.
+- Changed: a sync one on one stops wherever a path to send is not there, or one is empty, with exit code 255 ( 66 where none is there ). 6.83 went on where the number still fitted, and gave hosts the files of others: `-11 -f nothere -f 'web*.conf' web1,web2`, with two such files.
+- Changed: `mssh -G web1 /path`, with no `-f` or `-fs` to name what to fetch, stops with exit code 66. Up to 6.83 it ran `/path` on web1 as a command. A `-G` typed among the words of a command ( `mssh web1 ls -G` ) is taken off it with a note, as before; the line that 6.83 recorded of such a command has a `-gm` in front, and stops now: take it off. A sync with no path at all ( `mssh -fs -- web1` ) exits with 66 too, no longer with 0.
+- New: a library call's `file` takes one path or any iterable of them ( a tuple, a set, a generator ), each a string, bytes or a `Path`, in every kind of copy; 6.83 failed on many of these. `''`, `None` and `[]` are no file, as before: `commands` runs on the hosts. A list whose only path is empty ( `['']` ), or a generator that gives none, stops the call with 66.
+- Fixed: a library call with `no_history=False` runs the commands or copies the files that a generator gives. Up to 6.83 the history used it up: mssh then logged in to the hosts with no command, stopped with 66, or, in a fetch, ran the destination as a command.
 
 ## Upgrading to 6.83 from 6.82
 

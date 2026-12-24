@@ -1011,6 +1011,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
 
+### A fetch typed with `-G` behind the path, and no `-f`, runs the path as a command
+- Kind: known limitation
+- What the operator sees: `mssh web1 /path -G`, meant as a fetch, runs `/path` on web1, with a note that mssh took the `-G` for its own option.
+- The way out: name the path with `-f` (`mssh -G -f /path web1 DIR`), or put the `-G` in front: `mssh -G web1 /path` stops with exit code 66 and
+  says so.
+- Why: mssh cannot tell it from `mssh web1 ls -G`, a command with a `-G` of its own, which scripts may hold.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1212, 2026-12-24 (not the user's words; to undo: "stop wherever -G stands without -f").
+
 ### A fetch of a synced path with a `..` behind a link can bring the file beside the link
 - Kind: known limitation
 - What the operator sees: `mssh -G -fs /data/current/../x web1`, where `current` is a link to `releases/7` on web1, fetches `/data/x`, not the
@@ -1022,26 +1031,20 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1196, 2026-12-24 (not the user's words; to undo: "ask the host for the path before a fetch").
 
-### An empty path is not always stopped: a sync of one runs the next words as a command, a fetch brings the home directory
+### One on one, a printed line run again, or -u with an alias, can give a host the file or command of another
 - Kind: deferred
-- What the operator sees: in a script where `$FROM` is empty, `mssh -fs "$FROM" web1 /opt/tools/restart.sh` is no sync at all: the words behind the
-  hosts run on them as a command, here `restart.sh` on web1, and with none mssh only logs in to each host. `mssh -G -f "$FROM" web1 DIR` copies the
-  home directory of web1 into `DIR`, with exit code 0; with no `DIR` it fetches the folder of the host that has the same path as the working
-  directory here, and writes it over that one. In 6.82 and before too. A push whose only path is empty (`-f "$FROM"`) stops with exit code 66.
-- The way out: write `"${FROM:?}"` in the script: the shell stops there when it is empty.
-- Why: an empty `-fs` path is dropped as the options are read. mssh checks that the paths of a push are there on this machine; a path on a host
-  goes as typed, and `web1:` with nothing behind it is the home directory to rsync and scp.
-- Revisit when: 6.84.
-- Noted: 2026-12-24, found by the last reviews of 6.83; a deferral, not asked.
-
-### One on one, a path given twice counts once
-- Kind: deferred
-- What the operator sees: `mssh -11 -f a.conf -f a.conf -f b.conf web1,web2,web3` copies nothing and exits with 255 (`Number of commands: 2, Number
-  of hosts: 3`). In 6.82 and before too.
-- The way out: without `-11`, one run for the hosts that get the same file (`mssh -f a.conf web1,web2`) and one for the others (`mssh -f b.conf web3`).
-- Why: the paths are made unique before they are paired with the hosts.
-- Revisit when: 6.84.
-- Noted: 2026-12-24, found by the last review of 6.83; a deferral, not asked.
+- What the operator sees: both with exit code 0, in 6.83 and before too.
+  (1) The `>` line that mssh prints of a run one on one (`-11`) writes the hosts sorted: `mssh -11 web2,web1 'echo 2' 'echo 1'` prints them as
+  `web[1-2]`. Copied from the terminal or a log and run again, it gives each of the two what the other had. The line in mssh's history is right.
+  (2) With `-u` (or a `DEFAULT_USERNAME` of a config file), a host to which an alias (an environment variable, exported or from an env file) gives
+  another user goes to the end of the list: with `GRP='admin@web1,web2'`, `mssh -u root -11 GRP,web3 'echo 1' 'echo 2' 'echo 3'` gives web2
+  `echo 1`, web3 `echo 2` and admin@web1 `echo 3`.
+- The way out: (1) run the line of the history again, or put your own host list back into the printed line (`--script` and `--no_history` record
+  none). (2) Write the hosts on the line in place of the alias: `mssh -u root -11 admin@web1,web2,web3 ...` pairs them in that order.
+- Why: (1) the line is written from the hosts as a set, apart from the run, which pairs them. (2) the order is read with `-u` in front of the alias,
+  where it takes the place of the users that the alias gives its hosts.
+- Revisit when: 6.85: one function is to say the order, for the run and for the line.
+- Noted: 2026-12-24, found by the reviews of 6.84; a deferral, not asked.
 
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation
