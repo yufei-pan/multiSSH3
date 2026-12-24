@@ -1060,10 +1060,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
   The other way round, hosts that share an address (ports behind one gateway) are left out together.
 
-  Two `-X` add up, so a password typed into the first (`-X 'web1 hunter2' -X web2`, `-X root:hunter2@web1 -X web2`) is echoed, stored by
-  `--store_config_file` and recorded in mssh's history, from where TAB and the grey text can offer it at `-X`; a word of its own is looked up in DNS and
-  named in an error too. One `-X` always did so; of two, 6.81 dropped the first whole. Behind an option or a `=`, a password in the first list is cut
-  off before the line is echoed.
+  **A skip list hides nothing: a password typed there can be shown, stored or looked up.** Two `-X` add up, so one typed into the first (`-X 'web1
+  hunter2' -X web2`, `-X root:hunter2@web1 -X web2`) is echoed, stored by `--store_config_file` and recorded in mssh's history, from where TAB and
+  the grey text can offer it at `-X`; a word of its own is looked up in DNS and named in an error too. One `-X` always did so; of two, 6.81 dropped the
+  first whole. Behind an option or a `=`, a password in the first list is cut off before the line is echoed. The words of a variable that `-X` names are
+  read too, and where quotes reach mssh with its name (`OPTS="-X 'MYVAR'"`) since 6.82: a password in it is looked up and named.
 - The way out: read the errors, the warnings and the `Skipping hosts:` line, which shows what mssh compares the hosts with. Give a
   host in `-X` as you give it among the hosts. In a program with threads, give `skip_hosts` the hosts, not a variable's name.
 - Why: a script keeps the names of hosts that are gone in its list for years, and no name resolves while DNS is down: stopping would cost the whole
@@ -1077,6 +1078,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   option.
 - Widened: 2026-12-23, chief's decision C1189 (not the user's words; to undo: "leave a line with two -X out of the history"): a password in the first of
   two `-X`.
+- Widened: 2026-12-23, chief's decision C1195 (not the user's words; to undo: "a password in a skip list must never be offered or stored"): what TAB, the
+  grey text and `--store_config_file` do with it, and quotes around a variable's name.
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network is a deferral to 6.83, not asked.
