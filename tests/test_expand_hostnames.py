@@ -592,6 +592,11 @@ def test_a_variable_of_the_environment_is_filled_in_where_the_env_file_has_none(
 	(["web=web1\n", 'web="$web,web2"\n', 'web="$web,web3"\n'], "web", ["web1", "web2", "web3"]),
 	(["web=web1\nall=$web\n", 'web="$web,web2"\n'], "all", ["web1", "web2"]),
 	(["web=web1\n", 'web="$web,web2"\nweb="$web,web3"\n'], "web", ["web1", "web2", "web3"]),
+	# += was dropped without a word
+	(["web=web1\nweb+=,web2\nexport web+=' web3'\n"], "web", ["web1", "web2", "web3"]),
+	(["base=we\nbase+=b\nall=${base}1\n"], "all", ["web1"]),
+	(["web=web1\nold=$web\nweb+=,web2\n"], "old", ["web1"]),
+	(["web=web1\nall=$web\n", "web+=,web2\n"], "all", ["web1", "web2"]),
 ])
 def test_a_line_of_an_env_file_adds_to_the_name_it_sets(env_aliases, capsys, texts, name, hosts):
 	known = env_aliases(texts[0], ["web1", "web2", "web3", "web4"], *texts[1:])
@@ -643,6 +648,12 @@ def test_a_name_added_to_that_no_line_sets_before_is_the_environment_s_or_a_loop
 	monkeypatch.setenv("MSSH_TEST_WEB", "web1")
 	env_aliases(text)
 	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "web1,web2,web3"}
+
+	env_aliases("MSSH_TEST_WEB+=,web2\n")
+	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "web1,web2"}
+	monkeypatch.setattr(multiSSH3, "_no_env", True)
+	env_aliases("MSSH_TEST_WEB+=,web2\n")
+	assert multiSSH3.readEnvFromFile() == {"MSSH_TEST_WEB": "$MSSH_TEST_WEB,web2"}
 
 
 def test_a_list_of_an_env_file_may_grow_over_thousands_of_lines(env_aliases):

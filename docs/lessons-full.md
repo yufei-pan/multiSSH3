@@ -509,3 +509,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: with `rack=web1`, `all=$rack`, `rack=web2`, the command and a password went to web2, with exit code 0, where the shell that reads the same file has web1. A name used for a while (`base=10.0.0`, later `base=10.0.1`), a `local rack=$1` in a function of `~/.bashrc` and a `rack=web2 ./run.sh` did the same: the last two sent `mssh all` to a host named `1`, and to web2.
 - Original design was wrong because: the reader took an env file for a table of names, where it is a list of steps: each line is read with what the lines above have set. The table was right for the files it was made for, which set each name once.
 - Lesson: a file that another program reads too means what it means there: where the two readings differ, that program's is right. Before changing the reading, list the files that only the old one reads right, keep those, and change nothing else: a rule with one case (set anew in the same file, below the use) can be said in one sentence of the upgrade notes, and a reader can look for it in his files.
+
+## 2026-12-24 multiSSH3: += in an env file adds to a name
+- Changed: `web+=,web2` is read as `web="${web},web2"`. Before, the line set a name `web+`, which nobody can mean.
+- Why we had to change: `mssh web` left web2 out, with exit code 0 and no word on stderr, where a shell that reads the same file has it in the list.
+- Original design was wrong because: all in front of the first `=` was taken for the name, whatever it was.
+- Lesson: what a reader does not understand of a line whose sense is clear, it reads as the form it knows, or says that it left it out. Kept under a name that nobody asks for, the line is lost, and nobody hears of it.

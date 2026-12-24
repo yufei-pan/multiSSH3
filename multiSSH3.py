@@ -1369,13 +1369,16 @@ def readEnvFromFile():
 							key, _, values = field.partition('=')
 							key = key.strip().strip("'")
 							values = values.strip().strip("'")
+							# web+=,web2 is web="${web},web2"
+							added = key.endswith('+')
+							key = key[:-1] if added else key
 							# an empty value is kept: an empty host group (eu='') stands for no hosts
-							if key and key != values:
+							if key and (added or key != values):
 								# set anew in one file: the lines above keep the value that the name had there, as in the shell
 								for used_in, at in uses.get(key, ()):
 									used_in[at] = environemnt[key]
 								uses[key] = []
-								value = variable_re.split(values)
+								value = (['', '$' + key] if added else []) + variable_re.split(values)
 								for at in range(1, len(value), 2):
 									name = value[at].strip('${}')
 									if name == key:
