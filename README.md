@@ -596,7 +596,7 @@ mssh -q -- web1 grep -r TODO /srv
 
 ### `-u, --username USERNAME` | _`DEFAULT_USERNAME`_
 - You can specify the username for all hosts using this option and / or specifying username@hostname per host in the host list.
-- A user name can hold a domain: `-u alice@corp.example`, or `alice@corp.example@web1`, logs in as `alice@corp.example`. In front of a host only a domain with a dot counts, and none behind `root`; else the user ends at its first `@`. So `root@admin@web1`, which your shell makes of `root@$web` with `web=admin@web1`, is root on web1. Give a user such as `alice@corp` with `-u`, and the hosts without it.
+- A user name can hold a domain: `-u alice@corp.example`, or `alice@corp.example@web1`, logs in as `alice@corp.example`. In front of a host only a domain with a dot counts, and none behind `root`; else the user ends at its first `@`. So `root@admin@web1`, which your shell makes of `root@$web` with `web=admin@web1`, is root on web1. Give a user such as `alice@corp` with `-u`, and the hosts without it ( [limitations](docs/limitations.md#in-front-of-a-host-a-user-is-cut-at-an--that-no-domain-with-a-dot-follows) ).
 
 ### `-p, --password PASSWORD` | _`DEFAULT_PASSWORD`_
 - You can specify the password for all hosts using this option. Although it is recommended to use SSH keys / store password in config file for authentication.

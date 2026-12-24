@@ -1031,6 +1031,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1196, 2026-12-24 (not the user's words; to undo: "ask the host for the path before a fetch").
 
+### In front of a host, a user is cut at an `@` that no domain with a dot follows
+- Kind: known limitation
+- What the operator sees: `alice@corp@web1` logs in to web1 as `alice`, with the password of `-p`, as in every version before. After `-u alice@corp`, which is taken
+  whole, mssh names the host `alice@corp@web1` (`failed_hosts:`, `-j`, `-g`, a library's `Host.name`): a script that hands this name back logs in as `alice`, with
+  `-u alice@corp` on the line too, since a typed user wins. The same after `-u root@corp.example`, which is read back as `root`. And `admin@$web`, with
+  `john.doe@web1` in `web`, is the user `admin@john.doe`; it was admin up to 6.85.
+- The way out: give such a user with `-u`, and the hosts without one; on a retry, take the user off the names. Write `admin@web`, without the `$`, where `web` is in an
+  env file, or exported with neither `--script` nor `-C` on the line.
+- Why: the shell makes `root@admin@web1` of `root@$web`, and such lines mean root on web1. Only the dot tells a domain from a second user.
+- Revisit when: a site whose domain has no dot uses mssh.
+- Approved: chief's decision C1233, 2026-12-24 (not the user's words; to undo: "use ssh's own rule in front of a host").
+
 ### In an env file, the last setting of a name counts for every use of it
 - Kind: deferred
 - What the operator sees: an env file with `rack=web1`, then `all=$rack`, then `rack=web2`: `mssh all` runs on web2, with exit code 0, where a shell that reads the
