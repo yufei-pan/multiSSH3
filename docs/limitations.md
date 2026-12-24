@@ -1036,7 +1036,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: an env file with `rack=web1`, then `all=$rack`, then `rack=web2`: `mssh all` runs on web2, with exit code 0, where a shell that reads the
   same file has web1 in `all`. And a second line `web="$web,web2"` adds nothing to the first: it is reported as an alias loop, and mssh runs on web2 alone.
   6.85 and before do the same.
-- The way out: set each name once in the files that mssh reads. Or export the alias from the shell that reads the file: the environment wins over it.
+- The way out: set each name once in the files that mssh reads. Or export the name that you type on the line (`all`, `web`) from the shell that reads the file: for
+  that name the environment wins over the files, but not with `--script` or `-C`. To export one that they use inside another value (`rack`) does not help.
 - Why: mssh reads all its env files first and fills the variables in after that, so that a later file can set a name anew for the aliases of an earlier one. A
   mend has to keep that, so it needs a design of its own.
 - Revisit when: 6.87.

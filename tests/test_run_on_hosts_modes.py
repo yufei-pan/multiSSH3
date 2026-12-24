@@ -297,6 +297,8 @@ def _echoed_hosts(hosts, commands, **kwargs):
 	("", "alice@corp.example@.1-2,.3", "root", "alice@corp.example@.1 alice@corp.example@.2 root@.3"),
 	("", "u[1-2]@corp.example@.0/30", None, "u1@corp.example@.1 u1@corp.example@.2 u2@corp.example@.1 u2@corp.example@.2"),
 	("", "alice@corp.example@admin@.1,root@bob@corp.example@.2", None, "alice@corp.example@.1 root@.2"),
+	# right behind the first @, and with no ":" in it: a second user's domain, or password, is none
+	("", "ops@bob@corp.example@.1,ops@admin:p.w@.2", None, "ops@.1 ops@.2"),
 	# -u's is whole without a dot too: no second user is ever part of it
 	("", ".1", "u[1-2]@corp", "u1@corp@.1 u2@corp@.1"),
 	# behind a ":" stands a password, of which no more is shown than before
