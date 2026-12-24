@@ -473,6 +473,7 @@ def test_a_second_list_adds_to_a_first_that_is_the_configured_one(known, monkeyp
 	(["web1 -- - web3", "web2"], "web1,--,-,web3,web2"),
 	(["10.0.0.1 -10.0.0.3 web3", "web2"], "10.0.0.1,-10.0.0.3,web3,web2"),
 	(["'web1,10.0.0.0/24'", "web2"], "web1,10.0.0.0/24,web2"),
+	(["fd00::/64 10.0.0.0/225.255.255.0", "web2"], "fd00::/64,10.0.0.0/225.255.255.0,web2"),
 	(['"10.0.0.0/255.255.255.0"', "web2"], "10.0.0.0/255.255.255.0,web2"),
 	(["web1", "web2 -p hunter2"], "web1,web2 -p hunter2"),
 ])
