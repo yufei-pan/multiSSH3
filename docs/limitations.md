@@ -1034,13 +1034,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### One on one, a printed line run again, or -u with an alias, can give a host the file or command of another
 - Kind: deferred
 - What the operator sees: both with exit code 0, in 6.83 and before too.
-  (1) The `>` line that mssh prints of `mssh -11 web2,web1 a b` names the hosts as `web[1-2]`. Copied from the terminal or a log and run again, it
-  gives each of the two what the other had. The line in mssh's history is right.
-  (2) An alias of an env file that gives only some of its hosts a user is paired out of order with `-u`: with `GRP='admin@web1,web2'`,
-  `mssh -u root -11 GRP,web3 a b c` gives web2 `a`, web3 `b` and admin@web1 `c`.
-- The way out: (1) run the line of the history again, or name the hosts in your order. (2) Give every host of the alias its user, and leave `-u` out.
-- Why: (1) the line is written from the hosts as a set, apart from the run, which pairs them. (2) `-u` is put in front of the alias, not of the
-  hosts that it stands for.
+  (1) The `>` line that mssh prints of a run one on one (`-11`) writes the hosts sorted: `mssh -11 web2,web1 'echo 2' 'echo 1'` prints them as
+  `web[1-2]`. Copied from the terminal or a log and run again, it gives each of the two what the other had. The line in mssh's history is right.
+  (2) With `-u` (or a `DEFAULT_USERNAME` of a config file), a host to which an alias (an environment variable, exported or from an env file) gives
+  another user goes to the end of the list: with `GRP='admin@web1,web2'`, `mssh -u root -11 GRP,web3 'echo 1' 'echo 2' 'echo 3'` gives web2
+  `echo 1`, web3 `echo 2` and admin@web1 `echo 3`.
+- The way out: (1) run the line of the history again, or put your own host list back into the printed line (`--script` and `--no_history` record
+  none). (2) Write the hosts on the line in place of the alias: `mssh -u root -11 admin@web1,web2,web3 ...` pairs them in that order.
+- Why: (1) the line is written from the hosts as a set, apart from the run, which pairs them. (2) the order is read with `-u` in front of the alias,
+  where it takes the place of the users that the alias gives its hosts.
 - Revisit when: 6.85: one function is to say the order, for the run and for the line.
 - Noted: 2026-12-24, found by the reviews of 6.84; a deferral, not asked.
 
