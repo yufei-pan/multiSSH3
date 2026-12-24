@@ -1230,7 +1230,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
 		max_connections (int): Maximum concurrent SSH sessions. Default: 4 * os.cpu_count().
-		file (list or None): Files to copy to hosts. Default: None.
+		file (list, str or None): Files to copy to hosts, or one as a string. Default: None.
 		ipmi (bool): Use IPMI instead of SSH. Default: DEFAULT_IPMI.
 		interface_ip_prefix (str or None): Override IP prefix for host connection. Default: DEFAULT_INTERFACE_IP_PREFIX.
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
@@ -1422,6 +1422,7 @@ The completion's glue files did not change: nothing to install again.
 - Fixed: a sync (`-fs`, or `-f` with no destination) of a path with a `..` behind a link copies the file the path names. With `/data/current` a link to `/data/releases/7`, `mssh -fs /data/current/../x web1` copies `/data/releases/x`, to that place on `web1`; 6.82 sent `/data/x`, another file, or failed. Other links in front of such a `..` are written out too: the hosts need the real directories. Any other path goes where it went before, and a fetch (`-G`) reads every path as before ([limitations](docs/limitations.md#a-fetch-of-a-synced-path-with-a--behind-a-link-can-bring-the-file-beside-the-link)).
 - New: an IPv6 network is read as one: `-X fd00::/64` leaves out every host whose address lies in it, whatever its size ( a host that has an IPv4 address too is compared by that one, and is not left out ). 6.82 left out `fd00::` alone, with a warning that named the `64`. Among the hosts to run on it stands for its hosts, up to the limit of 1,048,576; `fd00::5/64`, a host's address with the length of its network, is the host, with a warning.
 - Fixed: a mask that no network has ( `-X 10.0.0.0/225.255.255.0`, `/255.255.255` ) gets the warning `hosts NOT skipped`, as `10.0.0.0/42` does, where it starts as no host's address does ( 0, 224 to 255 ). 6.82 took it for a second host, without a word, as mssh still takes one that starts otherwise ( `/25.255.255.0` ). `10.0.0.0/0.0.0.255`, the mask as access lists write it, is the network `10.0.0.0/24`.
+- Fixed: a library call that gives its one file as a string ( `file='/etc/app.conf'` ) copies that file. 6.82 and before read it letter by letter, and copied all of `/` to the hosts, with return code 0.
 - Fixed: a library call with `skip_hosts` as a list and `no_history=False` records it as mssh reads it, `-sh=web1,web2`; 6.82 wrote `-sh="['web1', 'web2']"`, and a run of such a line did not skip an address or a range in the list. Lines recorded before stay as they are.
 - Fixed: `mssh -fs -- web1 a b` syncs `a` and `b`, as `mssh -fs a web1 b` does; 6.82 took the two words for one command and looked for a path `a b` (exit code 66).
 - New: where some of the paths to send are not there and the others are, a warning names the missing ones, with `--script` too ( not with `-Q` ). The others are copied and the exit code is theirs, as before.

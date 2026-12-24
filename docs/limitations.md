@@ -1012,15 +1012,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
 
 ### A fetch of a synced path with a `..` behind a link can bring the file beside the link
-- Kind: deferred
+- Kind: known limitation
 - What the operator sees: `mssh -G -fs /data/current/../x web1`, where `current` is a link to `releases/7` on web1, fetches `/data/x`, not the
   `/data/releases/x` the path names there. In 6.81 and before too. A push is right since 6.83.
 - The way out: give the path without the `..`, or a destination of its own (`mssh -G -f /data/current/../x web1 /data/releases/`): the host then
   reads the path.
 - Why: the path is on the host, whose links this machine does not know. Read with this machine's links it would fetch another file, or none, where the
   host has a directory in the link's place.
-- Revisit when: 6.84.
-- Noted: 2026-12-23, found by 6.83's first review; a deferral, not asked.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1196, 2026-12-24 (not the user's words; to undo: "ask the host for the path before a fetch").
 
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation
@@ -1056,6 +1056,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the grey text can offer it at `-X`; a word of its own is looked up in DNS and named in an error too. One `-X` always did so; of two, 6.81 dropped the
   first whole. Behind an option or a `=`, a password in the first list is cut off before the line is echoed. A variable that `-X` names is read too,
   since 6.82 also where quotes reach mssh with its name (`OPTS="-X 'MYVAR'"`): a password among its words is looked up and named.
+  A library call that records its history (`no_history=False`) leaves the words of a `skip_hosts` list in it, of a generator too from 6.83 on, as
+  `-sh=web1,-p,hunter2`, where TAB and the grey text can offer them.
 - The way out: read the errors, the warnings and the `Skipping hosts:` line, which shows what mssh compares the hosts with. Give a
   host in `-X` as you give it among the hosts. In a program with threads, give `skip_hosts` the hosts, not a variable's name.
 - Why: a script keeps the names of hosts that are gone in its list for years, and no name resolves while DNS is down: stopping would cost the whole
@@ -1071,6 +1073,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   two `-X`.
 - Widened: 2026-12-23, chief's decision C1195 (not the user's words; to undo: "a password in a skip list must never be offered or stored"): what TAB, the
   grey text and `--store_config_file` do with it, and quotes around a variable's name.
+- Widened: 2026-12-24, chief's decision C1200 (not the user's words; to undo: "look up both addresses of each host when a skip list holds an IPv6 network"): a
+  name with addresses of both kinds beside an IPv6 network, and a mask that starts as a host's address can.
+- Widened: 2026-12-24, chief's decision C1199 (not the user's words; to undo: "leave a skip list with an option in it out of the history"): the words of a list that
+  a library call records in the history.
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
@@ -1901,5 +1907,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: `no_proxy` and `SUBNET` hold networks too, and their addresses would stand at TAB in place of the few hosts known in them: `mssh 192.` and TAB
   wrote `192.168.1.[1-254]` in a build that took them.
 - Revisit when: someone wants it, with a sign that tells such a variable from a `no_proxy`.
-- Approved: open: QAW.
+- Approved: chief's decision C1197, 2026-12-24 (not the user's words; to undo: "TAB must offer network variables at once").
 - Noted: 2026-12-23, by 6.82's and 6.83's reviews. TAB behind the `/` of a network or a `,` inside brackets, which belonged here, is mended in 6.83.
+
+### TAB offers the parts of a password with a comma in an env file as hosts
+- Kind: known limitation
+- What the operator sees: with `MYPASS='hunter2,x9'` in `~/.bashrc` or another env file that mssh reads, TAB offers `MYPASS`, `hunter2` and `x9` as hosts. Only a
+  value of letters, digits and `._-,[]@*?:$` counts. In 6.82 and before too.
+- The way out: keep passwords out of the env files mssh reads, or name the files that hold hosts in `DEFAULT_ENV_FILES`.
+- Why: `login='login1,login2'` looks the same, and its hosts may be known to DNS alone. A rule that asks for an address, a range or a known host drops such groups
+  from TAB until their first use.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").

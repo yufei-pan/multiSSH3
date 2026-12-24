@@ -7614,7 +7614,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
 		max_connections (int): Maximum concurrent SSH sessions. Default: 4 * os.cpu_count().
-		file (list or None): Files to copy to hosts. Default: None.
+		file (list, str or None): Files to copy to hosts, or one as a string. Default: None.
 		files (list or None): Deprecated: Files to copy to hosts. Default: None.
 		ipmi (bool): Use IPMI instead of SSH. Default: DEFAULT_IPMI.
 		interface_ip_prefix (str or None): Override IP prefix for host connection. Default: DEFAULT_INTERFACE_IP_PREFIX.
@@ -7679,6 +7679,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if not isinstance(skip_hosts, str):
 		# read once, before the history writes it: a generator is empty then
 		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or ()))
+	# (a program may give its one file as a string. Read letter by letter, /etc/hosts was /, e, t, c ...: all of / went to the hosts)
+	file, files = ([given] if isinstance(given, str) else given for given in (file, files))
 	if not no_history:
 		record_command_history(dict(locals(), skip_hosts=_typed_host_str(skip_hosts)))
 	if error_only:

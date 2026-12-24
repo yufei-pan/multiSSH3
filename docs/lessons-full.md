@@ -425,3 +425,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: 6.82 split it at the `/`, so `-X fd00::/64` left out `fd00::` alone, and the command ran on the network.
 - Original design was wrong because: 6.82 accepted networks in the terms it had for IPv4 ranges, four lists of octets, so the form held for one kind of address only.
 - Lesson: a form accepted for one kind of value is accepted for every kind the tool takes (here IPv4 and IPv6): ask the library that reads both, not a representation made for one of them. That was also less code.
+
+## 2026-12-24 multiSSH3: a file given as a string is that file
+- Changed: `run_command_on_hosts(file=...)` and `files=...` take one path as a string, as `hosts`, `commands` and `skip_hosts` do. Before, a string was read as a list of its letters.
+- Why we had to change: `file='/etc/hosts'` was `/`, `e`, `t`, `c` and so on. Of these `/` exists, so all of `/` was copied to the hosts, with return code 0 (found by 6.83's final review; in 6.81 and before too).
+- Original design was wrong because: the argument was written for the command line, whose parser always gives a list, and Python reads a string as a list of letters without a word.
+- Lesson: an argument of a library that takes a list of texts takes one text too, from the first version: a string is a list to Python, and what comes of its letters can do harm.

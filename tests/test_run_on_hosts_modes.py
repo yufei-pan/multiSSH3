@@ -428,6 +428,17 @@ def _copied_files(monkeypatch, files, commands="/dest/", **kwargs):
 	return hosts[0].files
 
 
+@pytest.mark.parametrize("name", ["file", "files"])
+def test_a_file_given_as_a_string_is_that_file(monkeypatch, tmp_path, name):
+	# read letter by letter, /etc/hosts was /, e, t, c ...: all of / went to the hosts, with return code 0
+	path = str(tmp_path / "app.conf")
+	(tmp_path / "app.conf").write_text("wanted")
+	_mock_run(monkeypatch)
+
+	for commands in ("/dest/", None):
+		assert [host.files for host in multiSSH3.run_command_on_hosts("mock-a", commands, no_start=True, **{name: path})] == [[path]]
+
+
 def test_existing_path_with_glob_characters_is_copied_as_written(monkeypatch, tmp_path):
 	# the shell already expanded the user's globs; glob would read [1] as a character class
 	(tmp_path / "report1.txt").write_text("other file")
