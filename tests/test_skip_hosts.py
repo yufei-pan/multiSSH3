@@ -89,7 +89,7 @@ def _one_host(name, part=None, address=""):
 
 
 def _option(name, part=None):
-	return ("Error: {}hosts NOT skipped for {!r}: {!r} is an option, not a host. What stands behind it may be a password: it is not looked up or shown, and skips at most a host of "
+	return ("Error: {}hosts NOT skipped for {!r}: {!r} is an option, not a host. What stands behind it may be a password: it is neither looked up nor named here, and skips at most a host of "
 		"that very name".format(X, part or name, name))
 
 
@@ -279,13 +279,16 @@ def test_what_is_said(known, monkeypatch, tmp_path, capsys, skipped, code, ran, 
 @pytest.mark.parametrize("skipped, left_out, shown", [
 	("web1 -phunter2", ["web1"], ["-p"]),
 	("web1 -p hunter2", ["web1"], ["-p"]),
-	("web1 --password=hunter2 pw=hunter2", ["web1"], ["--"]),
+	("web1 --password=hunter2 pw=hunter2", ["web1"], ["--p"]),
 	("web1 -u root -p hunter2! -q", ["web1"], ["-u"]),
 	("'-phunter2 web1'", ["web1"], ["-p"]),
 	# told before a user is cut off
 	("web1 -phunt@hunter2", ["web1"], ["-p"]),
-	("web1 --password=P@hunter2", ["web1"], ["--"]),
+	("web1 --password=P@hunter2", ["web1"], ["--p"]),
 	("a@-phunter2", [], ["-p"]),
+	# also where the word names nobody by itself
+	("web1 -phunter2@ hunter2", ["web1"], ["-p"]),
+	("web1 -phun[2-1]ter2 hunter2", ["web1"], ["-p"]),
 	# hosts behind an option: by the name typed, and by the address this machine knows by itself
 	("web1 -q web2 db1", ["db1", "web1", "web2"], ["-q"]),
 	("-q 10.1.0.2,www 10.1.0.3/32", ["web2", "web3"], ["-q"]),
@@ -411,8 +414,9 @@ def test_a_second_list_adds_to_a_first_that_is_the_configured_one(known, monkeyp
 	# 6.81 dropped the first list, a password in it too: the joined one is echoed and recorded, so what may be one goes. The option last: web2 is looked up
 	(["web1 -p hunter2 web3", "web2"], "web1,web2,-p"),
 	(["'-phunter2'", "web2", "web3"], "web2,web3,-p"),
-	(["web1 --password=hunt@er2 pw=hunter2", "web2"], "web1,web2,--"),
+	(["web1 --password=hunt@er2 pw=hunter2", "web2"], "web1,web2,--p"),
 	(["web1 pw=hunter2", "web2"], "web1,pw=,web2"),
+	(["web1 -- - web3", "web2"], "web1,--,-,web3,web2"),
 	(["web1", "web2 -p hunter2"], "web1,web2 -p hunter2"),
 ])
 def test_the_joined_list_is_echoed_and_stored_as_one(known, lists, joined):

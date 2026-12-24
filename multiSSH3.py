@@ -2300,14 +2300,20 @@ def _host_names_in(words, user=None):
 				yield token_user, name, _local_hostname_source(name)
 
 def _skip_names_in(words, user=None):
-	'''_host_names_in for hosts to skip: an IPv4 range or network comes as it stands (source 'range'), to be compared with, not written out.'''
+	'''
+	_host_names_in for hosts to skip, whose user says nothing. An IPv4 range or network comes as it stands (source 'range'), to be compared with, not
+	written out, and an option typed into the list as what may be shown of it, -p for -pPASSWORD (source 'option').
+	'''
 	for word in words:
-		own, _, host = word.rpartition('@')
-		if getIP(host, local=True) or not (_network(host) or _IPV4_RANGE_RE.match(host)):
-			yield from _host_names_in([host], own or user)
+		host = word.rpartition('@')[2]
+		option = re.match('-+[^-]', word) or re.match('-+[^-]', host)
+		if option:
+			yield None, option.group(), 'option'
+		elif getIP(host, local=True) or not (_network(host) or _IPV4_RANGE_RE.match(host)):
+			yield from _host_names_in([host])
 		elif all(_ipv4_octets(host)):
 			# (one that counts down has none for its last)
-			yield own or user, host, 'range'
+			yield None, host, 'range'
 
 def _alias_members(words, path=(), user=None, names_in=_host_names_in):
 	'''
@@ -2663,8 +2669,8 @@ def expand_hostnames(hosts, hosts_only=False):
 	return __expand_hostnames(hosts)
 
 def _shown(part):
-	'''What may be shown and looked up of a part of a skip list: up to a "=", or the letter behind a "-", as a password may follow.'''
-	return re.match('-.?|[^=]*=?', part).group()
+	'''What may be shown and looked up of a part of a skip list: up to a "=", or the letter behind the first "-", as a password may follow.'''
+	return re.match('-+.?|[^=]*=?', part).group()
 
 @cache_decorator
 def _read_skip_hosts(parts):
@@ -2685,13 +2691,14 @@ def _read_skip_hosts(parts):
 		# (behind a user there may be nothing but an empty variable)
 		host = part if part[0] == '-' else part.rpartition('@')[2] or '@'
 		names_one = False
-		for user, name, source, loop in _alias_members([host], names_in=_skip_names_in):
-			if not hidden and re.match('-+[^-]', user or name):
-				hidden = True
-				_validate_host(_shown(user or name), to_skip=not_skipped(host), why='is an option, not a host. What stands behind it may be a password: '
-					'it is not looked up or shown, and skips at most a host of that very name')
+		for _, name, source, loop in _alias_members([host], names_in=_skip_names_in):
 			names_one = True
-			if source == 'range':
+			if source == 'option':
+				if not hidden:
+					_validate_host(name, to_skip=not_skipped(host), why='is an option, not a host. What stands behind it may be a password: '
+						'it is neither looked up nor named here, and skips at most a host of that very name')
+				hidden = True
+			elif source == 'range':
 				ranges[name, hidden] = _ipv4_octets(name)
 				if not hidden:
 					_warn_of_length(name, where)
@@ -8403,7 +8410,7 @@ class _AddHosts(argparse._AppendAction):
 		given = getattr(namespace, self.dest)
 		if given is not self.default:
 			parts = [_shown(part.strip('\'"')) for part in _split_host_str(given)]
-			option = next((place for place, part in enumerate(parts) if part[:1] == '-' and part != '-'), len(parts))
+			option = next((place for place, part in enumerate(parts) if re.match('-+[^-]', part)), len(parts))
 			values = ','.join(filter(None, parts[:option] + [values] + parts[option:option + 1]))
 		setattr(namespace, self.dest, values)
 

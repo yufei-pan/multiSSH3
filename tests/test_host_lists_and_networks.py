@@ -178,6 +178,9 @@ def test_a_name_with_a_slash_given_in_a_list_is_one_name(monkeypatch):
 
 	assert sorted(host.name for host in multiSSH3.run_command_on_hosts(["vsock/7", "10.0.0.1"], ["true"], no_start=True)) == ["10.0.0.1", "vsock/7"]
 	assert sorted(multiSSH3.expand_hostnames(["vsock/[8-9]"])) == ["vsock/8", "vsock/9"]
+	# one on one too: 6.81 took it apart there, and gave it the last command
+	hosts = multiSSH3.run_command_on_hosts(["vsock/7", "10.0.0.1"], ["a", "b"], oneonone=True, no_start=True)
+	assert [(host.name, host.command) for host in hosts] == [("vsock/7", "a"), ("10.0.0.1", "b")]
 
 
 def test_one_on_one_gives_the_commands_to_a_list_in_the_order_of_its_hosts():

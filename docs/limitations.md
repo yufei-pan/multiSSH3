@@ -399,12 +399,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   config (the second case below), and TAB and the grey text never offer one back, where mssh reads that option in the line's own
   words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
   - Typed on mssh's own command line: other local users can see it in `ps`, and it lands in your shell history (README, [the `-p`
-    option](../README.md#-p---password-password--_default_password_): `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off
+    option](../README.md#-p---password-password--default_password): `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off
     the line).
   - In the config that `--generate_config_file` prints and `--store_config_file` writes:
     [its entry](#--store_config_file-writes-a-password-given-on-the-command-line-in-plain-text).
   - A password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-M` with `-im redfish`) as an argument, visible in
-    `ps` while it runs (README, [the `-im` option](../README.md#-im---ipmi_method-ipmi_method--_default_ipmi_method_)).
+    `ps` while it runs (README, [the `-im` option](../README.md#-im---ipmi_method-ipmi_method--default_ipmi_method)).
   - Glued to a long option's name with no `=` or space (`--password$PW`, `--pass$PW`), or in a word that starts none of mssh's
     options (`-zhunter2`):
     [its entry](#a-password-glued-to-an-options-name-with-no--or-space-is-named-in-msshs-error-and-run-shown-and-recorded-on-python-36).
@@ -1014,8 +1014,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### A library call that records its history writes a list of skip hosts as Python shows it
 - Kind: deferred
 - What the operator sees: a program that calls `run_command_on_hosts` with `skip_hosts` as a list and `no_history=False` leaves a line in mssh's
-  history that holds `-sh="['web1', 'web2']"`. Typed again from there, it stops: mssh cannot read the brackets as hosts (6.81 reported them and ran on
-  the hosts to skip).
+  history that holds `-sh="['web1', 'web2']"`. Typed again from there, mssh cannot read the brackets as hosts: it reports them, and the command
+  runs on the hosts to skip (6.81 stopped, but for a list of one host).
 - The way out: give `skip_hosts` as one string (`web1,web2`).
 - Why: the history writes the value it was given; the hosts are joined, the skip list is not.
 - Revisit when: 6.83.
@@ -1033,29 +1033,36 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation
-- What the operator sees: the command runs on a host that `-X, --skip_hosts` was to leave out:
+- What the operator sees: a part of `-X, --skip_hosts` that mssh cannot read (`node[2-]`, `node[1:3]`, `web1:22`), or that does not resolve, is reported
+  (`hosts NOT skipped for 'node[2-]'`), and the command runs on the hosts it was to leave out. It counts as a failed host, so the exit code tells;
+  where DNS or your ssh config takes it for one host (the `3` of `10.0.0.1,3` is `0.0.0.3`; `node*` under a `Host node*` with a ProxyJump), it is a
+  warning, and the exit code does not tell. Besides:
   - A slip that could be a host's name or address (`wbe1`, `node1-3`, `10.0.0.1O`, `10.0.0.11` for `10.0.0.1`). mssh reports a name that does not
-    resolve and counts it, and the run goes on; it says nothing where the slip is another host (`[fd00::1]:22` is the address `fd00::1:22`),
+    resolve and counts it; it says nothing where the slip is another host (`[fd00::1]:22` is the address `fd00::1:22`),
     where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
-  - A range that counts down (`node[10-1]`) names no host: mssh warns, and the run goes on, as a script's `node[1-$N]` with N of 0 is meant so.
-  - `10.0.1.*` names `10.0.1.1` to `10.0.1.254`, as among the hosts. In a run on a larger network (`10.0.0.0/23`) `10.0.1.0` and `10.0.1.255`
-    are hosts too: `10.0.1.0/24` skips all of them.
+  - A range that counts down (`node[10-1]`) names no host: mssh warns, and does not count it, as a script's `node[1-$N]` with N of 0 is meant so.
+    In a variable or alias that `-X` names, it says nothing.
+  - `10.0.1.*` (also `10.0.1.x`, `10.0.1.?`) names `10.0.1.1` to `10.0.1.254`, as among the hosts. In a run on a larger network (`10.0.0.0/22`)
+    `10.0.1.0` and `10.0.1.255` are hosts too: `10.0.1.0/24` skips all of them.
   - Another name of a host for which mssh finds no address (one behind a ProxyJump): it is compared by the name typed alone, so `-X db1` does
     not skip `db1.example.com`.
   - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address.
   - In a program that calls mssh from several threads, a skip list kept in an environment variable, while another thread's call has
-    `no_env=True`: mssh now and then takes the variable's name for a host that does not resolve (19 of 300 calls aimed at it). 6.81 does it too.
+    `no_env=True`: mssh now and then takes the variable's name for a host that does not resolve (about 1 in 12 calls aimed at it, as in 6.81).
 
   The other way round, hosts that share an address (ports behind one gateway) are left out together.
-- The way out: look at the exit code, and at the `Skipping hosts:` line, which shows the names and addresses mssh compares the hosts with. Give a
+- The way out: read the errors, the warnings and the `Skipping hosts:` line, which shows what mssh compares the hosts with. Give a
   host in `-X` as you give it among the hosts. In a program with threads, give `skip_hosts` the hosts, not a variable's name.
-- Why: only you know that `wbe1` was to be web1, and scripts keep names of hosts that are gone in their lists for years: stopping at each name
-  that does not resolve would stop them all. To see another name or address of a host, mssh would have to look up every one of every host.
-  `no_env` is one setting for the whole process.
+- Why: a script keeps the names of hosts that are gone in its list for years, and no name resolves while DNS is down: stopping would cost the whole
+  run, for a host that cannot be reached either. Only you know that `wbe1` was to be web1. To see another name or address of a host, mssh would
+  have to look up every one of every host. `no_env` is one setting for the whole process.
 - Revisit when: a command ran on a host to be skipped, in one of these ways or another.
-- Approved: open: QAS
-- Noted: 2026-12-23. What was deferred here in 6.81 (networks, a bare number, the silence about a range that counts down, a second `-X`, a user in front of a host
-  with no address, names in a form mssh does not read, calls from several threads but for the one above) is mended in 6.82.
+- Approved: chief's decision C1186, 2026-12-23 (not the user's words; to undo: "name the part of the skip list to mend"); that the run goes on is the
+  user's answer of 2026-12-23 to QAS (a): "I will tend to go with report and go on. ... at least in script mode, I definitely want it to go on."
+- Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (networks, the silence about a bare number and about a range that counts down, a
+  second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does not
+  read: they are reported, with the word that their hosts are not skipped.
+
 
 ## Autocomplete
 
@@ -1884,3 +1891,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
   own only. 6.80 did the same.
 - Revisit when: 6.83.
 - Noted: 2026-12-23, found by 6.81's reviews; a deferral, not asked.
+
+### TAB knows the networks and lists of 6.82 only in part
+- Kind: deferred
+- What the operator sees: TAB does not offer an alias of an env file that holds a network (`lab='10.0.0.0/24'`) or a list with a blank
+  (`rack='node[1, 3]'`), though mssh runs it. Right behind the `/` of a network or a `,` in a list, TAB starts a new host: with `10.0.0.0/24` used
+  before, it makes `mssh 10.0.0.0/` into `mssh 10.0.0.0/10.0.0.0/24`.
+- The way out: type the alias; press TAB in front of the `/` (`mssh 10.0.` becomes `mssh 10.0.0.0/24`).
+- Why: a value of an env file counts as hosts only where it holds the characters of host names and ranges alone, so that a path is none, and a `/` or a
+  blank needs a rule of its own there. The host being typed is found by the last separator, not by the pattern mssh splits by.
+- Revisit when: 6.83.
+- Noted: 2026-12-23, found by 6.82's final review; a deferral, not asked.
