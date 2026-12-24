@@ -370,7 +370,7 @@ mssh testrig[1-10] lsblk
 mssh ww[a-c],10.100.0.* 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /etc/fstab'
 ```
 
-A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One name stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way. In `-X, --skip_hosts` either one stops mssh before anything runs, as going on would run on hosts meant to be skipped.
+A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range or wildcard name, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way. In `-X, --skip_hosts` a range mssh cannot expand stops it before anything runs, as going on would run on hosts meant to be skipped.
 
 A host you give that names no host at all, such as a range counting down ( `node[10-1]`, `10.0.0.20-10` ) or an empty alias, is an error like a name that does not resolve: mssh says why, counts it as a failed host and lists it in `failed_hosts`. When none of the hosts you gave names a host, mssh stops with `Exiting: no hosts to run on` without running anything. Empty groups inside an alias ( like `eu=''` in the example above ) are fine. If `-X, --skip_hosts` excludes every host, mssh warns.
 
@@ -860,7 +860,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-X, -sh, --skip_hosts SKIP_HOSTS` | _`DEFAULT_SKIP_HOSTS`_
 - A comma separated list of hosts to skip. 
-- This field will be expanded in the same way as the host list. A name that does not resolve is reported and the run goes on; a range mssh cannot expand ( an end missing, or more than 1,048,576 hosts ) stops mssh before anything runs.
+- This field will be expanded in the same way as the host list. A range mssh cannot expand ( `node[2-]`, `node[1,3]`, `10.0.0.1-255`, or more than 1,048,576 hosts ) stops mssh before anything runs; a name that does not resolve is reported and the run goes on.
 - Useful when you want to skip some hosts temporarily without modifying the host list.
 
 ### `--generate_config_file` | False
@@ -1239,7 +1239,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		greppable (bool): Output in greppable table format. Default: DEFAULT_GREPPABLE_MODE.
 		will_update_unreachable_hosts (bool): Update global unreachable hosts file. Default: _DEFAULT_UPDATE_UNREACHABLE_HOSTS.
 		no_start (bool): If True, return Host objects without running commands. Default: _DEFAULT_NO_START.
-		skip_hosts (str or None): Hosts to skip. Default: DEFAULT_SKIP_HOSTS.
+		skip_hosts (str or None): Hosts to skip. A range mssh cannot expand raises MultiSSHError, and nothing runs. Default: DEFAULT_SKIP_HOSTS.
 		window_width (int): Minimum width per curses window. Default: DEFAULT_WINDOW_WIDTH.
 		window_height (int): Minimum height per curses window. Default: DEFAULT_WINDOW_HEIGHT.
 		single_window (bool): Use a single curses window for all hosts. Default: DEFAULT_SINGLE_WINDOW.

@@ -26,7 +26,7 @@ env_file = sys.argv[2]
 m._env_files, m._explicit_env_files = [env_file], {os.path.abspath(env_file)}
 with open('/proc/self/status') as f:
 	size = next(int(line.split()[1]) for line in f if line.startswith('VmSize'))
-# giving up on a[1-99999]b[1-99999] takes 95 MB
+# giving up on a[1-99999]b[1-99999] takes 190 MB
 resource.setrlimit(resource.RLIMIT_AS, ((size << 10) + (400 << 20),) * 2)
 given = {}
 for name in sys.argv[3:]:
@@ -133,9 +133,26 @@ def test_more_hosts_than_the_limit_still_compact(six_hosts_a_name, capsys):
 	# the limit is on one name given, not on the names of a list
 	names = ["n{}".format(number) for number in range(1, 9)]
 	assert multiSSH3.compact_hostnames_local(names) == ["n[1-8]"]
-	assert multiSSH3.compact_hostnames(names) == ["n[1-8]"]
 	assert len(multiSSH3.expand_hostnames(["10.0.0.1-6", "10.0.0.7-9"])) == 9
+	# not into a name past it, which a run would reject
+	assert multiSSH3.compact_hostnames(["n[1-4]", "n[5-8]"]) == names
+	assert multiSSH3.compact_hostnames(names[:6]) == ["n[1-6]"]
 	assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("whole", ["node[1-7]", "rack[1-3]n[1-]", "u[1-4]@n[1-2]"])
+def test_a_name_kept_whole_leaves_the_others_compacted(six_hosts_a_name, whole):
+	# a failed_hosts line, the host groups TAB offers
+	assert sorted(multiSSH3.compact_hostnames_local([whole, "n1", "n2"])) == sorted(["n[1-2]", whole])
+
+
+def test_what_is_written_on_the_way_is_bounded(six_hosts_a_name):
+	# n[1-1000][1-1000][1-1000][5-1] names nobody, but kept a CPU busy for an hour; 'a' * 4000 + '[1-999999]' took 4 GB
+	assert multiSSH3._range_names("n[1-3][1-3][1-3][5-1]", 6) is None
+	assert multiSSH3._range_names("n" * 600 + "[1-5]", 6) is None
+	assert len(multiSSH3._range_names("n" * 200 + "[1-6]", 6)) == 6
+	numbers = ["n{}".format(number) for number in range(1000, 3000)]
+	assert multiSSH3._range_names("n[" + ",".join(name[1:] for name in numbers) + "]", len(numbers)) == set(numbers)
 
 
 def _run_main(monkeypatch, tmp_path, capsys, argv):
@@ -153,52 +170,90 @@ def _run_main(monkeypatch, tmp_path, capsys, argv):
 
 
 def test_mssh_runs_on_the_other_hosts_and_counts_the_name_once(six_hosts_a_name, monkeypatch, tmp_path, capsys):
-	code, ran, err = _run_main(monkeypatch, tmp_path, capsys, ["-u", "root", "--repeat", "2", "x.x.x.x,10.0.0.1"])
+	code, ran, err = _run_main(monkeypatch, tmp_path, capsys, ["-u", "root", "--repeat", "2", "-X", "10.0.0.9", "x.x.x.x,10.0.0.1"])
 
 	assert (code, ran) == (1, ["root@10.0.0.1"] * 2)
 	assert err.count(TOO_MANY.format("x.x.x.x")[:-1]) == 1
 	assert [line for line in err if "x.x.x.x" in line][1:] == ["failed_hosts: x.x.x.x"]
 
 
+def test_names_that_join_past_the_limit_all_run(six_hosts_a_name, monkeypatch, tmp_path, capsys):
+	code, ran, err = _run_main(monkeypatch, tmp_path, capsys, ["-u", "root", "10.0.0.1-4,10.0.0.5-8"])
+
+	assert (code, len(ran), [line for line in err if line.startswith("Error")]) == (0, 8, [])
+
+
 def test_mssh_stops_when_every_name_is_past_the_limit(six_hosts_a_name, monkeypatch, tmp_path, capsys):
 	assert _run_main(monkeypatch, tmp_path, capsys, ["x.x.x.x"]) == (1, [], [TOO_MANY.format("x.x.x.x")[:-1], "Exiting: no hosts to run on"])
 
 
-OPEN = " has a range with an end missing: give both ends, such as node[2-9]"
 SKIP_STOPS = [
-	# (-X, what the message says after "-X, --skip_hosts: ")
-	("x.x.x.x", TOO_MANY.format("x.x.x.x")[len("Error: "):-1]),
-	("10.0.0.9,node[1-7]", TOO_MANY.format("node[1-7]")[len("Error: "):-1]),
-	("u[1-4]@10.0.0.1-2", TOO_MANY.format("u[1-4]@10.0.0.1-2")[len("Error: "):-1]),
-	("wide", TOO_MANY.format("10.0.0.1-7")[len("Error: "):-1]),
-	("node[2-]", "'node[2-]'" + OPEN),
-	("10.0.0.[2-]", "'10.0.0.[2-]'" + OPEN),
-	("root@10.0.0.[-2],10.0.0.9", "'root@10.0.0.[-2]'" + OPEN),
-	("open", "'10.0.0.[2-]'" + OPEN),
-	("\x07node[1-7]", TOO_MANY.format("\x07node[1-7]")[len("Error: "):-1]),
-	("\x07node[2-]", "'\\x07node[2-]'" + OPEN),
+	# (-X, what mssh cannot expand of it)
+	("x.x.x.x", ["x.x.x.x"]),
+	("10.0.0.9,node[1-7]", ["node[1-7]"]),
+	("u[1-4]@10.0.0.1-2", ["u[1-4]@10.0.0.1-2"]),
+	("wide", ["10.0.0.1-7"]),
+	# past the limit only once expanded
+	("u[1-4]@pair", ["u[1-4]@pair"]),
+	("users", ["users"]),
+	("node[2-]", ["node[2-]"]),
+	("root@10.0.0.[-2],10.0.0.9", ["10.0.0.[-2]"]),
+	("open", ["10.0.0.[2-]"]),
+	("node[1,3]", ["3]", "node[1"]),
+	("10.0.0.[1-3", ["10.0.0.[1-3"]),
+	("10.0.0.2-", ["10.0.0.2-"]),
+	("10.0.0.1-255", ["10.0.0.1-255"]),
+	("\x07node[1-7]", ["\x07node[1-7]"]),
 ]
 
 
-@pytest.mark.parametrize("skipped, why", SKIP_STOPS)
-def test_a_skip_host_whose_range_cannot_be_written_out_stops_mssh(six_hosts_a_name, monkeypatch, tmp_path, capsys, skipped, why):
+def _cannot_expand(names):
+	return "-X, --skip_hosts: mssh cannot expand {}: give each range both ends in its own [], such as node[1-3],node[7-9]".format(", ".join(map(repr, names)))
+
+
+@pytest.mark.parametrize("skipped, names", SKIP_STOPS)
+def test_a_skip_host_mssh_cannot_expand_stops_it(six_hosts_a_name, monkeypatch, tmp_path, capsys, skipped, names):
 	# 6.80 ran the command on the hosts meant to be left out
-	assert _run_main(monkeypatch, tmp_path, capsys, ["-X", skipped, "10.0.0.1-3"]) == (1, [], ["Exiting: -X, --skip_hosts: " + why])
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", {"n1": "10.9.9.1", "n2": "10.9.9.2"}.get)
+
+	code, ran, err = _run_main(monkeypatch, tmp_path, capsys, ["-X", skipped, "10.0.0.1-3"])
+
+	assert (code, ran, err[-1]) == (1, [], "Exiting: " + _cannot_expand(names))
+	assert all(line.startswith("Error: ") for line in err[:-1])
 
 
-@pytest.mark.parametrize("skipped, why", SKIP_STOPS)
-def test_such_a_skip_host_raises_in_the_library(six_hosts_a_name, monkeypatch, skipped, why):
+@pytest.mark.parametrize("skipped, names", SKIP_STOPS)
+def test_such_a_skip_host_raises_in_the_library(six_hosts_a_name, monkeypatch, skipped, names):
 	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda **kwargs: pytest.fail("ran"))
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", {"n1": "10.9.9.1", "n2": "10.9.9.2"}.get)
 
-	with pytest.raises(multiSSH3.MultiSSHError) as error:
-		multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], skip_hosts=skipped.split(","))
+	# also where an earlier call had it as a host, and in a call after that
+	assert multiSSH3.run_command_on_hosts(["10.0.0.1"] + skipped.split(","), ["true"], no_start=True)
+	for _ in range(2):
+		with pytest.raises(multiSSH3.MultiSSHError) as error:
+			multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], skip_hosts=skipped.split(","))
+		assert error.value.code == 1 and str(error.value) == _cannot_expand(names)
+	assert len(multiSSH3.run_command_on_hosts("10.0.0.1-3", ["true"], no_start=True)) == 3
 
-	assert error.value.code == 1 and str(error.value) == "-X, --skip_hosts: " + why
+
+def test_an_ssh_config_that_takes_any_name_does_not_hide_an_open_range(six_hosts_a_name, monkeypatch, tmp_path, capsys):
+	# Host * with a ProxyJump: 6.80 took node[2-] for one more host to skip, and said nothing
+	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: hostname)
+
+	assert _run_main(monkeypatch, tmp_path, capsys, ["-X", "node[2-]", "node[1-3]"]) == (1, [], ["Exiting: " + _cannot_expand(["node[2-]"])])
+
+
+def test_user_ranges_of_the_line_count_for_skip_hosts_too(six_hosts_a_name, monkeypatch, tmp_path, capsys):
+	code, ran, err = _run_main(monkeypatch, tmp_path, capsys, ["-u", "u[1-3]", "-X", "node[1-3]", "node1"])
+
+	assert (code, ran, err[-1]) == (1, [], "Exiting: " + _cannot_expand(["u[1-3]@node[1-3]"]))
 
 
 @pytest.mark.parametrize("skipped, code, ran, error", [
 	("10.0.0.2-7", 0, ["10.0.0.1"], []),
 	("10.0.0.[2-3]", 0, ["10.0.0.1"], []),
+	# joined they are more than one name may stand for
+	("10.0.0.2-4,10.0.0.5-9", 0, ["10.0.0.1"], []),
 	# a dead name in a script's list
 	("dead,10.0.0.2", 1, ["10.0.0.1", "10.0.0.3"], ["Error: 'dead' is not a valid hostname or IP address!"]),
 	# a range that counts down, as a script may work out an empty one: no host is skipped, and nothing is said

@@ -2066,7 +2066,10 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 		for hostname in hostnames_str.split(',')
 	)))
 	compact_hosts = __compact_hostnames(hostSet)
-	if verify:
+	if any(_too_many_hosts(name) for name in compact_hosts):
+		# names that fit joined into one that does not: a run, which expands them again, would reject it
+		compact_hosts = hostSet
+	elif verify:
 		if not _expands_to(compact_hosts, hostSet):
 			if not __global_suppress_printout:
 				eprint(f"Error compacting hostnames: {hostSet} -> {compact_hosts}")
@@ -2076,6 +2079,8 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 #%% ------------ Expanding Hostnames ----------------
 # invalid host names reported during the current run_command_on_hosts call
 _reported_invalid_hosts = set()
+# ranges mssh cannot expand, noted by _validate_host since the expansion caches were cleared: a cached name is not validated again
+_rejected_ranges = set()
 # aliases met inside themselves that are no host either, each counted once towards the exit code
 _counted_alias_loops = set()
 
@@ -2207,11 +2212,16 @@ def _validate_host(hostname, loop=None, too_many=False):
 		too_many (bool, optional): hostname is known to stand for too many hosts (with a user range)
 	'''
 	too_many = too_many or _too_many_hosts(hostname)
+	if too_many or '[' in hostname or ']' in hostname:
+		# before the lookups: the ssh config (Host node*) may take node[2-] for a host
+		_rejected_ranges.add(hostname)
 	if not too_many and getIP(hostname,local=False):
 		return [hostname]
 	if not too_many and _ssh_config_target(hostname):
 		# ssh reaches it through the ssh config, e.g. a host behind a ProxyJump
 		return [hostname]
+	if _IPV4_LIKE_RE.match(hostname):
+		_rejected_ranges.add(hostname)
 	global __mainReturnCode
 	global __failedHosts
 	# validated again after the caches refresh: report once per run_command_on_hosts call
@@ -2328,8 +2338,8 @@ def _expand_alias(alias, source):
 	return hosts
 
 # The most hosts one name given may stand for, a user range in front of it multiplied. 172.16-31.x.x, the largest private block
-# below 10/8, fits (1,040,384 hosts): a run of it needs about 2.4 GB and 6 minutes before its first connection (2.25 KB a host and
-# the time measured at 260,096 hosts, the compaction at 1,040,384). 10.x.x.x, sixteen times that, would need 37 GB and hours
+# below 10/8, fits (1,040,384 hosts): a run of it needs an estimated 2.4 GB and 6 minutes before its first connection (from 2.25 KB a
+# host and the time at 260,096 hosts, and the compaction at 1,040,384). 10.x.x.x, sixteen times that, would need 37 GB and hours
 _HOSTS_PER_NAME_LIMIT = 1 << 20
 _TOO_MANY_HOSTS = f'stands for more than {_HOSTS_PER_NAME_LIMIT:,} hosts, the most mssh takes in one name: give a smaller range, such as 10.0.x.x'
 
@@ -2393,9 +2403,11 @@ def _has_open_range(text):
 @cache_decorator
 def _range_names(text, limit):
 	'''
-	The names the [] ranges of text stand for, as a set, or None when they are more than limit: at most
-	about that many are written before it gives up. Nothing is looked up. See __expand_hostname for the rules.
+	The names the [] ranges of text stand for, as a set, or None when they are more than limit or take more than twice
+	limit to write (n[1-1000][1-1000][1-1000][5-1], which names nobody): ranges of two names or more each take less. A
+	name longer than DNS allows (253 characters) counts as several. Nothing is looked up. See __expand_hostname for the rules.
 	'''
+	room = 2 * limit
 	expandinghosts = [text]
 	expandedhosts = set()
 	# all valid alphanumeric characters
@@ -2430,11 +2442,13 @@ def _range_names(text, limit):
 			if values is None:
 				expandedhosts.add(hostname)
 				continue
-			room = limit - len(expandedhosts) - len(expandinghosts)
-			expandinghosts.extend(hostname.replace(match.group(0), value, 1) for value in itertools.islice(values, room + 1))
-			if len(expandedhosts) + len(expandinghosts) > limit:
+			before = len(expandinghosts)
+			size = 1 + (len(hostname) - len(match.group(0)) + len(part)) // 253
+			expandinghosts.extend(hostname.replace(match.group(0), value, 1) for value in itertools.islice(values, room // size + 1))
+			room -= size * (len(expandinghosts) - before)
+			if room < 0:
 				return None
-	return expandedhosts
+	return expandedhosts if len(expandedhosts) <= limit else None
 
 @cache_decorator 
 def __expand_hostname(text, validate=True):# -> set:
@@ -2466,6 +2480,9 @@ def __expand_hostname(text, validate=True):# -> set:
 
 # four dot separated octet fields, each a number, a wildcard (x * ?) or a range of them, optionally in []
 _IPV4_RANGE_RE = re.compile(r'^((((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?)|(\[((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?\]))(\.((((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?)(-((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?))?)|(\[((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?)(-((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|x|\*|\?))?\]))){2}\.((((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?)|(\[((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?)(-((25[0-4]|2[0-4]\d|1\d\d|[1-9]\d|[1-9])|x|\*|\?))?\]))$')
+
+# digits, wildcards, dashes and dots alone: no name DNS can hold, but a slip in an IPv4 range (10.0.0.2-, 10.0.0.1-255)
+_IPV4_LIKE_RE = re.compile(r'[\dx*?.-]*\.[\dx*?.-]*$')
 
 def _prefetch_ips(hostnames):
 	'''
@@ -2637,10 +2654,11 @@ def expand_hostnames_local(hosts):
 	return sorted(expanded, key=_natural_sort_key), sorted(unresolved, key=_natural_sort_key)
 
 def _expands_to(texts, names):
-	'''Whether the ranges in texts stand for exactly names (a set). Written out up to as many as names holds.'''
+	'''Whether the ranges in texts stand for exactly names (a set).'''
 	back = set()
 	for text in texts:
-		back.update(_range_names(text, len(names)) or ())
+		# a name kept whole (node[1-]) stands for itself
+		back.update((text,) if text in names else _range_names(text, max(len(names), _HOSTS_PER_NAME_LIMIT)) or ())
 	return back == names
 
 def compact_hostnames_local(names):
@@ -2683,9 +2701,9 @@ def _consult_env(name):
 	return value
 
 __expansion_env_state = None
-def _refresh_expansion_caches():
+def _refresh_expansion_caches(forget=False):
 	'''
-	Drop cached host expansions when anything they were computed from changed.
+	Drop cached host expansions when anything they were computed from changed, or with forget.
 
 	Expanding a host name consults os.environ (unless _no_env) and the env files (subject to
 	the ownership / permission check), and the results are cached by host string only.
@@ -2701,9 +2719,10 @@ def _refresh_expansion_caches():
 	state = (_no_env, tuple(env_file_signatures), frozenset(_explicit_env_files))
 	# only the variables expansion looked up matter, not e.g. TERM set by the curses fallback
 	env_changed = any(os.environ.get(name) != value for name, value in _consulted_env.items())
-	if state != __expansion_env_state or env_changed:
+	if forget or state != __expansion_env_state or env_changed:
 		__expansion_env_state = state
 		_consulted_env.clear()
+		_rejected_ranges.clear()
 		for cached_function in (readEnvFromFile, __validate_expand_hostname, _range_names, __expand_hostname, __expand_hostnames):
 			cached_function.cache_clear()
 
@@ -7483,7 +7502,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		greppable (bool): Output in greppable table format. Default: DEFAULT_GREPPABLE_MODE.
 		will_update_unreachable_hosts (bool): Update global unreachable hosts file. Default: _DEFAULT_UPDATE_UNREACHABLE_HOSTS.
 		no_start (bool): If True, return Host objects without running commands. Default: _DEFAULT_NO_START.
-		skip_hosts (str or None): Hosts to skip. Default: DEFAULT_SKIP_HOSTS.
+		skip_hosts (str or None): Hosts to skip. A range mssh cannot expand raises MultiSSHError, and nothing runs. Default: DEFAULT_SKIP_HOSTS.
 		window_width (int): Minimum width per curses window. Default: DEFAULT_WINDOW_WIDTH.
 		window_height (int): Minimum height per curses window. Default: DEFAULT_WINDOW_HEIGHT.
 		single_window (bool): Use a single curses window for all hosts. Default: DEFAULT_SINGLE_WINDOW.
@@ -7526,9 +7545,10 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		# a library call starts fresh; on the CLI a Ctrl-C (e.g. in an earlier --repeat run) stands
 		_emo = False
 		_stopping = False
+		_reported_invalid_hosts.clear()
 	_no_env = no_env
-	_reported_invalid_hosts.clear()
-	_refresh_expansion_caches()
+	# a range rejected in an earlier call has to show again among the skip hosts
+	_refresh_expansion_caches(forget=bool(skip_hosts and _rejected_ranges))
 	# processRunOnHosts switches sharing on for each command: not here, as no_start runs none
 	_reset_shared_lines(sharing=False)
 	if not no_history:
@@ -7577,38 +7597,27 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		hosts = frozenset(hosts)
 	elif isinstance(hosts, dict):
 		hosts = frozenset(hosts.keys())
+	def with_user(hostStr):
+		'''hostStr with username in front of each host that has no user of its own.'''
+		if not username or not hostStr:
+			return hostStr
+		return ','.join(host if '@' in host else f'{username.strip()}@{host}' for host in hostStr.split(','))
+	# the skip hosts first: a range rejected by now is one of theirs, and going on would run on hosts meant to be left out
+	skipHostStr = with_user(formHostStr(skip_hosts)) if skip_hosts else ''
+	skipHostsDic = expand_hostnames(skipHostStr.split(','))
+	if skip_hosts and _rejected_ranges:
+		_abort(1, '-X, --skip_hosts: mssh cannot expand {}: give each range both ends in its own [], such as node[1-3],node[7-9]'.format(
+			', '.join(map(repr, sorted(_rejected_ranges)))), called=called)
 	# no hosts: none to look up (formHostStr's EMPTY_HOSTS is a name for the echoed command only)
-	hostStr = formHostStr(hosts) if hostTokens else ''
-	# a skip host whose range cannot be written out: going on would run on the hosts meant to be left out
-	for name in expand_hostnames_local(_host_tokens_in_order(skip_hosts))[1] if skip_hosts else ():
-		if _too_many_hosts(name):
-			_abort(1, f'-X, --skip_hosts: {name!r} {_TOO_MANY_HOSTS}', called=called)
-		if _has_open_range(name.rpartition('@')[2]):
-			_abort(1, f'-X, --skip_hosts: {name!r} has a range with an end missing: give both ends, such as node[2-9]', called=called)
-	skipHostStr = formHostStr(skip_hosts) if skip_hosts else ''
+	hostStr = with_user(formHostStr(hosts)) if hostTokens else ''
 	if files:
 		if not file:
 			file = files
 		else:
 			file = list(file) + list(files)
-	if username and hostStr:
-		userStr = f'{username.strip()}@'
-		# we also append this userStr to all hostStr which does not have username already defined
-		hostStr = hostStr.split(',')
-		for i, host in enumerate(hostStr):
-			if '@' not in host:
-				hostStr[i] = userStr + host
-		hostStr = ','.join(hostStr)
-		if skipHostStr:
-			skipHostStr = skipHostStr.split(',')
-			for i, host in enumerate(skipHostStr):
-				if '@' not in host:
-					skipHostStr[i] = userStr + host
-			skipHostStr = ','.join(skipHostStr)
 	targetHostDic = expand_hostnames(hostStr.split(',')) if hostStr else {}
 	if __DEBUG_MODE:
 		eprint(f"Target hosts: {targetHostDic!r}")
-	skipHostsDic = expand_hostnames(skipHostStr.split(','))
 	if _emo:
 		_abort(1, 'Ctrl C caught, not starting the command', called=called)
 	# hosts reachable only through the ssh config have no IP (None), which must not match other such hosts
