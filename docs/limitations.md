@@ -1067,7 +1067,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: with `web=web1` and then `web+=,web2` (or an array, `web+=(web2)`), `mssh web` runs on web1 alone, without a word and with exit code 0, as
   before 6.87. A line `web="$web,web2"` adds web2, also in an `if` or a function, or behind `&&`, where your shell does not run it: web2 then gets the command, and
   the password of `-p`. Before 6.87 mssh ran on web2 alone there, with an error; a plain `web=web2` there has always counted.
-- The way out: to add, write `web="$web,web2"`. To keep a host out, set the name in a file that is read later (`~/hosts.env`).
+- The way out: if web2 shall always count, write `web="$web,web2"`. To keep a host out, set the name in a file that is read later (`~/hosts.env`).
 - Why: mssh runs nothing in these files, and cannot tell whether a condition holds. A build that read `web+=,web2` sent the command and a password to web2 where the
   shell does not have it and 6.86 left it out; a host left out is the smaller harm.
 - Revisit when: somebody misses a host this way. 6.88 looks at a word on stderr where a name with such a line is used, and at a rule for a `+=` that a shell surely runs.
