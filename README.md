@@ -635,7 +635,7 @@ mssh -ea="-o ProxyCommand='ssh -W %h:%p bastion'" allServers uptime
 
 ### `-11, --oneonone` | _`DEFAULT_ONE_ON_ONE`_
 - Run commands in one-on-one mode, where each command corresponds to each host, front to back.
-- Hosts are taken in the order they are given. A range or an environment variable expands in its place in ascending order, e.g. `b,a[1-2]` pairs the commands with `b`, `a1`, `a2`. A host that the variable writes with a user other than `-u`'s is sorted with it ( `GRP='root@web1,admin@web2'` is `web2`, then `web1` ), and a range of users takes the hosts once for each user ( one to which the variable gives a user comes once ). The `>` line that mssh prints keeps that order: run again, it pairs the hosts as the run did.
+- Hosts are taken in the order they are given. A range or an environment variable expands in its place in ascending order, e.g. `b,a[1-2]` pairs the commands with `b`, `a1`, `a2`. A host that the variable writes with a user other than `-u`'s is sorted with it ( `GRP='root@web1,admin@web2'` is `web2`, then `web1` ), and a range of users takes the hosts once for each user ( with `-u`, one to which the variable gives a user comes once ). The `>` line that mssh prints keeps that order: run again, it pairs the hosts as the run did.
 - Hosts skipped with `-X, --skip_hosts` are left out before pairing, so give one command per remaining host. An unreachable host keeps its command, which is skipped.
 - With a sync ( `-fs`, or `-f` with no destination ) each host gets the path in its place: those of `-f` come first, then those of `-fs`, then the words behind the hosts, each in the order given. Quote a glob ( `'web*.conf'` ): mssh puts its files in ascending order in its place, as the hosts of a range, where the shell puts `web10.conf` before `web2.conf`. A path given twice is for two hosts. Where a path to send is not there, or one is empty, mssh stops and copies nothing.
 - If command list length is not equal to expanded host list length, an error will be raised.
@@ -1417,7 +1417,7 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.85 from 6.84
 
-One on one ( `-11` ), some hosts went to the end of the list up to 6.84, or to a later word that names them too, and have their place in it now. If a script runs such a line, look at who gets what: with `-u`, or a `DEFAULT_USERNAME` in a config file, a host to which an alias gives another user ( `GRP='admin@web1,web2'` ) or one typed with an empty user ( `@web1` ); and the hosts of an alias or of a range of addresses with two `@` in front of them ( `-u alice@corp`, or an env file's `root@$GRP` ). Every other line pairs as before. The completion's glue files did not change: nothing to install again.
+One on one ( `-11` ), some hosts went to the end of the list up to 6.84, or to a later word that names them too, and have their place in it now. If a script runs such a line, look at who gets what: with `-u`, or a `DEFAULT_USERNAME` in a config file, a host to which an alias gives another user ( `GRP='admin@web1,web2'` ) or one typed with an empty user ( `@web1` ); and the hosts of an alias or of a range of addresses with two `@` in front of them ( `-u alice@corp`, or an env file's `root@$GRP` where `GRP` holds `admin@web1` ). Every other line pairs as before. A line with `-ci` and `-f` or `-fs`, but no destination, copied nothing up to 6.84 and copies now: with `-G` it writes over this machine's file. The completion's glue files did not change: nothing to install again.
 
 - Fixed: `mssh -u root -11 GRP,web3 'echo 1' 'echo 2' 'echo 3'`, with that alias, gives web1 `echo 1`, web2 `echo 2` and web3 `echo 3`. Up to 6.84 web2 got `echo 1`, web3 `echo 2` and web1 `echo 3`, with exit code 0: if you ran such a line, look at what the hosts got.
 - Fixed: the `>` line that mssh prints of a run one on one keeps the order of the hosts. Up to 6.84 it wrote `web2,web1` as `web[1-2]`: copied from a log and run again, it gave each of the two what the other had.
@@ -1426,7 +1426,7 @@ One on one ( `-11` ), some hosts went to the end of the list up to 6.84, or to a
 - Fixed: `mssh -ci -f a.conf web1` ( and `-ci -fs a.conf web1` ) copies `a.conf` once `ssh-copy-id` is done. Up to 6.84 it copied nothing, with exit code 0. A password ( `-p`, `MSSH_PASSWORD`, `DEFAULT_PASSWORD` ) goes to the hosts for this copy too. A fetch runs as well: `mssh -ci -G -f /etc/x web1` writes web1's `/etc/x` over this machine's.
 - Fixed: `-u 'u[1,3]'` logs in as `u1` and `u3` ( with `-p`, the password goes to both ). Up to 6.84 it was cut at the comma, and mssh logged in as `3]`.
 - Changed: the path in the `Running command: PATH on hosts:` lines of a sync and the names in the warnings on links that a push keeps as links are quoted: an escape sequence in a file's name no longer reaches the terminal there.
-- New: a library call's `hosts` takes any iterable of host strings, a generator too.
+- New: a library call's `hosts` takes any iterable of host strings, a generator too. One on one, the hosts of an item with a blank in it ( `'web[1 - 3]'` ) have their place in the list: up to 6.84 they went to its end.
 
 ## Upgrading to 6.84 from 6.83
 
