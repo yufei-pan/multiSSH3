@@ -1011,6 +1011,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
 
+### A library call that records its history writes a list of skip hosts as Python shows it
+- Kind: deferred
+- What the operator sees: a program that calls `run_command_on_hosts` with `skip_hosts` as a list and `no_history=False` leaves a line in mssh's
+  history that holds `-sh="['web1', 'web2']"`. Typed again from there, it stops: mssh cannot read the brackets as hosts (6.81 reported them and ran on
+  the hosts to skip).
+- The way out: give `skip_hosts` as one string (`web1,web2`).
+- Why: the history writes the value it was given; the hosts are joined, the skip list is not.
+- Revisit when: 6.83.
+- Noted: 2026-12-23, found by 6.82's first review; a deferral, not asked.
+
 ### A sync of a path with a `..` behind a link sends the file beside the link, or fails
 - Kind: deferred
 - What the operator sees: a sync (`-fs`, or `-f` with no destination) of `link/../x`, where `link` is a link to a directory. mssh finds the
