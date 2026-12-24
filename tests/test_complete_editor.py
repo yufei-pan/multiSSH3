@@ -171,6 +171,24 @@ def test_editor_file_names_follow_bash(tmp_path, monkeypatch):
 	assert texts('mssh -f ~/my') == ['~/my\\ file.txt']
 
 
+@pytest.mark.parametrize('typed', ['mssh {}', 'mssh -G {}', 'mssh -f a.conf h /dst {}', 'mssh -G -f /r/a h . {}', 'mssh h grep {}', 'mssh -f a.conf h -- /dst {}'])
+def test_editor_lists_files_behind_an_equals_sign_wherever_mssh_reads_a_path(tmp_path, monkeypatch, typed):
+	(tmp_path / 'sub').mkdir()
+	for name in ('sub/a b=c', 'sub/zz', 'surplus'):
+		(tmp_path / name).write_text('')
+	monkeypatch.chdir(tmp_path)
+	engine = mc.Engine(mc.spec_from_parser(multiSSH3.get_parser()), [])
+	mine = 'grep' not in typed and '--' not in typed
+	for option in ('-f', '--file', '-k', '--key', '-qf', '-Gf', '-qk', '-qGs'):
+		for path, names in (('su', ['sub/', 'surplus']), ('sub/', ['sub/a\\ b=c', 'sub/zz']), ('"sub/a', ['"sub/a b=c']), ('sub/a\\ b=', ['sub/a\\ b=c']), ('zq', [])):
+			word = option + '=' + path
+			texts, replaced = mc.editor_completions(engine, typed.format(word))
+			assert (texts, replaced) == ([option + '=' + name for name in names] if mine else [], word), typed.format(word)
+	# no name of this directory for a password, nor for an option of another kind
+	for option in ('-p', '--password', '-qp', '-pk', '-Gp', '-ip', '-u', '-qu', '-qfx'):
+		assert mc.editor_completions(engine, typed.format(option + '=su'))[0] == []
+
+
 def test_editor_tab_inside_an_ansi_c_quote_keeps_the_command():
 	# in $'...' a backslash starts an escape: printf "%s\n" x would become printf "%s<newline>" x
 	spec = mc.spec_from_parser(multiSSH3.get_parser())

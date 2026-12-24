@@ -700,6 +700,19 @@ def test_editor_runs_pasted_lines_in_order(home):
 		session.close()
 
 
+def test_editor_tab_puts_in_a_file_name_behind_an_equals_sign(home):
+	env, home = home
+	(home / 'zq dir').mkdir()
+	(home / 'zq dir' / 'only').write_text('')
+	session = editor_session(env, home)
+	try:
+		session.send('mssh -qf=zq\tonl\t-f a h /dst --key=zq\t\t\r')
+		ran = '@@RAN[-qf=zq dir/only -f a h /dst --key=zq dir/only]@@'
+		assert ran in session.read_until(ran.encode())
+	finally:
+		session.close()
+
+
 def test_editor_space_keeps_the_last_argument(home):
 	env, home = home
 	session = editor_session(env, home)

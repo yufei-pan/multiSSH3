@@ -11719,7 +11719,9 @@ def editor_completions(engine, before):
 	response = engine.query(Request('bash', before, '', context.prefix, flags={'insert': '1'}))
 	texts = [word + candidate.text[len(context.prefix):] for candidate in response.candidates if candidate.text.startswith(context.prefix)]
 	if 'files' in response.directives:
-		directory, slash, start = context.value.rpartition('/')
+		# (a file option's value behind an = that no slot tells of: Context.files)
+		path = context.prefix.partition('=')[2] if context.files else context.value
+		directory, slash, start = path.rpartition('/')
 		listed = os.path.expanduser(directory + slash) if slash else '.'
 		try:
 			names = sorted(os.listdir(listed))

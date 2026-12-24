@@ -1865,12 +1865,3 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-12-22; narrowed 2026-12-23 (6.80).
 - Approved: chief's decision C1111, 2026-12-23, not the user's words. To undo, the user says: 'end every correction behind sudo mssh'.
 
-### bash: the line editor's TAB lists no files behind options written together with an =
-- Kind: deferred
-- What the operator sees: with the plain-bash line editor turned on (`mssh --completion install bash editor`), TAB lists no file names at
-  `-qf=PATH`, `-Gf=PATH` and `-qk=PATH`, nor at a file option's `=` behind a copy's paths (`mssh -f a h /dst --key=PATH`). At `-f PATH`, `-f=PATH`
-  and `--key=PATH` in front of the hosts it does, and bash's own TAB, without the editor, lists them everywhere.
-- Why: the editor looks for the names from where the engine says the option's value starts, and the engine says that of an option word of its
-  own only. 6.80 did the same.
-- Revisit when: 6.83.
-- Noted: 2026-12-23, found by 6.81's reviews; a deferral, not asked.
