@@ -535,6 +535,15 @@ def test_sync_warns_of_a_link_to_a_directory(monkeypatch, tmp_path, capsys, link
 	assert "Warning: " + str(links / "current") + " " in err
 
 
+@pytest.mark.parametrize("kwargs, warned", [(dict(), True), (dict(commands=None, file_sync=True), True), (dict(gather_mode=True), False), (dict(quiet=True), False)],
+	ids=["copy", "sync", "gather", "quiet"])
+def test_a_source_that_is_not_there_is_named_where_the_others_are_copied(monkeypatch, tmp_path, capsys, links, kwargs, warned):
+	missing = [str(links / "typo"), str(links / "*.none")]
+	err = _copy_warnings(monkeypatch, tmp_path, capsys, [str(links / "dir")] + missing, **kwargs)
+
+	assert err.count("Warning: no source files at {!r}: only the others are copied\n".format(sorted(missing))) == warned
+
+
 @pytest.mark.parametrize("kwargs", [dict(scp=True), dict(gather_mode=True), dict(quiet=True)], ids=["scp", "gather", "quiet"])
 def test_no_link_warning_where_rsync_does_not_copy_local_links(monkeypatch, tmp_path, capsys, links, kwargs):
 	err = _copy_warnings(monkeypatch, tmp_path, capsys, [str(links / "current")], **kwargs)

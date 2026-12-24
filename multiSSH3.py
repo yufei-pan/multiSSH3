@@ -7838,7 +7838,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if file:
 		# try to resolve files first (like * etc)
 		if not gather_mode:
-			pathSet = set()
+			pathSet, missing = set(), []
 			for pattern in file:
 				# a path that exists is meant as written: the shell expanded the user's globs already,
 				# and glob would read report[1].txt as report1.txt
@@ -7846,11 +7846,16 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					pathSet.add(pattern)
 					continue
 				try:
-					pathSet.update(glob.glob(pattern,include_hidden=True,recursive=True))
+					found = glob.glob(pattern,include_hidden=True,recursive=True)
 				except Exception:
-					pathSet.update(glob.glob(pattern,recursive=True))
+					found = glob.glob(pattern,recursive=True)
+				pathSet.update(found)
+				if not found:
+					missing.append(pattern)
 			if not pathSet:
 				_abort(66, f'No source files at {sorted(file)!r} are found after resolving globs!', called=called)
+			if missing and not __global_suppress_printout:
+				eprint(f'Warning: no source files at {sorted(missing)!r}: only the others are copied')
 		else:
 			pathSet = set(file)
 		if file_sync:
