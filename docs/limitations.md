@@ -1196,12 +1196,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: with ble.sh, one of mssh's own remote words (from its history) that names a
   directory existing on this machine goes in with `/` and no space: with `othercmd srcx` in mssh's history and a
   local directory `srcx`, `mssh h othercmd sr<TAB>` gives `srcx/`. Plain bash gives `srcx ` since 6.38. On a
-  remote that has the directory too, the word still names it.
+  remote that has the directory too, the word still names it. In a path that `-G` fetches, the `/` means to rsync what the directory holds: take it
+  off to fetch the directory itself (`mssh -G h -f res`; from 6.81 behind a `~/` too).
 - Why: ble.sh marks every word a completion function returns that names a directory here; its switch for that
   (`ble/no-mark-directories`) applies to the whole reply, and would cost the remote command's local directory
   names their `/` and missing space.
 - Revisit when: an operator hits it with a word that is not a directory on the remote.
-- Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
+- Approved: 2026-11-01, the user chose "Known limitation (Recommended)"; the sentence on `-G`: chief's decision C1179, 2026-12-23, not the
+  user's words (to undo: 'mssh must not complete file names in more places').
 
 ### ble.sh: a remote ~/ path from mssh's history goes in with a bare ~
 - Kind: known limitation
@@ -1831,14 +1833,17 @@ Ctrl-R or during TAB's query losing the line's first letter).
   correcting completers still change the directory typed, as in 6.78: Ctrl-X c, `_approximate` or `_correct` ahead of `_complete`, and in one case
   behind it, where another command runs mssh ([`sudo mssh`, `xargs mssh`](#zsh-behind-sudo-or-xargs-a-correcting-completer-can-write-another-directory-over-the-one-typed)).
   In zsh one path of mssh's history comes sooner than in 6.79: with `mssh -G --file=sub/zz<TAB>`, where that history holds a path in `sub/` and
-  this machine has only a neighbour (`subx/`), it goes in at the first TAB, where 6.79 wrote the neighbour and never showed it (it matters only if
+  this machine has only a neighbour (`subx/`), it goes in at the first TAB, where 6.79 wrote the neighbour and never showed it; from 6.81, in
+  zsh and fish, also where the `-G` is written together with a password (`-Gp SECRET`), where 6.80 wrote the neighbour (it matters only if
   that file's own name holds a password).
 - Why: the directory is the remote host's. The shells took it for the start of a name on this machine and wrote that name over
   it: `mssh h rm sub/zz` became `rm subx/zzother`, and zsh made `/etc/cron.d/` into `/etc/cron.daily/`. Only the remote host
   could tell a short path from a directory that is not here.
 - Revisit when: an operator whose hosts share this machine's directories (a shared home) misses it.
-- Approved: chief's decision C1044, 2026-12-22, for a remote command, and C1110, 2026-12-23, for a copy's path; not the user's words. To undo, the
-  user says: 'mssh must write out short remote paths at one TAB again', or, for a copy alone, 'write out a short path in a copy again'.
+- Approved: chief's decisions C1044, 2026-12-22, for a remote command, C1110, 2026-12-23, for a copy's path, and C1179, 2026-12-23, for
+  `-Gp SECRET`; not the user's words. To undo, the
+  user says: 'mssh must write out short remote paths at one TAB again', for a copy alone 'write out a short path in a copy again', or, for
+  C1179, 'mssh must not complete file names in more places'.
 
 ### The centos7 test image patches ble.sh's conditional-sync
 - Kind: deferred
