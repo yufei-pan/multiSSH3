@@ -2734,7 +2734,7 @@ def _read_skip_hosts(given):
 		if _validate_host(name, loop, to_skip=part):
 			ip = getIP(name)
 			shown.update((name, ip))
-			if not re.search(r'[^\w.+/-]|\.\.', name) and (ip and not ip.startswith('0.') or name.strip('0123456789-.xX' if '.' in name else '0123456789-')):
+			if not re.search(r'[^\w.+/-]|\.\.', name) and (ip and not ip.startswith('0.') or name.strip('0123456789-.xX/' if '.' in name else '0123456789-')):
 				continue
 			# known, but no host's name: DNS takes 3 for 0.0.0.3, Host node* in the ssh config takes node*, node[2-] and node1:22
 			eprint(f'Warning: {part}{name!r} is read as the name of one host' + (f', {ip}' if ip else ''))

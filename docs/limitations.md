@@ -1014,9 +1014,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### A library call that records its history writes a list of skip hosts as Python shows it
 - Kind: deferred
 - What the operator sees: a program that calls `run_command_on_hosts` with `skip_hosts` as a list and `no_history=False` leaves a line in mssh's
-  history that holds `-sh="['web1', 'web2']"`. Typed again from there, mssh takes the quotes out, with a warning, and skips web1 and web2. With an
-  address, a name with a `.` or a range among two or more (`['10.0.0.1', '10.0.0.2']`) it cannot read the brackets: it reports the first and the last,
-  and the command runs on them (6.81 stopped).
+  history that holds `-sh="['web1', 'web2']"`. Typed again from there, mssh takes the quotes out, with a warning, and skips a list of plain names. The
+  command can run on the hosts of one that holds an address, a range, or a name with a `-` or a `.`, mostly with the words `hosts NOT skipped` (6.81
+  stopped at a list of two or more).
 - The way out: give `skip_hosts` as one string (`web1,web2`).
 - Why: the history writes the value it was given; the hosts are joined, the skip list is not.
 - Revisit when: 6.83.
@@ -1046,7 +1046,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     In a variable or alias that `-X` names, it says nothing.
   - `10.0.1.*` (also `10.0.1.x`, `10.0.1.?`) names `10.0.1.1` to `10.0.1.254`, as among the hosts. In a run on a larger network (`10.0.0.0/22`)
     `10.0.1.0` and `10.0.1.255` are hosts too: `10.0.1.0/24` skips all of them.
-  - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a length or mask that no network has
+  - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a length or a `255.` mask that no network has
     (`10.0.0.0/42`): mssh warns, and does not count it.
   - An IPv6 network (`fd00::/64`) is not read as one: of its addresses only `fd00::` is skipped, and the warning names the `64` alone.
   - What stands behind an option typed into the list (`-X 'web1 -q db3'`) may be a password, so mssh does not ask DNS for it, and leaves it out of its
@@ -1063,8 +1063,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   **A skip list hides nothing: a password typed there can be shown, stored or looked up.** Two `-X` add up, so one typed into the first (`-X 'web1
   hunter2' -X web2`, `-X root:hunter2@web1 -X web2`) is echoed, stored by `--store_config_file` and recorded in mssh's history, from where TAB and
   the grey text can offer it at `-X`; a word of its own is looked up in DNS and named in an error too. One `-X` always did so; of two, 6.81 dropped the
-  first whole. Behind an option or a `=`, a password in the first list is cut off before the line is echoed. The words of a variable that `-X` names are
-  read too, and where quotes reach mssh with its name (`OPTS="-X 'MYVAR'"`) since 6.82: a password in it is looked up and named.
+  first whole. Behind an option or a `=`, a password in the first list is cut off before the line is echoed. A variable that `-X` names is read too,
+  since 6.82 also where quotes reach mssh with its name (`OPTS="-X 'MYVAR'"`): a password among its words is looked up and named.
 - The way out: read the errors, the warnings and the `Skipping hosts:` line, which shows what mssh compares the hosts with. Give a
   host in `-X` as you give it among the hosts. In a program with threads, give `skip_hosts` the hosts, not a variable's name.
 - Why: a script keeps the names of hosts that are gone in its list for years, and no name resolves while DNS is down: stopping would cost the whole
