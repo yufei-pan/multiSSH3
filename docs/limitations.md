@@ -1012,18 +1012,26 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
 
 ### Some ways to write a skip list skip fewer hosts than you meant
-- Kind: deferred
-- What the operator sees: the command runs on hosts that `-X, --skip_hosts` was to leave out. Without an error: `-X 10.0.0.0/24` skips nobody
-  (mssh splits hosts at the `/`), `-X 10.0.0.1,3` only `.1` (a bare number is taken for an address), `-X 'node[10-1]'` nobody (the range counts
-  down), and of two `-X` only the last counts. A host with no address on this machine (one behind a ProxyJump) is compared by user and name:
-  `-X db1` skips `db1`, not `admin@db1`, and `-X 'u[1-]@db1'`, a user range with an end missing, skips neither. With an error line, and the run
-  goes on: names in a form mssh does not read (`node[1:3]`, `node[1..3]`, `node{1..3}`, `10.0.0.X`, `10.0.0.1O`).
-  In a program that calls mssh from several threads, a call whose skip list mssh cannot read can now and then run instead of raising
-  `MultiSSHError`: where another thread's call has another `no_env`, or an env file changed, at that moment. 6.80 did all of this.
-- The way out: one `-X`, with hosts as `10.0.0.1-254`, `10.0.0.1,10.0.0.3` or `node[1-3]`, and `admin@db1` for a host without an address.
-- Plan (6.82): one design for what a skip list says, from the option to the hosts it is compared with.
-- Revisit when: 6.82.
-- Noted: 2026-12-23, found by 6.81's reviews; a deferral, not asked.
+- Kind: known limitation
+- What the operator sees: the command runs on a host that `-X, --skip_hosts` was to leave out:
+  - A slip that could be a host's name or address (`wbe1`, `node1-3`, `10.0.0.1O`, `10.0.0.11` for `10.0.0.1`). mssh reports a name that does not
+    resolve and counts it, and the run goes on; it says nothing where the slip is another host (`[fd00::1]:22` is the address `fd00::1:22`), or
+    where your DNS answers for any name.
+  - Another name of a host for which mssh finds no address (one behind a ProxyJump): it is compared by the name typed alone, so `-X db1` does
+    not skip `db1.example.com`.
+  - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address.
+  - In a program that calls mssh from several threads, a skip list kept in an environment variable, while another thread's call has
+    `no_env=True`: mssh now and then takes the variable's name for a host that does not resolve (19 of 300 calls aimed at it). 6.81 the same.
+
+  The other way round, hosts that share an address (ports behind one gateway) are left out together.
+- The way out: look at the `Skipping hosts:` line, which names what is left out, and at the exit code. Give a host in `-X` as you give it among
+  the hosts.
+- Why: only you know that `wbe1` was to be web1, and scripts keep names of hosts that are gone in their lists for years: stopping at each name
+  that does not resolve would stop them all. For the rest mssh would have to look up every name and address of every host.
+- Revisit when: a command ran on a host to be skipped, in one of these ways or another.
+- Approved: open: QAS
+- Noted: 2026-12-23. What was deferred here in 6.81 (networks, a bare number, a range that counts down, a second `-X`, a user in front of a host
+  with no address, names in a form mssh does not read, calls from several threads but for the one above) is mended in 6.82.
 
 ## Autocomplete
 
