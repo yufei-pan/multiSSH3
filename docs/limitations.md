@@ -1001,6 +1001,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: a Windows operator reports it.
 - Approved: chief's decision 2026-12-04 (C430), option (a): a few small files per killed run, Windows only, and no Windows machine tests mssh.
 
+### Many large host names in one list can still take the memory of the machine
+- Kind: known limitation
+- What the operator sees: one range or wildcard name stands for at most 1,048,576 hosts, but a list of many names that each fit
+  (`10.0-15.x.x,11.0-15.x.x,12.0-15.x.x`), a variable of an env file that lists as many, or a user name of thousands of characters in front of
+  a range adds up: three such names ran out of 2 GB. Before 6.81 one name was enough.
+- The way out: a program that passes host names from outside to mssh bounds their number itself, or runs under a memory limit.
+- Why: it takes a bound for the whole call, and a rule for which names to drop. Nobody types such a list by accident.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
+
 ## Autocomplete
 
 ### Older glue files draw the Ctrl-R menu and warnings in ASCII
@@ -1766,8 +1776,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 ### zsh, fish and ble.sh: a path on the remote host typed in short is not written out
 - Kind: known limitation
 - What the operator sees: TAB completes a path on the remote host only inside the directories as typed: in a remote command (zsh and
-  fish from 6.79, ble.sh before too), and from 6.80 in a copy (where `-f` puts the files, what `-G` fetches), but not yet for a copy's path
-  given with `=` in a rarer way ([its entry](#a-copys-path-on-the-remote-host-given-with--can-still-be-written-over)).
+  fish from 6.79, ble.sh before too), and from 6.80 in a copy (where `-f` puts the files, what `-G` fetches; from 6.81 also where its path
+  is given with `=` behind short options written together, `-Gf=PATH`, or behind the command words, `--file=PATH`).
   With `sub/zzfile` here, `mssh h cat s/zz<TAB>` and `mssh -f a.conf h s/zz<TAB>` stay as typed, where plain `cat` writes `sub/zzfile`; so does a
   directory typed in another case (`Sub/` for `sub/`; in zsh under a matcher that ignores case), and a name with a `/` that is no
   file (`git checkout fe/a` for `feature/a`). In zsh also `~/D/pr` for `~/Documents/project`. The part at the cursor still completes, so TAB at each
@@ -1813,26 +1823,3 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: an operator reports it.
 - Noted: 2026-12-22; narrowed 2026-12-23 (6.80).
 - Approved: chief's decision C1111, 2026-12-23, not the user's words. To undo, the user says: 'end every correction behind sudo mssh'.
-
-### A copy's path on the remote host given with = can still be written over
-- Kind: deferred
-- What the operator sees: in zsh and fish, TAB can still write a similar directory of this machine over a copy's path on the remote host given
-  in one of the rarer ways: attached with `=` to options written together (`mssh -Gf=s/zz<TAB>` gives `-Gf=subx/zzother` in zsh), or as
-  `--file=` or `-f=` behind the command words (`mssh -G -f a h . --file=sub/zzo` gives `--file=subx/zzother`). The other way round, a file of
-  this machine given so behind the command words of a push is no longer written out from a short path, as 6.79 did
-  (`mssh -f a.conf h /dst --file=s/zz`). Look at the line before you press Enter.
-- Why: the engine reads such a word as a command word or as an option's name, not as the option's value, so it does not say whose path it is.
-- Plan (6.81): the engine reads it as the value of the option, as mssh does.
-- Revisit when: 6.81.
-- Noted: 2026-12-23, found by 6.80's review; a deferral, not asked.
-
-
-### Many large host names in one list can still take the memory of the machine
-- Kind: known limitation
-- What the operator sees: one range or wildcard name stands for at most 1,048,576 hosts, but a list of many names that each fit
-  (`10.0-15.x.x,11.0-15.x.x,12.0-15.x.x`), a variable of an env file that lists as many, or a user name of thousands of characters in front of
-  a range adds up: three such names ran out of 2 GB. Before 6.81 one name was enough.
-- The way out: a program that passes host names from outside to mssh bounds their number itself, or runs under a memory limit.
-- Why: it takes a bound for the whole call, and a rule for which names to drop. Nobody types such a list by accident.
-- Revisit when: someone meets it.
-- Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
