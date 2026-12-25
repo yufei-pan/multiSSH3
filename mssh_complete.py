@@ -10756,11 +10756,12 @@ switch "$FISH_VERSION"
 						# only a newline leaves a name out
 						# (whitespace as mssh splits its command words, Python's str.split: the separators \x1c to \x1f and the
 						# no-break spaces too)
-						set -l blank '[\s\x{1c}-\x{1f}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]'
+						# (and the \x01, which stands in for the backslash below: a name that holds one is left out)
+						set -l blank '[\s\x{01}\x{1c}-\x{1f}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]'
 						set -l chars '([][\\\\\'"$`|&;<>()!*?{}#])'
 						test -n "$fields[2]"; and set whole 1
 						if test $whole = 1
-							set blank '\n'
+							set blank '[\n\x{01}]'
 							set chars '([][\\\\\'"$`|&;<>()!*?{}# \t])'
 						end
 						test -n "$words[-1]"; and set words[-1] (string replace -ra '\\\\(.)' '$1' -- $words[-1])

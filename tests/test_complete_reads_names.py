@@ -141,3 +141,7 @@ def test_a_command_typed_with_its_system_folder_completes_as_its_name(tmp_path, 
 		line, _ = tab(tmp_path / os.path.basename(os.path.dirname(command) or 'name'), shell, 'mssh h {} --byt'.format(command), bash_completion=True)
 		lines.append(line.replace(command, 'tail'))
 	assert lines[0] == lines[1]
+
+
+def test_fish_leaves_out_a_name_that_holds_the_character_it_writes_a_backslash_with(setup, tmp_path):  # noqa: F811
+	assert sorted(fish_offers(setup, tmp_path, 'mssh h cat zz', ['zz\x01;x', 'zz\x01&x', 'zzplain', 'zz;x'])) == ['zz\\;x', 'zzplain']
