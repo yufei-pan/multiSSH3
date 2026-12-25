@@ -4536,9 +4536,9 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						idle = now - max(host.lastUpdateTime, ssh_wrote)
 						if idle > timeout:
 							timed_out = True
-							# before ssh is stopped (what it prints from then on is about the stop): nothing came back (_came_back, as in
-							# 6.56). A host that never answers looks like that, but so does a command quiet from the start: both are
-							# listed as the try ends. Only mssh's own ssh, scp and rsync to the host (tool), not --ipmi (ipmitool on the
+							# before ssh is stopped (what it prints from then on is about the stop): nothing came back (_came_back). A host
+							# that never answers looks like that, and so does a copy, or a command over a shared connection, quiet from the
+							# start: all are listed as the try ends. Only mssh's own ssh, scp and rsync to the host (tool), not --ipmi (ipmitool on the
 							# host may be quiet long): ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh
 							quiet = bool(tool) and not host.ipmi and not _came_back(host, run_stdout_start, run_stderr_start, ssh_log,
 								log_offset if ssh_log else 0)
@@ -6911,8 +6911,9 @@ def _read_ssh_log(host, path, offset):
 
 def _ssh_logged_since(path, offset):
 	'''
-	Whether ssh logged a line since offset that is not one of the ignored notices: -t asks before it stops ssh, as 6.54 counted
-	a line of ssh's on stderr before the timeout's as the host's answer (ssh's "Permanently added" notice on every login does not).
+	Whether ssh logged a line since offset that shows an answer: any but the notices mssh hides, and of those the one on the host's
+	key, which ssh logs once the host sent it (on every login with mssh's own host key options, but over a shared connection).
+	-t asks before it stops ssh.
 	'''
 	try:
 		with open(path, 'rb') as handle:
@@ -6920,7 +6921,8 @@ def _ssh_logged_since(path, offset):
 			data = handle.read()
 	except OSError:
 		return False
-	return any(line.strip() and not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line) for line in data.decode('utf-8', 'replace').splitlines())
+	return any(line.startswith('Warning: Permanently added ') or line.strip() and not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line)
+		for line in data.decode('utf-8', 'replace').splitlines())
 
 def _ssh_log_size(path):
 	'''The size of ssh's log, -1 when it cannot be looked at: -t counts its growth as output (any write, ignored notices too).'''
@@ -6933,7 +6935,8 @@ def _came_back(host, stdout_start, stderr_start, ssh_log=None, log_offset=0):
 	'''
 	Whether anything came back in the host's running try: a line on stdout, part of a line on either stream (held in the reader's
 	buffer), a stderr line other than the notices mssh hides (ERROR_MESSAGES_TO_IGNORE; ssh's warning for an -i file it cannot
-	stat counts, as in 6.55), or a line ssh logged that is not one of those notices (_ssh_logged_since).
+	stat counts, as in 6.55), or a line ssh logged that shows an answer (_ssh_logged_since). A copy has no log: its ssh's notice on
+	the host's key is on stderr beside a ProxyJump child's on the jump host's, and counts as little.
 	'''
 	# getvalue(), not tell(): after a \r the reader's place is 0 while its bytes stay (dd status=progress ends its lines with \r)
 	if len(host.stdout) > stdout_start or host.stdout_buffer.getvalue() or host.stderr_buffer.getvalue():
@@ -8601,8 +8604,8 @@ def get_parser():
 	parser.add_argument('-w',"--success_hosts", action='store_true', help=_plain_help(f"Output the hosts that succeeded in summary as well. (default: {DEFAULT_PRINT_SUCCESS_HOSTS})"), default=DEFAULT_PRINT_SUCCESS_HOSTS)
 	parser.add_argument('-P',"-g","--greppable",'--table', action='store_true', help=_plain_help(f"Output in greppable table. (default: {DEFAULT_GREPPABLE_MODE})"), default=DEFAULT_GREPPABLE_MODE)
 	su_group = parser.add_mutually_exclusive_group()
-	su_group.add_argument('-x',"-su","--skip_unreachable", action='store_true', help=_plain_help(f"Skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {DEFAULT_SKIP_UNREACHABLE})"), default=DEFAULT_SKIP_UNREACHABLE)
-	su_group.add_argument('-a',"-nsu","--no_skip_unreachable",dest = 'skip_unreachable', action='store_false', help=_plain_help(f"Do not skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {not DEFAULT_SKIP_UNREACHABLE})"), default=not DEFAULT_SKIP_UNREACHABLE)
+	su_group.add_argument('-x',"-su","--skip_unreachable", action='store_true', help=_plain_help(f"Skip unreachable hosts. Note: Hosts that time out before they answer are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {DEFAULT_SKIP_UNREACHABLE})"), default=DEFAULT_SKIP_UNREACHABLE)
+	su_group.add_argument('-a',"-nsu","--no_skip_unreachable",dest = 'skip_unreachable', action='store_false', help=_plain_help(f"Do not skip unreachable hosts. Note: Hosts that time out before they answer are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {not DEFAULT_SKIP_UNREACHABLE})"), default=not DEFAULT_SKIP_UNREACHABLE)
 	parser.add_argument('-uhe','--unavailable_host_expiry', type=_whole_number, help=_plain_help(f"Time in seconds to expire the unavailable hosts (default: {DEFAULT_UNAVAILABLE_HOST_EXPIRY})"), default=DEFAULT_UNAVAILABLE_HOST_EXPIRY)
 	parser.add_argument('-X',"-sh","--skip_hosts", type=str, action=_AddHosts, help=_plain_help(f"Skip the hosts in the list. Given again, it adds to the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
 	parser.add_argument('--generate_config_file', action='store_true', help='Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout')

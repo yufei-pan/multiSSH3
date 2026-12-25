@@ -843,8 +843,8 @@ def test_t_stops_a_command_quiet_since_ssh_s_last_write(fake_host, monkeypatch):
 	host, ssh = _quiet_run(fake_host, monkeypatch, 3, logs=[(2.2, NOTICE)])
 
 	assert host.returncode == 124 and STOP_AFTER_WRITE[0] < ssh.stopped_at <= STOP_AFTER_WRITE[1]
-	# the notice moves the clock but is no answer (mssh hides it), so the host is listed, as in 6.56
-	assert host.unreachable is True
+	# the notice moves the clock and is an answer: ssh logs it once the host has sent its key
+	assert host.unreachable is False
 
 
 @pytest.mark.parametrize("step", [-20, 20])
@@ -893,8 +893,13 @@ def _comes_off(monkeypatch, tmp_path, host):
 
 @pytest.mark.parametrize("before, after, listed", [
 	(b"", b"", True),
-	# the notice mssh hides, on every login with mssh's own host key options, alone in the log
-	(NOTICE, b"", True),
+	# the notice on the host's key, on every login with mssh's own host key options, alone in the log: an up host whose command is
+	# quiet past -t (listed up to 6.88, so that the next runs skipped it with exit 0), or one that hangs at login
+	(NOTICE, b"", False),
+	# OpenSSH 7.4's second one, for the key by the host's address
+	(b"Warning: Permanently added the ECDSA host key for IP address '10.0.0.7' to the list of known hosts.\r\n", b"", False),
+	# another notice mssh hides, which ssh logs before it connects (-t in -ea)
+	(b"Pseudo-terminal will not be allocated because stdin is not a terminal.\r\n", b"", True),
 	(b'/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"\r\n', b"", False),
 	# -v (OpenSSH 7.4's first line)
 	(b"OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017\r\ndebug1: Reading configuration data /etc/ssh/ssh_config\r\n", b"", False),
@@ -904,11 +909,11 @@ def _comes_off(monkeypatch, tmp_path, host):
 	(NOTICE + b"Warning: remote port forwarding failed for listen port 22\r\n", b"", False),
 	# logged as ssh is stopped
 	(b"", b"Killed by signal 2.\r\nTransferred: sent 2056, received 2196 bytes, in 2.0 seconds\r\n", True),
-], ids=["nothing", "ignored-notice", "config-warning", "-v", "verbose", "after-login", "after-the-timeout"])
+], ids=["nothing", "key-notice", "key-notice-by-address", "ignored-notice", "config-warning", "-v", "verbose", "after-login", "after-the-timeout"])
 def test_under_t_a_line_ssh_logged_before_the_stop_other_than_a_hidden_notice_is_an_answer(fake_host, monkeypatch, tmp_path, before,
 	after, listed):
-	# as in 6.56, which counted ssh's log as 6.54 counted ssh's lines on stderr: a line ssh logged since the try started and before
-	# the stop, other than the notices mssh hides, is an answer. ssh's lines are shown after mssh's Timeout! lines
+	# a line ssh logged since the try started and before the stop is an answer, but for the notices mssh hides, the one on the
+	# host's key excepted. ssh's lines are shown after mssh's Timeout! lines
 	host = _timed_out(fake_host, monkeypatch, before=before, after=after)
 	own = [line for line in (before + after).decode().splitlines() if not IGNORED.search(line)]
 
