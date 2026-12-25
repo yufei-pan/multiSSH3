@@ -85,7 +85,7 @@ def test_completion_option_prints_glue():
 	result = subprocess.run([sys.executable, str(MULTISSH3_PY), '--completion', 'bash'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
 	assert result.returncode == 0
 	assert b'MSSH_COMPLETE_GLUE' in result.stdout
-	assert b'complete -o default -o bashdefault -F _mssh_complete mssh' in result.stdout
+	assert b'complete -F _mssh_complete mssh' in result.stdout
 
 
 def test_completion_option_rejects_unknown_action():

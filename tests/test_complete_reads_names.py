@@ -201,6 +201,13 @@ def test_bash_a_file_s_name_is_text_where_mssh_has_no_word_of_its_own(tmp_path, 
 	assert (word[word.rindex('zz'):], ran) == (name, False)
 
 
+@pytest.mark.parametrize('wrapper', ['', 'sudo ', 'nohup ', 'env '], ids=['bare', 'sudo', 'nohup', 'env'])
+def test_bash_no_file_s_name_comes_over_an_answer_with_no_word(tmp_path, wrapper):
+	# (bash-completion completes the line behind a wrapper by calling the glue, and then gives the -o options of the registration back)
+	line, _ = tab(tmp_path, 'bash', wrapper + 'mssh -p zz', files=['zzlocal'], bash_completion=True)
+	assert line == wrapper + 'mssh -p zz'
+
+
 def test_an_option_s_value_of_the_history_is_escaped_as_text():
 	memory = mc.MemoryKnowledge()
 	memory.add_history(["1790000000\t/x/multiSSH3.py\t-u='u{a,b}'\th\t\"uptime\""], SPEC, 1790000100)

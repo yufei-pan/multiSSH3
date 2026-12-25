@@ -6993,7 +6993,10 @@ _mssh_complete_delegate() {
 }
 
 _mssh_complete() {
-	# TAB (complete -F)
+	# TAB (complete -F). bash's own file names after an answer with no word (-o default, bashdefault) are asked for here and not by
+	# complete -o: bash-completion, completing a line behind sudo or nohup, sets the -o options of the registration again after this
+	# returns, over an answer that turned them off
+	compopt -o default -o bashdefault 2>/dev/null || :
 	_mssh_complete_guard _mssh_complete_tab "$@"
 }
 
@@ -7858,7 +7861,7 @@ _mssh_complete_stay() {
 }
 
 # (nothing below bash 4, macOS's /bin/bash 3.2: the glue needs mapfile, local -A and ${var,,}, and registers nothing there)
-(( BASH_VERSINFO[0] >= 4 )) && complete -o default -o bashdefault -F _mssh_complete mssh mssh3 multissh multissh3 multiSSH3 2>/dev/null
+(( BASH_VERSINFO[0] >= 4 )) && complete -F _mssh_complete mssh mssh3 multissh multissh3 multiSSH3 2>/dev/null
 
 # ---- grey suggestions, the Ctrl-R picker and the mssh line editor (SP2) ----
 
