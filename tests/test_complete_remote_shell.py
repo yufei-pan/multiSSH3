@@ -378,6 +378,8 @@ def test_behind_sudo_with_set_a_no_password_reaches_ssh(remote):   # noqa: F811
 def test_no_name_of_this_machine_s_comes_over_an_answer_with_no_word(remote, wrapper, line):   # noqa: F811
 	# the host has the folder and nothing in it that goes on, or mssh says nothing (a password): neither the glue's own file names nor
 	# the shell's default come then. Behind a wrapper, bash-completion calls mssh's function and then gives the registration's -o options back
+	if wrapper and not os.path.exists('/usr/share/bash-completion/bash_completion'):
+		pytest.skip('bash-completion is not installed: without it mssh is not asked behind a wrapper')
 	host = host_with(remote, [], ['zzlocal'])
 	folder = host.home / 'root' / host.local.strip('/')
 	folder.mkdir(parents=True)
