@@ -1044,7 +1044,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: chief's decision C1233, 2026-12-24 (not the user's words; to undo: "use ssh's own rule in front of a host").
 
 ### In an env file, a function's own variable counts as a setting
-- Kind: deferred
+- Kind: known limitation
 - What the operator sees: with `rack=web1` and `rack() { local rack=$1; ...; }` in `~/.bashrc` or another env file, `mssh rack` goes to a host named `1`, or with
   `local rack=web2` to web2, with the password of `-p`: the last setting of `rack` counts, a function's own too. `-X rack` skips that host, and web1 gets the command. In
   6.86 and before too. Where such a value stands behind the word `local` and took the place of another one, a warning on stderr names the file (without a word up to
@@ -1055,10 +1055,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   function that builds a group from its own variable (`local prefix=gpu; export gpus="${prefix}1"`) then gave node1: the command and a password went there without a
   word, where 6.87 has gpu1, as the shell.
 - Revisit when: somebody meets it and the warning is not enough.
-- Noted: 2026-12-24, found by the reviews of 6.87 and 6.88; a deferral, not asked.
+- Approved: chief's decision C1274, 2026-12-24 (not the user's words; to undo: "mssh must know where a function ends"). Found by the reviews of 6.87 and 6.88.
 
 ### In an env file, a value with quotes around a part of it, or a list that goes on behind a `\`, is not read whole
-- Kind: deferred
+- Kind: known limitation
 - What the operator sees: with `web=web1` and then `web="$web",web2`, `mssh web` runs on web2 alone, reports `web1'` as a host that no one knows, and ends with exit
   code 1; with `web=web1,\` and `web2` on the next line it runs on web1 and reports `\`. A list in quotes over several lines that holds a `#`, a `=` or another quote,
   or has more of the value behind its last quote, and `web="web1 web2"; note="it's old"`, are read up to the first blank or line end, with exit code 0 (1 where that
@@ -1071,7 +1071,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   lines right, and sent the command and a password to other hosts where 6.87 was right: at a tab in a `case`, a comment below a `\`, an `echo "  web=web2"`. A
   host that is missing, and is said to be, is the smaller harm (behind `-X` only stderr tells).
 - Revisit when: somebody meets it and the warning is not enough.
-- Noted: 2026-12-24, found by the reviews of 6.87 and 6.88; a deferral, not asked.
+- Approved: chief's decision C1275, 2026-12-24 (not the user's words; to undo: "mssh must read quotes around a part of a value"). Found by the reviews of 6.87 and 6.88.
 
 ### In an env file no `+=` is read, and every other setting counts, whether your shell runs its line or not
 - Kind: known limitation

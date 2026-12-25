@@ -1432,7 +1432,7 @@ __DEBUG_MODE = False
 
 Every line of your env files is read as in 6.87: the command, and the password of `-p`, go to the same hosts.
 
-- New: a warning on stderr where a run uses a name in one of the cases below, also inside another name or behind `-X`. It names the env file, and comes with `--script` and `-Q` too. The exit code does not change. It comes for
+- New: a warning on stderr where a run uses a name in one of the cases below, also inside another name or behind `-X`. It names the env file, and comes with `--script` and `-Q` too. The exit code does not change. The versions before read the file the same way without a word: at the first warning, look at which hosts your last runs with that group went to. It comes for
   - `web+=,web2`, which is left out as before. If web2 shall always count, write `web="$web,web2"` in that line's place.
   - a value that mssh may have read wrong: quotes around a part of it ( `web="$web",web2` ) or around its name too ( `echo "web=web2"` ); a list without quotes that goes on behind a `,` and a blank, or behind a `\` ( `web=web1, web2` ); a list in quotes over several lines with a `#`, a `=` or another quote in it; a single apostrophe further on in the line ( `web="web1 web2"; note="it's old"` is web1 alone ). Give such a value lines of its own, in one pair of quotes. A line that only prints it is no setting for your shell: take the `web=` out of its text.
   - a function's own value in the place of another one: with `rack=web1` and `rack() { local rack=$1; ...; }` in `~/.bashrc`, `mssh rack` goes to a host named `1`, as before. Use another name in the function.
