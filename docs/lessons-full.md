@@ -541,3 +541,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: a name on this machine and a word typed for a host are data to TAB, and some completions read their words as shell text, once or twice more.
 - Original design was wrong because: the word was made ready for one reader, `compgen` inside readline's quote, and the same form went to every other. And a path that is the host's was looked up on this machine as if it were this machine's.
 - Lesson: hand each reader the word in the form that it reads, and where a reader reads once more than you can see, keep from it what it could take for code: take the step yourself (enter the directory) and give it the rest. A rule on the text alone ("may this hold a command?") is for the readers you do not own.
+
+## 2026-12-25 multiSSH3: no word of a past command goes in where mssh would read it as its own option
+- Changed: the grey text, and TAB before a dash is typed, leave out a word of a past command that starts with a `-` among unquoted command words. In a quoted command and behind a `--` such words come as before. An empty word joins its neighbours as any other.
+- Why we had to change: the history holds the command as the host ran it. Among unquoted words the line has another reader first, mssh, for which `-f` is `--file`.
+- Original design was wrong because: the test for a word was whether mssh would join it with the others ( whitespace ), one of the two things mssh does with such a word.
+- Lesson: before a tool writes a stored text back into a line, go through everything that reads that line first, for each place where the text can stand; one that would mean something else there is no suggestion.

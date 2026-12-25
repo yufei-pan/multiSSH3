@@ -1067,6 +1067,17 @@ def test_command_words_never_complete_to_a_word_mssh_would_run_alone(monkeypatch
 			assert len(mssh_runs(before + text, monkeypatch)) == 1, before + text
 
 
+def test_a_past_command_s_option_is_offered_once_a_dash_is_typed(monkeypatch):
+	# mssh reads its options among unquoted command words: tail -f FILE copies this machine's FILE to the hosts
+	knowledges = [memory([recorded(NOW - number, 'web1', 'tail -f /var/log/messages') for number in range(3)] + [recorded(NOW - 10, 'web1', 'tail /etc/hosts')])]
+	for shell in ('bash', 'zsh', 'fish'):
+		assert texts(query('mssh web1 tail ', shell=shell, knowledges=knowledges)) == ['/etc/hosts'], shell
+		assert sorted(texts(query('mssh web1 -- tail ', shell=shell, knowledges=knowledges))) == ['-f', '/etc/hosts'], shell
+		assert '-f' in texts(query('mssh web1 tail -', shell=shell, knowledges=knowledges)), shell
+	assert 'tail -f /var/log/messages' in texts(query('mssh web1 "tail', word='tail', knowledges=knowledges))
+	assert mssh_runs('mssh web1 tail /etc/hosts', monkeypatch) == ['tail /etc/hosts']
+
+
 def test_next_command_words_keep_the_quotes_history_ran_them_with(monkeypatch):
 	# mssh joins the command words as typed: the quotes of 'ssh*' must reach the remote shell, or it
 	# runs `systemctl status ssh*` with * matched against its working directory

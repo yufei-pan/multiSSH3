@@ -987,6 +987,7 @@ class Context(object):
 		cursor, the index of the current one, and the text in front of them inside a quoted word
 	whole: whether the current word is a quoted command, which mssh hands on whole (False for a quoted
 		argument, which mssh joins with the command words before it)
+	separated: whether a "--" stands before the word, behind which mssh reads no option of its own
 	mode: plain, push, sync, gather or ipmi; features: features of every other slot
 	remote: whether the word is a path on the remote host, in a copy (_remote_path)
 	files: the OptionSpec of a file option whose value, behind an "=", the word holds where no slot says so: behind short options written
@@ -996,7 +997,7 @@ class Context(object):
 		what comes before is matched as typed
 	icase: how the word is matched in any case (a CaseFold: bash's completion-ignore-case), or None
 	'''
-	__slots__ = ('slot', 'option', 'prefix', 'value_start', 'open_quote', 'quoted', 'hosts', 'options',
+	__slots__ = ('slot', 'option', 'prefix', 'value_start', 'open_quote', 'quoted', 'hosts', 'options', 'separated',
 		'command_words', 'command_word_index', 'command_prefix', 'whole', 'mode', 'remote', 'files', 'features', 'fold_start', 'icase')
 
 	def __init__(self, **values):
@@ -1154,7 +1155,7 @@ def parse_context(before, after, spec, shell=None):
 		if readings and readings[-1][1] is None and (readings[-1][0].dest in PATH_DESTS or readings[-1][0].dest == 'identity_file'):
 			files = readings[-1][0]
 			dests.update(reading[0].dest for reading in readings)
-	return Context(slot=slot, option=option, prefix=prefix, value_start=value_start,
+	return Context(slot=slot, option=option, prefix=prefix, value_start=value_start, separated=(ROLE_SEPARATOR, None) in roles[:current],
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
 		command_words=command_words, command_word_index=command_word_index, command_prefix=command_prefix, whole=whole,
 		mode=mode, remote=_remote_path(SLOT_VALUE if files else slot, files or option, mode, dests), files=files,
@@ -3969,6 +3970,13 @@ def _joinable(word):
 	'''
 	return len(word.split()) == 1
 
+def _stays_a_command_word(word, separated):
+	'''
+	Whether a word of a past command is one still among unquoted command words: _joinable, and no option of mssh's, which reads its own
+	options anywhere before a "--" (tail -f FILE copies FILE to the hosts). separated: whether a "--" stands in front (Context.separated).
+	'''
+	return _joinable(word) and (separated or not _dash_led(word))
+
 class Engine(object):
 	'''Answers completion requests from parsed options, history knowledge and the host table.'''
 	def __init__(self, spec, knowledges=(), hosts=None, users=()):
@@ -4673,8 +4681,10 @@ class Engine(object):
 			return self._suggest_command_words(context, request.shell, deadline)
 		typed = context.value
 		values = {}
+		# (a quoted argument is one of the command words, where mssh reads its own options: _stays_a_command_word)
+		argument = context.mode == 'plain' and context.command_words and not context.whole
 		for candidate in self._slot_candidates(context, deadline):
-			if candidate.text.startswith(typed):
+			if candidate.text.startswith(typed) and (not argument or _stays_a_command_word(candidate.text, context.separated)):
 				values[candidate.text] = max(values.get(candidate.text, 0.0), candidate.score)
 		top, share = _top_share(values)
 		if top is None:
@@ -4717,7 +4727,8 @@ class Engine(object):
 		'''
 		Suggestion for a command typed as unquoted words: the rest of the most likely past command
 		whose words start with the typed ones, each word escaped so the remote command is the same.
-		Never a word holding whitespace: mssh would run each command word as its own command.
+		Never a word holding whitespace: mssh would run each command word as its own command; nor one that
+		starts with a dash, which mssh would read as its own option (_stays_a_command_word).
 		'''
 		typed = context.command_words
 		commands = {}
@@ -4740,10 +4751,10 @@ class Engine(object):
 		word_share *= float(uses) / (uses + SUPPORT)
 		rest = _shell_escape(shell, top[len(typed) - 1][len(typed[-1]):], True)
 		more = ''.join(' ' + _shell_escape(shell, extra, True) for extra in top[len(typed):])
-		if more and share >= T_LINE and all(_joinable(extra) for extra in top[len(typed) - 1:]):
+		if more and share >= T_LINE and all(_stays_a_command_word(extra, context.separated) for extra in top[len(typed) - 1:]):
 			return Ghost('line', rest + more, share)
 		word_rest = _shell_escape(shell, word[len(typed[-1]):], True)
-		if word_rest and word_share >= T_WORD and _joinable(word):
+		if word_rest and word_share >= T_WORD and _stays_a_command_word(word, context.separated):
 			return Ghost('word', word_rest, word_share)
 		return None
 
@@ -5073,19 +5084,20 @@ class Engine(object):
 		elif context.command_words:
 			typed = context.command_words[:-1]
 			partial = context.command_words[-1]
-			# a word holding whitespace would make mssh run each command word as its own command; the
-			# current word, unquoted, is the whole prefix
+			# a word holding whitespace would make mssh run each command word as its own command, and one that starts
+			# with a dash is mssh's own option: only where a dash is typed; the current word, unquoted, is the whole prefix
 			start = context.fold_start
+			dashes = context.separated or partial[:1] == '-'
 			if not typed:
 				for feature, score in score_features(self.knowledges, 'p:' + partial, context.features, deadline, icase, 2 + start).items():
-					if _joinable(feature[2:]):
+					if _stays_a_command_word(feature[2:], dashes):
 						out.append(Candidate(feature[2:], '', 'history', score))
 			else:
 				following = {}
 				lead = 'c:' + ' '.join(typed) + ' '
 				for feature, score in score_features(self.knowledges, lead + partial, context.features, deadline, icase, len(lead) + start).items():
 					words = words_as_typed(feature[2:])
-					if len(words) > len(typed) and words[:len(typed)] == typed and _starts(words[len(typed)], partial, icase, start) and _joinable(words[len(typed)]):
+					if len(words) > len(typed) and words[:len(typed)] == typed and _starts(words[len(typed)], partial, icase, start) and _stays_a_command_word(words[len(typed)], dashes):
 						following[words[len(typed)]] = following.get(words[len(typed)], 0.0) + score
 				out.extend(Candidate(text, '', 'history', score) for text, score in following.items())
 		if context.mode == 'plain' and context.command_words is not None:
