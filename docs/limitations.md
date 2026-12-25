@@ -42,9 +42,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   without a trailing slash into a local destination that does not exist, puts the directory's files in the
   destination itself, where rsync puts the directory inside it: `mssh -G -f /var/log/nginx h1,h2
   './logs/#HOST#'` gives `./logs/h2/access.log` for a host without rsync and `./logs/h1/nginx/access.log`
-  for the others.
+  for the others. A second run finds the destination there and puts the directory inside it, beside the first
+  run's files. The way out: make the destination first (`mkdir -p logs/h1 logs/h2`); every run then lands
+  inside it.
 - Why: the host's files cannot be seen from here, and refusing the retry would also refuse a file gathered to
-  a new name.
+  a new name. Making the destination a directory first, and turning it back into the file where a lone file
+  came (written for 6.90, not taken), is more to go wrong than this, and moves the files that scripts read
+  where no host has rsync.
 - Revisit when: someone hits it.
 - Approved: 2026-10-24, the user chose "Keep it, record the gap" (the scp retry keeps copying a `dir/` as
   rsync would).

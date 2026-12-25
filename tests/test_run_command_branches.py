@@ -858,6 +858,53 @@ def test_gather_scp_retry_for_a_plain_source(fake_host, monkeypatch):
 	assert host.returncode == 0
 
 
+@pytest.mark.parametrize("sources, destination, laid_out, returncode", [
+	# rsync makes a missing directory for several sources; without it scp copied nothing
+	(["app/a.log", "app/b.log"], "new", ["new/a.log", "new/b.log"], 0),
+	(["app/a.log", "app/sub"], "new/", ["new/a.log", "new/sub/c.log"], 0),
+	(["app/a.log", "app/b.log"], "there", ["there/a.log", "there/b.log"], 0),
+	# (its last part alone, as rsync does)
+	(["app/a.log", "app/b.log"], "no/new", [], 1),
+	# nothing came: no empty directory is left
+	(["gone", "gone too"], "new", [], 1),
+	# one source: a file is the destination, and mssh cannot see that it is no directory
+	(["app/a.log"], "new", ["new"], 0),
+], ids=["files", "file-and-directory", "directory-there", "parent-missing", "nothing-came", "one-file"])
+def test_a_gather_of_several_sources_that_scp_takes_over_makes_the_directory(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode):
+	remote, here = tmp_path / "remote", tmp_path / "here"
+	(remote / "app" / "sub").mkdir(parents=True)
+	for name in ("a.log", "b.log", "sub/c.log"):
+		(remote / "app" / name).write_text(name)
+	(here / "there").mkdir(parents=True)
+	start = multiSSH3.subprocess.Popen
+	calls = []
+
+	def fake_popen(argv, **kwargs):
+		calls.append(argv[0])
+		if argv[0] == "rsync":
+			return FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12)
+		# cp -r stands in for scp -r: it too wants a directory for several sources
+		paths = [path.split(":", 1)[-1] for path in argv[argv.index("--") + 1:]]
+		return FakeProc(returncode=start(["cp", "-r"] + [path.strip("'") for path in paths], stderr=multiSSH3.subprocess.DEVNULL).wait())
+
+	monkeypatch.setitem(multiSSH3._binPaths, "rsync", "rsync")
+	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
+	_patch_popen(monkeypatch, fake_popen)
+	host = fake_host("mock-a", "{}/{}".format(here, destination), files=["{}/{}".format(remote, path) for path in sources], gatherMode=True)
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
+
+	assert calls == ["rsync", "scp"] and host.returncode == returncode
+	assert sorted(str(path.relative_to(here)) for path in here.rglob("*") if path.is_file()) == laid_out
+	assert sorted(path.name for path in here.iterdir()) == (["new", "there"] if laid_out and destination != "there" else ["there"])
+
+
+def test_scp_by_the_operator_makes_no_directory(fake_host, monkeypatch, tmp_path):
+	# --scp: scp's own rules, as ever
+	host, _ = _copy_with_results(fake_host, monkeypatch, [FakeProc(returncode=1)], ["/a", "/b"], command=str(tmp_path / "new"), scp=True, gatherMode=True)
+
+	assert host.returncode == 1 and not (tmp_path / "new").exists()
+
+
 def test_requested_scp_copies_a_trailing_slash_directory_itself(fake_host, monkeypatch, tmp_path):
 	# with -W the whole run uses scp's rules, only a retry for rsync copies the way rsync does
 	src = tmp_path / "src"

@@ -4918,7 +4918,22 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		tool = None
 		if not host.shell and (not host.ipmi or ipmi_definition.get('ipmi_method') == 'ssh_ipmitool'):
 			tool = ('scp' if useScp else 'rsync') if host.files else 'ssh'
+		made = False
+		if useScp and scp_like_rsync and host.gatherMode and len(host.files) > 1:
+			# several sources go into a directory: rsync makes one that is missing, scp fails without it
+			try:
+				os.mkdir(host.command)
+				made = True
+			except OSError:
+				# it is there, or scp says why it cannot be
+				pass
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
+		if made:
+			try:
+				# where nothing came into it (a host that is down), as with rsync
+				os.rmdir(host.command)
+			except OSError:
+				pass
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
