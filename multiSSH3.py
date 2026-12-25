@@ -9467,20 +9467,20 @@ def _replace_file(path, content, mode=None, follow=True, owner=True):
 	'''
 	Write content (bytes) to the file at path, never leaving it half written: a temporary copy with mode
 	(default: the old file's, else 0644) and the old file's owner and group is renamed over it, so a full
-	disk or quota keeps the old one. A symlink is written through (into a dotfiles repository), unless
-	follow is False. A file of another user (sudo keeping HOME) is only replaced if we can keep its owner,
+	disk or quota keeps the old one. A symlink of our own (_own_symlink) is written through (into a dotfiles
+	repository), unless follow is False; any other one that lies there by then is replaced, not followed. A file of another user (sudo keeping HOME) is only replaced if we can keep its owner,
 	unless owner is False.
 	owner: True keeps the old file's, a stat result gives that owner and group (the old file was moved
 	aside; failing to give them is not an error), False leaves the file the writer's own.
 	'''
-	target = os.path.realpath(path) if follow else path
+	target = os.path.realpath(path) if follow and _own_symlink(path) else path
 	try:
-		st = os.stat(target) if follow else os.lstat(target)
+		st = os.lstat(target)
 	except FileNotFoundError:
 		st = None
-	if follow and st is not None and not stat.S_ISREG(st.st_mode):
+	if follow and st is not None and not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode):
 		# a device or a pipe is written to, as any program does, and stays what it is: /dev/null is every program's (a directory is an error here)
-		with open(target, 'wb') as f:
+		with os.fdopen(os.open(target, os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0)), 'wb') as f:
 			f.write(content)
 		return
 	if mode is None:

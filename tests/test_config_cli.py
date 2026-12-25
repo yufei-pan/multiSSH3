@@ -761,3 +761,18 @@ def test_paths_are_stored_as_the_files_they_name_now(monkeypatch, tmp_path):
 	monkeypatch.setattr(multiSSH3, "DEFAULT_HOST_FILE", "hosts")
 	monkeypatch.setattr(multiSSH3, "DEFAULT_HISTORY_FILE", "log")
 	assert stored()[:2] == ["hosts", "log"]
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["a_stranger_s", "own"])
+def test_the_writer_itself_follows_links_of_one_s_own_alone(monkeypatch, tmp_path, own):
+	# (whatever its caller saw at the path before)
+	other = tmp_path / "other"
+	other.write_text("theirs")
+	path = tmp_path / "config"
+	path.symlink_to(other)
+	monkeypatch.setattr(multiSSH3, "_own_symlink", lambda name: own)
+
+	multiSSH3._replace_file(str(path), b"mine", 0o600)
+
+	assert (path.is_symlink(), path.read_text(), other.read_text()) == ((True, "mine", "mine") if own else (False, "mine", "theirs"))
+	assert sorted(os.listdir(str(tmp_path))) == ["config", "other"]
