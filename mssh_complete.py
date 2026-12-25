@@ -6079,18 +6079,51 @@ def picker_items(request, engine, history_lines, now=None):
 			title = 'commands for ' + context.hosts if context.hosts and not hosts_word_holds_options(context.hosts) else 'commands'
 	return slot, title, history, word
 
+# what the word at the cursor holds behind it, by the quote open there: up to a blank or an operator of the shell's; a quote to its end, where no
+# other letter follows
+_REST_OF_A_WORD = {
+	'': r'''(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|<>()'"\\])*''',
+	'"': r'(?:\\.|[^"\\])*"(?![^\s;&|<>()])',
+	"'": r"[^']*'(?![^\s;&|<>()])",
+	"$'": r"(?:\\.|[^'\\])*'(?![^\s;&|<>()])",
+}
+
+def _rest_of_the_word(context, after):
+	'''
+	What the word at the cursor holds of after, the text behind it: (its length, whether the word goes on there with another host). A choice
+	stands for the whole word, but for one host in a list of them. Where the quote open at the cursor is not closed, the letters up to a blank.
+	'''
+	import re
+	held = (re.match(_REST_OF_A_WORD[context.open_quote], after, re.S) or re.match(r'[^\s\'"]*', after)).end()
+	if context.slot == SLOT_HOSTS or context.slot == SLOT_VALUE and context.option.dest == 'skip_hosts':
+		at = len(context.value)
+		ends = [found.end() - at for found in _host_word().finditer(context.value + after[:held]) if found.start() <= at <= found.end()]
+		if (ends[-1] if ends else 0) < held:
+			return ends[-1] if ends else 0, True
+	return held, False
+
 def apply_pick(request, picker, word, context):
-	'''The new line and cursor after a choice: (line, cursor); text typed right behind the Enter that chose follows it.'''
+	'''
+	The new line and cursor after a choice: (line, cursor). A slot's choice takes the place of the word at the cursor, also of what stands
+	behind the cursor of it (_rest_of_the_word); text typed right behind the Enter that chose follows it.
+	'''
 	item = picker.chosen()
 	if picker.tab == 'history':
 		return item.text + picker.typed_after, len(item.text) + len(picker.typed_after)
+	held, goes_on = _rest_of_the_word(context, request.after)
+	after = request.after[held:]
 	suffix = ' '
-	if context is not None and context.open_quote:
+	if goes_on:
+		suffix = ''
+	elif context.open_quote:
 		suffix = ('"' if context.open_quote == '"' else "'") + ' '
 	elif item.text.endswith('/'):
 		suffix = ''
+	if suffix and not picker.typed_after and after[:1] == ' ':
+		# (one blank is enough)
+		after = after[1:]
 	before = request.before[:len(request.before) - len(word)] + item.text + suffix + picker.typed_after
-	return before + request.after, len(before)
+	return before + after, len(before)
 
 #%% ------------ Line editor ----------------
 def _first_word(text):

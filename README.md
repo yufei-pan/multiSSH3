@@ -1438,6 +1438,7 @@ Upgrade if you press TAB on mssh lines on a machine where others have accounts, 
 - Fixed: in fish, the line you type is no program's argument while TAB or Ctrl-R works: up to 6.88 `ps` could show it to other users before you pressed Enter.
 - Changed: a remote command typed with its path completes as its name alone, unless the path begins with `/bin/`, `/sbin/`, `/usr/`, `/opt/` or `/etc/`: `mssh h /srv/tools/tail --<TAB>` offers what this machine's `tail` takes, and file names alone for a program that is not on your PATH. A path behind `sudo` is read as before.
 - Changed: mssh's grey text, and TAB before you type a dash, leave out a word of a past command that starts with a `-`, as mssh would read it as its own option: with `mssh web1 'tail -f /var/log/messages'` in the history, `mssh web1 tail` was drawn on as ` -f /var/log/messages`, which copies this machine's file to web1. In quotes ( `mssh web1 "tail` ) and behind a `--` the whole command comes as before.
+- Fixed: a choice in the Ctrl-R menu takes the place of the whole word at the cursor. With the cursor inside `gpu01`, up to 6.88 the end of the old name stayed behind the new one, as a command of its own. The other hosts of a list stay.
 - Changed: TAB and mssh's grey text learn nothing from a line of your shell's history that names `MSSH_PASSWORD`. mssh's own history has the run all the same, without the password.
 
 ## Upgrading to 6.88 from 6.87

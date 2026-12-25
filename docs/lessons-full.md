@@ -547,3 +547,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: the history holds the command as the host ran it. Among unquoted words the line has another reader first, mssh, for which `-f` is `--file`.
 - Original design was wrong because: the test for a word was whether mssh would join it with the others ( whitespace ), one of the two things mssh does with such a word.
 - Lesson: before a tool writes a stored text back into a line, go through everything that reads that line first, for each place where the text can stand; one that would mean something else there is no suggestion.
+
+## 2026-12-25 multiSSH3: a choice stands for the whole word at the cursor
+- Changed: a choice in the Ctrl-R menu takes the place of all of the word at the cursor, what stands behind the cursor included, in a quoted command too. Of a list of hosts it is the one host, and the others stay. The shell's operators end a word, and so does a blank where a quote is not closed yet.
+- Why we had to change: README says "the word under the cursor", and the end of the old word stayed behind the new one as a word of its own.
+- Original design was wrong because: TAB completes what stands before the cursor, and the menu took over that word.
+- Lesson: a word that a menu replaces has two ends: test with the cursor at its start, inside it and at its end.
