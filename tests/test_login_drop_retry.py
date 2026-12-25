@@ -251,6 +251,17 @@ def test_a_session_that_died_after_login_in_ssh_s_log_is_not_tried_again(monkeyp
 	assert len(argvs) == 1 and host.returncode == 255 and sleeps == []
 
 
+@pytest.mark.parametrize("stderr", [b"Access denied by pam_slurm_adopt: you have no active jobs on this node\r\n", b"Authorized users only\r\n"],
+	ids=["pam", "banner"])
+def test_a_login_the_host_refused_after_it_spoke_is_not_tried_again(monkeypatch, stderr):
+	# the key was accepted and PAM's account rules turned the user away: sshd closes the connection, and ssh's own line reads as
+	# MaxStartups' does. Each try more would be one more refused login
+	host, argvs, sleeps = run(monkeypatch, [(b"", stderr, 255, DIRECT_CLOSED_10), OK], ssh_config=DIRECT_CONFIG)
+
+	assert len(argvs) == 1 and sleeps == []
+	assert host.returncode == 255 and host.dropped_before_login is False
+
+
 @pytest.mark.parametrize("stderr", [JUMP_RESET_10, JUMP_CLOSED_10, DIRECT_CLOSED_10, DIRECT_RESET_10, JUMP_RESET_80],
 	ids=["bastion-reset", "bastion-closed", "closed", "reset", "openssh-8.0"])
 @pytest.mark.parametrize("log", [b"", b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\n"],

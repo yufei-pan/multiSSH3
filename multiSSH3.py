@@ -4653,11 +4653,12 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 					# ssh's own lines tell (its log). A ProxyJump child's lines, on stderr, join them only where ssh's own say the
 					# host never spoke, so no remote command ran: a remote command's own ssh turned away is the command's failure,
 					# never mssh's drop. Without a log (copies, or no file could be made) ssh's lines are on stderr and read there,
-					# as in 6.54. ssh's -i warnings are no drop line
+					# as in 6.54. ssh's -i warnings are no drop line. A line on stderr of a host that did speak is the command's, or sshd's
+					# as it turned the user away after the key (its banner, PAM's reason): ssh's own line then reads as MaxStartups' does, and
+					# another try would only be one more refused login
 					drop_lines = _after_identity_warnings(host.stderr[run_stderr_start:], getattr(formatedCMD, 'identity_warnings', 0))
-					if log_lines is not None and not any(_SSH_NEVER_SPOKE.fullmatch(line.strip()) for line in log_lines):
-						drop_lines = []
-					login_drop = _login_drop(returncode, host.stdout[run_stdout_start:], drop_lines + (log_lines or []), tool)
+					if log_lines is None or any(_SSH_NEVER_SPOKE.fullmatch(line.strip()) for line in log_lines) or not any(line.strip() for line in drop_lines):
+						login_drop = _login_drop(returncode, host.stdout[run_stdout_start:], drop_lines + (log_lines or []), tool)
 				if login_drop and login_drop_retries < _LOGIN_DROP_RETRIES and retry_limit > 0 and _login_drop_is_safe_to_retry(login_drop, tool):
 					retry_after_login_drop = True
 					if not __DEBUG_MODE:
