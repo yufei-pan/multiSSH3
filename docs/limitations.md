@@ -477,39 +477,23 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-09, from 6.66's final review; deferred to 6.67, then 6.68, while the question was open; approved as a known
   limitation by the user, 2026-12-09.
 
-### `-k`, `-s` or `--store_config_file` right before `--config_file=FILE` takes the word after it
+### Two ways to write `--config_file` are read otherwise than you may mean
 - Kind: known limitation
-- What the operator sees: an option whose value is optional reads the line without `--config_file` and its file, so it
-  takes the next word as its value: `mssh -k --config_file=lab.json web1 uptime` uses `web1` as the key file and `uptime`
-  as the host, as `mssh -k web1 uptime` does, where the operator likely meant the default key and the host `web1`. The
-  same in 6.67 and every earlier version. The completion engine does not drop `--config_file` and its file first, so it
-  reads such a line as the operator likely meant, not as mssh runs it: in `mssh -k --config_file lab.json id
-  'web1 -p hunter2' uptime` it takes `id` for the hosts, so the warnings do not mark the hosts word mssh stops at.
-- Why: the rule keeps `mssh --store_config_file --config_file=base.json out.json` writing `out.json` (base untouched) and
-  `mssh -s --config_file=x src web1` syncing `src`; reading those options as given no value there rewrote base.json and
-  read `src` as a host (6.67's first try), and a rule for `-k` alone would be one more exception the warnings would have to
-  copy. README states the rule under `--config_file`. Reading such a line as mssh does would put a copy of mssh's rule in the
-  engine, which 6.71's design keeps out of it, for lines with `-k`, `-s` or `--store_config_file` right before
-  `--config_file`.
+- What the operator sees:
+  - Right behind an option whose value is optional (`-k`, `-s`, `--store_config_file`), `--config_file` and its file are read first, and
+    that option takes the next word: `mssh -k --config_file=lab.json web1 uptime` uses `web1` as the key file and `uptime` as the host, as
+    `mssh -k web1 uptime` does, where the default key and the host `web1` were likely meant. The warnings before Enter read such a line as
+    it was likely meant, so they miss a word mssh stops at there.
+  - After a bare `--config_file`, a file whose name starts with `-` is read as an option: `mssh --config_file -p.json node1 true` takes
+    `.json` as the password and loads `multiSSH3.config.json`, if that is there, and `-x.json` stops mssh (exit 2).
+    `--config_file=-p.json` and `--config_file ./-p.json` load the file.
+- Why: each word has one reading, which no rule for one option changes: `mssh --store_config_file --config_file=base.json out.json` is to
+  write `out.json` and `mssh -s --config_file=x src web1` to sync `src`, and whether `-pSECRET` is a password is not to depend on the
+  files of a folder. README states both rules under `--config_file`. A copy of the first in the warnings is more than the case is worth.
 - Revisit when: an operator reports it.
-- Approved: chief's decision, 2026-12-13 (C699), not the user's words: option (A), a known limitation with the one README
-  sentence stating the rule. The engine's reading by chief's decision C894, 2026-12-16, option (A) (undo: "build the engine's
-  role rule for --config_file beside an option whose value is optional"), not the user's words: the user may reverse it.
-
-### A bare `--config_file` cannot name a file whose name starts like a short option
-- Kind: known limitation
-- What the operator sees: mssh reads the word after a bare `--config_file` as it reads every word, so a file that is there
-  and whose name starts with `-` is read as an option, or stops mssh, and is not loaded. `mssh --config_file -p.json node1
-  true` takes `-p.json` as `-p` with the password `.json` (the `> mssh ...` line says `--password=-`), and loads
-  `multiSSH3.config.json` if that is there, else warns `Warning: Config file 'multiSSH3.config.json' not found, ignoring
-  it.`; `-u.json` sets the user name `.json`; `-x.json` stops mssh with exit 2 (`unrecognized arguments`). Measured on 6.69
-  (Python 3.6 and 3.11); 6.68 the same. `--config_file=-p.json` and `--config_file ./-p.json` load the file.
-- Why: one reader decides what every word is (lessons, 2026-12-13). Letting a file that is there win over the option
-  reading would make the same words mean two things by what the folder holds (whether `-pSECRET` is a password would
-  depend on the folder's contents), and `--config_file=FILE` names any file.
-- Revisit when: an operator reports it.
-- Approved: chief's decision, 2026-12-14 (C736), not the user's words: a known limitation with the one README line. To undo,
-  the user says: "let an existing file win over the option reading after a bare --config_file".
+- Approved: chief's decisions, not the user's words: C699, 2026-12-13, and for the warnings C894, 2026-12-16 (undo: "build the engine's role
+  rule for --config_file beside an option whose value is optional"); C736, 2026-12-14 (undo: "let an existing file win over the option
+  reading after a bare --config_file").
 
 ### A password written into another option's value is shown and recorded
 - Kind: known limitation
@@ -586,7 +570,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     encoding, and on Alpine Linux any line with such a byte in front of the option); and a line that names no mssh
     (`$MSSH -p SECRET web1`, or an alias of yours for mssh, `m -p SECRET web1`).
 
-  fish draws its own suggestion, where mssh has no hook, and so does a ble.sh from before 0.4.0-devel3 (0.3 included). Also drawn:
+  fish draws its own suggestion, where mssh has no hook (since fish 4.0 a function, `fish_should_add_to_history`, can keep a line out of
+  its history, as a space in front of the line does; mssh defines none), and so does a ble.sh from before 0.4.0-devel3 (0.3 included). Also drawn:
   after a zsh-autosuggestions loaded late with no prompt in between (zinit turbo with `_zsh_autosuggest_start` in `atload`), at the
   first key and on for as long as you type what it shows, or before zsh 5.3 at every key until the next prompt; after `ble-reload`
   (and `ble-update`, which ends in it), until the glue is read again or a new shell is opened; and, as in 6.79, with ble.sh's
