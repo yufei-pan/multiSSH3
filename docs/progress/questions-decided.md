@@ -851,3 +851,18 @@ The rows of docs/progress.md's "Questions waiting for the user" that were decide
   - (7) Your question U621 (an empty destination, `mssh -f app.tar web1 "$DST"`) is still open; 6.85 leaves it as it was.
   - (8) Reviews with fewer readers than the rule asks: two outside second opinions were out (their plans' limits); the third, on the security review, found one true thing.
   - (9) Agents' rule slips, nothing in the repo or on the host affected: three containers at once for a minute or two, a timing run in the wrong queue.
+
+## Calls to confirm from 6.86
+(Moved here word for word on 2026-12-24.)
+
+- **Calls to confirm from 6.86 (released 2026-12-24; no answer needed unless you would reverse one):**
+  - (1) A user name can hold a domain (`mssh alice@corp.example@web1`, `-u alice@corp.example`), as on machines joined to a directory; every version before logged in as `alice`. `root@$web` with a user inside `web` stays root. Nobody asked for it: it came from the reviews of 6.85.
+  - (2) Accepted by chief, not by you: seven cases in which a password goes, or is shown or offered, otherwise than in 6.85 (C1232; to undo: "a user in front of a host ends at its first @", "TAB must not offer the parts of a value with a comma"), and a known limitation: in front of a host, a user is cut at an `@` that no domain with a dot follows (C1233; to undo: "use ssh's own rule in front of a host").
+  - (3) Two faults in the reading of env files sent a command, and a password, to another machine than the file says, in every version before: `$rack2` read as `$rack` and a 2, and a setting or a name inside a comment (`db=db7 # was db=db3`). If your env files hold either, look at what ran where.
+  - (4) The first build used ssh's own rule (all in front of the last `@`), which turned lines like `mssh root@$web` away; two readers and the review put it right before the release.
+  - (5) With `--ipmi`, a definition's keyword is no longer looked for in the user's name. A BMC that got its login only so (`-u gpuadmin` for `gpu`) gets the other definitions or the default one now; wrong logins can lock a BMC. The notes say it among the first things.
+  - (6) `mssh -ci -fs $FROM -- web1` with `$FROM` empty stops with exit code 66 before the key is copied.
+  - (7) Deferred to 6.87, with its entry: in an env file the last setting of a name counts for every use of it, also for one in front of it.
+  - (8) Your question U621 (an empty destination, `mssh -f app.tar web1 "$DST"`) is still open; 6.86 leaves it as it was.
+  - (9) Reviews with fewer readers than the rule asks: two outside second opinions were out (their plans' limits); the third, on the security review, found one true thing. After the last reading its corrections were applied in its words and not read again.
+  - (10) Agents' rule slips, nothing in the repo or on the host affected: foreground waits, three containers at once for some seconds, `$(` inside double quotes.
