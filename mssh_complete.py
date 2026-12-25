@@ -7773,12 +7773,23 @@ _mssh_complete_expand_prompt() {
 	_mssh_complete_ps1=${PS1@P}
 }
 
+_mssh_complete_trace_prompt() {
+	# the same before bash 4.4, which has no @P: set -x writes PS4, which bash expands as it does PS1, in front of the command it
+	# traces, its first character once for each level (a shell that traces already stops first: its own lines would stand in front).
+	# None where the end of it is missing
+	_mssh_complete_ps1=$(exec 2>/dev/null; set +x; PS4="+|${PS1-}|" BASH_XTRACEFD=1; set -x; :)
+	[[ $_mssh_complete_ps1 == *'|:' ]] || _mssh_complete_ps1=
+	_mssh_complete_ps1=${_mssh_complete_ps1#*'|'}
+	_mssh_complete_ps1=${_mssh_complete_ps1%'|:'}
+}
+
 _mssh_complete_prompt() {
-	# the prompt the picker and the editor redraw (bash clears the line before a bind -x command):
-	# expanded on bash 4.4 and later, none before (no ${PS1@P})
+	# the prompt the picker and the editor redraw (bash clears the line before a bind -x command)
 	_mssh_complete_ps1=
 	if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
 		_mssh_complete_operator _mssh_complete_expand_prompt
+	else
+		_mssh_complete_operator _mssh_complete_trace_prompt
 	fi
 }
 

@@ -1201,14 +1201,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: chief's decision, 2026-12-14 (C744), not the user's words: a known limitation with the README line 6.69 has. To
   undo, the user says: "narrow the keep-back rule again to 6.68's".
 
-### No prompt beside the Ctrl-R menu on bash 4.2 and 4.3
+### bash 4.2 and 4.3: a long prompt is not drawn beside the Ctrl-R menu
 - Kind: known limitation
-- What the operator sees: on bash 4.2 and 4.3, while the Ctrl-R menu is open, the line is drawn without its
-  prompt; the prompt comes back when the menu closes.
-- Why: bash before 4.4 cannot expand its prompt for a program (`${PS1@P}`); drawing it meant a 46-line PS1
-  expander of our own, for systems past their end of life.
+- What the operator sees: on bash 4.2 and 4.3, while the Ctrl-R menu is open, the line is drawn without its prompt where the prompt is
+  longer than about 95 characters once expanded, colour codes counted; the prompt comes back when the menu closes.
+- Why: bash before 4.4 cannot expand its prompt for a program (`${PS1@P}`). It does so in front of a command that it traces
+  (`set -x`), but writes 99 characters of that at most.
 - Revisit when: an operator on bash 4.2 / 4.3 asks for it.
-- Approved: 2026-10-28, the user chose "No prompt on 4.2/4.3 (Recommended)".
+- Approved: 2026-10-28, the user chose "No prompt on 4.2/4.3 (Recommended)". Narrowed in 6.90: before, no prompt was drawn there.
 
 ### Large ranges whose names repeat are counted with their repeats
 - Kind: known limitation
@@ -1603,19 +1603,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone runs an interactive posix-mode shell with the glue.
 - Approved: 2026-11-05, the user chose "Known limitation (Recommended)".
 
-### bash 4.2: a resize can draw the prompt beside the Ctrl-R menu
+### bash 4.2: a resize of a narrow window can leave old rows beside the Ctrl-R menu
 - Kind: known limitation
-- What the operator sees: on bash 4.2, after a window resize with the Ctrl-R menu open, the prompt can appear beside the
-  line, the way bash 4.4 and later always look: bash redraws its own line on a resize, and when that comes after the menu's
-  redraw the prompt stays. The box, filtering, Esc and the printed line stay right. It came up in 3 to 98 of 300 runs,
-  more under load. In a window so narrow that prompt and line wrap (forced at 22 columns, on a test terminal that does not
-  reflow), the wrapped text can overwrite the menu's top row until the next key, or old prompt rows can stay above the
-  line after Esc. The line stays right.
-- Why: `trap '' WINCH` around the menu stopped it, but bash then missed the new width, which is worse. A delayed second
-  redraw cannot guarantee the order, and drawing the prompt ourselves is the expander declined in "No prompt beside the
-  Ctrl-R menu on bash 4.2 and 4.3".
+- What the operator sees: on bash 4.2, after a window resize with the Ctrl-R menu open, in a window so narrow that prompt and
+  line wrap (forced at 22 columns, on a test terminal that does not reflow), the wrapped text can overwrite the menu's top row
+  until the next key, or old prompt rows can stay above the line after Esc. The line stays right.
+- Why: bash redraws its own line on a resize, and that can come after the menu's redraw. `trap '' WINCH` around the menu stopped
+  it, but bash then missed the new width, which is worse. A delayed second redraw cannot guarantee the order.
 - Revisit when: an operator on bash 4.2 asks for it.
-- Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
+- Approved: 2026-11-06, the user chose "Known limitation (Recommended)"; narrowed when the prompt came to stand beside the menu there too.
 
 ### bash before 5.1: a Ctrl-C during TAB leaves posix mode off
 - Kind: known limitation

@@ -303,11 +303,7 @@ def test_bash_picker_draws_again_when_the_terminal_is_resized(home):
 		session.read_until(b'type to filter')
 		rows = rendered(session).lines()
 		box = rows[1:13]
-		# bash 4.2/4.3: no prompt beside the menu (docs/limitations.md), but 4.2 redraws its line itself on a resize: when that
-		# comes after the menu's redraw, the prompt is there
-		version = bash_version(env)
-		lines = ['@@READY@@ mssh gpu[01-16]'] if version >= 44 else ['mssh gpu[01-16]', '@@READY@@ mssh gpu[01-16]'] if version < 43 else ['mssh gpu[01-16]']
-		assert rows[0] in lines and 'commands for gpu[01-16]' in box[0] and 'type to filter' in box[-1], rows
+		assert rows[0] == '@@READY@@ mssh gpu[01-16]' and 'commands for gpu[01-16]' in box[0] and 'type to filter' in box[-1], rows
 		assert len(set(len(row) for row in box)) == 1 and len(box[0]) < 50 and rows[13:] == [''] * 11, rows
 		# Esc: the line as it was, nothing left of the menu; bash knows the new width
 		session.send('\x1b')
@@ -318,6 +314,39 @@ def test_bash_picker_draws_again_when_the_terminal_is_resized(home):
 		assert not [row for row in rows if 'filter' in row or '│' in row or '|' in row] and rows[-2:] == ['[50]', '@@READY@@'], rows
 	finally:
 		session.close()
+
+
+@pytest.mark.parametrize('prompt, expanded', [
+	('$ ', '$ '),
+	('', ''),
+	# (what the glue puts around it is in it too)
+	('+|one\\n\\e[1m$WHO $(echo two)\\e[0m|:', '+|one\n\x1b[1mme two\x1b[0m|:'),
+	('\u20ac|\\\\ ', '\u20ac|\\ '),
+])
+def test_bash_the_prompt_as_set_x_writes_it_is_the_prompt(home, prompt, expanded):
+	# the way of bash before 4.4, which has no ${PS1@P}, run on every bash
+	env, home = home
+	script = '. "$1"; WHO=me; PS1=$2; {}; _mssh_complete_trace_prompt; set +x; printf "<%s>" "$_mssh_complete_ps1"'
+	def run(value, before=':'):
+		return subprocess.run([require_shell('bash'), '-c', script.format(before), 'bash', str(glue_file(home, 'bash')), value], env=env,
+			stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=WAIT).stdout.decode('utf-8').replace('\r', '')
+	assert run(prompt) == '<{}>'.format(expanded)
+	# in a shell that traces its commands already
+	assert run(prompt, 'set -x') == '<{}>'.format(expanded)
+
+
+def test_bash_a_long_prompt_as_set_x_writes_it_comes_whole_or_not_at_all(home):
+	# bash 4.2 and 4.3 write 99 characters of it at most (limitations: "bash 4.2 and 4.3: a long prompt is not drawn beside the Ctrl-R menu")
+	env, home = home
+	script = '. "$1"; PS1=$2; {}; _mssh_complete_trace_prompt; printf "<%s>" "$_mssh_complete_ps1"'
+	def run(value, before=':'):
+		return subprocess.run([require_shell('bash'), '-c', script.format(before), 'bash', str(glue_file(home, 'bash')), value], env=env,
+			stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=WAIT).stdout.decode('utf-8')
+	assert run('x' * 90) == '<{}>'.format('x' * 90)
+	for length in list(range(91, 101)) + [5000]:
+		assert run('x' * length) in ('<{}>'.format('x' * length), '<>'), length
+	# (none where PS4 cannot be set)
+	assert run('$ ', 'readonly PS4') == '<>'
 
 
 def test_bash_ctrl_r_goes_on_without_an_engine_slow_to_start(home):

@@ -536,7 +536,7 @@ Ctrl-R on an mssh line opens a menu below the prompt with the candidates for the
 
 A paste only filters, nothing in it runs, whether or not the terminal marks it as pasted (bracketed paste). Unmarked pastes are told by timing: a line break with another one less than 50 ms behind it was pasted. So Enter pressed twice within 50 ms, or Enter and the next line's keys arriving together over a laggy link, filter instead of choosing (press Enter again). Other keys typed right after Enter follow the choice, as typed.
 
-In plain bash, mssh takes over Ctrl-R only when it can call the old binding on other lines. It leaves Ctrl-R alone when Ctrl-R is unbound, and on bash 4.2 when Ctrl-R runs a shell command bound with `bind -x` (fzf's key bindings do this), as bash 4.2 cannot list such bindings. Ctrl-R then does what it did before on every line, mssh lines included: there is no menu, and without the line editor (bash 4.4 or later) the warnings are not shown either. TAB completion works as usual. On bash 4.2, Ctrl-R bound to readline's search or to a macro is taken over as on newer versions. On bash 4.2 and 4.3 the menu is drawn without your prompt beside it ([limitations](docs/limitations.md#no-prompt-beside-the-ctrl-r-menu-on-bash-42-and-43)).
+In plain bash, mssh takes over Ctrl-R only when it can call the old binding on other lines. It leaves Ctrl-R alone when Ctrl-R is unbound, and on bash 4.2 when Ctrl-R runs a shell command bound with `bind -x` (fzf's key bindings do this), as bash 4.2 cannot list such bindings. Ctrl-R then does what it did before on every line, mssh lines included: there is no menu, and without the line editor (bash 4.4 or later) the warnings are not shown either. TAB completion works as usual. On bash 4.2, Ctrl-R bound to readline's search or to a macro is taken over as on newer versions. On bash 4.2 and 4.3 a long prompt is not drawn beside the menu ([limitations](docs/limitations.md#bash-42-and-43-a-long-prompt-is-not-drawn-beside-the-ctrl-r-menu)).
 
 ### Warnings before Enter
 
@@ -1434,6 +1434,7 @@ Run `mssh --completion install` again (bash, ble.sh, zsh and fish): the fixes be
 - Fixed (bash, ble.sh): TAB behind a default value (`mssh h cat ${VAR:-x}/zz<TAB>`) writes nothing, where it put a broken word on the line.
 - Fixed (bash with bash-completion): a user name completed in a quoted command (`mssh h "cat ~bi<TAB>`) goes in with its `/` and leaves the quote open, so that you can go on with the path. The quote was closed behind `~bin`.
 - Changed (ble.sh): a remote word that TAB takes from the history of mssh goes in as in plain bash, with a space and quoted for your shell. Where this machine has a directory of that name it had a `/` and no space (`mssh h rsync -a da<TAB>` gave `data/`, which to rsync is what the directory holds), and a path of the remote home went in as `~/x`, which your shell makes a path of this machine: it is `\~/x` now, for the remote shell to read. A `~` you typed stays as typed.
+- New (bash 4.2 and 4.3, CentOS 7 has 4.2): your prompt stands beside the line while the Ctrl-R menu is open, as on newer versions, unless it is longer than about 95 characters, colour codes counted.
 
 ## Upgrading to 6.88 from 6.87
 
@@ -2055,7 +2056,7 @@ A simplification pass: multiSSH3.py is about 740 lines shorter, mssh_complete.py
   - Esc waits while the terminal is under 3 rows;
   - glue files from before 6.37 (bash) or 6.38 (zsh, fish) draw the Ctrl-R menu and warnings in ASCII until reinstalled; fish with a UTF-8 locale that is named but not installed draws Unicode;
   - the Ctrl-R history tab holds mssh's history only (no `-I`, `--script` or `-hf` runs);
-  - no prompt beside the Ctrl-R menu on bash 4.2 / 4.3;
+  - no prompt beside the Ctrl-R menu on bash 4.2 / 4.3 (from 6.90 only a long one is missing);
   - ranges of more than 4,096 names count a repeated name twice;
   - a hosts word holding a shell expansion is not checked;
   - bash: a remote command's `-X`, `-P` and `-S` apply only to the words compgen makes; under `menu-complete`, mssh's words beside a nospace command's mixed words get no space; with `nocasematch` on, a Ctrl-C during a TAB can leave it off;
