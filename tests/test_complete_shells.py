@@ -6843,6 +6843,34 @@ def test_fish_completes(setup, tmp_path, timeout):
 	assert fish_complete(env, glue, 'mssh h "date; fakecmd al') == [('date; fakecmd alpha', '')]
 
 
+def test_fish_tab_keeps_the_order_mssh_gives(tmp_path):
+	# fish sorts a completion's words by name unless told to keep their order (complete -k): the second TAB then put in the first by name,
+	# not the host just used. Before 3.6 it still does: there complete -C, which the glue asks for a remote word, leaves them unsorted
+	require_shell('fish')
+	now = int(time.time())
+	# (names that no machine's hosts file or ARP table has)
+	uses = [(30, 'zzm5')] + [(86400 + number, 'zzc3') for number in range(12)] + [(2 * 86400 + number, 'zzb2') for number in range(6)] + [(5 * 86400, 'zza1')]
+	env, home = make_home(tmp_path, ['{}\t/x/multiSSH3.py\t-su\t{}\tuptime'.format(now - age, host) for age, host in uses])
+	(tmp_path / 'runtime' / 'multiSSH3' / mc.JUST_USED_NAME).write_text('{}\tzzm5\n'.format(now - 30))
+	build_index(env)
+	glue = glue_file(home, 'fish')
+	kept = fish_version() >= (3, 6)
+	names = ['zzm5', 'zzc3', 'zzb2', 'zza1']
+	found = [text for text, _ in fish_complete(env, glue, 'mssh zz')]
+	assert (found if kept else sorted(found, reverse=True)) == names
+	session = fish_session(home, env, '', pre="function mssh; end; source '{}'".format(glue))
+	try:
+		session.send('mssh zz\t')
+		# (the list marks the part typed: zz in one colour, m5 in another)
+		shown = tuple(name[2:].encode() for name in (names if kept else sorted(names)))
+		assert shown[-1].decode() in session.read_until(shown)
+		# the second TAB takes the first of the list, Enter leaves the list
+		session.send('\t\r' + session.print_key)
+		assert '@@LINE[mssh {} ]@@'.format('zzm5' if kept else 'zza1') in session.read_until(b']@@')
+	finally:
+		session.close()
+
+
 # engines that give no answer: the glue must fall back to file names, on time and quietly
 NO_ANSWER = {
 	# (exec: the limit's signal reaches the sleep, which outlasts every wait here)

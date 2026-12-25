@@ -10976,8 +10976,12 @@ switch "$FISH_VERSION"
 				__mssh_complete_file_names "$word" $remote
 			end
 		end
+		# (-k: fish keeps the engine's order, where it would sort by name and the second TAB take the first by name. Not before fish 3.6, whose
+		# complete -C gives what fish itself offers behind a remote command in no order)
+		set -l keep -k
+		string match -qr '^3\.[0-5]\.' -- "$FISH_VERSION"; and set keep
 		for name in mssh mssh3 multissh multissh3 multiSSH3
-			complete -c $name -f -a '(__mssh_complete)'
+			complete -c $name -f $keep -a '(__mssh_complete)'
 		end
 end
 '''

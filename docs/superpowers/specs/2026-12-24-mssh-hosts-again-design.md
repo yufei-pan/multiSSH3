@@ -20,7 +20,7 @@ The two parts share one thing, how a run's end shows that a login worked (part 1
 ## 1. The hosts just used come first
 
 ### What the operator sees
-At `mssh ` the Ctrl-R menu (every shell) and TAB in zsh list the hosts word of the last minutes first (above 50 names TAB lists groups and the 20 best single hosts, and a host just used can be in neither). In bash, with or without ble.sh, the order shows in TAB's list from bash 4.4 on; TAB lists and inserts the same names as before, in the new order. On CentOS 7's bash 4.2 it shows in the Ctrl-R menu alone, as readline sorts TAB's list itself. fish sorts TAB's list by name. mssh's grey text does not change (a shell that draws TAB's first candidate where mssh gives no text, ble.sh or zsh-autosuggestions' `completion` strategy, draws the first of the new order).
+At `mssh ` the Ctrl-R menu (every shell) and TAB in zsh list the hosts word of the last minutes first (above 50 names TAB lists groups and the 20 best single hosts, and a host just used can be in neither). In bash, with or without ble.sh, the order shows in TAB's list from bash 4.4 on; TAB lists and inserts the same names as before, in the new order. On CentOS 7's bash 4.2 it shows in the Ctrl-R menu alone, as readline sorts TAB's list itself. fish 3.6 and later keep the order too, as the glue asks them to (`complete -k`): every mssh completion comes in the engine's order, option names and values too, as in zsh, and file names as fish orders them, behind the names the engine gives. Before 3.6 fish sorts them all by name, as without the glue's asking: its `complete -C`, which completes a remote command's words, gives them in no order there. mssh's grey text does not change (a shell that draws TAB's first candidate where mssh gives no text, ble.sh or zsh-autosuggestions' `completion` strategy, draws the first of the new order).
 
 With a command behind the cursor (`mssh ▮ "systemctl restart slurmd"`) the hosts just used stand in front too, for some minutes, before the hosts that command ran on, and one that became unreachable since is first all the same, marked: on the made histories replayed so, the hosts meant are first more often with the bonus than without in three of five, and a little less often in two.
 
@@ -119,6 +119,8 @@ Part 1 offers no text that the hosts argument does not offer today, but for the 
 - the user typed is not the one ssh used: `-ea '-l root'`, a `ControlPath` without `%r`, or a server that takes any user;
 - a password inside a range's brackets, beside a host: `[web1,hunter2]`.
 
+fish 3.6 and later put a password typed once as a host, which the order by name held back, where the engine ranks it, so that the second TAB can insert it; zsh has always done so.
+
 A command of the run just made, or a hosts word, is offered from the first query after it also where the index was stale, a password in it too (`mysql -pSECRET`, which mssh records as it was typed): the released version offers it then only after the rebuild, and at once where the index is not stale. That is one query sooner; it ranks such a word no higher.
 
 ## Left out on purpose
@@ -135,7 +137,7 @@ A command of the run just made, or a hosts word, is offered from the first query
 - Ranking: a hosts word used five times in the last five minutes comes first among older, more used ones, also beside a word used 40 times a day; the bonus halves in five minutes and ends after an hour; no bonus for a text that is only in the history; `-X`, commands and the grey text are not touched; a host just used is among the menu's rows with 60 others, and TAB lists what it did; on the made histories the replay changes no typed text at TAB, and the bonus gains clearly in sessions and on a busy account and costs at most 0.1 of TAB's first candidates on `random` and `oneoffs` (bounds from 61 seeds; in the menu `oneoffs` loses up to 0.12).
 - The record of the hosts that failed: written, replaced, left alone by each kind of run named; what stands in it for several commands, repeats, a failed `--copy_id`, a skipped host, a Ctrl-C; the names left out, a user that no host was logged in to as, each password shape of the table; the file's mode.
 - The menu: the row, its place, its description, its end after an hour, a typed start that does not fit, a row that is a candidate already, some of its hosts to be skipped, no file and an empty one, a clock set back, quoting in zsh.
-- One real-shell test (bash) of a run with a failing host and Ctrl-R after it.
+- One real-shell test (bash) of a run with a failing host and Ctrl-R after it, and one (fish) of TAB's order.
 
 ## Docs
 README: the autocomplete section, `--no_history`, and the upgrade note. No new option.
