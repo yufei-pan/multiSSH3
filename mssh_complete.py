@@ -3948,8 +3948,8 @@ def _quote_command(command, shell):
 	return None
 
 def _literal_word(context):
-	'''Whether the current word is taken literally: a word of the remote command, or a path.'''
-	return context.slot == SLOT_COMMAND or (context.slot == SLOT_VALUE and context.option.dest in PATH_DESTS)
+	'''Whether the current word is taken literally: a word of the remote command, or an option's value, but for the hosts of -X.'''
+	return context.slot == SLOT_COMMAND or (context.slot == SLOT_VALUE and context.option.dest != 'skip_hosts')
 
 def _suggested_text(shell, context, rest):
 	'''rest, the text a suggestion adds to the current word, as that word takes it: None in an open quote where it holds what the quote makes special (or a !), else escaped.'''
@@ -7187,7 +7187,7 @@ _mssh_complete_write() {
 		_mssh_complete_blank "$_mssh_complete_name" && return 1
 		(( _mssh_complete_ble && ! _mssh_complete_inquote )) && [[ $_mssh_complete_name == *'{'* ]] && return 1
 	fi
-	(( _mssh_complete_inquote && ! _mssh_complete_ble )) && [[ $_mssh_complete_quote == '"' && $_mssh_complete_name == *'!'* ]] && return 1
+	(( _mssh_complete_inquote && ! _mssh_complete_ble && ! _mssh_complete_local )) && [[ $_mssh_complete_quote == '"' && $_mssh_complete_name == *'!'* ]] && return 1
 	if (( _mssh_complete_ble && BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3 )) && [[ $_mssh_complete_name == */* ]]; then
 		_mssh_complete_remote_quote "${_mssh_complete_name%/*}" "$_mssh_complete_chars"
 		[[ $_mssh_complete_value == "${_mssh_complete_name%/*}" ]] || return 1
@@ -7198,6 +7198,8 @@ _mssh_complete_write() {
 		:
 	elif (( _mssh_complete_inquote )); then
 		_mssh_complete_in_quote "$_mssh_complete_value" "$_mssh_complete_quote"
+		# (a name of mssh's own file word that holds a ! goes in all the same: "a"\!"b is a!b, which this shell expands nothing in)
+		(( _mssh_complete_local && ! _mssh_complete_ble )) && [[ $_mssh_complete_quote == '"' ]] && _mssh_complete_value=${_mssh_complete_value//!/\"\\!\"}
 	else
 		printf -v _mssh_complete_value %q "$_mssh_complete_value"
 	fi
@@ -7386,6 +7388,10 @@ _mssh_complete_filenames() {
 				_mssh_complete_item+=/
 				_mssh_complete_marked=1
 			fi
+		fi
+		# (readline closes the open quote behind the one name there is, but not where the name ends in that character: the quote's end comes with it)
+		if (( _mssh_complete_inquote && ! _mssh_complete_ble )) && [[ -n $_mssh_complete_quote && $_mssh_complete_item == *"${_mssh_complete_quote: -1}" ]]; then
+			_mssh_complete_item+=${_mssh_complete_quote: -1}
 		fi
 		_mssh_complete_words+=("$_mssh_complete_item")
 	done
@@ -7696,6 +7702,16 @@ _mssh_complete_tab() {
 				} 2>/dev/null || :)
 			else
 				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(_mssh_complete_here "$_mssh_complete_plain" "$_mssh_complete_plain" "$_mssh_complete_opened" || :)
+				if [[ "${_mssh_complete_reply[*]-}" == *[\$\`]* ]]; then
+					# (a word with a $ or a backtick of its own, mssh's from its history or a name here: the glue writes them all, as text for this shell. How
+					# readline writes such a word depends on the bash and on whether a file of that name is here)
+					_mssh_complete_local=1
+					_mssh_complete_head "$_mssh_complete_cur" || _mssh_complete_unsplit=1
+					_mssh_complete_delegated=(${_mssh_complete_reply[@]+"${_mssh_complete_reply[@]}"})
+					_mssh_complete_reply=()
+					_mssh_complete_filenames ' -o filenames '
+					_mssh_complete_reply=(${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"})
+				fi
 			fi
 		fi
 	fi

@@ -4,6 +4,7 @@ anything on this machine, in bash, ble.sh and zsh. With it, what the glue hands 
 several lines comes back from Ctrl-R whole. In real shells, in a folder of the test's own, where a command that did run leaves the file "ran".
 '''
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import mssh_complete as mc
 import multiSSH3
 from complete_shell_harness import ENGINE, bash_session, fish_session, require_shell, zsh_session
 from test_complete_keys import home, printed, read_until_shown  # noqa: F401 (home: a fixture)
-from test_complete_shells import fish_offers, glue_file, review_line, setup  # noqa: F401 (setup: a fixture)
+from test_complete_shells import fish_offers, glue_file, local_words, review_line, setup  # noqa: F401 (setup: a fixture)
 
 SPEC = mc.spec_from_parser(multiSSH3.get_parser())
 RUN = 'touch${IFS}ran'
@@ -160,6 +161,41 @@ def test_fish_gives_the_line_typed_to_no_program(setup, tmp_path, typed):  # noq
 	assert not (tmp_path / 'given').exists(), (tmp_path / 'given').read_text()
 	if typed.endswith('zz'):
 		assert offered == ['zzlocal']
+
+
+# ---------------------------------------------------------------- the words TAB puts on the line
+
+# what a shell would read in a word: as mssh recorded it, or as a file here is named
+WORDS = ['a$v', 'a$(RUN)', 'a`RUN`', 'a b$(RUN)', 'a"$(RUN)"', 'a\\$(RUN)', 'a${v:-$(RUN)}', 'a:`RUN`', 'a<(RUN)$', 'a{b,c}$v', 'a!b$v']
+
+
+def last_word(tmp_path, shell, typed, **given):
+	'''The last word mssh gets for typed, completed by TAB (the line read by the shell again), and whether a command ran here.'''
+	line, ran = tab(tmp_path, shell, typed, **given)
+	return local_words('zsh' if shell == 'zsh' else 'bash', line, tmp_path / 'home')[-1], ran
+
+
+@pytest.mark.parametrize('typed', ['mssh -f /d/zz', 'mssh --file=/d/zz', "mssh -f '/d/zz", 'mssh -f a.conf h /d/zz', 'mssh -G -f /d/zz'])
+@pytest.mark.parametrize('shell, word', [(shell, word) for shell in ('bash', 'ble', 'zsh') for word in (WORDS if shell == 'bash' else WORDS[1:3])])
+def test_a_path_of_mssh_s_history_goes_on_the_line_as_text(tmp_path, shell, word, typed):
+	path = '/d/zz' + word.replace('RUN', RUN)
+	options, command = ('-f=a.conf', shlex.quote(path)) if ' a.conf h ' in typed else (('-gm ' if '-G' in typed else '') + '-f=' + shlex.quote(path), '/tmp')
+	word, ran = last_word(tmp_path, shell, typed, history=['1790000000\t/x/multiSSH3.py\t{}\th\t{}'.format(options, command)])
+	assert (word.replace('--file=', ''), ran) == (path, False)
+
+
+@pytest.mark.parametrize('typed', ['mssh -f ~/zza', 'mssh -f zza', 'mssh -f "zza', "mssh -f 'zza", 'mssh -f $PWD/zza', 'mssh --file=./zza'])
+@pytest.mark.parametrize('word', WORDS + ["a'$(RUN)'"])
+def test_bash_a_file_s_name_goes_on_the_line_as_text(tmp_path, word, typed):
+	name = 'zz' + word.replace('RUN', RUN)
+	word, ran = last_word(tmp_path, 'bash', typed, files=[name], home_files=[name])
+	assert (word[word.rindex('zz'):], ran) == (name, False)
+
+
+def test_an_option_s_value_of_the_history_is_escaped_as_text():
+	memory = mc.MemoryKnowledge()
+	memory.add_history(["1790000000\t/x/multiSSH3.py\t-u='u{a,b}'\th\t\"uptime\""], SPEC, 1790000100)
+	assert [candidate.text for candidate in mc.Engine(SPEC, [memory]).query(mc.Request('bash', 'mssh -u u', '', 'u')).candidates] == ['u\\{a,b\\}']
 
 
 # a line of two lines with the cursor at the hosts, put there by Ctrl-G

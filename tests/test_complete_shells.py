@@ -3969,10 +3969,11 @@ def test_bash_the_name_in_a_quote_closed_after_the_cursor_keeps_the_dollar(tmp_p
 	assert line == 'mssh -f "$PWD/zzs.txt" h /tmp', line
 
 
-def test_bash_a_name_with_an_exclamation_mark_is_left_out_of_mssh_s_own_names_in_a_double_quote_with_an_expansion(tmp_path):
-	# bash would read the ! at Enter, as in a remote command's double quote
+def test_bash_a_name_with_an_exclamation_mark_goes_into_a_double_quote_with_an_expansion_as_mssh_s_own_name(tmp_path):
+	# (bash would read a ! inside the quote at Enter: it stands between two quotes, behind a backslash)
 	line, _ = review_line(tmp_path, 'readline', 'mssh -f "$PWD/zzt', files=['zzt!r'])
-	assert line == 'mssh -f "$PWD/zzt'
+	assert line == 'mssh -f "$PWD/zzt"\\!"r" '
+	assert local_words('bash', line)[-1].endswith('/zzt!r')
 
 
 @pytest.mark.parametrize('dirname', ['zzd x', 'zzd&x', "zzd'x", 'zzd$x', 'zzd"x'])
