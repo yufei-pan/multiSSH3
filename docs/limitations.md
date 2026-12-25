@@ -25,8 +25,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   be made), a remote command that prints nothing, then runs ssh to another host that sshd's `MaxStartups` turns
   away before login, is run again, up to 3 times, as if mssh's own connection had been dropped. Only a command
   that printed nothing on stdout and whose stderr holds only those lines; it harms only if what ran before that
-  ssh cannot run twice. It needs `SSH_STRICT_HOST_KEY_CHECKING` set to true and a known host key: with mssh's default host key
-  options ssh prints a notice on every login, a line of another kind, and the command is not run again. With the log
+  ssh cannot run twice. It needs a login on which ssh prints no notice about the host's key: a connection shared with an
+  earlier ssh (`ControlMaster`, which `--add_control_master_config` sets up), or `SSH_STRICT_HOST_KEY_CHECKING` true and the key
+  known. After the notice, a line of another kind, the command is not run again. With the log
   (6.56), the drop is read from ssh's own lines and such a command runs once.
 - Why: there ssh's lines and the command's share stderr, and not retrying would leave a real drop at a bastion
   failing. (Telling the two apart by the address in ssh's line took 55 lines and left OpenSSH 8.0's drops, which
@@ -103,13 +104,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: under `sudo -E` (or any sudo that keeps HOME), mssh runs as root and does not load
   the user's `~/.multiSSH3.config.json`: a file of another uid, skipped with the usual "owned by uid ..., not by
-  you or root" warning. So `sudo -E mssh --store_config_file` writes the settings of the system configs plus the
-  command line, and the user's earlier settings stay only in the `.bak` (the default answer `b`; `o` keeps no
-  copy). The file is written as the user since 6.40. Where a system config was loaded, that system config is
+  you or root" warning. Named, it is loaded: `sudo -E mssh --config_file=~/.multiSSH3.config.json ...`; with
+  `--store_config_file` too, the earlier settings are kept. Without that, `sudo -E mssh --store_config_file`
+  writes the settings of the system configs plus the command line, and the user's earlier settings stay only in
+  the `.bak` (the default answer `b`; `o` keeps no copy). Where a system config was loaded, that system config is
   the one written without a path, as for anyone with no config of their own.
-- Why: as root, mssh loads only configs of root's own: a config can set program paths (`_sshPath`, ...), so a
-  user's file would choose what root runs.
-- Revisit when: someone needs their own settings under `sudo -E`.
+- Why: as root, mssh loads by itself only configs of root's own: a config can set program paths (`_sshPath`, ...),
+  so a user's file would choose what root runs.
+- Revisit when: naming the file is not enough for someone.
 - Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
 
 ### Under sudo, a program calling main() runs its threads as the user while a config is written
@@ -122,17 +124,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   and its error handling, for a case no known program has.
 - Revisit when: a program calls `main()` with these options under sudo while its other threads work.
 - Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
-
-### Reading mssh's runtime state may create its directory
-- Kind: known limitation
-- What the operator sees: a library call that does not update the unreachable-hosts cache
-  (`will_update_unreachable_hosts=False`, `no_start`) and mssh-complete's index build create mssh's private
-  runtime directory (mode 0700) when it is missing, and tighten one of the operator's own that others can
-  read. 6.38 did that only when writing. `runtime_dir(create=False)` is still accepted and does the same.
-- Why: a separate read path had to predict where a write would go, and got it wrong in 6.36. One path cannot
-  disagree with itself.
-- Revisit when: a caller needs mssh to leave the runtime directory alone.
-- Approved: 2026-10-28, the user chose "One path (Recommended)".
 
 ### Esc does nothing while the terminal is under 3 rows
 - Kind: known limitation
@@ -167,12 +158,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   as it does an attached `-i/path`), on the run that lists the host; later runs skip it. A host that is
   not listed is waited out twice on every run: some down names with an IPv4 and an IPv6 address ([the dual-stack
   entry](#a-dual-stack-host-that-is-down-is-waited-out-on-every-run)), and one where mssh sees none of ssh's lines ([the
-  entry below](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). Under a `-t`
+  entry below](#a-down-host-that-mssh-does-not-put-on-the-unreachable-list)). Under a `-t`
   shorter than the connect timeout, `-t` stops rsync first: the host is listed after one wait, and scp is not tried. A copy whose
   host stops answering midway waits out ssh's keepalives (`ServerAliveInterval` times `ServerAliveCountMax`, 60 s by default);
   where rsync then exits 255 (a push may exit 10 and a gather 12 instead, by a race and rsync's version; those are not retried),
   the second connect timeout follows if the host stays down, and the host is then listed, unless your own `-E FILE` or `-yi KEY`
-  sits beside a word for rsync ([below](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). As in 6.56.
+  sits beside a word for rsync ([below](#a-down-host-that-mssh-does-not-put-on-the-unreachable-list)). As in 6.56.
 - Why: mssh tries scp after rsync's ssh failed, as in 6.56 (rsync once more where `-ea` holds a word for rsync), also when ssh's
   line says it could not connect. That line can name
   another host than the one meant (OpenSSH 7.4 read `-ea '-P 2223'`, which 6.58 gave rsync's ssh as written, as a host named
@@ -189,42 +180,33 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   a second time, where 6.60 waited once. A host that line does not list there (ssh's lines hidden; up to 6.89 also a dual-stack
   name whose IPv6 address has no route) is waited out once on every run, as in 6.60.
 
-### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
+### A down host that mssh does not put on the unreachable list
 - Kind: known limitation
-- What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
-  it; your own `-E`, `-q`, or `-o LogLevel=QUIET` or `FATAL` in `-ea`, or `LogLevel QUIET` or `FATAL` in your ssh config
-  (`~/.ssh/config`, `/etc/ssh/ssh_config`), which leave mssh's log empty (`FATAL` keeps only ssh's fatal lines, below); a host
-  whose log file mssh cannot make: too many open files, a full filesystem), a host that cannot be reached is not put on the
-  unreachable list unless `-t` stopped it first, so each run waits it out, as in 6.55. A file copy to such a host with `LogLevel`
-  `QUIET` or `FATAL`, in `-ea` or in your ssh config, or with `-qi KEY` in `-ea` (ssh's `-q` behind its flags with an option and
-  its value, which rsync's ssh gets and scp reads as its own; a lone `-q` is rsync's), waits out the connect timeout twice on
-  every run:
-  every copy to a host that does not answer waits twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
-  and with these settings a host that does not answer at connect prints nothing, so it is never listed unless `-t` stopped it
-  first. With `-yi KEY` or `-E FILE`, rsync's ssh logs to syslog or to FILE, and scp stands in without them: its ssh's line
-  lists the host, after two waits, as for any copy. Beside a word for rsync in `-ea`, rsync runs again in scp's place, with
-  them, and the host is never listed ([the entry
-  below](#with-a-word-for-rsync-in--ea-a-copy-whose-connection-failed-is-not-tried-with-scp)). A copy by `--scp` leaves them
-  out too, and lists the host after one wait. Under
-  `FATAL`, OpenSSH 7.4 still prints the banner timeout of a host that takes the connection and never sends its banner, which is
-  listed. A key copy with no command (`--copy_id` alone) never puts a down host on the list, so each such run
-  waits it out; a copy followed by a command does list it where mssh sees that command's ssh lines.
-- Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
-  file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
-  command's own ssh never puts its host on the list. Reading ssh's lines from the stream they share with the command's, as before
-  6.55, could list a host for the command's own lines, the worse error. A copy whose rsync's ssh could not connect tries scp, or
-  rsync once more beside a word for rsync ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)), and mssh does not read
-  ssh-copy-id's lines, which mix its ssh's with its own.
-- Revisit when: someone runs with those options and minds the wait.
-- Approved: 2026-12-05, the user's answer: "2. kl" (the option: known limitation).
-- Widened: 2026-12-05, chief's decision C444 (a widening of the user's same-day approval); 2026-12-05, chief's decision C445
-  (`LogLevel QUIET` in the ssh config named beside the `-ea` form); 2026-12-05, chief's decision C448 (`LogLevel FATAL`, which
-  hides ssh's connect line too, named beside `QUIET`)
-- Narrowed: 2026-12-06, 6.59, for a copy with `-E FILE` or `-yi KEY` (a `-y` in a word rsync's ssh gets): scp standing in gets
-  neither, so that copy's host is listed. Not for a lone `-y` or `-vy`, nor `-E` with its file attached: those are rsync's, and
-  scp gets them as written and refuses them, as in 6.58.
-- Widened: 2026-12-06, 6.60, the user's answer "(A) rsync word decides (Recommended)": `-E FILE` or `-yi KEY` beside a word for
-  rsync (above).
+- What the operator sees: in these cases a host that is down is tried, waited out and counted on every run, where others are skipped
+  for 10 minutes after the first:
+  - mssh sees none of its ssh's lines: `-y`, your own `-E`, `-q`, or `-o LogLevel=QUIET` or `FATAL` in `-ea`; `LogLevel QUIET` or
+    `FATAL` in your ssh config; or no log file could be made for the host (too many open files, a full filesystem). A `-t` shorter
+    than ssh's connect timeout (30 s by default) lists it all the same, and so does, under `FATAL`, OpenSSH 7.4's banner timeout.
+    A copy waits [twice](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice) on every run there: with
+    `LogLevel` `QUIET` or `FATAL`, with `-qi KEY` (a lone `-q` is rsync's), and with `-E FILE` or `-yi KEY` beside a word for rsync
+    ([below](#with-a-word-for-rsync-in--ea-a-copy-whose-connection-failed-is-not-tried-with-scp)). Without such a word scp, which
+    gets neither `-E FILE` nor the `-y`, lists the host after the two waits, and `--scp` after one.
+  - `--copy_id` alone. With a command behind it, the command lists the host.
+  - under a `-t` shorter than ssh's connect timeout, ssh wrote a line before it tried to connect: its warning for a missing `-i` file
+    (`-k`, `-ea '-i ...'`), `Unsupported option` for a line of the ssh config (OpenSSH 10.0 on `RSAAuthentication` or
+    `CompressionLevel`), or debug lines (`-v`, `LogLevel DEBUG`). With a longer `-t`, or none, ssh's own line lists it.
+  - `--ipmi` under such a `-t`, where ipmitool runs on the host over ssh (`-im ssh_ipmitool`, no ipmitool here, or one that failed)
+    and nothing came back: a listed host even comes off, also where another definition's tool then fails here.
+- Why: a working host on the list is skipped with exit code 0, the worse error, so a line that may not be mssh's own ssh's, or not
+  about that host, lists none. Without ssh's log, its lines cannot be told from the remote command's; `ssh-copy-id` mixes them
+  with its own; a line ssh wrote before `-t` may be the host's answer; and ipmitool on a node whose ssh works can stay quiet past
+  `-t` when the BMC is wedged.
+- Revisit when: an operator minds the wait in one of these cases.
+- Approved: ssh's lines not seen: 2026-12-05, the user's answer "2. kl" (the option: known limitation), widened the same day by
+  chief's decisions C444, C445 and C448, narrowed 2026-12-06 in 6.59 (scp standing in gets neither `-E FILE` nor the `-y` of `-yi KEY`),
+  and widened that day in 6.60 by the user's answer "(A) rsync word decides (Recommended)" (the two beside a word for rsync). A line before the connect: chief's decisions C480 (2026-12-05, under the user's answer "Keep
+  6.56's results (Recommended)") and C483 (2026-12-06). `--ipmi`: chief's decision C479 (2026-12-05), widened 2026-12-06 by the
+  user's answer "yeah kl" and chief's decision C491.
 
 ### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
 - Kind: known limitation
@@ -239,43 +221,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   can read without its text.
 - Approved: 2026-12-05, the user's answer "Keep 6.56's results (Recommended)" (option (b) of the question on which hosts `-t` may
   still list).
-
-### Under `-t`, a warning ssh gives while it reads its config or options keeps a down host off the unreachable list
-- Kind: known limitation
-- What the operator sees: with `-t` shorter than ssh's connect timeout (30 s by default), a host that does not answer is not put
-  on the unreachable list when ssh warned while reading its options or config: `Warning: Identity file ... not accessible` for a
-  missing `-i` file (`-k`, `-ea '-i ...'`), on stderr, or `FILE line N: Unsupported option "..."` (OpenSSH 10.0 on
-  `RSAAuthentication` or `CompressionLevel`, which 7.4 still takes), in ssh's log for a command and on stderr for a copy. The same
-  goes for ssh's debug lines (`-ea -v` on a command or an `--scp` copy, or `LogLevel DEBUG` in the ssh config), which ssh writes
-  before the connect fails (measured with `-ea -v` on a command, on OpenSSH 7.4 and 10.0). Each run waits it out until `-t` stops it, and counts it, as in
-  6.56 (and in 6.55 for the `-i` warning). With `-t` longer than ssh's own timeouts, ssh's line lists it.
-- Why: under `-t` a line ssh wrote before the stop is an answer unless mssh hides it from its output (`ERROR_MESSAGES_TO_IGNORE`),
-  as in 6.56; telling these lines from the host's first answer means rules on ssh's text. A connect timeout shorter than `-t`
-  lists a host with the `-i` warning by ssh's own line (measured on 6.57's first build), at the cost the user declined (a working
-  host whose sshd greets late is listed).
-- Revisit when: an operator under `-t` with such a warning or ssh's debug lines minds the wait.
-- Approved: 2026-12-05, chief's decision C480 (a widening under the user's answer "Keep 6.56's results (Recommended)")
-- Widened: 2026-12-06, chief's decision C483: ssh's debug lines (`-v`, `LogLevel DEBUG`).
-
-### Under `-t`, an `--ipmi` run whose `ssh_ipmitool` try `-t` stops before anything came back leaves the host off the unreachable list
-- Kind: known limitation
-- What the operator sees: `mssh --ipmi -t 5 node1 'power status'` where ipmitool here fails, so mssh runs ipmitool on the host
-  through its own ssh (`ssh_ipmitool`; also `-im ssh_ipmitool`, or no ipmitool here). If `node1` does not answer and `-t`
-  (shorter than ssh's 30 s connect timeout) stops that ssh before anything came back, `node1` is not listed (one a command listed
-  comes off), and each such run waits it out and counts it, as in 6.55 and 6.56; README says so under `-x, --skip_unreachable`.
-  Where a later definition run here (ipmitool or redfishtool) follows that try and fails, a listed `node1` comes off too, as in
-  6.55. 6.56 kept it listed after a failed redfishtool, and after a failed ipmitool only where mssh skipped that ipmitool's own
-  ssh retry as a repeat of the first try (`admin@node1` with the definition's user `admin`); where the retry ran, it was the
-  last try, quiet too, and 6.56 took the host off as well. A command without `--ipmi` lists it, and so does an `ssh_ipmitool`
-  try whose ssh says it could not connect.
-- Why: ipmitool on the host can stay quiet past `-t` when its BMC is wedged; listing would make every later command skip a node
-  whose ssh works.
-- Revisit when: an operator's `--ipmi` runs under `-t` keep waiting on down hosts.
-- Approved: 2026-12-05, chief's decision C479
-- Widened: 2026-12-06, the user's answer "yeah kl": a quiet `ssh_ipmitool` try followed by a failed redfishtool definition takes a
-  listed host off (6.56 kept it).
-- Widened: 2026-12-06, chief's decision C491: the same with a failed ipmitool definition run here in redfishtool's place (6.56
-  kept the host listed only where mssh skipped that ipmitool's ssh retry as a repeat of the first try).
 
 ### On a copy, a lone flag in `-ea` is rsync's, and scp reads `-l` and `-S` as its own
 - Kind: known limitation
