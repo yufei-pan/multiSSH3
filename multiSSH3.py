@@ -47,7 +47,7 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.87'
+version = '6.88'
 VERSION = version
 __version__ = version
 COMMIT_DATE = '2026-12-24'
@@ -1318,6 +1318,7 @@ def readEnvFromFile():
 	global _env_files
 	global _no_env
 	envfs = _env_files if _env_files else DEFAULT_ENV_FILES
+	_misread.clear()
 	if not envfs:
 		return {}
 	translator = str.maketrans('&|"', ';;\'')
@@ -1337,8 +1338,17 @@ def readEnvFromFile():
 		'''The text of a variable ($name, ${name}) in the environment. One that is not set there stays as it is; one set to nothing is nothing, as in the shell.'''
 		text = None if _no_env else _consult_env(variable.strip('${}'))
 		return variable if text is None else text
-	# name -> its value, cut at its variables: at every second place stands one, as it is written (its value is filled in below) or as the value it stands for
+	# name -> its value, cut at its variables: at every second place stands one, as it is written (its value is filled in below) or as the value it stands
+	# for, or what is to be said of the value: (name, why)
 	environemnt = {}
+	# the names that a line without the word local has set
+	groups = set()
+	def misread(name, why):
+		'''Keep with the value of name that mssh may not have it as the shell has. It is said where the name is used (_warn_of_misread), not here: at each run, for names nobody uses.'''
+		if name in environemnt:
+			environemnt[name] += [(name, why), '']
+		else:
+			_misread.setdefault(name, set()).add((name, why))
 	for envf in envfs:
 		envf = os.path.expanduser(os.path.expandvars(envf))
 		if os.path.isdir(envf):
@@ -1370,7 +1380,10 @@ def readEnvFromFile():
 				for command in split_outside_quotes(line, ';'):
 					if not command or command.startswith('#') or '=' not in command or command.startswith('alias '):
 						continue
-					for field in split_outside_quotes(command, ' '):
+					fields, of_function = split_outside_quotes(command.rstrip(), ' '), False
+					for number, field in enumerate(fields, 1):
+						# what stands behind the word local is a function's own, and read as any other: the function may build a host group from it (export gpus="${n}1")
+						of_function = of_function or field == 'local'
 						try:
 							if field.startswith('export '):
 								field = field.replace('export ', '', 1).strip()
@@ -1378,9 +1391,12 @@ def readEnvFromFile():
 								continue
 							key, _, values = field.partition('=')
 							key = key.strip().strip("'")
-							values = values.strip().strip("'")
+							values, quotes = values.strip().strip("'"), values.count("'")
 							# an empty value is kept: an empty host group (eu='') stands for no hosts
 							if key and key != values:
+								if key.endswith('+') and not of_function:
+									# web+=,web2 may hang on a condition, and mssh runs none
+									misread(key[:-1], f'is read without a line of {envf!r} that adds to it: mssh reads no "+=". Where that line shall always count, write {key[:-1]}="${key[:-1]},..." in its place')
 								value = variable_re.split(values)
 								# set anew in one file, or added to (web="$web,web2"): the lines above keep the value that the name had there, as in the shell
 								if key in own or any(piece.strip('${}') == key for piece in value[1::2]):
@@ -1396,13 +1412,24 @@ def readEnvFromFile():
 									elif name in environemnt:
 										uses.setdefault(name, []).append((value, at))
 								environemnt[key] = value
+								if not of_function:
+									groups.add(key)
+								if values.strip('${}') == key and field.count("'") % 2 == 0:
+									# it stays what it was: echo "web=$web"
+									continue
+								if of_function and key in groups:
+									misread(key, f'is read as {envf!r} sets it behind the word "local", for a function alone. Use another name in that function or, in a file that is read later, write out the hosts of the group that you gave mssh')
+								elif quotes % 2 or "'" in values or not quotes and (values.endswith('\\') or values.endswith(',') and number < len(fields)):
+									# cut inside its quotes, or with a quote left in it, or with none and more to come: web=web1, web2
+									misread(key, f'may be read wrong from {envf!r}: write it there as {key}="...", on lines of its own and with no other quote, "=" or "#" in it')
 						except Exception:
 							continue
-	def fill_in(name):
+	def fill_in(alias):
 		'''The text of a name, with the text of each variable in the variable's place. One met inside its own text is the environment's.'''
 		text = []
+		_misread.pop(alias, None)
 		# a stack, not recursion: a list may grow over thousands of lines
-		inside, values = {name}, [(name, enumerate(environemnt[name]))]
+		inside, values = {alias}, [(alias, enumerate(environemnt[alias]))]
 		while values:
 			at, piece = next(values[-1][1], (0, None))
 			if piece is None:
@@ -1411,6 +1438,8 @@ def readEnvFromFile():
 				text.append(piece)
 			elif isinstance(piece, list):
 				values.append((None, enumerate(piece)))
+			elif isinstance(piece, tuple):
+				_misread.setdefault(alias, set()).add(piece)
 			else:
 				name = piece.strip('${}')
 				if name in inside:
@@ -2132,6 +2161,10 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 _reported_invalid_hosts = set()
 # aliases met inside themselves that are no host either, each counted once towards the exit code
 _counted_alias_loops = set()
+# what readEnvFromFile may not have as the shell has it: alias -> {(name, why)}, its own name or that of a variable in it; and those of the aliases
+# that names were looked up as since the caches were last dropped
+_misread = {}
+_misread_met = set()
 
 # env files mssh read from the current directory before 6.27, for a hint when a name is missing
 _FORMER_CURRENT_DIR_ENV_FILES = ('.env', 'host.env', 'hosts.env')
@@ -2163,6 +2196,7 @@ def _local_hostname_source(hostname):
 	if not _no_env and _consult_env(hostname) is not None:
 		return 'env'
 	if hostname in readEnvFromFile():
+		_misread_met.update(_misread.get(hostname, ()))
 		return 'env_file'
 	return None
 
@@ -2277,6 +2311,11 @@ def _warn_of_length(name, where='', not_skipped=''):
 	if given.ip != given.network.network_address:
 		eprint(f'Warning: {where}{name!r} is read as the host {given.ip}: for its network, write {given.network}')
 
+@cache_decorator
+def _warn_of_misread(name, why):
+	'''Say once that a name from an env file may stand for other hosts than in the shell.'''
+	eprint(f'Warning: {name!r} {why}')
+
 def _validate_host(hostname, loop=None, why='', to_skip=''):
 	'''
 	[hostname] when DNS or the ssh config knows it, else [] after reporting it (once per run).
@@ -2304,6 +2343,8 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 		defined_in = None if why or loop else _current_dir_env_file_defining(hostname)
 		if defined_in:
 			eprint(f"Note: {hostname!r} is defined in ./{defined_in}, which is no longer read automatically; use --env_files {defined_in}")
+		# (a name that the env files only ever add to is no alias)
+		_misread_met.update(_misread.get(hostname, ()))
 		_reported_invalid_hosts.add(hostname)
 	if hostname not in counted:
 		__mainReturnCode += 1
@@ -2879,6 +2920,7 @@ def _refresh_expansion_caches():
 	if state != __expansion_env_state or env_changed:
 		__expansion_env_state = state
 		_consulted_env.clear()
+		_misread_met.clear()
 		for cached_function in (readEnvFromFile, __validate_expand_hostname, _range_names, __expand_hostname, __expand_hostnames, _read_skip_hosts):
 			cached_function.cache_clear()
 
@@ -7758,6 +7800,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	# the skip hosts first: until they are read, another thread's call with no_env can take a variable's name in them for a host's
 	skipNames, skipRanges, skipHostStr = _read_skip_hosts(skip_hosts)
 	targetHostDic = namedHosts = expand_hostnames(hostTokens, username=username)
+	for misread in sorted(_misread_met):
+		_warn_of_misread(*misread)
 	def on_hosts():
 		'''The hosts named and those skipped, for the lines that say what runs. (A million hosts take a minute: not where no line does)'''
 		return f"on hosts: {','.join(compact_hostnames_local(namedHosts))}" + (f"; skipping: {skipHostStr}" if skipHostStr else '')
@@ -8964,12 +9008,20 @@ def process_args(args = None):
 	args.config_file = given_config_file
 	# an empty path to a file to read (a script's variable with nothing in it) counts as not given, and a warning says so. The line echoed and
 	# recorded leaves it out: run again, it says nothing
+	def names_no_file(path):
+		path = os.path.expanduser(os.path.expandvars(path))
+		return not os.path.exists(path) or os.path.isdir(path)
 	if args.env_file == '':
 		eprint('Warning: -ef, --env_file has an empty path: the default env files are read.')
 		args.env_file = None
+	elif args.env_file and names_no_file(args.env_file):
+		# (the default files are not read in its place: an alias of theirs may stand for other machines. As for --config_file, no typed word is repeated)
+		eprint('Warning: -ef, --env_file has a path with no file: no env file is read.')
 	if '' in args.env_files:
 		eprint('Warning: -efs, --env_files has an empty path: it adds no file.')
 		args.env_files = [path for path in args.env_files if path]
+	if any(map(names_no_file, args.env_files)):
+		eprint('Warning: -efs, --env_files has a path with no file: it adds none.')
 	if args.host_file == '' and DEFAULT_HOST_FILE:
 		eprint(f'Warning: --host_file has an empty path: {DEFAULT_HOST_FILE} is read.')
 		args.host_file = DEFAULT_HOST_FILE

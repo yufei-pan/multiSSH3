@@ -610,6 +610,55 @@ def test_an_empty_path_to_an_added_env_file_or_a_hosts_file_is_said_once(monkeyp
 	assert not [line for line in said + history.read_text().splitlines() if "=''" in line]
 
 
+NO_ENV_FILE = "Warning: -ef, --env_file has a path with no file: no env file is read."
+NO_ADDED_ENV_FILE = "Warning: -efs, --env_files has a path with no file: it adds none."
+
+
+@pytest.mark.parametrize("given, hosts, ran, code, warnings", [
+	# the run goes on, on the hosts that it had up to 6.87: the default files are not read in the place of the one named
+	(["-ef", "{none}"], "127.0.0.9", ["127.0.0.9"], 0, [NO_ENV_FILE]),
+	(["-ef", "{none}", "--script"], "127.0.0.9,MSSH_TEST_RACK", ["127.0.0.9"], 1, [NO_ENV_FILE]),
+	(["-ef", "{folder}"], "127.0.0.9", ["127.0.0.9"], 0, [NO_ENV_FILE]),
+	(["-efs", "{none}", "-efs", "{own}", "-efs", "{none}"], "MSSH_TEST_RACK", ["127.0.0.2"], 0, [NO_ADDED_ENV_FILE]),
+	(["-efs", "{none}"], "MSSH_TEST_RACK", ["127.0.0.1"], 0, [NO_ADDED_ENV_FILE]),
+	# one that is there and cannot be read
+	(["-ef", "{closed}"], "127.0.0.9,MSSH_TEST_RACK", ["127.0.0.9"], 1, ["Warning: Cannot read env file '{closed}': [Errno 13] Permission denied: '{closed}'"]),
+	(["-efs", "{closed}"], "MSSH_TEST_RACK", ["127.0.0.1"], 0, ["Warning: Cannot read env file '{closed}': [Errno 13] Permission denied: '{closed}'"]),
+	# not a default file, nor one of the config's list, nor one that is there
+	([], "MSSH_TEST_RACK", ["127.0.0.1"], 0, []),
+	(["-ef", "{own}"], "MSSH_TEST_RACK", ["127.0.0.2"], 0, []),
+	(["-ef", "~/own"], "MSSH_TEST_RACK", ["127.0.0.2"], 0, []),
+	(["-efs", "$HOME/own"], "MSSH_TEST_RACK", ["127.0.0.2"], 0, []),
+	(["-ef", "/dev/null"], "127.0.0.9", ["127.0.0.9"], 0, []),
+])
+def test_an_env_file_that_is_named_and_not_there_is_said_once(monkeypatch, tmp_path, capsys, given, hosts, ran, code, warnings):
+	# up to 6.87 such a path was passed over without a word: mssh said only that the alias was no valid host, or ran on what it is elsewhere
+	paths = {name: str(tmp_path / name) for name in ("none", "folder", "own", "closed", "default", "missing default")}
+	(tmp_path / "folder").mkdir()
+	(tmp_path / "own").write_text("MSSH_TEST_RACK=127.0.0.2\n")
+	(tmp_path / "closed").write_text("MSSH_TEST_RACK=127.0.0.3\n")
+	(tmp_path / "default").write_text("MSSH_TEST_RACK=127.0.0.1\n")
+	(tmp_path / "default").chmod(0o600)
+
+	def opened(path, *args, **kwargs):
+		# (root may read any file)
+		if str(path) == paths["closed"]:
+			raise PermissionError(13, "Permission denied", path)
+		return open(path, *args, **kwargs)
+	monkeypatch.setattr(multiSSH3, "open", opened, raising=False)
+	monkeypatch.setattr(multiSSH3, "DEFAULT_ENV_FILES", [paths["missing default"], paths["default"]])
+	monkeypatch.setenv("HOME", str(tmp_path))
+	seen = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend(host.name for host in hosts))
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main([word.format(**paths) for word in given] + ["--no_history", "-r", "2", hosts, "true"])
+
+	said = [line for line in capsys.readouterr().err.splitlines() if line.startswith("Warning")]
+	assert (seen, exc_info.value.code) == (ran * 2, code)
+	assert said == [warning.format(**paths) for warning in warnings]
+
+
 def test_main_repeat_counts_hosts_failing_in_different_runs(fake_host, monkeypatch, capsys):
 	failing = iter(["hostA", "hostB"])
 
