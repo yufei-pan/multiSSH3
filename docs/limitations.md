@@ -1368,21 +1368,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: a program that embeds `mssh_complete.main()` hits it.
 - Approved: 2026-10-29, the user chose "Known limitation (Recommended)".
 
-### In a quoted command, a word after a background `&` is completed as the command's argument
-- Kind: known limitation
-- What the operator sees: in every shell, in a quoted command, the word after a `&` that sends a command to the background is
-  completed as one more argument of that command, where the remote shell runs it as a new command: with a file `tailog` here,
-  `mssh h "sleep 9 & tai<TAB>` completes `tailog`, not `tail`. After `&&`, `||`, `|` and `;` command names come
-  (`mssh h "sleep 9 && tai<TAB>` offers `tail`). As in 6.50 and 6.51.
-- Why: the engine finds where a quoted command's last command starts by a search for the marks that end one, which reads none of the
-  remote command's quotes. A `&` that ends a command looks the same as one inside the remote command's own quote
-  (`mssh h "echo 'a & b' zzf<TAB>`, where `zzf` is echo's argument) or inside a typed name (`mssh h "cat a&b/zz<TAB>` for a
-  directory `a&b` here); telling them apart takes a reader for the remote command's quotes, the lexer that
-  [the entry on names holding `;`, `|` or `(`](#a-name-holding---or--in-a-quoted-command-cannot-be-continued) leaves out. A rule
-  without one (any lone `&`, or a `&` before a blank) splits one or both of those.
-- Revisit when: an operator asks, or the engine comes to read the remote command's quotes.
-- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
-
 ## Deferred to the change after 6.40
 
 Found while confirming and reviewing 6.40's items (the user's words are in each entry).
@@ -1517,9 +1502,9 @@ each entry).
   remote shell reads the word as one name that is not there (`zz;sha1sum`), so no second command runs; an empty word after the mark
   lists every command name (ble.sh's second TAB puts the first one in). A single name still completes from before the `;`
   (`mssh h "ls zz<TAB>`), and in a command typed as words such names complete. zsh completes such names (6.52).
-- Why: the engine finds the last part of a quoted command (after a `;`, `|`, `&&`, `(` ...) without reading the remote
-  shell's quoting, so it takes the quoted `;` for the end of a command; reading it would take a lexer of the remote
-  shell's syntax.
+- Why: the engine finds the last part of a quoted command (after a `;`, `|`, `&&`, `(` ...) without reading a backslash in front of
+  the mark, so it takes the quoted `;` for the end of a command: the same text may be an operator written for another shell (below).
+  A mark in a quote the remote command closed (`mssh h "grep 'a;b' zz<TAB>`) is read as part of its word (6.90).
 - Revisit when: an operator works with such names in quoted commands.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
 - Narrowed: 2026-12-01 (6.52), for zsh only: zsh reads its own words, and the engine now reads a backslash before a mark

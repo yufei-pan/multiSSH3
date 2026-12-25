@@ -1011,10 +1011,16 @@ _PIPELINE_MARKS = ('||', '&&', '|', ';', '$(', '`', '(')
 # the marks of one character that a backslash in front of them can escape (a tuple: "in" of an empty string must be False). $( needs no
 # entry: \$\( is an escaped ( behind an escaped $, and in \$( the ( is a mark of its own
 _ESCAPABLE_MARKS = ('|', ';', '(', '`')
+# The closed quotes of a remote command ($'...', '...' and "...", in the group). A backslash and the character it takes are matched too, so
+# that a \' opens none, and so is all from a double quote on that holds more of a command than a plain $(...): its quotes nest ("$(ls | grep "a" zz)
+_CLOSED_QUOTE = (r'''(?s)(\$'(?:\\.|[^'\\])*'|'[^']*'|"~*")|\\.|"~*(?:\$\(|`).*'''.replace('~', r'''(?:\\.|\$\([^()"'`]*\)|\$(?!\()|[^"\\$`])'''))
+# a "&" that sends a command to the background: a blank behind it; no & (the mark &&), backslash, or > or < of a redirection in front
+_BACKGROUND = r'(?<![&\\<>])&(?=\s)'
 
 def _segment_start(text, shell=None):
 	'''Where the last pipeline segment of a command string starts. text is the dequoted word (the remote command as mssh gets it, with the
-	remote shell's own backslashes and quotes still in it; quotes are not read).
+	remote shell's own backslashes and quotes still in it). A mark in a quote that is closed is part of a word (grep 'a|b' zz); one in a
+	quote still open counts, as the quoted text may be a command for the shell ssh or sh -c starts (ssh n2 'cd /tmp; sha1s).
 
 	For every shell but zsh (and mssh's own editor) a plain search for the last mark, which reads no backslash, as in 6.50: those glues
 	complete the engine's words, where a start inside a word works (ssh n2 ls\\|sha1s completes sha1sum), and a mark behind a backslash may
@@ -1026,10 +1032,15 @@ def _segment_start(text, shell=None):
 	blank or the text's start in front, or a blank behind) it is read as 6.50 read it, as a mark that starts a command: ssh (also under
 	sudo) and watch hand the text to a shell of their own, where a backslash is how an operator is written for it (ssh n2 ls \\| sha1sum,
 	ssh n2 cd /tmp\\; sha1sum, echo `echo \\`sha1sum). An escaped & and then a & (cat zz\\&&systemctl rest; also cat zz\\&&&ls, through the
-	&& of the last two) ends a command, as 6.50 read it by its search for &&. No other & ends one: a typed a&b/ or a URL's ?a=1&b=2 is one
-	word, as the glue has always read it. Any other backslash takes the next character with it.'''
+	&& of the last two) ends a command, as 6.50 read it by its search for &&. Any other backslash takes the next character with it.
+
+	For every shell a & with a blank behind it (sleep 9 & tai) ends a command. No other & does: a typed a&b/ or a URL's ?a=1&b=2 is one
+	word, as the glue has always read it.'''
+	import re   # (no cost of its own: the line's hosts word is split with it too, _host_word)
+	text = re.sub(_CLOSED_QUOTE, lambda found: 'x' * len(found.group()) if found.group(1) else found.group(), text)
+	background = max([0] + [found.end() for found in re.finditer(_BACKGROUND, text)])
 	if shell != 'zsh':
-		start = 0
+		start = background
 		for mark in _PIPELINE_MARKS:
 			at = text.rfind(mark)
 			if at >= 0 and at + len(mark) > start:
@@ -1059,7 +1070,7 @@ def _segment_start(text, shell=None):
 				break
 		else:
 			at += 1
-	return start
+	return max(start, background)
 
 def parse_context(before, after, spec, shell=None):
 	'''
