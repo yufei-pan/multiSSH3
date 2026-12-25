@@ -308,8 +308,14 @@ def test_the_unreachable_list_is_read_when_a_query_starts_not_from_the_index(hom
 	monkeypatch.setattr(mc, 'spawn_rebuild', asked.append)
 	index, directory = build(1789990360)
 	multiSSH3._write_unavailable_hosts_file(multiSSH3._unavailable_hosts_file_path(), {'bastion': time.time() + 600})
+	record = os.path.join(directory, mc.LAST_FAILED_NAME)
+	with open(record, 'w') as f:
+		f.write('bastion\n')
+	os.utime(record, (1789990340, 1789990340))
 	request = mc.Request('zsh', 'mssh ', '', '')
 	assert {candidate.text: candidate.description for candidate in mc.answer(request, directory=directory, now=1789990400).candidates}['bastion'] == 'unreachable recently'
+	row = mc.picker_items(request, mc.engine_for(request, directory, 1789990400), [], 1789990400)[0][1]
+	assert (row.text, row.description) == ('bastion', 'failed 1m ago, unreachable recently')
 	# the index is not stale for it
 	assert mc.check_freshness(index, 1789990400) == ('fresh', []) and asked == []
 

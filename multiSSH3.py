@@ -8025,8 +8025,10 @@ def record_command_history(kwargs):
 			eprint(traceback.format_exc().strip())
 
 #%% ------------ Record Last Runs Block ----------------
-# what the last runs leave in runtime_dir for the completion: the hosts arguments it puts first (mssh_complete.read_just_used)
+# what the last runs leave in runtime_dir for the completion: the hosts arguments it puts first (mssh_complete.read_just_used), and the hosts
+# that failed, which the Ctrl-R menu offers (mssh_complete.read_last_failed)
 _JUST_USED_FILE = 'just-used.v1'
+_LAST_FAILED_FILE = 'last-failed.v1'
 # half as many as the menu shows rows, so that the usual hosts stay on its first page after a loop over many
 _JUST_USED_KEPT = 5
 
@@ -8079,6 +8081,22 @@ def record_just_used(hosts, logged_in):
 	if all(word in before or _as_written(word) and not names.isdisjoint(expand_hostnames_local(word)[0]) for word in _host_tokens_in_order(hosts)):
 		kept = [f'{int(time.time())}\t{hosts}'] + [row for row in kept if row.partition('\t')[2] != hosts]
 		_keep_for_completion(_JUST_USED_FILE, '\n'.join(kept[:_JUST_USED_KEPT]) + '\n')
+
+def record_failed_hosts(failed, ran, logged_in):
+	'''
+	Keep the hosts that did not return 0 in a run for the Ctrl-R menu, written as failed_hosts: names them; what an earlier run left stays where all
+	of the run's hosts failed, as those are the hosts just used. One with a user is kept only where a host was logged in to as that user, else it
+	may be a password typed as one (hunter2@web1).
+
+	Args:
+		failed (set): Names of the run's hosts that failed, or were skipped as unreachable, in some command or repeat
+		ran (set): Names of all of the run's hosts
+		logged_in (set): Names of those that were logged in to
+	'''
+	users = {''}.union(_user_and_host(name)[0] for name in logged_in)
+	names = {name for name in failed if _as_written(name) and _user_and_host(name)[0] in users}
+	if names and failed != ran:
+		_keep_for_completion(_LAST_FAILED_FILE, ','.join(compact_hostnames_local(names)) + '\n')
 
 #%% ------------ Main Block ----------------
 def _normalize_max_connections(max_connections):
@@ -10224,6 +10242,13 @@ def main(args = None):
 	__failedHosts |= failedHostNames
 	if not args.no_history and _stream_is_terminal(sys.stderr):
 		record_just_used(args.hosts, loggedInHostNames)
+		# (what __failedHosts holds beside hosts of the run are words that named none, which may be anything typed by mistake)
+		ranHostNames = failedHostNames | succeededHosts | skippedHostNames
+		# (where no host that was tried failed, those skipped alone must not take the place of an earlier run's, which may still be to mend)
+		if ranHostNames & __failedHosts:
+			# (--ipmi counts no user of a name, as above: the hosts go in without it, else one with a user would never be kept)
+			bare = (lambda names: {name.rpartition('@')[2] for name in names}) if args.ipmi else set
+			record_failed_hosts(bare(ranHostNames & __failedHosts | skippedHostNames), bare(ranHostNames), loggedInHostNames)
 	succeededHosts -= __failedHosts
 	# a host that failed in the run is named after failed_hosts: only
 	skippedHostNames -= __failedHosts

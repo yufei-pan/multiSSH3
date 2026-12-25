@@ -4,11 +4,13 @@ SP2 in real shells: grey suggestions, the Ctrl-R picker and the plain-bash mssh 
 Every shell gets a private HOME holding an mssh history where one invocation clearly dominates,
 so the engine's suggestion for "mssh gp" is the whole line u[01-16] "nvidia-smi".
 '''
+import json
 import os
 import re
 import shlex
 import signal
 import subprocess
+import sys
 import termios
 import time
 
@@ -16,7 +18,7 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import (ENGINE, ENGINE_LIMIT, require_zsh_5_3, WITH_AND_WITHOUT_DEBUG_LOG, with_debug_log, aged, bash_locale, bash_session, blesh_session, build_index,
-	debug_log_size, fish_session, glue_text, gone, make_home, require_shell, Session, until_ctrl_c_is_trapped, WAIT, without_command, zsh_session)
+	debug_log_size, fish_session, glue_text, gone, make_home, REPO, require_shell, Session, until_ctrl_c_is_trapped, WAIT, without_command, zsh_session)
 from waits import wait_until
 
 HISTORY = ['17900000{:02d}\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"'.format(number) for number in range(6)] + [
@@ -131,6 +133,33 @@ def test_bash_ctrl_r_opens_the_picker_on_mssh_lines(home, debug):
 		session.close()
 	if debug == '0':
 		assert debug_log_size(env) == logged
+
+
+def test_bash_ctrl_r_offers_the_hosts_that_the_run_before_failed_on(home):
+	# mssh itself, run at the prompt; its ssh is a stand-in that reaches the first of three addresses only
+	env, home = home
+	ssh = home / 'ssh'
+	ssh.write_text('#!/bin/sh\ncase " $* " in\n*" -G "*) echo "hostname 127.0.0.1"; exit 0;;\n*" 127.0.0.1 "*) echo up; exit 0;;\nesac\nexit 255\n')
+	ssh.chmod(0o755)
+	config = home / '.multiSSH3.config.json'
+	config.write_text(json.dumps(dict(json.loads(config.read_text()), _sshPath=str(ssh))))
+	config.chmod(0o600)
+	run = 'mssh() {{ {} {} "$@"; }}'.format(shlex.quote(sys.executable), shlex.quote(str(REPO / 'multiSSH3.py')))
+	session = bash_session(home, env, glue_file(home, 'bash'), extra=run)
+	try:
+		session.send('mssh -q 127.0.0.[1-3] uptime\r')
+		assert 'failed_hosts: 127.0.0.[2-3]' in session.read_until(b'failed_hosts: 127.0.0.[2-3]')
+		session.settle_down('the run')
+		session.send('mssh ')
+		session.settle_down()
+		session.send('\x12')
+		shown = plain(session.read_until((b'hosts', b'failed ', b'Esc')))
+		rows = [line for line in shown.split('\n') if '127.0.0.' in line]
+		# the run's own hosts first, then those that failed
+		assert '127.0.0.[1-3]' in rows[0] and '127.0.0.[2-3]' in rows[1] and 'failed ' in rows[1], shown
+		assert session.line_after('', '\x1b[B\r', settle=True) == 'mssh 127.0.0.[2-3] '
+	finally:
+		session.close()
 
 
 def test_bash_picker_draws_in_the_locale_bash_runs_in(home):

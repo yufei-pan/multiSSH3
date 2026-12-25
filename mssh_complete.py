@@ -2532,8 +2532,11 @@ def load_for_query(directory, now, deadline=None):
 HOST_STATE_NAME = 'host-state.tsv'
 # mssh's unreachable list in its runtime directory, as multiSSH3._UNAVAILABLE_HOSTS_FILE names it (read_unavailable)
 UNAVAILABLE_NAME = 'unavailable_hosts.v2.csv'
-# what mssh's last runs left, as multiSSH3._JUST_USED_FILE names it (read_just_used)
+# what mssh's last runs left, as multiSSH3._JUST_USED_FILE and _LAST_FAILED_FILE name them (read_just_used, read_last_failed)
 JUST_USED_NAME = 'just-used.v1'
+LAST_FAILED_NAME = 'last-failed.v1'
+# seconds the hosts that failed are offered: in the history tests/replay.py was tuned with, most hosts arguments used again came within an hour
+LAST_FAILED_SHOWN = 3600.0
 PROBE_QUEUE_NAME = 'probe-queue'
 PROBE_LOCK_NAME = 'probe.lock'
 VALIDITY_FRESH = 600.0  # seconds a valid / invalid answer stays fresh
@@ -2682,6 +2685,22 @@ def read_just_used(directory, now):
 	except OSError:
 		return {}
 	return {hosts: int(when) for when, _, hosts in rows if when.isdecimal() and abs(now - int(when)) < JUST_USED_WINDOW}
+
+def read_last_failed(directory, now):
+	'''
+	The hosts that mssh's last run with failures left for the Ctrl-R menu (multiSSH3.record_failed_hosts, which alone writes the file, whole,
+	in the private directory): (hosts argument, seconds since), or None: no file, an empty one, or one written more than LAST_FAILED_SHOWN
+	seconds ago or ahead of now (a clock set back since). A time a little ahead counts as now.
+	'''
+	if directory is None:
+		return None
+	try:
+		with open(os.path.join(directory, LAST_FAILED_NAME), encoding='utf-8', errors='replace') as f:
+			seconds = now - os.fstat(f.fileno()).st_mtime
+			text = f.read().rstrip('\n')
+	except OSError:
+		return None
+	return (text, seconds) if text and abs(seconds) <= LAST_FAILED_SHOWN else None
 
 def _queueable(host):
 	return bool(host) and '\t' not in host and not _has_control(host)
@@ -6075,6 +6094,36 @@ def _history_items(engine, history_lines, name, features):
 	order = sorted(range(len(entries)), key=lambda number: (-entries[number][0], -entries[number][1], number))
 	return [PickItem(entries[number][2], '', entries[number][3], entries[number][1]) for number in order]
 
+def _failed_skipped(unavailable, hosts, line_user):
+	'''
+	What the row of the hosts that failed adds when the next run would skip some of them: mssh's unreachable list asked for each host under
+	the name a run of the row gives it (_run_name), as for the rows of _hosts.
+	'''
+	if not unavailable:
+		return ''
+	names = [name for word in split_hosts(hosts) for name in (_range_names(word) if _range_size(word) else [word])]
+	skipped = sum(_run_name(host, user, line_user) in unavailable for user, _, host in (name.rpartition('@') for name in names))
+	if not skipped:
+		return ''
+	return ', unreachable recently' if skipped == len(names) else ', {} of {} unreachable'.format(skipped, len(names))
+
+def _add_last_failed(slot, engine, context, request, now):
+	'''
+	Put the hosts that the last run failed on (read_last_failed) among the rows of a hosts argument, where they go on from the text typed:
+	second, as the hosts just used are meant more often. A row that holds them already moves up there (not down) and says so.
+	'''
+	found = read_last_failed(engine.directory, now)
+	framed = engine._frame([Candidate(found[0])], context, request, _word_base(context, request)) if found else []
+	if not framed:
+		return
+	age = _age(found[1])
+	line_user = engine._line_user(next((value for option, value in reversed(context.options or ())
+		if option.dest == 'username' and value is not None), None))
+	place = next((number for number, item in enumerate(slot) if item.text == framed[0].text), None)
+	item = PickItem(framed[0].text) if place is None else slot.pop(place)
+	item.description = ('failed just now' if age == 'now' else 'failed {} ago'.format(age)) + _failed_skipped(engine.hosts.unavailable, found[0], line_user)
+	slot.insert(0 if place == 0 else 1, item)
+
 def picker_items(request, engine, history_lines, now=None):
 	'''
 	What the picker offers for a request. A row's uses count runs of mssh, as mssh's history holds them.
@@ -6102,13 +6151,16 @@ def picker_items(request, engine, history_lines, now=None):
 			tokens = lex(request.before)
 			if tokens and tokens[-1].text == word and request.before.endswith(tokens[-1].raw):
 				asked = tokens[-1].raw
-		response = engine.query(Request(request.shell, request.before, request.after, asked, request.shell_version, dict(request.flags, insert='1', menu='1')))
+		inserted = Request(request.shell, request.before, request.after, asked, request.shell_version, dict(request.flags, insert='1', menu='1'))
+		response = engine.query(inserted)
 		# uses are runs of mssh: the shell's history does not count
 		counted = [knowledge for knowledge in engine.knowledges if not getattr(knowledge, 'shell', False)]
 		for candidate in response.candidates:
 			value = (candidate.raw or candidate.text)[context.value_start:]
 			uses, last = engine.usage(context, value, counted)
 			slot.append(PickItem(candidate.text, candidate.description, uses, last))
+		if context.slot == SLOT_HOSTS:
+			_add_last_failed(slot, engine, response.context, inserted, now)
 		title = {SLOT_HOSTS: 'hosts', SLOT_OPTION: 'options'}.get(context.slot, '')
 		if context.slot == SLOT_VALUE:
 			title = context.option.long

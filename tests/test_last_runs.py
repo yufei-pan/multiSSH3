@@ -1,6 +1,6 @@
 '''
 What the end of a run at a terminal leaves for the completion: the hosts argument it logged in with (multiSSH3.record_just_used), which comes
-first (mssh_complete.read_just_used).
+first (mssh_complete.read_just_used), and the hosts that failed (record_failed_hosts), a row of the Ctrl-R menu (read_last_failed).
 Nothing logs in: run_command is a stand-in that ends each host as the test says. (mssh's own `ssh -G`, which connects nowhere, runs through
 conftest's wrapper.)
 '''
@@ -85,6 +85,11 @@ def mssh(tmp_path, monkeypatch, runtime):
 	return run
 
 
+def record(runtime):
+	path = runtime / 'last-failed.v1'
+	return path.read_text(encoding='utf-8') if path.exists() else None
+
+
 def kept(runtime):
 	'''The hosts arguments the runs left, newest first.'''
 	path = runtime / 'just-used.v1'
@@ -92,7 +97,7 @@ def kept(runtime):
 
 
 def test_both_files_name_the_records_alike():
-	assert multiSSH3._JUST_USED_FILE == mc.JUST_USED_NAME
+	assert (multiSSH3._JUST_USED_FILE, multiSSH3._LAST_FAILED_FILE) == (mc.JUST_USED_NAME, mc.LAST_FAILED_NAME)
 
 
 # ---------------------------------------------------------------- which runs logged in
@@ -279,26 +284,205 @@ def test_no_password_in_or_beside_the_hosts_is_kept(mssh, runtime, monkeypatch, 
 	for shape in PASSWORD_SHAPES:
 		mssh(*(options + (shape, 'uptime')), **more)
 		assert kept(runtime) == ['web[1-2],10.1.1.5'], shape
+		# (a word that DNS takes for a host ran as one: the row of the failed hosts has it, as failed_hosts: does)
+		assert dns == 'wildcard' or 'ter2' not in (record(runtime) or ''), shape
 
 
 @pytest.mark.parametrize('words', [('-u', 'hunter2', 'web[1-3]'), ('hunter2@web[1-3]',)])
 def test_ipmi_counts_no_user_of_a_hosts_name(mssh, runtime, words):
-	# ipmitool logs in as the user of its own options: that web1 returned 0 says nothing of hunter2
+	# ipmitool logs in as the user of its own options: that web1 returned 0 says nothing of hunter2. So the host that failed is kept without it
 	mssh(*(('--ipmi',) + words + ('power status',)), codes={'hunter2@web2': 1})
-	assert kept(runtime) == ([] if '@' in words[-1] else ['web[1-3]'])
+	assert kept(runtime) == ([] if '@' in words[-1] else ['web[1-3]']) and record(runtime) == 'web2\n'
 	mssh('--ipmi', 'web[1-3]', 'power status', codes={'web1': 1})
-	assert kept(runtime)[0] == 'web[1-3]'
+	assert kept(runtime)[0] == 'web[1-3]' and record(runtime) == 'web1\n'
 
 
-def test_no_password_in_the_users_name_is_kept(mssh, runtime):
+# ---------------------------------------------------------------- the hosts that failed
+
+
+def test_the_hosts_that_failed_are_kept_as_failed_hosts_names_them(mssh, runtime, capsys):
+	mssh('node[1-9]', 'uptime', codes={'node3': 1, 'node4': 255, 'node5': 1, 'node8': 2})
+	assert record(runtime) == 'node8,node[3-5]\n'
+	assert 'failed_hosts: node8,node[3-5]\n' in capsys.readouterr().err
+	assert stat.S_IMODE(os.stat(str(runtime / 'last-failed.v1')).st_mode) == 0o600
+	# written beside it and put in its place: nothing else is left
+	assert sorted(os.listdir(str(runtime))) == ['just-used.v1', 'last-failed.v1']
+
+
+@pytest.mark.parametrize('words', [('-u', 'root', 'node[1-3]'), ('root@node[1-3]',)])
+def test_the_user_of_the_run_is_kept_with_the_hosts(mssh, runtime, words):
+	mssh(*(words + ('uptime',)), codes={'root@node1': 1, 'root@node2': 1})
+	assert record(runtime) == 'root@node[1-2]\n'
+
+
+def test_a_later_run_with_failures_takes_its_place(mssh, runtime):
+	mssh('node[1-3]', 'uptime', codes={'node1': 1})
+	mssh('web[1-3]', 'uptime', codes={'web3': 1})
+	assert record(runtime) == 'web3\n'
+
+
+@pytest.mark.parametrize('words, more', [
+	# no failure: the mend is often made elsewhere
+	(('head1', 'uptime'), {}),
+	# all of the run's hosts: they are the hosts just used
+	(('web[1-2]', 'uptime'), {'codes': {'web1': 1, 'web2': 1}}),
+	(('web1', 'uptime'), {'codes': {'web1': 1}}),
+	(('web[1-2]', 'uptime'), {'codes': {'web1': 1}, 'unreachable': ['web2']}),
+	(('--ipmi', '-u', 'admin', 'web[1-2]', 'power status'), {'codes': {'admin@web1': 1, 'admin@web2': 1}}),
+	# none that was tried failed: the one skipped alone does not take their place
+	(('web[1-3]', 'uptime'), {'unreachable': ['web3']}),
+	# a script, or a cron job
+	(('web[1-2]', 'uptime', '--script'), {'codes': {'web1': 1}}),
+	(('web[1-2]', 'uptime', '--no_history'), {'codes': {'web1': 1}}),
+	(('web[1-2]', 'uptime'), {'codes': {'web1': 1}, 'terminal': False}),
+	# only words that name no host
+	(('web1,nosuch-a', 'uptime'), {}),
+	(('web1,node[9-1]', 'uptime'), {}),
+], ids=['no failure', 'all failed', 'the one host failed', 'one failed, the other skipped', 'all failed by ipmi, with a user', 'none tried failed', 'script', 'no_history', 'no terminal', 'no such host', 'names no hosts'])
+def test_what_an_earlier_run_left_stays(mssh, runtime, words, more):
+	mssh('node[1-3]', 'uptime', codes={'node2': 1})
+	mssh(*words, **more)
+	assert record(runtime) == 'node2\n'
+
+
+def test_a_config_file_that_keeps_no_history_keeps_no_record(mssh, runtime, monkeypatch):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_NO_HISTORY', True)
+	mssh('web[1-2]', 'uptime', codes={'web1': 1})
+	assert record(runtime) is None
+
+
+def test_a_host_counts_that_failed_in_one_command_or_one_repeat(mssh, runtime):
+	# (two commands: words of one each would be joined into one)
+	mssh('web[1-4]', 'true', 'uptime -s', codes={'web2': [1, 0], 'web3': [0, 1]})
+	assert record(runtime) == 'web[2-3]\n'
+	mssh('web[1-4]', 'uptime', '--repeat', '2', codes={'web1': [1, 0], 'web4': [0, 1]})
+	assert record(runtime) == 'web1,web4\n'
+
+
+def test_a_host_skipped_as_unreachable_is_kept_with_those_that_failed(mssh, runtime, capsys):
+	# it got no command: left out, a second run would drop a host that never succeeded
+	ran = mssh('web[1-4]', 'uptime', codes={'web2': 1}, unreachable=['web3'])
+	assert sorted(ran) == ['web1', 'web2', 'web4'] and record(runtime) == 'web[2-3]\n'
+	assert 'failed_hosts: web2\n' in capsys.readouterr().err
+
+
+def test_a_failed_copy_id_counts_and_the_command_after_it_does_not_take_it_back(mssh, runtime, monkeypatch):
+	monkeypatch.setattr(multiSSH3, '_binPaths', dict(multiSSH3._binPaths, **{'ssh-copy-id': '/bin/ssh-copy-id'}))
+	monkeypatch.setattr(multiSSH3.os, 'system', lambda command: 256 if command.rstrip("'").endswith('web2') else 0)
+	mssh('web[1-3]', 'uptime', '--copy_id')
+	assert record(runtime) == 'web2\n'
+	(runtime / 'last-failed.v1').unlink()
+	mssh('web[1-3]', '--copy_id')
+	assert record(runtime) == 'web2\n'
+
+
+def test_after_a_ctrl_c_the_hosts_it_ended_are_kept(mssh, runtime):
+	# two of the four are done and two hang: those two are what is left to do
+	ran = mssh('web[1-4]', 'uptime', codes={'web2': ['ctrl-c'], 'web3': [130]}, hosts=4)
+	assert sorted(ran) == ['web1', 'web2', 'web3', 'web4'] and record(runtime) == 'web[2-3]\n' and kept(runtime) == ['web[1-4]']
+
+
+@pytest.mark.parametrize('hosts, codes, there', [
+	('root@web1,root@web2,web3', {'root@web1': DOWN}, 'root@web1'),
+	# a user that no host was logged in to as: that host is left out, and nothing is kept where it alone failed
+	('root@web1,web2', {'root@web1': DOWN}, None),
+	('root@web1,web2,web3', {'root@web1': DENIED, 'web2': 1}, 'web2'),
+	('web1,web2,admin@web3', {'web1': 1, 'admin@web3': DENIED}, 'web1'),
+	# its own login worked, and its command failed
+	('root@web1,web2', {'root@web1': 1}, 'root@web1'),
+	# no user typed is no password typed as one
+	('root@head1,web1', {'web1': DOWN}, 'web1'),
+])
+def test_a_failed_host_is_kept_where_its_user_logged_in(mssh, runtime, hosts, codes, there):
+	mssh(hosts, 'uptime', codes=codes)
+	assert record(runtime) == (there + '\n' if there else None)
+
+
+def offered(runtime):
+	"""The rows of the menu now: (text, description)."""
+	return rows(runtime, 'mssh ', used=[], now=time.time())
+
+
+@pytest.mark.parametrize('hosts, codes, there', [
+	# a password in front of the host, behind the user's name
+	('web1,web3,root:hunter2@web2', {'web1': 1, 'root:hunter2@web2': DENIED}, 'web1'),
+	('web1,root:hunter2@web2', {'root:hunter2@web2': DENIED}, None),
+	('root:hunter2@web1', {'root:hunter2@web1': DENIED}, None),
+	# (sshd reads the user up to the ":", so that login can work)
+	('root:hunter2@web1,root:hunter2@web2,web3', {'root:hunter2@web1': 1, 'web3': 1}, 'web3'),
+	# one typed as the user, beside hosts that returned 0
+	('hunter2@web1,web2', {'hunter2@web1': DENIED}, None),
+	('web1,web3,hunter2@web2', {'web1': 1, 'hunter2@web2': DENIED}, 'web1'),
+	# one with an @ in it: mssh logs in as root, and names the host so
+	('root@hunter2.example@web2,web1', {'root@web2': 1}, 'root@web2'),
+	# a word that names no host: anything typed by mistake
+	('web1,hunter2,web3', {'web1': 1}, 'web1'),
+	('web1,hunter2', {}, None),
+	('hunter2', {}, None),
+], ids=['in a list', 'the one that failed', 'alone', 'one that logs in', 'as the user', 'as the user, in a list', 'with an @ in it', 'no host in a list', 'no host that failed', 'no host alone'])
+def test_no_password_in_the_hosts_word_is_kept_or_offered(mssh, runtime, capsys, hosts, codes, there):
+	mssh(hosts, 'uptime', codes=codes)
+	assert record(runtime) == (there + '\n' if there else None) and kept(runtime) == []
+	assert offered(runtime) == ([(there, 'failed just now')] if there else [])
+	# (the run did name it, as today; but for what stands in front of an @ behind the user, which mssh drops)
+	assert ('hunter2' in capsys.readouterr().err) == (not hosts.startswith('root@'))
+
+
+@pytest.mark.parametrize('words, setting', [
+	(('-p', 'hunter2'), None), (('-phunter2',), None), (('--password=hunter2',), None), (('-ip', 'hunter2'), None),
+	# typed when mssh asks for it, in the environment, in a config file
+	(('-p', '-'), None), ((), 'MSSH_PASSWORD'), ((), 'DEFAULT_PASSWORD'), ((), 'DEFAULT_IPMI_PASSWORD')])
+def test_no_password_given_with_its_option_is_kept_or_offered(mssh, runtime, monkeypatch, words, setting):
+	monkeypatch.setattr(multiSSH3, '_terminal_to_ask_on', lambda: True)
+	monkeypatch.setattr(multiSSH3.getpass, 'getpass', lambda prompt: 'hunter2')
+	if setting == 'MSSH_PASSWORD':
+		monkeypatch.setenv(setting, 'hunter2')
+	elif setting:
+		monkeypatch.setattr(multiSSH3, setting, 'hunter2')
+	# in the remote command too
+	mssh(*(words + ('-u', 'root', 'web[1-3]', 'echo hunter2')), codes={'root@web1': 1})
+	assert record(runtime) == 'root@web1\n' and offered(runtime) == [('root@web1', 'failed just now')] and kept(runtime) == ['web[1-3]']
+
+
+def test_no_password_in_the_users_name_is_kept_or_offered(mssh, runtime):
 	# mssh takes the text for the user, and each host typed without one is named with it, where no login works. web4 logs in as its own
 	for words, user in (('-u=--pass hunter2',), '--pass hunter2'), (('-u', 'hunter2'), 'hunter2'):
 		ran = mssh(*(words + ('web[1-3],admin@web4', 'uptime')), others=lambda name: 0 if name.startswith('admin@') else DENIED)
 		assert '{}@web2'.format(user) in ran
-		assert kept(runtime) == []
+		assert record(runtime) is None and offered(runtime) == [] and kept(runtime) == []
 	# sshpass ends with 5 where the password it was given is refused: only by the password does main() know that such a host was not logged in to
 	mssh('-p', 'wrong', '-u', 'hunter2', 'web[1-3],admin@web4', 'uptime', others=lambda name: 0 if name.startswith('admin@') else (5, False, ()))
-	assert kept(runtime) == []
+	assert record(runtime) is None and kept(runtime) == []
+
+
+@pytest.mark.parametrize('name, good, there', [
+	('web1', 'web2', True), ('web-1.example.org', 'web2', True), ('fe80::1%eth0', 'web2', True), ('w\u00e9b1', 'web2', True),
+	('root@web1', 'root@web2', True), ('alice@corp.example@web1', 'alice@corp.example@web2', True),
+	('root@web1', 'web2', False), ('web1', 'root@web2', True), ('hunter2@web1', 'root@web2', False),
+	# mssh reads them as another login: alice@web1 and root@web1, and two hosts
+	('alice@corp@web1', 'alice@corp@web2', False), ('root@corp.example@web1', 'root@web2', False), ('@web1', 'web2', False),
+	('CORP/alice@web1', 'CORP/alice@web2', False), ('john doe@web1', 'john doe@web2', False),
+	# and sshd logs in as root
+	('root:hunter2@web1', 'root:hunter2@web2', False)])
+def test_which_names_the_record_takes(runtime, name, good, there):
+	multiSSH3.record_failed_hosts({name}, {name, good}, {good})
+	assert record(runtime) == (name + '\n' if there else None)
+	# and what it takes the menu reads
+	assert (mc.read_last_failed(str(runtime), time.time()) or ('',))[0] == (name if there else '')
+
+
+def test_the_record_means_the_hosts_that_failed(runtime, monkeypatch):
+	# as a run reads the word of the row, with no lookup of a made-up name
+	monkeypatch.setattr(multiSSH3, 'getIP', no_address)
+	monkeypatch.setattr(multiSSH3, '_ssh_config_target', lambda hostname: None)
+	monkeypatch.setattr(multiSSH3, '_resolve_dns', lambda hostname: None)
+	for names in ({'user1@web1', 'user2@web1', 'user1@web2', 'user2@web2'}, {'10.0.0.{}'.format(number) for number in range(1, 7)},
+		{'root@web1', 'admin@web1', 'web1'}, {'node{:03d}'.format(number) for number in range(1, 200, 3)}, {'fe80::1', 'fe80::2', 'a1b2', 'a1b3'}):
+		# (a host was logged in to as each user)
+		good = {name.rpartition('@')[0] + '@other' if '@' in name else 'other' for name in names}
+		multiSSH3.record_failed_hosts(names, names | good, good)
+		hosts, _ = mc.read_last_failed(str(runtime), time.time())
+		assert set(multiSSH3.expand_hostnames(multiSSH3._split_host_str(hosts))) == names
 
 
 @pytest.mark.parametrize('debug', [False, True])
@@ -309,7 +493,7 @@ def test_a_record_that_cannot_be_written_is_told_with_debug_alone(mssh, runtime,
 	mssh('web[1-3]', 'uptime', *(['--debug'] if debug else []), codes={'web1': 1})
 	err = capsys.readouterr().err
 	assert 'failed_hosts: web1\n' in err
-	assert ('Error writing just-used.v1' in err) == debug and ('disk full' in err) == debug
+	assert ('Error writing last-failed.v1' in err) == debug == ('Error writing just-used.v1' in err) and ('disk full' in err) == debug
 	assert os.listdir(str(runtime)) == []
 
 
@@ -319,3 +503,174 @@ def test_without_a_place_for_it_no_record_is_written(mssh, monkeypatch, capsys, 
 	mssh('web[1-3]', 'uptime', codes={'web1': 1})
 	err = capsys.readouterr().err
 	assert 'failed_hosts: web1\n' in err and 'Error writing' not in err
+
+
+# ---------------------------------------------------------------- the menu
+
+NOW = 1790000000
+
+
+def failed(runtime, text, seconds=0):
+	'''The record as a run left it seconds before NOW.'''
+	path = runtime / mc.LAST_FAILED_NAME
+	path.write_text(text)
+	os.utime(str(path), (NOW - seconds, NOW - seconds))
+
+
+def table_of(tmp_path, names):
+	path = str(tmp_path / 'hosts.nsv')
+	mc.write_nsv(path, {}, [('host_names', [sorted(names)]), ('host_meta', [[str(mc.SRC_HOSTS_FILE), ''] for _ in names])])
+	return mc.HostTable(mc.NsvIndex.load(path))
+
+
+# node[1-9] five times, the last a minute ago; web1 yesterday
+USED = [(60 * number, 'node[1-9]') for number in range(1, 6)] + [(90000, 'web1')]
+
+
+def rows(runtime, before, shell='bash', used=USED, just_used=None, after='', flags=None, now=NOW, spec=SPEC):
+	'''The rows of the menu's first tab: (text, description).'''
+	memory = mc.MemoryKnowledge()
+	memory.add_history(['{}\t/x/multiSSH3.py\t-su\t{}\tuptime'.format(NOW - age, hosts) for age, hosts in used], spec, NOW)
+	engine = mc.Engine(spec, [memory], now=now)
+	engine.just_used = just_used or {}
+	engine.directory = None if runtime is None else str(runtime)
+	if runtime is not None:
+		# (as engine_for does for a request)
+		engine.hosts.unavailable = mc.read_unavailable(str(runtime))
+	word = '' if before.endswith(' ') else before.split(' ')[-1]
+	slot = mc.picker_items(mc.Request(shell, before, after, word, flags=flags), engine, [], now)[0]
+	return [(item.text, item.description) for item in slot]
+
+
+def test_the_hosts_that_failed_are_the_second_row(runtime):
+	assert [text for text, _ in rows(runtime, 'mssh ')] == ['node[1-9]', 'web1']
+	failed(runtime, 'node2,node[4-6]\n', 130)
+	assert rows(runtime, 'mssh ') == [('node[1-9]', 'used before'), ('node2,node[4-6]', 'failed 2m ago'), ('web1', '')]
+	# with the command behind the cursor too, and alone where no other host is known
+	assert rows(runtime, 'mssh ', after=' uptime')[1] == ('node2,node[4-6]', 'failed 2m ago')
+	assert rows(runtime, 'mssh ', used=[]) == [('node2,node[4-6]', 'failed 2m ago')]
+
+
+@pytest.mark.parametrize('seconds, said', [(0, 'just now'), (59, 'just now'), (60, '1m ago'), (3599, '59m ago'), (3600, '1h ago'), (3601, None),
+	# a little ahead of now (a clock set back since) counts as now, more than an hour ahead is none
+	(-5, 'just now'), (-3600, 'just now'), (-3601, None), (-86400, None)])
+def test_the_row_says_how_long_ago_and_ends_after_an_hour(runtime, seconds, said):
+	failed(runtime, 'node2\n', seconds)
+	assert [description for text, description in rows(runtime, 'mssh ') if text == 'node2'] == ([] if said is None else ['failed ' + said])
+
+
+def test_the_row_goes_on_from_the_hosts_typed(runtime):
+	failed(runtime, 'root@node2,root@node4\n')
+	for typed, there in (('r', True), ('root@', True), ('root@node2,', True), ('root@node2,root@node4', True), ('n', False), ('root@node3', False), ('web1,', False)):
+		assert (('root@node2,root@node4', 'failed just now') in rows(runtime, 'mssh ' + typed)) == there, typed
+	# in any case only where readline compares so
+	failed(runtime, 'node2,node4\n')
+	assert rows(runtime, 'mssh NO') == []
+	assert ('node2,node4', 'failed just now') in rows(runtime, 'mssh NO', flags={'icase': '1', 'utf8': '1', 'turkic': '0'})
+
+
+@pytest.mark.parametrize('before', ['mssh -X ', 'mssh -', 'mssh -u ', 'mssh web1 ', 'mssh web1 "', 'mssh -f '])
+def test_only_the_hosts_argument_gets_the_row(runtime, before):
+	without = rows(runtime, before)
+	failed(runtime, 'node2,node4\n')
+	assert rows(runtime, before) == without
+
+
+def test_a_row_that_holds_them_already_moves_up_and_says_so(runtime):
+	used = USED + [(9000, 'node[4-5]')]
+	first = {'node[1-9]': NOW - 60}
+	assert [text for text, _ in rows(runtime, 'mssh ', used=used, just_used=first)] == ['node[1-9]', 'node[4-5]', 'web1']
+	used += [(8000, 'web1')] * 3
+	assert [text for text, _ in rows(runtime, 'mssh ', used=used, just_used=first)] == ['node[1-9]', 'web1', 'node[4-5]']
+	failed(runtime, 'node[4-5]\n', 300)
+	assert rows(runtime, 'mssh ', used=used, just_used=first) == [('node[1-9]', 'used before'), ('node[4-5]', 'failed 5m ago'), ('web1', '')]
+	# used again since, they are first: they stay there
+	again = {'node[1-9]': NOW - 60, 'node[4-5]': NOW - 1}
+	assert rows(runtime, 'mssh ', used=used + [(number, 'node[4-5]') for number in (1, 2, 3)], just_used=again)[:2] == [('node[4-5]', 'failed 5m ago'), ('node[1-9]', 'used before')]
+
+
+def skipped(runtime, *names):
+	'''mssh's unreachable list, written as it writes it, with these hosts on it.'''
+	multiSSH3._write_unavailable_hosts_file(str(runtime / mc.UNAVAILABLE_NAME), {name: time.time() + 600 for name in names})
+
+
+@pytest.mark.parametrize('record, unreachable, said', [
+	('web1\n', ['web1'], ', unreachable recently'),
+	('web1,web2\n', ['web1', 'web2'], ', unreachable recently'),
+	('node[17-19]\n', ['node17'], ', 1 of 3 unreachable'),
+	('node[17-19],web1\n', ['node18', 'node19', 'web1'], ', 3 of 4 unreachable'),
+	# with the user as the run had it: another login, or none, is another entry
+	('root@node[17-18]\n', ['root@node17'], ', 1 of 2 unreachable'),
+	('root@node[17-18]\n', ['node17', 'admin@node18'], ''),
+	('us[1-2]@web[1-2]\n', ['us2@web1'], ', 1 of 4 unreachable'),
+	('web1\n', ['web2'], ''), ('web1\n', [], '')])
+def test_the_row_says_when_the_next_run_would_skip_some_of_the_hosts(runtime, record, unreachable, said):
+	failed(runtime, record, 60)
+	skipped(runtime, *unreachable)
+	assert [description for text, description in rows(runtime, 'mssh ', used=[]) if text == record.strip()] == ['failed 1m ago' + said]
+
+
+@pytest.mark.parametrize('config, typed, record, listed, said', [
+	# the row's own user, else the line's -u, else the mssh config's: mssh's list holds each login apart
+	('', '-u root ', 'web2', 'web2', ''),
+	('', '-u admin ', 'web2', 'admin@web2', ', unreachable recently'),
+	('', '-u root ', 'node[17-19]', 'root@node17', ', 1 of 3 unreachable'),
+	('', '-u admin ', 'root@web2', 'admin@web2', ''),
+	('admin', '', 'bmc3', 'admin@bmc3', ', unreachable recently'),
+	('admin', '-u root ', 'bmc3', 'admin@bmc3', ''),
+])
+def test_the_rows_note_is_for_the_user_a_run_of_it_would_log_in_as(runtime, monkeypatch, config, typed, record, listed, said):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_USERNAME', config)
+	spec = mc.spec_from_parser(multiSSH3.get_parser())
+	failed(runtime, record + '\n', 60)
+	skipped(runtime, listed)
+	assert rows(runtime, 'mssh ' + typed, used=[], spec=spec) == [(record, 'failed 1m ago' + said)]
+
+
+@pytest.mark.parametrize('shell, before, text', [
+	('bash', 'mssh ', 'node[4-6]'), ('zsh', 'mssh ', 'node\\[4-6\\]'), ('fish', 'mssh ', 'node\\[4-6\\]'),
+	('zsh', 'mssh "no', '"node[4-6]'), ('zsh', "mssh 'no", "'node[4-6]"), ('bash', "mssh 'no", "'node[4-6]")])
+def test_the_row_is_quoted_for_the_shell(runtime, shell, before, text):
+	failed(runtime, 'node[4-6]\n')
+	request = mc.Request(shell, before, '', '' if before.endswith(' ') else before.split(' ')[-1])
+	engine = mc.Engine(SPEC, [], now=NOW)
+	engine.directory = str(runtime)
+	slot, title, history, word = mc.picker_items(request, engine, [], NOW)
+	line, cursor = mc.apply_pick(request, mc.Picker(slot, history, title, NOW), word, mc.parse_context(before, '', SPEC, shell))
+	# what is put on the line, with the quote typed closed behind it
+	assert line == 'mssh ' + text + ('' if before.endswith(' ') else before.split(' ')[-1][0]) + ' ' and cursor == len(line)
+	assert [token.text for token in mc.lex(line)] == ['mssh', 'node[4-6]']
+
+
+@pytest.mark.parametrize('text', ['', '\n'])
+def test_an_empty_record_gives_no_row(runtime, text):
+	failed(runtime, text)
+	assert mc.read_last_failed(str(runtime), NOW) is None
+	assert [text for text, _ in rows(runtime, 'mssh ')] == ['node[1-9]', 'web1']
+
+
+def test_without_a_record_there_is_no_row(runtime):
+	assert mc.read_last_failed(str(runtime), NOW) is None and mc.read_last_failed(None, NOW) is None
+	assert rows(None, 'mssh ') == rows(runtime, 'mssh ')
+	(runtime / mc.LAST_FAILED_NAME).mkdir()
+	assert mc.read_last_failed(str(runtime), NOW) is None
+
+
+def test_tab_and_the_grey_text_do_not_offer_the_hosts_that_failed(runtime):
+	# TAB in plain bash shows no descriptions, and one more name there can shorten what it inserts
+	failed(runtime, 'zz1,zz2\n')
+	engine = mc.Engine(SPEC, [], now=NOW)
+	engine.directory = str(runtime)
+	for shell in mc.SHELLS:
+		assert engine.query(mc.Request(shell, 'mssh z', '', 'z')).candidates == []
+	assert engine.suggest(mc.Request('bash', 'mssh z', '', '')) is None
+	assert mc.editor_completions(engine, 'mssh z')[0] == []
+
+
+def test_the_menu_of_the_line_editor_has_the_row(tmp_path, runtime):
+	# mssh-complete edit asks picker_items without a word (its pick): what a TAB with nothing to insert opens
+	failed(runtime, 'node2,node4\n')
+	engine = mc.Engine(SPEC, [], table_of(tmp_path, ['node1', 'node2', 'node3', 'node4']), now=NOW)
+	engine.directory = str(runtime)
+	slot, title, history, word = mc.picker_items(mc.Request('bash', 'mssh no', '', None), engine, [], NOW)
+	assert [item.text for item in slot] == ['node1', 'node2,node4', 'node2', 'node3', 'node4'] and (title, word) == ('hosts', 'no')

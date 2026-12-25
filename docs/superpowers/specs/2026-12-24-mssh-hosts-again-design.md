@@ -82,6 +82,45 @@ The grid was 1 to 6 times and half-lives of 100 to 900 seconds, on all six. The 
 ### The replay has to know the time
 `tests/replay.py` stands at each run's own time and hands the engine when each use was, without which it could not see "five minutes ago". It has the made histories above beside the random one, and a policy for the picker's menu.
 
+## 2. The hosts that failed, in the Ctrl-R menu
+
+### What the operator sees
+After a run that failed on some of its hosts (`failed_hosts: node17,node42`), Ctrl-R at `mssh ` has `node17,node42` as its second row, described `failed 2m ago` (`failed just now` in the first minute). Choosing it puts it on the line. Nothing runs by itself.
+
+- In the menu alone (Ctrl-R in every shell, and the menu that TAB opens in the line editor): the menu can say what the row is. TAB in plain bash shows no descriptions, and one more name there can shorten what TAB inserts.
+- Second, not first: a `grep` that finds nothing fails too, and the hosts just used are meant more often.
+- Only where the row goes on from the hosts typed so far, and not where it is a candidate already: that one then gets the description and the place, or stays first where it is. Where the next run would skip some of the row's hosts, the row says so: `failed 2m ago, unreachable recently` for all of them, else `failed 2m ago, 1 of 3 unreachable`, shorter so that the hosts still show at 80 columns. It asks mssh's unreachable list as the query read it, each host with the user a run of the row would give it: the one in the row, else the line's `-u`, else the config's.
+- For one hour after the run, and until a later run with failures takes its place. A run without failures leaves it: the fix is often made elsewhere (`mssh head1 ...`), and "failed 20m ago" stays true.
+
+### How
+At the end of `main()`, mssh writes `last-failed.v1` beside `just-used.v1`, in the same way: one line, the hosts. Its time is the file's own.
+
+- **Which runs:** those at a terminal (stderr is one) for which mssh records its history (`args.no_history` is off, which covers `--script` and the config), with at least one host that was tried and failed, but not with all of the run's hosts failed or skipped (those are the hosts just used). A cron job or a script with its output redirected leaves the operator's record alone; a script run by hand at a terminal without `--script` replaces it.
+- **Which hosts:** those of the run that did not return 0 in every command and repeat: the ones `failed_hosts:` names (a failed `--copy_id` too), and the ones skipped as unreachable in a command or repeat, which got no command then (one that returned 0 in another too). Without the skipped ones a second run would drop a host that never succeeded.
+- **Which are left out:** a word that named no host, which may be anything typed by mistake; a name with a user that no host of the run was logged in to as (part 1's "logged in"), as that login is the evidence that it is a user and no password typed as one (`hunter2@web1,web2`, `-u hunter2`); and a name that is another login than it says (`alice@corp@web1` is alice@web1 to mssh, `CORP/alice@web1` two hosts, `root:pass@web1` root@web1 to sshd). The price: `root@web1,web2` with `web1` unreachable keeps nothing, so the row can hold fewer hosts than `failed_hosts:` names. With `--ipmi`, where a 0 does not tell that the user in a name logged in, every name goes in without its own (`-u admin 'bmc[1-20]'` with `bmc3` failed leaves `bmc3`), so no user is kept.
+- **How they are written:** as `failed_hosts:` has them, compacted, with the user in front where the run had one (`root@node[17-19]`; but for `--ipmi`, above), so the row means the same hosts and the same login.
+- **Reading:** in `picker_items`, through `_frame` like any other candidate, so it is quoted for the shell (`node[17-19]` is a pattern in zsh). No file, an empty one, or one written more than an hour from now (before, or ahead: a clock set back since) gives no row; a time a little ahead counts as now. The text is not judged again: only mssh writes the file, whole, in its private directory, with the names already filtered.
+- An error while writing it is said only with `--debug`: the run's result is what counts.
+
+A host that could not be reached is skipped by the next runs for 600 seconds, as today; the row says so (and the warnings, "will be skipped", where the shell draws them) before Enter, and `-a` tries it.
+
+### Passwords
+| Way a password reaches mssh | The two files |
+|---|---|
+| `-p`, `-ip`, `-p -`, `MSSH_PASSWORD`, the config, in the remote command | in neither file: they hold hosts arguments and host names alone |
+| typed as a user (`secret@web1`, `-u secret`) | such a login is denied, so neither file has it; with `--ipmi` no user counts |
+| typed behind a user's name (`root:secret@web1`, `root@pa.ss@web1`) | the login is one as root, which works: sshd drops what stands behind the `:`, mssh a second user. Such a word is never kept, and neither file has it |
+| typed where a host belongs, alone or in a list | names no host, or one that lets nobody in: not in `just-used.v1`. Not in `last-failed.v1` either, but where DNS or an ssh config pattern takes the text for a host, or the text is a bare number, which is read as an address: it ran as one, and `failed_hosts:` names it. With `--ipmi`, which drops the user, that goes for the part behind a last `@` too (`pa@word` leaves `word`). Alone, as after a forgotten `-p`, it is in neither: all of the run's hosts failed |
+| in a variable (`export X=secret,web1`) | the value is asked nothing; `X` typed by its name is kept as `X` |
+
+Part 1 offers no text that the hosts argument does not offer today, but for the case above 50 names, where the Ctrl-R menu has a hosts word of mssh's own history that TAB offers once more of it is typed. A password that stands in a recorded hosts word (docs/limitations.md, "Where a password can still be shown, recorded or offered back") is in no kept argument, so it moves no higher than in the released version. Still open, each far from what anybody types:
+
+- the text logs in: a DNS wildcard or a catch-all ssh config sends any name to a machine that lets the operator in. It ran as a host there;
+- the user typed is not the one ssh used: `-ea '-l root'`, a `ControlPath` without `%r`, or a server that takes any user;
+- a password inside a range's brackets, beside a host: `[web1,hunter2]`.
+
+A command of the run just made, or a hosts word, is offered from the first query after it also where the index was stale, a password in it too (`mysql -pSECRET`, which mssh records as it was typed): the released version offers it then only after the rebuild, and at once where the index is not stale. That is one query sooner; it ranks such a word no higher.
+
 ## Left out on purpose
 - **Working out from the history which words are hosts.** It was tried (a host known beside the history, a user a login is known for, a list in an env file with one known host): it let a password through that an env file's list held beside a host, kept the bonus from hosts that only DNS knows, and dated a use by its run's start.
 - **A run that found a host unreachable counting for it.** A list with a host down from the start would come first too; so would a password beside a host's name, where a DNS wildcard's address does not answer, or for a number of about eight digits, which is read as an IP address.
@@ -94,6 +133,9 @@ The grid was 1 to 6 times and half-lives of 100 to 900 seconds, on all six. The 
 - The end of a run through `main()`, with stand-ins for the hosts: which ends show a login (each code, with and without output, a password, `--ipmi`, a copy, a line typed in the display); the cases of the table, each with the first candidate of the query after it, from the file mssh wrote; each password shape, with a DNS that knows no such name and with one that knows every name, with `-u`, `-p` and `--ipmi`; the time, the mode, the 5 newest, a runtime directory that cannot be written.
 - The first query after a run (a history line and the unreachable list written as mssh writes them) knows that run; a range used for the first time is known to the query after it.
 - Ranking: a hosts word used five times in the last five minutes comes first among older, more used ones, also beside a word used 40 times a day; the bonus halves in five minutes and ends after an hour; no bonus for a text that is only in the history; `-X`, commands and the grey text are not touched; a host just used is among the menu's rows with 60 others, and TAB lists what it did; on the made histories the replay changes no typed text at TAB, and the bonus gains clearly in sessions and on a busy account and costs at most 0.1 of TAB's first candidates on `random` and `oneoffs` (bounds from 61 seeds; in the menu `oneoffs` loses up to 0.12).
+- The record of the hosts that failed: written, replaced, left alone by each kind of run named; what stands in it for several commands, repeats, a failed `--copy_id`, a skipped host, a Ctrl-C; the names left out, a user that no host was logged in to as, each password shape of the table; the file's mode.
+- The menu: the row, its place, its description, its end after an hour, a typed start that does not fit, a row that is a candidate already, some of its hosts to be skipped, no file and an empty one, a clock set back, quoting in zsh.
+- One real-shell test (bash) of a run with a failing host and Ctrl-R after it.
 
 ## Docs
 README: the autocomplete section, `--no_history`, and the upgrade note. No new option.
