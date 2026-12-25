@@ -14,9 +14,9 @@ import pytest
 
 import mssh_complete as mc
 import multiSSH3
-from complete_shell_harness import ENGINE, bash_session, fish_session, require_shell, zsh_session
+from complete_shell_harness import ENGINE, _gnu_userland, bash_session, fish_session, require_shell, zsh_session
 from test_complete_keys import home, printed, read_until_shown  # noqa: F401 (home: a fixture)
-from test_complete_shells import fish_offers, glue_file, local_words, review_line, setup  # noqa: F401 (setup: a fixture)
+from test_complete_shells import BASH_COMPLETION, fish_offers, glue_file, local_words, needs_bash_completion, review_line, setup  # noqa: F401 (setup: a fixture)
 
 SPEC = mc.spec_from_parser(multiSSH3.get_parser())
 RUN = 'touch${IFS}ran'
@@ -60,6 +60,14 @@ def test_bash_an_empty_directory_s_name_is_a_name(tmp_path, typed, name):
 	assert (line.endswith('/'), ran) == (True, False), line
 
 
+@pytest.mark.parametrize('typed', ['mssh h cat da', 'mssh h zzunknown da', 'mssh h zznaive da', 'mssh h ./da', 'mssh -f da', 'mssh da'])
+@pytest.mark.parametrize('name', ['da=${PWD@P}', 'da:${PWD@P}', 'da"${PWD@P}'])
+def test_bash_the_name_of_the_folder_one_stands_in_is_a_name(tmp_path, typed, name):
+	here = 'zz$(' + RUN + ')'
+	line, _ = tab(tmp_path, 'bash', typed, dirs=[here + '/' + name], steps=['\t', '\t'], extra="cd '{}'".format(here))
+	assert line.endswith('/') and not [where for where, _, names in os.walk(str(tmp_path / 'work')) if 'ran' in names], line
+
+
 @pytest.mark.parametrize('typed, expected', [('bin/to', 'bin/tool '), ('./bin/to', './bin/tool '), ('$PWD/bin/to', '$PWD/bin/tool '), ('~/zzb/to', '~/zzb/'), ('"bin/to', '"bin/tool" ')])
 def test_bash_a_first_word_with_a_path_gets_the_programs_and_directories_there(tmp_path, typed, expected):
 	# (tool.txt is none; a directory in the home folder goes on)
@@ -100,9 +108,10 @@ def test_bash_a_completion_in_a_quote_gets_a_name_with_its_backslashes(tmp_path,
 	assert not ran, line
 
 
-@pytest.mark.parametrize('typed', ["mssh h 'cat $(touch ran)/a", "mssh h 'cat ${x-$(touch ran)}/a", 'mssh h "cat $HOME \\$(touch ran)/a', "mssh h 'zzeval $(touch ran) al"])
+@pytest.mark.parametrize('typed', ["mssh h 'cat $(touch ran)/a", "mssh h 'cat ${x-$(touch ran)}/a", 'mssh h "cat $HOME \\$(touch ran)/a', "mssh h 'zzeval $(touch ran) al",
+	"mssh h 'cat `touch ran`$HOME/a", 'mssh h "cat \\`touch ran\\`$HOME/a', 'mssh h "cat $HOME \\${x-\\`touch ran\\`}/a', "mssh h 'cat ${(e)zzv}/a", 'mssh h "cat $HOME \\${(e)zzv}/a'])
 def test_zsh_a_command_typed_for_the_remote_shell_is_not_run_here(tmp_path, typed):
-	line, ran = tab(tmp_path, 'zsh', typed, files=['alone'])
+	line, ran = tab(tmp_path, 'zsh', typed, files=['alone'], extra="zzv='$(touch ran)'")
 	assert not ran, line
 	if typed.endswith(' al'):
 		assert line.startswith(typed + 'pha')
@@ -137,30 +146,50 @@ def test_a_command_typed_with_its_system_folder_completes_as_its_name(tmp_path, 
 	if not os.path.exists('/usr/bin/tail'):
 		pytest.skip('no /usr/bin/tail here')
 	lines = []
-	for command in ('tail', '/usr/bin/tail'):
-		(tmp_path / os.path.basename(os.path.dirname(command) or 'name')).mkdir()
-		line, _ = tab(tmp_path / os.path.basename(os.path.dirname(command) or 'name'), shell, 'mssh h {} --byt'.format(command), bash_completion=True)
+	for command in ('tail', '/usr/bin/tail', '/srv/tools/tail'):
+		# (the last one is the remote host's alone: its name completes)
+		where = tmp_path / str(len(lines))
+		where.mkdir()
+		line, _ = tab(where, shell, 'mssh h {} --byt'.format(command), bash_completion=True)
 		lines.append(line.replace(command, 'tail'))
-	assert lines[0] == lines[1]
+	assert lines[0] == lines[1] == lines[2]
+	if shell == 'bash' and os.path.exists(BASH_COMPLETION) and _gnu_userland():
+		assert lines[0] == 'mssh h tail --bytes='
 
 
 def test_fish_leaves_out_a_name_that_holds_the_character_it_writes_a_backslash_with(setup, tmp_path):  # noqa: F811
 	assert sorted(fish_offers(setup, tmp_path, 'mssh h cat zz', ['zz\x01;x', 'zz\x01&x', 'zzplain', 'zz;x'])) == ['zz\\;x', 'zzplain']
 
 
-@pytest.mark.parametrize('typed', ['mssh h cat zz', 'mssh -p hunter2 web1 up'])
-def test_fish_gives_the_line_typed_to_no_program(setup, tmp_path, typed):  # noqa: F811
-	# (a printf first on PATH notes what it is given: the arguments that ps shows)
-	require_shell('fish')
-	env, where = setup
+def noting_printf(tmp_path, env):
+	'''env with a printf first on its PATH that notes what it is given, the arguments that ps shows, in tmp_path/given.'''
 	found = tmp_path / 'bin'
 	found.mkdir()
 	(found / 'printf').write_text('#!/bin/sh\necho "$@" >> {}\nexec {} "$@"\n'.format(tmp_path / 'given', shutil.which('printf')))
 	(found / 'printf').chmod(0o755)
-	offered = fish_offers((dict(env, PATH=str(found) + os.pathsep + env['PATH']), where), tmp_path, typed, ['zzlocal'])
+	return dict(env, PATH=str(found) + os.pathsep + env['PATH'])
+
+
+@pytest.mark.parametrize('typed', ['mssh h cat zz', 'mssh -p hunter2 web1 up'])
+def test_fish_gives_the_line_typed_to_no_program(setup, tmp_path, typed):  # noqa: F811
+	require_shell('fish')
+	env, where = setup
+	offered = fish_offers((noting_printf(tmp_path, env), where), tmp_path, typed, ['zzlocal'])
 	assert not (tmp_path / 'given').exists(), (tmp_path / 'given').read_text()
 	if typed.endswith('zz'):
 		assert offered == ['zzlocal']
+
+
+def test_fish_gives_the_line_typed_to_no_program_at_ctrl_r(home, tmp_path):  # noqa: F811
+	env, where = home
+	session = fish_session(where, noting_printf(tmp_path, env), mc.render_glue('fish-keys', ENGINE))
+	try:
+		session.send('mssh -p hunter2 \x12')
+		assert 'storage1' in read_until_shown(session, 'storage1')
+		assert printed(session, '\x1b') == 'mssh -p hunter2 '
+	finally:
+		session.close()
+	assert not (tmp_path / 'given').exists(), (tmp_path / 'given').read_text()
 
 
 # ---------------------------------------------------------------- the words TAB puts on the line
@@ -201,9 +230,10 @@ def test_bash_a_file_s_name_is_text_where_mssh_has_no_word_of_its_own(tmp_path, 
 	assert (word[word.rindex('zz'):], ran) == (name, False)
 
 
-@pytest.mark.parametrize('wrapper', ['', 'sudo ', 'nohup ', 'env '], ids=['bare', 'sudo', 'nohup', 'env'])
+@pytest.mark.parametrize('wrapper', [pytest.param('', id='bare')] + [pytest.param(name + ' ', id=name, marks=needs_bash_completion) for name in ('sudo', 'nohup')])
 def test_bash_no_file_s_name_comes_over_an_answer_with_no_word(tmp_path, wrapper):
-	# (bash-completion completes the line behind a wrapper by calling the glue, and then gives the -o options of the registration back)
+	# (bash-completion completes the line behind a wrapper by calling the glue, and then gives the -o options of the registration back. Without
+	# it nobody asks the glue there: bash gives the file names itself, and so does CentOS 7's bash-completion behind env)
 	line, _ = tab(tmp_path, 'bash', wrapper + 'mssh -p zz', files=['zzlocal'], bash_completion=True)
 	assert line == wrapper + 'mssh -p zz'
 
@@ -250,10 +280,15 @@ def test_a_line_that_names_mssh_s_password_variable_teaches_nothing(line):
 
 # ---------------------------------------------------------------- install under sudo
 
-def test_install_under_a_sudo_that_keeps_home_goes_on_as_the_user(monkeypatch, tmp_path):
+@pytest.mark.parametrize('home', ['theirs', 'link'])
+def test_install_under_a_sudo_that_keeps_home_goes_on_as_the_user(monkeypatch, tmp_path, home):  # noqa: F811
+	# (link: a home that is root's link to the user's directory)
+	(tmp_path / 'theirs').mkdir()
+	(tmp_path / 'link').symlink_to(tmp_path / 'theirs')
+	theirs = os.path.realpath(str(tmp_path / 'theirs'))
 	calls = []
-	monkeypatch.setenv('HOME', str(tmp_path))
-	monkeypatch.setattr(multiSSH3, '_sudo_user_of', lambda path: (1000, 1001, [1001, 27]) if path == str(tmp_path) else None)
+	monkeypatch.setenv('HOME', str(tmp_path / home))
+	monkeypatch.setattr(multiSSH3, '_sudo_user_of', lambda path: (1000, 1001, [1001, 27]) if path == theirs else None)
 	monkeypatch.setattr(mc, '_import_mssh', lambda: multiSSH3)
 	for name in ('setgroups', 'setgid', 'setuid'):
 		monkeypatch.setattr(mc.os, name, lambda value, name=name: calls.append((name, value)))

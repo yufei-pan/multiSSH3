@@ -3954,6 +3954,22 @@ def test_bash_with_direxpand_mssh_s_own_names_come_with_the_expanded_directory(t
 	assert os.path.exists(local_words('bash', line)[-1].split('=', 1)[-1].rstrip('/')), line
 
 
+@pytest.mark.parametrize('typed', ['mssh -f "$PWD/zzq', 'mssh -f $PWD/zzq', 'mssh --file=$PWD/zzq', 'mssh -f ~/zzq', 'mssh -k "$HOME/zzq', 'mssh -f zzq', 'mssh $PWD/zzq'])
+@pytest.mark.parametrize('names, common', [(['zzq1$x'], 'zzq1$x'), (['zzq1$x', 'zzq1.txt'], 'zzq1'), (['zzq1`x', 'zzq1.txt', 'zzq1"b'], 'zzq1')])
+def test_bash_with_direxpand_a_name_that_holds_a_dollar_or_a_backtick_takes_no_name_away(tmp_path, typed, names, common):
+	line, _ = review_line(tmp_path, 'readline', typed, files=names, home_files=names, extra='shopt -s direxpand')
+	assert local_words('bash', line)[-1].endswith(('/' if '/' in typed else '') + common) and '\\~' not in line, line
+
+
+@pytest.mark.parametrize('options', ['', 'shopt -s direxpand'])
+@pytest.mark.parametrize('typed, expected', [('mssh $ZZHO', 'mssh $ZZHOSTS '), ('mssh "$ZZHO', 'mssh "$ZZHOSTS" '), ('mssh ${ZZHO', 'mssh ${ZZHOSTS} '), ('mssh -u $ZZHO', 'mssh -u $ZZHOSTS '),
+	('mssh -X "$ZZHO', 'mssh -X "$ZZHOSTS" '), ('mssh -f $ZZHO', 'mssh -f $ZZHOSTS '), ('mssh $ZZDI', 'mssh $ZZDIR/')])
+def test_bash_a_variable_that_is_being_typed_stays_one(tmp_path, options, typed, expected):
+	# (bash gives its name, where mssh has no word of its own: no file name, whose $ would get a backslash)
+	line, _ = review_line(tmp_path, 'readline', typed, files=['zzlocal'], extra='export ZZHOSTS=web1,web2 ZZDIR=/tmp\n' + options)
+	assert line == expected
+
+
 @pytest.mark.parametrize('typed', ['mssh -f "$PWD"/zzs.', "mssh -f ''$PWD/zzs.", 'mssh -f "$HOME"/zzh.', 'mssh -f "${PWD}"/zzs.', 'mssh -f "$PWD/"zzs.', 'mssh --file="$PWD"/zzs.',
 	'mssh -k "$HOME"/zzh.', 'mssh -f "$PWD"/zzdir', 'mssh -f "$PWD"/zzdir/in'])
 def test_bash_a_dollar_in_a_word_whose_quote_closes_before_its_end_does_not_reach_mssh_as_a_literal(tmp_path, typed):

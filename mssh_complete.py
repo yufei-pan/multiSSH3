@@ -6096,12 +6096,15 @@ def _rest_of_the_word(context, after):
 	'''
 	What the word at the cursor holds of after, the text behind it: (its length, whether the word goes on there with another host). A choice
 	stands for the whole word, but for one host in a list of them. Where the quote open at the cursor is not closed, the letters up to a blank.
+	Nothing where the cursor stands in front of a word, or of a host in a list: the choice goes in there, and what was typed stays.
 	'''
 	import re
+	if not context.prefix and not context.open_quote:
+		return 0, False
 	held = (re.match(_REST_OF_A_WORD[context.open_quote], after, re.S) or re.match(r'[^\s\'"]*', after)).end()
 	if context.slot == SLOT_HOSTS or context.slot == SLOT_VALUE and context.option.dest == 'skip_hosts':
 		at = len(context.value)
-		ends = [found.end() - at for found in _host_word().finditer(context.value + after[:held]) if found.start() <= at <= found.end()]
+		ends = [found.end() - at for found in _host_word().finditer(context.value + after[:held]) if found.start() < at <= found.end()]
 		if (ends[-1] if ends else 0) < held:
 			return ends[-1] if ends else 0, True
 	return held, False
@@ -6118,7 +6121,8 @@ def apply_pick(request, picker, word, context):
 	after = request.after[held:]
 	suffix = ' '
 	if goes_on:
-		suffix = ''
+		# (a comma in front of a host that begins right at the cursor)
+		suffix = ',' if after[:1].strip(' \t\n,;|/&"\'') else ''
 	elif context.open_quote:
 		suffix = ('"' if context.open_quote == '"' else "'") + ' '
 	elif item.text.endswith('/'):
@@ -6714,10 +6718,10 @@ _mssh_complete_run_command() {
 }
 
 _mssh_complete_may_run() {
-	# whether the text $1 may hold a command, read without its quotes and backslashes: one in $( ), backticks, <( ) or >( ), or in bash 5.3's
-	# ${ command; } and ${| command; }
+	# whether the text $1 may hold a command, read without its quotes and backslashes: one in $( ), backticks, <( ) or >( ), in bash 5.3's
+	# ${ command; } and ${| command; }, or a ${NAME@P}, which reads the text of NAME once more
 	local _mssh_complete_in=${1//[\\\'\"]/}
-	[[ $_mssh_complete_in == *[\$\<\>]\(* || $_mssh_complete_in == *\`* || $_mssh_complete_in == *\$\{[[:space:]\|]* ]]
+	[[ $_mssh_complete_in == *[\$\<\>]\(* || $_mssh_complete_in == *\`* || $_mssh_complete_in == *\$\{[[:space:]\|]* || $_mssh_complete_in == *\$\{*@P* ]]
 }
 
 _mssh_complete_dequote() {
@@ -7716,10 +7720,15 @@ _mssh_complete_tab() {
 				} 2>/dev/null || :)
 			else
 				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(_mssh_complete_here "$_mssh_complete_plain" "$_mssh_complete_plain" "$_mssh_complete_opened" || :)
-				if [[ "${_mssh_complete_reply[*]-}" == *[\$\`]* ]]; then
+				if (( ! ${#_mssh_complete_reply[@]} )); then
+					# (none: what bash's own default gives then, a variable that is being typed, is no file name: its $ stays bare)
+					compopt +o filenames 2>/dev/null || :
+				elif [[ "${_mssh_complete_reply[*]-}" == *[\$\`]* ]]; then
 					# (a word with a $ or a backtick of its own, mssh's from its history or a name here: the glue writes them all, as text for this shell. How
-					# readline writes such a word depends on the bash and on whether a file of that name is here)
+					# readline writes such a word depends on the bash and on whether a file of that name is here. With a $ typed, under direxpand, the names
+					# come with what it stands for: no part of the word stays as typed)
 					_mssh_complete_local=1
+					[[ ${_mssh_complete_cur//\\?/} == *\$* ]] && _mssh_complete_cur=
 					_mssh_complete_head "$_mssh_complete_cur" || _mssh_complete_unsplit=1
 					_mssh_complete_delegated=(${_mssh_complete_reply[@]+"${_mssh_complete_reply[@]}"})
 					_mssh_complete_reply=()
@@ -8905,8 +8914,9 @@ _mssh_complete_in_word() {
 		# (and for any backslash in a $'...' word, $'cat a\nb: the word as typed, zsh gives PREFIX with it read)
 		[[ $_mssh_complete_open == \$\' && $_mssh_complete_word == *\\* ]] && return 0
 		compset -q
-		# (nor where the directories of the word hold a command for the remote shell, 'cat $(command)/x: only the remote host has its answer)
-		[[ $PREFIX == */* && ${${PREFIX%/*}//\\?} == *(\$\(*\)|\`*\`)* ]] && return 0
+		# (nor where the directories of the word hold a command for the remote shell, 'cat $(command)/x: only the remote host has its answer. A
+		# ${(FLAGS)NAME} can read the text of NAME as one)
+		[[ $PREFIX == */* && ${${PREFIX%/*}//\\?} == *(\$(|\{)\(*\)|\`*\`)* ]] && return 0
 	fi
 	# (inside backticks, a word whose directories hold a backslash is read once more first, as this shell will read the line:
 	# zzd\\\&x/ is the zzd\\&x/ of $( ), where the completion finds the directory zzd&x. The directories as typed go back in front of
@@ -9030,7 +9040,7 @@ _mssh_complete_in_word() {
 		fi
 		if (( _mssh_complete_dq )); then
 			# (as above, where the command for the remote shell stands behind a backslash, "cat $HOME \$(command)/x)
-			[[ $PREFIX == */* && ${PREFIX%/*} == *\\\$\(*\)* ]] && return 0
+			[[ $PREFIX == */* && ${PREFIX%/*} == *\\(\$(|\{)\(*\)|\`*\\\`)* ]] && return 0
 			_mssh_complete_dq_parts=("${(@s:/:)PREFIX}")
 			_mssh_complete_dq_ipre=$(( $#QIPREFIX + $#IPREFIX ))
 			_mssh_complete_typed_last=$PREFIX
@@ -11732,7 +11742,8 @@ def _become_the_home_s_owner():
 	link there leads no further than they may write, and their zsh is asked as they start it.
 	'''
 	home = os.environ.get('HOME')
-	user = _import_mssh()._sudo_user_of(home) if home else None
+	# (the directory itself: at some sites /home/NAME is root's link to it)
+	user = _import_mssh()._sudo_user_of(os.path.realpath(home)) if home else None
 	if user is not None:
 		uid, gid, groups = user
 		os.setgroups(groups)

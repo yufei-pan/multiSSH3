@@ -2,6 +2,7 @@ import json
 import os
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -507,6 +508,32 @@ def test_root_s_ids_are_put_back_in_order(monkeypatch, fails):
 
 	assert calls == [("setgroups", [1001, 27]), ("setegid", 1001), ("seteuid", 1000), "block",
 		("seteuid", 0), ("setegid", 0), ("setgroups", [0, 1])]
+
+
+@pytest.mark.skipif(not hasattr(os, "seteuid") or os.geteuid() == 0, reason="POSIX, as a user other than root (root's own: the root tests)")
+def test_a_user_in_more_groups_than_the_system_sets_goes_on_with_the_first_of_them(monkeypatch, tmp_path):
+	# macOS: os.setgroups takes 16 groups, and a user there, root too, is often in more
+	taken = []
+
+	def setgroups(groups):
+		if len(groups) > 16:
+			raise ValueError("too many groups")
+		taken.append(groups)
+	monkeypatch.setattr(multiSSH3.os, "sysconf", lambda name: 16)
+	monkeypatch.setattr(multiSSH3.os, "setgroups", setgroups)
+	monkeypatch.setattr(multiSSH3.os, "getgrouplist", lambda user, gid: [gid] + list(range(100, 120)), raising=False)
+	monkeypatch.setattr(multiSSH3.os, "getgroups", lambda: list(range(20)))
+	monkeypatch.setattr(multiSSH3.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="me", pw_gid=7))
+	for name in ("setegid", "seteuid"):
+		monkeypatch.setattr(multiSSH3.os, name, lambda value: None)
+	monkeypatch.setattr(multiSSH3.os, "geteuid", lambda: 0)
+	monkeypatch.setenv("SUDO_UID", str(os.getuid()))
+	monkeypatch.setenv("SUDO_GID", "7")
+
+	with multiSSH3._as_user(multiSSH3._sudo_user_of(str(tmp_path))):
+		pass
+
+	assert taken == [[7] + list(range(100, 115)), list(range(16))]
 
 
 needs_root = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() != 0, reason="needs root to act as the user who ran sudo")

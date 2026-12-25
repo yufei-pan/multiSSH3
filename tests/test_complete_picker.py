@@ -334,8 +334,18 @@ def test_keys_typed_right_after_the_choice_are_in_the_new_line():
 @pytest.mark.parametrize('typed, chosen, expected', [
 	# (a | stands for the cursor)
 	('mssh gpu0|1 uptime', 'gpu02', 'mssh gpu02 |uptime'),
-	('mssh |gpu01 uptime', 'gpu02', 'mssh gpu02 |uptime'),
 	('mssh gpu0| uptime', 'gpu02', 'mssh gpu02 |uptime'),
+	# in front of a word: the choice goes in there, and the word stays
+	('mssh |uptime', 'web1', 'mssh web1 |uptime'),
+	('mssh |"df -h"', 'web1', 'mssh web1 |"df -h"'),
+	('mssh |"web1,web2" uptime', 'gpu02', 'mssh gpu02 |"web1,web2" uptime'),
+	('mssh -u |web1 uptime', 'root', 'mssh -u root |web1 uptime'),
+	('mssh -X |web1 uptime', 'gpu02', 'mssh -X gpu02 |web1 uptime'),
+	('mssh web1 up | ; ls', 'uptime', 'mssh web1 up uptime |; ls'),
+	('mssh web1,|web3 uptime', 'web1,gpu02', 'mssh web1,gpu02,|web3 uptime'),
+	('mssh "|web3" uptime', 'gpu02', 'mssh "gpu02,|web3" uptime'),
+	('mssh "web1 |web3" uptime', 'web1 gpu02', 'mssh "web1 gpu02,|web3" uptime'),
+	('mssh --skip_hosts=|web3 all uptime', '--skip_hosts=gpu02', 'mssh --skip_hosts=gpu02,|web3 all uptime'),
 	('mssh -u ro|ot web1', 'root', 'mssh -u root |web1'),
 	('mssh -f di|r/x web1 /tmp', 'dir/', 'mssh -f dir/| web1 /tmp'),
 	# one host of a list: the others stay

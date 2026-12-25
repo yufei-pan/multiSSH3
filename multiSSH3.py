@@ -8563,7 +8563,12 @@ def _sudo_user_of(path):
 			return None
 		gid = entry.pw_gid
 	groups = os.getgrouplist(entry.pw_name, gid) if entry is not None and hasattr(os, 'getgrouplist') else [gid]
-	return uid, gid, groups
+	return uid, gid, _settable_groups(groups)
+
+def _settable_groups(groups):
+	'''The first of groups, as many as os.setgroups takes: 16 on macOS, where a user, root too, is often in more.'''
+	most = os.sysconf('SC_NGROUPS_MAX')
+	return groups[:most] if most > 0 else groups
 
 @contextmanager
 def _as_user(user):
@@ -8577,7 +8582,7 @@ def _as_user(user):
 		yield
 		return
 	uid, gid, groups = user
-	root_groups = os.getgroups()
+	root_groups = _settable_groups(os.getgroups())
 	root_gid = os.getegid()
 	os.setgroups(groups)
 	try:
