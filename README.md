@@ -1437,6 +1437,7 @@ Upgrade if you press TAB on mssh lines on a machine where others have accounts, 
 - Fixed: in fish, a file name that holds the control character `\x01` is not offered for a remote command: up to 6.88 it did not go in as one name.
 - Fixed: in fish, the line you type is no program's argument while TAB or Ctrl-R works: up to 6.88 `ps` could show it to other users before you pressed Enter.
 - Changed: a remote command typed with its path completes as its name alone, unless the path begins with `/bin/`, `/sbin/`, `/usr/`, `/opt/` or `/etc/`: `mssh h /srv/tools/tail --<TAB>` offers what this machine's `tail` takes, and file names alone for a program that is not on your PATH. A path behind `sudo` is read as before.
+- Changed: TAB and mssh's grey text learn nothing from a line of your shell's history that names `MSSH_PASSWORD`. mssh's own history has the run all the same, without the password.
 
 ## Upgrading to 6.88 from 6.87
 

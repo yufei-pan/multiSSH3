@@ -160,3 +160,10 @@ def test_fish_gives_the_line_typed_to_no_program(setup, tmp_path, typed):  # noq
 	assert not (tmp_path / 'given').exists(), (tmp_path / 'given').read_text()
 	if typed.endswith('zz'):
 		assert offered == ['zzlocal']
+
+
+# ---------------------------------------------------------------- what TAB learns
+
+@pytest.mark.parametrize('line', ['export MSSH_PASSWORD=hunter2', 'MSSH_PASSWORD=hunter2 ./deploy.sh', 'MSSH_PASSWORD=hunter2 mssh web1 uptime', 'set -x MSSH_PASSWORD hunter2'])
+def test_a_line_that_names_mssh_s_password_variable_teaches_nothing(line):
+	assert mc.history_features(line, SPEC) == []

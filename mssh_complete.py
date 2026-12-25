@@ -3829,8 +3829,10 @@ def history_features(line, spec):
 	What TAB and mssh's grey text learn from one line of the shell's history: from each mssh of it, its own words (line_features), else the
 	line as a local command. A line that names mssh teaches nothing where it holds a word written like a password option (password_like)
 	or anything but plain text (_PLAIN_HISTORY): what the shell makes of the rest is not known from the line, and mssh's own history has
-	each run as mssh got it, with no password of mssh's own options in it.
+	each run as mssh got it, with no password of mssh's own options in it. Nor does a line that names MSSH_PASSWORD, the variable that holds one.
 	'''
+	if 'MSSH_PASSWORD' in line:
+		return []
 	if _names_mssh(line):
 		# (_SUBSTITUTED typed in a line is no substitution, and _typed_commands counts it as one of its own marks)
 		if password_like(line) or _SUBSTITUTED in line or not _plain_text(line, _PLAIN_HISTORY):
