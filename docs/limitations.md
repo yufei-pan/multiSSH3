@@ -1021,6 +1021,20 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1212, 2026-12-24 (not the user's words; to undo: "stop wherever -G stands without -f").
 
+### A shared connection that mssh opened serves your own ssh too
+- Kind: known limitation
+- What the operator sees: with the block that `mssh --add_control_master_config` writes ( or a `ControlMaster` of your own ) and host keys unchecked, the
+  default, an mssh run leaves its connection to a host open for an hour after its last use. Your own `ssh`, `scp` and `rsync` to that host, with the same
+  port and user, go through it. ssh looks at a host's key when a connection is opened, not when it is shared: a key that is not the one in your own
+  `~/.ssh/known_hosts` shows only once the shared connection has ended. Where the key is not the one that mssh has kept either
+  (`~/.ssh/mssh_known_hosts`, from 6.89 on), mssh says so at its run, and the connection carries no ssh-agent and no X11 display, for your ssh neither.
+- The way out: `SSH_STRICT_HOST_KEY_CHECKING` true ([README](../README.md#host-key-checking)), or `"DEFAULT_EXTRA_ARGS": "-o ControlMaster=no"`: mssh then
+  goes through a connection that is there, and leaves none of its own. `ssh -O exit HOST` ends one.
+- Why: sharing is what the block is for. Without it, mssh's runs one after the other would each log in anew.
+- Revisit when: an operator minds it.
+- Approved: the user, 2026-12-25: "As now"
+- Noted: 2026-12-25, found by a reading of the whole program for 6.89.
+
 ### A copy with no hosts on the line goes to every host of `DEFAULT_HOSTS`
 - Kind: known limitation
 - What the operator sees: `mssh -fs FILE` copies FILE to every host of `DEFAULT_HOSTS` (`all` unless a config file sets it), as `mssh -h` says of a line
