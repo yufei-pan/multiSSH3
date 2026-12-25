@@ -1264,8 +1264,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### With nocasematch on in bash, a Ctrl-C during a TAB can leave it off
 - Kind: known limitation
-- What the operator sees: with `shopt -s nocasematch` on in the interactive bash, a Ctrl-C while TAB, Ctrl-R
-  or the line editor is working can leave nocasematch off until it is turned on again. A command's
+- What the operator sees: with `shopt -s nocasematch` on in the interactive bash, a Ctrl-C while TAB works (on bash 4.3 to
+  5.2 only once mssh's query is answered, since 6.49) can leave nocasematch off until it is turned on again. A command's
   completion function, bash-completion's loaders, a Ctrl-R binding mssh took over and PS1's command
   substitutions run with nocasematch off and bash's default IFS, not the shell's; a compspec's `-X` pattern
   does not follow the shell's nocasematch.
@@ -1414,9 +1414,10 @@ each entry).
 - Kind: known limitation
 - What the operator sees: under readline, in a remote command typed in double quotes (`mssh h "cat zz<TAB>`), or a
   double-quoted argument (`mssh h cat "zz<TAB>`), a local file name holding `!` is not offered.
-- Why: with history expansion on, bash reads a `!` inside double quotes, and a backslash before it stays in the word, so
-  no writing of the name reaches the remote shell as named. In single quotes (`mssh h 'cat zz<TAB>`) the name is offered;
-  with `set +H` it can be typed.
+- Why: with history expansion on, bash reads a `!` inside double quotes, and a backslash before it stays in the word. Only a
+  writing that closes the quote around it (`"cat zz"\!"x"`) reaches the remote shell as named, and after one readline's word
+  starts behind the last quote, so the next TAB would find nothing. In single quotes (`mssh h 'cat zz<TAB>`) the name is
+  offered; with `set +H` it can be typed.
 - Revisit when: an operator needs such names in double-quoted commands.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
 
@@ -1504,7 +1505,7 @@ Found while confirming and reviewing 6.42's fixes (the user's words are in each 
   its background child, up to about 0.3 s on mssh lines (as long as mssh's suggestion strategy runs in it), and the
   `command true` it runs after starting that child, for about a millisecond. It cannot end the shell; press Ctrl-C
   again. zsh-autosuggestions' synchronous mode (`unset ZSH_AUTOSUGGEST_USE_ASYNC` after loading it) avoids it, with
-  mssh's grey text then given 50 ms.
+  mssh's grey text then given 80 ms.
 - Why: the cause is in the plugin's async fetch on zsh before 5.8, its child and its `command true` (zsh change 44214
   fixed the terminal handover in 5.8); mssh's own queries no longer take the terminal.
 - Revisit when: zsh-autosuggestions changes its async child (reported: https://github.com/zsh-users/zsh-autosuggestions/issues/861), or an operator hits it often.
@@ -1548,25 +1549,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone using `_expand` reports it.
 - Approved: 2026-11-05, the user chose "Known limitation (Recommended)".
 
-### ble.sh: a variable name typed inside a double-quoted command is completed with a space and the quote left open
+### ble.sh and zsh: a variable name typed inside a double-quoted command is completed with a space and the quote left open
 - Kind: known limitation
-- What the operator sees: with ble.sh, `mssh h "cat $HOM<TAB>` gives `"cat $HOME `: the variable's name and a space, the quote
-  still open. As in 6.42.
-- Why: low impact, seen at once, and the quote stays open.
+- What the operator sees: with ble.sh and in zsh, `mssh h "cat $HOM<TAB>` gives `"cat $HOME `: the variable's name and a space,
+  the quote still open. In zsh `"cat ${HOM` gives `"cat ${HOME} ` too, and `mssh h cat "$HOM` and `mssh -f "$HOM` do the same.
+- Why: both shells complete a variable's name with a completer of their own, not mssh's, for every command. It is seen at once.
 - Revisit when: someone reports it.
-- Approved: 2026-11-05, the user chose "Known limitation (Recommended)".
+- Approved: 2026-11-05, the user chose "Known limitation (Recommended)", for each of the two shells.
 
 ## Found in 6.43's second review
-
-### zsh: a variable name typed inside a double-quoted command is completed with a space and the quote left open
-- Kind: known limitation
-- What the operator sees: in zsh, `mssh h "cat $HOM<TAB>` gives `"cat $HOME ` (the name, a space, the quote still open) and
-  `"cat ${HOM` gives `"cat ${HOME} `. The same in `mssh h cat "$HOM`, `mssh -f "$HOM` and `mssh h "echo a; cat $HOM`.
-  A single-quoted command calls mssh's completion and stays right. Seen in zsh 5.0.2, 5.5.1, 5.8 and 5.9. 6.42 gave
-  `mssh h cat\ ` there, with the quote lost.
-- Why: zsh hands a parameter name to its own completer before `_mssh` is called.
-- Revisit when: the zsh glue wraps the parameter completer.
-- Approved: 2026-11-05, the user chose "Known limitation (Recommended)".
 
 ### bash-completion: a `~name` word closes the quote
 - Kind: known limitation
