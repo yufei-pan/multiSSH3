@@ -2100,3 +2100,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: a password can stand beside real hosts in a list (`mssh web1,hunter2 uptime`), and nothing tells it from a host that never answers.
 - Revisit when: someone often types lists in which a host is down for days.
 - Approved: chief's decision C1393, 2026-12-25 (not the user's words; to undo: "a host found unreachable counts too").
+
+### Ctrl-R's row of failed hosts can show a password typed in a list beside a good host
+- Kind: known limitation
+- What the operator sees: for an hour after a run in which some hosts failed, the menu offers those hosts as its second row. A password typed as a host in a
+  list beside a good one (`mssh web1,12345678 uptime`) can stand in it: a bare number, which mssh reads as an address, or any word where DNS answers for every
+  name. The menu offered such a word before too, further down, as the history holds it. A password typed alone where the host belongs (a forgotten `-p`) is
+  never kept, as no host was logged in to.
+- The way out: `-p PASSWORD`, or ssh keys. With the history off mssh notes no failed hosts.
+- Why: offered only where it had been logged in to before, a node that was down at the first run would never be in the row, which is the case the row is for.
+- Revisit when: someone meets it.
+- Approved: the user, 2026-12-25: "Accept it (Recommended)".
