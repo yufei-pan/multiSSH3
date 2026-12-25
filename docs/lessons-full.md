@@ -542,3 +542,9 @@ entries go last, in the same commit as the change:
 - Original design was wrong because: the rule "no scp where rsync made links" stood at one of the ways to a second try, the links' own second copy, and not at the others; and what one run leaves is the next run's destination, which no rule looked at.
 - Not done: scp does not stay away from such a place, as a first build had it. The operator asked for the copy, and rsync shows what a copy does with a link in its way: it replaces it.
 - Lesson: what comes from outside stays data when the next step, or the next run, looks at the same place: before a tool goes on over what another one left, ask what it follows, for every way that leads there. Then make the way free, do the work and say what gave way; a refusal is the last thing to think of.
+
+## 2026-12-25 multiSSH3: a path of this machine is handed on as one
+- Changed: a source of a push gets `./` in front where a `:` stands before its first `/` (`db-12:30.sql`), and so does the destination of a fetch where the `:` came with a magic string (`#HOST#` for an IPv6 host). rsync and scp then copy that file; before, they read `db-12` as a host. A destination that was typed with such a `:` goes on as typed.
+- Why we had to change: `HOST:PATH` and a file's name share one spelling, and mssh knew which one it meant and did not say it. The copy failed, or a program went to a host that is not on the line.
+- Original design was wrong because: `--` was taken to be all that parts a name from what the program would read in it. It parts options off; the operands have a grammar of their own.
+- Lesson: hand a name to another program in a spelling that can only be what you mean, for every reading that program has: options, hosts, globs, a shell on the way. Test it with names that hold each program's own marks. What a person typed is another thing: they may mean that very grammar.

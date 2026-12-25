@@ -3869,6 +3869,14 @@ def _scp_uses_remote_shell(scp_argv):
 			_scp_protocol_cache[key] = legacy
 		return _scp_protocol_cache[key]
 
+def _local_operand(path):
+	'''
+	A path of this machine as rsync and scp take it for one: with ./ in front where a ":" stands before its first "/", as in db-12:30.sql. Both read
+	what is before such a ":" as a host. (Any other text comes back as it is.)
+	'''
+	# (on Windows a drive has the ":")
+	return './' + path if ':' in path.split('/', 1)[0] and not os.path.splitdrive(path)[0] else path
+
 _KEPT_LINK_WARNINGS = {
 	'directory': '{path!r} is a symbolic link to a directory, rsync copies the link (-> {target!r}), not the directory.',
 	'nothing': '{path!r} is a symbolic link to nothing here, rsync copies the link (-> {target!r}).',
@@ -4226,6 +4234,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 					_note(host, 'Warning: ipmi_interface_ip_prefix that is the same as the DEFAULT_IPMI_INTERFACE_IP_PREFIX is ignored in ssh_ipmitool mode.')
 			else:
 				ip_prefix = ipmi_definition.get('interface_ip_prefix')
+		typed = host.command
 		host.command = replace_magic_strings(host.command,['#HOST#','#HOSTNAME#'],host.address,case_sensitive=False)
 		if username:
 			host.command = replace_magic_strings(host.command,['#USER#','#USERNAME#'],username,case_sensitive=False)
@@ -4259,6 +4268,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 			host.command = replace_magic_strings(host.command,['#RESOLVEDNAME#','#RESOLVED#'],host.resolvedName,case_sensitive=False)
 			if __DEBUG_MODE:
 				host.stderr.append(f'Resolved name: {host.resolvedName}')
+		if host.files and host.gatherMode and typed == _local_operand(typed):
+			# (an IPv6 address in the place of #HOST# makes no other host of a fetch's destination; one that was typed with a ":" goes on as typed)
+			host.command = _local_operand(host.command)
 		if host.ipmi and ipmi_definition.get('ipmi_method') != 'ssh_ipmitool':
 			#{interface_ip_prefix,username,password,args,ipmi_method,hostname_keyword,retry_lockout_time}
 			if ipmi_definition.get('ipmi_method') == 'ipmitool':
@@ -4377,7 +4389,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 					# a quoted destination only serves scp's legacy protocol, SFTP takes it as written
 					if useScp and _scp_shell_quoted(destination, keep_globs=False) != destination and _scp_uses_remote_shell(scpOptions):
 						destination = _scp_shell_quoted(destination, keep_globs=False)
-					fileArgs = sources + [f'{remoteName}:{destination}']
+					fileArgs = [_local_operand(path) for path in sources] + [f'{remoteName}:{destination}']
 				if useScp:
 					# scp passes -i to its ssh, which warns for a file it cannot stat as for a command; legacy scp (OpenSSH 7.4's,
 					# scp -O) runs one ssh per remote source, each warning again, after the earlier sources' lines: all are ssh's

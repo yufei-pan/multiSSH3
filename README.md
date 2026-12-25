@@ -1437,6 +1437,7 @@ Upgrade if you fetch files with `-G` from hosts that you do not fully trust: a f
 - On files that are there already: where you fetch to a name of its own for each host ( `'./logs/#HOST#'` ), look for links there that you did not make, and remove them: `find ./logs -maxdepth 1 -type l -ls`.
 - Changed: a link that a host has in the place of the fetched file is not kept as the destination itself ( `mssh -G -f /var/log/app web1 './logs/#HOST#'`, where `/var/log/app` is a link to a directory or to nothing ). A warning says so; the exit code is as before. A link to a file is fetched as that file, and inside a directory ( `./logs/` ) links stay links, as before.
 - Changed: where scp stands in for rsync in a fetch, a link here that leads out of the destination makes way for the file or directory that comes in its place, as with rsync, and a warning names it. If you keep `./logs/app` on another disk by such a link, name the place itself as the destination, or fetch with `-W`. After a failed connection rsync runs once more in such a place, not scp.
+- Fixed: a file of this machine whose name holds a `:` in front of any `/` ( `-f 'db-12:30.sql'` ) is copied, and a fetch from an IPv6 host to `'#HOST#'` works. Up to 6.88 rsync and scp read such a name as a path on another host. Upgrade first if you give a password ( `-p` ) in copies of `*` from folders where others can write.
 
 ## Upgrading to 6.88 from 6.87
 
