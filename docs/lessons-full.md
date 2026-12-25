@@ -553,3 +553,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `mssh -t 5 node 'sleep 20'` made every run of the next 10 minutes skip `node`, with exit code 0 and nothing run there: worse than the wait that the list saves.
 - Original design was wrong because: one list of notices answered two questions, what to hide from the operator and what is no sign of the host. The notice is noise to read, and the best sign there is that the host is up.
 - Lesson: what is hidden from the reader may still be evidence: do not let the list of lines to hide decide what a program concludes. Take such a line from where only one program can write it (here ssh's own log), never from a stream it shares.
+
+## 2026-12-25 multiSSH3: a gather that scp takes over makes a missing directory
+- Changed: where scp stands in for rsync in a gather of several sources, or of a pattern, into a destination that is not there, mssh makes that directory first (its last part alone), and takes it away where nothing came. A pattern that matches one file gives that file the destination's name, as before; one that matches one directory puts it inside, where scp made the destination a copy of it. One plain source is as before.
+- Why we had to change: legacy scp wrote each file that a pattern matches to the same name, and exited with 0: one file of many was left, without a word. Several sources failed.
+- Original design was wrong because: the stand-in was asked whether it can copy these sources as rsync does by the sources alone. What scp makes of a destination that is not there, and that rsync makes one, was looked at for one lone directory only.
+- Lesson: before one program stands in for another, run both side by side over each shape of the input and each state of the target (there, missing, with a / at the end), and compare what is on the disk afterwards, not the exit codes alone.

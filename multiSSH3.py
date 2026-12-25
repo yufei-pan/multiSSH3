@@ -3946,6 +3946,43 @@ def _scp_cannot_copy_like_rsync(host):
 		return f'it would have to list the {len(sources)} entries of {directories} on its command line, more than a command line holds.'
 	return None
 
+def _make_gather_directory(host):
+	'''
+	Before a gather's scp that stands in for rsync: make the destination, where it is missing, for several sources or a glob, as rsync does.
+	Without it scp fails for several sources, and legacy scp writes each file that a glob matches over the one before, with return code 0.
+	Returns whether it made one. One plain source may be a file, which takes the destination's name; a glob ending with / gives its contents.
+	'''
+	if len(host.files) == 1 and not (glob.has_magic(host.files[0]) and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
+		return False
+	try:
+		os.mkdir(host.command)
+	except OSError:
+		# it is there, or scp says why it cannot be
+		return False
+	return True
+
+def _settle_gather_directory(host, returncode):
+	'''After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name.'''
+	destination = host.command
+	try:
+		names = os.listdir(destination)
+		if not names:
+			os.rmdir(destination)
+		elif len(host.files) == len(names) == 1 and returncode == 0 and not destination.endswith(('/', os.sep)):
+			gathered = os.path.join(destination, names[0])
+			if not os.path.isdir(gathered):
+				aside = '{}.{}'.format(destination, uuid4().hex)
+				os.rename(gathered, aside)
+				try:
+					os.rmdir(destination)
+				except OSError:
+					# another host's file came into it meanwhile
+					os.rename(aside, gathered)
+				else:
+					os.rename(aside, destination)
+	except OSError as error:
+		host.stderr.append(f'Warning: {destination} may be a directory with the gathered file in it: {error}')
+
 # the fields that make up one IPMI attempt: definitions equal in these are the same login
 _IPMI_ATTEMPT_KEYS = ('ipmi_method', 'interface_ip_prefix', 'username', 'password', 'args')
 
@@ -4918,22 +4955,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		tool = None
 		if not host.shell and (not host.ipmi or ipmi_definition.get('ipmi_method') == 'ssh_ipmitool'):
 			tool = ('scp' if useScp else 'rsync') if host.files else 'ssh'
-		made = False
-		if useScp and scp_like_rsync and host.gatherMode and len(host.files) > 1:
-			# several sources go into a directory: rsync makes one that is missing, scp fails without it
-			try:
-				os.mkdir(host.command)
-				made = True
-			except OSError:
-				# it is there, or scp says why it cannot be
-				pass
+		made = useScp and scp_like_rsync and host.gatherMode and _make_gather_directory(host)
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
 		if made:
-			try:
-				# where nothing came into it (a host that is down), as with rsync
-				os.rmdir(host.command)
-			except OSError:
-				pass
+			_settle_gather_directory(host, returncode)
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
