@@ -4769,7 +4769,9 @@ def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0), returncode=...):
 	address = getattr(host, 'address', None) or host.name
 	ip = host.ip or address
 	if code == 5:
-		return [f'sshpass: the password was not accepted, ssh asked for it again (exit code 5{doubt}). Check it, and that the host takes passwords for this user.']
+		said = f'sshpass: the password was not accepted, ssh asked for it again (exit code 5{doubt}). Check it, and that the host takes passwords for this user.'
+		# sshpass answers the first question for a password, and a host on the way asks before this one does
+		return [said] + (['If a ProxyJump host on the way asks for a password too, it was asked first and got this one: log in to it with a key.'] if _may_go_through_a_proxy(host) else [])
 	if code == 6:
 		said = f'sshpass: ssh asked whether to trust a host key that is not in known_hosts, which sshpass does not answer (exit code 6{doubt}).'
 	else:
