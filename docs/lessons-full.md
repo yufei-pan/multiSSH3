@@ -572,3 +572,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: the config is read by runs that start in other directories, where the same text is another file, or none.
 - Original design was wrong because: the options were copied into the config as text. The history had met the same thing, and writes `--config_file` and `--host_file` with their absolute paths.
 - Lesson: text that is kept for later loses what it was read with (the directory, the environment, the time): turn it into what it meant when it is stored. What a person wrote into the store themselves they may mean as written.
+
+## 2026-12-25 multiSSH3: mssh offers no file of the current directory
+- Changed: the two notes of 6.27, that a `./multiSSH3.config.json` or an env file in the current directory is no longer read and how to read it, are gone. A `--config_file` with no name, which takes `./multiSSH3.config.json`, loads it as before, with a warning where others can write to it.
+- Why we had to change: 6.27 stopped reading these files because anybody may have put them there. A note that gives the option to read them says the opposite, in mssh's own voice.
+- Original design was wrong because: the notes were written for people who moved from 6.26, whose file it was, and nobody asked whose file it is for everybody else.
+- Lesson: advice that a program prints on seeing a file is as strong as reading it: hold it to the same rule. Help for an upgrade belongs in the upgrade notes; in the program it needs an end.

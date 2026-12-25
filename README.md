@@ -154,7 +154,7 @@ Defaults are read from the following chain map stored as json files, top ones ov
 | `/etc/multiSSH3.d/multiSSH3.config.json`   |
 | `/etc/multiSSH3.config.json`               |
 
-> The current directory is not searched: a cloned repo or an unpacked archive could otherwise change any setting, including which `ssh` runs. Use `--config_file` to load a config file from there; mssh prints a note when `./multiSSH3.config.json` exists (read automatically up to 6.26).
+> The current directory is not searched: a cloned repo or an unpacked archive could otherwise change any setting, including which `ssh` runs. Use `--config_file` to load one from there that you trust: it is loaded whoever may write to it ( with a warning where `--config_file` stands alone, which takes `./multiSSH3.config.json` ).
 >
 > Config and env files found on these default paths are only loaded when they are owned by you or root and nobody else can write to them (group write is fine when the group is your own private group). Others are skipped with a warning that shows the `chmod` fix. A config file in your home that holds a password and that other users can read is loaded, with such a warning. Files you name with `--config_file`, `--env_file` or `--env_files` are always loaded.
 >
@@ -356,7 +356,7 @@ Put a value in one pair of quotes, or write it with none and no blank in it. For
 
 Where a group then has other hosts in mssh than in your shell, write out the hosts of that group ( not a variable in it ) in a file that is read later ( `~/hosts.env` is the last of the default files ): `web=web1,web2`. That ends the warning too.
 
-> The current directory is not searched, as files there could redirect host aliases. Use `--env_files hosts.env` to add one. mssh points this out when a host name it cannot find is defined in `./.env`, `./host.env` or `./hosts.env` (read automatically up to 6.26).
+> The current directory is not searched, as files there could redirect host aliases. Use `--env_files hosts.env` to add one that you trust: it is read whoever may write to it.
 
 ### Example Env Hostname File
 
@@ -1447,6 +1447,7 @@ Upgrade if you fetch files with `-G` from hosts that you do not fully trust, or 
 - Changed: where scp stands in for rsync in a fetch, a link here that leads out of the destination makes way for the file or directory that comes in its place, as with rsync, and a warning names it. If you keep `./logs/app` on another disk by such a link, name the place itself as the destination, or fetch with `-W`. After a failed connection rsync runs once more in such a place, not scp.
 - Fixed: a file of this machine whose name holds a `:` in front of any `/` ( `-f 'db-12:30.sql'` ) is copied, and a fetch from an IPv6 host to `'#HOST#'` works. Up to 6.88 such a copy failed. Upgrade first if you give a password ( `-p` ) in copies of `*` from folders where others can write.
 - Fixed: a sync ( `-fs` ) goes to the directory of that very name on the host, with every blank, quote or other character that a shell reads in it. With an rsync before 3.2.4 here ( CentOS 7's ), up to 6.88 one with such a character went to another place. Upgrade first if you sync trees in which others can make directories.
+- Changed: mssh no longer points out a `./multiSSH3.config.json`, `./.env`, `./host.env` or `./hosts.env` in the directory where it starts ( read by itself up to 6.26 ), as others may have put it there. Name such a file with `--config_file` or `--env_files` if you know it is yours. New: a warning where `--config_file` stands alone and others can write to the file that it takes; it is loaded all the same.
 - Changed: `--store_config_file` stores a relative path of `-k`, `-hf`, `-efs` and `--host_file` as an absolute one. A config that an older mssh stored may hold relative ones, which each run reads in the directory where it starts: look at `DEFAULT_HOST_FILE`, `DEFAULT_ENV_FILES`, `DEFAULT_IDENTITY_FILE`, `DEFAULT_SSH_KEY_SEARCH_PATH` and `DEFAULT_HISTORY_FILE` in it. If you mean a file of each directory, write the relative path into the config yourself: it stays.
 - Changed: `--store_config_file DIR` writes `DIR/multiSSH3.config.json`. Up to 6.88 the directory was moved to `DIR.bak`, and a file put in its place. A device or a pipe is written to, and stays what it is. If root ever gave `/dev/null` there, or ran `--add_control_master_config` with a `~/.ssh/config` linked to it, look at it: the line of `ls -l /dev/null` starts with a `c`.
 

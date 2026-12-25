@@ -2194,23 +2194,6 @@ _counted_alias_loops = set()
 _misread = {}
 _misread_met = set()
 
-# env files mssh read from the current directory before 6.27, for a hint when a name is missing
-_FORMER_CURRENT_DIR_ENV_FILES = ('.env', 'host.env', 'hosts.env')
-
-def _current_dir_env_file_defining(hostname):
-	'''The current-directory env file (no longer read by default) that defines hostname, or None.'''
-	pattern = re.compile(r'(?:^|[\s;])(?:export\s+)?' + re.escape(hostname) + r'\s*=', re.MULTILINE)
-	for env_file in _FORMER_CURRENT_DIR_ENV_FILES:
-		if not os.path.isfile(env_file) or os.path.abspath(env_file) in _explicit_env_files:
-			continue
-		try:
-			with open(env_file, 'r', errors='replace') as f:
-				if pattern.search(f.read()):
-					return env_file
-		except OSError:
-			continue
-	return None
-
 def _local_hostname_source(hostname):
 	'''
 	How hostname resolves without DNS, in the order host validation tries.
@@ -2368,9 +2351,6 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	if hostname not in (counted if to_skip else _reported_invalid_hosts):
 		through = f"alias loop through {hostname!r} ({' -> '.join(loop)}): " if loop else ''
 		eprint(f"Error: {to_skip}{through}{hostname!r} {why or 'is not a valid hostname or IP address!'}")
-		defined_in = None if why or loop else _current_dir_env_file_defining(hostname)
-		if defined_in:
-			eprint(f"Note: {hostname!r} is defined in ./{defined_in}, which is no longer read automatically; use --env_files {defined_in}")
 		# (a name that the env files only ever add to is no alias)
 		_misread_met.update(_misread.get(hostname, ()))
 		_reported_invalid_hosts.add(hostname)
@@ -9144,6 +9124,10 @@ def process_args(args = None):
 			config_file = os.path.expanduser(given_config_file)
 			# a directory is no file (nothing to load: _read_config_file would read {}), but a pipe is: --config_file=<(...)
 			if os.path.exists(config_file) and not os.path.isdir(config_file):
+				untrusted = _untrusted_file_reason(os.stat(config_file)) if given_config_file == actions['--config_file'].const else None
+				if untrusted:
+					# (no name was typed: the line does not say whose file it is)
+					eprint(f'Warning: {config_file!r} is loaded, and {untrusted[0]}: it can change every setting, and which ssh runs.')
 				configs = load_config_file(config_file, check_trust=False)
 				__configs_from_file.update(configs)
 				__config_file_of.update(dict.fromkeys(configs, config_file))
@@ -9743,9 +9727,6 @@ def main(args = None):
 			eprint(host_file_warning)
 		cmdStr = getStrCommand(**vars(args))
 		eprint('> ' + cmdStr)
-		# read from the current directory before 6.27
-		if os.path.isfile('multiSSH3.config.json') and not (args.config_file and os.path.abspath(os.path.expanduser(args.config_file)) == os.path.abspath('multiSSH3.config.json')):
-			eprint("Note: ./multiSSH3.config.json is no longer read automatically; use --config_file multiSSH3.config.json")
 	if args.error_only:
 		__global_suppress_printout = True
 
