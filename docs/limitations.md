@@ -2090,3 +2090,30 @@ Ctrl-R or during TAB's query losing the line's first letter).
   away end with `Broken pipe` and are not tried again. Both as in 6.88.
 - Why: scp quotes the `!` for the host's shell; and mssh does not know that line yet.
 - Revisit when: 6.90.
+
+### TAB asks the host for file names in bash's own TAB only
+- Kind: deferred
+- What the operator sees: under ble.sh, in mssh's line editor, in zsh and fish, TAB in a path on the remote host offers this machine's names,
+  as before.
+- Why: each shell's part is a step of its own, after bash's is in use.
+- Revisit when: planned for the version after the one that brings this.
+- Noted: 2026-12-25.
+
+### A host only DNS knows is not asked for its file names behind an option
+- Kind: deferred
+- What the operator sees: `mssh -u root dns1 tail /var/log/<TAB>` gives this machine's names where only mssh's history or an alias's list
+  knows `dns1`.
+- Why: those two can hold a password as a host (`mssh -P hunter2 web1`, `DBPW=Tr0ub4,dor9` in an env file), and a name they alone know is
+  asked only right behind `mssh`.
+- Revisit when: once mssh has a known hosts file of its own and the completion reads it.
+- Noted: 2026-12-25.
+
+### TAB asks again over a connection that gave no listing
+- Kind: deferred
+- What the operator sees: on an account with a forced command, or a server that asks for a second factor for each command, a TAB that asks
+  that host runs the command or asks for the factor again, and gives this machine's names. (Where that takes longer than the wait, no host is
+  asked for a minute.)
+- Why: an answer without the marks of the listing is not remembered. The fix is to remember the connection that gave none (its socket) and
+  not to ask over it again. `MSSH_COMPLETE_REMOTE_TIMEOUT=0` turns the asking off until then.
+- Revisit when: planned for the version after the one that brings this.
+- Noted: 2026-12-25.
