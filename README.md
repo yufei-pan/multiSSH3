@@ -1428,9 +1428,9 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.90 from 6.89
 
-Run `mssh --completion install` again (bash, ble.sh and zsh): the changes below are in the new glue.
+Run `mssh --completion install` again (bash, ble.sh, zsh and fish): the changes below are in the new glue.
 
-- Fixed (bash): in a quoted command, TAB completes a word that has a quote of its own (`mssh h "cat 'zz<TAB>`), where it offered nothing. The name goes in as the remote shell's word, without that quote.
+- Fixed (bash, fish): in a quoted command, TAB completes a word that has a quote of its own (`mssh h "cat 'zz<TAB>`), where it offered nothing. In bash the name goes in as the remote shell's word, without that quote; in fish inside it.
 - Fixed (bash, ble.sh): TAB behind a default value (`mssh h cat ${VAR:-x}/zz<TAB>`) writes nothing, where it put a broken word on the line.
 - Fixed (bash with bash-completion): a user name completed in a quoted command (`mssh h "cat ~bi<TAB>`) goes in with its `/` and leaves the quote open, so that you can go on with the path. The quote was closed behind `~bin`.
 - Changed (ble.sh): a remote word that TAB takes from the history of mssh goes in as in plain bash, with a space and quoted for your shell. Where this machine has a directory of that name it had a `/` and no space (`mssh h rsync -a da<TAB>` gave `data/`, which to rsync is what the directory holds), and a path of the remote home went in as `~/x`, which your shell makes a path of this machine: it is `\~/x` now, for the remote shell to read. A `~` you typed stays as typed.

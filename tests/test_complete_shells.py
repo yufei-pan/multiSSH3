@@ -4866,6 +4866,26 @@ def test_bash_a_quote_opened_inside_a_quoted_command_gets_the_words_of_the_comma
 	assert line == completed
 
 
+@pytest.mark.parametrize('typed, expected', [
+	('mssh h "cat \'zz', ["cat 'zzamp&b'", "cat 'zzd/", "cat 'zzfile'", "cat 'zzmy file'"]),
+	("mssh h 'cat \"zz", ['cat "zzamp&b"', 'cat "zzd/', 'cat "zzfile"', 'cat "zzmy file"']),
+	('mssh h "cat \'zzd/i', ["cat 'zzd/in'"]),
+	# (a word of the command's other words, where whitespace would make a command of its own; and a ~ is a name's in that quote)
+	('mssh h cat "\'zz', ["'zzamp&b'", "'zzd/", "'zzfile'"]),
+	('mssh h "cat \'~/zz', []),
+])
+def test_fish_a_quote_opened_inside_a_quoted_command_gets_its_names(setup, tmp_path, typed, expected):
+	# complete -C was asked for names that start with the quote: up to 6.89 nothing came. They go in inside it, which ends behind a name;
+	# one holding a quote is left out
+	env, home = setup
+	work = tmp_path / 'work'
+	(work / 'zzd').mkdir(parents=True)
+	for name in ('zzfile', 'zzamp&b', 'zzmy file', "zzq'x", 'zzd/in'):
+		(work / name).write_text('')
+	found = fish_complete(env, glue_file(home, 'fish'), typed, cwd=work)
+	assert sorted(text for text, _ in found) == expected
+
+
 @pytest.mark.parametrize('typed', ['mssh h "cat \'~/zz', 'mssh h "cat \'zz\\\\\\\\'])
 def test_bash_a_tilde_or_a_backslash_in_a_quote_opened_inside_a_quoted_command_gets_no_names(tmp_path, typed):
 	# (inside that quote both are the name's own characters)

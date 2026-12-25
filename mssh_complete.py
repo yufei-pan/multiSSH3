@@ -10757,6 +10757,9 @@ switch "$FISH_VERSION"
 							set blank '\n'
 							set chars '([][\\\\\'"$`|&;<>()!*?{}# \t])'
 						end
+						# (a quote the remote command opens at the word's start, cat 'zz in double quotes: the names are looked up without it)
+						set -l opened (string match -r -- '^["\'](?=[^~"\'\\\\$`][^"\'\\\\$`]*$)' "$words[-1]")
+						test -n "$opened"; and set words[-1] (string sub -s 2 -- "$words[-1]")
 						test -n "$words[-1]"; and set words[-1] (string replace -ra '\\\\(.)' '$1' -- $words[-1])
 						set -l cmdline (string join ' ' -- (string escape -- $words[1..-2]))
 						if test -n "$words[-1]"
@@ -10782,7 +10785,13 @@ switch "$FISH_VERSION"
 							# (a control character stands in for the backslash: fish 3.3 reads a backslash before $1 as quoting it). A
 							# ~ a name starts with too: the word went to complete -C escaped, so it is a local name's, which the remote
 							# shell would expand
-							set parts[1] (string replace -ra -- $chars \x01'$1' $parts[1] | string replace -r -- '^~' \x01'~' | string replace -a \x01 '\\')
+							if test -z "$opened"
+								set parts[1] (string replace -ra -- $chars \x01'$1' $parts[1] | string replace -r -- '^~' \x01'~' | string replace -a \x01 '\\')
+							else
+								# (inside the quote opened, which ends behind a name, not behind a directory; none that it would not keep as it is)
+								string match -qr -- '["\'\\\\$`]' $parts[1]; and continue
+								set parts[1] $opened(string replace -r -- '([^/])$' '$1'$opened $parts[1])
+							end
 							set item (string join \t -- $parts)
 							printf '%s%s\n' $fields[2] $item
 						end
