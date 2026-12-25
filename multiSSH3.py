@@ -3929,6 +3929,8 @@ def _put_back_gathered_links(host, links):
 			os.symlink(target, copy)
 		except OSError:
 			continue
+		# (quoted: the link's text is the host's, and may hold a line break)
+		target = _shell_quote(target)
 		if any(str(line).strip() == 'skipping directory ' + source.rsplit('/', 1)[-1] for line in host.stdout):
 			host.stderr.append(f'Warning: {source} is a symbolic link to a directory on the host, copied as the link (-> {target}).')
 		else:
@@ -5230,6 +5232,20 @@ def start_run_on_hosts(hosts, timeout=60,password=None,max_connections=4 * _cpu_
 # printable ASCII, one column per character: text that needs no closer look
 _NOT_PRINTABLE_ASCII = re.compile('[^ -~]')
 _ANSI_ESCAPE = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+# what a terminal acts on, but for line ends, tabs, colors (ESC [ ... m), and what comes with them: grep's "clear the rest of this line" (ESC [ K) and
+# the ESC ( B of tput sgr0
+_TERMINAL_CONTROLS = re.compile(r'(\x1b(?:\[(?:[0-9;:]*m|0?K)|\(B))|[\x00-\x08\x0b-\x1f\x7f-\x9f]')
+
+def _control_shown(char):
+	'''A control character as text: ^[ for an escape, as cat -v shows it, and \\x9b for one of those behind ASCII.'''
+	return '^' + chr(ord(char) ^ 0x40) if char <= '\x7f' else '\\x{:02x}'.format(ord(char))
+
+def _for_terminal(text):
+	'''
+	The hosts' output as a terminal gets it: the controls that _TERMINAL_CONTROLS finds stand as text, so each host's lines stay its own, and the
+	terminal the operator's.
+	'''
+	return _TERMINAL_CONTROLS.sub(lambda found: found.group(1) or _control_shown(found.group()), text)
 
 @functools.lru_cache(maxsize=8192)
 def _char_columns(char):
@@ -5317,8 +5333,8 @@ def _curses_fit(text, columns, column = 0):
 	pieces = []
 	used = 0
 	for char in text:
-		if char < ' ' or char == '\x7f':
-			piece = ' ' * (8 - (column + used) % 8) if char == '\t' else '^' + chr(ord(char) ^ 0x40)
+		if char < ' ' or '\x7f' <= char <= '\x9f':
+			piece = ' ' * (8 - (column + used) % 8) if char == '\t' else _control_shown(char)
 			size = len(piece)
 		else:
 			piece = char
@@ -6013,9 +6029,13 @@ def __generate_display(stdscr, hosts, lineToDisplay = -1,curserPosition = 0, min
 									return (lineToDisplay,curserPosition , min_char_len, min_line_len, single_window,help_shown, 'Terminal resize detected')
 				if host.lastPrintedUpdateTime != host.lastUpdateTime and host.output_buffer.tell() > 0:
 					# this means there is still output in the buffer, we will print it
-					# we will print the output in the window
-					_curses_add_string_to_window(window=host_window, y=len(host.output) + 1, line=host.output_buffer.getvalue().decode(_encoding,errors='backslashreplace'), color_pair_list=host.current_color_pair,lead_str='│',keep_top_n_lines=1,box_ansi_color=box_ansi_color,fill_char='')
-					hostWindowUpdated = True
+					# we will print the output in the window. As for the lines above: one that curses cannot draw (a color out of range) is left out,
+					# and the display of the other hosts goes on
+					try:
+						_curses_add_string_to_window(window=host_window, y=len(host.output) + 1, line=host.output_buffer.getvalue().decode(_encoding,errors='backslashreplace'), color_pair_list=host.current_color_pair,lead_str='│',keep_top_n_lines=1,box_ansi_color=box_ansi_color,fill_char='')
+						hostWindowUpdated = True
+					except Exception:
+						pass
 				if hostWindowUpdated:
 					maxY, _ = host_window.getmaxyx()
 					host_window.vline(1, 0, curses.ACS_VLINE, maxY - 1)
@@ -6614,7 +6634,7 @@ def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	if not quiet:
 		try:
 			# flushed now: a reader that is gone fails here, not in the flush at exit
-			print(rtnStr, flush=True)
+			print(_for_terminal(rtnStr) if _stream_is_terminal(sys.stdout) else rtnStr, flush=True)
 		except BrokenPipeError:
 			_output_reader_gone()
 	return rtnStr
@@ -6628,11 +6648,13 @@ def _stream_output(hosts,usejson = False,greppable = False):
 	for host in hosts:
 		host.output.clear()
 	chunks = _output_chunks(hosts,usejson,greppable,False,_encoding,__keyPressesIn,__global_suppress_printout)
+	# (a file or a pipe gets what the hosts printed, unchanged. JSON holds no control character of its own)
+	to_terminal = _stream_is_terminal(sys.stdout)
 	try:
 		for chunk in chunks:
 			# stdout closed when mssh started (>&-): as print, write nothing
 			if sys.stdout is not None:
-				sys.stdout.write(chunk)
+				sys.stdout.write(_for_terminal(chunk) if to_terminal else chunk)
 		# print's newline, flushed now: a reader that is gone fails here, not in the flush at exit
 		print(flush=True)
 	except BrokenPipeError:

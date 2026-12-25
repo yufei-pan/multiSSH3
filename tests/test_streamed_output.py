@@ -138,6 +138,50 @@ def test_streamed_output_clears_the_hosts_tui_lines(fake_host, monkeypatch):
 	assert host.output == []
 
 
+# what a host printed, and what stands at a terminal: colors, tabs and what comes with them as they are, any other control as text
+_CONTROLS = [
+	("\x1b[1;31mred\x1b[0m\tnext", "\x1b[1;31mred\x1b[0m\tnext"),
+	("grep\x1b[K tput\x1b(B\x1b[m", "grep\x1b[K tput\x1b(B\x1b[m"),
+	("up\x1b[2A\x1b[2K", "up^[[2A^[[2K"),
+	("\x1b]0;title\x07", "^[]0;title^G"),
+	("c1 \x9b2J\x85", "c1 \\x9b2J\\x85"),
+	("\x7f\x0c", "^?^L"),
+	("plain é 中文", "plain é 中文"),
+]
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+@pytest.mark.parametrize("print_output", [False, True], ids=["mssh", "library"])
+def test_a_terminal_gets_a_host_s_controls_as_text_and_a_pipe_as_they_are(fake_host, monkeypatch, terminal, print_output):
+	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
+	monkeypatch.setattr(_Recorder, "isatty", lambda self: terminal)
+	hosts = [_host(fake_host, "127.0.0.1", [printed for printed, _ in _CONTROLS])]
+	if print_output:
+		recorder = _Recorder()
+		monkeypatch.setattr(sys, "stdout", recorder)
+		returned = multiSSH3.print_output(hosts, greppable=True)
+		text = "".join(recorder.writes)
+		# (a program gets what the host printed)
+		assert all(printed in returned for printed, _ in _CONTROLS)
+	else:
+		text, _recorder = _streamed(monkeypatch, hosts, False, True, False, [[]])
+
+	for printed, shown in _CONTROLS:
+		assert (shown if terminal else printed) + "\n" in text
+	assert terminal or text == multiSSH3.generate_output(hosts, greppable=True, keyPressesIn=[[]]) + "\n"
+
+
+def test_json_and_the_default_output_at_a_terminal(fake_host, monkeypatch):
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda: (80, 24))
+	monkeypatch.setattr(_Recorder, "isatty", lambda self: True)
+	hosts = [_host(fake_host, "127.0.0.1", ["up\x1b[2A", "\x1b[31mred\x1b[0m"])]
+
+	assert "\x1b[2A" not in _streamed(monkeypatch, hosts, False, False, False, [[]])[0]
+	assert "\x1b[31mred\x1b[0m" in _streamed(monkeypatch, hosts, False, False, False, [[]])[0]
+	# (JSON escapes them itself)
+	assert _streamed(monkeypatch, hosts, True, False, False, [[]])[0] == multiSSH3.generate_output(hosts, True, keyPressesIn=[[]]) + "\n"
+
+
 def _big_hosts(fake_host, count=40, lines=5000):
 	'''Hosts whose outputs do not merge: the same long output, and one line of their own.'''
 	line = "common output line shared by all hosts, about sixty bytes"

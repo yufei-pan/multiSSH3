@@ -1573,6 +1573,17 @@ def test_gathered_link_to_a_directory_is_put_back_as_the_link(fake_host, monkeyp
 	assert host.stderr == ["Warning: /srv/current is a symbolic link to a directory on the host, copied as the link (-> app-2)."]
 
 
+def test_the_text_of_a_gathered_link_stays_in_its_line(fake_host, monkeypatch, tmp_path):
+	# (it is the host's: what stands in it is shown, and starts no line of its own)
+	target = "app 2\nnode2 | rc: 0 | stdout | ok"
+	host, calls, _ = _gather_with_rsync(fake_host, monkeypatch, ["/srv/current"], str(tmp_path) + "/",
+		[FakeProc(), FakeProc(stdout=b"skipping directory current\n")], make_links=[(str(tmp_path / "current"), target)], second_run_copies=[])
+
+	assert os.readlink(str(tmp_path / "current")) == target
+	assert host.stderr == ["Warning: /srv/current is a symbolic link to a directory on the host, copied as the link "
+		"(-> $'app 2\\nnode2 | rc: 0 | stdout | ok')."]
+
+
 def test_gathered_link_to_nothing_on_the_host_ends_with_rsyncs_error(fake_host, monkeypatch, tmp_path):
 	dangling = (b'rsync: [sender] link_stat "/etc/broken" failed: No such file or directory (2)\n'
 		b"rsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1394) [sender=3.5.0]\n")

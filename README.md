@@ -429,6 +429,8 @@ The output is printed when the commands finish, so it can be piped like any comm
 ```bash
 mssh all 'dmesg' | less
 ```
+A file or a pipe gets what the hosts printed, byte for byte. At a terminal, colors and tabs stay, and any other control character stands as text ( `^[` for an escape ), so that no host's output moves the cursor or sets the title of your window.
+
 If the reader exits before reading all of it (`| head`, or `q` in `less`), mssh stops quietly as other command line tools do: no further commands or `--repeat` runs start, and the exit code still counts the hosts that failed in what ran. If that happens before anything has run (the output of `-h`, `-V`, a usage error or `--generate_config_file`), SIGPIPE ends mssh as it ends other tools: the shell reports 141, a program that starts mssh with Python's subprocess sees -13, and on Windows the exit code is 120 ([limitations](docs/limitations.md#output-before-a-run-into-a-closed-pipe-ends-mssh-by-sigpipe)).
 
 ### Curses Window Size Control

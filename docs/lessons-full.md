@@ -572,3 +572,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: ssh takes the first value it gets, and mssh's own stood in front. The option had no effect, and nothing said so.
 - Original design was wrong because: README says that `-ea`'s values win, and 6.31 put the timeouts behind `-ea`'s words for that. The host key options, older, stayed in front.
 - Lesson: when a rule of precedence is written down, look at every value of ours that it covers, also those from before the rule.
+
+## 2026-12-25 multiSSH3: at a terminal, what a host prints stands as text
+- Changed: in the output after the run, a control character that a host printed shows as `^[`, `^G` or `\x9b` where stdout is a terminal; colors, tabs, `ESC [ K` and `ESC ( B` go through. A file, a pipe and `-j` get what they got, and so does a program that calls `print_output`. The text of a fetched link is quoted in its warning. In the live view, an unfinished line that cannot be drawn is left out.
+- Why we had to change: mssh puts the output of many hosts into one text. What one of them prints should not change what stands there of the others, or the operator's terminal.
+- Original design was wrong because: the output was handed on as a single `ssh` does, where the only host that can spoil it is the one that was asked.
+- Lesson: a report made of many sources keeps each to its own lines. Turn a source's controls into text where the report meets a terminal, and nowhere else: a file wants the bytes.
