@@ -373,6 +373,19 @@ def test_behind_sudo_with_set_a_no_password_reaches_ssh(remote):   # noqa: F811
 	assert host.calls() and 'hunter2' not in (host.log / 'environment').read_text()
 
 
+@pytest.mark.parametrize('line', ['mssh web1 rm {}/zz', 'mssh -f x web1 {}/zz', 'mssh -p zz'])
+@pytest.mark.parametrize('wrapper', ['', 'sudo ', 'nohup '], ids=['bare', 'sudo', 'nohup'])
+def test_no_name_of_this_machine_s_comes_over_an_answer_with_no_word(remote, wrapper, line):   # noqa: F811
+	# the host has the folder and nothing in it that goes on, or mssh says nothing (a password): neither the glue's own file names nor
+	# the shell's default come then. Behind a wrapper, bash-completion calls mssh's function and then gives the registration's -o options back
+	host = host_with(remote, [], ['zzlocal'])
+	folder = host.home / 'root' / host.local.strip('/')
+	folder.mkdir(parents=True)
+	(folder / 'other').write_text('')
+	line = wrapper + line.format(host.local)
+	assert typed(host, line, bash_completion=True, extra='cd {}'.format(host.local)) == line
+
+
 def test_ble_sh_asks_no_host(remote):   # noqa: F811
 	# it completes while the operator types
 	host = host_with(remote, TREE, local=['zzplain'])
