@@ -1094,7 +1094,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   warning, and the exit code does not tell. In a program that calls the library nothing is raised: the lines go to stderr, an error once in the
   program's life, and a name that did not resolve is not looked up again. Besides:
   - A slip that could be a host's name or address (`wbe1`, `node1-3`, `10.0.0.1O`, `10.0.0.11` for `10.0.0.1`). mssh reports a name that does not
-    resolve and counts it; it says nothing where the slip is another host (`[fd00::1]:22` is the address `fd00::1:22`),
+    resolve and counts it; it says nothing where the slip is another host,
     where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
   - A range that counts down (`node[10-1]`) names no host: mssh warns, and does not count it, as a script's `node[1-$N]` with N of 0 is meant so.
     In a variable or alias that `-X` names, it says nothing.

@@ -2567,7 +2567,8 @@ def _range_names(text, limit):
 			range_start = range_start.strip()
 			range_end = range_end.strip()
 			if not dash:
-				values = [part]
+				# (an IPv6 address in brackets with a port behind it, [fd00::1]:22, is no name: without the brackets it is another address)
+				values = None if '::' in part and not head and re.match(r':\d+\Z', tail) else [part]
 			elif not range_start or not range_end or len(part) > 253:
 				# an open range only an earlier expansion made (a[x,[]1-]): _has_open_range saw none. Or longer than any host name
 				values = None
@@ -2623,6 +2624,9 @@ def __expand_hostname(text, validate=True):# -> set:
 	names = None if ('[' not in text and '/' not in text) or _has_open_range(text) or _too_many_hosts(text) else _range_names(text, _HOSTS_PER_NAME_LIMIT)
 	if names is None:
 		names = {text}
+	if re.match(r'[0-9[]', text):
+		# an IPv4 address without the zeros in front of its numbers, as they are meant (10.0.0.[008-012]): the system reads such a number as octal, another host's
+		names = {'.'.join(str(int(octet)) for octet in name.split('.')) if re.match(r'[0-9]{1,3}(?:\.[0-9]{1,3}){3}\Z', name) else name for name in names}
 	return set(itertools.chain.from_iterable(__validate_expand_hostname(name) for name in names)) if validate else names
 
 # four dot separated octet fields, each a number, a wildcard (x * ?) or a range of them, optionally in []

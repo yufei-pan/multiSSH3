@@ -981,3 +981,38 @@ def test_so_is_one_in_an_env_file(monkeypatch, tmp_path, hermetic_resolution):
 def test_a_user_with_an_odd_name_is_taken_as_before(hermetic_resolution, user):
 	assert list(multiSSH3.expand_hostnames([user + "@10.0.0.1"])) == [user + "@10.0.0.1"]
 	assert list(multiSSH3.expand_hostnames(["10.0.0.1"], username=user)) == [user + "@10.0.0.1"]
+
+
+@pytest.mark.parametrize("given, hosts", [
+	# as they are meant, and as node[001-012] is padded: the system reads a number with a 0 in front as octal, another host's
+	("10.0.0.010", ["10.0.0.10"]),
+	("010.001.000.005", ["10.1.0.5"]),
+	("10.0.0.[008-011]", ["10.0.0.8", "10.0.0.9", "10.0.0.10", "10.0.0.11"]),
+	("root@10.0.0.[001,1]", ["root@10.0.0.1"]),
+	("node[001-002]", ["node001", "node002"]),
+	("10.0.0.010.example", ["10.0.0.010.example"]),
+	("001node", ["001node"]),
+])
+def test_zeros_in_front_of_the_numbers_of_an_address_make_it_no_other_one(everything_is_known, given, hosts):
+	assert list(multiSSH3.expand_hostnames([given])) == hosts
+	assert multiSSH3._read_skip_hosts((given,))[0] >= {host.rpartition("@")[2] for host in hosts}
+
+
+def test_an_alias_with_padded_addresses_is_read_alike(monkeypatch, tmp_path, everything_is_known):
+	env_file = tmp_path / "hosts.env"
+	env_file.write_text("web='10.0.0.[009-010],admin@010.0.0.5'\n")
+	monkeypatch.setattr(multiSSH3, "_env_files", [str(env_file)])
+	monkeypatch.setattr(multiSSH3, "_explicit_env_files", {str(env_file)})
+	multiSSH3.readEnvFromFile.cache_clear()
+
+	assert sorted(multiSSH3.expand_hostnames(["web"])) == ["10.0.0.10", "10.0.0.9", "admin@10.0.0.5"]
+
+
+def test_an_ipv6_address_with_a_port_is_no_other_address(monkeypatch, hermetic_resolution, capsys):
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda hostname: None)
+	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
+
+	assert list(multiSSH3.expand_hostnames(["[fd00::1]", "root@[fd00::2]", "[fd00::1]:22"])) == ["fd00::1", "root@fd00::2"]
+	assert "Error: '[fd00::1]:22' is not a valid hostname or IP address!" in capsys.readouterr().err
+	# (a list of the ends of addresses is one as before)
+	assert list(multiSSH3.expand_hostnames(["fd00:[1::1,2::1]"])) == ["fd00:1::1", "fd00:2::1"]

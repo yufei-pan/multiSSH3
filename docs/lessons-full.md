@@ -554,3 +554,9 @@ entries go last, in the same commit as the change:
 - Original design was wrong because: "does it resolve" was the only question. What a name may hold is another one, and it matters wherever the name is written into a line that a shell reads.
 - Not done: a rule for what `-u` gives. The operator typed it, and no list from somewhere else can (docs/limitations.md, "A password written into another option's value is shown and recorded").
 - Lesson: a name from outside passes our own strict rule before any lookup; a lookup that succeeds is no proof that it is one. Take the rule from the program that the name goes to, its newest version, and the operator loses nothing that would work there.
+
+## 2026-12-25 multiSSH3: an address with zeros in front of its numbers, or with a port, is no other address
+- Changed: `10.0.0.[001-012]` is 10.0.0.1 to 10.0.0.12, and `010.0.0.5` is 10.0.0.5, among the hosts, in an alias and behind `-X`. `[fd00::1]:22` is reported as no valid host.
+- Why we had to change: the system's resolver reads a number with a zero in front as octal, and an IPv6 address with `:22` behind it is a longer IPv6 address. Both are other hosts than the ones meant, and got the command and the password.
+- Original design was wrong because: a word that the resolver takes was passed on as typed. What a person means by it was not asked.
+- Lesson: where a program below reads a number in another way than people write it, write it anew in the one form that has one reading, before it is handed on.
