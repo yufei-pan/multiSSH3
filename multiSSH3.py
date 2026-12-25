@@ -1240,6 +1240,8 @@ class Host:
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
 		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), for the output's summary and password note: set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started
 		self.unreachable = None # what the run's tries showed of the host's ssh, set as each try ends: True when the last try that told found it unreachable (_found_unreachable, or -t stopped it before anything came back), False when it showed the host answered; None while no try told (a failed ssh-copy-id, ipmitool or redfishtool run here; nothing started)
+		self.gathers_to = None # a gather by rsync: its local destination, unless that was a symbolic link before the run (see _take_off_sent_link)
+		self.links_aside = [] # a gather by scp in rsync's place: the local links that made way for it, (path, target) (see _put_back_links)
 
 	def __iter__(self):
 		return zip(['name', 'command', 'returncode', 'stdout', 'stderr'], [self.name, self.command, self.returncode, self.stdout, self.stderr])
@@ -3908,10 +3910,73 @@ def _put_back_gathered_links(host, links):
 			os.symlink(target, copy)
 		except OSError:
 			continue
+		if copy == host.gathers_to:
+			# (it does not stay, and _take_off_sent_link says so)
+			continue
 		if any(str(line).strip() == 'skipping directory ' + source.rsplit('/', 1)[-1] for line in host.stdout):
 			host.stderr.append(f'Warning: {source} is a symbolic link to a directory on the host, copied as the link (-> {target}).')
 		else:
 			host.stderr.append(f'Warning: {source} is a symbolic link on the host (-> {target}), copying what it points to failed: copied as the link.')
+
+def _take_off_sent_link(host):
+	'''
+	Remove a symbolic link that a gather left in the place of its destination itself (host.gathers_to), with a warning.
+
+	rsync and scp follow a destination that is a link: what the next try, or the next gather, brings goes to the place that this run named, never to
+	one that a host chose. A link the operator made there before the run is theirs, and stays.
+	'''
+	place = host.gathers_to
+	if not place or not os.path.islink(place):
+		return
+	target = os.readlink(place)
+	os.unlink(place)
+	_report(host, f'Warning: {", ".join(host.files)}: a symbolic link on the host (-> {target!r}), not kept in the place of {place}. To fetch a directory that it points to, end its path with a /.')
+
+def _brace_alternatives(name):
+	'''The names that a{b,c} stands for where a shell reads it: ab and ac. A range, {1..9}, is any text.'''
+	braces = next((found for found in re.finditer(r'\{([^{}]*)\}', name) if ',' in found.group(1) or '..' in found.group(1)), None)
+	if not braces:
+		return [name]
+	parts = braces.group(1).split(',') if ',' in braces.group(1) else ['*']
+	return [whole for part in parts for whole in _brace_alternatives(name[:braces.start()] + part + name[braces.end():])]
+
+def _links_out_of_destination(host):
+	'''
+	The symbolic links that lie in the places of a gather's sources, or further down in them, and lead out of the destination directory. A gather by rsync
+	leaves the links that its hosts have, and scp writes through a link where rsync replaces it.
+	'''
+	destination = host.command
+	if not os.path.isdir(destination):
+		return []
+	inside = os.path.join(os.path.realpath(destination), '')
+	links = {}
+	for source in host.files:
+		name = source.rstrip('/').rsplit('/', 1)[-1]
+		if name in ('', '.', '..'):
+			continue
+		for name in _brace_alternatives(name):
+			for place in [os.path.join(destination, name)] + glob.glob(os.path.join(glob.escape(destination), name)):
+				below = [] if os.path.islink(place) else (os.path.join(folder, entry) for folder, folders, files in os.walk(place) for entry in folders + files)
+				for path in itertools.chain([place], below):
+					if os.path.islink(path) and not os.path.join(os.path.realpath(path), '').startswith(inside):
+						links[path] = os.readlink(path)
+	return list(links.items())
+
+def _put_back_links(host):
+	'''Put back the links that made way for scp (host.links_aside) where it brought nothing in their place, and say where it did.'''
+	replaced = []
+	for path, target in host.links_aside:
+		if os.path.lexists(path):
+			replaced.append(path)
+			continue
+		try:
+			os.symlink(target, path)
+		except OSError as e:
+			_report(host, f'Warning: the symbolic link {path} (-> {target!r}) could not be put back: {e}')
+	host.links_aside = []
+	if replaced:
+		more = f' and {len(replaced) - 3} more' if len(replaced) > 3 else ''
+		_report(host, f'Warning: {", ".join(replaced[:3])}{more}: a symbolic link that led out of {host.command} made way for what the host sent, as with rsync.')
 
 # bytes the entries of a dir/ may take on scp's command line: half of Linux's usual 2 MiB argument
 # limit (macOS has 1 MiB), the environment and the rest of the command line need their share
@@ -4845,7 +4910,7 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	Builds the command (_build_command), runs it (_execute_command) and retries on failure: the
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
 	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason), or rsync once more there
-	where -ea holds a word for rsync; scp standing in after rsync turned down its options runs once more where its ssh could not
+	where -ea holds a word for rsync or links lie in scp's way; scp standing in after rsync turned down its options runs once more where its ssh could not
 	reach the host (_found_unreachable). A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
 	of retry_limit. The host gets its return code once, when its last try ended: a host with one is
@@ -4860,7 +4925,12 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	Returns:
 		None
 	'''
-	returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
+	try:
+		returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
+	finally:
+		# however the tries ended
+		_take_off_sent_link(host)
+		_put_back_links(host)
 	if returncode is not None:
 		host.returncode = returncode
 
@@ -4892,6 +4962,8 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		if action == 'run' and gather_copies is None and host.files and host.gatherMode and not useScp:
 			# where rsync puts each source, worked out before it runs
 			gather_copies = _gather_copy_paths(host)
+			destination = (host.command or '').rstrip('/' + os.sep)
+			host.gathers_to = destination if not os.path.islink(destination) else None
 		if action == 'rebuild':
 			retry_limit -= 1
 			continue
@@ -4911,6 +4983,9 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
+		if returncode != 0:
+			# before any other try, which would follow it (after a 0, the links' second copy takes it off, or run_command)
+			_take_off_sent_link(host)
 		if stop:
 			return returncode
 		sshpass_failure = _sshpass_failure(host, formatedCMD, attempt_line_starts, returncode)
@@ -4999,9 +5074,14 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			# a second failure is the host's result. On a host without rsync scp does not stand in. After rsync turned down
 			# its options (an old rsync, an ssh value attached to its option that rsync reads as flags or as its -e) scp stands
 			# in with -ea as plain --scp gets it, as in 6.58, and runs once more where its ssh could not reach the host (above),
-			# since rsync may not have reached it. Without such a word scp stands in whatever the reason, as in 6.57
+			# since rsync may not have reached it. Without such a word scp stands in whatever the reason, as in 6.57, but where links that
+			# lead out of a gather's destination lie in its way (rsync's own first try left the host's): after a failed connection rsync
+			# runs once more there too, which keeps them links; on a host without rsync they make way for what scp brings
 			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1]
-			if for_rsync and reason in _RSYNC_CONNECTION_REASONS and not rsync_again:
+			links = _links_out_of_destination(host) if host.gatherMode else []
+			if links and rsync_again and reason in _RSYNC_CONNECTION_REASONS and not for_rsync:
+				return returncode
+			if (for_rsync or links) and reason in _RSYNC_CONNECTION_REASONS and not rsync_again:
 				rsync_again = True
 				host.output.append(f'{reason} Trying rsync again...')
 				if __DEBUG_MODE:
@@ -5018,6 +5098,9 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			if problem:
 				_report(host, f'{reason} Not trying scp: {problem}')
 				return returncode
+			for path, target in links:
+				os.unlink(path)
+				host.links_aside.append((path, target))
 			host.output.append(f'{reason} Trying SCP connection...')
 			if __DEBUG_MODE:
 				host.stderr.append(f'{reason} Trying SCP connection...')
