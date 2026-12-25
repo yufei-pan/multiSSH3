@@ -7,7 +7,7 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 |---|---|
 | 1. the options that leave ssh's way to a host as it is, and what the config says | `ASK_DESTS` and `_asks_as_the_run` beside `build_index`; `read_ssh_config` (a `ControlPath` line; the `Match exec` lines and the Include lines that ssh expands itself, which turn the asking off); the `asks` row in the index's `config` section; `engine_for` and `Engine.asks`; the test that every option of mssh stands in one of the two lists |
 | 2. when it asks | `Context` (the words and roles, the options given), `remote_question`, called by `Engine.query` for a request with `ask=SECONDS` |
-| 3. the asking | `_run_ssh`, `_shared_connection`, `remote_names`, the pause (`REMOTE_LATE_NAME`) |
+| 3. the asking | `_run_ssh`, `_shared_connection`, `remote_names`, the pause (`REMOTE_LATE_NAME`), the connections that are not asked again (`REMOTE_LISTINGS_NAME`) |
 | 4. the second answer | `RemoteQuestion.answer`, `_cmd_query` (the directive `more`, then the second answer) |
 | 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole) |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |

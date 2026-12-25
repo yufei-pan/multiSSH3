@@ -80,12 +80,20 @@ class Remote(object):
 		# (a socket's path holds 107 characters at most, and tmp_path can be longer)
 		self.short = tempfile.mkdtemp(prefix='mssh-r-', dir='/tmp')
 		self.socket = os.path.join(self.short, 's%h')
-		self.server = socket.socket(socket.AF_UNIX)
-		self.server.bind(self.socket)
+		self.server = None
+		self.connects()
 		self.says()
 		self.lists('syslog', 'secure', 'sssd/', 'messages')
 		build_index(self.env)
 		self.forget()
+
+	def connects(self):
+		'''A connection to share, in place of the one before.'''
+		before, self.server = self.server, socket.socket(socket.AF_UNIX)
+		self.server.bind(self.socket + '.new')
+		os.rename(self.socket + '.new', self.socket)
+		if before is not None:
+			before.close()
 
 	def says(self, path=None, master='auto', more=''):
 		'''What ssh -G prints.'''
@@ -587,7 +595,7 @@ def test_a_list_too_long_to_read_is_let_go_at_once_and_counts_as_a_late_one(remo
 def test_somebody_else_s_socket_is_left_alone(remote, monkeypatch):
 	host = remote()
 	monkeypatch.setenv('PATH', host.env['PATH'])
-	assert mc._shared_connection('web1', time.monotonic() + WAIT) == host.socket
+	assert mc._shared_connection('web1', time.monotonic() + WAIT)[0] == host.socket
 	monkeypatch.setattr(os, 'getuid', lambda mine=os.getuid(): mine + 1)
 	assert mc._shared_connection('web1', time.monotonic() + WAIT) is None
 
@@ -598,6 +606,10 @@ def test_no_ssh_at_all(remote):
 	host.env['PATH'] = str(host.log)
 	line = 'mssh web1 tail /var/log/s'
 	assert [without_more(answer) for answer in host.query(line)] == host.query(line, flags='')
+
+
+# (an answer, with nothing to offer)
+NOT_THERE = 'echo MSSH-LIST; echo MSSH-END 2\n'
 
 
 @pytest.mark.parametrize('which', ['G', 'L'])
@@ -615,7 +627,7 @@ def test_a_host_that_does_not_answer_in_time_is_let_go_and_none_is_asked_for_a_m
 	calls = len(host.calls())
 	assert calls == (1 if which == 'G' else 2)
 	# no host, for a minute: no question, so not even the wait for a second answer
-	(host.log / which).write_text('exit 1\n')
+	(host.log / which).write_text(NOT_THERE)
 	assert host.query('mssh web2 tail /var/log/s') == host.query('mssh web2 tail /var/log/s', flags='')
 	assert len(host.calls()) == calls
 	late = str(host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME)
@@ -628,12 +640,117 @@ def test_a_host_that_does_not_answer_in_time_is_let_go_and_none_is_asked_for_a_m
 	calls = len(host.calls())
 	host.query(line)
 	assert len(host.calls()) == calls
-	(host.log / which).write_text('exit 1\n')
+	(host.log / which).write_text(NOT_THERE)
 	# (a clock set back since: a time still to come holds nobody back)
 	os.utime(late, (time.time() + 500, time.time() + 500))
 	calls = len(host.calls())
 	host.query(line)
 	assert len(host.calls()) > calls
+
+
+def asks(host, script=None, line='mssh web1 tail /var/log/s', limit=30):
+	'''Whether a TAB runs the listing, which script stands for; no minute's pause is left behind.'''
+	if script is not None:
+		(host.log / 'L').write_text(script + '\n')
+	host.forget()
+	today = host.query(line, flags='')
+	answers = host.query(line, flags='ask={}'.format(limit))
+	assert without_more(answers[0]) == today[0]
+	late = host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME
+	calls = [call[0] for call in host.calls()]
+	if late.exists():
+		# (a connection that is not asked again holds no other host back)
+		assert len(calls) == 2
+		late.unlink()
+	assert calls in (['-G'], ['-G', '-F']) and (len(answers) == 1 or len(calls) == 2)
+	return len(calls) == 2
+
+
+@pytest.mark.parametrize('script', ['echo one; echo two', 'echo "This service allows sftp connections only."; exit 1', 'exit 0', 'echo "refused: echo MSSH-LIST"; exit 127', 'echo one; exit 255'])
+def test_a_command_of_the_account_s_own_runs_once_over_a_connection(remote, script):
+	host = remote()
+	assert asks(host, script)
+	host.lists('syslog')
+	# (the names would come now: it is the connection that is not asked again, whatever the line and the seconds)
+	assert not asks(host) and not asks(host, line='mssh web1 cat /etc/pa') and not asks(host, limit=60)
+	# another connection, whose listing did not run either, and this one again
+	os.rename(host.socket, host.socket + '.kept')
+	host.connects()
+	assert asks(host, script)
+	os.rename(host.socket + '.kept', host.socket)
+	assert not asks(host)
+	# another one at the same path, with another inode, and with the same one made later
+	host.connects()
+	assert asks(host, script)
+	os.utime(host.socket, (1, 1))
+	assert asks(host, script)
+	host.connects()
+	host.lists('syslog')
+	assert asks(host) and asks(host)
+
+
+@pytest.mark.parametrize('script', ['exec sleep 300', 'echo Pushed a login request to your phone; exec sleep 300'])
+def test_a_connection_over_which_the_listing_was_late_twice_and_never_ran_is_not_asked_again(remote, script):
+	host = remote()
+	# (2 s: ssh -G has its answer by then on a loaded machine too)
+	assert asks(host, script, limit=2) and asks(host, script, limit=2)
+	host.lists('syslog')
+	assert not asks(host, limit=2)
+	# (given more seconds, a host that is slow each time may answer)
+	assert asks(host, limit=30)
+
+
+def test_a_host_that_has_given_its_names_is_asked_however_late_it_is_later(remote):
+	host = remote()
+	assert asks(host, 'exec sleep 300', limit=2)
+	host.lists('syslog')
+	assert asks(host)
+	for script, limit in (('exec sleep 300', 2), ('exec sleep 300', 2), ('exit 255', 30), ('exit 1', 30)):
+		assert asks(host, script, limit=limit)
+	assert asks(host, limit=2)
+
+
+@pytest.mark.parametrize('script', ['exit 255', NOT_THERE, 'echo MSSH-LIST; echo syslog; exit 1', 'echo MSSH-LIST; echo syslog; exec sleep 300'],
+	ids=['no session left', 'no such directory', 'a listing cut short', 'a dead mount'])
+def test_what_tells_nothing_against_the_connection_stops_no_asking(remote, script):
+	host = remote()
+	for _ in range(3):
+		assert asks(host, script, limit=2 if 'sleep' in script else 30)
+
+
+LISTINGS = os.path.join('runtime', 'multiSSH3', mc.REMOTE_LISTINGS_NAME)
+
+
+def test_the_notes_of_connections(remote):
+	# as written: of each connection its own, in whatever order the shells write them
+	host = remote()
+	host.lists('syslog')
+	mine = '{0.st_ino}:{0.st_mtime_ns}'.format(os.stat(host.socket))
+	notes = host.home.parent / LISTINGS
+	for text, asked in (('{0} late=30\n1:2 ran\n{0} late=30\n', False), ('{0} late=30\n{0} late=30\n{0} ran\n', True), ('{0} other\n1:2 ran\n', False), ('{0} other\n{0} ran\n', True),
+			('1:2 other\n1{0} other\n{0}1 other\n', True), ('{0} late=30\n{0} late=2\n', True), ('{0} ran\n{0} late=30\n{0} late=30\n', True)):
+		notes.write_text(text.format(mine))
+		assert asks(host) == asked, text
+	# (a line cut short on a full disk costs no names)
+	for whole in (mine + ' late=30\n', mine + ' ran\n'):
+		for kept in range(len(mine) - 1, len(whole)):
+			notes.write_text(whole[:kept])
+			for _ in range(3):
+				assert words(host.query('mssh web1 tail /var/log/s')[1]) == ['/var/log/syslog'], whole[:kept]
+	# (one line for a connection, however often it is asked)
+	notes.unlink()
+	assert asks(host) and asks(host)
+	assert notes.read_text() == mine + ' ran\n'
+
+
+def test_notes_that_cannot_be_written_cost_no_names_and_no_pause(remote):
+	host = remote()
+	host.lists('syslog')
+	(host.home.parent / LISTINGS).mkdir()
+	assert words(host.query('mssh web1 tail /var/log/s')[1]) == ['/var/log/syslog']
+	(host.log / 'L').write_text('exec sleep 300\n')
+	host.query('mssh web1 tail /var/log/s', flags='ask=2')
+	assert (host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME).exists()
 
 
 def test_the_engine_ends_within_the_limit_and_a_tenth_of_a_second(remote, monkeypatch):
@@ -644,6 +761,7 @@ def test_the_engine_ends_within_the_limit_and_a_tenth_of_a_second(remote, monkey
 	asked = question(host, monkeypatch, 'mssh web1 tail /var/log/s', '', 'ask=0.6')
 	took = []
 	for _ in range(3):
+		host.connects()
 		began = time.monotonic()
 		assert asked.answer(mc.Response()) is None
 		took.append(time.monotonic() - began)

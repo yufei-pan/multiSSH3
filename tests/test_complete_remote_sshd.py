@@ -361,13 +361,43 @@ def test_no_session_left_on_the_connection(server):
 	host.falls_back(lambda: None)
 
 
-@pytest.mark.parametrize('settings', ['ForceCommand echo FORCED\n', 'ForceCommand internal-sftp\n'])
+@pytest.mark.parametrize('settings', ['ForceCommand echo FORCED; echo >> {}/ran\n', 'ForceCommand internal-sftp\n'])
 def test_an_account_with_a_command_of_its_own(server, settings):
 	host = server(settings)
 	# (`true` does not run there: the connection is what counts)
-	host.connect()
-	for _ in range(5):
+	for connection in (1, 2):
+		host.connect()
 		assert len(host.tab()) == 1 and host.calls() == ['-G', '-F']
+		for _ in range(3):
+			assert len(host.tab()) == 1 and host.calls() == ['-G']
+		if 'ran' in settings:
+			with open(host.path('ran')) as f:
+				assert f.read() == '\n' * connection
+		host.ssh('-O', 'exit', 'web1')
+		assert wait_until(lambda: not [name for name in os.listdir(host.folder) if name.startswith('s_')])
+
+
+def test_a_second_factor_for_each_command(server):
+	# as with login_duo: a command of the server's that waits for the operator and then runs the one that was asked for (2 s: ssh -G through
+	# the wrapper has its answer by then on a loaded machine too)
+	host = server('ForceCommand echo >> {}/ran; echo Pushed a login request; while [ ! -e {}/approved ]; do sleep 0.1; [ -e {}/key ] || exit 1; done; sh -c "$SSH_ORIGINAL_COMMAND"\n')
+	host.connect()
+	def tab():
+		answers = host.tab(limit=2)
+		late = os.path.join(host.env['XDG_RUNTIME_DIR'], 'multiSSH3', mc.REMOTE_LATE_NAME)
+		if os.path.exists(late):
+			# (the minute's pause)
+			os.unlink(late)
+		return len(answers), host.calls()
+	assert [tab(), tab(), tab()] == [(1, ['-G', '-F']), (1, ['-G', '-F']), (1, ['-G'])]
+	with open(host.path('ran')) as f:
+		assert f.read() == '\n' * 2
+	with open(host.path('approved'), 'w'):
+		pass
+	host.ssh('-O', 'exit', 'web1')
+	assert wait_until(lambda: not [name for name in os.listdir(host.folder) if name.startswith('s_')])
+	host.connect()
+	assert len(host.tab()) == 2 and len(host.tab()) == 2
 
 
 def test_a_config_that_always_makes_a_connection_of_its_own(server):

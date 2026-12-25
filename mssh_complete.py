@@ -5187,6 +5187,12 @@ class Engine(object):
 REMOTE_LIMIT = 1.0
 REMOTE_PAUSE = 60.0       # seconds in which no host is asked after one did not answer in time: its command may hang there, in one of the ten sessions a connection has
 REMOTE_LATE_NAME = 'remote-paths.late'   # touched when a host did not answer in time
+# what became of the listings over each connection, lines of the connection (its socket) and one of: "ran", the first time (it is asked from then
+# on, however late it may be: what the server runs for a command does not change while a connection lasts), "other" (the host ran something else
+# in the listing's place, a forced command) or "late=SECONDS" (it had not started within the seconds given). Behind an "other" TAB does not ask
+# again: it would run that command each time. Nor behind two late ones with the seconds it would give now: that may be a second factor, which it
+# would ask for each time; one may be a host that is slow for once
+REMOTE_LISTINGS_NAME = 'remote-paths.listings'
 # bytes of a listing: some 100,000 names of 40 characters. A host that sends more is let go as a late one: the start that its names share is
 # not known, and it would fill the temporary directory for as long as it is waited for
 REMOTE_OUTPUT_LIMIT = 4 * 1024 * 1024
@@ -5249,7 +5255,7 @@ class RemoteQuestion(object):
 		typed = self.path[len(directory):]
 		directives = {'nodefault', 'listed'}
 		try:
-			names = remote_names(self.destination, directory, typed, self.limit, directives)
+			names = remote_names(self.destination, directory, typed, self.limit, directives, os.path.join(self.engine.directory, REMOTE_LISTINGS_NAME))
 		except RemoteLate:
 			_debug('remote paths: no answer in time')
 			with open(os.path.join(self.engine.directory, REMOTE_LATE_NAME), 'a') as f:
@@ -5371,15 +5377,13 @@ def _remote_was_late(directory):
 
 def _run_ssh(args, until, **variables):
 	'''
-	Run ssh: (its exit status, its output, as it is once ssh has ended).
+	Run ssh: (its exit status, its output, as it is once ssh has ended). The status is None where ssh was not done by the time until
+	(time.monotonic()), or wrote more than REMOTE_OUTPUT_LIMIT: it is ended then.
 
 	In a session of its own: no terminal to ask anything on, and one group to end, the config's Match exec commands with it. Its output goes
 	to a file without a name: the process that holds the connection has a pipe open longer than our ssh lives. ssh gets no MSSH_PASSWORD, nor
 	the line typed, which `set -a` in the shell puts into the environment: in COMP_*, and in variables of the glue's and of bash-completion's,
 	whose names have small letters (only a name without any goes on).
-
-	Raises:
-		RemoteLate: not done by the time until (time.monotonic()), or more output than REMOTE_OUTPUT_LIMIT (ssh is ended then)
 	'''
 	import signal
 	import subprocess
@@ -5391,10 +5395,7 @@ def _run_ssh(args, until, **variables):
 		while True:
 			status = process.poll()
 			late = os.fstat(output.fileno()).st_size > REMOTE_OUTPUT_LIMIT
-			if status is not None and not late:
-				# (pread: the process that writes the output shares the file's position with us, a seek here would move where it writes)
-				return status, os.pread(output.fileno(), REMOTE_OUTPUT_LIMIT, 0)
-			if late or time.monotonic() >= until:
+			if status is not None or late or time.monotonic() >= until:
 				break
 			time.sleep(0.002)   # (a tenth of what the fastest command over a connection takes)
 		if status is None:
@@ -5404,15 +5405,22 @@ def _run_ssh(args, until, **variables):
 				process.wait(0.05)
 			except subprocess.TimeoutExpired:
 				pass
-		raise RemoteLate()
+		# (pread: the process that writes the output shares the file's position with us, a seek here would move where it writes)
+		return None if late else status, os.pread(output.fileno(), REMOTE_OUTPUT_LIMIT, 0)
 
 def _shared_connection(destination, until):
 	'''
-	The socket at which ssh shares its connection to destination, as the ssh config has it, or None: no sharing, one that asks the operator
-	about each use (ControlMaster ask, autoask), no socket there, or one of somebody else's. ssh -G connects nowhere.
+	The socket at which ssh shares its connection to destination, as the ssh config has it, and which one it is (a later connection has
+	another at the same path), or None: no sharing, one that asks the operator about each use (ControlMaster ask, autoask), no socket there,
+	or one of somebody else's. ssh -G connects nowhere.
+
+	Raises:
+		RemoteLate: ssh -G was not done by the time until
 	'''
 	import stat
 	status, output = _run_ssh(('-G', '--', destination), until)
+	if status is None:
+		raise RemoteLate()
 	settings = dict(line.partition(' ')[::2] for line in output.decode('utf-8', 'surrogateescape').split('\n'))
 	path = settings.get('controlpath', '')
 	if status or not path.startswith('/') or settings.get('controlmaster', '') in ('ask', 'autoask'):
@@ -5421,28 +5429,53 @@ def _shared_connection(destination, until):
 		found = os.lstat(path.encode('utf-8', 'surrogateescape'))
 	except OSError:
 		return None
-	return path if stat.S_ISSOCK(found.st_mode) and found.st_uid == os.getuid() else None
+	return (path, '{}:{}'.format(found.st_ino, found.st_mtime_ns)) if stat.S_ISSOCK(found.st_mode) and found.st_uid == os.getuid() else None
 
-def remote_names(destination, directory, typed, limit, directives):
+def _past_listings(notes, connection):
+	'''What the file notes (REMOTE_LISTINGS_NAME) says of the listings over connection.'''
+	try:
+		with open(notes) as f:
+			return [line[len(connection) + 1:-1] for line in f if line.startswith(connection + ' ')]
+	except OSError:
+		return []
+
+def remote_names(destination, directory, typed, limit, directives, notes):
 	'''
 	The names in directory (its text ends in "/") on destination, a directory's with a "/", asked over the connection to it that is open, or
-	None: no open connection, no listing. Whatever characters they hold: what of them goes on the line, the caller says. typed is the text behind
-	the directory: where one name alone goes on from it and is a link to a directory, it gets its "/" only if it was typed whole, as bash
-	does it (rm -rf link/ empties what the link leads to); else "unfinished" goes into directives: no space behind the name.
+	None: no open connection, no listing, or a connection over which it does not run (notes: the file that remembers those). Whatever
+	characters the names hold: what of them goes on the line, the caller says. typed is the text behind the directory: where one name alone
+	goes on from it and is a link to a directory, it gets its "/" only if it was typed whole, as bash does it (rm -rf link/ empties what the
+	link leads to); else "unfinished" goes into directives: no space behind the name.
 
 	Raises:
 		RemoteLate: no answer within limit seconds, or one too long to read
 	'''
 	until = time.monotonic() + limit
-	socket = _shared_connection(destination, until)
-	if socket is None:
+	shared = _shared_connection(destination, until)
+	if shared is None:
+		return None
+	socket, connection = shared
+	past = _past_listings(notes, connection)
+	late = 'late={:g}'.format(limit)
+	if 'ran' not in past and ('other' in past or past.count(late) > 1):
 		return None
 	# (ssh reads a % in the path of -S. SHELL starts `false`: one that reads no startup file)
 	status, output = _run_ssh(REMOTE_SSH + ('-S', socket.replace('%', '%%'), '--', 'x.invalid', REMOTE_COMMAND.format(directory, typed)),
 		until, SHELL='/bin/sh')
 	lines = output.decode('utf-8', 'surrogateescape').split('\n')
+	ran = REMOTE_MARK in lines
+	# (255 with nothing printed is ssh's own and tells nothing of the host: no session left on the connection, or it ended)
+	if 'ran' not in past and (output or status != 255):
+		try:
+			with open(notes, 'a') as f:
+				f.write('{} {}\n'.format(connection, 'ran' if ran else late if status is None else 'other'))
+		except OSError as e:
+			# (a full runtime directory costs no names, nor the pause behind a late host)
+			_debug('remote paths: {!r}'.format(e))
+	if status is None:
+		raise RemoteLate()
 	ended = _listing_end(output)
-	if status or ended is None or REMOTE_MARK not in lines:
+	if status or ended is None or not ran:
 		return None
 	names = lines[lines.index(REMOTE_MARK) + 1:-2]
 	listed, _, link = ended.partition(' ')
