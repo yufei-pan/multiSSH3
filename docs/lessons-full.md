@@ -591,3 +591,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: on a full quota the move was made and the new file was not. The next runs went without any setting, the hosts to skip among them, with nothing said, and the next store put a config of defaults over the `.bak`.
 - Original design was wrong because: the backup was a step of its own, in front of a writer that had been made safe for the file alone. The two together were not.
 - Lesson: "keep the old one until the new one is complete" is about everything that the operation does, not about its last step. Put all of it in the one function that writes, with the moves last and side by side. A script that asks for a write reads the exit code: a write that failed is no 0.
+
+## 2026-12-25 multiSSH3: a path on the host is taken as written, whatever rsync is here
+- Changed: one rule for every copy by rsync: a path on the host with a character that a shell reads goes with `-s`, a `~/` in front of it as `./`, where a login starts. Up to now that held for a sync alone, and a typed path was the host's shell's with rsync before 3.2.4. A path written as one word for a shell (`my\ app`) is that word, for rsync and for scp. `~user`, and a `$NAME` with nothing else for a shell beside it, go on as typed.
+- Why we had to change: README promised "taken as written", which rsync keeps from 3.2.4 on. On CentOS 7 and EL8 `'/etc/my app/'` was `/etc/my`, with exit code 0.
+- Original design was wrong because: the promise was tested with the rsync at hand, a new one, and a comment said that rsync sees to it.
+- Lesson: a promise in README names a program's behaviour: test it with the oldest version that people have, or make it true for all of them by an option that they share (here `-s`, since 3.0), not by asking for the version. Before a stricter reading goes in, take in what people wrote to get round the old one.

@@ -3855,6 +3855,29 @@ def _scp_shell_quoted(path, keep_globs):
 	# holds one is not found)
 	return quoted if keep_globs else quoted.replace('\\\n', "'\n'")
 
+def _path_typed_for_a_shell(path):
+	'''A path on the host as typed, or where it was written as one word for the host's shell (my\\ app, 'my app'), the path that this word is.'''
+	try:
+		words = shlex.split(path) if any(char in path for char in '\\\'"') else []
+	except ValueError:
+		# (it's)
+		return path
+	return words[0] if len(words) == 1 and words[0] else path
+
+def _rsync_remote_paths(paths, typed):
+	'''
+	(paths, options) that make rsync take paths on the host as the names they are, whatever its version. rsync before 3.2.4 (EL7's, EL8's) leaves them to the
+	host's shell, a later one their globs. With -s (rsync 3.0 and later) no shell reads them: the host's rsync reads the globs, and ~/ is where a
+	login starts. Not needed for a path that no shell would read otherwise. What was typed may be meant for that shell, and goes on to it: ~user,
+	and a $NAME where nothing else is for a shell. A sync's directory (not typed) is a name found here; only a glob in it may still find
+	another directory on the host ([ab] finds a).
+	'''
+	special = _SHELL_SPECIAL_CHARACTERS if typed else _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS
+	read = [re.sub(r'\$(\w+|\{\w+\})', '', path) if typed else path for path in paths]
+	if not any(char in special for path in read for char in path) or typed and any(re.match(r'~(?!/)', path) for path in paths):
+		return paths, []
+	return ['./' + path[2:] if typed and path.startswith('~/') else path for path in paths], ['-s']
+
 _scp_protocol_cache = {}
 _scp_protocol_lock = threading.Lock()
 
@@ -4394,9 +4417,12 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				# rsync's run shows it is not on the host, only when -ea holds no word for rsync: _run_tries): a rewrite of rsync's words
 				# for scp dropped or misread some
 				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_extra_args(extraargs) + timeoutOptions if useScp else []
+				literal = []
 				if host.gatherMode:
 					sources = gather_links or host.files
-					if useScp:
+					if not useScp:
+						sources, literal = _rsync_remote_paths(sources, typed=True)
+					else:
 						# a quoted source serves both of scp's protocols (see _scp_shell_quoted)
 						sources = [_scp_shell_quoted(path, keep_globs=True) for path in sources]
 					fileArgs = [f'{remoteName}:{file}' for file in sources] + [host.command]
@@ -4405,6 +4431,8 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 						sources, destination = _scp_sources_like_rsync(host.files, host.command)
 					else:
 						sources, destination = host.files, host.command
+					if not useScp:
+						(destination,), literal = _rsync_remote_paths([destination], typed=not host.file_sync)
 					# a quoted destination only serves scp's legacy protocol, SFTP takes it as written
 					if useScp and _scp_shell_quoted(destination, keep_globs=False) != destination and _scp_uses_remote_shell(scpOptions):
 						destination = _scp_shell_quoted(destination, keep_globs=False)
@@ -4430,11 +4458,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 					if gather_links:
 						# a link to a directory is skipped, rather than its links followed (see run_command)
 						formatedCMD.append('--no-recursive')
-					if host.file_sync and not host.gatherMode and _scp_shell_quoted(destination, keep_globs=False) != destination:
-						# a sync's destination is the name of a directory here, no text for the host's shell. rsync before 3.2.4 (EL7's) leaves the
-						# path to that shell, a later one its globs. With -s (rsync 3.0 and later) no shell reads it. Not where the
-						# destination was typed: its ~ and $USER are the host's
-						formatedCMD.append('-s')
+					formatedCMD += literal
 					# -ea's ssh options go to ssh, after mssh's own as for a command
 					ssh_words, rsync_words = _ssh_options_in(extraargs)
 					rsh = ' '.join([rsyncLocalExtraArgs[1]] + [shlex.quote(word) for word in ssh_words] + timeoutOptions)
@@ -8142,6 +8166,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if missing and not (quiet or no_output):
 			# (a script reads it too, as it does a host that does not resolve)
 			eprint(f'Warning: no source files at {named}: only the others are copied')
+		# (what is typed for the hosts: the paths of a fetch, the destination of a push)
+		if gather_mode:
+			paths = [_path_typed_for_a_shell(path) for path in paths]
+		elif not file_sync:
+			commands = [_path_typed_for_a_shell(command) for command in commands]
 		if file_sync:
 			# use abosolute path for file sync (a fetched path is on the hosts: this machine's links say nothing of it)
 			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in paths]

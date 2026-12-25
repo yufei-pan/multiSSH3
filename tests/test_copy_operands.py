@@ -85,15 +85,20 @@ def test_a_sync_goes_to_the_directory_of_that_name(real_host, monkeypatch, name,
 	assert _tree(real_host.srv) == _tree(real_host.here) == [name, os.path.join(name, "f")]
 
 
-@pytest.mark.parametrize("destination, asked", [("/srv/a b/", True), ("/srv/a*/", True), ("/srv/a\nb/", True), ("/srv/a-b_1.2/", False)])
-def test_rsync_keeps_a_sync_s_directory_from_the_host_s_shell(fake_host, monkeypatch, destination, asked):
-	def words(**kwargs):
+@pytest.mark.parametrize("destination, synced, typed", [
+	("/srv/a b/", ["-s"], ["-s"]),
+	("/srv/a\nb/", ["-s"], ["-s"]),
+	("/srv/a*/", ["-s"], []),  # (typed, a glob is the host's to read)
+	("/srv/a-b_1.2/", [], []),
+], ids=repr)
+def test_rsync_keeps_a_sync_s_directory_from_the_host_s_shell(fake_host, monkeypatch, destination, synced, typed):
+	def options(**kwargs):
 		_, (argv,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/x"], command=destination, **kwargs)
-		return argv
+		return [word for word in argv if word == "-s"]
 
-	# a destination that was typed is the host's shell's to read, and a sync's fetch writes here
-	assert "-s" not in words() + words(file_sync=True, gatherMode=True)
-	assert [word for word in words(file_sync=True) if word not in words()] == (["-s"] if asked else [])
+	assert (options(file_sync=True), options()) == (synced, typed)
+	# (a sync's fetch writes here)
+	assert options(file_sync=True, gatherMode=True) == []
 
 
 @pytest.mark.parametrize("destination, file_sync, synced", [(None, True, True), (None, False, True), ("/dest/", False, False)], ids=["fs", "no_destination", "typed"])
@@ -102,3 +107,88 @@ def test_which_copies_are_a_sync(tmp_path, destination, file_sync, synced):
 	hosts = multiSSH3.run_command_on_hosts("127.0.0.1", destination, file=str(tmp_path / "a"), file_sync=file_sync, no_start=True, no_history=True)
 
 	assert [host.file_sync for host in hosts] == [synced]
+
+
+@pytest.mark.parametrize("typed, path", [
+	("/etc/my\\ app/f", "/etc/my app/f"),
+	("'/etc/my app/f'", "/etc/my app/f"),
+	("/etc/'app'/f", "/etc/app/f"),
+	# (more than one word of a shell's, or none that it can read)
+	("/etc/my app/f", "/etc/my app/f"),
+	("/etc/it's my app/f", "/etc/it's my app/f"),
+	("/etc/app/#HOST#/$USER/f", "/etc/app/#HOST#/$USER/f"),
+])
+@pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])
+def test_a_path_written_as_a_word_for_the_host_s_shell_is_that_path(tmp_path, typed, path, scp):
+	(tmp_path / "a\\ b").write_text("a")
+
+	def host(*args, **kwargs):
+		(made,) = multiSSH3.run_command_on_hosts("127.0.0.1", *args, no_start=True, no_history=True, scp=scp, **kwargs)
+		return made.command, made.files
+
+	here = str(tmp_path / "a\\ b")
+	assert host(typed, file=here) == (path, [here])
+	assert host(here, file=typed, gather_mode=True) == (here, [path])
+	assert host(None, file=typed, gather_mode=True, file_sync=True) == (os.path.dirname(path) + "/", [path])
+	# a file here is what its name says
+	assert host(None, file=here, file_sync=True) == (str(tmp_path) + "/", [here])
+
+
+@pytest.mark.parametrize("typed, words", [
+	("/etc/my app/", ["-s", "/etc/my app/"]),
+	("/etc/it's;$(x)`y`&|<>()#!/", ["-s", "/etc/it's;$(x)`y`&|<>()#!/"]),
+	("~/my app/*.log", ["-s", "./my app/*.log"]),
+	# nothing in it that a shell would read otherwise, or meant for it: as typed
+	("/etc/app-1_2.d/", ["/etc/app-1_2.d/"]),
+	("~/app/*.log", ["~/app/*.log"]),
+	("/var/log/{a,b}/[0-9]?.log", ["/var/log/{a,b}/[0-9]?.log"]),
+	("/home/$USER/${APP}/", ["/home/$USER/${APP}/"]),
+	("~carol/my app/", ["~carol/my app/"]),
+	("~", ["~"]),
+	# (with more in it, it is a name)
+	("/scratch/$x y/", ["-s", "/scratch/$x y/"]),
+])
+def test_a_typed_path_on_the_host_reaches_rsync_as_the_path_it_is(fake_host, monkeypatch, typed, words):
+	_, (push,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], command=typed)
+	_, (fetch,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], [typed, "/etc/hosts"], command="/new/", gatherMode=True)
+
+	assert [word for word in push if word == "-s"] + [push[-1]] == words[:-1] + ["mock-a:" + words[-1]]
+	assert [word for word in fetch if word == "-s"] + fetch[-3:] == words[:-1] + ["mock-a:" + words[-1], "mock-a:/etc/hosts", "/new/"]
+
+
+def test_a_path_that_is_the_host_s_shell_s_to_read_keeps_the_others_as_typed_too(fake_host, monkeypatch):
+	_, (fetch,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["~carol/x", "/my app"], command="/new/", gatherMode=True)
+
+	assert "-s" not in fetch and fetch[-3:] == ["mock-a:~carol/x", "mock-a:/my app", "/new/"]
+
+
+@pytest.mark.parametrize("name", [name for name in NAMES if name not in ("a*", "[ab]", ".*", "a\\b")] + ["a$x b"], ids=repr)
+@pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])
+def test_a_typed_path_is_taken_as_written(real_host, monkeypatch, name, scp):  # noqa: F811
+	monkeypatch.chdir(str(real_host.here))
+	(real_host.srv / name).mkdir()
+	(real_host.here / "f").write_text("f")
+
+	pushed = real_host.copy(["f"], os.path.join(str(real_host.srv), name, ""), scp=scp)
+	assert pushed.returncode == 0 and _tree(real_host.srv) == [name, os.path.join(name, "f")]
+	if "\n" in name and scp:
+		# (a source is a glob in scp's protocols, which know no way to write a line break in the older one)
+		return
+	fetched = real_host.fetch([real_host.srv / name / "f"], "g", scp=scp)
+
+	assert fetched.returncode == 0 and _tree(real_host.here) == ["f", "g"]
+
+
+def test_globs_and_the_home_directory_are_the_host_s_beside_a_blank(real_host, monkeypatch):  # noqa: F811
+	home = real_host.srv / "home"
+	(home / "my app").mkdir(parents=True)
+	for name in ("a.log", "b.log", "c.txt"):
+		(home / "my app" / name).write_text(name)
+	monkeypatch.setenv("HOME", str(home))
+	# (a login starts in the home directory)
+	real_host.ssh.write_text(real_host.ssh.read_text().replace('\nPATH=', '\ncd "$HOME" || exit\nPATH=', 1))
+
+	assert real_host.fetch(["~/my app/*.log"], str(real_host.here) + "/").returncode == 0
+	assert _tree(real_host.here) == ["a.log", "b.log"]
+	assert real_host.copy([real_host.here / "a.log"], "~/my app/new/").returncode == 0
+	assert (home / "my app" / "new" / "a.log").exists()

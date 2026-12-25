@@ -1359,11 +1359,11 @@ def test_scp_gather_quotes_its_sources_for_either_protocol(fake_host, monkeypatc
 
 
 def test_rsync_takes_remote_paths_as_written(fake_host, monkeypatch, tmp_path):
-	# rsync 3.2.4+ protects its arguments itself
+	# (blanks and all: test_copy_operands.py has the other characters)
 	_no_protocol_probe(monkeypatch)
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], command="/tmp/dst y/")
 
-	assert calls[0][-1] == "mock-a:/tmp/dst y/"
+	assert calls[0][-1] == "mock-a:/tmp/dst y/" and "-s" in calls[0]
 
 
 class _Ran:
