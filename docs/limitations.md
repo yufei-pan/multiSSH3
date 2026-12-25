@@ -1021,6 +1021,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1212, 2026-12-24 (not the user's words; to undo: "stop wherever -G stands without -f").
 
+### A copy with no hosts on the line goes to every host of `DEFAULT_HOSTS`
+- Kind: known limitation
+- What the operator sees: `mssh -fs FILE` copies FILE to every host of `DEFAULT_HOSTS` (`all` unless a config file sets it), as `mssh -h` says of a line
+  with no hosts. A script's `mssh -fs FILE $HOSTS` with `HOSTS` empty is the same line to mssh, and so is `mssh -f FILE -X $SKIP web1` with `SKIP` empty,
+  where `-X` takes web1. With `-G` each of those hosts' files comes here.
+- The way out: put the variable in quotes. `mssh -fs FILE "$HOSTS"` with nothing in it stops with `Exiting: no hosts to run on`. A command is safe without
+  them: its first word stands where the hosts are missing.
+- Why: the default is documented, and a line that means it looks the same. An empty variable without quotes is gone before mssh starts.
+- Revisit when: an operator reports a copy that went to hosts nobody named.
+- Approved: chief's decision, 2026-12-25 (not the user's words; to undo: "mssh -fs with no hosts stops with exit code 66")
+- Noted: 2026-12-25, found by a reading of the whole program for 6.89.
+
 ### A fetch of a synced path with a `..` behind a link can bring the file beside the link
 - Kind: known limitation
 - What the operator sees: `mssh -G -fs /data/current/../x web1`, where `current` is a link to `releases/7` on web1, fetches `/data/x`, not the

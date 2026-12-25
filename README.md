@@ -192,7 +192,7 @@ will store
 into `~/.multiSSH3.config.json` (or the config file mssh loaded)
 
 
-> If you want to store password, it will be a plain text password in this config file. This will be better to supply it everytime as a CLI argument but you should really consider setting up public-key authentication. `-p -` asks for it without showing it, and `MSSH_PASSWORD` gives it from the environment.
+> If you want to store password, it will be a plain text password in this config file: keep the file readable by you only. `-p -` asks for it each time without showing it, and `MSSH_PASSWORD` gives it from the environment. Do not type it behind `-p` on a machine that others use: `ps` shows it to them for as long as mssh runs. Better, set up public-key authentication.
 
 >On some systems, scp / rsync will require you use public-key authentication to work.<br/>
 
@@ -238,6 +238,8 @@ The block applies to every ssh you run, not only mssh's. ssh fails outright (exi
 1. `/run/user/<uid>`, the per-user directory systemd keeps while you have a login session.
 2. Else `/dev/shm/multiSSH3-<uid>` (under `su`, `sudo`, cron and in containers): mssh's runtime directory there, created with mode 0700 when missing, and used only if it is yours and nobody else can write to it. ssh trusts whatever listens where it looks for its master and hands it your terminal.
 3. Else ssh connects without sharing, as without the block (also on systems that have neither).
+
+ssh finds the connection to share by the host's name ( the `HostName` in your ssh config, where there is one ), the port and the user, not by the way there. Where two networks behind different bastions have hosts of the same name or address, a command for the second one runs on the machine of the first, for up to an hour after that was last used: with `-J` or `ProxyJump` on CentOS 7 and EL8 ( not on EL9's OpenSSH 9.9 or later ones ), with a `ProxyCommand` on any version. So does a command for a name or address that has moved to another machine ( a failover ) while the old one is up. For such hosts put a `Host` block with `ControlPath none` in front of mssh's block, or give `-ea '-o ControlPath=none'`.
 
 The sockets never go in your home directory: on clusters it is often NFS, GPFS or Lustre, where unix sockets may not work. The checks run in `/bin/sh` whatever your login shell (csh and fish too) and work with OpenSSH 7.4 and later. ssh runs each `Match exec` with your `$SHELL -c`, twice per ssh: that adds about 2 ms with bash, more with shells that read startup files for `-c` (tcsh reads `.cshrc` and `/etc/profile.d/*.csh`, fish its `config.fish`), and with a `$SHELL` that is not an executable every ssh fails. The checks also run when the autocomplete's background checker calls `ssh -G`; they only look at local directories (and may create `/dev/shm/multiSSH3-<uid>`).
 
@@ -379,9 +381,11 @@ mssh is also able to recognize ip blocks / number blocks / hex blocks / characte
 
 For example:
 ```bash
-mssh testrig[1-10] lsblk
-mssh ww[a-c],10.100.0.* 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /etc/fstab'
+mssh 'testrig[1-10]' lsblk
+mssh 'ww[a-c],10.100.0.*' 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /etc/fstab'
 ```
+
+Quote hosts with a `[`, `*` or `?` in them. Without the quotes your shell takes them for the names of files: where one in the current folder fits, mssh gets that name in their place, and runs there. Mind it above all in a folder that others can write in, such as `/tmp`.
 
 `node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. A network is its hosts: `10.0.0.0/24` is `10.0.0.1` to `10.0.0.254`, and `fd00::/120` is `fd00::1` to `fd00::ff`. A host's address with the length of its network, `10.0.0.5/24`, is the host: mssh warns, and says how to write the network. Zeros in front of an IPv4 address's numbers do not count: `10.0.0.[001-012]` is `10.0.0.1` to `10.0.0.12`. An IPv6 address with a port ( `[fd00::1]:22` ) is no host: give the port with `-ea '-p 22'`.
 
@@ -390,6 +394,8 @@ A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh reje
 A host you give that names no host at all, such as a range counting down ( `node[10-1]`, `10.0.0.20-10` ) or an empty alias, is an error like a name that does not resolve: mssh says why, counts it as a failed host and lists it in `failed_hosts`. When none of the hosts you gave names a host, mssh stops with `Exiting: no hosts to run on` without running anything. Empty groups inside an alias ( like `eu=''` in the example above ) are fine. If `-X, --skip_hosts` excludes every host, mssh warns.
 
 A name that starts with a `-`, or that holds a blank, a quote or a character that a shell acts on ( ``$ ` \ ; & < > | ( ) { }`` ), is no host's name, also where your system or ssh config knows it: mssh reports it and leaves it out, as OpenSSH does from 9.6 on. So it is for a user in front of a host that starts with a `-` or has one of `` ` ; & < > | ( ) `` in it; what `-u` gives is taken as typed.
+
+On CentOS 7 the system itself answers for every name that ends in `.localdomain`, with this machine's own address: a node of such a name that DNS no longer knows is then the machine mssh runs on, as it is for plain ssh.
 
 ## Misc Features
 
@@ -519,7 +525,7 @@ zsh-autosuggestions and ble.sh draw mssh's text if mssh answers in time: 0.3 s, 
 
 A password given any other way can still be drawn. First ipmitool's own `-P`, typed at mssh or after a bare `-ia` (`mssh -M -U admin -P SECRET bmc1 power status`, `mssh -ia -P SECRET web1 power status`), which mssh stops at on Python 3.7 and later: write `-iu admin -ip SECRET`, which is kept back, or keep the line out of your shell's history (below). Then a misspelled password option with no `pass` in it (`-l SECRET`, `--secret SECRET`, or in capitals behind one dash, `-PWD SECRET`), options quoted together (`'-quroot SECRET'`), a password behind an option that lacks its value (`-u -q SECRET`), another program's password, `MSSH_PASSWORD=SECRET mssh web1`, and the option in a variable or written oddly (a non-breaking space behind the dash, as text copied from a web page can have it, `{,}-p`). fish draws every line, and so do a ble.sh older than 0.4.0-devel3, one after `ble-reload` until you open a new shell, and a zsh-autosuggestions loaded late, with no prompt in between, until your next prompt ([limitations](docs/limitations.md#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history)).
 
-mssh's own history never keeps a password given with `-p` or `-ip` ([where one can still show](docs/limitations.md#where-a-password-can-still-be-shown-recorded-or-offered-back)), but your shell keeps the line you typed. To keep it out, have mssh ask (`-p -`), set `MSSH_PASSWORD` without typing it on a line (`read -rs MSSH_PASSWORD; export MSSH_PASSWORD`, in fish `read -sx MSSH_PASSWORD`), or put a space in front of the line with `HISTCONTROL=ignorespace` (bash; CentOS 7 and EL8 to EL10 set only `ignoredups`, which saves such a line all the same) or `setopt hist_ignore_space` (zsh, which still recalls and draws the line until your next command; fish needs no setting). For `-ip`: `DEFAULT_IPMI_PASSWORD` in a config file.
+mssh's own history never keeps a password given with `-p` or `-ip` ([where one can still show](docs/limitations.md#where-a-password-can-still-be-shown-recorded-or-offered-back)), but your shell keeps the line you typed. To keep it out, have mssh ask (`-p -`), set `MSSH_PASSWORD` without typing it on a line (`read -rs MSSH_PASSWORD; export MSSH_PASSWORD`, in fish `read -sx MSSH_PASSWORD`), or put a space in front of the line with `HISTCONTROL=ignorespace` (bash; CentOS 7 and EL8 to EL10 set only `ignoredups`, which saves such a line all the same) or `setopt hist_ignore_space` (zsh, which still recalls and draws the line until your next command; fish needs no setting). For `-ip`: `-ip -`, or `DEFAULT_IPMI_PASSWORD` in a config file. `unset MSSH_PASSWORD` when you are done: every program you start from that shell gets it, and so does a Slurm job on its nodes ( `sbatch` hands the environment on ).
 
 - **zsh:** built in; with [zsh-autosuggestions](https://github.com/zsh-users/zsh-autosuggestions) loaded, mssh becomes its first strategy on mssh lines, at your first prompt or (zsh 5.3 and later) when the plugin loads after it. With `setopt sh_glob` (or `emulate sh`) in `~/.zshrc`, grey text comes only through zsh-autosuggestions, and zsh shows no warnings (below): zsh's `add-zle-hook-widget`, which both need, finds no hooks under that option.
 - **bash with [ble.sh](https://github.com/akinomyoga/ble.sh):** built in; it is put first among ble.sh's suggestion sources as ble.sh loads its completion. A source put ahead of it later, as atuin's is, draws first.
@@ -607,7 +613,10 @@ Options can go before, between or after the hosts and the command words. `--` en
 ```bash
 mssh web1 -- ls -la              # runs "ls -la" on web1 (without "--", -la is an unknown option)
 mssh -q -- web1 grep -r TODO /srv
+mssh -q -- "$HOST" uptime        # hosts from a variable or a file, in a script
 ```
+In a script, put `--` in front of hosts that come from a variable or a file, and the variable in quotes. Without the `--`, a text that starts with a `-` is an option of mssh's, whoever wrote it. Without the quotes, an empty variable is no word at all: a copy ( `-f`, `-fs` ) then goes to every host of `DEFAULT_HOSTS`. In quotes, mssh stops: `Exiting: no hosts to run on`.
+
 > This is how Python 3.12.8+ reads `--`, and mssh reads it the same way on every Python. Up to mssh 6.31, older Pythons (before 3.12.8, and 3.13.0) read the options after a `--` again when it came before the hosts: `mssh -- web1 -u root` set the username there.
 
 ### `-u, --username USERNAME` | _`DEFAULT_USERNAME`_
@@ -621,7 +630,7 @@ mssh -q -- web1 grep -r TODO /srv
 - `sshpass` answers the first question for a password, whoever asks. A `ProxyJump` host asks before the host behind it does, and gets the password meant for that one, with `SSH_STRICT_HOST_KEY_CHECKING` true too: log in to a jump host with a key.
 - mssh never shows or stores a password given with its own password options (`-p`, `-ip`), except in the config `--generate_config_file` prints and `--store_config_file` writes (the next bullet): the `> mssh ...` line lists `-p` as `--password=-` and the history file (`-hf`, default `~/.mssh_history`) as `-p=-`, so running it again asks for it; `-ip` is left out of both, and with a `-ip` that differs from the configured one on the line the IPMI options (`-iu`, `-ia`, ...) are left out too, so a replay uses the configured ones. Where a password can still be shown, recorded or offered back (one written into another option's value, a remote command's word or the value of `-ea` or `-ia`; one glued to a long option's name with no `=` or space, such as `--pass$PW`; a line run through another program; and more) is listed in [limitations](docs/limitations.md#where-a-password-can-still-be-shown-recorded-or-offered-back).
 - mssh does not show the passwords from your config file: `-h` and the autocomplete only say whether one is set, the `> mssh ...` line and the history leave them out, and the commands the TUI, `--debug` and `--copy_id` show leave them out too (`***` where one is a word of the command). Only `--generate_config_file`, `--store_config_file` on a line with no command and no `-f`, and a `--store_config_file` whose write fails (on stdout, whatever the line holds, and any command then runs), print the config itself, passwords included, a password given with `-p` or `-ip` too. They reach `sshpass` and `ipmitool`, as a password typed on the command line does, through their environment (`sshpass -e`, `ipmitool -E` with `IPMI_PASSWORD` and `IPMITOOL_PASSWORD`), which other local users cannot read, not as arguments `ps` shows them. `redfishtool` gets its login on its standard input ( `-c`, which needs redfishtool 1.0.9 of 2019 or later ); on Windows, where there is no `sh`, as arguments.
-- Typed on mssh's own command line, a password can be seen by other local users (in `ps`) and lands in your shell history. To keep it off the command line, `-p -` asks for it on the terminal (nothing is echoed; without a terminal, or without an answer, mssh stops before running anything), or set `MSSH_PASSWORD` in the environment, or `DEFAULT_PASSWORD` in a config file (plain text, so keep that file private). `-p` on the command line wins over `MSSH_PASSWORD`, which wins over `DEFAULT_PASSWORD`; neither of those two is listed in the `> mssh ...` line or the history, as a replay gets them again, and `--store_config_file` does not write `MSSH_PASSWORD` into the config.
+- Typed on mssh's own command line, a password can be seen by other local users (in `ps`, for as long as mssh runs) and lands in your shell history, and behind `sudo` in the system's log too. To keep it off the command line, `-p -` asks for it on the terminal (nothing is echoed; without a terminal, or without an answer, mssh stops before running anything), or set `MSSH_PASSWORD` in the environment, or `DEFAULT_PASSWORD` in a config file (plain text, so keep that file private). `-p` on the command line wins over `MSSH_PASSWORD`, which wins over `DEFAULT_PASSWORD`; neither of those two is listed in the `> mssh ...` line or the history, as a replay gets them again, and `--store_config_file` does not write `MSSH_PASSWORD` into the config.
 
 ### `-k, --key, --identity [KEY]` | _`DEFAULT_IDENTITY_FILE`_
 - You can specify the identity file or folder to use for public key authentication. If a folder is specified, it will search for a key file inside the folder.
