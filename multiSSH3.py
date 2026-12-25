@@ -9237,6 +9237,13 @@ Host *
 # what --add_control_master_config wrote up to 6.31 (the comment only when it appended to a config)
 _OLD_CONTROL_MASTER_COMMENT = b'# Added by multiSSH3.py to speed up subsequent connections'
 _OLD_CONTROL_MASTER_LINES = [b'Host *', b'ControlMaster auto', b'ControlPath /run/user/%i/ssh_sockets_%C', b'ControlPersist 3600']
+# lines for ~/.ssh/config that the README gave once (the first in 5.25 to 5.59, the pair in 4.87 to 6.00; mssh up to 4.83 wrote the pair
+# itself), and why the last of them should go. They stand in the user's own block, so they are named and not touched
+_FORMER_README_SSH_CONFIG_LINES = (
+	([b'ControlPath /tmp/%u_ssh_sockets_%r@%h-%p'], "the shared connections of your ssh then have their sockets in /tmp, where every user of this machine can "
+		"write. ssh takes the first ControlPath it finds, so with this line in front mssh's block changes nothing"),
+	([b'Host *', b'StrictHostKeyChecking no'], "your own ssh then checks the key of no host, also with SSH_STRICT_HOST_KEY_CHECKING true"),
+)
 
 def _control_master_block():
 	'''The ControlMaster block for ~/.ssh/config, its places those of runtime_dir.'''
@@ -9375,6 +9382,11 @@ def process_control_master_config(args):
 				eprint(_control_master_block())
 			for number in _old_control_paths(new_content):
 				eprint("Warning: ~/.ssh/config line {} still has mssh's old {!r}, in a block changed since mssh added it, so left alone: with it every ssh fails where /run/user/<uid> is missing (su, sudo, cron, containers). Remove that block; mssh's new one is in place.".format(number, _OLD_CONTROL_MASTER_LINES[2].decode()))
+			stripped = [line.strip() for line in new_content.splitlines()]
+			for lines, why in _FORMER_README_SSH_CONFIG_LINES:
+				index = _find_lines(stripped, lines)
+				if index >= 0:
+					eprint("Warning: ~/.ssh/config line {} is {!r}, which mssh's README once gave: {}. Take the line out.".format(index + len(lines), lines[-1].decode(), why))
 		except PermissionError as e:
 			# a link of someone else, or a file we may not write: nothing to debug
 			eprint(f"Error adding ControlMaster configuration: {e}")
