@@ -4886,7 +4886,8 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			_report(host, 'Error: Retry limit reached!')
 			return 1
 		line_counts = (len(host.output), len(host.stdout), len(host.stderr))
-		action, formatedCMD, ipmi_definition, username, passwds, useScp, ipmi_definitions_list = _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync, rsync_xattrs, gather_links)
+		# (not the password this try used: an ssh_ipmitool definition brings its own, which is not for the tries after it)
+		action, formatedCMD, ipmi_definition, username, _, useScp, ipmi_definitions_list = _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync, rsync_xattrs, gather_links)
 		if action == 'stop':
 			return
 		if action == 'run' and gather_copies is None and host.files and host.gatherMode and not useScp:

@@ -50,6 +50,8 @@ class _Run(list):
 		# both names, for old and new ipmitool versions
 		assert env.get('IPMITOOL_PASSWORD') == env.get('IPMI_PASSWORD')
 		self.password = env.get('IPMI_PASSWORD')
+		# and the one sshpass -e types for ssh
+		self.ssh_password = env.get('SSHPASS')
 
 
 def _without_ssh_log(argv):
@@ -83,8 +85,8 @@ def logins_tried(monkeypatch, config=None, argv=(), host='bmc1', command_line=Tr
 	return [_login(run) for run in runs if run[:2] == ['/bin/sh', '-c']]
 
 
-def commands_run(monkeypatch, config=None, argv=(), host='bmc1', command_line=True, bins=('sh', 'ipmitool', 'ssh'), set_in_code=None):
-	'''Every command line mssh runs for host in --ipmi mode when each one fails (see logins_tried).'''
+def commands_run(monkeypatch, config=None, argv=(), host='bmc1', command_line=True, bins=('sh', 'ipmitool', 'ssh'), set_in_code=None, password=None):
+	'''Every command line mssh runs for host in --ipmi mode when each one fails (see logins_tried). password is -p's, the ssh password.'''
 	for name, value in BUILTIN.items():
 		monkeypatch.setattr(multiSSH3, name, value)
 	# DEFAULT_IPMI_DEFINITIONS as the module builds it before any config file loads
@@ -107,7 +109,7 @@ def commands_run(monkeypatch, config=None, argv=(), host='bmc1', command_line=Tr
 	monkeypatch.setattr(multiSSH3.subprocess, 'Popen', popen)
 	target = multiSSH3.Host(host, 'power status', ipmi=True, ip='10.0.0.1')
 	target.interactive_stdin = False
-	multiSSH3.run_command(target, threading.Semaphore(1), 5)
+	multiSSH3.run_command(target, threading.Semaphore(1), 5, password)
 	assert target.stderr == ['Error: Exhausted all matching ipmi definitions!']
 	return runs
 
@@ -265,6 +267,15 @@ def test_ssh_fallback_runs_once_after_every_login_failed(monkeypatch):
 	config = {'DEFAULT_IPMI_DEFINITIONS': [{'username': 'u1', 'password': 'p1'}, {'username': 'u2', 'password': 'p2'}]}
 	runs = commands_run(monkeypatch, config)
 	assert [_login(run) for run in runs] == [('u1', 'p1', ''), ('u2', 'p2', ''), tuple(SSH_FALLBACK)]
+
+
+@pytest.mark.parametrize('password', [None, 'op-pw'])
+def test_an_ssh_ipmitool_definition_s_password_is_for_its_own_login_alone(monkeypatch, password):
+	# the operator's own login, which mssh tries last, gets the password of -p, or none
+	config = {'DEFAULT_IPMI_DEFINITIONS': [{'ipmi_method': 'ssh_ipmitool', 'username': 'svc', 'password': 'svc-pw'}, {'username': 'ADMIN', 'password': 'bmc-pw'}]}
+	runs = commands_run(monkeypatch, config, host='op@bmc1', bins=('sh', 'ipmitool', 'ssh', 'sshpass'), password=password)
+	assert [_login(run) for run in runs if run[:2] == ['/bin/sh', '-c']] == [('ADMIN', 'bmc-pw', '')]
+	assert [(run[run.index('--') + 1], run.ssh_password) for run in runs if '/bin/ssh' in run] == [('svc@bmc1', 'svc-pw'), ('op@bmc1', password)]
 
 
 def test_without_local_ipmitool_ssh_runs_once(monkeypatch):
