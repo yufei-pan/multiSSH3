@@ -2,6 +2,8 @@
 A path reaches rsync and scp as what it is, whatever its name holds: with the real programs on both ends (test_gather_stays_in_place.py's host), and the
 words mssh gives them.
 '''
+import os
+
 import pytest
 
 import multiSSH3
@@ -61,3 +63,42 @@ def test_a_file_whose_name_holds_a_colon_goes_to_the_host_on_the_line_alone(real
 	assert host.returncode == 0
 	assert _tree(real_host.srv) == names
 	assert set(real_host.hosts.read_text().split()) == {"h1"}
+
+
+# directories whose names hold what a shell, or rsync's and scp's globs, would read
+NAMES = ["a b", "a;b", "a\nb", "a$(b)", "a`b`", "a'b", 'a"b', "a\\b", "a*", "[ab]", ".*", "#a", "~a", "a&b"]
+
+
+@pytest.mark.parametrize("name", NAMES, ids=repr)
+@pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])
+def test_a_sync_goes_to_the_directory_of_that_name(real_host, monkeypatch, name, scp):  # noqa: F811
+	# (what a sync of here/NAME/f does on a host that has the directory srv in here's place)
+	monkeypatch.chdir(str(real_host.here))
+	for folder in (real_host.here, real_host.srv):
+		(folder / name).mkdir()
+	(real_host.here / name / "f").write_text("f")
+
+	host = real_host.copy([real_host.here / name / "f"], os.path.join(str(real_host.srv), name, ""), scp=scp, file_sync=True)
+
+	assert host.returncode == 0
+	# (and to no other one)
+	assert _tree(real_host.srv) == _tree(real_host.here) == [name, os.path.join(name, "f")]
+
+
+@pytest.mark.parametrize("destination, asked", [("/srv/a b/", True), ("/srv/a*/", True), ("/srv/a\nb/", True), ("/srv/a-b_1.2/", False)])
+def test_rsync_keeps_a_sync_s_directory_from_the_host_s_shell(fake_host, monkeypatch, destination, asked):
+	def words(**kwargs):
+		_, (argv,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/x"], command=destination, **kwargs)
+		return argv
+
+	# a destination that was typed is the host's shell's to read, and a sync's fetch writes here
+	assert "-s" not in words() + words(file_sync=True, gatherMode=True)
+	assert [word for word in words(file_sync=True) if word not in words()] == (["-s"] if asked else [])
+
+
+@pytest.mark.parametrize("destination, file_sync, synced", [(None, True, True), (None, False, True), ("/dest/", False, False)], ids=["fs", "no_destination", "typed"])
+def test_which_copies_are_a_sync(tmp_path, destination, file_sync, synced):
+	(tmp_path / "a").write_text("a")
+	hosts = multiSSH3.run_command_on_hosts("127.0.0.1", destination, file=str(tmp_path / "a"), file_sync=file_sync, no_start=True, no_history=True)
+
+	assert [host.file_sync for host in hosts] == [synced]

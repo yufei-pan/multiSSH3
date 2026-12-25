@@ -548,3 +548,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `HOST:PATH` and a file's name share one spelling, and mssh knew which one it meant and did not say it. The copy failed, or a program went to a host that is not on the line.
 - Original design was wrong because: `--` was taken to be all that parts a name from what the program would read in it. It parts options off; the operands have a grammar of their own.
 - Lesson: hand a name to another program in a spelling that can only be what you mean, for every reading that program has: options, hosts, globs, a shell on the way. Test it with names that hold each program's own marks. What a person typed is another thing: they may mean that very grammar.
+
+## 2026-12-25 multiSSH3: a sync's directory is a name, not a text for the host's shell
+- Changed: a sync whose directory holds a character that a shell reads gives rsync `-s` (`--protect-args`), and scp's old protocol gets a line break in quotes. The directory that is written is the one of that name; only a glob in it may still find another one there. A destination that was typed is as before: its `~`, `$USER` and globs are the host's.
+- Why we had to change: rsync before 3.2.4 leaves the path on the host to the host's shell, so a name with a blank was two paths there. Later ones still leave it the globs.
+- Original design was wrong because: a destination that is typed and one that is worked out from a file's place went one way. The first is a text its writer means for the host; the second is a name that whoever made the directory chose.
+- Lesson: ask of each word who wrote it. A name found on a disk goes to the other side by a way that reads nothing in it; only what a person typed for that side may be read there. Where one program changed its reading between versions, test the oldest and the newest that people have.

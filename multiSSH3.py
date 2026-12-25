@@ -1214,6 +1214,7 @@ class Host:
 		self.lastUpdateTime = time.monotonic() # the last time the output was updated
 		self.lastPrintedUpdateTime = 0 # the last time the output was printed
 		self.files = files # the files to be copied to the host
+		self.file_sync = False # a sync: command is the directory of its file on this machine, set as the host is made (see _build_command)
 		self.ipmi = ipmi # whether to use ipmi to connect to the host
 		self.shell = shell # whether to use shell to run the command
 		self.interface_ip_prefix = interface_ip_prefix # the prefix of the ip address of the interface to be used to connect to the host
@@ -3824,7 +3825,7 @@ def _scp_extra_args(words):
 	return out
 
 # what a POSIX shell reads specially in a word, glob characters and a leading ~ aside
-_SHELL_SPECIAL_CHARACTERS = frozenset(' \t\'"\\$`;&|<>()#!')
+_SHELL_SPECIAL_CHARACTERS = frozenset(' \t\n\'"\\$`;&|<>()#!')
 _GLOB_CHARACTERS = frozenset('*?[]{}')
 
 def _scp_shell_quoted(path, keep_globs):
@@ -3838,7 +3839,10 @@ def _scp_shell_quoted(path, keep_globs):
 	both protocols. A leading ~ stays the home directory.
 	'''
 	special = _SHELL_SPECIAL_CHARACTERS if keep_globs else _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS
-	return ''.join('\\' + char if char in special else char for char in path)
+	quoted = ''.join('\\' + char if char in special else char for char in path)
+	# a shell drops a line break behind a backslash, only quotes keep it (a source is read as a glob too, which knows no quotes: there a name that
+	# holds one is not found)
+	return quoted if keep_globs else quoted.replace('\\\n', "'\n'")
 
 _scp_protocol_cache = {}
 _scp_protocol_lock = threading.Lock()
@@ -4411,6 +4415,11 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 					if gather_links:
 						# a link to a directory is skipped, rather than its links followed (see run_command)
 						formatedCMD.append('--no-recursive')
+					if host.file_sync and not host.gatherMode and _scp_shell_quoted(destination, keep_globs=False) != destination:
+						# a sync's destination is the name of a directory here, no text for the host's shell. rsync before 3.2.4 (EL7's) leaves the
+						# path to that shell, a later one its globs. With -s (rsync 3.0 and later) no shell reads it. Not where the
+						# destination was typed: its ~ and $USER are the host's
+						formatedCMD.append('-s')
 					# -ea's ssh options go to ssh, after mssh's own as for a command
 					ssh_words, rsync_words = _ssh_options_in(extraargs)
 					rsh = ' '.join([rsyncLocalExtraArgs[1]] + [shlex.quote(word) for word in ssh_words] + timeoutOptions)
@@ -8051,6 +8060,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			files = file or None
 		new = Host(host, command, files=files, ipmi=ipmi, interface_ip_prefix=interface_ip_prefix, scp=scp, extraargs=extraargs,
 			gatherMode=gather_mode, identity_file=identity_file, ip=targetHostDic[host])
+		new.file_sync = bool(file_sync)
 		expiry = None if ipmi else listed(host)
 		if expiry is not None:
 			if not __global_suppress_printout:

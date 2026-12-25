@@ -58,10 +58,11 @@ class RealHost:
 	def has_no_rsync(self):
 		self.rsync("echo 'rsync: command not found' >&2; exit 127")
 
-	def copy(self, files, destination, timeout=60, **kwargs):
+	def copy(self, files, destination, timeout=60, file_sync=False, **kwargs):
 		# (scp has its ssh from -S; rsync has it from mssh, and the script passes over the option)
 		kwargs["extraargs"] = "-S {} {}".format(self.ssh, kwargs.get("extraargs", ""))
 		host = multiSSH3.Host("h1", str(destination), files=[str(path) for path in files], **kwargs)
+		host.file_sync = file_sync
 		multiSSH3.run_command(host, threading.Semaphore(1), timeout=timeout)
 		return host
 
