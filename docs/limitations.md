@@ -522,12 +522,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   --store_config_file FILE` prints those of the config it loaded from `~/.multiSSH3.config.json`). When the write fails (a folder that does not exist), the
   config is printed on stdout, with or without a command or `-f`, and any command then runs. A new FILE is mode 0600,
   except a new system-wide config file, which is 0644: every local user reads it there; an existing file is never made more
-  open. The same in 6.65, 6.66 and 6.67.
+  open. The same in 6.65, 6.66 and 6.67. A system-wide config gets the passwords of the config that mssh loaded too: root's own, with none
+  typed. From 6.89 on mssh warns where the file it has written holds a password and other users can read it, and names the `chmod`.
 - Why: storing the options as given, a password included, is what the command is for (README: "store password in config
   file"), and a system-wide config file is written for every user to read. The printed copy is the config as written,
   passwords included, and README says so.
 - Revisit when: an operator reports a password in a script's log from it.
-- Approved: the user's answer, 2026-12-09: "leave it." (the option "Leave it": a known limitation; README already names it)
+- Approved: the user's answer, 2026-12-09: "leave it." (the option "Leave it": a known limitation; README already names it). Again on
+  2026-12-25, for the passwords of root's own config in a system-wide one: "As now", and "a warning about potentially exposing password? in
+  general, don't want mssh to not work when the operator clearly means it"
 - Noted: 2026-12-09, from 6.66's final review; deferred to 6.67, then 6.68, while the question was open; approved as a known
   limitation by the user, 2026-12-09.
 

@@ -1011,6 +1011,11 @@ def _read_config_file(config_file, check_trust=True):
 	__working_config_file = config_file
 	return apply_config_key_compat(config)
 
+def _holds_a_password(config):
+	'''Whether a config file's settings hold a password. 'admin', the built-in one of --ipmi, which mssh writes into every config it makes, is none.'''
+	definitions = config.get('DEFAULT_IPMI_DEFINITIONS')
+	passwords = [definition.get('password') for definition in (definitions if isinstance(definitions, list) else []) if isinstance(definition, dict)]
+	return any(password not in (None, '', 'admin') for password in [config.get('DEFAULT_PASSWORD'), config.get('DEFAULT_IPMI_PASSWORD')] + passwords)
 
 # The built-in ERROR_MESSAGES_TO_IGNORE from 4.81 to 6.31; 4.81 started with the first five. Up to 6.19,
 # --store_config_file wrote it into config files. Unanchored, it also hid remote programs' errors.
@@ -8376,7 +8381,12 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 			# never more open than the old file was (an admin may have locked it down further)
 			mode = 0o644 if _is_system_config_path(CONFIG_FILE) else 0o600
 			_replace_file(CONFIG_FILE, json.dumps(__configs_from_file, indent=4).encode(), mode if previous_mode is None else previous_mode & mode, owner=previous)
+			written = os.stat(CONFIG_FILE)
 		eprint(f"Config file written to {CONFIG_FILE!r}")
+		# (a system-wide config is written for every user to read, and holds what the config of whoever stores it held, too)
+		if pwd is not None and stat.S_ISREG(written.st_mode) and _holds_a_password(__configs_from_file) and (written.st_mode & stat.S_IROTH
+				or written.st_mode & stat.S_IRGRP and not _is_private_group(written.st_uid, written.st_gid)):
+			eprint(f'Warning: {CONFIG_FILE!r} holds a password, and other users can read it. To end that, take the password out of it, or: chmod 600 {shlex.quote(CONFIG_FILE)}')
 		return True
 	except Exception as e:
 		eprint(f"Error: Unable to write to the config file: {e!r}")
