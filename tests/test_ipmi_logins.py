@@ -258,7 +258,8 @@ def test_command_line_ipmi_args_with_config_login_only(monkeypatch):
 	assert logins_tried(monkeypatch, config, ['-ia=-I lanplus']) == [('cfguser', 'cfgpass', '-I lanplus')]
 
 
-SSH_FALLBACK = ['/bin/ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null',
+# without a terminal ssh would send the password it cannot ask for empty, three failed logins on a host that takes no key
+SSH_FALLBACK = ['/bin/ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null', '-o NumberOfPasswordPrompts=0',
 	'-o', 'ConnectTimeout=30', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '--', 'bmc1', 'ipmitool power status']
 
 
@@ -359,7 +360,8 @@ def _mssh_ipmi_run(tmp_path, config, argv=()):
 		'FAKE_LOG': str(log), 'LANG': 'C.UTF-8'}
 	subprocess.run([sys.executable, str(MULTISSH3_PY), '-M', '127.0.0.1', 'power status', '-ef', '/dev/null',
 		'--host_file', str(hosts), '-I', '-S', '-uhe', '1'] + list(argv),
-		env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+		# (a session of its own: no terminal, wherever the tests run)
+		env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, start_new_session=True)
 	if not log.exists():
 		return []
 	runs = [json.loads(line) for line in log.read_text().splitlines()]
@@ -383,7 +385,7 @@ def test_end_to_end_definitions_only(tmp_path):
 	runs = _mssh_ipmi_run(tmp_path, {'DEFAULT_IPMI_DEFINITIONS': [{'username': 'u1', 'password': 'p1'}, {'username': 'u2', 'password': 'p2'}]})
 	assert _ipmitool_logins(runs) == [('u1', 'p1'), ('u2', 'p2')]
 	# then ipmitool on the host over ssh, once
-	assert [_without_ssh_log(run) for run in runs if run[0] == 'ssh'] == [['ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null',
+	assert [_without_ssh_log(run) for run in runs if run[0] == 'ssh'] == [['ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null', '-o NumberOfPasswordPrompts=0',
 		'-o', 'ConnectTimeout=30', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '--', '127.0.0.1', 'ipmitool power status']]
 
 

@@ -167,7 +167,20 @@ def _terminal_decisions(fake_host, monkeypatch, count=1, max_connections=4, tui=
 	return seen
 
 
+@pytest.mark.parametrize("terminal, variable, asks", [(True, None, True), (False, None, os.name != "posix"), (False, "DISPLAY", True), (False, "WAYLAND_DISPLAY", True)])
+def test_a_lone_command_asks_only_where_ssh_has_something_to_ask_with(fake_host, monkeypatch, terminal, variable, asks):
+	# from cron there is no terminal: ssh would send each password empty. With a display named, ssh starts its askpass program
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: terminal)
+	for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+		monkeypatch.delenv(name, raising=False)
+	if variable:
+		monkeypatch.setenv(variable, ":0")
+	assert _terminal_decisions(fake_host, monkeypatch, count=1) == [asks]
+	assert _terminal_decisions(fake_host, monkeypatch, count=2, max_connections=1) == [asks] * 2
+
+
 def test_only_a_command_running_alone_without_the_tui_keeps_the_terminal(fake_host, monkeypatch):
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 	assert _terminal_decisions(fake_host, monkeypatch, count=1) == [True]
 	assert _terminal_decisions(fake_host, monkeypatch, count=3) == [False] * 3
 	assert _terminal_decisions(fake_host, monkeypatch, count=3, max_connections=1) == [True] * 3

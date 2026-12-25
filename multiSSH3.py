@@ -4159,7 +4159,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 		return _CommandAttempt(action, argv, ipmi_definition, username, passwds, useScp, ipmi_definitions_list)
 	try:
 		sshLocalExtraArgs = _host_key_options(_extra_args_words(host.extraargs))
-		if _ssh_cannot_ask(host, passwds):
+		if not host.ipmi and _ssh_cannot_ask(host, passwds):
 			# it would send the passwords it cannot ask for empty, each a failed login in the host's auth log (fail2ban)
 			sshLocalExtraArgs += ['-o NumberOfPasswordPrompts=0']
 		if host.identity_file and os.path.exists(os.path.expanduser(host.identity_file)):
@@ -4193,6 +4193,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 					# not the passwords themselves: the TUI shows this line
 					_note(host, 'Warning: -p SSH_PASSWORD is provided! Using the password from the ipmi definition if provided.')
 				passwds = ipmi_definition.get('password',passwds)
+				if _ssh_cannot_ask(host, passwds):
+					# as above: asked here, as the definition brings the password
+					sshLocalExtraArgs += ['-o NumberOfPasswordPrompts=0']
 				if ipmi_definition.get('interface_ip_prefix') and ipmi_definition.get('interface_ip_prefix') == DEFAULT_IPMI_INTERFACE_IP_PREFIX:
 					_note(host, 'Warning: ipmi_interface_ip_prefix that is the same as the DEFAULT_IPMI_INTERFACE_IP_PREFIX is ignored in ssh_ipmitool mode.')
 			else:
@@ -5109,13 +5112,17 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		return returncode
 
 
+def _ssh_has_something_to_ask_with():
+	'''Whether an ssh in mssh's own session can ask: on the terminal, or by the askpass program that it starts without one where a display is named.'''
+	return os.name != 'posix' or _terminal_to_ask_on() or bool(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
+
 def _ssh_cannot_ask(host, passwds):
 	'''
 	True when the host's ssh runs without a terminal (see Host.use_terminal) and nothing answers its
 	password questions in its place: not sshpass (-p), not an askpass program the user asked for with
-	SSH_ASKPASS_REQUIRE. IPMI hosts are left alone: ssh_ipmitool takes its password later.
+	SSH_ASKPASS_REQUIRE. passwds is the password of this try (ssh_ipmitool's comes with its definition).
 	'''
-	if host.use_terminal or os.name != 'posix' or host.ipmi:
+	if host.use_terminal or os.name != 'posix':
 		return False
 	if passwds and 'sshpass' in _binPaths:
 		return False
@@ -7252,12 +7259,14 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 	# xargs) nobody can type: commands would wait forever on a stdin pipe, and curses would read what stdin
 	# holds (the loop's next lines) as key presses. Without the TUI, commands get /dev/null as stdin.
 	use_tui = bool(__curses_available and not no_watch and not return_unfinished and _stream_is_terminal(sys.stdout) and _stream_is_terminal(sys.stdin) and os.get_terminal_size() and os.get_terminal_size().columns > 10)
+	# ssh asks for passwords, passphrases and new host keys on the terminal. With the TUI on it, or several
+	# commands asking at once, the questions hide behind the TUI or mix, and a typed password can echo.
+	# Only a command running alone without the TUI (one host, or -m 1) may ask; the others fail at once, and so
+	# does one alone where ssh has nothing to ask with (cron): see _ssh_cannot_ask
+	may_ask = not use_tui and not return_unfinished and (len(hosts) == 1 or max_connections == 1) and _ssh_has_something_to_ask_with()
 	for host in hosts:
 		host.interactive_stdin = use_tui
-		# ssh asks for passwords, passphrases and new host keys on the terminal. With the TUI on it, or several
-		# commands asking at once, the questions hide behind the TUI or mix, and a typed password can echo.
-		# Only a command running alone without the TUI (one host, or -m 1) may ask; the others fail at once.
-		host.use_terminal = not use_tui and not return_unfinished and (len(hosts) == 1 or max_connections == 1)
+		host.use_terminal = may_ask
 	global _commands_started
 	_commands_started = True
 	# each command's run shares its lines, the end of the one before switched it off (see _reset_shared_lines)
