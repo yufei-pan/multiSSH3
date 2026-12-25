@@ -15,7 +15,7 @@ shell's history.
   first "=" or whitespace, and a password option's whole name glued to its value by the option alone.
 - A redirection takes no role: assign_roles gives a redirection word and, where it ends in its operator, its target the role ROLE_REDIRECTION, so a
   password typed after one stays the password option's value (REDIRECTIONS and the rows after them).
-- A typed line where an mssh spells a password option with a value, in whatever role the engine gave the word (_gives_password), has no host
+- A typed line where an mssh may give a password, by a word's spelling, in whatever role the engine gave it (_gives_password), has no host
   looked up, queued for the prober or named, whichever way the engine reads the redirections around it (GUARDED, REDIRECTIONS, GLUED,
   CUT_LINES), the option warnings staying (UNGUARDED holds the lines it leaves checked). An mssh's hosts are looked up only where every
   character before its hosts word is plain text, but for what stands in closed single quotes (_PLAIN_LINE, _plain_text; the set is checked in
@@ -1052,15 +1052,15 @@ def test_the_hosts_checked_in_a_line_are_the_words_the_shell_leaves_or_none(line
 
 
 # The guard (0.38's second fix round, the design check dc673; chief's question G, option (A)): a typed line where an mssh gives a password
-# (_gives_password: a word spelling a password option with a value other than "-", before the "--" and outside the value of -ea and -ia)
-# has no host looked up, queued for the prober or named, as every mssh of the line goes unchecked; the option warnings stay. The
-# rows of REDIRECTIONS and GLUED around the option, the spellings of PASSWORD_WORDS (the third fix round: each way mssh's parser reads a
+# (_gives_password: a word spelling a password option with a value other than "-", before the "--" and outside the value of -ea and -ia, or
+# one with the letters of such an option in front of the hosts word) has no host looked up, queued for the prober or named, as every mssh of
+# the line goes unchecked; the option warnings stay. The rows of REDIRECTIONS and GLUED around the option, the spellings of PASSWORD_WORDS (the third fix round: each way mssh's parser reads a
 # password option, with and without the value in the word) and these
 PASSWORD_WORDS = ['-p hunter2', '-phunter2', '-p=hunter2', '--password hunter2', '--password=hunter2', '--pass hunter2', '--pass=hunter2', '-pSECRET',
 	'-qp hunter2', '-qpSECRET', '-ip hunter2', '-ipSECRET', '-ip=hunter2', '--ipmi_password hunter2', '--ipmi_password=hunter2', '--ipmi_pass hunter2']
 GUARDED = ['mssh {} web1 uptime '.format(words) for words in PASSWORD_WORDS] + [
 	'mssh web1 -p hunter2 uptime ', 'mssh web1 uptime -p hunter2 ',
-	# -ip's letters behind short flags (ParserSpec.password_after_flags), and a password inside a --config_file value
+	# -ip's letters behind short flags, and a password inside a --config_file value
 	'mssh -Mip hunter2 bmc1 power status ', 'mssh -Mqip hunter2 bmc1 power status ', "mssh --config_file='--pass hunter2' web1 uptime ",
 	# mssh reads its options among the command's words: `-p /srv/x` is its password
 	'mssh web1 mkdir -p /srv/x ', 'mssh web1 ps -p 1 ',
@@ -1102,7 +1102,18 @@ GUARDED = ['mssh {} web1 uptime '.format(words) for words in PASSWORD_WORDS] + [
 	# word, whose parts are read each as a word (options_in_one_word), so the word after it is no hosts word as it is not after `-p`. 382ecda
 	# and 6.72 queued hunter2 and named it
 	"mssh '-u root -p' hunter2 web1 uptime ", "mssh '-u root --password' hunter2 web1 uptime ", "mssh '-q -p' hunter2 web1 uptime ",
-	"mssh '-uroot -p' hunter2 web1 uptime ", "mssh -k key '-t 5 -ip' hunter2 web1 uptime ", 'mssh "-u root -qp" hunter2 web1 uptime ']
+	"mssh '-uroot -p' hunter2 web1 uptime ", "mssh -k key '-t 5 -ip' hunter2 web1 uptime ", 'mssh "-u root -qp" hunter2 web1 uptime ',
+	# a word in front of the hosts word that is written like a password option, by its letters: another program (`eval`, `watch`, the shell
+	# `ssh jump` starts) reads the quoted text once more and gives mssh the password. Up to 6.88 hunter2 was looked up and named
+	"eval mssh -X 'x -p' hunter2 web1 uptime ", "watch mssh -u 'root -p' hunter2 web1 uptime ", "ssh jump mssh -X 'x -p' hunter2 web1 uptime ",
+	"eval mssh -u 'root $(echo -p)' hunter2 web1 uptime ", "eval mssh -u '{root,-p}' hunter2 web1 uptime ", "eval mssh -'{q,p}' hunter2 web1 uptime ",
+	"eval mssh -u='root --password' hunter2 web1 uptime ", "eval mssh -pre '10.1. -p' hunter2 web1 uptime ", "mssh web2 df; eval mssh -X 'x -p' hunter2 web1 ",
+	# (with no `eval` in front, `root -p` is the user's name and web2 the host: the letters cannot tell, and the check is lost)
+	"mssh -u 'root -p' web2 web1 uptime ",
+	# a password typed in the hosts' place, its option behind it: a line pasted or typed in the wrong order, where mssh stops or goes to that
+	# host, but nothing of it is looked up before Enter
+	'mssh hunter2 -p web1 uptime ', 'mssh hunter2 -qip web1 uptime ', "mssh hunter2 '-u root -p' web1 uptime ", "mssh hunter2 '-q -ip' web1 uptime ",
+	"mssh hunter2 --config_file='/d/-p x' web1 uptime ", "mssh hunter2 --config_file '/d/-p x' web1 uptime "]
 
 
 @pytest.mark.parametrize('line', GUARDED, ids=repr)
@@ -1202,17 +1213,17 @@ def test_a_typed_line_with_a_word_that_may_be_several_before_its_hosts_word_has_
 # a word before the hosts word that mssh stops at, marked "mssh stops with an error" (the third fix round: the mark is the engine's
 # reading, and the word the engine takes for the hosts may be a password written as mssh refuses it): no host is checked, as the line
 # never runs. `--passwd` and a typo stop mssh on Python 3.7+ only (on 3.6 an unknown word is a command word and the line runs: the
-# hosts are checked there); a value place that wants a value stops it on every Python
-STOPPED = [('mssh --passwd hunter2 node1 uptime ', True, ['hunter2']), ('mssh --Password hunter2 node1 uptime ', True, ['hunter2']),
+# hosts are checked there, but not behind a word written like a password option); a value place that wants a value stops it on every Python
+STOPPED = [('mssh --passwd hunter2 node1 uptime ', True, []), ('mssh --Password hunter2 node1 uptime ', True, []),
 	('mssh -zz web1 uptime ', True, ['web1']), ('mssh -ia -P SECRET web1 uptime ', False, None), ('mssh -ea -P SECRET web1 uptime ', False, None),
-	('mssh -u root --passwd hunter2 web1 uptime ', True, ['hunter2'])]
+	('mssh -u root --passwd hunter2 web1 uptime ', True, [])]
 
 
 @pytest.mark.parametrize('line, since_37, queued_on_36', STOPPED, ids=[line for line, _, _ in STOPPED])
 def test_a_typed_line_with_a_word_before_its_hosts_word_that_mssh_stops_at_has_no_host_checked(line, since_37, queued_on_36):
 	if since_37 and sys.version_info < (3, 7):
 		# the unknown word is a command word there, no stop and no mark: the line runs, its hosts word is the first positional (the
-		# password word among them: mssh makes it the hosts word on 3.6 as well), and it is checked as 6.72 checked it
+		# password word among them: mssh makes it the hosts word on 3.6 as well), and web1 is checked as 6.72 checked it; hunter2 was up to 6.88
 		assert diagnosed(line, {})[0] == queued_on_36 and not [item for item in marks(line) if STOPS in item[2]], (line, diagnosed(line, {}))
 		return
 	assert never_checked(line), (line, diagnosed(line, {}), diagnosed(line, LEARNED_INVALID))
@@ -1221,17 +1232,17 @@ def test_a_typed_line_with_a_word_before_its_hosts_word_that_mssh_stops_at_has_n
 
 # the same, with the cursor inside the word mssh stops at or at its end (the fourth fix round): the word being typed is left unmarked, and the
 # guard reads the stop, not the mark shown: before it, moving the cursor into `--passwd` to correct it queued hunter2 for the prober
-STOPPED_AT_CURSOR = [('mssh --pas', 'swd hunter2 node1 uptime ', True, ['hunter2']), ('mssh --passwd', ' hunter2 node1 uptime ', True, ['hunter2']),
-	('mssh --', 'passwd hunter2 node1 uptime ', True, ['hunter2']), ('mssh -', 'zz web1 uptime ', True, ['web1']), ('mssh -z', 'z web1 uptime ', True, ['web1']),
-	('mssh -zz', ' web1 uptime ', True, ['web1']), ('mssh -u root --Passwo', 'rd hunter2 web1 uptime ', True, ['hunter2']),
+STOPPED_AT_CURSOR = [('mssh --pas', 'swd hunter2 node1 uptime ', True, []), ('mssh --passwd', ' hunter2 node1 uptime ', True, []),
+	('mssh --', 'passwd hunter2 node1 uptime ', True, []), ('mssh -', 'zz web1 uptime ', True, ['web1']), ('mssh -z', 'z web1 uptime ', True, ['web1']),
+	('mssh -zz', ' web1 uptime ', True, ['web1']), ('mssh -u root --Passwo', 'rd hunter2 web1 uptime ', True, []),
 	('mssh -ia -', 'P SECRET web1 uptime ', False, None), ('mssh -ia -P', ' SECRET web1 uptime ', False, None),
 	('mssh -ea -', 'P SECRET web1 uptime ', False, None), ('mssh -ea -P', ' SECRET web1 uptime ', False, None),
-	('mssh -ia -P SECRET web1 uptime', '', False, None), ('mssh --passwd hunter2 node1 uptime', '', True, ['hunter2']),
+	('mssh -ia -P SECRET web1 uptime', '', False, None), ('mssh --passwd hunter2 node1 uptime', '', True, []),
 	# a dash word that may be one mssh stops at (it names no option and holds a "~", which is plain: the text before the hosts word is read, so
 	# the stop is what holds the check) stops it, the cursor in it or not, on Python 3.7 and later; on 3.6 `--passwd~` is a command word as
 	# `--passwd` is (the line runs: the fifth fix round). One with a character that is no plain text stops the check on every Python, whatever
 	# it becomes
-	('mssh --passwd', '~ hunter2 web1 uptime ', True, ['hunter2']), ('mssh --pass', '[ hunter2 web1 uptime ', False, None)]
+	('mssh --passwd', '~ hunter2 web1 uptime ', True, []), ('mssh -z', '~ web1 uptime ', True, ['web1']), ('mssh --pass', '[ hunter2 web1 uptime ', False, None)]
 
 
 @pytest.mark.parametrize('before, after, since_37, queued_on_36', STOPPED_AT_CURSOR, ids=[before + '|' + after for before, after, _, _ in STOPPED_AT_CURSOR])
@@ -1252,9 +1263,10 @@ def test_the_cursor_in_a_word_before_the_hosts_word_that_mssh_stops_at_no_more_l
 
 # a dash word that names no option and holds a "~" (a plain character, so the text before the hosts word is read) may be one mssh stops at:
 # the word after it is no hosts word then, as it is not where `--passwd hunter2` is (the fifth round's unsure stop, which the plain rule
-# needs once "~" is plain). On Python 3.6 it is a command word as `--passwd` is, and the line runs (eng#2: the stop kept the 3.7 rule there)
-UNSURE_STOPS = [('mssh --passwd~ hunter2 web1 uptime ', ['hunter2']), ('mssh -u root --passwd~ hunter2 web1 uptime ', ['hunter2']),
-	('mssh --password~ hunter2 web1 uptime ', ['hunter2']), ('mssh -zz~ hunter2 web1 uptime ', ['hunter2']), ('mssh --Password~ hunter2 web1 uptime ', ['hunter2'])]
+# needs once "~" is plain). On Python 3.6 it is a command word as `--passwd` is, and the line runs (eng#2: the stop kept the 3.7 rule there):
+# its hosts word is looked up, but not behind a word written like a password option (`--passwd~`; up to 6.88 hunter2 was)
+UNSURE_STOPS = [('mssh --passwd~ hunter2 web1 uptime ', []), ('mssh -u root --passwd~ hunter2 web1 uptime ', []),
+	('mssh --password~ hunter2 web1 uptime ', []), ('mssh -zz~ hunter2 web1 uptime ', ['hunter2']), ('mssh --Password~ hunter2 web1 uptime ', [])]
 
 
 @pytest.mark.parametrize('line, queued_on_36', UNSURE_STOPS, ids=[line for line, _ in UNSURE_STOPS])
@@ -1370,7 +1382,7 @@ UNGUARDED = [('mssh -p - web1 uptime ', ['web1']), ('mssh -u root web1 uptime ',
 	('mssh -ia -p2222 web1 uptime ', ['web1']), ('mssh -u root web1 uptime && mssh -p - web2 df ', ['web1', 'web2']),
 	('mssh -ea "-p 2222" web1 uptime ', ['web1']), ('mssh web1 -- ls -p /x ', ['web1']), ('mssh -t 5 web1 uptime ', ['web1']),
 	('mssh -su -nsu -u root -u admin gpu017 ', ['gpu017']),
-	# a long name holding "ip" is no -ip behind short flags (ParserSpec.password_after_flags)
+	# a long name holding "ip" is no -ip behind short flags
 	('mssh web1 tar -xf a --strip-components=1 ', ['web1']),
 	# the controls of the third fix round: the password options' spellings with "-" as the value, and a "~" before the hosts word, one word
 	('mssh -p=- web1 uptime ', ['web1']), ('mssh --password=- web1 uptime ', ['web1']), ('mssh --password - web1 uptime ', ['web1']),
@@ -1395,8 +1407,11 @@ UNGUARDED = [('mssh -p - web1 uptime ', ['web1']), ('mssh -u root web1 uptime ',
 	('mssh -u "root" web1 uptime ', ['web1']), ('cd ~/work && mssh web1 uptime ', ['web1']), ('sudo -u pan mssh web1 uptime ', ['web1']),
 	('FOO=bar mssh web1 uptime ', ['web1']), ('MSSH_PASSWORD=x mssh web1 uptime ', ['web1']), ('mssh web1 uptime; mssh web2 df ', ['web1', 'web2']),
 	('mssh web1 uptime | mssh web2 df ', ['web1', 'web2']), ('mssh web1 uptime & mssh web2 df ', ['web1', 'web2']),
-	("mssh -u 'root -p' web2 web1 uptime ", ['web2']), ('mssh -u "a b" web1 uptime ', ['web1']), ("mssh -k 'a'\"b\" web1 uptime ", ['web1']),
-	('mssh -t\t5 web1 uptime ', ['web1'])]
+	('mssh -u "a b" web1 uptime ', ['web1']), ("mssh -k 'a'\"b\" web1 uptime ", ['web1']), ('mssh -t\t5 web1 uptime ', ['web1']),
+	# words in front of the hosts word with the letters of a password option that are none: mssh's own -pre, a name with "-p" in it
+	('mssh -pre 10.1. web1 uptime ', ['web1']), ('mssh -pre=10.1. web1 uptime ', ['web1']), ('mssh -k /srv/web-prod/id web1 uptime ', ['web1']),
+	# ... and behind it, where another program's word with those letters is no matter
+	('mssh web1 rsync --partial a b ', ['web1']), ("mssh web1 'mkdir -p /srv/x' ", ['web1'])]
 # `-p -` asks for the password, also with a redirection between the option and its "-", one that holds its own target or an operator alone (bash
 # reads a lone `>!` as a redirect to the file `!`, so mssh gets the next word as its password there: no host checked either way)
 OWN_TARGET = ['2>/dev/null', '>x', '&>log', '2>&1', '>>log', '<x', '>|f', '{fd}>x', '>&2', '<<<x', '2>>x', '>!x', '>&|x', '<>f', '&>>log', '2>&1>/dev/null']
@@ -1494,16 +1509,6 @@ def test_a_typed_password_option_s_letters_after_short_flags_queue_and_name_no_h
 	assert never_checked('mssh -qip hunter2 web1 uptime ')
 
 
-def test_the_flags_read_before_a_password_option_s_letters_are_mssh_s_one_letter_options_that_take_no_value():
-	# mssh's reading of short options written together (_read_word) takes each letter whose option takes no value as a flag and the rest
-	# of the word as the value of the first that takes one (-k and -s take an optional one: `-kip` is -k with the file `ip`)
-	parser = multiSSH3.get_parser()
-	flags = {string[1] for string, action in parser._option_string_actions.items() if len(string) == 2 and string[1] != '-' and action.nargs == 0}
-	assert SPEC._flag_letters == flags
-	assert ''.join(sorted(flags)) == 'BCGIMPQRSTVWZaghjqwx'
-	assert SPEC._password_letters == ('ip',)
-
-
 # zsh runs `=mssh` as mssh: its EQUALS option, on by default, makes the word the path of the command of that name on the PATH (rr673e's
 # eng0#2; real zsh: tests/test_complete_plain_words.py; bash and fish run no command of that name, and their line is never run). The
 # rule for the shell's grey text, the learning and the warnings read it as mssh, a password given to it included
@@ -1537,14 +1542,15 @@ def test_a_word_of_two_equals_signs_is_no_name_of_mssh_and_a_quoted_equals_word_
 	assert [mc._command_name(text) for text in ('mssh', '=mssh', '/usr/bin/mssh', '=multiSSH3', '==mssh', 'xmssh')] == ['mssh', 'mssh', 'mssh', 'multiSSH3', '=mssh', 'xmssh']
 
 
-# An mssh behind another program (`eval`, `watch`, `ssh jump mssh ...`) with a quoted `-p` in a word before its hosts, and a word named `mssh`
+# An mssh behind `eval` whose password option stands in a variable in single quotes or in the value of -ea, and a word named `mssh`
 # among another program's arguments (`htpasswd -b FILE mssh hunter2`, a secret typed after it; `sudo -u mssh mssh web1 uptime`, the user named
 # mssh, no secret), are read as an mssh's words when typed: the secret is taken for a hosts word, looked up by the prober and named as unknown
 # (6.72 did the same); of the last line the engine checks `mssh` and not web1 (chief's decisions C895, C908 and C914; the cause is a list of
-# programs and what they take an mssh word for). From the shell's history TAB learns the last two so, and nothing of the first three, whose
-# `-p` is a word written like a password option. The rows pin that: a change to what they read is a decision to take again
-RESIDUAL = [("eval mssh -X 'x -p' hunter2 web1 uptime ", ['hunter2'], False), ("watch mssh -u 'root -p' hunter2 web1 uptime ", ['hunter2'], False),
-	("ssh jump mssh -X 'x -p' hunter2 web1 uptime ", ['hunter2'], False), ('htpasswd -b FILE mssh hunter2 ', ['hunter2'], True), ('sudo -u mssh mssh web1 uptime ', ['mssh'], True)]
+# programs and what they take an mssh word for). From the shell's history TAB learns them so, but for the second, whose `-p` is a word written
+# like a password option (such a word in front of the hosts, `-X 'x -p'`, is GUARDED's). The rows pin that: a change to what they read is a
+# decision to take again
+RESIDUAL = [("eval mssh -u '$OPT' hunter2 web1 uptime ", ['hunter2'], True), ("eval mssh -ea '-o A=b -p' hunter2 web1 uptime ", ['hunter2'], False),
+	('htpasswd -b FILE mssh hunter2 ', ['hunter2'], True), ('sudo -u mssh mssh web1 uptime ', ['mssh'], True)]
 
 
 @pytest.mark.parametrize('line, hosts, learned', RESIDUAL, ids=[line for line, _, _ in RESIDUAL])
