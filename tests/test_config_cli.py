@@ -56,7 +56,7 @@ def test_help_never_shows_a_configured_password(tmp_path):
 	assert r.returncode == 0, r.stderr
 	assert "Hunter2" not in r.stdout + r.stderr and "s3cret" not in r.stdout + r.stderr
 	assert "or set MSSH_PASSWORD. (default: set, not shown)" in r.stdout
-	assert "via ipmi. (default: set, not shown)" in r.stdout
+	assert 'via ipmi, "-ip -" to be asked for it. (default: set, not shown)' in r.stdout
 	# the other defaults are still shown, % and all
 	assert "(default: -o ControlPath=~/.ssh/cm-%r@%h:%p)" in r.stdout
 

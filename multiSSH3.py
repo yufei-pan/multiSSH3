@@ -8575,7 +8575,7 @@ def get_parser():
 	parser.add_argument("-mpre","--ipmi_interface_ip_prefix", type=str, help=_plain_help(f"The prefix of the IPMI interfaces (default: {DEFAULT_IPMI_INTERFACE_IP_PREFIX})"), default=DEFAULT_IPMI_INTERFACE_IP_PREFIX)
 	parser.add_argument("-pre","--interface_ip_prefix", type=str, help=_plain_help(f"The prefix of the for the interfaces (default: {DEFAULT_INTERFACE_IP_PREFIX})"), default=DEFAULT_INTERFACE_IP_PREFIX)
 	parser.add_argument('-iu','--ipmi_username', type=str,help=_plain_help(f'The username to use to connect to the hosts via ipmi. (default: {DEFAULT_IPMI_USERNAME})'),default=DEFAULT_IPMI_USERNAME)
-	parser.add_argument('-ip','--ipmi_password', type=str,help=_plain_help(f'The password to use to connect to the hosts via ipmi. (default: {_password_shown(DEFAULT_IPMI_PASSWORD)})'),default=DEFAULT_IPMI_PASSWORD)
+	parser.add_argument('-ip','--ipmi_password', type=str,help=_plain_help(f'The password to use to connect to the hosts via ipmi, "-ip -" to be asked for it. (default: {_password_shown(DEFAULT_IPMI_PASSWORD)})'),default=DEFAULT_IPMI_PASSWORD)
 	parser.add_argument('-ia','--ipmi_args',type=str,help=_plain_help(f'The arguments passed to ipmitool to use to connect to the hosts via ipmi. The word after -ia is its value, also when it starts with "-": quote an option with its value. Ex. -ia "-I lanplus" (default: {DEFAULT_IPMI_ARGS})'),default=DEFAULT_IPMI_ARGS)
 	parser.add_argument('-im','--ipmi_method', type=str,help=_plain_help(f'The method to use to connect to the hosts via ipmi. (default: {DEFAULT_IPMI_METHOD})'),default=DEFAULT_IPMI_METHOD)
 	parser.add_argument('-irlt','--ipmi_retry_lockout_time', type=_whole_number,help=_plain_help(f'The time in seconds to retry the lockout of the hosts via ipmi. (default: {DEFAULT_IPMI_RETRY_LOCKOUT_TIME})'),default=DEFAULT_IPMI_RETRY_LOCKOUT_TIME)
@@ -9454,20 +9454,26 @@ def _terminal_to_ask_on():
 
 def _ask_for_password(args):
 	'''
-	-p -: ask for the ssh password on the terminal, nothing echoed, before anything runs.
+	-p - and -ip -: ask for the ssh and the IPMI password on the terminal, nothing echoed, before anything runs.
 
 	Without a terminal, or without an answer, nothing runs: an empty password would be a failed login
 	on every host (fail2ban).
 	'''
-	if args.password != '-':
-		return args
+	if args.password == '-':
+		args.password = _asked_password('-p', 'ssh', 'MSSH_PASSWORD, or DEFAULT_PASSWORD in a config file')
+	if _ipmi_command_line.get('password') == '-':
+		args.ipmi_password = _ipmi_command_line['password'] = _asked_password('-ip', 'IPMI', 'DEFAULT_IPMI_PASSWORD in a config file')
+	return args
+
+def _asked_password(option, name, instead):
+	'''The password typed on the terminal for option's "-". instead: what to set where there is no terminal.'''
 	if not _terminal_to_ask_on():
-		_exit_with_code(2, '-p - asks for the password on the terminal, and there is none: set MSSH_PASSWORD, or DEFAULT_PASSWORD in a config file')
+		_exit_with_code(2, f'{option} - asks for the password on the terminal, and there is none: set {instead}')
 	# Ctrl C stops mssh here: its own handler would wait for the hosts, and none has started
 	handler = signal.getsignal(signal.SIGINT)
 	try:
 		signal.signal(signal.SIGINT, signal.default_int_handler)
-		password = getpass.getpass('ssh password for mssh: ')
+		password = getpass.getpass(f'{name} password for mssh: ')
 	except KeyboardInterrupt:
 		eprint('')
 		_exit_with_code(130, 'no password given: nothing was run')
@@ -9479,8 +9485,7 @@ def _ask_for_password(args):
 			signal.signal(signal.SIGINT, handler)
 	if not password:
 		_exit_with_code(1, 'no password given: nothing was run')
-	args.password = password
-	return args
+	return password
 
 def _closed_output_to_devnull():
 	'''

@@ -114,7 +114,7 @@ def test_option_descriptions_never_show_a_configured_password(monkeypatch):
 			assert not holds_a_password(mc.format_response(response, nul=False).decode('utf-8')), (shell, before)
 	descriptions = {candidate.text: candidate.description for candidate in mc.Engine(spec, [], None).query(mc.Request('zsh', 'mssh -', '', '-')).candidates}
 	assert descriptions['--password'].endswith('or set MSSH_PASSWORD. (default: set, not shown)')
-	assert descriptions['-ip'].endswith('via ipmi. (default: set, not shown)')
+	assert descriptions['-ip'].endswith('via ipmi, "-ip -" to be asked for it. (default: set, not shown)')
 
 
 def test_the_index_spec_holds_no_configured_password(monkeypatch):

@@ -752,6 +752,7 @@ mssh -f ./data/ allServers /tmp/data/
 - The password ipmitool (or redfishtool) logs in to the hosts' BMCs with, in `--ipmi` mode.
 - Defaults to `admin`. It does not fall back to `-p` / `DEFAULT_PASSWORD`: see the note under `-M, --ipmi`.
 - With `-im ssh_ipmitool` it is the ssh password instead (sent with sshpass).
+- `-ip -` asks for it on the terminal, as `-p -` does, so that it stands neither in `ps` nor in your shell's history. In a config file it is `DEFAULT_IPMI_PASSWORD`.
 - It is left out of the `> mssh ...` line and the history file (not even with `-` in its place, as `-p` is), and when it is given and differs from the configured password, so are `-iu`, `-ia`, `-im`, `-mpre` and `-irlt`: with the configured password they would make a login you did not give, tried on every BMC (each failed login counts towards the BMC locking the account). A replayed history line tries the configured logins, as `--ipmi` alone does; give the IPMI options again to use yours.
 
 ### `-ia, --ipmi_args IPMI_ARGS` | _`DEFAULT_IPMI_ARGS`_
@@ -1070,7 +1071,7 @@ options:
   -iu, --ipmi_username IPMI_USERNAME
                         The username to use to connect to the hosts via ipmi. (default: admin)
   -ip, --ipmi_password IPMI_PASSWORD
-                        The password to use to connect to the hosts via ipmi. (default: set, not shown)
+                        The password to use to connect to the hosts via ipmi, "-ip -" to be asked for it. (default: set, not shown)
   -ia, --ipmi_args IPMI_ARGS
                         The arguments passed to ipmitool to use to connect to the hosts via ipmi. The word after -ia is its value, also when it starts with "-": quote an option with its value. Ex. -ia "-I lanplus" (default: )
   -im, --ipmi_method IPMI_METHOD
