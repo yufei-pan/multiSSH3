@@ -8024,6 +8024,62 @@ def record_command_history(kwargs):
 			import traceback
 			eprint(traceback.format_exc().strip())
 
+#%% ------------ Record Last Runs Block ----------------
+# what the last runs leave in runtime_dir for the completion: the hosts arguments it puts first (mssh_complete.read_just_used)
+_JUST_USED_FILE = 'just-used.v1'
+# half as many as the menu shows rows, so that the usual hosts stay on its first page after a loop over many
+_JUST_USED_KEPT = 5
+
+def _logged_in(host, password):
+	'''
+	Whether a host's run shows that the login worked: its command printed something, or ended with a code that is neither ssh's for its own failure
+	(or sshpass's, where there is a password) nor mssh's for a command it stopped. So a mistyped command (127) was logged in, a denied user was not.
+	'''
+	if host.ipmi or host.files:
+		# (--ipmi ends with 1 where no login it knows worked. Of rsync's codes those it gives once connected: 23 and 24, a copy in part; the
+		# others may come before: 3 and 11 for a fault on this side too, 14 for an ssh that did not start)
+		return host.returncode in ((0, 23, 24) if host.files else (0,))
+	if host.unreachable is not False:
+		return False
+	# (a line typed in the display stands in stdout too, behind "> ")
+	return any(not line.startswith('> ') for line in host.stdout) or not (_ssh_failed(host) or host.returncode < 0
+		or host.returncode in (124, 130) + ((3,) + _SSHPASS_EXIT_CODES if password else ()))
+
+def _as_written(word):
+	'''Whether a host word is one login, as the user in it: CORP/alice@web1 is two hosts, root@pa.ss@web1 (to mssh) and root:pass@web1 (to sshd) are root's.'''
+	user, host = _user_and_host(word)
+	return _split_host_str(word) == [word] and '@'.join(filter(None, (user, host))) == word and ':' not in user
+
+def _keep_for_completion(name, text):
+	'''Write a file of runtime_dir, whole and for the operator alone. An error is told with --debug alone: the run's result is what counts.'''
+	try:
+		_replace_file(os.path.join(runtime_dir(), name), text.encode(), mode=0o600, follow=False, owner=False)
+	except Exception as e:
+		if __DEBUG_MODE:
+			eprint(f'Error writing {name}: {e!r}')
+
+def record_just_used(hosts, logged_in):
+	'''
+	Keep a run's hosts argument as typed, with the time the run ended, in front of those of earlier runs. Each word of it has to name a host of
+	logged_in (names of the run's hosts), with the user typed, or to stand in an argument kept before (one host of a list may be down since). That
+	keeps out, but for a few far-fetched cases, a password typed where a host or a user belongs, which the history has, as it is written before
+	a host is looked up.
+	'''
+	hosts = _typed_host_str(hosts)
+	if not logged_in or not hosts.isprintable():
+		return
+	try:
+		with open(os.path.join(runtime_dir(), _JUST_USED_FILE), encoding='utf-8') as handle:
+			kept = handle.read().splitlines()
+	except (OSError, TypeError, ValueError):
+		kept = []
+	before = {word for row in kept for word in _host_tokens_in_order(row.partition('\t')[2])}
+	# (a word without a user means the host, whichever user -u or an alias gave)
+	names = logged_in | {name.rpartition('@')[2] for name in logged_in}
+	if all(word in before or _as_written(word) and not names.isdisjoint(expand_hostnames_local(word)[0]) for word in _host_tokens_in_order(hosts)):
+		kept = [f'{int(time.time())}\t{hosts}'] + [row for row in kept if row.partition('\t')[2] != hosts]
+		_keep_for_completion(_JUST_USED_FILE, '\n'.join(kept[:_JUST_USED_KEPT]) + '\n')
+
 #%% ------------ Main Block ----------------
 def _normalize_max_connections(max_connections):
 	cpu_default = 4 * _cpu_count()
@@ -10128,6 +10184,7 @@ def main(args = None):
 	# between runs, a long --repeat loop must not hold every run's output
 	failedHostNames = set()
 	succeededHosts = set()
+	loggedInHostNames = set()
 	# hosts not run because they were found unreachable in a recent run, or in an earlier command of
 	# this one (without -a also in an earlier repeat). They are neither failed nor succeeded: a script
 	# that wants hosts from an earlier run to fail passes -a, which tries them. A host skipped after it
@@ -10151,6 +10208,9 @@ def main(args = None):
 		if not __global_suppress_printout: 
 			eprint(f"Running the {i+1}/{args.repeat} time") if args.repeat > 1 else None
 		for host in run_command_on_hosts(**runArgs,called=False):
+			if _logged_in(host, args.password):
+				# (--ipmi: a 0 may be ipmitool's, which has users of its own, so it says nothing of the one in the name)
+				loggedInHostNames.add(host.name.rpartition('@')[2] if host.ipmi else host.name)
 			if host.skipped:
 				skippedHostNames.add(host.name)
 			elif host.returncode and host.returncode != 0:
@@ -10162,6 +10222,8 @@ def main(args = None):
 	# each failing host counts once, however many runs or commands it failed (or its --copy_id)
 	__mainReturnCode += len(failedHostNames - __failedHosts)
 	__failedHosts |= failedHostNames
+	if not args.no_history and _stream_is_terminal(sys.stderr):
+		record_just_used(args.hosts, loggedInHostNames)
 	succeededHosts -= __failedHosts
 	# a host that failed in the run is named after failed_hosts: only
 	skippedHostNames -= __failedHosts

@@ -1701,7 +1701,8 @@ class HostTable(object):
 		self.index = index
 		self.names = index.single('host_names') if index is not None else []
 		self.alias_names = index.single('alias_names') if index is not None else []
-		self.unavailable = frozenset(index.single('unavailable')) if index is not None else frozenset()
+		# mssh's unreachable list, which engine_for reads for each request (read_unavailable): every run's end changes it
+		self.unavailable = frozenset()
 		self._groups = None
 
 	def names_with_prefix(self, prefix, icase=None, start=0):
@@ -2358,15 +2359,9 @@ def build_index(directory, now=None, mssh=None):
 			members = [host_number[member] for member in getattr(mssh, '__expand_hostname')(text, validate=False) if member in host_number]
 			if len(members) > 1:
 				group_rows.append([text] + [str(number) for number in sorted(members)])
-	unavailable = []
-	unavailable_path = mssh._unavailable_hosts_file_path()
-	if unavailable_path:
-		unavailable = sorted(name for name in mssh._read_unavailable_hosts_file(unavailable_path) if safe_field(name))
 	env_files = [os.path.expanduser(os.path.expandvars(path)) for path in (mssh._env_files or mssh.DEFAULT_ENV_FILES)]
 	sources = [history_path, mssh.DEFAULT_HOST_FILE, os.path.expanduser('~/.ssh/config'), '/etc/ssh/ssh_config',
 		os.path.expanduser('~/.ssh/known_hosts')] + ssh_paths + env_files + [os.path.expanduser(path) for path in mssh.CONFIG_FILE_CHAIN]
-	if unavailable_path:
-		sources.append(unavailable_path)
 	sources += [os.path.abspath(mssh.__file__), os.path.abspath(__file__)]
 	seen = set()
 	source_rows = []
@@ -2399,7 +2394,6 @@ def build_index(directory, now=None, mssh=None):
 		('aliases', alias_rows),
 		('alias_users', alias_user_rows),
 		('groups', group_rows),
-		('unavailable', [unavailable]),
 		# option combinations main() ignores: [option, kind, why, others...]
 		('no_effect', [[option, kind, why] + list(others) for option, kind, others, why in mssh.OPTION_NO_EFFECT]),
 	]
@@ -2419,22 +2413,24 @@ FIRST_BUILD_RESERVE = 0.1   # a query stops waiting for the first index this lon
 
 def check_freshness(index, now):
 	'''
-	Whether the index still matches its sources.
+	Whether the index still matches its sources, and the history lines it lacks.
 
 	Returns:
-		tuple: ('fresh' | 'tail' | 'rebuild', history lines appended since the index was built).
-			With 'tail' the appended lines are few enough to merge in memory.
+		tuple: ('fresh' | 'rebuild', history lines appended since the index was built).
+			Such lines make the index stale: a range or an alias in them, used for the first time, is known only to a rebuilt one. They are
+			given where they are few enough to merge in memory and the history file is the one indexed: the first query after a run knows it.
 	'''
 	history = index.header.get('history', '')
+	stale = False
 	for number in range(index.count('sources')):
 		row = index.row('sources', number)
 		if row and row[0] != history and file_signature(row[0]) != row:
-			return 'rebuild', []
+			stale = True
+			break
 	try:
-		if now - float(index.header.get('arp_at', '0')) > ARP_TTL:
-			return 'rebuild', []
+		stale = stale or now - float(index.header.get('arp_at', '0')) > ARP_TTL
 	except ValueError:
-		return 'rebuild', []
+		stale = True
 	try:
 		offset = int(index.header.get('history_offset', '0'))
 	except ValueError:
@@ -2442,19 +2438,17 @@ def check_freshness(index, now):
 	try:
 		st = os.stat(history)
 	except OSError:
-		return ('rebuild', []) if offset else ('fresh', [])
+		return ('rebuild', []) if offset or stale else ('fresh', [])
 	if str(st.st_ino) != index.header.get('history_ino', '') and offset:
 		return 'rebuild', []
 	if st.st_size < offset:
 		return 'rebuild', []
-	if st.st_size == offset:
-		return 'fresh', []
 	if st.st_size - offset > TAIL_LIMIT_BYTES:
 		return 'rebuild', []
 	lines, _, _ = read_history(history, offset)
 	if len(lines) > TAIL_LIMIT_ENTRIES:
 		return 'rebuild', []
-	return 'tail', lines
+	return 'rebuild' if stale or lines else 'fresh', lines
 
 def rebuild_failed(directory):
 	"""Whether the last rebuild failed, less than RETRY_AFTER ago (a failure that repeats, a full runtime
@@ -2538,6 +2532,8 @@ def load_for_query(directory, now, deadline=None):
 HOST_STATE_NAME = 'host-state.tsv'
 # mssh's unreachable list in its runtime directory, as multiSSH3._UNAVAILABLE_HOSTS_FILE names it (read_unavailable)
 UNAVAILABLE_NAME = 'unavailable_hosts.v2.csv'
+# what mssh's last runs left, as multiSSH3._JUST_USED_FILE names it (read_just_used)
+JUST_USED_NAME = 'just-used.v1'
 PROBE_QUEUE_NAME = 'probe-queue'
 PROBE_LOCK_NAME = 'probe.lock'
 VALIDITY_FRESH = 600.0  # seconds a valid / invalid answer stays fresh
@@ -2665,19 +2661,27 @@ def read_unavailable(directory):
 			lines = f.read().split('\n')
 	except OSError:
 		return frozenset()
-	now = time.time()
-	written = None
-	entries = {}
-	for line in lines:
-		fields = line.strip().split(',')
-		if len(fields) != 2 or not fields[0] or not _is_digits(fields[1]):
-			continue
-		if fields[0] == '#written':
-			written = int(fields[1])
-		else:
-			entries[fields[0]] = int(fields[1])
-	shift = max(0, written - now) if written is not None else 0
-	return frozenset(host for host, expiry in entries.items() if expiry - shift > now)
+	# (every query reads it, so little is done line by line, and each time, one for the hosts of a run, is read once: 1.6 ms of CPU for
+	# 10,000 hosts, where a loop that checked and read every line took 9. isdecimal is true only of what int takes)
+	entries = {name: expiry for name, _, expiry in map(str.partition, lines, itertools.repeat(','))}
+	entries.pop('', None)
+	written = entries.pop('#written', '')
+	# (with the clock now before the time written, each host keeps the time it had left then)
+	after = max(time.time(), int(written) if written.isdecimal() else 0)
+	live = {expiry for expiry in set(entries.values()) if expiry.isdecimal() and int(expiry) > after}
+	return frozenset(itertools.compress(entries, map(live.__contains__, entries.values())))
+
+def read_just_used(directory, now):
+	'''
+	The hosts arguments of mssh's last runs that logged in (multiSSH3.record_just_used, which alone writes the file, whole, in the private
+	directory), with the unix time each run ended: those of the last JUST_USED_WINDOW seconds, or as far ahead of now (a clock set back since).
+	'''
+	try:
+		with open(os.path.join(directory, JUST_USED_NAME), encoding='utf-8', errors='replace') as f:
+			rows = [row.partition('\t') for row in f.read().split('\n')]
+	except OSError:
+		return {}
+	return {hosts: int(when) for when, _, hosts in rows if when.isdecimal() and abs(now - int(when)) < JUST_USED_WINDOW}
 
 def _queueable(host):
 	return bool(host) and '\t' not in host and not _has_control(host)
@@ -3695,6 +3699,16 @@ GROUP_THRESHOLD = 50       # list single hosts once a prefix matches at most thi
 HIDDEN_MEMBERS_LIMIT = 131072  # members of ranges typed before written out to hide them from a hosts TAB, at most (~25 ms)
 UNAVAILABLE_PENALTY = 0.5  # score factor for hosts mssh found unreachable
 SHELL_WEIGHT = 0.25        # weight of a shell history line next to an mssh history use
+# A hosts argument used lately gets, on top of its score, this many times the best candidate's: half of that for each half-life (seconds)
+# since the use, none after the window, where a 4096th is left. 3 and 300 are a compromise between histories that pull apart (tests/replay.py:
+# five made ones and a real one, 1 to 6 times and 100 to 900 seconds): a weaker bonus is better where a usual hosts argument comes
+# back after a look elsewhere, or each run picks its hosts anew; a longer half-life where runs on the same hosts are 5 to 25 minutes apart.
+# 150 seconds is a little better on three of the five made ones (0.3 to 2.7 points of first candidates), worse on the busy one (0.3), on the
+# real one and on the one with looks elsewhere (1.3 to 2.4), and clearly worse where runs are that far apart. That runs on the same hosts
+# mostly come within 5 minutes of each other is from the one real history
+JUST_USED = 3
+JUST_USED_HALF_LIFE = 300
+JUST_USED_WINDOW = 3600
 MAX_CANDIDATES = 200
 MAX_HOSTS_TEXT = 256       # longer host strings typed before are not offered whole
 MAGIC_STRINGS = ('#HOST#', '#HOSTNAME#', '#USER#', '#USERNAME#', '#ID#', '#I#', '#UUID#', '#RESOLVEDNAME#', '#IP#')
@@ -3984,7 +3998,11 @@ def _stays_a_command_word(word, separated):
 
 class Engine(object):
 	'''Answers completion requests from parsed options, history knowledge and the host table.'''
-	def __init__(self, spec, knowledges=(), hosts=None, users=()):
+	def __init__(self, spec, knowledges=(), hosts=None, users=(), now=None):
+		# the unix time of the request
+		self.now = time.time() if now is None else now
+		# the hosts arguments that come first, with the unix time the last run of each ended (read_just_used)
+		self.just_used = {}
 		self.history_path = None
 		self.spec = spec
 		self.knowledges = [knowledge for knowledge in knowledges if knowledge is not None]
@@ -4042,7 +4060,17 @@ class Engine(object):
 			# among the hosts listed beside the groups), and _frame drops it
 			if base is not None:
 				context.fold_start = max(context.fold_start, len(base))
-		candidates = self._slot_candidates(context, deadline, request.shell, response)
+		just_used = self.just_used if context.slot == SLOT_HOSTS else {}
+		# (those that a group would hide are listed for the picker's menu alone, which asks with the flag menu: at TAB one more name can shorten
+		# what is inserted)
+		candidates = self._slot_candidates(context, deadline, request.shell, response, just_used if request.flags.get('menu') == '1' else ())
+		if just_used and candidates:
+			best = max(candidate.score for candidate in candidates)
+			for candidate in candidates:
+				if candidate.text in just_used:
+					# (a use a little ahead of now, by a clock set back since, counts as one now)
+					age = max(0, self.now - just_used[candidate.text])
+					candidate.score += JUST_USED * best * 0.5 ** (float(age) / JUST_USED_HALF_LIFE)
 		if context.files:
 			response.directives.add('files')
 		if context.remote:
@@ -4792,8 +4820,11 @@ class Engine(object):
 		uses = self.usage(context, value)[0]
 		return float(uses) / (uses + SUPPORT)
 
-	def _slot_candidates(self, context, deadline, shell='zsh', response=None):
-		'''The slot values the providers rank for the current slot, unframed (they note directives on response).'''
+	def _slot_candidates(self, context, deadline, shell='zsh', response=None, just_used=()):
+		'''
+		The slot values the providers rank for the current slot, unframed (they note directives on response). just_used: hosts arguments that
+		are listed however many hosts there are (the picker's).
+		'''
 		response = Response(context) if response is None else response
 		if context.slot == SLOT_OPTION:
 			# (a password attached to its option, -pSECRET, is a password as after -p, -p= and --password=)
@@ -4804,7 +4835,7 @@ class Engine(object):
 		if context.slot == SLOT_VALUE:
 			return self._values(context, response, deadline)
 		if context.slot == SLOT_HOSTS:
-			return self._hosts(context.value, context, deadline)
+			return self._hosts(context.value, context, deadline, listed=just_used)
 		return self._commands(context, response, deadline)
 
 	def _continuation(self, context, value, shell, deadline):
@@ -4988,8 +5019,8 @@ class Engine(object):
 			members.update(itertools.islice((name for name in named if _starts(name, prefix, icase, start)), room))
 		return members
 
-	def _hosts(self, text, context, deadline, boost=frozenset()):
-		'''Candidates for a hosts argument whose text so far is text: complete its last host.'''
+	def _hosts(self, text, context, deadline, boost=frozenset(), listed=()):
+		'''Candidates for a hosts argument whose text so far is text: complete its last host. listed: hosts arguments no group hides.'''
 		cut, start = _last_host_start(text)
 		lead, host_prefix = text[:start], text[start:]
 		user = text[cut:start - 1] if start > cut else ''
@@ -5061,8 +5092,8 @@ class Engine(object):
 				out.append(Candidate(lead + group_text, description, 'groups' if len(members) > 1 else 'hosts', sum(host_score(member) for member in members)))
 			used = sorted((name for name in names if scores.get(name)), key=lambda name: -scores[name])[:20]
 			out.extend(single(name) for name in used)
-		# the hosts the hosts argument names stay listed one by one (for -X)
-		out.extend(single(name) for name in sorted(names & set(boost)))
+		# the hosts the hosts argument names stay listed one by one (for -X), and so do those of listed
+		out.extend(single(name) for name in sorted(names & set(boost).union(word[start:] for word in listed if _starts(word, lead))))
 		return out
 
 	def _commands(self, context, response, deadline):
@@ -5226,7 +5257,10 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 		# fish lists its history newest first, the others oldest first
 		history = request.history[::-1] if request.shell == 'fish' else request.history
 		knowledges.append(shell_history_knowledge(history, spec))
-	engine = Engine(spec, knowledges, HostTable(index), users)
+	engine = Engine(spec, knowledges, HostTable(index), users, now)
+	if directory is not None:
+		engine.hosts.unavailable = read_unavailable(directory)
+		engine.just_used = read_just_used(directory, now)
 	# the locale the shell runs in, as its glue says
 	engine.shell_utf8 = _measured_utf8(request)
 	engine.history_path = index.header.get('history') if index is not None else os.path.expanduser('~/.mssh_history')
@@ -6068,7 +6102,7 @@ def picker_items(request, engine, history_lines, now=None):
 			tokens = lex(request.before)
 			if tokens and tokens[-1].text == word and request.before.endswith(tokens[-1].raw):
 				asked = tokens[-1].raw
-		response = engine.query(Request(request.shell, request.before, request.after, asked, request.shell_version, dict(request.flags, insert='1')))
+		response = engine.query(Request(request.shell, request.before, request.after, asked, request.shell_version, dict(request.flags, insert='1', menu='1')))
 		# uses are runs of mssh: the shell's history does not count
 		counted = [knowledge for knowledge in engine.knowledges if not getattr(knowledge, 'shell', False)]
 		for candidate in response.candidates:

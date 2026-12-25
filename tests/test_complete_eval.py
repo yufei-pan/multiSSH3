@@ -17,10 +17,81 @@ def test_synthetic_history_is_deterministic():
 	assert all(mc.parse_history_line(line, SPEC) is not None for line in replay.synthetic_history(entries=200))
 
 
-def test_tab_never_alters_typed_text():
-	totals = replay.evaluate(replay.synthetic_history(entries=600), SPEC, limit=150)
+@pytest.mark.parametrize('name', sorted(replay.MADE_HISTORIES))
+def test_made_histories_are_deterministic_and_in_order(name):
+	history, typed, kept = replay.MADE_HISTORIES[name]
+	lines = history()
+	assert lines == history()
+	entries = [mc.parse_history_line(line, SPEC) for line in lines]
+	assert None not in entries and [entry.ts for entry in entries] == sorted(entry.ts for entry in entries)
+	if typed is not None:
+		# some runs are the operator's and some are not
+		assert 0 < sum(1 for entry in entries if typed(entry)) < len(entries)
+
+
+@pytest.mark.parametrize('name', sorted(replay.MADE_HISTORIES))
+def test_tab_never_alters_typed_text(name):
+	history, typed, kept = replay.MADE_HISTORIES[name]
+	totals = replay.evaluate(history(entries=400), SPEC, limit=60, hosts=replay.made_hosts(), typed=typed, kept=kept)
 	assert totals
 	assert sum(total['altered'] for total in totals.values()) == 0
+
+
+def test_a_run_is_replayed_at_its_own_time_with_the_runs_before_it(monkeypatch):
+	# a run three weeks before the last: gone from the ranking of the end of the history, not from its own
+	week = 7 * 24 * 3600
+	seen = []
+
+	engine = mc.Engine
+
+	class Watching(engine):
+		def __init__(self, spec, knowledges, hosts=None, **more):
+			engine.__init__(self, spec, knowledges, hosts, **more)
+			seen.append([self.now] + [self._uses('h:' + name) + (knowledges[0].feature_weight('h:' + name),) for name in ('web1', 'web2')])
+	lines = ['{}\t/x/multiSSH3.py\t-su\t{}\tuptime'.format(ts, name) for ts, name in ((100, 'web1'), (100 + week, 'web2'), (100 + 3 * week, 'web2'))]
+	monkeypatch.setattr(mc, 'Engine', Watching)
+	replay.evaluate(lines, SPEC, limit=2, policies=('bash',))
+	assert seen == [[100 + week, (1, 100, mc.use_weight(week)), (0, 0, 0.0)],
+		[100 + 3 * week, (1, 100, mc.use_weight(3 * week)), (1, 100 + week, mc.use_weight(2 * week))]]
+
+
+@pytest.mark.parametrize('ages, kept, there', [
+	# the five newest of six
+	((60, 50, 40, 30, 20, 10), None, (2, 3, 4, 5, 6)),
+	# a run that kept no hosts argument leaves none
+	((20, 10), lambda entry: False, ()),
+	# none from an hour before or earlier
+	((mc.JUST_USED_WINDOW, mc.JUST_USED_WINDOW - 1), None, (2,))])
+def test_the_replay_keeps_what_mssh_would(monkeypatch, ages, kept, there):
+	# the replay's stand-in for the record, at its last run: web1, web2, ... ran these many seconds before that one
+	assert mc.PICKER_ROWS // 2 == multiSSH3._JUST_USED_KEPT
+	engines = []
+	engine = mc.Engine
+
+	class Watching(engine):
+		def __init__(self, spec, knowledges, hosts=None, **more):
+			engine.__init__(self, spec, knowledges, hosts, **more)
+			engines.append(self)
+	lines = ['{}\t/x/multiSSH3.py\t-su\tweb{}\tuptime'.format(10000 - age, number) for number, age in enumerate(ages + (0,), 1)]
+	monkeypatch.setattr(mc, 'Engine', Watching)
+	replay.evaluate(lines, SPEC, limit=1, policies=('bash',), kept=kept)
+	assert engines[-1].just_used == {'web{}'.format(number): 10000 - ages[number - 1] for number in there}
+
+
+def test_runs_the_operator_does_not_type_are_learned_from_only():
+	history, typed, kept = replay.MADE_HISTORIES['busy']
+	lines = history(entries=60)
+	totals = replay.evaluate(lines, SPEC, limit=1000, policies=('bash',), typed=typed, kept=kept)
+	assert totals[('bash', 'hosts')]['cases'] == 60 < len(lines)
+
+
+def test_the_made_hosts_hold_what_the_made_histories_name():
+	table = replay.made_hosts()
+	assert len(table.names_with_prefix('node')) == 512 and table.sources('gpu01') == mc.SRC_HOSTS_FILE
+	assert table.alias_members(table.alias_index(replay.HABIT_HOSTS)) == table.names
+	named = {entry.hosts for history, _, _ in replay.MADE_HISTORIES.values() for entry in (mc.parse_history_line(line, SPEC) for line in history())}
+	engine = mc.Engine(SPEC, [], table)
+	assert all(engine._members(hosts) <= set(table.names) and engine._members(hosts) for hosts in named)
 
 
 def test_bash_tab_never_inserts_the_wrong_thing_on_synthetic_history():
@@ -35,6 +106,28 @@ def test_completion_saves_typing_on_synthetic_history():
 		total = totals[('bash', slot)]
 		assert 1 - float(total['keys']) / total['chars'] > 0.5, slot
 	assert float(totals[('bash', 'hosts-back')]['top1']) / totals[('bash', 'hosts-back')]['cases'] > 0.85
+
+
+# The share of runs whose hosts argument is the first candidate at `mssh ` with JUST_USED, less that share without it, on 60 runs of a made
+# history. Over seeds 1 to 61 of each it was, on 2026-12-25: sessions +0.20 to +0.70, busy +0.22 to +0.67, random -0.10 to +0.02, oneoffs
+# -0.08 to 0 (at TAB; in the picker's menu, which lists the last look even where a group holds it, -0.12 to -0.02), single in the menu +0.03
+# to +0.65. The test's own seeds are fixed: the bounds are for a change to a generator or to the 60, which draws other runs
+@pytest.mark.parametrize('name, policy, least', [('sessions', 'ranked', 0.2), ('busy', 'ranked', 0.2), ('random', 'ranked', -0.1),
+	('oneoffs', 'ranked', -0.1), ('single', 'menu', 0.0)])
+def test_the_bonus_gains_in_sessions_and_costs_little_elsewhere(monkeypatch, name, policy, least):
+	history, typed, kept = replay.MADE_HISTORIES[name]
+	hosts = replay.made_hosts()
+
+	def meant_first(policy=policy):
+		total = replay.evaluate(history(), SPEC, limit=60, policies=(policy,), hosts=hosts, typed=typed, kept=kept)[(policy, 'hosts')]
+		return float(total['top1']) / total['cases']
+	built = meant_first()
+	if policy == 'menu':
+		# (the menu lists a range just used that TAB leaves to a group: a replay without the menu's flag would count what TAB's does)
+		assert built > meant_first('ranked')
+	monkeypatch.setattr(mc, 'JUST_USED', 0)
+	# (a share is a number of 60ths: 0.2 and -0.1 come out a rounding error short)
+	assert built - meant_first() >= least - 1e-9
 
 
 def test_simulate_slot_counts_keys():
@@ -154,6 +247,17 @@ def test_the_diagnostics_report(tmp_path):
 	text = replay.format_diagnostics_report(replay.diagnostics_replay(lines, SPEC, validity, synthetic_table(tmp_path)))
 	assert text.startswith('warnings over 100 history lines (DNS, no ping)\n')
 	assert '  hosts mssh would reject:\n' in text and 'did you mean' in text
+
+
+def test_the_made_histories_are_replayed_by_name(monkeypatch, capsys):
+	monkeypatch.setattr(mc, '_import_mssh', lambda: multiSSH3)
+	# (the report alone would read the same for any of them)
+	history, typed, kept = replay.MADE_HISTORIES['busy']
+	asked = []
+	monkeypatch.setitem(replay.MADE_HISTORIES, 'busy', (lambda: asked.append(True) or history(), typed, kept))
+	assert replay.main(['--synthetic', 'busy', '--limit', '3']) == 0 and asked
+	report = capsys.readouterr().out.splitlines()
+	assert report[2].split()[:3] == ['bash', 'hosts', '3']
 
 
 @pytest.mark.parametrize('limit', [0, -3])

@@ -38,6 +38,8 @@ def home(tmp_path, monkeypatch):
 	monkeypatch.setattr(multiSSH3, 'DEFAULT_HISTORY_FILE', '~/.mssh_history')
 	monkeypatch.setattr(multiSSH3, '_env_files', [str(env_file)])
 	monkeypatch.setattr(multiSSH3, '_explicit_env_files', {str(env_file)})
+	# (this machine's neighbours: more than GROUP_THRESHOLD hosts and TAB lists groups)
+	monkeypatch.setattr(mc, 'read_arp', lambda: [])
 	return home
 
 
@@ -252,6 +254,91 @@ def test_snapshot_and_memory_knowledge_agree(home):
 	assert snapshot.feature_weight(key) == pytest.approx(memory.feature_weight('c:nvidia-smi'), rel=1e-5)
 
 
+def test_the_hosts_just_used_come_first_from_the_index_and_from_its_tail(home, monkeypatch):
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	# the time a request is asked at is the engine's
+	_, directory = build(1789990360)
+	request = mc.Request('zsh', 'mssh ', '', '')
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write('1789990390\t/x/multiSSH3.py\t-su\tnew1\t"uptime"\n')
+	for hosts in ('storage1,storage2', 'new1'):
+		with open(os.path.join(directory, mc.JUST_USED_NAME), 'w') as f:
+			f.write('1789990395\t{}\n'.format(hosts))
+		engine = mc.engine_for(request, directory, 1789990400)
+		assert (engine.now, engine.just_used) == (1789990400, {hosts: 1789990395})
+		assert mc.answer(request, directory=directory, now=1789990400).candidates[0].text == hosts
+	# a week later they are where they were without it
+	later = [candidate.text for candidate in mc.answer(request, directory=directory, now=1789990400 + 7 * 86400).candidates]
+	os.unlink(os.path.join(directory, mc.JUST_USED_NAME))
+	assert later == [candidate.text for candidate in mc.answer(request, directory=directory, now=1789990400 + 7 * 86400).candidates] and later[0] == 'gpu[01-16]'
+
+
+def test_the_run_just_made_is_known_to_the_first_query_after_it(home, monkeypatch):
+	# a stale index (its ARP table is old) still gives the line of the run it lacks
+	asked = []
+	monkeypatch.setattr(mc, 'spawn_rebuild', asked.append)
+	index, directory = build(1789990400 - mc.ARP_TTL - 1)
+	line = '1789990390\t/x/multiSSH3.py\t-su\tnew1\t"uptime"'
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write(line + '\n')
+	assert mc.check_freshness(index, 1789990400) == ('rebuild', [line])
+	assert 'new1' in [candidate.text for candidate in mc.answer(mc.Request('zsh', 'mssh ', '', ''), directory=directory, now=1789990400).candidates]
+	assert asked == [directory]
+
+
+def test_a_range_used_for_the_first_time_is_known_after_the_next_query(home, monkeypatch):
+	# to the first one it is a text used before; its hosts are the index's, which one rebuild makes
+	built = []
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: built.append(mc.build_index(directory, now=1789990400, mssh=multiSSH3)))
+	_, directory = build(1789990360)
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write('1789990390\t/x/multiSSH3.py\t-su\tnew[1-3]\t"uptime"\n')
+
+	def hosts():
+		found = [candidate.text for candidate in mc.answer(mc.Request('zsh', 'mssh new', '', 'new'), directory=directory, now=1789990400).candidates]
+		table = mc.engine_for(mc.Request('zsh', 'mssh ', '', ''), directory, 1789990400).hosts
+		return found, table.names_with_prefix('new')
+	assert hosts() == (['new[1-3]'], ['new1', 'new2', 'new3']) and len(built) == 1
+	assert hosts() == (['new[1-3]'], ['new1', 'new2', 'new3']) and len(built) == 1
+
+
+def test_the_unreachable_list_is_read_when_a_query_starts_not_from_the_index(home, monkeypatch):
+	# mssh writes its unreachable list at a run's end: the first query after the run says that the next one would skip the host
+	asked = []
+	monkeypatch.setattr(mc, 'spawn_rebuild', asked.append)
+	index, directory = build(1789990360)
+	multiSSH3._write_unavailable_hosts_file(multiSSH3._unavailable_hosts_file_path(), {'bastion': time.time() + 600})
+	request = mc.Request('zsh', 'mssh ', '', '')
+	assert {candidate.text: candidate.description for candidate in mc.answer(request, directory=directory, now=1789990400).candidates}['bastion'] == 'unreachable recently'
+	# the index is not stale for it
+	assert mc.check_freshness(index, 1789990400) == ('fresh', []) and asked == []
+
+
+@pytest.mark.parametrize('change, lines', [('source', True), ('arp', True), ('no history when built', True), ('another file', False), ('shrunk', False), ('too many', False)])
+def test_a_stale_index_still_gives_the_lines_it_lacks(home, change, lines):
+	# only from the file it indexed, and no more than can be merged in memory
+	history = home / '.mssh_history'
+	if change == 'no history when built':
+		history.unlink()
+	index, _ = build(now=time.time())
+	now = time.time()
+	line = '1790000500\t/x/multiSSH3.py\t-su\tbastion\t"uptime"'
+	if change == 'another file':
+		# rewritten beside and put in its place, longer than it was
+		(home / 'new').write_text(history.read_text() + line + '\n')
+		os.replace(str(home / 'new'), str(history))
+	elif change == 'shrunk':
+		history.write_text(line + '\n')
+	else:
+		with open(str(history), 'a') as f:
+			f.write((line + '\n') * (mc.TAIL_LIMIT_ENTRIES + 1 if change == 'too many' else 1))
+	if change == 'arp':
+		now += mc.ARP_TTL + 1
+	else:
+		(home / '.ssh' / 'config').write_text('Host bastion other\n')
+	assert mc.check_freshness(index, now) == ('rebuild', [line] if lines else [])
+
+
 def test_snapshot_weights_decay_with_age(home):
 	index, _ = build()
 	key = mc.SnapshotKnowledge(index, NOW).feature_key('c:uptime')
@@ -265,12 +352,17 @@ def test_fresh_index(home):
 	assert mc.check_freshness(index, time.time()) == ('fresh', [])
 
 
-def test_appended_history_is_a_tail(home):
+def test_appended_history_is_given_until_the_index_has_it(home):
 	index, _ = build(now=time.time())
 	line = '1790000500\t/x/multiSSH3.py\t-su\tgpu07\t"nvidia-smi -q"'
 	with open(str(home / '.mssh_history'), 'a') as f:
 		f.write(line + '\n')
-	assert mc.check_freshness(index, time.time()) == ('tail', [line])
+	assert mc.check_freshness(index, time.time()) == ('rebuild', [line])
+	assert mc.check_freshness(build(now=time.time())[0], time.time()) == ('fresh', [])
+	# a line still being written is none: no rebuild has it
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write(line)
+	assert mc.check_freshness(build(now=time.time())[0], time.time()) == ('fresh', [])
 
 
 def test_long_tail_needs_a_rebuild(home):
@@ -433,7 +525,6 @@ def test_a_query_still_waits_for_a_first_build_that_ends_in_time(home, monkeypat
 	other = os.path.join(str(home), 'other')
 	os.mkdir(other)
 	built = mc.build_index(other, mssh=multiSSH3)
-	# (after the build above: on macOS it runs arp)
 	monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: pytest.fail('started a second build'))
 	monkeypatch.setattr(mc, 'FIRST_BUILD_BUDGET', WAIT)
 	finish = threading.Timer(0.02, os.replace, (built, os.path.join(directory, mc.INDEX_NAME)))

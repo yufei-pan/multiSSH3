@@ -318,9 +318,11 @@ def _host_table(tmp_path, names, aliases=(), groups=(), unavailable=()):
 		('alias_names', [sorted(name for name, _ in aliases)]),
 		('aliases', [['env_file'] + [str(number[member]) for member in members] for _, members in sorted(aliases)]),
 		('groups', [[text] + [str(number[member]) for member in members] for text, members in groups]),
-		('unavailable', [list(unavailable)]),
 	])
-	return mc.HostTable(mc.NsvIndex.load(path))
+	table = mc.HostTable(mc.NsvIndex.load(path))
+	# (as engine_for sets it for a request)
+	table.unavailable = frozenset(unavailable)
+	return table
 
 
 def test_many_hosts_are_grouped(tmp_path):
@@ -1124,3 +1126,180 @@ def test_blesh_gets_candidates_unescaped():
 	assert texts(query('mssh web1 systemctl status ', knowledges=knowledges, flags={'ble': '1'})) == ["'ssh*'"]
 	assert texts(query('mssh web1 echo ', knowledges=knowledges, flags={'ble': '1'})) == ['$HOME']
 	assert texts(query('mssh web1 echo ', knowledges=knowledges)) == ['\\$HOME']
+
+
+# The hosts just used come first (JUST_USED). now is the time of the request: the weights in memory() stay those at NOW, so two answers
+# differ by the bonus alone
+LONG_AGO = NOW + 10 ** 6
+
+
+def leave(tmp_path, runs):
+	'''The file that mssh leaves after these runs, (unix time of the end, hosts argument), in tmp_path (tests/test_last_runs.py has mssh write it).'''
+	last = {hosts: ts for ts, hosts in sorted(runs)}
+	rows = sorted(((ts, hosts) for hosts, ts in last.items()), reverse=True)[:multiSSH3._JUST_USED_KEPT]
+	(tmp_path / mc.JUST_USED_NAME).write_text(''.join('{}\t{}\n'.format(ts, hosts) for ts, hosts in rows))
+
+
+def at(tmp_path, now, lines, before, table=None, after='', shell='zsh', flags=None, left=None):
+	'''The answer at now to an operator who ran these lines. left: the runs that logged in, where it is not all of them.'''
+	leave(tmp_path, [(entry.ts, entry.hosts) for entry in (mc.parse_history_line(text, SPEC) for text in lines)] if left is None else left)
+	engine = mc.Engine(SPEC, [memory(lines)], table, now=now)
+	engine.just_used = mc.read_just_used(str(tmp_path), now)
+	return engine.query(mc.Request(shell, before, after, '' if before.endswith(' ') else before.split(' ')[-1], flags=flags))
+
+
+def scores(tmp_path, now, lines, before, **more):
+	return {candidate.text: candidate.score for candidate in at(tmp_path, now, lines, before, **more).candidates}
+
+
+SESSION = [line(NOW - 60 * number, '-su', 'db[1-2]', '"uptime"') for number in range(1, 6)]
+
+
+def test_the_hosts_just_used_come_first(tmp_path):
+	older = [line(NOW - 86400 - 60 * number, '-su', 'web1', '"uptime"') for number in range(50)]
+	assert texts(at(tmp_path, LONG_AGO, older + SESSION, 'mssh '))[0] == 'web1'
+	assert texts(at(tmp_path, NOW, older + SESSION, 'mssh '))[0] == 'db[1-2]'
+	# not where the text typed is the start of others alone
+	assert texts(at(tmp_path, NOW, older + SESSION, 'mssh w')) == ['web1']
+
+
+def test_the_hosts_just_used_come_before_a_word_used_40_times_a_day(tmp_path):
+	# its score is that of a habit: a bonus of a fixed size stood below it
+	habit = [line(NOW - 1200 - 2160 * number, '-su', 'all01', '"uptime"') for number in range(40 * 14)]
+	assert texts(at(tmp_path, LONG_AGO, habit + SESSION, 'mssh '))[0] == 'all01'
+	assert texts(at(tmp_path, NOW, habit + SESSION, 'mssh '))[0] == 'db[1-2]'
+
+
+def test_the_bonus_halves_with_each_half_life_and_ends_after_the_window(tmp_path):
+	lines = [line(NOW, '-su', 'web1', '"uptime"')] + [line(NOW - 90000, '-su', 'db1', '"uptime"')] * 3
+	plain = scores(tmp_path, LONG_AGO, lines, 'mssh ')
+	best = max(plain.values())
+
+	def bonus(now):
+		found = scores(tmp_path, now, lines, 'mssh ')
+		assert found['db1'] == plain['db1']
+		return found['web1'] - plain['web1']
+	assert bonus(NOW) == pytest.approx(mc.JUST_USED * best)
+	assert bonus(NOW + mc.JUST_USED_HALF_LIFE) == pytest.approx(mc.JUST_USED * best / 2)
+	assert bonus(NOW + 2 * mc.JUST_USED_HALF_LIFE) == pytest.approx(mc.JUST_USED * best / 4)
+	assert bonus(NOW + mc.JUST_USED_WINDOW - 1) > 0 == bonus(NOW + mc.JUST_USED_WINDOW)
+	# a run a little ahead of now (a clock set back since) counts as one now, one far ahead is none
+	assert bonus(NOW - mc.JUST_USED_WINDOW + 1) == pytest.approx(mc.JUST_USED * best)
+	assert bonus(NOW - mc.JUST_USED_WINDOW) == 0 == bonus(NOW - 50000)
+
+
+def test_the_bonus_is_for_the_hosts_argument_alone(tmp_path):
+	lines = HISTORY + SESSION
+	for before, after in (('mssh -X ', ''), ('mssh gpu[01-16] -X ', ''), ('mssh -u ', ' login1'), ('mssh -', ''), ('mssh login1 ', ''), ('mssh login1 "', ''), ('mssh login1 up', '')):
+		assert scores(tmp_path, NOW, lines, before, after=after) == scores(tmp_path, LONG_AGO, lines, before, after=after) != {}, before
+	assert scores(tmp_path, NOW, lines, 'mssh ') != scores(tmp_path, LONG_AGO, lines, 'mssh ')
+
+
+def test_only_what_mssh_logged_in_with_gets_the_bonus(tmp_path):
+	# the history has each line, also of a word typed by mistake where a host belongs, and one run again
+	table = _host_table(tmp_path, ['web1', 'web2', 'web3'])
+	lines = [line(NOW - number, '-su', hosts, '"uptime"') for number, hosts in enumerate(['hunter2', 'web1', 'hunter2', 'web3', 'web1,hunter2'])]
+	plain, found = scores(tmp_path, LONG_AGO, lines, 'mssh ', table=table), scores(tmp_path, NOW, lines, 'mssh ', table=table, left=[(NOW, 'web1'), (NOW, 'web2'), (NOW, 'gone1')])
+	# (web2 is in no history: the hosts file gives it. gone1 is nowhere, and does not become a candidate)
+	assert {text for text in plain if found[text] != plain[text]} == {'web1', 'web2'} and set(found) == set(plain) >= {'hunter2', 'web1,hunter2'}
+
+
+@pytest.mark.parametrize('text', [None, '', '\n', 'web1\n', '\ufffd\udcff'])
+def test_a_file_that_mssh_did_not_write_so_gives_no_bonus(tmp_path, text):
+	if text is not None:
+		(tmp_path / mc.JUST_USED_NAME).write_bytes(text.encode('utf-8', 'surrogateescape'))
+	assert mc.read_just_used(str(tmp_path), NOW) == {}
+
+
+def test_the_usual_hosts_stay_among_tabs_first_six_after_a_loop(tmp_path):
+	lines = [line(NOW - 90000, '-su', 'web1', '"uptime"')] * 20
+	lines += [line(NOW - 40 + number, '-su', 'n{:02d}'.format(number), '"uptime"') for number in range(1, 31)]
+	assert texts(at(tmp_path, NOW, lines, 'mssh '))[:6] == ['n30', 'n29', 'n28', 'n27', 'n26', 'web1']
+
+
+def test_the_bonus_is_not_for_the_grey_text(tmp_path):
+	# 50 runs of web1 yesterday give the text; a session on db[1-2] since would stand first with the bonus, and give none
+	lines = [line(NOW - 86400 - 60 * number, '-su', 'web1', '"uptime"') for number in range(50)] + SESSION
+	engine = mc.Engine(SPEC, [memory(lines)], now=NOW)
+	ghosts = [engine.suggest(mc.Request('bash', 'mssh ', '', ''))]
+	engine.just_used = {'db[1-2]': NOW}
+	ghosts.append(engine.suggest(mc.Request('bash', 'mssh ', '', '')))
+	assert [ghost.text.split()[0] for ghost in ghosts if ghost] == ['web1', 'web1']
+	assert (ghosts[0].kind, ghosts[0].text, ghosts[0].confidence) == (ghosts[1].kind, ghosts[1].text, ghosts[1].confidence)
+
+
+def many_hosts(tmp_path, **more):
+	'''60 hosts, more than are listed one by one: 25 of them used often last week, node55 once, just now.'''
+	table = _host_table(tmp_path, ['node{:02d}'.format(number) for number in range(1, 61)], **more)
+	lines = [line(NOW - 7 * 86400, '-su', 'node{:02d}'.format(number), '"uptime"') for number in range(1, 26) for _ in range(3)]
+	return table, lines + [line(NOW - 60, '-su', 'node55', '"uptime"')]
+
+
+# what the picker asks with: its menu alone lists a hosts argument just used that a group would hide
+MENU = {'menu': '1'}
+
+
+def test_a_host_just_used_is_listed_in_the_menu_however_many_hosts_there_are(tmp_path):
+	table, lines = many_hosts(tmp_path)
+	for typed in ('', 'node'):
+		assert 'node55' not in texts(at(tmp_path, LONG_AGO, lines, 'mssh ' + typed, table, flags=MENU))
+		assert texts(at(tmp_path, NOW, lines, 'mssh ' + typed, table, flags=MENU))[0] == 'node55'
+		assert texts(at(tmp_path, NOW, lines, 'mssh ' + typed, table, flags=MENU)).count('node55') == 1
+	# beside a group that holds all of them
+	names = table.names
+	table = _host_table(tmp_path, names, groups=[('node[01-60]', names)])
+	assert texts(at(tmp_path, LONG_AGO, lines, 'mssh node', table, flags=MENU)) == ['node[01-60]']
+	assert texts(at(tmp_path, NOW, lines, 'mssh node', table, flags=MENU)) == ['node55', 'node[01-60]']
+
+
+def test_tab_lists_and_inserts_what_it_did_before_the_host_was_just_used(tmp_path):
+	# the group alone at TAB, so that it is what is inserted; one more name would leave the start the two share
+	names = ['node{:02d}'.format(number) for number in range(1, 61)]
+	table = _host_table(tmp_path, names, groups=[('node[01-60]', names)])
+	lines = [line(NOW - 7 * 86400, '-su', 'node{:02d}'.format(number), '"uptime"') for number in range(1, 26) for _ in range(3)] + [
+		line(NOW - 60, '-su', 'node55', '"uptime"')]
+	for shell in ('bash', 'zsh', 'fish'):
+		assert texts(at(tmp_path, NOW, lines, 'mssh no', table, shell=shell)) == texts(at(tmp_path, LONG_AGO, lines, 'mssh no', table, shell=shell))
+		assert 'node55' not in texts(at(tmp_path, NOW, lines, 'mssh no', table, shell=shell))
+
+
+def test_the_picker_asks_for_the_menu_and_the_editors_tab_does_not(tmp_path):
+	table, lines = many_hosts(tmp_path)
+	engine = mc.Engine(SPEC, [memory(lines)], table, now=NOW)
+	engine.just_used = {'node55': NOW - 60}
+	assert mc.picker_items(mc.Request('bash', 'mssh ', '', ''), engine, lines, NOW)[0][0].text == 'node55'
+	assert 'node55' not in mc.editor_completions(engine, 'mssh ')[0]
+
+
+def test_a_hosts_list_just_used_is_listed_in_the_menu_where_one_more_host_makes_it(tmp_path):
+	table, lines = many_hosts(tmp_path)
+	lines += [line(NOW - 30, '-su', hosts, '"uptime"') for hosts in ('node01,node55', 'node02,node55,node03', 'root@node54')]
+	assert texts(at(tmp_path, NOW, lines, 'mssh node01,', table, flags=MENU))[0] == 'node01,node55'
+	assert texts(at(tmp_path, NOW, lines, 'mssh root@', table, flags=MENU))[0] == 'root@node54'
+	# only what goes on from the hosts typed (node57 is in no history here)
+	for hosts, there in (('node01,node57', True), ('node02,node57', False)):
+		assert ('node01,node57' in texts(at(tmp_path, NOW, lines, 'mssh node01,', table, flags=MENU, left=[(NOW, hosts)]))) == there
+	# the whole list only where one host is typed so far, as every hosts list used before
+	for typed in ('', 'node0'):
+		assert 'node02,node55,node03' in texts(at(tmp_path, NOW, lines, 'mssh ' + typed, table, flags=MENU))
+	assert 'node02,node55,node03' not in texts(at(tmp_path, NOW, lines, 'mssh node02,', table, flags=MENU))
+
+
+def test_a_host_just_used_keeps_what_is_said_of_it(tmp_path):
+	table, lines = many_hosts(tmp_path, unavailable=['node55'])
+	first = at(tmp_path, NOW, lines, 'mssh ', table, flags=MENU).candidates[0]
+	assert (first.text, first.description) == ('node55', 'unreachable recently')
+
+
+def test_a_host_just_used_is_found_in_any_case_where_readline_compares_so(tmp_path):
+	table, lines = many_hosts(tmp_path)
+	assert 'node55' not in texts(at(tmp_path, NOW, lines, 'mssh NODE', table, shell='bash', flags=MENU))
+	assert texts(at(tmp_path, NOW, lines, 'mssh NODE', table, shell='bash', flags=dict(ICASE, **MENU)))[0] == 'node55'
+
+
+def test_a_hosts_text_too_long_to_be_offered_is_not_offered_when_just_used(tmp_path):
+	names = ['web{:03d}.example'.format(number) for number in range(30)]
+	longest = ','.join(names)
+	assert len(longest) > mc.MAX_HOSTS_TEXT
+	table = _host_table(tmp_path, names)
+	assert longest not in texts(at(tmp_path, NOW, SESSION + [line(NOW - 1, '-su', longest, '"uptime"')], 'mssh ', table, flags=MENU))
