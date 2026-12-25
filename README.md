@@ -528,7 +528,7 @@ mssh's own history never keeps a password given with `-p` or `-ip` ([where one c
 
   Installing again keeps it on; `mssh --completion uninstall bash`, then `mssh --completion install bash`, turns it off.
 
-- **fish:** fish's own suggestions already use mssh's completion.
+- **fish:** fish draws suggestions of its own, from its history and from file names here, not from mssh's completion: press TAB or Ctrl-R for mssh's.
 
 ### Ctrl-R
 
