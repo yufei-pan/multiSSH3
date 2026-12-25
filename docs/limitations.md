@@ -1373,7 +1373,7 @@ each entry).
   also a backtick, a brace, a parenthesis, a redirect or, unless `glob_complete` is set, a pattern character). bash (readline) writes a
   directory holding a `$` or a backtick that is there by that name as the remote shell's word.
   Typed as the remote shell's word (`a\\\&b/`, `"cat a\\&b/`, `"cat zzd\\\$x/`), the names inside it complete, outside backticks. A directory
-  completed by TAB goes on completing, except one whose name holds a `\` ([the backslash entry](#zsh-no-names-inside-a-directory-whose-name-holds-a-backslash)).
+  completed by TAB goes on completing, except one whose name holds a `\` ([the backslash entry](#no-names-inside-a-directory-whose-name-holds-a-backslash-in-bash-also-a-quote)).
   With ble.sh the same for a directory whose name holds a `$`, typed bare: with a directory `zzd$x` here, `mssh h cat zzd$x/zz<TAB>`
   offers nothing (6.47 wrote `zzd/zzin`, which the remote shell reads as another path); typed `zzd\$x/zz` it completes.
 - Why: zsh keeps the directories typed before the word as typed (`compadd -p`); writing them again would need the glue
@@ -1396,15 +1396,15 @@ each entry).
 - Revisit when: ble.sh gains a way to insert a quoted brace.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
 
-### readline and ble.sh: no names inside a directory whose name holds a quote or a backslash
+### No names inside a directory whose name holds a backslash, in bash also a quote
 - Kind: known limitation
-- What the operator sees: in bash, under readline and ble.sh, nothing is offered inside a local directory whose name holds
-  `"`, `'` or `\` (`mssh h cat zzq<TAB>` gives `zzq\\\"x/`, and the next TAB nothing).
+- What the operator sees: nothing is offered inside a local directory whose name holds a `\`, and in bash, under readline and ble.sh, a `"` or
+  a `'` (`mssh h cat zzq<TAB>` gives `zzq\\\"x/`, and the next TAB nothing).
 - Why: bash dequotes the word for compgen, and readline's file name completion (ble.sh's too) dequotes its directory
   part once more before reading it: a `"` or `'` there opens a quote and a `\` goes, so another directory is read. Names
-  inside it would need the glue to list the directory itself.
-- Revisit when: an operator has such directories and misses their names.
-- Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
+  inside it would need the glue to list the directory itself. In zsh it is zsh's own: with no glue it does the same (5.0.2 and 5.9).
+- Revisit when: an operator has such directories and misses their names, or zsh changes.
+- Approved: bash 2026-11-03, zsh 2026-11-06, the user chose "Known limitation (Recommended)" both times.
 
 ### ble.sh: an expansion partway through a quoted command's word gets no file names
 - Kind: known limitation
@@ -1627,14 +1627,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone reports using interactive posix mode.
 - Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
 
-### zsh: no names inside a directory whose name holds a backslash
-- Kind: known limitation
-- What the operator sees: zsh offers nothing for a word inside a directory whose name holds a backslash. Stock zsh with no
-  glue does the same, on 5.0.2 and 5.9.
-- Why: it comes from zsh itself, and it takes a rare directory name.
-- Revisit when: zsh changes.
-- Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
-
 ### zsh before 5.3 with zsh-autosuggestions: keys arriving together can run the older line's grey text
 - Kind: known limitation
 - What the operator sees: on zsh before 5.3 (5.0.2 to 5.2) with zsh-autosuggestions (in its synchronous mode too), keys that
@@ -1804,33 +1796,21 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
-### zsh before 5.3: TAB in a quoted command whose completion mixes matchers takes the quote off the line
+### zsh: TAB in a quoted command whose completion mixes matchers can take the quote off the line
 - Kind: known limitation
-- What the operator sees: in zsh before 5.3 (5.0.2 on EL7), in a quoted command whose completion adds names with a matcher and then
-  without one, TAB takes the opening quote off the line, as in 6.49 and as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives
-  `mssh h zzc /etc --col`, the second TAB leaves it, the third gives `--color` and the fourth `--colother` (with zsh's default options).
-  zsh 5.3 and later keep the quote (6.50).
-- Why: zsh before 5.3 starts no menu by itself at the TAB after one that wrote nothing, so the check that keeps the quote on 5.3 and later
-  (`_mssh_complete_keep_head`) is off there: kept, the line stayed as typed TAB after TAB.
-- Revisit when: an operator on zsh before 5.3 asks. A TAB that finds the list of the same line still valid (`compstate[old_list]`) could
-  start the menu itself, but with `_oldlist` among the completers a first try lost the quote one TAB later than 6.49, and it adds a
-  second, version-gated path to the check that keeps the quote.
-- Noted: 2026-11-29; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
-- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
-
-### zsh: with `auto_list` off, `bash_auto_list` or `glob_complete`, TAB in a quoted command whose completion mixes matchers takes the quote off
-- Kind: known limitation
-- What the operator sees: in zsh 5.3 and later, with `auto_list` off and `auto_menu` on, with `bash_auto_list`, or with `glob_complete`,
-  in a quoted command whose completion adds names with a matcher and then without one, TAB takes the opening quote (or the words typed)
-  off the line, as 6.49 did and as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives `mssh h zzc /etc --col...`. With the other
-  option sets tried, 6.50 keeps the quote.
-- Why: zsh keeps no track of the list there: with `auto_list` off, a TAB that writes nothing leaves the next TAB starting nothing (an
-  earlier 6.50 build kept the line as typed for good that way), and with `glob_complete` a pattern may replace the word. Each try to cover
-  them added state that the reviews found faults in. The cause is zsh's own; the report to the zsh maintainers was sent on
-  2026-12-01 (drafted in docs/progress/zsh-mixed-matcher-quote-report.md).
+- What the operator sees: in zsh, in a quoted command whose completion adds names with a matcher and then without one, TAB can take the
+  opening quote (or the words typed) off the line, as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives `mssh h zzc /etc --col`.
+  Before zsh 5.3 (5.0.2 on EL7) it always does; the second TAB leaves the line, the third gives `--color` and the fourth `--colother` (with
+  zsh's default options). On zsh 5.3 and later it does only with `auto_list` off and `auto_menu` on, with `bash_auto_list`, or with
+  `glob_complete`; with the other option sets tried, 6.50 and later keep the quote.
+- Why: the cause is zsh's own, still there in 5.9.2 and in its source of 2026-11-25; the report to the zsh maintainers was sent on
+  2026-12-01 (drafted in docs/progress/zsh-mixed-matcher-quote-report.md). The check that keeps the quote elsewhere (`_mssh_complete_keep_head`) is off there, as
+  zsh starts no menu after a TAB that wrote nothing: kept, the line stayed as typed TAB after TAB. With `glob_complete` a pattern may
+  replace the word. Starting the menu from the list of the TAB before (`compstate[old_list]`) lost the quote one TAB later with `_oldlist`
+  among the completers, and each try to cover the options added state that the reviews found faults in.
 - Revisit when: zsh changes this, or an operator asks.
-- Noted: 2026-11-29.
-- Approved: chief's decision, 2026-11-30 (C304).
+- Noted: 2026-11-29. Two entries up to 6.89.
+- Approved: before zsh 5.3, 2026-12-02, the user chose "Known limitation (Recommended)"; with those options, chief's decision, 2026-11-30 (C304).
 
 ### zsh: a name holding `!` in a double quote that the remote command opens in a quoted command is not offered
 - Kind: known limitation
