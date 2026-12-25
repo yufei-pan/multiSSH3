@@ -7685,7 +7685,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		commands (list or None): List of commands to run on the hosts. If files are used, defines the destination. Default: None.
 		oneonone (bool): If True, run each command on the corresponding host (1:1 mapping). Default: DEFAULT_ONE_ON_ONE.
 		timeout (int): Idle timeout: stop a host's command after this many seconds without output. Default: DEFAULT_TIMEOUT.
-		password (str): Password for SSH/IPMI authentication. Default: DEFAULT_PASSWORD.
+		password (str): The ssh password. With ipmi, only for the ssh to a host whose IPMI logins all failed: the BMCs' login is DEFAULT_IPMI_USERNAME and DEFAULT_IPMI_PASSWORD. Default: DEFAULT_PASSWORD.
 		no_watch (bool): If True, do not use curses TUI; just print output. Default: DEFAULT_NO_WATCH.
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
@@ -7697,7 +7697,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
 		scp (bool): Use scp for file transfer (instead of rsync). Default: DEFAULT_SCP.
 		gather_mode (bool): Gather files from hosts (pull mode). Default: False.
-		username (str or None): Username for SSH/IPMI. Default: DEFAULT_USERNAME.
+		username (str or None): The ssh user (with ipmi, as password). Default: DEFAULT_USERNAME.
 		extraargs (str or list or None): Extra args for SSH/SCP/rsync. Default: DEFAULT_EXTRA_ARGS.
 		skip_unreachable (bool): Skip hosts marked as unreachable (each is returned, not run, with return code 255). Default: DEFAULT_SKIP_UNREACHABLE.
 		no_env (bool): Do not load environment variables from shell. Default: DEFAULT_NO_ENV.

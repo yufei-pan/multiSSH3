@@ -723,7 +723,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Will strip `ipmitool` from the start of the command if it is present. Without a command, runs `power status`.
 - Will replace the host's resolved IP address header with `DEFAULT_IPMI_INTERFACE_IP_PREFIX` in this mode
 - Ex: `10.0.0.1` + `DEFAULT_IPMI_INTERFACE_IP_PREFIX='192.168'` -> `192.168.0.1`
-- If a login fails, mssh tries the next IPMI definition that applies to the host (see `DEFAULT_IPMI_DEFINITIONS` in [All Changable Config Options](#all-changable-config-options--global-variables-)), then falls back to ssh: it logs in to the host itself (with `-u` / `-p` when given, at the `-pre` address rather than the `-mpre` one) and runs `ipmitool <command>` there. Without `ipmitool` on this machine it goes to ssh at once.
+- If a login fails, mssh tries the next IPMI definition that applies to the host (see `DEFAULT_IPMI_DEFINITIONS` in [All Changable Config Options](#all-changable-config-options--global-variables-)), then falls back to ssh: it logs in to the host itself (with `-u` / `-p` when given, `MSSH_PASSWORD` and `DEFAULT_PASSWORD` too, at the `-pre` address rather than the `-mpre` one) and runs `ipmitool <command>` there. Where the hosts you give are the BMCs themselves, that is the BMC's own ssh server, which gets that password. Without `ipmitool` on this machine it goes to ssh at once.
 - Which IPMI logins it tries, and in which order: see [IPMI Logins](#ipmi-logins).
 
 > **IPMI logins default to `admin` / `admin`.** Unless `-iu` / `-ip` or a config file say otherwise, mssh runs `ipmitool -U admin -P admin` against every host's BMC. `-u` / `-p` (`DEFAULT_USERNAME` / `DEFAULT_PASSWORD`) are not used for IPMI logins, only for the ssh fallback. A wrong password can count towards a BMC's lockout, so give the right ones:
@@ -1212,7 +1212,9 @@ A host skipped because it was unreachable in a recent run ( see `-x, --skip_unre
 ```python
 import multiSSH3
 ethReachableHosts = multiSSH3.run_command_on_hosts(nodesToCheck,['echo hi'],return_unfinished = True) # return_unfinished will return the host objects immediately without waiting for all hosts to finish.
-ipmiReachableHosts = multiSSH3.run_command_on_hosts(nodesToCheck,['power status'], timeout = timeout, ipmi=True, password=password, skip_unreachable=False) # ipmi command
+# the login of the BMCs. (Not username= and password=: they are the ssh login of the hosts, which get it where every IPMI login failed)
+multiSSH3.DEFAULT_IPMI_USERNAME, multiSSH3.DEFAULT_IPMI_PASSWORD = bmcUser, bmcPassword
+ipmiReachableHosts = multiSSH3.run_command_on_hosts(nodesToCheck,['power status'], timeout = timeout, ipmi=True, skip_unreachable=False) # ipmi command
 # You can use blocks like the following block to wait on a specific host list to finish ( That does respect timeout even if the host is hanging )
 # Following block also implement an exponential backoff.
 sleep_interval = 0.0001
@@ -1240,7 +1242,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		commands (list or None): List of commands to run on the hosts. If files are used, defines the destination. Default: None.
 		oneonone (bool): If True, run each command on the corresponding host (1:1 mapping). Default: DEFAULT_ONE_ON_ONE.
 		timeout (int): Idle timeout: stop a host's command after this many seconds without output. Default: DEFAULT_TIMEOUT.
-		password (str): Password for SSH/IPMI authentication. Default: DEFAULT_PASSWORD.
+		password (str): The ssh password. With ipmi, only for the ssh to a host whose IPMI logins all failed: the BMCs' login is DEFAULT_IPMI_USERNAME and DEFAULT_IPMI_PASSWORD. Default: DEFAULT_PASSWORD.
 		no_watch (bool): If True, do not use curses TUI; just print output. Default: DEFAULT_NO_WATCH.
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
@@ -1251,7 +1253,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
 		scp (bool): Use scp for file transfer (instead of rsync). Default: DEFAULT_SCP.
 		gather_mode (bool): Gather files from hosts (pull mode). Default: False.
-		username (str or None): Username for SSH/IPMI. Default: DEFAULT_USERNAME.
+		username (str or None): The ssh user (with ipmi, as password). Default: DEFAULT_USERNAME.
 		extraargs (str or list or None): Extra args for SSH/SCP/rsync. Default: DEFAULT_EXTRA_ARGS.
 		skip_unreachable (bool): Skip hosts marked as unreachable. Default: DEFAULT_SKIP_UNREACHABLE.
 		no_env (bool): Do not load environment variables from shell. Default: DEFAULT_NO_ENV.
