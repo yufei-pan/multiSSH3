@@ -66,6 +66,7 @@ def test_run_command_gather_mode_scp(fake_host, monkeypatch):
 		gatherMode=True,
 	)
 	host.use_terminal = True  # a lone -nw command: test_command_terminal.py covers the options added without one
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
 	gather_calls = []
 
@@ -952,6 +953,7 @@ def test_rsync_rsh_is_the_configured_ssh_with_each_argument_intact(fake_host, mo
 	host = fake_host("mock-a", "/dest/", files=["/src/a"], identity_file=identity_file)
 	# run alone on the terminal: no NumberOfPasswordPrompts=0 (no-tty-prompts) among the words checked here
 	host.use_terminal = True
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 

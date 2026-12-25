@@ -55,9 +55,9 @@ REFUSED = {'whitespace': "a word with whitespace in front of a '-': mssh's optio
 # the files sort in the order of the runs)
 FAKE = ('#!/bin/sh\nn=$(ls "$RECORD".* 2>/dev/null | wc -l)\nout=$(printf "%s.%06d.%s" "$RECORD" "$n" "$$")\n'
 	'{ printf "SSHPASS=%s\\0" "${SSHPASS-UNSET}"; for word in "$@"; do printf "%s\\0" "$word"; done; } > "$out"\nexit 0\n')
-# the options mssh gives every ssh it runs on a single host (the host key's and NumberOfPasswordPrompts, where no password is given, as one word each:
+# the options mssh gives every ssh it runs on a single host (the host key's and the two on asking for a password, where none is given, as one word each:
 # there is no terminal here), after its own -E LOGFILE; ours are the rest
-DEFAULT_WORDS = tuple(HOST_KEY_OPTIONS) + ('-o NumberOfPasswordPrompts=0', '-o\0ConnectTimeout=30', '-o\0ServerAliveInterval=15', '-o\0ServerAliveCountMax=4')
+DEFAULT_WORDS = tuple(HOST_KEY_OPTIONS) + ('-o PasswordAuthentication=no', '-o NumberOfPasswordPrompts=1', '-o\0ConnectTimeout=30', '-o\0ServerAliveInterval=15', '-o\0ServerAliveCountMax=4')
 
 
 def stops(name, hint='more'):

@@ -3,6 +3,7 @@ What a fetch brings that gives rights to whoever uses it (a set-user-ID or set-g
 said once where other users can reach it.
 '''
 import os
+import shlex
 import shutil
 import stat
 import tempfile
@@ -25,8 +26,10 @@ CAPABILITY = b"\x01\x00\x00\x02\x00\x20\x00\x00" + b"\x00" * 12
 def logs():
 	'''A folder that every user can enter (pytest's own are closed to others).'''
 	folder = tempfile.mkdtemp(prefix="mssh-logs-", dir="/tmp")
+	umask = os.umask(0o022)
 	os.chmod(folder, 0o755)
 	yield Path(folder)
+	os.umask(umask)
 	shutil.rmtree(folder)
 
 
@@ -40,9 +43,9 @@ def _said(capsys, *hosts, **kwargs):
 	return capsys.readouterr().err.splitlines()
 
 
-def _line(folder, count, first):
-	return ("Warning: other users can enter {0}, and files that give rights to whoever uses them (a set-user-ID or set-group-ID bit, a capability, a device node) "
-		"were fetched there: {1}, the first {2}. Close the folder ( chmod 700 {0} ), or take the bits off ( chmod ug-s FILE ).").format(folder, count, first)
+def _line(count, first):
+	return ("Warning: files that give rights to whoever uses them (a set-user-ID or set-group-ID bit, a capability, a device node) were fetched to where other users can reach "
+		"them: {}, the first {}. Keep them in a folder that only you can enter ( chmod 700 ), or take the bits off ( chmod ug-s FILE ).").format(count, shlex.quote(str(first)))
 
 
 def _put(path, mode=0o755):
@@ -67,7 +70,7 @@ def test_a_fetch_brings_the_bits_and_says_so(real_host, logs, capsys, scp):  # n
 	# (scp from OpenSSH 9.0 on drops the bits itself, and the system does as a user other than root writes the file)
 	kept = not scp or os.geteuid() == 0 and multiSSH3._scp_uses_remote_shell([shutil.which("scp"), "-rp"])
 	assert modes == ({"sudo": "0o4755", "wall": "0o2755", "ls": "0o755"} if kept else dict.fromkeys(modes, "0o755"))
-	assert _said(capsys, host, started=started) == ([_line(str(logs) + "/", 2, place / "sudo")] if kept else [])
+	assert _said(capsys, host, started=started) == ([_line(2, place / "sudo")] if kept else [])
 
 
 @needs_root
@@ -85,7 +88,7 @@ def test_root_s_fetch_brings_device_nodes_and_capabilities_and_says_so(real_host
 
 	assert host.returncode == 0
 	assert os.getxattr(str(logs / "dir" / "ping"), "security.capability") == CAPABILITY and stat.S_ISCHR(os.stat(str(logs / "dir" / "device")).st_mode)
-	assert _said(capsys, host) == [_line(str(logs) + "/", 2, logs / "dir" / "device")]
+	assert _said(capsys, host) == [_line(2, logs / "dir" / "device")]
 
 
 def test_one_line_for_all_hosts_and_places(logs, capsys):
@@ -94,7 +97,7 @@ def test_one_line_for_all_hosts_and_places(logs, capsys):
 	_put(logs / "h3" / "bin" / "su", 0o755)
 	hosts = [_host(logs / name, "/usr/bin/") for name in ("h1", "h2", "h3")] + [_host(logs / "h1", "/usr/bin")]
 
-	assert _said(capsys, *hosts) == [_line(str(logs / "h1") + "/", 2, logs / "h1" / "bin" / "su")]
+	assert _said(capsys, *hosts) == [_line(2, logs / "h1" / "bin" / "su")]
 
 
 @pytest.mark.parametrize("files, path", [
@@ -105,24 +108,55 @@ def test_one_line_for_all_hosts_and_places(logs, capsys):
 	(["/usr/bin/"], "su"),
 	(["/usr/bin/."], "x/su"),
 	(["~"], "carol/su"),
+	(["/usr/bin/$NAME"], "su"),
+	(["/usr/bin/my\\ su"], "my su"),
 ])
 def test_where_what_was_fetched_lies(logs, capsys, files, path):
 	_put(logs / path, 0o4755)
 
-	assert _said(capsys, _host(logs, *files)) == [_line(str(logs) + "/", 1, logs / path)]
+	assert _said(capsys, _host(logs, *files)) == [_line(1, logs / path)]
+
+
+def test_a_name_that_nothing_came_under_is_no_reason_to_look_at_all_that_lies_there(logs, capsys, monkeypatch):
+	# (no such file on the host, or no such host. A shared folder can hold millions of others' files)
+	_put(logs / "carol" / "su", 0o4755)
+	monkeypatch.setattr(multiSSH3.os, "listdir", lambda path: pytest.fail("looked into " + str(path)))
+
+	assert _said(capsys, _host(logs, "/etc/app.conf", "/var/log/*.log")) == []
+
+
+@pytest.mark.parametrize("mode, said", [(0o755, "Note: other users can enter a folder that was fetched into, and mssh did not look at all that lies there"),
+	(0o4755, "were fetched to where other users can reach them: ")], ids=["none_yet", "some"])
+def test_the_look_ends_when_it_has_taken_as_long_as_the_run(logs, monkeypatch, capsys, mode, said):
+	for number in range(200):
+		_put(logs / str(number), mode)
+	clock, looked, lstat = [time.time()], [], os.lstat
+
+	def a_slow_disk(path, *args, **kwargs):
+		clock[0] += 0.1
+		looked.append(path)
+		return lstat(path, *args, **kwargs)
+	hosts, started = [_host(logs, "/usr/bin/")], clock[0] - 3
+	monkeypatch.setattr(multiSSH3.time, "time", lambda: clock[0])
+	monkeypatch.setattr(multiSSH3.os, "lstat", a_slow_disk)
+	(line,) = _said(capsys, *hosts, started=started)
+
+	# (about 3 s at 10 files a second, of 200)
+	assert 20 < len(looked) < 60
+	assert said in line and (" or more, the first " in line) == (mode == 0o4755)
 
 
 def test_a_file_fetched_to_a_name_of_its_own(logs, capsys, monkeypatch):
 	_put(logs / "h1", 0o4755)
-	assert _said(capsys, _host(logs / "h1", "/usr/bin/su")) == [_line(logs, 1, logs / "h1")]
+	assert _said(capsys, _host(logs / "h1", "/usr/bin/su")) == [_line(1, logs / "h1")]
 	monkeypatch.chdir(str(logs))
-	assert _said(capsys, _host("h1", "/usr/bin/su")) == [_line(".", 1, "h1")]
+	assert _said(capsys, _host("h1", "/usr/bin/su")) == [_line(1, "h1")]
 
 
 def test_a_destination_that_is_a_link(logs, capsys):
 	_put(logs / "big" / "su", 0o4755)
 	(logs / "h1").symlink_to("big")
-	assert _said(capsys, _host(logs / "h1", "/usr/bin/")) == [_line(str(logs / "h1") + "/", 1, logs / "h1" / "su")]
+	assert _said(capsys, _host(logs / "h1", "/usr/bin/")) == [_line(1, logs / "h1" / "su")]
 
 
 @pytest.mark.parametrize("closed, said", [(".", False), ("h1", False), ("h1/bin", False), (None, True)])
@@ -179,5 +213,5 @@ def test_a_run_says_it_after_its_output(real_host, logs, monkeypatch, capsys, kw
 	hosts = multiSSH3.run_command_on_hosts("127.0.0.1,127.0.0.2", str(logs) + "/#HOST#/", **options)
 
 	assert [host.returncode for host in hosts] == [0, 0]
-	lines = [line for line in capsys.readouterr().err.splitlines() if "other users can enter" in line]
-	assert lines == [_line(str(logs) + "/127.0.0.1/", 2, logs / "127.0.0.1" / "su")] * said
+	lines = [line for line in capsys.readouterr().err.splitlines() if "give rights" in line]
+	assert lines == [_line(2, logs / "127.0.0.1" / "su")] * said

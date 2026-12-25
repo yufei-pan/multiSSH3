@@ -691,12 +691,12 @@ def test_a_run_that_could_not_connect_is_listed_from_ssh_s_lines(fake_host, monk
 
 def test_each_try_reads_its_own_lines(fake_host, monkeypatch):
 	# with --debug a dropped try's lines stay: the retry reads the file from where it started, not those lines again
-	dropped = b"Connection closed by 10.0.0.7 port 22\r\n"
+	dropped = b"kex_exchange_identification: Connection closed by remote host\r\n"
 	host, argvs = _run(fake_host, monkeypatch, [dict(returncode=255, log=dropped), dict(stdout=b"ok\n", log=b"second try\r\n")],
 		debug=True)
 
 	assert len(argvs) == 2 and argvs[0] == argvs[1]
-	assert host.stderr.count("Connection closed by 10.0.0.7 port 22") == 1
+	assert host.stderr.count("kex_exchange_identification: Connection closed by remote host") == 1
 	assert host.stderr[-1] == "second try" and host.ssh_lines == slice(len(host.stderr) - 1, len(host.stderr))
 	assert host.returncode == 0
 
@@ -924,7 +924,7 @@ def test_under_t_a_line_an_earlier_try_logged_is_no_answer(fake_host, monkeypatc
 	# (a line in the log), the retry is quiet until -t stops it
 	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
 	clock = Clock(monkeypatch)
-	tries = [lambda argv: FakeSsh(argv, returncode=255, log=b"Connection closed by 10.0.0.7 port 22\r\n"),
+	tries = [lambda argv: FakeSsh(argv, returncode=255, log=b"kex_exchange_identification: Connection closed by remote host\r\n"),
 		lambda argv: QuietSsh(argv, clock)]
 	started = []
 

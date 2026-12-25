@@ -269,7 +269,7 @@ def test_under_t_the_retry_after_a_dropped_login_gets_the_settings_timeouts(fake
 	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
 	monkeypatch.delitem(multiSSH3._binPaths, "sshpass", raising=False)
-	results = [dict(returncode=255, log=b"Connection closed by 10.0.0.7 port 22\r\n"), dict(stdout=b"ok\n")]
+	results = [dict(returncode=255, log=b"kex_exchange_identification: Connection closed by remote host\r\n"), dict(stdout=b"ok\n")]
 	calls = []
 
 	def popen(argv, **kwargs):

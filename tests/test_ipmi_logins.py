@@ -385,7 +385,7 @@ def test_end_to_end_definitions_only(tmp_path):
 	runs = _mssh_ipmi_run(tmp_path, {'DEFAULT_IPMI_DEFINITIONS': [{'username': 'u1', 'password': 'p1'}, {'username': 'u2', 'password': 'p2'}]})
 	assert _ipmitool_logins(runs) == [('u1', 'p1'), ('u2', 'p2')]
 	# then ipmitool on the host over ssh, once
-	assert [_without_ssh_log(run) for run in runs if run[0] == 'ssh'] == [['ssh'] + HOST_KEY_OPTIONS + ['-o NumberOfPasswordPrompts=0',
+	assert [_without_ssh_log(run) for run in runs if run[0] == 'ssh'] == [['ssh'] + HOST_KEY_OPTIONS + ['-o PasswordAuthentication=no', '-o NumberOfPasswordPrompts=1',
 		'-o', 'ConnectTimeout=30', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '--', '127.0.0.1', 'ipmitool power status']]
 
 

@@ -18,7 +18,7 @@ import multiSSH3
 from test_ssh_own_lines import BINS, FakeSsh, QuietSsh, Clock
 
 CONNECT = b"ssh: connect to host node1 port 22: Connection timed out\r\n"
-CLOSED = b"Connection closed by 10.0.0.7 port 22\r\n"
+CLOSED = b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by 10.0.0.7 port 22\r\n"
 IPMI_FAIL = b"Error: Unable to establish IPMI v2 / RMCP+ session\n"
 NO_DEVICE = b"Could not open device at /dev/ipmi0 or /dev/ipmi/0 or /dev/ipmidev/0: No such file or directory\n"
 RSYNC_CLOSED = (b"rsync: connection unexpectedly closed (0 bytes received so far) [sender]\n"

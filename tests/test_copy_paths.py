@@ -322,9 +322,7 @@ def test_an_empty_destination_stops_mssh_before_anything_runs(here, monkeypatch,
 @pytest.mark.parametrize("gather", [[], ["-G"]], ids=["push", "fetch"])
 def test_a_copy_that_names_its_destination_or_has_none_goes_on(here, monkeypatch, capsys, gather):
 	for words in (["."], ["~"], [".", "/dest/"], ["./ "], ["./''"]):
-		# (what the host's shell makes of ./'' is ./, and a push sends the path that it stands for)
-		sent = [word if gather else word.replace("''", '') for word in words]
-		assert _main(monkeypatch, capsys, gather + ["-f", "a", "h1"] + words) == (0, [("h1", word, ["a"]) for word in sent], [])
+		assert _main(monkeypatch, capsys, gather + ["-f", "a", "h1"] + words) == (0, [("h1", word, ["a"]) for word in words], [])
 	(here / " ").write_text("a file with such a name")
 	assert _main(monkeypatch, capsys, gather + ["-f", "./ ", "h1", "/dest/"]) == (0, [("h1", "/dest/", ["./ "])], [])
 	# what the shell leaves of: mssh -f a h1 $DST

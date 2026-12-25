@@ -8,6 +8,7 @@ import itertools
 import random
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
@@ -186,6 +187,55 @@ def test_lists_and_networks_in_the_library(monkeypatch):
 	assert sorted(host.name for host in multiSSH3.run_command_on_hosts(["node[1,3]", "db1,db2"], ["true"], no_start=True)) == ["db1", "db2", "node1", "node3"]
 	assert sorted(host.name for host in multiSSH3.run_command_on_hosts("node[1,3],10.0.0.0/30", ["true"], username="root", no_start=True)) == [
 		"root@10.0.0.1", "root@10.0.0.2", "root@node1", "root@node3"]
+
+
+# a name in a list. (6.82 to 6.88 read its letters as hex digits: db-1 and db-b counted down and were nobody, without a word, and db-100 was db, dc, ... ff and 100)
+NAMES_IN_LISTS = [
+	("[web1,db-1]", ["db-1", "web1"]),
+	("[db-1,db-2]", ["db-1", "db-2"]),
+	("root@[db-1, web1]", ["root@db-1", "root@web1"]),
+	("[web1,db-100]", ["db-100", "web1"]),
+	("[web1,db-b,c-1,dc1-2,x-1]", ["c-1", "db-b", "dc1-2", "web1", "x-1"]),
+	("[web1,web-1,gpu-a-1]", ["gpu-a-1", "web-1", "web1"]),
+	("rack[a-1,b-2,web-3]", ["racka-1", "rackb-2", "rackweb-3"]),
+	("[web1,db-1][a,b]", ["db-1a", "db-1b", "web1a", "web1b"]),
+]
+# ranges, as before: what counts up, and numbers that count down (a script's node[1-3,5-$N])
+RANGES_IN_LISTS = [
+	("[a-c,x1]", ["a", "b", "c", "x1"]),
+	("[web1,x-z]", ["web1", "x", "y", "z"]),
+	("n[1a-1f,30]", ["n1a", "n1b", "n1c", "n1d", "n1e", "n1f", "n30"]),
+	("n[fa-ff,1]", ["n1", "nfa", "nfb", "nfc", "nfd", "nfe", "nff"]),
+	("n[a-10,20]", ["n10", "n20", "na", "nb", "nc", "nd", "ne", "nf"]),
+	("n[08-0b,00c]", ["n00c", "n08", "n09", "n0a", "n0b"]),
+	("n[01-03,07]", ["n01", "n02", "n03", "n07"]),
+	("n[1-3,9-7]", ["n1", "n2", "n3"]),
+	("n[db-de]", ["ndb", "ndc", "ndd", "nde"]),
+]
+
+
+@pytest.mark.parametrize("text, names", NAMES_IN_LISTS + RANGES_IN_LISTS)
+def test_a_name_in_a_list_is_that_host_to_run_on_and_to_skip(monkeypatch, capsys, text, names):
+	# (each name has an address of its own: names are looked up side by side)
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda name: "10.{}.{}.{}".format(*zlib.crc32(name.encode()).to_bytes(4, "big")[1:]))
+	monkeypatch.setattr(multiSSH3, "__mainReturnCode", 0)
+
+	assert sorted(host.name for host in multiSSH3.run_command_on_hosts(text, ["true"], no_start=True)) == names
+	assert "Error" not in capsys.readouterr().err
+	hosts = multiSSH3.run_command_on_hosts(",".join(names + ["db", "other"]), ["true"], skip_hosts=text, no_start=True)
+	assert sorted(host.name for host in hosts) == ["db", "other"]
+	err = capsys.readouterr().err
+	assert "NOT skipped" not in err and ("counts down" in err) == ("9-7" in text)
+	assert multiSSH3.__mainReturnCode == 0
+
+
+def test_a_range_that_counts_down_alone_names_nobody(monkeypatch, capsys):
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda name: pytest.fail("looked up " + name))
+
+	for text, part in (("n[3-1]", "3-1"), ("n[f-1]", "f-1"), ("n[1,3-2]", "3-2")):
+		assert multiSSH3._why_names_no_hosts(text) == "the range [{}] counts down".format(part)
+	assert multiSSH3._why_names_no_hosts("n[1,f-1]") is None
+	assert multiSSH3.expand_hostnames_local("[db-1]") == ([], [])
 
 
 def test_lists_and_networks_in_an_alias(no_lookups, monkeypatch, tmp_path):

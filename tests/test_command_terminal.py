@@ -9,6 +9,7 @@ once with its reason.
 '''
 import os
 import select
+import shlex
 import subprocess
 import sys
 import threading
@@ -168,19 +169,22 @@ def _terminal_decisions(fake_host, monkeypatch, count=1, max_connections=4, tui=
 
 
 @pytest.mark.parametrize("terminal, variable, asks", [(True, None, True), (False, None, os.name != "posix"), (False, "DISPLAY", True), (False, "WAYLAND_DISPLAY", True)])
-def test_a_lone_command_asks_only_where_ssh_has_something_to_ask_with(fake_host, monkeypatch, terminal, variable, asks):
-	# from cron there is no terminal: ssh would send each password empty. With a display named, ssh starts its askpass program
+def test_one_command_from_cron_sends_no_password_empty(fake_host, monkeypatch, terminal, variable, asks):
+	# there is no terminal, and ssh would send each password empty. With a display named, ssh starts its askpass program. A host may want keyboard-interactive beside the
+	# key and ask nothing there (a second factor that lets this machine through): ssh still tries it, once, and does not with NumberOfPasswordPrompts=0
 	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: terminal)
-	for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+	for name in ("DISPLAY", "WAYLAND_DISPLAY", "SSH_ASKPASS_REQUIRE"):
 		monkeypatch.delenv(name, raising=False)
 	if variable:
 		monkeypatch.setenv(variable, ":0")
-	assert _terminal_decisions(fake_host, monkeypatch, count=1) == [asks]
-	assert _terminal_decisions(fake_host, monkeypatch, count=2, max_connections=1) == [asks] * 2
+	options = ["-o PasswordAuthentication=no", "-o NumberOfPasswordPrompts=1"]
+	for kwargs in (dict(), dict(files=["/etc/hostname"], scp=True), dict(files=["/etc/hostname"])):
+		words = _started_argv(fake_host, monkeypatch, use_terminal=True, **kwargs)
+		words = shlex.split(words[words.index("--rsh") + 1]) if "--rsh" in words else words
+		assert [word for word in words if "Password" in word] == ([] if asks else options)
 
 
 def test_only_a_command_running_alone_without_the_tui_keeps_the_terminal(fake_host, monkeypatch):
-	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 	assert _terminal_decisions(fake_host, monkeypatch, count=1) == [True]
 	assert _terminal_decisions(fake_host, monkeypatch, count=3) == [False] * 3
 	assert _terminal_decisions(fake_host, monkeypatch, count=3, max_connections=1) == [True] * 3
@@ -274,6 +278,7 @@ def test_ssh_asks_for_passwords_where_something_answers(fake_host, monkeypatch, 
 	monkeypatch.delenv("SSH_ASKPASS_REQUIRE", raising=False)
 	if case == "terminal":
 		# -nw with one host: the operator types it, as with plain ssh
+		monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 		argv = _started_argv(fake_host, monkeypatch, use_terminal=True)
 	elif case == "sshpass":
 		# -p: sshpass answers on its own pty
@@ -368,7 +373,7 @@ def test_the_note_takes_ssh_s_own_denial_whatever_name_it_gives(fake_host, monke
 	assert "ssh could not ask for the password (or key passphrase) of bob@db:" in err
 
 
-@pytest.mark.parametrize("case", ["terminal", "sshpass", "publickey_only", "on_stderr", "no_log", "copy_through_jump", "no_output"])
+@pytest.mark.parametrize("case", ["terminal", "sshpass", "publickey_only", "on_stderr", "no_log", "copy_through_jump", "changed_key", "no_output"])
 def test_no_note_unless_ssh_wanted_a_password_it_could_not_ask_for(fake_host, monkeypatch, capsys, case):
 	stderr = {"bob@node1": _denied("bob", "node1")}
 	kwargs = {}
@@ -389,6 +394,10 @@ def test_no_note_unless_ssh_wanted_a_password_it_could_not_ask_for(fake_host, mo
 		stderr = {"bob@node1": (["bob@jump: Permission denied (publickey,password).",
 			"kex_exchange_identification: Connection closed by remote host", "lost connection"], None)}
 		kwargs["files"] = ["f.txt"]
+	elif case == "changed_key":
+		# ssh gives this host no password, typed or not, and mssh has said what to do (_changed_host_key_note)
+		stderr = {"bob@node1": ["Offending ED25519 key in {}:3".format(multiSSH3._ssh_expanded_path(multiSSH3._KNOWN_HOSTS_FILE)),
+			"Password authentication is disabled to avoid man-in-the-middle attacks.", _denied("bob", "node1")[1]]}
 	else:
 		kwargs["no_output"] = True
 	assert "Note:" not in _run_and_note(fake_host, monkeypatch, capsys, stderr, **kwargs)

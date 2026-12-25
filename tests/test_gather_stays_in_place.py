@@ -4,12 +4,14 @@ fake runs for the decisions in between.
 '''
 import os
 import shutil
+import signal
+import subprocess
 import threading
 
 import pytest
 
 import multiSSH3
-from test_run_command_branches import FakeProc, MISSED_CONNECT, RSYNC_MISSING_BASH, _copy_with_results
+from test_run_command_branches import FakeProc, MISSED_CONNECT, RSYNC_MISSING_BASH
 
 # in ssh's place: past the options as rsync, scp and mssh give them, then the host's command
 SSH = '''#!/bin/sh
@@ -77,6 +79,9 @@ def real_host(tmp_path, monkeypatch):
 			pytest.skip("no {} here".format(program))
 	if not any(map(os.path.exists, SFTP_SERVERS)) and not multiSSH3._scp_uses_remote_shell([shutil.which("scp"), "-rp"]):
 		pytest.skip("scp speaks SFTP here, and there is no server for it")
+	# (a Mac's openrsync takes neither of these, and scp stands in for it)
+	if subprocess.run([shutil.which("rsync"), "-X", "--info=name", "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode:
+		pytest.skip("no rsync of 3.1 or later here")
 	return RealHost(tmp_path, monkeypatch)
 
 
@@ -232,7 +237,14 @@ def test_scp_brings_a_tree_over_links_that_lead_out_and_leaves_the_others(real_h
 	(["/var/log/app{1..9}"], "app7", "/etc", True),
 	(["/var/log/{a}"], "a", "/etc", False),
 	(["/x", "/y"], "y", "/etc", True),
-	(["/x", "/var/log/."], "b", "/etc", False),
+	# where the host alone knows the name, all that lies there
+	(["/x", "/var/log/."], "b", "/etc", True),
+	(["."], "a/b", "/etc", True),
+	(["~"], "carol/.ssh", "/etc", True),
+	(["~carol"], "carol/x", "/etc", True),
+	(["/srv/$NAME"], "x", "/etc", True),
+	(["/srv/my\\ app"], "my app/x", "/etc", True),
+	(["~"], "carol/x", "../y", False),
 ])
 def test_which_links_lead_out_of_the_destination(tmp_path, fake_host, files, link, target, found):
 	out = tmp_path / "out"
@@ -323,12 +335,55 @@ def test_a_push_asks_nothing_about_links_here(fake_host, monkeypatch, tmp_path):
 	# (its destination is a path on the host, whatever lies there on this machine)
 	(tmp_path / "a").write_text("a")
 	(tmp_path / "out").mkdir()
-	(tmp_path / "out" / "a").symlink_to("/etc")
-	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12), FakeProc()],
-		[str(tmp_path / "a")], command=str(tmp_path / "out") + "/")
+	link = str(tmp_path / "out" / "a")
+	os.symlink("/etc", link)
+	host, seen = _runs(monkeypatch, fake_host, [(12, RSYNC_MISSING_BASH, None), (0, b"", None)], lambda: os.path.islink(link), str(tmp_path / "out") + "/",
+		files=[str(tmp_path / "a")])
 
-	assert [argv[0] for argv in calls] == ["rsync", "scp"]
-	assert os.path.islink(str(tmp_path / "out" / "a"))
+	assert seen == [("rsync", True), ("scp", True)]
+
+
+def test_links_that_made_way_are_there_again_when_mssh_is_stopped(fake_host, monkeypatch, tmp_path):
+	# (SIGTERM, a closed terminal, a second Ctrl-C: the thread that waits for scp ends with mssh)
+	link = str(tmp_path / "app")
+	os.symlink("/etc", link)
+	stopped = []
+
+	def stop():
+		assert not os.path.lexists(link)
+		with pytest.raises(SystemExit) as exc_info:
+			multiSSH3._stop_signal_handler(signal.SIGTERM, None)
+		stopped.append((exc_info.value.code, os.readlink(link)))
+	monkeypatch.setattr(multiSSH3, "_emo", False)
+	monkeypatch.setattr(multiSSH3, "_stopping", False)
+	_runs(monkeypatch, fake_host, [(12, RSYNC_MISSING_BASH, None), (0, b"", stop)], lambda: None, str(tmp_path) + "/", files=["/var/log/app"], gatherMode=True)
+
+	assert stopped == [(128 + signal.SIGTERM, "/etc")]
+	assert os.readlink(link) == "/etc" and not multiSSH3._hosts_with_links_aside
+
+
+def test_a_link_that_another_host_took_first_is_no_error(fake_host, monkeypatch, tmp_path):
+	# (hosts that share a destination: the first one puts it back)
+	link = str(tmp_path / "app")
+	os.symlink("/etc", link)
+	links = multiSSH3._links_out_of_destination
+
+	def and_then_it_goes(host):
+		found = links(host)
+		os.unlink(link)
+		return found
+	monkeypatch.setattr(multiSSH3, "_links_out_of_destination", and_then_it_goes)
+	host, seen = _runs(monkeypatch, fake_host, [(12, RSYNC_MISSING_BASH, None), (0, b"", None)], lambda: None, str(tmp_path) + "/", files=["/var/log/app"], gatherMode=True)
+
+	assert host.returncode == 0 and [program for program, _ in seen] == ["rsync", "scp"]
+	assert not os.path.lexists(link) and not multiSSH3._hosts_with_links_aside
+
+	# the same for a link in the place of the destination itself
+	host.gathers_to = link
+	os.symlink("/etc", link)
+	monkeypatch.setattr(multiSSH3.os, "readlink", lambda path: os.unlink(path) or "/etc")
+	multiSSH3._take_off_sent_link(host)
+	assert _warnings(host) == []
 
 
 @pytest.mark.parametrize("returncode, stderr, extraargs", [

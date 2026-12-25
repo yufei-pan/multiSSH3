@@ -3,6 +3,7 @@ A path reaches rsync and scp as what it is, whatever its name holds: with the re
 words mssh gives them.
 '''
 import os
+import time
 
 import pytest
 
@@ -109,17 +110,14 @@ def test_which_copies_are_a_sync(tmp_path, destination, file_sync, synced):
 	assert [host.file_sync for host in hosts] == [synced]
 
 
-@pytest.mark.parametrize("typed, path", [
-	("/etc/my\\ app/f", "/etc/my app/f"),
-	("'/etc/my app/f'", "/etc/my app/f"),
-	("/etc/'app'/f", "/etc/app/f"),
-	# (more than one word of a shell's, or none that it can read)
-	("/etc/my app/f", "/etc/my app/f"),
-	("/etc/it's my app/f", "/etc/it's my app/f"),
-	("/etc/app/#HOST#/$USER/f", "/etc/app/#HOST#/$USER/f"),
-])
+# one word to a shell, which may be written for it
+SHELL_WORDS = ["/etc/app-1_2.d/f", "/etc/my\\ app/f", "'/etc/my app/f'", '/etc/"my app"/f', "/etc/'app'/f", "/srv/rock'n'roll/f", "/data/run\\[1\\]/f", "/var/log/{a,b}/[0-9]?.log",
+	"/home/$USER/${APP}/a#b/f", "/data/${RUN:-1}/f", "/opt/$(hostname -s)/f", "/opt/`hostname -s`/f", "~/app/*.log", "~/my\\ app/f", "~carol/my\\ app/f", "~"]
+
+
+@pytest.mark.parametrize("typed", SHELL_WORDS + ["/etc/my app/f", "/etc/it's my app/f", "/etc/mnt-a\\x2db.mount"])
 @pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])
-def test_a_path_written_as_a_word_for_the_host_s_shell_is_that_path(tmp_path, typed, path, scp):
+def test_no_typed_path_is_written_anew(tmp_path, typed, scp):
 	(tmp_path / "a\\ b").write_text("a")
 
 	def host(*args, **kwargs):
@@ -127,28 +125,27 @@ def test_a_path_written_as_a_word_for_the_host_s_shell_is_that_path(tmp_path, ty
 		return made.command, made.files
 
 	here = str(tmp_path / "a\\ b")
-	assert host(typed, file=here) == (path, [here])
-	assert host(here, file=typed, gather_mode=True) == (here, [path])
-	assert host(None, file=typed, gather_mode=True, file_sync=True) == (os.path.dirname(path) + "/", [path])
-	# a file here is what its name says
+	assert host(typed, file=here) == (typed, [here])
+	assert host(here, file=typed, gather_mode=True) == (here, [typed])
 	assert host(None, file=here, file_sync=True) == (str(tmp_path) + "/", [here])
 
 
-@pytest.mark.parametrize("typed, words", [
+@pytest.mark.parametrize("typed, words", [(typed, [typed]) for typed in SHELL_WORDS] + [
+	# more than one word to a shell, or none that it can read: no shell is to read it
 	("/etc/my app/", ["-s", "/etc/my app/"]),
 	("/etc/it's;$(x)`y`&|<>()#!/", ["-s", "/etc/it's;$(x)`y`&|<>()#!/"]),
 	("~/my app/*.log", ["-s", "./my app/*.log"]),
-	# nothing in it that a shell would read otherwise, or meant for it: as typed
-	("/etc/app-1_2.d/", ["/etc/app-1_2.d/"]),
-	("~/app/*.log", ["~/app/*.log"]),
-	("/var/log/{a,b}/[0-9]?.log", ["/var/log/{a,b}/[0-9]?.log"]),
-	("/home/$USER/${APP}/", ["/home/$USER/${APP}/"]),
-	("~carol/my app/", ["~carol/my app/"]),
-	("~", ["~"]),
-	# (with more in it, it is a name)
 	("/scratch/$x y/", ["-s", "/scratch/$x y/"]),
+	("/a(1)/", ["-s", "/a(1)/"]),
+	("#a/", ["-s", "#a/"]),
+	# a \ or a $ in front of what makes it no shell's
+	("/etc/systemd/system/mnt-a\\x2db.mount", ["-s", "/etc/systemd/system/mnt-a\\x2db.mount"]),
+	("/data/x$1/", ["-s", "/data/x$1/"]),
+	("/data/price$/", ["-s", "/data/price$/"]),
+	# (only a shell knows whose home it is)
+	("~carol/my app/", ["~carol/my app/"]),
 ])
-def test_a_typed_path_on_the_host_reaches_rsync_as_the_path_it_is(fake_host, monkeypatch, typed, words):
+def test_rsync_keeps_the_host_s_shell_from_a_typed_path_that_it_would_take_apart(fake_host, monkeypatch, typed, words):
 	_, (push,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], command=typed)
 	_, (fetch,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], [typed, "/etc/hosts"], command="/new/", gatherMode=True)
 
@@ -162,7 +159,42 @@ def test_a_path_that_is_the_host_s_shell_s_to_read_keeps_the_others_as_typed_too
 	assert "-s" not in fetch and fetch[-3:] == ["mock-a:~carol/x", "mock-a:/my app", "/new/"]
 
 
-@pytest.mark.parametrize("name", [name for name in NAMES if name not in ("a*", "[ab]", ".*", "a\\b")] + ["a$x b"], ids=repr)
+def test_a_path_of_many_variables_is_read_at_once():
+	# (each name in one way alone: in every way it can be cut, the time grows ninefold with each)
+	started = time.process_time()
+	assert multiSSH3._rsync_remote_paths(["$LONG_NAME/" * 7 + "my app"], True)[1] == ["-s"]
+	assert time.process_time() - started < 1
+
+
+@pytest.mark.parametrize("extraargs, variable, words", [
+	(None, None, ["-s"]), (None, "0", ["-s"]), (None, "1", []), ("--old-args", None, ["--old-args"]), ("--bwlimit=9", None, ["-s", "--bwlimit=9"])])
+def test_who_asks_for_rsync_s_old_reading_of_paths_gets_it(fake_host, monkeypatch, extraargs, variable, words):
+	# (rsync takes no -s beside --old-args, and its variable stands back behind a -s)
+	monkeypatch.delenv("RSYNC_OLD_ARGS", raising=False)
+	if variable:
+		monkeypatch.setenv("RSYNC_OLD_ARGS", variable)
+	_, (argv,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/a b"], command="/new/", gatherMode=True, extraargs=extraargs)
+
+	assert [word for word in argv if word in ("-s", "--old-args", "--bwlimit=9")] == words
+
+
+@pytest.mark.parametrize("typed, name, beside", [("run\\[1\\]", "run[1]", "run1"), ("mnt-a\\x2db", "mnt-a\\x2db", "mnt-ax2db"), ("x$1", "x$1", "x")])
+def test_a_typed_path_goes_to_that_name_and_not_to_the_one_beside_it(real_host, monkeypatch, typed, name, beside):  # noqa: F811
+	# (with every rsync, one that leaves the path to the host's shell too)
+	monkeypatch.chdir(str(real_host.here))
+	(real_host.here / "f").write_text("f")
+	for folder in (name, beside):
+		(real_host.srv / folder).mkdir()
+		(real_host.srv / folder / "g").write_text(folder)
+
+	assert real_host.copy(["f"], "{}/{}/".format(real_host.srv, typed)).returncode == 0
+	assert (real_host.srv / name / "f").exists() and not (real_host.srv / beside / "f").exists()
+	assert real_host.fetch(["{}/{}/g".format(real_host.srv, typed)], str(real_host.here) + "/").returncode == 0
+	assert (real_host.here / "g").read_text() == name
+
+
+# (without what a shell reads as a word written for it)
+@pytest.mark.parametrize("name", [name for name in NAMES if name not in ("a*", "[ab]", ".*", "a$(b)", "a`b`")] + ["a$x b"], ids=repr)
 @pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])
 def test_a_typed_path_is_taken_as_written(real_host, monkeypatch, name, scp):  # noqa: F811
 	monkeypatch.chdir(str(real_host.here))

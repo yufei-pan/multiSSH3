@@ -19,22 +19,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone needs per-host timeouts from the ssh config.
 - Approved: 2026-10-24, the user chose "Always pass, after -ea (Recommended)".
 
-### Without its ssh log, a remote command's own ssh turned away before login is run again
-- Kind: known limitation
-- What the operator sees: where ssh runs without its log (no usable runtime directory, or a host's file could not
-  be made), a remote command that prints nothing, then runs ssh to another host that sshd's `MaxStartups` turns
-  away before login, is run again, up to 3 times, as if mssh's own connection had been dropped. Only a command
-  that printed nothing on stdout and whose stderr holds only those lines; it harms only if what ran before that
-  ssh cannot run twice. It needs `SSH_STRICT_HOST_KEY_CHECKING` set to true and a known host key: with mssh's default host key
-  options ssh prints a notice on every login, a line of another kind, and the command is not run again. With the log
-  (6.56), the drop is read from ssh's own lines and such a command runs once.
-- Why: there ssh's lines and the command's share stderr, and not retrying would leave a real drop at a bastion
-  failing. (Telling the two apart by the address in ssh's line took 55 lines and left OpenSSH 8.0's drops, which
-  name no address, without a retry.)
-- Revisit when: someone hits it.
-- Approved: 2026-10-24, the user chose "Drop the check (Recommended)".
-- Narrowed: 2026-12-04 (6.56), to runs without ssh's log: a smaller form of what was approved, taken with the 6.56 plan.
-
 ### A gather retried with scp puts a directory named without a slash one level up
 - Kind: known limitation
 - What the operator sees: `-G` from a host without rsync, retried with scp, of a remote directory named

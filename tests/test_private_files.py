@@ -143,6 +143,9 @@ def test_a_config_with_a_password_that_others_can_read_is_said_and_used(home, ca
 def test_when_others_can_read_a_config(home, capsys, mode, home_mode, check_trust, said):
 	config = home / ".config" / "multiSSH3" / "multiSSH3.config.json"
 	config.parent.mkdir(parents=True)
+	for folder in (config.parent, config.parent.parent):
+		# (whatever the umask)
+		folder.chmod(0o755)
 	config.write_text('{"DEFAULT_PASSWORD": "hunter2"}')
 	config.chmod(mode)
 	home.chmod(home_mode)

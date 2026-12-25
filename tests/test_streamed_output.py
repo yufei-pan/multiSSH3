@@ -142,6 +142,7 @@ def test_streamed_output_clears_the_hosts_tui_lines(fake_host, monkeypatch):
 _CONTROLS = [
 	("\x1b[1;31mred\x1b[0m\tnext", "\x1b[1;31mred\x1b[0m\tnext"),
 	("grep\x1b[K tput\x1b(B\x1b[m", "grep\x1b[K tput\x1b(B\x1b[m"),
+	("tput\x1b[m\x0f so \x0e", "tput\x1b[m\x0f so ^N"),
 	("up\x1b[2A\x1b[2K", "up^[[2A^[[2K"),
 	("\x1b]0;title\x07", "^[]0;title^G"),
 	("c1 \x9b2J\x85", "c1 \\x9b2J\\x85"),

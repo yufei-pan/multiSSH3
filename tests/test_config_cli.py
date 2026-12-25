@@ -161,7 +161,9 @@ def test_store_config_file_keeps_system_wide_location_readable(monkeypatch, tmp_
 	(["--timeout", "180"], {}, None, False),
 	# closed by an admin before, it stays closed
 	(["-p", "hunter2"], {}, 0o600, False),
-], ids=["p", "ip", "loaded", "definition", "no password", "0600"])
+	# (his group is not the owner's own)
+	(["-p", "hunter2"], {}, 0o640, True),
+], ids=["p", "ip", "loaded", "definition", "no password", "0600", "0640"])
 def test_a_stored_config_that_others_can_read_is_named_where_it_holds_a_password(monkeypatch, tmp_path, capsys, umask_002, argv, loaded, mode, warned):
 	system_config = tmp_path / "etc" / "multiSSH3 config.json"
 	system_config.parent.mkdir()
@@ -169,6 +171,7 @@ def test_a_stored_config_that_others_can_read_is_named_where_it_holds_a_password
 		system_config.write_text("{}")
 		system_config.chmod(mode)
 	monkeypatch.setattr(multiSSH3, "CONFIG_FILE_CHAIN", [str(system_config)])
+	monkeypatch.setattr(multiSSH3, "_is_private_group", lambda uid, gid: False)
 	monkeypatch.setattr(multiSSH3, "__configs_from_file", dict(loaded))
 	for name, value in loaded.items():
 		monkeypatch.setattr(multiSSH3, name, value)
@@ -733,7 +736,7 @@ def test_a_stranger_s_link_to_a_directory_chooses_no_place_for_root_s_config(mon
 @pytest.mark.parametrize("linked", [False, True], ids=["itself", "link"])
 @pytest.mark.parametrize("answer", [None, "o"], ids=["default", "overwrite"])
 def test_a_config_stored_to_a_pipe_is_written_to_it(monkeypatch, capsys, tmp_path, linked, answer):
-	# (as to /dev/stdout; a device below)
+	# (a device below)
 	pipe = tmp_path / "pipe"
 	os.mkfifo(str(pipe))
 	named = tmp_path / "multiSSH3.config.json" if linked else pipe
@@ -756,6 +759,8 @@ def test_a_device_stays_a_device(monkeypatch, tmp_path):
 	device = tmp_path / "null"
 	try:
 		os.mknod(str(device), 0o666 | stat.S_IFCHR, os.makedev(1, 3))
+		# (a /tmp that is mounted nodev takes the node, and opens none)
+		os.close(os.open(str(device), os.O_WRONLY))
 	except PermissionError:
 		pytest.skip("no device node can be made here")
 	(tmp_path / "link").symlink_to(device)
@@ -766,6 +771,27 @@ def test_a_device_stays_a_device(monkeypatch, tmp_path):
 
 	assert stat.S_ISCHR(mode) and os.lstat(str(device)).st_mode == mode
 	assert sorted(os.listdir(str(tmp_path))) == ["link", "null"]
+
+
+@needs_root
+@pytest.mark.parametrize("linked", [False, True], ids=["itself", "link"])
+def test_a_pipe_that_somebody_else_made_gets_no_config(monkeypatch, tmp_path, linked):
+	pipe = tmp_path / "pipe"
+	os.mkfifo(str(pipe))
+	os.chown(str(pipe), STRANGER, STRANGER)
+	named = tmp_path / "multiSSH3.config.json" if linked else pipe
+	if linked:
+		named.symlink_to(pipe)
+	reader = os.open(str(pipe), os.O_RDONLY | os.O_NONBLOCK)
+	try:
+		assert _store_answering(monkeypatch, named, None)
+		assert os.read(reader, 1 << 20) == b""
+	finally:
+		os.close(reader)
+
+	# (it makes way for the operator's own file)
+	assert json.loads(named.read_text())["DEFAULT_PASSWORD"] == "secret" and named.is_symlink() == linked
+	assert _owner(pipe) == (0, 0) and stat.S_ISREG(pipe.stat().st_mode) and stat.S_IMODE(pipe.stat().st_mode) == 0o600
 
 
 @needs_root
@@ -798,7 +824,8 @@ def test_a_backup_is_closed_on_the_open_file(monkeypatch, tmp_path):
 def test_paths_are_stored_as_the_files_they_name_now(monkeypatch, tmp_path):
 	# (a later run reads the config in another folder)
 	(tmp_path / "here" / "keys").mkdir(parents=True)
-	(tmp_path / "here" / "real").symlink_to("keys")
+	(tmp_path / "other" / "below").mkdir(parents=True)
+	(tmp_path / "here" / "real").symlink_to("../other/below")
 	for name in ("hosts", "a.env", "id", "keys/id"):
 		(tmp_path / "here" / name).write_text("")
 	monkeypatch.chdir(str(tmp_path / "here"))
@@ -810,7 +837,7 @@ def test_paths_are_stored_as_the_files_they_name_now(monkeypatch, tmp_path):
 
 	here = str(tmp_path / "here")
 	assert stored("--host_file", "hosts", "-hf", "../log", "-k", "id", "-efs", "a.env", "-efs", "real/../b.env") == [
-		here + "/hosts", str(tmp_path) + "/log", here + "/id", multiSSH3.DEFAULT_SSH_KEY_SEARCH_PATH, [here + "/a.env", here + "/b.env"]]
+		here + "/hosts", str(tmp_path) + "/log", here + "/id", multiSSH3.DEFAULT_SSH_KEY_SEARCH_PATH, [here + "/a.env", str(tmp_path / "other" / "b.env")]]
 	assert stored("-k", "keys")[2:4] == [multiSSH3.DEFAULT_IDENTITY_FILE, here + "/keys"]
 	# what each user's own home or environment decides, and what is absolute, as written
 	assert stored("--host_file", "/etc/hosts", "-hf", "~/log", "-k", "~/id", "-efs", "$DIR/a.env") == [
@@ -841,7 +868,8 @@ OLD_CONFIG = '{"DEFAULT_SKIP_HOSTS": "db1"}'
 
 @pytest.mark.parametrize("fails", ["fsync", "replace", "rename"])
 @pytest.mark.parametrize("error", [OSError(27, "File too large"), KeyboardInterrupt()], ids=["quota", "ctrl_c"])
-@pytest.mark.parametrize("linked", [False, True], ids=["file", "link"])
+# (behind a link the old config is copied to the .bak first: that write may fail, or the config's own after it)
+@pytest.mark.parametrize("linked", ["", "backup", "config"], ids=["file", "link_backup", "link_config"])
 def test_a_store_that_fails_leaves_the_config_and_the_backup_as_they_were(monkeypatch, capsys, tmp_path, fails, error, linked):
 	real = tmp_path / "real.json"
 	config = tmp_path / "multiSSH3.config.json"
@@ -850,9 +878,12 @@ def test_a_store_that_fails_leaves_the_config_and_the_backup_as_they_were(monkey
 		config.symlink_to(real)
 	backup = Path(str(config) + ".bak")
 	backup.write_text("older")
-	seen = []
+	seen, through, really = [], [linked == "config"], getattr(os, fails)
 
 	def fail(*args):
+		if through[0]:
+			through[0] = False
+			return really(*args)
 		seen.append(args)
 		raise error
 	if fails == "rename" and linked:
@@ -867,12 +898,26 @@ def test_a_store_that_fails_leaves_the_config_and_the_backup_as_they_were(monkey
 		out, err = capsys.readouterr()
 		assert "Error: Unable to write to the config file: " in err and '"DEFAULT_PASSWORD": "secret"' in out
 
-	assert len(seen) == 1 and config.read_text() == OLD_CONFIG and config.is_symlink() == linked
+	assert len(seen) == 1 and config.read_text() == OLD_CONFIG and config.is_symlink() == bool(linked)
 	# (and no temporary file)
 	# (put back from the .bak, whose older text it had taken, where the very last step failed)
-	assert backup.exists() == (fails != "replace" or linked)
-	assert not backup.exists() or backup.read_text() == "older"
+	assert backup.exists() == (fails != "replace" or bool(linked))
+	assert not backup.exists() or backup.read_text() == (OLD_CONFIG if linked == "config" else "older")
 	assert {path.name for path in tmp_path.iterdir()} <= {config.name, backup.name, real.name}
+
+
+def test_on_windows_no_file_is_open_while_it_is_moved(monkeypatch, tmp_path):
+	# (it moves none that is, and os.rename takes no name that is there)
+	names = [str(tmp_path / name) for name in ("config", "config.bak", "new")]
+	for name in names:
+		Path(name).write_text(name)
+	monkeypatch.setattr(multiSSH3.os, "open", lambda *args: pytest.fail("left open"))
+	monkeypatch.setattr(multiSSH3.os, "rename", lambda *args: pytest.fail("the name is taken"))
+	monkeypatch.setattr(multiSSH3.os, "name", "nt")
+	multiSSH3._move_aside_and_replace(*names)
+	monkeypatch.undo()
+
+	assert [Path(name).read_text() for name in names[:2]] == [names[2], names[0]] and not os.path.exists(names[2])
 
 
 def test_a_stored_config_has_its_old_one_aside(monkeypatch, tmp_path):

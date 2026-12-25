@@ -280,6 +280,8 @@ def test_what_was_typed_before_the_prompt_is_no_answer_to_it(terminal_stdin, mon
 	# the next line of a paste, or a command typed ahead: mssh ... starts with an m, and overwrite.sh with an o
 	master, slave = terminal_stdin
 	os.write(master, b"mssh node1 uptime\nover")
+	# (a terminal hands what is typed on in its own time: once it can be read, it waits)
+	assert select.select([slave], [], [], WAIT)[0]
 	if answered:
 		_type_at_the_prompt(monkeypatch, master, b"n\n")
 
