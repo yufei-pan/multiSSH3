@@ -56,7 +56,7 @@ def test_help_never_shows_a_configured_password(tmp_path):
 	assert r.returncode == 0, r.stderr
 	assert "Hunter2" not in r.stdout + r.stderr and "s3cret" not in r.stdout + r.stderr
 	assert "or set MSSH_PASSWORD. (default: set, not shown)" in r.stdout
-	assert "via ipmi. (default: set, not shown)" in r.stdout
+	assert 'via ipmi, "-ip -" to be asked for it. (default: set, not shown)' in r.stdout
 	# the other defaults are still shown, % and all
 	assert "(default: -o ControlPath=~/.ssh/cm-%r@%h:%p)" in r.stdout
 
@@ -148,6 +148,37 @@ def test_store_config_file_keeps_system_wide_location_readable(monkeypatch, tmp_
 	monkeypatch.setattr(multiSSH3, "CONFIG_FILE_CHAIN", ["~/.multiSSH3.config.json", str(system_config)])
 
 	assert _store_config(monkeypatch, system_config) == 0o644
+
+
+@pytest.mark.skipif(os.name != "posix", reason="modes")
+@pytest.mark.parametrize("argv, loaded, mode, warned", [
+	(["-p", "hunter2"], {}, None, True),
+	(["-ip", "hunter2"], {}, None, True),
+	# none is typed: the config of whoever stores it is written with what it holds
+	(["--timeout", "180"], {"DEFAULT_PASSWORD": "hunter2"}, None, True),
+	(["--timeout", "180"], {"DEFAULT_IPMI_DEFINITIONS": [{"username": "u", "password": "hunter2"}]}, None, True),
+	(["--timeout", "180"], {}, None, False),
+	# closed by an admin before, it stays closed
+	(["-p", "hunter2"], {}, 0o600, False),
+], ids=["p", "ip", "loaded", "definition", "no password", "0600"])
+def test_a_stored_config_that_others_can_read_is_named_where_it_holds_a_password(monkeypatch, tmp_path, capsys, umask_002, argv, loaded, mode, warned):
+	system_config = tmp_path / "etc" / "multiSSH3 config.json"
+	system_config.parent.mkdir()
+	if mode is not None:
+		system_config.write_text("{}")
+		system_config.chmod(mode)
+	monkeypatch.setattr(multiSSH3, "CONFIG_FILE_CHAIN", [str(system_config)])
+	monkeypatch.setattr(multiSSH3, "__configs_from_file", dict(loaded))
+	for name, value in loaded.items():
+		monkeypatch.setattr(multiSSH3, name, value)
+
+	assert multiSSH3.write_default_config(multiSSH3.process_args(argv), str(system_config), force=True)
+
+	# (written as asked, in every case)
+	assert ("hunter2" in system_config.read_text()) == (argv != ["--timeout", "180"] or bool(loaded))
+	said = [line for line in capsys.readouterr().err.splitlines() if "holds a password" in line]
+	assert len(said) == warned
+	assert not warned or repr(str(system_config)) in said[0] and said[0].endswith("chmod 600 '{}'".format(system_config)) and "hunter2" not in said[0]
 
 
 def test_store_config_file_refuses_file_it_cannot_make_private(monkeypatch, tmp_path, capsys):

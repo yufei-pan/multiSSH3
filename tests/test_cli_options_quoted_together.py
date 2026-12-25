@@ -35,7 +35,7 @@ import sys
 
 import pytest
 
-from conftest import MULTISSH3_PY
+from conftest import HOST_KEY_OPTIONS, MULTISSH3_PY
 
 H = '127.0.0.1'
 S = 'hunter2'
@@ -55,10 +55,9 @@ REFUSED = {'whitespace': "a word with whitespace in front of a '-': mssh's optio
 # the files sort in the order of the runs)
 FAKE = ('#!/bin/sh\nn=$(ls "$RECORD".* 2>/dev/null | wc -l)\nout=$(printf "%s.%06d.%s" "$RECORD" "$n" "$$")\n'
 	'{ printf "SSHPASS=%s\\0" "${SSHPASS-UNSET}"; for word in "$@"; do printf "%s\\0" "$word"; done; } > "$out"\nexit 0\n')
-# the options mssh gives every ssh it runs on a single host (the first two as one word each), after its own -E LOGFILE (a host with no terminal
-# also gets -o NumberOfPasswordPrompts=0, which no row here has); ours are the rest
-DEFAULT_WORDS = ('-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null', '-o\0ConnectTimeout=30',
-	'-o\0ServerAliveInterval=15', '-o\0ServerAliveCountMax=4')
+# the options mssh gives every ssh it runs on a single host (the host key's and NumberOfPasswordPrompts, where no password is given, as one word each:
+# there is no terminal here), after its own -E LOGFILE; ours are the rest
+DEFAULT_WORDS = tuple(HOST_KEY_OPTIONS) + ('-o NumberOfPasswordPrompts=0', '-o\0ConnectTimeout=30', '-o\0ServerAliveInterval=15', '-o\0ServerAliveCountMax=4')
 
 
 def stops(name, hint='more'):
@@ -83,8 +82,8 @@ def runs(shown, *commands, code=0, errors=()):
 
 
 def ran(target, command=('uptime',), password=None, extra=()):
-	'''What a run of ssh got: the password sshpass was given (None: none), the options besides mssh's own, target and command.'''
-	return (password, tuple(extra), (target,) + tuple(command))
+	'''What a run of ssh got: the password sshpass was given (None: none), the options besides mssh's own, target and command, which has a blank in front of a "-".'''
+	return (password, tuple(extra), (target,) + tuple(' ' + word if word.startswith('-') else word for word in command))
 
 
 # (words after mssh; the outcome: exit, the error's first line, whether the hint follows, the three flags, what ssh got per run,

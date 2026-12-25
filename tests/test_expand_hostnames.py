@@ -1,4 +1,5 @@
 import string
+import sys
 
 import pytest
 
@@ -58,6 +59,23 @@ def test_hex_uppercase_range(no_hostname_validation):
 	assert multiSSH3.__expand_hostname("hexrange[A-C]", validate=False) == {
 		"hexrangea", "hexrangeb", "hexrangec"
 	}
+
+
+@pytest.mark.parametrize("text, names", [
+	("node[08-0b]", ["node08", "node09", "node0a", "node0b"]),
+	("node[00f-011]", ["node00f", "node010", "node011"]),
+	("rack[0a-0b]-n[1-2]", ["rack0a-n1", "rack0a-n2", "rack0b-n1", "rack0b-n2"]),
+	("node[8-b]", ["node8", "node9", "nodea", "nodeb"]),
+	("node[f-11]", ["nodef", "node10", "node11"]),
+	("node[f-011]", ["nodef", "node10", "node11"]),
+])
+def test_a_hex_range_keeps_its_zeros_as_a_decimal_one_does(no_hostname_validation, text, names):
+	assert multiSSH3.__expand_hostname(text, validate=False) == set(names)
+
+
+def test_a_hex_range_leaves_out_the_hosts_it_names(everything_is_known):
+	assert multiSSH3._read_skip_hosts(("node[08-0a]",))[0] >= {"node08", "node09", "node0a"}
+	assert not {"node8", "nodea"} & multiSSH3._read_skip_hosts(("node[08-0a]",))[0]
 
 
 def test_multiple_numeric_ranges(no_hostname_validation):
@@ -912,3 +930,120 @@ def test_mssh_runs_nothing_and_shows_no_traceback_for_an_alias_loop(monkeypatch,
 def test_a_range_an_earlier_expansion_leaves_open_is_kept_as_it_is(no_hostname_validation):
 	# the second [ only becomes a group once the first is expanded: a[1-] is a name, not int('', 16)
 	assert multiSSH3.__expand_hostname("a[x,[]1-]", validate=False) == {"ax1-]", "a[1-]"}
+
+
+@pytest.fixture
+def everything_is_known(monkeypatch, hermetic_resolution):
+	'''DNS and the ssh config know every name; the names they were asked for.'''
+	asked = []
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda hostname: asked.append(hostname) or "127.0.0.1")
+	monkeypatch.setattr(multiSSH3, "_dns_answer", lambda hostname, timeout: asked.append(hostname) or "yes")
+	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: asked.append(hostname) or {"hostname": "10.0.0.1"})
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
+	return asked
+
+
+NO_HOST_NAMES = ["-x", "web$x", "web`x", "web;x", "web&x", "web|x", "web<x", "web>x", "web(x", "web)x", "web{x", "web}x", "web'x", 'web"x', "web\\x", "web x", "web\tx",
+	"web\nx", "web\x1bx", "web\x9bx", "fe80::1%$x", "-x.localhost"]
+
+
+@pytest.mark.parametrize("name", NO_HOST_NAMES)
+def test_a_name_no_host_has_is_turned_away_whoever_knows_it(monkeypatch, everything_is_known, capsys, name):
+	# (a resolver may know such a name, and Python takes any text behind the % of an address)
+	monkeypatch.setattr(multiSSH3, "_etc_hosts", {name: "127.0.0.1"})
+
+	assert multiSSH3.expand_hostnames([name, "x@" + name, "10.0.0.2"]) == {"10.0.0.2": "10.0.0.2"}
+	assert multiSSH3.host_validity(name) == "invalid"
+	# neither DNS nor ssh -G, whose config may hand the name to a shell, gets it
+	assert everything_is_known == []
+	assert "is not a valid hostname or IP address!" in capsys.readouterr().err
+
+
+def test_a_name_no_host_has_is_no_host_to_skip_either(monkeypatch, everything_is_known, capsys):
+	monkeypatch.setattr(multiSSH3, "_etc_hosts", {"web$x": "127.0.0.1"})
+
+	assert multiSSH3._read_skip_hosts(("web$x",))[0] == set() and everything_is_known == []
+	assert "hosts NOT skipped for 'web$x'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["web_1", "a+b", "web1-", "web1.", "_x", "web-1.example.org", "fe80::1%eth0", "\u0443\u0437\u0435\u043b", "web=1", "web#1", "web*", "web~1", "web:1"])
+def test_an_odd_name_that_is_known_is_taken_as_before(everything_is_known, name):
+	if name.startswith("fe80") and sys.version_info < (3, 9):
+		pytest.skip("ipaddress reads no zone before Python 3.9")
+	assert list(multiSSH3.expand_hostnames(["x@" + name])) == ["x@" + name]
+
+
+@pytest.mark.parametrize("user", ["u`x", "u;x", "u|x", "u&x", "u>x", "u<x", "u(x", "u)x", "u\nx", "u\x1bx", "root:hunter2)", "-x", "john -x"])
+def test_a_host_word_s_user_that_no_login_has_is_turned_away(hermetic_resolution, capsys, user):
+	assert list(multiSSH3.expand_hostnames([user + "@10.0.0.1", "10.0.0.2"])) == ["10.0.0.2"]
+	err = capsys.readouterr().err
+	# (without the user: a password may stand in it)
+	assert "Error: '10.0.0.1' comes with what is no user name" in err and "hunter2" not in err
+	# (what the operator gives with -u is taken as typed, as before)
+	assert list(multiSSH3.expand_hostnames(["10.0.0.1"], username=user)) == [user + "@10.0.0.1"]
+
+
+def test_so_is_one_in_an_env_file(monkeypatch, tmp_path, hermetic_resolution):
+	env_file = tmp_path / "hosts.env"
+	env_file.write_text("web='-x@10.0.0.3,u`x@10.0.0.4,root@10.0.0.5'\n")
+	monkeypatch.setattr(multiSSH3, "_env_files", [str(env_file)])
+	monkeypatch.setattr(multiSSH3, "_explicit_env_files", {str(env_file)})
+	multiSSH3.readEnvFromFile.cache_clear()
+
+	assert list(multiSSH3.expand_hostnames(["web"])) == ["root@10.0.0.5"]
+	assert list(multiSSH3.expand_hostnames(["bob@web"])) == ["bob@10.0.0.3", "bob@10.0.0.4", "bob@10.0.0.5"]
+
+
+@pytest.mark.parametrize("user", ["o'brien", "CORP\\alice", "svc$", "john smith", "alice@corp.example", "root:hunter2", "a-b"])
+def test_a_user_with_an_odd_name_is_taken_as_before(hermetic_resolution, user):
+	assert list(multiSSH3.expand_hostnames([user + "@10.0.0.1"])) == [user + "@10.0.0.1"]
+	assert list(multiSSH3.expand_hostnames(["10.0.0.1"], username=user)) == [user + "@10.0.0.1"]
+
+
+@pytest.mark.parametrize("given, hosts", [
+	# as they are meant, and as node[001-012] is padded: the system reads a number with a 0 in front as octal, another host's
+	("10.0.0.010", ["10.0.0.10"]),
+	("010.001.000.005", ["10.1.0.5"]),
+	("10.0.0.[008-011]", ["10.0.0.8", "10.0.0.9", "10.0.0.10", "10.0.0.11"]),
+	("root@10.0.0.[001,1]", ["root@10.0.0.1"]),
+	("node[001-002]", ["node001", "node002"]),
+	("10.0.0.010.example", ["10.0.0.010.example"]),
+	("001node", ["001node"]),
+])
+def test_zeros_in_front_of_the_numbers_of_an_address_make_it_no_other_one(everything_is_known, given, hosts):
+	assert list(multiSSH3.expand_hostnames([given])) == hosts
+	assert multiSSH3._read_skip_hosts((given,))[0] >= {host.rpartition("@")[2] for host in hosts}
+
+
+def test_the_addresses_of_an_ipv6_network_come_in_their_order(everything_is_known, monkeypatch):
+	# one on one pairs them with the commands in this order, and the > line names them in it
+	addresses = ["fd00::{:x}".format(number) for number in range(1, 32)]
+	assert list(multiSSH3.expand_hostnames(["fd00::/123"])) == addresses
+	assert list(multiSSH3.expand_hostnames(["bob@fd00::/123"])) == ["bob@" + address for address in addresses]
+	assert list(multiSSH3.expand_hostnames(["fd00::/123"], username="bob")) == ["bob@" + address for address in addresses]
+	# beside other hosts in an alias: IPv4 first, names last, as before
+	monkeypatch.setattr(multiSSH3, "_no_env", False)
+	monkeypatch.setenv("MSSH_TEST_GROUP", "web1,fd00::a,fd00::9,10.0.0.2,fe80::1%eth0" if sys.version_info >= (3, 9) else "web1,fd00::a,fd00::9,10.0.0.2")
+	multiSSH3.getIP.cache_clear()
+	assert list(multiSSH3.expand_hostnames(["MSSH_TEST_GROUP"]))[:3] == ["10.0.0.2", "fd00::9", "fd00::a"]
+	assert list(multiSSH3.expand_hostnames(["MSSH_TEST_GROUP"]))[-1] == "web1"
+
+
+def test_an_alias_with_padded_addresses_is_read_alike(monkeypatch, tmp_path, everything_is_known):
+	env_file = tmp_path / "hosts.env"
+	env_file.write_text("web='10.0.0.[009-010],admin@010.0.0.5'\n")
+	monkeypatch.setattr(multiSSH3, "_env_files", [str(env_file)])
+	monkeypatch.setattr(multiSSH3, "_explicit_env_files", {str(env_file)})
+	multiSSH3.readEnvFromFile.cache_clear()
+
+	assert sorted(multiSSH3.expand_hostnames(["web"])) == ["10.0.0.10", "10.0.0.9", "admin@10.0.0.5"]
+
+
+def test_an_ipv6_address_with_a_port_is_no_other_address(monkeypatch, hermetic_resolution, capsys):
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda hostname: None)
+	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
+
+	assert list(multiSSH3.expand_hostnames(["[fd00::1]", "root@[fd00::2]", "[fd00::1]:22"])) == ["fd00::1", "root@fd00::2"]
+	assert "Error: '[fd00::1]:22' is not a valid hostname or IP address!" in capsys.readouterr().err
+	# (a list of the ends of addresses is one as before)
+	assert list(multiSSH3.expand_hostnames(["fd00:[1::1,2::1]"])) == ["fd00:1::1", "fd00:2::1"]

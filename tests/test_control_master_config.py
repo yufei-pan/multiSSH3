@@ -173,6 +173,27 @@ def test_only_mssh_blocks_are_replaced(home, monkeypatch, capsys):
 	assert 'line 8' in capsys.readouterr().err
 
 
+def test_the_lines_an_old_readme_gave_are_named_and_kept(home, monkeypatch, capsys):
+	'''ssh takes the first ControlPath, so mssh's block has no effect behind the one that README 5.25 to 5.59 gave.'''
+	mine = (
+		# the user's own choice for one host: not named
+		b'Host lab\n'
+		b'  StrictHostKeyChecking no\n'
+		b'Host *\n'
+		b'  StrictHostKeyChecking no\n'
+		b'  ControlMaster auto\n'
+		b'  ControlPath /tmp/%u_ssh_sockets_%r@%h-%p\n'
+		b'  ControlPersist 3600\n'
+	)
+	config = write_config(home, mine)
+	for _ in range(2):
+		# said again when the block is there already
+		add_control_master_config(monkeypatch)
+		assert config.read_bytes() == mine + b'\n' + block()
+		err = capsys.readouterr().err
+		assert 'line 4 is' in err and 'line 6 is' in err and 'line 2 is' not in err
+
+
 def test_the_real_block_is_not_taken_for_the_old_one(home, monkeypatch, capsys):
 	'''With the real places the new block has the old ControlPath line too, in its first Match.'''
 	monkeypatch.setattr(multiSSH3, '_RUN_USER_ROOT', '/run/user')

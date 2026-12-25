@@ -403,8 +403,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     the line).
   - In the config that `--generate_config_file` prints and `--store_config_file` writes:
     [its entry](#--store_config_file-writes-a-password-given-on-the-command-line-in-plain-text).
-  - A password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-M` with `-im redfish`) as an argument, visible in
-    `ps` while it runs (README, [the `-im` option](../README.md#-im---ipmi_method-ipmi_method--default_ipmi_method)).
+  - On Windows, a password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-M` with `-im redfish`) as an argument,
+    visible to others while it runs. Elsewhere it goes to its standard input, from 6.89 on (README, [the `-im`
+    option](../README.md#-im---ipmi_method-ipmi_method--default_ipmi_method)).
   - Glued to a long option's name with no `=` or space (`--password$PW`, `--pass$PW`), or in a word that starts none of mssh's
     options (`-zhunter2`):
     [its entry](#a-password-glued-to-an-options-name-with-no--or-space-is-named-in-msshs-error-and-run-shown-and-recorded-on-python-36).
@@ -521,12 +522,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   --store_config_file FILE` prints those of the config it loaded from `~/.multiSSH3.config.json`). When the write fails (a folder that does not exist), the
   config is printed on stdout, with or without a command or `-f`, and any command then runs. A new FILE is mode 0600,
   except a new system-wide config file, which is 0644: every local user reads it there; an existing file is never made more
-  open. The same in 6.65, 6.66 and 6.67.
+  open. The same in 6.65, 6.66 and 6.67. A system-wide config gets the passwords of the config that mssh loaded too: root's own, with none
+  typed. From 6.89 on mssh warns where the file it has written holds a password and other users can read it, and names the `chmod`.
 - Why: storing the options as given, a password included, is what the command is for (README: "store password in config
   file"), and a system-wide config file is written for every user to read. The printed copy is the config as written,
   passwords included, and README says so.
 - Revisit when: an operator reports a password in a script's log from it.
-- Approved: the user's answer, 2026-12-09: "leave it." (the option "Leave it": a known limitation; README already names it)
+- Approved: the user's answer, 2026-12-09: "leave it." (the option "Leave it": a known limitation; README already names it). Again on
+  2026-12-25, for the passwords of root's own config in a system-wide one: "As now", and "a warning about potentially exposing password? in
+  general, don't want mssh to not work when the operator clearly means it"
 - Noted: 2026-12-09, from 6.66's final review; deferred to 6.67, then 6.68, while the question was open; approved as a known
   limitation by the user, 2026-12-09.
 
@@ -1020,6 +1024,32 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1212, 2026-12-24 (not the user's words; to undo: "stop wherever -G stands without -f").
 
+### A shared connection that mssh opened serves your own ssh too
+- Kind: known limitation
+- What the operator sees: with the block that `mssh --add_control_master_config` writes ( or a `ControlMaster` of your own ) and host keys unchecked, the
+  default, an mssh run leaves its connection to a host open for an hour after its last use. Your own `ssh`, `scp` and `rsync` to that host, with the same
+  port and user, go through it. ssh looks at a host's key when a connection is opened, not when it is shared: a key that is not the one in your own
+  `~/.ssh/known_hosts` shows only once the shared connection has ended. Where the key is not the one that mssh has kept either
+  (`~/.ssh/mssh_known_hosts`, from 6.89 on), mssh says so at its run, and the connection carries no ssh-agent and no X11 display, for your ssh neither.
+- The way out: `SSH_STRICT_HOST_KEY_CHECKING` true ([README](../README.md#host-key-checking)), or `"DEFAULT_EXTRA_ARGS": "-o ControlMaster=no"`: mssh then
+  goes through a connection that is there, and leaves none of its own. `ssh -O exit HOST` ends one.
+- Why: sharing is what the block is for. Without it, mssh's runs one after the other would each log in anew.
+- Revisit when: an operator minds it.
+- Approved: the user, 2026-12-25: "As now"
+- Noted: 2026-12-25, found by a reading of the whole program for 6.89.
+
+### A copy with no hosts on the line goes to every host of `DEFAULT_HOSTS`
+- Kind: known limitation
+- What the operator sees: `mssh -fs FILE` copies FILE to every host of `DEFAULT_HOSTS` (`all` unless a config file sets it), as `mssh -h` says of a line
+  with no hosts. A script's `mssh -fs FILE $HOSTS` with `HOSTS` empty is the same line to mssh, and so is `mssh -f FILE -X $SKIP web1` with `SKIP` empty,
+  where `-X` takes web1. With `-G` each of those hosts' files comes here.
+- The way out: put the variable in quotes. `mssh -fs FILE "$HOSTS"` with nothing in it stops with `Exiting: no hosts to run on`. A command is safe without
+  them: its first word stands where the hosts are missing.
+- Why: the default is documented, and a line that means it looks the same. An empty variable without quotes is gone before mssh starts.
+- Revisit when: an operator reports a copy that went to hosts nobody named.
+- Approved: chief's decision, 2026-12-25 (not the user's words; to undo: "mssh -fs with no hosts stops with exit code 66")
+- Noted: 2026-12-25, found by a reading of the whole program for 6.89.
+
 ### A fetch of a synced path with a `..` behind a link can bring the file beside the link
 - Kind: known limitation
 - What the operator sees: `mssh -G -fs /data/current/../x web1`, where `current` is a link to `releases/7` on web1, fetches `/data/x`, not the
@@ -1093,7 +1123,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   warning, and the exit code does not tell. In a program that calls the library nothing is raised: the lines go to stderr, an error once in the
   program's life, and a name that did not resolve is not looked up again. Besides:
   - A slip that could be a host's name or address (`wbe1`, `node1-3`, `10.0.0.1O`, `10.0.0.11` for `10.0.0.1`). mssh reports a name that does not
-    resolve and counts it; it says nothing where the slip is another host (`[fd00::1]:22` is the address `fd00::1:22`),
+    resolve and counts it; it says nothing where the slip is another host,
     where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
   - A range that counts down (`node[10-1]`) names no host: mssh warns, and does not count it, as a script's `node[1-$N]` with N of 0 is meant so.
     In a variable or alias that `-X` names, it says nothing.

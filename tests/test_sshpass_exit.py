@@ -91,6 +91,17 @@ def test_sshpass_unknown_host_key_says_why_ssh_asked_and_how_to_accept_it(monkey
 	assert cause in text and remedy in text
 
 
+@pytest.mark.parametrize("ssh_config, extraargs, named", [(NO_PROXY, None, False), (PROXY, None, True), (NO_PROXY, "-J admin@bastion", True)])
+def test_a_refused_password_names_the_jump_host_that_is_asked_first(monkeypatch, fake_host, ssh_config, extraargs, named):
+	host = fake_host("bob@mock-a", "hostname", extraargs=extraargs)
+
+	_run(monkeypatch, host, [(b"", b"", 5)], ssh_config=ssh_config)
+
+	said = _sshpass_lines(host.stderr)
+	assert "the password was not accepted" in said[0]
+	assert any("ProxyJump host" in line and "log in to it with a key" in line for line in said) == named
+
+
 def test_sshpass_changed_ip_key_says_how_to_remove_the_old_one(monkeypatch, fake_host):
 	host = fake_host("bob@mock-a", "hostname", ip="10.0.0.7")
 

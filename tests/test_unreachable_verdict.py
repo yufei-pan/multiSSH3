@@ -89,7 +89,8 @@ def run(monkeypatch, tmp_path, fake_host, makers, definitions=None, command="upt
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout, **kwargs)
 	monkeypatch.setattr(multiSSH3, "_emo", False)
 	assert host.returncode is not None
-	programs = [argv[2].split()[0] if os.path.basename(argv[0]) == "sh" and len(argv) > 2 else os.path.basename(argv[0])
+	# (redfishtool stands behind the printf that gives it its login)
+	programs = [argv[2].split(" | ")[-1].split()[0] if os.path.basename(argv[0]) == "sh" and len(argv) > 2 else os.path.basename(argv[0])
 		for argv in argvs]
 	return _outcome(monkeypatch, tmp_path, host), programs, host
 

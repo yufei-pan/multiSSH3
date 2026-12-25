@@ -11,7 +11,7 @@ import threading
 import pytest
 
 import multiSSH3
-from conftest import MULTISSH3_PY
+from conftest import HOST_KEY_OPTIONS, MULTISSH3_PY
 
 # what DEFAULT_IPMI_* hold when no config file sets them
 BUILTIN = {
@@ -50,6 +50,8 @@ class _Run(list):
 		# both names, for old and new ipmitool versions
 		assert env.get('IPMITOOL_PASSWORD') == env.get('IPMI_PASSWORD')
 		self.password = env.get('IPMI_PASSWORD')
+		# and the one sshpass -e types for ssh
+		self.ssh_password = env.get('SSHPASS')
 
 
 def _without_ssh_log(argv):
@@ -83,8 +85,8 @@ def logins_tried(monkeypatch, config=None, argv=(), host='bmc1', command_line=Tr
 	return [_login(run) for run in runs if run[:2] == ['/bin/sh', '-c']]
 
 
-def commands_run(monkeypatch, config=None, argv=(), host='bmc1', command_line=True, bins=('sh', 'ipmitool', 'ssh'), set_in_code=None):
-	'''Every command line mssh runs for host in --ipmi mode when each one fails (see logins_tried).'''
+def commands_run(monkeypatch, config=None, argv=(), host='bmc1', command_line=True, bins=('sh', 'ipmitool', 'ssh'), set_in_code=None, password=None):
+	'''Every command line mssh runs for host in --ipmi mode when each one fails (see logins_tried). password is -p's, the ssh password.'''
 	for name, value in BUILTIN.items():
 		monkeypatch.setattr(multiSSH3, name, value)
 	# DEFAULT_IPMI_DEFINITIONS as the module builds it before any config file loads
@@ -107,7 +109,7 @@ def commands_run(monkeypatch, config=None, argv=(), host='bmc1', command_line=Tr
 	monkeypatch.setattr(multiSSH3.subprocess, 'Popen', popen)
 	target = multiSSH3.Host(host, 'power status', ipmi=True, ip='10.0.0.1')
 	target.interactive_stdin = False
-	multiSSH3.run_command(target, threading.Semaphore(1), 5)
+	multiSSH3.run_command(target, threading.Semaphore(1), 5, password)
 	assert target.stderr == ['Error: Exhausted all matching ipmi definitions!']
 	return runs
 
@@ -256,7 +258,8 @@ def test_command_line_ipmi_args_with_config_login_only(monkeypatch):
 	assert logins_tried(monkeypatch, config, ['-ia=-I lanplus']) == [('cfguser', 'cfgpass', '-I lanplus')]
 
 
-SSH_FALLBACK = ['/bin/ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null',
+# without a terminal ssh would send the password it cannot ask for empty, three failed logins on a host that takes no key
+SSH_FALLBACK = ['/bin/ssh'] + HOST_KEY_OPTIONS + ['-o NumberOfPasswordPrompts=0',
 	'-o', 'ConnectTimeout=30', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '--', 'bmc1', 'ipmitool power status']
 
 
@@ -265,6 +268,15 @@ def test_ssh_fallback_runs_once_after_every_login_failed(monkeypatch):
 	config = {'DEFAULT_IPMI_DEFINITIONS': [{'username': 'u1', 'password': 'p1'}, {'username': 'u2', 'password': 'p2'}]}
 	runs = commands_run(monkeypatch, config)
 	assert [_login(run) for run in runs] == [('u1', 'p1', ''), ('u2', 'p2', ''), tuple(SSH_FALLBACK)]
+
+
+@pytest.mark.parametrize('password', [None, 'op-pw'])
+def test_an_ssh_ipmitool_definition_s_password_is_for_its_own_login_alone(monkeypatch, password):
+	# the operator's own login, which mssh tries last, gets the password of -p, or none
+	config = {'DEFAULT_IPMI_DEFINITIONS': [{'ipmi_method': 'ssh_ipmitool', 'username': 'svc', 'password': 'svc-pw'}, {'username': 'ADMIN', 'password': 'bmc-pw'}]}
+	runs = commands_run(monkeypatch, config, host='op@bmc1', bins=('sh', 'ipmitool', 'ssh', 'sshpass'), password=password)
+	assert [_login(run) for run in runs if run[:2] == ['/bin/sh', '-c']] == [('ADMIN', 'bmc-pw', '')]
+	assert [(run[run.index('--') + 1], run.ssh_password) for run in runs if '/bin/ssh' in run] == [('svc@bmc1', 'svc-pw'), ('op@bmc1', password)]
 
 
 def test_without_local_ipmitool_ssh_runs_once(monkeypatch):
@@ -348,7 +360,8 @@ def _mssh_ipmi_run(tmp_path, config, argv=()):
 		'FAKE_LOG': str(log), 'LANG': 'C.UTF-8'}
 	subprocess.run([sys.executable, str(MULTISSH3_PY), '-M', '127.0.0.1', 'power status', '-ef', '/dev/null',
 		'--host_file', str(hosts), '-I', '-S', '-uhe', '1'] + list(argv),
-		env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+		# (a session of its own: no terminal, wherever the tests run)
+		env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, start_new_session=True)
 	if not log.exists():
 		return []
 	runs = [json.loads(line) for line in log.read_text().splitlines()]
@@ -372,7 +385,7 @@ def test_end_to_end_definitions_only(tmp_path):
 	runs = _mssh_ipmi_run(tmp_path, {'DEFAULT_IPMI_DEFINITIONS': [{'username': 'u1', 'password': 'p1'}, {'username': 'u2', 'password': 'p2'}]})
 	assert _ipmitool_logins(runs) == [('u1', 'p1'), ('u2', 'p2')]
 	# then ipmitool on the host over ssh, once
-	assert [_without_ssh_log(run) for run in runs if run[0] == 'ssh'] == [['ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null',
+	assert [_without_ssh_log(run) for run in runs if run[0] == 'ssh'] == [['ssh'] + HOST_KEY_OPTIONS + ['-o NumberOfPasswordPrompts=0',
 		'-o', 'ConnectTimeout=30', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '--', '127.0.0.1', 'ipmitool power status']]
 
 

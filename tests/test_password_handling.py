@@ -85,11 +85,46 @@ def test_dash_without_a_terminal_stops_before_running(run, monkeypatch):
 
 
 @pytest.mark.parametrize("answer, code", [("", 1), (EOFError(), 1), (KeyboardInterrupt(), 130)])
-def test_no_answer_runs_nothing(run, terminal, answer, code):
+@pytest.mark.parametrize("option", ["-p", "-ip"])
+def test_no_answer_runs_nothing(run, terminal, option, answer, code):
 	# an empty password would be one failed login on every host (fail2ban)
 	terminal[0].append(answer)
 
-	assert run("-p", "-", "127.0.0.1", "true")[:2] == (code, None)
+	assert run(option, "-", "127.0.0.1", "true")[:2] == (code, None)
+
+
+def _ipmi_passwords_tried():
+	'''The passwords of the IPMI logins that a host would be tried with now, the command line's first.'''
+	return [definition["password"] for definition in multiSSH3._ipmi_definitions_for_host("127.0.0.1")]
+
+
+def test_a_dash_for_the_ipmi_password_asks_as_well(run, terminal):
+	answers, asked = terminal
+	answers.append(SECRET)
+
+	code, password, err, line = run("-M", "-iu", "ADMIN", "-ip", "-", "127.0.0.1", "power status")
+
+	assert code == 0 and not password and len(asked) == 1 and "IPMI" in asked[0]
+	assert _ipmi_passwords_tried()[0] == SECRET and "-" not in _ipmi_passwords_tried()
+	assert "S3cret" not in err + line
+
+
+def test_both_passwords_are_asked_for_one_after_the_other(run, terminal):
+	answers, asked = terminal
+	answers.extend(["ssh pw", "bmc pw"])
+
+	code, password, err, line = run("-M", "-p", "-", "-ip", "-", "127.0.0.1", "power status")
+
+	assert (code, password, _ipmi_passwords_tried()[0]) == (0, "ssh pw", "bmc pw")
+	assert ["ssh" in asked[0], "IPMI" in asked[1]] == [True, True]
+
+
+def test_a_dash_for_the_ipmi_password_without_a_terminal_stops_before_running(run, monkeypatch):
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: False)
+
+	code, password, err, line = run("-M", "-ip", "-", "127.0.0.1", "power status")
+
+	assert code == 2 and line is None and "DEFAULT_IPMI_PASSWORD" in err
 
 
 def test_mssh_password_is_used_and_not_listed(run, monkeypatch):

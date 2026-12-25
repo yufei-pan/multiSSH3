@@ -158,7 +158,7 @@ Defaults are read from the following chain map stored as json files, top ones ov
 >
 > Config and env files found on these default paths are only loaded when they are owned by you or root and nobody else can write to them (group write is fine when the group is your own private group). Others are skipped with a warning that shows the `chmod` fix. Files you name with `--config_file`, `--env_file` or `--env_files` are always loaded.
 >
-> `--store_config_file` writes the file readable by you only (`0600`), as it can hold passwords. The `/etc` locations above are written `0644` so every user can read them. An existing file's permissions are only ever tightened, and a file whose permissions cannot be restricted is left untouched (the config is printed instead).
+> `--store_config_file` writes the file readable by you only (`0600`), as it can hold passwords. The `/etc` locations above are written `0644` so every user can read them, with all that the config you store from holds: where that is a password, mssh warns and names the `chmod`. An existing file's permissions are only ever tightened, and a file whose permissions cannot be restricted is left untouched (the config is printed instead).
 >
 > A config file that is a symlink (e.g. into a dotfiles repository) is written through the link; its backup (`.bak`, the default answer when the file exists) is a copy next to the link. Under `sudo`, a config of the user who ran sudo (their file, their symlink, or a new one in a directory of theirs) is looked at, backed up and written with that user's rights: their link is written through where they may write the file it points to, the `.bak` and a new config are theirs, and a home on NFS that squashes root works. Where that user may not write, the config is printed instead. A link of anyone else (but root) is not followed. Under `sudo -E`, mssh runs as root and does not load your own `~/.multiSSH3.config.json` (a file of another user), so `--store_config_file` writes the system configs' settings plus the command line, and your earlier settings are left in the `.bak` ([limitations](docs/limitations.md#under-sudo--e-mssh-ignores-the-users-own-config)).
 >
@@ -192,21 +192,33 @@ will store
 into `~/.multiSSH3.config.json` (or the config file mssh loaded)
 
 
-> If you want to store password, it will be a plain text password in this config file. This will be better to supply it everytime as a CLI argument but you should really consider setting up public-key authentication. `-p -` asks for it without showing it, and `MSSH_PASSWORD` gives it from the environment.
+> If you want to store password, it will be a plain text password in this config file: keep the file readable by you only. `-p -` asks for it each time without showing it, and `MSSH_PASSWORD` gives it from the environment. Do not type it behind `-p` on a machine that others use: `ps` shows it to them for as long as mssh runs. Better, set up public-key authentication.
 
 >On some systems, scp / rsync will require you use public-key authentication to work.<br/>
 
 ### Host Key Checking
 
-**By default mssh does not check host keys.** Every `ssh`, `scp` and `rsync` (through `--rsh`) it runs gets `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`: any host key is accepted and none is remembered, so a key that changes goes unnoticed (ssh's `Warning: Permanently added ...` line is left out of the output). This keeps large or often reinstalled fleets from stopping at host key questions, but mssh cannot tell a host from a machine pretending to be it. Someone who can redirect the connection (a forged DNS or ARP answer, a taken-over IP address) receives the commands you run and answers them, and with `-p` (sshpass) receives the password itself.
+**By default mssh does not check host keys: it takes the key that a host shows the first time, and keeps it.** Every `ssh`, `scp` and `rsync` (through `--rsh`) it runs gets `-o StrictHostKeyChecking=no -o UserKnownHostsFile=~/.ssh/mssh_known_hosts -o HashKnownHosts=no -o CheckHostIP=no`. So new nodes need no answer to a host key question, and your own `~/.ssh/known_hosts` stays as you made it. At the first connection mssh cannot tell a host from a machine pretending to be it: whoever answers at its address then ( a forged DNS or ARP answer, the address of a node that is off ) receives the commands, the files and, with `-p`, the password.
 
-To have host keys checked, add this to your config file:
+A host that shows another key than in its earlier runs, because it was reinstalled or because another machine answers at its address, still runs what you log in to it for with an ssh key, as before 6.89. But ssh gives it no password ( of `-p`, or typed ), no ssh-agent and no X11 display. ssh's warning on the host's stderr says so on each run, and mssh adds the command that takes the old key out:
+
+```bash
+ssh-keygen -f ~/.ssh/mssh_known_hosts -R node1
+```
+
+After a large reinstall, remove the file `~/.ssh/mssh_known_hosts`: the next run takes the new keys. A name that several machines answer to, each with a key of its own ( a round robin login name ), is such a host too: give those machines one key, or log in with an ssh key. Where mssh cannot write the file, no key is kept, and every connection is a first one.
+
+To have host keys checked, add this to your config file (in `/etc/multiSSH3.config.json` it holds for every user, `sudo` and cron, but for a user whose own config file says `false`: `--store_config_file` wrote that into it before 6.20):
 ```json
 "SSH_STRICT_HOST_KEY_CHECKING": true
 ```
-mssh then passes neither option, and ssh checks host keys against `~/.ssh/known_hosts` as your ssh config says (`StrictHostKeyChecking`, `ask` by default in OpenSSH). Since mssh talks to many hosts at once, add their keys to `~/.ssh/known_hosts` beforehand (after checking the fingerprints), or set `StrictHostKeyChecking accept-new` in `~/.ssh/config` to trust a host's key on the first connection and refuse a different one later. There is no command line option for it; `--store_config_file` keeps the setting once it is in a config file. A script that imports multiSSH3 can set `multiSSH3.SSH_STRICT_HOST_KEY_CHECKING = True`.
+mssh then passes none of these options, and ssh checks host keys against `~/.ssh/known_hosts` as your ssh config says (`StrictHostKeyChecking`, `ask` by default in OpenSSH). Since mssh talks to many hosts at once, add their keys to `~/.ssh/known_hosts` beforehand (after checking the fingerprints), or, with OpenSSH 7.6 or later, set `StrictHostKeyChecking accept-new` in `~/.ssh/config` to trust a host's key on the first connection and refuse a different one later (CentOS 7's 7.4 does not know it: every ssh of yours then stops at that line). For one run, `-ea '-o StrictHostKeyChecking=yes'` has ssh check them, for a command, a copy and `--copy_id`; `-ea '-o UserKnownHostsFile=FILE'` has it read and write FILE. `--store_config_file` keeps the setting once it is in a config file. ssh's own words `"ask"` and `"accept-new"` turn it on too; how ssh checks is your ssh config's to say. A script that imports multiSSH3 can set `multiSSH3.SSH_STRICT_HOST_KEY_CHECKING = True`.
 
-> `--copy_id` gives `ssh-copy-id` the same two options (see `-ci, --copy_id`), so new nodes need no host key answer; with `SSH_STRICT_HOST_KEY_CHECKING` true it checks host keys as your ssh config says.
+> `--copy_id` gives `ssh-copy-id` the same options (see `-ci, --copy_id`), so new nodes need no host key answer; with `SSH_STRICT_HOST_KEY_CHECKING` true it checks host keys as your ssh config says.
+>
+> Keys in `/etc/ssh/ssh_known_hosts` count without that setting too: ssh gives a host with another key no password, agent or X11 display, and says so in the host's stderr. A command or a copy that logs in with a key still runs.
+>
+> If you used mssh before 6.01, look into your `~/.ssh/config`. mssh up to 4.83 wrote `Host *` with `StrictHostKeyChecking no` there, and this README gave the same lines up to 6.00: your own `ssh` then checks the key of no host, also with the setting above. From 5.25 to 5.59 it gave `ControlPath /tmp/%u_ssh_sockets_%r@%h-%p` as well, which puts the sockets of shared connections where every user of the machine can write. Take these lines out ( `mssh --add_control_master_config` names them ).
 
 ### SSH ControlMaster Configuration
 
@@ -233,11 +245,13 @@ Host *
 # End of the block added by multiSSH3.py
 ```
 
-The block applies to every ssh you run, not only mssh's. ssh fails outright (exit 255, nothing run) when the directory of its `ControlPath` is missing, so each `Match exec` line checks its directory first:
+The block applies to every ssh you run, not only mssh's. A connection that mssh opened serves your own `ssh` to that host for the hour too, as the host answered mssh: ssh does not look at the host's key again on it. Set `SSH_STRICT_HOST_KEY_CHECKING` ([Host Key Checking](#host-key-checking)) where it should be checked. ssh fails outright (exit 255, nothing run) when the directory of its `ControlPath` is missing, so each `Match exec` line checks its directory first:
 
 1. `/run/user/<uid>`, the per-user directory systemd keeps while you have a login session.
 2. Else `/dev/shm/multiSSH3-<uid>` (under `su`, `sudo`, cron and in containers): mssh's runtime directory there, created with mode 0700 when missing, and used only if it is yours and nobody else can write to it. ssh trusts whatever listens where it looks for its master and hands it your terminal.
 3. Else ssh connects without sharing, as without the block (also on systems that have neither).
+
+ssh finds the connection to share by the host's name ( the `HostName` in your ssh config, where there is one ), the port and the user, not by the way there. Where two networks behind different bastions have hosts of the same name or address, a command for the second one runs on the machine of the first, for up to an hour after that was last used: with `-J` or `ProxyJump` on CentOS 7 and EL8 ( not on EL9's OpenSSH 9.9 or later ones ), with a `ProxyCommand` on any version. So does a command for a name or address that has moved to another machine ( a failover ) while the old one is up. For such hosts put a `Host` block with `ControlPath none` in front of mssh's block, or give `-ea '-o ControlPath=none'`.
 
 The sockets never go in your home directory: on clusters it is often NFS, GPFS or Lustre, where unix sockets may not work. The checks run in `/bin/sh` whatever your login shell (csh and fish too) and work with OpenSSH 7.4 and later. ssh runs each `Match exec` with your `$SHELL -c`, twice per ssh: that adds about 2 ms with bash, more with shells that read startup files for `-c` (tcsh reads `.cshrc` and `/etc/profile.d/*.csh`, fish its `config.fish`), and with a `$SHELL` that is not an executable every ssh fails. The checks also run when the autocomplete's background checker calls `ssh -G`; they only look at local directories (and may create `/dev/shm/multiSSH3-<uid>`).
 
@@ -379,15 +393,21 @@ mssh is also able to recognize ip blocks / number blocks / hex blocks / characte
 
 For example:
 ```bash
-mssh testrig[1-10] lsblk
-mssh ww[a-c],10.100.0.* 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /etc/fstab'
+mssh 'testrig[1-10]' lsblk
+mssh 'ww[a-c],10.100.0.*' 'cat /etc/fstab' 'sed -i "/lustre/d" /etc/fstab' 'cat /etc/fstab'
 ```
 
-`node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. A network is its hosts: `10.0.0.0/24` is `10.0.0.1` to `10.0.0.254`, and `fd00::/120` is `fd00::1` to `fd00::ff`. A host's address with the length of its network, `10.0.0.5/24`, is the host: mssh warns, and says how to write the network.
+Quote hosts with a `[`, `*` or `?` in them. Without the quotes your shell takes them for the names of files: where one in the current folder fits, mssh gets that name in their place, and runs there. Mind it above all in a folder that others can write in, such as `/tmp`.
+
+`node[1-3,7]`, as Slurm writes hosts, is node1 to node3 and node7. A network is its hosts: `10.0.0.0/24` is `10.0.0.1` to `10.0.0.254`, and `fd00::/120` is `fd00::1` to `fd00::ff`. A host's address with the length of its network, `10.0.0.5/24`, is the host: mssh warns, and says how to write the network. A range keeps the zeros in front that its shorter end has, a hex one too: `node[08-0b]` is node08, node09, node0a and node0b. Zeros in front of an IPv4 address's numbers do not count: `10.0.0.[001-012]` is `10.0.0.1` to `10.0.0.12`. An IPv6 address with a port ( `[fd00::1]:22` ) is no host: give the port with `-ea '-p 22'`.
 
 A range needs both ends: `node[1-]` or `node[-3]` is not expanded, and mssh rejects it as an invalid host name. One range, wildcard or network, with a user range in front of it multiplied, stands for at most 1,048,576 hosts ( `172.16-31.x.x` fits ): a larger one, such as `10.x.x.x` or `x.x.x.x`, is rejected the same way ( `-X, --skip_hosts` takes a network or an IPv4 range of any size, see below ).
 
 A host you give that names no host at all, such as a range counting down ( `node[10-1]`, `10.0.0.20-10` ) or an empty alias, is an error like a name that does not resolve: mssh says why, counts it as a failed host and lists it in `failed_hosts`. When none of the hosts you gave names a host, mssh stops with `Exiting: no hosts to run on` without running anything. Empty groups inside an alias ( like `eu=''` in the example above ) are fine. If `-X, --skip_hosts` excludes every host, mssh warns.
+
+A name that starts with a `-`, or that holds a blank, a quote or a character that a shell acts on ( ``$ ` \ ; & < > | ( ) { }`` ), is no host's name, also where your system or ssh config knows it: mssh reports it and leaves it out, as OpenSSH does from 9.6 on. So it is for a user in front of a host that starts with a `-` or has one of `` ` ; & < > | ( ) `` in it; what `-u` gives is taken as typed.
+
+On CentOS 7 the system itself answers for every name that ends in `.localdomain`, with this machine's own address: a node of such a name that DNS no longer knows is then the machine mssh runs on, as it is for plain ssh.
 
 ## Misc Features
 
@@ -398,7 +418,8 @@ It also supports interactive inputs. ( and able to async boardcast to all suppli
 mssh www bash
 ```
 mssh cache all inputs and send them to all hosts when they are ready to receive inputs.
-What you type goes to the commands' input, not to ssh's own questions (see below).
+What you type goes to the commands' input, not to ssh's own questions (see below). It is for the command that runs: the next command on the line, and each repeat of `-r`, starts with nothing typed.
+It is shown and kept as you type it, a password too: mssh cannot tell that a program on a host ( `sudo` ) hides what it is given. It stands in the display and, as a line `> ...`, in the output of every host ( `-j` and `-g` too ).
 
 ### Password, Passphrase and Host Key Questions
 
@@ -406,7 +427,7 @@ ssh asks for a password, a key passphrase or to confirm a new host key on your t
 
 After the output, a `Note:` line on stderr names the hosts whose ssh wanted a password (or a key passphrase) it could not ask for. For many hosts, use ssh keys (`ssh-agent` for a key with a passphrase) or `-p` (needs `sshpass`), and with `SSH_STRICT_HOST_KEY_CHECKING` add new hosts' keys to `known_hosts` first. Ctrl-C still stops the commands: mssh stops them itself, as it does for `-t`.
 
-Without a terminal, ssh would send each password it cannot ask for empty, three times per host, and every one is a failed login in the host's auth log (fail2ban). So mssh then gives ssh, scp and rsync `-o NumberOfPasswordPrompts=0`, except with `-p` and when `SSH_ASKPASS_REQUIRE` tells ssh to ask through an askpass program. A `ProxyJump` host's ssh does not get it: if that host may want a password, set `NumberOfPasswordPrompts 0` for it in your ssh config.
+Without a terminal, ssh would send each password it cannot ask for empty, three times per host, and every one is a failed login in the host's auth log (fail2ban). So mssh then gives ssh, scp and rsync `-o NumberOfPasswordPrompts=0` ( also the ssh that `--ipmi` falls back to, and one host run from cron ), except with `-p`, when `SSH_ASKPASS_REQUIRE` tells ssh to ask through an askpass program, and where one command runs at a time and `DISPLAY` is set, as ssh asks through that program there by itself. A `ProxyJump` host's ssh does not get it: if that host may want a password, set `NumberOfPasswordPrompts 0` for it in your ssh config.
 
 Input is typed into the curses display, so it needs a terminal on stdin as well as on stdout. When stdin is redirected (`< file`, a pipe, a `while read` loop, `xargs`), mssh shows no curses display, leaves stdin unread, and commands get `/dev/null` as their input, as with `--no_watch`.
 
@@ -416,6 +437,8 @@ The output is printed when the commands finish, so it can be piped like any comm
 ```bash
 mssh all 'dmesg' | less
 ```
+A file or a pipe gets what the hosts printed, byte for byte. At a terminal, colors and tabs stay, and any other control character stands as text ( `^[` for an escape ), so that no host's output moves the cursor or sets the title of your window.
+
 If the reader exits before reading all of it (`| head`, or `q` in `less`), mssh stops quietly as other command line tools do: no further commands or `--repeat` runs start, and the exit code still counts the hosts that failed in what ran. If that happens before anything has run (the output of `-h`, `-V`, a usage error or `--generate_config_file`), SIGPIPE ends mssh as it ends other tools: the shell reports 141, a program that starts mssh with Python's subprocess sees -13, and on Windows the exit code is 120 ([limitations](docs/limitations.md#output-before-a-run-into-a-closed-pipe-ends-mssh-by-sigpipe)).
 
 ### Curses Window Size Control
@@ -443,7 +466,7 @@ While leaving minimum 40 characters / 1 line for each host display by default. Y
 > Esc     : Clear / hide view  
 > ```
 > `Esc` clears the input line. On an empty input line it hides the live view; the commands keep running and their output is printed when they finish. While the terminal is under 3 rows the display shows "Terminal too small" and Esc waits until it is bigger ([limitations](docs/limitations.md#esc-does-nothing-while-the-terminal-is-under-3-rows)).
-> The live view leaves out ssh's own notices, as the output at the end does ( `ERROR_MESSAGES_TO_IGNORE` ): mssh does not keep the hosts' keys, so ssh says `Warning: Permanently added ...` on every connection, and a quiet command's window showed only that.
+> The live view leaves out ssh's own notices, as the output at the end does ( `ERROR_MESSAGES_TO_IGNORE` ): `Warning: Permanently added ...`, at the first connection to a host, says nothing of the command.
 > You can also toggle this help in curses by pressing `?` or `F1`.
 > The one-character keys (`?`, `_`, `+`, `{`, `}`, `<`, `>`, `|`) act only on an empty input line; after you have typed something they are typed like any other character, so a `?` can still reach the hosts. `F1` toggles the help at any time.
 
@@ -516,7 +539,7 @@ zsh-autosuggestions and ble.sh draw mssh's text if mssh answers in time: 0.3 s, 
 
 A password given any other way can still be drawn. First ipmitool's own `-P`, typed at mssh or after a bare `-ia` (`mssh -M -U admin -P SECRET bmc1 power status`, `mssh -ia -P SECRET web1 power status`), which mssh stops at on Python 3.7 and later: write `-iu admin -ip SECRET`, which is kept back, or keep the line out of your shell's history (below). Then a misspelled password option with no `pass` in it (`-l SECRET`, `--secret SECRET`, or in capitals behind one dash, `-PWD SECRET`), options quoted together (`'-quroot SECRET'`), a password behind an option that lacks its value (`-u -q SECRET`), another program's password, `MSSH_PASSWORD=SECRET mssh web1`, and the option in a variable or written oddly (a non-breaking space behind the dash, as text copied from a web page can have it, `{,}-p`). fish draws every line, and so do a ble.sh older than 0.4.0-devel3, one after `ble-reload` until you open a new shell, and a zsh-autosuggestions loaded late, with no prompt in between, until your next prompt ([limitations](docs/limitations.md#the-shells-own-grey-suggestion-can-still-draw-a-password-from-its-history)).
 
-mssh's own history never keeps a password given with `-p` or `-ip` ([where one can still show](docs/limitations.md#where-a-password-can-still-be-shown-recorded-or-offered-back)), but your shell keeps the line you typed. To keep it out, have mssh ask (`-p -`), set `MSSH_PASSWORD` without typing it on a line (`read -rs MSSH_PASSWORD; export MSSH_PASSWORD`, in fish `read -sx MSSH_PASSWORD`), or put a space in front of the line with `HISTCONTROL=ignorespace` (bash; CentOS 7 and EL8 to EL10 set only `ignoredups`, which saves such a line all the same) or `setopt hist_ignore_space` (zsh, which still recalls and draws the line until your next command; fish needs no setting). For `-ip`: `DEFAULT_IPMI_PASSWORD` in a config file.
+mssh's own history never keeps a password given with `-p` or `-ip` ([where one can still show](docs/limitations.md#where-a-password-can-still-be-shown-recorded-or-offered-back)), but your shell keeps the line you typed. To keep it out, have mssh ask (`-p -`), set `MSSH_PASSWORD` without typing it on a line (`read -rs MSSH_PASSWORD; export MSSH_PASSWORD`, in fish `read -sx MSSH_PASSWORD`), or put a space in front of the line with `HISTCONTROL=ignorespace` (bash; CentOS 7 and EL8 to EL10 set only `ignoredups`, which saves such a line all the same) or `setopt hist_ignore_space` (zsh, which still recalls and draws the line until your next command; fish needs no setting). For `-ip`: `-ip -`, or `DEFAULT_IPMI_PASSWORD` in a config file. `unset MSSH_PASSWORD` when you are done: every program you start from that shell gets it, and so does a Slurm job on its nodes ( `sbatch` hands the environment on ).
 
 - **zsh:** built in; with [zsh-autosuggestions](https://github.com/zsh-users/zsh-autosuggestions) loaded, mssh becomes its first strategy on mssh lines, at your first prompt or (zsh 5.3 and later) when the plugin loads after it. With `setopt sh_glob` (or `emulate sh`) in `~/.zshrc`, grey text comes only through zsh-autosuggestions, and zsh shows no warnings (below): zsh's `add-zle-hook-widget`, which both need, finds no hooks under that option.
 - **bash with [ble.sh](https://github.com/akinomyoga/ble.sh):** built in; it is put first among ble.sh's suggestion sources as ble.sh loads its completion. A source put ahead of it later, as atuin's is, draws first.
@@ -604,7 +627,10 @@ Options can go before, between or after the hosts and the command words. `--` en
 ```bash
 mssh web1 -- ls -la              # runs "ls -la" on web1 (without "--", -la is an unknown option)
 mssh -q -- web1 grep -r TODO /srv
+mssh -q -- "$HOST" uptime        # hosts from a variable or a file, in a script
 ```
+In a script, put `--` in front of hosts that come from a variable or a file, and the variable in quotes. Without the `--`, a text that starts with a `-` is an option of mssh's, whoever wrote it. Without the quotes, an empty variable is no word at all: a copy ( `-f`, `-fs` ) then goes to every host of `DEFAULT_HOSTS`. In quotes, mssh stops: `Exiting: no hosts to run on`.
+
 > This is how Python 3.12.8+ reads `--`, and mssh reads it the same way on every Python. Up to mssh 6.31, older Pythons (before 3.12.8, and 3.13.0) read the options after a `--` again when it came before the hosts: `mssh -- web1 -u root` set the username there.
 
 ### `-u, --username USERNAME` | _`DEFAULT_USERNAME`_
@@ -614,10 +640,11 @@ mssh -q -- web1 grep -r TODO /srv
 ### `-p, --password PASSWORD` | _`DEFAULT_PASSWORD`_
 - You can specify the password for all hosts using this option. Although it is recommended to use SSH keys / store password in config file for authentication.
 - `-p` needs `sshpass`, which types the password when ssh asks for it and answers nothing else. When ssh asks again or asks about a host key, sshpass gives up without a word, and mssh says why next to the return code: 5 the password was not accepted, 6 ssh asked whether to trust a host key that is not in `known_hosts` (the host's own with `SSH_STRICT_HOST_KEY_CHECKING` true, else a ProxyJump host's), 7 `known_hosts` has a different key for the host's IP address. A command of yours that prints nothing can exit with the same codes, so the line says `unless the command itself exited with N`; with `SSH_STRICT_HOST_KEY_CHECKING` false and no ProxyJump (or ProxyCommand) in the ssh config, 6 and 7 can only be the command's and mssh adds nothing.
-- Warning: by default mssh does not check host keys, so the password goes to whichever machine answers at the host's address. See [Host Key Checking](#host-key-checking).
+- Warning: by default mssh does not check host keys, so the first time the password goes to whichever machine answers at the host's address. A host whose key has changed since gets none, until its old key is taken out. See [Host Key Checking](#host-key-checking).
+- `sshpass` answers the first question for a password, whoever asks. A `ProxyJump` host asks before the host behind it does, and gets the password meant for that one, with `SSH_STRICT_HOST_KEY_CHECKING` true too: log in to a jump host with a key.
 - mssh never shows or stores a password given with its own password options (`-p`, `-ip`), except in the config `--generate_config_file` prints and `--store_config_file` writes (the next bullet): the `> mssh ...` line lists `-p` as `--password=-` and the history file (`-hf`, default `~/.mssh_history`) as `-p=-`, so running it again asks for it; `-ip` is left out of both, and with a `-ip` that differs from the configured one on the line the IPMI options (`-iu`, `-ia`, ...) are left out too, so a replay uses the configured ones. Where a password can still be shown, recorded or offered back (one written into another option's value, a remote command's word or the value of `-ea` or `-ia`; one glued to a long option's name with no `=` or space, such as `--pass$PW`; a line run through another program; and more) is listed in [limitations](docs/limitations.md#where-a-password-can-still-be-shown-recorded-or-offered-back).
-- mssh does not show the passwords from your config file: `-h` and the autocomplete only say whether one is set, the `> mssh ...` line and the history leave them out, and the commands the TUI, `--debug` and `--copy_id` show leave them out too (`***` where one is a word of the command). Only `--generate_config_file`, `--store_config_file` on a line with no command and no `-f`, and a `--store_config_file` whose write fails (on stdout, whatever the line holds, and any command then runs), print the config itself, passwords included, a password given with `-p` or `-ip` too. They reach `sshpass` and `ipmitool`, as a password typed on the command line does, through their environment (`sshpass -e`, `ipmitool -E` with `IPMI_PASSWORD` and `IPMITOOL_PASSWORD`), which other local users cannot read, not as arguments `ps` shows them. `redfishtool` has no such option: it gets its password as an argument, visible in `ps` while it runs.
-- Typed on mssh's own command line, a password can be seen by other local users (in `ps`) and lands in your shell history. To keep it off the command line, `-p -` asks for it on the terminal (nothing is echoed; without a terminal, or without an answer, mssh stops before running anything), or set `MSSH_PASSWORD` in the environment, or `DEFAULT_PASSWORD` in a config file (plain text, so keep that file private). `-p` on the command line wins over `MSSH_PASSWORD`, which wins over `DEFAULT_PASSWORD`; neither of those two is listed in the `> mssh ...` line or the history, as a replay gets them again, and `--store_config_file` does not write `MSSH_PASSWORD` into the config.
+- mssh does not show the passwords from your config file: `-h` and the autocomplete only say whether one is set, the `> mssh ...` line and the history leave them out, and the commands the TUI, `--debug` and `--copy_id` show leave them out too (`***` where one is a word of the command). Only `--generate_config_file`, `--store_config_file` on a line with no command and no `-f`, and a `--store_config_file` whose write fails (on stdout, whatever the line holds, and any command then runs), print the config itself, passwords included, a password given with `-p` or `-ip` too. They reach `sshpass` and `ipmitool`, as a password typed on the command line does, through their environment (`sshpass -e`, `ipmitool -E` with `IPMI_PASSWORD` and `IPMITOOL_PASSWORD`), which other local users cannot read, not as arguments `ps` shows them. `redfishtool` gets its login on its standard input ( `-c`, which needs redfishtool 1.0.9 of 2019 or later ); on Windows, where there is no `sh`, as arguments.
+- Typed on mssh's own command line, a password can be seen by other local users (in `ps`, for as long as mssh runs) and lands in your shell history, and behind `sudo` in the system's log too. To keep it off the command line, `-p -` asks for it on the terminal (nothing is echoed; without a terminal, or without an answer, mssh stops before running anything), or set `MSSH_PASSWORD` in the environment, or `DEFAULT_PASSWORD` in a config file (plain text, so keep that file private). `-p` on the command line wins over `MSSH_PASSWORD`, which wins over `DEFAULT_PASSWORD`; neither of those two is listed in the `> mssh ...` line or the history, as a replay gets them again, and `--store_config_file` does not write `MSSH_PASSWORD` into the config.
 
 ### `-k, --key, --identity [KEY]` | _`DEFAULT_IDENTITY_FILE`_
 - You can specify the identity file or folder to use for public key authentication. If a folder is specified, it will search for a key file inside the folder.
@@ -633,7 +660,7 @@ mssh -q -- web1 grep -r TODO /srv
 
 ### `-ea, --extraargs EXTRAARGS` | _`DEFAULT_EXTRA_ARGS`_
 - Extra arguments to pass to the ssh / rsync / scp command. Put in one string for multiple arguments.
-- The word after `-ea` is its value, also when it starts with `-`: `-ea '-p 2222'`, `-ea -A`. Quote an option together with its value: with `-ea -p 2222` the quotes were forgotten, and mssh stops, as it does for mssh's password option there, also cut short (`-ea --pass=x`). On a command, mssh also stops (exit 2, nothing run) where `-ea`'s words, or `DEFAULT_EXTRA_ARGS`, end in an option of ssh's that takes a value (`-ea -vp 2222 web1 uptime`), except where no `-o` of mssh's follows them (`DEFAULT_SSH_CONNECT_TIMEOUT` and `DEFAULT_SSH_SERVER_ALIVE_INTERVAL` 0) or a `-P` with nothing attached is among them. A copy, `--copy_id` and `--ipmi` never stop there and read their words as in 6.59 ([limitations](docs/limitations.md#a-forgotten-quote-in--ea-that-mssh-does-not-stop-at)). ( mssh 6.34 and older need `-ea='-p 2222'`, which still works. )
+- The word after `-ea` is its value, also when it starts with `-`: `-ea '-p 2222'`, `-ea -v`. Quote an option together with its value: with `-ea -p 2222` the quotes were forgotten, and mssh stops, as it does for mssh's password option there, also cut short (`-ea --pass=x`). On a command, mssh also stops (exit 2, nothing run) where `-ea`'s words, or `DEFAULT_EXTRA_ARGS`, end in an option of ssh's that takes a value (`-ea -vp 2222 web1 uptime`), except where no `-o` of mssh's follows them (`DEFAULT_SSH_CONNECT_TIMEOUT` and `DEFAULT_SSH_SERVER_ALIVE_INTERVAL` 0) or a `-P` with nothing attached is among them. A copy, `--copy_id` and `--ipmi` never stop there and read their words as in 6.59 ([limitations](docs/limitations.md#a-forgotten-quote-in--ea-that-mssh-does-not-stop-at)). ( mssh 6.34 and older need `-ea='-p 2222'`, which still works. )
 - The string is split into arguments as a shell would: quote an argument that contains spaces.
 - For a file copy with rsync, the words ssh reads as its options that take a value, except `-e` and `-B`, which rsync takes as its own (`--rsh`, `--block-size`), go to the ssh that rsync runs: the option with its value as the next word, also behind ssh's flags (`-o ConnectTimeout=5`, `-p 2222`, `-vi FILE`, `-J HOST`, `-l USER`, ...), or with its value attached as `-oName=value` or `-pPORT` (`-vp2222`). scp's spelling of the port, `-P PORT` or `-PPORT` (`-vP2222`), goes there as ssh's `-p`. An attached port has two digits or more: `-P4` and `-vp4` are rsync's `-P` or `-p` with its `-4`. `-4` and `-6`, each as a word of its own, go to that ssh too; the other arguments go to rsync, which reads ssh's other flags, and ssh's other options with their value attached, as its own: `-C` is rsync's `--cvs-exclude`, `-n` its `--dry-run`, `-ladmin` its `-l -a -d -m -i -n` (a dry run: write `-l admin` or `-o User=admin`) ([limitations](docs/limitations.md#on-a-copy-a-lone-flag-in--ea-is-rsyncs-and-scp-reads--l-and--s-as-its-own)).
 - scp (`--scp`, or standing in for rsync) gets the words as written, but those rsync's ssh gets in scp's spelling: the port as `-P PORT` (`-vp 2222` as `-vP 2222`), and no `-E FILE` and no `-y` in such a word (`-yi KEY`), which scp does not have; a lone `-y`, `-vy` or `-E/path` stays as written, and scp refuses it. scp reads some of ssh's letters as its own: `-l` is its bandwidth limit, `-S` the program it connects with, and OpenSSH 7.4's scp has no `-J`.
@@ -722,7 +749,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Will strip `ipmitool` from the start of the command if it is present. Without a command, runs `power status`.
 - Will replace the host's resolved IP address header with `DEFAULT_IPMI_INTERFACE_IP_PREFIX` in this mode
 - Ex: `10.0.0.1` + `DEFAULT_IPMI_INTERFACE_IP_PREFIX='192.168'` -> `192.168.0.1`
-- If a login fails, mssh tries the next IPMI definition that applies to the host (see `DEFAULT_IPMI_DEFINITIONS` in [All Changable Config Options](#all-changable-config-options--global-variables-)), then falls back to ssh: it logs in to the host itself (with `-u` / `-p` when given, at the `-pre` address rather than the `-mpre` one) and runs `ipmitool <command>` there. Without `ipmitool` on this machine it goes to ssh at once.
+- If a login fails, mssh tries the next IPMI definition that applies to the host (see `DEFAULT_IPMI_DEFINITIONS` in [All Changable Config Options](#all-changable-config-options--global-variables-)), then falls back to ssh: it logs in to the host itself (with `-u` / `-p` when given, `MSSH_PASSWORD` and `DEFAULT_PASSWORD` too, at the `-pre` address rather than the `-mpre` one) and runs `ipmitool <command>` there. Where the hosts you give are the BMCs themselves, that is the BMC's own ssh server, which gets that password. Without `ipmitool` on this machine it goes to ssh at once.
 - Which IPMI logins it tries, and in which order: see [IPMI Logins](#ipmi-logins).
 
 > **IPMI logins default to `admin` / `admin`.** Unless `-iu` / `-ip` or a config file say otherwise, mssh runs `ipmitool -U admin -P admin` against every host's BMC. `-u` / `-p` (`DEFAULT_USERNAME` / `DEFAULT_PASSWORD`) are not used for IPMI logins, only for the ssh fallback. A wrong password can count towards a BMC's lockout, so give the right ones:
@@ -733,13 +760,16 @@ mssh -f ./data/ allServers /tmp/data/
 - The prefix of the IPMI interfaces. Will replace the resolved IP address with the given prefix when using ipmi mode.
 - This will take precedence over `INTERFACE_IP_PREFIX` when in ipmi mode.
 - Ex: `10.0.0.1` + `-mpre '192.168'` (or `'192.168.'`) -> `192.168.0.1`
+- A host with no IPv4 address is tried at its own name, with the login of the BMC: mssh says which before the run.
 
 ### `-pre, --interface_ip_prefix INTERFACE_IP_PREFIX` | _`DEFAULT_INTERFACE_IP_PREFIX`_
 - The prefix of the for the interfaces. Will replace the resolved IP address with the given prefix when connecting to the host.
 - Will prioritize `IPMI_INTERFACE_IP_PREFIX` if it exists when in ipmi mode.
 - Ex: `10.0.0.1` + `-pre '172.30'` (or `'172.30.'`) -> `172.30.0.1`
 - Give the value as its own word: `-pre 10.1.` written as one word (a script's `"$OPTS"`) is read as `-p` with the password `re 10.1.`, which every host is tried with, and the prefix is not applied ([limitations](docs/limitations.md#an-option-and-its-value-in-one-word-that-also-reads-as--p-with-a-password-glued-to-it-is-read-as-the-password)).
-- Only IPv4 addresses are rewritten. mssh connects to hosts without one by name, and says which before the run.
+- At most the first three numbers of an address are replaced: a fourth in the prefix does not count.
+- Only IPv4 addresses are rewritten. mssh connects to hosts without one by name, and says which before the run, with `--script` too.
+- `--copy_id` puts the key on the machine at that address, where the commands go.
 
 ### `-iu, --ipmi_username IPMI_USERNAME` | _`DEFAULT_IPMI_USERNAME`_
 - The username ipmitool (or redfishtool) logs in to the hosts' BMCs with, in `--ipmi` mode.
@@ -750,6 +780,7 @@ mssh -f ./data/ allServers /tmp/data/
 - The password ipmitool (or redfishtool) logs in to the hosts' BMCs with, in `--ipmi` mode.
 - Defaults to `admin`. It does not fall back to `-p` / `DEFAULT_PASSWORD`: see the note under `-M, --ipmi`.
 - With `-im ssh_ipmitool` it is the ssh password instead (sent with sshpass).
+- `-ip -` asks for it on the terminal, as `-p -` does, so that it stands neither in `ps` nor in your shell's history. In a config file it is `DEFAULT_IPMI_PASSWORD`.
 - It is left out of the `> mssh ...` line and the history file (not even with `-` in its place, as `-p` is), and when it is given and differs from the configured password, so are `-iu`, `-ia`, `-im`, `-mpre` and `-irlt`: with the configured password they would make a login you did not give, tried on every BMC (each failed login counts towards the BMC locking the account). A replayed history line tries the configured logins, as `--ipmi` alone does; give the IPMI options again to use yours.
 
 ### `-ia, --ipmi_args IPMI_ARGS` | _`DEFAULT_IPMI_ARGS`_
@@ -759,7 +790,7 @@ mssh -f ./data/ allServers /tmp/data/
 ### `-im, --ipmi_method IPMI_METHOD` | _`DEFAULT_IPMI_METHOD`_
 - How `--ipmi` reaches a host:
   - `ipmitool` (default): runs `ipmitool -H <address> -U <user> -E [IPMI_ARGS] <command>` on this machine; `-E` reads the password from the environment mssh gives it.
-  - `redfish`: runs `redfishtool -S Always -a -r <address> -u <user> -p <password> [IPMI_ARGS] <command>` on this machine (`Systems` without a command).
+  - `redfish`: runs `redfishtool -S Always -a -r <address> -c /dev/stdin [IPMI_ARGS] <command>` on this machine (`Systems` without a command), with the login on its standard input. It needs redfishtool 1.0.9 (2019) or later: an older one takes the `-c` and logs in with no password.
   - `ssh_ipmitool`: logs in to the host over ssh with the IPMI username and password (`-iu` / `-ip`, so `admin` / `admin` unless set) and runs `ipmitool <command>` there.
 - Any other value fails with `IPMI method ... not supported!`.
 
@@ -877,7 +908,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-X, -sh, --skip_hosts SKIP_HOSTS` | _`DEFAULT_SKIP_HOSTS`_
 - A list of hosts to leave out, written as hosts are: names, ranges, networks, aliases. Given again, it adds to the list; on the command line it takes the place of `DEFAULT_SKIP_HOSTS` ( `-X ''` alone skips none ).
-- A host is left out by its name and by its address ( the IPv4 one where it has both kinds ), whatever the user in front of it. An IPv4 range or wildcard and a network ( `10.0.0.0/8`, `fd00::/64` ) can have any size here, and a network is every address in it, the first and the last too.
+- A host is left out by its name, by its address ( the IPv4 one where it has both kinds ) and by the address that `-pre`, or with `--ipmi` `-mpre`, makes of it, whatever the user in front of it. An IPv4 range or wildcard and a network ( `10.0.0.0/8`, `fd00::/64` ) can have any size here, and a network is every address in it, the first and the last too.
 - The run goes on where a part of the list cannot be read ( `node[2-]`, `10.0.0.256` ) or does not resolve: mssh says `hosts NOT skipped for` it, and the command runs on the hosts it was to skip. It counts as a failed host, but not where DNS or your ssh config takes it for some host ( the `3` of `10.0.0.1,3` is `0.0.0.3` ): a script looks for those words too ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
 - Useful when you want to skip some hosts temporarily without modifying the host list.
 
@@ -906,8 +937,8 @@ mssh -f ./data/ allServers /tmp/data/
 - Will use the identity file if specified in `-k, --key, --identity [KEY]` as the key to install.
 - Will respect `-u, --username` and `-p, --password` options for username and password. With `-p` and `sshpass`, the hosts get the key at once; without them, `ssh-copy-id` asks for the password on the terminal, one host after the other, and Ctrl-C stops before the next host. With `-p`, a Ctrl-C while ssh still connects can leave an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX` behind (`rmdir ~/.ssh/ssh-copy-id.*`; [limitations](docs/limitations.md#an-interrupted---copy_id--p-can-leave-an-empty-sshssh-copy-idxxxxxxxxxx)).
 - A host on the unreachable list is skipped, as for a command (`-a` tries it): no `ssh-copy-id` runs for it, mssh says `Skipping unavailable host: HOST`, and it does not count toward the exit code. A failed copy leaves the list as it is; one that succeeded takes the host off.
-- `ssh-copy-id` checks host keys as every ssh mssh runs does: unless `SSH_STRICT_HOST_KEY_CHECKING` is true, it gets `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`, so new nodes, not yet in `known_hosts`, need no answer to a host key question (with `-p`, sshpass cannot give one). With `SSH_STRICT_HOST_KEY_CHECKING` true, it checks them as your ssh config says.
-- From `-ea, --extraargs` it gets what every `ssh-copy-id` takes (that of OpenSSH 7.4 on CentOS 7 and later): ssh's `-o` and `-p`, and its `-J` as `-o ProxyJump=`, alone, behind ssh's flags (`-vp 2222`) or with the value attached (`-Jhost`), and scp's `-P PORT` (`-P2222` too) as `-p PORT`. The other words are left out: ssh's `-i` (the `-i` of `ssh-copy-id` names the key to install), `-F` (the `ssh-copy-id` of OpenSSH 8.0 and older fails on it) and rsync's options.
+- `ssh-copy-id` checks host keys as every ssh mssh runs does: unless `SSH_STRICT_HOST_KEY_CHECKING` is true, it gets the same options ( see [Host Key Checking](#host-key-checking) ), so new nodes need no answer to a host key question (with `-p`, sshpass cannot give one). A node reinstalled since mssh last connected to it gets no password, and so no key, until its old host key is taken out. With `SSH_STRICT_HOST_KEY_CHECKING` true, it checks host keys as your ssh config says.
+- From `-ea, --extraargs` it gets what every `ssh-copy-id` takes (that of OpenSSH 7.4 on CentOS 7 and later): ssh's `-o` and `-p`, its `-J` as `-o ProxyJump=` and its `-l USER` as `-o User=`, alone, behind ssh's flags (`-vp 2222`) or with the value attached (`-Jhost`), and scp's `-P PORT` (`-P2222` too) as `-p PORT`. So the key goes to the account that the commands log in to. The other words are left out: ssh's `-i` (the `-i` of `ssh-copy-id` names the key to install), `-F` (the `ssh-copy-id` of OpenSSH 8.0 and older fails on it; mssh warns that the key goes to the hosts as your own ssh config has them) and rsync's options.
 - A host `ssh-copy-id` failed on is a failed host: it counts towards the exit code and is listed in `failed_hosts`, also when a command runs after the copy. With no command and no files, mssh exits with 127 if it finds no `ssh-copy-id`.
 - Example: `mssh -ci -u admin -p 'PASSWORD' newnode[01-20]`
 
@@ -997,7 +1028,7 @@ mssh gpu[01-16] 'tail -n 50 /var/log/slurmd.log' -q   # -q is mssh's own: no cur
 Left unquoted, a word starting with `-` is read by mssh:
 
 - A word that names an mssh option is that option: `mssh web1 df -h` prints mssh's help, `mssh web1 journalctl -u slurmd` connects as user `slurmd` (`-u, --username`), `mssh web1 tail -f /var/log/x` copies this machine's `/var/log/x` to the hosts, as `tail` (`-f, --file`), and `mssh web1 ps -aux` reads `-a -u x`. This is also what lets mssh's options follow the command (`mssh web1 uptime -q`).
-- Any other word stops mssh with an error that says to quote the command, and nothing runs: `mssh web1 ls -la` gives `unrecognized arguments: -la` (not on Python 3.6). Two such words are command words instead: a lone `-` (`mssh web1 cat -` runs `cat -`), and a word holding a space that starts with none of mssh's one-letter options (`'-l y'`, `'-ci x'`, `'--username admin'`; in `mssh web1 grep '-l y' f`, `-l y` is a command of its own), except a password option's name, which follows. A word that starts with a `--` name of mssh's password options, cut short or whole, and holds whitespace after it, stops mssh on every Python, as what follows may be a password (`'--pass hunter2'`, `--pass='my SECRET'`, `'--password rotated today'`), and so does one holding whitespace that goes on after a whole name with no `=` (`'--passwordhunter2 more'`, named `--password`); a whole name with `=` is the option itself (`--password='my SECRET'`). One one-dash option and its value in one word is read as the two words, the whitespace dropped (`'-p hunter2'` is `-p hunter2`, `'-dt 5'` is `-dt 5`; an option and whitespace only, `'-p '`, is the option with an empty value); a long name and its value in one word is not (`'--timeout 5'`), nor is a word that is the value of the option before it (`-u '-dt 5'` is the user `-dt 5`), nor one whose letters give a password option its value while its first part names another option (`-p"$PW"` with `PW='re hunter2'` is `'-pre hunter2'`: the password `re hunter2`, never shown, as in 6.69). mssh also stops, the same on every Python, at a word of mssh's flags up to a letter that names no option (`-al`, `-hl`), a flag given a value (`-q=uroot`, `--json=x`), a word that also starts a longer option name (`-pr`: `-p r`, or `-pre`), and options quoted together in one word: a word that starts with mssh's option(s) (or one long name cut short that names one option: `--user`), none with its value written in the word, and holds a later word starting with `-` that is no number (`'-u root -p x'`, `'--username admin -p x'`, `tar '--file x.tar -C /tmp'`; `'-m -2'` is `-m` with the value `-2`, and `'-uroot -p x'` is `-u` with the value `root -p x`). A word with whitespace in front of a `-` (a script's `"$OPTS"` or `"$FLAGS"` built from empty) is read from its outside: with more parts in it (`' -u root -p x'`, `ls ' -l -a'`, `' - x'`: a lone `-` first counts), it stops mssh wherever it stands, after a `--` too, but for the value of `-ea` or `-ia`, which is taken whole; with one part of two characters or more, it runs as typed among the remote command's words (`mkdir ' -pv' /tmp/x`) and stops mssh as an option's value (`-k ' -pv'`; not the value of `-ea` or `-ia`, taken whole) or as the hosts; `' -'` and `' - '` are words as any. A hosts word holding a part of two characters or more that starts with `-`, split as mssh splits hosts (at whitespace and `,` `;` `|` `/` `&`), stops mssh too (`'web1 -p x'`, `web1,-x`, `'--timeout 5'`). These two errors name nothing typed; any other names the first such word on the line, without what follows a `=` or a space (`unrecognized arguments: -w` for `grep '-w hunter2' f`; a word with neither is named whole, `-qzhunter2`; a word that goes on after a password option's whole name is named by that name alone, whatever follows: `--password$PW`, `--password-Secr3t`, and rsync's `--password-file=x` among the command's words). A help or version word, or an error in an option, before that word comes first (`mssh -h web1 ls -la` shows the help; `mssh web1 ls -la -h` stops at `-la`, not on Python 3.6). On Python 3.6, mssh warns and adds a word with no space that starts none of mssh's options (`-la`) to the commands instead ([limitations](docs/limitations.md#on-python-36-a-word-that-starts-none-of-msshs-options-is-a-command-word)), except a name of mssh's password options cut short (`--pass`, `--ipmi_p=x`), where it stops as later Pythons do. When every command is one word (`cat`, `-`; on Python 3.6 also `ls`, `-la`), mssh first asks whether to join them (`Multiple one word command detected`), and joins them by default, also without a terminal.
+- Any other word stops mssh with an error that says to quote the command, and nothing runs: `mssh web1 ls -la` gives `unrecognized arguments: -la` (not on Python 3.6). Two such words are command words instead: a lone `-` (`mssh web1 cat -` runs `cat -`), and a word holding a space that starts with none of mssh's one-letter options (`'-l y'`, `'-ci x'`, `'--username admin'`; in `mssh web1 grep '-l y' f`, `-l y` is a command of its own), except a password option's name, which follows. A word that starts with a `--` name of mssh's password options, cut short or whole, and holds whitespace after it, stops mssh on every Python, as what follows may be a password (`'--pass hunter2'`, `--pass='my SECRET'`, `'--password rotated today'`), and so does one holding whitespace that goes on after a whole name with no `=` (`'--passwordhunter2 more'`, named `--password`); a whole name with `=` is the option itself (`--password='my SECRET'`). One one-dash option and its value in one word is read as the two words, the whitespace dropped (`'-p hunter2'` is `-p hunter2`, `'-dt 5'` is `-dt 5`; an option and whitespace only, `'-p '`, is the option with an empty value); a long name and its value in one word is not (`'--timeout 5'`), nor is a word that is the value of the option before it (`-u '-dt 5'` is the user `-dt 5`), nor one whose letters give a password option its value while its first part names another option (`-p"$PW"` with `PW='re hunter2'` is `'-pre hunter2'`: the password `re hunter2`, never shown, as in 6.69). mssh also stops, the same on every Python, at a word of mssh's flags up to a letter that names no option (`-al`, `-hl`), a flag given a value (`-q=uroot`, `--json=x`), a word that also starts a longer option name (`-pr`: `-p r`, or `-pre`), and options quoted together in one word: a word that starts with mssh's option(s) (or one long name cut short that names one option: `--user`), none with its value written in the word, and holds a later word starting with `-` that is no number (`'-u root -p x'`, `'--username admin -p x'`, `tar '--file x.tar -C /tmp'`; `'-m -2'` is `-m` with the value `-2`, and `'-uroot -p x'` is `-u` with the value `root -p x`). A word with whitespace in front of a `-` (a script's `"$OPTS"` or `"$FLAGS"` built from empty) is read from its outside: with more parts in it (`' -u root -p x'`, `ls ' -l -a'`, `' - x'`: a lone `-` first counts), it stops mssh wherever it stands, after a `--` too, but for the value of `-ea` or `-ia`, which is taken whole; with one part of two characters or more, it runs as typed among the remote command's words (`mkdir ' -pv' /tmp/x`) and stops mssh as an option's value (`-k ' -pv'`; not the value of `-ea` or `-ia`, taken whole) or as the hosts; `' -'` and `' - '` are words as any. A hosts word holding a part of two characters or more that starts with `-`, split as mssh splits hosts (at whitespace and `,` `;` `|` `/` `&`), stops mssh too (`'web1 -p x'`, `web1,-x`, `'--timeout 5'`). These two errors name nothing typed; any other names the first such word on the line, without what follows a `=` or a space (`unrecognized arguments: -w` for `grep '-w hunter2' f`; a word with neither is named whole, `-qzhunter2`; a word that goes on after a password option's whole name is named by that name alone, whatever follows: `--password$PW`, `--password-Secr3t`, and rsync's `--password-file=x` among the command's words). A help or version word, or an error in an option, before that word comes first (`mssh -h web1 ls -la` shows the help; `mssh web1 ls -la -h` stops at `-la`, not on Python 3.6). On Python 3.6, mssh warns and adds a word with no space that starts none of mssh's options (`-la`) to the commands instead ([limitations](docs/limitations.md#on-python-36-a-word-that-starts-none-of-msshs-options-is-a-command-word)), except a name of mssh's password options cut short (`--pass`, `--ipmi_p=x`), where it stops as later Pythons do. When every command is one word (`cat`, `-`; on Python 3.6 also `ls`, `-la`), mssh first asks whether to join them (`Multiple one word command detected`), and joins them by default, also without a terminal. Only what you type after the question answers it: a line typed or pasted before is thrown away, as it is at the questions of `--store_config_file`. An empty word, as a script's `"$SVC"` with nothing in it gives, is one of them: `mssh web1 systemctl restart ""` is one command, as it is with ssh ( not with `-11`, where it is its host's command ).
 
 So that a remote command's option is never taken silently:
 
@@ -1045,7 +1076,7 @@ options:
                         The identity file to use to connect to the hosts. Implies --use_key. Specify a folder for program to search for a key. Use option without value to use ~/.ssh/ (default: None)
   -uk, --use_key        Attempt to use public key file to connect to the hosts. (default: False)
   -ea, --extraargs EXTRAARGS
-                        Extra arguments to pass to the ssh / rsync / scp command. (Use -ia for ipmi arguments) Put in one string for multiple arguments. The word after -ea is its value, also when it starts with "-": quote an option with its value. Ex. -ea "-p 2222 -A" (default: None)
+                        Extra arguments to pass to the ssh / rsync / scp command. (Use -ia for ipmi arguments) Put in one string for multiple arguments. The word after -ea is its value, also when it starts with "-": quote an option with its value. Ex. -ea "-p 2222 -v" (default: None)
   -11, --oneonone       Run one corresponding command on each host. (default: False)
   -f, --file FILE       The file to be copied to the hosts. Use -f multiple times to copy multiple files
   -s, -fs, --file_sync [FILE_SYNC]
@@ -1068,7 +1099,7 @@ options:
   -iu, --ipmi_username IPMI_USERNAME
                         The username to use to connect to the hosts via ipmi. (default: admin)
   -ip, --ipmi_password IPMI_PASSWORD
-                        The password to use to connect to the hosts via ipmi. (default: set, not shown)
+                        The password to use to connect to the hosts via ipmi, "-ip -" to be asked for it. (default: set, not shown)
   -ia, --ipmi_args IPMI_ARGS
                         The arguments passed to ipmitool to use to connect to the hosts via ipmi. The word after -ia is its value, also when it starts with "-": quote an option with its value. Ex. -ia "-I lanplus" (default: )
   -im, --ipmi_method IPMI_METHOD
@@ -1211,7 +1242,9 @@ A host skipped because it was unreachable in a recent run ( see `-x, --skip_unre
 ```python
 import multiSSH3
 ethReachableHosts = multiSSH3.run_command_on_hosts(nodesToCheck,['echo hi'],return_unfinished = True) # return_unfinished will return the host objects immediately without waiting for all hosts to finish.
-ipmiReachableHosts = multiSSH3.run_command_on_hosts(nodesToCheck,['power status'], timeout = timeout, ipmi=True, password=password, skip_unreachable=False) # ipmi command
+# the login of the BMCs. (Not username= and password=: they are the ssh login of the hosts, which get it where every IPMI login failed)
+multiSSH3.DEFAULT_IPMI_USERNAME, multiSSH3.DEFAULT_IPMI_PASSWORD = bmcUser, bmcPassword
+ipmiReachableHosts = multiSSH3.run_command_on_hosts(nodesToCheck,['power status'], timeout = timeout, ipmi=True, skip_unreachable=False) # ipmi command
 # You can use blocks like the following block to wait on a specific host list to finish ( That does respect timeout even if the host is hanging )
 # Following block also implement an exponential backoff.
 sleep_interval = 0.0001
@@ -1239,7 +1272,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		commands (list or None): List of commands to run on the hosts. If files are used, defines the destination: an empty one ('' or ['']) stops the call, None and [] copy each file to its own path. Default: None.
 		oneonone (bool): If True, run each command on the corresponding host (1:1 mapping). Default: DEFAULT_ONE_ON_ONE.
 		timeout (int): Idle timeout: stop a host's command after this many seconds without output. Default: DEFAULT_TIMEOUT.
-		password (str): Password for SSH/IPMI authentication. Default: DEFAULT_PASSWORD.
+		password (str): The ssh password. With ipmi, only for the ssh to a host whose IPMI logins all failed: the BMCs' login is DEFAULT_IPMI_USERNAME and DEFAULT_IPMI_PASSWORD. Default: DEFAULT_PASSWORD.
 		no_watch (bool): If True, do not use curses TUI; just print output. Default: DEFAULT_NO_WATCH.
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
@@ -1250,7 +1283,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
 		scp (bool): Use scp for file transfer (instead of rsync). Default: DEFAULT_SCP.
 		gather_mode (bool): Gather files from hosts (pull mode). Default: False.
-		username (str or None): Username for SSH/IPMI. Default: DEFAULT_USERNAME.
+		username (str or None): The ssh user (with ipmi, as password). Default: DEFAULT_USERNAME.
 		extraargs (str or list or None): Extra args for SSH/SCP/rsync. Default: DEFAULT_EXTRA_ARGS.
 		skip_unreachable (bool): Skip hosts marked as unreachable. Default: DEFAULT_SKIP_UNREACHABLE.
 		no_env (bool): Do not load environment variables from shell. Default: DEFAULT_NO_ENV.
@@ -1357,6 +1390,8 @@ ERROR_MESSAGES_TO_IGNORE = [
 	r'^Pseudo-terminal will not be allocated because stdin is not a terminal',
 	r'^Connection to \S+ closed( by remote host)?\.$',
 	r'^Warning: Permanently added ',
+	r'^Failed to add the host to the list of known hosts \(',
+	r"^Could not create directory '.*/\.ssh'",
 	r'^mux_client_request_session: ',
 	r'^ControlSocket .* already exists, disabling multiplexing$',
 	r'^Killed by signal \d+\.$',
@@ -1388,7 +1423,7 @@ _etc_hosts = {}
 __ERROR_MESSAGES_TO_IGNORE_REGEX =None
 __DEBUG_MODE = False
 ```
-> `SSH_STRICT_HOST_KEY_CHECKING = False` (the default) passes `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null` to every ssh / scp / rsync, so host keys are not checked. See [Host Key Checking](#host-key-checking).
+> `SSH_STRICT_HOST_KEY_CHECKING = False` (the default) passes `-o StrictHostKeyChecking=no -o UserKnownHostsFile=~/.ssh/mssh_known_hosts -o HashKnownHosts=no -o CheckHostIP=no` to every ssh / scp / rsync, so a host's key is taken as it is the first time. See [Host Key Checking](#host-key-checking).
 
 > `DEFAULT_IPMI_DEFINITIONS` lists the IPMI logins `--ipmi` tries on each host, in order, until one works. Each is a dict with any of `interface_ip_prefix`, `username`, `password`, `args`, `ipmi_method` and `retry_lockout_time` (what `-mpre`, `-iu`, `-ip`, `-ia`, `-im` and `-irlt` set; missing keys come from the `DEFAULT_IPMI_*` values), and `hostname_keyword`: a definition with one is only tried on hosts whose name contains it. Which logins are tried, and in which order (the command line's, these definitions, the `DEFAULT_IPMI_*` login), is in [IPMI Logins](#ipmi-logins). For example
 > ```json
@@ -1430,9 +1465,31 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.89 from 6.88
 
+Upgrade if you give mssh a password, take hosts from a file or a list that somebody else writes, or run mssh on a machine where others have accounts: a password goes only to the host and the program it is meant for now, and a list of hosts chooses hosts and nothing else.
+
 - Changed: an empty destination stops a copy before anything runs, with exit code 66. `mssh -f app.tar web1 "$DST"` with `$DST` empty says `the destination is empty: write . for the home directory`. Up to 6.88 the files went to the home directory of each host, with exit code 0, and with rsync's `--delete` ( `-ea=--delete -f ./data/ web1 "$DST"` ) everything else in it was deleted: if a script of yours may have run so, look at the home directories. A script that means the home directory writes `.`, or `"${DST:-.}"`. The same goes for a destination of only blanks or quotes ( up to 6.88 the name of a file in the home directory ), for an empty one among several, and for a fetch ( `-G`: there `.` is the current directory ). A copy with no destination on the line is a sync, as before: `mssh -f app.tar web1`, which is also what your shell makes of `mssh -f app.tar web1 $DST` without the quotes.
 - Changed: a library call with a `file` and an empty destination ( `commands=''` or `['']` ) raises `MultiSSHError`, with code 66. `None` and `[]` are a sync, as before; up to 6.88 `''` was one too.
 - Changed: a path to copy of only blanks or quotes counts as empty, as `""` does since 6.84. Up to 6.88 a fetch ( `mssh -G -f " " web1 DIR` ) asked the host for a file of that name. If you do have one, write `"./ "`.
+- New: mssh keeps the hosts' keys in a file of its own, `~/.ssh/mssh_known_hosts` ( [Host Key Checking](#host-key-checking) ). New hosts are taken as before. A host that was reinstalled since mssh last connected to it still runs with an ssh key, but gets no password ( `-p`, `--copy_id -p`, one you type ), no ssh-agent and no X11 display until its old key is taken out. ssh's warning stands on its stderr at each run, and mssh adds the command: `ssh-keygen -f ~/.ssh/mssh_known_hosts -R node1`. If you reinstall nodes and then log in to them with a password, run that first, or remove the file. With `ExitOnForwardFailure yes` in your ssh config, ssh gives up on such a host.
+- Changed: `-o StrictHostKeyChecking=yes` or `UserKnownHostsFile=FILE` in `-ea` or `DEFAULT_EXTRA_ARGS` counts. Up to 6.88 it had no effect: a line that has it checks host keys from now on, and stops at a host whose key is not known. In a config file, `SSH_STRICT_HOST_KEY_CHECKING` takes `"ask"` and `"accept-new"` as true; 6.32 to 6.88 ignored them with a warning.
+- Changed: a name with a blank, a quote or a character that a shell acts on, or with a `-` in front, is no valid host, whoever knows it, and neither is a host word whose user holds a backtick, one of `;&<>|()` or a `-` in front. OpenSSH 9.6 and later refuse them too. `[fd00::1]:22` is no valid host ( up to 6.88 it was the address `fd00::1:22` ): give the port with `-ea '-p 22'`.
+- Changed: zeros in front of an IPv4 address's numbers do not count: `10.0.0.[001-012]` is .1 to .12. Up to 6.88 `10.0.0.010` was 10.0.0.8, as the system reads it: if a list of yours has such addresses, your last runs went to other hosts than it says.
+- Changed: a hex range keeps the zeros in front, as a decimal one does: `node[08-0b]` is node08 to node0b, also behind `-X`. Up to 6.88 it was node8, node9, nodea and nodeb.
+- Changed: `-11` pairs the addresses of an IPv6 network with the commands in the order of their numbers: `fd00::2` comes second. Up to 6.88 `fd00::1a` did.
+- Changed: `--copy_id` puts the key into the account of `-ea '-l USER'`, where the commands log in. Up to 6.88 it, and with `-p` the password, went to the account that ssh takes without that option.
+- Changed: a line that you typed or pasted before mssh asks something ( whether several words are one command, what to do with a config file that is there ) is no answer to it. Only `m` or `multiple` makes several commands, not any line that starts with an `m`.
+- Changed: `-X` leaves out a host by the address that `-pre` or, with `--ipmi`, `-mpre` gives it as well, and `--copy_id` puts the key on the machine at `-pre`'s address. A script ( `--script` ) is told on stderr where a prefix cannot apply, and so is a run with `-mpre`.
+- Changed: what you type into the display goes to the command that runs, not to the next one on the line, nor to the next repeat of `-r`. A program that asks in each of them is answered in each.
+- Changed: an empty word is one of the command's words. `mssh web1 systemctl restart "$SVC"` with `$SVC` empty is one command; up to 6.88 each word ran by itself.
+- Changed: `-im redfish` gives redfishtool its login on its standard input, where `ps` does not show it. It needs redfishtool 1.0.9 ( 2019 ) or later.
+- Changed: `--ipmi`: after a definition of the method `ssh_ipmitool`, the ssh login with your own user gets the password of `-p`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD`, or none, not the definition's.
+- Changed: with no terminal to ask on ( cron ), one host's ssh is given no empty password, as several hosts' were not before, nor is the ssh that `--ipmi` falls back to. A user whom the host turns away after login ( PAM ) is tried once a command, not four times.
+- Changed: at a terminal, a control character in a host's output shows as text ( `^[` ); colors and tabs stay. A file, a pipe and `-j` get the same bytes as before.
+- New: `-ip -` asks for the IPMI password on the terminal, as `-p -` does. Up to 6.88 the `-` was sent as the password.
+- New: `--store_config_file` warns where the file it has written holds a password and other users can read it, as in `/etc`. The file is written as before.
+- New: the history and the `>` line name the files of `-ef` and `-efs` by their full path.
+- In a program: `password=` and `username=` of `run_command_on_hosts(..., ipmi=True)` are the ssh login of the hosts, and have been since 6.20. This README's example gave the BMC's password there: if yours does, set `multiSSH3.DEFAULT_IPMI_USERNAME` and `DEFAULT_IPMI_PASSWORD` in its place, and change that password, as the hosts' ssh servers may have got it.
+- On files that are there already: if you added the `ControlPath /tmp/...` line of the README of 5.25 to 5.59 to `~/.ssh/config`, take it out. `mssh --add_control_master_config` names it, and `Host *` with `StrictHostKeyChecking no` too.
 
 ## Upgrading to 6.88 from 6.87
 

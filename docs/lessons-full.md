@@ -541,3 +541,59 @@ entries go last, in the same commit as the change:
 - Why we had to change: the files went to the home directory of each host, with exit code 0 and not a word, and with rsync's `--delete` everything else there was deleted (run, with the real rsync). A script whose variable is empty is the likely case, and that loss cannot be undone.
 - Original design was wrong because: the word was handed on as typed, and to rsync and scp nothing behind the `web1:` is the home directory. 2026-12-24's "an empty path is a path that is not there" had found this for the paths and left the destination, as `''` was an accepted form with a use. In the library, `commands=''` counted as none given, so an empty destination made the call a sync, which writes to the file's own path, and in a fetch over this machine's file.
 - Lesson: a form that was accepted may be refused where going on writes or deletes in a place nobody named, and another spelling of the same meaning works in every version: `.` does what `''` did, on every rsync and scp tried. The refusal says that spelling. An empty word is one question: ask it in one function for every word whose emptiness another program would read as a place, and before the first step that does something.
+
+## 2026-12-25 multiSSH3: what is typed goes to the command that runs, and to no later one
+- Changed: each command of a line, and each repeat of `-r`, starts with nothing typed. Within one command all is as before: a line goes to every host, also to one that starts later. Up in the display brings back what was typed for this command.
+- Why we had to change: the lines were kept for the whole life of mssh, and each new command got all of them at its start. An answer to one program, a password among them, is not meant for the next.
+- Original design was wrong because: the list was made for hosts that start one after the other within a command, and was emptied for library calls only (5.50). That a line can hold several commands was not thought of.
+- Lesson: input belongs to the question it answers. Empty such a list where the thing it is for begins, in the one function that every run goes through, not where the program is called.
+
+## 2026-12-25 multiSSH3: redfishtool gets its login on its standard input
+- Changed: with `-im redfish` mssh runs `redfishtool ... -c /dev/stdin ...` and gives it the BMC's user and password there, as JSON, in place of `-u` and `-p`. redfishtool 1.0.9 (2019) or later is needed. On Windows, with no `sh`, nothing changed.
+- Why we had to change: a command line can be read by every user of the machine.
+- Original design was wrong because: README said that redfishtool has no other way to take a password. It has had one since 1.0.9; nobody had looked again.
+- Lesson: "the other program has no option for it" is true of the version that was looked at. Write the version beside it, and look again when a text that rests on it is touched. Where a program reads its options in order, put a secret's option in front of the operator's own words: a `-v` behind it does not print it.
+
+## 2026-12-25 multiSSH3: what a host's name and a user hold is mssh's own question
+- Changed: a name that starts with a `-` or holds a blank, a control character, a quote or a character that a shell acts on is no host's name, whoever knows it: it is reported and counted as one that does not resolve, and neither DNS nor `ssh -G` is asked. The same goes for a user in front of a host that starts with a `-`, or has one behind a blank, or holds a backtick, one of `;&<>|()` or a control character. OpenSSH refuses these itself from 9.6 on.
+- Why we had to change: a name counted as good where the system's resolver, the ssh config or Python's address reader took it, and some of them take nearly any text.
+- Original design was wrong because: "does it resolve" was the only question. What a name may hold is another one, and it matters wherever the name is written into a line that a shell reads.
+- Not done: a rule for what `-u` gives. The operator typed it, and no list from somewhere else can (docs/limitations.md, "A password written into another option's value is shown and recorded").
+- Lesson: a name from outside passes our own strict rule before any lookup; a lookup that succeeds is no proof that it is one. Take the rule from the program that the name goes to, its newest version, and the operator loses nothing that would work there.
+
+## 2026-12-25 multiSSH3: an address with zeros in front of its numbers, or with a port, is no other address
+- Changed: `10.0.0.[001-012]` is 10.0.0.1 to 10.0.0.12, and `010.0.0.5` is 10.0.0.5, among the hosts, in an alias and behind `-X`. `[fd00::1]:22` is reported as no valid host.
+- Why we had to change: the system's resolver reads a number with a zero in front as octal, and an IPv6 address with `:22` behind it is a longer IPv6 address. Both are other hosts than the ones meant, and got the command and the password.
+- Original design was wrong because: a word that the resolver takes was passed on as typed. What a person means by it was not asked.
+- Lesson: where a program below reads a number in another way than people write it, write it anew in the one form that has one reading, before it is handed on.
+
+## 2026-12-25 multiSSH3: a skip list, and the key of --copy_id, go by the address that the command goes to
+- Changed: `-X` leaves a host out also by the address that `-pre` makes of its own, and with `--ipmi` by the one of `-mpre` and of each login's `interface_ip_prefix`. `--copy_id` puts the key on the machine at `-pre`'s address. Where a prefix cannot apply, the warning before the run comes with `--script` too, and for the prefix of a BMC. A library call with `copy_id` and `no_start` returns the ssh-copy-id runs without starting them.
+- Why we had to change: `-pre 10.1. -X 10.1.0.5` still ran on 10.1.0.5, and the key and the password went to another machine than the command.
+- Original design was wrong because: the prefix was put in where the command line is built, the last step. Every step before it knew only the address without it.
+- Lesson: what a host is reached at is one question: work it out in one function, and ask that wherever an address is compared, shown or connected to.
+
+## 2026-12-25 multiSSH3: a host key check asked for in -ea counts
+- Changed: with `-o StrictHostKeyChecking=yes` ( `ask`, `accept-new` ) in `-ea` or `DEFAULT_EXTRA_ARGS`, mssh leaves its own two host key options out; with a `UserKnownHostsFile`, that one of them. On a command, a copy, `--copy_id` and the ssh of `--ipmi`.
+- Why we had to change: ssh takes the first value it gets, and mssh's own stood in front. The option had no effect, and nothing said so.
+- Original design was wrong because: README says that `-ea`'s values win, and 6.31 put the timeouts behind `-ea`'s words for that. The host key options, older, stayed in front.
+- Lesson: when a rule of precedence is written down, look at every value of ours that it covers, also those from before the rule.
+
+## 2026-12-25 multiSSH3: at a terminal, what a host prints stands as text
+- Changed: in the output after the run, a control character that a host printed shows as `^[`, `^G` or `\x9b` where stdout is a terminal; colors, tabs, `ESC [ K` and `ESC ( B` go through. A file, a pipe and `-j` get what they got, and so does a program that calls `print_output`. The text of a fetched link is quoted in its warning. In the live view, an unfinished line that cannot be drawn is left out.
+- Why we had to change: mssh puts the output of many hosts into one text. What one of them prints should not change what stands there of the others, or the operator's terminal.
+- Original design was wrong because: the output was handed on as a single `ssh` does, where the only host that can spoil it is the one that was asked.
+- Lesson: a report made of many sources keeps each to its own lines. Turn a source's controls into text where the report meets a terminal, and nowhere else: a file wants the bytes.
+
+## 2026-12-25 multiSSH3: mssh keeps the hosts' keys in a known hosts file of its own
+- Changed: with `SSH_STRICT_HOST_KEY_CHECKING` false, ssh, scp, rsync's ssh and ssh-copy-id get `-o UserKnownHostsFile=~/.ssh/mssh_known_hosts -o HashKnownHosts=no -o CheckHostIP=no` in place of `/dev/null`. A new host is taken as before. One that shows another key than the one kept still runs what an ssh key logs in to, but gets no password, ssh-agent or X11 display, and mssh says which command takes the old key out.
+- Why we had to change: with nothing kept, a password went to whatever machine answered at a host's address, on every run and not only the first.
+- Original design was wrong because: `/dev/null` was chosen so that a reinstalled host would not stop a run (4.87). ssh does not stop there with `StrictHostKeyChecking=no`: it goes on, and holds back only what a wrong machine must not get. Writing the keys nowhere took that away too.
+- Not done: the user's own `~/.ssh/known_hosts`, whose old lines would hold back passwords that go through today, and to which mssh would add keys that nobody looked at; a file in mssh's runtime directory, which is gone at the next boot; a `~` or a lock of our own: ssh expands the first, and many ssh appending a line each need none.
+- Lesson: before a safety of another program is switched off as a whole, look at what each of its parts does: the part that was in the way here was the question, not the memory. Where that program can keep the state itself, name it a file and keep out of it.
+
+## 2026-12-25 multiSSH3: an empty word is one of the command's words
+- Changed: `mssh web1 systemctl restart ""` asks whether the words are one command, and takes them as one by default, as it does without the empty word. Not with `-11`, where each word is a host's command, and not in a copy, whose words are paths.
+- Why we had to change: with a script's `"$SVC"` empty, `systemctl`, `restart` and a login with no command each ran on every host.
+- Original design was wrong because: "every command is one word" was asked as "has exactly one", and an empty one has none.
+- Lesson: a rule about words is tried with an empty one: it is what a script's variable with nothing in it leaves, in quotes.
