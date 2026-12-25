@@ -6473,6 +6473,17 @@ def test_no_answer_offers_file_names_only_where_they_are_right(setup, shell, eng
 		session.close()
 
 
+@pytest.mark.parametrize('engine', [ENGINE, ['false']], ids=['answer', 'no-answer'])
+@pytest.mark.parametrize('shell', ['readline', 'zsh'])
+def test_a_file_option_among_a_remote_command_s_words_takes_a_name_quoted_for_this_shell_with_an_answer_or_none(tmp_path, shell, engine):
+	# mssh reads that -f as its own and copies the file (README, "Remote commands with options"): the name goes to mssh, not to the remote shell
+	import multiSSH3
+	line, _ = review_line(tmp_path, shell, 'mssh h tail -f zz', files=['zz&b'], engine=engine, read_remote=False)
+	assert line == 'mssh h tail -f zz\\&b ', line
+	args = multiSSH3._parse_command_line(multiSSH3.get_parser(), ['h', 'tail', '-f', 'zz&b'])
+	assert (args.file, args.commands) == (['zz&b'], ['tail'])
+
+
 @pytest.mark.parametrize('engine', ['sleep 5', 'exit 1'], ids=['slow', 'failing'])
 def test_no_answer_ble_asking_again_with_a_word_cut_at_an_equals_sign_or_colon_gets_no_file_name(setup, engine):
 	# ble.sh asks again with the part of the word after its = or :, with a line that ends in another word: it is not mssh's

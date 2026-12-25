@@ -1641,17 +1641,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: the plugin changes (it does the same alone with its own text); reported upstream as zsh-autosuggestions #862 (2026-11-06).
 - Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
 
-### Tab past its limit: a remote option that mssh has too gets a name quoted for this shell
-- Kind: known limitation
-- What the operator sees: when TAB's query misses MSSH_COMPLETE_TIMEOUT (a slow engine, a loaded machine) and a name here needs
-  quoting, `mssh h tail -f zza<TAB>` inserts it quoted for this shell, `zzamp\&b `, which the remote shell reads as
-  `tail -f zzamp&b`. The same after `grep -f`, `du -s`, `sort -k` and `rsync --file=`, on bash and zsh. Every other word that may be a
-  remote command's or a password gets nothing past the limit (6.44; before, all of them did).
-- Why: without the engine's answer the glue cannot tell a remote command's `-f` from mssh's own, and it takes a slow engine and a
-  name that needs quoting together.
-- Revisit when: someone hits it.
-- Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
-
 ### On a Mac, `pip` stops at an upgrade from, or an uninstall of, 6.87 and earlier
 - Kind: known limitation
 - What the operator sees: on a Mac's usual disk both end with `No such file or directory: .../bin/multissh3`, with pip 26.3 and later on every run; an older pip has removed the file by then, and a second run goes through. Remove the file if it is still there and run the same command again; with `pipx`, uninstall and install; `uv` upgrades as it is. From 6.88 on both go through, with pip 21 or later.
