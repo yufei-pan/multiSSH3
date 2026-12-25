@@ -92,6 +92,20 @@ def test_inside_an_open_quote_the_suggestion_closes_it():
 	assert ghost.text == 'idia-smi"'
 
 
+@pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
+def test_no_word_of_a_past_command_is_suggested_where_mssh_reads_it_as_its_own_option(shell):
+	# mssh reads its options among unquoted command words: tail -f FILE copies this machine's FILE to the hosts
+	history = [line(NOW - number, '-su', 'web1', "'tail -f /var/log/messages'") for number in range(8)]
+	for typed in ('mssh web1 tail', 'mssh web1 tail ', 'mssh web1 tail "-', "mssh web1 tail '-"):
+		assert suggest(typed, shell=shell, history=history) is None, typed
+	# the words before it are, and in quotes or behind a -- all of it
+	assert suggest('mssh web1 ta', shell=shell, history=history).text == 'il'
+	assert suggest('mssh web1 "tail', shell=shell, history=history).text == ' -f /var/log/messages"'
+	assert suggest('mssh web1 -- tail', shell=shell, history=history).text == ' -f /var/log/messages'
+	# a lone - is a command word
+	assert suggest('mssh web1 cat', shell=shell, history=[line(NOW - number, '-su', 'web1', "'cat -'") for number in range(8)]).text == ' -'
+
+
 def test_inside_an_ansi_c_quote_backslashes_are_never_suggested():
 	# in $'...' a backslash starts an escape: printf "%s\n" x would become printf "%s<newline>" x
 	history = [line(NOW - number, '-su', 'node1', '\'printf "%s\\n" x\'') for number in range(5)]

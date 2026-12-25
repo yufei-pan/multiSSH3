@@ -331,6 +331,36 @@ def test_keys_typed_right_after_the_choice_are_in_the_new_line():
 	assert mc.apply_pick(req, picker, word, mc.parse_context(req.before, req.after, SPEC)) == ('mssh gpu[01-16] nvidia-smi -q', 29)
 
 
+@pytest.mark.parametrize('typed, chosen, expected', [
+	# (a | stands for the cursor)
+	('mssh gpu0|1 uptime', 'gpu02', 'mssh gpu02 |uptime'),
+	('mssh |gpu01 uptime', 'gpu02', 'mssh gpu02 |uptime'),
+	('mssh gpu0| uptime', 'gpu02', 'mssh gpu02 |uptime'),
+	('mssh -u ro|ot web1', 'root', 'mssh -u root |web1'),
+	('mssh -f di|r/x web1 /tmp', 'dir/', 'mssh -f dir/| web1 /tmp'),
+	# one host of a list: the others stay
+	('mssh web1,gpu0|1,web3 uptime', 'web1,gpu02', 'mssh web1,gpu02|,web3 uptime'),
+	('mssh "web1,gpu0|1,web3" uptime', 'web1,gpu02', 'mssh "web1,gpu02|,web3" uptime'),
+	('mssh "gpu0|1" uptime', 'gpu02', 'mssh "gpu02" |uptime'),
+	('mssh -X web1,gpu0|1,web3 all uptime', 'web1,gpu02', 'mssh -X web1,gpu02|,web3 all uptime'),
+	# a command in quotes, and its closing quote
+	('mssh web1 "up|date -p; df" -q', 'uptime', 'mssh web1 "uptime" |-q'),
+	("mssh web1 'up|date -p; df' -q", 'uptime', "mssh web1 'uptime' |-q"),
+	# a quote that is not closed yet: what stands behind it stays
+	('mssh web1 "up| -q', 'uptime', 'mssh web1 "uptime" |-q'),
+	('mssh web1 "up|date -q', 'uptime', 'mssh web1 "uptime" |-q'),
+	('mssh web1 "up| "df -h"', 'uptime', 'mssh web1 "uptime" |"df -h"'),
+	# the shell's operators end a word
+	('mssh web1 up|date; ls', 'uptime', 'mssh web1 uptime |; ls'),
+	('mssh web1 up|date>out', 'uptime', 'mssh web1 uptime |>out'),
+])
+def test_a_choice_takes_the_place_of_the_whole_word_at_the_cursor(typed, chosen, expected):
+	before, after = typed.split('|')
+	context = mc.parse_context(before, after, SPEC)
+	line, cursor = mc.apply_pick(request(before, after), mc.Picker(items(chosen), [], 'hosts'), context.prefix, context)
+	assert line[:cursor] + '|' + line[cursor:] == expected
+
+
 def test_a_choice_inside_an_open_quote_closes_it():
 	req = request('mssh gpu[01-16] "nv')
 	slot, title, history, word = mc.picker_items(req, engine(), HISTORY, NOW)

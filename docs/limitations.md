@@ -1291,6 +1291,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator hits a remote command whose compspec needs it.
 - Approved: 2026-10-28, the user chose "Complete as sudo does (Recommended)".
 
+### TAB behind a remote `make` reads the Makefile of the folder you stand in
+- Kind: known limitation
+- What the operator sees: in bash with a bash-completion that completes make (not CentOS 7's), `mssh h make <TAB>` offers the targets of the
+  Makefile in the folder you stand in on this machine. It finds them by having make read that file, which runs its `$(shell ...)` parts
+  here, as `make` itself does and as a TAB behind a plain `make` does.
+- The way out: in a folder whose Makefile you would not run, type the target without TAB.
+- Why: mssh completes a remote command as bash-completion completes `sudo CMD`, and where both machines share the source tree the targets are
+  the right ones. Leaving make's completion out would cost them.
+- Revisit when: an operator wants no targets there.
+- Approved: 2026-10-28, the user chose "Complete as sudo does (Recommended)"; for make, chief's decision, 2026-12-25 (not the user's words; to
+  undo: "no make targets after an mssh host in bash").
+
 ### Under menu-complete or ble.sh's menu, mssh's words beside a nospace command's mixed words get no space
 - Kind: known limitation
 - What the operator sees: with bash's TAB bound to `menu-complete`, when a remote command's compspec asks for
@@ -1491,16 +1503,6 @@ each entry).
 - Why: ble.sh quotes no brace in what it inserts, natively too: `zzb\{a,b\}`, the remote shell's word, went in as
   `zzb\\{a,b\\}`, which this shell brace-expanded into two words.
 - Revisit when: ble.sh gains a way to insert a quoted brace.
-- Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
-
-### readline and ble.sh: no names inside a directory whose name holds a quote or a backslash
-- Kind: known limitation
-- What the operator sees: in bash, under readline and ble.sh, nothing is offered inside a local directory whose name holds
-  `"`, `'` or `\` (`mssh h cat zzq<TAB>` gives `zzq\\\"x/`, and the next TAB nothing).
-- Why: bash dequotes the word for compgen, and readline's file name completion (ble.sh's too) dequotes its directory
-  part once more before reading it: a `"` or `'` there opens a quote and a `\` goes, so another directory is read. Names
-  inside it would need the glue to list the directory itself.
-- Revisit when: an operator has such directories and misses their names.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
 
 ### ble.sh: an expansion partway through a quoted command's word gets no file names

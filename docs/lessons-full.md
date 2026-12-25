@@ -659,3 +659,32 @@ entries go last, in the same commit as the change:
 - Why we had to change: README promised "taken as written", which rsync keeps from 3.2.4 on. On CentOS 7 and EL8 `'/etc/my app/'` was `/etc/my`, with exit code 0.
 - Original design was wrong because: the promise was tested with the rsync at hand, a new one, and a comment said that rsync sees to it.
 - Lesson: a promise in README names a program's behaviour: test it with the oldest version that people have, or make it true for all of them by an option that they share (here `-s`, since 3.0), not by asking for the version. Before a stricter reading goes in, take in what people wrote to get round the old one.
+## 2026-12-25 multiSSH3: a completion gets the words of a remote command as text
+- Changed: what the glues hand to a command's own completion. In bash and with ble.sh the word at the cursor comes with its backslashes inside a quote too, as bash itself hands a word (`COMP_WORDS`, `$2`); in bash and zsh a word that holds a command for the remote shell comes quoted, and a command typed as a path outside `/bin`, `/sbin`, `/usr`, `/opt` and `/etc` comes by its name alone. A word whose directories may hold a command goes to no completion and to no `compgen`: the glue enters the directory that is there and lists it. With that the names inside a directory whose name holds a quote or a backslash are offered in bash, an entry of `limitations.md` until now ( the user's pick of 2026-11-03, "Known limitation (Recommended)" ).
+- Why we had to change: a name on this machine and a word typed for a host are data to TAB, and some completions read their words as shell text, once or twice more.
+- Original design was wrong because: the word was made ready for one reader, `compgen` inside readline's quote, and the same form went to every other. And a path that is the host's was looked up on this machine as if it were this machine's.
+- Lesson: hand each reader the word in the form that it reads, and where a reader reads once more than you can see, keep from it what it could take for code: take the step yourself (enter the directory) and give it the rest. A rule on the text alone ("may this hold a command?") is for the readers you do not own.
+
+## 2026-12-25 multiSSH3: no word of a past command goes in where mssh would read it as its own option
+- Changed: the grey text, and TAB before a dash is typed, leave out a word of a past command that starts with a `-` among unquoted command words. In a quoted command and behind a `--` such words come as before. An empty word joins its neighbours as any other.
+- Why we had to change: the history holds the command as the host ran it. Among unquoted words the line has another reader first, mssh, for which `-f` is `--file`.
+- Original design was wrong because: the test for a word was whether mssh would join it with the others ( whitespace ), one of the two things mssh does with such a word.
+- Lesson: before a tool writes a stored text back into a line, go through everything that reads that line first, for each place where the text can stand; one that would mean something else there is no suggestion.
+
+## 2026-12-25 multiSSH3: a choice stands for the whole word at the cursor
+- Changed: a choice in the Ctrl-R menu takes the place of all of the word at the cursor, what stands behind the cursor included, in a quoted command too. Of a list of hosts it is the one host, and the others stay. The shell's operators end a word, and so does a blank where a quote is not closed yet.
+- Why we had to change: README says "the word under the cursor", and the end of the old word stayed behind the new one as a word of its own.
+- Original design was wrong because: TAB completes what stands before the cursor, and the menu took over that word.
+- Lesson: a word that a menu replaces has two ends: test with the cursor at its start, inside it and at its end.
+
+## 2026-12-25 multiSSH3: the line of an answer may hold line breaks
+- Changed: the glues read the line in the answer of the picker and of bash's line editor ( the `L` record ) up to the record behind it, not up to the line's end, and fish sends the line with its line breaks. The records themselves are as before.
+- Why we had to change: of a command typed over several lines, Ctrl-R gave the first one back.
+- Original design was wrong because: the records are lines, and one of their fields may hold what parts them.
+- Lesson: where a field may hold the separator of the records, read it by what stands around it, or do not let it in. Test it with one that does.
+
+## 2026-12-25 multiSSH3: a word that is known to be text is written by the glue
+- Changed: where an answer for one of mssh's own file words ( `-f`, `--key`, a copy's paths ) holds a `$` or a backtick, bash's glue writes the words of it itself, with readline's file name mode off: escaped, or for the open quote, a `/` behind a directory. A reply without such a word is left to that mode, as before. Where mssh has no word of its own, or no answer in time, the names here come from the glue too, in the place of bash's default. The engine escapes every option's value but the hosts of `-X` as a word taken literally ( a brace too ).
+- Why we had to change: readline's file name mode has its own opinion of a `$` in a name. It depends on the version of bash, and on whether a file of that name is here, and a path of the history mostly is not.
+- Original design was wrong because: the engine said "these are file names" and left it to the shell to write them, which is right for the names the shell found itself.
+- Lesson: who knows that a word is text writes it as text, and does not hand it to a mode that guesses. Test the words on the line by running it, not by its look, in the oldest and the newest version that people have, with names that are here and names that are not.
