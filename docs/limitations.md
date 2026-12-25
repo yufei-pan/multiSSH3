@@ -2090,3 +2090,13 @@ Ctrl-R or during TAB's query losing the line's first letter).
   away end with `Broken pipe` and are not tried again. Both as in 6.88.
 - Why: scp quotes the `!` for the host's shell; and mssh does not know that line yet.
 - Revisit when: 6.90.
+
+### After a run, a typed list with a host that is down does not come first
+- Kind: known limitation
+- What the operator sees: after `mssh web1,web2,web3 uptime` with web3 down, the list is not among the hosts just used, which TAB and the Ctrl-R menu
+  offer first; it stays where it was without that. A list of which each host was logged in to in one of the runs still kept (the last five hosts
+  arguments, gone with a restart of this machine and usually with a logout) comes first, one host down or not. A range (`node[1-100]`) needs one login.
+- The way out: Ctrl-R's history tab has the line; a range or an alias comes first with one login.
+- Why: a password can stand beside real hosts in a list (`mssh web1,hunter2 uptime`), and nothing tells it from a host that never answers.
+- Revisit when: someone often types lists in which a host is down for days.
+- Approved: chief's decision C1393, 2026-12-25 (not the user's words; to undo: "a host found unreachable counts too").
