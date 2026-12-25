@@ -541,3 +541,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: in a run on `10.0.0.0/22`, `10.0.1.0` and `10.0.1.255` are hosts, and got the command that was to leave `10.0.1.*` out.
 - Original design was wrong because: one function said what a wildcard stands for, for both lists. Its rule, that .0 and .255 are no hosts, is a guess on the safe side where hosts are added, and on the unsafe side where they are taken out.
 - Lesson: where one form is read for a list that adds and for one that takes out, ask of each rule that narrows it which way it errs in each list.
+
+## 2026-12-24 multiSSH3: no route, said after the whole connect timeout, lists a host
+- Changed: a try whose ssh ends with `Network is unreachable` puts the host on the unreachable list where it took at least the connect timeout that mssh gives ssh (`DEFAULT_SSH_CONNECT_TIMEOUT`). Before, that reason never did. Said sooner, it still does not. Narrows the known limitation on dual-stack hosts (approved by the user, 2026-12-02).
+- Why we had to change: a host that is down and has an IPv4 and an IPv6 address was waited out, 30 s, on every run from a machine without IPv6: ssh tries both addresses and prints the last one's error only.
+- Original design was wrong because: it took ssh's text for all that a try tells. The entry said that ssh gives no sign of the address before the last one. The time does.
+- Lesson: where a program's words leave out what happened, look at what else can be measured from outside: how long it took, against a limit that we gave it ourselves. Take the time before the program is started, so that a loaded machine never measures a full wait short.

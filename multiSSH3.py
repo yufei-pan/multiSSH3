@@ -677,6 +677,13 @@ def _ssh_config_target(hostname):
 		return None
 	return target
 
+def _whole_seconds(value):
+	'''A DEFAULT_SSH_* setting as ssh takes it: whole seconds, rounded up; 0, which leaves it to ssh, for what is no such number.'''
+	try:
+		return max(0, int(math.ceil(float(value))))
+	except (TypeError, ValueError, OverflowError):
+		return 0
+
 def _ssh_timeout_options():
 	'''
 	The -o options that make ssh give up on a host that does not answer, or stops answering, so it
@@ -688,11 +695,7 @@ def _ssh_timeout_options():
 	for keyword, value in (('ConnectTimeout', DEFAULT_SSH_CONNECT_TIMEOUT),
 			('ServerAliveInterval', DEFAULT_SSH_SERVER_ALIVE_INTERVAL),
 			('ServerAliveCountMax', DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX)):
-		try:
-			# ssh takes whole seconds: rounded up
-			number = max(0, int(math.ceil(float(value))))
-		except (TypeError, ValueError, OverflowError):
-			number = 0
+		number = _whole_seconds(value)
 		# mssh's ServerAliveCountMax only goes with mssh's ServerAliveInterval
 		if number and (keyword != 'ServerAliveCountMax' or 'ServerAliveInterval=' in ' '.join(options)):
 			options += ['-o', '{}={}'.format(keyword, number)]
@@ -1239,6 +1242,7 @@ class Host:
 		self.dropped_before_login = False # the last try ended with the server dropping ssh's connection before login (sshd MaxStartups?)
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
 		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), for the output's summary and password note: set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started
+		self.waited_out = False # whether the last try took at least the connect timeout mssh gives ssh (see _found_unreachable)
 		self.unreachable = None # what the run's tries showed of the host's ssh, set as each try ends: True when the last try that told found it unreachable (_found_unreachable, or -t stopped it before anything came back), False when it showed the host answered; None while no try told (a failed ssh-copy-id, ipmitool or redfishtool run here; nothing started)
 
 	def __iter__(self):
@@ -4493,6 +4497,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						log_offset = os.stat(ssh_log).st_size
 					except OSError:
 						log_offset = 0
+				# before the command can run: ssh's whole connect timeout is then never measured short (host.waited_out)
+				started = time.monotonic()
 				proc = subprocess.Popen(formatedCMD,stdout=subprocess.PIPE,stderr=subprocess.PIPE,stdin=stdin,start_new_session=own_session,env=env)
 				__running_procs.add(proc)
 				# the readers read through _CommandPipe: one can be given up when a background process holds its pipe
@@ -4638,6 +4644,7 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 					# anything came back (quiet) lists the host
 					if tool:
 						host.ssh_lines = slice(len(kept), len(kept) + len(own))
+						host.waited_out = 0 < _whole_seconds(DEFAULT_SSH_CONNECT_TIMEOUT) <= time.monotonic() - started
 						host.unreachable = quiet or _found_unreachable(host, returncode)
 					elif returncode == 0:
 						host.unreachable = False
@@ -7044,10 +7051,12 @@ def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), n
 # timed out, and Host is down (EHOSTDOWN) for an address on its own network that does not answer. Only
 # the reason of ssh's own line counts, whole: curl's "Operation timed out after 5000 milliseconds" does not.
 # Network is unreachable is not one: this machine has no route to that network (it is offline, or has no IPv6), and
-# after a moment offline every host would still be skipped once the route is back. An IPv6-only name fails at once; a
-# name whose IPv4 address does not answer and whose IPv6 address has no route waits out ConnectTimeout first, and ssh
-# prints only its last error, this one (glibc puts an address with no route last, whatever gai.conf prefers)
+# after a moment offline every host would still be skipped once the route is back. The system says it at once: where the
+# whole ConnectTimeout went by first, an address before that one did not answer. ssh prints only its last address's error,
+# and glibc puts one with no route last, whatever gai.conf prefers (a name with an IPv4 address and an IPv6 one, from a
+# machine without IPv6)
 _SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out', 'Operation timed out', 'Host is down')
+_SSH_NO_ROUTE = 'Network is unreachable'
 # when ssh's ConnectTimeout runs out after the host took the connection but before its sshd said a word. ssh's own line
 # counts alone: OpenSSH 7.4 (EL7) prints it alone, 9.9 and 10.0 name the address on the next line (UNKNOWN through a
 # ProxyJump); 8.0 (EL8) prints its connect line instead
@@ -7131,15 +7140,16 @@ def _found_unreachable(host, returncode=...):
 	'''
 	Whether a try of mssh's own ssh, scp or rsync shows the host to be unreachable, so later runs skip it for a while (asked as
 	the try ends, with its lines in host.stderr, host.ssh_lines set and its code in returncode, before the host gets it; without
-	returncode, host.returncode): ssh's own lines say it could not connect for a reason that means nothing answered, or timed
-	out in the banner exchange (_ssh_connect_failure); or they say the connection ended before the host said a word, and a
+	returncode, host.returncode): ssh's own lines say it could not connect for a reason that means nothing answered (no route
+	only where the try took the whole connect timeout, host.waited_out), or timed out in the banner exchange
+	(_ssh_connect_failure); or they say the connection ended before the host said a word, and a
 	ProxyJump child's line says the jump host could not reach the host, or the child could not reach the jump host, for such a
 	reason. A remote command's lines, its own ssh's included, never count: they are not ssh's own. A try -t stopped before
 	anything came back (_came_back) is listed too, by the try's end itself (_execute_command).
 	'''
 	failure = _ssh_connect_failure(host, returncode)
 	if failure:
-		return failure[2] in _SSH_UNREACHABLE_REASONS or failure[2] == _SSH_BANNER_TIMEOUT
+		return failure[2] in _SSH_UNREACHABLE_REASONS or failure[2] == _SSH_BANNER_TIMEOUT or failure[2] == _SSH_NO_ROUTE and host.waited_out
 	if _ssh_failed(host, returncode) and _ssh_never_spoke(host):
 		# no remote command ran: a jump line or a connect line on stderr is the ProxyJump child's (a copy's connect line was
 		# read above, as ssh's own)

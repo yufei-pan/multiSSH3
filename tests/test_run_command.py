@@ -41,10 +41,17 @@ def test_run_timeout_is_124_without_live_ssh(fake_host, monkeypatch):
 	sem = threading.Semaphore(1)
 	host = fake_host("mock-a", "sleep forever")
 	proc = TimeoutProc()
-	ticks = iter([0.0, 2.0])
+	now = [0.0]
+
+	def poll():
+		# the clock moves on as mssh looks at the command, however often it is read
+		now[0] = 2.0
+		return proc.returncode
+
+	proc.poll = poll
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
 	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda *args, **kwargs: proc)
-	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: next(ticks, 2.0))
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: now[0])
 	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
 	monkeypatch.setattr(multiSSH3, "__handle_writing_stream", lambda *args: 0)
 

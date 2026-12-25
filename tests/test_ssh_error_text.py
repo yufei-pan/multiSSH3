@@ -341,8 +341,7 @@ def test_a_host_ssh_could_not_reach_and_a_remote_ssh_with_the_same_line_keep_the
 
 def test_network_is_unreachable_is_summarized_but_does_not_put_the_host_on_the_unreachable_list(fake_host, monkeypatch):
 	# this machine has no route there: with it offline for a moment, every host would be skipped for 600 s once the network is back
-	# (an IPv6-only name fails at once; a name whose IPv4 address does not answer and whose IPv6 address has no route waits out
-	# ConnectTimeout, then ssh prints this)
+	# (an IPv6-only name fails at once. After the whole connect timeout it does: tests/test_unreachable_verdict.py)
 	host = _failed_host(fake_host, "node1", 255, own=["ssh: connect to host node1 port 22: Network is unreachable"])
 
 	text = _pretty([host.copy()], monkeypatch)

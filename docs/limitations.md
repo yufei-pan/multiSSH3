@@ -147,24 +147,26 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### A dual-stack host that is down is waited out on every run
 - Kind: known limitation
 - What the operator sees: a name with an IPv4 address that does not answer and an IPv6 address this machine has no route to
-  makes ssh wait the whole ConnectTimeout (30 s by default) and print only its last error, `Network is unreachable` (`Cannot find
-  host! (port 22: Network is unreachable)` in the default output), as glibc gives ssh an address with no route last, whatever
-  `/etc/gai.conf` prefers. That reason does not put a host on the unreachable list, so such a host is tried, and waited out, on
-  every run, as in every version. Workaround: `AddressFamily inet` in the ssh config for such hosts, or `-ea -4`: ssh then gives
-  the IPv4 address's error, and the host goes on the list.
+  ends with ssh's `Network is unreachable` (`Cannot find host! (port 22: Network is unreachable)` in the default output), as glibc
+  gives ssh an address with no route last, whatever `/etc/gai.conf` prefers. mssh puts it on the unreachable list where ssh took
+  the whole of mssh's connect timeout (`DEFAULT_SSH_CONNECT_TIMEOUT`, 30 s). Where ssh was done with the IPv4 address sooner, it is
+  tried, and waited out, on every run: with a shorter `-o ConnectTimeout` in `-ea`, with that setting at 0, and for an address on this
+  machine's own network, for which the system says `No route to host` after a few seconds. Workaround: `AddressFamily inet` in
+  the ssh config for such hosts, or `-ea -4`: ssh then gives the IPv4 address's error, and the host goes on the list.
 - Why: `Network is unreachable` is about this machine's routes, not the host: an IPv6-only name fails with it at once, so a skip
   saves no wait, and after a moment offline every host would be skipped once the network is back. ssh does not say that an
-  address before the last one timed out.
+  address before the last one did not answer; only a wait as long as the timeout tells, and mssh knows no timeout but its own.
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
+- Narrowed: 6.90: such a name is listed where the try took the whole connect timeout. Up to 6.89 it never was.
 
 ### A file copy to a host that does not answer waits out the connect timeout twice
 - Kind: known limitation
 - What the operator sees: a file copy to a host that does not answer waits out ssh's connect timeout (30 s by default) twice,
   rsync's ssh and then scp's (rsync's again where `-ea` holds a word for rsync; scp's again where rsync turned down its options,
   as it does an attached `-i/path`), on the run that lists the host; later runs skip it. A host that is
-  not listed is waited out twice on every run: a down name whose IPv6 address has no route from here (`-ea -4` lists it, as [the dual-stack
-  entry](#a-dual-stack-host-that-is-down-is-waited-out-on-every-run) says), and one where mssh sees none of ssh's lines ([the
+  not listed is waited out twice on every run: some down names with an IPv4 and an IPv6 address ([the dual-stack
+  entry](#a-dual-stack-host-that-is-down-is-waited-out-on-every-run)), and one where mssh sees none of ssh's lines ([the
   entry below](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). Under a `-t`
   shorter than the connect timeout, `-t` stops rsync first: the host is listed after one wait, and scp is not tried. A copy whose
   host stops answering midway waits out ssh's keepalives (`ServerAliveInterval` times `ServerAliveCountMax`, 60 s by default);
@@ -184,8 +186,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   or with `-q` said nothing, and the host was never listed.
 - Widened: 2026-12-07, 6.61, chief's decision C574 (C463's reason, the plan of the 6.61 deferral): after rsync turned
   down its options, scp runs once more where its ssh's line says it could not reach the host, and waits out the connect timeout
-  a second time, where 6.60 waited once. A host that line does not list there (ssh's lines hidden; a dual-stack name whose
-  IPv6 address has no route, waited out on its IPv4 address) is waited out once on every run, as in 6.60.
+  a second time, where 6.60 waited once. A host that line does not list there (ssh's lines hidden; up to 6.89 also a dual-stack
+  name whose IPv6 address has no route) is waited out once on every run, as in 6.60.
 
 ### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
 - Kind: known limitation
