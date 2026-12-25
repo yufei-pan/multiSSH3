@@ -10,11 +10,12 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 | 3. the asking | `_line_hosts` and `_remote_destination` (which host), `_run_ssh`, `_shared_connection`, `remote_names`, the pause (`REMOTE_LATE_NAME`), the connections that are not asked again (`REMOTE_LISTINGS_NAME`) |
 | 4. the second answer | `RemoteQuestion.answer`, `_cmd_query` (the directive `more`, then the second answer) |
 | 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole) |
+| 5b. mssh's line editor | `editor_question` (the command the cursor is in), `editor_host_names`, `LineEditor._put_in`, `choose` in `_cmd_edit` (the menu), `Response.cut` (which names are cut short), the word `ask=` in `_mssh_complete_run_edit` |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
 | tests | tests/test_complete_remote.py (a fake ssh), test_complete_remote_shell.py (a real bash), test_complete_remote_sshd.py (a real ssh and sshd) |
 
 ## State
-All six parts are built and tested. The findings of the reviews are in.
+All six parts are built and tested. The findings of the reviews are in. The line editor (5b) is built after them, on its own branch; its runs stand at the end.
 
 What the reviews changed:
 - The second answer holds the host's names alone, no word of mssh's history: beside the names one can only hold back what they share, and where none goes on it names what the host does not have.

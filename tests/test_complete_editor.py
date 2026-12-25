@@ -229,6 +229,56 @@ def test_a_directory_that_tab_puts_in_takes_the_grey_text_of_the_old_line_away()
 	assert (edit.text, edit.ghost) == ('mssh -f dir/', '')
 
 
+def host_tab(text, behind, names, typed, choice=None):
+	'''The line around the cursor after TAB where the host has names (name -> whether a space goes behind it), and what the menu was opened with.'''
+	opened = []
+
+	def choose(names, title):
+		opened.append((names, title))
+		return choice
+	edit = editor(text + behind, complete=lambda before: (['history'], ''), pick=lambda *given: pytest.fail('the menu of today'),
+		host_names=lambda before, after: (names, typed, 'web1:/srv/') if (before, after) == (text, behind) else pytest.fail(before), choose=choose)
+	edit.cursor = len(text)
+	keys(edit, 'tab')
+	return edit.text[:edit.cursor], edit.text[edit.cursor:], opened
+
+
+@pytest.mark.parametrize('text, behind, names, typed, expected', [
+	# one name: a space behind it, and the quote closed; none behind a directory or the start of a name; at the line's end alone
+	('mssh h ls /srv/sy', '', {'syslog': True}, 'sy', 'mssh h ls /srv/syslog '), ('mssh h "ls /srv/sy', '', {'syslog': True}, 'sy', 'mssh h "ls /srv/syslog" '),
+	('mssh h ls /srv/syslog', '', {'syslog': True}, 'syslog', 'mssh h ls /srv/syslog '),
+	('mssh h "ls /srv/z', '', {'zz/': False}, 'z', 'mssh h "ls /srv/zz/'), ('mssh h "ls /srv/M', '', {'My': False}, 'M', 'mssh h "ls /srv/My'),
+	('mssh h ls /srv/My', '', {'My': False}, 'My', 'mssh h ls /srv/My'), ('mssh h ls /srv/', '', {'': False}, '', 'mssh h ls /srv/'),
+	('mssh h ls /srv/sy', ' x', {'syslog': True}, 'sy', 'mssh h ls /srv/syslog'),
+	# several: what they share, also where that is one of them; none: nothing
+	('mssh h ls /srv/s', '', {'syslog': True, 'sysctl.d/': False}, 's', 'mssh h ls /srv/sys'), ('mssh h ls /srv/j', '', {'job': True, 'job-new/': False}, 'j', 'mssh h ls /srv/job'),
+	('mssh h ls /srv/x', '', {}, 'x', 'mssh h ls /srv/x'), ('mssh h ls /srv/', '', {}, '', 'mssh h ls /srv/'),
+])
+def test_tab_puts_the_host_s_names_in(text, behind, names, typed, expected):
+	assert host_tab(text, behind, names, typed) == (expected, behind, [])
+
+
+@pytest.mark.parametrize('text, behind, choice, before, after', [
+	('mssh h ls /srv/', '', None, 'mssh h ls /srv/', ''),
+	('mssh h ls /srv/', '', ('syslog', ''), 'mssh h ls /srv/syslog ', ''), ('mssh h "ls /srv/', '', ('syslog', ''), 'mssh h "ls /srv/syslog" ', ''),
+	('mssh h "ls /srv/', '', ('zz/', ''), 'mssh h "ls /srv/zz/', ''), ('mssh h ls /srv/', '', ('zz/', 'co'), 'mssh h ls /srv/zz/co', ''),
+	('mssh h ls /srv/', '', ('syslog', '-x'), 'mssh h ls /srv/syslog -x', ''),
+	# what is left of the path behind the cursor makes way, and nothing else
+	('mssh h "ls /srv/', 'old\\ one/x; id"', ('syslog', ''), 'mssh h "ls /srv/syslog', '; id"'), ('mssh h "ls /srv/', '"', ('syslog', ''), 'mssh h "ls /srv/syslog', '"'),
+	('mssh -G -f /srv/', 'a h .', ('syslog', ''), 'mssh -G -f /srv/syslog', ' h .'), ('mssh h ls /srv/', 'old', ('syslog', ''), 'mssh h ls /srv/syslog ', ''),
+	('mssh h ls /srv/', '|head', ('zz/', ''), 'mssh h ls /srv/zz/', '|head'),
+])
+def test_a_host_s_name_chosen_in_the_menu_goes_in_as_at_tab(text, behind, choice, before, after):
+	names = {'syslog': True, 'zz/': False}
+	assert host_tab(text, behind, names, '', choice) == (before, after, [(names, 'web1:/srv/')])
+
+
+def test_where_the_host_gives_no_names_tab_offers_what_it_did():
+	edit = editor(complete=lambda before: (['gpu01'], 'g'), host_names=lambda before, after: None)
+	keys(edit, 'g', 'tab')
+	assert edit.text == 'mssh gpu01 '
+
+
 def test_run_hands_back_the_ending_key_and_leaves_later_keys_unread():
 	term = FakeTerminal(['g', 'x\x1b[Ayz'])
 	edit = editor()

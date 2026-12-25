@@ -491,6 +491,46 @@ def test_a_question_that_cannot_be_made_or_asked_costs_no_answer(lines, monkeypa
 	def broken(*given):
 		raise ValueError('a broken row of the index')
 	as_the_engine_s_process(lines, monkeypatch)
+
+
+def editor_question(host, monkeypatch, before, after='', flags='ask=30'):
+	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
+		monkeypatch.setenv(name, host.env[name])
+	return mc.editor_question(mc.engine_for(mc.Request('bash', 'mssh ', '', '')), before, after, mc.parse_flags(flags))[0]
+
+
+def test_the_line_editor_s_tab_asks_as_bash_s_own_does(lines, monkeypatch):
+	for before, after, destination, directory in ASKED:
+		asked = editor_question(lines, monkeypatch, before, after)
+		assert asked and (asked.destination, asked.path[:asked.path.rfind('/') + 1], asked.limit) == (destination, directory, 30.0), before
+	for before, after in NOT_ASKED:
+		if before.endswith('s\\y'):
+			continue   # (only bash cannot put a name behind a word that holds a backslash)
+		for flags in ('ask=30',) if after is not None else ('', 'ask=0', 'ask=x'):
+			assert editor_question(lines, monkeypatch, before, after or '', flags) is None, before
+
+
+@pytest.mark.parametrize('before, after, destination', [
+	# the command the cursor is in, as bash gives a completion function no more of the line
+	('mssh web2 uptime; mssh web1 ls /srv/', '', 'web1'), ('mssh -X web1 web2 uptime && mssh ops@web1 ls /srv/', '', 'ops@web1'),
+	('mssh web1 ls /srv/', ' | sort -u ops', 'web1'), ('mssh web1 ls /srv/', '; mssh -ea "-p 22" web2 uptime', 'web1'),
+	('mssh web2 "echo $(date)" `id`; mssh web1 "echo $(date); ls /srv/', ' $(id)"', 'web1'),
+	# (with the text of its own substitutions, which may name the program whose password is typed)
+	('mssh web2 "$(date)"; mssh web1 "$(which sshpass) -p /srv/', '', None),
+	# another program's, on this machine
+	('mssh web1 uptime | tee /srv/', '', None), ('mssh web1 uptime; cat /srv/', '', None), ('mssh web1 uptime && ls web1 /srv/', '', None),
+	('mssh web1 uptime; x=$(mssh web1 ls /srv/', '', None), ('mssh web1 uptime;/srv/', '', None),
+])
+def test_the_line_editor_s_tab_asks_for_the_command_the_cursor_is_in(lines, monkeypatch, before, after, destination):
+	asked = editor_question(lines, monkeypatch, before, after)
+	assert (asked and (asked.destination, asked.path)) == (destination and (destination, '/srv/'))
+
+
+def test_a_question_that_cannot_be_made_costs_no_answer(lines, monkeypatch):
+	# a broken row of the index, which nothing else reads for this word
+	monkeypatch.setattr(mc.HostTable, 'sources', lambda self, name: int(''))
+	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
+		monkeypatch.setenv(name, lines.env[name])
 	line = 'mssh web1 tail /var/log/s'
 	# (what the question is read from, and what tells which host it goes to)
 	for place, name, made in ((mc, '_line_hosts', False), (mc.HostTable, 'sources', True), (multiSSH3, 'expand_hostnames_local', True)):

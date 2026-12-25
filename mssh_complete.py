@@ -3813,8 +3813,9 @@ class Response(object):
 	(word index, prefix, words) when the shell should add its own completion of a remote
 	command. ghost is the grey suggestion (SP2), diagnostics the warnings about the line (SP3).
 	question is the RemoteQuestion that `mssh-complete query` asks once this answer is out, or None.
+	cut: the texts of the candidates that are no more than the start of a name (the host's: RemoteQuestion.answer).
 	'''
-	__slots__ = ('context', 'candidates', 'directives', 'delegate', 'ghost', 'diagnostics', 'unicode', 'question')
+	__slots__ = ('context', 'candidates', 'directives', 'delegate', 'ghost', 'diagnostics', 'unicode', 'question', 'cut')
 
 	def __init__(self, context=None):
 		self.context = context
@@ -3826,6 +3827,7 @@ class Response(object):
 		# whether the reason line may hold Unicode
 		self.unicode = False
 		self.question = None
+		self.cut = ()
 
 def _command_name(text):
 	'''
@@ -5217,7 +5219,8 @@ class Engine(object):
 
 #%% ------------ The host's own file names ----------------
 # TAB in a path on the remote host asks that host for its names, over the connection ssh shares already and over nothing else: no
-# connection is opened, no key or password tried. Today's answer goes out first; only bash's own TAB asks (request flag ask=SECONDS).
+# connection is opened, no key or password tried. Today's answer goes out first; only bash's own TAB asks, and TAB in the line editor (request
+# flag ask=SECONDS), which has the answer from editor_host_names.
 # seconds one TAB may wait for the host, both ssh processes together (MSSH_COMPLETE_REMOTE_TIMEOUT sets it, 0 asks nobody). Measured with
 # OpenSSH 7.4 to 10.6 on one machine: ssh -G 6 to 14 ms, a command over the connection 24 to 63 ms, a listing of 20,000 names 30 to 130 ms
 # (the look at a lone link adds about 50 ms there with bash 4.2 as sh, which expands the names; 0.35 s at 100,000 names). The rest is for the
@@ -5318,12 +5321,13 @@ class RemoteQuestion(object):
 		# such a character nothing goes in, but it counts; "." and "..", and a start that reads so, are none (this directory and the one above).
 		# (in a terminal that is not UTF-8 only ASCII is plain: the second byte of a letter such as U+00DB is a control character there)
 		plain = re.compile(_PLAIN_PATH, 0 if self.engine.unicode else re.ASCII)
-		words = set()
+		words, cut = set(), set()
 		for name in names:
 			part = plain.match(name, 0, REMOTE_NAME_LIMIT).group()
 			if part.rstrip('/') not in ('.', '..') and _starts(start + part, context.prefix, context.icase, context.fold_start):
 				words.add(start + part)
 				if part != name:
+					cut.add(start + part)
 					directives.add('unfinished')
 		words = sorted(words, key=lambda word: (word.lower(), word) if context.icase else word)
 		if context.icase and len(words) > 1 and words[0].lower() == words[-1].lower():
@@ -5335,6 +5339,7 @@ class RemoteQuestion(object):
 		response = Response(context)
 		# (plain characters, in a quote or out of it: nothing to escape)
 		response.candidates = [Candidate(word[len(self.base):]) for word in words]
+		response.cut = {word[len(self.base):] for word in cut}
 		response.directives = {word for word in first.directives if word not in ('files', 'icase') and word[:5] != 'more='} | directives
 		return response
 
@@ -6675,6 +6680,9 @@ def readline_keyseq(raw):
 			out.append('\\{:03o}'.format(byte))
 	return ''.join(out)
 
+# what is left behind the cursor of a path on the remote host, in a quoted command too: up to a blank, a quote or a mark of the shell's
+_REST_OF_A_PATH = r'''(?:\\.|[^\s;&|<>()'"`\\])*'''
+
 class LineEditor(object):
 	'''
 	The plain-bash editor for an mssh line, as state: text, cursor and the grey suggestion.
@@ -6686,8 +6694,10 @@ class LineEditor(object):
 
 	suggest(before) -> Ghost or None; complete(before) -> (candidate texts, word) where the texts
 	replace word at the end of before; pick(text, cursor, slot_only) -> (text, cursor) or None.
+	host_names(before, after) -> what the remote host has for TAB (editor_host_names), or None: then complete
+	is asked; choose(names, title) -> (the name chosen in a menu of them, the text typed behind it) or None.
 	'''
-	def __init__(self, text, suggest=None, complete=None, pick=None, diagnose=None, unicode=None):
+	def __init__(self, text, suggest=None, complete=None, pick=None, diagnose=None, unicode=None, host_names=None, choose=None):
 		self.text = text
 		self.cursor = len(text)
 		self.prefix = len(text)
@@ -6695,6 +6705,8 @@ class LineEditor(object):
 		self.complete = complete
 		self.pick = pick
 		self.diagnose = diagnose
+		self.host_names = host_names
+		self.choose = choose
 		self.ghost = ''
 		self._ghost_for = None
 		# more typed keys are waiting (set by run): no suggestion is asked for until they are handled
@@ -6878,6 +6890,10 @@ class LineEditor(object):
 	def _tab(self):
 		if self.complete is None:
 			return
+		listed = self.host_names(self.text[:self.cursor], self.text[self.cursor:]) if self.host_names is not None else None
+		if listed is not None:
+			self._put_in(*listed)
+			return
 		texts, word = self.complete(self.text[:self.cursor])
 		if not texts:
 			return
@@ -6888,6 +6904,25 @@ class LineEditor(object):
 				self._insert(_completed_word_end(self.text))
 		else:
 			self._pick(True)
+
+	def _put_in(self, names, typed, title):
+		'''
+		TAB where the remote host lists the folder (names, typed, title: editor_host_names), as bash's own TAB: one name goes in, with what
+		ends the word behind a whole one at the line's end; of several the start they share. Where that adds nothing the menu opens with
+		them. The name chosen there goes in as one does, in place of what is left of the path behind the cursor.
+		'''
+		name, one, behind = _common_prefix(names), len(names) == 1, ''
+		if len(names) > 1 and name == typed:
+			choice = self.choose(names, title)
+			if choice is None:
+				return
+			import re
+			(name, behind), one = choice, True
+			self.text = self.text[:self.cursor] + self.text[re.compile(_REST_OF_A_PATH).match(self.text, self.cursor).end():]
+		self._insert(name[len(typed):])
+		if one and names[name] and self.cursor == len(self.text):
+			self._insert(_completed_word_end(self.text))
+		self._insert(behind)
 
 	def _pick(self, slot_only):
 		if self.pick is None:
@@ -8014,7 +8049,8 @@ _mssh_complete_tab() {
 		_mssh_complete_flags="nosort=1 ${_mssh_complete_flags#nosort=0 }"
 	fi
 	# a path on the remote host: the engine may ask that host for its names, over the connection ssh has open already, for this many
-	# seconds (none given: the engine's own limit; 0: never). Only here, at a TAB of bash's own: ble.sh completes while the operator types
+	# seconds (none given: the engine's own limit; 0: never). At a TAB of bash's own and of the line editor (_mssh_complete_run_edit): ble.sh
+	# completes while the operator types
 	(( _mssh_complete_ble )) || _mssh_complete_flags+=" ask=${MSSH_COMPLETE_REMOTE_TIMEOUT-}"
 	# readline's completion-ignore-case is read at every TAB (a bind or a re-read ~/.inputrc changes it), in
 	# the subshell writing the request: beside the engine's start, the subshell bind -v needs costs no time.
@@ -8690,11 +8726,11 @@ _mssh_complete_previous() {
 }
 
 _mssh_complete_run_edit() {
-	# the editor, for _mssh_complete_start, on _mssh_complete_space's line, told the locale bash runs in (MSSH_COMPLETE_IDLE: as
-	# for the picker). An engine before 6.49 fails on --claim: the space is then a space
+	# the editor, for _mssh_complete_start, on _mssh_complete_space's line, told the locale bash runs in and how long its TAB may ask a
+	# remote host, as TAB is (MSSH_COMPLETE_IDLE: as for the picker). An engine before 6.49 fails on --claim: the space is then a space
 	local _mssh_complete_locale
 	_mssh_complete_read_locale
-	MSSH_COMPLETE_IDLE=${TMOUT-} MSSH_COMPLETE_PROMPT=$_mssh_complete_ps1 _mssh_complete_started edit --claim --flags "$_mssh_complete_locale" -- "$READLINE_LINE " 2>/dev/null < <(
+	MSSH_COMPLETE_IDLE=${TMOUT-} MSSH_COMPLETE_PROMPT=$_mssh_complete_ps1 _mssh_complete_started edit --claim --flags "$_mssh_complete_locale ask=${MSSH_COMPLETE_REMOTE_TIMEOUT-}" -- "$READLINE_LINE " 2>/dev/null < <(
 		builtin set +o history
 		fc -ln -"${MSSH_COMPLETE_SHELL_HISTORY:-1000}" 2>/dev/null)
 }
@@ -12619,6 +12655,49 @@ def editor_completions(engine, before):
 				texts.append(word + rest)
 	return texts, word
 
+def editor_question(engine, before, after, flags):
+	'''
+	What TAB in the editor asks the remote host with the request flags of bash's glue, as bash's own TAB does (remote_question): (RemoteQuestion or
+	None, the Context). bash hands a completion function the command that the cursor is in and nothing else of the line, so that is cut out here:
+	in `mssh web1 uptime; mssh web2 ls /srv/` the host is web2, and `mssh web1 uptime | tee /srv/` has a path of this machine's.
+	'''
+	view, _, texts = _outer_view(before + CURSOR + after)
+	if CURSOR not in view:
+		# (in a substitution, which the operator's own shell runs, or in a comment)
+		return None, None
+	start = view.rfind('\n', 0, view.index(CURSOR)) + 1
+	texts = iter(texts[view.count(_SUBSTITUTED, 0, start):])
+	command = ''.join(next(texts, '') if char == _SUBSTITUTED else char for char in view[start:].partition('\n')[0])
+	before, _, after = command.partition(CURSOR)
+	words = lex(before)
+	if not words or _command_name(words[0].text) not in MSSH_NAMES:
+		return None, None
+	context = parse_context(before, after, engine.spec)
+	if context is None:
+		return None, None
+	return remote_question(engine, Request('bash', before, after, flags=flags), context, ''), context
+
+def editor_host_names(engine, before, after, flags):
+	'''
+	The remote host's names for TAB in the editor, between before and after: (names, typed, title), or None where the host is not asked
+	(editor_question) or does not list the folder. names: each name there that goes on from typed, the last part of the path before the cursor ->
+	whether it is whole, and a space goes behind it: not a directory's, nor one cut short, nor a lone link to a directory. title: for a menu of them.
+	'''
+	try:
+		question, context = editor_question(engine, before, after, flags)
+	except Exception as e:
+		_debug(lambda: 'remote paths: no question: {!r}'.format(e))
+		return None
+	second = _ask_the_host(question, Response(context)) if question is not None else None
+	if second is None:
+		return None
+	directory = question.path[:_path_start(question.path)]
+	start = len(context.prefix) - len(question.path) + len(directory)
+	texts = [candidate.text for candidate in second.candidates]
+	lone = len(texts) == 1 and 'unfinished' in second.directives
+	names = {text[start:]: not (lone or text[-1:] == '/' or text in second.cut) for text in texts}
+	return names, context.prefix[start:], '{}:{}'.format(question.destination, directory)
+
 def _cmd_edit(args):
 	'''
 	mssh-complete edit [--claim] [--ready] [--flags FLAGS] TEXT: the plain-bash editor for an mssh line (bash 4.4+).
@@ -12638,7 +12717,8 @@ def _cmd_edit(args):
 	parser.add_argument('--claim', action='store_true')
 	# taken and ignored: no released glue passes it (the editor needs bash 4.4, which expands PS1 itself)
 	parser.add_argument('--expand', action='store_true', help=argparse.SUPPRESS)
-	# request flags from bash's glue: the locale it measured in the shell (utf8, turkic)
+	# request flags from bash's glue: the locale it measured in the shell (utf8, turkic) and, as for its TAB, how long a remote host may be asked
+	# for its file names (ask; a glue file from before says nothing, and nobody is asked)
 	parser.add_argument('--flags', default='')
 	parser.add_argument('text')
 	options = parser.parse_args(args)
@@ -12656,6 +12736,7 @@ def _cmd_edit(args):
 		_debug(lambda: 'editor cannot start: {!r}'.format(e))
 		return 3
 	cache = {}
+	style = ghost_style(os.environ.get('TERM', ''))
 
 	def suggest(before):
 		return engine.suggest(Request('bash', before, '', ''))
@@ -12670,17 +12751,36 @@ def _cmd_edit(args):
 		slot, title, items, word = picker_items(request, engine, cache['history'])
 		if not slot and (slot_only or not items):
 			return None
-		picker = Picker(slot, [] if slot_only else items, title, unicode=engine.unicode, warnings=picker_warnings(engine, request))
-		editor.erase(term)
-		outcome = picker.run(term, prompt + text, prompt + text[:cursor])
-		if outcome != 'choose':
+		picker = menu(request, slot, [] if slot_only else items, title)
+		if picker is None:
 			return None
 		return apply_pick(request, picker, word, parse_context(request.before, request.after, engine.spec, request.shell))
+
+	def menu(request, slot, items, title):
+		'''The Picker once a row was chosen in it, None where none was.'''
+		picker = Picker(slot, items, title, unicode=engine.unicode, warnings=picker_warnings(engine, request))
+		editor.erase(term)
+		outcome = picker.run(term, prompt + request.before + request.after, prompt + request.before)
+		return picker if outcome == 'choose' else None
+
+	def host_names(before, after):
+		# (of keys that came at once nothing is drawn yet, and the host may take its time)
+		editor.draw(term, prompt, style)
+		return editor_host_names(engine, before, after, flags)
+
+	def choose(names, title):
+		if term.has_input():
+			# keys typed while the host was asked are the line's, as at bash's own TAB: the menu would take them, a Ctrl-C too
+			return None
+		# (last the row of the names of which nothing can go in)
+		rows = [PickItem(name) for name in sorted(names, key=lambda name: (not name, name))]
+		picker = menu(Request('bash', editor.text[:editor.cursor], editor.text[editor.cursor:]), rows, [], title)
+		return None if picker is None else (picker.chosen().text, picker.typed_after)
 
 	def diagnose(text, cursor):
 		return engine.diagnose(Request('bash', text[:cursor], text[cursor:], ''))
 
-	editor = LineEditor(options.text, suggest, complete, pick, diagnose, unicode=engine.unicode)
+	editor = LineEditor(options.text, suggest, complete, pick, diagnose, unicode=engine.unicode, host_names=host_names, choose=choose)
 	# the suggestion and the warnings it opens with: asked before the shell hears "ready"
 	editor.refresh()
 	editor.refresh_warnings()
@@ -12694,7 +12794,7 @@ def _cmd_edit(args):
 			# logged once the terminal is taken, as pick does: keys typed before that are echoed by it
 			_debug(lambda: 'edit: ready {:.3f} s in'.format(time.monotonic() - started))
 			try:
-				action, replay = editor.run(term, prompt, ghost_style(os.environ.get('TERM', '')))
+				action, replay = editor.run(term, prompt, style)
 			except Idle:
 				# the line as it stands goes back to readline, as for a key the editor does not handle
 				_debug('edit: no key for MSSH_COMPLETE_IDLE seconds: the line is handed back')
