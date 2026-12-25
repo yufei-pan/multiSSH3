@@ -2587,7 +2587,8 @@ def _range_names(text, limit):
 				format_str = "{:0" + str(padding_length) + "d}"
 				values = map(format_str.format, range(int(range_start), int(range_end) + 1))
 			elif all(c in string.hexdigits for c in range_start + range_end):
-				values = (format(i, 'x') for i in range(int(range_start, 16), int(range_end, 16) + 1))
+				# with the zeros of a decimal range: node[08-0b] is node08 to node0b
+				values = map(('{:0' + str(min(len(range_start), len(range_end))) + 'x}').format, range(int(range_start, 16), int(range_end, 16) + 1))
 			elif range_start in alphanumeric and range_end in alphanumeric:
 				values = alphanumeric[alphanumeric.index(range_start):alphanumeric.index(range_end) + 1]
 			else:
@@ -2619,8 +2620,8 @@ def __expand_hostname(text, validate=True):# -> set:
 		set: A set of expanded hostnames
 
 	Notes (intentional behavior):
-		- Hex-looking ranges (both ends in hexdigits) expand with format(i, 'x'), so results
-		  are lowercase hex (e.g. [A-C] → a,b,c). Prefer [10-12] for decimal when digits alone
+		- Hex-looking ranges (both ends in hexdigits) expand to lowercase hex (e.g. [A-C] → a,b,c),
+		  with the zeros in front that the shorter end has ([08-0b] → 08,09,0a,0b). Prefer [10-12] for decimal when digits alone
 		  would also match hexdigits.
 		- Mixed alphanumeric ranges walk string.digits + string.ascii_letters in that order
 		  (0-9 then A-Z then a-z), so [9-A] yields 9,A and [Z-a] yields Z then a — not a

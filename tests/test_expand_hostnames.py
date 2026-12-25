@@ -61,6 +61,23 @@ def test_hex_uppercase_range(no_hostname_validation):
 	}
 
 
+@pytest.mark.parametrize("text, names", [
+	("node[08-0b]", ["node08", "node09", "node0a", "node0b"]),
+	("node[00f-011]", ["node00f", "node010", "node011"]),
+	("rack[0a-0b]-n[1-2]", ["rack0a-n1", "rack0a-n2", "rack0b-n1", "rack0b-n2"]),
+	("node[8-b]", ["node8", "node9", "nodea", "nodeb"]),
+	("node[f-11]", ["nodef", "node10", "node11"]),
+	("node[f-011]", ["nodef", "node10", "node11"]),
+])
+def test_a_hex_range_keeps_its_zeros_as_a_decimal_one_does(no_hostname_validation, text, names):
+	assert multiSSH3.__expand_hostname(text, validate=False) == set(names)
+
+
+def test_a_hex_range_leaves_out_the_hosts_it_names(everything_is_known):
+	assert multiSSH3._read_skip_hosts(("node[08-0a]",))[0] >= {"node08", "node09", "node0a"}
+	assert not {"node8", "nodea"} & multiSSH3._read_skip_hosts(("node[08-0a]",))[0]
+
+
 def test_multiple_numeric_ranges(no_hostname_validation):
 	assert multiSSH3.__expand_hostname("num[1-2,5-6]", validate=False) == {
 		"num1", "num2", "num5", "num6"
