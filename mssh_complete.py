@@ -7890,23 +7890,22 @@ _mssh_complete_set() {
 }
 
 _mssh_complete_apply() {
-	# apply a pick or edit response ($1): the line, the cursor, and _mssh_complete_action / _keys
-	local _mssh_complete_line _mssh_complete_text= _mssh_complete_cursor=
+	# apply a pick or edit response ($1): the line, the cursor, and _mssh_complete_action / _keys. The line, which may hold line breaks, stands
+	# between its cursor and the editor's K record, the last one, or the end
+	local _mssh_complete_line=$1 _mssh_complete_cursor _mssh_complete_last=$'\nK (pass|abandon)\t[^\n]*$'
 	_mssh_complete_action=
 	_mssh_complete_keys=
-	[[ $1 == MSSHC1$'\n'* && $1 == *$'\n'E ]] || return 1
-	# mapfile, no read: a read on a here string (a pipe on bash 5.1) takes TMOUT for its timeout and, before bash 5.2, cancels
-	# the alarm of the line's TMOUT (_mssh_complete_start)
-	local -a _mssh_complete_lines=()
-	mapfile -t _mssh_complete_lines <<< "$1"
-	for _mssh_complete_line in "${_mssh_complete_lines[@]}"; do
-		case ${_mssh_complete_line:0:2} in
-			'L ') _mssh_complete_cursor=${_mssh_complete_line:2}; _mssh_complete_cursor=${_mssh_complete_cursor%%$'\t'*}; _mssh_complete_text=${_mssh_complete_line#*$'\t'} ;;
-			'K ') _mssh_complete_action=${_mssh_complete_line:2}; _mssh_complete_action=${_mssh_complete_action%%$'\t'*}; _mssh_complete_keys=${_mssh_complete_line#*$'\t'} ;;
-		esac
-	done
+	[[ $_mssh_complete_line == MSSHC1$'\n''L '*$'\n'E ]] || return 1
+	_mssh_complete_line=${_mssh_complete_line#*'L '}
+	_mssh_complete_line=${_mssh_complete_line%$'\n'E}
+	if [[ $_mssh_complete_line =~ $_mssh_complete_last ]]; then
+		_mssh_complete_action=${BASH_REMATCH[1]}
+		_mssh_complete_line=${_mssh_complete_line%"${BASH_REMATCH[0]}"}
+		_mssh_complete_keys=${BASH_REMATCH[0]#*$'\t'}
+	fi
+	_mssh_complete_cursor=${_mssh_complete_line%%$'\t'*}
 	[[ $_mssh_complete_cursor =~ ^[0-9]+$ ]] || return 1
-	_mssh_complete_set "$_mssh_complete_text" "$_mssh_complete_cursor"
+	_mssh_complete_set "${_mssh_complete_line#*$'\t'}" "$_mssh_complete_cursor"
 }
 
 _mssh_complete_start_script=@START@
@@ -10124,24 +10123,19 @@ _mssh_complete_ctrl_r() {
 	# Ctrl-R: the picker on mssh lines, else the widget Ctrl-R had
 	emulate -L zsh
 	# prefixed: the widget taken over runs inside
-	local _mssh_complete_resp _mssh_complete_line _mssh_complete_text= _mssh_complete_cursor= _mssh_complete_st
+	local _mssh_complete_resp _mssh_complete_cursor _mssh_complete_st
 	if _mssh_complete_is_mssh "$BUFFER"; then
 		# Ctrl-C while the picker starts stops it (130), and keeps the line: without a trap of its own
 		# (local: emulate -L), zsh would end the widget and drop the line
 		trap : INT
 		_mssh_complete_resp=$(_mssh_complete_request 'pick=1 nul=0' "$LBUFFER" "$RBUFFER" | _mssh_complete_start_pick 2>/dev/null)
 		_mssh_complete_st=$?
-		if (( _mssh_complete_st == 0 )) && [[ $_mssh_complete_resp == MSSHC1$'\n'*$'\n'E ]]; then
-			for _mssh_complete_line in "${(@f)_mssh_complete_resp}"; do
-				if [[ $_mssh_complete_line == 'L '* ]]; then
-					_mssh_complete_cursor=${${_mssh_complete_line#L }%%$'\t'*}
-					_mssh_complete_text=${_mssh_complete_line#*$'\t'}
-				fi
-			done
-			if [[ $_mssh_complete_cursor == <-> ]]; then
-				BUFFER=$_mssh_complete_text
-				CURSOR=$_mssh_complete_cursor
-			fi
+		if (( _mssh_complete_st == 0 )) && [[ $_mssh_complete_resp == MSSHC1$'\n''L '<->$'\t'*$'\n'E ]]; then
+			# (the cursor, and the line up to the last record, E: it may hold line breaks)
+			_mssh_complete_resp=${${_mssh_complete_resp#*'L '}%$'\n'E}
+			_mssh_complete_cursor=${_mssh_complete_resp%%$'\t'*}
+			BUFFER=${_mssh_complete_resp#*$'\t'}
+			CURSOR=$_mssh_complete_cursor
 		fi
 		zle reset-prompt
 		if (( _mssh_complete_st <= 1 )); then
@@ -10867,12 +10861,23 @@ switch "$FISH_VERSION"
 			function __mssh_complete_is_mssh
 				string match -qr '^\s*(\S*/)?(mssh|mssh3|multissh|multissh3|multiSSH3)\s' -- "$argv[1]"
 			end
+			function __mssh_complete_as_text --no-scope-shadowing
+				# set the caller's variable named $argv[1] to the other arguments, the lines a command substitution gives, as one text
+				set $argv[1] "$argv[2]"
+				while set -q argv[3]
+					set $argv[1] "$$argv[1]"\n"$argv[3]"
+					set -e argv[3]
+				end
+			end
 			function __mssh_complete_ctrl_r --argument-names mode
 				# Ctrl-R: the picker on mssh lines, else what Ctrl-R did before in this bind mode
-				set -l full (string join \n -- (commandline))
+				set -l full
+				__mssh_complete_as_text full (commandline)
 				if __mssh_complete_is_mssh "$full"
-					set -l before (string join \n -- (commandline -c))
-					set -l after (string sub -s (math (string length -- "$before") + 1) -- "$full")
+					set -l before
+					__mssh_complete_as_text before (commandline -c)
+					set -l after
+					__mssh_complete_as_text after (string sub -s (math (string length -- "$before") + 1) -- "$full")
 					set -l keep 1000
 					set -q MSSH_COMPLETE_SHELL_HISTORY; and set keep $MSSH_COMPLETE_SHELL_HISTORY
 					# the history builtin: the operator's history function or alias (one showing times) would change the lines
@@ -10887,11 +10892,12 @@ switch "$FISH_VERSION"
 					end | command sh -c $__mssh_complete_start_script sh $limit @ENGINE@ pick 2>/dev/null)
 					set -l st $status
 					if test $st -eq 0; and test (count $lines) -ge 3; and test "$lines[1]" = MSSHC1; and test "$lines[-1]" = E
-						for line in $lines[2..-2]
-							if string match -qr '^L \d+\t' -- $line
-								commandline -r -- (string replace -r '^L \d+\t' '' -- $line)
-								commandline -C -- (string replace -r '^L (\d+)\t.*' '$1' -- $line)
-							end
+						# (the cursor, and the line up to the last record, E: it may hold line breaks)
+						if string match -qr '^L \d+\t' -- $lines[2]
+							set -l cursor (string replace -r '^L (\d+)\t.*' '$1' -- $lines[2])
+							set lines[2] (string replace -r '^L \d+\t' '' -- $lines[2])
+							commandline -r -- $lines[2..-2]
+							commandline -C -- $cursor
 						end
 					end
 					commandline -f repaint

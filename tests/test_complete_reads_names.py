@@ -162,6 +162,33 @@ def test_fish_gives_the_line_typed_to_no_program(setup, tmp_path, typed):  # noq
 		assert offered == ['zzlocal']
 
 
+# a line of two lines with the cursor at the hosts, put there by Ctrl-G
+TWO_LINES = {
+	'bash': '''_zzline() { READLINE_LINE=$'mssh  "cd /srv\\nls" '; READLINE_POINT=5; }; bind -x '"\\C-g": _zzline' ''',
+	'zsh': '''_zzline() { BUFFER=$'mssh  "cd /srv\\nls" '; CURSOR=5 }; zle -N _zzline; bindkey '^G' _zzline''',
+	# (the harness's print key gives each line of the command line alone)
+	'fish': '''function zzline; commandline -r -- 'mssh  "cd /srv' 'ls" '; commandline -C 5; end; bind \\cg zzline
+bind \\cx\\cp 'printf "@@LINE[%s]@@\\\\n" (string join \\n -- (commandline) | string collect)' ''',
+}
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
+def test_ctrl_r_keeps_every_line_of_a_line_of_several(home, shell):  # noqa: F811
+	env, where = home
+	if shell == 'fish':
+		session = fish_session(where, env, mc.render_glue('fish-keys', ENGINE), pre=TWO_LINES[shell])
+	else:
+		session = (bash_session if shell == 'bash' else zsh_session)(where, env, glue_file(where, shell), extra=TWO_LINES[shell])
+	try:
+		assert printed(session, '\x07').replace('\r', '') == 'mssh  "cd /srv\nls" '
+		session.send('\x12')
+		assert 'storage1' in read_until_shown(session, 'storage1')
+		line = printed(session, '\r').replace('\r', '')
+	finally:
+		session.close()
+	assert line.replace('\\', '').rstrip() in ('mssh gpu[01-16] "cd /srv\nls"', 'mssh storage1 "cd /srv\nls"'), repr(line)
+
+
 # ---------------------------------------------------------------- what TAB learns
 
 @pytest.mark.parametrize('line', ['export MSSH_PASSWORD=hunter2', 'MSSH_PASSWORD=hunter2 ./deploy.sh', 'MSSH_PASSWORD=hunter2 mssh web1 uptime', 'set -x MSSH_PASSWORD hunter2'])

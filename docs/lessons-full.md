@@ -553,3 +553,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: README says "the word under the cursor", and the end of the old word stayed behind the new one as a word of its own.
 - Original design was wrong because: TAB completes what stands before the cursor, and the menu took over that word.
 - Lesson: a word that a menu replaces has two ends: test with the cursor at its start, inside it and at its end.
+
+## 2026-12-25 multiSSH3: the line of an answer may hold line breaks
+- Changed: the glues read the line in the answer of the picker and of bash's line editor ( the `L` record ) up to the record behind it, not up to the line's end, and fish sends the line with its line breaks. The records themselves are as before.
+- Why we had to change: of a command typed over several lines, Ctrl-R gave the first one back.
+- Original design was wrong because: the records are lines, and one of their fields may hold what parts them.
+- Lesson: where a field may hold the separator of the records, read it by what stands around it, or do not let it in. Test it with one that does.
