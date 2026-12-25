@@ -203,3 +203,10 @@ Each full-gate row's record as it stood in docs/progress.md, moved here word for
 - Real shells with 6.87 installed over 6.86, beside 6.86 alone: bash 4.2 and 5.2 with ble.sh, bash 4.2 without, zsh 5.0.2 and 5.9, fish: TAB, the grey text and the list of Ctrl-R are the same; nothing of a password line is drawn but in fish, which draws every line (README says so).
 - An env file of 65,000 lines takes 0.21 to 0.62 s a run, 1.2 to 1.9 times 6.86's; `-V` is unchanged.
 - The upgrade from PyPI: on CentOS 7 with `pip`, on a Mac with `uv`, at the first run, the files equal the tag; the commands of cas-toolbox 2026.52.1 start with it.
+
+### mssh 6.88, the rest of its full gate (2026-12-24 to 2026-12-25)
+- CentOS 7 (kernel 3.10.0-1160.119.1, Python 3.11), the whole suite at first run: 8,450 passed, no FAILED or RERUN line (the skips: no zsh, fish, ble.sh or bash-completion there).
+- The released package beside 6.87 in six environments (Python 3.6, 3.9 and 3.12 in containers, CentOS 7 on 3.11, a Mac on 3.9.6 and 3.11): in 183 new rows on env files none differs in hosts, exit code, output, history or password; 107 have a `Warning:` more, each named in README's "Upgrading to 6.88". The `~/.bashrc` of a stock CentOS 7 and of a Debian, with three groups in it, gives no warning. 200,000 random env files are read alike by both.
+- Real shells with 6.88 installed over 6.87, beside 6.87 alone: bash 4.2 and 5.2 with ble.sh, bash 4.2 without, zsh 5.0.2 and 5.9, fish: TAB, the grey text and the list of Ctrl-R are the same; a file that gives a warning writes nothing at TAB.
+- An env file of 65,000 lines takes 1.0 to 1.2 times 6.87's time, 1.3 to 1.75 times where a warning comes of it (at most 0.71 s); `-V` is unchanged.
+- The upgrade from PyPI: on CentOS 7 with `pip` at the first run; on a Mac `uv` at the first run, pip and pipx stop once as README says, and after its step each command starts; pip and `uv` take the macOS wheel there, a Linux host the plain one.
