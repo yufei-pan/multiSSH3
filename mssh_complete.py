@@ -2070,12 +2070,17 @@ def read_ssh_config(path, base_dir, names, users, read, controls=None, execs=Non
 		names (set), users (set): Filled in
 		read (list): Paths read so far, appended to (also stops Include loops)
 		controls (set): Filled in with the ControlPath values, if given ("none", which turns sharing off, is none)
-		execs (set): Filled in with the Match lines that run a command (exec), if given, without the blanks around them, and with the Include
-			lines that name a file by a ${VAR} or a % token, which is not read here
+		execs (set): Filled in with the Match lines that run a command (exec), if given, without the blanks around them, and with what is not
+			read here and may hold or be one: the Include lines that name a file by a ${VAR} or a % token, the Match and Include lines
+			that cannot be split here (a stray quote, a quoted keyword) and the files after the 65th
 	'''
 	import glob
 	path = os.path.expanduser(path)
-	if path in read or len(read) > 64:
+	if path in read:
+		return
+	if len(read) > 64:
+		if execs is not None:
+			execs.add(path)
 		return
 	try:
 		f = open(path, encoding='utf-8', errors='replace')
@@ -2085,6 +2090,9 @@ def read_ssh_config(path, base_dir, names, users, read, controls=None, execs=Non
 	with f:
 		for line in f:
 			key, args = _ssh_config_words(line)
+			# (ssh reads some of these: OpenSSH 7.4 and 8.0 a line with a stray quote, up to 10.6 a quoted keyword)
+			if execs is not None and (not key or key[:1] == '"') and line.lstrip(' \t"').lower().startswith(('match', 'include')):
+				execs.add(line.strip())
 			if key == 'host':
 				for pattern in args:
 					if pattern and not any(char in pattern for char in '*?!'):

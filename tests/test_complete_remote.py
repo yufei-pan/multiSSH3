@@ -395,6 +395,11 @@ MATCH_EXEC = [
 	# (from OpenSSH 9.9 on ssh expands these in an Include: what the file behind them holds is not read here)
 	{'config': 'Host *\n  ControlPath ~/.ssh/s_%C\nInclude ${HOME}/.ssh/more\n'},
 	{'config': 'Host *\n  ControlPath ~/.ssh/s_%C\nInclude %d/.ssh/more\n'},
+	# lines that cannot be split here and that some ssh reads: a stray quote, a quoted keyword
+	{'config': 'Host *\n  ControlPath ~/.ssh/s_%C\nmatch host it\'s exec "nc -z %h 22"\n  User ops\n'},
+	{'config': 'Host *\n  ControlPath ~/.ssh/s_%C\n"Match" exec "nc -z %h 22"\n  User ops\n'},
+	{'config': 'Host *\n  ControlPath ~/.ssh/s_%C\nInclude more "x\n'},
+	{'config': 'Host *\n  ControlPath ~/.ssh/s_%C\n"Include" more\n'},
 ]
 OTHER_WAY = [
 	{'DEFAULT_EXTRA_ARGS': '-p 2222'}, {'DEFAULT_EXTRA_ARGS': ['-p', '2222']}, {'DEFAULT_INTERFACE_IP_PREFIX': '10.1.'}, {'DEFAULT_IPMI': True},
@@ -427,6 +432,20 @@ def test_the_match_lines_mssh_writes_itself_do_not_stop_the_asking(remote):
 	build_index(host.env)
 	assert len(host.query('mssh web1 tail /var/log/s')) == 2
 	(host.home / '.ssh' / 'block.conf').write_text(block + 'Match exec "nc -z %h 22"\n')
+	build_index(host.env)
+	assert len(host.query('mssh web1 tail /var/log/s')) == 1
+
+
+def test_the_files_of_an_include_that_are_not_read_count_as_a_match_exec_line(remote):
+	# (65 files are read; a line in a later one would not be seen. 50 here leave room for the system's own)
+	host = remote(config='Host *\n  ControlPath ~/.ssh/s_%C\nInclude config.d/*\n')
+	(host.home / '.ssh' / 'config.d').mkdir()
+	for number in range(50):
+		(host.home / '.ssh' / 'config.d' / '{:02}'.format(number)).write_text('Host a{}\n'.format(number))
+	build_index(host.env)
+	assert len(host.query('mssh web1 tail /var/log/s')) == 2
+	for number in range(50, 70):
+		(host.home / '.ssh' / 'config.d' / '{:02}'.format(number)).write_text('Match exec "nc -z %h 22"\n' if number == 69 else '')
 	build_index(host.env)
 	assert len(host.query('mssh web1 tail /var/log/s')) == 1
 
