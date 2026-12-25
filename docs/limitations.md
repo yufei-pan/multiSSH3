@@ -1097,8 +1097,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
   - A range that counts down (`node[10-1]`) names no host: mssh warns, and does not count it, as a script's `node[1-$N]` with N of 0 is meant so.
     In a variable or alias that `-X` names, it says nothing.
-  - `10.0.1.*` (also `10.0.1.x`, `10.0.1.?`) names `10.0.1.1` to `10.0.1.254`, as among the hosts. In a run on a larger network (`10.0.0.0/22`)
-    `10.0.1.0` and `10.0.1.255` are hosts too: `10.0.1.0/24` skips all of them.
   - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a length or a mask that no network has
     (`10.0.0.0/42`, `10.0.0.0/225.255.255.0`): mssh warns, and does not count it. A mask that starts as a host's address can (`/155.255.255.0`) is read
     as a second host, without a word.

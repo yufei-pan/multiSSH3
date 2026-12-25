@@ -2475,8 +2475,11 @@ def _expand_alias(alias, source):
 _HOSTS_PER_NAME_LIMIT = 1 << 20
 _TOO_MANY_HOSTS = f'stands for more than {_HOSTS_PER_NAME_LIMIT:,} hosts, the most mssh takes in one name: give a smaller range, such as 10.0.x.x'
 
-def _ipv4_octets(host):
-	'''The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255.'''
+def _ipv4_octets(host, to_skip=False):
+	'''
+	The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255, but for hosts to skip: a run on a
+	larger network has both.
+	'''
 	octets = []
 	for octet in host.replace('[','').replace(']','').strip().split('.'):
 		start, dash, end = octet.partition('-')
@@ -2484,7 +2487,8 @@ def _ipv4_octets(host):
 			octets.append([str(i) for i in range(0 if start in __wildCharacters else int(start), (255 if end in __wildCharacters else int(end)) + 1)])
 		else:
 			octets.append([str(i) for i in range(256)] if octet in __wildCharacters else [octet])
-	octets[-1] = [value for value in octets[-1] if value not in ('0', '255')]
+	if not to_skip:
+		octets[-1] = [value for value in octets[-1] if value not in ('0', '255')]
 	return octets
 
 def _range_count(text):
@@ -2786,7 +2790,7 @@ def _read_skip_hosts(given):
 						'it is neither looked up nor named here, and skips at most a host of that very name')
 				hidden = True
 			elif source == 'range':
-				ranges[name, hidden] = _network(name) or _ipv4_octets(name)
+				ranges[name, hidden] = _network(name) or _ipv4_octets(name, to_skip=True)
 				if not hidden:
 					_warn_of_length(name, where, not_skipped(host))
 			elif hidden or source == 'ip':

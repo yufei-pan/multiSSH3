@@ -535,3 +535,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `RECORD` lists `multissh3` and `multiSSH3`, one file on a Mac. pip moves each listed file away before it installs or removes anything, and stops at the second name. Up to pip 26.2 the file was gone after that, and a second run went through; from 26.3 on pip puts it back, and no run goes through.
 - Original design was wrong because: it took two names for two files. That holds on Linux, but not on every disk of a system the package installs on.
 - Lesson: two installed names that differ only in case are one file on a disk that folds case. Where both must stay for Linux, give the other system a wheel with one of the two. The cure reaches only what is installed from it: an old install may need one removal by hand.
+
+## 2026-12-24 multiSSH3: a wildcard to skip is every address in it
+- Changed: `-X '10.0.1.*'` (`10.0.1.x`, `10.0.1.?`, and a range such as `10.0.1.200-x`) leaves out `10.0.1.0` and `10.0.1.255` too, as `-X 10.0.1.0/24` does. Among the hosts to run on, a wildcard names no .0 and no .255, as before. Ends the point of the known limitation on skip lists (C1186) that told of it.
+- Why we had to change: in a run on `10.0.0.0/22`, `10.0.1.0` and `10.0.1.255` are hosts, and got the command that was to leave `10.0.1.*` out.
+- Original design was wrong because: one function said what a wildcard stands for, for both lists. Its rule, that .0 and .255 are no hosts, is a guess on the safe side where hosts are added, and on the unsafe side where they are taken out.
+- Lesson: where one form is read for a list that adds and for one that takes out, ask of each rule that narrows it which way it errs in each list.
