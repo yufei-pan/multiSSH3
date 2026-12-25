@@ -1313,12 +1313,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### Install on fish 2 succeeds and does nothing
 - Kind: known limitation
-- What the operator sees: `mssh --completion install fish` with fish 2.x prints what it wrote and exits 0;
-  the installed glue registers nothing on fish before 3.0, so TAB keeps fish's own completion. 6.38 refused
-  with a message.
-- Why: the version probe and its tests (about 90 lines) served a fish no supported distribution ships
-  (CentOS 7's EPEL, end of life 2024).
-- Revisit when: fish 2 comes back; then the glue's own guard can print the reason.
+- What the operator sees: `mssh --completion install fish` writes its files and exits 0 whatever fish is there, and says that
+  they need fish 3.0 or later (6.90). Fish 2 (CentOS 7's EPEL) loads nothing from them, so TAB keeps fish's own
+  completion. 6.38 refused with a message.
+- Why: the version probe and its tests took about 90 lines, for a fish few run.
+- Revisit when: an operator with fish 2 asks for completion there.
 - Approved: 2026-10-28, the user chose "Drop the refusal (Recommended)".
 
 ### A program calling mssh_complete's main() gets BrokenPipeError on its own prints once its stdout reader has gone

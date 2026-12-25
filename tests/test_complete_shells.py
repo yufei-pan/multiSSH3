@@ -7540,6 +7540,8 @@ def test_fish_installs_into_its_config_directory(tmp_path):
 	wrote = sorted(message.split(' ', 1)[1] for message in messages if message.startswith('wrote '))
 	assert wrote == sorted([str(config / 'fish' / 'conf.d' / 'mssh-complete.fish')]
 		+ [str(config / 'fish' / 'completions' / (name + '.fish')) for name in mc.MSSH_NAMES])
+	# (fish 2, as in CentOS 7's EPEL, loads nothing from them: install says so, whatever fish is there)
+	assert messages[-1] == 'note: these files need fish 3.0 or later; an older fish keeps its own completion'
 	assert not (home / '.config').exists()
 	mc.uninstall('fish', home=str(home), environ=env)
 	assert [name for _, _, names in os.walk(str(config)) for name in names] == []

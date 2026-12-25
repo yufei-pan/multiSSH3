@@ -11504,6 +11504,7 @@ def install(shell, home=None, environ=None, command=None, editor=False):
 		written = [path for path in paths['files'] if _write_glue(path, text, messages)]
 		if paths.get('keys') and written:
 			_write_glue(paths['keys'], render_glue('fish-keys', command), messages)
+			messages.append('note: these files need fish 3.0 or later; an older fish keeps its own completion')
 		if paths.get('rc') and written:
 			quoted = shlex.quote(_as_written(written[0]))
 			# always ends with status 0: a missing or broken file must not even change $? in a new shell

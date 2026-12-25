@@ -567,7 +567,7 @@ Hosts are checked in the background by `mssh-complete probe`: DNS, `ssh -G` (whi
 | `MSSH_COMPLETE_PING_TTL` | Seconds a host that answered ping is expected to keep answering (default: mssh's unreachable host expiry, 600) |
 | `MSSH_COMPLETE_DEBUG` | `1` logs errors to `complete.log` in the cache directory |
 
-> Tested with bash 4.2 to 5.3, zsh 5.0.2 to 5.9 (with `compinit` loaded; zsh-autosuggestions 0.7.1; zsh-syntax-highlighting 0.7.1 and 0.8.0), fish 3.3 to 4.0 and the 2026-09-08 ble.sh nightly. On fish 2, install succeeds but the glue registers nothing ([limitations](docs/limitations.md#install-on-fish-2-succeeds-and-does-nothing)). Since 6.28 mssh records hosts in its history as typed; older history lines hold them expanded.
+> Tested with bash 4.2 to 5.3, zsh 5.0.2 to 5.9 (with `compinit` loaded; zsh-autosuggestions 0.7.1; zsh-syntax-highlighting 0.7.1 and 0.8.0), fish 3.3 to 4.0 and the 2026-09-08 ble.sh nightly. fish 2 (CentOS 7's EPEL) gets no completion: the files install writes need fish 3.0 or later ([limitations](docs/limitations.md#install-on-fish-2-succeeds-and-does-nothing)). Since 6.28 mssh records hosts in its history as typed; older history lines hold them expanded.
 
 > After upgrading mssh, run `mssh --completion install` again to get the new shell glue. Glue from an older mssh keeps working, without the newer features; glue from before 6.37 (bash) or 6.38 (zsh, fish) does not tell the completer your locale, so the Ctrl-R menu and the warnings are drawn in ASCII until you do ([limitations](docs/limitations.md#older-glue-files-draw-the-ctrl-r-menu-and-warnings-in-ascii)).
 
@@ -1435,6 +1435,7 @@ Run `mssh --completion install` again (bash, ble.sh, zsh and fish): the fixes be
 - Fixed (bash with bash-completion): a user name completed in a quoted command (`mssh h "cat ~bi<TAB>`) goes in with its `/` and leaves the quote open, so that you can go on with the path. The quote was closed behind `~bin`.
 - Changed (ble.sh): a remote word that TAB takes from the history of mssh goes in as in plain bash, with a space and quoted for your shell. Where this machine has a directory of that name it had a `/` and no space (`mssh h rsync -a da<TAB>` gave `data/`, which to rsync is what the directory holds), and a path of the remote home went in as `~/x`, which your shell makes a path of this machine: it is `\~/x` now, for the remote shell to read. A `~` you typed stays as typed.
 - New (bash 4.2 and 4.3, CentOS 7 has 4.2): your prompt stands beside the line while the Ctrl-R menu is open, as on newer versions, unless it is longer than about 95 characters, colour codes counted.
+- New (fish): `mssh --completion install` says that its files need fish 3.0 or later. On fish 2 (CentOS 7's EPEL) TAB keeps fish's own completion, as before.
 
 ## Upgrading to 6.88 from 6.87
 
