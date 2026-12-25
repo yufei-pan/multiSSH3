@@ -539,6 +539,10 @@ def _host_file_warning():
 	return (f'Warning: --host_file {path} has no address lines, so it gives no host names. It is a hosts file like '
 		f'{_SYSTEM_HOST_FILE} (an IP address, then names, per line), not a list of hosts to run on.')
 
+# what no host's name starts with or holds, whoever knows the name: OpenSSH's own rule since 9.6. The name may stand on a shell's line (a ProxyCommand's %h, an
+# --ipmi command's #HOST#) and in front of the options that rsync gives its ssh
+_NO_HOST_NAME_RE = re.compile(r'''\A-|[\s\x00-\x1f\x7f-\x9f'"`$\\;&<>|(){}]''')
+
 def getIP(hostname: str,local=False):
 	'''
 	Get the IP address of the hostname
@@ -559,6 +563,8 @@ def getIP(hostname: str,local=False):
 def _getIP(hostname, local):
 	global _etc_hosts
 	global DEFAULT_HOST_FILE
+	if _NO_HOST_NAME_RE.search(hostname):
+		return None
 	# First we check if the hostname is an IP address
 	try:
 		# one text for one address, however it is written (FD00::0001): the hosts to skip are compared by it
@@ -637,7 +643,7 @@ def _ssh_config_mapping(hostname):
 			when only a catch-all HostName template (Host * / HostName %h.example) gives it, which
 			applies to typos too: such a target counts only when it resolves.
 	'''
-	if 'ssh' not in _binPaths or not hostname or hostname.startswith('-'):
+	if 'ssh' not in _binPaths or not hostname or _NO_HOST_NAME_RE.search(hostname):
 		return None, False
 	config = _ssh_config_values(hostname)
 	if not config or not config.get('hostname'):
@@ -2241,14 +2247,14 @@ def host_validity(hostname, timeout=2.0):
 	if '@' in hostname:
 		hostname = hostname.rsplit('@', 1)[1]
 	hostname = hostname.strip().strip('$')
-	if not hostname:
+	if not hostname or _NO_HOST_NAME_RE.search(hostname):
 		return 'invalid'
 	if _local_hostname_source(hostname):
 		return 'valid'
 	answer = _dns_answer(hostname, timeout)
 	if answer == 'yes':
 		return 'valid'
-	if 'ssh' in _binPaths and not hostname.startswith('-'):
+	if 'ssh' in _binPaths:
 		if _ssh_config_values(hostname) is None:
 			return 'unsure'
 		target, templated = _ssh_config_mapping(hostname)
@@ -2354,6 +2360,10 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 def _alias_words(name, source):
 	'''The host words an alias holds: source 'env' (an environment variable) or 'env_file'.'''
 	return _split_host_str((_consult_env(name) if source == 'env' else readEnvFromFile().get(name)) or '')
+
+# what no user in a host word holds, which a list from somewhere else may give: of OpenSSH's own rule since 9.6, a - in front and what a shell runs something by
+# (o'brien, CORP\alice and svc$ are users). The user may stand on a shell's line, as the host's name may (%r, #USER#). What -u gives is taken as typed
+_NO_USER_NAME_RE = re.compile(r'(?:\A|\s)-|[\x00-\x1f\x7f`;&<>|()]')
 
 def _user_and_host(word):
 	'''
@@ -2724,6 +2734,10 @@ def __expand_hostnames(hosts, username='') -> dict:
 				# the user an alias member is written with goes before username (-u): it comes in its own turn, else in the first
 				own, _, host = name.rpartition('@')
 				if own in ('', user) or own not in users:
+					if (own or typed) and _NO_USER_NAME_RE.search(own or user):
+						# (not named: a password may stand in it)
+						_validate_host(host, why='comes with what is no user name')
+						continue
 					expandedhosts.setdefault(f'{own or user}@{host}' if own or user else host, ip)
 	return expandedhosts
 

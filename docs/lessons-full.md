@@ -547,3 +547,10 @@ entries go last, in the same commit as the change:
 - Why we had to change: a command line can be read by every user of the machine.
 - Original design was wrong because: README said that redfishtool has no other way to take a password. It has had one since 1.0.9; nobody had looked again.
 - Lesson: "the other program has no option for it" is true of the version that was looked at. Write the version beside it, and look again when a text that rests on it is touched. Where a program reads its options in order, put a secret's option in front of the operator's own words: a `-v` behind it does not print it.
+
+## 2026-12-25 multiSSH3: what a host's name and a user hold is mssh's own question
+- Changed: a name that starts with a `-` or holds a blank, a control character, a quote or a character that a shell acts on is no host's name, whoever knows it: it is reported and counted as one that does not resolve, and neither DNS nor `ssh -G` is asked. The same goes for a user in front of a host that starts with a `-`, or has one behind a blank, or holds a backtick, one of `;&<>|()` or a control character. OpenSSH refuses these itself from 9.6 on.
+- Why we had to change: a name counted as good where the system's resolver, the ssh config or Python's address reader took it, and some of them take nearly any text.
+- Original design was wrong because: "does it resolve" was the only question. What a name may hold is another one, and it matters wherever the name is written into a line that a shell reads.
+- Not done: a rule for what `-u` gives. The operator typed it, and no list from somewhere else can (docs/limitations.md, "A password written into another option's value is shown and recorded").
+- Lesson: a name from outside passes our own strict rule before any lookup; a lookup that succeeds is no proof that it is one. Take the rule from the program that the name goes to, its newest version, and the operator loses nothing that would work there.
