@@ -9380,9 +9380,11 @@ def process_keys(args):
 				args.identity_file = find_ssh_key_file(args.identity_file)
 			elif not os.path.exists(os.path.expanduser(args.identity_file)):
 				eprint(f"Warning: Identity file {args.identity_file!r} not found. Passing to ssh anyway. Proceed with caution.")
-	if args.copy_id and not args.identity_file and named not in (None, DEFAULT_SSH_KEY_SEARCH_PATH):
-		# -k DIR with none of the names mssh knows in it, or a script's "$KEY" with nothing in it: given no key, ssh-copy-id chooses
-		eprint(f"Warning: -k {named!r} gives no key: ssh-copy-id installs the keys of your ssh-agent, or else the newest one in ~/.ssh.")
+	if args.copy_id and not args.identity_file and (named is not None or args.use_key):
+		# -k DIR with none of the names mssh knows in it, a script's "$KEY" with nothing in it, or -uk or a -k alone with none in ~/.ssh: given no key,
+		# ssh-copy-id chooses
+		asked = '-uk' if named is None else '-k' if named == DEFAULT_SSH_KEY_SEARCH_PATH else f'-k {named!r}'
+		eprint(f"Warning: {asked} gives no key: ssh-copy-id installs the keys of your ssh-agent, or else the newest one in ~/.ssh.")
 	return args
 
 # The block --add_control_master_config keeps in ~/.ssh/config, for every ssh the user runs.
