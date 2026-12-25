@@ -4846,12 +4846,24 @@ def test_bash_a_variable_other_names_start_with_is_listed_with_them(tmp_path):
 	('mssh h "cat \'sub/zz', 'sub/zzin', 'mssh h "cat sub/zzin" '),
 ], ids=['changed', 'blank', 'double-in-single', 'below'])
 def test_bash_a_quote_opened_inside_a_quoted_command_gets_its_names(tmp_path, shell, bash_completion, typed, name, completed):
-	# inside readline's open quote compgen read the other quote as the name's first character: up to 6.88 nothing came under readline.
-	# The names go in as the remote shell's words, that quote dropped, as ble.sh had them
+	# inside readline's open quote compgen read the other quote as the name's first character, and bash 4.2 did so under ble.sh too: up
+	# to 6.89 nothing came there. The names go in as the remote shell's words, that quote dropped, as ble.sh had them on newer versions
 	line, got = review_line(tmp_path, shell, typed, files=[name], bash_completion=bash_completion)
 	assert got == ['cat', name], line
 	if shell == 'readline':
 		assert line == completed
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('typed, steps, completed', [
+	('mssh h "zzsvc \'zzal', [], 'mssh h "zzsvc zzalpha" '),
+	('mssh h "zzsvc \'zzb', ['et', '\t'], 'mssh h "zzsvc zzbeta" '),
+	('mssh h zzsvc "\'zzal', [], 'mssh h zzsvc "zzalpha" '),
+], ids=['one', 'two', 'argument'])
+def test_bash_a_quote_opened_inside_a_quoted_command_gets_the_words_of_the_command_s_own_completion(tmp_path, shell, typed, steps, completed):
+	# (it got the word with the quote, and had none for it)
+	line, got = review_line(tmp_path, shell, typed, extra="complete -W 'zzalpha zzbeta zzbravo' zzsvc", steps=steps)
+	assert line == completed
 
 
 @pytest.mark.parametrize('typed', ['mssh h "cat \'~/zz', 'mssh h "cat \'zz\\\\\\\\'])
