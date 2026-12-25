@@ -5421,6 +5421,11 @@ def test_blesh_a_nospace_spec_leaves_the_engine_s_words_as_they_are(tmp_path):
 	# the pick of the engine's word, the first candidate, from the menu
 	line = fresh_line(tmp_path, 'mssh', 'ble', 'mssh h zzgit checkout zz', keys='\t\t', options=options, history=history_of('zzgit checkout zz*x'))
 	assert line == 'mssh h zzgit checkout zz\\*x'
+	# accepted, it has the space of any other word (none up to 6.89: nospace holds for a completion function's whole reply)
+	(tmp_path / 'accepted').mkdir()
+	line, _ = review_line(tmp_path / 'accepted', 'ble', 'mssh h zzgit checkout zz', extra=options, history=['"zzgit checkout zz*x"'], pre='mssh() { :; }',
+		steps=['\t', '\r'], read_remote=False)
+	assert line == 'mssh h zzgit checkout zz\\*x '
 
 
 def history_of(*commands):
@@ -6338,9 +6343,9 @@ def test_bash_glue_has_no_comment_inside_a_command_or_process_substitution():
 GLUE_LOCAL_EXCEPTIONS = {
 	# bash's completion interface, handed to a command's completion function; a locale for one function
 	# (its whole point); ble.sh's conventions: its functions return in ret, layer:{selection}/update
-	# reads sel and gflags, and its bash-completion integration steps aside while BLE_ATTACHED is empty
+	# reads sel and gflags, its bash-completion integration steps aside while BLE_ATTACHED is empty, and what quotes a word reads comp_opts
 	'bash': {'COMP_WORDS', 'COMP_CWORD', 'COMP_LINE', 'COMP_POINT', 'COMPREPLY', 'LC_ALL', 'IFS', 'ret', 'sel', 'gflags',
-		'BLE_ATTACHED'},
+		'BLE_ATTACHED', 'comp_opts'},
 	# what zsh's pattern matching sets, kept from the shell's own; the setting that keeps zsh-autosuggestions' completion strategy from one text
 	'zsh': {'MATCH', 'MBEGIN', 'MEND', 'match', 'mbegin', 'mend', 'ZSH_AUTOSUGGEST_COMPLETION_IGNORE'},
 }

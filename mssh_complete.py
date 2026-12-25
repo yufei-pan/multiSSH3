@@ -7208,7 +7208,8 @@ _mssh_complete_unspace() {
 	# inserts, so a word that is shell text (scp's solo\ one.txt) goes as the name it stands for, unless the remote
 	# command is quoted: there it is the command's own text, which ble.sh quotes for the open quote. Otherwise
 	# (--opt= beside spaced words) nospace stays and the words are as given: neither shell appends a space to any of
-	# them, the engine's included, and the dedup reads an engine's word the same as a spaced one of the delegate's
+	# them, readline not to the engine's either (ble.sh gets those one by one: _mssh_complete_yield), and the dedup reads an
+	# engine's word the same as a spaced one of the delegate's
 	local _mssh_complete_item _mssh_complete_value
 	local -a _mssh_complete_words=()
 	for _mssh_complete_item in ${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"}; do
@@ -7294,7 +7295,7 @@ _mssh_complete_tab() {
 	local _mssh_complete_marking= _mssh_complete_marked=0 _mssh_complete_quote= _mssh_complete_head_name= _mssh_complete_head_text=
 	local _mssh_complete_unsplit=0 _mssh_complete_head_path= _mssh_complete_head_read=0 _mssh_complete_qcommand=0 _mssh_complete_inquote=0
 	local _mssh_complete_raw _mssh_complete_lead _mssh_complete_dot= _mssh_complete_again= _mssh_complete_asked_again=0 _mssh_complete_request
-	local _mssh_complete_local=0 _mssh_complete_there=0 _mssh_complete_first=0
+	local _mssh_complete_local=0 _mssh_complete_there=0 _mssh_complete_first=0 _mssh_complete_mine=0
 	local -a _mssh_complete_reply=() _mssh_complete_xfields=() _mssh_complete_fields=() _mssh_complete_delegated=() _mssh_complete_words=()
 	local -A _mssh_complete_seen=()
 	if (( BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3 )); then
@@ -7525,6 +7526,8 @@ _mssh_complete_tab() {
 			# readline inserts them as they are, and ble.sh a noquote spec's
 			_mssh_complete_remote text
 		fi
+		# (how many of the words are mssh's own, for _mssh_complete_yield)
+		(( _mssh_complete_ble )) && declare -F ble/complete/cand/yield >/dev/null && _mssh_complete_mine=${#_mssh_complete_reply[@]}
 		_mssh_complete_reply+=(${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"})
 	fi
 	# (2, a copy's path on the remote host: mssh's own words, a destination used before, stand alone, as where ble.sh gave the names)
@@ -7684,7 +7687,35 @@ _mssh_complete_tab() {
 		fi
 	fi
 	(( _mssh_complete_inquote && ${#_mssh_complete_delegated[@]} && ${#COMPREPLY[@]} == 1 )) && [[ $COMPREPLY == */ ]] && _mssh_complete_stay
+	(( _mssh_complete_mine )) && _mssh_complete_yield
 	return 0
+}
+
+_mssh_complete_yield() {
+	# mssh's own remote words (the first _mssh_complete_mine of the reply) go to ble.sh one by one, out of COMPREPLY, each as a word like any
+	# other: quoted, with its space. The options of a completion function hold for its whole reply: with them ble.sh put a / and no space after a
+	# word that names a directory of this machine, no space after any word beside a nospace command's (--format=), and a bare ~ in front of a
+	# remote path, for this shell to expand (one typed bare stays so). A word that a nospace command gives too, without a space, is the command's
+	local comp_opts=: _mssh_complete_item _mssh_complete_one
+	local -a _mssh_complete_words=()
+	local -A _mssh_complete_given=()
+	if [[ $_mssh_complete_trim == ' ' ]]; then
+		for _mssh_complete_item in ${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"}; do
+			_mssh_complete_given["x$_mssh_complete_item"]=1
+		done
+	fi
+	for _mssh_complete_item in ${COMPREPLY[@]+"${COMPREPLY[@]}"}; do
+		_mssh_complete_one=x${_mssh_complete_item%"$_mssh_complete_trim"}
+		_mssh_complete_one=${_mssh_complete_seen[$_mssh_complete_one]-0}
+		if (( _mssh_complete_one > _mssh_complete_mine )) || [[ -n ${_mssh_complete_given["x$_mssh_complete_item"]-} ]]; then
+			_mssh_complete_words+=("$_mssh_complete_item")
+		elif [[ $_mssh_complete_item == '~'* && ${COMPS-} != '~'* && -z ${progcomp_prefix-} ]]; then
+			ble/complete/cand/yield word "$_mssh_complete_item" '' || :
+		else
+			ble/complete/cand/yield progcomp "${progcomp_prefix-}$_mssh_complete_item" :ble/no-mark-directories: || :
+		fi
+	done
+	COMPREPLY=(${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"})
 }
 
 _mssh_complete_stay() {

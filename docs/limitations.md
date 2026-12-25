@@ -1249,22 +1249,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator hits a remote command whose compspec needs it.
 - Approved: 2026-10-28, the user chose "Complete as sudo does (Recommended)".
 
-### Under menu-complete or ble.sh's menu, mssh's words beside a nospace command's mixed words get no space
+### Under menu-complete, mssh's words beside a nospace command's mixed words get no space
 - Kind: known limitation
 - What the operator sees: with bash's TAB bound to `menu-complete`, when a remote command's compspec asks for
   nospace (git, scp, rsync, cd) and offers words with and without a trailing space (`--oneline ` beside
   `--format=`), cycling inserts mssh's own history words without a space. With TAB bound to `complete` (the
-  default) nothing changes. A word both mssh and the command offer is listed once. With ble.sh (since 6.40),
-  picking one of mssh's own words from ble.sh's menu beside such mixed words (git's `--format=` beside
-  `--oneline `) inserts it with no space; the command's `--oneline` gets its space. ble.sh's menu is its
-  default, so ble.sh users meet this more often than readline's menu-complete users.
-- Why: spacing them one by one took an open-quote scanner (its time grew with quotes times line length:
-  11.5 s on a 32,000-character line) and about 50 lines, for a case only menu-complete reaches. Under ble.sh,
-  handing mssh's words over with their space would make ble.sh insert them without the open quote of a quoted
-  remote command.
-- Revisit when: an operator using menu-complete or ble.sh asks for it.
-- Approved: 2026-10-28, the user chose "Drop it (Recommended)". Extended to ble.sh's menu: 2026-11-01, the user
-  chose "Extend the limitation (Recommended)".
+  default) nothing changes, and with ble.sh each gets its space. A word both mssh and the command offer is listed once.
+- Why: readline takes nospace for the whole reply; spacing the words one by one is a few lines, for a case only
+  menu-complete reaches.
+- Revisit when: an operator using menu-complete asks for it.
+- Approved: 2026-10-28, the user chose "Drop it (Recommended)".
 
 ### bash: a remote command with no completion file completes local file names where python-argcomplete's global completer is set
 - Kind: known limitation
@@ -1276,34 +1270,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   which need not be the remote one, nor anything to run here; the glue loads a command's completion with
   bash-completion's loaders and does not call `-D`.
 - Revisit when: an operator wants a remote command (`ansible-playbook`) completed from its local copy.
-- Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
-
-### ble.sh: a remote word of mssh's that names a local directory gets a / and no space
-- Kind: known limitation
-- What the operator sees: with ble.sh, one of mssh's own remote words (from its history) that names a
-  directory existing on this machine goes in with `/` and no space: with `othercmd srcx` in mssh's history and a
-  local directory `srcx`, `mssh h othercmd sr<TAB>` gives `srcx/`. Plain bash gives `srcx ` since 6.38. On a
-  remote that has the directory too, the word still names it. In a path that `-G` fetches, the `/` means to rsync what the directory holds: take it
-  off to fetch the directory itself (`mssh -G h -f res`; from 6.81 behind a `~/` too).
-- Why: ble.sh marks every word a completion function returns that names a directory here; its switch for that
-  (`ble/no-mark-directories`) applies to the whole reply, and would cost the remote command's local directory
-  names their `/` and missing space.
-- Revisit when: an operator hits it with a word that is not a directory on the remote.
-- Approved: 2026-11-01, the user chose "Known limitation (Recommended)"; the sentence on `-G`: chief's decision C1179, 2026-12-23, not the
-  user's words (to undo: 'mssh must not complete file names in more places').
-
-### ble.sh: a remote ~/ path from mssh's history goes in with a bare ~
-- Kind: known limitation
-- What the operator sees: with ble.sh, a remote path `~/...` that mssh offers from its history
-  (`mssh h cat <TAB>` with `cat ~/zznotes.txt` in its history) goes on the line as `~/zznotes.txt`, which this
-  shell expands to the local home before mssh runs; plain bash inserts `\~/zznotes.txt`, which the remote
-  shell expands. The path is right whenever the remote home is the same path as the local one (a shared home,
-  the same user). A `~` the operator typed stays as typed in every shell, as with `ssh h cat ~/x`, and so does a
-  typed `$HOME/` (since 6.41).
-- Why: ble.sh leaves the leading `~` of a completion function's word unescaped, and the glue cannot make it
-  escape one word: `noquote` and `ble/syntax-raw` apply to the whole reply. A ble.sh completion source of
-  mssh's own would, as a bigger change.
-- Revisit when: an operator whose remote home differs from the local one hits it.
 - Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
 
 ### ble.sh: a word split at an = or : after a quote, backslash or expansion is read as in 6.39
