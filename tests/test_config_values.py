@@ -108,6 +108,10 @@ def _fake_ssh(tmp_path, name="FAKESSH"):
 	("DEFAULT_NO_WATCH", "True", True),
 	("DEFAULT_NO_WATCH", "yes", True),
 	("DEFAULT_NO_WATCH", 0, False),
+	# ssh's own words for a check that is on
+	("SSH_STRICT_HOST_KEY_CHECKING", "accept-new", True),
+	("SSH_STRICT_HOST_KEY_CHECKING", "Ask", True),
+	("SSH_STRICT_HOST_KEY_CHECKING", "no", False),
 	("DEFAULT_PASSWORD", 1234, "1234"),
 	("DEFAULT_USERNAME", None, None),
 	("DEFAULT_USERNAME", "alice", "alice"),

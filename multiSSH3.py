@@ -886,6 +886,9 @@ def _check_config_value(name, value):
 		word = str(value).strip().lower() if isinstance(value, (str, int)) else None
 		if word in _TRUE_WORDS or word in _FALSE_WORDS:
 			return word in _TRUE_WORDS, None
+		if name == 'SSH_STRICT_HOST_KEY_CHECKING' and word in ('ask', 'accept-new'):
+			# ssh's own words for a check that is on: how it checks is the ssh config's to say
+			return True, None
 		expected = 'true or false'
 	elif kind in (int, float):
 		number = _config_number(value)
