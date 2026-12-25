@@ -7130,6 +7130,7 @@ _mssh_complete_remote() {
 	# text and stay. Reads and sets _mssh_complete_delegated of _mssh_complete_tab
 	local _mssh_complete_item _mssh_complete_value _mssh_complete_space _mssh_complete_path _mssh_complete_changing=0
 	local -a _mssh_complete_words=()
+	local -A _mssh_complete_own=()
 	if (( _mssh_complete_qcommand )); then
 		[[ $1 == text ]] && return 0
 		(( _mssh_complete_ble )) && [[ ${2-} != 1 ]] && return 0
@@ -7164,6 +7165,9 @@ _mssh_complete_remote() {
 		fi
 		return 0
 	fi
+	for _mssh_complete_item in ${_mssh_complete_reply[@]+"${_mssh_complete_reply[@]}"}; do
+		_mssh_complete_own["x$_mssh_complete_item"]=1
+	done
 	for _mssh_complete_item in ${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"}; do
 		_mssh_complete_space=
 		if [[ $1 == text ]]; then
@@ -7185,8 +7189,9 @@ _mssh_complete_remote() {
 			continue
 		fi
 		_mssh_complete_item=$_mssh_complete_value$_mssh_complete_space
-		# (in a quote not on ble.sh's second try, whose word it matches its own way)
-		if (( _mssh_complete_ble && ( ! _mssh_complete_inquote || ! _mssh_complete_asked_again ) )) && [[ ${2-} == 1 && $_mssh_complete_item != */ ]]; then
+		# (in a quote not on ble.sh's second try, whose word it matches its own way; not for a word mssh offers itself, which is the same
+		# word: the dedup keeps one, as under readline)
+		if (( _mssh_complete_ble && ( ! _mssh_complete_inquote || ! _mssh_complete_asked_again ) )) && [[ ${2-} == 1 && $_mssh_complete_item != */ && -z ${_mssh_complete_own["x$_mssh_complete_item"]-} ]]; then
 			# (alone, the word wants no space after its /)
 			if [[ ! -d $_mssh_complete_item ]] && _mssh_complete_is_dir "$_mssh_complete_path"; then
 				_mssh_complete_item+=/
