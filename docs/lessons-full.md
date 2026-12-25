@@ -578,3 +578,10 @@ entries go last, in the same commit as the change:
 - Why we had to change: 6.27 stopped reading these files because anybody may have put them there. A note that gives the option to read them says the opposite, in mssh's own voice.
 - Original design was wrong because: the notes were written for people who moved from 6.26, whose file it was, and nobody asked whose file it is for everybody else.
 - Lesson: advice that a program prints on seeing a file is as strong as reading it: hold it to the same rule. Help for an upgrade belongs in the upgrade notes; in the program it needs an end.
+
+## 2026-12-25 multiSSH3: a fetch says what it brought that gives rights
+- Changed: where a gather brought a program with a set-user-ID or set-group-ID bit, a capability, or a device node into a directory that other users can enter, one warning on stderr at the run's end says how many, the first of them, and how to close the directory. Everything comes as before, and the exit code is the copy's.
+- Why we had to change: such a file gives its owner's rights to whoever starts it here, and nothing said that one had come.
+- Original design was wrong because: "files as they are" was made for a push, which gives a host what the operator has. In a fetch the host says what comes.
+- Not done: leaving them out (a build of 6.89 did). A fetch of `/usr/bin` is a backup too, which would lack its bits without a word: the user picked the warning.
+- Lesson: what may be meant is done and said, not taken away. Say it only where it counts (others can get there, it came in this run, it is new), or it is noise. To know what a program brought, ask the files when its output does not name every change: the time of a change is the system's own mark.

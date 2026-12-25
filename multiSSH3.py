@@ -1013,12 +1013,18 @@ def _others_can_read(path, st):
 	'''
 	if pwd is None or st.st_uid != os.getuid() or not (st.st_mode & stat.S_IROTH or st.st_mode & stat.S_IRGRP and not _is_private_group(st.st_uid, st.st_gid)):
 		return False
-	folder = os.path.dirname(os.path.realpath(path))
-	while os.stat(folder).st_mode & 0o011:
+	return _others_can_enter(os.path.dirname(os.path.realpath(path)))
+
+def _others_can_enter(folder):
+	'''Whether the modes of a folder and of those above it let others than their owners in: not root, nor a private group (_is_private_group).'''
+	folder = os.path.realpath(folder)
+	while True:
+		st = os.stat(folder)
+		if not (st.st_mode & stat.S_IXOTH or st.st_mode & stat.S_IXGRP and not _is_private_group(st.st_uid, st.st_gid)):
+			return False
 		if folder == os.path.dirname(folder):
 			return True
 		folder = os.path.dirname(folder)
-	return False
 
 def _holds_a_password(config):
 	'''Whether a config file's settings hold a password. 'admin', the built-in one of --ipmi, which mssh writes into every config it makes, is none.'''
@@ -3968,16 +3974,20 @@ def _links_out_of_destination(host):
 	inside = os.path.join(os.path.realpath(destination), '')
 	links = {}
 	for source in host.files:
-		name = source.rstrip('/').rsplit('/', 1)[-1]
-		if name in ('', '.', '..'):
-			continue
-		for name in _brace_alternatives(name):
-			for place in [os.path.join(destination, name)] + glob.glob(os.path.join(glob.escape(destination), name)):
-				below = [] if os.path.islink(place) else (os.path.join(folder, entry) for folder, folders, files in os.walk(place) for entry in folders + files)
-				for path in itertools.chain([place], below):
-					if os.path.islink(path) and not os.path.join(os.path.realpath(path), '').startswith(inside):
-						links[path] = os.readlink(path)
+		for place in _places_of(source, destination):
+			below = [] if os.path.islink(place) else (os.path.join(folder, entry) for folder, folders, files in os.walk(place) for entry in folders + files)
+			for path in itertools.chain([place], below):
+				if os.path.islink(path) and not os.path.join(os.path.realpath(path), '').startswith(inside):
+					links[path] = os.readlink(path)
 	return list(links.items())
+
+def _places_of(source, destination):
+	'''What lies in the directory destination under the name of a gather's source, or under the names that the host's shell makes of it.'''
+	name = source.rstrip('/').rsplit('/', 1)[-1]
+	if name in ('', '.', '..'):
+		return []
+	places = [place for name in _brace_alternatives(name) for place in [os.path.join(destination, name)] + glob.glob(os.path.join(glob.escape(destination), name))]
+	return [place for place in dict.fromkeys(places) if os.path.lexists(place)]
 
 def _put_back_links(host):
 	'''Put back the links that made way for scp (host.links_aside) where it brought nothing in their place, and say where it did.'''
@@ -6642,6 +6652,63 @@ def _note_unasked_passwords(hosts, password):
 			'runs at a time without the curses display. Use -p, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
 			','.join(compact_hostnames_local(names))))
 
+def _gives_rights(path, st):
+	'''
+	Whether a file (path, st its lstat()) gives rights to whoever uses it: a device node, a program that runs with the rights of root, of the user who runs
+	mssh or of a group, or one with capabilities. Not a program that runs as another user, which root's gather brought under that user, as it was.
+	'''
+	if stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
+		return True
+	if not stat.S_ISREG(st.st_mode):
+		return False
+	if st.st_mode & stat.S_ISGID or st.st_mode & stat.S_ISUID and st.st_uid in (0, os.geteuid()):
+		return True
+	try:
+		# (root alone can give a file capabilities)
+		return bool(os.geteuid() == 0 and st.st_mode & 0o111 and hasattr(os, 'getxattr') and os.getxattr(path, 'security.capability', follow_symlinks=False))
+	except OSError:
+		return False
+
+def _note_rights_gathered(hosts, started):
+	'''
+	After a gather, say once what came since started (seconds since the epoch) that gives rights (_gives_rights) where other users can enter.
+
+	The files are asked, as rsync names those it copied and not one that got a bit alone: only in the places that the sources come to, and only where
+	others get. A change of a file's mode or owner sets its ctime, so one that was here with its bits before has an old one.
+	'''
+	if os.name != 'posix':
+		return
+	waiting = {}
+	# (hosts that share a destination are one look)
+	for destination, sources in {(host.command, tuple(host.files)) for host in hosts if host.gatherMode and host.files and not host.skipped}:
+		if os.path.lexists(destination):
+			folder = os.path.join(destination, '') if os.path.isdir(destination) else ''
+			for source in sources:
+				# (the contents of a dir/ lie in the destination itself, and so does what came under a name that is not known here)
+				places = _places_of(source, destination) if folder and not source.endswith('/') else []
+				waiting.update(dict.fromkeys(places or [folder or destination], folder or os.path.dirname(destination) or '.'))
+	waiting = [(place, folder) for place, folder in waiting.items() if _others_can_enter(folder)]
+	# a file server's clock may differ from this machine's: a minute, where NTP keeps them within a second
+	since = started - 60
+	found = {}
+	while waiting:
+		path, folder = waiting.pop()
+		try:
+			st = os.lstat(path)
+			if stat.S_ISDIR(st.st_mode):
+				if st.st_mode & 0o011:
+					waiting += [(os.path.join(path, name), folder) for name in os.listdir(path)]
+			elif st.st_ctime >= since and _gives_rights(path, st):
+				found[path] = folder
+		except OSError:
+			# gone meanwhile, or not for us to look at
+			continue
+	if found:
+		path, folder = min(found.items())
+		eprint(f'Warning: other users can enter {_shell_quote(folder)}, and files that give rights to whoever uses them (a set-user-ID or set-group-ID bit, a capability, '
+			f'a device node) were fetched there: {len(found)}, the first {_shell_quote(path)}. Close the folder ( chmod 700 {_shell_quote(folder)} ), or take the bits off '
+			'( chmod ug-s FILE ).')
+
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''
 	Print / generate the output of the hosts to the terminal
@@ -7302,6 +7369,7 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 	global __globalUnavailableHosts
 	global _no_env
 	sleep_interval =  1.0e-7 # 0.1 microseconds
+	started = time.time()
 	# hosts skipped as unreachable are not run, only reported with the others
 	skipped_hosts = [host for host in hosts if host.skipped]
 	hosts = [host for host in hosts if not host.skipped]
@@ -7375,6 +7443,7 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 		if not no_output:
 			_stream_output(hosts,json,greppable=greppable)
 			_note_unasked_passwords(ran, password)
+			_note_rights_gathered(ran, started)
 		# every reader has ended: the hosts hold their lines, the pool would keep them past the hosts
 		_reset_shared_lines(sharing=False)
 	else:
