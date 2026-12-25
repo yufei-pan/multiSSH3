@@ -1170,6 +1170,49 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
 
+### Some connections that a busy host turns away are not tried again
+- Kind: known limitation
+- What the operator sees: with OpenSSH 9.9 or later on this machine, about half of the connections that a host's own `MaxStartups` turns away show only
+  `Connection closed by ADDRESS port PORT`. mssh does not make those again: the host fails, with a hint to try fewer at once (`-m 10`). Those that name
+  the banner exchange, as every one from OpenSSH 7.4 and 8.0 (CentOS 7, EL8) does, and those that a jump host turns away, are tried again as before; those
+  of a host behind a jump host are not.
+- Why: a host that takes the login and then refuses the user (PAM) looks the same, and the same login made four times can lock the account. Up to 6.88 a
+  line that ssh printed for every host told them apart; with a known hosts file of mssh's own it comes for new hosts alone.
+- Revisit when: ssh's line tells the two apart.
+- Approved: chief's decision C1403, 2026-12-25, not the user's words. To undo, the user says: "try a dropped login again also where the host may have
+  refused it".
+
+### A sync of a directory whose name is a pattern can go to its neighbour
+- Kind: known limitation
+- What the operator sees: `mssh -fs -f '/data/[ab]' web1` goes to `/data/a` on the host where that is there. As in 6.88.
+- Why: the rsync on the host reads the pattern, and has no way to be told that it is a name.
+- Revisit when: somebody has directories of such names.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
+
+### `-W -G` writes to where a link of yours leads
+- Kind: known limitation
+- What the operator sees: a fetch by scp (`-W -G`) of a file or directory in whose place you keep a link writes to where that link leads. That is what `-W`
+  is for where a directory lies on another disk by a link; without `-W` the link makes way, as README says under `-G`.
+- Why: scp follows the links that it finds.
+- Revisit when: rsync is missing on most hosts of somebody who fetches from them.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
+
+### Several hosts that share one destination of a fetch are not kept apart while they run
+- Kind: known limitation
+- What the operator sees: with `mssh -G -f /var/crash h1,h2 ./crash/` the files of one name are written over each other, and what one host sends can meet a
+  link that another one has just sent. `#HOST#` in the destination keeps them apart.
+- Why: each host's copy is a program of its own.
+- Revisit when: somebody has to fetch from several hosts into one place.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
+
+### An env file that its owner's group can write counts as private
+- Kind: known limitation
+- What the operator sees: mssh takes hosts from an env file of yours without a warning where the group that can write it is your main group, also at a site
+  where other users have the same one.
+- Why: most systems give each user a group of their own, and the file does not tell.
+- Revisit when: a site with one main group for all users asks.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
+
 ## Autocomplete
 
 ### Older glue files draw the Ctrl-R menu and warnings in ASCII
@@ -1287,6 +1330,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: 2026-10-28, the user chose "Complete as sudo does (Recommended)"; for make, chief's decision, 2026-12-25 (not the user's words; to
   undo: "no make targets after an mssh host in bash").
 
+### bash 5.0 and 5.1: the path of a program behind a remote `sudo` is completed by bash alone
+- Kind: known limitation
+- What the operator sees: with bash-completion, TAB on a program's path behind `sudo` or `nohup` (`mssh h sudo ./to<TAB>`) is bash's own completion of
+  command names, with mssh on the line or not. In a directory that somebody else filled, type such a path without TAB.
+- Why: bash-completion asks bash for these names; the glue takes no part in it.
+- Revisit when: an operator on EL9 meets it.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mssh must take over bash's own completion behind sudo".
+
 ### Under menu-complete or ble.sh's menu, mssh's words beside a nospace command's mixed words get no space
 - Kind: known limitation
 - What the operator sees: with bash's TAB bound to `menu-complete`, when a remote command's compspec asks for
@@ -1309,12 +1360,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: in bash, where python-argcomplete's global completer is set (`complete -D`, as
   `activate-global-python-argcomplete` sets it), `mssh h CMD <TAB>` for a remote command with no completion file
   of its own completes local file names, as with bash-completion alone. bash would run the `-D` completer for
-  `CMD` itself. The glue never runs a local program named like the remote command.
+  `CMD` itself. The glue itself starts no local program named like the remote command; the completion it asks may, for the command's
+  options: TAB behind `mssh h ls --` starts this machine's `ls --help`, as TAB behind a plain `ls` does.
 - Why: the `-D` completer runs the local program of that name (argcomplete starts it with `_ARGCOMPLETE=1`),
   which need not be the remote one, nor anything to run here; the glue loads a command's completion with
   bash-completion's loaders and does not call `-D`.
 - Revisit when: an operator wants a remote command (`ansible-playbook`) completed from its local copy.
-- Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
+- Approved: 2026-11-01, the user chose "Known limitation (Recommended)". The sentence on `--help` is corrected: chief's decision C1404, 2026-12-25, not the
+  user's words.
 
 ### ble.sh: a remote word of mssh's that names a local directory gets a / and no space
 - Kind: known limitation
