@@ -273,7 +273,7 @@ def test_ssh_asks_for_passwords_where_something_answers(fake_host, monkeypatch, 
 	assert not any("NumberOfPasswordPrompts" in str(arg) for arg in argv)
 
 
-def _run_and_note(fake_host, monkeypatch, capsys, stderr_by_host, password=None, use_terminal=False, no_output=False, files=None):
+def _run_and_note(fake_host, monkeypatch, capsys, stderr_by_host, password=None, use_terminal=False, no_output=False, files=None, sshpass=True):
 	'''
 	Run hosts whose ssh printed stderr_by_host[name], with the default output; return mssh's stderr. A list is ssh's own lines (from
 	its log); a tuple (stderr, own) the lines on stderr and ssh's own after them, own None for an ssh run without its log. With
@@ -291,7 +291,10 @@ def _run_and_note(fake_host, monkeypatch, capsys, stderr_by_host, password=None,
 		return []
 
 	hosts = [fake_host(name, "/tmp/" if files else "hostname", files=files) for name in stderr_by_host]
-	monkeypatch.setitem(multiSSH3._binPaths, "sshpass", "sshpass")
+	if sshpass:
+		monkeypatch.setitem(multiSSH3._binPaths, "sshpass", "sshpass")
+	else:
+		monkeypatch.delitem(multiSSH3._binPaths, "sshpass", raising=False)
 	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", fake_start)
 	multiSSH3.processRunOnHosts(timeout=5, password=password, max_connections=4, hosts=hosts,
 		return_unfinished=False, no_watch=True, json=False, no_output=no_output, greppable=False,
@@ -316,7 +319,17 @@ def test_a_note_says_why_ssh_did_not_ask_for_the_password(fake_host, monkeypatch
 	notes = [line for line in err.splitlines() if line.startswith("Note:")]
 	assert len(notes) == 1  # one line for the run, not one per host
 	assert "ssh could not ask for the password (or key passphrase) of bob@corp.example@node4,bob@corp@node5,bob@node[1-2]" in notes[0]
-	assert "-p" in notes[0] and "-nw -m 1" in notes[0]
+	# (-p - : a password typed behind -p on the line would stand in ps)
+	assert "Use -p - to type it once, an ssh key" in notes[0] and "-nw -m 1" in notes[0]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")
+@pytest.mark.parametrize("password", [None, "hunter2"])
+def test_the_note_says_that_p_needs_sshpass_where_there_is_none(fake_host, monkeypatch, capsys, password):
+	# given or not: nothing hands the password to ssh, and what is typed into the display goes to the command
+	err = _run_and_note(fake_host, monkeypatch, capsys, {"bob@node1": _denied("bob", "node1")}, password=password, sshpass=False)
+
+	assert "Use -p - to type it once (it needs sshpass, which is not installed here), an ssh key" in err
 
 
 @pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")

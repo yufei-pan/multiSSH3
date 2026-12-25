@@ -4349,8 +4349,8 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 			if passwds and 'sshpass' in _binPaths:
 				formatedCMD = _sshpass_command(formatedCMD, passwds)
 			elif passwds:
+				# (no word of the display: what is typed there is the command's input, never ssh's)
 				_note(host, 'Warning: sshpass is not available. Please install sshpass to use password authentication.')
-				host.output.append('Please provide password via live input or use ssh key authentication.')
 	except Exception as e:
 		_report(host, f'Error occurred while formatting the command : {host.command}!')
 		_record_host_exception(host, e)
@@ -6530,8 +6530,8 @@ def _note_unasked_passwords(hosts, password):
 	if names:
 		# a key's passphrase it could not ask for leaves the same line: the key is skipped, password is next
 		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only when one command '
-			'runs at a time without the curses display. Use -p, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
-			','.join(compact_hostnames_local(names))))
+			'runs at a time without the curses display. Use -p - to type it once{}, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
+			','.join(compact_hostnames_local(names)), '' if 'sshpass' in _binPaths else ' (it needs sshpass, which is not installed here)'))
 
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''

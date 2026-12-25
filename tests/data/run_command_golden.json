@@ -1100,7 +1100,6 @@
   "name": "node1",
   "output": [
    "Warning: sshpass is not available. Please install sshpass to use password authentication.",
-   "Please provide password via live input or use ssh key authentication.",
    "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
    "ok",
    "Command finished with return code 0"
@@ -1136,7 +1135,6 @@
   "name": "node1",
   "output": [
    "Warning: sshpass is not available. Please install sshpass to use password authentication.",
-   "Please provide password via live input or use ssh key authentication.",
    "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
    "ok",
    "Command finished with return code 0"
