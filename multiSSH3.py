@@ -990,6 +990,7 @@ def _read_config_file(config_file, check_trust=True):
 			return {}
 		with f:
 			config = json.load(f)
+			st = os.fstat(f.fileno())
 	except Exception as e:
 		eprint(f"Error: Cannot load config file {config_file!r}: {e}")
 		return {}
@@ -998,8 +999,32 @@ def _read_config_file(config_file, check_trust=True):
 		eprint(f"Error: Cannot load config file {config_file!r}: it holds {_json_kind(config)}, not an object of settings")
 		return {}
 	__working_config_file = config_file
-	return apply_config_key_compat(config)
+	config = apply_config_key_compat(config)
+	# (the chain's own names are those in /etc, which every user reads; the ones in a home are expanded here)
+	if check_trust and config_file not in CONFIG_FILE_CHAIN and _holds_a_password(config) and _others_can_read(config_file, st):
+		eprint('Warning: {!r} holds a password, and other users can read it; fix with: chmod 600 {}, and change the password'.format(
+			config_file, shlex.quote(config_file)))
+	return config
 
+def _others_can_read(path, st):
+	'''
+	Whether the modes of a file of ours (path, st its fstat()) and of the folders above it let others read it: not root, nor a private group
+	(_is_private_group).
+	'''
+	if pwd is None or st.st_uid != os.getuid() or not (st.st_mode & stat.S_IROTH or st.st_mode & stat.S_IRGRP and not _is_private_group(st.st_uid, st.st_gid)):
+		return False
+	folder = os.path.dirname(os.path.realpath(path))
+	while os.stat(folder).st_mode & 0o011:
+		if folder == os.path.dirname(folder):
+			return True
+		folder = os.path.dirname(folder)
+	return False
+
+def _holds_a_password(config):
+	'''Whether a config file's settings hold a password. 'admin', the built-in one of --ipmi, which mssh writes into every config it makes, is none.'''
+	definitions = config.get('DEFAULT_IPMI_DEFINITIONS')
+	passwords = [definition.get('password') for definition in (definitions if isinstance(definitions, list) else []) if isinstance(definition, dict)]
+	return any(password not in (None, '', 'admin') for password in [config.get('DEFAULT_PASSWORD'), config.get('DEFAULT_IPMI_PASSWORD')] + passwords)
 
 # The built-in ERROR_MESSAGES_TO_IGNORE from 4.81 to 6.31; 4.81 started with the first five. Up to 6.19,
 # --store_config_file wrote it into config files. Unanchored, it also hid remote programs' errors.
@@ -7634,6 +7659,30 @@ def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSepe
 		return f'{programName} {argsStr} {hostStr} {commandStr}'
 
 #%% ------------ Record History Block ----------------
+# a password of -p in the history's options, as mssh 5.62 to 6.32 wrote it: --password="SECRET" in the lines up to 5.69, which have no tab behind the
+# program, then -p="SECRET" and -p=SECRET. From 6.33 on it is -p=-
+_OLD_HISTORY_PASSWORD = re.compile(r'''\d+\t(?:[^\t]* --password=|[^\t]*\t(?:[^\t]* )?-p=(?!-[ \t]|''[ \t]))''')
+
+def _close_old_history(f, path):
+	'''
+	Take the other users' access from the history at path (open as f) where it is ours: mssh up to 6.25 made it with the shell's mode. Said once, as the
+	mode is right from then on, with how many passwords are in it.
+	'''
+	st = os.fstat(f.fileno())
+	if os.name != 'posix' or not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or not st.st_mode & 0o077:
+		return
+	try:
+		os.fchmod(f.fileno(), stat.S_IMODE(st.st_mode) & 0o700)
+		if os.fstat(f.fileno()).st_mode & 0o077:
+			# a filesystem that keeps no modes
+			return
+		with open(path, errors='replace') as old:
+			passwords = sum(1 for line in old if _OLD_HISTORY_PASSWORD.match(line))
+	except OSError:
+		return
+	eprint(f'Note: {path} was open to other users by its permissions, and is yours alone from now on.' + (f' {passwords} of its lines, written by mssh 6.32 or '
+		'older, hold a password given with -p: change it. README says under -hf how to take these lines out.' if passwords else ''))
+
 def record_command_history(kwargs):
 	'''
 	Record the command history to a file
@@ -7655,12 +7704,17 @@ def record_command_history(kwargs):
 		historyKwargs['typed_hosts'] = True
 		history_file = os.path.expanduser(historyKwargs.get('history_file', DEFAULT_HISTORY_FILE))
 		strCommand = getStrCommand(**historyKwargs)
-		# the commands run can be private too: readable by the owner only
-		with os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as f:
+		# the commands run can be private too: readable by the owner only. Under sudo keeping HOME the user's own file is written with their rights,
+		# as their config is: one that root made there their own runs could not write. (Not beside other threads, a program's: they would run so too)
+		user = _sudo_user_of(history_file) if threading.active_count() == 1 else None
+		with _as_user(user), os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as f:
 			# it follows <timestamp>\t<strCommand>\n
 			f.write(f'{int(time.time())}\t{strCommand}\n')
 			f.flush()
 			os.fsync(f.fileno())
+			if history_file == os.path.expanduser(_BUILTIN_SETTINGS['DEFAULT_HISTORY_FILE']) and not os.path.islink(history_file):
+				# (one of another name, -hf, or behind a link may be shared on purpose)
+				_close_old_history(f, history_file)
 		if __DEBUG_MODE:
 			eprint(f'Command history recorded to {history_file}')
 	except Exception as e:

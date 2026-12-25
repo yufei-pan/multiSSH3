@@ -156,7 +156,7 @@ Defaults are read from the following chain map stored as json files, top ones ov
 
 > The current directory is not searched: a cloned repo or an unpacked archive could otherwise change any setting, including which `ssh` runs. Use `--config_file` to load a config file from there; mssh prints a note when `./multiSSH3.config.json` exists (read automatically up to 6.26).
 >
-> Config and env files found on these default paths are only loaded when they are owned by you or root and nobody else can write to them (group write is fine when the group is your own private group). Others are skipped with a warning that shows the `chmod` fix. Files you name with `--config_file`, `--env_file` or `--env_files` are always loaded.
+> Config and env files found on these default paths are only loaded when they are owned by you or root and nobody else can write to them (group write is fine when the group is your own private group). Others are skipped with a warning that shows the `chmod` fix. A config file in your home that holds a password and that other users can read is loaded, with such a warning. Files you name with `--config_file`, `--env_file` or `--env_files` are always loaded.
 >
 > `--store_config_file` writes the file readable by you only (`0600`), as it can hold passwords. The `/etc` locations above are written `0644` so every user can read them. An existing file's permissions are only ever tightened, and a file whose permissions cannot be restricted is left untouched (the config is printed instead).
 >
@@ -922,6 +922,7 @@ mssh -f ./data/ allServers /tmp/data/
 ### `-hf, --history_file HISTORY_FILE` | _`DEFAULT_HISTORY_FILE`_
 - The file to store command history.
 - By default, mssh store command history in `~/.mssh_history`, readable by its owner only. Passwords given with mssh's own password options are not stored (see `-p`); a `--config_file` value is stored only when that file is there (see `--config_file`).
+- mssh 5.62 to 6.32 stored a password given with `-p` in its options ( `--password="SECRET"`, then `-p=SECRET` ), and up to 6.25 made the file with your shell's permissions, often readable by every user. The next run that mssh records takes the other users' access away from `~/.mssh_history` and says once how many passwords are in it. Change them, and take the lines out ( those whose command holds such an option go too ): `sed -i -E '/[[:blank:]](-p|--password)=/{/[[:blank:]]-p=-[[:blank:]]/!d;}' ~/.mssh_history`. The `> mssh ...` line showed them as well: look into the logs that your scripts kept.
 - The history file is a TSV ( tab separated values ) file with each line containing: timestamp, mssh_path, options, hosts, commands.
 - A line records the command so that replaying it (the Ctrl-R picker, `mssh-complete`) runs it the same way: the hosts as typed and every option that changes what runs, where, or what is shown; a flag when it is on, an option with a value when the value is not the default (the config files' `DEFAULT_*`). `-T`, `-uk` (or `-k` with a folder), `--script` and `-s PATH` are recorded as the timeout, key file and options they chose, `--config_file` (a file that is there) and `--host_file` with their absolute paths. Not recorded: `-ip` (and with it the other IPMI options, see `-ip`), and `--generate_config_file`, `--store_config_file` and `--add_control_master_config`, which do something besides the run. The `> mssh ...` line mssh prints at start lists the same options.
 
@@ -1433,8 +1434,11 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.89 from 6.88
 
-Upgrade if you fetch files with `-G` from hosts that you do not fully trust: a fetch no longer follows a link that a host left in the place of its destination.
+Upgrade if you fetch files with `-G` from hosts that you do not fully trust, or run mssh on a machine where others have accounts: a fetch no longer follows a link that a host left in the place of its destination, and mssh's own files are read and written by their owner alone.
 
+- On files that are there already, if you ever gave mssh a password or store one: `chmod 600 ~/.mssh_history ~/.multiSSH3.config.json*`. Where others could read them until then, change the passwords in them: configs stored by 6.26 and older, and their `.bak`, often had your shell's permissions, and the history of 5.62 to 6.32 holds what was given with `-p` ( [`-hf`](#-hf---history_file-history_file--default_history_file) says how to take it out ).
+- New: the first run that mssh records closes a `~/.mssh_history` that other users could read, and says so once on stderr, with the number of passwords in it. One of another name ( `-hf` ), or behind a link, keeps its permissions.
+- New: a warning on stderr, at each run, while a config file in your home holds a password and other users can read it. It shows the `chmod` that ends it, and comes with `--script` too. Nothing is refused.
 - On files that are there already: where you fetch to a name of its own for each host ( `'./logs/#HOST#'` ), look for links there that you did not make, and remove them: `find ./logs -maxdepth 1 -type l -ls`.
 - Changed: a link that a host has in the place of the fetched file is not kept as the destination itself ( `mssh -G -f /var/log/app web1 './logs/#HOST#'`, where `/var/log/app` is a link to a directory or to nothing ). A warning says so; the exit code is as before. A link to a file is fetched as that file, and inside a directory ( `./logs/` ) links stay links, as before.
 - Changed: where scp stands in for rsync in a fetch, a link here that leads out of the destination makes way for the file or directory that comes in its place, as with rsync, and a warning names it. If you keep `./logs/app` on another disk by such a link, name the place itself as the destination, or fetch with `-W`. After a failed connection rsync runs once more in such a place, not scp.
