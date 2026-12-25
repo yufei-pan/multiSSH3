@@ -2,6 +2,7 @@ import string
 
 import pytest
 
+import mssh_complete
 import multiSSH3
 from waits import WAIT
 
@@ -616,6 +617,7 @@ def test_a_line_of_an_env_file_adds_to_the_name_it_sets(env_aliases, capsys, tex
 	(["base=web\nab=\"${base}1,${base}2\"\nbase=db\ncd=\"${base}7\"\n"], "ab", ["web1", "web2"]),
 	(["base=web\nab=\"${base}1,${base}2\"\nbase=db\ncd=\"${base}7\"\n"], "cd", ["db7"]),
 	(["rack=web1\nall=$rack\nf() {\n\tlocal rack=$1\n}\n"], "all", ["web1"]),
+	(["rack=web1\nall=$rack\nf() {\n\tlocal rack=$1\n}\n", "rack=web3\n"], "all", ["web1"]),
 	(["rack=web1\nall=$rack\nrack=web2 ./run.sh\n"], "all", ["web1"]),
 	(["web=web1\nold=$web\nweb=\"$web,web2\"\n"], "old", ["web1"]),
 	(["web=\nall=\"$web,db7\"\nweb=web1\n"], "all", ["db7"]),
@@ -689,6 +691,131 @@ def test_a_quoted_value_of_an_env_file_may_go_on_over_several_lines(env_aliases,
 	env_aliases(text)
 	variables = multiSSH3.readEnvFromFile()
 	assert (variables.get("web"), variables.get("db")) == (web, db)
+
+
+@pytest.mark.parametrize("text, web, db", [
+	# what stands behind the word local is read as any other setting: a function may build a host group from it. A build of 6.88 left it out, and sent the
+	# command, and a password, to node1 and node2 here, to web9 and web2, and to the user of the environment, without a word
+	("web=node\nf() {\n\tlocal web=gpu\n\texport db=\"${web}1,${web}2\"\n}\n", "gpu", "gpu1,gpu2"),
+	("web=web9\nf() {\n\tlocal web=web1\n\tweb=\"$web,web2\"\n\texport db=\"$web\"\n}\n", "web1,web2", "web1,web2"),
+	("f() { local USER=admin; export web=\"$USER@web1\"; }\n", "admin@web1", None),
+	("f() { local web=.lab db=web1; export db=\"$db$web\"; }\n", ".lab", "web1.lab"),
+	("f() {\n\tlocal web=\"web2,\n\t\tweb3\" && db=db7\n}\n", "web2,web3", "db7"),
+	# also where the function's own value takes the place of a group's, which is said when the group is used
+	("web=web1\nweb() { local web=$1; ssh \"$web\"; }\n", "$1", None),
+	("web=web1\nf() {\tlocal -r x=1 web=web2 db=\"$web\"; }\n", "web2", "web2"),
+	# and the word may be another one: a group, a place, an argument
+	("local=web1; web=\"$local,web2\"\nlocal\t=\tdb7\ndb=$local\n", "web1,web2", "db7"),
+	("case $x in local) web=web1 ;; home | local ) db=db7 ;; esac\n", "web1", "db7"),
+	("x=$( uname local ) web=web1; export local db=db7\n", "web1", "db7"),
+])
+def test_what_stands_behind_the_word_local_is_read_as_any_other_setting_of_an_env_file(env_aliases, text, web, db):
+	env_aliases(text)
+	variables = multiSSH3.readEnvFromFile()
+	assert (variables.get("web"), variables.get("db")) == (web, db)
+
+
+@pytest.mark.parametrize("text, web, db", [
+	# read so by every version. Builds of 6.88 that read an env file word by word sent the command, and a password, to other hosts here, most without a word
+	("web=web1\necho \"  web=web2\"\ngrep \" web=\" f\n", "web1", None),
+	("web=web1\ncase $x in\n\tlab*)\tweb=web2 ;;\nesac\n", "web1", None),
+	("web=web1,\tweb2\ndb=db7\tdb8\n", "web1,\tweb2", "db7\tdb8"),
+	("db=db7\nweb=web1,\\\n# was db=db8\n", "web1,\\", "db7"),
+	("web=\"'web1,web2'\"\ndb='\"db7\"'\n", "web1,web2", "db7"),
+	("x=\"a=b\n c\"; web=\"web1\"\n", "web1", None),
+	("cat <<EOF\nit's here\nEOF\necho ' x'; web='web1'\n", "web1", None),
+	("web=web1,web2\"\necho \"x db=db8\"\ndb=db7\n", "web1,web2", "db7"),
+])
+def test_an_env_file_is_read_line_by_line(env_aliases, text, web, db):
+	env_aliases(text)
+	variables = multiSSH3.readEnvFromFile()
+	assert (variables.get("web"), variables.get("db")) == (web, db)
+
+
+ADDS = 'Warning: {0!r} is read without a line of {1!r} that adds to it: mssh reads no "+=". Where that line shall always count, write {0}="${0},..." in its place'
+QUOTES = 'Warning: {0!r} may be read wrong from {1!r}: write it there as {0}="...", on lines of its own and with no other quote, "=" or "#" in it'
+OWN = ('Warning: {0!r} is read as {1!r} sets it behind the word "local", for a function alone. Use another name in that function or, in a file that is '
+	'read later, write out the hosts of the group that you gave mssh')
+
+
+@pytest.mark.parametrize("texts, hosts, skip, runs, failed, said", [
+	(["web=web1\nweb+=,web2\n"], "web", "", ["web1"], 0, [("web", 0, ADDS)]),
+	(["web=web1\nif true; then\n\texport web+=,web2; fi\n"], "web", "", ["web1"], 0, [("web", 0, ADDS)]),
+	# once for each name and file
+	(["web=web1; db=web3\nweb+=,web2\nweb+=(web2)\ndb+=,web2\n"], "web,db,web", "", ["web1", "web3"], 0, [("db", 0, ADDS), ("web", 0, ADDS)]),
+	(["web=web1\n", "\nweb+=,web2\n", "web+=,web3\n"], "web", "", ["web1"], 0, [("web", 1, ADDS), ("web", 2, ADDS)]),
+	# inside another alias, and behind -X
+	(["web=web1\nweb+=,web2\nall=\"$web,web3\"\n"], "all", "", ["web1", "web3"], 0, [("web", 0, ADDS)]),
+	(["web=web1\nweb+=,web2\nall=web,web3\n"], "all", "", ["web1", "web3"], 0, [("web", 0, ADDS)]),
+	(["web=web1\nweb+=,web2\nweb=\"$web,web3\"\n"], "web", "", ["web1", "web3"], 0, [("web", 0, ADDS)]),
+	(["web=web1\nweb+=,web2\n"], "web1,web2", "web", ["web2"], 0, [("web", 0, ADDS)]),
+	(["web=web1\nweb+=,web2\nall=$web\nweb=web3\n"], "all", "", ["web1"], 0, [("web", 0, ADDS)]),
+	# a name with no other setting is no alias
+	(["web+=web1\n"], "web,web3", "", ["web3"], 1, [("web", 0, ADDS)]),
+	(["web+=web1\nall=$web,web3\n"], "all", "", ["web3"], 1, [("web", 0, ADDS)]),
+	# not where a later setting took the line's place, nor for a name that is not used
+	(["web=web1\nweb+=,web2\nall=$web\nweb=web3\n"], "web", "", ["web3"], 0, []),
+	(["web=web1\nweb+=,web2\n", "web=web1,web2\n"], "web", "", ["web1", "web2"], 0, []),
+	(["web+=web1\nweb=web2\n"], "web", "", ["web2"], 0, []),
+	(["PATH=/bin\nPATH+=:/x\nweb=web1\ndb=web3\ndb+=,web2\n# web+=,web2\nf() { local web+=,web2; }\n"], "web", "", ["web1"], 0, []),
+	# a value that is cut at a blank or a line end inside its quotes: up to 6.87 without a word, and with exit code 0
+	(["web=\"web1 web2\"; note=\"it's old\"\n"], "web", "", ["web1"], 0, [("web", 0, QUOTES)]),
+	(["web=\"web1,\n# web3\nweb2\"\n"], "web", "", ["web1"], 0, [("web", 0, QUOTES)]),
+	(["web=\"\nweb1 # old\n\"\nall=\"$web,web3\"\n"], "all", "", ["web3"], 0, [("web", 0, QUOTES)]),
+	(["web='web1 web2'; note=\"it's old\"\n"], "web1,web2", "web", ["web2"], 0, [("web", 0, QUOTES)]),
+	# one that is read with a quote or a \ in it, which mssh reports as hosts too
+	(["web=web1\nall=\"$web\",web2\n"], "all", "", ["web2"], 1, [("all", 0, QUOTES)]),
+	(["web=web1,\\\nweb2\n"], "web", "", ["web1"], 1, [("web", 0, QUOTES)]),
+	# without quotes a value ends at a blank: one with a comma in front of it was to go on. (Not at the line's end: tr '\n' , leaves one there)
+	(["export web=web1, web2\n"], "web", "", ["web1"], 0, [("web", 0, QUOTES)]),
+	(["web=web1,  web2\n"], "web1,web2", "web", ["web2"], 0, [("web", 0, QUOTES)]),
+	(["web=web1, ; db=web3,  # two\nweb=${web}web2,\nall=\"$web,$db,\" x=1\n"], "all", "", ["web1", "web2", "web3"], 0, []),
+	# a text that mssh takes for a setting, but not one that shows what the name has
+	(["web=web1\necho \"web=web2\"\n"], "web", "", ["web2"], 0, [("web", 0, QUOTES)]),
+	(["web=web1\nf() { echo \"web=$web\" 'web = '${web}; }\n"], "web", "", ["web1"], 0, []),
+	(["web=web1\nweb=\"$web web2\"; note=\"it's old\"\n"], "web", "", ["web1"], 0, [("web", 0, QUOTES)]),
+	# not where the quotes stand around all of it, nor for another name on the line, nor where a later file sets the name
+	(["web=\"web1,\nweb2\" # it's old\ndb='' x=\"'web3'\"\nall=\"$web,$db,$x\"\n"], "all", "", ["web1", "web2", "web3"], 0, []),
+	(["note=\"it's old\"; web=\"web1\"\n"], "web", "", ["web1"], 0, []),
+	(["web=\"web1 web2\"; note=\"it's old\"\n", "web=web1,web2\n"], "web", "", ["web1", "web2"], 0, []),
+	# a function's own value in the place of a group's, also of one in an earlier file, whose lists have it then
+	(["web=web1\nf() { local web=web2; }\ng() { local web=web3; }\n"], "web", "", ["web3"], 0, [("web", 0, OWN)]),
+	(["web=web1\nall=\"$web,web3\"\n", "f() {\n\tlocal -r x=1 web=web2\n}\n"], "all", "", ["web2", "web3"], 0, [("web", 1, OWN)]),
+	(["web=web1\nf() { local x=1 web=web2, y=2; }\n"], "web2,web3", "web", ["web3"], 0, [("web", 0, OWN)]),
+	# not one that a function builds a group from, nor where it is the group's, nor where the group is set again
+	(["f() { local x=web1; export web=\"$x,web2\"; }\ng() { local x=web3; export db=$x; }\n"], "web,db", "", ["web1", "web2", "web3"], 0, []),
+	(["web=web1\nf() { local web=$web x=1; }\n"], "web", "", ["web1"], 0, []),
+	(["web=web1\nf() { local web=web2; }\n", "web=web1\n"], "web", "", ["web1"], 0, []),
+	# nor in the next command, nor for a group of that name, nor behind a text with the word in it
+	(["web=web1\nlocal x=1; web=web2\nlocal=web3 web=$web,web1\n"], "web,local", "", ["web1", "web2", "web3"], 0, []),
+	(["web=web1\nx=\"a local one\" web=web2\n"], "web", "", ["web2"], 0, []),
+])
+def test_what_mssh_may_read_wrong_in_an_env_file_is_said_where_its_name_is_used(env_aliases, capsys, texts, hosts, skip, runs, failed, said):
+	env_aliases(texts[0], ["web1", "web2", "web3"], *texts[1:])
+	paths, before = multiSSH3._env_files, multiSSH3.__mainReturnCode
+	warnings = [text.format(name, paths[number]) for name, number, text in said]
+
+	for warned in (warnings, []):
+		ran = multiSSH3.run_command_on_hosts(hosts, ["true"], skip_hosts=skip, no_env=True, no_start=True)
+		assert sorted(host.name for host in ran) == runs
+		assert [line for line in capsys.readouterr().err.splitlines() if line.startswith("Warning: ")] == warned
+	# a warning leaves the exit code alone
+	assert multiSSH3.__mainReturnCode - before == failed
+
+	# never at TAB, which reads the files and looks every alias up
+	multiSSH3._warn_of_misread.cache_clear()
+	multiSSH3.readEnvFromFile.cache_clear()
+	mssh_complete.collect_aliases(multiSSH3, {"web", "all"}, {"web1", "web2", "web3"})
+	assert capsys.readouterr().err == ""
+
+
+def test_nothing_is_said_of_an_env_file_where_the_environment_has_the_name(env_aliases, monkeypatch, capsys):
+	env_aliases("MSSH_TEST_WEB=web1\nMSSH_TEST_WEB+=,web2\n", ["web1", "web2"])
+	monkeypatch.setenv("MSSH_TEST_WEB", "web1,web2")
+	for no_env, runs in ((False, ["web1", "web2"]), (True, ["web1"])):
+		ran = multiSSH3.run_command_on_hosts("MSSH_TEST_WEB", ["true"], no_env=no_env, no_start=True)
+		assert sorted(host.name for host in ran) == runs
+		assert ("Warning: 'MSSH_TEST_WEB' is read without" in capsys.readouterr().err) is no_env
 
 
 @pytest.mark.parametrize("line, value", [

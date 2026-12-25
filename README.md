@@ -132,8 +132,8 @@ Need Python 3.6+
 - On EL7 and EL8, run `python3 -m pip install --user -U pip` once before a `--user` install or upgrade: the stock pip (pip 9, `pip3 --version`) leaves the old version's record behind, and a later `pip3 uninstall multiSSH3` leaves the old version listed. Without `--user`, upgrade pip the same way without `--user` (`python3 -m pip install -U pip`).
 - With pip 9, upgrading from 6.43 or earlier and `pip3 uninstall multiSSH3` of those releases stop with `configparser.DuplicateOptionError: ... option 'multissh3' in section 'console_scripts' already exists`, and nothing changes: the installed release keeps working. Upgrade pip as above, then upgrade or uninstall ([limitations](docs/limitations.md#pip-9-cannot-upgrade-from-or-uninstall-643-and-earlier)).
 - With `--user` the same happens, except that `pip3 install --user -U multiSSH3` with no version does not stop: it installs the new release, which works, and leaves the old release's metadata behind. `pip3 list` then shows the old release after `pip3 uninstall multiSSH3`, and the next uninstall stops with that error. Upgrading pip first, as above, avoids it. If it has already happened, upgrade pip, run `pip3 uninstall multiSSH3` until it says multiSSH3 is not installed, and install again.
-- On a Mac, `pip install -U multiSSH3` and `pip uninstall multiSSH3` stop with `No such file or directory: .../bin/multissh3`: `multissh3` and `multiSSH3` are one file there, and pip looks for it twice. Use `uv pip install -U multiSSH3`, or remove the file that the message names and run the same command again. (Up to pip 26.2 the failed run has removed it, and a second run goes through.)
-- With pip 10 or later, in a venv whose path has a space or is too long for the kernel's `#!` line, the `multiSSH3` spelling does not start (the error varies: "bad interpreter", `import: command not found`), because pip gives a script file a plain `#!` line: use `multissh3`. With pip 9 no spelling starts in such a venv, as in 6.43. uv and system or `--user` installs are not affected ([limitations](docs/limitations.md#the-multissh3-spelling-in-a-venv-with-a-space-in-its-path)).
+- On a Mac, `pip` stops at an upgrade from, or an uninstall of, 6.87 and earlier with `No such file or directory: .../bin/multissh3`. Remove that file if it is still there and run the same command again, once: later releases have a wheel for macOS, with which both go through ( pip 21 or later ). With `pipx`, uninstall and install again; `uv` needs none of this. On a case-sensitive volume that wheel has no `multiSSH3`: use `multissh3` ([limitations](docs/limitations.md#on-a-mac-pip-stops-at-an-upgrade-from-or-an-uninstall-of-687-and-earlier)).
+- With pip 10 or later, in a venv whose path has a space or is too long for the kernel's `#!` line, the `multiSSH3` spelling does not start (the error varies: "bad interpreter", `import: command not found`), because pip gives a script file a plain `#!` line: use `multissh3`. With pip 9 no spelling starts in such a venv, as in 6.43. uv, a Mac ( from 6.88 on ) and system or `--user` installs are not affected ([limitations](docs/limitations.md#the-multissh3-spelling-in-a-venv-with-a-space-in-its-path)).
 
 ## Configuration
 ### Config File Chain
@@ -344,15 +344,17 @@ Inside its own expansion, directly or through other aliases, an alias's name is 
 
 Later files take precedence over earlier files.
 
-mssh runs nothing in these files. It reads the settings in them ( `name=value`, behind `export` too ) and fills in `$name` and `${name}`:
+mssh runs nothing in these files. It reads the settings in them ( `name=value`, behind `export` too ) and fills in `$name` and `${name}`, in single quotes too:
 
 - `$name` is the last setting of that name in all the files, or your environment's where no file sets it. But where its own file sets the name above it and again below it, it is the setting above, as in your shell: with `rack=web1`, `all=$rack` and then `rack=web2`, `all` is web1.
 - `web="$web,web2"` adds web2 to what `web` is so far; a `$web` above that line in the same file, but below `web=`, does not get it. Start such a list with `web=`: a `$web` that nothing has set is reported.
-- `web+=,web2` is not read. Where web2 shall always count, write `web="$web,web2"`.
-- A list in quotes may go on over several lines. Where it holds a `#`, a `=` or another quote, mssh reads its first line alone.
-- Every other setting counts, whether your shell runs its line or not: in an `if`, a `case`, a loop or a function, and behind `&&` or `||`. `$( )`, `${name:-other}` and arrays are not read: mssh takes what it sees of their text for host names. `unset` and `source` do nothing here.
+- `web+=,web2` is not read: it may hang on a condition. Where web2 shall always count, write `web="$web,web2"` in that line's place.
+- A list in quotes may go on over several lines. Where it holds a `#`, a `=` or another quote, or more of the value stands behind its last quote, mssh reads it up to its first blank or line end alone.
+- Every other setting counts, whether your shell runs its line or not: in an `if`, a `case`, a loop or a function, there behind the word `local` too, and behind `&&` or `||`; but not where a tab alone parts it from the word before ( `a)<tab>web=web2 ;;` ). `$( )`, `${name:-other}` and arrays are not read: mssh takes what it sees of their text for host names. `unset` and `source` do nothing here.
 
-Where a name then has other hosts in mssh than in your shell, set it in a file that is read later ( `~/hosts.env` is the last of the default files ): `web=web1,web2`.
+Put a value in one pair of quotes, or write it with none and no blank in it. For some lines that mssh may read otherwise than your shell, a warning on stderr names the file where a run uses the name: a `+=` left out; a value cut short, or read with a quote in it or a `\` at its end; a function's own value ( `local web=$1` ) in the place of another one.
+
+Where a group then has other hosts in mssh than in your shell, write out the hosts of that group ( not a variable in it ) in a file that is read later ( `~/hosts.env` is the last of the default files ): `web=web1,web2`. That ends the warning too.
 
 > The current directory is not searched, as files there could redirect host aliases. Use `--env_files hosts.env` to add one. mssh points this out when a host name it cannot find is defined in `./.env`, `./host.env` or `./hosts.env` (read automatically up to 6.26).
 
@@ -814,12 +816,12 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-ef, --env_file ENV_FILE` | None
 - Replace the env file look up chain with this env_file. ( Still work with `--no_env` )
-- Only this file will be used for env file hostname resolution. Where its name is empty ( a script's `"$ENV_FILE"` with nothing in it ), mssh says so and reads the default env files.
+- Only this file will be used for env file hostname resolution. Where its name is empty ( a script's `"$ENV_FILE"` with nothing in it ), mssh says so and reads the default env files. Where no such file is there, mssh says so, reads no env file and goes on.
 - Useful when you want to use a specific env file for hostname resolution.
 
 ### `-efs, --env_files ENV_FILES` | _`DEFAULT_ENV_FILES`_
 - The files to load the environment variables for hostname resolution.
-- Can specify multiple. Load first to last. ( Still work with `--no_env` )
+- Can specify multiple. Load first to last. ( Still work with `--no_env` ) Where one is not there, mssh says so and reads the others.
 - Useful when you want to add additional env files for hostname resolution.
 
 ### `-m, --max_connections MAX_CONNECTIONS` | _`DEFAULT_MAX_CONNECTIONS`_
@@ -1425,6 +1427,21 @@ __DEBUG_MODE = False
 > mssh's ssh writes its own messages (its warnings, `-v`'s lines, why it could not connect) to a file of mssh's (`ssh -E`), and mssh adds them to the host's stderr after the remote command's lines; only `Warning: Identity file ... not accessible` comes first, as ssh prints it to stderr while it reads its options. Whether ssh could connect is read from those lines only: a remote command's own lines, its own ssh's included (`mssh nodes 'ssh far uptime'`), are shown as printed and never put the host on the unreachable list. With your own `-E`, `-q` or `-y` in `-ea`, mssh sees none of ssh's lines for a command (with `-y` mssh passes no `-E`: ssh refuses the two together); for a copy by rsync, `-E` hides them too, and a lone `-q` or `-y` goes to rsync, but behind ssh's flags with an option and its value (`-qi KEY`, `-yi KEY`) it is ssh's and hides them too. Without mssh's runtime directory, where the unreachable list cannot be kept between runs either, ssh runs without `-E` and its lines are shown where it printed them; so does a host whose file cannot be made (too many open files, a full filesystem), and the next host tries again. When ssh's own lines say it cannot connect to a host (it exits with 255 after `ssh: connect to host HOST port PORT: REASON`; scp and rsync, which run no remote command, add a line of their own after it), the default output shows that line as `SSH not reachable!`, `SSH connection timed out!` or `Cannot find host!` followed by the port and ssh's reason, e.g. `SSH connection timed out! (port 22: Connection timed out)`. Without the host name, unreachable hosts whose lines are the same merge into one block. A command's line ssh printed without its file, and a ProxyJump child's line about the jump host, are shown as printed. `--json` and `--greppable` output keep ssh's line. `Network is unreachable` (no route from this machine) is shown as `Cannot find host!` but does not put the host on the unreachable list, so mssh tries it on every run; a name whose IPv4 address does not answer and whose IPv6 address has no route waits out the connect timeout each time ([limitations](docs/limitations.md#a-dual-stack-host-that-is-down-is-waited-out-on-every-run)).
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
+
+## Upgrading to 6.88 from 6.87
+
+Every line of your env files is read as in 6.87: the command, and the password of `-p`, go to the same hosts.
+
+- New: a warning on stderr where a run uses a name in one of the cases below, also inside another name or behind `-X`. It names the env file, and comes with `--script` and `-Q` too. The exit code does not change. It comes for
+  - `web+=,web2`, which is left out as before. If web2 shall always count, write `web="$web,web2"` in that line's place.
+  - a value that mssh may have read wrong: quotes around a part of it ( `web="$web",web2` ) or around its name too ( `echo "web=web2"` ); a list without quotes that goes on behind a `,` and a blank, or behind a `\` ( `web=web1, web2` ); a list in quotes over several lines with a `#`, a `=` or another quote in it; a single apostrophe further on in the line ( `web="web1 web2"; note="it's old"` is web1 alone ). Give such a value lines of its own, in one pair of quotes. A line that only prints it is no setting for your shell: take the `web=` out of its text.
+  - a function's own value in the place of another one: with `rack=web1` and `rack() { local rack=$1; ...; }` in `~/.bashrc`, `mssh rack` goes to a host named `1`, as before. Use another name in the function.
+
+  Writing out the hosts of the group you run on, with no `$`, in a file that is read later ( `~/hosts.env` is the last of the default files ) ends each of these warnings too. Look at the hosts first: a line written anew can change who gets the command.
+- New: where `-ef` or `-efs` names a file that is not there, a warning on stderr says so, and the run goes on as before. 6.87 said only that a name from that file is no valid host, or ran on what the name stands for elsewhere.
+- New: a second wheel, for macOS, without the command file `multiSSH3`, so that `pip` can upgrade and uninstall mssh there. The name `multiSSH3` goes on working on a Mac's usual disk; on a case-sensitive volume it is gone: use `multissh3`. On the usual disk `pip` stops once at the upgrade to 6.88 itself: see [Install](#install). `pip download multiSSH3` on a Mac fetches that wheel, which Linux refuses: for a Linux host, add `--only-binary=:all: --platform manylinux2014_x86_64`.
+
+The completion's glue files did not change: nothing to install again.
 
 ## Upgrading to 6.87 from 6.86
 

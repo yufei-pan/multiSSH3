@@ -1045,42 +1045,45 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### In an env file, a function's own variable counts as a setting
 - Kind: deferred
-- What the operator sees: with `rack() { local rack=$1; ...; }`, or a function that uses a name for something of its own, in `~/.bashrc` or another env file, that
-  setting counts too: where it is the last one of `rack`, `mssh rack` goes to a host named `1`. In 6.86 and before too.
-- The way out: use names in functions that no host group has, or keep the groups in a file of their own (`-ef`, `DEFAULT_ENV_FILES`).
-- Why: mssh reads an env file line by line and does not know what stands in a function. What stands behind the word `local` could be left out; but zsh takes `local`
-  outside a function too, so that needs a look first.
-- Revisit when: 6.88.
-- Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
+- What the operator sees: with `rack=web1` and `rack() { local rack=$1; ...; }` in `~/.bashrc` or another env file, `mssh rack` goes to a host named `1`, or with
+  `local rack=web2` to web2, with the password of `-p`: the last setting of `rack` counts, a function's own too. `-X rack` skips that host, and web1 gets the command. In
+  6.86 and before too. Where such a value stands behind the word `local` and took the place of another one, a warning on stderr names the file (without a word up to
+  6.87). `rack=$1` on a line below `local rack`, and `declare rack=$1`, get none.
+- The way out: use names in functions that no host group has, write out the hosts of the group in a file that is read later (`~/hosts.env`), or keep the groups in a
+  file of their own (`-ef`, `DEFAULT_ENV_FILES`).
+- Why: mssh reads an env file line by line and does not know where a function ends. A build of 6.88 left out what stands behind `local`. With `prefix=node` in the file, a
+  function that builds a group from its own variable (`local prefix=gpu; export gpus="${prefix}1"`) then gave node1: the command and a password went there without a
+  word, where 6.87 has gpu1, as the shell.
+- Revisit when: somebody meets it and the warning is not enough.
+- Noted: 2026-12-24, found by the reviews of 6.87 and 6.88; a deferral, not asked.
 
-### In an env file, a list without quotes that goes on behind a `\` is read by its first line
+### In an env file, a value with quotes around a part of it, or a list that goes on behind a `\`, is not read whole
 - Kind: deferred
-- What the operator sees: with `web=web1,\` and `web2` on the next line, mssh runs on web1, reports `\` as a host that no one knows, and ends with exit code 1. In
-  6.86 and before too.
-- The way out: put the list in quotes.
-- Why: mssh reads an env file line by line, and joins only a value in quotes.
-- Revisit when: 6.88.
-- Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
+- What the operator sees: with `web=web1` and then `web="$web",web2`, `mssh web` runs on web2 alone, reports `web1'` as a host that no one knows, and ends with exit
+  code 1; with `web=web1,\` and `web2` on the next line it runs on web1 and reports `\`. A list in quotes over several lines that holds a `#`, a `=` or another quote,
+  or has more of the value behind its last quote, and `web="web1 web2"; note="it's old"`, are read up to the first blank or line end, with exit code 0 (1 where that
+  leaves no host). Behind `-X` it turns round: a host cut off a skip list is not skipped, and gets the command and the password of `-p`. Where the setting starts its
+  line or stands behind `export`, a warning on stderr names the file and the name (without a word up to 6.87). Behind another command and
+  a `;` or `&&` ( `cd /x; web="web1 web2"; note="it's old"` ), one with such an apostrophe or list is not read at all: the name keeps its earlier value, without a
+  warning.
+- The way out: write `web="$web,web2"`: the whole value in one pair of quotes, on lines of its own.
+- Why: mssh reads these files line by line, and counts the quotes of a line from its end. Two builds of 6.88 took a value word by word, as a shell does. They read these
+  lines right, and sent the command and a password to other hosts where 6.87 was right: at a tab in a `case`, a comment below a `\`, an `echo "  web=web2"`. A
+  host that is missing, and is said to be, is the smaller harm (behind `-X` only stderr tells).
+- Revisit when: somebody meets it and the warning is not enough.
+- Noted: 2026-12-24, found by the reviews of 6.87 and 6.88; a deferral, not asked.
 
 ### In an env file no `+=` is read, and every other setting counts, whether your shell runs its line or not
 - Kind: known limitation
-- What the operator sees: with `web=web1` and then `web+=,web2` (or an array, `web+=(web2)`), `mssh web` runs on web1 alone, without a word and with exit code 0, as
-  before 6.87. A line `web="$web,web2"` adds web2, also in an `if` or a function, or behind `&&`, where your shell does not run it: web2 then gets the command, and
-  the password of `-p`. Before 6.87 mssh ran on web2 alone there, with an error; a plain `web=web2` there has always counted.
+- What the operator sees: with `web=web1` and then `web+=,web2` (or an array, `web+=(web2)`), `mssh web` runs on web1 alone, with exit code 0 and a warning on
+  stderr that names the file (without a word up to 6.87); `-X web` does not skip web2. A line `web="$web,web2"` adds web2, also in an `if` or a function, or behind `&&`,
+  where your shell does not run it: web2 then gets the command, and the password of `-p`. Before 6.87 mssh ran on web2 alone there, with an error; a plain `web=web2`
+  there has always counted.
 - The way out: if web2 shall always count, write `web="$web,web2"`. To keep a host out, set the name in a file that is read later (`~/hosts.env`).
 - Why: mssh runs nothing in these files, and cannot tell whether a condition holds. A build that read `web+=,web2` sent the command and a password to web2 where the
   shell does not have it and 6.86 left it out; a host left out is the smaller harm.
-- Revisit when: somebody misses a host this way. 6.88 looks at a word on stderr where a name with such a line is used, and at a rule for a `+=` that a shell surely runs.
+- Revisit when: somebody misses a host this way.
 - Approved: chief's decision C1247, 2026-12-24 (not the user's words; to undo: "count a += at the start of a line").
-
-### In an env file, quotes around a part of a value are taken for a part of a host's name
-- Kind: deferred
-- What the operator sees: with `web=web1` and then `web="$web",web2`, `mssh web` runs on web2 alone, reports `web1'` as a host that no one knows, and ends with exit
-  code 1. In 6.86 and before too, there with `web'`.
-- The way out: put the quotes around the whole value, `web="$web,web2"`.
-- Why: mssh takes quotes off the two ends of a value only.
-- Revisit when: 6.88.
-- Noted: 2026-12-24, found by the review of 6.87; a deferral, not asked.
 
 ### Some ways to write a skip list skip fewer hosts than you meant
 - Kind: known limitation
@@ -1709,6 +1712,13 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone hits it.
 - Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
 
+### On a Mac, `pip` stops at an upgrade from, or an uninstall of, 6.87 and earlier
+- Kind: known limitation
+- What the operator sees: on a Mac's usual disk both end with `No such file or directory: .../bin/multissh3`, with pip 26.3 and later on every run; an older pip has removed the file by then, and a second run goes through. Remove the file if it is still there and run the same command again; with `pipx`, uninstall and install; `uv` upgrades as it is. From 6.88 on both go through, with pip 21 or later.
+- Why: those releases install `multissh3` and `multiSSH3`, one file on such a disk, and pip's list of the installed files names it twice. Nothing in a new release can change the list of the installed one.
+- Revisit when: pip takes such names for one, or never.
+- Approved: chief's decision C1250, 2026-12-24 (not the user's words); C1263 of the same day, a second wheel for macOS, left this part of it.
+
 ### pip 9 cannot upgrade from or uninstall 6.43 and earlier
 - Kind: known limitation
 - What the operator sees: With pip 9, the pip of EL7 and EL8 (`pip3 --version`), upgrading from 6.43 or earlier and `pip3 uninstall multiSSH3` of those releases stop with `configparser.DuplicateOptionError: ... option 'multissh3' in section 'console_scripts' already exists`, and nothing changes: the installed release keeps working. Run `pip3 install -U pip` once, then upgrade or uninstall. With `--user` the same happens, except that `pip3 install --user -U multiSSH3` with no version does not stop: it installs the new release, which works, and leaves the old release's metadata behind. `pip3 list` then shows the old release after `pip3 uninstall multiSSH3`, and the next uninstall stops with that error. To avoid this, run `pip3 install --user -U pip` once first. If it has already happened, run that, run `pip3 uninstall multiSSH3` until it says multiSSH3 is not installed, and install again.
@@ -1719,7 +1729,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### The `multiSSH3` spelling in a venv with a space in its path
 - Kind: known limitation
-- What the operator sees: With pip 10 or later, in a venv whose path has a space or is too long for the kernel's `#!` line, the `multiSSH3` spelling does not start (the error varies: "bad interpreter", `import: command not found`), because pip gives a script file a plain `#!` line: use `multissh3`. With pip 9 no spelling starts in such a venv, as in 6.43. uv and system or `--user` installs are not affected.
+- What the operator sees: With pip 10 or later, in a venv whose path has a space or is too long for the kernel's `#!` line, the `multiSSH3` spelling does not start (the error varies: "bad interpreter", `import: command not found`), because pip gives a script file a plain `#!` line: use `multissh3`. With pip 9 no spelling starts in such a venv, as in 6.43. uv, a Mac (from 6.88 on) and system or `--user` installs are not affected.
 - Why: pip writes a plain `#!<python>` line into a script file and a `/bin/sh` wrapper only for an entry point. A launcher that delegates to the lowercase twin overwrites it on a case-insensitive disk under uv. One that execs `mcmd` or `mssh` works, but prints that name for `-V`, breaks `python3 $(which multiCMD)`, and TSVZ has no such sibling.
 - Revisit when: someone hits it.
 - Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
