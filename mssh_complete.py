@@ -8381,6 +8381,10 @@ _mssh() {
 	local _mssh_complete_open=${compstate[quote]:#\`} _mssh_complete_lead= _mssh_complete_word=$words[CURRENT]
 	local -i _mssh_complete_dq=0 _mssh_complete_dq_ipre=0 _mssh_complete_ticked=0 _mssh_complete_texts_in=$compstate[nmatches] _mssh_complete_qkept=0
 	local -i _mssh_complete_texts_beside=0
+	# (what each of mssh's own words has behind the text typed, in a word holding no /, and not 0 where the command's first names have a
+	# directory here that every one of those words goes on below: _mssh_complete_compadd)
+	local -a _mssh_complete_rests
+	local -i _mssh_complete_below=0
 	local _mssh_complete_texts_typed= _mssh_complete_texts_read= _mssh_complete_tilde= _mssh_complete_split_typed= _mssh_complete_typed_last=
 	# (the word at the cursor of the text typed, as the remote shell splits it: _mssh_complete_add_texts)
 	local _mssh_complete_texts_last=
@@ -8569,6 +8573,11 @@ _mssh() {
 		_mssh_complete_texts_last=$_mssh_complete_fields[-1]
 		[[ $_mssh_complete_read == *[[:space:]] && $_mssh_complete_texts_last != *[[:space:]] ]] && _mssh_complete_texts_last=
 	fi
+	if [[ -z $_mssh_complete_lead && -z $SUFFIX && $_mssh_complete_texts_last != */* ]]; then
+		_mssh_complete_read=$_mssh_complete_asked
+		[[ -n $_mssh_complete_open ]] || _mssh_complete_read=${(Q)_mssh_complete_read}
+		_mssh_complete_rests=("${(@)_mssh_complete_texts#"$_mssh_complete_read"}")
+	fi
 	if (( _mssh_complete_dq )); then
 		_mssh_complete_dq_ran=1
 		for (( _mssh_complete_offset = 1; _mssh_complete_offset <= $#_mssh_complete_texts; _mssh_complete_offset++ )); do
@@ -8588,6 +8597,7 @@ _mssh() {
 					_mssh_complete_item=${_mssh_complete_item[$#_mssh_complete_read+1,-1]}
 				fi
 			fi
+			(( $#_mssh_complete_rests )) && _mssh_complete_rests[_mssh_complete_offset]=$_mssh_complete_item
 			_mssh_complete_quote_in "$_mssh_complete_item"
 			_mssh_complete_texts[_mssh_complete_offset]=$_mssh_complete_name$_mssh_complete_inq
 		done
@@ -8643,6 +8653,12 @@ _mssh() {
 			_mssh_complete_nodefault=1
 		fi
 		(( ${#_mssh_complete_texts} )) && _mssh_complete_add_texts after
+		# (zsh writes a directory's / for one match only, and mssh's words are others: where the command's one name is such a directory, that
+		# match goes in, by its number, as the directory alone does, and the next TAB offers the words below it)
+		if (( _mssh_complete_below && ! _mssh_complete_matches && compstate[nmatches] == _mssh_complete_texts_in + 1 )) && [[ $compstate[insert] == *unambiguous* ]]; then
+			compstate[insert]=$(( _mssh_complete_below == 1 ? 1 : compstate[nmatches] ))
+			compstate[list]=
+		fi
 		# nothing offered: what zsh offers for a command it has no completion for, file names (bash's
 		# -o default), unless the engine said there is nothing to offer here (nodefault: a password)
 		(( compstate[nmatches] > _mssh_complete_matches || _mssh_complete_nodefault )) || _mssh_complete_in_word default "$@"
@@ -9201,7 +9217,7 @@ _mssh_complete_compadd() {
 	local -i _mssh_complete_at=1 _mssh_complete_char _mssh_complete_quoted=0 _mssh_complete_arrays=0 _mssh_complete_filter=0
 	local -i _mssh_complete_plain=0 _mssh_complete_file=0 _mssh_complete_shown_at=0 _mssh_complete_shown_bare=0 _mssh_complete_hidden_at=0 _mssh_complete_index
 	local -i _mssh_complete_hidden_bare=0 _mssh_complete_rc=1 _mssh_complete_keys=0 _mssh_complete_suffixed=0 _mssh_complete_listing=0 _mssh_complete_atcommand=0
-	local -i _mssh_complete_at_equals=0 _mssh_complete_took=0 _mssh_complete_unmatched=0 _mssh_complete_ipre_given=0
+	local -i _mssh_complete_at_equals=0 _mssh_complete_took=0 _mssh_complete_unmatched=0 _mssh_complete_ipre_given=0 _mssh_complete_grouped=0
 	[[ $curcontext == *:-command-:* ]] && _mssh_complete_atcommand=1
 	# (how the words of this call reach the line: written for it already, with -Q, or raw, which zsh writes: _mssh_complete_tick)
 	local _mssh_complete_tickas=raw
@@ -9251,6 +9267,7 @@ _mssh_complete_compadd() {
 					(S) _mssh_complete_suffixed=1 ;;
 					([OA]) _mssh_complete_plain=1 ;;
 					(W) _mssh_complete_prefix=$_mssh_complete_value ;;
+					([JV]) _mssh_complete_grouped=1 ;;
 				esac
 				break
 			fi
@@ -9328,6 +9345,16 @@ _mssh_complete_compadd() {
 		done
 	else
 		_mssh_complete_in=("${(@)argv[_mssh_complete_at,-1]}")
+	fi
+	# (beside mssh's own words, which are in, whole and first: whether this call, the command's first with names, offers a directory here that
+	# every one of them goes on below, named with the characters no rule reads. _mssh has zsh write it, by its number: zsh counts the matches of
+	# a call that names no group before mssh's, and those of any other behind them)
+	if (( _mssh_complete_file && ! _mssh_complete_filter && ${#_mssh_complete_rests} )) &&
+		(( _mssh_complete_texts_in > _mssh_complete_matches && compstate[nmatches] == _mssh_complete_texts_in )); then
+		_mssh_complete_typed=("${(Q)PREFIX}${(@)^_mssh_complete_rests}")
+		_mssh_complete_name=${_mssh_complete_typed[1]%%/*}
+		[[ $_mssh_complete_name == [[:alnum:]_.,:=+@%-]## && -z ${_mssh_complete_typed:#"$_mssh_complete_name"/*} && -d $_mssh_complete_prefix$_mssh_complete_name ]] &&
+			(( ${_mssh_complete_in[(Ie)$_mssh_complete_name]} )) && _mssh_complete_below=$(( 1 + _mssh_complete_grouped ))
 	fi
 	# only names that start with the directories typed: those are the remote host's, and zsh's completion of file names takes each one for
 	# the start of a name of this machine, and wrote that name over it (mssh h rm sub/zz with subx/zzother here gave subx/zzother, and

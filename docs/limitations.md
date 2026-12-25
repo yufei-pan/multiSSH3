@@ -1699,22 +1699,16 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### zsh: a history name beside a directory stops TAB before its `/`
 - Kind: known limitation
-- What the operator sees: in zsh, with a directory `zzdir` here and `mssh h "cat zzdir/zzremote"` in history, `mssh h cat zzd<TAB>` gives
-  `zzdir`, without the `/` the directory alone gets (`zzdir/`), and `zz<TAB>` after it finds nothing: type the `/` first. In a quoted
-  command, inside backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46
-  to 6.51; since 6.52 also for a directory TAB writes with backslashes in a quoted command (`mssh h "cat zzd\\&x`, `zzd\\(x`), where 6.51
-  offered no history name in a double-quoted command and wrote the `/` at the second TAB, and in a single-quoted command wrote the
-  history name whole for one named with `(`, `;` or `|`. Behind a `/` typed in the word, a directory
-  the command's completion offers gets its `/` (6.50; since 6.52 also one named with `+`, `@`, `,`, `:`, `=` or `%`: `cat zzdir/zz+<TAB>`
-  gives `zzdir/zz+dir/`).
-- Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one, so the two share `zzdir`.
-  Holding the history name back fixes it, but both ways tried (6.48's copy of the command's names, 6.50's wait for the command's first
-  call) wrote a wrong line or lost the history name in some completions where 6.49 did not, so each was taken out.
-- Revisit when: zsh pairs calls with different matchers, or an operator asks. 6.52's zsh design found no wait that is not worse: one after
-  the command's calls takes the opening quote off a quoted command where a completion's calls carry matchers (160 of 384 rows on zsh 5.0.2,
-  80 on 5.9 under some options), and typed as words it costs the history name a TAB, a `zzdir ` with a blank where a completion gives the
-  name as a file and as a word, or a wider put-back of zsh's insert before 5.3.
-- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-29; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
+- What the operator sees: in zsh, with a directory `zzd&x` here and `mssh h "cat zzd\\&x/zzremote"` in history, `mssh h "cat zzd<TAB>` gives
+  `zzd\\&x`, without the `/` the directory alone gets, and `zz<TAB>` after it finds nothing: type the `/` first. The same for every directory
+  whose name TAB writes with a backslash; behind mssh's own file options (`mssh -f zzd<TAB>`); for a directory that a command offers as a
+  plain word too (`make` with a target `zzdir`); and where another history name starts as the directory does and does not go on below it
+  (`zzdirs`). Any other directory gets its `/` at the first TAB (6.90; before, none did).
+- Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one. Where every history name goes on
+  below the one directory the command offers, mssh tells zsh to write that directory. Holding the history name back was tried twice (6.48,
+  6.50) and wrote wrong lines elsewhere.
+- Revisit when: an operator asks.
+- Noted: 2026-11-16; narrowed in 6.90.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
 ### zsh: TAB inside a command substitution expands a bare `!b` from history

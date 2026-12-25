@@ -1428,13 +1428,14 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.90 from 6.89
 
-Run `mssh --completion install` again (bash, ble.sh, zsh and fish): the fixes below are in the new glue.
+Run `mssh --completion install` again (bash, ble.sh and zsh): the changes below are in the new glue.
 
 - Fixed (bash): in a quoted command, TAB completes a word that has a quote of its own (`mssh h "cat 'zz<TAB>`), where it offered nothing. The name goes in as the remote shell's word, without that quote.
 - Fixed (bash, ble.sh): TAB behind a default value (`mssh h cat ${VAR:-x}/zz<TAB>`) writes nothing, where it put a broken word on the line.
 - Fixed (bash with bash-completion): a user name completed in a quoted command (`mssh h "cat ~bi<TAB>`) goes in with its `/` and leaves the quote open, so that you can go on with the path. The quote was closed behind `~bin`.
 - Changed (ble.sh): a remote word that TAB takes from the history of mssh goes in as in plain bash, with a space and quoted for your shell. Where this machine has a directory of that name it had a `/` and no space (`mssh h rsync -a da<TAB>` gave `data/`, which to rsync is what the directory holds), and a path of the remote home went in as `~/x`, which your shell makes a path of this machine: it is `\~/x` now, for the remote shell to read. A `~` you typed stays as typed.
 - New (bash 4.2 and 4.3, CentOS 7 has 4.2): your prompt stands beside the line while the Ctrl-R menu is open, as on newer versions, unless it is longer than about 95 characters, colour codes counted.
+- Fixed (zsh): with `mssh h "cat conf/app.yml"` in the history and a directory `conf` here, `mssh h cat con<TAB>` writes `conf/`. It stopped at `conf`, and the letters typed next went in behind that ([what is left](docs/limitations.md#zsh-a-history-name-beside-a-directory-stops-tab-before-its-)).
 - New (fish): `mssh --completion install` says that its files need fish 3.0 or later. On fish 2 (CentOS 7's EPEL) TAB keeps fish's own completion, as before.
 
 ## Upgrading to 6.88 from 6.87
@@ -1843,7 +1844,7 @@ Run `mssh --completion install` again (zsh): most of the zsh changes below are i
 - Fix (macOS): a host whose ssh cannot connect with macOS's own words, `Operation timed out` or `Host is down`, goes on the unreachable list, as one with `No route to host` or `Connection timed out` does, and later runs skip it for a while (6.51 tried it on every run unless `-t, --timeout` ran out first). Its line shows as `SSH connection timed out!` or `Cannot find host!`, and such hosts merge into one block (6.51 showed ssh's line, host name and all).
 - Known: a host whose remote command runs an ssh of its own that cannot connect (`mssh nodes 'ssh far uptime'`, ssh's line last, exit 255) shows that summary too, without `far`, and merges into the same block (fixed in 6.53: the default output shows ssh's line); `--json` and `--greppable` keep ssh's line.
 - Known limitations:
-  - zsh: a history name beside a directory stops TAB before the directory's `/`; type the `/` ([limitations](docs/limitations.md#zsh-a-history-name-beside-a-directory-stops-tab-before-its-)).
+  - zsh: a history name beside a directory stops TAB before the directory's `/`; type the `/`, from 6.90 only in a few cases ([limitations](docs/limitations.md#zsh-a-history-name-beside-a-directory-stops-tab-before-its-)).
   - zsh: in a quoted command's word holding a `/`, a history name is not listed beside a command's names that are no file names; it comes once the letters typed match it alone ([limitations](docs/limitations.md#zsh-in-a-quoted-word-holding-a--no-history-name-beside-a-commands-names-that-are-no-file-names)).
   - zsh: in a double-quoted command, the start two names share can end inside an escape ([limitations](docs/limitations.md#zsh-the-start-two-names-share-written-for-a-double-quote-can-end-inside-an-escape)).
   - zsh before 5.3: TAB in a quoted command whose completion mixes matchers takes the quote off the line, as zsh does without mssh ([limitations](docs/limitations.md#zsh-before-53-tab-in-a-quoted-command-whose-completion-mixes-matchers-takes-the-quote-off-the-line)).

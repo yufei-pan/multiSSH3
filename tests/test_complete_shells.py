@@ -2281,22 +2281,28 @@ def test_zsh_a_quote_opened_in_a_double_quoted_command_holding_an_expansion_gets
 	assert not event and got and remote_shell_args(' '.join(got[1:])) == remote, (line, got)
 
 
-# (strict: the run reports when it gets fixed)
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='limitations: "zsh: a history name beside a directory stops TAB before its `/`": TAB gives zzdir, not zzdir/')
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
-@pytest.mark.parametrize('typed, steps, expected', [
-	('mssh h cat zzd', [], 'mssh h cat zzdir/'),
-	('mssh h cat zzd', ['zz\t', 'r\t'], 'mssh h cat zzdir/zzremote '),
-	('mssh h "cat zzd', [], 'mssh h "cat zzdir/'),
-	("mssh h 'cat zzd", [], "mssh h 'cat zzdir/"),
+@pytest.mark.parametrize('typed, history, steps, expected', [
+	('mssh h cat zzd', ['"cat zzdir/zzremote"'], [], 'mssh h cat zzdir/'),
+	('mssh h cat zzd', ['"cat zzdir/zzremote"'], ['zz\t', 'r\t'], 'mssh h cat zzdir/zzremote '),
+	# (a second TAB with nothing typed between is a completion of its own, in the directory: no menu of the first one's names)
+	('mssh h cat zzd', ['"cat zzdir/zzremote"'], ['\t'], 'mssh h cat zzdir/zz'),
+	('sudo mssh h cat zzd', ['"cat zzdir/zzremote"'], [], 'sudo mssh h cat zzdir/'),
+	('mssh h "cat zzd', ['"cat zzdir/zzremote"'], [], 'mssh h "cat zzdir/'),
+	("mssh h 'cat zzd", ['"cat zzdir/zzremote"'], [], "mssh h 'cat zzdir/"),
+	# (the name whole already, and a / typed out of habit: one / on the line)
+	('mssh h cat zzdir', ['"cat zzdir/zzremote"'], [], 'mssh h cat zzdir/'),
+	('mssh h "cat zzd', ['"cat zzdir/zzremote"'], ['/zzr\t'], 'mssh h "cat zzdir/zzremote" '),
+	# (two history names below it; one of them that does not go on below it leaves the line at what all share)
+	('mssh h cat zzd', ['"cat zzdir/a"', '"cat zzdir/sub/b"'], [], 'mssh h cat zzdir/'),
+	('mssh h cat zzd', ['"cat zzdir/a"', '"cat zzdirs"'], [], 'mssh h cat zzdir'),
 ])
-def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash(tmp_path, opener, typed, steps, expected):
+def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash(tmp_path, opener, typed, history, steps, expected):
 	# with mssh h "cat zzdir/zzremote" in history and a directory zzdir here, the history name goes in whole beside the directory, whose / is
-	# a suffix: the two share only zzdir, and TAB stops before the /, so the next letters go in after zzdir (as in 6.46 to 6.49). 6.48's
-	# hold-back of the history name gave the line wanted here and was taken out again, and so was 6.50's wait for the command's first call
-	# (its findings are in limitations: the entry)
-	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], files=['zzdir/zzlocal'], history=['"cat zzdir/zzremote"'],
-		steps=steps, pre='mssh() { :; }')
+	# a suffix: the two share only zzdir, and TAB stopped before the /, so the next letters went in after zzdir (6.46 to 6.89). 6.48's
+	# hold-back of the history name gave the line wanted here and was taken out again, and so was 6.50's wait for the command's first call.
+	# Now both stay offered, and zsh is told which one goes in
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], files=['zzdir/zzlocal'], history=history, steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
 
 
@@ -2459,13 +2465,12 @@ def test_zsh_a_history_name_with_a_quote_or_a_backslash_goes_in_a_single_quoted_
 @pytest.mark.parametrize('files, history, steps, expected', [
 	# (a local name sharing the start: TAB stays at zzd and the next TAB offers the history name in the menu, ahead of the local names)
 	(['zzdfile'], '"cat zzdir/zzremote"', ['\t'], 'mssh h cat zzdir/zzremote'),
-	# (a history name two levels down, where zzdir holds no sub: the third TAB reaches it)
-	(['zzdir/zzlocal'], '"cat zzdir/sub/zzremote"', ['\t', '\t'], 'mssh h cat zzdir/sub/zzremote'),
+	# (a history name two levels down, where zzdir holds no sub: the first TAB writes zzdir/, and the letter that picks it reaches it)
+	(['zzdir/zzlocal'], '"cat zzdir/sub/zzremote"', ['s\t'], 'mssh h cat zzdir/sub/zzremote '),
 ])
-def test_zsh_tab_reaches_a_history_name_beside_a_directory_here_through_the_menu_as_in_6_47(tmp_path, opener, files, history, steps, expected):
-	# the history name stays in the list beside the local names, though TAB stops at zzdir before it (limitations: "zsh: a history name beside
-	# a directory stops TAB before its `/`"). 6.48's hold-back took it out of the list wherever another local name shared the
-	# start, and TAB never reached the name two levels down
+def test_zsh_tab_reaches_a_history_name_beside_a_directory_here(tmp_path, opener, files, history, steps, expected):
+	# the history name stays in the list beside the local names, as in 6.47. 6.48's hold-back took it out of the list wherever another local
+	# name shared the start, and TAB never reached the name two levels down
 	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h cat zzd', dirs=['zzdir'], files=files, history=[history], steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
 
