@@ -7191,7 +7191,10 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 					  window_height = DEFAULT_WINDOW_HEIGHT,single_window = DEFAULT_SINGLE_WINDOW,
 					  unavailable_host_expiry = DEFAULT_UNAVAILABLE_HOST_EXPIRY,pre_merge = True):
 	global __globalUnavailableHosts
+	global __keyPressesIn
 	global _no_env
+	# what is typed is for the command that runs, a password for the program that asked: the next command and the next repeat start with none
+	__keyPressesIn = [[]]
 	sleep_interval =  1.0e-7 # 0.1 microseconds
 	# hosts skipped as unreachable are not run, only reported with the others
 	skipped_hosts = [host for host in hosts if host.skipped]
@@ -7728,7 +7731,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	global __DEBUG_MODE
 	global __thread_start_delay
 	global __max_connections_nofile_limit_supported
-	global __keyPressesIn
 	# the _DEFAULT_ settings as they are now: a config file read after the import (--config_file), or a
 	# script, may have changed them
 	if called is ...:
@@ -7781,7 +7783,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	# line (-a) those that this run's earlier commands found
 	unavailableHosts = __globalUnavailableHosts if skip_unreachable else {}
 	if called:
-		__keyPressesIn = [[]]
 		__global_suppress_printout = True
 	elif not skip_unreachable:
 		skip_unreachable = this_run_only = True

@@ -238,6 +238,34 @@ def test_tui_keeps_stdin_open_for_key_presses(fake_host, monkeypatch):
 	assert seen == [True]
 
 
+def test_what_is_typed_goes_to_the_command_that_runs_and_to_no_later_one(fake_host, monkeypatch):
+	# a second command, and a --repeat, start with nothing typed: a password belongs to the program that asked for it
+	import curses
+
+	at_start = []
+	finished = threading.Thread(target=lambda: None)
+	finished.start()
+
+	def fake_start(hosts, **kwargs):
+		at_start.append([list(line) for line in multiSSH3.__keyPressesIn])
+		return [finished]
+
+	def typed(*args, **kwargs):
+		multiSSH3.__keyPressesIn[-1].extend("hunter2\n")
+		multiSSH3.__keyPressesIn.append(list("y"))
+		for host in hosts:
+			host.returncode = 0
+
+	_pretend_terminal(monkeypatch)
+	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", fake_start)
+	monkeypatch.setattr(curses, "wrapper", typed)
+	for command in ("sudo -S id", "cat > notes", "cat > notes"):
+		hosts = [fake_host("mock-a", command)]
+		_process(hosts, no_watch=False)
+
+	assert at_start == [[[]]] * 3
+
+
 def test_exit_from_the_tui_stands_when_the_terminal_hung_up(fake_host, monkeypatch):
 	# SIGHUP from a closed terminal: curses' cleanup fails on it and replaces mssh's SystemExit with an
 	# error, which must not start the TUI again on the dead terminal

@@ -535,3 +535,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `RECORD` lists `multissh3` and `multiSSH3`, one file on a Mac. pip moves each listed file away before it installs or removes anything, and stops at the second name. Up to pip 26.2 the file was gone after that, and a second run went through; from 26.3 on pip puts it back, and no run goes through.
 - Original design was wrong because: it took two names for two files. That holds on Linux, but not on every disk of a system the package installs on.
 - Lesson: two installed names that differ only in case are one file on a disk that folds case. Where both must stay for Linux, give the other system a wheel with one of the two. The cure reaches only what is installed from it: an old install may need one removal by hand.
+
+## 2026-12-25 multiSSH3: what is typed goes to the command that runs, and to no later one
+- Changed: each command of a line, and each repeat of `-r`, starts with nothing typed. Within one command all is as before: a line goes to every host, also to one that starts later. Up in the display brings back what was typed for this command.
+- Why we had to change: the lines were kept for the whole life of mssh, and each new command got all of them at its start. An answer to one program, a password among them, is not meant for the next.
+- Original design was wrong because: the list was made for hosts that start one after the other within a command, and was emptied for library calls only (5.50). That a line can hold several commands was not thought of.
+- Lesson: input belongs to the question it answers. Empty such a list where the thing it is for begins, in the one function that every run goes through, not where the program is called.

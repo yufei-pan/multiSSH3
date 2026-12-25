@@ -398,7 +398,8 @@ It also supports interactive inputs. ( and able to async boardcast to all suppli
 mssh www bash
 ```
 mssh cache all inputs and send them to all hosts when they are ready to receive inputs.
-What you type goes to the commands' input, not to ssh's own questions (see below).
+What you type goes to the commands' input, not to ssh's own questions (see below). It is for the command that runs: the next command on the line, and each repeat of `-r`, starts with nothing typed.
+It is shown and kept as you type it, a password too: mssh cannot tell that a program on a host ( `sudo` ) hides what it is given. It stands in the display and, as a line `> ...`, in the output of every host ( `-j` and `-g` too ).
 
 ### Password, Passphrase and Host Key Questions
 
