@@ -7100,9 +7100,13 @@ _mssh_complete_local_path() {
 _mssh_complete_is_dir() {
 	# whether $1, a name the delegate gave, is a directory here: its part kept as typed (_mssh_complete_head_name) read as
 	# this shell reads it (_mssh_complete_head_path, when _mssh_complete_head_read: an unset $ZZNONE reads as nothing), then
-	# the rest; a name without one as it is
-	if [[ -n $_mssh_complete_head_name ]]; then
-		(( _mssh_complete_head_read )) && [[ -d $_mssh_complete_head_path${1:${#_mssh_complete_head_name}} ]]
+	# the rest; a name without one as it is. A ~user being typed (~bi, for the one name ~bin) is one where this shell knows the
+	# user: the home itself is not looked at, which could mount it
+	local _mssh_complete_value _mssh_complete_name=$_mssh_complete_head_path${1:${#_mssh_complete_head_name}}
+	if [[ $_mssh_complete_head_path == '~'* && $_mssh_complete_name != */* ]]; then
+		(( ${#_mssh_complete_delegated[@]} == 1 )) && _mssh_complete_local_path "$_mssh_complete_name" && [[ $_mssh_complete_value != "$_mssh_complete_name" ]]
+	elif [[ -n $_mssh_complete_head_name ]]; then
+		(( _mssh_complete_head_read )) && [[ -d $_mssh_complete_name ]]
 	else
 		[[ -d $1 ]]
 	fi

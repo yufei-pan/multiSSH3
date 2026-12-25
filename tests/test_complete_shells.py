@@ -1092,24 +1092,33 @@ def test_bash_the_common_start_of_names_stays_as_typed_and_the_next_tab_complete
 	('mssh h "zzd', ['zzd&x'], 'mssh h "zzd\\\\&x/', ['zzd&x/']),
 	# (one that does not change: readline and ble.sh do it themselves)
 	('mssh h ls "zzd', ['zzdir'], 'mssh h ls "zzdir/', ['ls', 'zzdir/']),
-	# a user's home being typed
+	# a user's home being typed (bash-completion's own completion gives ~bin with no /, and closed the quote up to 6.89; for zzcmd, a
+	# command it has none for, that of EL7 does too). The home is not looked at: nobody has none on Debian
 	('mssh h "cat ~bi', [], 'mssh h "cat ~bin/', None),
+	("mssh h 'cd ~bi", [], "mssh h 'cd ~bin/", None),
+	('mssh h cat "~bi', [], 'mssh h cat "~bin/', None),
+	('mssh h "zzcmd ~bi', [], 'mssh h "zzcmd ~bin/', None),
+	('mssh h "cat ~nobod', [], 'mssh h "cat ~nobody/', None),
 ])
-def test_a_directory_completed_in_a_quote_leaves_it_open(request, tmp_path, shell, bash_completion, typed, dirs, expected, remote):
+def test_a_directory_completed_in_a_quote_leaves_it_open(tmp_path, shell, bash_completion, typed, dirs, expected, remote):
 	# readline and ble.sh closed it, with a space after it unless the glue had marked the directory ("ls zzdir" , "cat ~bin/"):
 	# each tests the word as a path here to know a directory, and the word is the command typed or the remote shell's. With
 	# bash-completion (CentOS 7's bash 4.2, EL8's 4.4) ls's _filedir gives the directory twice: counting its words for "alone"
 	# found two, and the quote closed
 	if bash_completion and not os.path.exists(BASH_COMPLETION):
 		pytest.skip('bash-completion is not installed')
-	if bash_completion and '~bi' in typed:
-		# open: bash-completion's own completion for cat gives ~bin (the user name) beside the glue's: the quote closes
-		# (strict: the run reports when this gets fixed)
-		request.node.add_marker(pytest.mark.xfail(strict=True, reason='a ~user in a quoted command closes the quote where bash-completion completes the command'))
 	line, got = review_line(tmp_path, shell, typed, dirs=dirs, bash_completion=bash_completion)
 	assert line == expected
 	if remote:
 		assert got == remote
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
+def test_bash_a_local_file_named_as_a_user_is_no_directory(tmp_path, shell, bash_completion):
+	# (its ~ quoted for the remote shell: not the user bin)
+	line, got = review_line(tmp_path, shell, 'mssh h "cat \\\\~bi', files=['~bin'], bash_completion=bash_completion)
+	assert line == 'mssh h "cat \\\\~bin" ' and got == ['cat', '~bin']
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble'])

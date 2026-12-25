@@ -1628,17 +1628,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: the zsh glue wraps the parameter completer.
 - Approved: 2026-11-05, the user chose "Known limitation (Recommended)".
 
-### bash-completion: a `~name` word closes the quote
-- Kind: known limitation
-- What the operator sees: with bash-completion loaded, `mssh h "cat ~bi<TAB>` gives `"cat ~bin" `, quote closed, for every
-  command that bash-completion has a completion for (`"cd ~bi`, `'cat ~bi`, `cat "~bi` too). A command with none
-  (`zzcmd`) stays open, `~bin/`, except on bash 4.2, where it closes too. As in 6.42 with bash-completion; without it,
-  fixed in 6.43.
-- Why: bash-completion's own completion of the command (`_tilde`) gives `~bin` beside the glue's word, and readline closes
-  the quote for it.
-- Revisit when: bash-completion changes `_tilde`.
-- Approved: 2026-11-05, the user chose "Known limitation (Recommended)"; the bash 4.2 case 2026-11-06, the same option.
-
 ### bash: the glue sourced while the shell is already in posix mode gives bash's default completion
 - Kind: known limitation
 - What the operator sees: on bash before 5.1 (4.2, 4.3, 4.4 and 5.0 checked), `set -o posix` (or `bash --posix`) before the glue
