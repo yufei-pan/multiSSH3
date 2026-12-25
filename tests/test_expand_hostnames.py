@@ -1015,6 +1015,20 @@ def test_zeros_in_front_of_the_numbers_of_an_address_make_it_no_other_one(everyt
 	assert multiSSH3._read_skip_hosts((given,))[0] >= {host.rpartition("@")[2] for host in hosts}
 
 
+def test_the_addresses_of_an_ipv6_network_come_in_their_order(everything_is_known, monkeypatch):
+	# one on one pairs them with the commands in this order, and the > line names them in it
+	addresses = ["fd00::{:x}".format(number) for number in range(1, 32)]
+	assert list(multiSSH3.expand_hostnames(["fd00::/123"])) == addresses
+	assert list(multiSSH3.expand_hostnames(["bob@fd00::/123"])) == ["bob@" + address for address in addresses]
+	assert list(multiSSH3.expand_hostnames(["fd00::/123"], username="bob")) == ["bob@" + address for address in addresses]
+	# beside other hosts in an alias: IPv4 first, names last, as before
+	monkeypatch.setattr(multiSSH3, "_no_env", False)
+	monkeypatch.setenv("MSSH_TEST_GROUP", "web1,fd00::a,fd00::9,10.0.0.2,fe80::1%eth0" if sys.version_info >= (3, 9) else "web1,fd00::a,fd00::9,10.0.0.2")
+	multiSSH3.getIP.cache_clear()
+	assert list(multiSSH3.expand_hostnames(["MSSH_TEST_GROUP"]))[:3] == ["10.0.0.2", "fd00::9", "fd00::a"]
+	assert list(multiSSH3.expand_hostnames(["MSSH_TEST_GROUP"]))[-1] == "web1"
+
+
 def test_an_alias_with_padded_addresses_is_read_alike(monkeypatch, tmp_path, everything_is_known):
 	env_file = tmp_path / "hosts.env"
 	env_file.write_text("web='10.0.0.[009-010],admin@010.0.0.5'\n")

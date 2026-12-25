@@ -2745,6 +2745,12 @@ def __expand_hostnames(hosts, username='') -> dict:
 				# as the alias writes it (user@host), before -u is put in front: the same whoever runs the script. A user that -u gives too
 				# does not count, so hosts that all log in as one user are sorted by host
 				own, _, member = name.rpartition('@')
+				if (not own or own in users) and ':' in member:
+					try:
+						# an IPv6 address by its number (fd00::a behind fd00::9), and so behind every IPv4 address
+						return (0, int(ipaddress.ip_address(member.partition('%')[0])), ''), (-1, 0, member)
+					except ValueError:
+						pass
 				return _natural_sort_key(member if own in users else name)
 			ips = {name: getIP(name,local=False) for name in sorted(names, key=place)}
 		if given_users and _range_count(given_users) * len(ips) > _HOSTS_PER_NAME_LIMIT:
