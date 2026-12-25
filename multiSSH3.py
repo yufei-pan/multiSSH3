@@ -405,6 +405,8 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 		# select() cannot wait on a Windows console, nor on a stdin without a file descriptor
 		return _input_with_timeout_by_thread(timeout, prompt)
 	encoding = getattr(sys.stdin, 'encoding', None) or 'utf-8'
+	# what was typed or pasted before the question is no answer to it
+	_drop_what_waits(fd)
 	eprint(f"{prompt} [{timeout}s]: ", end='', flush=True)
 	typed = b''
 	shown = timeout
@@ -433,14 +435,18 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 		# the terminal went away
 		eprint()
 		return None
-	# time is up: drop a half-typed answer, it was meant for this prompt, not for what reads the terminal next
+	# time is up: a half-typed answer was meant for this prompt, not for what reads the terminal next
+	_drop_what_waits(fd)
+	eprint()  # move to the next line
+	return None
+
+def _drop_what_waits(fd):
+	'''Throw away what was typed at the terminal fd and not read yet.'''
 	try:
 		import termios
 		termios.tcflush(fd, termios.TCIFLUSH)
 	except Exception:
 		pass
-	eprint()  # move to the next line
-	return None
 
 def _input_with_timeout_by_thread(timeout, prompt):
 	"""
@@ -9278,7 +9284,7 @@ def process_commands(args):
 		if (not inStr) or inStr.lower().strip().startswith('1'):
 			args.commands = [" ".join(args.commands)]
 			eprint(f"\nRunning 1 command: {args.commands[0]!r} on all hosts")
-		elif inStr.lower().strip().startswith('m'):
+		elif inStr.lower().strip() in ('m', 'multiple'):
 			eprint(f"\nRunning multiple commands: {', '.join(args.commands)!r} on all hosts")
 		else:
 			_exit_with_code(0, "Aborted by user, no commands to run")

@@ -126,6 +126,19 @@ def test_process_commands_keeps_multiple(monkeypatch):
 	assert args.commands == ["echo", "hi"]
 
 
+@pytest.mark.parametrize("answer, commands", [("m", ["cat", "/x.sh"]), (" M ", ["cat", "/x.sh"]), ("multiple", ["cat", "/x.sh"]), ("1", ["cat /x.sh"]), ("", ["cat /x.sh"]),
+	# a line that only starts so is no answer: nothing runs
+	("mssh node1 uptime", None), ("n", None)])
+def test_only_m_or_multiple_makes_several_commands(monkeypatch, answer, commands):
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *a, **k: answer)
+	args = multiSSH3.process_args(["h", "cat", "/x.sh"])
+	if commands is None:
+		with pytest.raises(SystemExit):
+			multiSSH3.process_commands(args)
+	else:
+		assert multiSSH3.process_commands(args).commands == commands
+
+
 @pytest.mark.parametrize("words, commands, asked", [
 	(["systemctl", "restart", ""], ["systemctl restart "], True),
 	(["ls", "", "/etc"], ["ls  /etc"], True),

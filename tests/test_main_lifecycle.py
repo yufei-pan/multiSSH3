@@ -256,11 +256,34 @@ def _next_read(fd, settle=0.3):
 		fcntl.fcntl(fd, fcntl.F_SETFL, flags)
 
 
-def test_prompt_returns_the_line_typed_at_the_terminal(terminal_stdin):
-	master, slave = terminal_stdin
-	os.write(master, b" m \n")
+def _type_at_the_prompt(monkeypatch, master, typed):
+	"""Type at the terminal once the prompt stands there."""
+	waiting = [typed]
+	eprint = multiSSH3.eprint
 
-	assert multiSSH3.input_with_timeout_and_countdown(3) == "m"
+	def answering(*args, **kwargs):
+		eprint(*args, **kwargs)
+		if waiting and args and str(args[0]).startswith("Please enter"):
+			os.write(master, waiting.pop())
+	monkeypatch.setattr(multiSSH3, "eprint", answering)
+
+
+def test_prompt_returns_the_line_typed_at_the_terminal(terminal_stdin, monkeypatch):
+	master, slave = terminal_stdin
+	_type_at_the_prompt(monkeypatch, master, b" m \n")
+
+	assert multiSSH3.input_with_timeout_and_countdown(int(WAIT)) == "m"
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_what_was_typed_before_the_prompt_is_no_answer_to_it(terminal_stdin, monkeypatch, answered):
+	# the next line of a paste, or a command typed ahead: mssh ... starts with an m, and overwrite.sh with an o
+	master, slave = terminal_stdin
+	os.write(master, b"mssh node1 uptime\nover")
+	if answered:
+		_type_at_the_prompt(monkeypatch, master, b"n\n")
+
+	assert multiSSH3.input_with_timeout_and_countdown(int(WAIT) if answered else 1) == ("n" if answered else None)
 
 
 def test_prompt_leaves_no_reader_behind_when_time_is_up(terminal_stdin, capsys):
@@ -278,10 +301,10 @@ def test_prompt_leaves_no_reader_behind_when_time_is_up(terminal_stdin, capsys):
 	assert "\rPlease enter your selection [1s]: " in err
 
 
-def test_prompt_drops_a_half_typed_answer_when_time_is_up(terminal_stdin):
+def test_prompt_drops_a_half_typed_answer_when_time_is_up(terminal_stdin, monkeypatch):
 	# typed during the prompt, it was meant for the prompt: it must not end up in the next reader's line
 	master, slave = terminal_stdin
-	os.write(master, b"m")
+	_type_at_the_prompt(monkeypatch, master, b"m")
 
 	assert multiSSH3.input_with_timeout_and_countdown(1) is None
 
