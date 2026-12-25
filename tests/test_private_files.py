@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import mssh_complete
 import multiSSH3
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX modes")
@@ -148,6 +149,23 @@ def test_when_others_can_read_a_config(home, capsys, mode, home_mode, check_trus
 
 	assert multiSSH3.load_config_file(str(config), check_trust=check_trust) == {"DEFAULT_PASSWORD": "hunter2"}
 	assert ("other users can read it" in capsys.readouterr().err) == said
+
+
+@pytest.mark.parametrize("shell", ["bash", "fish"])
+def test_what_install_makes_is_its_owner_s_to_write(home, monkeypatch, capsys, shell):
+	# (every new shell runs it: with a umask of 002, as many sites have, its group could write it)
+	for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+		monkeypatch.delenv(name, raising=False)
+	monkeypatch.setattr(mssh_complete, "prepare_index", lambda: "")
+	old = os.umask(0o002)
+	try:
+		assert mssh_complete.completion_command(["install", shell]) == 0
+		assert os.umask(0o002) == 0o002
+	finally:
+		os.umask(old)
+
+	made = [os.path.join(folder, name) for folder, folders, files in os.walk(str(home)) for name in folders + files]
+	assert len(made) > 2 and [path for path in made if _mode(path) & 0o022] == []
 
 
 def test_a_config_in_etc_is_every_user_s_to_read(home, monkeypatch, capsys):
