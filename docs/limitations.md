@@ -403,8 +403,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     the line).
   - In the config that `--generate_config_file` prints and `--store_config_file` writes:
     [its entry](#--store_config_file-writes-a-password-given-on-the-command-line-in-plain-text).
-  - A password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-M` with `-im redfish`) as an argument, visible in
-    `ps` while it runs (README, [the `-im` option](../README.md#-im---ipmi_method-ipmi_method--default_ipmi_method)).
+  - On Windows, a password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-M` with `-im redfish`) as an argument,
+    visible to others while it runs. Elsewhere it goes to its standard input, from 6.89 on (README, [the `-im`
+    option](../README.md#-im---ipmi_method-ipmi_method--default_ipmi_method)).
   - Glued to a long option's name with no `=` or space (`--password$PW`, `--pass$PW`), or in a word that starts none of mssh's
     options (`-zhunter2`):
     [its entry](#a-password-glued-to-an-options-name-with-no--or-space-is-named-in-msshs-error-and-run-shown-and-recorded-on-python-36).

@@ -81,6 +81,44 @@ def test_ipmitool_reads_the_password_from_its_environment(monkeypatch, binaries)
 	assert added == {"IPMI_PASSWORD": BMC_SECRET, "IPMITOOL_PASSWORD": BMC_SECRET}
 
 
+# reads its login as redfishtool 1.0.9 to 1.1.8 do ( -c FILE: JSON with user and password ), and says what it got and was started with
+_REDFISHTOOL = '''#!{python}
+import getopt, json, sys
+options, words = getopt.gnu_getopt(sys.argv[1:], 'S:ar:u:p:c:v')
+with open(dict(options)['-c']) as f:
+	login = json.load(f)
+print(json.dumps([login['user'], login['password'], sys.argv[1:]]))
+'''
+
+
+@pytest.mark.skipif(multiSSH3.os.name != "posix", reason="there is no sh on Windows")
+@pytest.mark.parametrize("password", [BMC_SECRET, 's3cret "\\ $HOME %s `id`', "s3cret\u00e9\n", "admin"])
+def test_redfishtool_reads_the_login_on_its_stdin(monkeypatch, tmp_path, fake_host, password):
+	# the real sh and pipe: every character arrives, and neither command line holds the password
+	import json
+	import sys
+	tool = tmp_path / "redfishtool"
+	tool.write_text(_REDFISHTOOL.format(python=sys.executable))
+	tool.chmod(0o755)
+	monkeypatch.setenv("PATH", "{}:{}".format(tmp_path, multiSSH3.os.environ["PATH"]))
+	monkeypatch.setattr(multiSSH3, "_binPaths", {"sh": multiSSH3.shutil.which("sh"), "redfishtool": str(tool)})
+	started = []
+	popen = multiSSH3.subprocess.Popen
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: started.append(list(argv)) or popen(argv, **kwargs))
+	host = fake_host("node1", "Systems reset ForceOff", ipmi=True)
+
+	multiSSH3.run_command(host, threading.Semaphore(1), 30, None, ipmi_definitions_list=[
+		ipmi(ipmi_method="redfish", username="root's", password=password, args="-v")])
+
+	assert host.returncode == 0, host.output
+	user, got, words = json.loads(host.stdout[-1])
+	assert (user, got) == ("root's", password)
+	# (-v behind the login: a redfishtool that reads it first prints the login)
+	assert words == ["-S", "Always", "-a", "-r", "node1", "-c", "/dev/stdin", "-v", "Systems", "reset", "ForceOff"]
+	assert len(started) == 1 and "root's" not in started[0][2] and (password == "admin" or _no_secret_in(started[0]))
+	assert not [line for line in host.output if "s3cret" in line and not line.startswith("[")]
+
+
 def test_ipmi_logins_differing_only_in_password_are_each_tried(monkeypatch):
 	# their command lines are the same now: the one already run must not count as this one
 	host = multiSSH3.Host("node1", "power status", ipmi=True, ip="10.0.0.7")

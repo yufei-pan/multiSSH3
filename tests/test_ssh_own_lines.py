@@ -1125,7 +1125,8 @@ def test_run_command_gives_ipmitool_or_redfishtool_run_here_no_ssh_lines(fake_ho
 	multiSSH3.run_command(host, threading.Semaphore(1), 5,
 		ipmi_definitions_list=[dict(multiSSH3.get_default_ipmi_definition(), ipmi_method=method)])
 
-	assert len(argvs) == 1 and argvs[0][-1].startswith(program + " ") and host.returncode == 0
+	# (redfishtool stands behind the printf that gives it its login)
+	assert len(argvs) == 1 and argvs[0][-1].split(" | ")[-1].startswith(program + " ") and host.returncode == 0
 	assert host.ssh_lines is None
 
 

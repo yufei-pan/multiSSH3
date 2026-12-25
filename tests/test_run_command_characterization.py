@@ -258,7 +258,7 @@ PASSWORD_SCENARIOS = {
 	"ipmitool_direct": dict(host=dict(name="node1", command="power status", ipmi=True), ipmi=[ipmi(password=BMC_SECRET)],
 		bins=bins("ipmitool", "ssh"), results=[OK], shown="Running command: /bin/ipmitool -H node1 -U admin -E "),
 	"redfish_via_sh": dict(host=dict(name="node1", command="Systems", ipmi=True), ipmi=[ipmi(ipmi_method="redfish", password=BMC_SECRET)],
-		bins=bins("sh", "redfishtool", "ssh"), results=[OK], shown="-r node1 -u admin -p *** "),
+		bins=bins("sh", "redfishtool", "ssh"), results=[OK], shown="-r node1 -c /dev/stdin "),
 	"redfish_direct": dict(host=dict(name="node1", command="Systems", ipmi=True), ipmi=[ipmi(ipmi_method="redfish", password=BMC_SECRET)],
 		bins=bins("redfishtool", "ssh"), results=[OK], shown="-r node1 -u admin -p *** "),
 	"ssh_ipmitool": dict(host=dict(name="node1", command="", ipmi=True), passwds=SSH_SECRET,
@@ -277,8 +277,8 @@ def test_tui_and_debug_lines_never_show_a_password(monkeypatch, name):
 	shown = got["output"] + got["stderr"]
 	assert not [line for line in shown if "Hunter2" in line or "s3cret" in line]
 	assert [line for line in shown if scenario["shown"] in line]
-	# the command run still gets the password: redfishtool on its command line, sshpass and ipmitool
-	# from their environment
+	# the command run still gets the password: sshpass and ipmitool from their environment, redfishtool on its stdin from sh's (on
+	# its command line only where there is no sh)
 	given = [arg for argv in got["argvs"] for arg in argv] + [value for env in got["envs"] for value in env.values()]
 	assert [arg for arg in given if SSH_SECRET in arg or BMC_SECRET in arg or shlex.quote(BMC_SECRET) in arg]
 

@@ -541,3 +541,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: the lines were kept for the whole life of mssh, and each new command got all of them at its start. An answer to one program, a password among them, is not meant for the next.
 - Original design was wrong because: the list was made for hosts that start one after the other within a command, and was emptied for library calls only (5.50). That a line can hold several commands was not thought of.
 - Lesson: input belongs to the question it answers. Empty such a list where the thing it is for begins, in the one function that every run goes through, not where the program is called.
+
+## 2026-12-25 multiSSH3: redfishtool gets its login on its standard input
+- Changed: with `-im redfish` mssh runs `redfishtool ... -c /dev/stdin ...` and gives it the BMC's user and password there, as JSON, in place of `-u` and `-p`. redfishtool 1.0.9 (2019) or later is needed. On Windows, with no `sh`, nothing changed.
+- Why we had to change: a command line can be read by every user of the machine.
+- Original design was wrong because: README said that redfishtool has no other way to take a password. It has had one since 1.0.9; nobody had looked again.
+- Lesson: "the other program has no option for it" is true of the version that was looked at. Write the version beside it, and look again when a text that rests on it is touched. Where a program reads its options in order, put a secret's option in front of the operator's own words: a `-v` behind it does not print it.

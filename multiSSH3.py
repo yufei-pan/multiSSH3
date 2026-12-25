@@ -4242,7 +4242,10 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 					host.command = 'Systems'
 				ipmi_args = ipmi_definition.get('args','')
 				if 'sh' in _binPaths:
-					formatedCMD = [_binPaths['sh'],'-c',f'redfishtool -S Always -a -r {shlex.quote(str(host.address))} -u {shlex.quote(str(ipmi_definition.get("username",username)))} -p {shlex.quote(str(ipmi_definition.get("password",passwds)))} {ipmi_args} {host.command}']
+					# the login on redfishtool's stdin, where its -c reads one (from 1.0.9 on, 2019), by sh's own printf: ps shows neither. In front of
+					# ipmi_args, as redfishtool reads its options in order: a -v behind it does not print the login
+					formatedCMD = _CommandLine([_binPaths['sh'],'-c',f'printf %s "$MSSH_REDFISH_LOGIN" | redfishtool -S Always -a -r {shlex.quote(str(host.address))} -c /dev/stdin {ipmi_args} {host.command}'],
+						{'MSSH_REDFISH_LOGIN': json.dumps({'user': str(ipmi_definition.get("username",username)), 'password': str(ipmi_definition.get("password",passwds))})})
 				else:
 					formatedCMD = [_binPaths['redfishtool'],'-S', 'Always','-a','-r',host.address,'-u',ipmi_definition.get("username",username),'-p',ipmi_definition.get("password",passwds)] + [f'-{s}' for s in ipmi_args.split('-') if s] + [host.command]
 			else:
