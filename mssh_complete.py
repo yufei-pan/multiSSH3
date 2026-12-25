@@ -5458,13 +5458,13 @@ def _run_ssh(args, until, **variables):
 
 	In a session of its own: no terminal to ask anything on, and one group to end, the config's Match exec commands with it. Its output goes
 	to a file without a name: the process that holds the connection has a pipe open longer than our ssh lives. ssh gets no MSSH_PASSWORD, nor
-	the line typed, which `set -a` in the shell puts into the environment: in COMP_*, and in variables of the glue's and of bash-completion's,
-	whose names have small letters (only a name without any goes on).
+	the line typed, which `set -a` in the shell puts into the environment: in COMP_*, in ble.sh's COMPS and COMPV (the word), and in variables
+	of the glue's, ble.sh's and bash-completion's whose names have small letters (only a name without any goes on).
 	'''
 	import signal
 	import subprocess
 	import tempfile
-	environment = {name: value for name, value in dict(os.environ, **variables).items() if name == name.upper() and name != 'MSSH_PASSWORD' and not name.startswith('COMP_')}
+	environment = {name: value for name, value in dict(os.environ, **variables).items() if name == name.upper() and name not in ('MSSH_PASSWORD', 'COMPS', 'COMPV') and not name.startswith('COMP_')}
 	with tempfile.TemporaryFile() as output:
 		process = subprocess.Popen([arg.encode('utf-8', 'surrogateescape') for arg in ('ssh',) + tuple(args)], stdin=subprocess.DEVNULL,
 			stdout=output, stderr=subprocess.DEVNULL, env=environment, start_new_session=True)
