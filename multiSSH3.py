@@ -7500,6 +7500,22 @@ def _paths_given(given):
 	paths = [os.fsdecode(path) for path in ([given] if isinstance(given, (str, bytes, os.PathLike)) else given)]
 	return (sorted(paths) if isinstance(given, (set, frozenset)) else paths) or ['']
 
+def _is_empty_word(word):
+	'''
+	Whether a path to copy or a destination names nothing: no text, which rsync and scp take for the home directory, or only blanks and quotes, which
+	they take for a name in it (a script's variable with nothing in it, quoted once too often). What has such a name is written ./ and the name.
+	'''
+	return isinstance(word, str) and not word.strip(' \t\r\n\'"')
+
+def _empty_destination(file, commands, file_sync, gather_mode):
+	'''
+	What to say where a copy has an empty destination, else None: it stops before anything runs, as going on would write, and with rsync's --delete
+	delete, where nobody named. A sync has no destination: the words behind the hosts are paths to copy.
+	'''
+	if file and not file_sync and any(map(_is_empty_word, commands)):
+		return 'the destination is empty: write . for the {} directory'.format('current' if gather_mode else 'home')
+	return None
+
 def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSeperated = False,typed_hosts = False,**kwargs) -> str:
 	if typed_hosts:
 		# the history keeps what was typed: aliases and ranges unexpanded, unresolvable names kept
@@ -7678,7 +7694,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 
 	Parameters:
 		hosts (str or iterable): Hosts to run the command on. Can be a string (comma/space-separated) or iterable. Default: DEFAULT_HOSTS.
-		commands (list or None): List of commands to run on the hosts. If files are used, defines the destination. Default: None.
+		commands (list or None): List of commands to run on the hosts. If files are used, defines the destination: an empty one ('' or ['']) stops the call, None and [] copy each file to its own path. Default: None.
 		oneonone (bool): If True, run each command on the corresponding host (1:1 mapping). Default: DEFAULT_ONE_ON_ONE.
 		timeout (int): Idle timeout: stop a host's command after this many seconds without output. Default: DEFAULT_TIMEOUT.
 		password (str): Password for SSH/IPMI authentication. Default: DEFAULT_PASSWORD.
@@ -7755,7 +7771,12 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if not isinstance(skip_hosts, str):
 		skip_hosts = tuple(_host_tokens_in_order(skip_hosts or (), to_skip=True))
 	file, files = _paths_given(file) + _paths_given(files), None
+	# ('' and a generator that gives none are a destination with nothing in it: taken for none given, the copy would be a sync)
+	nothing_named = [''] if commands or commands == '' else []
 	commands = format_commands(commands)
+	problem = _empty_destination(file, commands or nothing_named, file_sync, gather_mode)
+	if problem:
+		_abort(66, problem, called=called)
 	if not no_history:
 		record_command_history(dict(locals(), skip_hosts=_typed_host_str(skip_hosts)))
 	if error_only:
@@ -7914,7 +7935,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		for pattern in file:
 			# a path that exists is meant as written: the shell expanded the user's globs already, and glob would read report[1].txt as
 			# report1.txt. A path to fetch is on the hosts, where an empty one is the home directory to rsync and scp, which nobody named
-			if pattern and (gather_mode or os.path.lexists(pattern)):
+			if not _is_empty_word(pattern) and (gather_mode or os.path.lexists(pattern)):
 				paths.append(pattern)
 				continue
 			try:
@@ -7925,7 +7946,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			paths += sorted(dict.fromkeys(found), key=_natural_sort_key)
 			if not found:
 				missing.append(pattern)
-		named = repr(sorted(set(missing))) + (" ('' is an empty path: a variable with nothing in it?)" if '' in missing else '')
+		named = repr(sorted(set(missing))) + next((f' ({path!r} is an empty path: a variable with nothing in it?)' for path in sorted(missing) if _is_empty_word(path)), '')
 		if not paths:
 			_abort(66, f'No source files at {named} are found after resolving globs!', called=called)
 		if not (oneonone and file_sync):
@@ -9513,7 +9534,7 @@ def main(args = None):
 		args = process_args(args)
 		if args.completion:
 			_exit_with_code(_completion_command(args.completion))
-		# both before -p - asks for the password, a config file is written and the line is echoed or recorded
+		# all three before -p - asks for the password, a config file is written and the line is echoed or recorded
 		_stop_at_ea_wanting_a_value(args)
 		if args.gather_mode and not (args.file or args.file_sync):
 			# no path to fetch: the words behind the hosts are meant as paths, and would run on them as a command. Not where the -G was the command's
@@ -9521,6 +9542,9 @@ def main(args = None):
 			if '--gather_mode' not in (note or ''):
 				_exit_with_code(0 if args.return_zero else 66, '-G with no path to fetch: name it with -f (or -fs)')
 			args.gather_mode = False
+		problem = _empty_destination(args.file, args.commands, args.file_sync, args.gather_mode)
+		if problem:
+			_exit_with_code(0 if args.return_zero else 66, problem)
 		args = _ask_for_password(args)
 		args = process_config_file(args)
 		args = process_commands(args)
