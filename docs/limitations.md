@@ -1249,6 +1249,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator hits a remote command whose compspec needs it.
 - Approved: 2026-10-28, the user chose "Complete as sudo does (Recommended)".
 
+### TAB behind a remote `make` reads the Makefile of the folder you stand in
+- Kind: known limitation
+- What the operator sees: in bash with a bash-completion that completes make (not CentOS 7's), `mssh h make <TAB>` offers the targets of the
+  Makefile in the folder you stand in on this machine. It finds them by having make read that file, which runs its `$(shell ...)` parts
+  here, as `make` itself does and as a TAB behind a plain `make` does.
+- The way out: in a folder whose Makefile you would not run, type the target without TAB.
+- Why: mssh completes a remote command as bash-completion completes `sudo CMD`, and where both machines share the source tree the targets are
+  the right ones. Leaving make's completion out would cost them.
+- Revisit when: an operator wants no targets there.
+- Approved: 2026-10-28, the user chose "Complete as sudo does (Recommended)"; for make, chief's decision, 2026-12-25 (not the user's words; to
+  undo: "no make targets after an mssh host in bash").
+
 ### Under menu-complete or ble.sh's menu, mssh's words beside a nospace command's mixed words get no space
 - Kind: known limitation
 - What the operator sees: with bash's TAB bound to `menu-complete`, when a remote command's compspec asks for
