@@ -3966,9 +3966,10 @@ def _path_start(path):
 def _joinable(word):
 	'''
 	Whether a command word keeps unquoted command words one command. mssh joins its command words
-	into one command only when none of them holds whitespace; else it runs each as its own command.
+	into one command only when none of them holds more than one part; else it runs each as its own command.
+	An empty word (a script's "$SVC") joins as any other.
 	'''
-	return len(word.split()) == 1
+	return len(word.split()) <= 1
 
 def _stays_a_command_word(word, separated):
 	'''

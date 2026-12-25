@@ -190,9 +190,9 @@ def test_a_quoted_argument_gets_no_whole_command_from_history(before, word, offe
 	("mssh h grep 'a' \"zz", 'zz', True, False, (2, '', ['grep', 'a', 'zz'])),
 	('mssh h grep "a" "zz', 'zz', True, False, (2, '', ['grep', 'a', 'zz'])),
 	('mssh h "cat" "zz', 'zz', True, False, (1, '', ['cat', 'zz'])),
-	# (after a word holding whitespace, or an empty one, mssh runs each word as a command of its own)
+	# (after a word holding whitespace mssh runs each word as a command of its own; an empty one joins, since 6.89)
 	("mssh h grep 'a b' \"zz", 'zz', True, True, (0, '', ['zz'])),
-	("mssh h cat '' \"zz", 'zz', True, True, (0, '', ['zz'])),
+	("mssh h cat '' \"zz", 'zz', True, False, (2, '', ['cat', '', 'zz'])),
 ])
 def test_a_quoted_command_s_delegation_says_so(before, word, quoted, whole, delegate):
 	response = query(before, word=word)
@@ -1076,6 +1076,14 @@ def test_a_past_command_s_option_is_offered_once_a_dash_is_typed(monkeypatch):
 		assert '-f' in texts(query('mssh web1 tail -', shell=shell, knowledges=knowledges)), shell
 	assert 'tail -f /var/log/messages' in texts(query('mssh web1 "tail', word='tail', knowledges=knowledges))
 	assert mssh_runs('mssh web1 tail /etc/hosts', monkeypatch) == ['tail /etc/hosts']
+
+
+def test_an_empty_word_is_one_of_the_command_s_words():
+	# (a script's "$SVC" with nothing in it, as mssh runs it from 6.89 on)
+	for shell in ('bash', 'zsh', 'fish'):
+		context = mc.parse_context('mssh nodes systemctl "" re', '', SPEC, shell)
+		assert (context.command_words, context.whole) == (['systemctl', '', 're'], False), shell
+	assert [mc._joinable(word) for word in ('', 'x', 'a b')] == [True, True, False]
 
 
 def test_next_command_words_keep_the_quotes_history_ran_them_with(monkeypatch):
