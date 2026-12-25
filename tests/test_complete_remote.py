@@ -59,11 +59,12 @@ def test_every_option_of_mssh_leaves_ssh_s_way_as_it_is_or_turns_the_asking_off(
 
 class Remote(object):
 	'''A HOME with mssh's index, an ssh config with a ControlPath, a socket where it says, and a fake ssh first on PATH.'''
-	def __init__(self, tmp_path, config='Host *\n  ControlPath ~/.ssh/s_%C\n', history=HISTORY, mssh_config=None, known='web1,web2,10.0.0.7 ssh-rsa AAAA\n', env_lines=''):
+	def __init__(self, tmp_path, config='Host *\n  ControlPath ~/.ssh/s_%C\n', history=HISTORY, mssh_config=None, known='web1,web2,10.0.0.7 ssh-rsa AAAA\n', env_lines='', own_known=''):
 		self.env, self.home = make_home(tmp_path, history)
 		(self.home / '.ssh').mkdir()
 		(self.home / '.ssh' / 'config').write_text(config)
 		(self.home / '.ssh' / 'known_hosts').write_text(known)
+		(self.home / '.ssh' / 'mssh_known_hosts').write_text(own_known)
 		(self.home / 'hosts.env').write_text(env_lines)
 		if mssh_config:
 			settings = json.loads((self.home / '.multiSSH3.config.json').read_text())
@@ -155,6 +156,12 @@ def without_more(answer):
 				continue
 		kept.append(line)
 	return kept
+
+
+def test_a_host_that_mssh_has_a_key_of_is_asked_behind_an_option_too(remote):
+	# (without the key it is not: NOT_ASKED)
+	first, second = remote(own_known='dns1 ssh-ed25519 AAAA\n').query('mssh -q dns1 tail /var/log/s')
+	assert words(second) == ['/var/log/secure', '/var/log/sssd/', '/var/log/syslog']
 
 
 def test_the_host_s_names_come_as_a_second_answer(remote):

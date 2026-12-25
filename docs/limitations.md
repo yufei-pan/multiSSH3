@@ -2099,15 +2099,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: planned for the version after the one that brings this.
 - Noted: 2026-12-25.
 
-### A host only DNS knows is not asked for its file names behind an option
-- Kind: deferred
-- What the operator sees: `mssh -u root dns1 tail /var/log/<TAB>` gives this machine's names where only mssh's history or an alias's list
-  knows `dns1`.
-- Why: those two can hold a password as a host (`mssh -P hunter2 web1`, `DBPW=Tr0ub4,dor9` in an env file), and a name they alone know is
-  asked only right behind `mssh`.
-- Revisit when: once mssh has a known hosts file of its own and the completion reads it.
-- Noted: 2026-12-25.
-
 ### TAB asks again over a connection that gave no listing
 - Kind: deferred
 - What the operator sees: on an account with a forced command, or a server that asks for a second factor for each command, a TAB that asks

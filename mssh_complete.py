@@ -2364,8 +2364,11 @@ def build_index(directory, now=None, mssh=None):
 	read_ssh_config('/etc/ssh/ssh_config', '/etc/ssh', ssh_names, users, ssh_paths, controls, execs)
 	for name in ssh_names:
 		add(name, SRC_SSH_CONFIG)
-	for name in read_known_hosts('~/.ssh/known_hosts'):
-		add(name, SRC_KNOWN_HOSTS)
+	# (the user's, and mssh's own, where ssh puts each host that mssh connects to while host keys are not checked)
+	known_hosts = [os.path.expanduser(path) for path in ('~/.ssh/known_hosts', mssh._KNOWN_HOSTS_FILE)]
+	for path in known_hosts:
+		for name in read_known_hosts(path):
+			add(name, SRC_KNOWN_HOSTS)
 	for address in read_arp():
 		add(address, SRC_ARP, address)
 	aliases = collect_aliases(mssh, history_tokens, set(hosts) | history_tokens)
@@ -2405,8 +2408,8 @@ def build_index(directory, now=None, mssh=None):
 	if unavailable_path:
 		unavailable = sorted(name for name in mssh._read_unavailable_hosts_file(unavailable_path) if safe_field(name))
 	env_files = [os.path.expanduser(os.path.expandvars(path)) for path in (mssh._env_files or mssh.DEFAULT_ENV_FILES)]
-	sources = [history_path, mssh.DEFAULT_HOST_FILE, os.path.expanduser('~/.ssh/config'), '/etc/ssh/ssh_config',
-		os.path.expanduser('~/.ssh/known_hosts')] + ssh_paths + env_files + [os.path.expanduser(path) for path in mssh.CONFIG_FILE_CHAIN]
+	sources = [history_path, mssh.DEFAULT_HOST_FILE, os.path.expanduser('~/.ssh/config'), '/etc/ssh/ssh_config'
+		] + known_hosts + ssh_paths + env_files + [os.path.expanduser(path) for path in mssh.CONFIG_FILE_CHAIN]
 	if unavailable_path:
 		sources.append(unavailable_path)
 	sources += [os.path.abspath(mssh.__file__), os.path.abspath(__file__)]

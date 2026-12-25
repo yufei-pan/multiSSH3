@@ -31,6 +31,7 @@ def home(tmp_path, monkeypatch):
 	(home / '.ssh' / 'config').write_text('Host jump1 jump2 *.corp\n  User ops\nInclude extra.conf\n')
 	(home / '.ssh' / 'extra.conf').write_text('Host bastion\n')
 	(home / '.ssh' / 'known_hosts').write_text('kh1,10.9.9.9 ssh-ed25519 AAAA\n|1|hashed= ssh-rsa AAAA\n[kh2]:2222 ssh-rsa AAAA\n')
+	(home / '.ssh' / 'mssh_known_hosts').write_text('own1 ssh-ed25519 AAAA\n[own2]:2222 ssh-ed25519 AAAA\n')
 	env_file = home / 'hosts.env'
 	env_file.write_text("racks='rack[1-3]'\nPATH=/usr/bin:/bin\nEDITOR=vim\n")
 	monkeypatch.setenv('HOME', str(home))
@@ -103,7 +104,7 @@ def test_build_index_collects_every_source(home):
 	index, _ = build()
 	hosts = mc.HostTable(index)
 	names = set(hosts.names)
-	assert {'jump1', 'jump2', 'bastion', 'kh1', '10.9.9.9', 'kh2', 'rack1', 'rack2', 'rack3', 'storage1', 'storage2'} <= names
+	assert {'jump1', 'jump2', 'bastion', 'kh1', '10.9.9.9', 'kh2', 'own1', 'own2', 'rack1', 'rack2', 'rack3', 'storage1', 'storage2'} <= names
 	assert '*.corp' not in names and 'gpu[01-16]' not in names
 	assert hosts.alias_names == ['racks']
 	assert hosts.alias_members(0) == ['rack1', 'rack2', 'rack3']
