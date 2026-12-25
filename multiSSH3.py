@@ -384,7 +384,8 @@ def _install_signal_handlers():
 
 def input_with_timeout_and_countdown(timeout, prompt='Please enter your selection'):
 	"""
-	Ask the user for a line, counting down `timeout` seconds.
+	Ask the user for a line, counting down `timeout` seconds. A question of several lines starts with
+	_drop_what_waits, before its first one: whoever answers that at once (expect) is heard.
 
 	Returns the line stripped, or None when the time is up or nobody can answer (stdin is not a
 	terminal), so the caller takes its default. Outside Windows nothing keeps reading stdin once it
@@ -408,8 +409,6 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 		# select() cannot wait on a Windows console, nor on a stdin without a file descriptor
 		return _input_with_timeout_by_thread(timeout, prompt)
 	encoding = getattr(sys.stdin, 'encoding', None) or 'utf-8'
-	# what was typed or pasted before the question is no answer to it
-	_drop_what_waits(fd)
 	eprint(f"{prompt} [{timeout}s]: ", end='', flush=True)
 	typed = b''
 	shown = timeout
@@ -439,15 +438,18 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 		eprint()
 		return None
 	# time is up: a half-typed answer was meant for this prompt, not for what reads the terminal next
-	_drop_what_waits(fd)
+	_drop_what_waits()
 	eprint()  # move to the next line
 	return None
 
-def _drop_what_waits(fd):
-	'''Throw away what was typed at the terminal fd and not read yet.'''
+def _drop_what_waits():
+	'''Throw away what was typed at the terminal, if stdin is one, and not read yet: before a question it is no answer to it.'''
 	try:
 		import termios
-		termios.tcflush(fd, termios.TCIFLUSH)
+		fd = sys.stdin.fileno()
+		# (typed while mssh is in the background, it is for another program, and the terminal would stop mssh for the asking)
+		if os.tcgetpgrp(fd) == os.getpgrp():
+			termios.tcflush(fd, termios.TCIFLUSH)
 	except Exception:
 		pass
 
@@ -2615,9 +2617,9 @@ def _range_names(text, limit):
 				values = alphanumeric[alphanumeric.index(range_start):alphanumeric.index(range_end) + 1]
 			else:
 				values = None
-			if len(parts) > 1 and range_start[:1].isalpha() and range_end and (not values or range_end.isdecimal() and not (head or tail)):
-				# a name, not a range: db-1 and db-b of [web1,db-1,db-b], which would count down as hex digits, and name nobody. With no text around the list
-				# db-100 too, which would be db, dc, ... ff and 100
+			if len(parts) > 1 and range_start[:1].isalpha() and range_end and (not values or range_end.isdecimal() and not head):
+				# a name, not a range: db-1 and db-b of [web1,db-1,db-b], which would count down as hex digits, and name nobody. With no text in front of the
+				# list ([web1,db-100].lan) db-100 too, which would be db, dc, ... ff and 100
 				values = [part]
 			if values is None:
 				expandedhosts.add(hostname)
@@ -2653,7 +2655,7 @@ def __expand_hostname(text, validate=True):# -> set:
 		  (0-9 then A-Z then a-z), so [9-A] yields 9,A and [Z-a] yields Z then a — not a
 		  contiguous Unicode range.
 		- In a list, a part that starts with a letter is a range only where it counts up ([a-c], [fa-ff,1]). Else it is a name:
-		  [web1,db-1,db-b]. With no text around the list, so is one that ends in a number ([web1,db-100]).
+		  [web1,db-1,db-b]. With no text in front of the list, so is one that ends in a number ([web1,db-100], [web1,db-100].lan).
 		- A network (10.0.0.0/24) stands for the addresses of its hosts: all but its own and the broadcast
 		  address (/31 and /32: all). A host's address with the length of its network (10.0.0.5/24) is the host.
 		- A range with an end missing (node[1-], node[-3], rack[a-]) makes the name invalid, and so
@@ -3384,14 +3386,14 @@ _COPY_TOOL_DROP_LINES = {
 # the others; in the captures, 3.1.2 gave 12 for a connect timeout and 3.5.0 for a jump host that refused)
 _SSH_FAILED_RETURN_CODES = {'ssh': (255,), 'scp': (255, 1), 'rsync': (255, 12)}
 
-_LoginDrop = namedtuple('_LoginDrop', ['banners', 'drops', 'nothing_received', 'at_jump_host'])
+_LoginDrop = namedtuple('_LoginDrop', ['banners', 'drops', 'nothing_received', 'told'])
 _LoginDrop.__doc__ = '''
 A run that ended with the server dropping ssh's connection before login, from _login_drop.
 
 banners holds each banner exchange line's reason ('read: Connection reset by peer' or 'Connection
 closed by remote host'); drops 'closed' or 'reset' for each "Connection closed / reset by" line, in
-order; nothing_received is True when rsync said it received 0 bytes; at_jump_host when one of those lines names an
-address and one UNKNOWN: a ProxyJump child's connection to the jump host was dropped, and so ssh's own through it.
+order; nothing_received is True when rsync said it received 0 bytes; told when the lines say that no host took a login
+(_login_drop_is_safe_to_retry).
 '''
 
 def _login_drop(returncode, stdout, stderr, tool):
@@ -3418,7 +3420,9 @@ def _login_drop(returncode, stdout, stderr, tool):
 	banners = []
 	drops = []
 	nothing_received = False
-	addresses = set()
+	# the addresses of a "Connection closed / reset by" line with no line of the banner exchange right in front of it
+	lone = set()
+	explained = False
 	for line in stderr:
 		line = line.strip()
 		if not line:
@@ -3426,11 +3430,14 @@ def _login_drop(returncode, stdout, stderr, tool):
 		match = _SSH_BANNER_DROP.fullmatch(line)
 		if match:
 			banners.append(match.group(1))
+			explained = True
 			continue
 		match = _SSH_CONNECTION_DROP.fullmatch(line)
 		if match:
 			drops.append(match.group(1))
-			addresses.add(match.group(2))
+			if not explained:
+				lone.add(match.group(2))
+			explained = False
 			continue
 		match = tool_lines.fullmatch(line) if tool_lines else None
 		if not match:
@@ -3439,7 +3446,8 @@ def _login_drop(returncode, stdout, stderr, tool):
 			nothing_received = True
 	if not banners and not drops:
 		return None
-	return _LoginDrop(banners, drops, nothing_received, 'UNKNOWN' in addresses and len(addresses) > 1)
+	# (without any line of the banner exchange, a ProxyJump child's line on the jump host and ssh's own, through it: OpenSSH 9.9 and later)
+	return _LoginDrop(banners, drops, nothing_received, lone <= {'UNKNOWN'} if banners else 'UNKNOWN' in lone and len(lone) > 1)
 
 def _shows_dropped_login(drop):
 	'''Whether a _login_drop result shows the connection ended before login: a lone reset can come later too.'''
@@ -3458,22 +3466,22 @@ def _dropped_login_hint(count, max_connections):
 	else:
 		cure = 'try fewer at once, e.g. -m 10'
 	return ("Hint: the server dropped {} before login: sshd's MaxStartups (default 10:30:100), on the hosts "
-		"or a ProxyJump bastion, turns away connections opened at once; {}. One that closes each connection "
-		"may be refusing the user after the login ( PAM ), without a word".format(
+		"or a ProxyJump bastion, turns away connections opened at once; {}, or raise it there. One that closes each connection "
+		"may be refusing the user after the login ( PAM ), without a word: its auth log tells".format(
 		'1 connection' if count == 1 else '{} connections'.format(count), cure))
 
 def _login_drop_is_safe_to_retry(drop, tool):
 	'''
-	Whether a run dropped before login (_login_drop) can be made again: where a line of the banner exchange says that the connection ended with ssh's and sshd's
-	first words, before any login, or a ProxyJump child's line that the jump host dropped it: the host then heard nothing. A lone "Connection closed by ADDRESS
-	port PORT" does not tell: OpenSSH 9.9 and later say no more of some MaxStartups drops, and every ssh from 8.0 on says it where the host took the login and its account
-	rules (PAM) then turned the user away without a word. Made four times, such a login can lock an account, or the address this machine comes from. A reset
-	reads the same before and after the login too: only the banner exchange line before it tells. rsync must have received nothing.
+	Whether a run dropped before login (_login_drop) can be made again: where a line of the banner exchange says that each connection ended with ssh's and sshd's
+	first words, before any login. A lone "Connection closed by ADDRESS port PORT" does not tell: OpenSSH 9.9 and later say no more of some MaxStartups drops, and
+	every ssh from 8.0 on says it where the host took the login and its account rules (PAM) then turned the user away without a word. Made four times, such a login
+	can lock an account, or the address this machine comes from. From 9.9 on a jump host's reads the same both ways too, and is made again all the same: with many
+	hosts behind it, it is mostly MaxStartups. A reset reads the same before and after the login too: only the banner exchange line before it tells. rsync must
+	have received nothing.
 	'''
-	told = bool(drop.banners) or drop.at_jump_host
 	if tool == 'rsync':
-		return told and drop.nothing_received
-	return told and ('reset' not in drop.drops or _SSH_RESET_BANNER in drop.banners)
+		return drop.told and drop.nothing_received
+	return drop.told and ('reset' not in drop.drops or _SSH_RESET_BANNER in drop.banners)
 
 def _note(host, line):
 	'''A line for the host's output, and its stderr with --debug.'''
@@ -3908,8 +3916,8 @@ def _scp_shell_quoted(path, keep_globs):
 	return quoted if keep_globs else quoted.replace('\\\n', "'\n'")
 
 # what a shell reads as one word: plain characters, globs and braces, quotes in pairs, a \ in front of anything but a letter or digit (mnt-a\x2db is a name),
-# $NAME, ${NAME}, $(...) and `...`
-_SHELL_WORD_RE = re.compile(r'''(?!#)(?:[^\s'"\\$`;&|<>()]|\\[^\w\n]|'[^']*'|"(?:[^"\\]|\\.)*"|\$(?:[A-Za-z_]\w*(?!\w)|\{\w[^\s{}]*\}|\([^()]*\))|`[^`]*`)*''')
+# $NAME, ${...} and $(...), with one more pair of these brackets inside ( $(basename $(pwd)) ), $'...' and `...`
+_SHELL_WORD_RE = re.compile(r'''(?!#)(?:[^\s'"\\$`;&|<>()]|\\[^\w\n]|'[^']*'|"(?:[^"\\]|\\.)*"|\$(?:[A-Za-z_]\w*(?!\w)|\{\w(?:[^\s{}]|\{[^\s{}]*\})*\}|\((?:[^()]|\([^()]*\))*\)|'(?:[^'\\]|\\.)*')|`[^`]*`)*''')
 
 def _rsync_remote_paths(paths, typed, words=()):
 	'''
@@ -3922,7 +3930,9 @@ def _rsync_remote_paths(paths, typed, words=()):
 	may still find another directory on the host ([ab] finds a).
 	'''
 	if typed:
-		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, paths)) or any(re.match(r'~(?!/)', path) for path in paths)
+		# (with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: it goes as typed too)
+		read = [re.sub(r'(\\\W)|\\\w', r'\1', path) if any('\\' in name and re.search(r'[*?[]', name) for name in path.split('/')) else path for path in paths]
+		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, read)) or any(re.match(r'~(?!/)', path) for path in paths)
 			or '--old-args' in words or os.environ.get('RSYNC_OLD_ARGS', '0') not in ('', '0'))
 	else:
 		as_it_is = not any(char in _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS for path in paths for char in path)
@@ -4055,20 +4065,25 @@ def _links_out_of_destination(host):
 	inside = os.path.join(os.path.realpath(destination), '')
 	links = {}
 	for source in host.files:
-		for place in _places_of(source, destination):
+		for place in _places_of(source, destination, as_written=True):
 			below = [] if os.path.islink(place) else (os.path.join(folder, entry) for folder, folders, files in os.walk(place) for entry in folders + files)
 			for path in itertools.chain([place], below):
-				if os.path.islink(path) and not os.path.join(os.path.realpath(path), '').startswith(inside):
-					links[path] = os.readlink(path)
+				try:
+					if os.path.islink(path) and not os.path.join(os.path.realpath(path), '').startswith(inside):
+						links[path] = os.readlink(path)
+				except OSError:
+					# (gone, or no link any more: another host, whose destination it is too, was faster)
+					continue
 	return list(links.items())
 
-def _places_of(source, destination):
+def _places_of(source, destination, as_written=False):
 	'''
 	What lies in the directory destination under the name of a gather's source, or under the names that the host's shell makes of it; the destination itself
-	where the host alone knows the name: of ~ and ., or behind a $, a quote or a \\.
+	where the host alone knows the name: of ~ and ., of a [[:digit:]], which glob has not, or, but for a source that goes to the host as_written (scp's), behind
+	a $, a quote or a \\.
 	'''
 	name = source.rstrip('/').rsplit('/', 1)[-1]
-	if name in ('', '.', '..') or re.search(r'\A~|[$`\'"\\]|\[\[', name):
+	if name in ('', '.', '..') or '[:' in name or re.match(r'~[^/]*/*\Z', source) or not as_written and re.search(r'[$`\'"\\]', name):
 		return [os.path.join(destination, '')]
 	places = [place for name in _brace_alternatives(name) for place in [os.path.join(destination, name)] + glob.glob(os.path.join(glob.escape(destination), name))]
 	return [place for place in dict.fromkeys(places) if os.path.lexists(place)]
@@ -5126,8 +5141,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 		returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
 	finally:
 		# however the tries ended
-		_take_off_sent_link(host)
 		_put_back_links(host)
+		_take_off_sent_link(host)
 	if returncode is not None:
 		note = _changed_host_key_note(host)
 		if note:
@@ -5308,6 +5323,11 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 				except FileNotFoundError:
 					# (another host, whose destination it is too, took it aside, and puts it back)
 					host.links_aside.pop()
+				except OSError as e:
+					# (a folder that is not ours to change)
+					host.links_aside.pop()
+					_report(host, f'{reason} Not trying scp: it would write through {path}, a symbolic link that leads out of {host.command} and could not be taken aside: {e.strerror}')
+					return returncode
 			host.output.append(f'{reason} Trying SCP connection...')
 			if __DEBUG_MODE:
 				host.stderr.append(f'{reason} Trying SCP connection...')
@@ -6832,13 +6852,11 @@ def _note_unasked_passwords(hosts, password):
 	Host.use_terminal), and what to do instead.
 
 	Only from ssh's own lines (_ssh_own_lines): an ssh run by the command, or a jump host, is not the one
-	mssh started. Not with -p, where sshpass answered and the password was wrong.
+	mssh started. Not where something answered (_ssh_cannot_ask), as sshpass with -p: the password was wrong.
 	'''
-	if os.name != 'posix' or (password and 'sshpass' in _binPaths):
-		return
 	names = []
 	for host in hosts:
-		if host.use_terminal or host.ipmi or host.shell or not host.returncode:
+		if not _ssh_cannot_ask(host, password) or host.ipmi or host.shell or not host.returncode:
 			continue
 		own = _ssh_own_lines(host)
 		# a copy's lines hold a ProxyJump child's: where ssh's own say the host never spoke, a denial is the jump host's. One whose key changed gets
@@ -6852,7 +6870,7 @@ def _note_unasked_passwords(hosts, password):
 				break
 	if names:
 		# a key's passphrase it could not ask for leaves the same line: the key is skipped, password is next
-		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only when one command '
+		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only on a terminal, when one command '
 			'runs at a time without the curses display. Use -p - to type it once{}, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
 			','.join(compact_hostnames_local(names)), '' if 'sshpass' in _binPaths else ' (it needs sshpass, which is not installed here)'))
 
@@ -8566,7 +8584,8 @@ def _sudo_user_of(path):
 
 	Root writes such a config with that user's rights (see _as_user): their dotfiles link is followed
 	only where they may write, and the files are theirs, also on an NFS home that squashes root. Whose
-	path is: the link itself or the file (lstat), for a missing one the nearest directory above it. A
+	path is: the link itself or the file (lstat), for a missing one the nearest directory above it,
+	itself (at some sites /home/NAME is root's link to it). A
 	path of anyone else (a link a stranger planted in /tmp, where root's config, which can hold
 	passwords, must never go), and every path when mssh runs as itself or as root without sudo, gives None.
 	'''
@@ -8577,16 +8596,17 @@ def _sudo_user_of(path):
 	except (KeyError, ValueError):
 		return None
 	path = os.path.abspath(path)
+	look = os.lstat
 	while True:
 		try:
-			owner = os.lstat(path).st_uid
+			owner = look(path).st_uid
 			break
 		except OSError:
 			# missing, or not for root to look at (a home that squashes root): what is above it decides
 			parent = os.path.dirname(path)
 			if parent == path:
 				return None
-			path = parent
+			path, look = parent, os.stat
 	if uid == 0 or owner != uid:
 		return None
 	try:
@@ -8652,6 +8672,7 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 		exists = os.path.isfile(CONFIG_FILE)
 	backup = not force
 	if not force and exists:
+		_drop_what_waits()
 		eprint(f"Warning: {CONFIG_FILE!r} already exists, what to do? (o/b/n)")
 		eprint("o:  Overwrite the file")
 		eprint(f"b:  Back up the current config file to {CONFIG_FILE + '.bak'!r} and write the new config file (default)")
@@ -9589,6 +9610,7 @@ def process_commands(args):
 	# ssh; one on one it is the command of its host)
 	one_word = (1,) if args.oneonone else (0, 1)
 	if not (args.file or args.file_sync) and len(args.commands) > 1 and all(len(command.split()) in one_word for command in args.commands):
+		_drop_what_waits()
 		eprint("Multiple one word command detected, what to do? (1/m/n)")
 		eprint(f"1:  Run 1 command [{' '.join(args.commands)}] on all hosts ( default )")
 		eprint(f"m:  Run multiple commands [{', '.join(args.commands)}] on all hosts")

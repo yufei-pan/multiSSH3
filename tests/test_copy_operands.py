@@ -3,6 +3,8 @@ A path reaches rsync and scp as what it is, whatever its name holds: with the re
 words mssh gives them.
 '''
 import os
+import shutil
+import subprocess
 import time
 
 import pytest
@@ -112,7 +114,8 @@ def test_which_copies_are_a_sync(tmp_path, destination, file_sync, synced):
 
 # one word to a shell, which may be written for it
 SHELL_WORDS = ["/etc/app-1_2.d/f", "/etc/my\\ app/f", "'/etc/my app/f'", '/etc/"my app"/f', "/etc/'app'/f", "/srv/rock'n'roll/f", "/data/run\\[1\\]/f", "/var/log/{a,b}/[0-9]?.log",
-	"/home/$USER/${APP}/a#b/f", "/data/${RUN:-1}/f", "/opt/$(hostname -s)/f", "/opt/`hostname -s`/f", "~/app/*.log", "~/my\\ app/f", "~carol/my\\ app/f", "~"]
+	"/home/$USER/${APP}/a#b/f", "/data/${RUN:-1}/f", "/data/${RUN:-${ALT}}/f", "/opt/$(hostname -s)/f", "/opt/$(basename $(pwd))/f", "/data/day$((RUN+1))/f", "/opt/`hostname -s`/f",
+	"/etc/$'my app'/f", "~/app/*.log", "~/my\\ app/f", "~carol/my\\ app/f", "~"]
 
 
 @pytest.mark.parametrize("typed", SHELL_WORDS + ["/etc/my app/f", "/etc/it's my app/f", "/etc/mnt-a\\x2db.mount"])
@@ -142,6 +145,11 @@ def test_no_typed_path_is_written_anew(tmp_path, typed, scp):
 	("/etc/systemd/system/mnt-a\\x2db.mount", ["-s", "/etc/systemd/system/mnt-a\\x2db.mount"]),
 	("/data/x$1/", ["-s", "/data/x$1/"]),
 	("/data/price$/", ["-s", "/data/price$/"]),
+	# (beside a glob rsync itself would take the \ for a quote with -s, and find nothing)
+	("/etc/systemd/system/mnt-a\\x2d*.mount", ["/etc/systemd/system/mnt-a\\x2d*.mount"]),
+	("/units/mnt-a\\\\x2d*.mount", ["/units/mnt-a\\\\x2d*.mount"]),
+	("/mnt-a\\x2db/*.log", ["-s", "/mnt-a\\x2db/*.log"]),
+	("/my app/a\\x2d*", ["-s", "/my app/a\\x2d*"]),
 	# (only a shell knows whose home it is)
 	("~carol/my app/", ["~carol/my app/"]),
 ])
@@ -159,10 +167,12 @@ def test_a_path_that_is_the_host_s_shell_s_to_read_keeps_the_others_as_typed_too
 	assert "-s" not in fetch and fetch[-3:] == ["mock-a:~carol/x", "mock-a:/my app", "/new/"]
 
 
-def test_a_path_of_many_variables_is_read_at_once():
+@pytest.mark.parametrize("path", ["$LONG_NAME/" * 7 + "my app", "$(a$(b)" * 500 + " ", "${a:-${b}" * 500 + " ", "$'a\\'b" * 500 + " ", "\\x*[" * 1000 + " "],
+	ids=["variables", "commands", "defaults", "quotes", "globs"])
+def test_a_long_path_is_read_at_once(path):
 	# (each name in one way alone: in every way it can be cut, the time grows ninefold with each)
 	started = time.process_time()
-	assert multiSSH3._rsync_remote_paths(["$LONG_NAME/" * 7 + "my app"], True)[1] == ["-s"]
+	assert multiSSH3._rsync_remote_paths([path], True)[1] == ["-s"]
 	assert time.process_time() - started < 1
 
 
@@ -191,6 +201,22 @@ def test_a_typed_path_goes_to_that_name_and_not_to_the_one_beside_it(real_host, 
 	assert (real_host.srv / name / "f").exists() and not (real_host.srv / beside / "f").exists()
 	assert real_host.fetch(["{}/{}/g".format(real_host.srv, typed)], str(real_host.here) + "/").returncode == 0
 	assert (real_host.here / "g").read_text() == name
+
+
+@pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])
+def test_a_glob_finds_the_names_with_the_backslash_in_front_of_it(real_host, tmp_path, scp):  # noqa: F811
+	# (as systemd names its units. An rsync that leaves the path to the host's shell loses the \ there, as with every mssh: this one is asked what it hands on)
+	asks = tmp_path / "asks"
+	asks.write_text("#!/bin/sh\necho \"$*\" > '{}/asked'\n".format(tmp_path))
+	asks.chmod(0o755)
+	subprocess.run([shutil.which("rsync"), "--rsh", str(asks), str(asks), "h1:a b"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+	if not scp and "a\\ b" not in (tmp_path / "asked").read_text():
+		pytest.skip("this rsync leaves a path to the host's shell")
+	for name in ("mnt-a\\x2db.mount", "mnt-a\\x2dc.mount", "mnt-ax2dd.mount"):
+		(real_host.srv / name).write_text(name)
+
+	assert real_host.fetch([real_host.srv / "mnt-a\\x2d*.mount"], str(real_host.here) + "/", scp=scp).returncode == 0
+	assert _tree(real_host.here) == ["mnt-a\\x2db.mount", "mnt-a\\x2dc.mount"]
 
 
 # (without what a shell reads as a word written for it)

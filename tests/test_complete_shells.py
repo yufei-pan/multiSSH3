@@ -3961,6 +3961,14 @@ def test_bash_with_direxpand_a_name_that_holds_a_dollar_or_a_backtick_takes_no_n
 	assert local_words('bash', line)[-1].endswith(('/' if '/' in typed else '') + common) and '\\~' not in line, line
 
 
+@pytest.mark.parametrize('typed, name', [('mssh -f "$HOME/zz\'s/', "zz's"), ("mssh -f $HOME/zz\\'s/", "zz's"), ('mssh -f $HOME/zz\\`b/', 'zz`b'), ('mssh -f "${HOME}/zz\\"b/', 'zz"b'), ('mssh -f ~/zz\\ b/', 'zz b')])
+@pytest.mark.parametrize('inside', ['in1', 'in$2'])
+def test_bash_with_direxpand_a_directory_whose_name_is_quoted_is_the_one_behind_the_variable(tmp_path, typed, name, inside):
+	# (the glue enters some of them, and their names come with the $HOME as typed; bash gives the others with what it, or a ~, stands for)
+	line, _ = review_line(tmp_path, 'readline', typed, home_files=[name + '/' + inside], extra='shopt -s direxpand', read_remote=False)
+	assert local_words('bash', line, str(tmp_path / 'home'))[-1] == str(tmp_path / 'home' / name / inside), line
+
+
 @pytest.mark.parametrize('options', ['', 'shopt -s direxpand'])
 @pytest.mark.parametrize('typed, expected', [('mssh $ZZHO', 'mssh $ZZHOSTS '), ('mssh "$ZZHO', 'mssh "$ZZHOSTS" '), ('mssh ${ZZHO', 'mssh ${ZZHOSTS} '), ('mssh -u $ZZHO', 'mssh -u $ZZHOSTS '),
 	('mssh -X "$ZZHO', 'mssh -X "$ZZHOSTS" '), ('mssh -f $ZZHO', 'mssh -f $ZZHOSTS '), ('mssh $ZZDI', 'mssh $ZZDIR/')])

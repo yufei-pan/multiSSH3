@@ -1173,14 +1173,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### Some connections that a busy host turns away are not tried again
 - Kind: known limitation
-- What the operator sees: with OpenSSH 9.9 or later on this machine, about half of the connections that a host's own `MaxStartups` turns away show only
+- What the operator sees: with OpenSSH 9.9 or later on this machine, a quarter to a third of the connections that a host's own `MaxStartups` turns away show only
   `Connection closed by ADDRESS port PORT`. mssh does not make those again: the host fails, with a hint to try fewer at once (`-m 10`). Those that name
   the banner exchange, as every one from OpenSSH 7.4 and 8.0 (CentOS 7, EL8) does, and those that a jump host turns away, are tried again as before; those
   of a host behind a jump host are not where ssh says only `Connection closed by UNKNOWN port 65535`. No command whose ssh has no log of its own (`-y` in
   `-ea`, no runtime directory) is tried again.
 - Why: a host that takes the login and then refuses the user (PAM) looks the same, and the same login made four times can lock the account. Up to 6.88 a
   line that ssh printed for every host told them apart; with a known hosts file of mssh's own it comes for new hosts alone.
-- Revisit when: ssh's line tells the two apart.
+- Revisit when: mssh can ask for ssh's `LogLevel VERBOSE` lines without overriding the ssh config's own `LogLevel`: OpenSSH 9.9 and 10.0 print the banner
+  exchange line there for `MaxStartups`, and none for a refusal.
 - Approved: chief's decision C1403, 2026-12-25, not the user's words. To undo, the user says: "try a dropped login again also where the host may have
   refused it". It ends the retry of a command without ssh's log, which the user had kept on 2026-10-24 ("Drop the check (Recommended)").
 

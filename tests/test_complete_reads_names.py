@@ -61,9 +61,9 @@ def test_bash_an_empty_directory_s_name_is_a_name(tmp_path, typed, name):
 
 
 @pytest.mark.parametrize('typed', ['mssh h cat da', 'mssh h zzunknown da', 'mssh h zznaive da', 'mssh h ./da', 'mssh -f da', 'mssh da'])
-@pytest.mark.parametrize('name', ['da=${PWD@P}', 'da:${PWD@P}', 'da"${PWD@P}'])
+@pytest.mark.parametrize('name', ['da=${PWD@P}', 'da:${PWD@P}', 'da"${PWD@P}', 'da=$[${PWD##*,}]', 'da=${v[${PWD##*,}]}'])
 def test_bash_the_name_of_the_folder_one_stands_in_is_a_name(tmp_path, typed, name):
-	here = 'zz$(' + RUN + ')'
+	here = 'zz$(' + RUN + ')' if '@P' in name else 'zz,v[$(' + RUN + ')]'
 	line, _ = tab(tmp_path, 'bash', typed, dirs=[here + '/' + name], steps=['\t', '\t'], extra="cd '{}'".format(here))
 	assert line.endswith('/') and not [where for where, _, names in os.walk(str(tmp_path / 'work')) if 'ran' in names], line
 

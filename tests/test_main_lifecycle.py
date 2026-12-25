@@ -233,6 +233,8 @@ def terminal_stdin(monkeypatch):
 	pty = pytest.importorskip("pty")
 	master, slave = pty.openpty()
 	monkeypatch.setattr(sys, "stdin", io.open(slave, "r", closefd=False))
+	# (mssh's own terminal, and mssh in its foreground)
+	monkeypatch.setattr(multiSSH3.os, "tcgetpgrp", lambda fd: os.getpgrp())
 	yield master, slave
 	os.close(master)
 	os.close(slave)
@@ -256,14 +258,14 @@ def _next_read(fd, settle=0.3):
 		fcntl.fcntl(fd, fcntl.F_SETFL, flags)
 
 
-def _type_at_the_prompt(monkeypatch, master, typed):
-	"""Type at the terminal once the prompt stands there."""
+def _type_at_the_prompt(monkeypatch, master, typed, line="Please enter"):
+	"""Type at the terminal once the prompt, or the line of the question that starts with line, stands there."""
 	waiting = [typed]
 	eprint = multiSSH3.eprint
 
 	def answering(*args, **kwargs):
 		eprint(*args, **kwargs)
-		if waiting and args and str(args[0]).startswith("Please enter"):
+		if waiting and args and str(args[0]).startswith(line):
 			os.write(master, waiting.pop())
 	monkeypatch.setattr(multiSSH3, "eprint", answering)
 
@@ -275,17 +277,31 @@ def test_prompt_returns_the_line_typed_at_the_terminal(terminal_stdin, monkeypat
 	assert multiSSH3.input_with_timeout_and_countdown(int(WAIT)) == "m"
 
 
+@pytest.mark.parametrize("question", ["commands", "config"])
 @pytest.mark.parametrize("answered", [False, True])
-def test_what_was_typed_before_the_prompt_is_no_answer_to_it(terminal_stdin, monkeypatch, answered):
-	# the next line of a paste, or a command typed ahead: mssh ... starts with an m, and overwrite.sh with an o
+def test_what_was_typed_before_a_question_is_no_answer_to_it(terminal_stdin, monkeypatch, tmp_path, question, answered):
+	# the next line of a paste, or a command typed ahead: mssh ... starts with an m, and overwrite.sh with an o. Who answers the question's first line (expect)
+	# is heard
 	master, slave = terminal_stdin
 	os.write(master, b"mssh node1 uptime\nover")
 	# (a terminal hands what is typed on in its own time: once it can be read, it waits)
 	assert select.select([slave], [], [], WAIT)[0]
-	if answered:
-		_type_at_the_prompt(monkeypatch, master, b"n\n")
-
-	assert multiSSH3.input_with_timeout_and_countdown(int(WAIT) if answered else 1) == ("n" if answered else None)
+	asked = multiSSH3.input_with_timeout_and_countdown
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda timeout: asked(int(WAIT) if answered else 1))
+	args = multiSSH3.process_args(["h", "ls", "df"])
+	if question == "commands":
+		if answered:
+			_type_at_the_prompt(monkeypatch, master, b"m\n", "Multiple one word command detected")
+		assert multiSSH3.process_commands(args).commands == (["ls", "df"] if answered else ["ls df"])
+	else:
+		config = tmp_path / "multiSSH3.config.json"
+		config.write_text("{}")
+		monkeypatch.setattr(multiSSH3, "__configs_from_file", {})
+		if answered:
+			_type_at_the_prompt(monkeypatch, master, b"o\n", "Warning: ")
+		assert multiSSH3.write_default_config(args, str(config))
+		# (moved to the .bak by default)
+		assert os.path.exists(str(config) + ".bak") == (not answered)
 
 
 def test_prompt_leaves_no_reader_behind_when_time_is_up(terminal_stdin, capsys):

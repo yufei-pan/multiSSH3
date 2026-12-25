@@ -342,6 +342,17 @@ def test_a_note_says_why_ssh_did_not_ask_for_the_password(fake_host, monkeypatch
 
 
 @pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")
+def test_the_note_names_the_one_host_of_a_run_from_cron(fake_host, monkeypatch, capsys):
+	# (its ssh has mssh's own terminal, and there is none)
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: False)
+	for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+		monkeypatch.delenv(name, raising=False)
+	err = _run_and_note(fake_host, monkeypatch, capsys, {"bob@node1": _denied("bob", "node1")}, use_terminal=True)
+
+	assert "ssh could not ask for the password (or key passphrase) of bob@node1: it may ask only on a terminal, when one command runs at a time" in err
+
+
+@pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")
 @pytest.mark.parametrize("password", [None, "hunter2"])
 def test_the_note_says_that_p_needs_sshpass_where_there_is_none(fake_host, monkeypatch, capsys, password):
 	# given or not: nothing hands the password to ssh, and what is typed into the display goes to the command
@@ -379,6 +390,7 @@ def test_no_note_unless_ssh_wanted_a_password_it_could_not_ask_for(fake_host, mo
 	kwargs = {}
 	if case == "terminal":
 		kwargs["use_terminal"] = True  # it could ask: the password was wrong or not typed
+		monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 	elif case == "sshpass":
 		kwargs["password"] = "wrong"  # sshpass answered: the password was wrong
 	elif case == "publickey_only":

@@ -61,6 +61,9 @@ class RealHost:
 		self.rsync("echo 'rsync: command not found' >&2; exit 127")
 
 	def copy(self, files, destination, timeout=60, file_sync=False, **kwargs):
+		# (a Mac's openrsync takes neither of these, and scp stands in for it)
+		if not kwargs.get("scp") and subprocess.run([shutil.which("rsync"), "-X", "--info=name", "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode:
+			pytest.skip("no rsync of 3.1 or later here")
 		# (scp has its ssh from -S; rsync has it from mssh, and the script passes over the option)
 		kwargs["extraargs"] = "-S {} {}".format(self.ssh, kwargs.get("extraargs", ""))
 		host = multiSSH3.Host("h1", str(destination), files=[str(path) for path in files], **kwargs)
@@ -79,9 +82,6 @@ def real_host(tmp_path, monkeypatch):
 			pytest.skip("no {} here".format(program))
 	if not any(map(os.path.exists, SFTP_SERVERS)) and not multiSSH3._scp_uses_remote_shell([shutil.which("scp"), "-rp"]):
 		pytest.skip("scp speaks SFTP here, and there is no server for it")
-	# (a Mac's openrsync takes neither of these, and scp stands in for it)
-	if subprocess.run([shutil.which("rsync"), "-X", "--info=name", "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode:
-		pytest.skip("no rsync of 3.1 or later here")
 	return RealHost(tmp_path, monkeypatch)
 
 
@@ -242,9 +242,17 @@ def test_scp_brings_a_tree_over_links_that_lead_out_and_leaves_the_others(real_h
 	(["."], "a/b", "/etc", True),
 	(["~"], "carol/.ssh", "/etc", True),
 	(["~carol"], "carol/x", "/etc", True),
-	(["/srv/$NAME"], "x", "/etc", True),
-	(["/srv/my\\ app"], "my app/x", "/etc", True),
 	(["~"], "carol/x", "../y", False),
+	(["/var/log/app[[:digit:]]"], "app1", "/etc", True),
+	(["/var/log/app[![:digit:]]"], "appx", "/etc", True),
+	# (scp gets what a shell would read as the name that it is: nothing else can come in its place)
+	(["/srv/o'brien.csv"], "o'brien.csv", "/etc", True),
+	(["/srv/o'brien.csv"], ".ssh/config", "/etc", False),
+	(["/srv/$NAME"], "$NAME", "/etc", True),
+	(["/srv/$NAME"], "x", "/etc", False),
+	(["/srv/my\\ app"], "my app", "/etc", False),
+	(["/srv/~x"], "~x", "/etc", True),
+	(["/srv/~x"], "y", "/etc", False),
 ])
 def test_which_links_lead_out_of_the_destination(tmp_path, fake_host, files, link, target, found):
 	out = tmp_path / "out"
@@ -381,9 +389,38 @@ def test_a_link_that_another_host_took_first_is_no_error(fake_host, monkeypatch,
 	# the same for a link in the place of the destination itself
 	host.gathers_to = link
 	os.symlink("/etc", link)
-	monkeypatch.setattr(multiSSH3.os, "readlink", lambda path: os.unlink(path) or "/etc")
-	multiSSH3._take_off_sent_link(host)
-	assert _warnings(host) == []
+	with monkeypatch.context() as patched:
+		patched.setattr(multiSSH3.os, "readlink", lambda path: os.unlink(path) or "/etc")
+		multiSSH3._take_off_sent_link(host)
+	# and for one that goes while mssh looks at it
+	os.symlink("/etc", link)
+	realpath = os.path.realpath
+
+	def and_then_it_is_gone(path):
+		leads_to = realpath(path)
+		if path == link:
+			os.unlink(link)
+		return leads_to
+	monkeypatch.setattr(multiSSH3.os.path, "realpath", and_then_it_is_gone)
+	assert links(host) == [] and not os.path.lexists(link) and _warnings(host) == []
+
+
+def test_scp_does_not_run_where_a_link_cannot_be_taken_aside(fake_host, monkeypatch, tmp_path):
+	# (one in a folder that is not ours to change)
+	for name in ("a", "b"):
+		os.symlink("/etc", str(tmp_path / name))
+	unlink = os.unlink
+
+	def not_b(path):
+		if path.endswith("b"):
+			raise PermissionError(13, "Permission denied", path)
+		unlink(path)
+	monkeypatch.setattr(multiSSH3.os, "unlink", not_b)
+	host, seen = _runs(monkeypatch, fake_host, [(12, RSYNC_MISSING_BASH, None)], lambda: None, str(tmp_path) + "/", files=["/srv/a", "/srv/b"], gatherMode=True)
+
+	assert host.returncode == 12 and [program for program, _ in seen] == ["rsync"]
+	assert "Not trying scp: it would write through {0}/b, a symbolic link that leads out of {0}/ and could not be taken aside: Permission denied".format(tmp_path) in host.stderr[-1]
+	assert [os.readlink(str(tmp_path / name)) for name in ("a", "b")] == ["/etc"] * 2 and _warnings(host) == []
 
 
 @pytest.mark.parametrize("returncode, stderr, extraargs", [

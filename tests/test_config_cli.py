@@ -478,12 +478,16 @@ def test_without_root_or_sudo_mssh_writes_as_itself(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(not hasattr(os, "seteuid") or os.geteuid() == 0, reason="POSIX, as a user other than root (root's own: the root tests)")
-@pytest.mark.parametrize("name", ["config.json", "missing/config.json"], ids=["the_file", "a_missing_one_s_directory"])
+@pytest.mark.parametrize("name", ["config.json", "missing/config.json", "link/config2.json"], ids=["the_file", "a_missing_one_s_directory", "behind_root_s_link"])
 def test_under_sudo_the_users_own_path_is_written_as_them(monkeypatch, tmp_path, name):
 	monkeypatch.setattr(multiSSH3.os, "geteuid", lambda: 0)
 	monkeypatch.setenv("SUDO_UID", str(os.getuid()))
 	monkeypatch.setenv("SUDO_GID", str(os.getgid()))
 	(tmp_path / "config.json").write_text("{}")
+	# (at some sites /home/NAME is root's link to the user's directory)
+	(tmp_path / "link").symlink_to(tmp_path)
+	lstat = os.lstat
+	monkeypatch.setattr(multiSSH3.os, "lstat", lambda path: SimpleNamespace(st_uid=0) if path == str(tmp_path / "link") else lstat(path))
 
 	uid, gid, groups = multiSSH3._sudo_user_of(str(tmp_path / name))
 
@@ -771,6 +775,19 @@ def test_a_device_stays_a_device(monkeypatch, tmp_path):
 
 	assert stat.S_ISCHR(mode) and os.lstat(str(device)).st_mode == mode
 	assert sorted(os.listdir(str(tmp_path))) == ["link", "null"]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="as a user other than root (a pipe of another user's: the root test below)")
+def test_a_pipe_of_another_user_is_replaced_and_not_written_to(monkeypatch, tmp_path):
+	pipe = tmp_path / "pipe"
+	os.mkfifo(str(pipe))
+	reader = os.open(str(pipe), os.O_RDONLY | os.O_NONBLOCK)
+	monkeypatch.setattr(multiSSH3.os, "geteuid", lambda: os.getuid() + 1)
+	try:
+		multiSSH3._replace_file(str(pipe), b"secret", 0o600)
+		assert os.read(reader, 100) == b"" and pipe.read_bytes() == b"secret"
+	finally:
+		os.close(reader)
 
 
 @needs_root

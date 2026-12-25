@@ -266,6 +266,19 @@ def test_a_login_that_the_host_may_have_taken_is_made_once(monkeypatch, shape, p
 	assert host.dropped_before_login is True and host.stderr == (stderr + log).decode().replace("\r\n", "\n").splitlines()
 
 
+@pytest.mark.parametrize("own", [b"kex_exchange_identification: Connection closed by remote host\r\n",
+	b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n"], ids=["openssh-8.0", "openssh-9.6"])
+@pytest.mark.parametrize("scp", [None, True], ids=["command", "scp"])
+def test_a_login_that_the_jump_host_took_and_refused_is_made_once(monkeypatch, own, scp):
+	# up to OpenSSH 9.8 the jump host's own line of the banner exchange tells its MaxStartups from an account that it refuses (PAM) without a word: where
+	# only ssh's own is there, the jump host had spoken. (From 9.9 on the lines are JUMP_CLOSED_10 both ways)
+	refused = b"Connection closed by 10.0.0.240 port 22\r\n"
+	result = (b"", refused + own + b"lost connection\n", 1) if scp else (b"", refused, 255, own)
+	host, argvs, sleeps = run(monkeypatch, [result, OK], **(dict(command="/dest/", files=["/src/a"], scp=True) if scp else {}))
+
+	assert len(argvs) == 1 and sleeps == [] and host.dropped_before_login is True
+
+
 @pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])
 def test_a_copy_s_login_that_the_host_may_have_taken_is_not_made_again(monkeypatch, scp):
 	tool_lines = b"scp: Connection closed\r\n"

@@ -6719,9 +6719,10 @@ _mssh_complete_run_command() {
 
 _mssh_complete_may_run() {
 	# whether the text $1 may hold a command, read without its quotes and backslashes: one in $( ), backticks, <( ) or >( ), in bash 5.3's
-	# ${ command; } and ${| command; }, or a ${NAME@P}, which reads the text of NAME once more
+	# ${ command; } and ${| command; }, or what reads the text of a variable once more: ${NAME@P}, ${!NAME}, and arithmetic, $[ ] and ${NAME[ ]}
 	local _mssh_complete_in=${1//[\\\'\"]/}
-	[[ $_mssh_complete_in == *[\$\<\>]\(* || $_mssh_complete_in == *\`* || $_mssh_complete_in == *\$\{[[:space:]\|]* || $_mssh_complete_in == *\$\{*@P* ]]
+	[[ $_mssh_complete_in == *[\$\<\>]\(* || $_mssh_complete_in == *\`* || $_mssh_complete_in == *\$\{[[:space:]\|]* || $_mssh_complete_in == *\$\{*@P* ||
+		$_mssh_complete_in == *\$\[* || $_mssh_complete_in == *\$\{*[[!]* ]]
 }
 
 _mssh_complete_dequote() {
@@ -7725,11 +7726,14 @@ _mssh_complete_tab() {
 					compopt +o filenames 2>/dev/null || :
 				elif [[ "${_mssh_complete_reply[*]-}" == *[\$\`]* ]]; then
 					# (a word with a $ or a backtick of its own, mssh's from its history or a name here: the glue writes them all, as text for this shell. How
-					# readline writes such a word depends on the bash and on whether a file of that name is here. With a $ typed, under direxpand, the names
-					# come with what it stands for: no part of the word stays as typed)
+					# readline writes such a word depends on the bash and on whether a file of that name is here. Under direxpand most names come with what a $
+					# or a ~ typed stands for, and then no part of the word stays as typed; those of _mssh_complete_here's own keep it)
 					_mssh_complete_local=1
-					[[ ${_mssh_complete_cur//\\?/} == *\$* ]] && _mssh_complete_cur=
 					_mssh_complete_head "$_mssh_complete_cur" || _mssh_complete_unsplit=1
+					if [[ ${_mssh_complete_reply[${#_mssh_complete_reply[@]}-1]} != "$_mssh_complete_head_name"* ]]; then
+						_mssh_complete_cur= _mssh_complete_unsplit=0
+						_mssh_complete_head '' || _mssh_complete_unsplit=1
+					fi
 					_mssh_complete_delegated=(${_mssh_complete_reply[@]+"${_mssh_complete_reply[@]}"})
 					_mssh_complete_reply=()
 					_mssh_complete_filenames ' -o filenames '

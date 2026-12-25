@@ -199,6 +199,9 @@ NAMES_IN_LISTS = [
 	("[web1,web-1,gpu-a-1]", ["gpu-a-1", "web-1", "web1"]),
 	("rack[a-1,b-2,web-3]", ["racka-1", "rackb-2", "rackweb-3"]),
 	("[web1,db-1][a,b]", ["db-1a", "db-1b", "web1a", "web1b"]),
+	# (a domain or an interface's name behind the list is no more than that)
+	("[web1,db-100].lan", ["db-100.lan", "web1.lan"]),
+	("root@[web1,db-100]-ib", ["root@db-100-ib", "root@web1-ib"]),
 ]
 # ranges, as before: what counts up, and numbers that count down (a script's node[1-3,5-$N])
 RANGES_IN_LISTS = [
