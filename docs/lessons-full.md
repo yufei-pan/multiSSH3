@@ -566,3 +566,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `-pre 10.1. -X 10.1.0.5` still ran on 10.1.0.5, and the key and the password went to another machine than the command.
 - Original design was wrong because: the prefix was put in where the command line is built, the last step. Every step before it knew only the address without it.
 - Lesson: what a host is reached at is one question: work it out in one function, and ask that wherever an address is compared, shown or connected to.
+
+## 2026-12-25 multiSSH3: a host key check asked for in -ea counts
+- Changed: with `-o StrictHostKeyChecking=yes` ( `ask`, `accept-new` ) in `-ea` or `DEFAULT_EXTRA_ARGS`, mssh leaves its own two host key options out; with a `UserKnownHostsFile`, that one of them. On a command, a copy, `--copy_id` and the ssh of `--ipmi`.
+- Why we had to change: ssh takes the first value it gets, and mssh's own stood in front. The option had no effect, and nothing said so.
+- Original design was wrong because: README says that `-ea`'s values win, and 6.31 put the timeouts behind `-ea`'s words for that. The host key options, older, stayed in front.
+- Lesson: when a rule of precedence is written down, look at every value of ours that it covers, also those from before the rule.

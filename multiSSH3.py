@@ -4111,6 +4111,22 @@ def _extra_args_words(extraargs):
 		return [str(arg) for arg in extraargs]
 	return []
 
+def _host_key_options(words):
+	'''
+	The options that turn ssh's host key check off, for a program that gets words (-ea's) after them. ssh takes the first value it gets, so
+	what the words ask for counts only where mssh's own is left out: none with SSH_STRICT_HOST_KEY_CHECKING, nor where the words ask for a
+	check (-o StrictHostKeyChecking=yes); a UserKnownHostsFile of theirs stands in for mssh's.
+	'''
+	given = {}
+	# (as a copy's ssh gets them: behind rsync's -P or -avzP too, which _ssh_flags reads as ssh's -P taking the -o for its value)
+	for _, _, letter, value, _ in _ssh_options_read(words):
+		option = letter == 'o' and re.match(r'\s*(StrictHostKeyChecking|UserKnownHostsFile)[\s=]+"?([^\s"]*)', value or '', re.IGNORECASE)
+		if option:
+			given.setdefault(option.group(1).lower(), option.group(2).lower())
+	if SSH_STRICT_HOST_KEY_CHECKING or given.get('stricthostkeychecking', 'no') not in ('no', 'off', 'false'):
+		return []
+	return ['-o StrictHostKeyChecking=no'] + ([] if 'userknownhostsfile' in given else ['-o UserKnownHostsFile=/dev/null'])
+
 def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, rsync_xattrs=True, gather_links=None):
 	'''
 	Build the command line for one attempt to run host.command, without running it.
@@ -4139,8 +4155,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 		# carries the state as it is when the attempt is returned
 		return _CommandAttempt(action, argv, ipmi_definition, username, passwds, useScp, ipmi_definitions_list)
 	try:
-		if not SSH_STRICT_HOST_KEY_CHECKING:
-			sshLocalExtraArgs = ['-o StrictHostKeyChecking=no','-o UserKnownHostsFile=/dev/null']
+		sshLocalExtraArgs = _host_key_options(_extra_args_words(host.extraargs))
 		if _ssh_cannot_ask(host, passwds):
 			# it would send the passwords it cannot ask for empty, each a failed login in the host's auth log (fail2ban)
 			sshLocalExtraArgs += ['-o NumberOfPasswordPrompts=0']
@@ -4768,8 +4783,8 @@ def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0), returncode=...):
 	or asks about a host key, sshpass exits with its own code without a word: ssh asked on sshpass's
 	terminal, so the host showed only the code. ssh passes on the remote command's exit code and rsync
 	has codes 5 and 6 of its own: a host that printed on stdout got past ssh's questions, otherwise the
-	lines say that the code may be theirs. Without SSH_STRICT_HOST_KEY_CHECKING ssh does not check
-	the host's key, so 6 and 7 can only be about a host on the way. line_starts holds where the
+	lines say that the code may be theirs. Without SSH_STRICT_HOST_KEY_CHECKING, or a check asked for in
+	-ea, ssh does not check the host's key, so 6 and 7 can only be about a host on the way. line_starts holds where the
 	attempt's lines begin in host.output, host.stdout and host.stderr. returncode: the attempt's code
 	(the host gets one only when its run ends); without it, host.returncode.
 	'''
@@ -4779,9 +4794,11 @@ def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0), returncode=...):
 	program = _sshpass_program(formatedCMD)
 	if not program:
 		return []
+	# by the setting, or by -ea's own -o StrictHostKeyChecking=yes
+	checked = not _host_key_options(_extra_args_words(host.extraargs))
 	if program in _NEVER_EXIT_LIKE_SSHPASS:
 		doubt = ''
-	elif code != 5 and not SSH_STRICT_HOST_KEY_CHECKING and not _may_go_through_a_proxy(host):
+	elif code != 5 and not checked and not _may_go_through_a_proxy(host):
 		# no host key was checked: the code is the command's (curl -s exits 6 and 7, ...)
 		return []
 	elif program == 'ssh':
@@ -4798,10 +4815,10 @@ def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0), returncode=...):
 		said = f'sshpass: ssh asked whether to trust a host key that is not in known_hosts, which sshpass does not answer (exit code 6{doubt}).'
 	else:
 		said = f"sshpass: ssh warned that known_hosts has a different key for the host's IP address and asked whether to go on, which sshpass does not answer (exit code 7{doubt})."
-	if not SSH_STRICT_HOST_KEY_CHECKING:
+	if not checked:
 		return [said, f"mssh does not check the key of {address} (SSH_STRICT_HOST_KEY_CHECKING is false), so the key is another host's, such as a ProxyJump host's: connect to that host once with ssh to {'accept its key' if code == 6 else 'see the warning'}."]
 	if code == 6:
-		return [said, f"SSH_STRICT_HOST_KEY_CHECKING is true, so ssh checks the key of {address} (and of any ProxyJump host): accept it by connecting once with ssh, or check it and add it with ssh-keyscan {address} >> ~/.ssh/known_hosts. StrictHostKeyChecking accept-new in ~/.ssh/config accepts new hosts' keys."]
+		return [said, f"{'SSH_STRICT_HOST_KEY_CHECKING is true' if SSH_STRICT_HOST_KEY_CHECKING else '-ea asks for it'}, so ssh checks the key of {address} (and of any ProxyJump host): accept it by connecting once with ssh, or check it and add it with ssh-keyscan {address} >> ~/.ssh/known_hosts. StrictHostKeyChecking accept-new in ~/.ssh/config accepts new hosts' keys."]
 	return [said, f'If {address} is the host you expect (reinstalled, or {ip} belonged to another host before), remove the old key with ssh-keygen -R {ip}.']
 
 def _copy_id_extra_args(extraargs):
@@ -4834,11 +4851,12 @@ def _copy_id_command(host, identity_file=None, extraargs=None):
 	words = [_binPaths['ssh-copy-id']]
 	if identity_file:
 		words += ['-i', os.path.expanduser(identity_file)]
-	if not SSH_STRICT_HOST_KEY_CHECKING:
-		words += ['-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null']
+	taken = _copy_id_extra_args(extraargs)
+	for option in _host_key_options(taken):
+		words += option.split(' ')
 	# a host that does not answer must not hold up the others (without -p they run one by one); the
 	# operator's options are the ones ssh-copy-id gets (it drops -F)
-	words += _copy_id_extra_args(extraargs)
+	words += taken
 	words += _ssh_timeout_options()
 	words.append(host)
 	return ' '.join(shlex.quote(word) for word in words)
@@ -7909,7 +7927,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					continue
 				if under_sshpass or no_start:
 					# _build_command puts sshpass in front: the password stays out of the command mssh shows
-					hosts.append(Host(host, command,identity_file=identity_file,shell=True,ip = targetHostDic[host]))
+					hosts.append(Host(host, command,identity_file=identity_file,shell=True,ip = targetHostDic[host],extraargs=extraargs))
 				else:
 					# ssh-copy-id asks for the password on the terminal, one host after the other. Every word of
 					# command is quoted; os.system, not Popen, so a Ctrl-C reaches only ssh-copy-id (see below)
