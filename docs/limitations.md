@@ -1201,14 +1201,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: chief's decision, 2026-12-14 (C744), not the user's words: a known limitation with the README line 6.69 has. To
   undo, the user says: "narrow the keep-back rule again to 6.68's".
 
-### bash 4.2 and 4.3: a long prompt is not drawn beside the Ctrl-R menu
+### bash 4.2: a long prompt is not drawn beside the Ctrl-R menu
 - Kind: known limitation
-- What the operator sees: on bash 4.2 and 4.3, while the Ctrl-R menu is open, the line is drawn without its prompt where the prompt is
+- What the operator sees: on bash 4.2, while the Ctrl-R menu is open, the line is drawn without its prompt where the prompt is
   longer than about 95 characters once expanded, colour codes counted; the prompt comes back when the menu closes.
 - Why: bash before 4.4 cannot expand its prompt for a program (`${PS1@P}`). It does so in front of a command that it traces
-  (`set -x`), but writes 99 characters of that at most.
-- Revisit when: an operator on bash 4.2 / 4.3 asks for it.
-- Approved: 2026-10-28, the user chose "No prompt on 4.2/4.3 (Recommended)". Narrowed in 6.90: before, no prompt was drawn there.
+  (`set -x`), but 4.2 writes 99 characters of that at most (4.3 writes any).
+- Revisit when: an operator on bash 4.2 asks for it.
+- Approved: 2026-10-28, the user chose "No prompt on 4.2/4.3 (Recommended)". Narrowed in 6.90: before, no prompt was drawn on 4.2 and 4.3.
 
 ### Large ranges whose names repeat are counted with their repeats
 - Kind: known limitation

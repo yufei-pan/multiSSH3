@@ -336,7 +336,7 @@ def test_bash_the_prompt_as_set_x_writes_it_is_the_prompt(home, prompt, expanded
 
 
 def test_bash_a_long_prompt_as_set_x_writes_it_comes_whole_or_not_at_all(home):
-	# bash 4.2 and 4.3 write 99 characters of it at most (limitations: "bash 4.2 and 4.3: a long prompt is not drawn beside the Ctrl-R menu")
+	# bash 4.2 writes 99 characters of it at most (limitations: "bash 4.2: a long prompt is not drawn beside the Ctrl-R menu")
 	env, home = home
 	script = '. "$1"; PS1=$2; {}; _mssh_complete_trace_prompt; printf "<%s>" "$_mssh_complete_ps1"'
 	def run(value, before=':'):
