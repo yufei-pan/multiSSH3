@@ -556,8 +556,8 @@ entries go last, in the same commit as the change:
 
 ## 2026-12-25 multiSSH3: what a host's name and a user hold is mssh's own question
 - Changed: a name that starts with a `-` or holds a blank, a control character, a quote or a character that a shell acts on is no host's name, whoever knows it: it is reported and counted as one that does not resolve, and neither DNS nor `ssh -G` is asked. The same goes for a user in front of a host that starts with a `-`, or has one behind a blank, or holds a backtick, one of `;&<>|()` or a control character. OpenSSH refuses these itself from 9.6 on.
-- Why we had to change: a name counted as good where the system's resolver, the ssh config or Python's address reader took it, and some of them take nearly any text.
-- Original design was wrong because: "does it resolve" was the only question. What a name may hold is another one, and it matters wherever the name is written into a line that a shell reads.
+- Why we had to change: a name counted as good where a lookup took it, and no lookup is a rule for what a name may hold.
+- Original design was wrong because: "does it resolve" was the only question. What a name may hold is another one.
 - Not done: a rule for what `-u` gives. The operator typed it, and no list from somewhere else can (docs/limitations.md, "A password written into another option's value is shown and recorded").
 - Lesson: a name from outside passes our own strict rule before any lookup; a lookup that succeeds is no proof that it is one. Take the rule from the program that the name goes to, its newest version, and the operator loses nothing that would work there.
 
@@ -581,13 +581,13 @@ entries go last, in the same commit as the change:
 - Lesson: what a host is reached at is one question: work it out in one function, and ask that wherever an address is compared, shown or connected to.
 
 ## 2026-12-25 multiSSH3: a host key check asked for in -ea counts
-- Changed: with `-o StrictHostKeyChecking=yes` ( `ask`, `accept-new` ) in `-ea` or `DEFAULT_EXTRA_ARGS`, mssh leaves its own two host key options out; with a `UserKnownHostsFile`, that one of them. On a command, a copy, `--copy_id` and the ssh of `--ipmi`.
+- Changed: with `-o StrictHostKeyChecking=yes` ( `ask`, `accept-new` ) in `-ea` or `DEFAULT_EXTRA_ARGS`, mssh leaves its own host key options out; with a `UserKnownHostsFile`, the three that concern its own file. On a command, a copy, `--copy_id` and the ssh of `--ipmi`.
 - Why we had to change: ssh takes the first value it gets, and mssh's own stood in front. The option had no effect, and nothing said so.
 - Original design was wrong because: README says that `-ea`'s values win, and 6.31 put the timeouts behind `-ea`'s words for that. The host key options, older, stayed in front.
 - Lesson: when a rule of precedence is written down, look at every value of ours that it covers, also those from before the rule.
 
 ## 2026-12-25 multiSSH3: at a terminal, what a host prints stands as text
-- Changed: in the output after the run, a control character that a host printed shows as `^[`, `^G` or `\x9b` where stdout is a terminal; colors, tabs, `ESC [ K` and `ESC ( B` go through. A file, a pipe and `-j` get what they got, and so does a program that calls `print_output`. The text of a fetched link is quoted in its warning. In the live view, an unfinished line that cannot be drawn is left out.
+- Changed: in the output after the run, a control character that a host printed shows as `^[`, `^G` or `\x9b` where stdout is a terminal; colors, tabs, `ESC [ K` and `ESC ( B` go through. A file, a pipe and `-j` get what they got, and so does what `print_output` returns to a program ( what it prints at a terminal shows them as text too ). The text of a fetched link is quoted in its warning. In the live view, an unfinished line that cannot be drawn is left out.
 - Why we had to change: mssh puts the output of many hosts into one text. What one of them prints should not change what stands there of the others, or the operator's terminal.
 - Original design was wrong because: the output was handed on as a single `ssh` does, where the only host that can spoil it is the one that was asked.
 - Lesson: a report made of many sources keeps each to its own lines. Turn a source's controls into text where the report meets a terminal, and nowhere else: a file wants the bytes.
@@ -608,7 +608,7 @@ entries go last, in the same commit as the change:
 ## 2026-12-25 multiSSH3: what a fetch brings is no way out of its destination
 - Changed: a gather keeps no symbolic link that a host sends in the place of the destination itself: it is taken off before any other try and at the run's end, with a warning. A destination that is a link of the operator's is followed, as before, and links inside a destination directory stay. Where scp stands in for rsync in a gather, a link that leads out of the destination makes way for what comes in its place, as rsync replaces it, and is put back where nothing came; after a failed connection rsync runs once more there in scp's place.
 - Why we had to change: the place on the line decides where a fetch writes. A link that came from a host is part of what was fetched, and was read as part of the operator's own layout.
-- Original design was wrong because: the rule "no scp where rsync made links" stood at one of the ways to a second try, the links' own second copy, and not at the others; and what one run leaves is the next run's destination, which no rule looked at.
+- Original design was wrong because: what one try or run leaves is what the next one finds, and no rule for all of them looked at that.
 - Not done: scp does not stay away from such a place, as a first build had it. The operator asked for the copy, and rsync shows what a copy does with a link in its way: it replaces it.
 - Lesson: what comes from outside stays data when the next step, or the next run, looks at the same place: before a tool goes on over what another one left, ask what it follows, for every way that leads there. Then make the way free, do the work and say what gave way; a refusal is the last thing to think of.
 
@@ -619,7 +619,7 @@ entries go last, in the same commit as the change:
 - Lesson: hand a name to another program in a spelling that can only be what you mean, for every reading that program has: options, hosts, globs, a shell on the way. Test it with names that hold each program's own marks. What a person typed is another thing: they may mean that very grammar.
 
 ## 2026-12-25 multiSSH3: a sync's directory is a name, not a text for the host's shell
-- Changed: a sync whose directory holds a character that a shell reads gives rsync `-s` (`--protect-args`), and scp's old protocol gets a line break in quotes. The directory that is written is the one of that name; only a glob in it may still find another one there. A destination that was typed is as before: its `~`, `$USER` and globs are the host's.
+- Changed: a sync whose directory holds a character that a shell reads gives rsync `-s` (`--protect-args`), and scp's old protocol gets a line break in quotes. The directory that is written is the one of that name; only a glob in it may still find another one there. A typed destination goes as typed where it is one word to a shell, else with `-s` ( the entry of this day on a path on the host ).
 - Why we had to change: rsync before 3.2.4 leaves the path on the host to the host's shell, so a name with a blank was two paths there. Later ones still leave it the globs.
 - Original design was wrong because: a destination that is typed and one that is worked out from a file's place went one way. The first is a text its writer means for the host; the second is a name that whoever made the directory chose.
 - Lesson: ask of each word who wrote it. A name found on a disk goes to the other side by a way that reads nothing in it; only what a person typed for that side may be read there. Where one program changed its reading between versions, test the oldest and the newest that people have.
@@ -631,7 +631,7 @@ entries go last, in the same commit as the change:
 - Lesson: when a new version writes something more carefully than the old one, the old one's files are part of the change: put them right at the first chance, or say what the user has to do. Where the right state is certain (a history that only mssh reads), do it and say so once; where somebody may rely on it (a config read by colleagues), say it and change nothing. A warning asks first whether the thing can happen at all (a closed home), or it is one more line that nobody reads.
 
 ## 2026-12-25 multiSSH3: --store_config_file writes into a directory and to a device
-- Changed: `--store_config_file DIR` writes `DIR/multiSSH3.config.json`; a device or a pipe is written to as it is (a pipe that another user made gives way to the file); `--add_control_master_config` adds nothing where `~/.ssh/config` is no regular file, and says so. Before, whatever lay there was moved to a `.bak` and a new file put in its place. Root's config in a folder where others can write is root's, whoever made the old file, and the `.bak` gets its mode on the open file.
+- Changed: `--store_config_file DIR` writes `DIR/multiSSH3.config.json`; a device or a pipe is written to as it is (a pipe that another user made gives way to the file); `--add_control_master_config` adds nothing where `~/.ssh/config` is no regular file, and says so. Before, whatever lay there was moved to a `.bak` and a new file put in its place. Root's config in a folder where others can write is root's, unless the folder's owner made the old one, and the `.bak` gets its mode on the open file.
 - Why we had to change: "the config that is there" was tested by "something is there". A folder is where the operator wants the file, and a device is not theirs to replace.
 - Original design was wrong because: the safe way to write a file (a new one, renamed over the old) was taken for every path, and is right for files alone.
 - Lesson: before replacing what lies at a path, ask what it is, not whether it is there. For what is no file, do what the word means in every other program (`cp` into a directory, `>` to a device); a refusal is for what has no meaning.
@@ -662,7 +662,7 @@ entries go last, in the same commit as the change:
 - Lesson: "keep the old one until the new one is complete" is about everything that the operation does, not about its last step. Put all of it in the one function that writes, with the moves last and side by side. A script that asks for a write reads the exit code: a write that failed is no 0.
 
 ## 2026-12-25 multiSSH3: a path on the host is taken as written, whatever rsync is here
-- Changed: a path on the host that a shell would take apart ( a blank, a `;`, a quote that is not closed ) goes to rsync with `-s`, a `~/` in front of it as `./`, where a login starts, so no shell reads it, whatever rsync is here. One that is a single word to a shell ( `my\ app`, `$NAME`, `~user` ) goes on as typed, to be read as this rsync does.
+- Changed: a path on the host that a shell would take apart ( a blank, a `;`, a quote that is not closed ) goes to rsync with `-s` ( but for a `~user` path, which only a shell knows, and where `--old-args` or `RSYNC_OLD_ARGS` asks for the old reading ), a `~/` in front of it as `./`, where a login starts, so no shell reads it, whatever rsync is here. One that is a single word to a shell ( `my\ app`, `$NAME`, `~user` ) goes on as typed, to be read as this rsync does.
 - Why we had to change: README promised "taken as written", which rsync keeps from 3.2.4 on, and its distributions' older ones from some package on. With the ones before, `'/etc/my app/'` was `/etc/my`, with exit code 0.
 - Original design was wrong because: the promise was tested with the rsync at hand, a new one, and a comment said that rsync sees to it.
 - Not done: a build of 6.89 took the quotes and the `\` out of a path that looked written for a shell, so that one line meant the same everywhere. With every rsync that takes paths as written, `mnt-a\x2db.mount` and `rock'n'roll` then went to another file, with exit code 0; a table of 58 typed paths on three rsyncs beside 6.88 showed it, and that CentOS 7's last rsync 3.1.2 is one of these.

@@ -39,7 +39,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: a copy by rsync that is stopped keeps what arrived in `.rsync-partial` beside the file, on the host or,
   in a gather, here, and the next copy of that file goes on from what lies there. rsync's manual asks for a folder that nobody
   else can write in; the folder of a destination such as `/tmp` is open to other users, and what lies in one gathered into comes
-  from the hosts. `-ea='--partial-dir=/root/.rsync-partial'` names a private folder on the receiving side.
+  from the hosts. `-ea='--partial-dir=/root/.rsync-partial'` names a private folder on the receiving side
+  (in a fetch, for one host at a time: files of one name from several hosts would meet there).
 - Why: a large copy that goes on where it stopped is worth it, in `/tmp` and in a gather too.
 - Revisit when: someone hits it.
 - Approved: the user, 2026-12-25: "As now".
@@ -1026,7 +1027,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   default, an mssh run leaves its connection to a host open for an hour after its last use. Your own `ssh`, `scp` and `rsync` to that host, with the same
   port and user, go through it. ssh looks at a host's key when a connection is opened, not when it is shared: a key that is not the one in your own
   `~/.ssh/known_hosts` shows only once the shared connection has ended. Where the key is not the one that mssh has kept either
-  (`~/.ssh/mssh_known_hosts`, from 6.89 on), mssh says so at its run, and the connection carries no ssh-agent and no X11 display, for your ssh neither.
+  (`~/.ssh/mssh_known_hosts`, from 6.89 on), mssh says so at its run, and the connection carries no ssh-agent and no X11 display, for your ssh either.
 - The way out: `SSH_STRICT_HOST_KEY_CHECKING` true ([README](../README.md#host-key-checking)), or `"DEFAULT_EXTRA_ARGS": "-o ControlMaster=no"`: mssh then
   goes through a connection that is there, and leaves none of its own. `ssh -O exit HOST` ends one.
 - Why: sharing is what the block is for. Without it, mssh's runs one after the other would each log in anew.
@@ -1175,12 +1176,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: with OpenSSH 9.9 or later on this machine, about half of the connections that a host's own `MaxStartups` turns away show only
   `Connection closed by ADDRESS port PORT`. mssh does not make those again: the host fails, with a hint to try fewer at once (`-m 10`). Those that name
   the banner exchange, as every one from OpenSSH 7.4 and 8.0 (CentOS 7, EL8) does, and those that a jump host turns away, are tried again as before; those
-  of a host behind a jump host are not.
+  of a host behind a jump host are not where ssh says only `Connection closed by UNKNOWN port 65535`. No command whose ssh has no log of its own (`-y` in
+  `-ea`, no runtime directory) is tried again.
 - Why: a host that takes the login and then refuses the user (PAM) looks the same, and the same login made four times can lock the account. Up to 6.88 a
   line that ssh printed for every host told them apart; with a known hosts file of mssh's own it comes for new hosts alone.
 - Revisit when: ssh's line tells the two apart.
 - Approved: chief's decision C1403, 2026-12-25, not the user's words. To undo, the user says: "try a dropped login again also where the host may have
-  refused it".
+  refused it". It ends the retry of a command without ssh's log, which the user had kept on 2026-10-24 ("Drop the check (Recommended)").
 
 ### A sync of a directory whose name is a pattern can go to its neighbour
 - Kind: known limitation
@@ -1192,7 +1194,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### `-W -G` writes to where a link of yours leads
 - Kind: known limitation
 - What the operator sees: a fetch by scp (`-W -G`) of a file or directory in whose place you keep a link writes to where that link leads. That is what `-W`
-  is for where a directory lies on another disk by a link; without `-W` the link makes way, as README says under `-G`.
+  is for where a directory lies on another disk by a link; without `-W` rsync puts what it fetched in the place of such a link.
 - Why: scp follows the links that it finds.
 - Revisit when: rsync is missing on most hosts of somebody who fetches from them.
 - Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
@@ -1205,12 +1207,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: somebody has to fetch from several hosts into one place.
 - Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
 
-### An env file that its owner's group can write counts as private
+### An env file that its owner's own group can write counts as private
 - Kind: known limitation
-- What the operator sees: mssh takes hosts from an env file of yours without a warning where the group that can write it is your main group, also at a site
-  where other users have the same one.
-- Why: most systems give each user a group of their own, and the file does not tell.
-- Revisit when: a site with one main group for all users asks.
+- What the operator sees: mssh takes hosts from an env file of yours without a warning where the group that can write it is your own (your main group, named
+  after you, with no other listed member), also at a site where other accounts have that group as their main one.
+- Why: a group's list of members does not show who has it as a main group.
+- Revisit when: a site that puts other accounts into a user's own group asks.
 - Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
 
 ## Autocomplete
@@ -1320,7 +1322,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### TAB behind a remote `make` reads the Makefile of the folder you stand in
 - Kind: known limitation
-- What the operator sees: in bash with a bash-completion that completes make (not CentOS 7's), `mssh h make <TAB>` offers the targets of the
+- What the operator sees: in fish, and in bash with a bash-completion that completes make (not CentOS 7's), `mssh h make <TAB>` offers the targets of the
   Makefile in the folder you stand in on this machine. It finds them by having make read that file, which runs its `$(shell ...)` parts
   here, as `make` itself does and as a TAB behind a plain `make` does.
 - The way out: in a folder whose Makefile you would not run, type the target without TAB.
