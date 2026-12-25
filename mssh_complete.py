@@ -10623,7 +10623,8 @@ function __mssh_complete_request --argument-names flags before after word
 	set -l keep 1000
 	set -q MSSH_COMPLETE_SHELL_HISTORY; and set keep $MSSH_COMPLETE_SHELL_HISTORY
 	set -l locale (__mssh_complete_locale)
-	command printf '%s\0' MSSHC1 fish $FISH_VERSION "$flags term=$TERM $locale" "$before" "$after" "$word"
+	# (a builtin: the line typed is no program's argument, which ps shows)
+	string join0 -- MSSHC1 fish $FISH_VERSION "$flags term=$TERM $locale" "$before" "$after" "$word"
 	# the history builtin: the operator's history function or alias (one showing times) would change the lines
 	builtin history search -n $keep 2>/dev/null
 end
@@ -10833,7 +10834,7 @@ switch "$FISH_VERSION"
 					string match -qr '^(\d+|\d+\.\d*|\.\d+)$' -- "$MSSH_COMPLETE_START_TIMEOUT"; and set limit $MSSH_COMPLETE_START_TIMEOUT
 					set -l locale (__mssh_complete_locale)
 					set -l lines (begin
-						command printf '%s\0' MSSHC1 fish $FISH_VERSION "pick=1 nul=0 term=$TERM $locale" "$before" "$after" ''
+						string join0 -- MSSHC1 fish $FISH_VERSION "pick=1 nul=0 term=$TERM $locale" "$before" "$after" ''
 						builtin history search -n $keep 2>/dev/null
 					end | command sh -c $__mssh_complete_start_script sh $limit @ENGINE@ pick 2>/dev/null)
 					set -l st $status

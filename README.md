@@ -1435,6 +1435,7 @@ Upgrade if you press TAB on mssh lines on a machine where others have accounts, 
 - To run on each machine: `mssh --completion install` once more, in each shell you use it in, and then open a new shell. The completion is in the script that this writes, and a shell that is open keeps the old one.
 - Fixed: in bash, with ble.sh and in zsh, mssh's completion runs nothing on this machine that the name of a file or directory holds, or a word typed for the hosts, and hands both to a command's own completion as text. In bash it also offers the names inside a directory whose own name holds a `"`, a `'` or a `\`.
 - Fixed: in fish, a file name that holds the control character `\x01` is not offered for a remote command: up to 6.88 it did not go in as one name.
+- Fixed: in fish, the line you type is no program's argument while TAB or Ctrl-R works: up to 6.88 `ps` could show it to other users before you pressed Enter.
 - Changed: a remote command typed with its path completes as its name alone, unless the path begins with `/bin/`, `/sbin/`, `/usr/`, `/opt/` or `/etc/`: `mssh h /srv/tools/tail --<TAB>` offers what this machine's `tail` takes, and file names alone for a program that is not on your PATH. A path behind `sudo` is read as before.
 
 ## Upgrading to 6.88 from 6.87

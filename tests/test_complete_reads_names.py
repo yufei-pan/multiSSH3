@@ -145,3 +145,18 @@ def test_a_command_typed_with_its_system_folder_completes_as_its_name(tmp_path, 
 
 def test_fish_leaves_out_a_name_that_holds_the_character_it_writes_a_backslash_with(setup, tmp_path):  # noqa: F811
 	assert sorted(fish_offers(setup, tmp_path, 'mssh h cat zz', ['zz\x01;x', 'zz\x01&x', 'zzplain', 'zz;x'])) == ['zz\\;x', 'zzplain']
+
+
+@pytest.mark.parametrize('typed', ['mssh h cat zz', 'mssh -p hunter2 web1 up'])
+def test_fish_gives_the_line_typed_to_no_program(setup, tmp_path, typed):  # noqa: F811
+	# (a printf first on PATH notes what it is given: the arguments that ps shows)
+	require_shell('fish')
+	env, where = setup
+	found = tmp_path / 'bin'
+	found.mkdir()
+	(found / 'printf').write_text('#!/bin/sh\necho "$@" >> {}\nexec {} "$@"\n'.format(tmp_path / 'given', shutil.which('printf')))
+	(found / 'printf').chmod(0o755)
+	offered = fish_offers((dict(env, PATH=str(found) + os.pathsep + env['PATH']), where), tmp_path, typed, ['zzlocal'])
+	assert not (tmp_path / 'given').exists(), (tmp_path / 'given').read_text()
+	if typed.endswith('zz'):
+		assert offered == ['zzlocal']
