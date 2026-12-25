@@ -585,3 +585,9 @@ entries go last, in the same commit as the change:
 - Original design was wrong because: `/dev/null` was chosen so that a reinstalled host would not stop a run (4.87). ssh does not stop there with `StrictHostKeyChecking=no`: it goes on, and holds back only what a wrong machine must not get. Writing the keys nowhere took that away too.
 - Not done: the user's own `~/.ssh/known_hosts`, whose old lines would hold back passwords that go through today, and to which mssh would add keys that nobody looked at; a file in mssh's runtime directory, which is gone at the next boot; a `~` or a lock of our own: ssh expands the first, and many ssh appending a line each need none.
 - Lesson: before a safety of another program is switched off as a whole, look at what each of its parts does: the part that was in the way here was the question, not the memory. Where that program can keep the state itself, name it a file and keep out of it.
+
+## 2026-12-25 multiSSH3: an empty word is one of the command's words
+- Changed: `mssh web1 systemctl restart ""` asks whether the words are one command, and takes them as one by default, as it does without the empty word. Not with `-11`, where each word is a host's command, and not in a copy, whose words are paths.
+- Why we had to change: with a script's `"$SVC"` empty, `systemctl`, `restart` and a login with no command each ran on every host.
+- Original design was wrong because: "every command is one word" was asked as "has exactly one", and an empty one has none.
+- Lesson: a rule about words is tried with an empty one: it is what a script's variable with nothing in it leaves, in quotes.

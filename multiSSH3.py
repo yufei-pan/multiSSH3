@@ -9260,8 +9260,10 @@ def process_config_file(args):
 	# we will ask the user to confirm if they want to run multiple commands or just one command.
 
 def process_commands(args):
-	# (the words behind the hosts are paths in a copy)
-	if not (args.file or args.file_sync) and len(args.commands) > 1 and all([len(command.split()) == 1 for command in args.commands]):
+	# (the words behind the hosts are paths in a copy. An empty word, a script's "$SVC" with nothing in it, is one of the command's words, as it is to
+	# ssh; one on one it is the command of its host)
+	one_word = (1,) if args.oneonone else (0, 1)
+	if not (args.file or args.file_sync) and len(args.commands) > 1 and all(len(command.split()) in one_word for command in args.commands):
 		eprint("Multiple one word command detected, what to do? (1/m/n)")
 		eprint(f"1:  Run 1 command [{' '.join(args.commands)}] on all hosts ( default )")
 		eprint(f"m:  Run multiple commands [{', '.join(args.commands)}] on all hosts")

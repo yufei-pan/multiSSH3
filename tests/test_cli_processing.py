@@ -126,6 +126,34 @@ def test_process_commands_keeps_multiple(monkeypatch):
 	assert args.commands == ["echo", "hi"]
 
 
+@pytest.mark.parametrize("words, commands, asked", [
+	(["systemctl", "restart", ""], ["systemctl restart "], True),
+	(["ls", "", "/etc"], ["ls  /etc"], True),
+	(["reboot", ""], ["reboot "], True),
+	(["", "uptime"], [" uptime"], True),
+	(["ls", " "], ["ls  "], True),
+	# alone, and beside a command of several words, it is what it was
+	([""], [""], False),
+	(["df -h", ""], ["df -h", ""], False),
+])
+def test_an_empty_word_is_one_of_the_command_s(monkeypatch, words, commands, asked):
+	# a script's "$SVC" with nothing in it: one command, as ssh h systemctl restart "" is
+	questions = []
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *a, **k: questions.append(1) or "")
+	args = multiSSH3.process_commands(multiSSH3.process_args(["-q", "--", "h"] + words))
+	assert (args.commands, bool(questions)) == (commands, asked)
+
+
+@pytest.mark.parametrize("argv, commands", [
+	(["-11", "--", "h1,h2", "uptime", ""], ["uptime", ""]),
+	(["-f", "c", "--", "h", "a", ""], ["a", ""]),
+	(["-fs", "--", "h", "a", ""], ["a", ""]),
+])
+def test_an_empty_word_one_on_one_or_in_a_copy_is_no_word_of_a_command(monkeypatch, argv, commands):
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *a, **k: pytest.fail("asked"))
+	assert multiSSH3.process_commands(multiSSH3.process_args(argv)).commands == commands
+
+
 @pytest.mark.parametrize("line, file", [("-fs -- h a b", None), ("-G -fs -- h a b", None), ("-fs c h a b", ["c"]), ("-f c h a b", ["c"])])
 def test_the_paths_of_a_copy_are_no_words_of_one_command(monkeypatch, line, file):
 	# -fs -- h a b synced one path, "a b"
