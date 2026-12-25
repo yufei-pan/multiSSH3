@@ -4383,7 +4383,10 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				# words: ssh takes the last -E, so an operator's own wins (mssh then sees none of ssh's lines). ssh refuses
 				# -E beside -y (log to syslog): with an -y in -ea, none, and mssh sees none of ssh's lines either
 				ssh_log = None if _ssh_logs_to_syslog(extraargs) else _ssh_log_file(host)
-				formatedCMD = _CommandLine([_binPaths['ssh']] + (['-E', ssh_log] if ssh_log else []) + sshLocalExtraArgs + extraargs + timeoutOptions +['--']+ [host.resolvedName, host.command],
+				# ssh before 8.0 (CentOS 7's) reads its options behind the host too, whatever "--" stands in front of it: a command that starts with a "-" goes to
+				# the host with a blank in front, which is nothing to its shell
+				command = ' ' + host.command if host.command.startswith('-') else host.command
+				formatedCMD = _CommandLine([_binPaths['ssh']] + (['-E', ssh_log] if ssh_log else []) + sshLocalExtraArgs + extraargs + timeoutOptions +['--']+ [host.resolvedName, command],
 					ssh_log=ssh_log, identity_warnings=_missing_identity_files(sshLocalExtraArgs + extraargs))
 			if passwds and 'sshpass' in _binPaths:
 				formatedCMD = _sshpass_command(formatedCMD, passwds)

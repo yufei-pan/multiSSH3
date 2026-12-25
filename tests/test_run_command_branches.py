@@ -1290,6 +1290,21 @@ def test_no_route_reads_extraargs_on_its_own(monkeypatch):
 	assert multiSSH3._copy_id_extra_args("-p 2222") == ["-p", "7"]
 
 
+@pytest.mark.parametrize("command, given", [("-x y", " -x y"), ("--help", " --help"), ("ls -la", "ls -la"), (" -x", " -x"), ("", "")])
+def test_a_command_that_starts_with_a_dash_is_the_host_s_and_no_option_of_ssh_here(fake_host, monkeypatch, command, given):
+	# (OpenSSH 7.4 reads its options behind the host too)
+	calls = []
+	_patch_popen(monkeypatch, lambda argv, **kwargs: calls.append(argv) or FakeProc())
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
+	host = fake_host("mock-a", command)
+
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
+
+	assert calls[0][-3:] == ["--", "mock-a", given]
+	# (shown and returned as typed)
+	assert host.command == command
+
+
 def test_ssh_command_gets_extraargs_as_given(fake_host, monkeypatch):
 	# a host run alone on the terminal: no NumberOfPasswordPrompts=0 (no-tty-prompts) among the words checked here
 	monkeypatch.setattr(multiSSH3, "_ssh_cannot_ask", lambda host, passwds: False)

@@ -83,8 +83,8 @@ def runs(shown, *commands, code=0, errors=()):
 
 
 def ran(target, command=('uptime',), password=None, extra=()):
-	'''What a run of ssh got: the password sshpass was given (None: none), the options besides mssh's own, target and command.'''
-	return (password, tuple(extra), (target,) + tuple(command))
+	'''What a run of ssh got: the password sshpass was given (None: none), the options besides mssh's own, target and command, which has a blank in front of a "-".'''
+	return (password, tuple(extra), (target,) + tuple(' ' + word if word.startswith('-') else word for word in command))
 
 
 # (words after mssh; the outcome: exit, the error's first line, whether the hint follows, the three flags, what ssh got per run,
