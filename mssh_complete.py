@@ -7626,6 +7626,10 @@ _mssh_complete_tab() {
 				fi
 			fi
 		else
+			# (a quote the remote command opens at the word's start, cat 'zz in double quotes, is no part of the name, but compgen takes it for
+			# one inside this shell's other quote: off, and the names go in as the remote shell's words. Not before a ~, which that quote keeps a
+			# name's, nor in a word holding a quote, a backslash, a $ or a backtick, which compgen would read once more)
+			[[ $_mssh_complete_raw == [\"\'][!~]* && ${_mssh_complete_raw:1} != *[\"\'\\\$\`]* ]] && _mssh_complete_value=${_mssh_complete_raw:1}
 			mapfile -t _mssh_complete_words < <(compgen -f -- "$_mssh_complete_dot$_mssh_complete_value" 2>/dev/null || :)
 			for _mssh_complete_item in ${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"}; do
 				_mssh_complete_delegated+=("$_mssh_complete_lead${_mssh_complete_item#"$_mssh_complete_dot"}")

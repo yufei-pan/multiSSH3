@@ -1490,16 +1490,6 @@ each entry).
 - Revisit when: an operator needs such names in double-quoted commands.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
 
-### readline: a quote opened inside a quoted command gets no names
-- Kind: known limitation
-- What the operator sees: under readline, a word with its own open quote inside a quoted command (`mssh h "cat 'zz<TAB>`)
-  gets nothing. ble.sh, and readline after a `\"`, put the remote shell's word for the name in place of the word, that
-  quote dropped (`mssh h "cat zzamp\\&b"`), which the remote shell reads as named.
-- Why: inside readline's open double quote compgen keeps the `'` as part of the name, so it matches none; completing there
-  would need the glue to read the remote word's own quotes.
-- Revisit when: an operator types such quotes and misses the names.
-- Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
-
 ### bash: a default-value expansion in a remote word is written broken
 - Kind: known limitation
 - What the operator sees: under readline and ble.sh, `mssh h cat ${VAR:-x}/zzf<TAB>` puts in a broken word

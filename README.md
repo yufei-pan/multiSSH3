@@ -1428,6 +1428,12 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.90 from 6.89
+
+Run `mssh --completion install` again (bash, ble.sh, zsh and fish): the fixes below are in the new glue.
+
+- Fixed (bash): in a quoted command, TAB completes a word that has a quote of its own (`mssh h "cat 'zz<TAB>`), where it offered nothing. The name goes in as the remote shell's word, without that quote.
+
 ## Upgrading to 6.88 from 6.87
 
 Every line of your env files is read as in 6.87: the command, and the password of `-p`, go to the same hosts.
@@ -1989,7 +1995,7 @@ Run `mssh --completion install` again (bash, ble.sh, zsh and fish) to get the ne
   - ble.sh: in a quoted command, a word with a `$` expansion partway through (`mssh h "cat Outer$Inn<TAB>`) gets no file names ([limitations](docs/limitations.md#blesh-an-expansion-partway-through-a-quoted-commands-word-gets-no-file-names)).
   - readline: a word holding a glob (`zz*b<TAB>`) gets nothing ([limitations](docs/limitations.md#readline-tab-on-a-glob-offers-nothing)).
   - readline: in a double-quoted command or argument a name holding `!` is not offered; use single quotes, or `set +H` and type it ([limitations](docs/limitations.md#readline-names-holding-an-exclamation-mark-are-not-offered-in-a-double-quoted-command)).
-  - readline: a word with its own open quote inside a quoted command (`mssh h "cat 'zz<TAB>`) gets nothing ([limitations](docs/limitations.md#readline-a-quote-opened-inside-a-quoted-command-gets-no-names)).
+  - readline: a word with its own open quote inside a quoted command (`mssh h "cat 'zz<TAB>`) gets nothing (fixed in 6.90).
   - readline and ble.sh: `mssh h ls ${VAR:-x}/zz<TAB>` writes a broken word (`${VAR:-x\\\}/...`), as 6.40 did ([limitations](docs/limitations.md#bash-a-default-value-expansion-in-a-remote-word-is-written-broken)).
   - In a quoted command, a word holding a `;`, `|` or `(` quoted for the remote shell (`mssh h "ls zz\\;<TAB>`) is not continued with its names: bash, ble.sh and fish complete command names behind the mark there (`mssh h "ls zz\\;sha1<TAB>` completes `sha1sum`, and the remote shell gets one name, `zz;sha1sum`, that is not there) ([limitations](docs/limitations.md#a-name-holding---or--in-a-quoted-command-cannot-be-continued)); from 6.52 zsh continues it with the word's own names (`zz;1`, `zz;2`).
   - Whitespace in names is read as UTF-8: in a Latin-1 or GBK locale (untested) a name may be offered or left out wrongly ([limitations](docs/limitations.md#whitespace-in-names-is-read-as-utf-8)).
