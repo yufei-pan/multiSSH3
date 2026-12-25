@@ -5245,6 +5245,9 @@ REMOTE_NAME_LIMIT = 256
 # that answers at once took 0.4 s, today's answer with as many names of this machine 0.5 to 0.7 s; with 10,000 it took 0.8 s before the host's
 # own time, too near the limit
 REMOTE_CANDIDATES = 5000
+# columns of the title, host and folder, over the line editor's menu of the names; a longer one is shortened from the left. On 80 columns the title
+# and the counter have 77: the longest counter (REMOTE_CANDIDATES) takes 11 and the marks around the filter 5, so 40 leave the filter 21
+REMOTE_TITLE = 40
 # the line in front of the names (what a startup file prints comes before it, with or without an end of its own; a forced command prints none)
 # and the one behind them, with the exit status of ls: without it the names may be cut short
 REMOTE_MARK = 'MSSH-LIST'
@@ -6685,9 +6688,6 @@ def readline_keyseq(raw):
 			out.append('\\{:03o}'.format(byte))
 	return ''.join(out)
 
-# what is left behind the cursor of a path on the remote host, in a quoted command too: up to a blank, a quote or a mark of the shell's
-_REST_OF_A_PATH = r'''(?:\\.|[^\s;&|<>()'"`\\])*'''
-
 class LineEditor(object):
 	'''
 	The plain-bash editor for an mssh line, as state: text, cursor and the grey suggestion.
@@ -6700,7 +6700,8 @@ class LineEditor(object):
 	suggest(before) -> Ghost or None; complete(before) -> (candidate texts, word) where the texts
 	replace word at the end of before; pick(text, cursor, slot_only) -> (text, cursor) or None.
 	host_names(before, after) -> what the remote host has for TAB (editor_host_names), or None: then complete
-	is asked; choose(names, title) -> (the name chosen in a menu of them, the text typed behind it) or None.
+	is asked; choose(names, title) -> (the name chosen in a menu of them, the text typed behind it) or None. Of a chosen name that would get a space
+	host_names is asked once more, whether it is a folder (_put_in).
 	'''
 	def __init__(self, text, suggest=None, complete=None, pick=None, diagnose=None, unicode=None, host_names=None, choose=None):
 		self.text = text
@@ -6914,19 +6915,23 @@ class LineEditor(object):
 		'''
 		TAB where the remote host lists the folder (names, typed, title: editor_host_names), as bash's own TAB: one name goes in, with what
 		ends the word behind a whole one at the line's end; of several the start they share. Where that adds nothing the menu opens with
-		them. The name chosen there goes in as one does, in place of what is left of the path behind the cursor.
+		them, and the name chosen there goes in as one does. Of several names the listing does not say which is a link to a directory, so a
+		chosen one that would get a space is asked about once more: it gets none where the host lists it as a folder.
 		'''
 		name, one, behind = _common_prefix(names), len(names) == 1, ''
 		if len(names) > 1 and name == typed:
 			choice = self.choose(names, title)
 			if choice is None:
 				return
-			import re
 			(name, behind), one = choice, True
-			self.text = self.text[:self.cursor] + self.text[re.compile(_REST_OF_A_PATH).match(self.text, self.cursor).end():]
 		self._insert(name[len(typed):])
 		if one and names[name] and self.cursor == len(self.text):
-			self._insert(_completed_word_end(self.text))
+			folder = None
+			if len(names) > 1:
+				self.refresh()   # (the grey text is the new line's while the host is asked)
+				folder = self.host_names(self.text + '/', '')
+			if folder is None:
+				self._insert(_completed_word_end(self.text))
 		self._insert(behind)
 
 	def _pick(self, slot_only):
@@ -12686,7 +12691,8 @@ def editor_host_names(engine, before, after, flags):
 	'''
 	The remote host's names for TAB in the editor, between before and after: (names, typed, title), or None where the host is not asked
 	(editor_question) or does not list the folder. names: each name there that goes on from typed, the last part of the path before the cursor ->
-	whether it is whole, and a space goes behind it: not a directory's, nor one cut short, nor a lone link to a directory. title: for a menu of them.
+	whether it is whole, and a space goes behind it: not a directory's, nor one cut short, nor a lone link to a directory. title: for a menu of them,
+	host:folder, REMOTE_TITLE columns at most.
 	'''
 	try:
 		question, context = editor_question(engine, before, after, flags)
@@ -12701,7 +12707,14 @@ def editor_host_names(engine, before, after, flags):
 	texts = [candidate.text for candidate in second.candidates]
 	lone = len(texts) == 1 and 'unfinished' in second.directives
 	names = {text[start:]: not (lone or text[-1:] == '/' or text in second.cut) for text in texts}
-	return names, context.prefix[start:], '{}:{}'.format(question.destination, directory)
+	title = '{}:{}'.format(question.destination, directory)
+	if text_width(title) > REMOTE_TITLE:
+		# (the folder's end tells it apart)
+		mark = '…' if engine.unicode else '...'
+		while text_width(mark + title) > REMOTE_TITLE:
+			title = title[1:]
+		title = mark + title
+	return names, context.prefix[start:], title
 
 def _cmd_edit(args):
 	'''
@@ -12750,6 +12763,9 @@ def _cmd_edit(args):
 		return editor_completions(engine, before)
 
 	def pick(text, cursor, slot_only):
+		if slot_only and term.has_input():
+			# TAB's menu: keys typed while TAB waited for a host that then gave no names are the line's, as where it lists them (choose)
+			return None
 		if 'history' not in cache:
 			cache['history'] = read_history(engine.history_path)[0] if engine.history_path else []
 		request = Request('bash', text[:cursor], text[cursor:], None, history=history)
@@ -12777,8 +12793,8 @@ def _cmd_edit(args):
 		if term.has_input():
 			# keys typed while the host was asked are the line's, as at bash's own TAB: the menu would take them, a Ctrl-C too
 			return None
-		# (last the row of the names of which nothing can go in)
-		rows = [PickItem(name) for name in sorted(names, key=lambda name: (not name, name))]
+		# (the names of which nothing can go in are one '', which has no row)
+		rows = [PickItem(name) for name in sorted(names) if name]
 		picker = menu(Request('bash', editor.text[:editor.cursor], editor.text[editor.cursor:]), rows, [], title)
 		return None if picker is None else (picker.chosen().text, picker.typed_after)
 

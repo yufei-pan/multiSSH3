@@ -526,6 +526,31 @@ def test_the_line_editor_s_tab_asks_for_the_command_the_cursor_is_in(lines, monk
 	assert (asked and (asked.destination, asked.path)) == (destination and (destination, '/srv/'))
 
 
+@pytest.mark.parametrize('directory, utf8', [
+	('/srv/', True), ('/scratch/projects/molecular-dynamics/run-2026-07/outputs/', True),
+	('/scratch/projects/molecular-dynamics/run-2026-07/outputs/', False), ('/srv/' + '\u9879\u76ee' * 20 + '/last/', True),
+], ids=['short', 'long', 'long, ascii', 'wide characters'])
+def test_a_long_folder_leaves_the_menu_its_counter_and_filter(remote, monkeypatch, directory, utf8):
+	# 80 columns: the menu is drawn one column short of them (Picker.run). The longest counter, and 20 characters of filter
+	host = remote()
+	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
+		monkeypatch.setenv(name, host.env[name])
+	flags = {'ask': '30', 'utf8': '1' if utf8 else '0'}
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', '', flags=flags))
+	names, typed, title = mc.editor_host_names(engine, 'mssh web1 ls ' + directory, '', flags)
+	rows = ['a' * 20 + '{:04d}'.format(number) for number in range(mc.REMOTE_CANDIDATES)]
+	picker = mc.Picker([mc.PickItem(row) for row in rows], [], title, unicode=utf8)
+	picker.query, picker.selected = 'a' * 20, len(rows) - 1
+	head = picker.render(79, 10)[0]
+	assert ' {} {}'.format('\u00b7' if utf8 else ':', 'a' * 20) in head and ' 5000/5000 ' in head
+	whole = 'web1:' + directory
+	if directory == '/srv/':
+		assert title == whole
+	else:
+		mark = '\u2026' if utf8 else '...'
+		assert title.startswith(mark) and whole.endswith(title[len(mark):]) and title.endswith(directory[-9:])
+
+
 def test_a_question_that_cannot_be_made_costs_no_answer(lines, monkeypatch):
 	# a broken row of the index, which nothing else reads for this word
 	monkeypatch.setattr(mc.HostTable, 'sources', lambda self, name: int(''))
