@@ -118,3 +118,26 @@ def test_zsh_offers_the_names_inside_a_directory_whose_name_holds_a_command(tmp_
 	# (double-quoted, with an expansion for this shell)
 	line, ran = tab(tmp_path, 'zsh', 'mssh h "cat $HOME zz', files=['zz$(' + RUN + ')/inside'], steps=['\t'])
 	assert ('/inside' in line, ran) == (True, False), line
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+@pytest.mark.parametrize('typed', ['mssh h {}/tail --', 'mssh h "{}/tail --', 'mssh h ./tail --'])
+def test_a_command_typed_as_a_path_starts_no_program_of_that_path_here(tmp_path, shell, typed):
+	there = tmp_path / 'there'
+	there.mkdir()
+	(there / 'tail').write_text('#!/bin/sh\necho "$0 $*" >> {}\necho "  --help"\n'.format(tmp_path / 'started'))
+	(there / 'tail').chmod(0o755)
+	tab(tmp_path, shell, typed.format(there), steps=['\t', ''], extra="cd '{}'".format(there), bash_completion=True)
+	assert not (tmp_path / 'started').exists(), (tmp_path / 'started').read_text()
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+def test_a_command_typed_with_its_system_folder_completes_as_its_name(tmp_path, shell):
+	if not os.path.exists('/usr/bin/tail'):
+		pytest.skip('no /usr/bin/tail here')
+	lines = []
+	for command in ('tail', '/usr/bin/tail'):
+		(tmp_path / os.path.basename(os.path.dirname(command) or 'name')).mkdir()
+		line, _ = tab(tmp_path / os.path.basename(os.path.dirname(command) or 'name'), shell, 'mssh h {} --byt'.format(command), bash_completion=True)
+		lines.append(line.replace(command, 'tail'))
+	assert lines[0] == lines[1]

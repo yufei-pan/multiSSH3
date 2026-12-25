@@ -6763,6 +6763,12 @@ _mssh_complete_delegate() {
 	shift 3
 	local -a _mssh_complete_words=("$@") _mssh_complete_results=()
 	local _mssh_complete_current=${_mssh_complete_words[_mssh_complete_cword]-}
+	# (a command typed as a path goes by its name alone, but for one in a system folder: the path is the remote host's, and a completion asks the
+	# program it is given for its options. /etc/init.d/NAME has its completion by its path)
+	(( _mssh_complete_cword )) && case ${_mssh_complete_words[0]} in
+	/bin/*|/etc/*|/opt/*|/sbin/*|/usr/*|*/) ;;
+	*) _mssh_complete_words[0]=${_mssh_complete_words[0]##*/} ;;
+	esac
 	_mssh_complete_cmd=${_mssh_complete_words[0]-}
 	_mssh_complete_delegated=()
 	# bash's own word within the remote word, and what comes before it: readline breaks the word at a : or =, but not
@@ -9016,7 +9022,9 @@ _mssh_complete_in_word() {
 				fi
 				# (the text the command is handed before its word: a call with -U that gives none of it back gets it, _mssh_complete_compadd)
 				local _mssh_complete_handed=$IPREFIX
-				# (a word that holds a command for the remote shell goes quoted, as plain text: as in the bash glue)
+				# (a command typed as a path goes by its name alone, but for one in a system folder, and a word that holds a command for the remote
+				# shell goes quoted, as plain text: as in the bash glue)
+				(( CURRENT > 1 )) && [[ $words[1] != (/(bin|etc|opt|sbin|usr)/*|*/) ]] && words[1]=${words[1]##*/}
 				for (( _mssh_complete_offset = 1; _mssh_complete_offset <= $#words; _mssh_complete_offset++ )); do
 					[[ ${words[_mssh_complete_offset]//\\?/} == *(\`|[\$\<\>=]\()* ]] && words[_mssh_complete_offset]=${(q)words[_mssh_complete_offset]}
 				done
