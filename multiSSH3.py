@@ -7483,9 +7483,12 @@ def __formCommandArgStr(shortend = False, **kwargs) -> str:
 		argsList.append('--no_skip_unreachable' if not shortend else '-nsu')
 	option('unavailable_host_expiry', '--unavailable_host_expiry', '-uhe')
 	flag('no_env', '--no_env')
-	option('env_file', '--env_file', '-ef')
-	# only env files given explicitly: listing the defaults would make a replayed line trust them all
-	options('env_files', '--env_files', '-efs')
+	# only env files given explicitly: listing the defaults would make a replayed line trust them all. Absolute, as --host_file and --config_file below: a
+	# replay in another directory reads the same hosts
+	for dest, long_name, short_name in (('env_file', '--env_file', '-ef'), ('env_files', '--env_files', '-efs')):
+		given = kwargs.get(dest) or ()
+		for path in [given] if isinstance(given, str) else given:
+			argsList.append('{}={}'.format(short_name if shortend else long_name, _shell_quote(_absolute_path(os.path.expanduser(os.path.expandvars(path))))))
 	host_file = kwargs.get('host_file')
 	if host_file is not None and host_file != defaults.get('host_file'):
 		# absolute (mssh does not expand ~ in it): a replay in another directory reads the same hosts
