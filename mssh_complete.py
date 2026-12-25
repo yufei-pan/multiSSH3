@@ -6578,10 +6578,13 @@ def picker_items(request, engine, history_lines, now=None):
 			title = 'commands for ' + context.hosts if context.hosts and not hosts_word_holds_options(context.hosts) else 'commands'
 	return slot, title, history, word
 
+# a command substitution that is a part of a word: $( ) with no parentheses inside, or backticks. (A backtick in front of a blank or an operator opens
+# none here: it is taken to close the one that the cursor is in)
+_COMMAND_SUBSTITUTION = r'\$\([^()]*\)|`(?![\s;&|<>()])(?:\\.|[^`\\])*`'
 # what the word at the cursor holds behind it, by the quote open there: up to a blank or an operator of the shell's; a quote to its end, where no
 # other letter follows
 _REST_OF_A_WORD = {
-	'': r'''(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|<>()'"\\])*''',
+	'': r'(?:' + _COMMAND_SUBSTITUTION + r'''|\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|<>()'"\\])*''',
 	'"': r'(?:\\.|[^"\\])*"(?![^\s;&|<>()])',
 	"'": r"[^']*'(?![^\s;&|<>()])",
 	"$'": r"(?:\\.|[^'\\])*'(?![^\s;&|<>()])",
@@ -6599,7 +6602,9 @@ def _rest_of_the_word(context, after):
 	held = (re.match(_REST_OF_A_WORD[context.open_quote], after, re.S) or re.match(r'[^\s\'"]*', after)).end()
 	if context.slot == SLOT_HOSTS or context.slot == SLOT_VALUE and context.option.dest == 'skip_hosts':
 		at = len(context.value)
-		ends = [found.end() - at for found in _host_word().finditer(context.value + after[:held]) if found.start() < at <= found.end()]
+		# (the blanks and commas inside a substitution part no hosts)
+		rest = re.sub(_COMMAND_SUBSTITUTION, lambda found: 'x' * len(found.group()), after[:held])
+		ends = [found.end() - at for found in _host_word().finditer(context.value + rest) if found.start() < at <= found.end()]
 		if (ends[-1] if ends else 0) < held:
 			return ends[-1] if ends else 0, True
 	return held, False

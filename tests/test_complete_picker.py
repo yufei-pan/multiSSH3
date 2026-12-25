@@ -363,6 +363,16 @@ def test_keys_typed_right_after_the_choice_are_in_the_new_line():
 	# the shell's operators end a word
 	('mssh web1 up|date; ls', 'uptime', 'mssh web1 uptime |; ls'),
 	('mssh web1 up|date>out', 'uptime', 'mssh web1 uptime |>out'),
+	# a command substitution behind the cursor is a part of the word, blanks, commas and all
+	('mssh |$(cat hosts) uptime', 'web1', 'mssh web1 |uptime'),
+	('mssh |`cat hosts` uptime', 'web1', 'mssh web1 |uptime'),
+	('mssh web1,gpu0|$(cat n),web3 uptime', 'web1,gpu02', 'mssh web1,gpu02|,web3 uptime'),
+	('mssh "gpu0|$(cat n)" uptime', 'gpu02', 'mssh "gpu02" |uptime'),
+	('mssh -u ro|$(id -un) web1', 'root', 'mssh -u root |web1'),
+	('mssh web1 up|`date -u` -q', 'uptime', 'mssh web1 uptime |-q'),
+	('mssh web1 up|x$(date +%F).log -q', 'uptime', 'mssh web1 uptime |-q'),
+	# the backtick that closes the one the cursor is in opens nothing: what stands behind it stays
+	('mssh web1 echo `da|` x `id` y', 'date', 'mssh web1 echo date |x `id` y'),
 ])
 def test_a_choice_takes_the_place_of_the_whole_word_at_the_cursor(typed, chosen, expected):
 	before, after = typed.split('|')
