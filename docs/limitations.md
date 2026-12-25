@@ -1490,14 +1490,14 @@ each entry).
 - Revisit when: an operator needs such names in double-quoted commands.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
 
-### bash: a default-value expansion in a remote word is written broken
+### bash: a default-value expansion in a remote word gets no file names
 - Kind: known limitation
-- What the operator sees: under readline and ble.sh, `mssh h cat ${VAR:-x}/zzf<TAB>` puts in a broken word
-  (`${VAR:-x\\\}/zzf...`, ble.sh `'${VAR:-x\}/zzf\&1'`), which mssh and the remote shell read wrong; 6.40 did the same.
-- Why: the word bash completes starts after the `:` (`COMP_WORDBREAKS`; ble.sh splits it there too), so the glue sees
-  `-x}/zzf` and writes that part as a name.
+- What the operator sees: under readline and ble.sh, `mssh h cat ${VAR:-x}/zzf<TAB>` offers nothing.
+- Why: the word bash completes starts after the `:` (`COMP_WORDBREAKS`; ble.sh splits it there too), inside the expansion, so no
+  name starts with it.
 - Revisit when: an operator types such expansions in a remote command.
-- Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
+- Approved: 2026-11-03, the user chose "Both known limitations (Recommended)". Narrowed in 6.90: before, a broken word went in
+  (`${VAR:-x\\\}/zzf...`).
 
 ### A name holding `;`, `|` or `(` in a quoted command cannot be continued
 - Kind: known limitation

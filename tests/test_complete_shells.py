@@ -4848,6 +4848,27 @@ def test_bash_a_tilde_or_a_backslash_in_a_quote_opened_inside_a_quoted_command_g
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('typed', ['mssh h cat ${ZZNONE:-sub}/zz', 'mssh h cat ${ZZNONE:=sub}/zz'])
+def test_bash_a_default_value_expansion_in_a_remote_word_gets_no_names(tmp_path, monkeypatch, shell, typed):
+	# the word starts inside the expansion for bash and ble.sh, -sub}/zz, and went in as a name's: ${ZZNONE:-sub\\\}/zzplain
+	monkeypatch.delenv('ZZNONE', raising=False)
+	line, got = review_line(tmp_path, shell, typed, files=['sub/zzplain'])
+	assert line == typed
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+def test_bash_a_default_value_expansion_in_a_remote_word_is_handed_to_no_completion(tmp_path, monkeypatch, shell):
+	# (a completion that gives the word to compgen has bash expand it here)
+	monkeypatch.delenv('ZZNONE', raising=False)
+	extra = '_zzs() { : > "$HOME/zzseen"; COMPREPLY=(); }; complete -F _zzs zzsvc'
+	for number, (typed, seen) in enumerate((('mssh h zzsvc ${ZZNONE:-sub}/zz', False), ('mssh h zzsvc $HOME/zz', True))):
+		where = tmp_path / str(number)
+		where.mkdir()
+		review_line(where, shell, typed, files=['sub/zzplain'], extra=extra)
+		assert (where / 'home' / 'zzseen').exists() == seen, typed
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
 @pytest.mark.parametrize('typed', ['mssh h cat \\\\\\~/zz', 'mssh h "cat \\\\~/zz'])
 def test_a_local_directory_named_tilde_completes_its_own_names(tmp_path, shell, typed):
 	# compgen read the word naming the local directory ~ (\~/zz as the remote shell reads it) as the home's: \\~/zzhplain

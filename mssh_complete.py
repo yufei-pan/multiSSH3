@@ -7476,7 +7476,17 @@ _mssh_complete_tab() {
 			_mssh_complete_unescape "${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-}"
 			_mssh_complete_fields[_mssh_complete_xfields[0]+2]=$_mssh_complete_value
 		fi
-		_mssh_complete_delegate "$_mssh_complete_subword" "${_mssh_complete_fields[@]}"
+		# a word bash and ble.sh broke at the : or = inside a ${VAR:-x}: what is left of it, -x}/zz, starts no name, and a completion
+		# would expand the whole word. Nothing for it (ble.sh keeps what stands before its word, also on its second try)
+		_mssh_complete_one=${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-}
+		_mssh_complete_one=${_mssh_complete_one%"${_mssh_complete_subword:${#_mssh_complete_xfields[1]}}"}
+		(( _mssh_complete_typed_line )) && _mssh_complete_one=${progcomp_prefix-}
+		_mssh_complete_value='\$\{[^}]*$'
+		if [[ ${_mssh_complete_one//\\?/} =~ $_mssh_complete_value ]]; then
+			_mssh_complete_dropped=1
+		else
+			_mssh_complete_delegate "$_mssh_complete_subword" "${_mssh_complete_fields[@]}"
+		fi
 		# the glue gives the file names mssh's own -o default would (below): the shell's own default is off for its word,
 		# readline's and ble.sh's (which asks again for an empty word, to match in any order, and else offers its own file
 		# names, quoted for this shell alone)
