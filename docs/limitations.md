@@ -1210,7 +1210,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: in bash, where python-argcomplete's global completer is set (`complete -D`, as
   `activate-global-python-argcomplete` sets it), `mssh h CMD <TAB>` for a remote command with no completion file
   of its own completes local file names, as with bash-completion alone. bash would run the `-D` completer for
-  `CMD` itself. The glue never runs a local program named like the remote command.
+  `CMD` itself. The glue itself runs no program of that name here. The command's own completion may, as for the
+  command typed here: git's asks the `git` of this machine, and bash-completion's for `kubectl` its `kubectl`.
 - Why: the `-D` completer runs the local program of that name (argcomplete starts it with `_ARGCOMPLETE=1`),
   which need not be the remote one, nor anything to run here; the glue loads a command's completion with
   bash-completion's loaders and does not call `-D`.
