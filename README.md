@@ -1441,6 +1441,7 @@ Upgrade if you press TAB on mssh lines on a machine where others have accounts, 
 - Fixed: a choice in the Ctrl-R menu takes the place of the whole word at the cursor. With the cursor inside `gpu01`, up to 6.88 the end of the old name stayed behind the new one, as a command of its own. The other hosts of a list stay.
 - Fixed: Ctrl-R gives a command typed over several lines back with all of them. Up to 6.88 bash and zsh kept the first line only, and fish joined them with blanks.
 - Changed: TAB and mssh's grey text learn nothing from a line of your shell's history that names `MSSH_PASSWORD`. mssh's own history has the run all the same, without the password.
+- Changed: under a `sudo` that keeps `HOME`, `mssh --completion install` and `uninstall` write with the rights of the user whose home it is, and the files are theirs.
 
 ## Upgrading to 6.88 from 6.87
 

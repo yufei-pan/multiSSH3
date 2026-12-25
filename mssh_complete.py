@@ -11696,6 +11696,19 @@ def prepare_index():
 		_debug(lambda: 'install: rebuild failed: {!r}'.format(e))
 		return 'could not build the completion index now ({}): the first TAB tries again'.format(e)
 
+def _become_the_home_s_owner():
+	'''
+	Under a sudo that keeps HOME, go on as the user whose home it is, for good: the files install and uninstall write there are theirs, a
+	link there leads no further than they may write, and their zsh is asked as they start it.
+	'''
+	home = os.environ.get('HOME')
+	user = _import_mssh()._sudo_user_of(home) if home else None
+	if user is not None:
+		uid, gid, groups = user
+		os.setgroups(groups)
+		os.setgid(gid)
+		os.setuid(uid)
+
 def completion_command(values):
 	'''`mssh --completion ...`: print the glue for a shell, or install / uninstall it.'''
 	action = values[0] if values else ''
@@ -11716,6 +11729,7 @@ def completion_command(values):
 		if editor and shell != 'bash':
 			print('mssh: the mssh line editor is for bash only', file=sys.stderr)
 			return 2
+		_become_the_home_s_owner()
 		code, messages = install(shell, editor=editor) if action == 'install' else uninstall(shell)
 		if action == 'install' and code == 0:
 			messages.append(prepare_index())

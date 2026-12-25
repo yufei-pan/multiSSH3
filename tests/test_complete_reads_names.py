@@ -194,3 +194,44 @@ def test_ctrl_r_keeps_every_line_of_a_line_of_several(home, shell):  # noqa: F81
 @pytest.mark.parametrize('line', ['export MSSH_PASSWORD=hunter2', 'MSSH_PASSWORD=hunter2 ./deploy.sh', 'MSSH_PASSWORD=hunter2 mssh web1 uptime', 'set -x MSSH_PASSWORD hunter2'])
 def test_a_line_that_names_mssh_s_password_variable_teaches_nothing(line):
 	assert mc.history_features(line, SPEC) == []
+
+
+# ---------------------------------------------------------------- install under sudo
+
+def test_install_under_a_sudo_that_keeps_home_goes_on_as_the_user(monkeypatch, tmp_path):
+	calls = []
+	monkeypatch.setenv('HOME', str(tmp_path))
+	monkeypatch.setattr(multiSSH3, '_sudo_user_of', lambda path: (1000, 1001, [1001, 27]) if path == str(tmp_path) else None)
+	monkeypatch.setattr(mc, '_import_mssh', lambda: multiSSH3)
+	for name in ('setgroups', 'setgid', 'setuid'):
+		monkeypatch.setattr(mc.os, name, lambda value, name=name: calls.append((name, value)))
+	monkeypatch.setattr(mc, 'install', lambda shell, editor=False: (calls.append('install'), (0, []))[1])
+	monkeypatch.setattr(mc, 'uninstall', lambda shell: (calls.append('uninstall'), (0, []))[1])
+	monkeypatch.setattr(mc, 'prepare_index', lambda: 'built')
+	assert mc.completion_command(['install', 'bash']) == 0
+	assert mc.completion_command(['uninstall', 'bash']) == 0
+	became = [('setgroups', [1001, 27]), ('setgid', 1001), ('setuid', 1000)]
+	assert calls == became + ['install'] + became + ['uninstall']
+
+
+@pytest.mark.skipif(not hasattr(os, 'geteuid') or os.geteuid() != 0, reason='needs root to go on as the user who ran sudo')
+def test_install_as_root_writes_the_user_s_files_and_no_other_through_a_link():
+	base = tempfile.mkdtemp(prefix='mssh-install-', dir='/tmp')
+	try:
+		os.chmod(base, 0o755)
+		where, system = os.path.join(base, 'home'), os.path.join(base, 'profile')
+		os.mkdir(where)
+		with open(system, 'w') as f:
+			f.write('a file of root\'s\n')
+		os.symlink(system, os.path.join(where, '.bashrc'))
+		os.chown(where, 65534, 65534)
+		env = {name: value for name, value in os.environ.items() if name != 'XDG_RUNTIME_DIR'}
+		env.update(HOME=where, SUDO_UID='65534', SUDO_GID='65534')
+		code = 'import sys; sys.path.insert(0, {!r}); import mssh_complete as mc; mc.completion_command(["install", "bash"])'.format(os.path.dirname(os.path.abspath(mc.__file__)))
+		subprocess.run([sys.executable, '-c', code], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, cwd='/')
+		with open(system) as f:
+			assert f.read() == 'a file of root\'s\n'
+		glue = os.path.join(where, '.local', 'share', 'multiSSH3')
+		assert {os.lstat(os.path.join(glue, name)).st_uid for name in os.listdir(glue)} == {65534}
+	finally:
+		shutil.rmtree(base)
