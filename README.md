@@ -737,13 +737,16 @@ mssh -f ./data/ allServers /tmp/data/
 - The prefix of the IPMI interfaces. Will replace the resolved IP address with the given prefix when using ipmi mode.
 - This will take precedence over `INTERFACE_IP_PREFIX` when in ipmi mode.
 - Ex: `10.0.0.1` + `-mpre '192.168'` (or `'192.168.'`) -> `192.168.0.1`
+- A host with no IPv4 address is tried at its own name, with the login of the BMC: mssh says which before the run.
 
 ### `-pre, --interface_ip_prefix INTERFACE_IP_PREFIX` | _`DEFAULT_INTERFACE_IP_PREFIX`_
 - The prefix of the for the interfaces. Will replace the resolved IP address with the given prefix when connecting to the host.
 - Will prioritize `IPMI_INTERFACE_IP_PREFIX` if it exists when in ipmi mode.
 - Ex: `10.0.0.1` + `-pre '172.30'` (or `'172.30.'`) -> `172.30.0.1`
 - Give the value as its own word: `-pre 10.1.` written as one word (a script's `"$OPTS"`) is read as `-p` with the password `re 10.1.`, which every host is tried with, and the prefix is not applied ([limitations](docs/limitations.md#an-option-and-its-value-in-one-word-that-also-reads-as--p-with-a-password-glued-to-it-is-read-as-the-password)).
-- Only IPv4 addresses are rewritten. mssh connects to hosts without one by name, and says which before the run.
+- At most the first three numbers of an address are replaced: a fourth in the prefix does not count.
+- Only IPv4 addresses are rewritten. mssh connects to hosts without one by name, and says which before the run, with `--script` too.
+- `--copy_id` puts the key on the machine at that address, where the commands go.
 
 ### `-iu, --ipmi_username IPMI_USERNAME` | _`DEFAULT_IPMI_USERNAME`_
 - The username ipmitool (or redfishtool) logs in to the hosts' BMCs with, in `--ipmi` mode.
@@ -882,7 +885,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-X, -sh, --skip_hosts SKIP_HOSTS` | _`DEFAULT_SKIP_HOSTS`_
 - A list of hosts to leave out, written as hosts are: names, ranges, networks, aliases. Given again, it adds to the list; on the command line it takes the place of `DEFAULT_SKIP_HOSTS` ( `-X ''` alone skips none ).
-- A host is left out by its name and by its address ( the IPv4 one where it has both kinds ), whatever the user in front of it. An IPv4 range or wildcard and a network ( `10.0.0.0/8`, `fd00::/64` ) can have any size here, and a network is every address in it, the first and the last too.
+- A host is left out by its name, by its address ( the IPv4 one where it has both kinds ) and by the address that `-pre`, or with `--ipmi` `-mpre`, makes of it, whatever the user in front of it. An IPv4 range or wildcard and a network ( `10.0.0.0/8`, `fd00::/64` ) can have any size here, and a network is every address in it, the first and the last too.
 - The run goes on where a part of the list cannot be read ( `node[2-]`, `10.0.0.256` ) or does not resolve: mssh says `hosts NOT skipped for` it, and the command runs on the hosts it was to skip. It counts as a failed host, but not where DNS or your ssh config takes it for some host ( the `3` of `10.0.0.1,3` is `0.0.0.3` ): a script looks for those words too ([limitations](docs/limitations.md#some-ways-to-write-a-skip-list-skip-fewer-hosts-than-you-meant)).
 - Useful when you want to skip some hosts temporarily without modifying the host list.
 

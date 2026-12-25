@@ -78,6 +78,32 @@ def test_copy_id_checks_host_keys_as_every_ssh_mssh_runs(monkeypatch, tmp_path, 
 	assert _copy_id_lines(argvs) == ["/bin/sshpass -e /bin/ssh-copy-id {}{} bob@mock-a".format(options, TIMEOUT_OPTIONS)]
 
 
+@pytest.mark.parametrize("ip, target", [("10.1.0.1", "bob@10.9.0.1"), ("fd00::1", "bob@mock-a"), (None, "bob@mock-a")])
+def test_the_key_goes_to_the_address_the_command_goes_to(monkeypatch, tmp_path, ip, target):
+	# (-pre puts 10.9 in front, where the host has an IPv4 address)
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: ip)
+	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: hostname)
+
+	_run(hosts="mock-a", commands=["true"], copy_id=True, username="bob", password="pw", interface_ip_prefix="10.9.")
+
+	assert [line.rsplit(" ", 1)[1] for line in _copy_id_lines(argvs)] == [target]
+	assert any(target in argv for argv in argvs)
+
+
+@pytest.mark.parametrize("password", [None, "pw"])
+@pytest.mark.parametrize("commands", [None, ["true"]])
+def test_no_start_copies_no_key(monkeypatch, tmp_path, password, commands):
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3.os, "system", lambda command: argvs.append(command) or 0)
+
+	hosts = _run(hosts="mock-[a-b]", commands=commands, copy_id=True, password=password, no_start=True)
+
+	assert argvs == []
+	assert [host.returncode for host in hosts] == [None, None]
+	assert all(host.command == "true" if commands else "ssh-copy-id" in host.command for host in hosts)
+
+
 def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 	argvs = _fake_tools(monkeypatch, tmp_path)
 

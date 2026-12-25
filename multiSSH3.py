@@ -4196,10 +4196,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 			ip_prefix = host.interface_ip_prefix
 		if ip_prefix:
 			if _interface_prefix_applies(host.ip):
-				hostOctets = str(host.ip).split('.')
-				# '172.30.' means the same as '172.30', not an empty third octet
-				prefixOctets = str(ip_prefix).rstrip('.').split('.')
-				host.address = '.'.join(prefixOctets[:3]+hostOctets[min(3,len(prefixOctets)):])
+				host.address = _prefixed_address(host.ip, ip_prefix)
 			else:
 				# run_command_on_hosts said so before the run too, outside the TUI
 				warning = _interface_prefix_warning(ip_prefix, [host.name])
@@ -4381,6 +4378,13 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 def _interface_prefix_applies(ip):
 	'''Whether an interface IP prefix (-pre, -mpre) can rewrite ip: it replaces the leading octets of IPv4 addresses.'''
 	return bool(ip) and ':' not in str(ip)
+
+def _prefixed_address(ip, prefix):
+	'''The address ssh connects to in place of ip: with an interface IP prefix that applies to it, else ip. 172.30. means the same as 172.30, not an empty third number.'''
+	if not prefix or not _interface_prefix_applies(ip):
+		return ip
+	numbers = str(prefix).rstrip('.').split('.')
+	return '.'.join(numbers[:3] + str(ip).split('.')[min(3, len(numbers)):])
 
 def _interface_prefix_warning(prefix, names):
 	'''The warning for hosts an interface IP prefix cannot apply to: mssh connects to them by name.'''
@@ -7841,6 +7845,10 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if not targetHostDic:
 			# every host is a name that does not resolve or names no host: nothing would run
 			_abort(max(1, __mainReturnCode), 'no hosts to run on', called=called)
+	def prefixes(host):
+		'''What may stand in place of the start of host's address: with --ipmi the prefix of each login to try (-mpre's among them), and -pre's.'''
+		logins = _ipmi_definitions_for_host(host.rpartition('@')[2]) if ipmi else []
+		return dict.fromkeys(prefix for prefix in [login.get('interface_ip_prefix') for login in logins] + [interface_ip_prefix] if prefix)
 	if skipNames or skipRanges:
 		def in_range(ip):
 			octets = ip.split('.')
@@ -7851,16 +7859,20 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 				# (a name, which an _etc_hosts of your own may hold, is in no network)
 				address = None
 			return any(all(map(operator.contains, skipped, octets)) if isinstance(skipped, list) else address and address in skipped for skipped in skipRanges)
-		# left out here, once: by name whatever the user, and by address (every one in a network: its first and last can be hosts of a larger one)
-		targetHostDic = {host: ip for host, ip in targetHostDic.items() if not (host.rpartition('@')[2] in skipNames or ip in skipNames
-			or ip and skipRanges and in_range(ip))}
+		# left out here, once: by name whatever the user, by address and by each address that the command may go to in its place (every one in a network:
+		# its first and last can be hosts of a larger one)
+		targetHostDic = {host: ip for host, ip in targetHostDic.items() if host.rpartition('@')[2] not in skipNames and not any(address in skipNames
+			or address and skipRanges and in_range(address) for address in {ip}.union(_prefixed_address(ip, prefix) for prefix in prefixes(host)))}
 		if not targetHostDic and not called:
 			eprint('Warning: -X, --skip_hosts leaves no hosts to run on')
-	if interface_ip_prefix and not __global_suppress_printout:
-		# said once here: run_command's own warning only reaches the TUI
-		unprefixed = [host for host, ip in targetHostDic.items() if not _interface_prefix_applies(ip)]
-		if unprefixed:
-			eprint(_interface_prefix_warning(interface_ip_prefix, unprefixed))
+	if not (quiet or no_output):
+		# said once here, to a script too: run_command's own warning only reaches the TUI
+		unprefixed = {}
+		for host, ip in targetHostDic.items():
+			for prefix in () if _interface_prefix_applies(ip) else prefixes(host):
+				unprefixed.setdefault(prefix, []).append(host)
+		for prefix, names in unprefixed.items():
+			eprint(_interface_prefix_warning(prefix, names))
 	def run(hosts):
 		processRunOnHosts(timeout=timeout, password=password, max_connections=max_connections, hosts=hosts,
 			return_unfinished=return_unfinished, no_watch=no_watch, json=json, no_output=no_output, greppable=greppable,
@@ -7880,8 +7892,9 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			copied = []
 			for host in targetHostDic:
 				under_sshpass = bool(password and 'sshpass' in _binPaths)
-				# host already carries user@ when username is set, see expand_hostnames
-				command = _copy_id_command(host, identity_file, extraargs)
+				# host already carries user@ when username is set, see expand_hostnames. The key goes to the address the commands go to (-pre)
+				address = _prefixed_address(targetHostDic[host], interface_ip_prefix)
+				command = _copy_id_command(host if address == targetHostDic[host] else ''.join(host.rpartition('@')[:2]) + address, identity_file, extraargs)
 				expiry = listed(host)
 				if expiry is not None:
 					# skipped as its command is (-a tries it): reported with the other copies, not counted
@@ -7891,7 +7904,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					_mark_skipped_unreachable(skipped, expiry, this_run_only)
 					(hosts if under_sshpass else copied).append(skipped)
 					continue
-				if under_sshpass:
+				if under_sshpass or no_start:
 					# _build_command puts sshpass in front: the password stays out of the command mssh shows
 					hosts.append(Host(host, command,identity_file=identity_file,shell=True,ip = targetHostDic[host]))
 				else:
@@ -7912,9 +7925,9 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			if copied and will_update_unreachable_hosts:
 				# as for the copies under -p (processRunOnHosts): one that succeeded takes its host off the list
 				_update_unreachable_list(copied, unavailableHosts, unavailable_host_expiry)
-			if hosts:
+			if hosts and not no_start:
 				run(hosts)
-				copied += hosts
+			copied += hosts
 			if not (commands or file):
 				# main() counts the hosts ssh-copy-id failed on, as for any command
 				return copied

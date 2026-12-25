@@ -560,3 +560,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: the system's resolver reads a number with a zero in front as octal, and an IPv6 address with `:22` behind it is a longer IPv6 address. Both are other hosts than the ones meant, and got the command and the password.
 - Original design was wrong because: a word that the resolver takes was passed on as typed. What a person means by it was not asked.
 - Lesson: where a program below reads a number in another way than people write it, write it anew in the one form that has one reading, before it is handed on.
+
+## 2026-12-25 multiSSH3: a skip list, and the key of --copy_id, go by the address that the command goes to
+- Changed: `-X` leaves a host out also by the address that `-pre` makes of its own, and with `--ipmi` by the one of `-mpre` and of each login's `interface_ip_prefix`. `--copy_id` puts the key on the machine at `-pre`'s address. Where a prefix cannot apply, the warning before the run comes with `--script` too, and for the prefix of a BMC. A library call with `copy_id` and `no_start` returns the ssh-copy-id runs without starting them.
+- Why we had to change: `-pre 10.1. -X 10.1.0.5` still ran on 10.1.0.5, and the key and the password went to another machine than the command.
+- Original design was wrong because: the prefix was put in where the command line is built, the last step. Every step before it knew only the address without it.
+- Lesson: what a host is reached at is one question: work it out in one function, and ask that wherever an address is compared, shown or connected to.
