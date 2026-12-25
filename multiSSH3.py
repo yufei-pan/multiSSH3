@@ -4880,25 +4880,28 @@ def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0), returncode=...):
 		return [said, f"{'SSH_STRICT_HOST_KEY_CHECKING is true' if SSH_STRICT_HOST_KEY_CHECKING else '-ea asks for it'}, so ssh checks the key of {address} (and of any ProxyJump host): accept it by connecting once with ssh, or check it and add it with ssh-keyscan {address} >> ~/.ssh/known_hosts. With OpenSSH 7.6 or later (not CentOS 7's), StrictHostKeyChecking accept-new in ~/.ssh/config accepts new hosts' keys."]
 	return [said, f'If {address} is the host you expect (reinstalled, or {ip} belonged to another host before), remove the old key with ssh-keygen -R {ip}.']
 
-def _copy_id_extra_args(extraargs):
+def _copy_id_extra_args(extraargs, with_files=False):
 	'''
 	The words of -ea that every ssh-copy-id takes, read as a copy's ssh gets them (_ssh_options_read), its attached values
 	included (-Jhost; a copy gives those to rsync): -o and -p, also behind ssh's flags (-vp 2222), and ssh's -J as
-	-o ProxyJump=. ssh-copy-id's -i names the key to install, so ssh's -i (a key to log in with) is
-	left out, as is -F (the ssh-copy-id of OpenSSH 7.4 and 8.0 fails on it: "invalid option") and every word
-	ssh-copy-id has no option for (ssh's flags, rsync's options).
+	-o ProxyJump= and -l as -o User=, so the key goes to the account that the commands log in to. ssh-copy-id's -i names the
+	key to install, so ssh's -i (a key to log in with) is left out, as is -F (the ssh-copy-id of OpenSSH 7.4 and 8.0 fails on
+	it: "invalid option"; run_command_on_hosts says so) and every word ssh-copy-id has no option for (ssh's flags, rsync's options).
 	'''
 	# as a shell splits them: -ea "-o ProxyCommand='ssh -W %h:%p bastion'" is two words
 	words = _split_extra_args(extraargs) if isinstance(extraargs, str) else [str(word) for word in extraargs or ()]
 	taken = []
-	for _, _, letter, value, _ in _ssh_options_read(words):
+	for _, _, letter, value, copy in _ssh_options_read(words):
 		if letter == 'J' and value:
 			taken += ['-o', 'ProxyJump=' + value]
+		elif letter == 'l' and value and not (with_files and (value.isdigit() or not copy)):
+			# (beside files, -l 8000 is scp's bandwidth limit, and -la two flags of rsync's)
+			taken += ['-o', 'User=' + value]
 		elif letter in ('o', 'p') and value:
 			taken += ['-' + letter, value]
 	return taken
 
-def _copy_id_command(host, identity_file=None, extraargs=None):
+def _copy_id_command(host, identity_file=None, extraargs=None, with_files=False):
 	'''
 	The ssh-copy-id line (for sh) that installs the public key on host ([user@]host).
 
@@ -4910,7 +4913,7 @@ def _copy_id_command(host, identity_file=None, extraargs=None):
 	words = [_binPaths['ssh-copy-id']]
 	if identity_file:
 		words += ['-i', os.path.expanduser(identity_file)]
-	taken = _copy_id_extra_args(extraargs)
+	taken = _copy_id_extra_args(extraargs, with_files)
 	for option in _host_key_options(taken):
 		words += option.split(' ')
 	# a host that does not answer must not hold up the others (without -p they run one by one); the
@@ -7996,6 +7999,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if copy_id:
 		if 'ssh-copy-id' in _binPaths:
 			# we will copy the id to the hosts
+			if any(letter == 'F' for _, _, letter, _, _ in _ssh_options_read(_extra_args_words(extraargs))) and not (quiet or no_output):
+				eprint("Warning: ssh-copy-id takes no -F of -ea's: the key goes to the hosts as your own ssh config has them")
 			hosts = []
 			# the ssh-copy-id runs: their results are the hosts' results, a failed one is a failed host
 			copied = []
@@ -8003,7 +8008,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 				under_sshpass = bool(password and 'sshpass' in _binPaths)
 				# host already carries user@ when username is set, see expand_hostnames. The key goes to the address the commands go to (-pre)
 				address = _prefixed_address(targetHostDic[host], interface_ip_prefix)
-				command = _copy_id_command(host if address == targetHostDic[host] else ''.join(host.rpartition('@')[:2]) + address, identity_file, extraargs)
+				command = _copy_id_command(host if address == targetHostDic[host] else ''.join(host.rpartition('@')[:2]) + address, identity_file, extraargs, with_files=bool(file or file_sync))
 				expiry = listed(host)
 				if expiry is not None:
 					# skipped as its command is (-a tries it): reported with the other copies, not counted

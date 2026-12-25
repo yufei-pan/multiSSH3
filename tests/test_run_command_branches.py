@@ -1257,7 +1257,7 @@ def test_a_single_digit_attached_to_p_or_P_is_rsync_s_on_every_route_of_a_copy(f
 	("-vp2222", ["-vp2222"], [], ["-vP2222"], ["-p", "2222"]),
 	("-voPort=2222", ["-voPort=2222"], [], ["-voPort=2222"], ["-o", "Port=2222"]),
 	("-vJ admin@jump", ["-vJ", "admin@jump"], [], ["-vJ", "admin@jump"], ["-o", "ProxyJump=admin@jump"]),
-	("-vi /k/id -l admin", ["-vi", "/k/id", "-l", "admin"], [], ["-vi", "/k/id", "-l", "admin"], []),
+	("-vi /k/id -l admin", ["-vi", "/k/id", "-l", "admin"], [], ["-vi", "/k/id", "-l", "admin"], ["-o", "User=admin"]),
 	("-E /tmp/log -yi /k/id", ["-E", "/tmp/log", "-yi", "/k/id"], [], ["-i", "/k/id"], []),
 	("-P 2222", ["-p", "2222"], [], ["-P", "2222"], ["-p", "2222"]),
 	("-4 -6", ["-4", "-6"], [], ["-4", "-6"], []),
@@ -1266,7 +1266,7 @@ def test_a_single_digit_attached_to_p_or_P_is_rsync_s_on_every_route_of_a_copy(f
 	("--delete -C -n", [], ["--delete", "-C", "-n"], ["--delete", "-C", "-n"], []),
 	("-avzP -p 2222", ["-p", "2222"], ["-avzP"], ["-avzP", "-P", "2222"], ["-p", "2222"]),
 	("-avc -p 2222", ["-p", "2222"], ["-avc"], ["-avc", "-P", "2222"], ["-p", "2222"]),
-	("-Jhost -lroot -iKEY", [], ["-Jhost", "-lroot", "-iKEY"], ["-Jhost", "-lroot", "-iKEY"], ["-o", "ProxyJump=host"]),
+	("-Jhost -lroot -iKEY", [], ["-Jhost", "-lroot", "-iKEY"], ["-Jhost", "-lroot", "-iKEY"], ["-o", "ProxyJump=host", "-o", "User=root"]),
 	("-B 4096 -e none", [], ["-B", "4096", "-e", "none"], ["-B", "4096", "-e", "none"], []),
 ], ids=["alone", "vp", "vp_attached", "vo_attached", "vJ", "vi_l", "E_yi", "P", "family", "rsync", "avzP", "avc", "attached",
 	"B_e"])
