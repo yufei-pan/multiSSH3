@@ -221,6 +221,14 @@ def test_tab_with_nothing_to_insert_opens_the_slot_menu():
 	assert opened == [True, False]
 
 
+def test_a_directory_that_tab_puts_in_takes_the_grey_text_of_the_old_line_away():
+	edit = editor(suggest=lambda before: mc.Ghost('word', 'ff.txt', 0.9) if before == 'mssh -f di' else None, complete=lambda before: (['dir/'], 'di'))
+	keys(edit, '-', 'f', ' ', 'd', 'i')
+	assert edit.ghost == 'ff.txt'
+	keys(edit, 'tab')
+	assert (edit.text, edit.ghost) == ('mssh -f dir/', '')
+
+
 def test_run_hands_back_the_ending_key_and_leaves_later_keys_unread():
 	term = FakeTerminal(['g', 'x\x1b[Ayz'])
 	edit = editor()

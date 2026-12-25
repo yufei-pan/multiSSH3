@@ -6733,7 +6733,7 @@ class LineEditor(object):
 		at_end = self.cursor == len(self.text)
 		self.text = self.text[:self.cursor] + text + self.text[self.cursor:]
 		self.cursor += len(text)
-		if at_end and self.ghost.startswith(text):
+		if at_end and text and self.ghost.startswith(text):
 			# typing along the suggestion keeps the rest of it
 			self.ghost = self.ghost[len(text):]
 			self._ghost_for = self.text
