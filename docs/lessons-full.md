@@ -560,3 +560,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: 6.26 made new files with mode 0600, and 6.33 stopped writing passwords. Both mended what is written from then on, and README said "readable by its owner only" of files that were not.
 - Original design was wrong because: `open`'s mode counts for a new file alone, and nobody looked at the files that were there.
 - Lesson: when a new version writes something more carefully than the old one, the old one's files are part of the change: put them right at the first chance, or say what the user has to do. Where the right state is certain (a history that only mssh reads), do it and say so once; where somebody may rely on it (a config read by colleagues), say it and change nothing. A warning asks first whether the thing can happen at all (a closed home), or it is one more line that nobody reads.
+
+## 2026-12-25 multiSSH3: --store_config_file writes into a directory and to a device
+- Changed: `--store_config_file DIR` writes `DIR/multiSSH3.config.json`; a device or a pipe is written to as it is; `--add_control_master_config` adds nothing where `~/.ssh/config` is no regular file, and says so. Before, whatever lay there was moved to a `.bak` and a new file put in its place. Root's config in a folder where others can write is root's, whoever made the old file, and the `.bak` gets its mode on the open file.
+- Why we had to change: "the config that is there" was tested by "something is there". A folder is where the operator wants the file, and a device is not theirs to replace.
+- Original design was wrong because: the safe way to write a file (a new one, renamed over the old) was taken for every path, and is right for files alone.
+- Lesson: before replacing what lies at a path, ask what it is, not whether it is there. For what is no file, do what the word means in every other program (`cp` into a directory, `>` to a device); a refusal is for what has no meaning.

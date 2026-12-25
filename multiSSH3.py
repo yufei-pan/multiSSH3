@@ -8340,7 +8340,8 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 	# under sudo, the user's own config is looked at and written with their rights, decided once
 	user = _sudo_user_of(CONFIG_FILE)
 	with _as_user(user):
-		exists = os.path.exists(CONFIG_FILE)
+		# (a file: a directory, a device or a pipe is no config to move aside)
+		exists = os.path.isfile(CONFIG_FILE)
 	backup = not force
 	if not force and exists:
 		eprint(f"Warning: {CONFIG_FILE!r} already exists, what to do? (o/b/n)")
@@ -8365,17 +8366,22 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 					previous_mode = stat.S_IMODE(previous.st_mode)
 				except OSError:
 					pass
-			if backup and os.path.exists(CONFIG_FILE) and _own_symlink(CONFIG_FILE):
+			if backup and os.path.isfile(CONFIG_FILE) and _own_symlink(CONFIG_FILE):
 				# the new config is written through the link below (e.g. into a dotfiles repo): moving the
 				# link aside would leave the file it points to as it was, copy that file instead
 				with open(CONFIG_FILE, 'rb') as f:
 					_replace_file(CONFIG_FILE + '.bak', f.read(), 0o600 if previous_mode is None else previous_mode & 0o600, follow=False, owner=False)
-			elif backup and os.path.exists(CONFIG_FILE):
+			elif backup and os.path.isfile(CONFIG_FILE):
 				os.rename(CONFIG_FILE,CONFIG_FILE+'.bak')
-				# the backup holds the old passwords: owner only
-				if previous_mode is not None and not os.path.islink(CONFIG_FILE+'.bak'):
+				# the backup holds the old passwords: owner only. On the open file, not by name, as for the owner in _replace_file; not a link's file
+				if previous_mode is not None:
 					try:
-						os.chmod(CONFIG_FILE+'.bak', previous_mode & 0o600)
+						fd = os.open(CONFIG_FILE+'.bak', os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+						try:
+							if hasattr(os, 'fchmod'):
+								os.fchmod(fd, previous_mode & 0o600)
+						finally:
+							os.close(fd)
 					except OSError:
 						pass
 	except Exception as e:
@@ -8393,6 +8399,11 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 			# configs can hold passwords: owner only, except the system-wide locations every user reads, and
 			# never more open than the old file was (an admin may have locked it down further)
 			mode = 0o644 if _is_system_config_path(CONFIG_FILE) else 0o600
+			if previous is not None and hasattr(os, 'geteuid') and os.geteuid() == 0:
+				# root keeps an old file's owner, but for one that somebody else may have put there, in a folder where others can write
+				folder = os.stat(os.path.dirname(os.path.realpath(CONFIG_FILE)))
+				if folder.st_mode & 0o022 and previous.st_uid not in (0, folder.st_uid):
+					previous = None
 			_replace_file(CONFIG_FILE, json.dumps(__configs_from_file, indent=4).encode(), mode if previous_mode is None else previous_mode & mode, owner=previous)
 		eprint(f"Config file written to {CONFIG_FILE!r}")
 		return True
@@ -9253,6 +9264,10 @@ def process_config_file(args):
 			else:
 				# the shell leaves a ~ after --store_config_file= as it is
 				configFileToWriteTo = os.path.expanduser(args.store_config_file)
+				folder = configFileToWriteTo.rstrip('/' + os.sep)
+				if os.path.isdir(configFileToWriteTo) and (_own_symlink(folder) or not os.path.islink(folder)):
+					# as cp takes a directory: the file goes into it, under the name that mssh looks for in its config folders
+					configFileToWriteTo = os.path.join(configFileToWriteTo, 'multiSSH3.config.json')
 		else:
 			configFileToWriteTo = None
 		written = write_default_config(args,configFileToWriteTo,force=args.generate_config_file)
@@ -9399,6 +9414,11 @@ def _replace_file(path, content, mode=None, follow=True, owner=True):
 		st = os.stat(target) if follow else os.lstat(target)
 	except FileNotFoundError:
 		st = None
+	if follow and st is not None and not stat.S_ISREG(st.st_mode):
+		# a device or a pipe is written to, as any program does, and stays what it is: /dev/null is every program's (a directory is an error here)
+		with open(target, 'wb') as f:
+			f.write(content)
+		return
 	if mode is None:
 		mode = stat.S_IMODE(st.st_mode) if st is not None else 0o644
 	if owner is True:
@@ -9439,6 +9459,9 @@ def process_control_master_config(args):
 			with _as_user(_sudo_user_of(ssh_config_file)):
 				if os.path.islink(ssh_config_file) and not _own_symlink(ssh_config_file):
 					raise PermissionError('{!r} is a symlink owned by someone else, not writing through it'.format(ssh_config_file))
+				if os.path.exists(ssh_config_file) and not os.path.isfile(ssh_config_file):
+					# (a link to /dev/null keeps nothing)
+					raise PermissionError('{!r} is not a regular file, nothing added'.format(ssh_config_file))
 				if not os.path.exists(os.path.dirname(ssh_config_file)):
 					os.makedirs(os.path.dirname(ssh_config_file), mode=0o700)
 				try:

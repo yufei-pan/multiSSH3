@@ -423,3 +423,19 @@ def test_root_does_not_follow_a_strangers_ssh_config_link(home, monkeypatch, tmp
 		monkeypatch.setenv('SUDO_GID', str(SUDO_USER_ID))
 	assert add_control_master_config(monkeypatch) == 0
 	assert victim.read_bytes() == b'precious' and link.is_symlink()
+
+
+@needs_root
+def test_an_ssh_config_that_is_a_device_stays_one(home, monkeypatch, capsys, tmp_path):
+	device = tmp_path / 'null'
+	try:
+		os.mknod(str(device), 0o666 | stat.S_IFCHR, os.makedev(1, 3))
+	except PermissionError:
+		pytest.skip('no device node can be made here')
+	(home / '.ssh').mkdir(mode=0o700)
+	(home / '.ssh' / 'config').symlink_to(device)
+
+	assert add_control_master_config(monkeypatch) == 0
+
+	assert stat.S_ISCHR(os.lstat(str(device)).st_mode) and sorted(os.listdir(str(tmp_path))) == ['home', 'null']
+	assert capsys.readouterr().err == "Error adding ControlMaster configuration: '{}/.ssh/config' is not a regular file, nothing added\n".format(home)
