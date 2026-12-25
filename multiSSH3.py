@@ -8414,44 +8414,25 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 	previous = previous_mode = None
 	try:
 		with _as_user(user):
+			own_link = _own_symlink(CONFIG_FILE)
 			# neither the new file nor the backup may end up more open than the old file was. A link of
 			# someone else is not followed (below): what it points to, and its owner, are not the old config
-			if not os.path.islink(CONFIG_FILE) or _own_symlink(CONFIG_FILE):
+			if not os.path.islink(CONFIG_FILE) or own_link:
 				try:
 					previous = os.stat(CONFIG_FILE)
 					previous_mode = stat.S_IMODE(previous.st_mode)
 				except OSError:
 					pass
-			if backup and os.path.isfile(CONFIG_FILE) and _own_symlink(CONFIG_FILE):
-				# the new config is written through the link below (e.g. into a dotfiles repo): moving the
+			backup = backup and os.path.isfile(CONFIG_FILE)
+			# write through a symlinked config (e.g. into a dotfiles repo) instead of replacing the link, but
+			# only a link of our own (or root's): one planted by someone else (e.g. in /tmp) could point anywhere
+			if os.path.islink(CONFIG_FILE) and not own_link and not backup:
+				raise PermissionError('{!r} is a symlink owned by someone else, not writing through it'.format(CONFIG_FILE))
+			if backup and own_link:
+				# the new config is written through the link below: moving the
 				# link aside would leave the file it points to as it was, copy that file instead
 				with open(CONFIG_FILE, 'rb') as f:
 					_replace_file(CONFIG_FILE + '.bak', f.read(), 0o600 if previous_mode is None else previous_mode & 0o600, follow=False, owner=False)
-			elif backup and os.path.isfile(CONFIG_FILE):
-				os.rename(CONFIG_FILE,CONFIG_FILE+'.bak')
-				# the backup holds the old passwords: owner only. On the open file, not by name, as for the owner in _replace_file; not a link's file
-				if previous_mode is not None:
-					try:
-						fd = os.open(CONFIG_FILE+'.bak', os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
-						try:
-							if hasattr(os, 'fchmod'):
-								os.fchmod(fd, previous_mode & 0o600)
-						finally:
-							os.close(fd)
-					except OSError:
-						pass
-	except Exception as e:
-		eprint(f"Error: Unable to backup the config file: {e!r}")
-		eprint(f"Do you want to continue writing the new config file to {CONFIG_FILE!r}? (y/n)")
-		inStr = input_with_timeout_and_countdown(10)
-		if not inStr or not inStr.lower().strip().startswith('y'):
-			_exit_with_code(0, "Aborted by user, no config file written")
-	try:
-		with _as_user(user):
-			# write through a symlinked config (e.g. into a dotfiles repo) instead of replacing the link, but
-			# only a link of our own (or root's): one planted by someone else (e.g. in /tmp) could point anywhere
-			if os.path.islink(CONFIG_FILE) and not _own_symlink(CONFIG_FILE):
-				raise PermissionError('{!r} is a symlink owned by someone else, not writing through it'.format(CONFIG_FILE))
 			# configs can hold passwords: owner only, except the system-wide locations every user reads, and
 			# never more open than the old file was (an admin may have locked it down further)
 			mode = 0o644 if _is_system_config_path(CONFIG_FILE) else 0o600
@@ -8460,7 +8441,8 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 				folder = os.stat(os.path.dirname(os.path.realpath(CONFIG_FILE)))
 				if folder.st_mode & 0o022 and previous.st_uid not in (0, folder.st_uid):
 					previous = None
-			_replace_file(CONFIG_FILE, json.dumps(__configs_from_file, indent=4).encode(), mode if previous_mode is None else previous_mode & mode, owner=previous)
+			_replace_file(CONFIG_FILE, json.dumps(__configs_from_file, indent=4).encode(), mode if previous_mode is None else previous_mode & mode, owner=previous,
+				aside=CONFIG_FILE + '.bak' if backup and not own_link else None)
 		eprint(f"Config file written to {CONFIG_FILE!r}")
 		return True
 	except Exception as e:
@@ -9336,7 +9318,7 @@ def process_config_file(args):
 			if configFileToWriteTo and written:
 				# what was written: root may not read it back (an NFS home that squashes root)
 				eprint(f"Config file {configFileToWriteTo} content: \n{json.dumps(__configs_from_file, indent=4)}")
-			_exit_with_code(0)
+			_exit_with_code(1 if configFileToWriteTo and not written and not args.return_zero else 0)
 	return args
 
 	# if there are more than 1 commands, and every command only consists of one word,
@@ -9463,15 +9445,16 @@ def _old_control_paths(content):
 	ours = range(start, start + len(block_lines)) if start >= 0 else ()
 	return [index + 1 for index, line in enumerate(stripped) if line == _OLD_CONTROL_MASTER_LINES[2] and index not in ours]
 
-def _replace_file(path, content, mode=None, follow=True, owner=True):
+def _replace_file(path, content, mode=None, follow=True, owner=True, aside=None):
 	'''
 	Write content (bytes) to the file at path, never leaving it half written: a temporary copy with mode
 	(default: the old file's, else 0644) and the old file's owner and group is renamed over it, so a full
 	disk or quota keeps the old one. A symlink of our own (_own_symlink) is written through (into a dotfiles
 	repository), unless follow is False; any other one that lies there by then is replaced, not followed. A file of another user (sudo keeping HOME) is only replaced if we can keep its owner,
 	unless owner is False.
-	owner: True keeps the old file's, a stat result gives that owner and group (the old file was moved
-	aside; failing to give them is not an error), False leaves the file the writer's own.
+	owner: True keeps the old file's, a stat result gives that owner and group, False leaves the file the writer's own.
+	aside: a name that what lies at path gets (a file: closed to everybody but its owner), once the new file is whole on the disk; then a
+	failure to give the new one its owner is no error, and what fails after it puts the old one back.
 	'''
 	target = os.path.realpath(path) if follow and _own_symlink(path) else path
 	try:
@@ -9500,19 +9483,46 @@ def _replace_file(path, content, mode=None, follow=True, owner=True):
 					# link of their choice in its place first and have it chowned to them
 					os.fchown(f.fileno(), owner.st_uid, owner.st_gid)
 				except OSError:
-					if st is not None and st.st_uid != os.geteuid():
+					if aside is None and st is not None and st.st_uid != os.geteuid():
 						raise
-					# ours (or no file left to keep): only the owner or group could not be given
+					# ours (or the old file is kept aside): only the owner or group could not be given
 			f.write(content)
 			f.flush()
 			os.fsync(f.fileno())
-		os.replace(temporary, target)
+		if aside is None:
+			os.replace(temporary, target)
+		else:
+			_move_aside_and_replace(target, aside, temporary)
 	except BaseException:
 		try:
 			os.unlink(temporary)
 		except OSError:
 			pass
 		raise
+
+def _move_aside_and_replace(target, aside, new):
+	'''Rename target to aside and new to target; where the second fails, target is back. The old file (not what a link points to) is closed to others.'''
+	try:
+		# (its mode is set on the open file, not by a name that somebody else may give to another one)
+		old = os.open(target, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+	except OSError:
+		old = None
+	try:
+		try:
+			os.rename(target, aside)
+			os.replace(new, target)
+		except BaseException:
+			if not os.path.lexists(target):
+				os.rename(aside, target)
+			raise
+		if old is not None and hasattr(os, 'fchmod'):
+			try:
+				os.fchmod(old, stat.S_IMODE(os.fstat(old).st_mode) & 0o600)
+			except OSError:
+				pass
+	finally:
+		if old is not None:
+			os.close(old)
 
 def process_control_master_config(args):
 	if args.add_control_master_config:

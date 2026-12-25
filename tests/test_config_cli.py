@@ -776,3 +776,88 @@ def test_the_writer_itself_follows_links_of_one_s_own_alone(monkeypatch, tmp_pat
 
 	assert (path.is_symlink(), path.read_text(), other.read_text()) == ((True, "mine", "mine") if own else (False, "mine", "theirs"))
 	assert sorted(os.listdir(str(tmp_path))) == ["config", "other"]
+
+
+OLD_CONFIG = '{"DEFAULT_SKIP_HOSTS": "db1"}'
+
+
+@pytest.mark.parametrize("fails", ["fsync", "replace", "rename"])
+@pytest.mark.parametrize("error", [OSError(27, "File too large"), KeyboardInterrupt()], ids=["quota", "ctrl_c"])
+@pytest.mark.parametrize("linked", [False, True], ids=["file", "link"])
+def test_a_store_that_fails_leaves_the_config_and_the_backup_as_they_were(monkeypatch, capsys, tmp_path, fails, error, linked):
+	real = tmp_path / "real.json"
+	config = tmp_path / "multiSSH3.config.json"
+	(real if linked else config).write_text(OLD_CONFIG)
+	if linked:
+		config.symlink_to(real)
+	backup = Path(str(config) + ".bak")
+	backup.write_text("older")
+	seen = []
+
+	def fail(*args):
+		seen.append(args)
+		raise error
+	if fails == "rename" and linked:
+		pytest.skip("the file behind a link is copied, not moved")
+	monkeypatch.setattr(multiSSH3.os, fails, fail)
+
+	if isinstance(error, KeyboardInterrupt):
+		with pytest.raises(KeyboardInterrupt):
+			_store_answering(monkeypatch, config, None)
+	else:
+		assert _store_answering(monkeypatch, config, None) is False
+		out, err = capsys.readouterr()
+		assert "Error: Unable to write to the config file: " in err and '"DEFAULT_PASSWORD": "secret"' in out
+
+	assert len(seen) == 1 and config.read_text() == OLD_CONFIG and config.is_symlink() == linked
+	# (and no temporary file)
+	# (put back from the .bak, whose older text it had taken, where the very last step failed)
+	assert backup.exists() == (fails != "replace" or linked)
+	assert not backup.exists() or backup.read_text() == "older"
+	assert {path.name for path in tmp_path.iterdir()} <= {config.name, backup.name, real.name}
+
+
+def test_a_stored_config_has_its_old_one_aside(monkeypatch, tmp_path):
+	config = tmp_path / "multiSSH3.config.json"
+	config.write_text(OLD_CONFIG)
+	config.chmod(0o644)
+	calls = []
+	for name in ("fsync", "rename", "replace"):
+		def record(*args, name=name, real=getattr(os, name)):
+			calls.append(name)
+			# the config is there up to the last two steps, which come one after the other
+			assert config.exists() == (name != "replace")
+			return real(*args)
+		monkeypatch.setattr(multiSSH3.os, name, record)
+
+	assert _store_answering(monkeypatch, config, None)
+
+	assert calls == ["fsync", "rename", "replace"]
+	assert json.loads(config.read_text())["DEFAULT_PASSWORD"] == "secret"
+	backup = Path(str(config) + ".bak")
+	assert backup.read_text() == OLD_CONFIG and stat.S_IMODE(backup.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("words, code", [([], 1), (["-Z"], 0), (["127.0.0.1", "true"], 0)], ids=["alone", "return_zero", "with_a_command"])
+def test_a_store_that_fails_ends_mssh_with_1_without_a_command(monkeypatch, capsys, tmp_path, words, code):
+	# a folder that keeps no backup and no new file
+	config = tmp_path / "multiSSH3.config.json"
+	config.write_text(OLD_CONFIG)
+	ran = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: ran.extend(host.command for host in hosts) or [setattr(host, "returncode", 0) for host in hosts])
+	monkeypatch.setattr(multiSSH3, "__configs_from_file", {})
+	asked = []
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args, **kwargs: asked.append(args))
+
+	def denied(*args):
+		raise PermissionError(13, "Permission denied")
+	monkeypatch.setattr(multiSSH3.os, "rename", denied)
+	monkeypatch.setattr(multiSSH3.os, "replace", denied)
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["-I", "-nw", "--store_config_file=" + str(config)] + words)
+
+	assert (exc_info.value.code or 0) == code and ran == (["true"] if len(words) > 1 else [])
+	# (the one question is what to do with the old file)
+	assert len(asked) == 1 and config.read_text() == OLD_CONFIG
+	assert "Unable to write to the config file" in capsys.readouterr().err

@@ -585,3 +585,9 @@ entries go last, in the same commit as the change:
 - Original design was wrong because: "files as they are" was made for a push, which gives a host what the operator has. In a fetch the host says what comes.
 - Not done: leaving them out (a build of 6.89 did). A fetch of `/usr/bin` is a backup too, which would lack its bits without a word: the user picked the warning.
 - Lesson: what may be meant is done and said, not taken away. Say it only where it counts (others can get there, it came in this run, it is new), or it is noise. To know what a program brought, ask the files when its output does not name every change: the time of a change is the system's own mark.
+
+## 2026-12-25 multiSSH3: the old config makes way when the new one is whole
+- Changed: with the answer `b`, the default, the config is moved to its `.bak` after the new one is written and synced, just before that one takes its name; where the last step fails it is put back. A backup that fails is a store that fails: the second question is gone, and without a command mssh ends with 1.
+- Why we had to change: on a full quota the move was made and the new file was not. The next runs went without any setting, the hosts to skip among them, with nothing said, and the next store put a config of defaults over the `.bak`.
+- Original design was wrong because: the backup was a step of its own, in front of a writer that had been made safe for the file alone. The two together were not.
+- Lesson: "keep the old one until the new one is complete" is about everything that the operation does, not about its last step. Put all of it in the one function that writes, with the moves last and side by side. A script that asks for a write reads the exit code: a write that failed is no 0.
