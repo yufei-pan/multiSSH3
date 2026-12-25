@@ -6998,23 +6998,28 @@ _mssh_complete() {
 }
 
 _mssh_complete_unanswered() {
-	# no answer from the engine (past MSSH_COMPLETE_TIMEOUT, failing, another protocol): bash's own default gives file names quoted
-	# for this shell alone. Right for the first word, a word the engine would read as hosts, and for the value of one of mssh's file
-	# options (the word after it, after its = too, not after a --, which ends mssh's options). Elsewhere, which the glue cannot tell
-	# without the engine, it may be a remote command's word (zzamp\&b reached the remote shell as zzamp&b) or a password: nothing
+	# no answer from the engine (past MSSH_COMPLETE_TIMEOUT, failing, another protocol, cut short): the file names here, quoted for
+	# this shell alone, from the glue, as for an answer that says files (status 0: go on with it), or from ble.sh itself (1). Right
+	# for the first word, a word the engine would read as hosts, and for the value of one of mssh's file options (the word after it,
+	# after its = too, not after a --, which ends mssh's options). Elsewhere, which the glue cannot tell without the engine, it may
+	# be a remote command's word (zzamp\&b reached the remote shell as zzamp&b) or a password: nothing
 	# (ble.sh's second try, for a word of its own that the line ends with, not the word typed, COMPS: its first ask decided)
-	local _mssh_complete_at=$COMP_CWORD
+	local _mssh_complete_at=$COMP_CWORD _mssh_complete_names=0
 	if (( _mssh_complete_typed_line )) && [[ $_mssh_complete_before != *"$COMPS" ]]; then
 		:
 	elif (( _mssh_complete_at == 1 )); then
-		[[ ${COMP_WORDS[1]-} != -* ]] && return 0
+		[[ ${COMP_WORDS[1]-} != -* ]] && _mssh_complete_names=1
 	else
 		[[ ${COMP_WORDS[_mssh_complete_at-1]} == '=' ]] && (( _mssh_complete_at-- ))
-		[[ " @FILE_OPTIONS@ " == *" ${COMP_WORDS[_mssh_complete_at-1]} "* && " ${COMP_WORDS[*]:1:_mssh_complete_at-1} " != *' -- '* ]] && return 0
+		[[ " @FILE_OPTIONS@ " == *" ${COMP_WORDS[_mssh_complete_at-1]} "* && " ${COMP_WORDS[*]:1:_mssh_complete_at-1} " != *' -- '* ]] && _mssh_complete_names=1
+	fi
+	if (( _mssh_complete_names )); then
+		_mssh_complete_resp=$'MSSHC1\nD files\nE'
+		return $_mssh_complete_ble
 	fi
 	compopt +o default +o bashdefault 2>/dev/null || :
 	(( _mssh_complete_ble )) && { compopt -o ble/no-default 2>/dev/null || :; }
-	return 0
+	return 1
 }
 
 _mssh_complete_unescape() {
@@ -7424,7 +7429,7 @@ _mssh_complete_tab() {
 	(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 403 && BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 503 )) && _mssh_complete_signals_off
 	# its variables are prefixed: a command's completion function runs below it (_mssh_complete_delegate)
 	local _mssh_complete_cur=$2 _mssh_complete_resp _mssh_complete_line _mssh_complete_item _mssh_complete_one _mssh_complete_flags
-	local _mssh_complete_ble=0 _mssh_complete_files=0 _mssh_complete_ended=0 _mssh_complete_delegating=0 _mssh_complete_trim=
+	local _mssh_complete_ble=0 _mssh_complete_files=0 _mssh_complete_nodefault=0 _mssh_complete_delegating=0 _mssh_complete_trim=
 	local _mssh_complete_locale _mssh_complete_dropped=0 _mssh_complete_before _mssh_complete_after _mssh_complete_icase=0
 	local _mssh_complete_subword=$2 _mssh_complete_typed_line=0 _mssh_complete_plain=$2 _mssh_complete_value
 	local _mssh_complete_marking= _mssh_complete_marked=0 _mssh_complete_quote= _mssh_complete_head_name= _mssh_complete_head_text=
@@ -7511,8 +7516,9 @@ _mssh_complete_tab() {
 		printf '%s' "$_mssh_complete_resp"
 	) && _mssh_complete_answered=1
 	_mssh_complete_signals_back
-	(( _mssh_complete_answered )) || { _mssh_complete_unanswered; return 0; }
-	[[ $_mssh_complete_resp == MSSHC1$'\n'* ]] || { _mssh_complete_unanswered; return 0; }
+	if (( ! _mssh_complete_answered )) || [[ $_mssh_complete_resp != MSSHC1$'\n'* || $_mssh_complete_resp != *$'\n'E ]]; then
+		_mssh_complete_unanswered || return 0
+	fi
 	local -a _mssh_complete_lines=()
 	mapfile -t _mssh_complete_lines <<< "$_mssh_complete_resp"
 	for _mssh_complete_line in "${_mssh_complete_lines[@]}"; do
@@ -7523,6 +7529,7 @@ _mssh_complete_tab() {
 					case $_mssh_complete_item in
 						nosort) compopt -o nosort 2>/dev/null || : ;;
 						nodefault)
+							_mssh_complete_nodefault=1
 							compopt +o default +o bashdefault 2>/dev/null || :
 							(( _mssh_complete_ble )) && { compopt -o ble/no-default 2>/dev/null || :; }
 							;;
@@ -7560,10 +7567,8 @@ _mssh_complete_tab() {
 				_mssh_complete_xfields=("${_mssh_complete_fields[@]}")
 				_mssh_complete_delegating=1
 				;;
-			E) _mssh_complete_ended=1 ;;
 		esac
 	done
-	(( _mssh_complete_ended )) || { _mssh_complete_unanswered; return 0; }
 	# (an engine before 6.41 sends neither: text before the word, or a word opening a quote, is a quoted command's there.
 	# Under ble.sh the word typed is COMPS, unless ble.sh asks again for a word of its own, an empty one, to match in any
 	# order: the line it hands over then ends with that word, not with COMPS)
@@ -7655,6 +7660,8 @@ _mssh_complete_tab() {
 	fi
 	# (2, a copy's path on the remote host: mssh's own words, a destination used before, stand alone, as where ble.sh gave the names)
 	(( _mssh_complete_files == 2 && ${#_mssh_complete_reply[@]} )) && _mssh_complete_files=0
+	# (where mssh has no word of its own, the file names that readline's default would give come from the glue too)
+	(( ! _mssh_complete_ble && ! _mssh_complete_delegating && ! _mssh_complete_nodefault && ! ${#_mssh_complete_reply[@]} )) && _mssh_complete_files=1
 	if (( _mssh_complete_files )); then
 		# (the quote open in front of readline's word, for _mssh_complete_here. Where the word's directories may hold a command, the glue's names are
 		# all there are: readline adds none of its own)

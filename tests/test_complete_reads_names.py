@@ -192,6 +192,15 @@ def test_bash_a_file_s_name_goes_on_the_line_as_text(tmp_path, word, typed):
 	assert (word[word.rindex('zz'):], ran) == (name, False)
 
 
+@pytest.mark.parametrize('engine, typed', [(['false'], 'mssh -f ~/zza'), (['false'], 'mssh ~/zza'), (['false'], 'mssh -f "zza'), (ENGINE, 'mssh ~/zza'), (ENGINE, 'mssh "zza')],
+	ids=['no-answer-file', 'no-answer-first', 'no-answer-quote', 'no-host', 'no-host-quote'])
+@pytest.mark.parametrize('word', WORDS[1:3])
+def test_bash_a_file_s_name_is_text_where_mssh_has_no_word_of_its_own(tmp_path, word, engine, typed):
+	name = 'zz' + word.replace('RUN', RUN)
+	word, ran = last_word(tmp_path, 'bash', typed, files=[name], home_files=[name], engine=engine)
+	assert (word[word.rindex('zz'):], ran) == (name, False)
+
+
 def test_an_option_s_value_of_the_history_is_escaped_as_text():
 	memory = mc.MemoryKnowledge()
 	memory.add_history(["1790000000\t/x/multiSSH3.py\t-u='u{a,b}'\th\t\"uptime\""], SPEC, 1790000100)
