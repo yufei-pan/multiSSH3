@@ -62,3 +62,19 @@ Earlier that day, with words of mssh's history beside the names:
 - **A real ssh and sshd,** OpenSSH 7.4, 8.0, 9.9, 10.0 and 10.6: in the four cases in which ssh goes on to connect (nobody listens at the socket, the connection ends between the two calls, the socket goes right before the listing, no session left) the server saw no new connection, and with the block taken out exactly one. The listing is read alike with bash, tcsh, zsh and (10.0, 10.6) fish as login shells, and by GNU's and busybox's `ls`.
 - **A TAB with sharing set up, a known host and nobody connected** costs one `ssh -G` more: 79 ms against 52 ms with one `ControlPath` line, 82 ms against 44 ms with mssh's own block (its two `Match exec` lines); medians of 20 each, by turns, on a loaded machine.
 - **A TAB that asks nobody** costs what it did: medians of 150 each, by turns, before and after: 63 and 59 ms, 54 and 56 ms, 72 and 75 ms; the fastest quarter 44 and 44, 40 and 43, 49 and 52 ms.
+
+The line editor (5b), on 2026-12-25:
+- **Measured,** Python 3.14 and bash 5.2, a host that answers at once, medians of 9: TAB to the line on the screen, or to the open menu, and a key typed in that menu.
+
+  | Names | bash's own TAB | the editor's TAB | the menu opens | a key in it |
+  |---|---|---|---|---|
+  | 5 | 194 ms | 25 ms | 43 ms | 1 ms |
+  | 1,000 | 242 ms | 20 ms | 28 ms | 2 ms |
+  | 5,000 | 527 ms | 27 ms | 32 ms | 5 ms |
+
+  (The editor runs already, where each TAB of bash's own starts the engine and reads its answer a byte at a time.)
+- **test_complete_editor.py, test_complete_remote.py and test_complete_remote_shell.py:** Python 3.14 and 3.11 511 passed, 2 skipped each; Python 3.6 473 passed, 40 skipped.
+- **test_complete_remote_shell.py in the shell images:** bash 5.0 and 5.3 162 passed, 1 skipped each; EL9 (bash 5.1) and Debian 13 (bash 5.2) 163 passed each; CentOS 7 (bash 4.2) 124 passed, 39 skipped: the editor's rows, as it needs bash 4.4.
+- **Every completion test file,** Python 3.14: 7688 passed, 667 skipped, 13 expected failures. (Not run: 3.11 and 3.6 but for the three files, a real sshd with the editor, macOS.)
+- **On the engine from before,** the new rows fail, but for the ones that say that nobody is asked; those fail with the asking broken. 27 faults put in on purpose, one at a time: each fails a row.
+- **Looked at once, by hand:** the terminal closed while a silent host is asked (the engine and its ssh are gone when the limit is over), the window made narrower meanwhile, two TABs at once.
