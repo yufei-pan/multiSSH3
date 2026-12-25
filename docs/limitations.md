@@ -1967,9 +1967,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### TAB offers the parts of a password with a comma in an env file as hosts
 - Kind: known limitation
-- What the operator sees: with `MYPASS='hunter2,x9'` in `~/.bashrc` or another env file that mssh reads, TAB offers `MYPASS`, `hunter2` and `x9` as hosts. Only a
-  value of letters, digits and `._-,[]@*?:$` counts. In 6.82 and before too.
-- The way out: keep passwords out of the env files mssh reads, or name the files that hold hosts in `DEFAULT_ENV_FILES`.
+- What the operator sees: with `MYLOGIN='hunter2,x9'` in `~/.bashrc` or another env file that mssh reads, TAB offers `MYLOGIN`, `hunter2` and `x9` as hosts. Only a
+  value of letters, digits and `._-,[]@*?:$` counts, and since 6.90 none of a variable whose name says what it holds, in any case: `pass`, `pwd`, `secret` or `token` in
+  it, `_key` at its end, or `key` alone (`MYPASS`, `API_KEY`). TAB offers such a one, a group named `compass` too, once you have run mssh on it.
+- The way out: name such a variable for what it holds, keep passwords out of the env files mssh reads, or name the files that hold hosts in `DEFAULT_ENV_FILES`.
 - Why: `login='login1,login2'` looks the same, and its hosts may be known to DNS alone. A rule that asks for an address, a range or a known host drops such groups
   from TAB until their first use.
 - Revisit when: someone meets it.
