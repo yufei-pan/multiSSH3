@@ -6,6 +6,7 @@ import shlex
 import pytest
 
 import multiSSH3
+from conftest import COPY_ID_HOST_KEY_OPTIONS
 
 
 def _mock_run(monkeypatch):
@@ -463,8 +464,8 @@ def test_copy_id_does_not_repeat_username_and_quotes_arguments(monkeypatch, tmp_
 		will_update_unreachable_hosts=False,
 	)
 
-	assert commands == ["ssh-copy-id -i '{}' -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 bob@mock-a".format(
-		os.path.expanduser("~/my key"))]
+	assert commands == ["ssh-copy-id -i '{}' {} -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 bob@mock-a".format(
+		os.path.expanduser("~/my key"), COPY_ID_HOST_KEY_OPTIONS)]
 
 
 def test_copy_id_with_sshpass_quotes_password(monkeypatch, tmp_path):
@@ -489,11 +490,12 @@ def test_copy_id_with_sshpass_quotes_password(monkeypatch, tmp_path):
 	)
 
 	# the password stays out of the command mssh shows, the run is as before: sshpass in front, quoted
-	assert [h.command for h in started] == ["ssh-copy-id -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 bob@mock-a"]
+	command = "ssh-copy-id {} -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 bob@mock-a".format(COPY_ID_HOST_KEY_OPTIONS)
+	assert [h.command for h in started] == [command]
 	monkeypatch.setitem(multiSSH3._binPaths, "sh", "/bin/sh")
 	attempt = multiSSH3._build_command(started[0], "p@ss word;", ...)
 	assert attempt.argv.env == {"SSHPASS": "p@ss word;"}
-	assert attempt.argv == ["/bin/sh", "-c", "sshpass -e ssh-copy-id -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 bob@mock-a"]
+	assert attempt.argv == ["/bin/sh", "-c", "sshpass -e " + command]
 
 
 class _FakeProc:
@@ -528,8 +530,8 @@ def test_copy_id_never_shows_the_password(monkeypatch, tmp_path, capsys, json):
 	assert "Hunter2" not in out.out + out.err
 	assert "/bin/ssh-copy-id -o StrictHostKeyChecking=no" in out.out
 	# run with the password as it is: no magic string replaced in it
-	assert argvs == [["/bin/sh", "-c", "/bin/sshpass -e /bin/ssh-copy-id -o StrictHostKeyChecking=no "
-		"-o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 mock-a"]]
+	assert argvs == [["/bin/sh", "-c", "/bin/sshpass -e /bin/ssh-copy-id {} "
+		"-o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 mock-a".format(COPY_ID_HOST_KEY_OPTIONS)]]
 	assert envs[0]["SSHPASS"] == secret
 
 

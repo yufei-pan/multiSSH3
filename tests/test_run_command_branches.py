@@ -6,6 +6,7 @@ import threading
 import pytest
 
 import multiSSH3
+from conftest import HOST_KEY_OPTIONS
 from waits import WAIT
 
 
@@ -74,9 +75,7 @@ def test_run_command_gather_mode_scp(fake_host, monkeypatch):
 
 	_patch_popen(monkeypatch, fake_popen)
 	multiSSH3.run_command(host, sem, timeout=5)
-	assert gather_calls[0] == [
-		"scp", "-rp",
-		"-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null",
+	assert gather_calls[0] == ["scp", "-rp"] + HOST_KEY_OPTIONS + [
 		"-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
 		"--", "mock-a:/tmp/remote", "/tmp/local",
 	]
@@ -956,11 +955,11 @@ def test_rsync_rsh_is_the_configured_ssh_with_each_argument_intact(fake_host, mo
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 
 	rsh = calls[0][calls[0].index("--rsh") + 1]
-	assert _rsync_split(rsh) == ["/opt/open ssh/bin/ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null",
+	assert _rsync_split(rsh) == ["/opt/open ssh/bin/ssh"] + HOST_KEY_OPTIONS + [
 		"-i", os.path.expanduser(identity_file), "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 
 
-MSSH_SSH_OPTIONS = ["ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null"]
+MSSH_SSH_OPTIONS = ["ssh"] + HOST_KEY_OPTIONS
 
 
 @pytest.mark.parametrize("extraargs,ssh_words,rsync_words", [
@@ -1100,7 +1099,7 @@ def test_scp_gets_ssh_options_from_extraargs_its_way(fake_host, monkeypatch, ext
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True)
 
 	argv = calls[0]
-	assert argv[argv.index("-o UserKnownHostsFile=/dev/null") + 1:argv.index("--")] == scp_words
+	assert argv[argv.index(HOST_KEY_OPTIONS[-1]) + 1:argv.index("--")] == scp_words
 
 
 # rsync's 255 after its ssh missed one connect (a working host's sshd that never sent its banner): scp stands in
@@ -1134,8 +1133,9 @@ def _copy_routes(fake_host, monkeypatch, extraargs, returncode, stderr, gather=F
 	ssh = _rsync_split(rsync[rsync.index("--rsh") + 1])
 	assert ssh[:len(MSSH_SSH_OPTIONS)] == MSSH_SSH_OPTIONS
 	# scp -rp and the host key options come first
-	return (ssh[len(MSSH_SSH_OPTIONS):], rsync[rsync.index("--rsh") + 2:rsync.index("--")], scp[4:scp.index("--")],
-		plain[4:plain.index("--")])
+	first = 2 + len(HOST_KEY_OPTIONS)
+	return (ssh[len(MSSH_SSH_OPTIONS):], rsync[rsync.index("--rsh") + 2:rsync.index("--")], scp[first:scp.index("--")],
+		plain[first:plain.index("--")])
 
 
 @pytest.mark.parametrize("extraargs, scp_words", [
@@ -1317,7 +1317,7 @@ def test_ssh_command_gets_extraargs_as_given(fake_host, monkeypatch):
 
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 
-	assert calls[0][calls[0].index("-o UserKnownHostsFile=/dev/null") + 1:calls[0].index("--")] == ["-p", "2222", "-o", "ConnectTimeout=5"]
+	assert calls[0][calls[0].index(HOST_KEY_OPTIONS[-1]) + 1:calls[0].index("--")] == ["-p", "2222", "-o", "ConnectTimeout=5"]
 
 
 @pytest.mark.parametrize("path,keep_globs,quoted", [

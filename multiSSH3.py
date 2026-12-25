@@ -147,6 +147,8 @@ ERROR_MESSAGES_TO_IGNORE = [
 	r'^Pseudo-terminal will not be allocated because stdin is not a terminal',
 	r'^Connection to \S+ closed( by remote host)?\.$',
 	r'^Warning: Permanently added ',
+	r'^Failed to add the host to the list of known hosts \(',
+	r"^Could not create directory '.*/\.ssh'",
 	r'^mux_client_request_session: ',
 	r'^ControlSocket .* already exists, disabling multiplexing$',
 	r'^Killed by signal \d+\.$',
@@ -4116,11 +4118,18 @@ def _extra_args_words(extraargs):
 		return [str(arg) for arg in extraargs]
 	return []
 
+# where ssh keeps the keys of the hosts that mssh connects to while host keys are not checked: it adds each new one, and gives a host that shows
+# another key than the one kept here no password, ssh-agent or X11 display. Not the user's own known_hosts, whose keys were looked at. ssh expands
+# the ~, makes the file, and goes on where it cannot write it; many ssh at once each append a line to it
+_KNOWN_HOSTS_FILE = '~/.ssh/mssh_known_hosts'
+
 def _host_key_options(words):
 	'''
 	The options that turn ssh's host key check off, for a program that gets words (-ea's) after them. ssh takes the first value it gets, so
 	what the words ask for counts only where mssh's own is left out: none with SSH_STRICT_HOST_KEY_CHECKING, nor where the words ask for a
-	check (-o StrictHostKeyChecking=yes); a UserKnownHostsFile of theirs stands in for mssh's.
+	check (-o StrictHostKeyChecking=yes); a UserKnownHostsFile of theirs stands in for mssh's. HashKnownHosts=no
+	(Debian's ssh hashes): the names in mssh's file can be read. CheckHostIP=no (ssh's default since 8.5): a new host gets the password at
+	an address that was another's before.
 	'''
 	given = {}
 	# (as a copy's ssh gets them: behind rsync's -P or -avzP too, which _ssh_flags reads as ssh's -P taking the -o for its value)
@@ -4130,7 +4139,39 @@ def _host_key_options(words):
 			given.setdefault(option.group(1).lower(), option.group(2).lower())
 	if SSH_STRICT_HOST_KEY_CHECKING or given.get('stricthostkeychecking', 'no') not in ('no', 'off', 'false'):
 		return []
-	return ['-o StrictHostKeyChecking=no'] + ([] if 'userknownhostsfile' in given else ['-o UserKnownHostsFile=/dev/null'])
+	return ['-o StrictHostKeyChecking=no'] + ([] if 'userknownhostsfile' in given else ['-o UserKnownHostsFile=' + _KNOWN_HOSTS_FILE, '-o HashKnownHosts=no', '-o CheckHostIP=no'])
+
+def _known_hosts_name(host):
+	'''The name under which ssh keeps the host's key: the HostKeyAlias of the ssh config or -ea, else the name it connects to, [name]:port with another port than 22.'''
+	address = getattr(host, 'address', None) or host.name
+	given = {}
+	for _, _, letter, value, _ in _ssh_options_read(_extra_args_words(host.extraargs)):
+		option = re.match(r'\s*(Port|HostName|HostKeyAlias)[\s=]+"?([^\s"]+)', value, re.IGNORECASE) if letter == 'o' and value else None
+		if letter == 'p' and value:
+			given.setdefault('port', value)
+		elif option:
+			given.setdefault(option.group(1).lower(), option.group(2))
+	config = dict(_ssh_config_values(address) or {}, **given)
+	name = config.get('hostkeyalias')
+	if name:
+		return name
+	name, port = config.get('hostname', address).lower(), config.get('port', '22')
+	return name if port == '22' else f'[{name}]:{port}'
+
+def _changed_host_key_note(host):
+	'''
+	What to do about a host whose key is another one than _KNOWN_HOSTS_FILE has, by ssh's own line that names the file, or None. ssh says what it
+	keeps from such a host, but not how to take the old key out.
+	'''
+	path = _ssh_expanded_path(_KNOWN_HOSTS_FILE)
+	own = _ssh_own_lines(host)
+	# (ssh-copy-id passes its ssh's lines on behind words of its own)
+	lines = host.stderr[own[0]:own[1]] if own else host.stderr if host.shell else []
+	if not any(path in line and re.search(r'Offending (?:\S+ )?key in {}:\d+\s*$'.format(re.escape(path)), line) for line in lines):
+		return None
+	name = _known_hosts_name(host)
+	return (f'mssh: {name} shows another host key than in its earlier runs, so it gets no password, ssh-agent or X11 display. '
+		f'If it was reinstalled, take the old key out: ssh-keygen -f {shlex.quote(path)} -R {shlex.quote(name)}')
 
 def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, rsync_xattrs=True, gather_links=None):
 	'''
@@ -4919,6 +4960,9 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	'''
 	returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
 	if returncode is not None:
+		note = _changed_host_key_note(host)
+		if note:
+			_report(host, note)
 		host.returncode = returncode
 
 def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
@@ -5668,8 +5712,8 @@ _TUI_NOTICE_MAX_LENGTH = 1024
 def _tui_leaves_out(line):
 	'''
 	Whether a host's window leaves line out: ssh's own notices, which the output at the end leaves out too
-	(ERROR_MESSAGES_TO_IGNORE). "Warning: Permanently added ..." comes with every connection (mssh keeps no
-	known hosts), and was all a quiet command's window showed.
+	(ERROR_MESSAGES_TO_IGNORE). "Warning: Permanently added ..." comes with the first connection to a
+	host, and was all a quiet command's window showed.
 	'''
 	return len(line) <= _TUI_NOTICE_MAX_LENGTH and bool(__ERROR_MESSAGES_TO_IGNORE_REGEX.search(line))
 
@@ -6983,7 +7027,7 @@ def _read_ssh_log(host, path, offset):
 def _ssh_logged_since(path, offset):
 	'''
 	Whether ssh logged a line since offset that is not one of the ignored notices: -t asks before it stops ssh, as 6.54 counted
-	a line of ssh's on stderr before the timeout's as the host's answer (ssh's "Permanently added" notice on every login does not).
+	a line of ssh's on stderr before the timeout's as the host's answer (ssh's "Permanently added" notice at a first login does not).
 	'''
 	try:
 		with open(path, 'rb') as handle:
@@ -7965,7 +8009,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					continue
 				if under_sshpass or no_start:
 					# _build_command puts sshpass in front: the password stays out of the command mssh shows
-					hosts.append(Host(host, command,identity_file=identity_file,shell=True,ip = targetHostDic[host],extraargs=extraargs))
+					hosts.append(Host(host, command,identity_file=identity_file,shell=True,ip = targetHostDic[host],extraargs=extraargs,interface_ip_prefix=interface_ip_prefix))
 				else:
 					# ssh-copy-id asks for the password on the terminal, one host after the other. Every word of
 					# command is quoted; os.system, not Popen, so a Ctrl-C reaches only ssh-copy-id (see below)

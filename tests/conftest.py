@@ -144,6 +144,12 @@ def tty_or_curses_ok():
 		return False
 
 
+# the host key options that mssh gives every ssh, scp and rsync's ssh, each as one word, and ssh-copy-id, as its shell line holds them
+# (test_host_key_options.py: when, and what of them -ea replaces)
+HOST_KEY_OPTIONS = ["-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=~/.ssh/mssh_known_hosts", "-o HashKnownHosts=no", "-o CheckHostIP=no"]
+COPY_ID_HOST_KEY_OPTIONS = "-o StrictHostKeyChecking=no -o 'UserKnownHostsFile=~/.ssh/mssh_known_hosts' -o HashKnownHosts=no -o CheckHostIP=no"
+
+
 def ssh_host_works(host):
 	ssh = shutil.which("ssh")
 	if not ssh:

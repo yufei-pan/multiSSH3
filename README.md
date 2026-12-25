@@ -198,15 +198,23 @@ into `~/.multiSSH3.config.json` (or the config file mssh loaded)
 
 ### Host Key Checking
 
-**By default mssh does not check host keys.** Every `ssh`, `scp` and `rsync` (through `--rsh`) it runs gets `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`: any host key is accepted and none is remembered, so a key that changes goes unnoticed (ssh's `Warning: Permanently added ...` line is left out of the output). This keeps large or often reinstalled fleets from stopping at host key questions, but mssh cannot tell a host from a machine pretending to be it. Someone who can redirect the connection (a forged DNS or ARP answer, a taken-over IP address) receives the commands you run and answers them, and with `-p` (sshpass) receives the password itself.
+**By default mssh does not check host keys: it takes the key that a host shows the first time, and keeps it.** Every `ssh`, `scp` and `rsync` (through `--rsh`) it runs gets `-o StrictHostKeyChecking=no -o UserKnownHostsFile=~/.ssh/mssh_known_hosts -o HashKnownHosts=no -o CheckHostIP=no`. So new nodes need no answer to a host key question, and your own `~/.ssh/known_hosts` stays as you made it. At the first connection mssh cannot tell a host from a machine pretending to be it: whoever answers at its address then ( a forged DNS or ARP answer, the address of a node that is off ) receives the commands, the files and, with `-p`, the password.
+
+A host that shows another key than in its earlier runs, because it was reinstalled or because another machine answers at its address, still runs what you log in to it for with an ssh key, as before 6.89. But ssh gives it no password ( of `-p`, or typed ), no ssh-agent and no X11 display. ssh's warning on the host's stderr says so on each run, and mssh adds the command that takes the old key out:
+
+```bash
+ssh-keygen -f ~/.ssh/mssh_known_hosts -R node1
+```
+
+After a large reinstall, remove the file `~/.ssh/mssh_known_hosts`: the next run takes the new keys. A name that several machines answer to, each with a key of its own ( a round robin login name ), is such a host too: give those machines one key, or log in with an ssh key. Where mssh cannot write the file, no key is kept, and every connection is a first one.
 
 To have host keys checked, add this to your config file (in `/etc/multiSSH3.config.json` it holds for every user, `sudo` and cron, but for a user whose own config file says `false`: `--store_config_file` wrote that into it before 6.20):
 ```json
 "SSH_STRICT_HOST_KEY_CHECKING": true
 ```
-mssh then passes neither option, and ssh checks host keys against `~/.ssh/known_hosts` as your ssh config says (`StrictHostKeyChecking`, `ask` by default in OpenSSH). Since mssh talks to many hosts at once, add their keys to `~/.ssh/known_hosts` beforehand (after checking the fingerprints), or, with OpenSSH 7.6 or later, set `StrictHostKeyChecking accept-new` in `~/.ssh/config` to trust a host's key on the first connection and refuse a different one later (CentOS 7's 7.4 does not know it: every ssh of yours then stops at that line). For one run, `-ea '-o StrictHostKeyChecking=yes'` has ssh check them, for a command, a copy and `--copy_id`; `-ea '-o UserKnownHostsFile=FILE'` has it read and write FILE. `--store_config_file` keeps the setting once it is in a config file. ssh's own words `"ask"` and `"accept-new"` turn it on too; how ssh checks is your ssh config's to say. A script that imports multiSSH3 can set `multiSSH3.SSH_STRICT_HOST_KEY_CHECKING = True`.
+mssh then passes none of these options, and ssh checks host keys against `~/.ssh/known_hosts` as your ssh config says (`StrictHostKeyChecking`, `ask` by default in OpenSSH). Since mssh talks to many hosts at once, add their keys to `~/.ssh/known_hosts` beforehand (after checking the fingerprints), or, with OpenSSH 7.6 or later, set `StrictHostKeyChecking accept-new` in `~/.ssh/config` to trust a host's key on the first connection and refuse a different one later (CentOS 7's 7.4 does not know it: every ssh of yours then stops at that line). For one run, `-ea '-o StrictHostKeyChecking=yes'` has ssh check them, for a command, a copy and `--copy_id`; `-ea '-o UserKnownHostsFile=FILE'` has it read and write FILE. `--store_config_file` keeps the setting once it is in a config file. ssh's own words `"ask"` and `"accept-new"` turn it on too; how ssh checks is your ssh config's to say. A script that imports multiSSH3 can set `multiSSH3.SSH_STRICT_HOST_KEY_CHECKING = True`.
 
-> `--copy_id` gives `ssh-copy-id` the same two options (see `-ci, --copy_id`), so new nodes need no host key answer; with `SSH_STRICT_HOST_KEY_CHECKING` true it checks host keys as your ssh config says.
+> `--copy_id` gives `ssh-copy-id` the same options (see `-ci, --copy_id`), so new nodes need no host key answer; with `SSH_STRICT_HOST_KEY_CHECKING` true it checks host keys as your ssh config says.
 >
 > Keys in `/etc/ssh/ssh_known_hosts` count without that setting too: ssh gives a host with another key no password, agent or X11 display, and says so in the host's stderr. A command or a copy that logs in with a key still runs.
 >
@@ -458,7 +466,7 @@ While leaving minimum 40 characters / 1 line for each host display by default. Y
 > Esc     : Clear / hide view  
 > ```
 > `Esc` clears the input line. On an empty input line it hides the live view; the commands keep running and their output is printed when they finish. While the terminal is under 3 rows the display shows "Terminal too small" and Esc waits until it is bigger ([limitations](docs/limitations.md#esc-does-nothing-while-the-terminal-is-under-3-rows)).
-> The live view leaves out ssh's own notices, as the output at the end does ( `ERROR_MESSAGES_TO_IGNORE` ): mssh does not keep the hosts' keys, so ssh says `Warning: Permanently added ...` on every connection, and a quiet command's window showed only that.
+> The live view leaves out ssh's own notices, as the output at the end does ( `ERROR_MESSAGES_TO_IGNORE` ): `Warning: Permanently added ...`, at the first connection to a host, says nothing of the command.
 > You can also toggle this help in curses by pressing `?` or `F1`.
 > The one-character keys (`?`, `_`, `+`, `{`, `}`, `<`, `>`, `|`) act only on an empty input line; after you have typed something they are typed like any other character, so a `?` can still reach the hosts. `F1` toggles the help at any time.
 
@@ -632,7 +640,7 @@ In a script, put `--` in front of hosts that come from a variable or a file, and
 ### `-p, --password PASSWORD` | _`DEFAULT_PASSWORD`_
 - You can specify the password for all hosts using this option. Although it is recommended to use SSH keys / store password in config file for authentication.
 - `-p` needs `sshpass`, which types the password when ssh asks for it and answers nothing else. When ssh asks again or asks about a host key, sshpass gives up without a word, and mssh says why next to the return code: 5 the password was not accepted, 6 ssh asked whether to trust a host key that is not in `known_hosts` (the host's own with `SSH_STRICT_HOST_KEY_CHECKING` true, else a ProxyJump host's), 7 `known_hosts` has a different key for the host's IP address. A command of yours that prints nothing can exit with the same codes, so the line says `unless the command itself exited with N`; with `SSH_STRICT_HOST_KEY_CHECKING` false and no ProxyJump (or ProxyCommand) in the ssh config, 6 and 7 can only be the command's and mssh adds nothing.
-- Warning: by default mssh does not check host keys, so the password goes to whichever machine answers at the host's address. See [Host Key Checking](#host-key-checking).
+- Warning: by default mssh does not check host keys, so the first time the password goes to whichever machine answers at the host's address. A host whose key has changed since gets none, until its old key is taken out. See [Host Key Checking](#host-key-checking).
 - `sshpass` answers the first question for a password, whoever asks. A `ProxyJump` host asks before the host behind it does, and gets the password meant for that one, with `SSH_STRICT_HOST_KEY_CHECKING` true too: log in to a jump host with a key.
 - mssh never shows or stores a password given with its own password options (`-p`, `-ip`), except in the config `--generate_config_file` prints and `--store_config_file` writes (the next bullet): the `> mssh ...` line lists `-p` as `--password=-` and the history file (`-hf`, default `~/.mssh_history`) as `-p=-`, so running it again asks for it; `-ip` is left out of both, and with a `-ip` that differs from the configured one on the line the IPMI options (`-iu`, `-ia`, ...) are left out too, so a replay uses the configured ones. Where a password can still be shown, recorded or offered back (one written into another option's value, a remote command's word or the value of `-ea` or `-ia`; one glued to a long option's name with no `=` or space, such as `--pass$PW`; a line run through another program; and more) is listed in [limitations](docs/limitations.md#where-a-password-can-still-be-shown-recorded-or-offered-back).
 - mssh does not show the passwords from your config file: `-h` and the autocomplete only say whether one is set, the `> mssh ...` line and the history leave them out, and the commands the TUI, `--debug` and `--copy_id` show leave them out too (`***` where one is a word of the command). Only `--generate_config_file`, `--store_config_file` on a line with no command and no `-f`, and a `--store_config_file` whose write fails (on stdout, whatever the line holds, and any command then runs), print the config itself, passwords included, a password given with `-p` or `-ip` too. They reach `sshpass` and `ipmitool`, as a password typed on the command line does, through their environment (`sshpass -e`, `ipmitool -E` with `IPMI_PASSWORD` and `IPMITOOL_PASSWORD`), which other local users cannot read, not as arguments `ps` shows them. `redfishtool` gets its login on its standard input ( `-c`, which needs redfishtool 1.0.9 of 2019 or later ); on Windows, where there is no `sh`, as arguments.
@@ -929,7 +937,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Will use the identity file if specified in `-k, --key, --identity [KEY]` as the key to install.
 - Will respect `-u, --username` and `-p, --password` options for username and password. With `-p` and `sshpass`, the hosts get the key at once; without them, `ssh-copy-id` asks for the password on the terminal, one host after the other, and Ctrl-C stops before the next host. With `-p`, a Ctrl-C while ssh still connects can leave an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX` behind (`rmdir ~/.ssh/ssh-copy-id.*`; [limitations](docs/limitations.md#an-interrupted---copy_id--p-can-leave-an-empty-sshssh-copy-idxxxxxxxxxx)).
 - A host on the unreachable list is skipped, as for a command (`-a` tries it): no `ssh-copy-id` runs for it, mssh says `Skipping unavailable host: HOST`, and it does not count toward the exit code. A failed copy leaves the list as it is; one that succeeded takes the host off.
-- `ssh-copy-id` checks host keys as every ssh mssh runs does: unless `SSH_STRICT_HOST_KEY_CHECKING` is true, it gets `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`, so new nodes, not yet in `known_hosts`, need no answer to a host key question (with `-p`, sshpass cannot give one). With `SSH_STRICT_HOST_KEY_CHECKING` true, it checks them as your ssh config says.
+- `ssh-copy-id` checks host keys as every ssh mssh runs does: unless `SSH_STRICT_HOST_KEY_CHECKING` is true, it gets the same options ( see [Host Key Checking](#host-key-checking) ), so new nodes need no answer to a host key question (with `-p`, sshpass cannot give one). A node reinstalled since mssh last connected to it gets no password, and so no key, until its old host key is taken out. With `SSH_STRICT_HOST_KEY_CHECKING` true, it checks host keys as your ssh config says.
 - From `-ea, --extraargs` it gets what every `ssh-copy-id` takes (that of OpenSSH 7.4 on CentOS 7 and later): ssh's `-o` and `-p`, and its `-J` as `-o ProxyJump=`, alone, behind ssh's flags (`-vp 2222`) or with the value attached (`-Jhost`), and scp's `-P PORT` (`-P2222` too) as `-p PORT`. The other words are left out: ssh's `-i` (the `-i` of `ssh-copy-id` names the key to install), `-F` (the `ssh-copy-id` of OpenSSH 8.0 and older fails on it) and rsync's options.
 - A host `ssh-copy-id` failed on is a failed host: it counts towards the exit code and is listed in `failed_hosts`, also when a command runs after the copy. With no command and no files, mssh exits with 127 if it finds no `ssh-copy-id`.
 - Example: `mssh -ci -u admin -p 'PASSWORD' newnode[01-20]`
@@ -1382,6 +1390,8 @@ ERROR_MESSAGES_TO_IGNORE = [
 	r'^Pseudo-terminal will not be allocated because stdin is not a terminal',
 	r'^Connection to \S+ closed( by remote host)?\.$',
 	r'^Warning: Permanently added ',
+	r'^Failed to add the host to the list of known hosts \(',
+	r"^Could not create directory '.*/\.ssh'",
 	r'^mux_client_request_session: ',
 	r'^ControlSocket .* already exists, disabling multiplexing$',
 	r'^Killed by signal \d+\.$',
@@ -1413,7 +1423,7 @@ _etc_hosts = {}
 __ERROR_MESSAGES_TO_IGNORE_REGEX =None
 __DEBUG_MODE = False
 ```
-> `SSH_STRICT_HOST_KEY_CHECKING = False` (the default) passes `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null` to every ssh / scp / rsync, so host keys are not checked. See [Host Key Checking](#host-key-checking).
+> `SSH_STRICT_HOST_KEY_CHECKING = False` (the default) passes `-o StrictHostKeyChecking=no -o UserKnownHostsFile=~/.ssh/mssh_known_hosts -o HashKnownHosts=no -o CheckHostIP=no` to every ssh / scp / rsync, so a host's key is taken as it is the first time. See [Host Key Checking](#host-key-checking).
 
 > `DEFAULT_IPMI_DEFINITIONS` lists the IPMI logins `--ipmi` tries on each host, in order, until one works. Each is a dict with any of `interface_ip_prefix`, `username`, `password`, `args`, `ipmi_method` and `retry_lockout_time` (what `-mpre`, `-iu`, `-ip`, `-ia`, `-im` and `-irlt` set; missing keys come from the `DEFAULT_IPMI_*` values), and `hostname_keyword`: a definition with one is only tried on hosts whose name contains it. Which logins are tried, and in which order (the command line's, these definitions, the `DEFAULT_IPMI_*` login), is in [IPMI Logins](#ipmi-logins). For example
 > ```json

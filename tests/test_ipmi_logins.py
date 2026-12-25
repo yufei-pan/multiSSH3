@@ -11,7 +11,7 @@ import threading
 import pytest
 
 import multiSSH3
-from conftest import MULTISSH3_PY
+from conftest import HOST_KEY_OPTIONS, MULTISSH3_PY
 
 # what DEFAULT_IPMI_* hold when no config file sets them
 BUILTIN = {
@@ -259,7 +259,7 @@ def test_command_line_ipmi_args_with_config_login_only(monkeypatch):
 
 
 # without a terminal ssh would send the password it cannot ask for empty, three failed logins on a host that takes no key
-SSH_FALLBACK = ['/bin/ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null', '-o NumberOfPasswordPrompts=0',
+SSH_FALLBACK = ['/bin/ssh'] + HOST_KEY_OPTIONS + ['-o NumberOfPasswordPrompts=0',
 	'-o', 'ConnectTimeout=30', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '--', 'bmc1', 'ipmitool power status']
 
 
@@ -385,7 +385,7 @@ def test_end_to_end_definitions_only(tmp_path):
 	runs = _mssh_ipmi_run(tmp_path, {'DEFAULT_IPMI_DEFINITIONS': [{'username': 'u1', 'password': 'p1'}, {'username': 'u2', 'password': 'p2'}]})
 	assert _ipmitool_logins(runs) == [('u1', 'p1'), ('u2', 'p2')]
 	# then ipmitool on the host over ssh, once
-	assert [_without_ssh_log(run) for run in runs if run[0] == 'ssh'] == [['ssh', '-o StrictHostKeyChecking=no', '-o UserKnownHostsFile=/dev/null', '-o NumberOfPasswordPrompts=0',
+	assert [_without_ssh_log(run) for run in runs if run[0] == 'ssh'] == [['ssh'] + HOST_KEY_OPTIONS + ['-o NumberOfPasswordPrompts=0',
 		'-o', 'ConnectTimeout=30', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '--', '127.0.0.1', 'ipmitool power status']]
 
 

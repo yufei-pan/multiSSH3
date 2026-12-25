@@ -578,3 +578,10 @@ entries go last, in the same commit as the change:
 - Why we had to change: mssh puts the output of many hosts into one text. What one of them prints should not change what stands there of the others, or the operator's terminal.
 - Original design was wrong because: the output was handed on as a single `ssh` does, where the only host that can spoil it is the one that was asked.
 - Lesson: a report made of many sources keeps each to its own lines. Turn a source's controls into text where the report meets a terminal, and nowhere else: a file wants the bytes.
+
+## 2026-12-25 multiSSH3: mssh keeps the hosts' keys in a known hosts file of its own
+- Changed: with `SSH_STRICT_HOST_KEY_CHECKING` false, ssh, scp, rsync's ssh and ssh-copy-id get `-o UserKnownHostsFile=~/.ssh/mssh_known_hosts -o HashKnownHosts=no -o CheckHostIP=no` in place of `/dev/null`. A new host is taken as before. One that shows another key than the one kept still runs what an ssh key logs in to, but gets no password, ssh-agent or X11 display, and mssh says which command takes the old key out.
+- Why we had to change: with nothing kept, a password went to whatever machine answered at a host's address, on every run and not only the first.
+- Original design was wrong because: `/dev/null` was chosen so that a reinstalled host would not stop a run (4.87). ssh does not stop there with `StrictHostKeyChecking=no`: it goes on, and holds back only what a wrong machine must not get. Writing the keys nowhere took that away too.
+- Not done: the user's own `~/.ssh/known_hosts`, whose old lines would hold back passwords that go through today, and to which mssh would add keys that nobody looked at; a file in mssh's runtime directory, which is gone at the next boot; a `~` or a lock of our own: ssh expands the first, and many ssh appending a line each need none.
+- Lesson: before a safety of another program is switched off as a whole, look at what each of its parts does: the part that was in the way here was the question, not the memory. Where that program can keep the state itself, name it a file and keep out of it.

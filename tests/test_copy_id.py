@@ -10,9 +10,9 @@ import signal
 import pytest
 
 import multiSSH3
+from conftest import COPY_ID_HOST_KEY_OPTIONS as HOST_KEY_OPTIONS
 
 BINS = {"sh": "/bin/sh", "ssh": "/bin/ssh", "sshpass": "/bin/sshpass", "ssh-copy-id": "/bin/ssh-copy-id"}
-HOST_KEY_OPTIONS = "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 # ssh-copy-id gives up on a host that does not answer (test_ssh_timeouts.py)
 TIMEOUT_OPTIONS = "-o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 OK = (b"", b"", 0)

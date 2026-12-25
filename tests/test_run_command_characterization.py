@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 import multiSSH3
+from conftest import HOST_KEY_OPTIONS
 
 GOLDEN = Path(__file__).parent / "data" / "run_command_golden.json"
 
@@ -205,7 +206,18 @@ def run_scenario(monkeypatch, scenario):
 	log = host.ssh_log
 
 	def named(lines):
-		return [line.replace(log, "SSH_LOG") if log and isinstance(line, str) else line for line in lines]
+		# nor do they hold the known hosts file of mssh's own and the options that come with it: test_host_key_options.py covers those
+		found = []
+		for line in lines:
+			if line in HOST_KEY_OPTIONS[2:]:
+				continue
+			if isinstance(line, str):
+				line = line.replace(log, "SSH_LOG") if log else line
+				for option in HOST_KEY_OPTIONS[2:]:
+					line = line.replace(" '{}'".format(option), "").replace(" " + option, "")
+				line = line.replace(HOST_KEY_OPTIONS[1], "-o UserKnownHostsFile=/dev/null")
+			found.append(line)
+		return found
 
 	return {"argvs": [named(argv) for argv in argvs], "envs": envs, "returncode": host.returncode,
 		"output": named(_without_traceback_frames(host.output)), "stdout": host.stdout, "stderr": named(_without_traceback_frames(host.stderr)),
