@@ -2184,11 +2184,13 @@ def collect_aliases(mssh, history_tokens, known):
 	An env file variable counts when it was used as a host, when its value holds a "," or a
 	range, or when everything it expands to is an IP address or a known host. Values with other
 	characters (paths, prompts, ...) never count, nor does a network: a no_proxy's or a SUBNET's
-	addresses would stand at TAB in place of the few hosts known in it.
+	addresses would stand at TAB in place of the few hosts known in it. A variable whose name says
+	that it holds a secret (MYPASS='hunter2,x9') counts only once it was used as a host.
 
 	Returns:
 		dict: name -> (source, member host names, the user each member is written with or '')
 	'''
+	import re
 	def expand(name):
 		'''(member host names, their users): mssh keeps a member's user@ over -u. None of an alias past ALIAS_HOSTS_LIMIT.'''
 		members, users = [], []
@@ -2205,6 +2207,8 @@ def collect_aliases(mssh, history_tokens, known):
 		variables = {}
 	for name, value in variables.items():
 		if not name.isidentifier() or not value or not set(value) <= _ALIAS_VALUE_CHARS:
+			continue
+		if name not in history_tokens and re.search('(?i)pass|pwd|secret|token|(?:^|_)key$', name):
 			continue
 		members, users = expand(name)
 		if not members or members == [name]:
