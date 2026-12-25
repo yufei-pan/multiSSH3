@@ -223,26 +223,35 @@ def test_env_file_with_non_utf8_bytes_still_loads(monkeypatch, tmp_path):
 	assert multiSSH3.readEnvFromFile()["MSSH_TRUST_ALIAS"] == "127.0.0.5"
 
 
-def test_unknown_host_defined_in_a_current_directory_env_file_gets_a_hint(monkeypatch, tmp_path, capsys):
-	(tmp_path / "hosts.env").write_text("export MSSH_GROUP=node1,node2\n")
-	monkeypatch.chdir(tmp_path)
-	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: None)
-	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
-	monkeypatch.setattr(multiSSH3, "_env_files", [str(tmp_path / "none.env")])
+def test_mssh_offers_no_file_of_the_current_directory(tmp_path):
+	# (a directory that others write in holds others' files: a hint to load one would come from them)
+	Path(_config(tmp_path)).write_text('{"DEFAULT_WINDOW_WIDTH": 77}')
+	for name in (".env", "host.env", "hosts.env"):
+		(tmp_path / name).write_text("MSSH_TRUST_ALIAS=127.0.0.5\n")
+	(tmp_path / "home").mkdir()
 
-	assert multiSSH3.expand_hostnames(["MSSH_GROUP"]) == {}
+	result = subprocess.run([sys.executable, multiSSH3.__file__, "-nw", "-I", "MSSH_TRUST_ALIAS", "true"], stdin=subprocess.DEVNULL,
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, cwd=str(tmp_path), env=dict(os.environ, HOME=str(tmp_path / "home")), timeout=WAIT)
 
-	err = capsys.readouterr().err
-	assert "'MSSH_GROUP' is not a valid hostname" in err
-	assert "./hosts.env" in err and "--env_files hosts.env" in err
+	assert "'MSSH_TRUST_ALIAS' is not a valid hostname or IP address!" in result.stderr
+	assert "--env_files" not in result.stderr and "--config_file" not in result.stderr and "multiSSH3.config.json" not in result.stderr
 
 
-def test_current_directory_config_file_gets_a_hint(monkeypatch, tmp_path, capsys):
-	(tmp_path / "multiSSH3.config.json").write_text("{}")
-	monkeypatch.chdir(tmp_path)
-	monkeypatch.setattr(multiSSH3, "run_command_on_hosts", lambda **kwargs: [])
+@pytest.mark.parametrize("words, mode, said", [
+	(["--config_file"], 0o666, True),
+	(["--config_file"], 0o644, False),
+	(["--config_file", "./multiSSH3.config.json"], 0o666, False),
+	(["--config_file={path}"], 0o666, False),
+], ids=["alone", "alone_and_own", "named", "named_whole"])
+def test_a_config_of_the_current_directory_is_loaded_when_asked_for(monkeypatch, tmp_path, capsys, words, mode, said):
+	path = _config(tmp_path, mode)
+	monkeypatch.chdir(str(tmp_path))
+	for name, value in (("DEFAULT_WINDOW_WIDTH", 40), ("__configs_from_file", {}), ("__working_config_file", "")):
+		# (put back after the test)
+		monkeypatch.setattr(multiSSH3, name, value)
 
-	with pytest.raises(SystemExit):
-		multiSSH3.main(["127.0.0.1", "true", "--no_history"])
+	args = multiSSH3.process_args([word.format(path=path) for word in words] + ["-u", "x", "127.0.0.1", "true"])
 
-	assert "--config_file multiSSH3.config.json" in capsys.readouterr().err
+	assert args.window_width == 77
+	assert [line for line in capsys.readouterr().err.splitlines() if "is loaded" in line] == (
+		["Warning: 'multiSSH3.config.json' is loaded, and every user can write to it: it can change every setting, and which ssh runs."] if said else [])

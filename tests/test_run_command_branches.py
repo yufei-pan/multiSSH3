@@ -87,7 +87,7 @@ RSYNC_MISSING_BASH = (b"bash: line 1: rsync: command not found\n"
 	b"rsync error: error in rsync protocol data stream (code 12) at io.c(285) [sender=3.5.0]\n")
 
 
-def _copy_with_results(fake_host, monkeypatch, results, files, command="/dest/", **host_kwargs):
+def _copy_with_results(fake_host, monkeypatch, results, files, command="/dest/", file_sync=False, **host_kwargs):
 	'''Run one copy to mock-a against fake rsync / scp runs, return the host and the argv of each run.'''
 	monkeypatch.setitem(multiSSH3._binPaths, "rsync", "rsync")
 	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
@@ -100,6 +100,7 @@ def _copy_with_results(fake_host, monkeypatch, results, files, command="/dest/",
 
 	_patch_popen(monkeypatch, fake_popen)
 	host = fake_host("mock-a", command, files=files, **host_kwargs)
+	host.file_sync = file_sync
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 	return host, calls
 
@@ -1329,7 +1330,8 @@ def test_ssh_command_gets_extraargs_as_given(fake_host, monkeypatch):
 	("/var/log/my app/*.log", True, "/var/log/my\\ app/*.log"),
 	("~/my dir/", False, "~/my\\ dir/"),  # still the home directory
 	("/plain/path-1_2.txt", False, "/plain/path-1_2.txt"),
-], ids=["space", "quote_dollar", "shell_characters", "star_in_destination", "globs", "glob_and_space", "home", "plain"])
+	("/a\nb/", False, "/a'\n'b/"),
+], ids=["space", "quote_dollar", "shell_characters", "star_in_destination", "globs", "glob_and_space", "home", "plain", "line_break"])
 def test_scp_shell_quoted(path, keep_globs, quoted):
 	assert multiSSH3._scp_shell_quoted(path, keep_globs) == quoted
 
@@ -1372,11 +1374,11 @@ def test_scp_gather_quotes_its_sources_for_either_protocol(fake_host, monkeypatc
 
 
 def test_rsync_takes_remote_paths_as_written(fake_host, monkeypatch, tmp_path):
-	# rsync 3.2.4+ protects its arguments itself
+	# (blanks and all: test_copy_operands.py has the other characters)
 	_no_protocol_probe(monkeypatch)
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], command="/tmp/dst y/")
 
-	assert calls[0][-1] == "mock-a:/tmp/dst y/"
+	assert calls[0][-1] == "mock-a:/tmp/dst y/" and "-s" in calls[0]
 
 
 class _Ran:

@@ -1007,6 +1007,7 @@ def _read_config_file(config_file, check_trust=True):
 			return {}
 		with f:
 			config = json.load(f)
+			st = os.fstat(f.fileno())
 	except Exception as e:
 		eprint(f"Error: Cannot load config file {config_file!r}: {e}")
 		return {}
@@ -1015,7 +1016,32 @@ def _read_config_file(config_file, check_trust=True):
 		eprint(f"Error: Cannot load config file {config_file!r}: it holds {_json_kind(config)}, not an object of settings")
 		return {}
 	__working_config_file = config_file
-	return apply_config_key_compat(config)
+	config = apply_config_key_compat(config)
+	# (the chain's own names are those in /etc, which every user reads; the ones in a home are expanded here)
+	if check_trust and config_file not in CONFIG_FILE_CHAIN and _holds_a_password(config) and _others_can_read(config_file, st):
+		eprint('Warning: {!r} holds a password, and other users can read it; fix with: chmod 600 {}, and change the password'.format(
+			config_file, shlex.quote(config_file)))
+	return config
+
+def _others_can_read(path, st):
+	'''
+	Whether the modes of a file of ours (path, st its fstat()) and of the folders above it let others read it: not root, nor a private group
+	(_is_private_group).
+	'''
+	if pwd is None or st.st_uid != os.getuid() or not (st.st_mode & stat.S_IROTH or st.st_mode & stat.S_IRGRP and not _is_private_group(st.st_uid, st.st_gid)):
+		return False
+	return _others_can_enter(os.path.dirname(os.path.realpath(path)))
+
+def _others_can_enter(folder):
+	'''Whether the modes of a folder and of those above it let others than their owners in: not root, nor a private group (_is_private_group).'''
+	folder = os.path.realpath(folder)
+	while True:
+		st = os.stat(folder)
+		if not (st.st_mode & stat.S_IXOTH or st.st_mode & stat.S_IXGRP and not _is_private_group(st.st_uid, st.st_gid)):
+			return False
+		if folder == os.path.dirname(folder):
+			return True
+		folder = os.path.dirname(folder)
 
 def _holds_a_password(config):
 	'''Whether a config file's settings hold a password. 'admin', the built-in one of --ipmi, which mssh writes into every config it makes, is none.'''
@@ -1236,6 +1262,7 @@ class Host:
 		self.lastUpdateTime = time.monotonic() # the last time the output was updated
 		self.lastPrintedUpdateTime = 0 # the last time the output was printed
 		self.files = files # the files to be copied to the host
+		self.file_sync = False # a sync: command is the directory of its file on this machine, set as the host is made (see _build_command)
 		self.ipmi = ipmi # whether to use ipmi to connect to the host
 		self.shell = shell # whether to use shell to run the command
 		self.interface_ip_prefix = interface_ip_prefix # the prefix of the ip address of the interface to be used to connect to the host
@@ -1262,6 +1289,8 @@ class Host:
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
 		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), for the output's summary and password note: set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started
 		self.unreachable = None # what the run's tries showed of the host's ssh, set as each try ends: True when the last try that told found it unreachable (_found_unreachable, or -t stopped it before anything came back), False when it showed the host answered; None while no try told (a failed ssh-copy-id, ipmitool or redfishtool run here; nothing started)
+		self.gathers_to = None # a gather by rsync: its local destination, unless that was a symbolic link before the run (see _take_off_sent_link)
+		self.links_aside = [] # a gather by scp in rsync's place: the local links that made way for it, (path, target) (see _put_back_links)
 
 	def __iter__(self):
 		return zip(['name', 'command', 'returncode', 'stdout', 'stderr'], [self.name, self.command, self.returncode, self.stdout, self.stderr])
@@ -2188,23 +2217,6 @@ _counted_alias_loops = set()
 _misread = {}
 _misread_met = set()
 
-# env files mssh read from the current directory before 6.27, for a hint when a name is missing
-_FORMER_CURRENT_DIR_ENV_FILES = ('.env', 'host.env', 'hosts.env')
-
-def _current_dir_env_file_defining(hostname):
-	'''The current-directory env file (no longer read by default) that defines hostname, or None.'''
-	pattern = re.compile(r'(?:^|[\s;])(?:export\s+)?' + re.escape(hostname) + r'\s*=', re.MULTILINE)
-	for env_file in _FORMER_CURRENT_DIR_ENV_FILES:
-		if not os.path.isfile(env_file) or os.path.abspath(env_file) in _explicit_env_files:
-			continue
-		try:
-			with open(env_file, 'r', errors='replace') as f:
-				if pattern.search(f.read()):
-					return env_file
-		except OSError:
-			continue
-	return None
-
 def _local_hostname_source(hostname):
 	'''
 	How hostname resolves without DNS, in the order host validation tries.
@@ -2362,9 +2374,6 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	if hostname not in (counted if to_skip else _reported_invalid_hosts):
 		through = f"alias loop through {hostname!r} ({' -> '.join(loop)}): " if loop else ''
 		eprint(f"Error: {to_skip}{through}{hostname!r} {why or 'is not a valid hostname or IP address!'}")
-		defined_in = None if why or loop else _current_dir_env_file_defining(hostname)
-		if defined_in:
-			eprint(f"Note: {hostname!r} is defined in ./{defined_in}, which is no longer read automatically; use --env_files {defined_in}")
 		# (a name that the env files only ever add to is no alias)
 		_misread_met.update(_misread.get(hostname, ()))
 		_reported_invalid_hosts.add(hostname)
@@ -3863,7 +3872,7 @@ def _scp_extra_args(words):
 	return out
 
 # what a POSIX shell reads specially in a word, glob characters and a leading ~ aside
-_SHELL_SPECIAL_CHARACTERS = frozenset(' \t\'"\\$`;&|<>()#!')
+_SHELL_SPECIAL_CHARACTERS = frozenset(' \t\n\'"\\$`;&|<>()#!')
 _GLOB_CHARACTERS = frozenset('*?[]{}')
 
 def _scp_shell_quoted(path, keep_globs):
@@ -3877,7 +3886,33 @@ def _scp_shell_quoted(path, keep_globs):
 	both protocols. A leading ~ stays the home directory.
 	'''
 	special = _SHELL_SPECIAL_CHARACTERS if keep_globs else _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS
-	return ''.join('\\' + char if char in special else char for char in path)
+	quoted = ''.join('\\' + char if char in special else char for char in path)
+	# a shell drops a line break behind a backslash, only quotes keep it (a source is read as a glob too, which knows no quotes: there a name that
+	# holds one is not found)
+	return quoted if keep_globs else quoted.replace('\\\n', "'\n'")
+
+def _path_typed_for_a_shell(path):
+	'''A path on the host as typed, or where it was written as one word for the host's shell (my\\ app, 'my app'), the path that this word is.'''
+	try:
+		words = shlex.split(path) if any(char in path for char in '\\\'"') else []
+	except ValueError:
+		# (it's)
+		return path
+	return words[0] if len(words) == 1 and words[0] else path
+
+def _rsync_remote_paths(paths, typed):
+	'''
+	(paths, options) that make rsync take paths on the host as the names they are, whatever its version. rsync before 3.2.4 (EL7's, EL8's) leaves them to the
+	host's shell, a later one their globs. With -s (rsync 3.0 and later) no shell reads them: the host's rsync reads the globs, and ~/ is where a
+	login starts. Not needed for a path that no shell would read otherwise. What was typed may be meant for that shell, and goes on to it: ~user,
+	and a $NAME where nothing else is for a shell. A sync's directory (not typed) is a name found here; only a glob in it may still find
+	another directory on the host ([ab] finds a).
+	'''
+	special = _SHELL_SPECIAL_CHARACTERS if typed else _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS
+	read = [re.sub(r'\$(\w+|\{\w+\})', '', path) if typed else path for path in paths]
+	if not any(char in special for path in read for char in path) or typed and any(re.match(r'~(?!/)', path) for path in paths):
+		return paths, []
+	return ['./' + path[2:] if typed and path.startswith('~/') else path for path in paths], ['-s']
 
 _scp_protocol_cache = {}
 _scp_protocol_lock = threading.Lock()
@@ -3907,6 +3942,14 @@ def _scp_uses_remote_shell(scp_argv):
 					legacy = False
 			_scp_protocol_cache[key] = legacy
 		return _scp_protocol_cache[key]
+
+def _local_operand(path):
+	'''
+	A path of this machine as rsync and scp take it for one: with ./ in front where a ":" stands before its first "/", as in db-12:30.sql. Both read
+	what is before such a ":" as a host. (Any other text comes back as it is.)
+	'''
+	# (on Windows a drive has the ":")
+	return './' + path if ':' in path.split('/', 1)[0] and not os.path.splitdrive(path)[0] else path
 
 _KEPT_LINK_WARNINGS = {
 	'directory': '{path!r} is a symbolic link to a directory, rsync copies the link (-> {target!r}), not the directory.',
@@ -3949,12 +3992,79 @@ def _put_back_gathered_links(host, links):
 			os.symlink(target, copy)
 		except OSError:
 			continue
+		if copy == host.gathers_to:
+			# (it does not stay, and _take_off_sent_link says so)
+			continue
 		# (quoted: the link's text is the host's, and may hold a line break)
 		target = _shell_quote(target)
 		if any(str(line).strip() == 'skipping directory ' + source.rsplit('/', 1)[-1] for line in host.stdout):
 			host.stderr.append(f'Warning: {source} is a symbolic link to a directory on the host, copied as the link (-> {target}).')
 		else:
 			host.stderr.append(f'Warning: {source} is a symbolic link on the host (-> {target}), copying what it points to failed: copied as the link.')
+
+def _take_off_sent_link(host):
+	'''
+	Remove a symbolic link that a gather left in the place of its destination itself (host.gathers_to), with a warning.
+
+	rsync and scp follow a destination that is a link: what the next try, or the next gather, brings goes to the place that this run named, never to
+	one that a host chose. A link the operator made there before the run is theirs, and stays.
+	'''
+	place = host.gathers_to
+	if not place or not os.path.islink(place):
+		return
+	target = os.readlink(place)
+	os.unlink(place)
+	_report(host, f'Warning: {", ".join(host.files)}: a symbolic link on the host (-> {target!r}), not kept in the place of {place}. To fetch a directory that it points to, end its path with a /.')
+
+def _brace_alternatives(name):
+	'''The names that a{b,c} stands for where a shell reads it: ab and ac. A range, {1..9}, is any text.'''
+	braces = next((found for found in re.finditer(r'\{([^{}]*)\}', name) if ',' in found.group(1) or '..' in found.group(1)), None)
+	if not braces:
+		return [name]
+	parts = braces.group(1).split(',') if ',' in braces.group(1) else ['*']
+	return [whole for part in parts for whole in _brace_alternatives(name[:braces.start()] + part + name[braces.end():])]
+
+def _links_out_of_destination(host):
+	'''
+	The symbolic links that lie in the places of a gather's sources, or further down in them, and lead out of the destination directory. A gather by rsync
+	leaves the links that its hosts have, and scp writes through a link where rsync replaces it.
+	'''
+	destination = host.command
+	if not os.path.isdir(destination):
+		return []
+	inside = os.path.join(os.path.realpath(destination), '')
+	links = {}
+	for source in host.files:
+		for place in _places_of(source, destination):
+			below = [] if os.path.islink(place) else (os.path.join(folder, entry) for folder, folders, files in os.walk(place) for entry in folders + files)
+			for path in itertools.chain([place], below):
+				if os.path.islink(path) and not os.path.join(os.path.realpath(path), '').startswith(inside):
+					links[path] = os.readlink(path)
+	return list(links.items())
+
+def _places_of(source, destination):
+	'''What lies in the directory destination under the name of a gather's source, or under the names that the host's shell makes of it.'''
+	name = source.rstrip('/').rsplit('/', 1)[-1]
+	if name in ('', '.', '..'):
+		return []
+	places = [place for name in _brace_alternatives(name) for place in [os.path.join(destination, name)] + glob.glob(os.path.join(glob.escape(destination), name))]
+	return [place for place in dict.fromkeys(places) if os.path.lexists(place)]
+
+def _put_back_links(host):
+	'''Put back the links that made way for scp (host.links_aside) where it brought nothing in their place, and say where it did.'''
+	replaced = []
+	for path, target in host.links_aside:
+		if os.path.lexists(path):
+			replaced.append(path)
+			continue
+		try:
+			os.symlink(target, path)
+		except OSError as e:
+			_report(host, f'Warning: the symbolic link {path} (-> {target!r}) could not be put back: {e}')
+	host.links_aside = []
+	if replaced:
+		more = f' and {len(replaced) - 3} more' if len(replaced) > 3 else ''
+		_report(host, f'Warning: {", ".join(replaced[:3])}{more}: a symbolic link that led out of {host.command} made way for what the host sent, as with rsync.')
 
 # bytes the entries of a dir/ may take on scp's command line: half of Linux's usual 2 MiB argument
 # limit (macOS has 1 MiB), the environment and the rest of the command line need their share
@@ -4261,6 +4371,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 					_note(host, 'Warning: ipmi_interface_ip_prefix that is the same as the DEFAULT_IPMI_INTERFACE_IP_PREFIX is ignored in ssh_ipmitool mode.')
 			else:
 				ip_prefix = ipmi_definition.get('interface_ip_prefix')
+		typed = host.command
 		host.command = replace_magic_strings(host.command,['#HOST#','#HOSTNAME#'],host.address,case_sensitive=False)
 		if username:
 			host.command = replace_magic_strings(host.command,['#USER#','#USERNAME#'],username,case_sensitive=False)
@@ -4291,6 +4402,9 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 			host.command = replace_magic_strings(host.command,['#RESOLVEDNAME#','#RESOLVED#'],host.resolvedName,case_sensitive=False)
 			if __DEBUG_MODE:
 				host.stderr.append(f'Resolved name: {host.resolvedName}')
+		if host.files and host.gatherMode and typed == _local_operand(typed):
+			# (an IPv6 address in the place of #HOST# makes no other host of a fetch's destination; one that was typed with a ":" goes on as typed)
+			host.command = _local_operand(host.command)
 		if host.ipmi and ipmi_definition.get('ipmi_method') != 'ssh_ipmitool':
 			#{interface_ip_prefix,username,password,args,ipmi_method,hostname_keyword,retry_lockout_time}
 			if ipmi_definition.get('ipmi_method') == 'ipmitool':
@@ -4398,9 +4512,12 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 				# rsync's run shows it is not on the host, only when -ea holds no word for rsync: _run_tries): a rewrite of rsync's words
 				# for scp dropped or misread some
 				scpOptions = [_binPaths['scp'],'-rp'] + sshLocalExtraArgs + _scp_extra_args(extraargs) + timeoutOptions if useScp else []
+				literal = []
 				if host.gatherMode:
 					sources = gather_links or host.files
-					if useScp:
+					if not useScp:
+						sources, literal = _rsync_remote_paths(sources, typed=True)
+					else:
 						# a quoted source serves both of scp's protocols (see _scp_shell_quoted)
 						sources = [_scp_shell_quoted(path, keep_globs=True) for path in sources]
 					fileArgs = [f'{remoteName}:{file}' for file in sources] + [host.command]
@@ -4409,10 +4526,12 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 						sources, destination = _scp_sources_like_rsync(host.files, host.command)
 					else:
 						sources, destination = host.files, host.command
+					if not useScp:
+						(destination,), literal = _rsync_remote_paths([destination], typed=not host.file_sync)
 					# a quoted destination only serves scp's legacy protocol, SFTP takes it as written
 					if useScp and _scp_shell_quoted(destination, keep_globs=False) != destination and _scp_uses_remote_shell(scpOptions):
 						destination = _scp_shell_quoted(destination, keep_globs=False)
-					fileArgs = sources + [f'{remoteName}:{destination}']
+					fileArgs = [_local_operand(path) for path in sources] + [f'{remoteName}:{destination}']
 				if useScp:
 					# scp passes -i to its ssh, which warns for a file it cannot stat as for a command; legacy scp (OpenSSH 7.4's,
 					# scp -O) runs one ssh per remote source, each warning again, after the earlier sources' lines: all are ssh's
@@ -4434,6 +4553,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 					if gather_links:
 						# a link to a directory is skipped, rather than its links followed (see run_command)
 						formatedCMD.append('--no-recursive')
+					formatedCMD += literal
 					# -ea's ssh options go to ssh, after mssh's own as for a command
 					ssh_words, rsync_words = _ssh_options_in(extraargs)
 					rsh = ' '.join([rsyncLocalExtraArgs[1]] + [shlex.quote(word) for word in ssh_words] + timeoutOptions)
@@ -4964,7 +5084,7 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	Builds the command (_build_command), runs it (_execute_command) and retries on failure: the
 	next IPMI definition, rsync without -X when the destination cannot keep extended attributes, or
 	scp when rsync could not run on the host or its ssh failed (see _rsync_failure_scp_reason), or rsync once more there
-	where -ea holds a word for rsync; scp standing in after rsync turned down its options runs once more where its ssh could not
+	where -ea holds a word for rsync or links lie in scp's way; scp standing in after rsync turned down its options runs once more where its ssh could not
 	reach the host (_found_unreachable). A gather copies again,
 	with --copy-links, the sources that came back as symbolic links to files. Every retry uses up one
 	of retry_limit. The host gets its return code once, when its last try ended: a host with one is
@@ -4979,7 +5099,12 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 	Returns:
 		None
 	'''
-	returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
+	try:
+		returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
+	finally:
+		# however the tries ended
+		_take_off_sent_link(host)
+		_put_back_links(host)
 	if returncode is not None:
 		note = _changed_host_key_note(host)
 		if note:
@@ -5015,6 +5140,8 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		if action == 'run' and gather_copies is None and host.files and host.gatherMode and not useScp:
 			# where rsync puts each source, worked out before it runs
 			gather_copies = _gather_copy_paths(host)
+			destination = (host.command or '').rstrip('/' + os.sep)
+			host.gathers_to = destination if not os.path.islink(destination) else None
 		if action == 'rebuild':
 			retry_limit -= 1
 			continue
@@ -5034,6 +5161,9 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
+		if returncode != 0:
+			# before any other try, which would follow it (after a 0, the links' second copy takes it off, or run_command)
+			_take_off_sent_link(host)
 		if stop:
 			return returncode
 		sshpass_failure = _sshpass_failure(host, formatedCMD, attempt_line_starts, returncode)
@@ -5122,9 +5252,14 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			# a second failure is the host's result. On a host without rsync scp does not stand in. After rsync turned down
 			# its options (an old rsync, an ssh value attached to its option that rsync reads as flags or as its -e) scp stands
 			# in with -ea as plain --scp gets it, as in 6.58, and runs once more where its ssh could not reach the host (above),
-			# since rsync may not have reached it. Without such a word scp stands in whatever the reason, as in 6.57
+			# since rsync may not have reached it. Without such a word scp stands in whatever the reason, as in 6.57, but where links that
+			# lead out of a gather's destination lie in its way (rsync's own first try left the host's): after a failed connection rsync
+			# runs once more there too, which keeps them links; on a host without rsync they make way for what scp brings
 			for_rsync = _ssh_options_in(_extra_args_words(host.extraargs))[1]
-			if for_rsync and reason in _RSYNC_CONNECTION_REASONS and not rsync_again:
+			links = _links_out_of_destination(host) if host.gatherMode else []
+			if links and rsync_again and reason in _RSYNC_CONNECTION_REASONS and not for_rsync:
+				return returncode
+			if (for_rsync or links) and reason in _RSYNC_CONNECTION_REASONS and not rsync_again:
 				rsync_again = True
 				host.output.append(f'{reason} Trying rsync again...')
 				if __DEBUG_MODE:
@@ -5141,6 +5276,9 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			if problem:
 				_report(host, f'{reason} Not trying scp: {problem}')
 				return returncode
+			for path, target in links:
+				os.unlink(path)
+				host.links_aside.append((path, target))
 			host.output.append(f'{reason} Trying SCP connection...')
 			if __DEBUG_MODE:
 				host.stderr.append(f'{reason} Trying SCP connection...')
@@ -6678,6 +6816,63 @@ def _note_unasked_passwords(hosts, password):
 			'runs at a time without the curses display. Use -p - to type it once{}, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
 			','.join(compact_hostnames_local(names)), '' if 'sshpass' in _binPaths else ' (it needs sshpass, which is not installed here)'))
 
+def _gives_rights(path, st):
+	'''
+	Whether a file (path, st its lstat()) gives rights to whoever uses it: a device node, a program that runs with the rights of root, of the user who runs
+	mssh or of a group, or one with capabilities. Not a program that runs as another user, which root's gather brought under that user, as it was.
+	'''
+	if stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
+		return True
+	if not stat.S_ISREG(st.st_mode):
+		return False
+	if st.st_mode & stat.S_ISGID or st.st_mode & stat.S_ISUID and st.st_uid in (0, os.geteuid()):
+		return True
+	try:
+		# (root alone can give a file capabilities)
+		return bool(os.geteuid() == 0 and st.st_mode & 0o111 and hasattr(os, 'getxattr') and os.getxattr(path, 'security.capability', follow_symlinks=False))
+	except OSError:
+		return False
+
+def _note_rights_gathered(hosts, started):
+	'''
+	After a gather, say once what came since started (seconds since the epoch) that gives rights (_gives_rights) where other users can enter.
+
+	The files are asked, as rsync names those it copied and not one that got a bit alone: only in the places that the sources come to, and only where
+	others get. A change of a file's mode or owner sets its ctime, so one that was here with its bits before has an old one.
+	'''
+	if os.name != 'posix':
+		return
+	waiting = {}
+	# (hosts that share a destination are one look)
+	for destination, sources in {(host.command, tuple(host.files)) for host in hosts if host.gatherMode and host.files and not host.skipped}:
+		if os.path.lexists(destination):
+			folder = os.path.join(destination, '') if os.path.isdir(destination) else ''
+			for source in sources:
+				# (the contents of a dir/ lie in the destination itself, and so does what came under a name that is not known here)
+				places = _places_of(source, destination) if folder and not source.endswith('/') else []
+				waiting.update(dict.fromkeys(places or [folder or destination], folder or os.path.dirname(destination) or '.'))
+	waiting = [(place, folder) for place, folder in waiting.items() if _others_can_enter(folder)]
+	# a file server's clock may differ from this machine's: a minute, where NTP keeps them within a second
+	since = started - 60
+	found = {}
+	while waiting:
+		path, folder = waiting.pop()
+		try:
+			st = os.lstat(path)
+			if stat.S_ISDIR(st.st_mode):
+				if st.st_mode & 0o011:
+					waiting += [(os.path.join(path, name), folder) for name in os.listdir(path)]
+			elif st.st_ctime >= since and _gives_rights(path, st):
+				found[path] = folder
+		except OSError:
+			# gone meanwhile, or not for us to look at
+			continue
+	if found:
+		path, folder = min(found.items())
+		eprint(f'Warning: other users can enter {_shell_quote(folder)}, and files that give rights to whoever uses them (a set-user-ID or set-group-ID bit, a capability, '
+			f'a device node) were fetched there: {len(found)}, the first {_shell_quote(path)}. Close the folder ( chmod 700 {_shell_quote(folder)} ), or take the bits off '
+			'( chmod ug-s FILE ).')
+
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''
 	Print / generate the output of the hosts to the terminal
@@ -7343,6 +7538,7 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 	# what is typed is for the command that runs, a password for the program that asked: the next command and the next repeat start with none
 	__keyPressesIn = [[]]
 	sleep_interval =  1.0e-7 # 0.1 microseconds
+	started = time.time()
 	# hosts skipped as unreachable are not run, only reported with the others
 	skipped_hosts = [host for host in hosts if host.skipped]
 	hosts = [host for host in hosts if not host.skipped]
@@ -7418,6 +7614,7 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 		if not no_output:
 			_stream_output(hosts,json,greppable=greppable)
 			_note_unasked_passwords(ran, password)
+			_note_rights_gathered(ran, started)
 		# every reader has ended: the hosts hold their lines, the pool would keep them past the hosts
 		_reset_shared_lines(sharing=False)
 	else:
@@ -7701,6 +7898,30 @@ def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSepe
 		return f'{programName} {argsStr} {hostStr} {commandStr}'
 
 #%% ------------ Record History Block ----------------
+# a password of -p in the history's options, as mssh 5.62 to 6.32 wrote it: --password="SECRET" in the lines up to 5.69, which have no tab behind the
+# program, then -p="SECRET" and -p=SECRET. From 6.33 on it is -p=-
+_OLD_HISTORY_PASSWORD = re.compile(r'''\d+\t(?:[^\t]* --password=|[^\t]*\t(?:[^\t]* )?-p=(?!-[ \t]|''[ \t]))''')
+
+def _close_old_history(f, path):
+	'''
+	Take the other users' access from the history at path (open as f) where it is ours: mssh up to 6.25 made it with the shell's mode. Said once, as the
+	mode is right from then on, with how many passwords are in it.
+	'''
+	st = os.fstat(f.fileno())
+	if os.name != 'posix' or not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or not st.st_mode & 0o077:
+		return
+	try:
+		os.fchmod(f.fileno(), stat.S_IMODE(st.st_mode) & 0o700)
+		if os.fstat(f.fileno()).st_mode & 0o077:
+			# a filesystem that keeps no modes
+			return
+		with open(path, errors='replace') as old:
+			passwords = sum(1 for line in old if _OLD_HISTORY_PASSWORD.match(line))
+	except OSError:
+		return
+	eprint(f'Note: {path} was open to other users by its permissions, and is yours alone from now on.' + (f' {passwords} of its lines, written by mssh 6.32 or '
+		'older, hold a password given with -p: change it. README says under -hf how to take these lines out.' if passwords else ''))
+
 def record_command_history(kwargs):
 	'''
 	Record the command history to a file
@@ -7722,12 +7943,17 @@ def record_command_history(kwargs):
 		historyKwargs['typed_hosts'] = True
 		history_file = os.path.expanduser(historyKwargs.get('history_file', DEFAULT_HISTORY_FILE))
 		strCommand = getStrCommand(**historyKwargs)
-		# the commands run can be private too: readable by the owner only
-		with os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as f:
+		# the commands run can be private too: readable by the owner only. Under sudo keeping HOME the user's own file is written with their rights,
+		# as their config is: one that root made there their own runs could not write. (Not beside other threads, a program's: they would run so too)
+		user = _sudo_user_of(history_file) if threading.active_count() == 1 else None
+		with _as_user(user), os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as f:
 			# it follows <timestamp>\t<strCommand>\n
 			f.write(f'{int(time.time())}\t{strCommand}\n')
 			f.flush()
 			os.fsync(f.fileno())
+			if history_file == os.path.expanduser(_BUILTIN_SETTINGS['DEFAULT_HISTORY_FILE']) and not os.path.islink(history_file):
+				# (one of another name, -hf, or behind a link may be shared on purpose)
+				_close_old_history(f, history_file)
 		if __DEBUG_MODE:
 			eprint(f'Command history recorded to {history_file}')
 	except Exception as e:
@@ -8120,6 +8346,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if missing and not (quiet or no_output):
 			# (a script reads it too, as it does a host that does not resolve)
 			eprint(f'Warning: no source files at {named}: only the others are copied')
+		# (what is typed for the hosts: the paths of a fetch, the destination of a push)
+		if gather_mode:
+			paths = [_path_typed_for_a_shell(path) for path in paths]
+		elif not file_sync:
+			commands = [_path_typed_for_a_shell(command) for command in commands]
 		if file_sync:
 			# use abosolute path for file sync (a fetched path is on the hosts: this machine's links say nothing of it)
 			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in paths]
@@ -8141,6 +8372,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			files = file or None
 		new = Host(host, command, files=files, ipmi=ipmi, interface_ip_prefix=interface_ip_prefix, scp=scp, extraargs=extraargs,
 			gatherMode=gather_mode, identity_file=identity_file, ip=targetHostDic[host])
+		new.file_sync = bool(file_sync)
 		expiry = None if ipmi else listed(host)
 		if expiry is not None:
 			if not __global_suppress_printout:
@@ -8204,6 +8436,13 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		return allHosts
 
 #%% ------------ Default Config Functions ----------------
+def _path_to_store(path, configured=None):
+	'''
+	A path as a config keeps it: absolute, as a later run reads the config in another folder, where a relative one is another file. One that starts with ~
+	or $ stays (a config in /etc means each user's own), and so does the one that the config files hold already (configured), as somebody wrote it there.
+	'''
+	return path if not path or path == configured or path[0] in '~$' or os.path.isabs(path) else _absolute_path(path)
+
 def generate_default_config(args):
 	'''
 	Get the default config
@@ -8221,8 +8460,8 @@ def generate_default_config(args):
 		'DEFAULT_USERNAME': args.username,
 		# MSSH_PASSWORD stays in the environment it was set in
 		'DEFAULT_PASSWORD': DEFAULT_PASSWORD if os.environ.get('MSSH_PASSWORD') and args.password == os.environ.get('MSSH_PASSWORD') else args.password,
-		'DEFAULT_IDENTITY_FILE': args.identity_file if args.identity_file and not os.path.isdir(args.identity_file) else DEFAULT_IDENTITY_FILE,
-		'DEFAULT_SSH_KEY_SEARCH_PATH': args.identity_file if args.identity_file and os.path.isdir(args.identity_file) else DEFAULT_SSH_KEY_SEARCH_PATH,
+		'DEFAULT_IDENTITY_FILE': _path_to_store(args.identity_file, DEFAULT_IDENTITY_FILE) if args.identity_file and not os.path.isdir(args.identity_file) else DEFAULT_IDENTITY_FILE,
+		'DEFAULT_SSH_KEY_SEARCH_PATH': _path_to_store(args.identity_file, DEFAULT_SSH_KEY_SEARCH_PATH) if args.identity_file and os.path.isdir(args.identity_file) else DEFAULT_SSH_KEY_SEARCH_PATH,
 		'DEFAULT_USE_KEY': args.use_key,
 		'DEFAULT_EXTRA_ARGS': args.extraargs,
 		'DEFAULT_ONE_ON_ONE': args.oneonone,
@@ -8253,16 +8492,16 @@ def generate_default_config(args):
 		'DEFAULT_NO_OUTPUT': args.no_output,
 		'DEFAULT_RETURN_ZERO': args.return_zero,
 		'DEFAULT_NO_ENV': args.no_env,
-		'DEFAULT_ENV_FILES': DEFAULT_ENV_FILES + args.env_files,
+		'DEFAULT_ENV_FILES': DEFAULT_ENV_FILES + [_path_to_store(path) for path in args.env_files],
 		'DEFAULT_NO_HISTORY': args.no_history,
-		'DEFAULT_HISTORY_FILE': args.history_file,
+		'DEFAULT_HISTORY_FILE': _path_to_store(args.history_file, DEFAULT_HISTORY_FILE),
 		'DEFAULT_MAX_CONNECTIONS': args.max_connections if args.max_connections != 4 * _cpu_count() else None,
 		'DEFAULT_JSON_MODE': args.json,
 		'DEFAULT_PRINT_SUCCESS_HOSTS': args.success_hosts,
 		'DEFAULT_GREPPABLE_MODE': args.greppable,
 		'DEFAULT_SKIP_UNREACHABLE': args.skip_unreachable,
 		'DEFAULT_SKIP_HOSTS': args.skip_hosts,
-		'DEFAULT_HOST_FILE': args.host_file,
+		'DEFAULT_HOST_FILE': _path_to_store(args.host_file, DEFAULT_HOST_FILE),
 		'DEFAULT_ENCODING': args.encoding,
 		'DEFAULT_DIFF_DISPLAY_THRESHOLD': args.diff_display_threshold,
 		'FORCE_TRUECOLOR': args.force_truecolor,
@@ -8366,7 +8605,8 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 	# under sudo, the user's own config is looked at and written with their rights, decided once
 	user = _sudo_user_of(CONFIG_FILE)
 	with _as_user(user):
-		exists = os.path.exists(CONFIG_FILE)
+		# (a file: a directory, a device or a pipe is no config to move aside)
+		exists = os.path.isfile(CONFIG_FILE)
 	backup = not force
 	if not force and exists:
 		eprint(f"Warning: {CONFIG_FILE!r} already exists, what to do? (o/b/n)")
@@ -8383,43 +8623,35 @@ def write_default_config(args,CONFIG_FILE = None, force = False):
 	previous = previous_mode = None
 	try:
 		with _as_user(user):
+			own_link = _own_symlink(CONFIG_FILE)
 			# neither the new file nor the backup may end up more open than the old file was. A link of
 			# someone else is not followed (below): what it points to, and its owner, are not the old config
-			if not os.path.islink(CONFIG_FILE) or _own_symlink(CONFIG_FILE):
+			if not os.path.islink(CONFIG_FILE) or own_link:
 				try:
 					previous = os.stat(CONFIG_FILE)
 					previous_mode = stat.S_IMODE(previous.st_mode)
 				except OSError:
 					pass
-			if backup and os.path.exists(CONFIG_FILE) and _own_symlink(CONFIG_FILE):
-				# the new config is written through the link below (e.g. into a dotfiles repo): moving the
+			backup = backup and os.path.isfile(CONFIG_FILE)
+			# write through a symlinked config (e.g. into a dotfiles repo) instead of replacing the link, but
+			# only a link of our own (or root's): one planted by someone else (e.g. in /tmp) could point anywhere
+			if os.path.islink(CONFIG_FILE) and not own_link and not backup:
+				raise PermissionError('{!r} is a symlink owned by someone else, not writing through it'.format(CONFIG_FILE))
+			if backup and own_link:
+				# the new config is written through the link below: moving the
 				# link aside would leave the file it points to as it was, copy that file instead
 				with open(CONFIG_FILE, 'rb') as f:
 					_replace_file(CONFIG_FILE + '.bak', f.read(), 0o600 if previous_mode is None else previous_mode & 0o600, follow=False, owner=False)
-			elif backup and os.path.exists(CONFIG_FILE):
-				os.rename(CONFIG_FILE,CONFIG_FILE+'.bak')
-				# the backup holds the old passwords: owner only
-				if previous_mode is not None and not os.path.islink(CONFIG_FILE+'.bak'):
-					try:
-						os.chmod(CONFIG_FILE+'.bak', previous_mode & 0o600)
-					except OSError:
-						pass
-	except Exception as e:
-		eprint(f"Error: Unable to backup the config file: {e!r}")
-		eprint(f"Do you want to continue writing the new config file to {CONFIG_FILE!r}? (y/n)")
-		inStr = input_with_timeout_and_countdown(10)
-		if not inStr or not inStr.lower().strip().startswith('y'):
-			_exit_with_code(0, "Aborted by user, no config file written")
-	try:
-		with _as_user(user):
-			# write through a symlinked config (e.g. into a dotfiles repo) instead of replacing the link, but
-			# only a link of our own (or root's): one planted by someone else (e.g. in /tmp) could point anywhere
-			if os.path.islink(CONFIG_FILE) and not _own_symlink(CONFIG_FILE):
-				raise PermissionError('{!r} is a symlink owned by someone else, not writing through it'.format(CONFIG_FILE))
 			# configs can hold passwords: owner only, except the system-wide locations every user reads, and
 			# never more open than the old file was (an admin may have locked it down further)
 			mode = 0o644 if _is_system_config_path(CONFIG_FILE) else 0o600
-			_replace_file(CONFIG_FILE, json.dumps(__configs_from_file, indent=4).encode(), mode if previous_mode is None else previous_mode & mode, owner=previous)
+			if previous is not None and hasattr(os, 'geteuid') and os.geteuid() == 0:
+				# root keeps an old file's owner, but for one that somebody else may have put there, in a folder where others can write
+				folder = os.stat(os.path.dirname(os.path.realpath(CONFIG_FILE)))
+				if folder.st_mode & 0o022 and previous.st_uid not in (0, folder.st_uid):
+					previous = None
+			_replace_file(CONFIG_FILE, json.dumps(__configs_from_file, indent=4).encode(), mode if previous_mode is None else previous_mode & mode, owner=previous,
+				aside=CONFIG_FILE + '.bak' if backup and not own_link else None)
 			written = os.stat(CONFIG_FILE)
 		eprint(f"Config file written to {CONFIG_FILE!r}")
 		# (a system-wide config is written for every user to read, and holds what the config of whoever stores it held, too)
@@ -9157,6 +9389,10 @@ def process_args(args = None):
 			config_file = os.path.expanduser(given_config_file)
 			# a directory is no file (nothing to load: _read_config_file would read {}), but a pipe is: --config_file=<(...)
 			if os.path.exists(config_file) and not os.path.isdir(config_file):
+				untrusted = _untrusted_file_reason(os.stat(config_file)) if given_config_file == actions['--config_file'].const else None
+				if untrusted:
+					# (no name was typed: the line does not say whose file it is)
+					eprint(f'Warning: {config_file!r} is loaded, and {untrusted[0]}: it can change every setting, and which ssh runs.')
 				configs = load_config_file(config_file, check_trust=False)
 				__configs_from_file.update(configs)
 				__config_file_of.update(dict.fromkeys(configs, config_file))
@@ -9284,6 +9520,10 @@ def process_config_file(args):
 			else:
 				# the shell leaves a ~ after --store_config_file= as it is
 				configFileToWriteTo = os.path.expanduser(args.store_config_file)
+				folder = configFileToWriteTo.rstrip('/' + os.sep)
+				if os.path.isdir(configFileToWriteTo) and (_own_symlink(folder) or not os.path.islink(folder)):
+					# as cp takes a directory: the file goes into it, under the name that mssh looks for in its config folders
+					configFileToWriteTo = os.path.join(configFileToWriteTo, 'multiSSH3.config.json')
 		else:
 			configFileToWriteTo = None
 		written = write_default_config(args,configFileToWriteTo,force=args.generate_config_file)
@@ -9292,7 +9532,7 @@ def process_config_file(args):
 			if configFileToWriteTo and written:
 				# what was written: root may not read it back (an NFS home that squashes root)
 				eprint(f"Config file {configFileToWriteTo} content: \n{json.dumps(__configs_from_file, indent=4)}")
-			_exit_with_code(0)
+			_exit_with_code(1 if configFileToWriteTo and not written and not args.return_zero else 0)
 	return args
 
 	# if there are more than 1 commands, and every command only consists of one word,
@@ -9318,6 +9558,7 @@ def process_commands(args):
 	return args
 
 def process_keys(args):
+	named = args.identity_file
 	if args.identity_file or args.use_key:
 		if not args.identity_file:
 			args.identity_file = find_ssh_key_file()
@@ -9326,6 +9567,11 @@ def process_keys(args):
 				args.identity_file = find_ssh_key_file(args.identity_file)
 			elif not os.path.exists(os.path.expanduser(args.identity_file)):
 				eprint(f"Warning: Identity file {args.identity_file!r} not found. Passing to ssh anyway. Proceed with caution.")
+	if args.copy_id and not args.identity_file and (named is not None or args.use_key):
+		# -k DIR with none of the names mssh knows in it, a script's "$KEY" with nothing in it, or -uk or a -k alone with none in ~/.ssh: given no key,
+		# ssh-copy-id chooses
+		asked = '-uk' if named is None else '-k' if named == DEFAULT_SSH_KEY_SEARCH_PATH else f'-k {named!r}'
+		eprint(f"Warning: {asked} gives no key: ssh-copy-id installs the keys of your ssh-agent, or else the newest one in ~/.ssh.")
 	return args
 
 # The block --add_control_master_config keeps in ~/.ssh/config, for every ssh the user runs.
@@ -9424,21 +9670,27 @@ def _old_control_paths(content):
 	ours = range(start, start + len(block_lines)) if start >= 0 else ()
 	return [index + 1 for index, line in enumerate(stripped) if line == _OLD_CONTROL_MASTER_LINES[2] and index not in ours]
 
-def _replace_file(path, content, mode=None, follow=True, owner=True):
+def _replace_file(path, content, mode=None, follow=True, owner=True, aside=None):
 	'''
 	Write content (bytes) to the file at path, never leaving it half written: a temporary copy with mode
 	(default: the old file's, else 0644) and the old file's owner and group is renamed over it, so a full
-	disk or quota keeps the old one. A symlink is written through (into a dotfiles repository), unless
-	follow is False. A file of another user (sudo keeping HOME) is only replaced if we can keep its owner,
+	disk or quota keeps the old one. A symlink of our own (_own_symlink) is written through (into a dotfiles
+	repository), unless follow is False; any other one that lies there by then is replaced, not followed. A file of another user (sudo keeping HOME) is only replaced if we can keep its owner,
 	unless owner is False.
-	owner: True keeps the old file's, a stat result gives that owner and group (the old file was moved
-	aside; failing to give them is not an error), False leaves the file the writer's own.
+	owner: True keeps the old file's, a stat result gives that owner and group, False leaves the file the writer's own.
+	aside: a name that what lies at path gets (a file: closed to everybody but its owner), once the new file is whole on the disk; then a
+	failure to give the new one its owner is no error, and what fails after it puts the old one back.
 	'''
-	target = os.path.realpath(path) if follow else path
+	target = os.path.realpath(path) if follow and _own_symlink(path) else path
 	try:
-		st = os.stat(target) if follow else os.lstat(target)
+		st = os.lstat(target)
 	except FileNotFoundError:
 		st = None
+	if follow and st is not None and not stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode):
+		# a device or a pipe is written to, as any program does, and stays what it is: /dev/null is every program's (a directory is an error here)
+		with os.fdopen(os.open(target, os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0)), 'wb') as f:
+			f.write(content)
+		return
 	if mode is None:
 		mode = stat.S_IMODE(st.st_mode) if st is not None else 0o644
 	if owner is True:
@@ -9456,19 +9708,46 @@ def _replace_file(path, content, mode=None, follow=True, owner=True):
 					# link of their choice in its place first and have it chowned to them
 					os.fchown(f.fileno(), owner.st_uid, owner.st_gid)
 				except OSError:
-					if st is not None and st.st_uid != os.geteuid():
+					if aside is None and st is not None and st.st_uid != os.geteuid():
 						raise
-					# ours (or no file left to keep): only the owner or group could not be given
+					# ours (or the old file is kept aside): only the owner or group could not be given
 			f.write(content)
 			f.flush()
 			os.fsync(f.fileno())
-		os.replace(temporary, target)
+		if aside is None:
+			os.replace(temporary, target)
+		else:
+			_move_aside_and_replace(target, aside, temporary)
 	except BaseException:
 		try:
 			os.unlink(temporary)
 		except OSError:
 			pass
 		raise
+
+def _move_aside_and_replace(target, aside, new):
+	'''Rename target to aside and new to target; where the second fails, target is back. The old file (not what a link points to) is closed to others.'''
+	try:
+		# (its mode is set on the open file, not by a name that somebody else may give to another one)
+		old = os.open(target, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+	except OSError:
+		old = None
+	try:
+		try:
+			os.rename(target, aside)
+			os.replace(new, target)
+		except BaseException:
+			if not os.path.lexists(target):
+				os.rename(aside, target)
+			raise
+		if old is not None and hasattr(os, 'fchmod'):
+			try:
+				os.fchmod(old, stat.S_IMODE(os.fstat(old).st_mode) & 0o600)
+			except OSError:
+				pass
+	finally:
+		if old is not None:
+			os.close(old)
 
 def process_control_master_config(args):
 	if args.add_control_master_config:
@@ -9479,6 +9758,9 @@ def process_control_master_config(args):
 			with _as_user(_sudo_user_of(ssh_config_file)):
 				if os.path.islink(ssh_config_file) and not _own_symlink(ssh_config_file):
 					raise PermissionError('{!r} is a symlink owned by someone else, not writing through it'.format(ssh_config_file))
+				if os.path.exists(ssh_config_file) and not os.path.isfile(ssh_config_file):
+					# (a link to /dev/null keeps nothing)
+					raise PermissionError('{!r} is not a regular file, nothing added'.format(ssh_config_file))
 				if not os.path.exists(os.path.dirname(ssh_config_file)):
 					os.makedirs(os.path.dirname(ssh_config_file), mode=0o700)
 				try:
@@ -9766,9 +10048,6 @@ def main(args = None):
 			eprint(host_file_warning)
 		cmdStr = getStrCommand(**vars(args))
 		eprint('> ' + cmdStr)
-		# read from the current directory before 6.27
-		if os.path.isfile('multiSSH3.config.json') and not (args.config_file and os.path.abspath(os.path.expanduser(args.config_file)) == os.path.abspath('multiSSH3.config.json')):
-			eprint("Note: ./multiSSH3.config.json is no longer read automatically; use --config_file multiSSH3.config.json")
 	if args.error_only:
 		__global_suppress_printout = True
 

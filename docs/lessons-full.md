@@ -597,3 +597,65 @@ entries go last, in the same commit as the change:
 - Why we had to change: with a script's `"$SVC"` empty, `systemctl`, `restart` and a login with no command each ran on every host.
 - Original design was wrong because: "every command is one word" was asked as "has exactly one", and an empty one has none.
 - Lesson: a rule about words is tried with an empty one: it is what a script's variable with nothing in it leaves, in quotes.
+
+## 2026-12-25 multiSSH3: what a fetch brings is no way out of its destination
+- Changed: a gather keeps no symbolic link that a host sends in the place of the destination itself: it is taken off before any other try and at the run's end, with a warning. A destination that is a link of the operator's is followed, as before, and links inside a destination directory stay. Where scp stands in for rsync in a gather, a link that leads out of the destination makes way for what comes in its place, as rsync replaces it, and is put back where nothing came; after a failed connection rsync runs once more there in scp's place.
+- Why we had to change: the place on the line decides where a fetch writes. A link that came from a host is part of what was fetched, and was read as part of the operator's own layout.
+- Original design was wrong because: the rule "no scp where rsync made links" stood at one of the ways to a second try, the links' own second copy, and not at the others; and what one run leaves is the next run's destination, which no rule looked at.
+- Not done: scp does not stay away from such a place, as a first build had it. The operator asked for the copy, and rsync shows what a copy does with a link in its way: it replaces it.
+- Lesson: what comes from outside stays data when the next step, or the next run, looks at the same place: before a tool goes on over what another one left, ask what it follows, for every way that leads there. Then make the way free, do the work and say what gave way; a refusal is the last thing to think of.
+
+## 2026-12-25 multiSSH3: a path of this machine is handed on as one
+- Changed: a source of a push gets `./` in front where a `:` stands before its first `/` (`db-12:30.sql`), and so does the destination of a fetch where the `:` came with a magic string (`#HOST#` for an IPv6 host). rsync and scp then copy that file; before, they read `db-12` as a host. A destination that was typed with such a `:` goes on as typed.
+- Why we had to change: `HOST:PATH` and a file's name share one spelling, and mssh knew which one it meant and did not say it. The copy failed, or a program went to a host that is not on the line.
+- Original design was wrong because: `--` was taken to be all that parts a name from what the program would read in it. It parts options off; the operands have a grammar of their own.
+- Lesson: hand a name to another program in a spelling that can only be what you mean, for every reading that program has: options, hosts, globs, a shell on the way. Test it with names that hold each program's own marks. What a person typed is another thing: they may mean that very grammar.
+
+## 2026-12-25 multiSSH3: a sync's directory is a name, not a text for the host's shell
+- Changed: a sync whose directory holds a character that a shell reads gives rsync `-s` (`--protect-args`), and scp's old protocol gets a line break in quotes. The directory that is written is the one of that name; only a glob in it may still find another one there. A destination that was typed is as before: its `~`, `$USER` and globs are the host's.
+- Why we had to change: rsync before 3.2.4 leaves the path on the host to the host's shell, so a name with a blank was two paths there. Later ones still leave it the globs.
+- Original design was wrong because: a destination that is typed and one that is worked out from a file's place went one way. The first is a text its writer means for the host; the second is a name that whoever made the directory chose.
+- Lesson: ask of each word who wrote it. A name found on a disk goes to the other side by a way that reads nothing in it; only what a person typed for that side may be read there. Where one program changed its reading between versions, test the oldest and the newest that people have.
+
+## 2026-12-25 multiSSH3: a file made with the wrong permissions is put right, or said
+- Changed: `~/.mssh_history` of one's own that other users could read is closed at the next recorded run, with one note that counts the passwords of `-p` in it. A config in one's home that holds a password and that others can read is loaded with a warning at each run. Under sudo that keeps HOME, the history in the user's home is written with the user's rights, as their config is.
+- Why we had to change: 6.26 made new files with mode 0600, and 6.33 stopped writing passwords. Both mended what is written from then on, and README said "readable by its owner only" of files that were not.
+- Original design was wrong because: `open`'s mode counts for a new file alone, and nobody looked at the files that were there.
+- Lesson: when a new version writes something more carefully than the old one, the old one's files are part of the change: put them right at the first chance, or say what the user has to do. Where the right state is certain (a history that only mssh reads), do it and say so once; where somebody may rely on it (a config read by colleagues), say it and change nothing. A warning asks first whether the thing can happen at all (a closed home), or it is one more line that nobody reads.
+
+## 2026-12-25 multiSSH3: --store_config_file writes into a directory and to a device
+- Changed: `--store_config_file DIR` writes `DIR/multiSSH3.config.json`; a device or a pipe is written to as it is; `--add_control_master_config` adds nothing where `~/.ssh/config` is no regular file, and says so. Before, whatever lay there was moved to a `.bak` and a new file put in its place. Root's config in a folder where others can write is root's, whoever made the old file, and the `.bak` gets its mode on the open file.
+- Why we had to change: "the config that is there" was tested by "something is there". A folder is where the operator wants the file, and a device is not theirs to replace.
+- Original design was wrong because: the safe way to write a file (a new one, renamed over the old) was taken for every path, and is right for files alone.
+- Lesson: before replacing what lies at a path, ask what it is, not whether it is there. For what is no file, do what the word means in every other program (`cp` into a directory, `>` to a device); a refusal is for what has no meaning.
+
+## 2026-12-25 multiSSH3: --store_config_file keeps the file a path names, not its spelling
+- Changed: a relative path of `-k`, `-hf`, `-efs` and `--host_file` is stored as an absolute one. One with a `~` or `$` at its start is stored as typed, and a relative one that a config file holds already stays.
+- Why we had to change: the config is read by runs that start in other directories, where the same text is another file, or none.
+- Original design was wrong because: the options were copied into the config as text. The history had met the same thing, and writes `--config_file` and `--host_file` with their absolute paths.
+- Lesson: text that is kept for later loses what it was read with (the directory, the environment, the time): turn it into what it meant when it is stored. What a person wrote into the store themselves they may mean as written.
+
+## 2026-12-25 multiSSH3: mssh offers no file of the current directory
+- Changed: the two notes of 6.27, that a `./multiSSH3.config.json` or an env file in the current directory is no longer read and how to read it, are gone. A `--config_file` with no name, which takes `./multiSSH3.config.json`, loads it as before, with a warning where others can write to it.
+- Why we had to change: 6.27 stopped reading these files because anybody may have put them there. A note that gives the option to read them says the opposite, in mssh's own voice.
+- Original design was wrong because: the notes were written for people who moved from 6.26, whose file it was, and nobody asked whose file it is for everybody else.
+- Lesson: advice that a program prints on seeing a file is as strong as reading it: hold it to the same rule. Help for an upgrade belongs in the upgrade notes; in the program it needs an end.
+
+## 2026-12-25 multiSSH3: a fetch says what it brought that gives rights
+- Changed: where a gather brought a program with a set-user-ID or set-group-ID bit, a capability, or a device node into a directory that other users can enter, one warning on stderr at the run's end says how many, the first of them, and how to close the directory. Everything comes as before, and the exit code is the copy's.
+- Why we had to change: such a file gives its owner's rights to whoever starts it here, and nothing said that one had come.
+- Original design was wrong because: "files as they are" was made for a push, which gives a host what the operator has. In a fetch the host says what comes.
+- Not done: leaving them out (a build of 6.89 did). A fetch of `/usr/bin` is a backup too, which would lack its bits without a word: the user picked the warning.
+- Lesson: what may be meant is done and said, not taken away. Say it only where it counts (others can get there, it came in this run, it is new), or it is noise. To know what a program brought, ask the files when its output does not name every change: the time of a change is the system's own mark.
+
+## 2026-12-25 multiSSH3: the old config makes way when the new one is whole
+- Changed: with the answer `b`, the default, the config is moved to its `.bak` after the new one is written and synced, just before that one takes its name; where the last step fails it is put back. A backup that fails is a store that fails: the second question is gone, and without a command mssh ends with 1.
+- Why we had to change: on a full quota the move was made and the new file was not. The next runs went without any setting, the hosts to skip among them, with nothing said, and the next store put a config of defaults over the `.bak`.
+- Original design was wrong because: the backup was a step of its own, in front of a writer that had been made safe for the file alone. The two together were not.
+- Lesson: "keep the old one until the new one is complete" is about everything that the operation does, not about its last step. Put all of it in the one function that writes, with the moves last and side by side. A script that asks for a write reads the exit code: a write that failed is no 0.
+
+## 2026-12-25 multiSSH3: a path on the host is taken as written, whatever rsync is here
+- Changed: one rule for every copy by rsync: a path on the host with a character that a shell reads goes with `-s`, a `~/` in front of it as `./`, where a login starts. Up to now that held for a sync alone, and a typed path was the host's shell's with rsync before 3.2.4. A path written as one word for a shell (`my\ app`) is that word, for rsync and for scp. `~user`, and a `$NAME` with nothing else for a shell beside it, go on as typed.
+- Why we had to change: README promised "taken as written", which rsync keeps from 3.2.4 on. On CentOS 7 and EL8 `'/etc/my app/'` was `/etc/my`, with exit code 0.
+- Original design was wrong because: the promise was tested with the rsync at hand, a new one, and a comment said that rsync sees to it.
+- Lesson: a promise in README names a program's behaviour: test it with the oldest version that people have, or make it true for all of them by an option that they share (here `-s`, since 3.0), not by asking for the version. Before a stricter reading goes in, take in what people wrote to get round the old one.

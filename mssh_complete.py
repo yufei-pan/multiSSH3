@@ -11557,7 +11557,13 @@ def completion_command(values):
 		if editor and shell != 'bash':
 			print('mssh: the mssh line editor is for bash only', file=sys.stderr)
 			return 2
-		code, messages = install(shell, editor=editor) if action == 'install' else uninstall(shell)
+		# every new shell runs what install writes: neither its group nor others may write it, or the folders it makes, whatever the umask (002 at many sites)
+		mask = os.umask(0o22)
+		os.umask(mask | 0o22)
+		try:
+			code, messages = install(shell, editor=editor) if action == 'install' else uninstall(shell)
+		finally:
+			os.umask(mask)
 		if action == 'install' and code == 0:
 			messages.append(prepare_index())
 		for message in messages:

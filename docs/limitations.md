@@ -41,12 +41,24 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   without a trailing slash into a local destination that does not exist, puts the directory's files in the
   destination itself, where rsync puts the directory inside it: `mssh -G -f /var/log/nginx h1,h2
   './logs/#HOST#'` gives `./logs/h2/access.log` for a host without rsync and `./logs/h1/nginx/access.log`
-  for the others.
+  for the others. The retry also trusts the host with the names of what is written below the destination where this
+  machine's scp is of OpenSSH before 9.0 (CentOS 7, EL8), as `-W` does; a word for rsync in `-ea`, as `-ea=--stats`, keeps
+  scp out.
 - Why: the host's files cannot be seen from here, and refusing the retry would also refuse a file gathered to
   a new name.
 - Revisit when: someone hits it.
 - Approved: 2026-10-24, the user chose "Keep it, record the gap" (the scp retry keeps copying a `dir/` as
-  rsync would).
+  rsync would); on what it trusts the host with, the user, 2026-12-25: "As now".
+
+### A stopped copy keeps its part beside the file, where others may write too
+- Kind: known limitation
+- What the operator sees: a copy by rsync that is stopped keeps what arrived in `.rsync-partial` beside the file, on the host or,
+  in a gather, here, and the next copy of that file goes on from what lies there. rsync's manual asks for a folder that nobody
+  else can write in; the folder of a destination such as `/tmp` is open to other users, and what lies in one gathered into comes
+  from the hosts. `-ea='--partial-dir=/root/.rsync-partial'` names a private folder on the receiving side.
+- Why: a large copy that goes on where it stopped is worth it, in `/tmp` and in a gather too.
+- Revisit when: someone hits it.
+- Approved: the user, 2026-12-25: "As now".
 
 ### An interrupted `--copy_id -p` can leave an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX`
 - Kind: known limitation

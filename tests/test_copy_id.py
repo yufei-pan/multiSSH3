@@ -408,3 +408,49 @@ def test_with_a_the_copy_id_tries_a_listed_host(monkeypatch, tmp_path, capsys):
 
 	assert code == 0 and sorted(line.split()[-1] for line in _copy_id_lines(argvs)) == ["mock-a", "mock-b"]
 	assert "Skipping unavailable host" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("key, given", [
+	("{empty}", None),  # a directory without a key that mssh knows
+	("", None),  # a script's "$KEY" with nothing in it
+	("{keys}", "{keys}/id_ed25519"),
+	("{keys}/other", "{keys}/other"),
+	(None, None),
+], ids=["no_key_in_it", "empty", "directory", "file", "not_given"])
+def test_cli_copy_id_says_when_k_gives_no_key(monkeypatch, tmp_path, capsys, key, given):
+	places = dict(empty=str(tmp_path / "empty"), keys=str(tmp_path / "keys"))
+	for folder in places.values():
+		os.mkdir(folder)
+	for name in ("id_ed25519", "other"):
+		(tmp_path / "keys" / name).write_text("")
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	key = key if key is None else key.format(**places)
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["-ci", "-p", "hunter2", "-I", "-nw"] + ([] if key is None else ["-k", key]) + ["mock-a"])
+
+	# the key is copied, as before
+	(line,) = _copy_id_lines(argvs)
+	assert not exc_info.value.code
+	assert (" -i {} ".format(given.format(**places)) in line) if given else " -i " not in line
+	warnings = [text for text in capsys.readouterr().err.splitlines() if text.startswith("Warning: -k ")]
+	assert warnings == ([] if given or key is None else [
+		"Warning: -k {!r} gives no key: ssh-copy-id installs the keys of your ssh-agent, or else the newest one in ~/.ssh.".format(key)])
+
+
+@pytest.mark.parametrize("option", ["-k", "-uk"])
+@pytest.mark.parametrize("key", [None, "id_ed25519"])
+def test_cli_copy_id_says_when_there_is_no_key_in_the_home_directory(monkeypatch, tmp_path, capsys, option, key):
+	monkeypatch.setenv("HOME", str(tmp_path))
+	(tmp_path / ".ssh").mkdir()
+	if key:
+		(tmp_path / ".ssh" / key).write_text("")
+	argvs = _fake_tools(monkeypatch, tmp_path)
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["-ci", "-p", "hunter2", "-I", "-nw", "mock-a", option])
+
+	(line,) = _copy_id_lines(argvs)
+	assert not exc_info.value.code and (" -i " in line) == bool(key)
+	warnings = [text for text in capsys.readouterr().err.splitlines() if "gives no key" in text]
+	assert warnings == ([] if key else ["Warning: {} gives no key: ssh-copy-id installs the keys of your ssh-agent, or else the newest one in ~/.ssh.".format(option)])

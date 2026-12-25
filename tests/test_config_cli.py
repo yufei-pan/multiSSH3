@@ -664,3 +664,231 @@ def test_a_config_put_in_place_of_a_strangers_link_is_roots(monkeypatch, tmp_pat
 	assert theirs.read_text() == "{}"
 	assert not planted.is_symlink() and _owner(planted) == (0, 0) and stat.S_IMODE(planted.stat().st_mode) == 0o600
 	assert os.path.islink(str(planted) + ".bak")
+
+
+def _main_storing(monkeypatch, capsys, path):
+	monkeypatch.setattr(multiSSH3, "__configs_from_file", {})
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args, **kwargs: None)  # the default answer
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["-p", "secret", "--store_config_file", str(path)])
+	return exc_info.value.code, capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["multiSSH3.d", "multiSSH3.d/", "link", "link/"])
+def test_a_config_stored_to_a_directory_goes_into_it(monkeypatch, capsys, tmp_path, name):
+	folder = tmp_path / "multiSSH3.d"
+	folder.mkdir()
+	(folder / "site.json").write_text("theirs")
+	(tmp_path / "link").symlink_to("multiSSH3.d")
+
+	for turn in range(2):
+		code, err = _main_storing(monkeypatch, capsys, "{}/{}".format(tmp_path, name))
+		assert not code and "Config file written to {!r}".format(os.path.join(str(tmp_path), name, "multiSSH3.config.json")) in err
+
+	# the second time the file is there, and its backup lies beside it
+	assert sorted(os.listdir(str(folder))) == ["multiSSH3.config.json", "multiSSH3.config.json.bak", "site.json"]
+	assert sorted(os.listdir(str(tmp_path))) == ["link", "multiSSH3.d"] and (tmp_path / "link").is_symlink()
+	assert json.loads((folder / "multiSSH3.config.json").read_text())["DEFAULT_PASSWORD"] == "secret"
+
+
+@needs_root
+def test_a_stranger_s_link_to_a_directory_chooses_no_place_for_root_s_config(monkeypatch, capsys, tmp_path):
+	(tmp_path / "etc").mkdir()
+	planted = tmp_path / "x"
+	planted.symlink_to("etc")
+	os.lchown(str(planted), STRANGER, STRANGER)
+
+	_main_storing(monkeypatch, capsys, planted)
+
+	assert os.listdir(str(tmp_path / "etc")) == [] and planted.is_symlink()
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["itself", "link"])
+@pytest.mark.parametrize("answer", [None, "o"], ids=["default", "overwrite"])
+def test_a_config_stored_to_a_pipe_is_written_to_it(monkeypatch, capsys, tmp_path, linked, answer):
+	# (as to /dev/stdout; a device below)
+	pipe = tmp_path / "pipe"
+	os.mkfifo(str(pipe))
+	named = tmp_path / "multiSSH3.config.json" if linked else pipe
+	if linked:
+		named.symlink_to(pipe)
+	before = sorted(os.listdir(str(tmp_path)))
+	reader = os.open(str(pipe), os.O_RDONLY | os.O_NONBLOCK)
+	try:
+		assert _store_answering(monkeypatch, named, answer)
+		assert json.loads(os.read(reader, 1 << 20).decode())["DEFAULT_PASSWORD"] == "secret"
+	finally:
+		os.close(reader)
+
+	assert stat.S_ISFIFO(pipe.stat().st_mode) and sorted(os.listdir(str(tmp_path))) == before
+	assert "already exists" not in capsys.readouterr().err
+
+
+@needs_root
+def test_a_device_stays_a_device(monkeypatch, tmp_path):
+	device = tmp_path / "null"
+	try:
+		os.mknod(str(device), 0o666 | stat.S_IFCHR, os.makedev(1, 3))
+	except PermissionError:
+		pytest.skip("no device node can be made here")
+	(tmp_path / "link").symlink_to(device)
+	mode = os.lstat(str(device)).st_mode
+
+	for name in ("null", "link"):
+		assert _store_answering(monkeypatch, tmp_path / name, None)
+
+	assert stat.S_ISCHR(mode) and os.lstat(str(device)).st_mode == mode
+	assert sorted(os.listdir(str(tmp_path))) == ["link", "null"]
+
+
+@needs_root
+@pytest.mark.parametrize("answer", ["b", "o"])
+def test_root_s_config_is_root_s_where_somebody_else_made_the_file(monkeypatch, sudo_home, answer):
+	monkeypatch.delenv("SUDO_UID")
+	shared = sudo_home.parent / "shared"  # e.g. /tmp
+	shared.mkdir()
+	shared.chmod(0o1777)
+	config = shared / "x.json"
+	config.write_text("{}")
+	os.chown(str(config), STRANGER, STRANGER)
+
+	assert _store_answering(monkeypatch, config, answer)
+
+	assert json.loads(config.read_text())["DEFAULT_PASSWORD"] == "secret"
+	assert _owner(config) == (0, 0) and stat.S_IMODE(config.stat().st_mode) == 0o600
+
+
+def test_a_backup_is_closed_on_the_open_file(monkeypatch, tmp_path):
+	# (by its name, what lies there by then would be changed)
+	config = tmp_path / "multiSSH3.config.json"
+	config.write_text('{"DEFAULT_PASSWORD": "old"}')
+	config.chmod(0o644)
+	monkeypatch.setattr(multiSSH3.os, "chmod", lambda *args, **kwargs: pytest.fail("a mode set by name"))
+
+	assert _store_with_backup(monkeypatch, config) == (0o600, 0o600)
+
+
+def test_paths_are_stored_as_the_files_they_name_now(monkeypatch, tmp_path):
+	# (a later run reads the config in another folder)
+	(tmp_path / "here" / "keys").mkdir(parents=True)
+	(tmp_path / "here" / "real").symlink_to("keys")
+	for name in ("hosts", "a.env", "id", "keys/id"):
+		(tmp_path / "here" / name).write_text("")
+	monkeypatch.chdir(str(tmp_path / "here"))
+	names = ("DEFAULT_HOST_FILE", "DEFAULT_HISTORY_FILE", "DEFAULT_IDENTITY_FILE", "DEFAULT_SSH_KEY_SEARCH_PATH")
+
+	def stored(*args):
+		config = multiSSH3.generate_default_config(multiSSH3.process_args(list(args) + ["127.0.0.1", "true"]))
+		return [config[name] for name in names] + [config["DEFAULT_ENV_FILES"][len(multiSSH3.DEFAULT_ENV_FILES):]]
+
+	here = str(tmp_path / "here")
+	assert stored("--host_file", "hosts", "-hf", "../log", "-k", "id", "-efs", "a.env", "-efs", "real/../b.env") == [
+		here + "/hosts", str(tmp_path) + "/log", here + "/id", multiSSH3.DEFAULT_SSH_KEY_SEARCH_PATH, [here + "/a.env", here + "/b.env"]]
+	assert stored("-k", "keys")[2:4] == [multiSSH3.DEFAULT_IDENTITY_FILE, here + "/keys"]
+	# what each user's own home or environment decides, and what is absolute, as written
+	assert stored("--host_file", "/etc/hosts", "-hf", "~/log", "-k", "~/id", "-efs", "$DIR/a.env") == [
+		"/etc/hosts", "~/log", "~/id", multiSSH3.DEFAULT_SSH_KEY_SEARCH_PATH, ["$DIR/a.env"]]
+	# a relative path that a config file holds was written there by hand: it stays
+	monkeypatch.setattr(multiSSH3, "DEFAULT_HOST_FILE", "hosts")
+	monkeypatch.setattr(multiSSH3, "DEFAULT_HISTORY_FILE", "log")
+	assert stored()[:2] == ["hosts", "log"]
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["a_stranger_s", "own"])
+def test_the_writer_itself_follows_links_of_one_s_own_alone(monkeypatch, tmp_path, own):
+	# (whatever its caller saw at the path before)
+	other = tmp_path / "other"
+	other.write_text("theirs")
+	path = tmp_path / "config"
+	path.symlink_to(other)
+	monkeypatch.setattr(multiSSH3, "_own_symlink", lambda name: own)
+
+	multiSSH3._replace_file(str(path), b"mine", 0o600)
+
+	assert (path.is_symlink(), path.read_text(), other.read_text()) == ((True, "mine", "mine") if own else (False, "mine", "theirs"))
+	assert sorted(os.listdir(str(tmp_path))) == ["config", "other"]
+
+
+OLD_CONFIG = '{"DEFAULT_SKIP_HOSTS": "db1"}'
+
+
+@pytest.mark.parametrize("fails", ["fsync", "replace", "rename"])
+@pytest.mark.parametrize("error", [OSError(27, "File too large"), KeyboardInterrupt()], ids=["quota", "ctrl_c"])
+@pytest.mark.parametrize("linked", [False, True], ids=["file", "link"])
+def test_a_store_that_fails_leaves_the_config_and_the_backup_as_they_were(monkeypatch, capsys, tmp_path, fails, error, linked):
+	real = tmp_path / "real.json"
+	config = tmp_path / "multiSSH3.config.json"
+	(real if linked else config).write_text(OLD_CONFIG)
+	if linked:
+		config.symlink_to(real)
+	backup = Path(str(config) + ".bak")
+	backup.write_text("older")
+	seen = []
+
+	def fail(*args):
+		seen.append(args)
+		raise error
+	if fails == "rename" and linked:
+		pytest.skip("the file behind a link is copied, not moved")
+	monkeypatch.setattr(multiSSH3.os, fails, fail)
+
+	if isinstance(error, KeyboardInterrupt):
+		with pytest.raises(KeyboardInterrupt):
+			_store_answering(monkeypatch, config, None)
+	else:
+		assert _store_answering(monkeypatch, config, None) is False
+		out, err = capsys.readouterr()
+		assert "Error: Unable to write to the config file: " in err and '"DEFAULT_PASSWORD": "secret"' in out
+
+	assert len(seen) == 1 and config.read_text() == OLD_CONFIG and config.is_symlink() == linked
+	# (and no temporary file)
+	# (put back from the .bak, whose older text it had taken, where the very last step failed)
+	assert backup.exists() == (fails != "replace" or linked)
+	assert not backup.exists() or backup.read_text() == "older"
+	assert {path.name for path in tmp_path.iterdir()} <= {config.name, backup.name, real.name}
+
+
+def test_a_stored_config_has_its_old_one_aside(monkeypatch, tmp_path):
+	config = tmp_path / "multiSSH3.config.json"
+	config.write_text(OLD_CONFIG)
+	config.chmod(0o644)
+	calls = []
+	for name in ("fsync", "rename", "replace"):
+		def record(*args, name=name, real=getattr(os, name)):
+			calls.append(name)
+			# the config is there up to the last two steps, which come one after the other
+			assert config.exists() == (name != "replace")
+			return real(*args)
+		monkeypatch.setattr(multiSSH3.os, name, record)
+
+	assert _store_answering(monkeypatch, config, None)
+
+	assert calls == ["fsync", "rename", "replace"]
+	assert json.loads(config.read_text())["DEFAULT_PASSWORD"] == "secret"
+	backup = Path(str(config) + ".bak")
+	assert backup.read_text() == OLD_CONFIG and stat.S_IMODE(backup.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("words, code", [([], 1), (["-Z"], 0), (["127.0.0.1", "true"], 0)], ids=["alone", "return_zero", "with_a_command"])
+def test_a_store_that_fails_ends_mssh_with_1_without_a_command(monkeypatch, capsys, tmp_path, words, code):
+	# a folder that keeps no backup and no new file
+	config = tmp_path / "multiSSH3.config.json"
+	config.write_text(OLD_CONFIG)
+	ran = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: ran.extend(host.command for host in hosts) or [setattr(host, "returncode", 0) for host in hosts])
+	monkeypatch.setattr(multiSSH3, "__configs_from_file", {})
+	asked = []
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args, **kwargs: asked.append(args))
+
+	def denied(*args):
+		raise PermissionError(13, "Permission denied")
+	monkeypatch.setattr(multiSSH3.os, "rename", denied)
+	monkeypatch.setattr(multiSSH3.os, "replace", denied)
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["-I", "-nw", "--store_config_file=" + str(config)] + words)
+
+	assert (exc_info.value.code or 0) == code and ran == (["true"] if len(words) > 1 else [])
+	# (the one question is what to do with the old file)
+	assert len(asked) == 1 and config.read_text() == OLD_CONFIG
+	assert "Unable to write to the config file" in capsys.readouterr().err
