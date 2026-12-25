@@ -319,16 +319,14 @@ class ParserSpec(object):
 		of the value from where a word starts with "-" (the value's start, or after a "/" or a space). mssh 6.43 to 6.67 took
 		such a word after a bare --config_file for the file's name and wrote it after the working directory, and 6.68 still
 		recorded it after "=": nothing in the value marks where the typed word began, and options quoted together
-		("$OPTS": '-u root -p hunter2') put the password after a space. A one-dash spelling (-p hunter2, -pmy SECRET) counts
-		only where a space follows it, as the bare option took no such word without one: -prod/lab.json and -p.json are
-		file names, and an old line with -phunter2 stays offered (docs/limitations.md, a known limitation). mssh 6.69 and
-		later record a --config_file value only where that file is there.
+		("$OPTS": '-u root -p hunter2') put the password after a space. So a file or a folder named like -prod is kept back too: its
+		name cannot be told from -p with a password glued to it (docs/limitations.md). mssh 6.69 and later record a --config_file
+		value only where that file is there.
 		'''
 		for index, char in enumerate(value):
 			if char == '-' and (index == 0 or value[index - 1] in '/ '):
-				word = value[index:]
-				option, attached = self.lookup(word)
-				if option is not None and option.dest in PASSWORD_DESTS and attached and (word.startswith('--') or ' ' in word):
+				option, attached = self.lookup(value[index:])
+				if option is not None and option.dest in PASSWORD_DESTS and attached:
 					return True
 		return False
 

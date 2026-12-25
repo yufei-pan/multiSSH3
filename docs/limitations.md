@@ -412,7 +412,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     hosts word that mssh 6.69 or earlier recorded: [its entry](#a-password-written-into-another-options-value-is-shown-and-recorded).
   - Inside the value of `-ea` or `-ia` (`-ia '-P SECRET'`; give an IPMI password with `-ip`):
     [its entry](#a-password-inside-the-value-of--ea-or--ia-is-shown-and-recorded).
-  - In an old history line: [its entry](#an-old-history-line-with-a-one-dash-password-written-with-no-space-is-offered-back).
   - Drawn by the shell's own grey suggestion from its history: in fish, in the set-ups its entry names (an old ble.sh or glue file, a
     plugin loaded late, `ble-reload`, ble.sh's `contrib/histdb`), and otherwise where the line names no mssh (an alias of yours for it) or holds
     no word written like a password option (another program's password, a misspelled option, the option in a variable, an odd spelling):
@@ -1062,37 +1061,23 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone misses a `-I` run in the menu.
 - Approved: 2026-10-28, the user chose "mssh's history only (Recommended)".
 
-### An old history line with a one-dash password written with no space is offered back
-- Kind: known limitation
-- What the operator sees: a `--config_file` value that an older mssh wrote to `~/.mssh_history` with a password in a
-  one-dash spelling and no space after it (`--config_file=<dir>/-phunter2`, `<dir>/-p=hunter2`, `<dir>/-u root -phunter2`;
-  6.43 to 6.67 took a word after a bare `--config_file` for the file's name and wrote it after the folder it ran in, and 6.68
-  recorded it after `=`) is offered back, password included, by the Ctrl-R history tab, by TAB after `--config_file` and by
-  mssh's own grey suggestion (typing `mssh --config_file=` draws it), as in 6.68 (measured on 6.68 and 6.69, Python 3.11). 6.69 keeps back the same words with a space after the option
-  (`<dir>/-p hunter2`, `<dir>/-u root -p hunter2`) and every `--` spelling (`--pass hunter2`, `--password=x`), and records a
-  `--config_file` value only where that file is there, so it writes no such value for a name that is no file. The lines
-  already in the file stay until the operator removes them (README's `grep -n -- '--config_file=' ~/.mssh_history` lists
-  every `--config_file` line; check each one).
-- Why: a one-dash spelling with no space is a file name as well (`-prod/lab.json`, `-p.json`), and a rule on the history's
-  spelling cannot tell the two: each round of 6.68 and 6.69 found another shape it missed, so 6.69 leaves the rule as it is
-  and answers by the file system for the lines it writes, where nothing has to be guessed.
-- Revisit when: an operator reports such a line offered back.
-- Approved: the user's answer, 2026-12-14: "Known limitation (Recommended)", the option "With one README sentence on finding
-  such old lines (`grep -n -- '--config_file=' ~/.mssh_history`). Revisit when an operator reports such a line offered back."
-  Widened to the shell's own history by chief's decision, 2026-12-14 (C745), not the user's words; 6.80 closed that part.
-
 ### The rule that keeps back password-shaped old values also hides some ordinary names
 - Kind: known limitation
-- What the operator sees: from 6.69, TAB after `--config_file`, mssh's grey suggestion and the Ctrl-R history tab do not
-  offer a remembered `--config_file` value with a word that gives `-p` or `-ip` (`-prod`, `-ip`, or a cluster ending in `p`
-  such as `-qp`) followed later by a space (`-prod/my lab.json`, `Q3 -p final.json`, `x -ip y.json`), which 6.68 offered;
-  the file still loads when typed after `=`.
-- Why: the rule that keeps back an old value holding a password option with its password (`<dir>/-u root -p hunter2`)
-  cannot tell such a word from that; checking whether the file is there when the history is read can hang on a dead
-  network mount and hides lines whose file is gone.
+- What the operator sees: TAB after `--config_file`, mssh's grey suggestion and the Ctrl-R history tab do not offer a remembered
+  `--config_file` value in which a file's or a folder's name, or a word in one, begins with `-p` or `-ip`, or with mssh's one-letter flags
+  and a `p`, such as `-qp` (`-prod/lab.json`, `-p.json`, `Q3 -p final.json`; from 6.69 to 6.88 only where a space came later in the value).
+  In Ctrl-R the whole line is missing. TAB still offers the file as any other file, and it loads when typed after `=`.
+- Why: mssh 6.43 to 6.68 wrote a password typed behind a bare `--config_file` into `~/.mssh_history` as part of a file's name
+  (`--config_file=<dir>/-phunter2`, `<dir>/-u root -p hunter2`), and nothing in the value tells such a word from a name; checking whether
+  the file is there when the history is read can hang on a dead network mount and hides lines whose file is gone. The lines stay in the
+  file until the operator removes them (README's `grep -n -- '--config_file=' ~/.mssh_history` lists every `--config_file` line).
 - Revisit when: an operator reports a name of theirs no longer offered.
-- Approved: chief's decision, 2026-12-14 (C744), not the user's words: a known limitation with the README line 6.69 has. To
-  undo, the user says: "narrow the keep-back rule again to 6.68's".
+- Approved: chief's decision C1300, 2026-12-25; the user is told (to undo: "offer config files that begin with -p from the history again").
+  It ends the entry on old lines with a one-dash password written with no space, which were offered back up to 6.88 (the user's answer,
+  2026-12-14: "Known limitation (Recommended)", the option "With one README sentence on finding such old lines (`grep -n -- '--config_file='
+  ~/.mssh_history`). Revisit when an operator reports such a line offered back."; widened to the shell's own history by chief's decision
+  C745, the same day, a part that 6.80 closed). The names with a space later in them: chief's decision, 2026-12-14 (C744), not the user's
+  words: a known limitation with the README line 6.69 has. To undo, the user says: "narrow the keep-back rule again to 6.68's".
 
 ### No prompt beside the Ctrl-R menu on bash 4.2 and 4.3
 - Kind: known limitation
