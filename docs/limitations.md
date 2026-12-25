@@ -41,9 +41,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   else can write in; the folder of a destination such as `/tmp` is open to other users, and what lies in one gathered into comes
   from the hosts. `-ea='--partial-dir=/root/.rsync-partial'` names a private folder on the receiving side
   (in a fetch, for one host at a time: files of one name from several hosts would meet there).
+  In a fetch, a host that you do not trust can have a file of yours on this machine deleted so, with the exit code 0: seen with the rsync
+  of CentOS 7 (3.1.2) and EL8 (3.1.3) here, and with EL9's 3.2.3 and 3.2.5; not with 3.2.7 and 3.5.0. Up to 6.88 too. Fetch from such a
+  host with a private folder named so, or with `-W`.
 - Why: a large copy that goes on where it stopped is worth it, in `/tmp` and in a gather too.
 - Revisit when: someone hits it.
-- Approved: the user, 2026-12-25: "As now".
+- Approved: the user, 2026-12-25: "As now"; for the deletion in a fetch, the same day: "As now everywhere".
 
 ### An interrupted `--copy_id -p` can leave an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX`
 - Kind: known limitation
