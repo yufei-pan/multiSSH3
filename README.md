@@ -900,6 +900,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Without a path, writes to the config file mssh loaded, or to `~/.multiSSH3.config.json` if none was loaded. An empty path ( a script's `"$CONF"` with nothing in it ) stops mssh with exit code 2.
 - If the file exists, asks whether to overwrite it, move it to `STORE_CONFIG_FILE.bak` first (the answer after 10 seconds) or stop.
 - A directory gets the file `multiSSH3.config.json` in it, and a device or a pipe ( `/dev/stdout` ) is written to: neither is moved aside.
+- A relative path among the options ( `-k`, `-hf`, `-efs`, `--host_file` ) is stored as an absolute one: later runs start in other directories. One with a `~` or a `$` at its start is stored as typed.
 
 ### `--debug` | False
 - Enable debug mode.
@@ -1446,6 +1447,7 @@ Upgrade if you fetch files with `-G` from hosts that you do not fully trust, or 
 - Changed: where scp stands in for rsync in a fetch, a link here that leads out of the destination makes way for the file or directory that comes in its place, as with rsync, and a warning names it. If you keep `./logs/app` on another disk by such a link, name the place itself as the destination, or fetch with `-W`. After a failed connection rsync runs once more in such a place, not scp.
 - Fixed: a file of this machine whose name holds a `:` in front of any `/` ( `-f 'db-12:30.sql'` ) is copied, and a fetch from an IPv6 host to `'#HOST#'` works. Up to 6.88 such a copy failed. Upgrade first if you give a password ( `-p` ) in copies of `*` from folders where others can write.
 - Fixed: a sync ( `-fs` ) goes to the directory of that very name on the host, with every blank, quote or other character that a shell reads in it. With an rsync before 3.2.4 here ( CentOS 7's ), up to 6.88 one with such a character went to another place. Upgrade first if you sync trees in which others can make directories.
+- Changed: `--store_config_file` stores a relative path of `-k`, `-hf`, `-efs` and `--host_file` as an absolute one. A config that an older mssh stored may hold relative ones, which each run reads in the directory where it starts: look at `DEFAULT_HOST_FILE`, `DEFAULT_ENV_FILES`, `DEFAULT_IDENTITY_FILE`, `DEFAULT_SSH_KEY_SEARCH_PATH` and `DEFAULT_HISTORY_FILE` in it. If you mean a file of each directory, write the relative path into the config yourself: it stays.
 - Changed: `--store_config_file DIR` writes `DIR/multiSSH3.config.json`. Up to 6.88 the directory was moved to `DIR.bak`, and a file put in its place. A device or a pipe is written to, and stays what it is. If root ever gave `/dev/null` there, or ran `--add_control_master_config` with a `~/.ssh/config` linked to it, look at it: the line of `ls -l /dev/null` starts with a `c`.
 
 ## Upgrading to 6.88 from 6.87

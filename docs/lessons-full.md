@@ -566,3 +566,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: "the config that is there" was tested by "something is there". A folder is where the operator wants the file, and a device is not theirs to replace.
 - Original design was wrong because: the safe way to write a file (a new one, renamed over the old) was taken for every path, and is right for files alone.
 - Lesson: before replacing what lies at a path, ask what it is, not whether it is there. For what is no file, do what the word means in every other program (`cp` into a directory, `>` to a device); a refusal is for what has no meaning.
+
+## 2026-12-25 multiSSH3: --store_config_file keeps the file a path names, not its spelling
+- Changed: a relative path of `-k`, `-hf`, `-efs` and `--host_file` is stored as an absolute one. One with a `~` or `$` at its start is stored as typed, and a relative one that a config file holds already stays.
+- Why we had to change: the config is read by runs that start in other directories, where the same text is another file, or none.
+- Original design was wrong because: the options were copied into the config as text. The history had met the same thing, and writes `--config_file` and `--host_file` with their absolute paths.
+- Lesson: text that is kept for later loses what it was read with (the directory, the environment, the time): turn it into what it meant when it is stored. What a person wrote into the store themselves they may mean as written.

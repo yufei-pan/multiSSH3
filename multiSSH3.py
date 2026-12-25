@@ -8178,6 +8178,13 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		return allHosts
 
 #%% ------------ Default Config Functions ----------------
+def _path_to_store(path, configured=None):
+	'''
+	A path as a config keeps it: absolute, as a later run reads the config in another folder, where a relative one is another file. One that starts with ~
+	or $ stays (a config in /etc means each user's own), and so does the one that the config files hold already (configured), as somebody wrote it there.
+	'''
+	return path if not path or path == configured or path[0] in '~$' or os.path.isabs(path) else _absolute_path(path)
+
 def generate_default_config(args):
 	'''
 	Get the default config
@@ -8195,8 +8202,8 @@ def generate_default_config(args):
 		'DEFAULT_USERNAME': args.username,
 		# MSSH_PASSWORD stays in the environment it was set in
 		'DEFAULT_PASSWORD': DEFAULT_PASSWORD if os.environ.get('MSSH_PASSWORD') and args.password == os.environ.get('MSSH_PASSWORD') else args.password,
-		'DEFAULT_IDENTITY_FILE': args.identity_file if args.identity_file and not os.path.isdir(args.identity_file) else DEFAULT_IDENTITY_FILE,
-		'DEFAULT_SSH_KEY_SEARCH_PATH': args.identity_file if args.identity_file and os.path.isdir(args.identity_file) else DEFAULT_SSH_KEY_SEARCH_PATH,
+		'DEFAULT_IDENTITY_FILE': _path_to_store(args.identity_file, DEFAULT_IDENTITY_FILE) if args.identity_file and not os.path.isdir(args.identity_file) else DEFAULT_IDENTITY_FILE,
+		'DEFAULT_SSH_KEY_SEARCH_PATH': _path_to_store(args.identity_file, DEFAULT_SSH_KEY_SEARCH_PATH) if args.identity_file and os.path.isdir(args.identity_file) else DEFAULT_SSH_KEY_SEARCH_PATH,
 		'DEFAULT_USE_KEY': args.use_key,
 		'DEFAULT_EXTRA_ARGS': args.extraargs,
 		'DEFAULT_ONE_ON_ONE': args.oneonone,
@@ -8227,16 +8234,16 @@ def generate_default_config(args):
 		'DEFAULT_NO_OUTPUT': args.no_output,
 		'DEFAULT_RETURN_ZERO': args.return_zero,
 		'DEFAULT_NO_ENV': args.no_env,
-		'DEFAULT_ENV_FILES': DEFAULT_ENV_FILES + args.env_files,
+		'DEFAULT_ENV_FILES': DEFAULT_ENV_FILES + [_path_to_store(path) for path in args.env_files],
 		'DEFAULT_NO_HISTORY': args.no_history,
-		'DEFAULT_HISTORY_FILE': args.history_file,
+		'DEFAULT_HISTORY_FILE': _path_to_store(args.history_file, DEFAULT_HISTORY_FILE),
 		'DEFAULT_MAX_CONNECTIONS': args.max_connections if args.max_connections != 4 * _cpu_count() else None,
 		'DEFAULT_JSON_MODE': args.json,
 		'DEFAULT_PRINT_SUCCESS_HOSTS': args.success_hosts,
 		'DEFAULT_GREPPABLE_MODE': args.greppable,
 		'DEFAULT_SKIP_UNREACHABLE': args.skip_unreachable,
 		'DEFAULT_SKIP_HOSTS': args.skip_hosts,
-		'DEFAULT_HOST_FILE': args.host_file,
+		'DEFAULT_HOST_FILE': _path_to_store(args.host_file, DEFAULT_HOST_FILE),
 		'DEFAULT_ENCODING': args.encoding,
 		'DEFAULT_DIFF_DISPLAY_THRESHOLD': args.diff_display_threshold,
 		'FORCE_TRUECOLOR': args.force_truecolor,

@@ -735,3 +735,29 @@ def test_a_backup_is_closed_on_the_open_file(monkeypatch, tmp_path):
 	monkeypatch.setattr(multiSSH3.os, "chmod", lambda *args, **kwargs: pytest.fail("a mode set by name"))
 
 	assert _store_with_backup(monkeypatch, config) == (0o600, 0o600)
+
+
+def test_paths_are_stored_as_the_files_they_name_now(monkeypatch, tmp_path):
+	# (a later run reads the config in another folder)
+	(tmp_path / "here" / "keys").mkdir(parents=True)
+	(tmp_path / "here" / "real").symlink_to("keys")
+	for name in ("hosts", "a.env", "id", "keys/id"):
+		(tmp_path / "here" / name).write_text("")
+	monkeypatch.chdir(str(tmp_path / "here"))
+	names = ("DEFAULT_HOST_FILE", "DEFAULT_HISTORY_FILE", "DEFAULT_IDENTITY_FILE", "DEFAULT_SSH_KEY_SEARCH_PATH")
+
+	def stored(*args):
+		config = multiSSH3.generate_default_config(multiSSH3.process_args(list(args) + ["127.0.0.1", "true"]))
+		return [config[name] for name in names] + [config["DEFAULT_ENV_FILES"][len(multiSSH3.DEFAULT_ENV_FILES):]]
+
+	here = str(tmp_path / "here")
+	assert stored("--host_file", "hosts", "-hf", "../log", "-k", "id", "-efs", "a.env", "-efs", "real/../b.env") == [
+		here + "/hosts", str(tmp_path) + "/log", here + "/id", multiSSH3.DEFAULT_SSH_KEY_SEARCH_PATH, [here + "/a.env", here + "/b.env"]]
+	assert stored("-k", "keys")[2:4] == [multiSSH3.DEFAULT_IDENTITY_FILE, here + "/keys"]
+	# what each user's own home or environment decides, and what is absolute, as written
+	assert stored("--host_file", "/etc/hosts", "-hf", "~/log", "-k", "~/id", "-efs", "$DIR/a.env") == [
+		"/etc/hosts", "~/log", "~/id", multiSSH3.DEFAULT_SSH_KEY_SEARCH_PATH, ["$DIR/a.env"]]
+	# a relative path that a config file holds was written there by hand: it stays
+	monkeypatch.setattr(multiSSH3, "DEFAULT_HOST_FILE", "hosts")
+	monkeypatch.setattr(multiSSH3, "DEFAULT_HISTORY_FILE", "log")
+	assert stored()[:2] == ["hosts", "log"]
