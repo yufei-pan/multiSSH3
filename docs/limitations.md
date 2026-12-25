@@ -1463,16 +1463,6 @@ each entry).
 - Revisit when: ble.sh gains a way to insert a quoted brace.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
 
-### readline and ble.sh: no names inside a directory whose name holds a quote or a backslash
-- Kind: known limitation
-- What the operator sees: in bash, under readline and ble.sh, nothing is offered inside a local directory whose name holds
-  `"`, `'` or `\` (`mssh h cat zzq<TAB>` gives `zzq\\\"x/`, and the next TAB nothing).
-- Why: bash dequotes the word for compgen, and readline's file name completion (ble.sh's too) dequotes its directory
-  part once more before reading it: a `"` or `'` there opens a quote and a `\` goes, so another directory is read. Names
-  inside it would need the glue to list the directory itself.
-- Revisit when: an operator has such directories and misses their names.
-- Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
-
 ### ble.sh: an expansion partway through a quoted command's word gets no file names
 - Kind: known limitation
 - What the operator sees: with ble.sh, in a quoted command, a word with a `$` expansion partway through its last part

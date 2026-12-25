@@ -1,0 +1,120 @@
+'''
+mssh's completion reads names and runs none of them (since 6.89): neither the name of a file or directory nor a word typed for the remote host runs
+anything on this machine, in bash, ble.sh and zsh. With it, what the glue hands on: the line typed is no program's argument in fish, and a line of
+several lines comes back from Ctrl-R whole. In real shells, in a folder of the test's own, where a command that did run leaves the file "ran".
+'''
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import pytest
+
+import mssh_complete as mc
+import multiSSH3
+from complete_shell_harness import ENGINE, bash_session, fish_session, require_shell, zsh_session
+from test_complete_keys import home, printed, read_until_shown  # noqa: F401 (home: a fixture)
+from test_complete_shells import fish_offers, glue_file, review_line, setup  # noqa: F401 (setup: a fixture)
+
+SPEC = mc.spec_from_parser(multiSSH3.get_parser())
+RUN = 'touch${IFS}ran'
+# completions that treat their word as others in the field do: zzeval evaluates the command's words, zznaive hands its word to compgen as it is
+BASH_COMPLETERS = '''_zzeval() { local zzout; zzout=$(eval "echo ${COMP_WORDS[*]:1}" 2>/dev/null); COMPREPLY=($(compgen -W "alpha beta" -- "$2")); }
+complete -o default -F _zzeval zzeval
+_zznaive() { local IFS=$'\\n'; COMPREPLY=($(compgen -f -- "$2")); }
+complete -o filenames -F _zznaive zznaive
+mssh() { :; }'''
+ZSH_COMPLETERS = '''_zzeval() { local zzout; zzout=$(eval "echo ${words[2,-1]}" 2>/dev/null); compadd alpha beta }
+compdef _zzeval zzeval
+mssh() { :; }'''
+
+
+def tab(tmp_path, shell, typed, files=(), steps=(), **given):
+	'''The line after TAB on typed (and after the keys of steps), and whether a command ran here meanwhile.'''
+	line, _ = review_line(tmp_path, shell, typed, files=files, steps=steps, read_remote=False, pre=ZSH_COMPLETERS if shell == 'zsh' else BASH_COMPLETERS, **given)
+	return line, (tmp_path / 'work' / 'ran').exists()
+
+
+@pytest.mark.parametrize('typed, name', [
+	('mssh h cat zz', 'zz"${x-$(RUN)}'), ('mssh h cat zz', 'zz\\a${x-$(RUN)}'), ('mssh h cat zz', 'zz"${x-`RUN`}'), ('mssh h cat zz', 'zz"$((a[$(RUN)]))'),
+	('mssh h cat "zz', 'zz"${x-$(RUN)}'), ('mssh h cat "zz', 'zz\\${x-$(RUN)}'), ('mssh h cat "zz', 'zz"${x-`RUN`}'), ('mssh h cat "zz', 'zz"${x-<(RUN)}'),
+	('mssh h ./zz', 'zz"${x-$(RUN)}'), ('mssh h ./zz', 'zz:${x-$(RUN)}'), ('mssh h ./zz', 'zz=${x-$(RUN)}'),
+	('mssh h zznaive zz', 'zz"${x-$(RUN)}'), ('mssh h zznaive "zz', 'zz"${x-$(RUN)}'), ('mssh h zznaive "zz', 'zz\\${x-$(RUN)}'),
+	# (mssh's own file, behind a variable: bash 4.2)
+	('mssh -f $PWD/zz', 'zz"${x-$(RUN)}'), ('mssh -f $PWD/zz', 'zz\\a${x-$(RUN)}'), ('mssh h cat $PWD/zz', 'zz${x-$(RUN)}'),
+	# (names that hold a command and no more, which bash took as names before)
+	('mssh -f zz', 'zz$(RUN)'), ('mssh -f "zz', 'zz`RUN`'), ('mssh h cat zz', 'zz:${x-$(RUN)}'),
+])
+@pytest.mark.parametrize('bash_completion', [False, True], ids=['', 'bash-completion'])
+def test_bash_a_directory_s_name_is_a_name(tmp_path, typed, name, bash_completion):
+	# (the directory by the first TAB, what is in it by the second)
+	line, ran = tab(tmp_path, 'bash', typed, files=[name.replace('RUN', RUN) + '/inside'], steps=['\t'], bash_completion=bash_completion)
+	assert ('/inside' in line, ran) == (True, False), line
+
+
+@pytest.mark.parametrize('typed, name', [('mssh h cat zz', 'zz:${x-$(RUN)}'), ('mssh h cat zz', 'zz=${x-$(RUN)}'), ('mssh h cat zz', 'zz"${x-$(RUN)}'), ("mssh h cat 'zz", "zz'${x-$(RUN)}")])
+def test_bash_an_empty_directory_s_name_is_a_name(tmp_path, typed, name):
+	line, ran = tab(tmp_path, 'bash', typed, dirs=[name.replace('RUN', RUN)], steps=['\t', '\t'])
+	assert (line.endswith('/'), ran) == (True, False), line
+
+
+@pytest.mark.parametrize('typed, expected', [('bin/to', 'bin/tool '), ('./bin/to', './bin/tool '), ('$PWD/bin/to', '$PWD/bin/tool '), ('~/zzb/to', '~/zzb/'), ('"bin/to', '"bin/tool" ')])
+def test_bash_a_first_word_with_a_path_gets_the_programs_and_directories_there(tmp_path, typed, expected):
+	# (tool.txt is none; a directory in the home folder goes on)
+	line, _ = tab(tmp_path, 'bash', 'mssh h ' + typed, files=['bin/tool.txt', 'zzfile'], executables=['bin/tool'], home_dirs=['zzb/todir'])
+	assert line == 'mssh h ' + (expected + 'todir/' if typed.startswith('~') else expected)
+
+
+@pytest.mark.parametrize('typed, end', [('mssh h cat zz', '/inside '), ('mssh h cat "zz', '/inside" '), ('mssh h zzunknown zz', '/inside '), ('mssh h "cat zz', '/inside" ')])
+@pytest.mark.parametrize('name', ['zz"b', "zz'b", 'zz\\b', 'zz\\x2db', 'zz"b"'])
+def test_bash_offers_the_names_inside_a_directory_whose_name_holds_a_quote_or_a_backslash(tmp_path, name, typed, end):
+	line, _ = tab(tmp_path, 'bash', typed, files=[name + '/inside'], steps=['\t'])
+	assert line.endswith(end), line
+
+
+@pytest.mark.parametrize('name', ['zz"${x-$(RUN)}', 'zz\\${x-$(RUN)}'], ids=['quote', 'backslash'])
+def test_blesh_a_directory_s_name_is_a_name(tmp_path, name):
+	line, ran = tab(tmp_path, 'ble', 'mssh h cat "zz', files=[name.replace('RUN', RUN) + '/inside'], steps=['\t', '\t'], bash_completion=True)
+	assert not ran, line
+
+
+@pytest.mark.parametrize('shell', ['bash', 'ble'])
+@pytest.mark.parametrize('typed', ["mssh h cat '${x-$(" + RUN + ")}/a", "mssh h cat '${x-`" + RUN + "`}/a", 'mssh h cat \\$\\{x-\\$\\(touch\\${IFS}ran\\)\\}/a',
+	"mssh h zznaive '${x-$(" + RUN + ")}/a", "mssh h '${x-$(" + RUN + ")}/a", "mssh -f '${x-$(" + RUN + ")}/a", 'mssh h zzeval "\\$(touch\\${IFS}ran)/a',
+	'mssh h zzeval \\$\\(touch\\${IFS}ran\\) al', "mssh h zzeval '`" + RUN + "`' al", "mssh h zzeval '<(" + RUN + ")' al"])
+def test_bash_a_command_typed_for_the_remote_shell_is_not_run_here(tmp_path, shell, typed):
+	line, ran = tab(tmp_path, shell, typed, files=['alone'])
+	assert not ran, line
+	if typed.endswith(' al') and (shell == 'ble' or '<(' in typed):
+		# (the command's own completion is asked all the same. bash itself asks nobody behind a pair of backticks, quoted ones too, and bash 4.2
+		# behind an escaped parenthesis: it takes its own file names)
+		assert line == typed + 'pha '
+
+
+@pytest.mark.parametrize('shell', ['bash', 'ble'])
+@pytest.mark.parametrize('typed', ['mssh h "zzeval zz', "mssh h 'zzeval zz", 'mssh h zzeval "zz'])
+def test_bash_a_completion_in_a_quote_gets_a_name_with_its_backslashes(tmp_path, shell, typed):
+	line, ran = tab(tmp_path, shell, typed, files=['zz&' + RUN + '&/inside'], steps=['\t', '\t'])
+	assert not ran, line
+
+
+@pytest.mark.parametrize('typed', ["mssh h 'cat $(touch ran)/a", "mssh h 'cat ${x-$(touch ran)}/a", 'mssh h "cat $HOME \\$(touch ran)/a', "mssh h 'zzeval $(touch ran) al"])
+def test_zsh_a_command_typed_for_the_remote_shell_is_not_run_here(tmp_path, typed):
+	line, ran = tab(tmp_path, 'zsh', typed, files=['alone'])
+	assert not ran, line
+	if typed.endswith(' al'):
+		assert line.startswith(typed + 'pha')
+
+
+@pytest.mark.parametrize('typed', ["mssh h 'cat $(true) sub/zzl", "mssh h 'cat `true` sub/zzl", "mssh h cat '$(true)' sub/zzl", 'mssh h "cat $HOME \\$(true) sub/zzl', 'mssh h "cat $(pwd)/sub/zzl'])
+def test_zsh_the_names_behind_a_command_for_the_remote_shell_stay(tmp_path, typed):
+	# (and behind one for this shell)
+	line, _ = tab(tmp_path, 'zsh', typed, files=['sub/zzlocal'])
+	assert line.startswith(typed + 'ocal'), line
+
+
+def test_zsh_offers_the_names_inside_a_directory_whose_name_holds_a_command(tmp_path):
+	# (double-quoted, with an expansion for this shell)
+	line, ran = tab(tmp_path, 'zsh', 'mssh h "cat $HOME zz', files=['zz$(' + RUN + ')/inside'], steps=['\t'])
+	assert ('/inside' in line, ran) == (True, False), line

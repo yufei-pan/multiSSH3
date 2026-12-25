@@ -1428,6 +1428,13 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.89 from 6.88
+
+Upgrade if you press TAB on mssh lines on a machine where others have accounts, or in directories that somebody else filled ( a shared scratch, an unpacked archive ): mssh's completion takes every name it finds, and every word typed for the hosts, as text now, and runs none of them.
+
+- To run on each machine: `mssh --completion install` once more, in each shell you use it in, and then open a new shell. The completion is in the script that this writes, and a shell that is open keeps the old one.
+- Fixed: in bash, with ble.sh and in zsh, mssh's completion runs nothing on this machine that the name of a file or directory holds, or a word typed for the hosts, and hands both to a command's own completion as text. In bash it also offers the names inside a directory whose own name holds a `"`, a `'` or a `\`.
+
 ## Upgrading to 6.88 from 6.87
 
 Every line of your env files is read as in 6.87: the command, and the password of `-p`, go to the same hosts.
@@ -1985,7 +1992,7 @@ Run `mssh --completion install` again (bash, ble.sh, zsh and fish) to get the ne
 - Fix (ble.sh with bash-completion 2.12 or later): the names for the command after `sudo`, `nohup` or `time` complete as for the command itself (`mssh h sudo cat zza<TAB>` gave `zzamp\`, and `mssh h "sudo cat zza<TAB>` put `"zzamp&b"` in place of the whole command): ble.sh's bash-completion integration took them for its own word.
 - Known limits of the names offered ([limitations](docs/limitations.md#found-in-641s-review)):
   - ble.sh: a name holding a brace (`a{b,c}`) is not offered for a remote command typed as words; type the command in quotes ([limitations](docs/limitations.md#blesh-a-name-holding-a-brace-is-not-offered-for-a-remote-command-typed-as-words)).
-  - readline and ble.sh: inside a directory whose name holds a `"`, `'` or `\`, nothing is offered ([limitations](docs/limitations.md#readline-and-blesh-no-names-inside-a-directory-whose-name-holds-a-quote-or-a-backslash)).
+  - readline and ble.sh: inside a directory whose name holds a `"`, `'` or `\`, nothing is offered (offered since 6.89).
   - ble.sh: in a quoted command, a word with a `$` expansion partway through (`mssh h "cat Outer$Inn<TAB>`) gets no file names ([limitations](docs/limitations.md#blesh-an-expansion-partway-through-a-quoted-commands-word-gets-no-file-names)).
   - readline: a word holding a glob (`zz*b<TAB>`) gets nothing ([limitations](docs/limitations.md#readline-tab-on-a-glob-offers-nothing)).
   - readline: in a double-quoted command or argument a name holding `!` is not offered; use single quotes, or `set +H` and type it ([limitations](docs/limitations.md#readline-names-holding-an-exclamation-mark-are-not-offered-in-a-double-quoted-command)).
