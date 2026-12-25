@@ -1463,6 +1463,31 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr.
 
+## Upgrading to 6.89 from 6.88
+
+Upgrade if you give mssh a password, take hosts from a file or a list that somebody else writes, or run mssh on a machine where others have accounts: a password goes only to the host and the program it is meant for now, and a list of hosts chooses hosts and nothing else.
+
+- New: mssh keeps the hosts' keys in a file of its own, `~/.ssh/mssh_known_hosts` ( [Host Key Checking](#host-key-checking) ). New hosts are taken as before. A host that was reinstalled since mssh last connected to it still runs with an ssh key, but gets no password ( `-p`, `--copy_id -p`, one you type ), no ssh-agent and no X11 display until its old key is taken out. ssh's warning stands on its stderr at each run, and mssh adds the command: `ssh-keygen -f ~/.ssh/mssh_known_hosts -R node1`. If you reinstall nodes and then log in to them with a password, run that first, or remove the file. With `ExitOnForwardFailure yes` in your ssh config, ssh gives up on such a host.
+- Changed: `-o StrictHostKeyChecking=yes` or `UserKnownHostsFile=FILE` in `-ea` or `DEFAULT_EXTRA_ARGS` counts. Up to 6.88 it had no effect: a line that has it checks host keys from now on, and stops at a host whose key is not known. In a config file, `SSH_STRICT_HOST_KEY_CHECKING` takes `"ask"` and `"accept-new"` as true; 6.32 to 6.88 ignored them with a warning.
+- Changed: a name with a blank, a quote or a character that a shell acts on, or with a `-` in front, is no valid host, whoever knows it, and neither is a host word whose user holds a backtick, one of `;&<>|()` or a `-` in front. OpenSSH 9.6 and later refuse them too. `[fd00::1]:22` is no valid host ( up to 6.88 it was the address `fd00::1:22` ): give the port with `-ea '-p 22'`.
+- Changed: zeros in front of an IPv4 address's numbers do not count: `10.0.0.[001-012]` is .1 to .12. Up to 6.88 `10.0.0.010` was 10.0.0.8, as the system reads it: if a list of yours has such addresses, your last runs went to other hosts than it says.
+- Changed: a hex range keeps the zeros in front, as a decimal one does: `node[08-0b]` is node08 to node0b, also behind `-X`. Up to 6.88 it was node8, node9, nodea and nodeb.
+- Changed: `-11` pairs the addresses of an IPv6 network with the commands in the order of their numbers: `fd00::2` comes second. Up to 6.88 `fd00::1a` did.
+- Changed: `--copy_id` puts the key into the account of `-ea '-l USER'`, where the commands log in. Up to 6.88 it, and with `-p` the password, went to the account that ssh takes without that option.
+- Changed: a line that you typed or pasted before mssh asks something ( whether several words are one command, what to do with a config file that is there ) is no answer to it. Only `m` or `multiple` makes several commands, not any line that starts with an `m`.
+- Changed: `-X` leaves out a host by the address that `-pre` or, with `--ipmi`, `-mpre` gives it as well, and `--copy_id` puts the key on the machine at `-pre`'s address. A script ( `--script` ) is told on stderr where a prefix cannot apply, and so is a run with `-mpre`.
+- Changed: what you type into the display goes to the command that runs, not to the next one on the line, nor to the next repeat of `-r`. A program that asks in each of them is answered in each.
+- Changed: an empty word is one of the command's words. `mssh web1 systemctl restart "$SVC"` with `$SVC` empty is one command; up to 6.88 each word ran by itself.
+- Changed: `-im redfish` gives redfishtool its login on its standard input, where `ps` does not show it. It needs redfishtool 1.0.9 ( 2019 ) or later.
+- Changed: `--ipmi`: after a definition of the method `ssh_ipmitool`, the ssh login with your own user gets the password of `-p`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD`, or none, not the definition's.
+- Changed: with no terminal to ask on ( cron ), one host's ssh is given no empty password, as several hosts' were not before, nor is the ssh that `--ipmi` falls back to. A user whom the host turns away after login ( PAM ) is tried once a command, not four times.
+- Changed: at a terminal, a control character in a host's output shows as text ( `^[` ); colors and tabs stay. A file, a pipe and `-j` get the same bytes as before.
+- New: `-ip -` asks for the IPMI password on the terminal, as `-p -` does. Up to 6.88 the `-` was sent as the password.
+- New: `--store_config_file` warns where the file it has written holds a password and other users can read it, as in `/etc`. The file is written as before.
+- New: the history and the `>` line name the files of `-ef` and `-efs` by their full path.
+- In a program: `password=` and `username=` of `run_command_on_hosts(..., ipmi=True)` are the ssh login of the hosts, and have been since 6.20. This README's example gave the BMC's password there: if yours does, set `multiSSH3.DEFAULT_IPMI_USERNAME` and `DEFAULT_IPMI_PASSWORD` in its place, and change that password, as the hosts' ssh servers may have got it.
+- On files that are there already: if you added the `ControlPath /tmp/...` line of the README of 5.25 to 5.59 to `~/.ssh/config`, take it out. `mssh --add_control_master_config` names it, and `Host *` with `StrictHostKeyChecking no` too.
+
 ## Upgrading to 6.88 from 6.87
 
 Every line of your env files is read as in 6.87: the command, and the password of `-p`, go to the same hosts.
