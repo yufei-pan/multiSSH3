@@ -2127,3 +2127,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: these versions take the key only after a completion function has ended.
 - Revisit when: bash before 5.3 is no longer supported, or an operator minds it.
 - Approved: chief's decision C1396, 2026-12-25 (not the user's words; to undo: "TAB waits less than a second for the host").
+
+### A host that is late at the first two TABs over a connection is not asked for file names again over it
+- Kind: known limitation
+- What the operator sees: where the listing has not started within the wait (a second) at the first two TABs over a connection, TAB gives this machine's
+  names from then on, until that connection has ended. A host that has given its names once over the connection is not concerned.
+- The way out: more seconds, `MSSH_COMPLETE_REMOTE_TIMEOUT=3`, which count at once; or a new connection (`ssh -O exit web1` ends this one).
+- Why: a server that waits for a second factor looks the same from here, and each TAB would ask for it anew.
+- Revisit when: hosts that are slow at the first use and quick later are common somewhere.
+- Approved: chief's decision C1406, 2026-12-25 (not the user's words; to undo: "ask a slow host once a minute for as long as the connection lasts").
