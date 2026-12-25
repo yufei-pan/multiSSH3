@@ -348,3 +348,24 @@ def test_no_try_finds_the_link_that_the_one_before_it_left_as_the_destination(fa
 	# (after two runs of rsync that ended with 0 the link is one to a directory on the host, and is said)
 	assert [line for line in _warnings(host) if "not kept in the place of" in line] == ([] if returncode else [
 		"Warning: /var/log/app: a symbolic link on the host (-> '/etc'), not kept in the place of {}. To fetch a directory that it points to, end its path with a /.".format(place)])
+
+
+@pytest.mark.parametrize("gather", [False, True], ids=["push", "fetch"])
+def test_a_stopped_copy_goes_on_from_the_folder_that_extraargs_names(real_host, tmp_path, gather):
+	source, destination = (real_host.srv, real_host.here) if gather else (real_host.here, real_host.srv)
+	data = os.urandom(1 << 20)
+	(source / "big").write_bytes(data)
+	private, beside = tmp_path / "private", destination / ".rsync-partial"
+	for folder in (private, beside):
+		folder.mkdir()
+		(folder / "big").write_bytes(data[:1 << 19])
+
+	copy = real_host.fetch if gather else real_host.copy
+	host = copy([source / "big"], str(destination) + "/", extraargs="--partial-dir=" + str(private))
+
+	# rsync removes the part that it went on from: the one in the folder of -ea, whose word comes after mssh's own
+	assert host.returncode == 0 and (destination / "big").read_bytes() == data
+	assert not (private / "big").exists() and (beside / "big").exists()
+	(destination / "big").unlink()
+	assert copy([source / "big"], str(destination) + "/").returncode == 0
+	assert (destination / "big").read_bytes() == data and not beside.exists()

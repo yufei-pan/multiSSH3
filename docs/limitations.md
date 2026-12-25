@@ -50,6 +50,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: 2026-10-24, the user chose "Keep it, record the gap" (the scp retry keeps copying a `dir/` as
   rsync would); on what it trusts the host with, the user, 2026-12-25: "As now".
 
+### A stopped copy keeps its part beside the file, where others may write too
+- Kind: known limitation
+- What the operator sees: a copy by rsync that is stopped keeps what arrived in `.rsync-partial` beside the file, on the host or,
+  in a gather, here, and the next copy of that file goes on from what lies there. rsync's manual asks for a folder that nobody
+  else can write in; the folder of a destination such as `/tmp` is open to other users, and what lies in one gathered into comes
+  from the hosts. `-ea='--partial-dir=/root/.rsync-partial'` names a private folder on the receiving side.
+- Why: a large copy that goes on where it stopped is worth it, in `/tmp` and in a gather too.
+- Revisit when: someone hits it.
+- Approved: the user, 2026-12-25: "As now".
+
 ### An interrupted `--copy_id -p` can leave an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX`
 - Kind: known limitation
 - What the operator sees: Ctrl-C, or a `-t` shorter than ssh's 30 s connect timeout, during `--copy_id -p`
