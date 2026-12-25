@@ -147,7 +147,7 @@ CUT = [
 # and where readline ignores the case (of two spellings neither of which is the one typed, the locale's order picks)
 ICASE = [
 	(['Job x', 'job y'], 'j'), (['Job x', 'job y'], 'Jo'), (['job x', 'job-new'], 'JO'), (['Job x', 'job-new'], 'jo'), (['Job x', 'job'], 'j'), (['My Data'], 'my'),
-	(['Data', 'data', 'data x'], 'd'), (['Data', 'data'], 'da'), (['Data/', 'other'], 'da'), (['Data/', 'data/'], 'DA'),
+	(['Data', 'data', 'data x'], 'd'), (['Data', 'data'], 'da'), (['Data/', 'other'], 'da'), (['Data/', 'data/'], 'Da'),
 ]
 
 
