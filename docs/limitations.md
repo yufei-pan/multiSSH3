@@ -37,8 +37,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-10-24, the user chose "Keep it, record the gap" (the scp retry keeps copying a `dir/` as
   rsync would); on what it trusts the host with, the user, 2026-12-25: "As now".
-- Narrowed: 6.90: up to 6.89 a destination that ends with a `/` got the directory's files at the first run too. There a lone file stays in the
-  directory made first, so nothing has to be turned back.
+- Narrowed: 6.90, chief's decision C1464, 2026-12-25, not the user's words: a destination that ends with a `/` is made first, and the directory lies
+  inside it at the first run too, as with rsync; up to 6.89 that run put its files one level up. There a lone file stays in the directory made
+  first, so nothing has to be turned back. To undo, the user says: "take it out: 6.89's places stay". For a destination without the `/` all
+  stays as the user settled it.
 
 ### A stopped copy keeps its part beside the file, where others may write too
 - Kind: known limitation
@@ -394,6 +396,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     [its entry](#some-typed-lines-get-no-host-check-and-a-few-have-a-wrong-word-checked).
   - Typed as a host in a list beside a good one, and offered for an hour in the Ctrl-R menu's row of the hosts that failed:
     [its entry](#ctrl-rs-row-of-failed-hosts-can-show-a-password-typed-in-a-list-beside-a-good-host).
+  - Sent to the host by TAB, as the start of a file name, where it starts with a `/` and stands behind an option without `pass` in its name:
+    [its entry](#a-password-that-starts-with-a--goes-to-the-host-at-tab).
   - Kept in files in ble.sh's run folder by a glue file from before 6.78, which writes the line as typed and up to 1,000 lines of the
     shell's history there (README, [Upgrading to 6.78](../README.md#upgrading-to-678-from-677)).
 
@@ -1918,3 +1922,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: a server that waits for a second factor looks the same from here, and each TAB would ask for it anew.
 - Revisit when: hosts that are slow at the first use and quick later are common somewhere.
 - Approved: chief's decision C1406, 2026-12-25 (not the user's words; to undo: "ask a slow host once a minute for as long as the connection lasts").
+
+### A password that starts with a `/` goes to the host at TAB
+- Kind: known limitation
+- What the operator sees: in bash, with a connection to web1 open, TAB in such a word (`mssh web1 redis-cli -a /SECRET<TAB>`) sends it to web1
+  before Enter, as the start of a file name to look for: for a moment it stands in `ps` on both machines, and in web1's log where that logs
+  commands. It takes a password that starts with a `/`, holds only letters, digits and `._-+,@%=:/`, and stands behind no option with `pass`
+  in its name (`redis-cli -a`, `ldapsearch -w`, `--token`). Behind `--password`, `sshpass -p` and mssh's own options nothing is sent.
+- The way out: no TAB in such a word, or `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc`.
+- Why: nothing tells it from a path, and at Enter the same host gets it in the same place.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1465, 2026-12-25 (not the user's words; to undo: "ask the host only behind commands known to take paths").
