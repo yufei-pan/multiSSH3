@@ -9562,6 +9562,8 @@ _mssh_complete_put_in() {
 	# match all the same, as with none zsh goes on to the matchers and completers behind, which put a name of this machine's in
 	# (no_equals: a = that stands behind the cursor is a letter in the pattern of its end below, not a command's path)
 	emulate -L zsh; setopt extended_glob no_equals
+	# (with blanks behind the cursor in an open quote, several matches can take the quote off the line: _mssh_complete_keep_head)
+	typeset -g _mssh_complete_kept_head= _mssh_complete_kept_line=$CURSOR:$BUFFER; comppostfuncs+=(_mssh_complete_keep_head)
 	local _mssh_complete_typed=${PREFIX##*/} _mssh_complete_close=
 	local -a _mssh_complete_names _mssh_complete_dirs _mssh_complete_suffix
 	_mssh_complete_fields=("${(@f)_mssh_complete_resp}")
@@ -10761,6 +10763,10 @@ _mssh_complete_keep_head() {
 	# one started nothing, for good); never for a pattern glob_complete replaces (compstate[pattern_match]). Only for its own line: a
 	# Ctrl-C can leave it registered (zsh 5.5.1 to 5.9)
 	emulate -L zsh
+	# (in a quote left open, with blanks alone behind the cursor, zsh drops the opening quote as it puts in the start that several matches
+	# share, after compset -q and without mssh too: nothing goes in)
+	[[ $compstate[insert] == *unambiguous* && -z $QISUFFIX && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} &&
+		$BUFFER[CURSOR+1,-1] == [[:blank:]]* && $BUFFER[CURSOR+1,-1] != *[^[:blank:]]* ]] && (( compstate[nmatches] > 1 )) && compstate[insert]=
 	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
 		[[ $compstate[insert] != automenu* || $compstate[list] == (list|autolist|ambiguous)* ]] &&
 		[[ -z $compstate[pattern_match] && $ZSH_VERSION != (4.*|5.[0-2](|.*)) ]] &&

@@ -261,6 +261,29 @@ def test_blanks_alone_behind_the_cursor(remote, line, blanks, expected):   # noq
 	assert typed(host_with(remote, ONE), line + blanks, LEFT * len(blanks) + '\t', extra='setopt complete_in_word') == expected
 
 
+# zsh takes the opening quote off the line as it puts in what several names share with blanks behind the cursor in a quote left open: without
+# the quote this machine runs what stands behind a ; or && in it
+@pytest.mark.parametrize('line, rest, names, expected', [
+	# the command's own completion, after compset -q (this machine's names); and the host's names, which the glue puts in itself
+	("mssh web1 'cat /srv/two/ ", '  ', 'alpha beta', None), ('mssh web1 "cat /srv/two/ ', '  ', 'alpha beta', None),
+	("mssh web1 'cat /srv/two/", '   ', 'a.log b.log', None), ('mssh web1 "cd x && rm /srv/two/', '   ', 'a.log b.log', None),
+	# (a closed quote stays, and the start the names share goes in)
+	("mssh web1 'cat sec", "  '", 'secure.1 secure.2', "mssh web1 'cat secure.  '"),
+])
+def test_the_opening_quote_stays_where_blanks_stand_behind_the_cursor(remote, line, rest, names, expected):   # noqa: F811
+	host = host_with(remote, ['srv/two/a.log', 'srv/two/b.log'])
+	(host.home / 'cwd').mkdir()
+	for name in names.split():
+		(host.home / 'cwd' / name).write_text('')
+	session = zsh_of(host, extra='setopt complete_in_word\ncd ~/cwd')
+	try:
+		rows = listed(session, line + rest + LEFT * len(rest))
+		assert expected or ' '.join(rows).split() == names.split(), rows
+		assert session.line_after('', '') == (expected or line + rest)
+	finally:
+		session.close()
+
+
 # an open quote, and behind the cursor what this machine would run if the quote closed there
 @pytest.mark.parametrize('settings', ['', "zstyle ':completion:*' menu select", 'setopt menu_complete', "zstyle ':completion:*' menu yes select"],
 	ids=['auto_menu', 'menu-select', 'menu_complete', 'menu-yes-select'])
