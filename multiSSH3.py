@@ -4381,6 +4381,26 @@ def _extra_args_words(extraargs):
 		return [str(arg) for arg in extraargs]
 	return []
 
+# ssh's options that say how to get to a host, by their letter and, behind -o, by their name
+_ROUTE_LETTERS = {'p': 'port', 'J': 'proxyjump', 'F': 'config', 'b': 'bindaddress', 'B': 'bindinterface'}
+_ROUTE_RE = re.compile(r'\s*(Port|HostName|ProxyJump|ProxyCommand|BindAddress|BindInterface|AddressFamily)[\s=]+(.*)', re.IGNORECASE | re.DOTALL)
+
+def _ea_route(extraargs):
+	'''
+	The route that -ea names, {option: value} with the name that each has in ssh's config ('config' for the file of -F); empty where ssh goes to a host
+	as it does without -ea.
+	'''
+	route = {}
+	for _, flags, letter, value, _ in _ssh_options_read(_extra_args_words(extraargs)):
+		option = _ROUTE_RE.match(value) if letter == 'o' and value else None
+		name, value = (option.group(1).lower(), option.group(2)) if option else (_ROUTE_LETTERS.get(letter), value)
+		if name and value:
+			# (ssh takes the first)
+			route.setdefault(name, value.strip(' "'))
+		if '4' in flags or '6' in flags:
+			route.setdefault('addressfamily', flags)
+	return route
+
 # where ssh keeps the keys of the hosts that mssh connects to while host keys are not checked: it adds each new one, and gives a host that shows
 # another key than the one kept here no password, ssh-agent or X11 display. Not the user's own known_hosts, whose keys were looked at. ssh expands
 # the ~, makes the file, and goes on where it cannot write it; many ssh at once each append a line to it
@@ -7691,7 +7711,7 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 	of mssh's own ssh, scp or rsync that did not show it unreachable, without ssh's log too) comes off; a host no try told of
 	keeps its entry as it was, and so does each that another mssh put on the list, or took off, since this run read it: the file is
 	read again. unavailableHosts is the run's own: the shared list, or under -a a dict of what this run found, which an entry of an
-	earlier run left as it was does not join.
+	earlier run left as it was does not join. What was found over a route of -ea's (_ea_route) stays in the run's own.
 	'''
 	global __globalUnavailableHosts
 	availableHosts, found = set(), {}
@@ -7701,6 +7721,9 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 			found[name] = int(time.time() + unavailable_host_expiry)
 		elif host.unreachable is False:
 			availableHosts.add(name)
+	if any(_ea_route(host.extraargs) for host in hosts):
+		unavailableHosts.update(found)
+		return
 	path = _unavailable_hosts_file_path()
 	unavailable_to_persist = _read_unavailable_hosts_file(path) if path and os.path.exists(path) else dict(__globalUnavailableHosts)
 	unavailable_to_persist.update(found)
@@ -8451,12 +8474,13 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if loaded_unavailable and not __global_suppress_printout:
 			eprint("Read unavailable hosts from the file {}".format(read_from))
 	max_connections = _normalize_max_connections(max_connections)
-	this_run_only = False
+	# (a host that is down over a route of -ea's may answer over ssh's own, and the other way round)
+	this_run_only = bool(_ea_route(extraargs))
 	if called and skip_unreachable is None:
 		skip_unreachable = True
 	# the hosts found unreachable in recent runs, else none: a library call then skips none, the command
 	# line (-a) those that this run's earlier commands found
-	unavailableHosts = __globalUnavailableHosts if skip_unreachable else {}
+	unavailableHosts = __globalUnavailableHosts if skip_unreachable and not this_run_only else {}
 	if called:
 		__global_suppress_printout = True
 	elif not skip_unreachable:
@@ -8611,7 +8635,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					# ssh-copy-id asks for the password on the terminal, one host after the other. Every word of
 					# command is quoted
 					eprint(f"> {command}")
-					typed = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host], interface_ip_prefix=interface_ip_prefix)
+					typed = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host], extraargs=extraargs, interface_ip_prefix=interface_ip_prefix)
 					typed.returncode = _run_on_terminal(command)
 					if typed.returncode == 0:
 						# ssh-copy-id logged in: the host answered

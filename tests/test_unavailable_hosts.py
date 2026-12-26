@@ -1195,3 +1195,48 @@ def test_what_another_mssh_put_on_the_list_meanwhile_stays(monkeypatch, tmp_path
 	listed = multiSSH3._read_unavailable_hosts_file(str(path))
 	assert sorted(listed) == ["mock-a", "mock-c", "mock-d"] and listed["mock-c"] == expiry
 	assert sorted(multiSSH3.__globalUnavailableHosts) == ["mock-a", "mock-c", "mock-d"]
+
+
+@pytest.mark.parametrize("extraargs", ["-p 2222", "-vp2222", ["-J", "bastion"], "-F site.conf", "-b 10.9.0.1", "-B ib0", "-6", "-o Port=2222", "-oproxyjump=none",
+	"-o 'ProxyCommand ssh -W %h:%p bastion'", "-o HostName=%h.ib", "-o BindAddress=10.9.0.1", "-o BindInterface=ib0", "-o AddressFamily=inet6"])
+def test_a_host_down_over_a_route_of_ea_is_tried_over_every_other(monkeypatch, tmp_path, extraargs):
+	# up to 6.90 a host that did not answer on -ea's port was skipped on ssh's own too, with exit code 0, and the other way round
+	path = _cache_unreachable(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: "10.0.0.7")
+	down, ran = [extraargs], []
+
+	def answer(host, sem, timeout=60, passwds=None, **kwargs):
+		ran.append(host.command)
+		host.unreachable = host.extraargs in down
+		host.returncode = 255 if host.unreachable else 0
+
+	monkeypatch.setattr(multiSSH3, "run_command", answer)
+
+	def run(commands, extraargs=None):
+		del ran[:]
+		hosts = multiSSH3.run_command_on_hosts(hosts="mock-a", commands=commands, extraargs=extraargs, no_watch=True, no_output=True, no_history=True, called=True)
+		return list(ran), [host.skipped for host in hosts]
+
+	# (the commands behind the first in the same run go the same way: they do not wait for the host once more)
+	assert run(["one", "two"], extraargs) == (["one"], [False, True])
+	assert multiSSH3._read_unavailable_hosts_file(str(path)) == {}
+	assert run(["three"]) == (["three"], [False])
+	# a host that ssh's own way did not reach is tried over -ea's, and stays on the list though it answers there
+	down[:] = [None, "-C -o ConnectTimeout=5"]
+	assert run(["four"]) == (["four"], [False])
+	assert run(["five"], extraargs) == (["five"], [False])
+	assert run(["six"]) == ([], [True])
+	# an -ea that names no route leaves the list as it is
+	assert run(["seven"], "-C -o ConnectTimeout=5") == ([], [True])
+
+
+def test_a_key_copied_over_a_route_of_ea_leaves_the_list(monkeypatch, tmp_path):
+	path = _cache_unreachable(monkeypatch, tmp_path, "mock-a")
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: "10.0.0.7")
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(multiSSH3._binPaths, **{"ssh-copy-id": "/usr/bin/ssh-copy-id"}))
+	copied = []
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: copied.append(command) or 0)
+
+	multiSSH3.run_command_on_hosts(hosts="mock-a", copy_id=True, extraargs="-p 2222", no_watch=True, no_output=True, no_history=True, called=True)
+
+	assert len(copied) == 1 and "mock-a" in multiSSH3._read_unavailable_hosts_file(str(path))
