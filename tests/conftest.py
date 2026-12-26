@@ -236,6 +236,7 @@ def _clear_expand_caches():
 	multiSSH3.__expansion_env_state = None
 	getattr(multiSSH3, "_consulted_env", {}).clear()
 	getattr(multiSSH3, "_reported_invalid_hosts", set()).clear()
+	getattr(multiSSH3, "_names_not_found", set()).clear()
 	for name in (
 		"getIP",
 		"readEnvFromFile",

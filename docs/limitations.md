@@ -972,7 +972,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`hosts NOT skipped for 'node[2-]'`), and the command runs on the hosts it was to leave out. It counts as a failed host, so the exit code tells;
   where DNS or your ssh config takes it for one host (the `3` of `10.0.0.1,3` is `0.0.0.3`; `node*` under a `Host node*` with a ProxyJump), it is a
   warning, and the exit code does not tell. In a program that calls the library nothing is raised: the lines go to stderr, an error once in the
-  program's life, and a name that did not resolve is not looked up again. Besides:
+  program's life. Besides:
   - A slip that could be a host's name or address (`wbe1`, `node1-3`, `10.0.0.1O`, `10.0.0.11` for `10.0.0.1`). mssh reports a name that does not
     resolve and counts it; it says nothing where the slip is another host,
     where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
@@ -1022,6 +1022,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
+- Narrowed: 6.91: each call of a program looks up again what did not resolve in the one before it.
 
 ### Some connections that a busy host turns away are not tried again
 - Kind: known limitation

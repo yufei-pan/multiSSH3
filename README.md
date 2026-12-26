@@ -1486,6 +1486,7 @@ __DEBUG_MODE = False
 - A host that did not answer over one interface ( `-pre` ) is tried over another. Up to 6.90 it was skipped there too for 10 minutes, with exit code 0.
 - Two runs at the same time no longer undo each other's changes to the list of unreachable hosts.
 - `-ef A -efs B` reads both files, B last: a group that B sets, too or alone, has B's hosts. Up to 6.90 B was not read, without a word. A group from a pipe ( `-ef <(...)` ) whose lines come late is found, on older kernels too.
+- If you import multiSSH3: a host whose lookup failed once is in the next call again. Up to 6.90 it was left out of every later call, and only the first said so. The dict that `expand_hostnames()` gives is your own to change.
 
 ## Upgrading to 6.90 from 6.89
 

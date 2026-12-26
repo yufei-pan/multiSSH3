@@ -174,3 +174,59 @@ def test_invalid_host_is_reported_again_by_a_later_call(monkeypatch, tmp_path, c
 	multiSSH3.run_command_on_hosts(no_env=True, **common)  # different settings: validated again
 
 	assert "'nodx1-typo' is not a valid hostname" in capsys.readouterr().err
+
+
+def test_a_host_whose_lookup_failed_once_is_in_the_next_call(monkeypatch, tmp_path, capsys):
+	# up to 6.90 one failed lookup left the host out of every later call of the program, and only the first said so
+	monkeypatch.setattr(multiSSH3, "_env_files", [str(tmp_path / "none.env")])
+	monkeypatch.setattr(multiSSH3, "_binPaths", {})
+	asked = []
+
+	def lookup(name, *args, **kwargs):
+		asked.append(name)
+		if name == "mssh-test-late" and asked.count(name) == 1:
+			raise OSError("Temporary failure in name resolution")
+		return [(multiSSH3.socket.AF_INET, None, None, "", ("127.0.0.9", 0))]
+
+	monkeypatch.setattr(multiSSH3.socket, "getaddrinfo", lookup)
+
+	def names():
+		return [host.name for host in multiSSH3.run_command_on_hosts(hosts="mssh-test-late,mssh-test-good", commands=["true"], no_start=True,
+			no_watch=True, quiet=True, no_history=True, called=True, will_update_unreachable_hosts=False)]
+
+	assert names() == ["mssh-test-good"]
+	assert "'mssh-test-late' is not a valid hostname" in capsys.readouterr().err
+	assert names() == names() == ["mssh-test-late", "mssh-test-good"]
+	assert capsys.readouterr().err == ""
+	# only the name that failed is asked for again
+	assert asked.count("mssh-test-good") == 1 and asked.count("mssh-test-late") == 2
+
+
+def test_the_hosts_a_caller_was_given_are_its_own(monkeypatch, tmp_path):
+	# up to 6.90 a program that took a host out of what expand_hostnames gave it took it out of its later runs too
+	monkeypatch.setattr(multiSSH3, "_env_files", [str(tmp_path / "none.env")])
+	hosts = multiSSH3.expand_hostnames(["127.0.0.[2-3]"])
+	del hosts["127.0.0.2"]
+
+	assert list(multiSSH3.expand_hostnames(["127.0.0.[2-3]"])) == ["127.0.0.2", "127.0.0.3"]
+
+
+def test_a_host_to_skip_is_looked_up_until_it_resolves(monkeypatch, tmp_path):
+	monkeypatch.setattr(multiSSH3, "_env_files", [str(tmp_path / "none.env")])
+	monkeypatch.setattr(multiSSH3, "_binPaths", {})
+	down = [True]
+
+	def lookup(name, *args, **kwargs):
+		if name == "mssh-test-other-name" and down[0]:
+			raise OSError("Temporary failure in name resolution")
+		return [(multiSSH3.socket.AF_INET, None, None, "", ("127.0.0.9", 0))]
+
+	monkeypatch.setattr(multiSSH3.socket, "getaddrinfo", lookup)
+
+	def names():
+		return [host.name for host in multiSSH3.run_command_on_hosts(hosts="mssh-test-late", skip_hosts="mssh-test-other-name", commands=["true"],
+			no_start=True, no_watch=True, quiet=True, no_history=True, called=True, will_update_unreachable_hosts=False)]
+
+	assert names() == names() == names() == ["mssh-test-late"]
+	down[0] = False
+	assert names() == []

@@ -2221,6 +2221,8 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 #%% ------------ Expanding Hostnames ----------------
 # invalid host names reported during the current run_command_on_hosts call
 _reported_invalid_hosts = set()
+# the names that no lookup knew, for _look_up_again
+_names_not_found = set()
 # aliases met inside themselves that are no host either, each counted once towards the exit code
 _counted_alias_loops = set()
 # what readEnvFromFile may not have as the shell has it: alias -> {(name, why)}, its own name or that of a variable in it; and those of the aliases
@@ -2391,6 +2393,8 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	if hostname not in counted:
 		__mainReturnCode += 1
 		counted.add(hostname)
+	if not why:
+		_names_not_found.add(hostname)
 	return []
 
 def _alias_words(name, source):
@@ -2819,7 +2823,8 @@ def expand_hostnames(hosts, hosts_only=False, username=None):
 		hosts = [hosts]
 	# (whole, with a dot in its domain or without: no second user is ever part of it. But behind a ":" stands a password)
 	username = str(username or '').strip(string.whitespace + '@')
-	return __expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), username.partition('@')[0] if ':' in username else username)
+	# (a dict of the caller's own: the one kept for the next call stays as it is)
+	return dict(__expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), username.partition('@')[0] if ':' in username else username))
 
 def _shown(part):
 	'''A part of a skip list as it may be shown and looked up: an option to its first letter, else all to a "=": a password may follow.'''
@@ -2997,6 +3002,19 @@ def _refresh_expansion_caches():
 		_misread_met.clear()
 		for cached_function in (readEnvFromFile, __validate_expand_hostname, _range_names, __expand_hostname, __expand_hostnames, _read_skip_hosts):
 			cached_function.cache_clear()
+
+def _look_up_again():
+	'''
+	Let the next lookups ask anew for the names that none knew, as a program that calls mssh again and again outlives a moment without DNS.
+	What DNS gave for the others is kept.
+	'''
+	global __expansion_env_state
+	if _names_not_found:
+		_names_not_found.clear()
+		known = {name: ip for name, ip in list(_dns_cache.items()) if ip}
+		_clear_ip_caches()
+		_dns_cache.update(known)
+		__expansion_env_state = None
 
 
 #%% ------------ Run Command Block ----------------
@@ -8347,6 +8365,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		_stopping = False
 	_no_env = no_env
 	_reported_invalid_hosts.clear()
+	if called:
+		_look_up_again()
 	_refresh_expansion_caches()
 	# processRunOnHosts switches sharing on for each command: not here, as no_start runs none
 	_reset_shared_lines(sharing=False)
