@@ -1887,12 +1887,23 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: the user, 2026-12-25: "Accept it (Recommended)".
 
-### TAB asks the host for file names in bash's own TAB and the line editor only
+### TAB asks the host for file names in bash only
 - Kind: deferred
-- What the operator sees: under ble.sh, in zsh and fish, TAB in a path on the remote host offers this machine's names, as before.
+- What the operator sees: in zsh and fish, TAB in a path on the remote host offers this machine's names, as before.
 - Why: each shell's part is a step of its own.
 - Revisit when: planned for the version after the one that brings this.
 - Noted: 2026-12-25.
+
+### With ble.sh, TAB on this machine's names can write a variable's value onto the line
+- Kind: deferred
+- What the operator sees: where TAB puts in a name of this machine's or a word of mssh's history (no open connection, no listing, a path of this machine's), a
+  `$NAME` earlier in the same quoted command can be written out as its value, on the line, on the screen and, once run, in the history: `"curl -H $TOKEN -o
+  "/here/one/d` becomes `'curl -H VALUE -o /here/one/data'` where the value is no longer than the name. With `completion-ignore-case` on and the name typed in
+  another case, whatever its length. The same up to 6.90. The host's names, put in by mssh's own way, leave the text as typed.
+- The way out: single quotes around the command, where the remote shell reads the variable.
+- Why: those names go in by ble.sh's own actions, which write the word anew from its value; ble.sh does the same to its own file names.
+- Revisit when: planned, by the way the host's names go in; this machine's names need quoting on top.
+- Noted: 2026-12-26.
 
 ### TAB asks the host of a group as this shell has it, not as the line sets it
 - Kind: known limitation
