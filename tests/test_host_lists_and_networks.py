@@ -75,6 +75,16 @@ def test_the_engine_holds_mssh_s_own_text_for_a_host():
 	assert mc.HOST_WORD == multiSSH3._HOST_WORD
 
 
+def _is_a_network(host):
+	'''Whether what stands around the one / of host is an address and a length or mask, by a reading of its own.'''
+	address, _, length = host.rpartition("@")[2].partition("/")
+	numbers = [part.isdigit() for part in address.split(".")]
+	if numbers == [True] * 4:
+		mask = length.split(".")
+		return length.isdigit() and len(length) < 3 or 2 <= len(mask) <= 4 and all(map(str.isdigit, mask)) and int(mask[0]) in [0] + list(range(224, 256))
+	return address.count(":") > 1 and length.isdigit() and len(length) < 4
+
+
 def test_a_string_with_neither_form_is_split_as_in_6_81():
 	pieces = ["a", "1", "-", ".", ":", "@", "[", "]", "1-3", "10.0.0.1", "fd00::", "x", "*", "$n", ",", " ", "/", ";", "|", "&", "\t", "\n", "\x1f", "\u00a0", ", ", "[1,3]", "[a, b]"]
 	rng = random.Random(682)
@@ -83,7 +93,7 @@ def test_a_string_with_neither_form_is_split_as_in_6_81():
 		now = multiSSH3._split_host_str(text)
 		# the two new forms alone hold a separator; with them taken apart the parts are the old ones
 		assert [part for host in now for part in _split_as_6_81(host)] == _split_as_6_81(text), text
-		assert all("/" in host or "," in host[host.index("["):host.rindex("]")] for host in now if [host] != _split_as_6_81(host)), text
+		assert all(_is_a_network(host) if "/" in host else "," in host[host.index("["):host.rindex("]")] for host in now if [host] != _split_as_6_81(host)), text
 
 
 # the texts a pattern can lose itself in: each took the first draft's pattern (a loop inside a loop) for ever, or is long. The two at the end kept the reason why a

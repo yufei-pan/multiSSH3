@@ -334,7 +334,7 @@ When hostname need to be resolved, mssh will check in the following order:
 
 An alias's value is split into hosts as the hosts argument is (`,`, spaces, `;`, ...). An alias with an empty value (`eu=''`) stands for no hosts.
 
-A member can name its user: with `dbs="postgres@db1,db2"`, mssh logs in to db1 as postgres, and `-u` changes only db2's user. A user typed with the alias replaces it: `mssh root@dbs` logs in to both as root, as a user on the command line wins over ssh config's `User`. Where your shell or an env file fills in a `$`, it is text: `root@$dbs` is `root@postgres@db1,db2`, root on db1 alone ( for where a user ends, see `-u` ).
+A member can name its user: with `dbs="postgres@db1,db2"`, mssh logs in to db1 as postgres, and `-u` changes only db2's user. Of an alias inside another the inner one's user counts: with `all="admin@dbs"`, `mssh all` logs in to db1 as postgres, and to db2 as admin. A user typed with the alias replaces it: `mssh root@dbs` logs in to both as root, as a user on the command line wins over ssh config's `User`. Where your shell or an env file fills in a `$`, it is text: `root@$dbs` is `root@postgres@db1,db2`, root on db1 alone ( for where a user ends, see `-u` ).
 
 Inside its own expansion, directly or through other aliases, an alias's name is not expanded again but taken as a host name, as bash does with aliases: `web="web,web-b"` runs on the host `web` and on `web-b`. When no host has that name, mssh reports the loop and runs on the rest: `Error: alias loop through 'web' (web -> app -> web): 'web' is not a valid hostname or IP address!`
 
@@ -1502,6 +1502,7 @@ __DEBUG_MODE = False
 - `-uk` with a `--config_file` that sets `DEFAULT_SSH_KEY_SEARCH_PATH` takes the key from that folder. Up to 6.90 it looked in the default one.
 - An `--ipmi` host that fails shows what `ipmitool` said, and not `Error: Exhausted all matching ipmi definitions!` alone.
 - Where one host printed a line more than the others, the lines behind it are shown once again, not once for each host.
+- In the display the `-t` countdown and a progress line stay in their row, and no longer push the output out of a full window.
 - If you import multiSSH3: `generate_output()` of several commands' results shows each command's; up to 6.90 only the last one's.
 - If you import multiSSH3: a host whose lookup failed once is in the next call again. Up to 6.90 it was left out of every later call, and only the first said so. The dict that `expand_hostnames()` gives is your own to change. A second `main()` counts its own failures alone, and `timeout=None` is no timeout.
 
