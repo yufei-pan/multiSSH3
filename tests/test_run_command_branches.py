@@ -880,8 +880,13 @@ def test_gather_scp_retry_for_a_plain_source(fake_host, monkeypatch):
 	(["ap*/"], "new", ["new/a.log", "new/b.log", "new/sub/c.log"], 0),
 	# one plain source: a file is the destination, and mssh cannot see that it is no directory
 	(["app/a.log"], "new", ["new"], 0),
+	# but where a / ends the destination
+	(["app/a.log"], "new/", ["new/a.log"], 0),
+	(["app"], "new/", ["new/app/a.log", "new/app/b.log", "new/app/sub/c.log"], 0),
+	(["gone"], "new/", [], 1),
 ], ids=["files", "file-and-directory", "directory-there", "parent-missing", "nothing-came", "glob", "glob-of-a-directory", "glob-of-nothing",
-	"glob-of-a-file", "glob-of-a-file-into-a-directory", "glob-of-contents", "one-file"])
+	"glob-of-a-file", "glob-of-a-file-into-a-directory", "glob-of-contents", "one-file", "one-file-into-a-directory", "a-directory-into-a-directory",
+	"nothing-came-for-a-directory"])
 def test_a_gather_that_scp_takes_over_is_laid_out_as_rsync_s(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode):
 	remote, here = tmp_path / "remote", tmp_path / "here"
 	(remote / "app" / "sub").mkdir(parents=True)

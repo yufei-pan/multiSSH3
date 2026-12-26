@@ -4142,11 +4142,12 @@ def _scp_cannot_copy_like_rsync(host):
 
 def _make_gather_directory(host):
 	'''
-	Before a gather's scp that stands in for rsync: make the destination, where it is missing, for several sources or a glob, as rsync does.
+	Before a gather's scp that stands in for rsync: make the destination, where it is missing, for several sources, a glob, or where a / ends it, as rsync does.
 	Without it scp fails for several sources, and legacy scp writes each file that a glob matches over the one before, with return code 0.
-	Returns whether it made one. One plain source may be a file, which takes the destination's name; a glob ending with / gives its contents.
+	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
-	if len(host.files) == 1 and not (glob.has_magic(host.files[0]) and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
+	directory = host.command.endswith(('/', os.sep))
+	if len(host.files) == 1 and not ((directory or glob.has_magic(host.files[0])) and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
 		return False
 	try:
 		os.mkdir(host.command)
