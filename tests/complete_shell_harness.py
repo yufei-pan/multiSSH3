@@ -321,6 +321,37 @@ def until_ctrl_c_is_trapped(pid):
 		assert time.monotonic() < end, 'the script {} did not come to its wait within {:g} s: state {}, {} children'.format(pid, WAIT, state, children)
 		time.sleep(0.01)
 
+def waiting(pid):
+	'''
+	What a process and those below it wait for, as a text for a failure message: pid, name and state (S asleep, R running, Z: one its parent has not
+	reaped, as bash 4.2 can leave a job whose SIGCHLD it lost), the system call it sleeps in (its number and first argument, with the file where
+	that is a descriptor), and its children the same way in brackets. From /proc (Linux).
+	'''
+	try:
+		with open('/proc/{}/stat'.format(pid)) as f:
+			name, _, rest = f.read().partition('(')[2].rpartition(')')
+		text = '{} {} {}'.format(pid, name, rest.split()[0])
+	except (OSError, IndexError):
+		return '{} gone'.format(pid)
+	try:
+		with open('/proc/{}/syscall'.format(pid)) as f:
+			call = f.read().split()
+		text += ' in call {}({}'.format(call[0], call[1])
+		try:
+			text += ' ' + os.readlink('/proc/{}/fd/{}'.format(pid, int(call[1], 16)))
+		except (OSError, ValueError):
+			pass
+		text += ')'
+	except (OSError, IndexError):   # (running, or not ours to look at)
+		pass
+	try:
+		with open('/proc/{}/task/{}/children'.format(pid, pid)) as f:
+			children = f.read().split()
+	except OSError:
+		children = []
+	return text + (' [{}]'.format(', '.join(map(waiting, children))) if children else '')
+
+
 class Session(object):
 	'''An interactive shell on a pseudo-terminal. print_key makes the shell print its command line.'''
 	def __init__(self, argv, env, cwd=None, print_key='\x18\x10', settle=False):
@@ -413,27 +444,15 @@ class Session(object):
 
 	def state(self):
 		'''
-		What the shell is doing, as a text for a failure message: its state (S asleep, R running), its own CPU time, and each child's
-		pid, name and state (Z: one the shell has not reaped, as bash 4.2 can leave a job whose SIGCHLD it lost). From /proc; where
-		there is none (macOS), what _busy says.
+		What the shell is doing, as a text for a failure message: its state (S asleep, R running), its own CPU time, and what it and the
+		processes below it wait for (waiting). From /proc; where there is none (macOS), what _busy says.
 		'''
 		try:
 			with open('/proc/{}/stat'.format(self.pid)) as f:
 				fields = f.read().rsplit(')', 1)[1].split()
-			with open('/proc/{}/task/{}/children'.format(self.pid, self.pid)) as f:
-				children = f.read().split()
 		except (OSError, IndexError):
 			return '(state, CPU time, any child) {}'.format(self._busy())
-		described = []
-		for child in children:
-			try:
-				with open('/proc/{}/stat'.format(child)) as f:
-					name, _, rest = f.read().partition('(')[2].rpartition(')')
-				described.append('{} {} {}'.format(child, name, rest.split()[0]))
-			except (OSError, IndexError):
-				described.append(child + ' gone')
-		text = 'state {}, {:.2f} s of CPU, children: {}'.format(fields[0], (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK'),
-			', '.join(described) or 'none')
+		text = 'state {}, {:.2f} s of CPU, {}'.format(fields[0], (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK'), waiting(self.pid))
 		if fields[0] == 'Z':
 			# (left for close to reap)
 			ended = os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)

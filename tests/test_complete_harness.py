@@ -136,3 +136,20 @@ def test_closing_a_session_ends_what_its_shell_left_in_another_process_group():
 	finally:
 		if not harness.gone(pid):
 			signal_pid(pid, signal.SIGKILL)
+
+
+@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='what a process waits for is read from /proc')
+def test_a_failure_message_names_what_every_process_below_the_shell_waits_for(tmp_path):
+	# the shell waits for its child, and the child for its own: the last one reads a pipe that nobody writes, and that is what the message has to tell
+	pipe = str(tmp_path / 'pipe')
+	os.mkfifo(pipe)
+	hangs = "import os, sys\nwith os.fdopen(os.open(sys.argv[1], os.O_RDWR), 'rb') as f:\n\tprint('reads', flush=True)\n\tf.read(1)\n"
+	starts = 'import subprocess, sys\nsubprocess.call([sys.executable, "-c", sys.argv[1], sys.argv[2]])\n'
+	session = harness.Session([sys.executable, '-c', 'import subprocess, sys\nsubprocess.call([sys.executable, "-c"] + sys.argv[1:])\n', starts, hangs, pipe],
+		dict(os.environ))
+	try:
+		session.read_until((b'reads',))
+		assert wait_until(lambda: pipe in session.state()), session.state()
+		assert re.search(r'^state S, .* \[\d+ \S+ S.* \[\d+ \S+ S in call \d+\(0x\w+ ' + re.escape(pipe) + r'\)\]\]$', session.state()), session.state()
+	finally:
+		session.close()
