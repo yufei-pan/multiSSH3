@@ -106,6 +106,13 @@ def test_display_width_counts_wide_and_combining_characters():
 	assert mc.text_width('\x01\x1b[32m\x02$ ') == 2
 
 
+def test_hangul_letters_that_join_the_syllable_in_front_take_no_column():
+	# (U+1160 to U+11FF and U+D7B0 to U+D7FB, as wcwidth of the C library: a file name of them on the line put the redrawn prompt a row too high;
+	# the leading consonants in front of them are wide, and U+1200, an Ethiopic letter, is an ordinary one)
+	assert [mc.char_width(char) for char in '\u115f\u1160\u11a8\u11ff\u1200\ud7b0\ud7fb'] == [2, 0, 0, 0, 1, 0, 0]
+	assert mc.text_width('\u1100\u1161\u11a8') == 2
+
+
 def test_fit_cuts_at_columns_and_keeps_escapes():
 	assert mc.fit('漢字ab', 3) == '漢'
 	assert mc.fit('\x1b[7mabc', 2) == '\x1b[7mab'

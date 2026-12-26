@@ -5836,9 +5836,12 @@ def decode_keys(data):
 	return keys
 
 def char_width(char):
-	'''Columns a character takes on a terminal: 0 (combining, control), 1, or 2 (wide).'''
+	'''Columns a character takes on a terminal: 0 (combining, control, a Hangul letter that joins the syllable in front), 1, or 2 (wide).'''
 	import unicodedata
 	if ord(char) < 32 or ord(char) == 127 or unicodedata.combining(char) or unicodedata.category(char) in ('Mn', 'Me', 'Cf'):
+		return 0
+	# (Hangul's vowels and final consonants, letters to unicodedata: no column, as the C library has it)
+	if '\u1160' <= char <= '\u11ff' or '\ud7b0' <= char <= '\ud7fb':
 		return 0
 	return 2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
 
