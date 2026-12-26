@@ -111,3 +111,7 @@ On the code as it is now (keys typed ahead without an open connection come behin
 - **The two remote test files, the editor's, the picker's and the terminal's:** Python 3.14 813 passed, 2 skipped; Python 3.6 774 passed, 41 skipped.
 - **test_complete_remote_shell.py in the shell images:** Rocky 8 (bash 4.4) and Debian 13 (bash 5.2) 226 passed each; bash 5.3 225 passed, 1 skipped; CentOS 7 (bash 4.2) 158 passed, 68 skipped (the editor's rows).
 - **Not run on it:** the other test files, Python 3.11, a real sshd with the editor (what asks is bash's own TAB's, which ran against OpenSSH 7.4 to 10.6), macOS.
+
+Rebased on 6.90, whose review changed which host is asked (mssh itself says it at that moment; the menu's title names that host), on 2026-12-26:
+- **Every completion test file,** Python 3.14: 8240 passed, 722 skipped. **The five files named above,** Python 3.6: 847 passed, 41 skipped, but for one test that the merge had cut in two; mended, that file 325 passed, 3 skipped.
+- **test_complete_remote_shell.py in the shell images:** Rocky 8 (bash 4.4) 230 passed; bash 5.3 229 passed, 1 skipped; CentOS 7 (bash 4.2) 162 passed, 68 skipped (the editor's rows).
