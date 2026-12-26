@@ -377,6 +377,8 @@ def test_text_behind_the_blanks_behind_the_cursor_holds_nothing_back(remote, set
 # the blanks, and closes the quote behind a file)
 @pytest.mark.parametrize('settings, keys', [('setopt menu_complete', '\t'), ("zstyle ':completion:*' menu select", '\t\t\r')], ids=['menu_complete', 'menu-select'])
 def test_a_menu_chooses_a_name_in_front_of_blanks_in_an_open_quote(remote, settings, keys):   # noqa: F811
+	if '\r' in keys and zsh_version() < (5, 3):
+		pytest.skip('before 5.3 no menu follows the TAB that is held back')
 	line = 'mssh web1 "cd x && rm /srv/two/'
 	session = zsh_of(host_with(remote, ['srv/two/a.log', 'srv/two/b.log']), extra='setopt complete_in_word\n' + settings)
 	try:
