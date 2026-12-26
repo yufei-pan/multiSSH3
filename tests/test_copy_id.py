@@ -279,12 +279,13 @@ def test_cli_copy_id_fetches_the_files_on_the_line_after_the_key(monkeypatch, tm
 	assert [argv[-2:] for argv in argvs[1:]] == [["mock-a:" + str(tmp_path / "a.conf"), str(tmp_path) + os.sep]]
 
 
-def test_cli_copy_id_with_a_file_that_is_not_there_stops_after_the_key(monkeypatch, tmp_path):
+def test_cli_copy_id_with_a_file_that_is_not_there_stops_before_the_key(monkeypatch, tmp_path):
+	# (up to 6.90 the key was copied first, and the 66 hid the hosts where that had failed)
 	argvs = _fake_tools(monkeypatch, tmp_path)
 	monkeypatch.chdir(tmp_path)
 
 	assert _main("-ci", "-p", "pw", "-f", "nothere", "mock-a") == 66
-	assert len(argvs) == len(_copy_id_lines(argvs)) == 1
+	assert argvs == []
 
 
 def test_cli_copy_id_without_password_counts_failed_copies(monkeypatch, tmp_path, capsys):

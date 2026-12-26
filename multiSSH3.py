@@ -8529,6 +8529,52 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if skip_unreachable and name in unavailableHosts and unavailableHosts[name] > time.time():
 			return unavailableHosts[name]
 		return None
+	if file and not commands:
+		# if files are specified but not target dir, we default to file sync mode
+		file_sync = True
+	if file_sync:
+		# the words behind the hosts are paths too, in the order given
+		file = file + _paths_given(commands)
+	if file:
+		# try to resolve files first (like * etc)
+		paths, missing = [], []
+		for pattern in file:
+			# a path that exists is meant as written: the shell expanded the user's globs already, and glob would read report[1].txt as
+			# report1.txt. A path to fetch is on the hosts, where an empty one is the home directory to rsync and scp, which nobody named
+			if not _is_empty_word(pattern) and (gather_mode or os.path.lexists(pattern)):
+				paths.append(pattern)
+				continue
+			try:
+				found = glob.glob(pattern,include_hidden=True,recursive=True)
+			except Exception:
+				found = glob.glob(pattern,recursive=True)
+			# (glob gives them as they lie in the directory, and one that ** finds in two ways twice)
+			paths += sorted(dict.fromkeys(found), key=_natural_sort_key)
+			if not found:
+				missing.append(pattern)
+		named = repr(sorted(set(missing))) + next((f' ({path!r} is an empty path: a variable with nothing in it?)' for path in sorted(missing) if _is_empty_word(path)), '')
+		if not paths:
+			_abort(66, f'No source files at {named} are found after resolving globs!', called=called)
+		if not (oneonone and file_sync):
+			paths = list(dict.fromkeys(paths))
+		elif missing:
+			_abort(255, f'no source files at {named}: one on one, each host gets the path in its place, so nothing is copied', called=called)
+		if missing and not (quiet or no_output):
+			# (a script reads it too, as it does a host that does not resolve)
+			eprint(f'Warning: no source files at {named}: only the others are copied')
+		if file_sync:
+			# use abosolute path for file sync (a fetched path is on the hosts: this machine's links say nothing of it)
+			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in paths]
+			file = []
+		else:
+			file = paths
+		if not gather_mode and not __global_suppress_printout and 'rsync' in _binPaths and not (scp and 'scp' in _binPaths):
+			# -s copies each path on its own, -f all files together
+			for sources in ([[path] for path in dict.fromkeys(commands)] if file_sync else [file]):
+				for path, target, why in _rsync_link_sources(sources)[1]:
+					eprint('Warning: ' + _KEPT_LINK_WARNINGS[why].format(path=path, target=target))
+		if __DEBUG_MODE:
+			eprint(f"Files: {file!r}")
 	if copy_id:
 		if 'ssh-copy-id' in _binPaths:
 			# we will copy the id to the hosts
@@ -8590,52 +8636,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			if not (commands or file):
 				# 127: the shell's code for a command it cannot find
 				_abort(127, "ssh-copy-id not found, no id copied", called=called)
-	if file and not commands:
-		# if files are specified but not target dir, we default to file sync mode
-		file_sync = True
-	if file_sync:
-		# the words behind the hosts are paths too, in the order given
-		file = file + _paths_given(commands)
-	if file:
-		# try to resolve files first (like * etc)
-		paths, missing = [], []
-		for pattern in file:
-			# a path that exists is meant as written: the shell expanded the user's globs already, and glob would read report[1].txt as
-			# report1.txt. A path to fetch is on the hosts, where an empty one is the home directory to rsync and scp, which nobody named
-			if not _is_empty_word(pattern) and (gather_mode or os.path.lexists(pattern)):
-				paths.append(pattern)
-				continue
-			try:
-				found = glob.glob(pattern,include_hidden=True,recursive=True)
-			except Exception:
-				found = glob.glob(pattern,recursive=True)
-			# (glob gives them as they lie in the directory, and one that ** finds in two ways twice)
-			paths += sorted(dict.fromkeys(found), key=_natural_sort_key)
-			if not found:
-				missing.append(pattern)
-		named = repr(sorted(set(missing))) + next((f' ({path!r} is an empty path: a variable with nothing in it?)' for path in sorted(missing) if _is_empty_word(path)), '')
-		if not paths:
-			_abort(66, f'No source files at {named} are found after resolving globs!', called=called)
-		if not (oneonone and file_sync):
-			paths = list(dict.fromkeys(paths))
-		elif missing:
-			_abort(255, f'no source files at {named}: one on one, each host gets the path in its place, so nothing is copied', called=called)
-		if missing and not (quiet or no_output):
-			# (a script reads it too, as it does a host that does not resolve)
-			eprint(f'Warning: no source files at {named}: only the others are copied')
-		if file_sync:
-			# use abosolute path for file sync (a fetched path is on the hosts: this machine's links say nothing of it)
-			commands = [os.path.abspath(file) if gather_mode else _absolute_path(file) for file in paths]
-			file = []
-		else:
-			file = paths
-		if not gather_mode and not __global_suppress_printout and 'rsync' in _binPaths and not (scp and 'scp' in _binPaths):
-			# -s copies each path on its own, -f all files together
-			for sources in ([[path] for path in dict.fromkeys(commands)] if file_sync else [file]):
-				for path, target, why in _rsync_link_sources(sources)[1]:
-					eprint('Warning: ' + _KEPT_LINK_WARNINGS[why].format(path=path, target=target))
-		if __DEBUG_MODE:
-			eprint(f"Files: {file!r}")
 	def new_host(host, command):
 		'''The Host running command on host: skipped (not run, return code 255) if it was unreachable in a recent run.'''
 		if file_sync:
