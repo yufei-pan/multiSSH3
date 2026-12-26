@@ -12,7 +12,7 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 | 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole), and `read -t 0` for keys typed while the host was asked |
 | 5b. mssh's line editor | `editor_question` (the command the cursor is in), `editor_host_names`, `LineEditor._put_in`, `choose` in `_cmd_edit` (the menu), `Response.cut` (which names are cut short), the word `ask=` in `_mssh_complete_run_edit` |
 | 5c. ble.sh | `_mssh_complete_ble_pressed` (which TAB asks), `_mssh_complete_ble_ready` (the wait that a key ends), `_mssh_complete_ble_names` (the names, put in by an action of the glue's own), the line behind sudo in `_mssh_complete_tab`, `COMPS` and `COMPV` in `_run_ssh` |
-| 5d. the glue (zsh) | in `_mssh`: the flag (`$$`, `KEYS`, once a TAB by `compstate[mssh_asked]`), the read loop, the look for typed keys (`PENDING`); `_mssh_complete_put_in`; `_ZSH_LINE` in `_run_ssh` |
+| 5d. the glue (zsh) | in `_mssh`: the flag (`$$`, `KEYS`, once a TAB by `compstate[mssh_asked]`), the read loop, the look for typed keys (`PENDING`); `_mssh_complete_put_in`; the outer quote of a pair of backticks in `_mssh_complete_inner_quote`; `_ZSH_LINE` in `_run_ssh` |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
 | tests | tests/test_complete_remote.py (a fake ssh), test_complete_remote_shell.py (a real bash), test_complete_remote_sshd.py (a real ssh and sshd) |
 
@@ -179,3 +179,17 @@ zsh (5d), on 2026-12-26. Tried first in containers, zsh 5.0.2, 5.5.1, 5.8 and 5.
 - **test_complete_remote.py, test_complete_remote_shell.py, test_complete_remote_zsh.py, test_complete_zsh_options.py, test_complete_shells.py and test_complete_keys.py whole,** Python 3.14: 4189 passed, 448 skipped, 13 expected failures.
 - **Every zsh row of the last four:** CentOS 7 2622 passed, 190 skipped; Rocky 8 and Rocky 9 2782 passed, 30 skipped each; without test_complete_remote_zsh.py, Debian 13 with either Python 2645 passed, 26 skipped each; 12 expected failures in each.
 - **Not run on it:** the other test files, Python 3.11 and 3.6, a real ssh and sshd with zsh (what asks is the engine, as at bash's own TAB), zsh-autocomplete and fzf-tab themselves (a list drawn by itself stands in for the first), macOS.
+
+What zsh's first review changed, on 2026-12-26:
+- **Nothing goes in front of the text behind the cursor:** no space and no closed quote, in the menu, with a key typed during the wait, with one name. With an open quote and `&& rm -rf old` behind the cursor, a chosen name closed the quote, and this machine would have run the rest.
+- **The open quote is read from the word as typed:** a word of two quotes got a stray one or none, a pair of backticks inside a double quote left it open, and mssh inside backticks got a `'`.
+- **A name's end behind the cursor** (`sy|slog`, `|data`) goes in with the name, not twice.
+- **ssh gets neither `MATCH` nor `ZLE_LINE_ABORTED`;** `BUFFER` left the list, as nothing exports it to the engine.
+- **The real plugins were tried** (zsh 5.9, in the review): nobody is asked while typing. Where zsh-autocomplete's list already shows this machine's names for the path, TAB takes one and asks nobody (seen again after the changes). With fzf-tab lone names and menus outside quotes work; in a quote its menu never opens, and behind `$HOME` in a double quote its TAB writes the value out, both also with no host asked.
+
+Runs after those changes, on 2026-12-26:
+- **On the code from before,** 49 of the new or changed rows fail (zsh 5.9); each change broken on purpose, one at a time: each fails a row.
+- **test_complete_remote_zsh.py** and the test of the two calls of ssh: zsh 5.5.1, 5.8 and 5.9 (Debian 13 with Python 3.15) 191 passed each; Python 3.14's image 189 passed, 2 skipped (no zsh-autosuggestions in it).
+- **Every zsh row** of test_complete_remote_zsh.py, test_complete_zsh_options.py, test_complete_shells.py and test_complete_keys.py, and the two calls of ssh: CentOS 7 (zsh 5.0.2) 2708 passed, 192 skipped; Debian 13 (zsh 5.9) 2874 passed, 26 skipped.
+- **test_complete_remote.py and test_complete_remote_shell.py,** Python 3.14: 556 passed, 71 skipped. The bash and fish glue are byte for byte as before.
+- **Not run on it:** the other test files, Python 3.11 and 3.6 by themselves, a real ssh and sshd with zsh, macOS.
