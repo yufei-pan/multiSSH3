@@ -202,6 +202,50 @@ def test_a_host_whose_lookup_failed_once_is_in_the_next_call(monkeypatch, tmp_pa
 	assert asked.count("mssh-test-good") == 1 and asked.count("mssh-test-late") == 2
 
 
+@pytest.fixture
+def behind_a_bastion(monkeypatch, tmp_path, capsys):
+	'''mssh(words): (exit code, the hosts it ran on, its errors and warnings), where no name resolves but web1 and web2, and every command ends with 0.'''
+	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", {"web1": "10.0.0.1", "web2": "10.0.0.2"}.get)
+	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
+	ran = []
+
+	def succeed(host, sem, timeout=60, passwds=None, **kwargs):
+		ran.append(multiSSH3._build_command(host, None, ...).argv[-2])
+		host.returncode = 0
+
+	monkeypatch.setattr(multiSSH3, "run_command", succeed)
+
+	def mssh(*words):
+		del ran[:]
+		with pytest.raises(SystemExit) as exc_info:
+			multiSSH3.main(["--no_watch", "--no_history", "-ef", "/dev/null"] + list(words) + ["uptime"])
+		return exc_info.value.code, sorted(ran), [line for line in capsys.readouterr().err.splitlines() if line.startswith(("Error", "Warning"))]
+	return mssh
+
+
+@pytest.mark.parametrize("route", ["-J bastion", "-Jbastion", "-F site.conf", "-o ProxyJump=bastion", "-o 'ProxyCommand=ssh -W %h:%p bastion'"])
+def test_a_name_that_only_the_route_of_ea_may_know_is_tried_as_typed(behind_a_bastion, route):
+	# up to 6.90: 'inner1' is not a valid hostname, exit code 1, and nothing ran
+	as_typed = "Warning: no address found here for {}: taken as typed, as the route in -ea may know the name"
+	assert behind_a_bastion("-ea", route, "root@inner[1-3].hpc,web1") == (0, ["root@inner1.hpc", "root@inner2.hpc", "root@inner3.hpc", "web1"], [as_typed.format("inner[1-3].hpc")])
+	# one to skip is left out by the name typed
+	assert behind_a_bastion("-ea", route, "-X", "inner2", "inner[1-3]") == (0, ["inner1", "inner3"], [as_typed.format("inner1,inner3")])
+
+
+def test_what_a_route_of_ea_cannot_know_is_an_error_as_before(behind_a_bastion):
+	unknown = "Error: {!r} is not a valid hostname or IP address!"
+	for route in ("-p 2222", "-J none", "-o ProxyCommand=none"):
+		assert behind_a_bastion("-ea", route, "inner1,web1") == (1, ["web1"], [unknown.format("inner1")])
+	# no names: a range that lacks its end, an address of five numbers
+	assert behind_a_bastion("-ea", "-J bastion", "web1,10.0.0.0.1,inner[1-") == (2, ["web1"], [unknown.format("10.0.0.0.1"), unknown.format("inner[1-")])
+	# a slip in the list to skip: the host that was meant gets the command, and the exit code says so
+	assert behind_a_bastion("-ea", "-J bastion", "-X", "wbe1", "web[1-2]") == (1, ["web1", "web2"],
+		["Error: -X, --skip_hosts: hosts NOT skipped for 'wbe1': 'wbe1' is no host of this run, and has no address here"])
+	# and a later run of the same program without the route
+	assert behind_a_bastion("inner1,web1") == (1, ["web1"], [unknown.format("inner1")])
+
+
 def test_the_hosts_a_caller_was_given_are_its_own(monkeypatch, tmp_path):
 	# up to 6.90 a program that took a host out of what expand_hostnames gave it took it out of its later runs too
 	monkeypatch.setattr(multiSSH3, "_env_files", [str(tmp_path / "none.env")])

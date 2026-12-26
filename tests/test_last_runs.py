@@ -272,7 +272,7 @@ def logins(name):
 	return 0 if there and user in ('', 'root', 'alice', 'alice@corp.example') else DENIED
 
 
-@pytest.mark.parametrize('options', [(), ('-u', 'root'), ('--ipmi',), ('-p', 'other')], ids=' '.join)
+@pytest.mark.parametrize('options', [(), ('-u', 'root'), ('--ipmi',), ('-p', 'other'), ('-ea', '-J bastion')], ids=' '.join)
 @pytest.mark.parametrize('dns', ['plain', 'wildcard'])
 def test_no_password_in_or_beside_the_hosts_is_kept(mssh, runtime, monkeypatch, dns, options):
 	# (wildcard: each name has an address, as some home routers answer; it logs nobody in)
@@ -406,6 +406,12 @@ def test_after_a_ctrl_c_the_hosts_it_ended_are_kept(mssh, runtime):
 def test_a_failed_host_is_kept_where_its_user_logged_in(mssh, runtime, hosts, codes, there):
 	mssh(hosts, 'uptime', codes=codes)
 	assert record(runtime) == (there + '\n' if there else None)
+
+
+def test_a_failed_name_that_nothing_here_knows_is_kept_where_it_logged_in(mssh, runtime):
+	# (a jump host in -ea may know it; one that did not log in may be a password typed among the hosts)
+	mssh('-ea', '-J bastion', 'web1,nosuch-a,nosuch-b', 'uptime', codes={'nosuch-a': 1, 'nosuch-b': DENIED})
+	assert record(runtime) == 'nosuch-a\n'
 
 
 def offered(runtime):

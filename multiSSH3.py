@@ -2255,6 +2255,10 @@ _counted_alias_loops = set()
 # that names were looked up as since the caches were last dropped
 _misread = {}
 _misread_met = set()
+# whether the run's -ea goes by a jump host, a proxy or a config file of its own (_ea_may_know_names), and the names that were taken as typed because
+# of it, though nothing here knows them, since the caches were last dropped
+_ea_may_know = False
+_taken_as_typed = set()
 
 def _local_hostname_source(hostname):
 	'''
@@ -2403,6 +2407,11 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	why = why or (_TOO_MANY_HOSTS if _too_many_hosts(hostname) else '')
 	if not why and (getIP(hostname,local=False) or _ssh_config_target(hostname)):
 		# (ssh config: a host behind a ProxyJump)
+		return [hostname]
+	if not why and _ea_may_know and re.match(r'(?![\d.-]*\Z)\w[\w.-]*\Z', hostname):
+		# (run_command_on_hosts says so, and a later run looks it up anew)
+		_taken_as_typed.add(hostname)
+		_names_not_found.add(hostname)
 		return [hostname]
 	global __mainReturnCode
 	global __failedHosts
@@ -3018,13 +3027,14 @@ def _refresh_expansion_caches():
 			env_file_signatures.append((env_file, st.st_mode, st.st_uid) + ((st.st_size, st.st_mtime_ns, st.st_ctime_ns) if stat.S_ISREG(st.st_mode) else ()))
 		except OSError:
 			env_file_signatures.append((env_file, None))
-	state = (_no_env, tuple(env_file_signatures), frozenset(_explicit_env_files))
+	state = (_no_env, _ea_may_know, tuple(env_file_signatures), frozenset(_explicit_env_files))
 	# only the variables expansion looked up matter, not e.g. TERM set by the curses fallback
 	env_changed = any(os.environ.get(name) != value for name, value in list(_consulted_env.items()))
 	if state != __expansion_env_state or env_changed:
 		__expansion_env_state = state
 		_consulted_env.clear()
 		_misread_met.clear()
+		_taken_as_typed.clear()
 		for cached_function in (readEnvFromFile, __validate_expand_hostname, _range_names, __expand_hostname, __expand_hostnames, _read_skip_hosts):
 			cached_function.cache_clear()
 
@@ -4402,6 +4412,11 @@ def _ea_route(extraargs):
 		if '4' in flags or '6' in flags:
 			route.setdefault('addressfamily', flags)
 	return route
+
+def _ea_may_know_names(extraargs):
+	'''Whether -ea names a jump host, a proxy or a config file, which may know hosts that this machine has no address for.'''
+	route = _ea_route(extraargs)
+	return any(route.get(option, 'none').lower() != 'none' for option in ('proxyjump', 'proxycommand', 'config'))
 
 # where ssh keeps the keys of the hosts that mssh connects to while host keys are not checked: it adds each new one, and gives a host that shows
 # another key than the one kept here no password, ssh-agent or X11 display. Not the user's own known_hosts, whose keys were looked at. ssh expands
@@ -8245,7 +8260,7 @@ def record_failed_hosts(failed, ran, logged_in):
 	'''
 	Keep the hosts that did not return 0 in a run for the Ctrl-R menu, written as failed_hosts: names them; what an earlier run left stays where all
 	of the run's hosts failed, as those are the hosts just used. One with a user is kept only where a host was logged in to as that user, else it
-	may be a password typed as one (hunter2@web1).
+	may be a password typed as one (hunter2@web1); so may a name that nothing here knows, unless it was logged in to.
 
 	Args:
 		failed (set): Names of the run's hosts that failed, or were skipped as unreachable, in some command or repeat
@@ -8253,7 +8268,7 @@ def record_failed_hosts(failed, ran, logged_in):
 		logged_in (set): Names of those that were logged in to
 	'''
 	users = {''}.union(_user_and_host(name)[0] for name in logged_in)
-	names = {name for name in failed if _as_written(name) and _user_and_host(name)[0] in users}
+	names = {name for name in failed if _as_written(name) and _user_and_host(name)[0] in users and (name in logged_in or name.rpartition('@')[2] not in _taken_as_typed)}
 	if names and failed != ran:
 		_keep_for_completion(_LAST_FAILED_FILE, ','.join(compact_hostnames_local(names)) + '\n')
 
@@ -8416,6 +8431,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	global __globalUnavailableHosts
 	global __global_suppress_printout
 	global _no_env
+	global _ea_may_know
 	global _emo
 	global _reader_gone
 	global _stopping
@@ -8437,6 +8453,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		_emo = _reader_gone = False
 		_stopping = False
 	_no_env = no_env
+	_ea_may_know = _ea_may_know_names(extraargs)
 	_reported_invalid_hosts.clear()
 	if called:
 		_look_up_again()
@@ -8509,6 +8526,14 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	targetHostDic = namedHosts = expand_hostnames(hostTokens, username=username)
 	for misread in sorted(_misread_met):
 		_warn_of_misread(*misread)
+	if _taken_as_typed:
+		named = {host.rpartition('@')[2] for host in namedHosts}
+		for name in sorted(_taken_as_typed & (skipNames - named)):
+			# (as without a route in -ea: it may be a slip, and the host that was meant gets the command)
+			_validate_host(name, to_skip=f'-X, --skip_hosts: hosts NOT skipped for {name!r}: ', why='is no host of this run, and has no address here')
+		as_typed = _taken_as_typed & (named - skipNames)
+		if as_typed and not (quiet or no_output):
+			eprint(f"Warning: no address found here for {','.join(compact_hostnames_local(as_typed))}: taken as typed, as the route in -ea may know the name")
 	def on_hosts():
 		'''The hosts named and those skipped, for the lines that say what runs. (A million hosts take a minute: not where no line does)'''
 		return f"on hosts: {','.join(compact_hostnames_local(namedHosts))}" + (f"; skipping: {skipHostStr}" if skipHostStr else '')
@@ -10135,6 +10160,7 @@ def set_global_with_args(args):
 	global _emo
 	global _stopping
 	global _no_env
+	global _ea_may_know
 	global _env_files
 	global _explicit_env_files
 	global __DEBUG_MODE
@@ -10156,6 +10182,7 @@ def set_global_with_args(args):
 	}
 	# set before main() echoes the command, which already expands the hosts
 	_no_env = args.no_env
+	_ea_may_know = _ea_may_know_names(args.extraargs)
 	_refresh_expansion_caches()
 	__DEBUG_MODE = args.debug
 	_encoding = args.encoding
