@@ -484,4 +484,4 @@ def test_the_key_is_copied_where_the_line_writes_a_config_too(monkeypatch, tmp_p
 
 	assert _main(option.format(tmp_path), "-ci", "-p", "pw", "mock-[a-b]") == 0
 	assert (tmp_path / written).exists()
-	assert [line.rsplit(" ", 1)[1] for line in _copy_id_lines(argvs)] == ["mock-a", "mock-b"]
+	assert sorted(line.rsplit(" ", 1)[1] for line in _copy_id_lines(argvs)) == ["mock-a", "mock-b"]

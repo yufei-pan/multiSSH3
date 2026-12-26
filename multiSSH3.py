@@ -8459,6 +8459,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		no_output = called
 	if quiet:
 		__global_suppress_printout = True
+	if ipmi and (file or file_sync):
+		# (a config may make every run one of --ipmi)
+		ipmi = False
+		if not (quiet or no_output):
+			eprint('Warning: --ipmi copies no files: they go to the hosts over ssh, as without it')
 	# We create the hosts
 	if hosts is None:
 		# the default hosts as a config file set them, not as they were when mssh was imported
