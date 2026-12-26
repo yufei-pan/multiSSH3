@@ -21,14 +21,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### A gather retried with scp puts a directory named without a slash one level up
 - Kind: known limitation
-- What the operator sees: `-G` from a host without rsync, retried with scp, of a remote directory named
-  without a trailing slash into a local destination that does not exist, puts the directory's files in the
+- What the operator sees: `-G` from a host without rsync, retried with scp, of a remote directory into a local
+  destination that does not exist, both named without a trailing slash, puts the directory's files in the
   destination itself, where rsync puts the directory inside it: `mssh -G -f /var/log/nginx h1,h2
   './logs/#HOST#'` gives `./logs/h2/access.log` for a host without rsync and `./logs/h1/nginx/access.log`
   for the others. The retry also trusts the host with the names of what is written below the destination where this
   machine's scp is of OpenSSH before 9.0 (CentOS 7, EL8), as `-W` does; a word for rsync in `-ea`, as `-ea=--stats`, keeps
-  scp out. A second run finds the destination there and puts the directory inside it, beside the first run's files. The way out: make the
-  destination first (`mkdir -p logs/h1 logs/h2`); every run then lands inside it.
+  scp out. A second run finds the destination there and puts the directory inside it, beside the first run's files. The way out: end the
+  destination with a `/` (`'./logs/#HOST#/'`), which mssh then makes, or make it first (`mkdir -p logs/h1 logs/h2`); every run
+  then lands inside it.
 - Why: the host's files cannot be seen from here, and refusing the retry would also refuse a file gathered to
   a new name. Making the destination a directory first, and turning it back into the file where a lone file
   came (written for 6.90, not taken), is more to go wrong than this, and moves the files that scripts read
@@ -36,6 +37,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-10-24, the user chose "Keep it, record the gap" (the scp retry keeps copying a `dir/` as
   rsync would); on what it trusts the host with, the user, 2026-12-25: "As now".
+- Narrowed: 6.90: up to 6.89 a destination that ends with a `/` got the directory's files at the first run too. There a lone file stays in the
+  directory made first, so nothing has to be turned back.
 
 ### A stopped copy keeps its part beside the file, where others may write too
 - Kind: known limitation
@@ -128,6 +131,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: a program calls `main()` with these options under sudo while its other threads work.
 - Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
 
+### Reading mssh's runtime state may create its directory
+- Kind: known limitation
+- What the operator sees: a library call that writes no unreachable list (`will_update_unreachable_hosts=False`, `no_start`) and
+  mssh-complete's index build make mssh's private runtime directory (mode 0700) where it is missing, and close one of the
+  operator's own that others can read. `runtime_dir(create=False)` does the same.
+- Why: a separate read path had to predict where a write would go, and got it wrong in 6.36. One path cannot disagree with itself.
+- Revisit when: a caller needs mssh to leave the runtime directory alone.
+- Approved: 2026-10-28, the user chose "One path (Recommended)".
+
 ### Esc does nothing while the terminal is under 3 rows
 - Kind: known limitation
 - What the operator sees: with the curses display up and the terminal shrunk below 3 rows (or 2 columns),
@@ -216,7 +228,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: `mssh -t 5 node 'sleep 20'` with `node` up: nothing comes back for 5 s, mssh stops the command (run 1
   shows `Timeout!` and return code 124) and lists `node`, and later runs skip it, with exit 0, until the entry runs out (600 s by
   default; `-a` tries it). As in 6.55, 6.56 and every version with `-t`; README says so under `-x, --skip_unreachable`.
-- The way out: `-ea '-o LogLevel=VERBOSE'`: ssh then says `Authenticated to ...` once the host has let it in, and such a host is not listed.
+- The way out: `-ea '-o LogLevel=VERBOSE'`: ssh then says `Authenticated to ...` once the host has let it in, and such a host is not listed. Each
+  host's output holds ssh's own lines then. Over a connection that was open already ssh says no such thing, and the host is listed all the same.
 - Why: silence cannot tell a host that never answered from a command quiet from the start. Telling them apart needs ssh's text,
   the rules every review round of 6.53 to 6.56 found wrong, or a connect timeout shorter than `-t`, which lists a working host
   whose sshd greets late (6.57's build measured one greeting 1.5 s after the connect under `-t 2`, listed and skipped by the next
@@ -786,7 +799,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`mssh -u root $(case x in a) echo hi;; esac) -u admin uptime` gets no `-u given twice`), a `#` behind an escaped blank starts a
   comment (`mssh -u a\ #b -u admin web1 uptime`), and what a substitution prints is not read (`mssh -t 5 web1 $(echo -t 6) uptime`). In
   zsh without `interactive_comments`, which knows no comment, the words behind a `#` are mssh's all the same, and get no warning. In fish,
-  which keeps a glued `&` in its word, `mssh web1&x uptime` checks `web1` where mssh gets `web1&x`.
+  which keeps a glued `&` in its word, `mssh web1&x uptime` checks `web1` where mssh gets `web1&x`, and the password of `mssh web1&x -p hunter2
+  web2 uptime`, which mssh gets there, takes no host check away ( it is looked up nowhere ).
 
   A word named `mssh` is taken for mssh wherever it stands, so the word behind it is looked up as a host: `logx` in `mssh web1 uptime |
   grep mssh logx`, `mssh` and not web1 in `sudo -u mssh mssh web1 uptime`, and a password in `htpasswd -b FILE mssh hunter2 `, which
@@ -802,7 +816,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   counting single-quoted text as plain for the host check and the hold (option C)"). The missing warnings: C910, 2026-12-17 (undo: "defer
   the walk's cases in the warnings to the next version instead of accepting them"). The word named `mssh`: C914, 2026-12-17 (undo: "check
   an mssh's hosts only where its word stands first in its simple command", which takes the host check from `sudo mssh`, `time mssh` and
-  `env X=1 mssh`). Fish's glued `&`: C915, part (4) (undo: "leave the four cases open findings until the engine reads them"). A glob in a
+  `env X=1 mssh`). Fish's glued `&`: C915, part (4) (undo: "leave the four cases open findings until the engine reads them": this one; a glob beside a file named like a
+  password option; a variable behind the hosts word; a spelling that only a second reading of a quoted word makes). A glob in a
   brace group beside a file named like the option (`{?p,hunter2}`), whose brace warning names the word after it: C924, 2026-12-17 (undo:
   "have the brace warning name no word of a brace group that holds a glob").
 - Noted: 2026-12-17, 6.73's design checks dc673 and dc673b; what they measured in real shells is in docs/lessons-full.md under that date, and
@@ -1258,6 +1273,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: a program that embeds `mssh_complete.main()` hits it.
 - Approved: 2026-10-29, the user chose "Known limitation (Recommended)".
 
+### In a quoted command, a word glued to a background `&` is completed as the command's argument
+- Kind: known limitation
+- What the operator sees: in bash, ble.sh and fish, `mssh h "sleep 9 &tai<TAB>` completes no command's name, though the remote shell starts a
+  command there. With a blank behind the `&` it does (6.90).
+- Why: a `&` inside a word looks the same: `mssh h "cat a&b/zz<TAB>` for a directory `a&b` here, or `?a=1&b=2` in an address.
+- Revisit when: an operator asks.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
+- Narrowed: 6.90, which reads a `&` with a blank behind it as the end of a command.
+
 ## Deferred to the change after 6.40
 
 Found while confirming and reviewing 6.40's items (the user's words are in each entry).
@@ -1355,6 +1379,17 @@ each entry).
   offered; with `set +H` it can be typed.
 - Revisit when: an operator needs such names in double-quoted commands.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
+
+### readline: a quote opened inside a quoted command gets no names for some words
+- Kind: known limitation
+- What the operator sees: in bash's own TAB, `mssh h "cat 'zz<TAB>` completes file names (6.90), but not with a `~` right behind that quote, or
+  with a `$`, a backtick, a `\` or another quote further on in the word. Where mssh's history holds a word that goes on from the text typed, that
+  word alone goes in, with ble.sh too.
+- Why: inside that quote the remote shell reads those characters as text, and the glue writes a name without the quote. A word of the history has
+  it: beside such a name, TAB would take the text typed off the line, back to where the two part.
+- Revisit when: an operator types such quotes and misses the names.
+- Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
+- Narrowed: 6.90.
 
 ### A name holding `;`, `|` or `(` in a quoted command cannot be continued
 - Kind: known limitation
@@ -1805,6 +1840,17 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: scp quotes the `!` for the host's shell; and mssh does not know that line yet.
 - Revisit when: 6.91.
 
+### A pattern fetched by an old scp over a file that lies there keeps one of its files
+- Kind: deferred
+- What the operator sees: with an scp of OpenSSH before 9.0 here (CentOS 7, EL8), `mssh -G -f '/var/log/app*.log' nodes './logs/#HOST#'` from hosts
+  without rsync, where `./logs/HOST` is a file, as a run leaves it that found one match, or a link of yours to nothing: each file is written over it,
+  the last one stays, and the exit code is 0. With `-W`, and where this machine has no rsync, the same also where nothing lies there. As in 6.89. The other way round, a run
+  that is stopped midway leaves `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there.
+- The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands. With `-W`, and without rsync here,
+  make the folder first.
+- Why: how many files a pattern matches is not known before scp has run, and for one of them a file is the right place.
+- Revisit when: 6.91: scp into a folder beside it, and a look at what came.
+
 ### After a run, a typed list with a host that is down does not come first
 - Kind: known limitation
 - What the operator sees: after `mssh web1,web2,web3 uptime` with web3 down, the list is not among the hosts just used, which TAB and the Ctrl-R menu
@@ -1821,7 +1867,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   list beside a good one (`mssh web1,12345678 uptime`) can stand in it: a bare number, which mssh reads as an address, or any word where DNS answers for every
   name. The menu offered such a word before too, further down, as the history holds it. A password typed alone where the host belongs (a forgotten `-p`) is
   never kept, as no host was logged in to.
-- The way out: `-p PASSWORD`, or ssh keys. With the history off mssh notes no failed hosts.
+- The way out: `-p PASSWORD`, or ssh keys. Of a run that the history does not have (`--no_history`, a history file of `/dev/null`) mssh notes no failed hosts.
 - Why: offered only where it had been logged in to before, a node that was down at the first run would never be in the row, which is the case the row is for.
 - Revisit when: someone meets it.
 - Approved: the user, 2026-12-25: "Accept it (Recommended)".
@@ -1867,7 +1913,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: known limitation
 - What the operator sees: where the listing has not started within the wait (a second) at the first two TABs over a connection, TAB gives this machine's
   names from then on, until that connection has ended. A host that has given its names once over the connection is not concerned.
-- The way out: more seconds, `MSSH_COMPLETE_REMOTE_TIMEOUT=3`, which count at once; or a new connection (`ssh -O exit web1` ends this one).
+- The way out: more seconds, `MSSH_COMPLETE_REMOTE_TIMEOUT=3`, which count at once; or a new connection: `ssh -O stop web1` has the next ssh open
+  one, and what runs over this one goes on.
 - Why: a server that waits for a second factor looks the same from here, and each TAB would ask for it anew.
 - Revisit when: hosts that are slow at the first use and quick later are common somewhere.
 - Approved: chief's decision C1406, 2026-12-25 (not the user's words; to undo: "ask a slow host once a minute for as long as the connection lasts").

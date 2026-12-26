@@ -295,7 +295,7 @@ def test_a_thousand_names_insert_the_start_all_of_them_share(remote):   # noqa: 
 	('no connection', 'exit 255', LIMIT),
 	('no directory', 'echo MSSH-LIST; echo MSSH-END 2', LIMIT),
 	('cut in the middle', 'echo MSSH-LIST; echo zzwrong; sleep 300', 'MSSH_COMPLETE_REMOTE_TIMEOUT=2'),
-	('without its end', 'echo MSSH-LIST; echo zzwrong', 'MSSH_COMPLETE_REMOTE_TIMEOUT=2'),
+	('without its end', 'echo MSSH-LIST; echo zzwrong', LIMIT),
 ])
 def test_a_host_that_gives_no_answer_leaves_this_machine_s_names(remote, why, script, limit):   # noqa: F811
 	host = host_with(remote, [], local=['zzplain'])
@@ -454,7 +454,7 @@ def test_the_idle_logout_outlives_a_tab_that_the_host_answered(remote):   # noqa
 	# (behind the host's names the shell itself looks for typed keys, with read -t 0: before bash 5.2 a read there that waits cancels the alarm
 	# of the line's TMOUT)
 	host = host_with(remote, ONE)
-	session = session_of(host, extra='TMOUT=5')
+	session = session_of(host, extra='TMOUT=20')
 	try:
 		session.send('mssh web1 rm -rf /srv/one/\t')
 		assert 'auto-logout' in session.read_until(b'auto-logout')

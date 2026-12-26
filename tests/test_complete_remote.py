@@ -321,6 +321,8 @@ NOT_ASKED = [
 	# the same where a mark that ends a command stands in the password itself, and, the price of that, behind such a mark that is one
 	('mssh web1 "mysql --password \'a;/x/y', ''), ("mssh web1 'mysql --password \"a$(/x/y", ''), ('mssh web1 "mysql --password a|/x/y', ''),
 	('mssh web1 "mysqldump --password=x db; ls /tmp/', ''),
+	# behind a password option of an mssh that the host runs, and, the price, behind any word written like one there
+	("mssh web1 'mssh -p /se/cr", ''), ("mssh web1 'cd /x; mssh -qip /se/cr", ''), ('mssh web1 -- mssh -p /se/cr', ''), ("mssh web1 'mssh b mkdir -p /srv/", ''),
 	# a path behind an option that names a password, or behind sshpass
 	("mssh web1 'mysql --pass /se/cr", ''), ("mssh web1 'mysql \"--pass\" /se/cr", ''), ('mssh web1 mysql --Password /se/cr', ''), ("mssh web1 'openssl rsa -passin /se/cr", ''),
 	("mssh web1 'sshpass -p /se/cr", ''), ("mssh web1 'sudo \"sshpass\" -p /se/cr", ''),
@@ -365,6 +367,28 @@ def test_a_line_that_asks_nobody(lines, monkeypatch, before, after):
 	for flags in ('ask=30',) if after is not None else ('', 'ask=0', 'ask=0.0', 'ask=-1', 'ask=x', 'ask=inf', 'ask=nan', 'ask=1e3'):
 		assert question(lines, monkeypatch, before, after or '', flags) is None, flags
 	assert after is not None or question(lines, monkeypatch, before, '', 'ask=').limit == mc.REMOTE_LIMIT
+
+
+@pytest.mark.parametrize('typed, variables, destination', [
+	# the value that the index has, in any order
+	('webs', {'webs': 'web1,web2'}, 'web1'), ('webs', {'webs': 'ops@web2 web1'}, 'web1'),
+	# another one: set since, in another shell, or in front of the one of an env file. A variable takes the place of a host's name too
+	('webs', {'webs': 'web2'}, None), ('webs', {'webs': 'web2,10.0.0.7'}, None), ('web1', {'web1': 'web2'}, None), ('web1,web2', {'web1': 'web2'}, None),
+	('ops@webs', {'webs': 'web2'}, None), ('webs', {'webs': ''}, None), ('dns1', {'dns1': 'web1'}, None),
+	# a name in the value that is a variable itself
+	('all', {'all': 'racks,web1'}, 'rack7'), ('all', {'all': 'racks,web1', 'racks': 'web2'}, None),
+	# (one that the line does not name; and to mssh the hosts file stands in front of them)
+	('webs', {'racks': 'web2'}, 'web1'), ('db9', {'db9': 'web2'}, 'db9'),
+])
+def test_a_variable_of_this_shell_is_asked_for_by_the_value_it_has_now(remote, monkeypatch, typed, variables, destination):
+	# (up to then the first host of the value that the index was built with was asked, and the command went to another one)
+	host = remote(env_lines='webs=web2,web1\nracks=rack7,rack8\nall=racks,web1\n')
+	(host.home / 'hosts').write_text('10.0.0.9 db9\n')
+	build_index(host.env)
+	for name, value in variables.items():
+		monkeypatch.setenv(name, value)
+	asked = question(host, monkeypatch, 'mssh {} tail /var/log/'.format(typed))
+	assert (asked and asked.destination) == destination
 
 
 def test_a_question_that_cannot_be_made_costs_no_answer(lines, monkeypatch):

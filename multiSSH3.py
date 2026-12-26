@@ -4142,12 +4142,13 @@ def _scp_cannot_copy_like_rsync(host):
 
 def _make_gather_directory(host):
 	'''
-	Before a gather's scp that stands in for rsync: make the destination, where it is missing, for several sources, a glob, or where a / ends it, as rsync does.
-	Without it scp fails for several sources, and legacy scp writes each file that a glob matches over the one before, with return code 0.
+	Before a gather's scp that stands in for rsync: make the destination, where it is missing, for several sources, a pattern, or where a / ends it, as rsync does.
+	Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0.
 	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
-	directory = host.command.endswith(('/', os.sep))
-	if len(host.files) == 1 and not ((directory or glob.has_magic(host.files[0])) and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
+	# (a brace is a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log)
+	directory = host.command.endswith(('/', os.sep)) or '{' in host.files[0] or glob.has_magic(host.files[0])
+	if len(host.files) == 1 and not (directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
 		return False
 	try:
 		os.mkdir(host.command)
@@ -8047,7 +8048,7 @@ def record_command_history(kwargs):
 		args (str): The command arguments to record
 
 	Returns:
-		None
+		bool: Whether the run is in a file now (not for /dev/null, which keeps none, nor where it could not be written)
 	'''
 	global __global_suppress_printout
 	global __DEBUG_MODE
@@ -8071,8 +8072,10 @@ def record_command_history(kwargs):
 			if history_file == os.path.expanduser(_BUILTIN_SETTINGS['DEFAULT_HISTORY_FILE']) and not os.path.islink(history_file):
 				# (one of another name, -hf, or behind a link may be shared on purpose)
 				_close_old_history(f, history_file)
+			recorded = stat.S_ISREG(os.fstat(f.fileno()).st_mode)
 		if __DEBUG_MODE:
 			eprint(f'Command history recorded to {history_file}')
+		return recorded
 	except Exception as e:
 		eprint(f'Error recording command history: {e!r}')
 		if __DEBUG_MODE:
@@ -10266,8 +10269,7 @@ def main(args = None):
 	# failed hosts whose server dropped the connection before login: they get a hint
 	droppedHostNames = set()
 	# record the command once: a line per repeat, each saying --repeat, would replay it repeat^2 times
-	if not args.no_history:
-		record_command_history(vars(args))
+	recorded = not args.no_history and record_command_history(vars(args))
 	# the command line runs its hosts and waits for them, whatever a config file sets for scripts
 	runArgs = dict(vars(args), no_history=True, return_unfinished=False, no_start=False)
 	for i in range(args.repeat):
@@ -10295,7 +10297,8 @@ def main(args = None):
 	# each failing host counts once, however many runs or commands it failed (or its --copy_id)
 	__mainReturnCode += len(failedHostNames - __failedHosts)
 	__failedHosts |= failedHostNames
-	if not args.no_history and _stream_is_terminal(sys.stderr):
+	# (only of a run that the history has: one kept out of it, by /dev/null too, leaves nothing for the completion either)
+	if recorded and _stream_is_terminal(sys.stderr):
 		record_just_used(args.hosts, loggedInHostNames)
 		# (what __failedHosts holds beside hosts of the run are words that named none, which may be anything typed by mistake)
 		ranHostNames = failedHostNames | succeededHosts | skippedHostNames

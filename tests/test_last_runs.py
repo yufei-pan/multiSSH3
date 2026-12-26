@@ -48,7 +48,7 @@ def mssh(tmp_path, monkeypatch, runtime):
 	'''
 	Run mssh with these words. codes: how a host's runs end, one end or a list of them, one after another (0 where it names none): a code of a
 	login that worked, or a tuple as DENIED; others: the same for each name codes does not name, from its name; terminal: whether stderr is one;
-	unreachable: hosts an earlier run found so; hosts: how many there are, for a code 'ctrl-c'; dns: a stand-in for getIP. Returns the hosts its
+	unreachable: hosts an earlier run found so; hosts: how many there are, for a code 'ctrl-c'; dns: a stand-in for getIP; history: the file of -hf. Returns the hosts its
 	commands ran on.
 	'''
 	def run(*words, **more):
@@ -80,7 +80,7 @@ def mssh(tmp_path, monkeypatch, runtime):
 			host.stdout = list(lines)
 		monkeypatch.setattr(multiSSH3, 'run_command', ends)
 		with pytest.raises(SystemExit):
-			multiSSH3.main(list(words) + ['--no_watch', '-ef', str(tmp_path / 'none.env'), '-hf', str(tmp_path / 'history')])
+			multiSSH3.main(list(words) + ['--no_watch', '-ef', str(tmp_path / 'none.env'), '-hf', str(more.get('history', tmp_path / 'history'))])
 		return ran
 	return run
 
@@ -349,6 +349,15 @@ def test_a_config_file_that_keeps_no_history_keeps_no_record(mssh, runtime, monk
 	monkeypatch.setattr(multiSSH3, 'DEFAULT_NO_HISTORY', True)
 	mssh('web[1-2]', 'uptime', codes={'web1': 1})
 	assert record(runtime) is None
+
+
+@pytest.mark.parametrize('off', ['/dev/null', 'link', 'folder'])
+def test_a_run_that_the_history_does_not_have_leaves_neither_file(tmp_path, mssh, runtime, off):
+	# the history turned off by its file, not by --no_history, or one that cannot be written
+	(tmp_path / 'link').symlink_to(os.devnull)
+	(tmp_path / 'folder').mkdir()
+	mssh('web[1-2]', 'uptime', codes={'web1': 1}, history=tmp_path / off)
+	assert os.listdir(str(runtime)) == []
 
 
 def test_a_host_counts_that_failed_in_one_command_or_one_repeat(mssh, runtime):

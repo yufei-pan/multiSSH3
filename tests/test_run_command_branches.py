@@ -873,6 +873,9 @@ def test_gather_scp_retry_for_a_plain_source(fake_host, monkeypatch):
 	(["app/*.log"], "new", ["new/a.log", "new/b.log"], 0),
 	(["ap*"], "new", ["new/app/a.log", "new/app/b.log", "new/app/sub/c.log"], 0),
 	(["app/z*"], "new", [], 1),
+	# braces are a pattern too, which the host's shell reads
+	(["app/{a,b}.log"], "new", ["new/a.log", "new/b.log"], 0),
+	(["app/{a,gone}.log"], "new", ["new/a.log"], 1),
 	# that matches one file, which is the destination then, unless that ends with /
 	(["app/a*"], "new", ["new"], 0),
 	(["app/a*"], "new/", ["new/a.log"], 0),
@@ -885,7 +888,7 @@ def test_gather_scp_retry_for_a_plain_source(fake_host, monkeypatch):
 	(["app"], "new/", ["new/app/a.log", "new/app/b.log", "new/app/sub/c.log"], 0),
 	(["gone"], "new/", [], 1),
 ], ids=["files", "file-and-directory", "directory-there", "parent-missing", "nothing-came", "glob", "glob-of-a-directory", "glob-of-nothing",
-	"glob-of-a-file", "glob-of-a-file-into-a-directory", "glob-of-contents", "one-file", "one-file-into-a-directory", "a-directory-into-a-directory",
+	"braces", "braces-of-a-file", "glob-of-a-file", "glob-of-a-file-into-a-directory", "glob-of-contents", "one-file", "one-file-into-a-directory", "a-directory-into-a-directory",
 	"nothing-came-for-a-directory"])
 def test_a_gather_that_scp_takes_over_is_laid_out_as_rsync_s(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode):
 	remote, here = tmp_path / "remote", tmp_path / "here"
@@ -900,7 +903,8 @@ def test_a_gather_that_scp_takes_over_is_laid_out_as_rsync_s(fake_host, monkeypa
 		# as legacy scp (measured on OpenSSH 8.0 and 10.0's -O): several sources want a directory; what one matches is copied one by one
 		if len(paths) > 1 and not os.path.isdir(to):
 			return 1
-		return max(start(["cp", "-r", match, to], stderr=multiSSH3.subprocess.DEVNULL).wait() for path in paths for match in sorted(glob.glob(path)) or [path])
+		return max(start(["cp", "-r", match, to], stderr=multiSSH3.subprocess.DEVNULL).wait() for path in paths for one in multiSSH3._brace_alternatives(path)
+			for match in sorted(glob.glob(one)) or [one])
 
 	def fake_popen(argv, **kwargs):
 		calls.append(argv[0])

@@ -4908,6 +4908,19 @@ def test_bash_a_quote_opened_inside_a_quoted_command_gets_the_words_of_the_comma
 	assert line == completed
 
 
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('typed, history, name, completed', [
+	('mssh h "cat \'zz', '"cat \'zzhist\'"', 'zzfile', 'mssh h "cat \'zzhist\'" '),
+	('mssh h "grep \'er', '"grep \'err\' /var/log/x"', 'errors.txt', 'mssh h "grep \'err\' /var/log/x" '),
+	('mssh h \'cat "zz', '\'cat "zz hist"\'', 'zzfile', 'mssh h \'cat "zz hist"\' '),
+], ids=['name', 'pattern', 'double-in-single'])
+def test_bash_a_quote_opened_inside_a_quoted_command_stays_where_mssh_s_history_goes_on_from_it(tmp_path, shell, typed, history, name, completed):
+	# the word of the history has that quote and a name goes in without it: what the two share ends in front of the quote. TAB took the text
+	# typed off the line in plain bash (mssh h "cat ), and put nothing in with ble.sh
+	line, got = review_line(tmp_path, shell, typed, files=[name], history=[history])
+	assert line == completed
+
+
 @pytest.mark.parametrize('typed, expected', [
 	('mssh h "cat \'zz', ["cat 'zzamp&b'", "cat 'zzd/", "cat 'zzfile'", "cat 'zzmy file'"]),
 	("mssh h 'cat \"zz", ['cat "zzamp&b"', 'cat "zzd/', 'cat "zzfile"', 'cat "zzmy file"']),

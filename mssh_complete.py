@@ -5339,8 +5339,9 @@ def remote_question(engine, request, context, base):
 	What to ask the host of the line for the word being typed (a RemoteQuestion), or None: every condition of the design's "When it asks",
 	each told without starting a process.
 
-	No password leaves by it: the one word of the line that goes to ssh is a host that the index has from elsewhere, with its user, and
-	the one that goes to the host is a path of plain characters behind no word that speaks of a password.
+	No password that a word of the line names as one leaves by it: the one word that goes to ssh is a host that the index has from elsewhere,
+	with its user, and the one that goes to the host is a path of plain characters behind no word that speaks of a password. Another program's
+	password that starts with a "/" and stands behind an option of another name (redis-cli -a /x) goes, to the host that gets it at Enter.
 	'''
 	import re
 	limit = _remote_limit(request.flags.get('ask', '0'))
@@ -5352,8 +5353,9 @@ def remote_question(engine, request, context, base):
 		if lead[-1:] == '`':
 			# a path behind a closed `...`: what stands in front of its "/" is not known
 			return None
-		# (the words of a quoted command's text end at blanks and at the marks that end a command)
-		if any(_names_a_password(word) for word in context.command_words[:-1] + re.split(r'[\s;|&()`]+', lead)):
+		# (the words of a quoted command's text end at blanks and at the marks that end a command. An mssh run there has password options of its own)
+		if (any(_names_a_password(word) for word in context.command_words[:-1] + re.split(r'[\s;|&()`]+', lead))
+				or password_like((lead or ' '.join(context.command_words[:-1])) + ' ' + path)):
 			# the word being typed may be the password itself, 'mysql --pass /a/b', or a part of it: in a quoted command every word in front of
 			# the cursor counts, as a ; or a | that starts a command for the engine may stand in a password of its own quotes
 			return None
@@ -5384,10 +5386,14 @@ def _remote_destination(engine, request, context):
 	'''
 	The first host of the line's hosts word that mssh does not have on its list of unreachable ones, as the run gives it to ssh
 	([user@]host), or None where that is not known. Only a host the index holds: a password that the line gives in a place where mssh
-	takes it for the hosts (mssh -P hunter2 web1, where -P is no password option of mssh's) is none. Two sources can hold a password as a
+	takes it for the hosts (mssh -P hunter2 web1, where -P is no password option of mssh's) is none. Two sources often hold a password as a
 	host: mssh's history, once such a line has run, and an env file's variable, a list of hosts to the index where a comma stands in it
 	(DBPW=Tr0ub4,dor9). Where an option stands in front of the hosts word, they alone do not make a name typed there known; the members of
-	an alias typed by its own name are.
+	an alias typed by its own name are. (A third, mssh's own known hosts file, holds one where DNS answered for such a line's word and an sshd
+	stood there: it counts, as it is what makes the hosts one works on known.)
+	To mssh a variable of this shell stands in front of the env files, DNS and the ssh config, and it may have been set, here or in another
+	shell, since the index was built: a name that is one is known only where its value gives the hosts the index has of it, by names that are
+	no variables themselves.
 	'''
 	number = next((number for number, (role, _) in enumerate(context.roles) if role == ROLE_HOSTS), None)
 	if number is None or not _hosts_word_known(context.words, context.roles, engine.spec) or _shell_expands(context.words[number], request.shell):
@@ -5402,6 +5408,10 @@ def _remote_destination(engine, request, context):
 		if not name:
 			return None
 		members, _, own_users = engine._host_members(name) or ([name], 1, [''])
+		if _in_environ(name) and not engine._valid_at_once(name):
+			value = os.environ[name]
+			if engine._members(value) != set(members) or any(_in_environ(word.rpartition('@')[2]) for word in split_hosts(value)):
+				return None
 		doubted = SRC_HISTORY | SRC_ALIAS if number and engine.hosts.alias_index(name) is None else 0
 		for member, own_user in zip(members, own_users):
 			run = _run_name(member, typed_user, user, own_user)
@@ -8136,9 +8146,10 @@ _mssh_complete_tab() {
 		# a quote the remote command opens at the word's start, cat 'zz in double quotes, is no part of the name, but compgen takes it for one
 		# (inside this shell's other quote; bash 4.2 also in front of a directory): off, and the word goes on as the remote shell's word for the
 		# same text (zz\ a for 'zz a: a completion may evaluate it), as the names go in. Not before a ~, which that quote keeps a name's, nor in a
-		# word holding a quote, a backslash, a $ or a backtick further on
+		# word holding a quote, a backslash, a $ or a backtick further on. Nor beside words of mssh's own, which have that quote: what both share
+		# ends in front of it, so readline would take the text typed off the line, and ble.sh put nothing in
 		_mssh_complete_one=${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-}
-		if (( _mssh_complete_inquote )) && [[ $_mssh_complete_one == [\"\'][!~]* && ${_mssh_complete_one:1} != *[\"\'\\\$\`]* && $_mssh_complete_subword == *"$_mssh_complete_one" ]]; then
+		if (( _mssh_complete_inquote && ! ${#_mssh_complete_reply[@]} )) && [[ $_mssh_complete_one == [\"\'][!~]* && ${_mssh_complete_one:1} != *[\"\'\\\$\`]* && $_mssh_complete_subword == *"$_mssh_complete_one" ]]; then
 			_mssh_complete_remote_quote "${_mssh_complete_one:1}" "$_mssh_complete_remote_spaced"
 			_mssh_complete_subword=${_mssh_complete_subword%"$_mssh_complete_one"}$_mssh_complete_value
 			_mssh_complete_xfields[_mssh_complete_xfields[0]+2]=$_mssh_complete_value
