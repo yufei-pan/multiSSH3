@@ -336,6 +336,42 @@ def test_the_lines_behind_one_that_a_host_has_more_are_shown_once(fake_host, mon
 	assert sum("■" in line for line in out) == 3
 
 
+# outputs with lines that come again and again: a blank line at every fifth, and units (like systemctl's list) of which every one has the same two lines
+_BLANKS = ["" if number % 5 == 0 else "line {}".format(number) for number in range(1, 101)]
+_UNITS = [line for number in range(40) for line in ("unit {}".format(number), "  active", "  no errors")]
+
+
+def _other_at(lines, at, other="X"):
+	return lines[:at] + [other] + lines[at + 1:]
+
+
+@pytest.mark.parametrize("outputs, shown, headers", [
+	# a host with another line in place of one that comes again: each line behind it was shown twice, once for that host and once for the others
+	([_BLANKS, _other_at(_BLANKS, 49), _BLANKS], 101, 4),
+	([_BLANKS, _other_at(_BLANKS, 94), _BLANKS], 101, 4),
+	([_UNITS, _other_at(_UNITS, 61, "  failed"), _UNITS], 121, 4),
+	([_UNITS, _other_at(_UNITS, 61, "  failed"), _other_at(_UNITS, 91, "  failed"), _UNITS], 122, 7),
+	# one unit more on one host
+	([_UNITS, _UNITS[:60] + ["unit new", "  active", "  no errors"] + _UNITS[60:], _UNITS], 123, 3),
+], ids=["a blank at 50", "a blank at 95", "one unit failed", "two units on two hosts", "one unit more"])
+def test_a_line_that_comes_again_is_not_waited_for(monkeypatch, outputs, shown, headers):
+	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
+	outputs = {"node{}".format(number): list(lines) for number, lines in enumerate(outputs, 1)}
+	out = []
+	multiSSH3.mergeOutput(set(outputs), outputs, out, multiSSH3.DEFAULT_DIFF_DISPLAY_THRESHOLD, 120)
+
+	of_host, names = {name: [] for name in outputs}, []
+	for line in out:
+		if line.startswith("■"):
+			names = multiSSH3.expand_hostnames_local([line[1:].strip()])[0]
+			continue
+		for name in names:
+			of_host[name].append(line)
+	# each host has its lines, all of them and in order, and no more lines stand there than that takes
+	assert of_host == outputs
+	assert (sum(not line.startswith("■") for line in out), sum(line.startswith("■") for line in out)) == (shown, headers)
+
+
 def test_the_text_of_several_commands_has_each_of_their_results(fake_host, monkeypatch):
 	# a program that prints what run_command_on_hosts gave for two commands: up to 6.90 only the last one's results were there, a failure of the first lost
 	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda *args, **kwargs: (120, 50))

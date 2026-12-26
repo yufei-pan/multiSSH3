@@ -6631,7 +6631,9 @@ def mergeOutput(merging_hostnames,outputs_by_hostname,output,diff_display_thresh
 		buddy = currentLines[lineToAdd].copy()
 		if len(buddy) < len(working_index_keys):
 			# we need to check the futures then
-			if any(lineToAdd in futures[hostname][0] for hostname in working_index_keys - buddy):
+			# (not for a line that comes again in what is left of this host: a host with another line in its place, a blank or a counter, would then be
+			# waited for at the next one, and fall behind for good, each line of it shown twice)
+			if any(lineToAdd in futures[hostname][0] for hostname in working_index_keys - buddy) and futures[golden_hostname][0].count(lineToAdd) < 2:
 				defer = True
 				working_index_keys -= buddy
 		if not defer:
