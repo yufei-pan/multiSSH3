@@ -77,4 +77,18 @@ The line editor (5b), on 2026-12-25:
 - **test_complete_remote_shell.py in the shell images:** bash 5.0 and 5.3 162 passed, 1 skipped each; EL9 (bash 5.1) and Debian 13 (bash 5.2) 163 passed each; CentOS 7 (bash 4.2) 124 passed, 39 skipped: the editor's rows, as it needs bash 4.4.
 - **Every completion test file,** Python 3.14: 7688 passed, 667 skipped, 13 expected failures. (Not run: 3.11 and 3.6 but for the three files, a real sshd with the editor, macOS.)
 - **On the engine from before,** the new rows fail, but for the ones that say that nobody is asked; those fail with the asking broken. 27 faults put in on purpose, one at a time: each fails a row.
-- **Looked at once, by hand:** the terminal closed while a silent host is asked (the engine and its ssh are gone when the limit is over), the window made narrower meanwhile, two TABs at once.
+- **Looked at once, by hand:** the terminal closed while a silent host is asked (the engine and its ssh are gone when the limit is over; a row since the review), the window made narrower meanwhile, two TABs at once.
+
+What the line editor's first review changed, on 2026-12-25:
+- A choice in the menu of the host's names takes nothing off the line (it had removed the rest of the path behind the cursor).
+- Names of which nothing can go in have no row in that menu.
+- A link to a directory chosen there gets no space: of a chosen name that would get one, the host is asked once more, for that name as a folder. (The names that go on from it would not tell of a link beside a longer name, /lib beside /lib64.) A link to a folder that cannot be listed keeps the space; one whose listing takes too long or is too long to read counts as a late host.
+- Keys typed while a host that gives no names was asked stay the line's: TAB opens no menu over keys that wait.
+- A title of that menu longer than 40 columns is shortened from the left.
+- In the Ctrl-R menu, released before: a choice takes a `$(...)` with no parentheses inside, or backticks, behind the cursor as a part of the word.
+
+Runs after those changes, on 2026-12-25:
+- **The editor, remote and remote_shell test files and the picker's:** Python 3.14 654 passed, 2 failed, 2 skipped (the two were faults of new rows, mended; the editor's file then 96 passed); Python 3.6 618 passed, 40 skipped.
+- **test_complete_remote_shell.py in the shell images:** EL9 179 passed; bash 5.3 178 passed, 1 skipped; CentOS 7 (bash 4.2) 124 passed, 55 skipped (the editor's rows).
+- **Every completion test file,** Python 3.14: 7720 passed, 1 failed, 666 skipped, 13 expected failures. The one: a ble.sh row of test_complete_shells.py, whose index build in its setup was ended by a SIGTERM; who sent it is not known. Run alone, the build went through and the row was skipped, as that image has no ble.sh.
+- **On the code from before the review** the new and changed rows fail, but for those for wrong code that passed; 16 faults put in on purpose, one at a time: each fails a row.
