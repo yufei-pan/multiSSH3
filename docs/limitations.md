@@ -1887,6 +1887,35 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: the user, 2026-12-25: "Accept it (Recommended)".
 
+### With ble.sh, TAB in a menu that opened by itself asks no host
+- Kind: known limitation
+- What the operator sees: with `bleopt complete_auto_menu` on (off by default), ble.sh opens a menu when you pause. It holds this machine's names, and a TAB then
+  goes into it: no host is asked, and where the folder is on this machine too (`/var/log`), a name of this machine's goes in. Where no menu has opened, TAB
+  asks the host.
+- The way out: press TAB before the menu opens.
+- Why: ble.sh takes the TAB for its menu; asking for that menu would ask a host while you only pause, and only a TAB may.
+- Revisit when: someone uses that option.
+- Approved: chief's decision C1504, 2026-12-26 (not the user's words; to undo: "ask the host for ble.sh's own menu too").
+
+### With ble.sh, TAB does nothing in a double-quoted command that holds a `$(...)` or a `!`
+- Kind: known limitation
+- What the operator sees: with `$(...)`, backticks, `$((...))`, a `!`, a `$` on its own or more than a name in `${...}` (`${X:-y}`, `${A[1]}`) inside the
+  double quotes, TAB does nothing, where bash's own TAB completes: for every completion, not only a path on the host. So does a `${!x}` that bash cannot read.
+  `$X`, `${X}` and `${#X}` work.
+- The way out: single quotes around the command, where the remote shell reads those.
+- Why: ble.sh calls no completion function there; for such a `${!x}` it does, but has no value for the word.
+- Revisit when: a newer ble.sh calls it.
+- Approved: chief's decision C1504, 2026-12-26 (not the user's words; to undo: "report it to ble.sh's author").
+
+### With ble.sh, a second TAB while a host is asked opens ble.sh's menu
+- Kind: known limitation
+- What the operator sees: TAB TAB while TAB waits for the host (a second at most): the name goes in highlighted, the first Enter accepts it and a second one runs
+  the line. Nothing wrong goes on the line.
+- The way out: one TAB.
+- Why: it is what ble.sh does with two TABs.
+- Revisit when: it gets in someone's way.
+- Approved: chief's decision C1504, 2026-12-26 (not the user's words).
+
 ### TAB asks the host for file names in bash only
 - Kind: deferred
 - What the operator sees: in zsh and fish, TAB in a path on the remote host offers this machine's names, as before.
