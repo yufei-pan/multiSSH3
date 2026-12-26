@@ -217,9 +217,9 @@ def test_today_s_answer_is_out_while_the_host_is_still_asked(remote):
 def test_the_two_calls_of_ssh(remote):
 	host = remote()
 	# (with `set -a` the shell exports the glue's variables, bash-completion's (tail, behind sudo), ble.sh's (COMPS, COMPV) and COMP_*, which hold
-	# the line typed, a password on it too)
+	# the line typed, a password on it too; zsh its own, test_with_all_export_no_word_of_the_line_reaches_ssh)
 	host.env.update(MSSH_PASSWORD='hunter2', SHELL='/bin/zzshell', _mssh_complete_request='mssh -p hunter3', COMP_LINE='mssh -p hunter4',
-		tail=' mssh -p hunter5 web1', COMPS='"cat x hunter6', COMPV='cat x hunter7')
+		tail=' mssh -p hunter5 web1', COMPS='"cat x hunter6', COMPV='cat x hunter7', POSTDISPLAY=' -p hunter8', ISUFFIX='hunter9')
 	host.query('mssh -u ops web1 tail /var/log/s')
 	assert host.calls() == [['-G', '--', 'ops@web1'], ['-F', 'none', '-o', 'ControlMaster=no', '-o', 'ProxyCommand=false', '-o', 'BatchMode=yes',
 		'-S', host.socket.replace('%', '%%'), '--', 'x.invalid',
