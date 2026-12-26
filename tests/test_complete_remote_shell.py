@@ -523,11 +523,11 @@ def test_no_name_of_this_machine_s_comes_over_an_answer_with_no_word(remote, wra
 
 
 def test_the_other_shells_the_menu_and_typing_in_the_editor_ask_no_host(remote, monkeypatch):   # noqa: F811
-	# fish's glue does not carry the flag (bash's carries it twice, its TAB and its editor, and zsh's once), and the engine's own queries (the
-	# menu's, the warnings', the editor's TAB where the host gives no names) start no ssh
+	# the glue of bash carries the flag twice (its TAB and its editor), zsh's and fish's once, and the engine's own queries (the menu's, the
+	# warnings', the editor's TAB where the host gives no names) start no ssh
 	host = host_with(remote, TREE)
 	texts = {name: mc.render_glue(name, ENGINE) for name in mc.SHELLS + ('fish-keys',)}
-	assert {name: text.count('ask=') for name, text in texts.items()} == {'bash': 2, 'zsh': 1, 'fish': 0, 'fish-keys': 0}
+	assert {name: text.count('ask=') for name, text in texts.items()} == {'bash': 2, 'zsh': 1, 'fish': 1, 'fish-keys': 0}
 	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
 		monkeypatch.setenv(name, host.env[name])
 	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''))

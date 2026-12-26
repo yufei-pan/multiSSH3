@@ -5220,7 +5220,7 @@ class Engine(object):
 #%% ------------ The host's own file names ----------------
 # TAB in a path on the remote host asks that host for its names, over the connection ssh shares already and over nothing else: no
 # connection is opened, no key or password tried. Today's answer goes out first; only a TAB that was pressed asks (request flag ask=SECONDS):
-# bash's own, one in ble.sh, zsh's, and the line editor's, which has the answer from editor_host_names.
+# bash's own, one in ble.sh, zsh's, fish's, and the line editor's, which has the answer from editor_host_names.
 # seconds one TAB may wait for the host, both ssh processes together (MSSH_COMPLETE_REMOTE_TIMEOUT sets it, 0 asks nobody). Measured with
 # OpenSSH 7.4 to 10.6 on one machine: ssh -G 6 to 14 ms, a command over the connection 24 to 63 ms, a listing of 20,000 names 30 to 130 ms
 # (the look at a lone link adds about 50 ms there with bash 4.2 as sh, which expands the names; 0.35 s at 100,000 names). The rest is for the
@@ -5280,17 +5280,18 @@ class RemoteQuestion(object):
 	'''
 	What TAB asks a host: the file names in the directory of path there. hosts: what of the line says which host (_line_hosts); lead: the
 	text of a quoted command in front of path; limit: the seconds it may take; base: what of the word the shell keeps (_word_base).
-	destination: the host asked, once it is known (answer).
+	fish: whether fish asks (remote_names). destination: the host asked, once it is known (answer).
 	'''
-	__slots__ = ('engine', 'base', 'hosts', 'lead', 'path', 'limit', 'destination')
+	__slots__ = ('engine', 'base', 'hosts', 'lead', 'path', 'limit', 'fish', 'destination')
 
-	def __init__(self, engine, base, hosts, lead, path, limit):
+	def __init__(self, engine, base, hosts, lead, path, limit, fish):
 		self.engine = engine
 		self.base = base
 		self.hosts = hosts
 		self.lead = lead
 		self.path = path
 		self.limit = limit
+		self.fish = fish
 		self.destination = None
 
 	def answer(self, first):
@@ -5315,7 +5316,7 @@ class RemoteQuestion(object):
 			shared = _connection_to_ask(self.destination, self.limit, until, notes) if self.destination is not None else None
 			if shared is None:
 				return None
-			names = remote_names(shared, directory, typed, self.limit, until, directives, notes)
+			names = remote_names(shared, directory, typed, self.limit, until, directives, notes, self.fish)
 		except RemoteLate:
 			_debug('remote paths: no answer in time')
 			with open(os.path.join(self.engine.directory, REMOTE_LATE_NAME), 'a') as f:
@@ -5391,7 +5392,7 @@ def remote_question(engine, request, context, base):
 	hosts = _line_hosts(engine, request, context)
 	if hosts is None or _remote_was_late(engine.directory):
 		return None
-	return RemoteQuestion(engine, base, hosts, lead, path, limit)
+	return RemoteQuestion(engine, base, hosts, lead, path, limit, request.shell == 'fish')
 
 def _names_a_password(word):
 	'''Whether a word of a remote command, as typed, is an option with "pass" in its name, or sshpass, whose -p takes the password.'''
@@ -5536,13 +5537,13 @@ def _connection_to_ask(destination, limit, until, notes):
 		return None
 	return shared
 
-def remote_names(shared, directory, typed, limit, until, directives, notes):
+def remote_names(shared, directory, typed, limit, until, directives, notes, fish):
 	'''
 	The names in directory (its text ends in "/") on the host, a directory's with a "/", asked over the connection shared (_connection_to_ask),
 	or None: no listing. What became of it is written into the file notes. Whatever characters the names hold: what of them goes on the line,
 	the caller says. typed is the text behind the directory: where one name alone goes on from it and is a link to a directory, it gets its
 	"/" only if it was typed whole, as bash does it (rm -rf link/ empties what the link leads to); else "unfinished" goes into directives: no
-	space behind the name.
+	space behind the name. With fish as fish does it: that link gets its "/" at once, and a hidden name is none unless a "." was typed.
 
 	Raises:
 		RemoteLate: no answer by the time until, limit seconds after mssh said whom to ask, or one too long to read
@@ -5572,13 +5573,13 @@ def remote_names(shared, directory, typed, limit, until, directives, notes):
 	if not names and listed != '0':
 		# not there, or not to be read; an empty one ends with 0. (With names the status says little: a file that goes while ls runs makes it fail)
 		return None
-	names = [name for name in names if name.rstrip('/') and '/' not in name[:-1]]
+	names = [name for name in names if name.rstrip('/') and '/' not in name[:-1] and not (fish and name[0] == '.' and typed[:1] != '.')]
 	if link == '/':
 		# the host's glob took one name, a directory or a link to one: the one here that goes on from typed as written, hidden or not: beside a
 		# hidden one it is not alone, as at a prompt. One without a "/" is a link (ls marks a directory)
 		found = [number for number, name in enumerate(names) if name.startswith(typed)]
 		if len(found) == 1 and names[found[0]][-1] != '/':
-			if names[found[0]] == typed:
+			if names[found[0]] == typed or fish:
 				names[found[0]] += '/'
 			else:
 				directives.add('unfinished')
@@ -11589,7 +11590,8 @@ function __mssh_complete_request --argument-names flags before after word
 end
 function __mssh_complete_query --argument-names flags before after word
 	# print the records of the engine's answer, one per line; status 1, and nothing printed anywhere,
-	# when there is no answer within MSSH_COMPLETE_TIMEOUT seconds
+	# when there is no answer within MSSH_COMPLETE_TIMEOUT seconds. With "ask" in flags a second one may
+	# follow, by the host's own limit: the engine then goes on for that, past the signal sent below
 	set -l limit 0.3
 	set -q MSSH_COMPLETE_TIMEOUT; and set limit $MSSH_COMPLETE_TIMEOUT
 	set -l lines
@@ -11597,8 +11599,8 @@ function __mssh_complete_query --argument-names flags before after word
 		set lines (__mssh_complete_request "$flags" "$before" "$after" "$word" | command timeout $limit @ENGINE@ query 2>/dev/null)
 	else
 		# no coreutils timeout (macOS): sh keeps the time limit. It runs the engine in the background on
-		# files (the request read whole first, so fish never waits to write it), and a timer; it prints
-		# the answer when the engine ends, or stops it and prints nothing when the timer does. A failure
+		# files (the request read whole first, so fish never waits to write it), and a timer that ends
+		# it as timeout does; it prints what the engine has written once that has ended. A failure
 		# to start the engine is then sh's to report (fish prints its own on the terminal)
 		set lines (__mssh_complete_request "$flags" "$before" "$after" "$word" | command sh -c '
 			limit=$1
@@ -11610,16 +11612,22 @@ function __mssh_complete_query --argument-names flags before after word
 			}
 			trap cleanup HUP INT TERM
 			request=$(mktemp) && answer=$(mktemp) || cleanup
-			(sleep "$limit"; kill "$$") >/dev/null 2>&1 &
-			timer=$!
 			cat >"$request"
 			"$@" <"$request" >"$answer" &
 			engine=$!
+			(sleep "$limit"; kill "$engine") >/dev/null 2>&1 &
+			timer=$!
 			wait "$engine"
 			kill "$timer"
 			cat "$answer"
 			rm -f "$request" "$answer"
 		' sh $limit @ENGINE@ query 2>/dev/null)
+	end
+	# the second answer takes the place of the first if it is whole, but for "vain" (the host gave no names)
+	set -l second (contains -i -- MSSHC1 $lines[2..-1])
+	if set -q second[1]
+		test "$lines[-1]" = E; and test "$lines[-2]" != 'D vain'; and set -e lines[1..$second]
+		or set lines $lines[1..$second]
 	end
 	test (count $lines) -ge 2; and test "$lines[1]" = MSSHC1; and test "$lines[-1]" = E; or return 1
 	set -q lines[3]; and printf '%s\n' $lines[2..-2]
@@ -11679,7 +11687,12 @@ switch "$FISH_VERSION"
 			set -l after (string sub -s (math (string length -- "$before") + 1) -- "$full")
 			set -l word (commandline -ct)
 			set -l remote 0
-			set -l lines (__mssh_complete_query nul=0 "$before" "$after" "$word")
+			# (a TAB: fish's own suggestions call no function. In a path on the remote host the engine may ask that host for its names. Not where
+			# more words of a quoted command stand behind the cursor in the word: fish 3.7 and 4.2 give the whole, and the last path would be completed)
+			set -l ask "ask=$MSSH_COMPLETE_REMOTE_TIMEOUT"
+			set -l at (commandline -C -t 2>/dev/null)
+			string match -qr -- "^.{$at}.*[\s;&|<>]" "$word" 2>/dev/null; and set ask
+			set -l lines (__mssh_complete_query "nul=0 $ask" "$before" "$after" "$word")
 			or begin
 				# no answer (slow, failing or missing engine): file names where they are right, as in the bash glue (with -G, -f's value, -fs's
 				# too, is the remote host's: the word behind the option or behind its =. Every other file option's is this machine's)
@@ -12704,11 +12717,37 @@ def _cmd_query():
 	sys.stdout.buffer.write(format_response(response, nul=nul))
 	sys.stdout.buffer.flush()
 	if question is not None:
+		if request.shell == 'fish':
+			import signal
+			# fish's glue ends the engine by a signal when the time for the first answer is over: that one is out, and the host has a limit of
+			# its own. An engine that hangs past it (a temporary directory on a dead disk) would then hold fish for good, where the other shells
+			# stop waiting by themselves: it ends by a timer, after the seconds more= names (the host's, and one in which mssh says whom to ask),
+			# by the signal's default action, as a handler of Python's does not run in a process that hangs
+			signal.signal(signal.SIGTERM, signal.SIG_IGN)
+			signal.signal(signal.SIGALRM, signal.SIG_DFL)
+			signal.setitimer(signal.ITIMER_REAL, question.limit + 1.0)
 		second = _ask_the_host(question, response)
 		if second is not None:
+			# (fish cannot tell that keys wait, as the other glues do. Where the host gave no names: an answer with no word, so that nothing
+			# goes in in front of them. Behind a name that alone goes on fish puts its space, and the end of a quote, and the keys would be a
+			# word of their own, rm -rf data *: offered a second time, with a "/", it gets neither)
+			if request.shell == 'fish' and _keys_wait():
+				if 'vain' in second.directives:
+					second.directives = {'nodefault', 'listed'}
+				elif len(second.candidates) == 1 and second.candidates[0].text[-1:] != '/':
+					second.candidates.append(Candidate(second.candidates[0].text + '/'))
 			sys.stdout.buffer.write(format_response(second, nul=nul))
 			sys.stdout.buffer.flush()
 	return 0
+
+def _keys_wait():
+	'''Whether keys typed wait in the terminal, which a shell that completes has in a mode that hands each one on.'''
+	import select
+	try:
+		with open('/dev/tty', 'rb', 0) as terminal:
+			return bool(select.select([terminal], [], [], 0)[0])
+	except OSError:
+		return False
 
 def _ask_the_host(question, first):
 	'''
