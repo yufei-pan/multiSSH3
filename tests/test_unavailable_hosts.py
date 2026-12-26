@@ -1126,3 +1126,72 @@ def test_host_that_printed_before_timing_out_is_not_unreachable(fake_host, monke
 	host = finish_run(fake_host("mock-a", "true"), 124, stderr, [], stdout)
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
+
+
+def _runs_over(monkeypatch, tmp_path, down):
+	'''
+	run(prefix, **kwargs): the hosts whose command a run of mock-a (10.0.0.7) with this interface prefix started. One found
+	unreachable is one whose address in ssh's place is in down, a set that the test may change between the runs.
+	'''
+	path = _cache_unreachable(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: "10.0.0.7")
+	ran = []
+
+	def answer(host, sem, timeout=60, passwds=None, **kwargs):
+		ran.append(host.name)
+		host.unreachable = multiSSH3._prefixed_address(host.ip, host.interface_ip_prefix) in down
+		host.returncode = 255 if host.unreachable else 0
+
+	monkeypatch.setattr(multiSSH3, "run_command", answer)
+
+	def run(prefix, hosts="mock-a", **kwargs):
+		del ran[:]
+		multiSSH3.run_command_on_hosts(hosts=hosts, commands=["true"], interface_ip_prefix=prefix, no_watch=True, no_output=True, no_history=True, called=True, **kwargs)
+		return list(ran)
+
+	return path, run
+
+
+@pytest.mark.parametrize("down, listed_by, tried_by", [("10.9.0.7", "10.9", None), ("10.0.0.7", None, "10.9"), ("10.9.0.7", "10.9.", "10.8")])
+def test_a_host_down_on_one_interface_is_tried_over_another(monkeypatch, tmp_path, down, listed_by, tried_by):
+	# up to 6.90 a host whose InfiniBand link was down (-pre) was skipped over the management network too, with exit code 0
+	path, run = _runs_over(monkeypatch, tmp_path, {down})
+
+	assert run(listed_by) == ["mock-a"]
+	# over the interface that did not answer it is skipped, over another it is tried; that it answers there says nothing of the first
+	assert run(listed_by) == []
+	assert run(tried_by) == ["mock-a"]
+	assert run(listed_by) == []
+	assert len(multiSSH3._read_unavailable_hosts_file(str(path))) == 1
+
+
+def test_a_host_that_answers_again_on_its_interface_comes_off_the_list(monkeypatch, tmp_path):
+	down = {"10.9.0.7"}
+	path, run = _runs_over(monkeypatch, tmp_path, down)
+
+	assert run("10.9", hosts="root@mock-a") == ["root@mock-a"]
+	down.clear()
+	assert run("10.9", hosts="root@mock-a", skip_unreachable=False) == ["root@mock-a"]
+	assert multiSSH3._read_unavailable_hosts_file(str(path)) == {}
+
+
+@pytest.mark.parametrize("skip_unreachable", [True, False])
+def test_what_another_mssh_put_on_the_list_meanwhile_stays(monkeypatch, tmp_path, skip_unreachable):
+	# up to 6.90 the one that ended later wrote back the list as it had read it at its start: a host that another had found to answer again
+	# was skipped once more, with exit code 0, and one that it had found unreachable was waited out again
+	path = _cache_unreachable(monkeypatch, tmp_path, "mock-b", "mock-c")
+	expiry = int(multiSSH3.time.time()) + 200
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname)
+
+	def meanwhile(host, sem, timeout=60, passwds=None, **kwargs):
+		if host.name == "mock-a":
+			path.write_text("#written,{}\nmock-c,{}\nmock-d,{}\n".format(int(multiSSH3.time.time()), expiry, expiry))
+		host.unreachable = host.name == "mock-a"
+		host.returncode = 255 if host.unreachable else 0
+
+	monkeypatch.setattr(multiSSH3, "run_command", meanwhile)
+	multiSSH3.run_command_on_hosts(hosts="mock-a,mock-e", commands=["true"], skip_unreachable=skip_unreachable, no_watch=True, no_output=True, no_history=True, called=True)
+
+	listed = multiSSH3._read_unavailable_hosts_file(str(path))
+	assert sorted(listed) == ["mock-a", "mock-c", "mock-d"] and listed["mock-c"] == expiry
+	assert sorted(multiSSH3.__globalUnavailableHosts) == ["mock-a", "mock-c", "mock-d"]

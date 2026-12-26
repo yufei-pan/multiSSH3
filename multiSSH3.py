@@ -4677,6 +4677,14 @@ def _prefixed_address(ip, prefix):
 	numbers = str(prefix).rstrip('.').split('.')
 	return '.'.join(numbers[:3] + str(ip).split('.')[min(3, len(numbers)):])
 
+def _reached_as(name, ip, prefix):
+	'''
+	What mssh reaches a host by, its user in front: its name, or the address that an interface IP prefix puts in the name's place. The list of
+	unreachable hosts knows it by this: a host that is down on one interface may well answer on another.
+	'''
+	address = _prefixed_address(ip, prefix)
+	return name if address == ip else ''.join(name.rpartition('@')[:2]) + address
+
 def _interface_prefix_warning(prefix, names):
 	'''The warning for hosts an interface IP prefix cannot apply to: mssh connects to them by name.'''
 	return f"Warning: interface IP prefix {prefix} not applied to {','.join(compact_hostnames_local(names))}: no IPv4 address, connecting by name"
@@ -7615,23 +7623,23 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 	Put what the finished hosts' tries showed (Host.unreachable) on the unreachable list, and write it. A host the last try that
 	told found unreachable is listed for unavailable_host_expiry seconds; one it showed to answer (a try that returned 0, or one
 	of mssh's own ssh, scp or rsync that did not show it unreachable, without ssh's log too) comes off; a host no try told of
-	keeps its entry as it was. unavailableHosts is the run's own: the shared list, or under -a a dict of what this run found,
-	which an entry of an earlier run left as it was does not join.
+	keeps its entry as it was, and so does each that another mssh put on the list, or took off, since this run read it: the file is
+	read again. unavailableHosts is the run's own: the shared list, or under -a a dict of what this run found, which an entry of an
+	earlier run left as it was does not join.
 	'''
 	global __globalUnavailableHosts
-	availableHosts = set()
+	availableHosts, found = set(), {}
 	for host in hosts:
+		name = _reached_as(host.name, host.ip, host.interface_ip_prefix)
 		if host.unreachable:
-			unavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
-			__globalUnavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
+			found[name] = int(time.time() + unavailable_host_expiry)
 		elif host.unreachable is False:
-			availableHosts.add(host.name)
-			unavailableHosts.pop(host.name, None)
-			__globalUnavailableHosts.pop(host.name, None)
-	unavailable_to_persist = dict(__globalUnavailableHosts)
-	unavailable_to_persist.update(unavailableHosts)
-	canonical_unavailable = _write_unavailable_hosts_file(_unavailable_hosts_file_path(), unavailable_to_persist, availableHosts)
-	own = {name: canonical_unavailable[name] for name in unavailableHosts if name in canonical_unavailable}
+			availableHosts.add(name)
+	path = _unavailable_hosts_file_path()
+	unavailable_to_persist = _read_unavailable_hosts_file(path) if path and os.path.exists(path) else dict(__globalUnavailableHosts)
+	unavailable_to_persist.update(found)
+	canonical_unavailable = _write_unavailable_hosts_file(path, unavailable_to_persist, availableHosts)
+	own = {name: canonical_unavailable[name] for name in set(unavailableHosts).union(found) if name in canonical_unavailable}
 	__globalUnavailableHosts.clear()
 	__globalUnavailableHosts.update(canonical_unavailable)
 	if unavailableHosts is not __globalUnavailableHosts:
@@ -8363,6 +8371,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		read_from = unavailable_path
 		if os.path.exists(unavailable_path):
 			loaded_unavailable = _read_unavailable_hosts_file(unavailable_path)
+			# (a host that another mssh took off since this program's last run is off here too)
+			__globalUnavailableHosts.clear()
 		else:
 			# after an upgrade from 6.55 a run reads its list, until one writes ours (with the hosts it read, as any list it read):
 			# from then on ours is the list (a host this mssh takes off stays off)
@@ -8449,8 +8459,9 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			unavailable_host_expiry=unavailable_host_expiry, pre_merge=pre_merge_hosts)
 	def listed(host):
 		'''When host stops being skipped, when it was unreachable in a recent run (with -a, in an earlier command of this run); else None.'''
-		if skip_unreachable and host in unavailableHosts and unavailableHosts[host] > time.time():
-			return unavailableHosts[host]
+		name = _reached_as(host, targetHostDic[host], interface_ip_prefix)
+		if skip_unreachable and name in unavailableHosts and unavailableHosts[name] > time.time():
+			return unavailableHosts[name]
 		return None
 	if copy_id:
 		if 'ssh-copy-id' in _binPaths:
@@ -8463,8 +8474,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			for host in targetHostDic:
 				under_sshpass = bool(password and 'sshpass' in _binPaths)
 				# host already carries user@ when username is set, see expand_hostnames. The key goes to the address the commands go to (-pre)
-				address = _prefixed_address(targetHostDic[host], interface_ip_prefix)
-				command = _copy_id_command(host if address == targetHostDic[host] else ''.join(host.rpartition('@')[:2]) + address, identity_file, extraargs, with_files=bool(file or file_sync))
+				command = _copy_id_command(_reached_as(host, targetHostDic[host], interface_ip_prefix), identity_file, extraargs, with_files=bool(file or file_sync))
 				expiry = listed(host)
 				if expiry is not None:
 					# skipped as its command is (-a tries it): reported with the other copies, not counted
@@ -8481,7 +8491,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					# ssh-copy-id asks for the password on the terminal, one host after the other. Every word of
 					# command is quoted; os.system, not Popen, so a Ctrl-C reaches only ssh-copy-id (see below)
 					eprint(f"> {command}")
-					typed = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host])
+					typed = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host], interface_ip_prefix=interface_ip_prefix)
 					typed.returncode = _wait_status_return_code(os.system(command))
 					if typed.returncode == 0:
 						# ssh-copy-id logged in: the host answered
