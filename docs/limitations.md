@@ -1789,21 +1789,21 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - What the operator sees: with `-J a,b`, where b takes the login and then refuses the user without a word (PAM), mssh makes that login up to four
   times for each host behind it, a copy up to eight times. As in 6.88. The first jump host, and the host itself, are asked once.
 - Why: the ssh in the middle names no address in its line, and mssh reads the lines together.
-- Revisit when: 6.90, which goes by the first line alone.
+- Revisit when: 6.91, which goes by the first line alone.
 
 ### A path on the host with a blank and a name with a glob and a `\` of its own finds nothing
 - Kind: deferred
 - What the operator sees: `mssh -G -f '/srv/x y\x2d*' web1 ./`, or `mnt-a\x2d*` beside `my app` in one copy, ends with exit code 1, and a push makes a folder
   of that very name. 6.88 with an rsync of 2022 or later fetched them. Give the two an `-f` of their own, or a command of their own.
 - Why: with `-s` rsync reads the `\` as a quote, and without it an old rsync takes the blank for an end.
-- Revisit when: 6.90, which asks rsync once how it reads paths.
+- Revisit when: 6.91, which asks rsync once how it reads paths.
 
 ### Two small ones of scp and of a busy jump host
 - Kind: deferred
 - What the operator sees: a `[!x]` in a path to fetch by scp finds nothing (exit code 1; `[^x]` does). And 2 to 4% of the connections that a busy jump host turns
   away end with `Broken pipe` and are not tried again. Both as in 6.88.
 - Why: scp quotes the `!` for the host's shell; and mssh does not know that line yet.
-- Revisit when: 6.90.
+- Revisit when: 6.91.
 
 ### After a run, a typed list with a host that is down does not come first
 - Kind: known limitation
