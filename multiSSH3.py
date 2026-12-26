@@ -1378,20 +1378,17 @@ class Host:
 		return newHost
 
 #%% ------------ Exportable Help Functions ----------------
-def find_ssh_key_file(searchPath = DEFAULT_SSH_KEY_SEARCH_PATH):
+def find_ssh_key_file(searchPath = ...):
 	'''
 	Find the ssh public key file
 
 	Args:
-		searchPath (str, optional): The path to search. Defaults to DEFAULT_SSH_KEY_SEARCH_PATH.
+		searchPath (str, optional): The path to search. Defaults to DEFAULT_SSH_KEY_SEARCH_PATH as it is now: a --config_file is read after the import.
 
 	Returns:
 		str: The path to the ssh key file
 	'''
-	if searchPath:
-		sshKeyPath = searchPath
-	else:
-		sshKeyPath ='~/.ssh'
+	sshKeyPath = (DEFAULT_SSH_KEY_SEARCH_PATH if searchPath is ... else searchPath) or '~/.ssh'
 	for sshKeyFile in POSSIBLE_SSH_KEY_FILES:
 		if os.path.exists(os.path.expanduser(os.path.join(sshKeyPath,sshKeyFile))):
 			return os.path.join(sshKeyPath,sshKeyFile)
@@ -9305,7 +9302,7 @@ def get_parser():
 	parser.add_argument('-uhe','--unavailable_host_expiry', type=_whole_number, help=_plain_help(f"Time in seconds to expire the unavailable hosts (default: {DEFAULT_UNAVAILABLE_HOST_EXPIRY})"), default=DEFAULT_UNAVAILABLE_HOST_EXPIRY)
 	parser.add_argument('-X',"-sh","--skip_hosts", type=str, action=_AddHosts, help=_plain_help(f"Skip the hosts in the list. Given again, it adds to the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
 	parser.add_argument('--generate_config_file', action='store_true', help='Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout')
-	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, Warning: will over write CLI options. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
+	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, after the default ones. Options on the command line go before its settings. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
 	parser.add_argument('--store_config_file',type = _path_to_write,nargs='?',help=_plain_help(f'Refresh / store the specified config file with new params and command line args into the config file. Defaults to the first config file found in search path: {__working_config_file}'),const=...)
 	parser.add_argument('--debug', action='store_true', help='Print debug information')
 	parser.add_argument('-ci','--copy_id', action='store_true', help='Copy the ssh id to the hosts')
