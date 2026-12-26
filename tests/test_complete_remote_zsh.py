@@ -74,6 +74,17 @@ OF_ZSH = [
 	('bash -c "mssh web1 ls /srv/z', 'bash -c "mssh web1 ls /srv/zz/'),
 	('bash -c "mssh web1 cat /srv/zz/sy', 'bash -c "mssh web1 cat /srv/zz/syslog'),   # (zsh's own way there)
 	("sh -c 'mssh web1 \"cat /srv/zz/sy", "sh -c 'mssh web1 \"cat /srv/zz/syslog\" "),
+	# a word of more than one quote, and a pair of backticks inside one: the quote that is open at the cursor is closed, or none
+	('mssh web1 cat "/srv/zz/"sy', 'mssh web1 cat "/srv/zz/"syslog '),
+	('mssh web1 \'cat \'"/srv/zz/sy', 'mssh web1 \'cat \'"/srv/zz/syslog" '),
+	('mssh web1 "cd `pwd` && cat /srv/zz/sy', 'mssh web1 "cd `pwd` && cat /srv/zz/syslog" '),
+	('mssh web1 "echo `id`; cat /srv/zz/sy', 'mssh web1 "echo `id`; cat /srv/zz/syslog" '),
+	('mssh web1 "echo $(id); cat /srv/zz/sy', 'mssh web1 "echo $(id); cat /srv/zz/syslog" '),
+	# mssh itself in backticks: zsh gives the backtick as the open quote, the word has none of its own unless one is typed
+	('echo `mssh web1 cat /srv/zz/sy', 'echo `mssh web1 cat /srv/zz/syslog '),
+	('x=`sudo mssh web1 cat /srv/zz/sy', 'x=`sudo mssh web1 cat /srv/zz/syslog '),
+	('"`mssh -f x web1 /srv/zz/sy', '"`mssh -f x web1 /srv/zz/syslog '),
+	('echo `mssh web1 "cat /srv/zz/sy', 'echo `mssh web1 "cat /srv/zz/syslog" '),
 	# a copy's path behind the option's =
 	('mssh -G web1 --file=/srv/zz/sy', 'mssh -G web1 --file=/srv/zz/syslog '),
 	('mssh -G web1 --file="/srv/z', 'mssh -G web1 --file="/srv/zz/'),
@@ -130,7 +141,8 @@ def test_the_next_tab_goes_on_inside_the_directory(remote, opener, extra):   # n
 
 
 @pytest.mark.parametrize('settings, line, keys, expected', [
-	('', 'mssh -G -f /srv/zz/sy web1 .', LEFT * len(' web1 .'), 'mssh -G -f /srv/zz/syslog  web1 .'),
+	# (words behind the cursor: no space, as under ble.sh)
+	('', 'mssh -G -f /srv/zz/sy web1 .', LEFT * len(' web1 .'), 'mssh -G -f /srv/zz/syslog web1 .'),
 	# zsh completes the word whole, wherever the cursor stands in it, and with complete_in_word the part in front of the cursor
 	('', 'mssh web1 cat /srv/zz/sy', LEFT * 3, 'mssh web1 cat /srv/zz/syslog '),
 	('', 'mssh web1 "ls /srv/z" x', LEFT * 3, 'mssh web1 "ls /srv/zz/" x'),
@@ -141,9 +153,58 @@ def test_the_next_tab_goes_on_inside_the_directory(remote, opener, extra):   # n
 	# (the word typed is not known: nobody is asked)
 	('setopt complete_in_word', "mssh web1 ls /srv/z'a b'", LEFT * 5, "mssh web1 ls /srv/z'a b'"),
 	('', 'mssh web1 cat /srv/{zz/sy', '', 'mssh web1 cat /srv/{zz/sy'),
+	# text right behind the cursor stays one word with the name
+	('setopt complete_in_word', 'mssh web1 rm /srv/one/*', LEFT, 'mssh web1 rm /srv/one/data*'),
+	# a name's end that stands behind the cursor goes in with the name, not twice (sy|slog), where several names go on the one that ends so.
+	# Nothing is left behind it then, so zsh's space or / comes, as at zsh's own TAB
+	('setopt complete_in_word', 'mssh web1 cat /srv/zz/syslog', LEFT * len('slog'), 'mssh web1 cat /srv/zz/syslog '),
+	('setopt complete_in_word', 'mssh web1 rm /srv/one/data', LEFT * len('data'), 'mssh web1 rm /srv/one/data '),
+	('setopt complete_in_word', 'mssh web1 "cat /srv/zz/syslog; id"', LEFT * len('slog; id"'), 'mssh web1 "cat /srv/zz/syslog; id"'),
+	('setopt complete_in_word', 'mssh web1 rm /srv/zz/secure.1', LEFT * len('.1'), 'mssh web1 rm /srv/zz/secure.1 '),
+	('setopt complete_in_word', 'mssh web1 ls /srv/zz/conf.d', LEFT * len('z/conf.d'), 'mssh web1 ls /srv/zz/conf.d'),
+	('setopt complete_in_word', 'mssh web1 ls /srv/zz', LEFT, 'mssh web1 ls /srv/zz/'),
+	# (and one that no name ends in stays behind what goes in)
+	('setopt complete_in_word', 'mssh web1 cat /srv/zz/syx', LEFT, 'mssh web1 cat /srv/zz/syslogx'),
 ])
 def test_a_path_with_the_cursor_inside_the_line(remote, settings, line, keys, expected):   # noqa: F811
-	assert typed(host_of(remote), line, keys + '\t', extra=settings) == expected
+	assert typed(host_of(remote, TREE + ONE), line, keys + '\t', extra=settings) == expected
+
+
+# an open quote, and behind the cursor what this machine would run if the quote closed there
+@pytest.mark.parametrize('settings', ['', "zstyle ':completion:*' menu select", 'setopt menu_complete', "zstyle ':completion:*' menu yes select"],
+	ids=['auto_menu', 'menu-select', 'menu_complete', 'menu-yes-select'])
+@pytest.mark.parametrize('line, rest, expected', [
+	# one name
+	('mssh web1 "cat /srv/one/', ' && rm -rf old', 'mssh web1 "cat /srv/one/data && rm -rf old'),
+	("mssh web1 'cat /srv/one/", '; rm -rf old', "mssh web1 'cat /srv/one/data; rm -rf old"),
+	('mssh web1 cat "/srv/one/', ' && rm -rf old', 'mssh web1 cat "/srv/one/data && rm -rf old'),
+	# one chosen of several
+	('mssh web1 "cat /srv/two/', ' && rm -rf old', 'mssh web1 "cat /srv/two/a.log && rm -rf old'),
+	("mssh web1 'cat /srv/two/", '; rm -rf old', "mssh web1 'cat /srv/two/a.log; rm -rf old"),
+	# a quote inside backticks: the closing backtick stands behind the cursor
+	('echo `mssh web1 "cat /srv/one/', ' && rm -rf old`', 'echo `mssh web1 "cat /srv/one/data && rm -rf old`'),
+])
+def test_no_quote_closes_in_front_of_what_stands_behind_the_cursor(remote, settings, line, rest, expected):   # noqa: F811
+	session = zsh_of(host_with(remote, ONE + ['srv/two/a.log', 'srv/two/b.log']), extra='setopt complete_in_word\n' + settings)
+	try:
+		session.send(line + rest + LEFT * len(rest))
+		session.settle_down()
+		# (of two names TAB lists, and the next one puts in the first; with menu_complete or a menu that opens at once, the first TAB does)
+		for _ in range(2 if '/two/' in line and settings in ('', "zstyle ':completion:*' menu select") else 1):
+			session.send('\t')
+			session.settle_down()
+		assert session.line_after('', '\r' if 'select' in settings and '/two/' in line else '') == expected
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, rest, keys, expected', [
+	('mssh web1 "cat /srv/one/', ' && rm -rf old', 'x', 'mssh web1 "cat /srv/one/data && rm -rf oldx'),
+	("mssh web1 'cat /srv/one/", '; rm -rf old', 'x', "mssh web1 'cat /srv/one/data; rm -rf oldx"),
+	('mssh web1 "cat /srv/one/', ' && rm -rf old', '', 'mssh web1 "cat /srv/one/data && rm -rf old'),
+])
+def test_no_quote_closes_in_front_of_that_with_keys_typed_while_the_host_is_asked(remote, line, rest, keys, expected):   # noqa: F811
+	assert meanwhile(host_with(remote, TREE + ONE), line + rest + LEFT * len(rest), keys, extra='setopt complete_in_word') == expected
 
 
 @pytest.mark.parametrize('wrapper', ['', 'sudo ', 'nohup '], ids=['bare', 'sudo', 'nohup'])
@@ -231,6 +292,8 @@ TWO = ['srv/two/a.log', 'srv/two/current/', 'srv/two/deep/']
 	('mssh web1 "rm -rf /srv/two/', 1, 'mssh web1 "rm -rf /srv/two/a.log"/*'),
 	('mssh web1 "rm -rf /srv/two/', 3, 'mssh web1 "rm -rf /srv/two/deep//*'),
 	('mssh web1 "rm -rf $HOME /srv/two/', 1, 'mssh web1 "rm -rf $HOME /srv/two/a.log"/*'),
+	# mssh in backticks: no quote of the word's own
+	('echo `mssh web1 rm -rf /srv/two/', 1, 'echo `mssh web1 rm -rf /srv/two/a.log/*'),
 ])
 def test_a_name_chosen_in_the_menu_gets_no_space(remote, settings, keys, line, tabs, expected):   # noqa: F811
 	host = host_with(remote, ['srv/two/a.log', 'srv/two/deep/'])
@@ -242,6 +305,20 @@ def test_a_name_chosen_in_the_menu_gets_no_space(remote, settings, keys, line, t
 			session.send(key)
 			session.settle_down()
 		assert session.line_after('/*', '') == expected
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('settings, keys', [('', '\t\t'), ("zstyle ':completion:*' menu select", '\t\t\r'), ('setopt menu_complete', '\t')], ids=['auto_menu', 'menu-select', 'menu_complete'])
+def test_a_quote_stays_open_in_the_menu_where_one_name_is_cut_short(remote, settings, keys):   # noqa: F811
+	# (the answer does not say which of them it is)
+	session = zsh_of(host_with(remote, ['srv/mix/a.log', 'srv/mix/b c']), extra=settings)
+	try:
+		session.send('mssh web1 "rm -rf /srv/mix/')
+		for key in keys:
+			session.send(key)
+			session.settle_down()
+		assert session.line_after('/*', '') == 'mssh web1 "rm -rf /srv/mix/a.log/*'
 	finally:
 		session.close()
 
@@ -323,6 +400,28 @@ def test_the_second_answer_takes_the_place_of_the_first_if_it_comes_whole(remote
 	engine.write_text('#!/bin/sh\ncat > /dev/null\n' + script.format(FIRST, SECOND) + '\n')
 	engine.chmod(0o755)
 	assert typed(host, 'mssh web1 cat /srv/zz/t', command=[str(engine)]) == 'mssh web1 cat /srv/zz/{} '.format(name)
+
+
+def test_the_second_answer_is_waited_for_as_long_as_the_first_says(remote):   # noqa: F811
+	# (6 s behind a first answer that has 5, and says that another one may follow for 30)
+	host = host_with(remote, [])
+	engine = host.home / 'engine'
+	engine.write_text('#!/bin/sh\ncat > /dev/null\n' + "printf '{}' | sed s/5.00/30.00/; sleep 6; printf '{}'\n".format(FIRST, SECOND))
+	engine.chmod(0o755)
+	assert typed(host, 'mssh web1 cat /srv/zz/t', command=[str(engine)], extra='MSSH_COMPLETE_TIMEOUT=5') == 'mssh web1 cat /srv/zz/theirs '
+
+
+def test_zsh_asks_where_the_variable_is_not_set(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = zsh_of(host, limit='')
+	try:
+		# (the default limit is 1 s, which a loaded machine can miss: that the host was asked is what counts, by the calls ssh wrote down, or by
+		# the note of a late host where ssh was ended before it wrote its own)
+		late = host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME
+		session.send('mssh web1 tail /srv/zz/sy\t')
+		assert wait_until(lambda: host.calls() or late.exists()), screen(session)
+	finally:
+		session.close()
 
 
 # (a completion drawn, or a list, that no TAB asked for)
@@ -418,6 +517,9 @@ def meanwhile(host, line, keys, then='', which='L', **how):
 	# a directory, and the start of a name that cannot go in whole: as at any time
 	('mssh web1 "ls /srv/z', 'x"', 'mssh web1 "ls /srv/zz/x"'),
 	('mssh web1 "cat /opt/M', 'y"', 'mssh web1 "cat /opt/Myy"'),
+	# mssh in backticks: no quote of the word's own
+	('echo `mssh web1 rm -rf /srv/one/', '*', 'echo `mssh web1 rm -rf /srv/one/data*'),
+	('echo `mssh web1 rm -rf /srv/one/', '', 'echo `mssh web1 rm -rf /srv/one/data '),
 	# nothing typed meanwhile: the quote closed and the space
 	('mssh web1 rm -rf /srv/one/', '', 'mssh web1 rm -rf /srv/one/data '),
 	('mssh web1 "rm -rf /srv/one/', '', 'mssh web1 "rm -rf /srv/one/data" '),
@@ -441,14 +543,16 @@ def test_keys_typed_ahead_stand_right_behind_the_first_of_several_names_too(remo
 	assert meanwhile(host, 'mssh web1 rm -rf /srv/two/', '*', extra=extra) == 'mssh web1 rm -rf /srv/two/a.log*'
 
 
-@pytest.mark.parametrize('line, ran', [
-	('mssh web1 "cat /srv/one/', 'cat /srv/one/data'), ("mssh web1 'cat /srv/one/", 'cat /srv/one/data'), ('mssh web1 cat "/srv/one/', 'cat /srv/one/data'),
-	('mssh web1 cat /srv/one/', 'cat /srv/one/data'), ('mssh web1 "echo $((1 + 2)); cat /srv/one/', 'echo 3; cat /srv/one/data'), ('mssh web1 "cat /srv/zz/se', None),
+@pytest.mark.parametrize('line, keys, ran', [
+	('mssh web1 "cat /srv/one/', '\r', 'cat /srv/one/data'), ("mssh web1 'cat /srv/one/", '\r', 'cat /srv/one/data'), ('mssh web1 cat "/srv/one/', '\r', 'cat /srv/one/data'),
+	('mssh web1 cat /srv/one/', '\r', 'cat /srv/one/data'), ('mssh web1 "echo $((1 + 2)); cat /srv/one/', '\r', 'echo 3; cat /srv/one/data'), ('mssh web1 "cat /srv/zz/se', '\r', None),
+	# (the closing backtick typed too)
+	('echo `mssh web1 cat /srv/one/', '`\r', 'cat /srv/one/data'),
 ])
-def test_an_enter_typed_while_the_host_is_asked_runs_the_command_completed(remote, line, ran):   # noqa: F811
+def test_an_enter_typed_while_the_host_is_asked_runs_the_command_completed(remote, line, keys, ran):   # noqa: F811
 	# (of two names the start they share goes in, and the quote stays open, as at any time: Enter runs nothing)
 	host = host_with(remote, TREE + ONE)
-	meanwhile(host, line, '\r', extra=MSSH)
+	meanwhile(host, line, keys, extra=MSSH)
 	assert ((host.home / 'ran').read_text() if ran else (host.home / 'ran').exists()) == (ran or False)
 
 
@@ -502,15 +606,38 @@ def test_a_ctrl_c_ends_the_wait_and_leaves_no_ssh_behind_the_limit(remote):   # 
 		session.close()
 
 
+def test_a_terminal_closed_while_zsh_asks_leaves_no_ssh_behind(remote):   # noqa: F811
+	# the engine stays for the hang-up, and ends its ssh, which is in a session of its own, by the limit
+	host = host_of(remote)
+	(host.log / 'L').write_text('echo $$ $PPID > {0}/pid.new; mv {0}/pid.new {0}/pid; exec sleep 300\n'.format(host.log))
+	session = zsh_of(host, limit='MSSH_COMPLETE_REMOTE_TIMEOUT=5')
+	try:
+		session.send('mssh web1 tail /srv/zz/sy\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		ssh, engine = map(int, (host.log / 'pid').read_text().split())
+		# the terminal closes: what reads its master goes, and the last hold on it, so the kernel hangs up the shell and what runs in it
+		session._screen.kill()
+		session._screen.wait()
+		with open(os.devnull) as nothing:
+			os.dup2(nothing.fileno(), session.fd)
+		assert wait_until(lambda: gone(ssh) and gone(engine) and gone(session.pid))
+	finally:
+		session.close()
+
+
 # ---------------------------------------------------------------- the line typed stays here
 def test_with_all_export_no_word_of_the_line_reaches_ssh(remote):   # noqa: F811
-	# zsh has the line in parameters of its own (PREFIX, BUFFER), which are exported there once something sets them, as a widget or a
-	# completion of the operator's does
+	# zsh has the line in parameters of its own (PREFIX), which are exported there once something sets them, as a widget or a completion of
+	# the operator's does; so are a match on the line (MATCH) and a line given up by Ctrl-C (ZLE_LINE_ABORTED)
 	host = host_of(remote)
-	extra = ('setopt all_export\n_own() { BUFFER=$BUFFER; CURSOR=$#BUFFER; LBUFFER=$LBUFFER; zle expand-or-complete }; zle -N _own; bindkey "^I" _own\n'
+	extra = ('setopt all_export\n_own() { [[ $BUFFER =~ .+ ]]; zle expand-or-complete }; zle -N _own; bindkey "^I" _own\n'
 		'functions[_real]=$functions[_mssh]; _mssh() { PREFIX=$PREFIX; IPREFIX=$IPREFIX; _real "$@" }')
 	session = zsh_of(host, extra=extra)
 	try:
+		session.send('mssh -p hunter2 web1 uptime')
+		session.settle_down()
+		session.send('\x03')
+		session.settle_down('the Ctrl-C')
 		for line in ('sudo mssh -p hunter2 web1 cat /srv/zz/sy', 'mssh -p hunter2 web1 "mysql -phunter2 -e $HOME; cat /srv/zz/sy'):
 			assert session.line_after(line) == line + 'slog' + ('" ' if '"' in line else ' ')
 	finally:

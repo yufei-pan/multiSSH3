@@ -9560,7 +9560,7 @@ _mssh_complete_put_in() {
 	# word stands in front of them as it was typed (zsh would write it again from what it read of it), and of each name goes in what is not
 	# typed yet, so neither its quoting nor a matcher of the operator's has a say. Where no name goes on, nothing goes in behind the word: a
 	# match all the same, as with none zsh goes on to the matchers and completers behind, which put a name of this machine's in
-	emulate -L zsh
+	emulate -L zsh; setopt extended_glob
 	local _mssh_complete_typed=${PREFIX##*/} _mssh_complete_close=
 	local -a _mssh_complete_names _mssh_complete_dirs _mssh_complete_suffix
 	_mssh_complete_fields=("${(@f)_mssh_complete_resp}")
@@ -9571,23 +9571,33 @@ _mssh_complete_put_in() {
 	_mssh_complete_dirs=("${(@)_mssh_complete_dirs[1,${#PREFIX//[^\/]/}]}")
 	_mssh_complete_names=("${(@)_mssh_complete_names#"${(j:/:)_mssh_complete_dirs}/"}")
 	(( $#_mssh_complete_names )) || _mssh_complete_names=('')
-	IPREFIX=${${words[CURRENT]#"$compstate[quote]"}%"$SUFFIX$ISUFFIX$QISUFFIX"}
+	# the word as typed up to the cursor, its own quotes in it
+	local _mssh_complete_word=${words[CURRENT]%"$SUFFIX$ISUFFIX$QISUFFIX"}
+	IPREFIX=${_mssh_complete_word#"$compstate[quote]"}
 	PREFIX=
+	# (a name's end that stands behind the cursor already, sy|slog, goes in with the name, not twice: where names end so, of them alone, as at
+	# zsh's own TAB)
+	local _mssh_complete_ending=${(M)SUFFIX##[[:alnum:]._+,@%=:-]#(/|)}
+	_mssh_complete_dirs=("${(@M)_mssh_complete_names:#*"$_mssh_complete_ending"(|/)}")
+	(( $#_mssh_complete_dirs )) && _mssh_complete_names=("${(@)_mssh_complete_dirs}") && SUFFIX=${SUFFIX#"$_mssh_complete_ending"}
 	ISUFFIX=$SUFFIX$ISUFFIX
 	SUFFIX=
-	# behind a whole name goes the end of a quote that is open, and a space where it is the one name (without -S zsh puts in both, where it
-	# keeps the quote). No space in front of keys typed meanwhile: what they add stays a part of the name. Nor behind one of several, which
-	# zsh's menu can choose: it may be a link to a directory. Nor where the quote ends behind the cursor: zsh's space would go in front of that
-	if [[ -z $QISUFFIX ]] && _mssh_complete_inner_quote "$compstate[quote]$IPREFIX"; then
+	# (what stands behind the cursor: the rest of the word, its closing quote, the words behind. In quotes: zsh 5.0.2's local would split an array)
+	local _mssh_complete_behind="$ISUFFIX$QISUFFIX$words[CURRENT+1,-1]"
+	# behind a whole name goes the end of the quote that is open at the cursor, and a space where it is the one name (without -S zsh puts in
+	# the space, and the quote that the word starts with, open there or not). No space in front of keys typed meanwhile: what they add stays
+	# a part of the name. Nor behind one of several, which zsh's menu can choose: it may be a link to a directory. Neither goes in where
+	# more than blanks stands behind the cursor: they would go in front of that, and a closed quote leaves it to this shell
+	if [[ $_mssh_complete_behind != *[^[:blank:]]* ]] && _mssh_complete_inner_quote "$_mssh_complete_word"; then
 		_mssh_complete_close=\"
-		_mssh_complete_inner_quote "$compstate[quote]$IPREFIX\"" && _mssh_complete_close=\'
+		_mssh_complete_inner_quote "$_mssh_complete_word\"" && _mssh_complete_close=\'
 	fi
 	if [[ $_mssh_complete_fields[2] == *unfinished* || -z $_mssh_complete_names[1] ]]; then
 		# (a name that is not finished there, which of several the answer does not say, or none)
 		_mssh_complete_suffix=(-S '')
-	elif (( PENDING + KEYS_QUEUED_COUNT || $#_mssh_complete_names > 1 )) || [[ -n $QISUFFIX ]]; then
+	elif (( PENDING + KEYS_QUEUED_COUNT || $#_mssh_complete_names > 1 )) || [[ $_mssh_complete_behind == *[^[:blank:]]* ]]; then
 		_mssh_complete_suffix=(-S "$_mssh_complete_close")
-	elif [[ -n $_mssh_complete_close && -z $compstate[quote] ]]; then
+	elif [[ -n $_mssh_complete_close$compstate[quote] ]]; then
 		_mssh_complete_suffix=(-S "$_mssh_complete_close ")
 	fi
 	_mssh_complete_dirs=("${(@M)_mssh_complete_names:#*/}")
@@ -10010,18 +10020,19 @@ _mssh_complete_inner_quote() {
 	emulate -L zsh; setopt extended_glob
 	# (the names (#m) sets stay this function's: stock zsh leaves none in the shell)
 	local MATCH MBEGIN MEND
-	local _mssh_complete_quote= _mssh_complete_nul=$'\0'
+	local _mssh_complete_quote= _mssh_complete_outer= _mssh_complete_nul=$'\0'
 	local -a _mssh_complete_parts
 	local -i _mssh_complete_at
 	[[ $1 == *[\'\"\`]* ]] || return 1
 	_mssh_complete_parts=("${(@ps:\0:)${1//(#m)[\\\"\'\`\$]/$_mssh_complete_nul$MATCH$_mssh_complete_nul}}")
 	for (( _mssh_complete_at = 2; _mssh_complete_at <= $#_mssh_complete_parts; _mssh_complete_at += 2 )); do
 		case $_mssh_complete_quote$_mssh_complete_parts[_mssh_complete_at] in
-			(s\'|c\'|d\"|o\`) _mssh_complete_quote= ;;
+			(s\'|c\'|d\") _mssh_complete_quote= ;;
+			(o\`) _mssh_complete_quote=$_mssh_complete_outer ;;
 			(\\|[cdo]\\) [[ -z $_mssh_complete_parts[_mssh_complete_at+1] ]] && (( _mssh_complete_at += 2 )) ;;
 			(\") _mssh_complete_quote=d ;;
 			(\') _mssh_complete_quote=s ;;
-			(\`|d\`) _mssh_complete_quote=o ;;
+			(\`|d\`) _mssh_complete_outer=$_mssh_complete_quote; _mssh_complete_quote=o ;;
 			(\$) [[ -z $_mssh_complete_parts[_mssh_complete_at+1] && $_mssh_complete_parts[_mssh_complete_at+2] == \' ]] &&
 				_mssh_complete_quote=c && (( _mssh_complete_at += 2 )) ;;
 		esac
