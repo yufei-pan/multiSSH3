@@ -1853,12 +1853,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: deferred
 - What the operator sees: with an scp of OpenSSH before 9.0 here (CentOS 7, EL8), `mssh -G -f '/var/log/app*.log' nodes './logs/#HOST#'` from hosts
   without rsync, where `./logs/HOST` is a file, as a run leaves it that found one match, or a link of yours to nothing: each file is written over it,
-  the last one stays, and the exit code is 0. With `-W`, and where this machine has no rsync, the same also where nothing lies there. As in 6.89. The other way round, a run
+  the last one stays, and the exit code is 0. So it is with `-W`, and where this machine has no rsync. As in 6.89. The other way round, a run
   that is stopped midway leaves `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there.
-- The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands. With `-W`, and without rsync here,
-  make the folder first.
+- The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands.
 - Why: how many files a pattern matches is not known before scp has run, and for one of them a file is the right place.
-- Revisit when: 6.91: scp into a folder beside it, and a look at what came.
+- Revisit when: the next version: scp into a folder beside it, and a look at what came.
+- Narrowed: 6.91: with `-W`, and without rsync here, mssh makes a folder that is not there for a pattern too. Up to 6.90 one of the files was kept there as well.
 
 ### After a run, a typed list with a host that is down does not come first
 - Kind: known limitation

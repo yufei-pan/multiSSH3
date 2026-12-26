@@ -723,7 +723,8 @@ mssh -f ./data/ allServers /tmp/data/
 ### `-W, --scp` | _`DEFAULT_SCP`_
 - Use scp for copying files by default instead of trying rsync.
 - Can speed up operation if we know rsync will not be available on remote hosts.
-- scp's own rules apply: a trailing slash makes no difference, `./data/` copies the directory itself (to `/dest/data` when `/dest` exists).
+- A pattern fetched into a folder that is not there ( `mssh -W -G -f '/var/log/app*.log' nodes './logs/#HOST#'` ) makes that folder ( its last part alone ), so that all files come.
+- scp's own rules apply to the rest: a trailing slash makes no difference, `./data/` copies the directory itself (to `/dest/data` when `/dest` exists).
 - Remote paths are taken as written, whatever version scp is: blanks, quotes, a `\` and a `$` belong to them; only a `~` at the start, and globs in a path to fetch ( `/var/log/*.log` ), are read on the host. scp's legacy protocol (the default before OpenSSH 9.0, or `-O`) hands remote paths to the host's shell, so mssh puts a backslash before each character the shell reads specially. To know which protocol the local scp uses, mssh runs it once with `-v` and a stand-in for ssh that connects nowhere.
 
 ### `-G, -gm, --gather_mode` | False
@@ -1497,6 +1498,7 @@ __DEBUG_MODE = False
 - Two runs at the same time no longer undo each other's changes to the list of unreachable hosts.
 - `-ef A -efs B` reads both files, B last: a group that B sets, too or alone, has B's hosts. Up to 6.90 B was not read, without a word. A group from a pipe ( `-ef <(...)` ) whose lines come late is found, on older kernels too.
 - `mssh -M -f app.conf nodes /opt/`, or a copy where the config has `DEFAULT_IPMI`, copies to `/opt/`. Up to 6.90 the file went to a new folder `ipmitool ` in the home directory of the login, with exit code 0: look there. The BMCs got a login each for nothing.
+- With `-W`, or without rsync on this machine, a quoted pattern fetched into a folder that is not there makes it, and all files come. Up to 6.90 an scp before OpenSSH 9.0 here ( CentOS 7, EL8 ) wrote each file over the one before, with exit code 0: where `./logs/HOST` of such a line is a file, it is the last one.
 - An `--ipmi` host that fails shows what `ipmitool` said, and not `Error: Exhausted all matching ipmi definitions!` alone.
 - Where one host printed a line more than the others, the lines behind it are shown once again, not once for each host.
 - If you import multiSSH3: `generate_output()` of several commands' results shows each command's; up to 6.90 only the last one's.

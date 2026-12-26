@@ -4186,15 +4186,17 @@ def _scp_cannot_copy_like_rsync(host):
 		return f'it would have to list the {len(sources)} entries of {directories} on its command line, more than a command line holds.'
 	return None
 
-def _make_gather_directory(host):
+def _make_gather_directory(host, like_rsync):
 	'''
-	Before a gather's scp that stands in for rsync: make the destination, where it is missing, for several sources, a pattern, or where a / ends it, as rsync does.
-	Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0.
+	Before a gather's scp that stands in for rsync (like_rsync): make the destination, where it is missing, for several sources, a pattern, or where a / ends it,
+	as rsync does. Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0:
+	so for a pattern with --scp too, whose own rules hold for the rest.
 	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
 	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
-	directory = host.command.endswith(('/', os.sep)) or glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
-	if len(host.files) == 1 and not (directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
+	pattern = glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
+	directory = pattern or like_rsync and host.command.endswith(('/', os.sep))
+	if (len(host.files) == 1 or not like_rsync) and not (len(host.files) == 1 and directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
 		return False
 	try:
 		os.mkdir(host.command)
@@ -4203,16 +4205,19 @@ def _make_gather_directory(host):
 		return False
 	return True
 
-def _settle_gather_directory(host, returncode):
-	'''After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name.'''
-	destination = host.command
+def _settle_gather_directory(host, returncode, like_rsync):
+	'''
+	After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name. With --scp one
+	directory that a glob matched takes the name too, as scp gives it to that.
+	'''
+	destination, slash = host.command.rstrip('/' + os.sep), host.command.endswith(('/', os.sep))
 	try:
 		names = os.listdir(destination)
 		if not names:
 			os.rmdir(destination)
-		elif len(host.files) == len(names) == 1 and returncode == 0 and not destination.endswith(('/', os.sep)):
+		elif len(host.files) == len(names) == 1 and returncode == 0:
 			gathered = os.path.join(destination, names[0])
-			if not os.path.isdir(gathered):
+			if not like_rsync if os.path.isdir(gathered) else not slash:
 				aside = '{}.{}'.format(destination, uuid4().hex)
 				os.rename(gathered, aside)
 				try:
@@ -5299,10 +5304,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		tool = None
 		if not host.shell and (not host.ipmi or ipmi_definition.get('ipmi_method') == 'ssh_ipmitool'):
 			tool = ('scp' if useScp else 'rsync') if host.files else 'ssh'
-		made = useScp and scp_like_rsync and host.gatherMode and _make_gather_directory(host)
+		made = useScp and host.gatherMode and _make_gather_directory(host, scp_like_rsync)
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
 		if made:
-			_settle_gather_directory(host, returncode)
+			_settle_gather_directory(host, returncode, scp_like_rsync)
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
