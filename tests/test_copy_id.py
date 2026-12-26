@@ -10,9 +10,9 @@ import signal
 import pytest
 
 import multiSSH3
+from conftest import COPY_ID_HOST_KEY_OPTIONS as HOST_KEY_OPTIONS
 
 BINS = {"sh": "/bin/sh", "ssh": "/bin/ssh", "sshpass": "/bin/sshpass", "ssh-copy-id": "/bin/ssh-copy-id"}
-HOST_KEY_OPTIONS = "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 # ssh-copy-id gives up on a host that does not answer (test_ssh_timeouts.py)
 TIMEOUT_OPTIONS = "-o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 OK = (b"", b"", 0)
@@ -78,6 +78,32 @@ def test_copy_id_checks_host_keys_as_every_ssh_mssh_runs(monkeypatch, tmp_path, 
 	assert _copy_id_lines(argvs) == ["/bin/sshpass -e /bin/ssh-copy-id {}{} bob@mock-a".format(options, TIMEOUT_OPTIONS)]
 
 
+@pytest.mark.parametrize("ip, target", [("10.1.0.1", "bob@10.9.0.1"), ("fd00::1", "bob@mock-a"), (None, "bob@mock-a")])
+def test_the_key_goes_to_the_address_the_command_goes_to(monkeypatch, tmp_path, ip, target):
+	# (-pre puts 10.9 in front, where the host has an IPv4 address)
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: ip)
+	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: hostname)
+
+	_run(hosts="mock-a", commands=["true"], copy_id=True, username="bob", password="pw", interface_ip_prefix="10.9.")
+
+	assert [line.rsplit(" ", 1)[1] for line in _copy_id_lines(argvs)] == [target]
+	assert any(target in argv for argv in argvs)
+
+
+@pytest.mark.parametrize("password", [None, "pw"])
+@pytest.mark.parametrize("commands", [None, ["true"]])
+def test_no_start_copies_no_key(monkeypatch, tmp_path, password, commands):
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3.os, "system", lambda command: argvs.append(command) or 0)
+
+	hosts = _run(hosts="mock-[a-b]", commands=commands, copy_id=True, password=password, no_start=True)
+
+	assert argvs == []
+	assert [host.returncode for host in hosts] == [None, None]
+	assert all(host.command == "true" if commands else "ssh-copy-id" in host.command for host in hosts)
+
+
 def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 	argvs = _fake_tools(monkeypatch, tmp_path)
 
@@ -86,10 +112,21 @@ def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 
 	# the port, ssh options and jump host reach the host as ssh's do. ssh-copy-id's -i is the key to install
 	# (-k), so ssh's -i (a key to log in with) stays out, as do -F (ssh-copy-id 7.4 and 8.0 fail on it)
-	# and what ssh-copy-id has no option for
+	# and what ssh-copy-id has no option for. The user of -l gets the key, as it is the one that the commands log in as
 	# -ea's ConnectTimeout comes first, so it wins over mssh's
 	assert _copy_id_lines(argvs) == ["/bin/sshpass -e /bin/ssh-copy-id -i '{}' {} -p 2222 -o ConnectTimeout=5 "
-		"-o ProxyJump=admin@jump {} mock-a".format(os.path.expanduser("~/my key"), HOST_KEY_OPTIONS, TIMEOUT_OPTIONS)]
+		"-o ProxyJump=admin@jump -o User=alice {} mock-a".format(os.path.expanduser("~/my key"), HOST_KEY_OPTIONS, TIMEOUT_OPTIONS)]
+
+
+@pytest.mark.parametrize("password", [None, "pw"])
+@pytest.mark.parametrize("extraargs, said", [("-F /etc/cfg -p 2222", True), ("-vF /etc/cfg", True), ("-p 2222", False), (None, False)])
+def test_a_config_file_that_ssh_copy_id_does_not_take_is_named(monkeypatch, tmp_path, capsys, password, extraargs, said):
+	_fake_tools(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3.os, "system", lambda command: 0)
+
+	_run(hosts="mock-[a-b]", copy_id=True, password=password, extraargs=extraargs, quiet=False, no_output=False)
+
+	assert capsys.readouterr().err.count("ssh-copy-id takes no -F") == said
 
 
 @pytest.mark.parametrize("extraargs, taken", [
@@ -99,6 +136,9 @@ def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 	("-vo Port=2222", "-o Port=2222"),
 	("-voPort=2222", "-o Port=2222"),
 	("-vJ admin@jump", "-o ProxyJump=admin@jump"),
+	("-l admin", "-o User=admin"),
+	("-vladmin", "-o User=admin"),
+	("-l 1000", "-o User=1000"),
 	# as 6.58 took them: alone, attached, and after a bundle of rsync's (-P has no value there: ssh's values never start with -)
 	("-Jadmin@jump -p2222", "-o ProxyJump=admin@jump -p 2222"),
 	("-avzP -p 2222 --delete", "-p 2222"),
@@ -117,7 +157,7 @@ def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 	("-p4", ""),
 	("-vp80", "-p 80"),
 	("-p 4", "-p 4"),
-], ids=["vp", "4p", "vp_attached", "vo", "vo_attached", "vJ", "attached", "rsync_bundle", "P_attached", "vP_attached",
+], ids=["vp", "4p", "vp_attached", "vo", "vo_attached", "vJ", "l", "vl_attached", "l_number", "attached", "rsync_bundle", "P_attached", "vP_attached",
 	"dash_value", "dash_value_port", "P4", "avP4", "vp4", "p4", "vp80", "p_spaced"])
 def test_copy_id_takes_ssh_s_p_j_and_o_behind_its_flags(monkeypatch, tmp_path, extraargs, taken):
 	# 6.58 left them out behind ssh's flags: ssh-copy-id went to port 22, or straight to the host, and failed (with -vp 2222:
@@ -128,6 +168,18 @@ def test_copy_id_takes_ssh_s_p_j_and_o_behind_its_flags(monkeypatch, tmp_path, e
 
 	words = " ".join(part for part in (HOST_KEY_OPTIONS, taken, TIMEOUT_OPTIONS) if part)
 	assert _copy_id_lines(argvs) == ["/bin/sshpass -e /bin/ssh-copy-id {} mock-a".format(words)]
+
+
+@pytest.mark.parametrize("extraargs, taken", [("-l admin", "-o User=admin "), ("-l 8000", ""), ("-la --delete", ""), ("-ladmin", "")])
+def test_beside_files_a_word_that_scp_or_rsync_reads_is_no_user(monkeypatch, tmp_path, extraargs, taken):
+	# (scp's -l is its bandwidth limit, and -la are two flags of rsync's, as -ladmin is six)
+	argvs = _fake_tools(monkeypatch, tmp_path, bins=dict(BINS, rsync="/bin/rsync"))
+	source = tmp_path / "a.txt"
+	source.write_text("a")
+
+	_run(hosts="mock-a", commands=["/tmp/"], file=[str(source)], copy_id=True, password="pw", extraargs=extraargs)
+
+	assert _copy_id_lines(argvs) == ["/bin/sshpass -e /bin/ssh-copy-id {} {}{} mock-a".format(HOST_KEY_OPTIONS, taken, TIMEOUT_OPTIONS)]
 
 
 def test_copy_id_without_password_asks_on_the_terminal_with_the_same_options(monkeypatch, tmp_path):
@@ -356,3 +408,49 @@ def test_with_a_the_copy_id_tries_a_listed_host(monkeypatch, tmp_path, capsys):
 
 	assert code == 0 and sorted(line.split()[-1] for line in _copy_id_lines(argvs)) == ["mock-a", "mock-b"]
 	assert "Skipping unavailable host" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("key, given", [
+	("{empty}", None),  # a directory without a key that mssh knows
+	("", None),  # a script's "$KEY" with nothing in it
+	("{keys}", "{keys}/id_ed25519"),
+	("{keys}/other", "{keys}/other"),
+	(None, None),
+], ids=["no_key_in_it", "empty", "directory", "file", "not_given"])
+def test_cli_copy_id_says_when_k_gives_no_key(monkeypatch, tmp_path, capsys, key, given):
+	places = dict(empty=str(tmp_path / "empty"), keys=str(tmp_path / "keys"))
+	for folder in places.values():
+		os.mkdir(folder)
+	for name in ("id_ed25519", "other"):
+		(tmp_path / "keys" / name).write_text("")
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	key = key if key is None else key.format(**places)
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["-ci", "-p", "hunter2", "-I", "-nw"] + ([] if key is None else ["-k", key]) + ["mock-a"])
+
+	# the key is copied, as before
+	(line,) = _copy_id_lines(argvs)
+	assert not exc_info.value.code
+	assert (" -i {} ".format(given.format(**places)) in line) if given else " -i " not in line
+	warnings = [text for text in capsys.readouterr().err.splitlines() if text.startswith("Warning: -k ")]
+	assert warnings == ([] if given or key is None else [
+		"Warning: -k {!r} gives no key: ssh-copy-id installs the keys of your ssh-agent, or else the newest one in ~/.ssh.".format(key)])
+
+
+@pytest.mark.parametrize("option", ["-k", "-uk"])
+@pytest.mark.parametrize("key", [None, "id_ed25519"])
+def test_cli_copy_id_says_when_there_is_no_key_in_the_home_directory(monkeypatch, tmp_path, capsys, option, key):
+	monkeypatch.setenv("HOME", str(tmp_path))
+	(tmp_path / ".ssh").mkdir()
+	if key:
+		(tmp_path / ".ssh" / key).write_text("")
+	argvs = _fake_tools(monkeypatch, tmp_path)
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["-ci", "-p", "hunter2", "-I", "-nw", "mock-a", option])
+
+	(line,) = _copy_id_lines(argvs)
+	assert not exc_info.value.code and (" -i " in line) == bool(key)
+	warnings = [text for text in capsys.readouterr().err.splitlines() if "gives no key" in text]
+	assert warnings == ([] if key else ["Warning: {} gives no key: ssh-copy-id installs the keys of your ssh-agent, or else the newest one in ~/.ssh.".format(option)])

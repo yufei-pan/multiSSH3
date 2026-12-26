@@ -1,5 +1,5 @@
 '''
-Which paths a copy takes (-f, -fs, -G, and run_command_on_hosts' file).
+Which paths a copy takes (-f, -fs, -G, and run_command_on_hosts' file), and what it makes of an empty destination.
 
 An empty path, as a script's variable with nothing in it gives, is a path that is not there, to send and to fetch: alone it stops mssh with 66 before
 anything runs, among others a warning names it. A word that is a path stays one: up to 6.83 an empty path behind -fs was no sync at all, and the words
@@ -264,3 +264,89 @@ def test_a_generator_of_commands_is_run_with_the_history_on(here, tmp_path):
 
 	assert [host.command for host in hosts] == ["true", "date"]
 	assert history.read_text().endswith("\ttrue date\n")
+
+
+@pytest.mark.parametrize("path", [" ", "''", '" "'], ids=repr)
+def test_a_path_of_blanks_and_quotes_is_an_empty_one(here, monkeypatch, capsys, path):
+	# (up to 6.88 a fetch asked the host for a file of that name)
+	for argv in (["-f", path, "h1", "/dest/"], ["-G", "-f", path, "h1", "DIR"], ["-G", "-fs", path, "h1"]):
+		assert _main(monkeypatch, capsys, argv) == (66, [],
+			["Exiting: No source files at [{0!r}] ({0!r} is an empty path: a variable with nothing in it?) are found after resolving globs!".format(path)])
+
+
+NO_DESTINATION = "the destination is empty: write . for the {} directory"
+
+
+@pytest.fixture
+def steps(monkeypatch, keys):
+	'''What mssh does before it copies: each password asked for, each host looked up, each key copied.'''
+	def looked_up(hostname, local=False):
+		keys.append("look up " + hostname)
+		return hostname
+	monkeypatch.setattr(multiSSH3, "getIP", looked_up)
+	monkeypatch.setattr(multiSSH3, "_ask_for_password", lambda args: keys.append("ask") or args)
+	return keys
+
+
+@pytest.mark.parametrize("argv", [
+	["-f", "a", "h1", ""],
+	["h1", "-f", "a", ""],
+	["-f", "a", "h1", "--", ""],
+	["-f", "a", "h1", " "],
+	["-f", "a", "h1", "\t \r\n"],
+	["-f", "a", "h1", "''"],
+	["-f", "a", "h1", '" "'],
+	["-f", "a", "-f", "b", "h1", ""],
+	["-f", "a", "h1", "/dest/", ""],
+	["-f", "a", "h1", "", "/dest/"],
+	["-11", "-f", "a", "h1,h2", "/dest/", ""],
+	["-W", "-f", "a", "h1", ""],
+	["-ea=--delete", "-f", "./", "h1", ""],
+	["--script", "-f", "a", "h1", ""],
+	["-Q", "-f", "a", "h1", ""],
+	["-ci", "-f", "a", "h1", ""],
+	["-p", "-", "-f", "a", "h1", ""],
+	["-f", "", "h1", ""],
+	["-G", "-f", "x", "h1", ""],
+	["-G", "-W", "-f", "x", "h1", "' '"],
+], ids=" ".join)
+def test_an_empty_destination_stops_mssh_before_anything_runs(here, monkeypatch, capsys, steps, argv):
+	# up to 6.88 the files went to the home directory of each host, with exit code 0, and with rsync's --delete everything else there went
+	line = "Exiting: " + NO_DESTINATION.format("current" if "-G" in argv else "home")
+
+	assert _main(monkeypatch, capsys, argv) == (66, [], [line])
+	assert _main(monkeypatch, capsys, ["-Z"] + argv) == (0, [], [line])
+	assert steps == []
+
+
+@pytest.mark.parametrize("gather", [[], ["-G"]], ids=["push", "fetch"])
+def test_a_copy_that_names_its_destination_or_has_none_goes_on(here, monkeypatch, capsys, gather):
+	for words in (["."], ["~"], [".", "/dest/"], ["./ "], ["./''"]):
+		assert _main(monkeypatch, capsys, gather + ["-f", "a", "h1"] + words) == (0, [("h1", word, ["a"]) for word in words], [])
+	(here / " ").write_text("a file with such a name")
+	assert _main(monkeypatch, capsys, gather + ["-f", "./ ", "h1", "/dest/"]) == (0, [("h1", "/dest/", ["./ "])], [])
+	# what the shell leaves of: mssh -f a h1 $DST
+	assert _main(monkeypatch, capsys, gather + ["-f", "a", "h1"]) == (0, [("h1", str(here) + os.sep, [str(here / "a")])], [])
+
+
+@pytest.mark.parametrize("gather_mode", [False, True], ids=["push", "fetch"])
+@pytest.mark.parametrize("commands", [lambda: "", lambda: [""], lambda: " ", lambda: ["/dest/", ""], lambda: [[]], lambda: filter(None, [""])],
+	ids=["text", "list", "blank", "one of two", "no words", "filter"])
+def test_a_library_call_with_an_empty_destination_stops(here, steps, commands, gather_mode):
+	with pytest.raises(multiSSH3.MultiSSHError) as exc_info:
+		multiSSH3.run_command_on_hosts("h1", commands(), file="a", gather_mode=gather_mode, copy_id=True, no_start=True)
+
+	assert (exc_info.value.code, str(exc_info.value)) == (66, NO_DESTINATION.format("current" if gather_mode else "home"))
+	assert steps == []
+
+
+def test_the_library_goes_on_where_it_is_given_no_destination(here):
+	synced = [(str(here) + os.sep, [str(here / "a")])]
+
+	def run(commands, **kwargs):
+		return [(host.command, host.files) for host in multiSSH3.run_command_on_hosts("h1", commands, no_start=True, **kwargs)]
+	for gather_mode in (False, True):
+		assert [run(nothing, file="a", gather_mode=gather_mode) for nothing in (None, [], ())] == [synced] * 3
+		assert run("", file="a", file_sync=True, gather_mode=gather_mode) == synced
+	# with no file it is no copy, and an empty command is one
+	assert run([""]) == [("", None)]

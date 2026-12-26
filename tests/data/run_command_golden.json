@@ -528,16 +528,18 @@
    [
     "/bin/sh",
     "-c",
-    "redfishtool -S Always -a -r node1 -u admin -p admin  Systems"
+    "printf %s \"$MSSH_REDFISH_LOGIN\" | redfishtool -S Always -a -r node1 -c /dev/stdin  Systems"
    ]
   ],
   "command": "Systems",
   "envs": [
-   {}
+   {
+    "MSSH_REDFISH_LOGIN": "{\"user\": \"admin\", \"password\": \"admin\"}"
+   }
   ],
   "name": "node1",
   "output": [
-   "Running command: /bin/sh -c redfishtool -S Always -a -r node1 -u admin -p ***  Systems",
+   "Running command: /bin/sh -c printf %s \"$MSSH_REDFISH_LOGIN\" | redfishtool -S Always -a -r node1 -c /dev/stdin  Systems",
    "ok",
    "Command finished with return code 0"
   ],
@@ -1100,7 +1102,6 @@
   "name": "node1",
   "output": [
    "Warning: sshpass is not available. Please install sshpass to use password authentication.",
-   "Please provide password via live input or use ssh key authentication.",
    "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
    "ok",
    "Command finished with return code 0"
@@ -1136,7 +1137,6 @@
   "name": "node1",
   "output": [
    "Warning: sshpass is not available. Please install sshpass to use password authentication.",
-   "Please provide password via live input or use ssh key authentication.",
    "Running command: /bin/ssh -E SSH_LOG -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -- node1 uptime",
    "ok",
    "Command finished with return code 0"

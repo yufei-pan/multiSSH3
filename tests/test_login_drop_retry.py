@@ -43,6 +43,9 @@ SPLIT_DROPS = {
 	"openssh-7.4": (b"ssh_exchange_identification: read: Connection reset by peer\r\n",
 		b"ssh_exchange_identification: Connection closed by remote host\r\n"),
 }
+# no line of the banner exchange: OpenSSH 9.9 and later say no more of some MaxStartups drops, and OpenSSH from 8.0 on says the same where the host took the login and its
+# account rules (PAM) then turned the user away without a word
+UNCLEAR = ("target-closed", "closed")
 SHAPES = {JUMP_RESET_10: "bastion-reset", JUMP_CLOSED_10: "bastion-closed", TARGET_BEHIND_JUMP_CLOSED_10: "target-closed",
 	DIRECT_CLOSED_10: "closed", DIRECT_RESET_10: "reset", JUMP_RESET_80: "openssh-8.0"}
 
@@ -175,6 +178,7 @@ def test_run_ending_with_dropped_logins_hints_at_max_startups(monkeypatch, capsy
 
 	err = capsys.readouterr().err
 	assert "Hint: the server dropped 2 connections before login" in err
+	assert "may be refusing the user after the login ( PAM )" in err
 	assert "MaxStartups" in err and "-m 10" in err
 
 
@@ -202,8 +206,7 @@ def test_no_hint_for_other_failures(monkeypatch, capsys):
 # ---- trying a dropped host again
 
 
-@pytest.mark.parametrize("stderr", [JUMP_RESET_10, JUMP_CLOSED_10, TARGET_BEHIND_JUMP_CLOSED_10],
-	ids=["bastion-reset", "bastion-closed", "target-closed"])
+@pytest.mark.parametrize("stderr", [JUMP_RESET_10, JUMP_CLOSED_10, JUMP_RESET_80], ids=["bastion-reset", "bastion-closed", "openssh-8.0"])
 def test_dropped_before_login_through_a_jump_host_is_tried_again(monkeypatch, stderr):
 	host, argvs, sleeps = run(monkeypatch, [drop(stderr), OK])
 
@@ -217,15 +220,14 @@ def test_dropped_before_login_through_a_jump_host_is_tried_again(monkeypatch, st
 	assert any("dropped the connection before login" in line for line in host.output)
 
 
-@pytest.mark.parametrize("stderr", [DIRECT_CLOSED_10, DIRECT_RESET_10], ids=["closed", "reset"])
-def test_dropped_before_login_naming_the_host_is_tried_again(monkeypatch, stderr):
-	host, argvs, sleeps = run(monkeypatch, [drop(stderr), OK], ssh_config=DIRECT_CONFIG)
+def test_dropped_before_login_naming_the_host_is_tried_again(monkeypatch):
+	host, argvs, sleeps = run(monkeypatch, [drop(DIRECT_RESET_10), OK], ssh_config=DIRECT_CONFIG)
 
 	assert len(argvs) == 2
 	assert host.returncode == 0
 
 
-@pytest.mark.parametrize("shape", sorted(SPLIT_DROPS))
+@pytest.mark.parametrize("shape", sorted(set(SPLIT_DROPS).difference(UNCLEAR)))
 def test_a_drop_whose_lines_ssh_logs_is_tried_again(monkeypatch, shape):
 	stderr, log = SPLIT_DROPS[shape]
 	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255, log), OK])
@@ -237,10 +239,10 @@ def test_a_drop_whose_lines_ssh_logs_is_tried_again(monkeypatch, shape):
 @pytest.mark.parametrize("shape", sorted(SPLIT_DROPS))
 def test_a_drop_whose_lines_ssh_logs_is_noted_at_the_end(monkeypatch, shape):
 	stderr, log = SPLIT_DROPS[shape]
-	# 4 tries: the first and _LOGIN_DROP_RETRIES (3) more
+	# 4 tries: the first and _LOGIN_DROP_RETRIES (3) more; one where the host may have taken the login
 	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255, log)] * 4)
 
-	assert len(argvs) == 4 and host.returncode == 255 and host.dropped_before_login is True
+	assert len(argvs) == (1 if shape in UNCLEAR else 4) and host.returncode == 255 and host.dropped_before_login is True
 	# the last try's lines, ssh's own after the jump host's: each try reads its own lines of the file
 	assert host.stderr == (stderr + log).decode().replace("\r\n", "\n").splitlines()
 
@@ -249,6 +251,57 @@ def test_a_session_that_died_after_login_in_ssh_s_log_is_not_tried_again(monkeyp
 	host, argvs, sleeps = run(monkeypatch, [(b"", b"", 255, CLOSED_AFTER_LOGIN), OK], ssh_config=DIRECT_CONFIG)
 
 	assert len(argvs) == 1 and host.returncode == 255 and sleeps == []
+
+
+@pytest.mark.parametrize("shape", UNCLEAR)
+@pytest.mark.parametrize("passwds", [None, "pw"], ids=["key", "password"])
+def test_a_login_that_the_host_may_have_taken_is_made_once(monkeypatch, shape, passwds):
+	# a host whose account rules refuse the user without a word (pam_access): with its key known, ssh's one line is this. Each try more would be a refused
+	# login more, the password's too
+	stderr, log = SPLIT_DROPS[shape]
+	host, argvs, sleeps = run(monkeypatch, [(b"", stderr, 255, log), OK], passwds=passwds)
+
+	assert len(argvs) == 1 and sleeps == [] and host.returncode == 255
+	# (it may have been MaxStartups too: the hint at the end names both)
+	assert host.dropped_before_login is True and host.stderr == (stderr + log).decode().replace("\r\n", "\n").splitlines()
+
+
+@pytest.mark.parametrize("own", [b"kex_exchange_identification: Connection closed by remote host\r\n",
+	b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n"], ids=["openssh-8.0", "openssh-9.6"])
+@pytest.mark.parametrize("scp", [None, True], ids=["command", "scp"])
+def test_a_login_that_the_jump_host_took_and_refused_is_made_once(monkeypatch, own, scp):
+	# up to OpenSSH 9.8 the jump host's own line of the banner exchange tells its MaxStartups from an account that it refuses (PAM) without a word: where
+	# only ssh's own is there, the jump host had spoken. (From 9.9 on the lines are JUMP_CLOSED_10 both ways)
+	refused = b"Connection closed by 10.0.0.240 port 22\r\n"
+	result = (b"", refused + own + b"lost connection\n", 1) if scp else (b"", refused, 255, own)
+	host, argvs, sleeps = run(monkeypatch, [result, OK], **(dict(command="/dest/", files=["/src/a"], scp=True) if scp else {}))
+
+	assert len(argvs) == 1 and sleeps == [] and host.dropped_before_login is True
+
+
+@pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])
+def test_a_copy_s_login_that_the_host_may_have_taken_is_not_made_again(monkeypatch, scp):
+	tool_lines = b"scp: Connection closed\r\n"
+	rsync_lines = b"rsync: connection unexpectedly closed (0 bytes received so far) [sender]\nrsync error: unexplained error (code 255) at io.c(232) [sender=3.2.7]\n"
+	results = [(b"", DIRECT_CLOSED_10 + tool_lines, 255), OK]
+	if not scp:
+		results.insert(0, (b"", DIRECT_CLOSED_10 + rsync_lines, 255))
+	host, argvs, sleeps = run(monkeypatch, results, ssh_config=DIRECT_CONFIG, command="/dest/", files=["/src/a"], scp=scp)
+
+	# (scp once in rsync's place, as after any connection of its that failed)
+	assert [argv[0] for argv in argvs] == ([] if scp else ["/bin/rsync"]) + ["/bin/scp"]
+	assert host.returncode == 255 and sleeps == []
+
+
+@pytest.mark.parametrize("stderr", [b"Access denied by pam_slurm_adopt: you have no active jobs on this node\r\n", b"Authorized users only\r\n"],
+	ids=["pam", "banner"])
+def test_a_login_the_host_refused_after_it_spoke_is_not_tried_again(monkeypatch, stderr):
+	# the key was accepted and PAM's account rules turned the user away: sshd closes the connection, and ssh's own line reads as
+	# MaxStartups' does. Each try more would be one more refused login
+	host, argvs, sleeps = run(monkeypatch, [(b"", stderr, 255, DIRECT_CLOSED_10), OK], ssh_config=DIRECT_CONFIG)
+
+	assert len(argvs) == 1 and sleeps == []
+	assert host.returncode == 255 and host.dropped_before_login is False
 
 
 @pytest.mark.parametrize("stderr", [JUMP_RESET_10, JUMP_CLOSED_10, DIRECT_CLOSED_10, DIRECT_RESET_10, JUMP_RESET_80],
@@ -266,16 +319,17 @@ def test_a_remote_command_s_own_ssh_turned_away_is_not_run_again(monkeypatch, st
 
 
 @pytest.mark.parametrize("stderr", [JUMP_RESET_10, DIRECT_CLOSED_10, JUMP_RESET_80], ids=["bastion-reset", "closed", "openssh-8.0"])
-def test_without_ssh_s_log_a_drop_on_stderr_is_tried_again_as_before(monkeypatch, stderr):
-	# no file could be made (no runtime directory, a full filesystem): ssh's lines and the command's share stderr, read as in 6.54
+def test_without_ssh_s_log_a_drop_on_stderr_is_not_tried_again(monkeypatch, stderr):
+	# no file could be made (no runtime directory, a full filesystem): ssh's lines and the command's share stderr, and an ssh that the command ran may be the one
+	# that was turned away. mssh node 'echo x >> count; ssh other true' would write again
 	monkeypatch.setattr(multiSSH3, "_ssh_log_file", lambda host: None)
 	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255), OK])
 
-	assert len(argvs) == 2 and "-E" not in argvs[0]
-	assert host.returncode == 0
+	assert len(argvs) == 1 and "-E" not in argvs[0]
+	assert host.returncode == 255 and host.dropped_before_login is False
 
 
-@pytest.mark.parametrize("shape", [JUMP_RESET_10, JUMP_CLOSED_10, DIRECT_CLOSED_10, DIRECT_RESET_10, JUMP_RESET_80])
+@pytest.mark.parametrize("shape", [JUMP_RESET_10, JUMP_CLOSED_10, DIRECT_RESET_10, JUMP_RESET_80])
 def test_ssh_s_identity_warning_before_a_drop_does_not_stop_the_retry(monkeypatch, shape):
 	# -k (or -ea '-i ...') naming a missing key: ssh warns first on stderr (6.55 read the warning as a line of another kind)
 	warning = b"Warning: Identity file /nonexistent/k not accessible: No such file or directory.\r\n"
@@ -320,7 +374,7 @@ def test_legacy_scp_naming_no_host_is_tried_again(monkeypatch):
 
 def test_with_sshpass_dropped_before_login_is_tried_again(monkeypatch):
 	# a drop whose lines are only in ssh's log: the first try reads its drop there, which the command under sshpass must keep
-	host, argvs, _ = run(monkeypatch, [drop(DIRECT_CLOSED_10), OK], passwds="pw")
+	host, argvs, _ = run(monkeypatch, [drop(DIRECT_RESET_10), OK], passwds="pw")
 
 	assert len(argvs) == 2 and argvs[0][0] == "/bin/sshpass"
 	assert host.returncode == 0
@@ -445,7 +499,7 @@ def test_rsync_that_received_data_falls_back_to_scp_as_before(monkeypatch):
 @pytest.mark.parametrize("scp_line", [b"/usr/bin/scp: Connection closed\r\n", b"scp: Connection closed\r\n"])
 def test_scp_dropped_before_login_is_tried_again(monkeypatch, scp_line):
 	# scp names itself as it was started: mssh starts it by its full path
-	stderr = DIRECT_CLOSED_10 + scp_line
+	stderr = DIRECT_RESET_10 + scp_line
 	host, argvs, _ = run(monkeypatch, [(b"", stderr, 255), OK], ssh_config=DIRECT_CONFIG,
 		command="/dest/", files=["/src/a"], scp=True)
 
@@ -468,7 +522,7 @@ def test_legacy_scp_pulling_two_sources_with_a_missing_key_is_tried_again(monkey
 
 def test_legacy_scp_naming_the_host_is_tried_again(monkeypatch):
 	# scp -O (the legacy protocol) with an OpenSSH that names the address
-	stderr = DIRECT_CLOSED_10 + b"lost connection\n"
+	stderr = DIRECT_RESET_10 + b"lost connection\n"
 	host, argvs, _ = run(monkeypatch, [(b"", stderr, 1), OK], ssh_config=DIRECT_CONFIG,
 		command="/dest/", files=["/src/a"], scp=True)
 

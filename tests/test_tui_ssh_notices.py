@@ -1,7 +1,7 @@
 """
-mssh's UserKnownHostsFile=/dev/null makes ssh print "Warning: Permanently added ..." on every
-connection. The output at the end leaves such notices out (ERROR_MESSAGES_TO_IGNORE); the curses
-display drew them, so while a command was quiet every host's line showed that warning.
+ssh prints "Warning: Permanently added ..." at the first connection to a host. The output at the end
+leaves such notices out (ERROR_MESSAGES_TO_IGNORE); the curses display drew them, so while a command
+was quiet every host's line showed that warning.
 """
 import re
 import time

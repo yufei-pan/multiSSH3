@@ -535,3 +535,171 @@ entries go last, in the same commit as the change:
 - Why we had to change: `RECORD` lists `multissh3` and `multiSSH3`, one file on a Mac. pip moves each listed file away before it installs or removes anything, and stops at the second name. Up to pip 26.2 the file was gone after that, and a second run went through; from 26.3 on pip puts it back, and no run goes through.
 - Original design was wrong because: it took two names for two files. That holds on Linux, but not on every disk of a system the package installs on.
 - Lesson: two installed names that differ only in case are one file on a disk that folds case. Where both must stay for Linux, give the other system a wheel with one of the two. The cure reaches only what is installed from it: an old install may need one removal by hand.
+
+## 2026-12-24 multiSSH3: an empty destination stops a copy
+- Changed: `mssh -f app.tar web1 ''` ( `"$DST"` with nothing in it ), and any copy with an empty destination among its destinations, stops with 66 before a password is asked for, a host looked up or a key copied, and says to write `.` for the home directory ( with `-G`, for the current one ). Only blanks and quotes are empty too, for a path to copy as well: rsync and scp take them for a name, and what really has such a name is written `./` and the name. In the library, `commands=''`, `['']` and a generator that gives none raise, with a `file`; `None`, `[]` and `()` stay "no destination", which is a sync, as no word behind the hosts is on the line.
+- Why we had to change: the files went to the home directory of each host, with exit code 0 and not a word, and with rsync's `--delete` everything else there was deleted (run, with the real rsync). A script whose variable is empty is the likely case, and that loss cannot be undone.
+- Original design was wrong because: the word was handed on as typed, and to rsync and scp nothing behind the `web1:` is the home directory. 2026-12-24's "an empty path is a path that is not there" had found this for the paths and left the destination, as `''` was an accepted form with a use. In the library, `commands=''` counted as none given, so an empty destination made the call a sync, which writes to the file's own path, and in a fetch over this machine's file.
+- Lesson: a form that was accepted may be refused where going on writes or deletes in a place nobody named, and another spelling of the same meaning works in every version: `.` does what `''` did, on every rsync and scp tried. The refusal says that spelling. An empty word is one question: ask it in one function for every word whose emptiness another program would read as a place, and before the first step that does something.
+
+## 2026-12-25 multiSSH3: what is typed goes to the command that runs, and to no later one
+- Changed: each command of a line, and each repeat of `-r`, starts with nothing typed. Within one command all is as before: a line goes to every host, also to one that starts later. Up in the display brings back what was typed for this command.
+- Why we had to change: the lines were kept for the whole life of mssh, and each new command got all of them at its start. An answer to one program, a password among them, is not meant for the next.
+- Original design was wrong because: the list was made for hosts that start one after the other within a command, and was emptied for library calls only (5.50). That a line can hold several commands was not thought of.
+- Lesson: input belongs to the question it answers. Empty such a list where the thing it is for begins, in the one function that every run goes through, not where the program is called.
+
+## 2026-12-25 multiSSH3: redfishtool gets its login on its standard input
+- Changed: with `-im redfish` mssh runs `redfishtool ... -c /dev/stdin ...` and gives it the BMC's user and password there, as JSON, in place of `-u` and `-p`. redfishtool 1.0.9 (2019) or later is needed. On Windows, with no `sh`, nothing changed.
+- Why we had to change: a command line can be read by every user of the machine.
+- Original design was wrong because: README said that redfishtool has no other way to take a password. It has had one since 1.0.9; nobody had looked again.
+- Lesson: "the other program has no option for it" is true of the version that was looked at. Write the version beside it, and look again when a text that rests on it is touched. Where a program reads its options in order, put a secret's option in front of the operator's own words: a `-v` behind it does not print it.
+
+## 2026-12-25 multiSSH3: what a host's name and a user hold is mssh's own question
+- Changed: a name that starts with a `-` or holds a blank, a control character, a quote or a character that a shell acts on is no host's name, whoever knows it: it is reported and counted as one that does not resolve, and neither DNS nor `ssh -G` is asked. The same goes for a user in front of a host that starts with a `-`, or has one behind a blank, or holds a backtick, one of `;&<>|()` or a control character. OpenSSH refuses these itself from 9.6 on.
+- Why we had to change: a name counted as good where a lookup took it, and no lookup is a rule for what a name may hold.
+- Original design was wrong because: "does it resolve" was the only question. What a name may hold is another one.
+- Not done: a rule for what `-u` gives. The operator typed it, and no list from somewhere else can (docs/limitations.md, "A password written into another option's value is shown and recorded").
+- Lesson: a name from outside passes our own strict rule before any lookup; a lookup that succeeds is no proof that it is one. Take the rule from the program that the name goes to, its newest version, and the operator loses nothing that would work there.
+
+## 2026-12-25 multiSSH3: an address with zeros in front of its numbers, or with a port, is no other address
+- Changed: `10.0.0.[001-012]` is 10.0.0.1 to 10.0.0.12, and `010.0.0.5` is 10.0.0.5, among the hosts, in an alias and behind `-X`. `[fd00::1]:22` is reported as no valid host.
+- Why we had to change: the system's resolver reads a number with a zero in front as octal, and an IPv6 address with `:22` behind it is a longer IPv6 address. Both are other hosts than the ones meant, and got the command and the password.
+- Original design was wrong because: a word that the resolver takes was passed on as typed. What a person means by it was not asked.
+- Lesson: where a program below reads a number in another way than people write it, write it anew in the one form that has one reading, before it is handed on.
+
+## 2026-12-25 multiSSH3: a name in a list of hosts is that name
+- Changed: in a list ( `[web1,db-1]` ) a part that starts with a letter is a range only where it counts up; else it is a name. With no text in front of the list, a part that ends in a number is always a name ( `[web1,db-100]`, `[web1,db-100].lan` ).
+- Why we had to change: since 6.82 a list in `[]` is one host word, and its parts go through the reader of ranges. For it `db-1` was hex digits that count down, so the command ran on the others alone, without a word, and `db-100` was 38 names, with `db` and `dc` among them.
+- Original design was wrong because: a list of whole names was let in beside `node[1,3]`, and tried with `web1,web2` alone. The reader behind it had only ever seen what follows a name.
+- Not done: a pattern that keeps such a part out of a list. The word is then cut at its commas, as up to 6.81: `-X` would have skipped none of its hosts.
+- Lesson: where a new form lets more texts reach an old reader, ask what that reader makes of the ordinary texts of the new form. A name that can be read as something else is read as a name, unless only the other reading makes sense.
+
+## 2026-12-25 multiSSH3: a skip list, and the key of --copy_id, go by the address that the command goes to
+- Changed: `-X` leaves a host out also by the address that `-pre` makes of its own, and with `--ipmi` by the one of `-mpre` and of each login's `interface_ip_prefix`. `--copy_id` puts the key on the machine at `-pre`'s address. Where a prefix cannot apply, the warning before the run comes with `--script` too, and for the prefix of a BMC. A library call with `copy_id` and `no_start` returns the ssh-copy-id runs without starting them.
+- Why we had to change: `-pre 10.1. -X 10.1.0.5` still ran on 10.1.0.5, and the key and the password went to another machine than the command.
+- Original design was wrong because: the prefix was put in where the command line is built, the last step. Every step before it knew only the address without it.
+- Lesson: what a host is reached at is one question: work it out in one function, and ask that wherever an address is compared, shown or connected to.
+
+## 2026-12-25 multiSSH3: a host key check asked for in -ea counts
+- Changed: with `-o StrictHostKeyChecking=yes` ( `ask`, `accept-new` ) in `-ea` or `DEFAULT_EXTRA_ARGS`, mssh leaves its own host key options out; with a `UserKnownHostsFile`, the three that concern its own file. On a command, a copy, `--copy_id` and the ssh of `--ipmi`.
+- Why we had to change: ssh takes the first value it gets, and mssh's own stood in front. The option had no effect, and nothing said so.
+- Original design was wrong because: README says that `-ea`'s values win, and 6.31 put the timeouts behind `-ea`'s words for that. The host key options, older, stayed in front.
+- Lesson: when a rule of precedence is written down, look at every value of ours that it covers, also those from before the rule.
+
+## 2026-12-25 multiSSH3: at a terminal, what a host prints stands as text
+- Changed: in the output after the run, a control character that a host printed shows as `^[`, `^G` or `\x9b` where stdout is a terminal; colors, tabs, `ESC [ K` and `ESC ( B` go through. A file, a pipe and `-j` get what they got, and so does what `print_output` returns to a program ( what it prints at a terminal shows them as text too ). The text of a fetched link is quoted in its warning. In the live view, an unfinished line that cannot be drawn is left out.
+- Why we had to change: mssh puts the output of many hosts into one text. What one of them prints should not change what stands there of the others, or the operator's terminal.
+- Original design was wrong because: the output was handed on as a single `ssh` does, where the only host that can spoil it is the one that was asked.
+- Lesson: a report made of many sources keeps each to its own lines. Turn a source's controls into text where the report meets a terminal, and nowhere else: a file wants the bytes.
+
+## 2026-12-25 multiSSH3: mssh keeps the hosts' keys in a known hosts file of its own
+- Changed: with `SSH_STRICT_HOST_KEY_CHECKING` false, ssh, scp, rsync's ssh and ssh-copy-id get `-o UserKnownHostsFile=~/.ssh/mssh_known_hosts -o HashKnownHosts=no -o CheckHostIP=no` in place of `/dev/null`. A new host is taken as before. One that shows another key than the one kept still runs what an ssh key logs in to, but gets no password, ssh-agent or X11 display, and mssh says which command takes the old key out.
+- Why we had to change: with nothing kept, a password went to whatever machine answered at a host's address, on every run and not only the first.
+- Original design was wrong because: `/dev/null` was chosen so that a reinstalled host would not stop a run (4.87). ssh does not stop there with `StrictHostKeyChecking=no`: it goes on, and holds back only what a wrong machine must not get. Writing the keys nowhere took that away too.
+- Not done: the user's own `~/.ssh/known_hosts`, whose old lines would hold back passwords that go through today, and to which mssh would add keys that nobody looked at; a file in mssh's runtime directory, which is gone at the next boot; a `~` or a lock of our own: ssh expands the first, and many ssh appending a line each need none.
+- Lesson: before a safety of another program is switched off as a whole, look at what each of its parts does: the part that was in the way here was the question, not the memory. Where that program can keep the state itself, name it a file and keep out of it.
+
+## 2026-12-25 multiSSH3: an empty word is one of the command's words
+- Changed: `mssh web1 systemctl restart ""` asks whether the words are one command, and takes them as one by default, as it does without the empty word. Not with `-11`, where each word is a host's command, and not in a copy, whose words are paths.
+- Why we had to change: with a script's `"$SVC"` empty, `systemctl`, `restart` and a login with no command each ran on every host.
+- Original design was wrong because: "every command is one word" was asked as "has exactly one", and an empty one has none.
+- Lesson: a rule about words is tried with an empty one: it is what a script's variable with nothing in it leaves, in quotes.
+
+## 2026-12-25 multiSSH3: what a fetch brings is no way out of its destination
+- Changed: a gather keeps no symbolic link that a host sends in the place of the destination itself: it is taken off before any other try and at the run's end, with a warning. A destination that is a link of the operator's is followed, as before, and links inside a destination directory stay. Where scp stands in for rsync in a gather, a link that leads out of the destination makes way for what comes in its place, as rsync replaces it, and is put back where nothing came; after a failed connection rsync runs once more there in scp's place.
+- Why we had to change: the place on the line decides where a fetch writes. A link that came from a host is part of what was fetched, and was read as part of the operator's own layout.
+- Original design was wrong because: what one try or run leaves is what the next one finds, and no rule for all of them looked at that.
+- Not done: scp does not stay away from such a place, as a first build had it. The operator asked for the copy, and rsync shows what a copy does with a link in its way: it replaces it.
+- Lesson: what comes from outside stays data when the next step, or the next run, looks at the same place: before a tool goes on over what another one left, ask what it follows, for every way that leads there. Then make the way free, do the work and say what gave way; a refusal is the last thing to think of.
+
+## 2026-12-25 multiSSH3: a path of this machine is handed on as one
+- Changed: a source of a push gets `./` in front where a `:` stands before its first `/` (`db-12:30.sql`), and so does the destination of a fetch where the `:` came with a magic string (`#HOST#` for an IPv6 host). rsync and scp then copy that file; before, they read `db-12` as a host. A destination that was typed with such a `:` goes on as typed.
+- Why we had to change: `HOST:PATH` and a file's name share one spelling, and mssh knew which one it meant and did not say it. The copy failed, or a program went to a host that is not on the line.
+- Original design was wrong because: `--` was taken to be all that parts a name from what the program would read in it. It parts options off; the operands have a grammar of their own.
+- Lesson: hand a name to another program in a spelling that can only be what you mean, for every reading that program has: options, hosts, globs, a shell on the way. Test it with names that hold each program's own marks. What a person typed is another thing: they may mean that very grammar.
+
+## 2026-12-25 multiSSH3: a sync's directory is a name, not a text for the host's shell
+- Changed: a sync whose directory holds a character that a shell reads gives rsync `-s` (`--protect-args`), and scp's old protocol gets a line break in quotes. The directory that is written is the one of that name; only a glob in it may still find another one there. A typed destination goes as typed where it is one word to a shell, else with `-s` ( the entry of this day on a path on the host ).
+- Why we had to change: rsync before 3.2.4 leaves the path on the host to the host's shell, so a name with a blank was two paths there. Later ones still leave it the globs.
+- Original design was wrong because: a destination that is typed and one that is worked out from a file's place went one way. The first is a text its writer means for the host; the second is a name that whoever made the directory chose.
+- Lesson: ask of each word who wrote it. A name found on a disk goes to the other side by a way that reads nothing in it; only what a person typed for that side may be read there. Where one program changed its reading between versions, test the oldest and the newest that people have.
+
+## 2026-12-25 multiSSH3: a file made with the wrong permissions is put right, or said
+- Changed: `~/.mssh_history` of one's own that other users could read is closed at the next recorded run, with one note that counts the passwords of `-p` in it. A config in one's home that holds a password and that others can read is loaded with a warning at each run. Under sudo that keeps HOME, the history in the user's home is written with the user's rights, as their config is.
+- Why we had to change: 6.26 made new files with mode 0600, and 6.33 stopped writing passwords. Both mended what is written from then on, and README said "readable by its owner only" of files that were not.
+- Original design was wrong because: `open`'s mode counts for a new file alone, and nobody looked at the files that were there.
+- Lesson: when a new version writes something more carefully than the old one, the old one's files are part of the change: put them right at the first chance, or say what the user has to do. Where the right state is certain (a history that only mssh reads), do it and say so once; where somebody may rely on it (a config read by colleagues), say it and change nothing. A warning asks first whether the thing can happen at all (a closed home), or it is one more line that nobody reads.
+
+## 2026-12-25 multiSSH3: --store_config_file writes into a directory and to a device
+- Changed: `--store_config_file DIR` writes `DIR/multiSSH3.config.json`; a device or a pipe is written to as it is (a pipe that another user made gives way to the file); `--add_control_master_config` adds nothing where `~/.ssh/config` is no regular file, and says so. Before, whatever lay there was moved to a `.bak` and a new file put in its place. Root's config in a folder where others can write is root's, unless the folder's owner made the old one, and the `.bak` gets its mode on the open file.
+- Why we had to change: "the config that is there" was tested by "something is there". A folder is where the operator wants the file, and a device is not theirs to replace.
+- Original design was wrong because: the safe way to write a file (a new one, renamed over the old) was taken for every path, and is right for files alone.
+- Lesson: before replacing what lies at a path, ask what it is, not whether it is there. For what is no file, do what the word means in every other program (`cp` into a directory, `>` to a device); a refusal is for what has no meaning.
+
+## 2026-12-25 multiSSH3: --store_config_file keeps the file a path names, not its spelling
+- Changed: a relative path of `-k`, `-hf`, `-efs` and `--host_file` is stored as an absolute one. One with a `~` or `$` at its start is stored as typed, and a relative one that a config file holds already stays.
+- Why we had to change: the config is read by runs that start in other directories, where the same text is another file, or none.
+- Original design was wrong because: the options were copied into the config as text. The history had met the same thing, and writes `--config_file` and `--host_file` with their absolute paths.
+- Lesson: text that is kept for later loses what it was read with (the directory, the environment, the time): turn it into what it meant when it is stored. What a person wrote into the store themselves they may mean as written.
+
+## 2026-12-25 multiSSH3: mssh offers no file of the current directory
+- Changed: the two notes of 6.27, that a `./multiSSH3.config.json` or an env file in the current directory is no longer read and how to read it, are gone. A `--config_file` with no name, which takes `./multiSSH3.config.json`, loads it as before, with a warning where others can write to it.
+- Why we had to change: 6.27 stopped reading these files because anybody may have put them there. A note that gives the option to read them says the opposite, in mssh's own voice.
+- Original design was wrong because: the notes were written for people who moved from 6.26, whose file it was, and nobody asked whose file it is for everybody else.
+- Lesson: advice that a program prints on seeing a file is as strong as reading it: hold it to the same rule. Help for an upgrade belongs in the upgrade notes; in the program it needs an end.
+
+## 2026-12-25 multiSSH3: a fetch says what it brought that gives rights
+- Changed: where a gather brought a program with a set-user-ID or set-group-ID bit, a capability, or a device node to where other users can reach it, one warning on stderr at the run's end says how many, and the first of them. Everything comes as before, and the exit code is the copy's. The look for them takes no longer than the run did, and a note says where it was cut short.
+- Why we had to change: such a file gives its owner's rights to whoever starts it here, and nothing said that one had come.
+- Original design was wrong because: "files as they are" was made for a push, which gives a host what the operator has. In a fetch the host says what comes.
+- Not done: leaving them out (a build of 6.89 did). A fetch of `/usr/bin` is a backup too, which would lack its bits without a word: the user picked the warning.
+- Lesson: what may be meant is done and said, not taken away. Say it only where it counts (others can get there, it came in this run, it is new), or it is noise. To know what a program brought, ask the files when its output does not name every change: the time of a change is the system's own mark. What serves a warning alone is bounded by the work it follows: a folder may hold a thousand times what came, and advice that is right for one folder ( `chmod 700` ) is wrong for `/tmp`.
+
+## 2026-12-25 multiSSH3: the old config makes way when the new one is whole
+- Changed: with the answer `b`, the default, the config is moved to its `.bak` after the new one is written and synced, just before that one takes its name; where the last step fails it is put back. A backup that fails is a store that fails: the second question is gone, and without a command mssh ends with 1.
+- Why we had to change: on a full quota the move was made and the new file was not. The next runs went without any setting, the hosts to skip among them, with nothing said, and the next store put a config of defaults over the `.bak`.
+- Original design was wrong because: the backup was a step of its own, in front of a writer that had been made safe for the file alone. The two together were not.
+- Lesson: "keep the old one until the new one is complete" is about everything that the operation does, not about its last step. Put all of it in the one function that writes, with the moves last and side by side. A script that asks for a write reads the exit code: a write that failed is no 0.
+
+## 2026-12-25 multiSSH3: a path on the host is taken as written, whatever rsync is here
+- Changed: a path on the host that a shell would take apart ( a blank, a `;`, a quote that is not closed ) goes to rsync with `-s` ( but for one with a `~user`, a `$(...)` or a `${NAME:-...}`, which only a shell reads, and where `--old-args` or `RSYNC_OLD_ARGS` asks for the old reading ), a `~/` in front of it as `./`, where a login starts, so no shell reads it, whatever rsync is here. One that is a single word to a shell ( `my\ app`, `$NAME`, `~user` ) goes on as typed, to be read as this rsync does, and so does a name with a glob and a `\` of its own ( `mnt-a\x2d*` ), which rsync takes for a quote with `-s`.
+- Why we had to change: README promised "taken as written", which rsync keeps from 3.2.4 on, and its distributions' older ones from some package on. With the ones before, `'/etc/my app/'` was `/etc/my`, with exit code 0.
+- Original design was wrong because: the promise was tested with the rsync at hand, a new one, and a comment said that rsync sees to it.
+- Not done: a build of 6.89 took the quotes and the `\` out of a path that looked written for a shell, so that one line meant the same everywhere. With every rsync that takes paths as written, `mnt-a\x2db.mount` and `rock'n'roll` then went to another file, with exit code 0; a table of 58 typed paths on three rsyncs beside 6.88 showed it, and that CentOS 7's last rsync 3.1.2 is one of these.
+- Lesson: a promise in README names a program's behaviour: test it with the oldest version that people have, as the package that they have (a distribution puts new behaviour under an old number). Where a text has two readings, do not write it anew: the one who typed it knows which program reads it. Take a reader away only where it can do nothing but harm.
+
+## 2026-12-25 multiSSH3: a login is made again only where none was taken
+- Changed: a dropped login is tried again where a line of ssh's banner exchange stands in front of each `Connection closed by ADDRESS`, a jump host's too: that connection ended before the host heard anything. Not where ssh says no more than that, nor for a command whose ssh has no log of its own, which ends a known limitation of 2026-10-24. From OpenSSH 9.9 on, ssh says no more of a jump host either way: there it is tried again, as before. The hint at the end names both causes.
+- Why we had to change: with the hosts' keys kept in a file, ssh no longer prints its notice on a new key at every login. That notice, a line of another kind, was what kept mssh from making a login again that the host had taken and then refused without a word (PAM's account rules). With the key known it was made four times, each with the password where there was one: enough to lock an account.
+- Original design was wrong because: the rule listed what a drop looks like, and one of its lines stood for two things. What told them apart was a side effect of another option, and nothing said so.
+- Lesson: before a line that another program prints goes away, look for what reads it, and for what its absence means from then on. What is done again must be safe by what is known, not by what is likely: where the sign is unclear, do it once, and name both causes.
+
+## 2026-12-25 multiSSH3: a completion gets the words of a remote command as text
+- Changed: what the glues hand to a command's own completion. In bash and with ble.sh the word at the cursor comes with its backslashes inside a quote too, as bash itself hands a word (`COMP_WORDS`, `$2`); in bash and zsh a word that holds a command for the remote shell comes quoted, and a command typed as a path outside `/bin`, `/sbin`, `/usr`, `/opt` and `/etc` comes by its name alone. A word whose directories may hold a command goes to no completion and to no `compgen`: the glue enters the directory that is there and lists it. With that the names inside a directory whose name holds a quote or a backslash are offered in bash, an entry of `limitations.md` until now ( the user's pick of 2026-11-03, "Known limitation (Recommended)" ). Another entry of that day ends too: a remote word behind a `${VAR:-x}/` was written broken, and now stays as typed.
+- Why we had to change: a name on this machine and a word typed for a host are data to TAB, and some completions read their words as shell text, once or twice more.
+- Original design was wrong because: the word was made ready for one reader, `compgen` inside readline's quote, and the same form went to every other. And a path that is the host's was looked up on this machine as if it were this machine's.
+- Lesson: hand each reader the word in the form that it reads, and where a reader reads once more than you can see, keep from it what it could take for code: take the step yourself (enter the directory) and give it the rest. A rule on the text alone ("may this hold a command?") is for the readers you do not own, and names what passes ( `$NAME`, `${NAME}` ), not what harms: the list of what harms got one more form with every review.
+
+## 2026-12-25 multiSSH3: no word of a past command goes in where mssh would read it as its own option
+- Changed: the grey text, and TAB before a dash is typed, leave out a word of a past command that starts with a `-` among unquoted command words. In a quoted command and behind a `--` such words come as before. An empty word joins its neighbours as any other.
+- Why we had to change: the history holds the command as the host ran it. Among unquoted words the line has another reader first, mssh, for which `-f` is `--file`.
+- Original design was wrong because: the test for a word was whether mssh would join it with the others ( whitespace ), one of the two things mssh does with such a word.
+- Lesson: before a tool writes a stored text back into a line, go through everything that reads that line first, for each place where the text can stand; one that would mean something else there is no suggestion.
+
+## 2026-12-25 multiSSH3: a choice stands for the whole word at the cursor
+- Changed: a choice in the Ctrl-R menu takes the place of all of the word at the cursor, what stands behind the cursor included, in a quoted command too. Of a list of hosts it is the one host, and the others stay. The shell's operators end a word, and so does a blank where a quote is not closed yet. With the cursor in front of a word, or of a host in a list, the choice goes in there, and nothing that was typed goes.
+- Why we had to change: README says "the word under the cursor", and the end of the old word stayed behind the new one as a word of its own.
+- Original design was wrong because: TAB completes what stands before the cursor, and the menu took over that word.
+- Lesson: a word that a menu replaces has two ends: test with the cursor at its start, inside it and at its end. At its start a word is put in, and none is replaced.
+
+## 2026-12-25 multiSSH3: the line of an answer may hold line breaks
+- Changed: the glues read the line in the answer of the picker and of bash's line editor ( the `L` record ) up to the record behind it, not up to the line's end, and fish sends the line with its line breaks. The records themselves are as before.
+- Why we had to change: of a command typed over several lines, Ctrl-R gave the first one back.
+- Original design was wrong because: the records are lines, and one of their fields may hold what parts them.
+- Lesson: where a field may hold the separator of the records, read it by what stands around it, or do not let it in. Test it with one that does.
+
+## 2026-12-25 multiSSH3: a word that is known to be text is written by the glue
+- Changed: where an answer for one of mssh's own file words ( `-f`, `--key`, a copy's paths ) holds a `$` or a backtick, bash's glue writes the words of it itself, with readline's file name mode off: escaped, or for the open quote, a `/` behind a directory. A reply without such a word is left to that mode, as before. Where mssh has no word of its own, or no answer in time, the names here come from the glue too, in the place of bash's default. The engine escapes every option's value but the hosts of `-X` as a word taken literally ( a brace too ).
+- Why we had to change: readline's file name mode has its own opinion of a `$` in a name. It depends on the version of bash, and on whether a file of that name is here, and a path of the history mostly is not.
+- Original design was wrong because: the engine said "these are file names" and left it to the shell to write them, which is right for the names the shell found itself.
+- Lesson: who knows that a word is text writes it as text, and does not hand it to a mode that guesses. Test the words on the line by running it, not by its look, in the oldest and the newest version that people have, with names that are here and names that are not.

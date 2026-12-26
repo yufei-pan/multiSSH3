@@ -108,6 +108,9 @@ def _fake_ssh(tmp_path, name="FAKESSH"):
 	("DEFAULT_NO_WATCH", "True", True),
 	("DEFAULT_NO_WATCH", "yes", True),
 	("DEFAULT_NO_WATCH", 0, False),
+	# ssh's own word for a check that is on
+	("SSH_STRICT_HOST_KEY_CHECKING", "Ask", True),
+	("SSH_STRICT_HOST_KEY_CHECKING", "no", False),
 	("DEFAULT_PASSWORD", 1234, "1234"),
 	("DEFAULT_USERNAME", None, None),
 	("DEFAULT_USERNAME", "alice", "alice"),
@@ -140,6 +143,8 @@ def test_config_values_are_converted_to_the_type_of_the_setting(tmp_path, capsys
 	("DEFAULT_TIMEOUT", [50]),
 	("DEFAULT_SKIP_UNREACHABLE", "maybe"),
 	("DEFAULT_SKIP_UNREACHABLE", 2),
+	# (taken for true, it would stop at the new hosts that it lets in, where the ssh config does not say it too)
+	("SSH_STRICT_HOST_KEY_CHECKING", "accept-new"),
 	("DEFAULT_HOSTS", {"node1": 1}),
 	("DEFAULT_IPMI_DEFINITIONS", {"username": "x"}),
 	("DEFAULT_IPMI_DEFINITIONS", ["x"]),

@@ -6,6 +6,7 @@ import threading
 import pytest
 
 import multiSSH3
+from conftest import HOST_KEY_OPTIONS
 from waits import WAIT
 
 
@@ -65,6 +66,7 @@ def test_run_command_gather_mode_scp(fake_host, monkeypatch):
 		gatherMode=True,
 	)
 	host.use_terminal = True  # a lone -nw command: test_command_terminal.py covers the options added without one
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
 	gather_calls = []
 
@@ -74,9 +76,7 @@ def test_run_command_gather_mode_scp(fake_host, monkeypatch):
 
 	_patch_popen(monkeypatch, fake_popen)
 	multiSSH3.run_command(host, sem, timeout=5)
-	assert gather_calls[0] == [
-		"scp", "-rp",
-		"-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null",
+	assert gather_calls[0] == ["scp", "-rp"] + HOST_KEY_OPTIONS + [
 		"-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
 		"--", "mock-a:/tmp/remote", "/tmp/local",
 	]
@@ -88,7 +88,7 @@ RSYNC_MISSING_BASH = (b"bash: line 1: rsync: command not found\n"
 	b"rsync error: error in rsync protocol data stream (code 12) at io.c(285) [sender=3.5.0]\n")
 
 
-def _copy_with_results(fake_host, monkeypatch, results, files, command="/dest/", **host_kwargs):
+def _copy_with_results(fake_host, monkeypatch, results, files, command="/dest/", file_sync=False, **host_kwargs):
 	'''Run one copy to mock-a against fake rsync / scp runs, return the host and the argv of each run.'''
 	monkeypatch.setitem(multiSSH3._binPaths, "rsync", "rsync")
 	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
@@ -101,6 +101,7 @@ def _copy_with_results(fake_host, monkeypatch, results, files, command="/dest/",
 
 	_patch_popen(monkeypatch, fake_popen)
 	host = fake_host("mock-a", command, files=files, **host_kwargs)
+	host.file_sync = file_sync
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 	return host, calls
 
@@ -952,15 +953,16 @@ def test_rsync_rsh_is_the_configured_ssh_with_each_argument_intact(fake_host, mo
 	host = fake_host("mock-a", "/dest/", files=["/src/a"], identity_file=identity_file)
 	# run alone on the terminal: no NumberOfPasswordPrompts=0 (no-tty-prompts) among the words checked here
 	host.use_terminal = True
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 
 	rsh = calls[0][calls[0].index("--rsh") + 1]
-	assert _rsync_split(rsh) == ["/opt/open ssh/bin/ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null",
+	assert _rsync_split(rsh) == ["/opt/open ssh/bin/ssh"] + HOST_KEY_OPTIONS + [
 		"-i", os.path.expanduser(identity_file), "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 
 
-MSSH_SSH_OPTIONS = ["ssh", "-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null"]
+MSSH_SSH_OPTIONS = ["ssh"] + HOST_KEY_OPTIONS
 
 
 @pytest.mark.parametrize("extraargs,ssh_words,rsync_words", [
@@ -1100,7 +1102,7 @@ def test_scp_gets_ssh_options_from_extraargs_its_way(fake_host, monkeypatch, ext
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], extraargs=extraargs, scp=True)
 
 	argv = calls[0]
-	assert argv[argv.index("-o UserKnownHostsFile=/dev/null") + 1:argv.index("--")] == scp_words
+	assert argv[argv.index(HOST_KEY_OPTIONS[-1]) + 1:argv.index("--")] == scp_words
 
 
 # rsync's 255 after its ssh missed one connect (a working host's sshd that never sent its banner): scp stands in
@@ -1134,8 +1136,9 @@ def _copy_routes(fake_host, monkeypatch, extraargs, returncode, stderr, gather=F
 	ssh = _rsync_split(rsync[rsync.index("--rsh") + 1])
 	assert ssh[:len(MSSH_SSH_OPTIONS)] == MSSH_SSH_OPTIONS
 	# scp -rp and the host key options come first
-	return (ssh[len(MSSH_SSH_OPTIONS):], rsync[rsync.index("--rsh") + 2:rsync.index("--")], scp[4:scp.index("--")],
-		plain[4:plain.index("--")])
+	first = 2 + len(HOST_KEY_OPTIONS)
+	return (ssh[len(MSSH_SSH_OPTIONS):], rsync[rsync.index("--rsh") + 2:rsync.index("--")], scp[first:scp.index("--")],
+		plain[first:plain.index("--")])
 
 
 @pytest.mark.parametrize("extraargs, scp_words", [
@@ -1257,7 +1260,7 @@ def test_a_single_digit_attached_to_p_or_P_is_rsync_s_on_every_route_of_a_copy(f
 	("-vp2222", ["-vp2222"], [], ["-vP2222"], ["-p", "2222"]),
 	("-voPort=2222", ["-voPort=2222"], [], ["-voPort=2222"], ["-o", "Port=2222"]),
 	("-vJ admin@jump", ["-vJ", "admin@jump"], [], ["-vJ", "admin@jump"], ["-o", "ProxyJump=admin@jump"]),
-	("-vi /k/id -l admin", ["-vi", "/k/id", "-l", "admin"], [], ["-vi", "/k/id", "-l", "admin"], []),
+	("-vi /k/id -l admin", ["-vi", "/k/id", "-l", "admin"], [], ["-vi", "/k/id", "-l", "admin"], ["-o", "User=admin"]),
 	("-E /tmp/log -yi /k/id", ["-E", "/tmp/log", "-yi", "/k/id"], [], ["-i", "/k/id"], []),
 	("-P 2222", ["-p", "2222"], [], ["-P", "2222"], ["-p", "2222"]),
 	("-4 -6", ["-4", "-6"], [], ["-4", "-6"], []),
@@ -1266,7 +1269,7 @@ def test_a_single_digit_attached_to_p_or_P_is_rsync_s_on_every_route_of_a_copy(f
 	("--delete -C -n", [], ["--delete", "-C", "-n"], ["--delete", "-C", "-n"], []),
 	("-avzP -p 2222", ["-p", "2222"], ["-avzP"], ["-avzP", "-P", "2222"], ["-p", "2222"]),
 	("-avc -p 2222", ["-p", "2222"], ["-avc"], ["-avc", "-P", "2222"], ["-p", "2222"]),
-	("-Jhost -lroot -iKEY", [], ["-Jhost", "-lroot", "-iKEY"], ["-Jhost", "-lroot", "-iKEY"], ["-o", "ProxyJump=host"]),
+	("-Jhost -lroot -iKEY", [], ["-Jhost", "-lroot", "-iKEY"], ["-Jhost", "-lroot", "-iKEY"], ["-o", "ProxyJump=host", "-o", "User=root"]),
 	("-B 4096 -e none", [], ["-B", "4096", "-e", "none"], ["-B", "4096", "-e", "none"], []),
 ], ids=["alone", "vp", "vp_attached", "vo_attached", "vJ", "vi_l", "E_yi", "P", "family", "rsync", "avzP", "avc", "attached",
 	"B_e"])
@@ -1290,6 +1293,21 @@ def test_no_route_reads_extraargs_on_its_own(monkeypatch):
 	assert multiSSH3._copy_id_extra_args("-p 2222") == ["-p", "7"]
 
 
+@pytest.mark.parametrize("command, given", [("-x y", " -x y"), ("--help", " --help"), ("ls -la", "ls -la"), (" -x", " -x"), ("", "")])
+def test_a_command_that_starts_with_a_dash_is_the_host_s_and_no_option_of_ssh_here(fake_host, monkeypatch, command, given):
+	# (OpenSSH 7.4 reads its options behind the host too)
+	calls = []
+	_patch_popen(monkeypatch, lambda argv, **kwargs: calls.append(argv) or FakeProc())
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
+	host = fake_host("mock-a", command)
+
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
+
+	assert calls[0][-3:] == ["--", "mock-a", given]
+	# (shown and returned as typed)
+	assert host.command == command
+
+
 def test_ssh_command_gets_extraargs_as_given(fake_host, monkeypatch):
 	# a host run alone on the terminal: no NumberOfPasswordPrompts=0 (no-tty-prompts) among the words checked here
 	monkeypatch.setattr(multiSSH3, "_ssh_cannot_ask", lambda host, passwds: False)
@@ -1302,7 +1320,7 @@ def test_ssh_command_gets_extraargs_as_given(fake_host, monkeypatch):
 
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 
-	assert calls[0][calls[0].index("-o UserKnownHostsFile=/dev/null") + 1:calls[0].index("--")] == ["-p", "2222", "-o", "ConnectTimeout=5"]
+	assert calls[0][calls[0].index(HOST_KEY_OPTIONS[-1]) + 1:calls[0].index("--")] == ["-p", "2222", "-o", "ConnectTimeout=5"]
 
 
 @pytest.mark.parametrize("path,keep_globs,quoted", [
@@ -1314,7 +1332,8 @@ def test_ssh_command_gets_extraargs_as_given(fake_host, monkeypatch):
 	("/var/log/my app/*.log", True, "/var/log/my\\ app/*.log"),
 	("~/my dir/", False, "~/my\\ dir/"),  # still the home directory
 	("/plain/path-1_2.txt", False, "/plain/path-1_2.txt"),
-], ids=["space", "quote_dollar", "shell_characters", "star_in_destination", "globs", "glob_and_space", "home", "plain"])
+	("/a\nb/", False, "/a'\n'b/"),
+], ids=["space", "quote_dollar", "shell_characters", "star_in_destination", "globs", "glob_and_space", "home", "plain", "line_break"])
 def test_scp_shell_quoted(path, keep_globs, quoted):
 	assert multiSSH3._scp_shell_quoted(path, keep_globs) == quoted
 
@@ -1357,11 +1376,11 @@ def test_scp_gather_quotes_its_sources_for_either_protocol(fake_host, monkeypatc
 
 
 def test_rsync_takes_remote_paths_as_written(fake_host, monkeypatch, tmp_path):
-	# rsync 3.2.4+ protects its arguments itself
+	# (blanks and all: test_copy_operands.py has the other characters)
 	_no_protocol_probe(monkeypatch)
 	host, calls = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], command="/tmp/dst y/")
 
-	assert calls[0][-1] == "mock-a:/tmp/dst y/"
+	assert calls[0][-1] == "mock-a:/tmp/dst y/" and "-s" in calls[0]
 
 
 class _Ran:
@@ -1556,6 +1575,17 @@ def test_gathered_link_to_a_directory_is_put_back_as_the_link(fake_host, monkeyp
 	assert os.readlink(str(tmp_path / "current")) == "app-2"
 	assert host.returncode == 0
 	assert host.stderr == ["Warning: /srv/current is a symbolic link to a directory on the host, copied as the link (-> app-2)."]
+
+
+def test_the_text_of_a_gathered_link_stays_in_its_line(fake_host, monkeypatch, tmp_path):
+	# (it is the host's: what stands in it is shown, and starts no line of its own)
+	target = "app 2\nnode2 | rc: 0 | stdout | ok"
+	host, calls, _ = _gather_with_rsync(fake_host, monkeypatch, ["/srv/current"], str(tmp_path) + "/",
+		[FakeProc(), FakeProc(stdout=b"skipping directory current\n")], make_links=[(str(tmp_path / "current"), target)], second_run_copies=[])
+
+	assert os.readlink(str(tmp_path / "current")) == target
+	assert host.stderr == ["Warning: /srv/current is a symbolic link to a directory on the host, copied as the link "
+		"(-> $'app 2\\nnode2 | rc: 0 | stdout | ok')."]
 
 
 def test_gathered_link_to_nothing_on_the_host_ends_with_rsyncs_error(fake_host, monkeypatch, tmp_path):

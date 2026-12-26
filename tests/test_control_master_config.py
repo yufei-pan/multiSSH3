@@ -173,6 +173,27 @@ def test_only_mssh_blocks_are_replaced(home, monkeypatch, capsys):
 	assert 'line 8' in capsys.readouterr().err
 
 
+def test_the_lines_an_old_readme_gave_are_named_and_kept(home, monkeypatch, capsys):
+	'''ssh takes the first ControlPath, so mssh's block has no effect behind the one that README 5.25 to 5.59 gave.'''
+	mine = (
+		# the user's own choice for one host: not named
+		b'Host lab\n'
+		b'  StrictHostKeyChecking no\n'
+		b'Host *\n'
+		b'  StrictHostKeyChecking no\n'
+		b'  ControlMaster auto\n'
+		b'  ControlPath /tmp/%u_ssh_sockets_%r@%h-%p\n'
+		b'  ControlPersist 3600\n'
+	)
+	config = write_config(home, mine)
+	for _ in range(2):
+		# said again when the block is there already
+		add_control_master_config(monkeypatch)
+		assert config.read_bytes() == mine + b'\n' + block()
+		err = capsys.readouterr().err
+		assert 'line 4 is' in err and 'line 6 is' in err and 'line 2 is' not in err
+
+
 def test_the_real_block_is_not_taken_for_the_old_one(home, monkeypatch, capsys):
 	'''With the real places the new block has the old ControlPath line too, in its first Match.'''
 	monkeypatch.setattr(multiSSH3, '_RUN_USER_ROOT', '/run/user')
@@ -423,3 +444,19 @@ def test_root_does_not_follow_a_strangers_ssh_config_link(home, monkeypatch, tmp
 		monkeypatch.setenv('SUDO_GID', str(SUDO_USER_ID))
 	assert add_control_master_config(monkeypatch) == 0
 	assert victim.read_bytes() == b'precious' and link.is_symlink()
+
+
+@needs_root
+def test_an_ssh_config_that_is_a_device_stays_one(home, monkeypatch, capsys, tmp_path):
+	device = tmp_path / 'null'
+	try:
+		os.mknod(str(device), 0o666 | stat.S_IFCHR, os.makedev(1, 3))
+	except PermissionError:
+		pytest.skip('no device node can be made here')
+	(home / '.ssh').mkdir(mode=0o700)
+	(home / '.ssh' / 'config').symlink_to(device)
+
+	assert add_control_master_config(monkeypatch) == 0
+
+	assert stat.S_ISCHR(os.lstat(str(device)).st_mode) and sorted(os.listdir(str(tmp_path))) == ['home', 'null']
+	assert capsys.readouterr().err == "Error adding ControlMaster configuration: '{}/.ssh/config' is not a regular file, nothing added\n".format(home)

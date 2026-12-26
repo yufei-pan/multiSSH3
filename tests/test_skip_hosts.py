@@ -277,6 +277,25 @@ def test_who_is_left_out(known, capsys, skipped, hosts, ran):
 	assert bool(said) == (skipped in ("3", "node*", "''", "loop,web2", "fd00::5/64")), said
 
 
+@pytest.mark.parametrize("skipped, ran", [("10.9.0.2", ["db1", "web1", "web3"]), ("10.9.0.2-3", ["db1", "web1"]), ("10.9.0.0/16", ["db1"]), ("10.1.0.2", ["db1", "web1", "web3"]),
+	("10.8.0.2", ["db1", "web1", "web2", "web3"])])
+def test_a_host_is_left_out_by_the_address_that_pre_gives_it(known, skipped, ran):
+	# (web2 is 10.1.0.2, and -pre 10.9. sends its command to 10.9.0.2)
+	assert _library("web[1-3],db1", skipped, interface_ip_prefix="10.9.") == ran
+
+
+@pytest.mark.parametrize("setting, value", [("_ipmi_command_line", {"interface_ip_prefix": "10.2."}),
+	("DEFAULT_IPMI_DEFINITIONS", [{"interface_ip_prefix": "10.2.", "username": "x", "password": "px"}])], ids=["-mpre", "a login's own"])
+def test_a_host_is_left_out_by_the_address_of_its_bmc(known, monkeypatch, setting, value):
+	# (with --ipmi web2's command goes to 10.2.0.2)
+	monkeypatch.setattr(multiSSH3, setting, value)
+
+	assert _library("web[1-3]", "10.2.0.2", ipmi=True) == ["web1", "web3"]
+	assert _library("web[1-3]", "10.1.0.2", ipmi=True) == ["web1", "web3"]
+	# (with ssh that is no address of web2)
+	assert _library("web[1-3]", "10.2.0.2") == ["web1", "web2", "web3"]
+
+
 def test_the_parts_of_a_list_in_the_library(known, capsys, monkeypatch):
 	assert _library("web[1-3],db1", ["web1,web2", "db1 web[3,4]"]) == []
 	assert _library("web[1-3]", ("web[1,3]",)) == ["web2"]

@@ -204,6 +204,27 @@ def test_aliases_with_loops_open_ranges_or_no_hosts_are_indexed_as_mssh_expands_
 		'racks': ['rack1', 'rack2', 'rack3'], 'web': ['app1', 'web', 'web1']}
 
 
+def test_a_variable_named_as_a_secret_gives_no_hosts_until_it_was_used_as_one(home):
+	# MYPASS='hunter2,x9' in ~/.bashrc: up to 6.88 TAB offered MYPASS, hunter2 and x9 as hosts, and the index file held them
+	value = 'hunter2,hunter9'
+	secrets =('MYPASS', 'DB_PASSWORD', 'PGPWD', 'api_token', 'SECRET_A', 'API_KEY', 'key')
+	groups = {'keystone': 'ks1,ks2', 'monkey': 'mk1,mk2', 'keys': 'kk1,kk2'}
+	(home / 'hosts.env').write_text(''.join("{}='{}'\n".format(name, value) for name in secrets) + "compass='cp1,cp2'\n"
+		+ ''.join("{}='{}'\n".format(*group) for group in groups.items()))
+	index, directory = build()
+	hosts = mc.HostTable(index)
+	assert hosts.alias_names == sorted(groups) and not {'hunter2', 'hunter9', 'cp1', 'cp2'} & set(hosts.names)
+	with open(os.path.join(directory, mc.INDEX_NAME), 'rb') as f:
+		assert b'hunter' not in f.read()
+	assert [candidate.text for candidate in mc.answer(mc.Request('bash', 'mssh hun', '', 'hun'), directory=directory, now=NOW).candidates] == []
+	# compass is a group of hosts all the same: mssh runs on it, and TAB has it from then on, as a network's name
+	assert multiSSH3.host_validity('compass') == 'valid' and multiSSH3.expand_hostnames_local(['compass'])[0] == ['cp1', 'cp2']
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write('1789990400\t/x/multiSSH3.py\t-su\tcompass\t"uptime"\n')
+	hosts = mc.HostTable(build()[0])
+	assert hosts.alias_names == sorted(list(groups) + ['compass']) and 'cp1' in hosts.names and 'hunter2' not in hosts.names
+
+
 def test_index_never_holds_passwords(home):
 	index, directory = build()
 	with open(os.path.join(directory, mc.INDEX_NAME), 'rb') as f:

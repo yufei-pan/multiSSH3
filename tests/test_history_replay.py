@@ -312,6 +312,14 @@ def test_host_file_is_recorded_with_its_absolute_path(replay_env, capsys):
 	assert '--host_file={}'.format(replay_env / 'hosts') in shlex.split(echo)
 
 
+def test_env_files_are_recorded_with_their_absolute_paths(replay_env, capsys):
+	# the same: a replay in another directory reads the same hosts
+	_, echo = _run_main(_case_argv(['-ef', 'hosts.env', '-efs', 'hosts.env'], 'replay_group', ['true'], replay_env), capsys)
+	recorded = shlex.split((replay_env / 'history').read_text().splitlines()[-1].split('\t')[2])
+	assert '-ef={}'.format(replay_env / 'hosts.env') in recorded and '-efs={}'.format(replay_env / 'hosts.env') in recorded
+	assert '--env_file={}'.format(replay_env / 'hosts.env') in shlex.split(echo)
+
+
 def test_a_recorded_file_name_with_a_link_and_a_double_dot_names_the_same_file(replay_env, capsys):
 	# taken off as text, link/../hosts was the hosts file beside the link: a replay ran on other hosts
 	(replay_env / 'real' / 'below').mkdir(parents=True)

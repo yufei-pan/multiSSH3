@@ -46,14 +46,10 @@ def test_called_set_after_the_import_is_used(monkeypatch, runs):
 	seen = []
 	monkeypatch.setattr(multiSSH3, "_report_tokens_naming_no_hosts", lambda tokens: seen.append(tokens))
 
-	monkeypatch.setattr(multiSSH3, "__keyPressesIn", [list("typed")])
-
 	_call()
 
-	# only a run from the command line (called False) reports host words naming no hosts, and keeps the
-	# keys typed in an earlier run's TUI
+	# only a run from the command line (called False) reports host words naming no hosts
 	assert seen
-	assert multiSSH3.__keyPressesIn == [list("typed")]
 
 
 def _main(config, tmp_path):

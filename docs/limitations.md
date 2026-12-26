@@ -19,34 +19,35 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone needs per-host timeouts from the ssh config.
 - Approved: 2026-10-24, the user chose "Always pass, after -ea (Recommended)".
 
-### Without its ssh log, a remote command's own ssh turned away before login is run again
-- Kind: known limitation
-- What the operator sees: where ssh runs without its log (no usable runtime directory, or a host's file could not
-  be made), a remote command that prints nothing, then runs ssh to another host that sshd's `MaxStartups` turns
-  away before login, is run again, up to 3 times, as if mssh's own connection had been dropped. Only a command
-  that printed nothing on stdout and whose stderr holds only those lines; it harms only if what ran before that
-  ssh cannot run twice. It needs `SSH_STRICT_HOST_KEY_CHECKING` set to true and a known host key: with mssh's default host key
-  options ssh prints a notice on every login, a line of another kind, and the command is not run again. With the log
-  (6.56), the drop is read from ssh's own lines and such a command runs once.
-- Why: there ssh's lines and the command's share stderr, and not retrying would leave a real drop at a bastion
-  failing. (Telling the two apart by the address in ssh's line took 55 lines and left OpenSSH 8.0's drops, which
-  name no address, without a retry.)
-- Revisit when: someone hits it.
-- Approved: 2026-10-24, the user chose "Drop the check (Recommended)".
-- Narrowed: 2026-12-04 (6.56), to runs without ssh's log: a smaller form of what was approved, taken with the 6.56 plan.
-
 ### A gather retried with scp puts a directory named without a slash one level up
 - Kind: known limitation
 - What the operator sees: `-G` from a host without rsync, retried with scp, of a remote directory named
   without a trailing slash into a local destination that does not exist, puts the directory's files in the
   destination itself, where rsync puts the directory inside it: `mssh -G -f /var/log/nginx h1,h2
   './logs/#HOST#'` gives `./logs/h2/access.log` for a host without rsync and `./logs/h1/nginx/access.log`
-  for the others.
+  for the others. The retry also trusts the host with the names of what is written below the destination where this
+  machine's scp is of OpenSSH before 9.0 (CentOS 7, EL8), as `-W` does; a word for rsync in `-ea`, as `-ea=--stats`, keeps
+  scp out.
 - Why: the host's files cannot be seen from here, and refusing the retry would also refuse a file gathered to
   a new name.
 - Revisit when: someone hits it.
 - Approved: 2026-10-24, the user chose "Keep it, record the gap" (the scp retry keeps copying a `dir/` as
-  rsync would).
+  rsync would); on what it trusts the host with, the user, 2026-12-25: "As now".
+
+### A stopped copy keeps its part beside the file, where others may write too
+- Kind: known limitation
+- What the operator sees: a copy by rsync that is stopped keeps what arrived in `.rsync-partial` beside the file, on the host or,
+  in a gather, here, and the next copy of that file goes on from what lies there. rsync's manual asks for a folder that nobody
+  else can write in; the folder of a destination such as `/tmp` is open to other users, and what lies in one gathered into comes
+  from the hosts. `-ea='--partial-dir=/root/.rsync-partial'` names a private folder on the receiving side
+  (in a fetch, for one host at a time: files of one name from several hosts would meet there).
+  In a fetch, a host that you do not trust can have a file of yours on this machine deleted so, by one fetch and with the exit code 0: seen
+  with every rsync of CentOS 7 (3.1.2) here, with EL8's 3.1.3-12 to -19 and EL9's 3.2.3 and 3.2.5; not with EL8's 3.1.3-28 and -30, EL9's
+  3.2.7-4, and 3.5.0. Up to 6.88 too. Fetch from such a host with a private folder named so every time, or with `-W` into a new folder: in
+  one that a fetch by rsync went to, `-W` writes through the links that it left there, over the same file.
+- Why: a large copy that goes on where it stopped is worth it, in `/tmp` and in a gather too.
+- Revisit when: someone hits it.
+- Approved: the user, 2026-12-25: "As now"; for the deletion in a fetch, the same day: "As now everywhere".
 
 ### An interrupted `--copy_id -p` can leave an empty `~/.ssh/ssh-copy-id.XXXXXXXXXX`
 - Kind: known limitation
@@ -403,8 +404,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     the line).
   - In the config that `--generate_config_file` prints and `--store_config_file` writes:
     [its entry](#--store_config_file-writes-a-password-given-on-the-command-line-in-plain-text).
-  - A password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-M` with `-im redfish`) as an argument, visible in
-    `ps` while it runs (README, [the `-im` option](../README.md#-im---ipmi_method-ipmi_method--default_ipmi_method)).
+  - On Windows, a password given with `-ip` (or the configured IPMI password) reaches `redfishtool` (`-M` with `-im redfish`) as an argument,
+    visible to others while it runs. Elsewhere it goes to its standard input, from 6.89 on (README, [the `-im`
+    option](../README.md#-im---ipmi_method-ipmi_method--default_ipmi_method)).
   - Glued to a long option's name with no `=` or space (`--password$PW`, `--pass$PW`), or in a word that starts none of mssh's
     options (`-zhunter2`):
     [its entry](#a-password-glued-to-an-options-name-with-no--or-space-is-named-in-msshs-error-and-run-shown-and-recorded-on-python-36).
@@ -521,12 +523,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   --store_config_file FILE` prints those of the config it loaded from `~/.multiSSH3.config.json`). When the write fails (a folder that does not exist), the
   config is printed on stdout, with or without a command or `-f`, and any command then runs. A new FILE is mode 0600,
   except a new system-wide config file, which is 0644: every local user reads it there; an existing file is never made more
-  open. The same in 6.65, 6.66 and 6.67.
+  open. The same in 6.65, 6.66 and 6.67. A system-wide config gets the passwords of the config that mssh loaded too: root's own, with none
+  typed. From 6.89 on mssh warns where the file it has written holds a password and other users can read it, and names the `chmod`.
 - Why: storing the options as given, a password included, is what the command is for (README: "store password in config
   file"), and a system-wide config file is written for every user to read. The printed copy is the config as written,
   passwords included, and README says so.
 - Revisit when: an operator reports a password in a script's log from it.
-- Approved: the user's answer, 2026-12-09: "leave it." (the option "Leave it": a known limitation; README already names it)
+- Approved: the user's answer, 2026-12-09: "leave it." (the option "Leave it": a known limitation; README already names it). Again on
+  2026-12-25, for the passwords of root's own config in a system-wide one: "As now", and "a warning about potentially exposing password? in
+  general, don't want mssh to not work when the operator clearly means it"
 - Noted: 2026-12-09, from 6.66's final review; deferred to 6.67, then 6.68, while the question was open; approved as a known
   limitation by the user, 2026-12-09.
 
@@ -1020,6 +1025,32 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1212, 2026-12-24 (not the user's words; to undo: "stop wherever -G stands without -f").
 
+### A shared connection that mssh opened serves your own ssh too
+- Kind: known limitation
+- What the operator sees: with the block that `mssh --add_control_master_config` writes ( or a `ControlMaster` of your own ) and host keys unchecked, the
+  default, an mssh run leaves its connection to a host open for an hour after its last use. Your own `ssh`, `scp` and `rsync` to that host, with the same
+  port and user, go through it. ssh looks at a host's key when a connection is opened, not when it is shared: a key that is not the one in your own
+  `~/.ssh/known_hosts` shows only once the shared connection has ended. Where the key is not the one that mssh has kept either
+  (`~/.ssh/mssh_known_hosts`, from 6.89 on), mssh says so at its run, and the connection carries no ssh-agent and no X11 display, for your ssh either.
+- The way out: `SSH_STRICT_HOST_KEY_CHECKING` true ([README](../README.md#host-key-checking)), or `"DEFAULT_EXTRA_ARGS": "-o ControlMaster=no"`: mssh then
+  goes through a connection that is there, and leaves none of its own. `ssh -O exit HOST` ends one.
+- Why: sharing is what the block is for. Without it, mssh's runs one after the other would each log in anew.
+- Revisit when: an operator minds it.
+- Approved: the user, 2026-12-25: "As now"
+- Noted: 2026-12-25, found by a reading of the whole program for 6.89.
+
+### A copy with no hosts on the line goes to every host of `DEFAULT_HOSTS`
+- Kind: known limitation
+- What the operator sees: `mssh -fs FILE` copies FILE to every host of `DEFAULT_HOSTS` (`all` unless a config file sets it), as `mssh -h` says of a line
+  with no hosts. A script's `mssh -fs FILE $HOSTS` with `HOSTS` empty is the same line to mssh, and so is `mssh -f FILE -X $SKIP web1` with `SKIP` empty,
+  where `-X` takes web1. With `-G` each of those hosts' files comes here.
+- The way out: put the variable in quotes. `mssh -fs FILE "$HOSTS"` with nothing in it stops with `Exiting: no hosts to run on`. A command is safe without
+  them: its first word stands where the hosts are missing.
+- Why: the default is documented, and a line that means it looks the same. An empty variable without quotes is gone before mssh starts.
+- Revisit when: an operator reports a copy that went to hosts nobody named.
+- Approved: chief's decision, 2026-12-25 (not the user's words; to undo: "mssh -fs with no hosts stops with exit code 66")
+- Noted: 2026-12-25, found by a reading of the whole program for 6.89.
+
 ### A fetch of a synced path with a `..` behind a link can bring the file beside the link
 - Kind: known limitation
 - What the operator sees: `mssh -G -fs /data/current/../x web1`, where `current` is a link to `releases/7` on web1, fetches `/data/x`, not the
@@ -1093,7 +1124,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   warning, and the exit code does not tell. In a program that calls the library nothing is raised: the lines go to stderr, an error once in the
   program's life, and a name that did not resolve is not looked up again. Besides:
   - A slip that could be a host's name or address (`wbe1`, `node1-3`, `10.0.0.1O`, `10.0.0.11` for `10.0.0.1`). mssh reports a name that does not
-    resolve and counts it; it says nothing where the slip is another host (`[fd00::1]:22` is the address `fd00::1:22`),
+    resolve and counts it; it says nothing where the slip is another host,
     where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
   - A range that counts down (`node[10-1]`) names no host: mssh warns, and does not count it, as a script's `node[1-$N]` with N of 0 is meant so.
     In a variable or alias that `-X` names, it says nothing.
@@ -1143,6 +1174,62 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
+
+### Some connections that a busy host turns away are not tried again
+- Kind: known limitation
+- What the operator sees: with OpenSSH 9.9 or later on this machine, a quarter to a third of the connections that a host's own `MaxStartups` turns away show only
+  `Connection closed by ADDRESS port PORT`. mssh does not make those again: the host fails, with a hint to try fewer at once (`-m 10`). Those that name
+  the banner exchange, as every one from OpenSSH 7.4 and 8.0 (CentOS 7, EL8) does, and those that a jump host turns away, are tried again as before; those
+  of a host behind a jump host are not where ssh says only `Connection closed by UNKNOWN port 65535`. No command whose ssh has no log of its own (`-y` in
+  `-ea`, no runtime directory) is tried again.
+- Why: a host that takes the login and then refuses the user (PAM) looks the same, and the same login made four times can lock the account. Up to 6.88 a
+  line that ssh printed for every host told them apart; with a known hosts file of mssh's own it comes for new hosts alone.
+- Revisit when: mssh can ask for ssh's `LogLevel VERBOSE` lines without overriding the ssh config's own `LogLevel`: OpenSSH 9.9 and 10.0 print the banner
+  exchange line there for `MaxStartups`, and none for a refusal.
+- Approved: chief's decision C1403, 2026-12-25, not the user's words. To undo, the user says: "try a dropped login again also where the host may have
+  refused it". It ends the retry of a command without ssh's log, which the user had kept on 2026-10-24 ("Drop the check (Recommended)").
+
+### A jump host that refuses the user after the login is tried again, with OpenSSH 9.9 or later
+- Kind: known limitation
+- What the operator sees: with OpenSSH 9.9 or later on this machine, where the first jump host takes the login and then refuses the user without a word
+  (PAM: an expired account, `pam_access`), mssh makes that login up to four times for each host behind it, a copy up to eight times (rsync, then scp),
+  with the password of `-p` where there is one. The hint at the end names both causes. As in 6.88. With an older OpenSSH it is made once, by a copy twice.
+- The way out: mend the account on the jump host.
+- Why: ssh says the same of a jump host whose `MaxStartups` turns connections away, `Connection closed by ADDRESS port PORT` and no more. With many hosts
+  behind one jump host that is the common case, and not trying again would fail scripts that work today.
+- Revisit when: ssh's lines tell the two apart.
+- Approved: chief's decision C1419, 2026-12-25, not the user's words. To undo, the user says: "never try a login at a jump host twice".
+
+### A sync of a directory whose name is a pattern can go to its neighbour
+- Kind: known limitation
+- What the operator sees: `mssh -fs -f '/data/[ab]' web1` goes to `/data/a` on the host where that is there. As in 6.88.
+- Why: the rsync on the host reads the pattern, and has no way to be told that it is a name.
+- Revisit when: somebody has directories of such names.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
+
+### `-W -G` writes to where a link of yours leads
+- Kind: known limitation
+- What the operator sees: a fetch by scp (`-W -G`) of a file or directory in whose place you keep a link writes to where that link leads. That is what `-W`
+  is for where a directory lies on another disk by a link; without `-W` rsync puts what it fetched in the place of such a link.
+- Why: scp follows the links that it finds.
+- Revisit when: rsync is missing on most hosts of somebody who fetches from them.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
+
+### Several hosts that share one destination of a fetch are not kept apart while they run
+- Kind: known limitation
+- What the operator sees: with `mssh -G -f /var/crash h1,h2 ./crash/` the files of one name are written over each other, and what one host sends can meet a
+  link that another one has just sent. `#HOST#` in the destination keeps them apart.
+- Why: each host's copy is a program of its own.
+- Revisit when: somebody has to fetch from several hosts into one place.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
+
+### An env file that its owner's own group can write counts as private
+- Kind: known limitation
+- What the operator sees: mssh takes hosts from an env file of yours without a warning where the group that can write it is your own (your main group, named
+  after you, with no other listed member), also at a site where other accounts have that group as their main one.
+- Why: a group's list of members does not show who has it as a main group.
+- Revisit when: a site that puts other accounts into a user's own group asks.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mend it in the next version".
 
 ## Autocomplete
 
@@ -1249,6 +1336,26 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator hits a remote command whose compspec needs it.
 - Approved: 2026-10-28, the user chose "Complete as sudo does (Recommended)".
 
+### TAB behind a remote `make` reads the Makefile of the folder you stand in
+- Kind: known limitation
+- What the operator sees: in fish, and in bash with a bash-completion that completes make (not CentOS 7's), `mssh h make <TAB>` offers the targets of the
+  Makefile in the folder you stand in on this machine. It finds them by having make read that file, which runs its `$(shell ...)` parts
+  here, as `make` itself does and as a TAB behind a plain `make` does.
+- The way out: in a folder whose Makefile you would not run, type the target without TAB.
+- Why: mssh completes a remote command as bash-completion completes `sudo CMD`, and where both machines share the source tree the targets are
+  the right ones. Leaving make's completion out would cost them.
+- Revisit when: an operator wants no targets there.
+- Approved: 2026-10-28, the user chose "Complete as sudo does (Recommended)"; for make, chief's decision, 2026-12-25 (not the user's words; to
+  undo: "no make targets after an mssh host in bash").
+
+### bash 5.0 and 5.1: the path of a program behind a remote `sudo` is completed by bash alone
+- Kind: known limitation
+- What the operator sees: with bash-completion, TAB on a program's path behind `sudo` or `nohup` (`mssh h sudo ./to<TAB>`) is bash's own completion of
+  command names, with mssh on the line or not. In a directory that somebody else filled, type such a path without TAB.
+- Why: bash-completion asks bash for these names; the glue takes no part in it.
+- Revisit when: an operator on EL9 meets it.
+- Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mssh must take over bash's own completion behind sudo".
+
 ### Under menu-complete or ble.sh's menu, mssh's words beside a nospace command's mixed words get no space
 - Kind: known limitation
 - What the operator sees: with bash's TAB bound to `menu-complete`, when a remote command's compspec asks for
@@ -1271,12 +1378,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: in bash, where python-argcomplete's global completer is set (`complete -D`, as
   `activate-global-python-argcomplete` sets it), `mssh h CMD <TAB>` for a remote command with no completion file
   of its own completes local file names, as with bash-completion alone. bash would run the `-D` completer for
-  `CMD` itself. The glue never runs a local program named like the remote command.
+  `CMD` itself. The glue itself starts no local program named like the remote command; the completion it asks may, for the command's
+  options: TAB behind `mssh h ls --` starts this machine's `ls --help`, as TAB behind a plain `ls` does.
 - Why: the `-D` completer runs the local program of that name (argcomplete starts it with `_ARGCOMPLETE=1`),
   which need not be the remote one, nor anything to run here; the glue loads a command's completion with
   bash-completion's loaders and does not call `-D`.
 - Revisit when: an operator wants a remote command (`ansible-playbook`) completed from its local copy.
-- Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
+- Approved: 2026-11-01, the user chose "Known limitation (Recommended)". The sentence on `--help` is corrected: chief's decision C1404, 2026-12-25, not the
+  user's words.
 
 ### ble.sh: a remote word of mssh's that names a local directory gets a / and no space
 - Kind: known limitation
@@ -1451,16 +1560,6 @@ each entry).
 - Revisit when: ble.sh gains a way to insert a quoted brace.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
 
-### readline and ble.sh: no names inside a directory whose name holds a quote or a backslash
-- Kind: known limitation
-- What the operator sees: in bash, under readline and ble.sh, nothing is offered inside a local directory whose name holds
-  `"`, `'` or `\` (`mssh h cat zzq<TAB>` gives `zzq\\\"x/`, and the next TAB nothing).
-- Why: bash dequotes the word for compgen, and readline's file name completion (ble.sh's too) dequotes its directory
-  part once more before reading it: a `"` or `'` there opens a quote and a `\` goes, so another directory is read. Names
-  inside it would need the glue to list the directory itself.
-- Revisit when: an operator has such directories and misses their names.
-- Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
-
 ### ble.sh: an expansion partway through a quoted command's word gets no file names
 - Kind: known limitation
 - What the operator sees: with ble.sh, in a quoted command, a word with a `$` expansion partway through its last part
@@ -1498,15 +1597,6 @@ each entry).
 - Why: inside readline's open double quote compgen keeps the `'` as part of the name, so it matches none; completing there
   would need the glue to read the remote word's own quotes.
 - Revisit when: an operator types such quotes and misses the names.
-- Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
-
-### bash: a default-value expansion in a remote word is written broken
-- Kind: known limitation
-- What the operator sees: under readline and ble.sh, `mssh h cat ${VAR:-x}/zzf<TAB>` puts in a broken word
-  (`${VAR:-x\\\}/zzf...`, ble.sh `'${VAR:-x\}/zzf\&1'`), which mssh and the remote shell read wrong; 6.40 did the same.
-- Why: the word bash completes starts after the `:` (`COMP_WORDBREAKS`; ble.sh splits it there too), so the glue sees
-  `-x}/zzf` and writes that part as a name.
-- Revisit when: an operator types such expansions in a remote command.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
 
 ### A name holding `;`, `|` or `(` in a quoted command cannot be continued
@@ -1982,10 +2072,32 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### TAB offers the parts of a password with a comma in an env file as hosts
 - Kind: known limitation
-- What the operator sees: with `MYPASS='hunter2,x9'` in `~/.bashrc` or another env file that mssh reads, TAB offers `MYPASS`, `hunter2` and `x9` as hosts. Only a
-  value of letters, digits and `._-,[]@*?:$` counts. In 6.82 and before too.
-- The way out: keep passwords out of the env files mssh reads, or name the files that hold hosts in `DEFAULT_ENV_FILES`.
+- What the operator sees: with `MYLOGIN='hunter2,x9'` in `~/.bashrc` or another env file that mssh reads, TAB offers `MYLOGIN`, `hunter2` and `x9` as hosts. Only a
+  value of letters, digits and `._-,[]@*?:$` counts, and since 6.89 none of a variable whose name says what it holds, in any case: `pass`, `pwd`, `secret` or `token` in
+  it, `_key` at its end, or `key` alone (`MYPASS`, `API_KEY`). TAB offers such a one, a group named `compass` too, once you have run mssh on it.
+- The way out: name such a variable for what it holds, keep passwords out of the env files mssh reads, or name the files that hold hosts in `DEFAULT_ENV_FILES`.
 - Why: `login='login1,login2'` looks the same, and its hosts may be known to DNS alone. A rule that asks for an address, a range or a known host drops such groups
   from TAB until their first use.
 - Revisit when: someone meets it.
 - Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").
+
+### A second jump host that refuses the user is asked up to four times, with OpenSSH 8.0 to 9.8
+- Kind: deferred
+- What the operator sees: with `-J a,b`, where b takes the login and then refuses the user without a word (PAM), mssh makes that login up to four
+  times for each host behind it, a copy up to eight times. As in 6.88. The first jump host, and the host itself, are asked once.
+- Why: the ssh in the middle names no address in its line, and mssh reads the lines together.
+- Revisit when: 6.90, which goes by the first line alone.
+
+### A path on the host with a blank and a name with a glob and a `\` of its own finds nothing
+- Kind: deferred
+- What the operator sees: `mssh -G -f '/srv/x y\x2d*' web1 ./`, or `mnt-a\x2d*` beside `my app` in one copy, ends with exit code 1, and a push makes a folder
+  of that very name. 6.88 with an rsync of 2022 or later fetched them. Give the two an `-f` of their own, or a command of their own.
+- Why: with `-s` rsync reads the `\` as a quote, and without it an old rsync takes the blank for an end.
+- Revisit when: 6.90, which asks rsync once how it reads paths.
+
+### Two small ones of scp and of a busy jump host
+- Kind: deferred
+- What the operator sees: a `[!x]` in a path to fetch by scp finds nothing (exit code 1; `[^x]` does). And 2 to 4% of the connections that a busy jump host turns
+  away end with `Broken pipe` and are not tried again. Both as in 6.88.
+- Why: scp quotes the `!` for the host's shell; and mssh does not know that line yet.
+- Revisit when: 6.90.

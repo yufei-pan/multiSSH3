@@ -9,6 +9,7 @@ once with its reason.
 '''
 import os
 import select
+import shlex
 import subprocess
 import sys
 import threading
@@ -167,6 +168,22 @@ def _terminal_decisions(fake_host, monkeypatch, count=1, max_connections=4, tui=
 	return seen
 
 
+@pytest.mark.parametrize("terminal, variable, asks", [(True, None, True), (False, None, os.name != "posix"), (False, "DISPLAY", True), (False, "WAYLAND_DISPLAY", True)])
+def test_one_command_from_cron_sends_no_password_empty(fake_host, monkeypatch, terminal, variable, asks):
+	# there is no terminal, and ssh would send each password empty. With a display named, ssh starts its askpass program. A host may want keyboard-interactive beside the
+	# key and ask nothing there (a second factor that lets this machine through): ssh still tries it, once, and does not with NumberOfPasswordPrompts=0
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: terminal)
+	for name in ("DISPLAY", "WAYLAND_DISPLAY", "SSH_ASKPASS_REQUIRE"):
+		monkeypatch.delenv(name, raising=False)
+	if variable:
+		monkeypatch.setenv(variable, ":0")
+	options = ["-o PasswordAuthentication=no", "-o NumberOfPasswordPrompts=1"]
+	for kwargs in (dict(), dict(files=["/etc/hostname"], scp=True), dict(files=["/etc/hostname"])):
+		words = _started_argv(fake_host, monkeypatch, use_terminal=True, **kwargs)
+		words = shlex.split(words[words.index("--rsh") + 1]) if "--rsh" in words else words
+		assert [word for word in words if "Password" in word] == ([] if asks else options)
+
+
 def test_only_a_command_running_alone_without_the_tui_keeps_the_terminal(fake_host, monkeypatch):
 	assert _terminal_decisions(fake_host, monkeypatch, count=1) == [True]
 	assert _terminal_decisions(fake_host, monkeypatch, count=3) == [False] * 3
@@ -261,6 +278,7 @@ def test_ssh_asks_for_passwords_where_something_answers(fake_host, monkeypatch, 
 	monkeypatch.delenv("SSH_ASKPASS_REQUIRE", raising=False)
 	if case == "terminal":
 		# -nw with one host: the operator types it, as with plain ssh
+		monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 		argv = _started_argv(fake_host, monkeypatch, use_terminal=True)
 	elif case == "sshpass":
 		# -p: sshpass answers on its own pty
@@ -273,7 +291,7 @@ def test_ssh_asks_for_passwords_where_something_answers(fake_host, monkeypatch, 
 	assert not any("NumberOfPasswordPrompts" in str(arg) for arg in argv)
 
 
-def _run_and_note(fake_host, monkeypatch, capsys, stderr_by_host, password=None, use_terminal=False, no_output=False, files=None):
+def _run_and_note(fake_host, monkeypatch, capsys, stderr_by_host, password=None, use_terminal=False, no_output=False, files=None, sshpass=True):
 	'''
 	Run hosts whose ssh printed stderr_by_host[name], with the default output; return mssh's stderr. A list is ssh's own lines (from
 	its log); a tuple (stderr, own) the lines on stderr and ssh's own after them, own None for an ssh run without its log. With
@@ -291,7 +309,10 @@ def _run_and_note(fake_host, monkeypatch, capsys, stderr_by_host, password=None,
 		return []
 
 	hosts = [fake_host(name, "/tmp/" if files else "hostname", files=files) for name in stderr_by_host]
-	monkeypatch.setitem(multiSSH3._binPaths, "sshpass", "sshpass")
+	if sshpass:
+		monkeypatch.setitem(multiSSH3._binPaths, "sshpass", "sshpass")
+	else:
+		monkeypatch.delitem(multiSSH3._binPaths, "sshpass", raising=False)
 	monkeypatch.setattr(multiSSH3, "start_run_on_hosts", fake_start)
 	multiSSH3.processRunOnHosts(timeout=5, password=password, max_connections=4, hosts=hosts,
 		return_unfinished=False, no_watch=True, json=False, no_output=no_output, greppable=False,
@@ -316,7 +337,28 @@ def test_a_note_says_why_ssh_did_not_ask_for_the_password(fake_host, monkeypatch
 	notes = [line for line in err.splitlines() if line.startswith("Note:")]
 	assert len(notes) == 1  # one line for the run, not one per host
 	assert "ssh could not ask for the password (or key passphrase) of bob@corp.example@node4,bob@corp@node5,bob@node[1-2]" in notes[0]
-	assert "-p" in notes[0] and "-nw -m 1" in notes[0]
+	# (-p - : a password typed behind -p on the line would stand in ps)
+	assert "Use -p - to type it once, an ssh key" in notes[0] and "-nw -m 1" in notes[0]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")
+def test_the_note_names_the_one_host_of_a_run_from_cron(fake_host, monkeypatch, capsys):
+	# (its ssh has mssh's own terminal, and there is none)
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: False)
+	for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+		monkeypatch.delenv(name, raising=False)
+	err = _run_and_note(fake_host, monkeypatch, capsys, {"bob@node1": _denied("bob", "node1")}, use_terminal=True)
+
+	assert "ssh could not ask for the password (or key passphrase) of bob@node1: it may ask only on a terminal, when one command runs at a time" in err
+
+
+@pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")
+@pytest.mark.parametrize("password", [None, "hunter2"])
+def test_the_note_says_that_p_needs_sshpass_where_there_is_none(fake_host, monkeypatch, capsys, password):
+	# given or not: nothing hands the password to ssh, and what is typed into the display goes to the command
+	err = _run_and_note(fake_host, monkeypatch, capsys, {"bob@node1": _denied("bob", "node1")}, password=password, sshpass=False)
+
+	assert "Use -p - to type it once (it needs sshpass, which is not installed here), an ssh key" in err
 
 
 @pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")
@@ -342,12 +384,13 @@ def test_the_note_takes_ssh_s_own_denial_whatever_name_it_gives(fake_host, monke
 	assert "ssh could not ask for the password (or key passphrase) of bob@db:" in err
 
 
-@pytest.mark.parametrize("case", ["terminal", "sshpass", "publickey_only", "on_stderr", "no_log", "copy_through_jump", "no_output"])
+@pytest.mark.parametrize("case", ["terminal", "sshpass", "publickey_only", "on_stderr", "no_log", "copy_through_jump", "changed_key", "no_output"])
 def test_no_note_unless_ssh_wanted_a_password_it_could_not_ask_for(fake_host, monkeypatch, capsys, case):
 	stderr = {"bob@node1": _denied("bob", "node1")}
 	kwargs = {}
 	if case == "terminal":
 		kwargs["use_terminal"] = True  # it could ask: the password was wrong or not typed
+		monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: True)
 	elif case == "sshpass":
 		kwargs["password"] = "wrong"  # sshpass answered: the password was wrong
 	elif case == "publickey_only":
@@ -363,6 +406,10 @@ def test_no_note_unless_ssh_wanted_a_password_it_could_not_ask_for(fake_host, mo
 		stderr = {"bob@node1": (["bob@jump: Permission denied (publickey,password).",
 			"kex_exchange_identification: Connection closed by remote host", "lost connection"], None)}
 		kwargs["files"] = ["f.txt"]
+	elif case == "changed_key":
+		# ssh gives this host no password, typed or not, and mssh has said what to do (_changed_host_key_note)
+		stderr = {"bob@node1": ["Offending ED25519 key in {}:3".format(multiSSH3._ssh_expanded_path(multiSSH3._KNOWN_HOSTS_FILE)),
+			"Password authentication is disabled to avoid man-in-the-middle attacks.", _denied("bob", "node1")[1]]}
 	else:
 		kwargs["no_output"] = True
 	assert "Note:" not in _run_and_note(fake_host, monkeypatch, capsys, stderr, **kwargs)

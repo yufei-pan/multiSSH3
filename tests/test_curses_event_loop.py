@@ -172,6 +172,29 @@ def test_generate_display_renders_partial_output_buffer_once(
 	assert [text for text in rendered_text if text == "buffer-tail"] == ["buffer-tail"]
 
 
+def test_an_unfinished_line_that_cannot_be_drawn_leaves_the_display_going(stub_curses_harness, fake_host, monkeypatch):
+	# as a finished line that curses turns down: only that line is missing
+	first, second = _running_host(fake_host), _running_host(fake_host)
+	first.output_buffer.write(b"no such colour")
+	second.output_buffer.write(b"drawn")
+	drawn = []
+	draw = multiSSH3._curses_add_string_to_window
+
+	def fussy(window, line="", **kwargs):
+		if "no such colour" in line:
+			raise ValueError("Color number is greater than COLORS-1")
+		drawn.append(line)
+		return draw(window=window, line=line, **kwargs)
+	monkeypatch.setattr(multiSSH3, "_curses_add_string_to_window", fussy)
+	# (a round with no key draws; the key ends the display before its round does)
+	stub_curses_harness.inject_keys([-1, 12])
+
+	result = multiSSH3.__generate_display(stub_curses_harness.window, [first, second], min_char_len=10, min_line_len=2)
+
+	assert result[6] == "Refresh requested"
+	assert "drawn" in drawn
+
+
 def test_generate_display_shows_help_then_refreshes(stub_curses_harness, fake_host):
 	host = _running_host(fake_host)
 	stub_curses_harness.inject_keys([63, 12])

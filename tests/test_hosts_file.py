@@ -206,6 +206,26 @@ def test_a_prefix_that_cannot_apply_is_said_outside_the_tui(hosts_file, no_dns, 
 	assert 'Warning: interface IP prefix 192.168.7 not applied to node5,node7: no IPv4 address, connecting by name' in err
 
 
+@pytest.mark.parametrize('kwargs, said', [({}, True), ({'error_only': True}, True), ({'quiet': True}, False), ({'no_output': True}, False)], ids=['plain', 'script', 'quiet', 'no-output'])
+def test_a_script_is_told_as_well_where_a_prefix_cannot_apply(hosts_file, no_dns, capsys, monkeypatch, kwargs, said):
+	hosts_file('fd00::5 node5\n10.0.0.6 node6\n')
+	monkeypatch.setattr(multiSSH3, '__global_suppress_printout', 'error_only' in kwargs)
+	run_on_hosts('node5,node6', interface_ip_prefix='192.168.7', **kwargs)
+	assert ('prefix 192.168.7 not applied to node5: no IPv4 address, connecting by name' in capsys.readouterr().err) == said
+
+
+@pytest.mark.parametrize('setting, value, prefix', [('_ipmi_command_line', {'interface_ip_prefix': '10.2'}, '10.2'),
+	('DEFAULT_IPMI_DEFINITIONS', [{'interface_ip_prefix': '10.3', 'username': 'u', 'password': 'p'}], '10.3')], ids=['mpre', 'definition'])
+def test_a_bmc_s_prefix_that_cannot_apply_is_said_too(hosts_file, no_dns, capsys, monkeypatch, setting, value, prefix):
+	# the login of the BMC then goes to the host's own address
+	hosts_file('fd00::5 node5\n10.0.0.6 node6\n')
+	monkeypatch.setattr(multiSSH3, setting, value)
+	run_on_hosts('node5,node6', ipmi=True)
+	assert 'Warning: interface IP prefix {} not applied to node5: no IPv4 address, connecting by name'.format(prefix) in capsys.readouterr().err
+	run_on_hosts('node5,node6')
+	assert 'not applied' not in capsys.readouterr().err
+
+
 def test_a_prefix_that_applies_everywhere_says_nothing(hosts_file, no_dns, capsys):
 	hosts_file('fd00::6 node6\n10.0.0.6 node6\n')
 	run_on_hosts('node6', interface_ip_prefix='192.168.7')

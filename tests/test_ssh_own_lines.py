@@ -22,7 +22,7 @@ import threading
 import pytest
 
 import multiSSH3
-from conftest import PACKAGE_ROOT, finish_run
+from conftest import HOST_KEY_OPTIONS, PACKAGE_ROOT, finish_run
 
 try:
 	import fcntl
@@ -376,7 +376,7 @@ def test_ssh_s_options_as_its_getopt_reads_them():
 	(["-l", "i", "/missing"], 0),
 	(["-p", "22", "--", "-i", "/missing"], 0),
 	# mssh's own host key options, each one word
-	(["-o StrictHostKeyChecking=no", "-o UserKnownHostsFile=/dev/null", "-i", "/missing"], 1),
+	(HOST_KEY_OPTIONS + ["-i", "/missing"], 1),
 ])
 def test_the_identity_warnings_ssh_will_print_are_counted(tmp_path, words, count):
 	there = tmp_path / "key"
@@ -691,12 +691,12 @@ def test_a_run_that_could_not_connect_is_listed_from_ssh_s_lines(fake_host, monk
 
 def test_each_try_reads_its_own_lines(fake_host, monkeypatch):
 	# with --debug a dropped try's lines stay: the retry reads the file from where it started, not those lines again
-	dropped = b"Connection closed by 10.0.0.7 port 22\r\n"
+	dropped = b"kex_exchange_identification: Connection closed by remote host\r\n"
 	host, argvs = _run(fake_host, monkeypatch, [dict(returncode=255, log=dropped), dict(stdout=b"ok\n", log=b"second try\r\n")],
 		debug=True)
 
 	assert len(argvs) == 2 and argvs[0] == argvs[1]
-	assert host.stderr.count("Connection closed by 10.0.0.7 port 22") == 1
+	assert host.stderr.count("kex_exchange_identification: Connection closed by remote host") == 1
 	assert host.stderr[-1] == "second try" and host.ssh_lines == slice(len(host.stderr) - 1, len(host.stderr))
 	assert host.returncode == 0
 
@@ -821,7 +821,7 @@ def _timed_out(fake_host, monkeypatch, before=b"", after=b""):
 	return host
 
 
-# the key exchange's notice: ssh logs it on every login with mssh's own host key options, and mssh hides it
+# the key exchange's notice: ssh logs it at the first login to a host with mssh's own host key options, and mssh hides it
 NOTICE = b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\n"
 
 
@@ -893,7 +893,7 @@ def _comes_off(monkeypatch, tmp_path, host):
 
 @pytest.mark.parametrize("before, after, listed", [
 	(b"", b"", True),
-	# the notice mssh hides, on every login with mssh's own host key options, alone in the log
+	# the notice mssh hides, at the first login to a host with mssh's own host key options, alone in the log
 	(NOTICE, b"", True),
 	(b'/home/u/.ssh/config line 2: Unsupported option "rsaauthentication"\r\n', b"", False),
 	# -v (OpenSSH 7.4's first line)
@@ -924,7 +924,7 @@ def test_under_t_a_line_an_earlier_try_logged_is_no_answer(fake_host, monkeypatc
 	# (a line in the log), the retry is quiet until -t stops it
 	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
 	clock = Clock(monkeypatch)
-	tries = [lambda argv: FakeSsh(argv, returncode=255, log=b"Connection closed by 10.0.0.7 port 22\r\n"),
+	tries = [lambda argv: FakeSsh(argv, returncode=255, log=b"kex_exchange_identification: Connection closed by remote host\r\n"),
 		lambda argv: QuietSsh(argv, clock)]
 	started = []
 
@@ -1001,7 +1001,7 @@ def test_under_t_a_line_the_operator_has_mssh_hide_is_no_answer(fake_host, monke
 @pytest.mark.parametrize("kwargs, stderr, listed", [
 	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"])), b"", True),
 	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True)), b"", True),
-	# a copy's ssh writes on its stderr (no log): its notice on every login with mssh's own host key options is hidden and no
+	# a copy's ssh writes on its stderr (no log): its notice at a first login with mssh's own host key options is hidden and no
 	# answer, so a copy whose login hangs after it is listed, as in 6.56
 	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"])), NOTICE, True),
 	(dict(command="/tmp/x", host_kwargs=dict(files=["f.txt"], scp=True)), NOTICE, True),
@@ -1125,7 +1125,8 @@ def test_run_command_gives_ipmitool_or_redfishtool_run_here_no_ssh_lines(fake_ho
 	multiSSH3.run_command(host, threading.Semaphore(1), 5,
 		ipmi_definitions_list=[dict(multiSSH3.get_default_ipmi_definition(), ipmi_method=method)])
 
-	assert len(argvs) == 1 and argvs[0][-1].startswith(program + " ") and host.returncode == 0
+	# (redfishtool stands behind the printf that gives it its login)
+	assert len(argvs) == 1 and argvs[0][-1].split(" | ")[-1].startswith(program + " ") and host.returncode == 0
 	assert host.ssh_lines is None
 
 
