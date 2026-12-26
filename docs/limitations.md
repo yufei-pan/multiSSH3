@@ -160,7 +160,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the whole of mssh's connect timeout (`DEFAULT_SSH_CONNECT_TIMEOUT`, 30 s). Where ssh was done with the IPv4 address sooner, it is
   tried, and waited out, on every run: with a shorter `-o ConnectTimeout` in `-ea`, with that setting at 0, and for an address on this
   machine's own network, for which the system says `No route to host` after a few seconds. Workaround: `AddressFamily inet` in
-  the ssh config for such hosts, or `-ea -4`: ssh then gives the IPv4 address's error, and the host goes on the list.
+  the ssh config for such hosts, or `-ea -4` on every run: ssh then gives the IPv4 address's error, and the host goes on the list (a run with
+  `-ea -4` keeps its own entries there).
 - Why: `Network is unreachable` is about this machine's routes, not the host: an IPv6-only name fails with it at once, so a skip
   saves no wait, and after a moment offline every host would be skipped once the network is back. ssh does not say that an
   address before the last one did not answer; only a wait as long as the timeout tells, and mssh knows no timeout but its own.

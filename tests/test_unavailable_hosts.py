@@ -1,11 +1,13 @@
 import locale
 import os
+import re
 import stat
 import subprocess
 import sys
 
 import pytest
 
+import mssh_complete
 import multiSSH3
 from waits import WAIT
 from conftest import MULTISSH3_PY, finish_run
@@ -1197,13 +1199,14 @@ def test_what_another_mssh_put_on_the_list_meanwhile_stays(monkeypatch, tmp_path
 	assert sorted(multiSSH3.__globalUnavailableHosts) == ["mock-a", "mock-c", "mock-d"]
 
 
-@pytest.mark.parametrize("extraargs", ["-p 2222", "-vp2222", ["-J", "bastion"], "-F site.conf", "-b 10.9.0.1", "-B ib0", "-6", "-o Port=2222", "-oproxyjump=none",
-	"-o 'ProxyCommand ssh -W %h:%p bastion'", "-o HostName=%h.ib", "-o BindAddress=10.9.0.1", "-o BindInterface=ib0", "-o AddressFamily=inet6"])
-def test_a_host_down_over_a_route_of_ea_is_tried_over_every_other(monkeypatch, tmp_path, extraargs):
-	# up to 6.90 a host that did not answer on -ea's port was skipped on ssh's own too, with exit code 0, and the other way round
-	path = _cache_unreachable(monkeypatch, tmp_path)
+def _runs_with_ea(monkeypatch, tmp_path, down, *listed):
+	'''
+	run(commands, extraargs): (the commands that a run of mock-a with this -ea started, whether each Host was skipped). The host is down for the values of
+	-ea in down, a list that the test may change between the runs.
+	'''
+	path = _cache_unreachable(monkeypatch, tmp_path, *listed)
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: "10.0.0.7")
-	down, ran = [extraargs], []
+	ran = []
 
 	def answer(host, sem, timeout=60, passwds=None, **kwargs):
 		ran.append(host.command)
@@ -1217,20 +1220,41 @@ def test_a_host_down_over_a_route_of_ea_is_tried_over_every_other(monkeypatch, t
 		hosts = multiSSH3.run_command_on_hosts(hosts="mock-a", commands=commands, extraargs=extraargs, no_watch=True, no_output=True, no_history=True, called=True)
 		return list(ran), [host.skipped for host in hosts]
 
-	# (the commands behind the first in the same run go the same way: they do not wait for the host once more)
-	assert run(["one", "two"], extraargs) == (["one"], [False, True])
-	assert multiSSH3._read_unavailable_hosts_file(str(path)) == {}
-	assert run(["three"]) == (["three"], [False])
-	# a host that ssh's own way did not reach is tried over -ea's, and stays on the list though it answers there
-	down[:] = [None, "-C -o ConnectTimeout=5"]
-	assert run(["four"]) == (["four"], [False])
-	assert run(["five"], extraargs) == (["five"], [False])
-	assert run(["six"]) == ([], [True])
-	# an -ea that names no route leaves the list as it is
-	assert run(["seven"], "-C -o ConnectTimeout=5") == ([], [True])
+	return path, run
 
 
-def test_a_key_copied_over_a_route_of_ea_leaves_the_list(monkeypatch, tmp_path):
+@pytest.mark.parametrize("extraargs", ["-p 2222", "-vp2222", ["-J", "bastion"], "-F site.conf", "-b 10.9.0.1", "-B ib0", "-4", "-6", "-o Port=2222",
+	"-oproxyjump=none", "-o 'ProxyCommand ssh -W %h:%p bastion'", "-o HostName=%h.ib", "-o BindAddress=10.9.0.1", "-o BindInterface=ib0", "-o AddressFamily=inet"])
+def test_a_host_down_over_a_route_of_ea_is_skipped_over_that_route_alone(monkeypatch, tmp_path, extraargs):
+	# up to 6.90 a host that did not answer on -ea's port was skipped on ssh's own too, with exit code 0
+	down = [extraargs]
+	path, run = _runs_with_ea(monkeypatch, tmp_path, down)
+
+	# (the commands behind the first in the same run do not wait for the host once more, nor does the next run over the same route)
+	assert run(["one", "two", "three"], extraargs) == (["one"], [False, True, True])
+	assert run(["four"], extraargs) == ([], [True])
+	# tried over ssh's own way, and over another route, each of which leaves this route's entry
+	assert run(["five"]) == (["five"], [False])
+	assert run(["six"], "-J elsewhere") == (["six"], [False])
+	assert run(["seven"], extraargs) == ([], [True])
+	# the list holds no word of the route: a mark behind the name, which no reader that asks for the name takes for the host
+	assert re.match(r"#written,\d+\nmock-a [0-9a-f]{12},\d+\n\Z", path.read_text())
+	(tmp_path / mssh_complete.UNAVAILABLE_NAME).write_text(path.read_text())
+	read = mssh_complete.read_unavailable(str(tmp_path))
+	assert len(read) == 1 and "mock-a" not in read
+
+
+@pytest.mark.parametrize("extraargs, another_route", [("-p 2222", True), ("-C -o ConnectTimeout=5", False), ("-B 131072", False), (None, False)])
+def test_a_host_down_over_ssh_s_own_way_is_tried_over_a_route_of_ea(monkeypatch, tmp_path, extraargs, another_route):
+	# (-B with a number is rsync's block size, and no route)
+	path, run = _runs_with_ea(monkeypatch, tmp_path, [], "mock-a")
+
+	assert run(["one"], extraargs) == ((["one"], [False]) if another_route else ([], [True]))
+	# and it stays listed for ssh's own way, though it answers over the route
+	assert run(["two"]) == ([], [True])
+
+
+def test_a_key_copied_over_a_route_of_ea_leaves_the_list_as_it_was(monkeypatch, tmp_path):
 	path = _cache_unreachable(monkeypatch, tmp_path, "mock-a")
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: "10.0.0.7")
 	monkeypatch.setattr(multiSSH3, "_binPaths", dict(multiSSH3._binPaths, **{"ssh-copy-id": "/usr/bin/ssh-copy-id"}))

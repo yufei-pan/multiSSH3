@@ -11,6 +11,7 @@ import errno
 import functools
 import getpass
 import glob
+import hashlib
 import io
 import ipaddress
 import itertools
@@ -4408,6 +4409,9 @@ def _ea_route(extraargs):
 	for words, flags, letter, value, _ in _ssh_options_read(_extra_args_words(extraargs)):
 		option = _ROUTE_RE.match(value) if letter == 'o' and value else None
 		name = option.group(1).lower() if option else _ROUTE_LETTERS.get(letter) if value else None
+		if letter == 'B' and name and value.isdigit():
+			# rsync's own -B, its block size: no interface is named so
+			name = None
 		if name or '4' in flags or '6' in flags:
 			route.append((name or 'addressfamily', words))
 	return route
@@ -4774,6 +4778,13 @@ def _reached_as(name, ip, prefix):
 	'''
 	address = _prefixed_address(ip, prefix)
 	return name if address == ip else ''.join(name.rpartition('@')[:2]) + address
+
+def _listed_as(name, ip, prefix, extraargs):
+	'''A host's name on the list of unreachable hosts: _reached_as, and, where -ea names a route (_ea_route), a mark of that route behind a blank.'''
+	# (a digest, as a ProxyCommand can hold a password; 12 hex digits put two routes alike with a chance of 1 in 2^48; of two -p, ssh takes the first)
+	route = sorted(_ea_route(extraargs), key=lambda item: item[0])
+	mark = ' ' + hashlib.sha256(repr(route).encode()).hexdigest()[:12] if route else ''
+	return _reached_as(name, ip, prefix) + mark
 
 def _interface_prefix_warning(prefix, names):
 	'''The warning for hosts an interface IP prefix cannot apply to: mssh connects to them by name.'''
@@ -7735,19 +7746,16 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 	of mssh's own ssh, scp or rsync that did not show it unreachable, without ssh's log too) comes off; a host no try told of
 	keeps its entry as it was, and so does each that another mssh put on the list, or took off, since this run read it: the file is
 	read again. unavailableHosts is the run's own: the shared list, or under -a a dict of what this run found, which an entry of an
-	earlier run left as it was does not join. What was found over a route of -ea's (_ea_route) stays in the run's own.
+	earlier run left as it was does not join.
 	'''
 	global __globalUnavailableHosts
 	availableHosts, found = set(), {}
 	for host in hosts:
-		name = _reached_as(host.name, host.ip, host.interface_ip_prefix)
+		name = _listed_as(host.name, host.ip, host.interface_ip_prefix, host.extraargs)
 		if host.unreachable:
 			found[name] = int(time.time() + unavailable_host_expiry)
 		elif host.unreachable is False:
 			availableHosts.add(name)
-	if any(_ea_route(host.extraargs) for host in hosts):
-		unavailableHosts.update(found)
-		return
 	path = _unavailable_hosts_file_path()
 	unavailable_to_persist = _read_unavailable_hosts_file(path) if path and os.path.exists(path) else dict(__globalUnavailableHosts)
 	unavailable_to_persist.update(found)
@@ -8410,7 +8418,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		gather_mode (bool): Gather files from hosts (pull mode). Default: False.
 		username (str or None): The ssh user (with ipmi, as password). Default: DEFAULT_USERNAME.
 		extraargs (str or list or None): Extra args for SSH/SCP/rsync. Default: DEFAULT_EXTRA_ARGS.
-		skip_unreachable (bool): Skip hosts marked as unreachable (each is returned, not run, with return code 255). Default: DEFAULT_SKIP_UNREACHABLE.
+		skip_unreachable (bool): Skip hosts marked as unreachable (each is returned, not run, with return code 255). With a route in extraargs a host is listed, and skipped, for that route alone. Default: DEFAULT_SKIP_UNREACHABLE.
 		no_env (bool): Do not load environment variables from shell. Default: DEFAULT_NO_ENV.
 		greppable (bool): Output in greppable table format. Default: DEFAULT_GREPPABLE_MODE.
 		will_update_unreachable_hosts (bool): Update global unreachable hosts file. Default: _DEFAULT_UPDATE_UNREACHABLE_HOSTS.
@@ -8499,13 +8507,12 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		if loaded_unavailable and not __global_suppress_printout:
 			eprint("Read unavailable hosts from the file {}".format(read_from))
 	max_connections = _normalize_max_connections(max_connections)
-	# (a host that is down over a route of -ea's may answer over ssh's own, and the other way round)
-	this_run_only = bool(_ea_route(extraargs))
+	this_run_only = False
 	if called and skip_unreachable is None:
 		skip_unreachable = True
 	# the hosts found unreachable in recent runs, else none: a library call then skips none, the command
 	# line (-a) those that this run's earlier commands found
-	unavailableHosts = __globalUnavailableHosts if skip_unreachable and not this_run_only else {}
+	unavailableHosts = __globalUnavailableHosts if skip_unreachable else {}
 	if called:
 		__global_suppress_printout = True
 	elif not skip_unreachable:
@@ -8590,7 +8597,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			unavailable_host_expiry=unavailable_host_expiry, pre_merge=pre_merge_hosts)
 	def listed(host):
 		'''When host stops being skipped, when it was unreachable in a recent run (with -a, in an earlier command of this run); else None.'''
-		name = _reached_as(host, targetHostDic[host], interface_ip_prefix)
+		name = _listed_as(host, targetHostDic[host], interface_ip_prefix, extraargs)
 		if skip_unreachable and name in unavailableHosts and unavailableHosts[name] > time.time():
 			return unavailableHosts[name]
 		return None
