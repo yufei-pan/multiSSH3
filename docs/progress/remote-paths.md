@@ -12,11 +12,12 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 | 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole), and `read -t 0` for keys typed while the host was asked |
 | 5b. mssh's line editor | `editor_question` (the command the cursor is in), `editor_host_names`, `LineEditor._put_in`, `choose` in `_cmd_edit` (the menu), `Response.cut` (which names are cut short), the word `ask=` in `_mssh_complete_run_edit` |
 | 5c. ble.sh | `_mssh_complete_ble_pressed` (which TAB asks), `_mssh_complete_ble_ready` (the wait that a key ends), `_mssh_complete_ble_names` (the names, put in by an action of the glue's own), the line behind sudo in `_mssh_complete_tab`, `COMPS` and `COMPV` in `_run_ssh` |
+| 5d. the glue (zsh) | in `_mssh`: the flag (`$$`, `KEYS`, once a TAB by `compstate[mssh_asked]`), the read loop, the look for typed keys (`PENDING`); `_mssh_complete_put_in`; `_ZSH_LINE` in `_run_ssh` |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
 | tests | tests/test_complete_remote.py (a fake ssh), test_complete_remote_shell.py (a real bash), test_complete_remote_sshd.py (a real ssh and sshd) |
 
 ## State
-All six parts are built and tested. The findings of the reviews are in. The line editor (5b) and ble.sh (5c) are built after them, each on its own branch; their runs stand at the end.
+All six parts are built and tested. The findings of the reviews are in. The line editor (5b), ble.sh (5c) and zsh (5d) are built after them, each on its own branch; their runs stand at the end.
 
 What the reviews changed:
 - The second answer holds the host's names alone, no word of mssh's history: beside the names one can only hold back what they share, and where none goes on it names what the host does not have.
@@ -161,3 +162,20 @@ Runs after those changes, on 2026-12-26:
 Rebased on 6.90, on 2026-12-26:
 - **The ble.sh rows of test_complete_remote_shell.py and test_complete_blesh.py:** 136 passed each on bash 4.2 (CentOS 7), 4.4 (Rocky 8), 5.1 (EL9) and 5.2 (Debian 13, with either Python).
 - **A newer ble.sh** (1529427), by hand on bash 5.2: the same output.
+
+zsh (5d), on 2026-12-26. Tried first in containers, zsh 5.0.2, 5.5.1, 5.8 and 5.9: a suffix of its own (`compadd -S ''`) leaves a double quote with an expansion in it open; two calls of `compadd` in one group give one list and the start that all share; a TAB with 5,000 names takes no longer than today's:
+
+| Names | zsh 5.0.2 | 5.5.1 | 5.8 | 5.9 |
+|---|---|---|---|---|
+| 200 | 115 / 108 ms | 110 / 113 ms | 100 / 68 ms | 123 / 80 ms |
+| 1,000 | 157 / 124 ms | 133 / 112 ms | 135 / 96 ms | 106 / 110 ms |
+| 5,000 | 203 / 193 ms | 168 / 180 ms | 184 / 163 ms | 151 / 142 ms |
+
+(The fastest of 9 each, on a loaded machine, in the widget: the host's names, over a connection that answers at once, against today's answer with as many local ones.)
+
+- **The design took the widget's style** (`WIDGETSTYLE`) for the third sign of a TAB that was pressed. It is empty in a widget that calls another, as the glue's TAB does. A list that is drawn by itself, as zsh-autocomplete's, comes with no key at all (`KEYS`), so the key tells it.
+- **On the code from before,** 128 of the 136 rows that test_complete_remote_zsh.py had then fail; the others hold what was already so (nobody asked, today's answer where no second one comes). 33 faults put in on purpose, one at a time: each fails a row.
+- **test_complete_remote_zsh.py:** zsh 5.5.1, 5.8 and 5.9 (Debian 13, with its Python and with 3.15) 142 passed each; CentOS 7 (zsh 5.0.2) 137 passed, 5 skipped (what zsh there does not have); Python 3.14's image 140 passed, 2 skipped (no zsh-autosuggestions in it).
+- **test_complete_remote.py, test_complete_remote_shell.py, test_complete_remote_zsh.py, test_complete_zsh_options.py, test_complete_shells.py and test_complete_keys.py whole,** Python 3.14: 4189 passed, 448 skipped, 13 expected failures.
+- **Every zsh row of the last four:** CentOS 7 2622 passed, 190 skipped; Rocky 8 and Rocky 9 2782 passed, 30 skipped each; without test_complete_remote_zsh.py, Debian 13 with either Python 2645 passed, 26 skipped each; 12 expected failures in each.
+- **Not run on it:** the other test files, Python 3.11 and 3.6, a real ssh and sshd with zsh (what asks is the engine, as at bash's own TAB), zsh-autocomplete and fzf-tab themselves (a list drawn by itself stands in for the first), macOS.

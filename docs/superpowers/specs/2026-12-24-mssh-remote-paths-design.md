@@ -110,7 +110,8 @@ The question, its conditions, the answers and the rule above are bash's; the glu
 - **Where no name goes on,** the word typed is the one match. A function that offers nothing has zsh go on to the matchers and completers behind it (`_approximate`, `_expand`), which behind `sudo` put a name of this machine's in.
 - **The list** has the names without the directory typed, in one group; the operator's styles make of it what they do (`menu select`, colours). A name chosen in zsh's menu gets no space, for the editor's reason; its quote is closed, but not behind a directory, nor where one of the names listed is cut short (which one, the answer does not say).
 - **Keys typed while the host is asked** go on from the line as it was seen, as in bash. zsh says how many wait (`PENDING`, and from 5.4 on `KEYS_QUEUED_COUNT` for those that it has read already).
-- **A Ctrl-C ends the wait at once.** The engine and its ssh end by the limit.
+- **A Ctrl-C ends the wait at once,** and the line stays. The engine and its ssh end by the limit.
+- **A word that zsh reads otherwise than as typed** asks nobody: one of several quoted parts with an expansion between them (`"grep "$name" /srv/`: zsh gives the glue the word written anew, without its quotes, which is no quoted command to the engine), or with a brace open (`/srv/{a,b`).
 - **Names match in the case typed,** whatever `matcher-list` says: the engine gives no others.
 
 ## What it leaves on the host
