@@ -232,6 +232,21 @@ def test_a_name_chosen_in_the_menu_goes_in_front_of_the_end_that_stands_there(re
 		session.close()
 
 
+def test_a_name_chosen_beside_a_cut_one_gets_its_end_once(remote):   # noqa: F811
+	# (one of several is cut short, "a x", so those that end in b are not offered alone: the end still stays out of what goes in)
+	session = zsh_of(host_with(remote, ['srv/cut/a x', 'srv/cut/a1b', 'srv/cut/a2b']), extra='setopt complete_in_word')
+	try:
+		session.send('mssh web1 rm /srv/cut/ab' + LEFT)
+		# (the list, the menu's first name, its second)
+		for key in '\t\t\t':
+			session.settle_down()
+			session.send(key)
+		session.settle_down()
+		assert session.line_after('', '') == 'mssh web1 rm /srv/cut/a1b'
+	finally:
+		session.close()
+
+
 def test_an_enter_typed_while_the_host_is_asked_runs_the_end_that_stands_behind_the_cursor(remote):   # noqa: F811
 	host = ends_host(remote)
 	meanwhile(host, 'mssh web1 rm -rf /srv/two/.log' + LEFT * len('.log'), '\r', extra='setopt complete_in_word\n' + MSSH)
@@ -261,17 +276,19 @@ def test_blanks_alone_behind_the_cursor(remote, line, blanks, expected):   # noq
 	assert typed(host_with(remote, ONE), line + blanks, LEFT * len(blanks) + '\t', extra='setopt complete_in_word') == expected
 
 
-# zsh takes the opening quote off the line as it puts in what several names share with blanks behind the cursor in a quote left open: without
-# the quote this machine runs what stands behind a ; or && in it
+# zsh takes the opening quote off the line where the start several names share adds nothing to what is typed, with blanks behind the cursor in
+# a quote left open: without the quote this machine runs what stands behind a ; or && in it
 @pytest.mark.parametrize('line, rest, names, expected', [
 	# the command's own completion, after compset -q (this machine's names); and the host's names, which the glue puts in itself
 	("mssh web1 'cat /srv/two/ ", '  ', 'alpha beta', None), ('mssh web1 "cat /srv/two/ ', '  ', 'alpha beta', None),
 	("mssh web1 'cat /srv/two/", '   ', 'a.log b.log', None), ('mssh web1 "cd x && rm /srv/two/', '   ', 'a.log b.log', None),
 	# (a closed quote stays, and the start the names share goes in)
 	("mssh web1 'cat sec", "  '", 'secure.1 secure.2', "mssh web1 'cat secure.  '"),
+	# (the host's names share nothing more than what is typed)
+	("mssh web1 'cat /srv/lo/log-", '  ', 'log-a log-b', None),
 ])
 def test_the_opening_quote_stays_where_blanks_stand_behind_the_cursor(remote, line, rest, names, expected):   # noqa: F811
-	host = host_with(remote, ['srv/two/a.log', 'srv/two/b.log'])
+	host = host_with(remote, ['srv/two/a.log', 'srv/two/b.log', 'srv/lo/log-a', 'srv/lo/log-b'])
 	(host.home / 'cwd').mkdir()
 	for name in names.split():
 		(host.home / 'cwd' / name).write_text('')
@@ -282,6 +299,22 @@ def test_the_opening_quote_stays_where_blanks_stand_behind_the_cursor(remote, li
 		assert session.line_after('', '') == (expected or line + rest)
 	finally:
 		session.close()
+
+
+# where the start the names share adds something to what is typed, zsh keeps the quote, so it goes in: zsh takes the blanks of an open quote then
+@pytest.mark.parametrize('settings', ['', 'setopt complete_in_word'], ids=['stock', 'complete-in-word'])
+@pytest.mark.parametrize('line, expected', [
+	# this machine's names and the host's
+	("mssh web1 'cat sec", "mssh web1 'cat secure-"), ('mssh web1 "cat /srv/lo/l', 'mssh web1 "cat /srv/lo/log-'), ("mssh web1 $'cat sec", "mssh web1 $'cat secure-"),
+	# (no quote is open at the cursor, behind one that is closed: the blanks stay)
+	('mssh web1 cat "/srv/lo/"l', 'mssh web1 cat "/srv/lo/"log-  '),
+], ids=['single', 'double', 'dollar', 'closed'])
+def test_blanks_behind_the_cursor_do_not_hold_back_a_start_that_adds_something(remote, settings, line, expected):   # noqa: F811
+	host = host_with(remote, ['srv/lo/log-a', 'srv/lo/log-b'])
+	(host.home / 'cwd').mkdir()
+	for name in ('secure-a', 'secure-b'):
+		(host.home / 'cwd' / name).write_text('')
+	assert typed(host, line + '  ', LEFT * 2 + '\t', extra=settings + '\ncd ~/cwd') == expected
 
 
 @pytest.mark.parametrize('settings', ['', 'setopt complete_in_word'], ids=['stock', 'complete-in-word'])

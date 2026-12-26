@@ -9586,8 +9586,6 @@ _mssh_complete_put_in() {
 	# (not where one of several is cut short: its end is not known, and another one would look alone)
 	if (( $#_mssh_complete_dirs )) && [[ $#_mssh_complete_names == 1 || $_mssh_complete_fields[2] != *unfinished* ]]; then
 		_mssh_complete_names=("${(@)_mssh_complete_dirs}")
-	else
-		_mssh_complete_ending=
 	fi
 	[[ -n $_mssh_complete_ending || $SUFFIX == /* ]] && _mssh_complete_ending="$_mssh_complete_ending(|/)"
 	ISUFFIX=$SUFFIX$ISUFFIX
@@ -10763,10 +10761,12 @@ _mssh_complete_keep_head() {
 	# one started nothing, for good); never for a pattern glob_complete replaces (compstate[pattern_match]). Only for its own line: a
 	# Ctrl-C can leave it registered (zsh 5.5.1 to 5.9)
 	emulate -L zsh
-	# (in a quote left open, with blanks alone behind the cursor, zsh drops the opening quote as it puts in the start that several matches
-	# share, after compset -q and without mssh too: nothing goes in)
-	[[ $compstate[insert] == *unambiguous* && $compstate[all_quotes] == *[\'\"\$]* && -z $QISUFFIX && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} &&
-		$BUFFER[CURSOR+1,-1] == [[:blank:]]* && $BUFFER[CURSOR+1,-1] != *[^[:blank:]]* ]] && (( compstate[nmatches] > 1 )) && compstate[insert]=
+	# (in a quote left open, with blanks alone behind the cursor, zsh drops the opening quote where the start that several matches share adds
+	# nothing to the text typed, after compset -q and without mssh too: that insert is held back, which would add nothing. $BUFFER has the
+	# opening quote taken out here, unambiguous has it in front)
+	[[ $compstate[insert] == *unambiguous* && $compstate[all_quotes] == *[\'\"]* && -z $QISUFFIX && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} &&
+		$BUFFER[CURSOR+1,-1] == [[:blank:]]* && $BUFFER[CURSOR+1,-1] != *[^[:blank:]]* && $BUFFER[1,CURSOR] == *"${compstate[unambiguous]#[\'\"]}" ]] &&
+		(( compstate[nmatches] > 1 )) && compstate[insert]=
 	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
 		[[ $compstate[insert] != automenu* || $compstate[list] == (list|autolist|ambiguous)* ]] &&
 		[[ -z $compstate[pattern_match] && $ZSH_VERSION != (4.*|5.[0-2](|.*)) ]] &&
