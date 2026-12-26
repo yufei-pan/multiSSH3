@@ -5219,8 +5219,8 @@ class Engine(object):
 
 #%% ------------ The host's own file names ----------------
 # TAB in a path on the remote host asks that host for its names, over the connection ssh shares already and over nothing else: no
-# connection is opened, no key or password tried. Today's answer goes out first; only bash's own TAB asks, and TAB in the line editor (request
-# flag ask=SECONDS), which has the answer from editor_host_names.
+# connection is opened, no key or password tried. Today's answer goes out first; only TAB in bash asks (request flag ask=SECONDS): its own,
+# one pressed in ble.sh, and the line editor's, which has the answer from editor_host_names.
 # seconds one TAB may wait for the host, both ssh processes together (MSSH_COMPLETE_REMOTE_TIMEOUT sets it, 0 asks nobody). Measured with
 # OpenSSH 7.4 to 10.6 on one machine: ssh -G 6 to 14 ms, a command over the connection 24 to 63 ms, a listing of 20,000 names 30 to 130 ms
 # (the look at a lone link adds about 50 ms there with bash 4.2 as sh, which expands the names; 0.35 s at 100,000 names). The rest is for the
@@ -8069,9 +8069,11 @@ _mssh_complete_tab() {
 		_mssh_complete_flags="nosort=1 ${_mssh_complete_flags#nosort=0 }"
 	fi
 	# a path on the remote host: the engine may ask that host for its names, over the connection ssh has open already, for this many
-	# seconds (none given: the engine's own limit; 0: never). At a TAB of bash's own and of the line editor (_mssh_complete_run_edit): ble.sh
-	# completes while the operator types
-	(( _mssh_complete_ble )) || _mssh_complete_flags+=" ask=${MSSH_COMPLETE_REMOTE_TIMEOUT-}"
+	# seconds (none given: the engine's own limit; 0: never). At a TAB: bash's own, the line editor's (_mssh_complete_run_edit), and in ble.sh, which
+	# completes while the operator types too, one that was pressed
+	if (( ! _mssh_complete_ble )) || _mssh_complete_ble_pressed; then
+		_mssh_complete_flags+=" ask=${MSSH_COMPLETE_REMOTE_TIMEOUT-}"
+	fi
 	# readline's completion-ignore-case is read at every TAB (a bind or a re-read ~/.inputrc changes it), in
 	# the subshell writing the request: beside the engine's start, the subshell bind -v needs costs no time.
 	# No comment inside: bash 4.2 reads a quote or a parenthesis in a comment in <( ) as code
@@ -8088,7 +8090,8 @@ _mssh_complete_tab() {
 		{
 			IFS= read -r -d '' -t "${MSSH_COMPLETE_TIMEOUT:-0.3}" _mssh_complete_resp || return 1
 			if [[ ${_mssh_complete_resp:0:99} =~ $_mssh_complete_item ]]; then
-				if IFS= read -r -d '' -t "${BASH_REMATCH[2]}" _mssh_complete_one; then
+				_mssh_complete_one=${BASH_REMATCH[2]}
+				if { (( ! _mssh_complete_ble )) || _mssh_complete_ble_ready "$_mssh_complete_one"; } && IFS= read -r -d '' -t "$_mssh_complete_one" _mssh_complete_one; then
 					if [[ $_mssh_complete_one != $'MSSHC1\nD vain\n'* ]]; then
 						_mssh_complete_resp=$_mssh_complete_one
 					elif read -t 0 2>/dev/null </dev/tty; then
@@ -8261,8 +8264,9 @@ _mssh_complete_tab() {
 		(( _mssh_complete_ble )) && declare -F ble/complete/cand/yield >/dev/null && _mssh_complete_mine=${#_mssh_complete_reply[@]}
 		_mssh_complete_reply+=(${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"})
 	fi
-	# (2, a copy's path on the remote host: mssh's own words, a destination used before, stand alone, as where ble.sh gave the names)
-	(( _mssh_complete_files == 2 && ${#_mssh_complete_reply[@]} )) && _mssh_complete_files=0
+	# (2, a copy's path on the remote host: mssh's own words, a destination used before, stand alone, as where ble.sh gave the names, and so do
+	# the host's names, also where none goes on)
+	(( _mssh_complete_files == 2 && ( ${#_mssh_complete_reply[@]} || _mssh_complete_hosted ) )) && _mssh_complete_files=0
 	# (where mssh has no word of its own, the file names that readline's default would give come from the glue too)
 	(( ! _mssh_complete_ble && ! _mssh_complete_delegating && ! _mssh_complete_nodefault && ! ${#_mssh_complete_reply[@]} )) && _mssh_complete_files=1
 	if (( _mssh_complete_files )); then
@@ -8415,6 +8419,7 @@ _mssh_complete_tab() {
 	if (( ${#COMPREPLY[@]} == 0 && _mssh_complete_dropped )); then
 		compopt +o default +o bashdefault 2>/dev/null || :
 	fi
+	(( _mssh_complete_ble && _mssh_complete_hosted )) && { _mssh_complete_ble_names; return 0; }
 	# a directory the glue marked for the remote shell (readline's mark found no such name) is a whole word: no space
 	(( _mssh_complete_marked && ${#COMPREPLY[@]} == 1 )) && [[ $COMPREPLY$_mssh_complete_unfinished == */ ]] && { compopt -o nospace 2>/dev/null || :; }
 	# readline ignoring case cannot tell apart words differing only in case and stops at their common start:
@@ -8504,6 +8509,70 @@ _mssh_complete_stay() {
 		9|33|64) COMPREPLY+=("$COMPREPLY.") ;;
 		esac
 	fi
+}
+
+_mssh_complete_ble_pressed() {
+	# whether ble.sh completes at a TAB pressed. Its variable comp_type holds auto for the grey text and for the menu that opens by itself, and m, a
+	# or A when it tries again after a TAB that found nothing, to match in any order. Not in a ble.sh that does not say so, that does not say what
+	# was typed, or that lacks what the names go in by
+	(( _mssh_complete_typed_line )) && [[ ${comp_type-auto} != *auto* && :$comp_type: != *:[maA]:* ]] &&
+		declare -F ble/complete/cand/yield ble/complete/cand/yield.initialize ble/decode/has-input ble/util/clock ble/util/msleep >/dev/null
+}
+
+_mssh_complete_ble_ready() {
+	# wait until stdin has something to read, or its end; 1 when a key is pressed, which gives up what ble.sh completes, or after $1 seconds (whole
+	# ones: the engine gives itself one less). It looks as _mssh_complete_ble_wait does, whose comment says why
+	local ret _mssh_complete_until
+	ble/util/clock
+	_mssh_complete_until=$((ret + ${1%%.*} * 1000))
+	until builtin read -t 0; do
+		ble/decode/has-input && return 1
+		ble/util/clock
+		((ret < _mssh_complete_until)) || return 1
+		ble/util/msleep 5
+	done
+}
+
+_mssh_complete_ble_names() {
+	# hand the host's names (COMPREPLY) to ble.sh, each as what it is there: out of COMPREPLY it takes them for names of this machine's (a / behind
+	# the name of a directory here, a space behind a directory chosen in its menu, none that FIGNORE leaves out). In front of each stands ble.sh's
+	# own value of the text typed there, by which it keeps that text; the menu leaves the directory out (COMP_PREFIX). Where no name goes on, the
+	# word typed is the one there is: with none, ble.sh tries again, in any order
+	local "${_ble_complete_yield_varnames[@]/%/=}"
+	local _mssh_complete_front=${progcomp_prefix-}${_mssh_complete_plain%"${_mssh_complete_plain##*/}"} _mssh_complete_typed=${_mssh_complete_subword//[!\/]/}
+	_mssh_complete_typed=${_mssh_complete_typed//?/*/}
+	# (ble.sh's own variables, local to its TAB: no FIGNORE, and no look whether the names fit)
+	COMP_PREFIX=${COMPV%/*}/ flag_force_fignore= flag_source_filter=1
+	# a directory gets its / as it goes in or is shown, as ble.sh's own do: with the / in the word, TAB behind a directory typed whole at the menu
+	# would find that word there and ask nobody
+	function ble/complete/action:mssh-directory/initialize { ble/complete/action/quote-insert; }
+	function ble/complete/action:mssh-directory/complete { ble/complete/action/complete.addtail /; }
+	function ble/complete/action:mssh-directory/init-menu-item { suffix=/; }
+	# (the first name in the case typed goes to the front: where the case is ignored, ble.sh writes what several share as the front one has it, and
+	# readline as that one does)
+	_mssh_complete_words=()
+	for _mssh_complete_item in ${COMPREPLY[@]+"${COMPREPLY[@]}"}; do
+		_mssh_complete_item=$_mssh_complete_front${_mssh_complete_item#$_mssh_complete_typed}
+		if (( _mssh_complete_first )) || [[ $_mssh_complete_item != "$COMPV"* ]]; then
+			_mssh_complete_words+=("$_mssh_complete_item")
+		else
+			_mssh_complete_words=("$_mssh_complete_item" ${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"})
+			_mssh_complete_first=1
+		fi
+	done
+	# (written as a command's name is, for which ble.sh looks at no file here and leaves a = and a : as they are)
+	ble/complete/cand/yield.initialize command
+	for _mssh_complete_item in ${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"}; do
+		if [[ $_mssh_complete_item == "$_mssh_complete_front" || ( -n $_mssh_complete_unfinished && ${#_mssh_complete_words[@]} == 1 ) ]]; then
+			ble/complete/cand/yield substr "$_mssh_complete_item" ''
+		elif [[ $_mssh_complete_item == */ ]]; then
+			ble/complete/cand/yield mssh-directory "${_mssh_complete_item%/}" ''
+		else
+			ble/complete/cand/yield word "$_mssh_complete_item" ''
+		fi
+	done
+	(( ${#COMPREPLY[@]} )) || { COMP_PREFIX=$COMPV; ble/complete/cand/yield substr "$COMPV" ''; }
+	COMPREPLY=()
 }
 
 # (nothing below bash 4, macOS's /bin/bash 3.2: the glue needs mapfile, local -A and ${var,,}, and registers nothing there)

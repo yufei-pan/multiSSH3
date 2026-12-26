@@ -11,11 +11,12 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 | 4. the second answer | `RemoteQuestion.answer`, `_cmd_query` (the directive `more`, then the second answer) |
 | 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole), and `read -t 0` for keys typed while the host was asked |
 | 5b. mssh's line editor | `editor_question` (the command the cursor is in), `editor_host_names`, `LineEditor._put_in`, `choose` in `_cmd_edit` (the menu), `Response.cut` (which names are cut short), the word `ask=` in `_mssh_complete_run_edit` |
+| 5c. ble.sh | `_mssh_complete_ble_pressed` (which TAB asks), `_mssh_complete_ble_ready` (the wait that a key ends), `_mssh_complete_ble_names` (the names, handed to ble.sh one by one), the line behind sudo in `_mssh_complete_tab`, `COMPS` and `COMPV` in `_run_ssh` |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
 | tests | tests/test_complete_remote.py (a fake ssh), test_complete_remote_shell.py (a real bash), test_complete_remote_sshd.py (a real ssh and sshd) |
 
 ## State
-All six parts are built and tested. The findings of the reviews are in. The line editor (5b) is built after them, on its own branch; its runs stand at the end.
+All six parts are built and tested. The findings of the reviews are in. The line editor (5b) and ble.sh (5c) are built after them, each on its own branch; their runs stand at the end.
 
 What the reviews changed:
 - The second answer holds the host's names alone, no word of mssh's history: beside the names one can only hold back what they share, and where none goes on it names what the host does not have.
