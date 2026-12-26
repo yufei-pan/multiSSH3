@@ -704,7 +704,7 @@ def test_no_password_reaches_ssh(tmp_path, monkeypatch):
 		lines += ['mssh {} web1 uptime'.format(options) for options, _ in SPELLINGS + SHELL_SPELLINGS + TAB_SPELLINGS]
 		lines += ['mssh -P hunter2 web1 uptime', 'mssh -u root,-p hunter2 web1 uptime', 'mssh -u root -P hunter2 web1 uptime', 'mssh -q hunter2 web1 uptime']
 		assert len(lines) > 150
-		asked = []
+		asked, by_the_editor = [], []
 		for line in lines:
 			starts = [line + ' /var/lo', line + ' cat /var/lo', line.replace('uptime', 'cat /var/lo'), line.replace('uptime', "'cat /var/lo"), line.replace('uptime', '"cat /var/lo'),
 				line.replace('uptime', '"mysql --password \'a;/se/hunter2')]
@@ -718,6 +718,22 @@ def test_no_password_reaches_ssh(tmp_path, monkeypatch):
 			gets_out = '{} {}'.format(destination, path)
 			assert not [secret for secret in SECRETS if secret in gets_out], (before, gets_out)
 			assert before.endswith(path), before   # (the word being typed and nothing in front of it)
+
+
+				if answered is not None:
+					asked.append((before, answered))
+				# and the line editor's TAB, which cuts the command out of the line itself
+				answered = mc.editor_question(engine, before, '', {'ask': '30'})[0]
+				if answered is not None:
+					by_the_editor.append((before, answered))
+		assert len(asked) > 100 and len(by_the_editor) > 100   # (most of them are asked, of the host they name)
+		for before, answered in asked + by_the_editor:
+			gets_out = '{} {}'.format(answered.destination, answered.path)
+			assert not [secret for secret in SECRETS if secret in gets_out], (before, gets_out)
+		for before, answered in asked:
+			assert before.endswith(answered.path), before   # (the word being typed and nothing in front of it)
+		for before, answered in by_the_editor:
+			assert before.rstrip('"\'').endswith(answered.path), before   # (the editor asks right behind a quote just typed, too)
 	finally:
 		host.close()
 

@@ -670,9 +670,12 @@ def menu(session):
 	('mssh -f x web1 /srv/zz/', IN_ZZ, 'sysl', '1/1', 'mssh -f x web1 /srv/zz/syslog'),
 	# a name of which nothing can go in has no row
 	('mssh web1 cat /srv/odd/', ['alpha', 'beta'], '', '1/2', 'mssh web1 cat /srv/odd/alpha'),
+	# and it still holds back what goes in at TAB: alpha is not alone beside it
+	('mssh web1 cat /srv/dollar/', ['alpha'], '', '1/1', 'mssh web1 cat /srv/dollar/alpha'),
 ])
 def test_where_tab_adds_nothing_the_menu_opens_with_the_host_s_names(remote, line, names, keys, counter, expected):   # noqa: F811
-	host = host_with(remote, TREE + ['srv/mix/sys log', 'srv/mix/syslog', 'srv/odd/$old', 'srv/odd/alpha', 'srv/odd/beta'], history=HISTORY + USED_BELOW)
+	host = host_with(remote, TREE + ['srv/mix/sys log', 'srv/mix/syslog', 'srv/odd/$old', 'srv/odd/alpha', 'srv/odd/beta', 'srv/dollar/$old', 'srv/dollar/alpha'],
+		history=HISTORY + USED_BELOW)
 	session = editor_of(host)
 	try:
 		open_editor(host, session)
@@ -861,9 +864,11 @@ def test_the_editor_asks_where_the_variable_is_not_set(remote):   # noqa: F811
 	session = editor_of(host, limit='')
 	try:
 		open_editor(host, session)
-		# (the default limit is 1 s, which a loaded machine can miss: that ssh was started is what counts)
+		# (the default limit is 1 s, which a loaded machine can miss: that the host was asked is what counts, by the calls ssh wrote down, or by
+		# the note of a late host where ssh was ended before it wrote its own)
+		late = host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME
 		session.send('web1 tail /srv/zz/sy\t')
-		assert wait_until(lambda: host.calls()), screen(session)
+		assert wait_until(lambda: host.calls() or late.exists()), screen(session)
 	finally:
 		session.close()
 
@@ -888,13 +893,13 @@ def test_esc_in_the_menu_of_the_host_s_names_leaves_the_editor_running(remote): 
 	try:
 		open_editor(host, session)
 		session.send('web1 tail /srv/zz/\t')
-		session.read_until(b'type to filter')
+		assert 'type to filter' in session.read_until(b'type to filter')
 		session.send('\x1b')
 		drawn = ['@@READY@@ mssh web1 tail /srv/zz/']
 		assert screen_when(session, lambda rows: rows == drawn) == drawn
 		# (the editor's own menu again: bash's TAB, where the line went back to it, has none)
 		session.send('\t')
-		session.read_until(b'type to filter')
+		assert 'type to filter' in session.read_until(b'type to filter')
 		session.send('\x1b')
 		assert screen_when(session, lambda rows: rows == drawn) == drawn
 		assert handed_back(session) == 'mssh web1 tail /srv/zz/'
