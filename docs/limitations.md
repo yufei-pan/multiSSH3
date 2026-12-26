@@ -1887,6 +1887,16 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: planned for the version after the one that brings this.
 - Noted: 2026-12-25.
 
+### TAB asks the host of a group as this shell has it, not as the line sets it
+- Kind: known limitation
+- What the operator sees: in `webs=web3 mssh webs rm /scratch/<TAB>`, in `export webs=web3; mssh webs …` on one line, or behind `env webs=…` or
+  `sudo`, TAB gives the file names of the first host that `webs` has in this shell; Enter runs on the hosts that the line, or root, gives it.
+- The way out: `export webs=web3` on a line of its own first.
+- Why: bash hands a completion only the command from its name on, nothing of what stands in front.
+- Revisit when: bash does, or somebody meets it.
+- Approved: chief's decision C1474, 2026-12-26 (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
+  did not ask for it; it comes with the remote paths of their pick of 2026-12-25.
+
 ### TAB shows no more than 5,000 names of a folder on the host
 - Kind: known limitation
 - What the operator sees: where more than 5,000 names in a folder on the host go on from the text typed, TAB lists the first 4,999 in order and the
