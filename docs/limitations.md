@@ -1937,6 +1937,17 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: chief's decision C1396, 2026-12-25 (not the user's words; to undo: "TAB waits less than a second for the host"); for the line editor, chief's decision
   C1429, 2026-12-25 (not the user's words; to undo: "look for Ctrl-C during the wait").
 
+### bash 4.2 to 5.0: two quick TABs while a host is asked in vain put nothing in
+- Kind: known limitation
+- What the operator sees: TAB TAB while TAB waits for a host that then gives no names (a second at most): the one fitting word of mssh's history, or name of
+  this machine, is listed under the line and does not go in; further TABs list it again until another key is typed. A single TAB, or two after the wait, puts
+  it in as before, and so do two without an open connection. bash 5.1 and later put it in at the second.
+- The way out: one TAB, or a key more.
+- Why: keys typed while TAB waits go on from the line as the operator saw it, so the first TAB puts nothing in front of the second, and the shell cannot tell
+  which key waits; bash before 5.1 only lists at a second TAB.
+- Revisit when: somebody presses TAB twice by habit on hosts that are often slow.
+- Approved: chief's decision C1491, 2026-12-26 (not the user's words; to undo: "look for a way to let a waiting TAB not count").
+
 ### A host that is late at the first two TABs over a connection is not asked for file names again over it
 - Kind: known limitation
 - What the operator sees: where the listing has not started within the wait (a second) at the first two TABs over a connection, TAB gives this machine's

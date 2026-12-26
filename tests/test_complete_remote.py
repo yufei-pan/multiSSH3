@@ -487,10 +487,31 @@ def test_more_hosts_than_the_index_takes_in_one_name_are_not_written_out(remote,
 		assert (asked and asked.destination) == destination, typed
 
 
+def test_the_menu_s_title_names_the_host_that_was_asked(remote, monkeypatch):
+	# (of a group the first that the command goes to, by the variables of this shell)
+	host = remote(env_lines='webs=web2,web1\n')
+	as_the_engine_s_process(host, monkeypatch)
+	flags = {'ask': '30'}
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', '', flags=flags))
+	assert mc.editor_host_names(engine, 'mssh -u ops webs ls /srv/', '', flags)[2] == 'ops@web1:/srv/'
+	monkeypatch.setenv('webs', 'web2')
+	multiSSH3._refresh_expansion_caches()
+	assert mc.editor_host_names(engine, 'mssh webs ls /srv/', '', flags)[2] == 'web2:/srv/'
+
+
 def test_a_question_that_cannot_be_made_or_asked_costs_no_answer(lines, monkeypatch):
 	def broken(*given):
 		raise ValueError('a broken row of the index')
 	as_the_engine_s_process(lines, monkeypatch)
+	line = 'mssh web1 tail /var/log/s'
+	# (what the question is read from, and what tells which host it goes to)
+	for place, name, made in ((mc, '_line_hosts', False), (mc.HostTable, 'sources', True), (multiSSH3, 'expand_hostnames_local', True)):
+		with monkeypatch.context() as patch:
+			patch.setattr(place, name, broken)
+			answers = [mc.answer(mc.Request('bash', line, '', '/var/log/s', flags=flags)) for flags in ({'ask': '30'}, {})]
+			assert mc.format_response(answers[0]) == mc.format_response(answers[1]) and answers[0].delegate
+			assert (answers[0].question is not None) == made
+			assert not made or mc._ask_the_host(answers[0].question, answers[0]) is None
 
 
 def editor_question(host, monkeypatch, before, after='', flags='ask=30'):
@@ -550,22 +571,6 @@ def test_a_long_folder_leaves_the_menu_its_counter_and_filter(remote, monkeypatc
 	else:
 		mark = '\u2026' if utf8 else '...'
 		assert title.startswith(mark) and whole.endswith(title[len(mark):]) and title.endswith(directory[-9:])
-
-
-def test_a_question_that_cannot_be_made_costs_no_answer(lines, monkeypatch):
-	# a broken row of the index, which nothing else reads for this word
-	monkeypatch.setattr(mc.HostTable, 'sources', lambda self, name: int(''))
-	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
-		monkeypatch.setenv(name, lines.env[name])
-	line = 'mssh web1 tail /var/log/s'
-	# (what the question is read from, and what tells which host it goes to)
-	for place, name, made in ((mc, '_line_hosts', False), (mc.HostTable, 'sources', True), (multiSSH3, 'expand_hostnames_local', True)):
-		with monkeypatch.context() as patch:
-			patch.setattr(place, name, broken)
-			answers = [mc.answer(mc.Request('bash', line, '', '/var/log/s', flags=flags)) for flags in ({'ask': '30'}, {})]
-			assert mc.format_response(answers[0]) == mc.format_response(answers[1]) and answers[0].delegate
-			assert (answers[0].question is not None) == made
-			assert not made or mc._ask_the_host(answers[0].question, answers[0]) is None
 
 
 def test_a_host_on_the_list_of_unreachable_ones_is_left_out(remote, monkeypatch):
