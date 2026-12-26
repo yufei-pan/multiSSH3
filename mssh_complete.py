@@ -5276,8 +5276,9 @@ class RemoteQuestion(object):
 	'''
 	What TAB asks a host: the file names in the directory of path there. hosts: what of the line says which host (_line_hosts); lead: the
 	text of a quoted command in front of path; limit: the seconds it may take; base: what of the word the shell keeps (_word_base).
+	destination: the host asked, once it is known (answer).
 	'''
-	__slots__ = ('engine', 'base', 'hosts', 'lead', 'path', 'limit')
+	__slots__ = ('engine', 'base', 'hosts', 'lead', 'path', 'limit', 'destination')
 
 	def __init__(self, engine, base, hosts, lead, path, limit):
 		self.engine = engine
@@ -5286,6 +5287,7 @@ class RemoteQuestion(object):
 		self.lead = lead
 		self.path = path
 		self.limit = limit
+		self.destination = None
 
 	def answer(self, first):
 		'''
@@ -5303,10 +5305,10 @@ class RemoteQuestion(object):
 		vain.directives = {'vain'}
 		notes = os.path.join(self.engine.directory, REMOTE_LISTINGS_NAME)
 		try:
-			destination = _remote_destination(self.engine, *self.hosts)
+			self.destination = _remote_destination(self.engine, *self.hosts)
 			# (the host's time starts here: a group of 10,000 hosts, written out on a busy machine, left it none, and one late host stops the asking for a minute)
 			until = time.monotonic() + self.limit
-			shared = _connection_to_ask(destination, self.limit, until, notes) if destination is not None else None
+			shared = _connection_to_ask(self.destination, self.limit, until, notes) if self.destination is not None else None
 			if shared is None:
 				return None
 			names = remote_names(shared, directory, typed, self.limit, until, directives, notes)

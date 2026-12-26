@@ -494,9 +494,11 @@ def test_a_question_that_cannot_be_made_or_asked_costs_no_answer(lines, monkeypa
 
 
 def editor_question(host, monkeypatch, before, after='', flags='ask=30'):
-	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
-		monkeypatch.setenv(name, host.env[name])
-	return mc.editor_question(mc.engine_for(mc.Request('bash', 'mssh ', '', '')), before, after, mc.parse_flags(flags))[0]
+	'''What a TAB in the line editor asks and of which host, or None where it asks nobody.'''
+	as_the_engine_s_process(host, monkeypatch)
+	asked = mc.editor_question(mc.engine_for(mc.Request('bash', 'mssh ', '', '')), before, after, mc.parse_flags(flags))[0]
+	destination = asked and mc._remote_destination(asked.engine, *asked.hosts)
+	return Asked(destination, asked.path, asked.limit, asked.answer) if destination else None
 
 
 def test_the_line_editor_s_tab_asks_as_bash_s_own_does(lines, monkeypatch):
@@ -533,8 +535,7 @@ def test_the_line_editor_s_tab_asks_for_the_command_the_cursor_is_in(lines, monk
 def test_a_long_folder_leaves_the_menu_its_counter_and_filter(remote, monkeypatch, directory, utf8):
 	# 80 columns: the menu is drawn one column short of them (Picker.run). The longest counter, and 20 characters of filter
 	host = remote()
-	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
-		monkeypatch.setenv(name, host.env[name])
+	as_the_engine_s_process(host, monkeypatch)
 	flags = {'ask': '30', 'utf8': '1' if utf8 else '0'}
 	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', '', flags=flags))
 	names, typed, title = mc.editor_host_names(engine, 'mssh web1 ls ' + directory, '', flags)
@@ -709,31 +710,20 @@ def test_no_password_reaches_ssh(tmp_path, monkeypatch):
 			starts = [line + ' /var/lo', line + ' cat /var/lo', line.replace('uptime', 'cat /var/lo'), line.replace('uptime', "'cat /var/lo"), line.replace('uptime', '"cat /var/lo'),
 				line.replace('uptime', '"mysql --password \'a;/se/hunter2')]
 			for before in starts:
-				answered = engine.query(mc.Request('bash', before, '', before.split(' ')[-1].lstrip('"\''), flags={'ask': '30'})).question
-				destination = answered and mc._remote_destination(engine, *answered.hosts)
-				if destination is not None:
-					asked.append((before, destination, answered.path))
-		assert len(asked) > 100   # (most of them are asked, of the host they name)
-		for before, destination, path in asked:
+				at_tab = engine.query(mc.Request('bash', before, '', before.split(' ')[-1].lstrip('"\''), flags={'ask': '30'})).question
+				# (and the line editor's TAB, which cuts the command out of the line itself)
+				for answered, found in ((at_tab, asked), (mc.editor_question(engine, before, '', {'ask': '30'})[0], by_the_editor)):
+					destination = answered and mc._remote_destination(engine, *answered.hosts)
+					if destination is not None:
+						found.append((before, destination, answered.path))
+		assert len(asked) > 100 and len(by_the_editor) > 100   # (most of them are asked, of the host they name)
+		for before, destination, path in asked + by_the_editor:
 			gets_out = '{} {}'.format(destination, path)
 			assert not [secret for secret in SECRETS if secret in gets_out], (before, gets_out)
+		for before, _, path in asked:
 			assert before.endswith(path), before   # (the word being typed and nothing in front of it)
-
-
-				if answered is not None:
-					asked.append((before, answered))
-				# and the line editor's TAB, which cuts the command out of the line itself
-				answered = mc.editor_question(engine, before, '', {'ask': '30'})[0]
-				if answered is not None:
-					by_the_editor.append((before, answered))
-		assert len(asked) > 100 and len(by_the_editor) > 100   # (most of them are asked, of the host they name)
-		for before, answered in asked + by_the_editor:
-			gets_out = '{} {}'.format(answered.destination, answered.path)
-			assert not [secret for secret in SECRETS if secret in gets_out], (before, gets_out)
-		for before, answered in asked:
-			assert before.endswith(answered.path), before   # (the word being typed and nothing in front of it)
-		for before, answered in by_the_editor:
-			assert before.rstrip('"\'').endswith(answered.path), before   # (the editor asks right behind a quote just typed, too)
+		for before, _, path in by_the_editor:
+			assert before.rstrip('"\'').endswith(path), before   # (the editor asks right behind a quote just typed, too)
 	finally:
 		host.close()
 
