@@ -153,6 +153,10 @@ def directives(answer):
 	return next((line[2:].split(' ') for line in answer if line[:2] == 'D '), [])
 
 
+# the second answer where a host was asked and gave no listing: today's stands, but goes in front of no key typed meanwhile
+VAIN = ['MSSHC1', 'D vain', 'E', '']
+
+
 def without_more(answer):
 	'''An answer as it is for a TAB that asks nobody.'''
 	kept = []
@@ -565,7 +569,8 @@ def test_a_host_that_gives_no_answer_leaves_today_s(remote, name):
 	(host.log / which).write_text(script.replace('{socket}', host.socket).replace('{relative}', os.path.relpath(host.socket)).replace('{log}', str(host.log)) + '\n')
 	line = 'mssh web1 tail /var/log/s'
 	answers = host.query(line)
-	assert [without_more(answer) for answer in answers] == host.query(line, flags='')
+	# (no connection to ask over: no second answer)
+	assert [without_more(answer) for answer in answers] == host.query(line, flags='') + ([VAIN] if which == 'L' else [])
 	assert len(host.calls()) == (1 if which == 'G' else 2)
 	assert not (host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME).exists()
 
@@ -577,7 +582,7 @@ def test_an_ssh_that_ends_without_the_end_of_a_list_gives_no_answer_at_once(remo
 	(host.log / 'L').write_text(script + '\n')
 	line = 'mssh web1 tail /var/log/s'
 	# (long before the limit of these queries, which is longer than a wait may last)
-	assert [without_more(answer) for answer in host.query(line, flags='ask={:g}'.format(2 * WAIT))] == host.query(line, flags='')
+	assert [without_more(answer) for answer in host.query(line, flags='ask={:g}'.format(2 * WAIT))] == host.query(line, flags='') + [VAIN]
 	assert len(host.calls()) == 2 and not (host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME).exists()
 
 
@@ -587,7 +592,7 @@ def test_a_list_too_long_to_read_is_let_go_at_once_and_counts_as_a_late_one(remo
 	(host.log / 'L').write_text('echo $$ > {}/pid; echo MSSH-LIST; {}\n'.format(host.log, script))
 	line = 'mssh web1 tail /var/log/s'
 	# (long before the limit of these queries, which is longer than a wait may last)
-	assert [without_more(answer) for answer in host.query(line, flags='ask={:g}'.format(2 * WAIT))] == host.query(line, flags='')
+	assert [without_more(answer) for answer in host.query(line, flags='ask={:g}'.format(2 * WAIT))] == host.query(line, flags='') + [VAIN]
 	assert wait_until(lambda: gone(int((host.log / 'pid').read_text())))
 	assert (host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME).exists()
 
@@ -619,9 +624,9 @@ def test_a_host_that_does_not_answer_in_time_is_let_go_and_none_is_asked_for_a_m
 	(host.log / which).write_text('sleep 300 & echo $! > {0}/child; echo $$ > {0}/pid; wait\n'.format(host.log))
 	line = 'mssh web1 tail /var/log/s'
 	began = time.monotonic()
-	first, = host.query(line, flags='ask=3')
+	first, second = host.query(line, flags='ask=3')
 	assert time.monotonic() - began >= 3
-	assert without_more(first) == host.query(line, flags='')[0]
+	assert without_more(first) == host.query(line, flags='')[0] and second == VAIN
 	pids = [int((host.log / name).read_text()) for name in ('pid', 'child')]
 	assert wait_until(lambda: all(gone(pid) for pid in pids))
 	calls = len(host.calls())
@@ -662,7 +667,7 @@ def asks(host, script=None, line='mssh web1 tail /var/log/s', limit=30):
 		# (a connection that is not asked again holds no other host back)
 		assert len(calls) == 2
 		late.unlink()
-	assert calls in (['-G'], ['-G', '-F']) and (len(answers) == 1 or len(calls) == 2)
+	assert calls in (['-G'], ['-G', '-F']) and len(answers) == len(calls)
 	return len(calls) == 2
 
 
@@ -763,7 +768,7 @@ def test_the_engine_ends_within_the_limit_and_a_tenth_of_a_second(remote, monkey
 	for _ in range(3):
 		host.connects()
 		began = time.monotonic()
-		assert asked.answer(mc.Response()) is None
+		assert asked.answer(mc.Response()).directives == {'vain'}
 		took.append(time.monotonic() - began)
 	assert min(took) >= 0.6 and min(took) <= 0.7, took
 
@@ -911,7 +916,7 @@ def test_where_the_host_lists_the_folder_its_names_stand_alone(remote, used, lin
 		assert set(directives(second)) == {'nodefault', 'listed'} | {word for word in directives(first) if word != 'files' and word[:5] != 'more='}
 	# (a folder that is not there: no listing, so today's answer stands)
 	host.lists(status=2)
-	assert [without_more(answer) for answer in host.query(line, word=word)] == host.query(line, word=word, flags='')
+	assert [without_more(answer) for answer in host.query(line, word=word)] == host.query(line, word=word, flags='') + [VAIN]
 
 
 def link_tree(folder, entries):
@@ -1005,6 +1010,7 @@ def test_the_engine_ends_by_its_own_limit_when_the_shell_goes(remote):
 	process.stdout.close()
 	pid = int((host.log / 'pid').read_text())
 	assert not gone(pid)
-	assert process.wait(WAIT) == 0 and process.stderr.read() == b''
+	# (it says "vain" to nobody then, and ends as for any reader that has gone, without a word)
+	assert process.wait(WAIT) == mc.SIGPIPE_STATUS and process.stderr.read() == b''
 	process.stderr.close()
 	assert gone(pid)

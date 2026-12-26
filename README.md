@@ -539,6 +539,8 @@ It asks the first host of the line that mssh does not list as unreachable, for a
 
 Otherwise TAB gives this machine's names, as before: with no open connection (or `ControlMaster ask` or `autoask`), in a folder the host cannot list, or for a path that holds any other character; with options or mssh settings that change the hosts or how ssh reaches them (`-ea`, `-X`, `-ef` and the like); where your ssh config or the system's has a `Match exec` line (`Match exec true` and mssh's own aside) or an `Include` named by `${VAR}` or `%`; behind an option of the remote command with `pass` in its name, or `sshpass`; for a host mssh does not know yet, or, typed by name behind an option, knows only from its history or an alias's list; and for a minute after a host that took longer than a second. `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc` turns it off; another number sets the seconds to wait.
 
+Keys you type while TAB waits for the host go on from the line as you saw it: TAB then puts no space behind a name, and where the host gives no names it puts nothing in.
+
 ### Grey suggestions
 
 While you type an mssh line, the most likely rest of it shows in grey after the cursor: the rest of the line when one past invocation clearly fits, only the rest of the current word when only that is clear, or the start every known value shares when none is (what TAB would insert), nothing when mssh is not sure. → (or End, Ctrl-F) takes all of it, Alt-→ / Ctrl-→ / Alt-F one word. Enter runs only what you typed.
