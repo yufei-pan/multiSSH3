@@ -8018,13 +8018,11 @@ _mssh_complete_tab() {
 	if (( _mssh_complete_ble )) && [[ -n ${comp_line+set} && -n ${comp_point+set} && -n ${COMPS+set} && $COMPS == "${progcomp_prefix-}"* ]]; then
 		_mssh_complete_typed_line=1
 		_mssh_complete_before=${comp_line:0:comp_point}
-		# (behind sudo or nohup, bash-completion hands on the words from mssh's name on, and the line starts there for the engine too)
-		if [[ ${comp_words[0]-} != "${COMP_WORDS[0]-}" ]]; then
-			_mssh_complete_line=$_mssh_complete_before
-			for _mssh_complete_item in ${comp_words[@]+"${comp_words[@]}"}; do
-				[[ $_mssh_complete_item == "${COMP_WORDS[0]-}" ]] && { _mssh_complete_before=$_mssh_complete_line; break; }
-				_mssh_complete_line=${_mssh_complete_line#*"$_mssh_complete_item"}
-			done
+		# (behind sudo or nohup, bash-completion hands on the words from mssh's name on, and the line starts there for the engine too: at the first
+		# word of the line that is that name, behind a directory or a \ or neither. ble.sh's own words do not say where that is, being evaluated:
+		# "a b" has lost its quotes, and $USER stands there as its value)
+		if [[ ${comp_words[0]-} != "${COMP_WORDS[0]-}" && $_mssh_complete_before =~ (^|[[:blank:]])([^[:blank:]]*[/\\])?"${COMP_WORDS[0]##*/}"[[:blank:]] ]]; then
+			_mssh_complete_before=$BASH_REMATCH${_mssh_complete_before#*"$BASH_REMATCH"}
 		fi
 		_mssh_complete_after=${comp_line:comp_point}
 		_mssh_complete_subword=${COMPS:${#progcomp_prefix}}

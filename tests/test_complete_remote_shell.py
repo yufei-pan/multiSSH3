@@ -1296,3 +1296,21 @@ def test_of_hostile_names_ble_sh_and_its_menu_take_the_plain_start_alone(remote)
 		assert b'pwned' not in session.output and b'touch' not in session.output
 	finally:
 		session.close()
+
+
+@pytest.mark.parametrize('wrapper', ['sudo -u $USER ', 'sudo -E ', 'sudo nohup ', 'sudo -p "a b" '])
+def test_ble_sh_asks_the_host_behind_sudo_with_options_as_bash_does(remote, wrapper):   # noqa: F811
+	# (ble.sh hands on the words evaluated, a $USER as its value and "a b" without its quotes: the line is cut at mssh's name)
+	if not os.path.exists('/usr/share/bash-completion/bash_completion'):
+		pytest.skip('bash-completion is not installed: without it mssh is not asked behind a wrapper')
+	host = host_with(remote, ['srv/one/data'])
+	ble = blesh_of(host, pre='. /usr/share/bash-completion/bash_completion')
+	own = session_of(host, bash_completion=True)
+	try:
+		line = wrapper + 'mssh web1 cat /srv/one/d'
+		assert own.line_after(line) == line + 'ata '
+		assert tabbed(ble, line) == line + 'ata '
+	finally:
+		ble.close()
+		own.close()
+	assert len(host.calls()) == 4

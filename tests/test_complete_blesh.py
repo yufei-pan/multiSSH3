@@ -54,7 +54,7 @@ def test_blesh_tab_completes(setup, typed, expected):
 		session.close()
 
 
-@pytest.mark.parametrize('wrapper', ['sudo', 'nohup'])
+@pytest.mark.parametrize('wrapper', ['sudo', 'nohup', 'sudo -u $USER', 'sudo -E', 'sudo nohup'])
 def test_blesh_tab_completes_an_mssh_that_another_command_runs(setup, wrapper):
 	# (bash-completion hands on the words from mssh on; the engine took mssh for the host in the line that ble.sh keeps, wrapper and all)
 	if not os.path.exists('/usr/share/bash-completion/bash_completion'):
@@ -64,7 +64,7 @@ def test_blesh_tab_completes_an_mssh_that_another_command_runs(setup, wrapper):
 	try:
 		for typed, expected in (('mssh gp', ['mssh', 'gpu[01-16]']), ('mssh -u r', ['mssh', '-u', 'root']), ('mssh h "fakecmd al', ['mssh', 'h', 'fakecmd alpha'])):
 			session.settle_down()
-			assert words(session.line_after(wrapper + ' ' + typed)) == [wrapper] + expected
+			assert words(session.line_after(wrapper + ' ' + typed)) == words(wrapper) + expected
 	finally:
 		session.close()
 
