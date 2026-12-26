@@ -13,11 +13,12 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 | 5b. mssh's line editor | `editor_question` (the command the cursor is in), `editor_host_names`, `LineEditor._put_in`, `choose` in `_cmd_edit` (the menu), `Response.cut` (which names are cut short), the word `ask=` in `_mssh_complete_run_edit` |
 | 5c. ble.sh | `_mssh_complete_ble_pressed` (which TAB asks), `_mssh_complete_ble_ready` (the wait that a key ends), `_mssh_complete_ble_names` (the names, put in by an action of the glue's own), the line behind sudo in `_mssh_complete_tab`, `COMPS` and `COMPV` in `_run_ssh` |
 | 5d. the glue (zsh) | in `_mssh`: the flag (`$$`, `KEYS`, once a TAB by `compstate[mssh_asked]`), the read loop, the look for typed keys (`PENDING`); `_mssh_complete_put_in`; the outer quote of a pair of backticks in `_mssh_complete_inner_quote`; `_ZSH_LINE` in `_run_ssh` |
+| 5e. fish | the word `ask=` in `__mssh_complete`; in `__mssh_complete_query` the choice between the two answers, and the timer where there is no `timeout`; `SIGTERM` and `_keys_wait` in `_cmd_query`; `fish` in `remote_names` (hidden names, a lone link) |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
 | tests | tests/test_complete_remote.py (a fake ssh), test_complete_remote_shell.py (a real bash), test_complete_remote_sshd.py (a real ssh and sshd) |
 
 ## State
-All six parts are built and tested. The findings of the reviews are in. The line editor (5b), ble.sh (5c) and zsh (5d) are built after them, each on its own branch; their runs stand at the end.
+All six parts are built and tested. The findings of the reviews are in. The line editor (5b), ble.sh (5c), zsh (5d) and fish (5e) are built after them, each on its own branch; their runs stand at the end.
 
 What the reviews changed:
 - The second answer holds the host's names alone, no word of mssh's history: beside the names one can only hold back what they share, and where none goes on it names what the host does not have.
@@ -231,3 +232,30 @@ Runs after the three loose ends, on 2026-12-27:
 - **test_complete_remote_zsh.py:** CentOS 7 (zsh 5.0.2) 287 passed, 6 skipped; Debian 13 (zsh 5.9), Rocky 8 and Rocky 9 293 passed each. With test_complete_remote.py in Python 3.14's image: 635 passed, 3 skipped; test_complete_remote_shell.py there: 229 passed, 70 skipped.
 - **The sweeps of blanks or text behind the cursor** (2,221 runs on zsh 5.0.2 and on 5.9) **and of mssh inside another shell's quotes:** no run changes typed text that did not before, and none leaves a part of a command for this shell. Fewer ask, all of the difference in `$'...'`.
 - **Not run on it:** the other test files, Python 3.11 and 3.6 by themselves, a real ssh and sshd with zsh, macOS.
+
+fish (5e), on 2026-12-26. Tried first in containers, fish 3.3.1, 3.7.1, 4.0.2 and 4.2.0:
+- **Typing calls nothing of the glue's:** fish's own suggestions run no function of a completion.
+- **What goes in:** behind a word that ends in `/` no space, behind another a space and the closed quote, also with `$HOME` in a double quote, whose text stays as typed. Of two names the start they share, and the list with the last nine characters in front of them (4.2: none of them).
+- **A word cannot say that it is not finished:** with a made-up second one that starts with it the space stays out, but the next TAB puts that one on the line. So a name cut short keeps fish's space.
+- **5,000 names:** from TAB to the list, a host that answers at once against today's answer with as many local names, the fastest of 7 on a loaded machine: fish 3.3.1 0.42 s against 0.46 s, 4.0.2 0.36 s against 0.68 s; 500 names 0.12 s against 0.17 and 0.14 s.
+- **An engine that ignores the signal of `timeout`** hands on both answers, and one that hangs ends by it. The design had the glue's limit grow by the host's seconds for each word with a `/`: a hung engine would have cost 2.3 s there, and the glue would have had to read `MSSH_COMPLETE_REMOTE_TIMEOUT`.
+- **The terminal says that keys wait** while a completion of fish's runs (it is not in its line mode then), so the engine can look.
+
+Runs, on 2026-12-26:
+- **test_complete_remote_fish.py:** 70 passed on each of fish 3.3.1 (Rocky 8), 3.7.1 (EL9), 4.0.2 (Debian 13, with its Python and with 3.15; Python 3.14's image) and 4.2.0 (EL10).
+- **test_complete_remote.py and test_complete_remote_shell.py,** Python 3.14: 556 passed, 71 skipped. The second and test_complete_blesh.py, Debian 13 (bash 5.2, with ble.sh): 365 passed.
+- **The fish rows of test_complete_shells.py, test_complete_keys.py and test_complete_cli.py:** Rocky 8 122 passed, 16 skipped; EL9 130 passed, 8 skipped; Debian 13 138 passed; EL10 133 passed, 4 skipped, 1 failed: `mssh h sort --output=sub/zz<TAB>` offers nothing on fish 4.2, on the code from before too.
+- **On the code from before,** 62 of the 71 rows that the file had then failed; the others hold what was already so (nobody asked, today's answer where no second one comes, fish's own space).
+- **18 faults put in on purpose,** one at a time, on fish 4.0.2: each fails a row.
+- **Not run on it:** the other test files, Python 3.11 and 3.6 but for the image of Rocky 8 (3.6), a real ssh and sshd with fish at this end (what asks is the engine, as at bash's own TAB), macOS (a PATH without `timeout` stands in for it).
+
+What fish's first review changed, on 2026-12-26:
+- **Keys typed while TAB waits go on from the name:** where keys wait, a name that alone goes on and has no `/` is offered a second time with one, so fish puts in neither its space nor the end of a quote. Still behind fish's space: keys behind a second TAB typed ahead (a choice in fish's list; offering the `/` one first only moves it to a third TAB, and 3.3 sorts the list itself), and on fish 4.2 keys within some 40 ms of TAB, which it reads before the engine looks.
+- **An engine that hangs behind its first answer** ends by a timer (the host's seconds and one); the timer and the ignored signal of `timeout` are for fish's requests alone.
+- **fish 3.7 and 4.2 with the cursor inside a quoted command:** nobody is asked where a blank or a command's end stands behind the cursor in the word; the last path had been completed (`rm -rf link` got its `/`).
+
+Runs after those changes, on 2026-12-26:
+- **test_complete_remote_fish.py:** 89 passed on each of fish 3.3.1, 3.7.1, 4.0.2 (with its Python and with 3.15; Python 3.14's image) and 4.2.0.
+- **test_complete_remote.py** 327 passed, 1 skipped; **test_complete_remote_shell.py** 229 passed, 70 skipped (Python 3.14). **The fish rows of test_complete_shells.py, test_complete_keys.py and test_complete_cli.py:** EL9 130 passed, 8 skipped; Debian 13 138 passed.
+- **On the code from before,** the new file has 15 rows fail on fish 3.7.1 and 11 on 4.0.2; the others hold what was already so, and each of those for wrong code that had passed fails with that fault put in.
+- **The bash (with ble.sh) and zsh glue** are byte for byte as before.
