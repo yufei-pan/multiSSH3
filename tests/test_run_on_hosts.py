@@ -220,7 +220,7 @@ def behind_a_bastion(monkeypatch, tmp_path, capsys):
 		del ran[:]
 		with pytest.raises(SystemExit) as exc_info:
 			multiSSH3.main(["--no_watch", "--no_history", "-ef", "/dev/null"] + list(words) + ["uptime"])
-		return exc_info.value.code, sorted(ran), [line for line in capsys.readouterr().err.splitlines() if line.startswith(("Error", "Warning"))]
+		return exc_info.value.code, sorted(ran), sorted(line for line in capsys.readouterr().err.splitlines() if line.startswith(("Error", "Warning")))
 	return mssh
 
 
