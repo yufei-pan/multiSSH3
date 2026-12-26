@@ -9964,11 +9964,9 @@ def _with_control_master_block(content):
 def _old_control_paths(content):
 	'''Line numbers of the old block's ControlPath left in content (a copy of it someone changed).'''
 	stripped = [line.strip() for line in content.splitlines()]
-	block_lines = [line.strip() for line in _control_master_block().encode().splitlines()]
-	# the current block's first Match has the same line, with the real /run/user
-	start = _find_lines(stripped, block_lines)
-	ours = range(start, start + len(block_lines)) if start >= 0 else ()
-	return [index + 1 for index, line in enumerate(stripped) if line == _OLD_CONTROL_MASTER_LINES[2] and index not in ours]
+	# (behind a Match of the current block, whatever was changed in the rest of it, the same line counts only where the place is there)
+	guards = [line.strip() for line in _control_master_block().encode().splitlines() if line.startswith(b'Match exec ')]
+	return [index + 1 for index, line in enumerate(stripped) if line == _OLD_CONTROL_MASTER_LINES[2] and not (index and stripped[index - 1] in guards)]
 
 def _replace_file(path, content, mode=None, follow=True, owner=True, aside=None):
 	'''

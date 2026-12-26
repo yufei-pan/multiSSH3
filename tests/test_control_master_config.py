@@ -208,6 +208,19 @@ def test_the_real_block_is_not_taken_for_the_old_one(home, monkeypatch, capsys):
 	assert 'already' in err and 'Warning' not in err
 
 
+def test_a_current_block_that_was_changed_by_hand_is_not_taken_for_the_old_one(home, monkeypatch, capsys):
+	monkeypatch.setattr(multiSSH3, '_RUN_USER_ROOT', '/run/user')
+	monkeypatch.setattr(multiSSH3, '_SHM_DIR', '/dev/shm')
+	changed = block().replace(b'ControlPersist 3600', b'ControlPersist 600')
+	config = write_config(home, changed)
+
+	add_control_master_config(monkeypatch)
+
+	# (up to 6.90 its ControlPath line, which stands behind a Match, was said to make every ssh fail)
+	assert config.read_bytes() == changed + b'\n' + block()
+	assert 'Warning' not in capsys.readouterr().err
+
+
 def test_a_second_copy_of_the_old_block_is_removed(home, monkeypatch):
 	config = write_config(home, OLD_BLOCK + b'Host gw\n  User me\n' + OLD_APPENDED)
 	add_control_master_config(monkeypatch)
