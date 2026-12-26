@@ -379,6 +379,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - Taken for a host's name, looked up in the same way, behind a word `mssh` among another program's arguments
     (`htpasswd -b FILE mssh hunter2`):
     [its entry](#some-typed-lines-get-no-host-check-and-a-few-have-a-wrong-word-checked).
+  - Typed as a host in a list beside a good one, and offered for an hour in the Ctrl-R menu's row of the hosts that failed:
+    [its entry](#ctrl-rs-row-of-failed-hosts-can-show-a-password-typed-in-a-list-beside-a-good-host).
   - Kept in files in ble.sh's run folder by a glue file from before 6.78, which writes the line as typed and up to 1,000 lines of the
     shell's history there (README, [Upgrading to 6.78](../README.md#upgrading-to-678-from-677)).
 
