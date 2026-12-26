@@ -219,7 +219,8 @@ def test_the_two_calls_of_ssh(remote):
 	# (with `set -a` the shell exports the glue's variables, bash-completion's (tail, behind sudo), ble.sh's (COMPS, COMPV) and COMP_*, which hold
 	# the line typed, a password on it too; zsh its own, test_with_all_export_no_word_of_the_line_reaches_ssh)
 	host.env.update(MSSH_PASSWORD='hunter2', SHELL='/bin/zzshell', _mssh_complete_request='mssh -p hunter3', COMP_LINE='mssh -p hunter4',
-		tail=' mssh -p hunter5 web1', COMPS='"cat x hunter6', COMPV='cat x hunter7', POSTDISPLAY=' -p hunter8', ISUFFIX='hunter9')
+		tail=' mssh -p hunter5 web1', COMPS='"cat x hunter6', COMPV='cat x hunter7', POSTDISPLAY=' -p hunter8', ISUFFIX='hunter9',
+		MATCH='hunter10', ZLE_LINE_ABORTED='mssh -p hunter11')
 	host.query('mssh -u ops web1 tail /var/log/s')
 	assert host.calls() == [['-G', '--', 'ops@web1'], ['-F', 'none', '-o', 'ControlMaster=no', '-o', 'ProxyCommand=false', '-o', 'BatchMode=yes',
 		'-S', host.socket.replace('%', '%%'), '--', 'x.invalid',
@@ -228,7 +229,7 @@ def test_the_two_calls_of_ssh(remote):
 	environment = (host.log / 'environment').read_text().split('\n')
 	# (the config's Match exec commands run by the operator's shell, as in the run; what starts `false` reads no startup file)
 	assert [line for line in environment if line.startswith('SHELL=')] == ['SHELL=/bin/zzshell', 'SHELL=/bin/sh']
-	assert not any(password in '\n'.join(environment) for password in ('hunter{}'.format(number) for number in range(2, 10)))
+	assert not any(password in '\n'.join(environment) for password in ('hunter{}'.format(number) for number in range(2, 12)))
 
 
 # ---- when it asks: (the line up to the cursor, what follows it, the destination and the directory asked for, or None)

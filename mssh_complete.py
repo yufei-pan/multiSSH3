@@ -5269,8 +5269,9 @@ _PLAIN_PATH = r'[\w/.+,@%=:-]*'
 # a user in front of a host, with its @: a name (ssh and the config's Match exec commands get it), not user:password
 _PLAIN_USER = _PLAIN.difference(',=/:%')
 
-# zsh's parameters that hold the line or a part of it, by the end of their names: PREFIX, IPREFIX, LBUFFER, ... (POSTDISPLAY: grey text)
-_ZSH_LINE = ('PREFIX', 'SUFFIX', 'BUFFER', 'POSTDISPLAY')
+# zsh's parameters that hold the line or a part of it, by the end of their names: PREFIX, IPREFIX, ISUFFIX, ... (POSTDISPLAY: grey text, MATCH:
+# what =~ or (#m) found in it, ZLE_LINE_ABORTED: a line given up by Ctrl-C)
+_ZSH_LINE = ('PREFIX', 'SUFFIX', 'POSTDISPLAY', 'MATCH', 'ZLE_LINE_ABORTED')
 
 class RemoteLate(Exception):
 	'''A host gave no whole answer in the time it had, or more than is read (REMOTE_OUTPUT_LIMIT).'''
