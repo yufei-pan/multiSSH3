@@ -197,7 +197,7 @@ Runs after those changes, on 2026-12-26:
 What zsh's re-review changed, on 2026-12-26:
 - **What stands behind the cursor stays, whole.** Where several names ended in it (`/srv/logs/|.log` with `a.log` and `b.log`), one TAB took it off the line, and an Enter typed ahead ran the command on the folder. A name's end that is there already is now left out of what goes in, and nothing takes from what was typed. So after `sy|slog` no space, quote or `/` comes, a link to a directory in front of a `/` is not doubled, and a name cut short beside a whole one no longer leaves the other looking alone.
 - **The cursor stays behind the name** where anything stands behind it: it jumped to the word's end, and keys typed meanwhile went behind `&& rm -rf old`.
-- **The opening quote stays** where blanks stand behind the cursor in a quote left open. zsh drops it as it puts in what several names share, after `compset -q` too and without mssh, so the released glue lost it as well, and the host's names did the same. Nothing goes in there now, and the names are listed.
+- **The opening quote stays** where blanks stand behind the cursor in a quote left open. zsh drops it where the start that several names share adds nothing to the text typed, after `compset -q` too and without mssh, so the released glue lost it as well, and the host's names did the same. That start, which would add nothing, is held back now and the names are listed; one that adds something goes in, and the quote stays.
 - **Two rows** that could fail on a slow machine have longer limits.
 
 Runs after the re-review, on 2026-12-26:
