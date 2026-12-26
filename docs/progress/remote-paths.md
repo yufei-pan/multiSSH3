@@ -250,8 +250,8 @@ Runs, on 2026-12-26:
 - **Not run on it:** the other test files, Python 3.11 and 3.6 but for the image of Rocky 8 (3.6), a real ssh and sshd with fish at this end (what asks is the engine, as at bash's own TAB), macOS (a PATH without `timeout` stands in for it).
 
 What fish's first review changed, on 2026-12-26:
-- **Keys typed while TAB waits go on from the name:** where keys wait, a name that alone goes on and has no `/` is offered a second time with one, so fish puts in neither its space nor the end of a quote. Still behind fish's space: keys behind a second TAB typed ahead (a choice in fish's list; offering the `/` one first only moves it to a third TAB, and 3.3 sorts the list itself), and on fish 4.2 keys within some 40 ms of TAB, which it reads before the engine looks.
-- **An engine that hangs behind its first answer** ends by a timer (the host's seconds and one); the timer and the ignored signal of `timeout` are for fish's requests alone.
+- **Keys typed while TAB waits go on from the name:** where keys wait, a name that alone goes on and has no `/` is offered a second time with one, so fish puts in neither its space nor the end of a quote. Still behind fish's space: keys behind a second TAB typed ahead (a choice in fish's list; offering the `/` one first only moves it to a third TAB, and 3.3 sorts the list itself), on fish 4.2 keys of a command typed whole ahead of the prompt (or while the terminal is late to answer fish), which fish holds where the engine cannot see them; and, on every version, keys typed on where a closing quote already stands behind the cursor go behind that quote.
+- **An engine that hangs behind its first answer** ends by a timer (5 s behind the host's limit since the second round; the host's seconds and one before, which a slow start of over a second used up); the timer and the ignored signal of `timeout` are for fish's requests alone.
 - **fish 3.7 and 4.2 with the cursor inside a quoted command:** nobody is asked where a blank or a command's end stands behind the cursor in the word; the last path had been completed (`rm -rf link` got its `/`).
 
 Runs after those changes, on 2026-12-26:
