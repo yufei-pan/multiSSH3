@@ -9578,7 +9578,7 @@ _mssh_complete_put_in() {
 	# (a name's end that stands behind the cursor already, sy|slog, goes in with the name, not twice: where names end so, of them alone, as at
 	# zsh's own TAB)
 	local _mssh_complete_ending=${(M)SUFFIX##[[:alnum:]._+,@%=:-]#(/|)}
-	_mssh_complete_dirs=("${(@M)_mssh_complete_names:#*"$_mssh_complete_ending"(|/)}")
+	_mssh_complete_dirs=("${(@M)_mssh_complete_names:#"$_mssh_complete_typed"*"$_mssh_complete_ending"(|/)}")
 	(( $#_mssh_complete_dirs )) && _mssh_complete_names=("${(@)_mssh_complete_dirs}") && SUFFIX=${SUFFIX#"$_mssh_complete_ending"}
 	ISUFFIX=$SUFFIX$ISUFFIX
 	SUFFIX=

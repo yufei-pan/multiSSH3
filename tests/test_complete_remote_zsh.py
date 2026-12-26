@@ -165,6 +165,9 @@ def test_the_next_tab_goes_on_inside_the_directory(remote, opener, extra):   # n
 	('setopt complete_in_word', 'mssh web1 ls /srv/zz', LEFT, 'mssh web1 ls /srv/zz/'),
 	# (and one that no name ends in stays behind what goes in)
 	('setopt complete_in_word', 'mssh web1 cat /srv/zz/syx', LEFT, 'mssh web1 cat /srv/zz/syslogx'),
+	# (nor is a letter taken off that the name ends in, but in front of the cursor)
+	('setopt complete_in_word', 'mssh web1 rm /srv/one/dataa', LEFT, 'mssh web1 rm /srv/one/dataa'),
+	('setopt complete_in_word', 'mssh web1 rm /srv/one/dataata', LEFT * 3, 'mssh web1 rm /srv/one/dataata'),
 ])
 def test_a_path_with_the_cursor_inside_the_line(remote, settings, line, keys, expected):   # noqa: F811
 	assert typed(host_of(remote, TREE + ONE), line, keys + '\t', extra=settings) == expected
