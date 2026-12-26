@@ -175,7 +175,7 @@ def test_a_path_with_the_cursor_inside_the_line(remote, settings, line, keys, ex
 
 # several names, and one, that end in what stands behind the cursor; a link to a directory beside a directory, a name cut short beside a whole one
 ENDS = ['srv/two/a.log', 'srv/two/b.log', 'srv/lo/a-1.log', 'srv/lo/a-2.log', 'srv/d/run1/', 'srv/d/run2/', 'srv/o/one/', 'srv/o/other/', 'srv/od/', 'srv/k/k=v1',
-	'srv/j/job old.log', 'srv/j/job-new.log', 'srv/m/messages-2024_1', 'srv/app/releases/conf']
+	'srv/j/job old.log', 'srv/j/job-new.log', 'srv/m/messages-2024_1', 'srv/app/releases/conf', 'srv/at/user@web:1']
 
 
 def ends_host(remote):   # noqa: F811
@@ -203,6 +203,7 @@ def ends_host(remote):   # noqa: F811
 	# a - and a _ in the end, and a =, which is no command's path to look up
 	('mssh web1 cat /srv/m/mes', 'sages-2024_1', 'mssh web1 cat /srv/m/messages-2024_1'),
 	('mssh web1 cat /srv/k/', '=v1', 'mssh web1 cat /srv/k/k=v1'),
+	('mssh web1 cat /srv/at/us', '@web:1', 'mssh web1 cat /srv/at/user@web:1'),
 ])
 def test_what_stands_behind_the_cursor_stays_whatever_names_fit(remote, line, rest, expected):   # noqa: F811
 	assert typed(ends_host(remote), line + rest, LEFT * len(rest) + '\t', extra='setopt complete_in_word') == expected
@@ -349,6 +350,42 @@ def test_no_quote_closes_in_front_of_what_stands_behind_the_cursor(remote, setti
 			session.send('\t')
 			session.settle_down()
 		assert session.line_after('', '\r' if 'select' in settings and '/two/' in line else '') == expected
+	finally:
+		session.close()
+
+
+# blanks and then more behind the cursor are a part of the open quote, which zsh keeps: the start the names share goes in, and where they share
+# nothing more the second TAB of a zsh that lists nothing still starts the menu
+@pytest.mark.parametrize('settings, typed_word, keys, expected', [
+	('', 'two/lo', '\t', 'two/log-'), ('setopt no_auto_list', 'tri/', '\t\t', 'tri/a.log'),
+], ids=['shared-start', 'menu'])
+def test_text_behind_the_blanks_behind_the_cursor_holds_nothing_back(remote, settings, typed_word, keys, expected):   # noqa: F811
+	line, rest = 'mssh web1 "cd x && rm /srv/', '  ; id'
+	session = zsh_of(host_with(remote, ['srv/two/log-a', 'srv/two/log-b', 'srv/tri/a.log', 'srv/tri/b.log']), extra='setopt complete_in_word\n' + settings)
+	try:
+		session.send(line + typed_word + rest + LEFT * len(rest))
+		for key in keys:
+			session.settle_down()
+			session.send(key)
+		session.settle_down()
+		assert session.line_after('', '') == line + expected + rest
+	finally:
+		session.close()
+
+
+# blanks alone behind the cursor in an open quote, and a menu that puts a name in: that is not held back, and the opening quote stays (zsh takes
+# the blanks, and closes the quote behind a file)
+@pytest.mark.parametrize('settings, keys', [('setopt menu_complete', '\t'), ("zstyle ':completion:*' menu select", '\t\t\r')], ids=['menu_complete', 'menu-select'])
+def test_a_menu_chooses_a_name_in_front_of_blanks_in_an_open_quote(remote, settings, keys):   # noqa: F811
+	line = 'mssh web1 "cd x && rm /srv/two/'
+	session = zsh_of(host_with(remote, ['srv/two/a.log', 'srv/two/b.log']), extra='setopt complete_in_word\n' + settings)
+	try:
+		session.send(line + '   ' + LEFT * 3)
+		for key in keys:
+			session.settle_down()
+			session.send(key)
+		session.settle_down()
+		assert session.line_after('', '') == line + 'a.log"'
 	finally:
 		session.close()
 
