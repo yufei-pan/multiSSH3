@@ -777,7 +777,7 @@ entries go last, in the same commit as the change:
 ## 2026-12-26 multiSSH3: a route in -ea leaves the list of unreachable hosts alone
 - Changed: a run whose `-ea` or `DEFAULT_EXTRA_ARGS` names a route (a port, a jump host, a proxy, a config file, an address or interface to go from, an address family) neither skips the hosts on the list nor writes it. Its later commands still skip what its first one found down. The file and its format stay as they are.
 - Why we had to change: a host whose sshd on port 2222 was down was skipped on port 22 too, for 10 minutes, with exit code 0, and the other way round.
-- Original design was wrong because: the list knew a host by its name, then by its address (the entry above), and what `-ea` does to the way there is written in ssh's own words, which mssh hands on without a look.
+- Original design was wrong because: the list knew a host by its name, then by its address (the entry of the same day), and what `-ea` does to the way there is written in ssh's own words, which mssh hands on without a look.
 - Lesson: where what a remembered fact depends on cannot be put into its key plainly, do not remember it for that case, and say what this costs: a wait is better than a host left out.
 
 ## 2026-12-26 multiSSH3: a name that only the route in -ea may know is taken as typed
