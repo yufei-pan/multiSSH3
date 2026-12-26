@@ -180,6 +180,24 @@ def test_greppable_output_has_a_line_per_host_when_outputs_match(monkeypatch, tm
 	assert sorted(_greppable_rows(out)) == [("127.0.0.1", "hi"), ("127.0.0.2", "hi"), ("127.0.0.3", "hi")]
 
 
+@pytest.mark.parametrize("quiet", [False, True])
+def test_print_output_shows_every_host_after_a_run_of_a_program(monkeypatch, capsys, quiet):
+	# up to 6.90 the run, which prints nothing of its own in a program, left print_output with "Success" alone, or with the failed hosts
+	def answer(host, sem, timeout=60, passwds=None, **kwargs):
+		host.stdout.append("hi from " + host.name)
+		host.returncode = int(host.command == "two" and host.name == "10.0.0.8")
+
+	monkeypatch.setattr(multiSSH3, "run_command", answer)
+	for command in ("one", "two"):
+		hosts = multiSSH3.run_command_on_hosts("10.0.0.7,10.0.0.8", [command], quiet=quiet, no_history=True, will_update_unreachable_hosts=False)
+		capsys.readouterr()
+
+		text = multiSSH3.print_output(hosts, greppable=True)
+
+		assert _greppable_rows(text) == [("10.0.0.7", "hi from 10.0.0.7"), ("10.0.0.8", "hi from 10.0.0.8")]
+		assert capsys.readouterr().out == text + "\n"
+
+
 def test_script_output_names_every_failed_host(monkeypatch, tmp_path, capsys):
 	code, out = _run_main_with_fake_ssh(monkeypatch, tmp_path, capsys,
 		["--script", "127.0.0.[1-6]", "echo flag missing >&2; exit 1"])

@@ -7087,22 +7087,22 @@ def _note_rights_gathered(hosts, started):
 
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''
-	Print / generate the output of the hosts to the terminal
+	Print / generate the output of the hosts to the terminal: of every host, whether it failed or not, and however quiet the run was. (Those that failed
+	alone: generate_output with errors_only)
 
 	Args:
 		hosts (list): A list of Host objects
 		usejson (bool, optional): Whether to print the output in JSON format. Defaults to False.
-		quiet (bool, optional): Whether to print the output. Defaults to False.
+		quiet (bool, optional): Only return the output, print nothing. Defaults to False.
 
 	Returns:
-		str: The pretty output generated 
+		str: The pretty output generated
 	'''
-	global __global_suppress_printout
 	global _encoding
 	global __keyPressesIn
 	for host in hosts:
 		host.output.clear()
-	rtnStr = generate_output(hosts,usejson,greppable,encoding=_encoding,keyPressesIn=__keyPressesIn,errors_only=__global_suppress_printout)
+	rtnStr = generate_output(hosts,usejson,greppable,encoding=_encoding,keyPressesIn=__keyPressesIn)
 	if not quiet:
 		try:
 			# flushed now: a reader that is gone fails here, not in the flush at exit
@@ -7115,7 +7115,7 @@ def _stream_output(hosts,usejson = False,greppable = False):
 	'''
 	print_output for mssh's own run: the output goes to stdout a chunk at a time as it is made, instead of
 	being made into one string first, then encoded whole to print (more memory than the hosts' output itself
-	takes, several times over). Prints the same text, returns nothing.
+	takes, several times over). Prints the same text (with --error_only of the hosts that failed alone), returns nothing.
 	'''
 	for host in hosts:
 		host.output.clear()

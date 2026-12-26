@@ -1499,6 +1499,7 @@ __DEBUG_MODE = False
 - If a script goes by the exit code: after a Ctrl-C it is 1 at least. It was 0 where the key came between two commands or repeats, though the rest had run nowhere. `--add_control_master_config` that cannot write gives 1 too, on a line without a command.
 - If you give both `-ef A` and `-efs B`: B is read too now, behind A. A group that B sets has B's hosts. Up to 6.90 B was left out without a word.
 - If a command or a path has `#I#` in it, on a line with several commands, `-r` or `-ci`: it is the host's index each time now ( 0 and 1 on two hosts ). Up to 6.90 only the first command had that, the next went on with 2 and 3. `#UUID#` is another one for each host and each command.
+- If a program of yours imports multiSSH3 and calls `print_output(hosts)`: it prints what every host gave. After a run it printed the hosts that failed alone, or `Success`; for that text take `generate_output(hosts, errors_only=True)`.
 - If your config has `"__DEBUG_MODE": true` ( somebody wrote it there: no mssh stores it ): it did nothing in a run from the command line, and prints the debug lines of `--debug` now. Take it out, or set it to `false`.
 - If you copied files with `-M`, or with `DEFAULT_IPMI` in the config: look for `ipmitool NAME` in the home directories of the hosts. A copy to `NAME` went there, with exit code 0; one to a full path failed. Such a copy goes to the path that you give now, over ssh, and the BMCs get no login for it.
 
