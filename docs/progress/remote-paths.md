@@ -157,3 +157,7 @@ Runs after those changes, on 2026-12-26:
 - **test_complete_remote_shell.py,** Python 3.14 (no ble.sh there): 225 passed, 70 skipped.
 - **Each change broken on purpose,** one at a time, on bash 5.2: each fails a row; the two on the word typed on 4.4 too.
 - **Not run on it:** every completion test file, Python 3.11, a newer ble.sh, a real sshd, macOS.
+
+Rebased on 6.90, on 2026-12-26:
+- **The ble.sh rows of test_complete_remote_shell.py and test_complete_blesh.py:** 136 passed each on bash 4.2 (CentOS 7), 4.4 (Rocky 8), 5.1 (EL9) and 5.2 (Debian 13, with either Python).
+- **A newer ble.sh** (1529427), by hand on bash 5.2: the same output.
