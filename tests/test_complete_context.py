@@ -448,11 +448,10 @@ def test_quoted_command_delegates_its_last_segment():
 	('mssh grp "cat zz\\\\;1; ls zz', ['ls', 'zz'], 1, 'cat zz\\;1; ls '),
 	('mssh grp "echo a\\\\\\\\; ls zz', ['ls', 'zz'], 1, 'echo a\\\\; ls '),
 	('mssh grp "echo a\\\\\\\\|gre', ['gre'], 0, 'echo a\\\\|'),
-	# as before: every mark, and one inside a quote of the remote command's own, which is not read (limitations: the approved entry)
+	# as before: every mark
 	('mssh grp "a && b || c; (d; echo \\$(e f', ['e', 'f'], 1, 'a && b || c; (d; echo $(e '),
-	('mssh grp "grep \'a;b\' zz', ["b' zz"], 0, "grep 'a;"),
 ], ids=['paren', 'semi-dir', 'pipe', 'single-quote', 'first-word', 'real-after-escaped', 'escaped-backslash-semi',
-	'escaped-backslash-pipe', 'every-mark', 'mark-in-a-quote'])
+	'escaped-backslash-pipe', 'every-mark'])
 def test_a_quoted_command_s_mark_behind_a_backslash_starts_no_command(before, words, index, prefix):
 	# zsh (6.52; limitations, the entry on a ;, | or ( in a quoted command, narrowed for zsh) zzd\(x, as TAB writes zzd(x, was read as a
 	# command zzd\( and then a command x, and zsh, which counts its own words, completed the word at the cursor as a command's name
@@ -516,21 +515,63 @@ def test_a_quoted_command_s_escaped_mark_at_the_edge_of_a_word_starts_a_command(
 	('mssh grp "cat zz\\\\&& systemctl rest', ['systemctl', 'rest'], 1, 'cat zz\\&& systemctl '),
 	# (a third & after them: the two & of the shell's own mark are the last two, as 6.50 read it)
 	('mssh grp "cat zzx\\\\&&&zzf', ['zzf'], 0, 'cat zzx\\&&&'),
-	# no other & ends a command, as in 6.50: a & inside a word (a typed directory a&b/, which the glue writes as the remote shell's word a\&b/,
-	# a URL's ?a=1&b=2), before a blank, behind a redirection's > or <, and an escaped & alone (a rule that read any lone &, or one before a
-	# blank, broke the first, and a quoted 'a & b')
+], ids=['escaped-then-background', 'escaped-then-background-blank', 'escaped-then-two'])
+def test_zsh_a_quoted_command_s_escaped_ampersand_before_the_background_one_ends_a_command(before, words, index, prefix):
+	context = mc.parse_context(before, '', SPEC, 'zsh')
+	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish', None], ids=['bash', 'zsh', 'fish', 'editor'])
+@pytest.mark.parametrize('before, words, index, prefix', [
+	# a & with a blank behind it sends the command to the background, and a command's name comes next; a mark before or after it counts too
+	('mssh grp "sleep 9 & zz', ['zz'], 0, 'sleep 9 & '),
+	('mssh grp "sleep 9& zz', ['zz'], 0, 'sleep 9& '),
+	('mssh grp "sleep 9 & ls zz', ['ls', 'zz'], 1, 'sleep 9 & ls '),
+	('mssh grp "a; sleep 9 & zz', ['zz'], 0, 'a; sleep 9 & '),
+	('mssh grp "sleep 9 & a; ls zz', ['ls', 'zz'], 1, 'sleep 9 & a; ls '),
+	('mssh grp "ls |& gre', ['gre'], 0, 'ls |& '),
+	# no other & does: inside a word (a typed directory a&b/, which the glue writes as the remote shell's word a\&b/, a URL's ?a=1&b=2),
+	# in a closed quote, behind a redirection's > or <, before one's >, and behind a backslash
 	('mssh grp "cat a&b/zz', ['cat', 'a&b/zz'], 1, 'cat '),
 	("mssh grp \"curl 'http://x/?a=1&b=2' zz", ['curl', "'http://x/?a=1&b=2'", 'zz'], 2, "curl 'http://x/?a=1&b=2' "),
+	('mssh grp "curl http://x/?a=1&b=2 zz', ['curl', 'http://x/?a=1&b=2', 'zz'], 2, 'curl http://x/?a=1&b=2 '),
 	("mssh grp \"echo 'a & b' zz", ['echo', "'a & b'", 'zz'], 2, "echo 'a & b' "),
-	('mssh grp "sleep 9 & zz', ['sleep', '9', '&', 'zz'], 3, 'sleep 9 & '),
 	('mssh grp "ls 2>&1 zz', ['ls', '2>&1', 'zz'], 2, 'ls 2>&1 '),
 	('mssh grp "ls >& f zz', ['ls', '>&', 'f', 'zz'], 3, 'ls >& f '),
 	('mssh grp "ls &>f zz', ['ls', '&>f', 'zz'], 2, 'ls &>f '),
 	('mssh grp "cat zz\\\\& zz', ['cat', 'zz\\&', 'zz'], 2, 'cat zz\\& '),
-], ids=['escaped-then-background', 'escaped-then-background-blank', 'escaped-then-two', 'inside-a-word', 'url', 'quoted-blank', 'blank', 'two-gt-and', 'gt-and-blank', 'and-gt',
-	'escaped'])
-def test_a_quoted_command_s_ampersand_ends_a_command_only_behind_an_escaped_ampersand(before, words, index, prefix):
-	context = mc.parse_context(before, '', SPEC, 'zsh')
+], ids=['blank', 'glued-before', 'argument', 'after-a-mark', 'before-a-mark', 'pipe-both', 'inside-a-word', 'url', 'url-bare', 'quoted-blank',
+	'two-gt-and', 'gt-and-blank', 'and-gt', 'escaped'])
+def test_a_quoted_command_s_ampersand_before_a_blank_ends_a_command(shell, before, words, index, prefix):
+	context = mc.parse_context(before, '', SPEC, shell)
+	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish', None], ids=['bash', 'zsh', 'fish', 'editor'])
+@pytest.mark.parametrize('before, words, index, prefix', [
+	# a mark in a quote the remote command closed is part of a word: up to 6.89 b' zz was read as a command's name, and TAB gave no file name
+	("mssh grp \"grep 'a;b' zz", ['grep', "'a;b'", 'zz'], 2, "grep 'a;b' "),
+	("mssh grp \"grep -E 'err|warn' /var/lo", ['grep', '-E', "'err|warn'", '/var/lo'], 3, "grep -E 'err|warn' "),
+	("mssh grp 'grep -E \"err|(warn)\" zz", ['grep', '-E', '"err|(warn)"', 'zz'], 3, 'grep -E "err|(warn)" '),
+	("mssh grp \"awk '{print \\$1; print \\$2}' zz", ['awk', "'{print $1; print $2}'", 'zz'], 2, "awk '{print $1; print $2}' "),
+	("mssh grp 'grep \"a\\\"|b\" zz", ['grep', '"a\\"|b"', 'zz'], 2, 'grep "a\\"|b" '),
+	("mssh grp \"grep \\$'a\\\\'|b' zz", ['grep', "$'a\\'|b'", 'zz'], 2, "grep $'a\\'|b' "),
+	# one behind the closed quote counts, also where an escaped quote opens none
+	("mssh grp \"grep 'a|b' zz | sor", ['sor'], 0, "grep 'a|b' zz | "),
+	('mssh grp "echo it\\\\\'s; ls zz\\\\\'s', ['ls', "zz\\'s"], 1, "echo it\\'s; ls "),
+	# in a quote still open a mark counts, as the text may be a command for the shell ssh or sh -c starts; what is closed inside it is a word
+	("mssh grp \"ssh n2 'cd /tmp; sha1s", ['sha1s'], 0, "ssh n2 'cd /tmp; "),
+	("mssh grp \"sh -c 'ls | gre", ['gre'], 0, "sh -c 'ls | "),
+	("mssh grp 'ssh n2 \"grep '\\''a|b'\\'' zz", ['ssh', 'n2', '"grep \'a|b\' zz'], 2, 'ssh n2 '),
+	# a double quote that holds a plain $(...) closes as any other; from one with more of a command in it on, whose quotes nest, every mark
+	# counts, as up to 6.89 (a pattern that took `"$(ps | grep "` for a closed quote lost grep's file names)
+	("mssh grp 'echo \"$(date)\" | grep \"a;b\" zz", ['grep', '"a;b"', 'zz'], 2, 'echo "$(date)" | grep "a;b" '),
+	("mssh grp 'x=\"$(ps | grep \"a\" zz", ['grep', '"a"', 'zz'], 2, 'x="$(ps | grep "a" '),
+	("mssh grp 'x=\"$(ps | grep \"a\")\"; ls | sort \"b\" zz", ['sort', '"b"', 'zz'], 2, 'x="$(ps | grep "a")"; ls | sort "b" '),
+], ids=['semi', 'pipe', 'double-quotes', 'awk', 'escaped-quote-inside', 'ansi-c', 'mark-behind', 'escaped-quote', 'open-semi', 'open-pipe', 'closed-inside-open',
+	'substitution', 'nested-open', 'nested-closed'])
+def test_a_mark_in_a_closed_quote_of_the_remote_command_starts_no_command(shell, before, words, index, prefix):
+	context = mc.parse_context(before, '', SPEC, shell)
 	assert (context.command_words, context.command_word_index, context.command_prefix) == (words, index, prefix)
 
 

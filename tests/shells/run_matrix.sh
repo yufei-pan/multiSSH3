@@ -30,7 +30,7 @@ pids=()
 for name in "${images[@]}"; do
 	tests=${MSSH_MATRIX_TESTS:-tests/test_complete_*.py}
 	case $name in
-		centos7) required+=(bash,zsh,blesh) ;;
+		centos7) required+=(bash,zsh,blesh,sshd) ;;
 		bash3.2) required+=(bash,bash3); tests=tests/test_complete_shells.py::test_bash_below_4_registers_nothing ;;
 		bash5.0|bash5.1|bash5.3) required+=(bash) ;;
 		modern|current|legacy|el9|el10) required+=(bash,zsh,fish,blesh,zas,zsh-syntax-highlighting) ;;

@@ -1092,24 +1092,33 @@ def test_bash_the_common_start_of_names_stays_as_typed_and_the_next_tab_complete
 	('mssh h "zzd', ['zzd&x'], 'mssh h "zzd\\\\&x/', ['zzd&x/']),
 	# (one that does not change: readline and ble.sh do it themselves)
 	('mssh h ls "zzd', ['zzdir'], 'mssh h ls "zzdir/', ['ls', 'zzdir/']),
-	# a user's home being typed
+	# a user's home being typed (bash-completion's own completion gives ~bin with no /, and closed the quote up to 6.89; for zzcmd, a
+	# command it has none for, that of EL7 does too). The home is not looked at: nobody has none on Debian
 	('mssh h "cat ~bi', [], 'mssh h "cat ~bin/', None),
+	("mssh h 'cd ~bi", [], "mssh h 'cd ~bin/", None),
+	('mssh h cat "~bi', [], 'mssh h cat "~bin/', None),
+	('mssh h "zzcmd ~bi', [], 'mssh h "zzcmd ~bin/', None),
+	('mssh h "cat ~nobod', [], 'mssh h "cat ~nobody/', None),
 ])
-def test_a_directory_completed_in_a_quote_leaves_it_open(request, tmp_path, shell, bash_completion, typed, dirs, expected, remote):
+def test_a_directory_completed_in_a_quote_leaves_it_open(tmp_path, shell, bash_completion, typed, dirs, expected, remote):
 	# readline and ble.sh closed it, with a space after it unless the glue had marked the directory ("ls zzdir" , "cat ~bin/"):
 	# each tests the word as a path here to know a directory, and the word is the command typed or the remote shell's. With
 	# bash-completion (CentOS 7's bash 4.2, EL8's 4.4) ls's _filedir gives the directory twice: counting its words for "alone"
 	# found two, and the quote closed
 	if bash_completion and not os.path.exists(BASH_COMPLETION):
 		pytest.skip('bash-completion is not installed')
-	if bash_completion and '~bi' in typed:
-		# open: bash-completion's own completion for cat gives ~bin (the user name) beside the glue's: the quote closes
-		# (strict: the run reports when this gets fixed)
-		request.node.add_marker(pytest.mark.xfail(strict=True, reason='a ~user in a quoted command closes the quote where bash-completion completes the command'))
 	line, got = review_line(tmp_path, shell, typed, dirs=dirs, bash_completion=bash_completion)
 	assert line == expected
 	if remote:
 		assert got == remote
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
+def test_bash_a_local_file_named_as_a_user_is_no_directory(tmp_path, shell, bash_completion):
+	# (its ~ quoted for the remote shell: not the user bin)
+	line, got = review_line(tmp_path, shell, 'mssh h "cat \\\\~bi', files=['~bin'], bash_completion=bash_completion)
+	assert line == 'mssh h "cat \\\\~bin" ' and got == ['cat', '~bin']
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
@@ -2272,22 +2281,28 @@ def test_zsh_a_quote_opened_in_a_double_quoted_command_holding_an_expansion_gets
 	assert not event and got and remote_shell_args(' '.join(got[1:])) == remote, (line, got)
 
 
-# (strict: the run reports when it gets fixed)
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='limitations: "zsh: a history name beside a directory stops TAB before its `/`": TAB gives zzdir, not zzdir/')
 @pytest.mark.parametrize('opener', ['', '$(', '`'], ids=['line', 'dollar-paren', 'backtick'])
-@pytest.mark.parametrize('typed, steps, expected', [
-	('mssh h cat zzd', [], 'mssh h cat zzdir/'),
-	('mssh h cat zzd', ['zz\t', 'r\t'], 'mssh h cat zzdir/zzremote '),
-	('mssh h "cat zzd', [], 'mssh h "cat zzdir/'),
-	("mssh h 'cat zzd", [], "mssh h 'cat zzdir/"),
+@pytest.mark.parametrize('typed, history, steps, expected', [
+	('mssh h cat zzd', ['"cat zzdir/zzremote"'], [], 'mssh h cat zzdir/'),
+	('mssh h cat zzd', ['"cat zzdir/zzremote"'], ['zz\t', 'r\t'], 'mssh h cat zzdir/zzremote '),
+	# (a second TAB with nothing typed between is a completion of its own, in the directory: no menu of the first one's names)
+	('mssh h cat zzd', ['"cat zzdir/zzremote"'], ['\t'], 'mssh h cat zzdir/zz'),
+	('sudo mssh h cat zzd', ['"cat zzdir/zzremote"'], [], 'sudo mssh h cat zzdir/'),
+	('mssh h "cat zzd', ['"cat zzdir/zzremote"'], [], 'mssh h "cat zzdir/'),
+	("mssh h 'cat zzd", ['"cat zzdir/zzremote"'], [], "mssh h 'cat zzdir/"),
+	# (the name whole already, and a / typed out of habit: one / on the line)
+	('mssh h cat zzdir', ['"cat zzdir/zzremote"'], [], 'mssh h cat zzdir/'),
+	('mssh h "cat zzd', ['"cat zzdir/zzremote"'], ['/zzr\t'], 'mssh h "cat zzdir/zzremote" '),
+	# (two history names below it; one of them that does not go on below it leaves the line at what all share)
+	('mssh h cat zzd', ['"cat zzdir/a"', '"cat zzdir/sub/b"'], [], 'mssh h cat zzdir/'),
+	('mssh h cat zzd', ['"cat zzdir/a"', '"cat zzdirs"'], [], 'mssh h cat zzdir'),
 ])
-def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash(tmp_path, opener, typed, steps, expected):
+def test_zsh_a_history_name_beside_a_directory_here_does_not_stop_tab_before_the_directory_s_slash(tmp_path, opener, typed, history, steps, expected):
 	# with mssh h "cat zzdir/zzremote" in history and a directory zzdir here, the history name goes in whole beside the directory, whose / is
-	# a suffix: the two share only zzdir, and TAB stops before the /, so the next letters go in after zzdir (as in 6.46 to 6.49). 6.48's
-	# hold-back of the history name gave the line wanted here and was taken out again, and so was 6.50's wait for the command's first call
-	# (its findings are in limitations: the entry)
-	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], files=['zzdir/zzlocal'], history=['"cat zzdir/zzremote"'],
-		steps=steps, pre='mssh() { :; }')
+	# a suffix: the two share only zzdir, and TAB stopped before the /, so the next letters went in after zzdir (6.46 to 6.89). 6.48's
+	# hold-back of the history name gave the line wanted here and was taken out again, and so was 6.50's wait for the command's first call.
+	# Now both stay offered, and zsh is told which one goes in
+	line, _ = review_line(tmp_path, 'zsh', opener + typed, dirs=['zzdir'], files=['zzdir/zzlocal'], history=history, steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
 
 
@@ -2450,13 +2465,12 @@ def test_zsh_a_history_name_with_a_quote_or_a_backslash_goes_in_a_single_quoted_
 @pytest.mark.parametrize('files, history, steps, expected', [
 	# (a local name sharing the start: TAB stays at zzd and the next TAB offers the history name in the menu, ahead of the local names)
 	(['zzdfile'], '"cat zzdir/zzremote"', ['\t'], 'mssh h cat zzdir/zzremote'),
-	# (a history name two levels down, where zzdir holds no sub: the third TAB reaches it)
-	(['zzdir/zzlocal'], '"cat zzdir/sub/zzremote"', ['\t', '\t'], 'mssh h cat zzdir/sub/zzremote'),
+	# (a history name two levels down, where zzdir holds no sub: the first TAB writes zzdir/, and the letter that picks it reaches it)
+	(['zzdir/zzlocal'], '"cat zzdir/sub/zzremote"', ['s\t'], 'mssh h cat zzdir/sub/zzremote '),
 ])
-def test_zsh_tab_reaches_a_history_name_beside_a_directory_here_through_the_menu_as_in_6_47(tmp_path, opener, files, history, steps, expected):
-	# the history name stays in the list beside the local names, though TAB stops at zzdir before it (limitations: "zsh: a history name beside
-	# a directory stops TAB before its `/`"). 6.48's hold-back took it out of the list wherever another local name shared the
-	# start, and TAB never reached the name two levels down
+def test_zsh_tab_reaches_a_history_name_beside_a_directory_here(tmp_path, opener, files, history, steps, expected):
+	# the history name stays in the list beside the local names, as in 6.47. 6.48's hold-back took it out of the list wherever another local
+	# name shared the start, and TAB never reached the name two levels down
 	line, _ = review_line(tmp_path, 'zsh', opener + 'mssh h cat zzd', dirs=['zzdir'], files=files, history=[history], steps=steps, pre='mssh() { :; }')
 	assert line == opener + expected, line
 
@@ -4624,31 +4638,39 @@ def test_bash_a_quoted_command_s_name_holding_a_mark_gets_nothing_more(tmp_path,
 	assert line == typed, line
 
 
+# A mark in a quote the remote command closed ends no command: up to 6.89 the engine read none of those quotes, so the word behind one was a
+# command's name, and bash, ble.sh and fish offered no file name for it
+CLOSED_QUOTE_ROWS = pytest.mark.parametrize('typed, words', [
+	('mssh h "grep \'a;b\' zz', ['grep', 'a;b']),
+	('mssh h \'grep -E "err|warn" zz', ['grep', '-E', 'err|warn']),
+	('mssh h "awk \'{print \\$1; print \\$2}\' zz', ['awk', '{print $1; print $2}']),
+], ids=['semi', 'pipe', 'awk'])
+
+
 @pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
-def test_bash_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_no_names(tmp_path, shell, bash_completion):
-	# the approved entry (limitations, "a name holding ;, | or ( in a quoted command cannot be continued"): the engine reads no quote of
-	# the remote command's own, so the ; of 'a;b' ends a command and zz is a command's name: nothing goes in
-	typed = 'mssh h "grep \'a;b\' zz'
+@CLOSED_QUOTE_ROWS
+def test_bash_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names(tmp_path, shell, bash_completion, typed, words):
 	line, got = review_line(tmp_path, shell, typed, files=['zzfile'], bash_completion=bash_completion)
-	assert line == typed, line
+	assert line == typed + 'file' + typed[7] + ' ', line
+	assert got == words + ['zzfile'], got
 
 
-def test_fish_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_no_names(setup, tmp_path):
+@CLOSED_QUOTE_ROWS
+def test_fish_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names(setup, tmp_path, typed, words):
 	env, home = setup
 	work = tmp_path / 'work'
 	work.mkdir()
 	(work / 'zzfile').write_text('')
-	found = fish_complete(env, glue_file(home, 'fish'), 'mssh h "grep \'a;b\' zz', cwd=work)
-	assert found == [], found
+	found = fish_complete(env, glue_file(home, 'fish'), typed, cwd=work)
+	assert [remote_shell_args(text) for text, _ in found] == [words + ['zzfile']], found
 
 
-def test_zsh_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names(tmp_path):
-	# (the entry: zsh completes it, from its default file names where the command's names give none)
-	typed = 'mssh h "grep \'a;b\' zz'
+@CLOSED_QUOTE_ROWS
+def test_zsh_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names(tmp_path, typed, words):
 	line, got = review_line(tmp_path, 'zsh', typed, files=['zzfile'], pre='mssh() { :; }')
 	assert line == typed + 'file', line
-	assert got == ['grep', 'a;b', 'zzfile'], got
+	assert got == words + ['zzfile'], got
 
 
 # An escaped | ; ( or backtick at a word's edge, and an escaped & before the shell's own &&: the text after it is a command's, where a command
@@ -4665,6 +4687,8 @@ EDGE_ROWS = [
 	# (an escaped & and then the shell's background &; with a third & the last two are the shell's &&: 6.50 read both so)
 	('escaped-and-background', 'mssh h "cat zzx\\\\&&zzlocalf', None),
 	('escaped-and-two', 'mssh h "cat zzx\\\\&&&zzlocalf', None),
+	# (a background & with a blank behind it: up to 6.89 the word after it was sleep's argument)
+	('background', 'mssh h "sleep 9 & zzlocalf', None),
 ]
 EDGE_ROWS_BASH = [
 	# (the mark glued to the command's name behind it: one word for the first shell, a pipe and a command for ssh's)
@@ -4846,6 +4870,80 @@ def test_bash_a_variable_other_names_start_with_is_listed_with_them(tmp_path):
 	assert review_line(tmp_path / 'one', 'readline', 'mssh h cat $ZZW', extra=extra)[0] == 'mssh h cat $ZZW'
 	line, got = review_line(tmp_path / 'two', 'readline', 'mssh h cat $ZZW', extra=extra, steps=['X', '\t'])
 	assert line == 'mssh h cat $ZZWX/'
+
+
+@pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('typed, names, by_ble', [
+	('mssh h "cat \'zz', ['zza', 'zzb'], None),
+	("mssh h 'cat \"zz", ['zza', 'zzb'], None),
+	('mssh h "cat \'sub/zz', ['sub/zza', 'sub/zzb'], None),
+	('mssh h "zzsvc \'zz', [], None),
+	('mssh h zzsvc "\'zzal', [], None),
+	('mssh h "cat \'zz', ['zzamp&b'], 'mssh h "cat zzamp\\\\&b" '),
+	("mssh h 'cat \"zz", ['zzfile'], "mssh h 'cat zzfile' "),
+	('mssh h "cat \'sub/zz', ['sub/zzin'], 'mssh h "cat sub/zzin" '),
+], ids=['two', 'two-double-in-single', 'two-below', 'command-s-own', 'command-s-own-argument', 'one', 'one-double-in-single', 'one-below'])
+def test_bash_a_quote_opened_inside_a_quoted_command_gets_no_names(tmp_path, shell, bash_completion, typed, names, by_ble):
+	# the approved entry (limitations, "readline: a quote opened inside a quoted command gets no names"): the text typed stays, letter for
+	# letter. Names that go in without that quote take it off the line where several fit (mssh h "cat zz) and nothing else goes in. ble.sh puts
+	# in one that stands alone, without it, from bash 4.3 on
+	line, _ = review_line(tmp_path, shell, typed, files=names, bash_completion=bash_completion, extra="complete -W 'zzalpha zzbeta zzbravo' zzsvc")
+	assert line == (by_ble if by_ble and shell == 'ble' and bash_version() >= (4, 3) else typed)
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('typed, history, name, completed', [
+	('mssh h "cat \'zz', '"cat \'zzhist\'"', 'zzfile', 'mssh h "cat \'zzhist\'" '),
+	('mssh h "grep \'er', '"grep \'err\' /var/log/x"', 'errors.txt', 'mssh h "grep \'err\' /var/log/x" '),
+	('mssh h \'cat "zz', '\'cat "zz hist"\'', 'zzfile', 'mssh h \'cat "zz hist"\' '),
+], ids=['name', 'pattern', 'double-in-single'])
+def test_bash_a_quote_opened_inside_a_quoted_command_stays_where_mssh_s_history_goes_on_from_it(tmp_path, shell, typed, history, name, completed):
+	# (the word of the history has that quote, and goes in alone. Beside it a name written without the quote would take the text typed off the line:
+	# what the two share ends in front of the quote)
+	line, got = review_line(tmp_path, shell, typed, files=[name], history=[history])
+	assert line == completed
+
+
+@pytest.mark.parametrize('typed, expected', [
+	('mssh h "cat \'zz', ["cat 'zzamp&b'", "cat 'zzd/", "cat 'zzfile'", "cat 'zzmy file'"]),
+	("mssh h 'cat \"zz", ['cat "zzamp&b"', 'cat "zzd/', 'cat "zzfile"', 'cat "zzmy file"']),
+	('mssh h "cat \'zzd/i', ["cat 'zzd/in'"]),
+	# (a word of the command's other words, where whitespace would make a command of its own; and a ~ is a name's in that quote)
+	('mssh h cat "\'zz', ["'zzamp&b'", "'zzd/", "'zzfile'"]),
+	('mssh h "cat \'~/zz', []),
+])
+def test_fish_a_quote_opened_inside_a_quoted_command_gets_its_names(setup, tmp_path, typed, expected):
+	# complete -C was asked for names that start with the quote: up to 6.89 nothing came. They go in inside it, which ends behind a name;
+	# one holding a quote is left out
+	env, home = setup
+	work = tmp_path / 'work'
+	(work / 'zzd').mkdir(parents=True)
+	for name in ('zzfile', 'zzamp&b', 'zzmy file', "zzq'x", 'zzd/in'):
+		(work / name).write_text('')
+	found = fish_complete(env, glue_file(home, 'fish'), typed, cwd=work)
+	assert sorted(text for text, _ in found) == expected
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('typed', ['mssh h cat ${ZZNONE:-sub}/zz', 'mssh h cat ${ZZNONE:=sub}/zz'])
+def test_bash_a_default_value_expansion_in_a_remote_word_gets_no_names(tmp_path, monkeypatch, shell, typed):
+	# the word starts inside the expansion for bash and ble.sh, -sub}/zz, and went in as a name's: ${ZZNONE:-sub\\\}/zzplain
+	monkeypatch.delenv('ZZNONE', raising=False)
+	line, got = review_line(tmp_path, shell, typed, files=['sub/zzplain'])
+	assert line == typed
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+def test_bash_a_default_value_expansion_in_a_remote_word_is_handed_to_no_completion(tmp_path, monkeypatch, shell):
+	# (a completion that gives the word to compgen has bash expand it here)
+	monkeypatch.delenv('ZZNONE', raising=False)
+	extra = '_zzs() { : > "$HOME/zzseen"; COMPREPLY=(); }; complete -F _zzs zzsvc'
+	for number, (typed, seen) in enumerate((('mssh h zzsvc ${ZZNONE:-sub}/zz', False), ('mssh h zzsvc $HOME/zz', True))):
+		where = tmp_path / str(number)
+		where.mkdir()
+		review_line(where, shell, typed, files=['sub/zzplain'], extra=extra)
+		assert (where / 'home' / 'zzseen').exists() == seen, typed
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
@@ -5392,6 +5490,11 @@ def test_blesh_a_nospace_spec_leaves_the_engine_s_words_as_they_are(tmp_path):
 	# the pick of the engine's word, the first candidate, from the menu
 	line = fresh_line(tmp_path, 'mssh', 'ble', 'mssh h zzgit checkout zz', keys='\t\t', options=options, history=history_of('zzgit checkout zz*x'))
 	assert line == 'mssh h zzgit checkout zz\\*x'
+	# accepted, it has the space of any other word (none up to 6.89: nospace holds for a completion function's whole reply)
+	(tmp_path / 'accepted').mkdir()
+	line, _ = review_line(tmp_path / 'accepted', 'ble', 'mssh h zzgit checkout zz', extra=options, history=['"zzgit checkout zz*x"'], pre='mssh() { :; }',
+		steps=['\t', '\r'], read_remote=False)
+	assert line == 'mssh h zzgit checkout zz\\*x '
 
 
 def history_of(*commands):
@@ -6309,9 +6412,9 @@ def test_bash_glue_has_no_comment_inside_a_command_or_process_substitution():
 GLUE_LOCAL_EXCEPTIONS = {
 	# bash's completion interface, handed to a command's completion function; a locale for one function
 	# (its whole point); ble.sh's conventions: its functions return in ret, layer:{selection}/update
-	# reads sel and gflags, and its bash-completion integration steps aside while BLE_ATTACHED is empty
+	# reads sel and gflags, its bash-completion integration steps aside while BLE_ATTACHED is empty, and what quotes a word reads comp_opts
 	'bash': {'COMP_WORDS', 'COMP_CWORD', 'COMP_LINE', 'COMP_POINT', 'COMPREPLY', 'LC_ALL', 'IFS', 'ret', 'sel', 'gflags',
-		'BLE_ATTACHED'},
+		'BLE_ATTACHED', 'comp_opts'},
 	# what zsh's pattern matching sets, kept from the shell's own; the setting that keeps zsh-autosuggestions' completion strategy from one text
 	'zsh': {'MATCH', 'MBEGIN', 'MEND', 'match', 'mbegin', 'mend', 'ZSH_AUTOSUGGEST_COMPLETION_IGNORE'},
 }
@@ -6437,6 +6540,17 @@ def test_no_answer_offers_file_names_only_where_they_are_right(setup, shell, eng
 		assert b'_mssh' not in session.output
 	finally:
 		session.close()
+
+
+@pytest.mark.parametrize('engine', [ENGINE, ['false']], ids=['answer', 'no-answer'])
+@pytest.mark.parametrize('shell', ['readline', 'zsh'])
+def test_a_file_option_among_a_remote_command_s_words_takes_a_name_quoted_for_this_shell_with_an_answer_or_none(tmp_path, shell, engine):
+	# mssh reads that -f as its own and copies the file (README, "Remote commands with options"): the name goes to mssh, not to the remote shell
+	import multiSSH3
+	line, _ = review_line(tmp_path, shell, 'mssh h tail -f zz', files=['zz&b'], engine=engine, read_remote=False)
+	assert line == 'mssh h tail -f zz\\&b ', line
+	args = multiSSH3._parse_command_line(multiSSH3.get_parser(), ['h', 'tail', '-f', 'zz&b'])
+	assert (args.file, args.commands) == (['zz&b'], ['tail'])
 
 
 @pytest.mark.parametrize('engine', ['sleep 5', 'exit 1'], ids=['slow', 'failing'])
@@ -6841,6 +6955,34 @@ def test_fish_completes(setup, tmp_path, timeout):
 	assert [pair for pair in fish_complete(env, glue, 'mssh -u r') if pair != (me, 'user')] == [('root', 'used before')]
 	assert fish_complete(env, glue, 'mssh h fakecmd al') == [('alpha', '')]
 	assert fish_complete(env, glue, 'mssh h "date; fakecmd al') == [('date; fakecmd alpha', '')]
+
+
+def test_fish_tab_keeps_the_order_mssh_gives(tmp_path):
+	# fish sorts a completion's words by name unless told to keep their order (complete -k): the second TAB then put in the first by name,
+	# not the host just used. Before 3.6 it still does: there complete -C, which the glue asks for a remote word, leaves them unsorted
+	require_shell('fish')
+	now = int(time.time())
+	# (names that no machine's hosts file or ARP table has)
+	uses = [(30, 'zzm5')] + [(86400 + number, 'zzc3') for number in range(12)] + [(2 * 86400 + number, 'zzb2') for number in range(6)] + [(5 * 86400, 'zza1')]
+	env, home = make_home(tmp_path, ['{}\t/x/multiSSH3.py\t-su\t{}\tuptime'.format(now - age, host) for age, host in uses])
+	(tmp_path / 'runtime' / 'multiSSH3' / mc.JUST_USED_NAME).write_text('{}\tzzm5\n'.format(now - 30))
+	build_index(env)
+	glue = glue_file(home, 'fish')
+	kept = fish_version() >= (3, 6)
+	names = ['zzm5', 'zzc3', 'zzb2', 'zza1']
+	found = [text for text, _ in fish_complete(env, glue, 'mssh zz')]
+	assert (found if kept else sorted(found, reverse=True)) == names
+	session = fish_session(home, env, '', pre="function mssh; end; source '{}'".format(glue))
+	try:
+		session.send('mssh zz\t')
+		# (the list marks the part typed: zz in one colour, m5 in another)
+		shown = tuple(name[2:].encode() for name in (names if kept else sorted(names)))
+		assert shown[-1].decode() in session.read_until(shown)
+		# the second TAB takes the first of the list, Enter leaves the list
+		session.send('\t\r' + session.print_key)
+		assert '@@LINE[mssh {} ]@@'.format('zzm5' if kept else 'zza1') in session.read_until(b']@@')
+	finally:
+		session.close()
 
 
 # engines that give no answer: the glue must fall back to file names, on time and quietly
@@ -7506,6 +7648,8 @@ def test_fish_installs_into_its_config_directory(tmp_path):
 	wrote = sorted(message.split(' ', 1)[1] for message in messages if message.startswith('wrote '))
 	assert wrote == sorted([str(config / 'fish' / 'conf.d' / 'mssh-complete.fish')]
 		+ [str(config / 'fish' / 'completions' / (name + '.fish')) for name in mc.MSSH_NAMES])
+	# (fish 2, as in CentOS 7's EPEL, loads nothing from them: install says so, whatever fish is there)
+	assert messages[-1] == 'note: these files need fish 3.0 or later; an older fish keeps its own completion'
 	assert not (home / '.config').exists()
 	mc.uninstall('fish', home=str(home), environ=env)
 	assert [name for _, _, names in os.walk(str(config)) for name in names] == []

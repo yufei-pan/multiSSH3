@@ -14,10 +14,13 @@ import errno
 import os
 import threading
 
+import pytest
+
 import multiSSH3
 from test_ssh_own_lines import BINS, FakeSsh, QuietSsh, Clock
 
 CONNECT = b"ssh: connect to host node1 port 22: Connection timed out\r\n"
+NO_ROUTE = b"ssh: connect to host node1 port 22: Network is unreachable\r\n"
 CLOSED = b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by 10.0.0.7 port 22\r\n"
 IPMI_FAIL = b"Error: Unable to establish IPMI v2 / RMCP+ session\n"
 NO_DEVICE = b"Could not open device at /dev/ipmi0 or /dev/ipmi/0 or /dev/ipmidev/0: No such file or directory\n"
@@ -135,6 +138,48 @@ def ctrl_c_in_the_wait(monkeypatch):
 
 def test_a_command_whose_ssh_could_not_connect_is_listed(fake_host, monkeypatch, tmp_path):
 	assert run(monkeypatch, tmp_path, fake_host, [fake(returncode=255, log=CONNECT)])[0] == "LIST"
+
+
+class SlowSsh(FakeSsh):
+	"""A finished ssh that took seconds on the clock, the first of them while it was being started."""
+	def __init__(self, argv, clock, seconds, **result):
+		super().__init__(argv, **result)
+		self.clock, self.left = clock, max(0, seconds - 1)
+		clock.now += seconds - self.left
+
+	def poll(self):
+		self.clock.now, self.left = self.clock.now + self.left, 0
+		return self.returncode
+
+
+def slow(seconds, **result):
+	return lambda argv, clock: SlowSsh(argv, clock, seconds, **result)
+
+
+@pytest.mark.parametrize("seconds, setting, outcome", [
+	# said at once: this machine has no route (it is offline, or the name has an IPv6 address only)
+	(0, 30, "OFF"),
+	(29, 30, "OFF"),
+	# after the whole connect timeout: an address before the one with no route took it, and ssh prints the last one's error only
+	(30, 30, "LIST"),
+	(3, "2.5", "LIST"),
+	# ssh's own timeout: nothing to hold the time against
+	(130, 0, "OFF"),
+	(130, "none", "OFF"),
+])
+def test_no_route_lists_a_host_only_after_the_whole_connect_timeout(fake_host, monkeypatch, tmp_path, seconds, setting, outcome):
+	monkeypatch.setattr(multiSSH3, "DEFAULT_SSH_CONNECT_TIMEOUT", setting)
+	command = run(monkeypatch, tmp_path, fake_host, [slow(seconds, returncode=255, log=NO_ROUTE)], timeout=0)
+	copied = copy(monkeypatch, tmp_path, fake_host, [slow(seconds, returncode=255, stderr=NO_ROUTE + RSYNC_CLOSED),
+		slow(seconds, returncode=255, stderr=NO_ROUTE)], before=scp_can, timeout=0)
+
+	assert (command[0], copied[0], copied[1]) == (outcome, outcome, ["rsync", "scp"])
+
+
+def test_no_route_is_judged_by_the_last_try_s_own_time(fake_host, monkeypatch, tmp_path):
+	# rsync's ssh waited; scp's was told at once: the machine went offline in between
+	assert copy(monkeypatch, tmp_path, fake_host, [slow(30, returncode=255, stderr=NO_ROUTE + RSYNC_CLOSED),
+		slow(0, returncode=255, stderr=NO_ROUTE)], before=scp_can, timeout=0)[0] == "OFF"
 
 
 def test_a_command_that_failed_on_the_host_comes_off(fake_host, monkeypatch, tmp_path):

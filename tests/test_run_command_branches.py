@@ -1,3 +1,4 @@
+import glob
 import io
 import os
 import errno
@@ -857,6 +858,98 @@ def test_gather_scp_retry_for_a_plain_source(fake_host, monkeypatch):
 
 	assert calls[1][-3:] == ["--", "mock-a:/etc/hosts", "/tmp/mock-a_hosts"]
 	assert host.returncode == 0
+
+
+@pytest.mark.parametrize("sources, destination, laid_out, returncode", [
+	# rsync makes a missing directory for several sources; without it scp copied nothing
+	(["app/a.log", "app/b.log"], "new", ["new/a.log", "new/b.log"], 0),
+	(["app/a.log", "app/sub"], "new/", ["new/a.log", "new/sub/c.log"], 0),
+	(["app/a.log", "app/b.log"], "there", ["there/a.log", "there/b.log"], 0),
+	# (its last part alone, as rsync does)
+	(["app/a.log", "app/b.log"], "no/new", [], 1),
+	# nothing came: no empty directory is left
+	(["gone", "gone too"], "new", [], 1),
+	# and for a glob; without it legacy scp wrote each file over the one before, return code 0
+	(["app/*.log"], "new", ["new/a.log", "new/b.log"], 0),
+	(["ap*"], "new", ["new/app/a.log", "new/app/b.log", "new/app/sub/c.log"], 0),
+	(["app/z*"], "new", [], 1),
+	# braces are a pattern too, which the host's shell reads
+	(["app/{a,b}.log"], "new", ["new/a.log", "new/b.log"], 0),
+	(["app/{a,gone}.log"], "new", ["new/a.log"], 1),
+	# (these are none, but a part of a name: scp makes the destination a copy, as of any plain directory)
+	(["{id}"], "new", ["new/d.log"], 0),
+	# that matches one file, which is the destination then, unless that ends with /
+	(["app/a*"], "new", ["new"], 0),
+	(["app/a*"], "new/", ["new/a.log"], 0),
+	# one that ends with / gives its contents, as before
+	(["ap*/"], "new", ["new/a.log", "new/b.log", "new/sub/c.log"], 0),
+	# one plain source: a file is the destination, and mssh cannot see that it is no directory
+	(["app/a.log"], "new", ["new"], 0),
+	# but where a / ends the destination
+	(["app/a.log"], "new/", ["new/a.log"], 0),
+	(["app"], "new/", ["new/app/a.log", "new/app/b.log", "new/app/sub/c.log"], 0),
+	(["gone"], "new/", [], 1),
+], ids=["files", "file-and-directory", "directory-there", "parent-missing", "nothing-came", "glob", "glob-of-a-directory", "glob-of-nothing",
+	"braces", "braces-of-a-file", "braces-in-a-name", "glob-of-a-file", "glob-of-a-file-into-a-directory", "glob-of-contents", "one-file", "one-file-into-a-directory", "a-directory-into-a-directory",
+	"nothing-came-for-a-directory"])
+def test_a_gather_that_scp_takes_over_is_laid_out_as_rsync_s(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode):
+	remote, here = tmp_path / "remote", tmp_path / "here"
+	(remote / "app" / "sub").mkdir(parents=True)
+	(remote / "{id}").mkdir()
+	for name in ("app/a.log", "app/b.log", "app/sub/c.log", "{id}/d.log"):
+		(remote / name).write_text(name)
+	(here / "there").mkdir(parents=True)
+	start = multiSSH3.subprocess.Popen
+	calls = []
+
+	def scp(paths, to):
+		# as legacy scp (measured on OpenSSH 8.0 and 10.0's -O): several sources want a directory; what one matches is copied one by one
+		if len(paths) > 1 and not os.path.isdir(to):
+			return 1
+		return max(start(["cp", "-r", match, to], stderr=multiSSH3.subprocess.DEVNULL).wait() for path in paths for one in multiSSH3._brace_alternatives(path)
+			for match in sorted(glob.glob(one)) or [one])
+
+	def fake_popen(argv, **kwargs):
+		calls.append(argv[0])
+		if argv[0] == "rsync":
+			return FakeProc(stderr=RSYNC_MISSING_BASH, returncode=12)
+		*paths, to = argv[argv.index("--") + 1:]
+		return FakeProc(returncode=scp([path.split(":", 1)[1].replace("\\", "") for path in paths], to))
+
+	monkeypatch.setitem(multiSSH3._binPaths, "rsync", "rsync")
+	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
+	_patch_popen(monkeypatch, fake_popen)
+	host = fake_host("mock-a", "{}/{}".format(here, destination), files=["{}/{}".format(remote, path) for path in sources], gatherMode=True)
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
+
+	assert calls == ["rsync", "scp"] and host.returncode == returncode
+	assert sorted(str(path.relative_to(here)) for path in here.rglob("*") if path.is_file()) == laid_out
+	# no empty directory, and no name of mssh's own
+	assert sorted(path.name for path in here.iterdir()) == (["new", "there"] if laid_out and destination != "there" else ["there"])
+
+
+def test_one_gathered_file_stays_in_the_directory_that_another_host_uses(fake_host, monkeypatch, tmp_path):
+	# another host's file comes into the shared destination as the lone one is about to take its name
+	(tmp_path / "new").mkdir()
+	(tmp_path / "new" / "a.log").write_text("a")
+	host = fake_host("mock-a", str(tmp_path / "new"), files=["/var/log/a*"], gatherMode=True)
+
+	def rmdir(path):
+		(tmp_path / "new" / "b.log").write_text("b")
+		raise OSError(errno.ENOTEMPTY, "Directory not empty")
+
+	monkeypatch.setattr(multiSSH3.os, "rmdir", rmdir)
+	multiSSH3._settle_gather_directory(host, 0)
+
+	assert sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*")) == ["new", "new/a.log", "new/b.log"]
+	assert host.stderr == []
+
+
+def test_scp_by_the_operator_makes_no_directory(fake_host, monkeypatch, tmp_path):
+	# --scp: scp's own rules, as ever
+	host, _ = _copy_with_results(fake_host, monkeypatch, [FakeProc(returncode=1)], ["/a", "/b"], command=str(tmp_path / "new"), scp=True, gatherMode=True)
+
+	assert host.returncode == 1 and not (tmp_path / "new").exists()
 
 
 def test_requested_scp_copies_a_trailing_slash_directory_itself(fake_host, monkeypatch, tmp_path):

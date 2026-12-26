@@ -4,11 +4,13 @@ SP2 in real shells: grey suggestions, the Ctrl-R picker and the plain-bash mssh 
 Every shell gets a private HOME holding an mssh history where one invocation clearly dominates,
 so the engine's suggestion for "mssh gp" is the whole line u[01-16] "nvidia-smi".
 '''
+import json
 import os
 import re
 import shlex
 import signal
 import subprocess
+import sys
 import termios
 import time
 
@@ -16,7 +18,7 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import (ENGINE, ENGINE_LIMIT, require_zsh_5_3, WITH_AND_WITHOUT_DEBUG_LOG, with_debug_log, aged, bash_locale, bash_session, blesh_session, build_index,
-	debug_log_size, fish_session, glue_text, gone, make_home, require_shell, Session, until_ctrl_c_is_trapped, WAIT, without_command, zsh_session)
+	debug_log_size, fish_session, glue_text, gone, make_home, REPO, require_shell, Session, until_ctrl_c_is_trapped, WAIT, without_command, zsh_session)
 from waits import wait_until
 
 HISTORY = ['17900000{:02d}\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"'.format(number) for number in range(6)] + [
@@ -131,6 +133,33 @@ def test_bash_ctrl_r_opens_the_picker_on_mssh_lines(home, debug):
 		session.close()
 	if debug == '0':
 		assert debug_log_size(env) == logged
+
+
+def test_bash_ctrl_r_offers_the_hosts_that_the_run_before_failed_on(home):
+	# mssh itself, run at the prompt; its ssh is a stand-in that reaches the first of three addresses only
+	env, home = home
+	ssh = home / 'ssh'
+	ssh.write_text('#!/bin/sh\ncase " $* " in\n*" -G "*) echo "hostname 127.0.0.1"; exit 0;;\n*" 127.0.0.1 "*) echo up; exit 0;;\nesac\nexit 255\n')
+	ssh.chmod(0o755)
+	config = home / '.multiSSH3.config.json'
+	config.write_text(json.dumps(dict(json.loads(config.read_text()), _sshPath=str(ssh))))
+	config.chmod(0o600)
+	run = 'mssh() {{ {} {} "$@"; }}'.format(shlex.quote(sys.executable), shlex.quote(str(REPO / 'multiSSH3.py')))
+	session = bash_session(home, env, glue_file(home, 'bash'), extra=run)
+	try:
+		session.send('mssh -q 127.0.0.[1-3] uptime\r')
+		assert 'failed_hosts: 127.0.0.[2-3]' in session.read_until(b'failed_hosts: 127.0.0.[2-3]')
+		session.settle_down('the run')
+		session.send('mssh ')
+		session.settle_down()
+		session.send('\x12')
+		shown = plain(session.read_until((b'hosts', b'failed ', b'Esc')))
+		rows = [line for line in shown.split('\n') if '127.0.0.' in line]
+		# the run's own hosts first, then those that failed
+		assert '127.0.0.[1-3]' in rows[0] and '127.0.0.[2-3]' in rows[1] and 'failed ' in rows[1], shown
+		assert session.line_after('', '\x1b[B\r', settle=True) == 'mssh 127.0.0.[2-3] '
+	finally:
+		session.close()
 
 
 def test_bash_picker_draws_in_the_locale_bash_runs_in(home):
@@ -303,11 +332,7 @@ def test_bash_picker_draws_again_when_the_terminal_is_resized(home):
 		session.read_until(b'type to filter')
 		rows = rendered(session).lines()
 		box = rows[1:13]
-		# bash 4.2/4.3: no prompt beside the menu (docs/limitations.md), but 4.2 redraws its line itself on a resize: when that
-		# comes after the menu's redraw, the prompt is there
-		version = bash_version(env)
-		lines = ['@@READY@@ mssh gpu[01-16]'] if version >= 44 else ['mssh gpu[01-16]', '@@READY@@ mssh gpu[01-16]'] if version < 43 else ['mssh gpu[01-16]']
-		assert rows[0] in lines and 'commands for gpu[01-16]' in box[0] and 'type to filter' in box[-1], rows
+		assert rows[0] == '@@READY@@ mssh gpu[01-16]' and 'commands for gpu[01-16]' in box[0] and 'type to filter' in box[-1], rows
 		assert len(set(len(row) for row in box)) == 1 and len(box[0]) < 50 and rows[13:] == [''] * 11, rows
 		# Esc: the line as it was, nothing left of the menu; bash knows the new width
 		session.send('\x1b')
@@ -318,6 +343,39 @@ def test_bash_picker_draws_again_when_the_terminal_is_resized(home):
 		assert not [row for row in rows if 'filter' in row or '│' in row or '|' in row] and rows[-2:] == ['[50]', '@@READY@@'], rows
 	finally:
 		session.close()
+
+
+@pytest.mark.parametrize('prompt, expanded', [
+	('$ ', '$ '),
+	('', ''),
+	# (what the glue puts around it is in it too)
+	('+|one\\n\\e[1m$WHO $(echo two)\\e[0m|:', '+|one\n\x1b[1mme two\x1b[0m|:'),
+	('\u20ac|\\\\ ', '\u20ac|\\ '),
+])
+def test_bash_the_prompt_as_set_x_writes_it_is_the_prompt(home, prompt, expanded):
+	# the way of bash before 4.4, which has no ${PS1@P}, run on every bash
+	env, home = home
+	script = '. "$1"; WHO=me; PS1=$2; {}; _mssh_complete_trace_prompt; set +x; printf "<%s>" "$_mssh_complete_ps1"'
+	def run(value, before=':'):
+		return subprocess.run([require_shell('bash'), '-c', script.format(before), 'bash', str(glue_file(home, 'bash')), value], env=env,
+			stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=WAIT).stdout.decode('utf-8').replace('\r', '')
+	assert run(prompt) == '<{}>'.format(expanded)
+	# in a shell that traces its commands already
+	assert run(prompt, 'set -x') == '<{}>'.format(expanded)
+
+
+def test_bash_a_long_prompt_as_set_x_writes_it_comes_whole_or_not_at_all(home):
+	# bash 4.2 writes 99 characters of it at most (limitations: "bash 4.2: a long prompt is not drawn beside the Ctrl-R menu")
+	env, home = home
+	script = '. "$1"; PS1=$2; {}; _mssh_complete_trace_prompt; printf "<%s>" "$_mssh_complete_ps1"'
+	def run(value, before=':'):
+		return subprocess.run([require_shell('bash'), '-c', script.format(before), 'bash', str(glue_file(home, 'bash')), value], env=env,
+			stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=WAIT).stdout.decode('utf-8')
+	assert run('x' * 90) == '<{}>'.format('x' * 90)
+	for length in list(range(91, 101)) + [5000]:
+		assert run('x' * length) in ('<{}>'.format('x' * length), '<>'), length
+	# (none where PS4 cannot be set)
+	assert run('$ ', 'readonly PS4') == '<>'
 
 
 def test_bash_ctrl_r_goes_on_without_an_engine_slow_to_start(home):
@@ -2319,6 +2377,22 @@ def test_zsh_ctrl_c_drops_a_line_while_its_grey_text_is_asked_for(home):
 		while not finished.exists() and time.monotonic() < deadline:
 			time.sleep(0.05)
 		assert finished.exists()
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('typed', ['mssh gp', 'mssh gpu099 '], ids=['grey-text', 'warning'])
+def test_zsh_keeps_its_stderr_when_a_question_is_dropped(home, typed):
+	# (up to 6.89 the shell's own stderr went to /dev/null with it, so that no command said an error for the rest of the session)
+	require_zsh_5_3()
+	env, home = home
+	session = zsh_with(env, home, command=slow_engine(home, 1))
+	try:
+		session.send(typed)
+		time.sleep(0.5)
+		session.send('\x15')  # the line goes while the engine is asked about it
+		session.send('[[ -t 2 ]] && print still-$((40 + 2)) || print gone-$((40 + 3))\r')
+		assert 'still-42' in session.read_until(b'-4') + session.read_for(0.3)
 	finally:
 		session.close()
 

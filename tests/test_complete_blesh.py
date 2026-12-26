@@ -178,6 +178,30 @@ def test_blesh_tab_completes_a_quoted_command_that_holds_a_equals_sign(tmp_path)
 	assert words(line) == ['mssh', 'h', 'zzsvc x=alpha']
 
 
+@pytest.mark.parametrize('typed, history, options, expected', [
+	# a word of mssh's history that names a directory of this machine: the space of a word, no / (up to 6.89 srcx/, which to rsync is what the
+	# directory holds), whatever finds the directory; another directory here gets its /
+	('mssh h othercmd sr', 'othercmd srcx', 'mkdir srcx', 'mssh h othercmd srcx '),
+	('mssh h zzsvc sr', 'zzsvc srcx', 'mkdir srcx; complete -f zzsvc', 'mssh h zzsvc srcx '),
+	('mssh h zqbu', 'zqbuild', 'mkdir zqbuild', 'mssh h zqbuild '),
+	('mssh h othercmd zzd', 'othercmd srcx', 'mkdir zzdir', 'mssh h othercmd zzdir/'),
+	('mssh h "othercmd sr', 'othercmd srcx', 'mkdir srcx', 'mssh h "othercmd srcx" '),
+	('mssh h "zqbu', 'zqbuild', 'mkdir zqbuild', 'mssh h "zqbuild" '),
+	# a remote ~/ path of the history is the remote shell's to expand (up to 6.89 it went in bare); a ~ typed stays as typed
+	('mssh h othercmd ', 'othercmd ~/zznotes.txt', '', 'mssh h othercmd \\~/zznotes.txt '),
+	('mssh h othercmd \\~/zz', 'othercmd ~/zznotes.txt', '', 'mssh h othercmd \\~/zznotes.txt '),
+	('mssh h othercmd ~/zz', 'othercmd ~/zznotes.txt', '', 'mssh h othercmd ~/zznotes.txt '),
+	('mssh h "othercmd ', 'othercmd ~/zznotes.txt', '', 'mssh h "othercmd ~/zznotes.txt" '),
+	# (quoted as before: no backslash at an =, one at a *, also where the command's own words go in unquoted)
+	('mssh h othercmd --co', 'othercmd --color=auto', '', 'mssh h othercmd --color=auto '),
+	('mssh h zzsvc zz', 'zzsvc zz*x', 'complete -W other -o noquote zzsvc', 'mssh h zzsvc zz\\*x '),
+	# a word that a nospace command gives too goes in without a space, as the command says
+	('mssh h zzgit --fo', 'zzgit --format=', '_zzs() { COMPREPLY=(--format=); }; complete -o nospace -F _zzs zzgit', 'mssh h zzgit --format='),
+])
+def test_blesh_a_remote_word_of_mssh_s_history_goes_in_as_a_word_of_the_remote_host(tmp_path, typed, history, options, expected):
+	assert blesh_line(tmp_path, typed, history=history_of(history), options=options) == expected
+
+
 def test_blesh_tab_closes_the_quote_of_a_git_style_command(tmp_path):
 	# the spec's word ends with the space it wants and nospace is on: readline closes the quote and adds the space after it
 	options = "_zzs() { COMPREPLY=('zzfeature '); }; complete -o nospace -F _zzs zzgit"

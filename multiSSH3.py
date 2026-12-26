@@ -47,10 +47,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.89'
+version = '6.90'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-25'
+COMMIT_DATE = '2026-12-26'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -696,6 +696,13 @@ def _ssh_config_target(hostname):
 		return None
 	return target
 
+def _whole_seconds(value):
+	'''A DEFAULT_SSH_* setting as ssh takes it: whole seconds, rounded up; 0, which leaves it to ssh, for what is no such number.'''
+	try:
+		return max(0, int(math.ceil(float(value))))
+	except (TypeError, ValueError, OverflowError):
+		return 0
+
 def _ssh_timeout_options():
 	'''
 	The -o options that make ssh give up on a host that does not answer, or stops answering, so it
@@ -707,11 +714,7 @@ def _ssh_timeout_options():
 	for keyword, value in (('ConnectTimeout', DEFAULT_SSH_CONNECT_TIMEOUT),
 			('ServerAliveInterval', DEFAULT_SSH_SERVER_ALIVE_INTERVAL),
 			('ServerAliveCountMax', DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX)):
-		try:
-			# ssh takes whole seconds: rounded up
-			number = max(0, int(math.ceil(float(value))))
-		except (TypeError, ValueError, OverflowError):
-			number = 0
+		number = _whole_seconds(value)
 		# mssh's ServerAliveCountMax only goes with mssh's ServerAliveInterval
 		if number and (keyword != 'ServerAliveCountMax' or 'ServerAliveInterval=' in ' '.join(options)):
 			options += ['-o', '{}={}'.format(keyword, number)]
@@ -1295,6 +1298,7 @@ class Host:
 		self.dropped_before_login = False # the last try ended with the server dropping ssh's connection before login (sshd MaxStartups?)
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
 		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), for the output's summary and password note: set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started
+		self.waited_out = False # whether the last try took at least the connect timeout mssh gives ssh (see _found_unreachable)
 		self.unreachable = None # what the run's tries showed of the host's ssh, set as each try ends: True when the last try that told found it unreachable (_found_unreachable, or -t stopped it before anything came back), False when it showed the host answered; None while no try told (a failed ssh-copy-id, ipmitool or redfishtool run here; nothing started)
 		self.gathers_to = None # a gather by rsync: its local destination, unless that was a symbolic link before the run (see _take_off_sent_link)
 		self.links_aside = [] # a gather by scp in rsync's place: the local links that made way for it, (path, target) (see _put_back_links)
@@ -2517,8 +2521,11 @@ def _expand_alias(alias, source):
 _HOSTS_PER_NAME_LIMIT = 1 << 20
 _TOO_MANY_HOSTS = f'stands for more than {_HOSTS_PER_NAME_LIMIT:,} hosts, the most mssh takes in one name: give a smaller range, such as 10.0.x.x'
 
-def _ipv4_octets(host):
-	'''The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255.'''
+def _ipv4_octets(host, to_skip=False):
+	'''
+	The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255, but for hosts to skip: a run on a
+	larger network has both.
+	'''
 	octets = []
 	for octet in host.replace('[','').replace(']','').strip().split('.'):
 		start, dash, end = octet.partition('-')
@@ -2526,7 +2533,8 @@ def _ipv4_octets(host):
 			octets.append([str(i) for i in range(0 if start in __wildCharacters else int(start), (255 if end in __wildCharacters else int(end)) + 1)])
 		else:
 			octets.append([str(i) for i in range(256)] if octet in __wildCharacters else [octet])
-	octets[-1] = [value for value in octets[-1] if value not in ('0', '255')]
+	if not to_skip:
+		octets[-1] = [value for value in octets[-1] if value not in ('0', '255')]
 	return octets
 
 def _range_count(text):
@@ -2851,7 +2859,7 @@ def _read_skip_hosts(given):
 						'it is neither looked up nor named here, and skips at most a host of that very name')
 				hidden = True
 			elif source == 'range':
-				ranges[name, hidden] = _network(name) or _ipv4_octets(name)
+				ranges[name, hidden] = _network(name) or _ipv4_octets(name, to_skip=True)
 				if not hidden:
 					_warn_of_length(name, where, not_skipped(host))
 			elif hidden or source == 'ip':
@@ -4132,6 +4140,45 @@ def _scp_cannot_copy_like_rsync(host):
 		return f'it would have to list the {len(sources)} entries of {directories} on its command line, more than a command line holds.'
 	return None
 
+def _make_gather_directory(host):
+	'''
+	Before a gather's scp that stands in for rsync: make the destination, where it is missing, for several sources, a pattern, or where a / ends it, as rsync does.
+	Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0.
+	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
+	'''
+	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
+	directory = host.command.endswith(('/', os.sep)) or glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
+	if len(host.files) == 1 and not (directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
+		return False
+	try:
+		os.mkdir(host.command)
+	except OSError:
+		# it is there, or scp says why it cannot be
+		return False
+	return True
+
+def _settle_gather_directory(host, returncode):
+	'''After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name.'''
+	destination = host.command
+	try:
+		names = os.listdir(destination)
+		if not names:
+			os.rmdir(destination)
+		elif len(host.files) == len(names) == 1 and returncode == 0 and not destination.endswith(('/', os.sep)):
+			gathered = os.path.join(destination, names[0])
+			if not os.path.isdir(gathered):
+				aside = '{}.{}'.format(destination, uuid4().hex)
+				os.rename(gathered, aside)
+				try:
+					os.rmdir(destination)
+				except OSError:
+					# another host's file came into it meanwhile
+					os.rename(aside, gathered)
+				else:
+					os.rename(aside, destination)
+	except OSError as error:
+		host.stderr.append(f'Warning: {destination} may be a directory with the gathered file in it: {error}')
+
 # the fields that make up one IPMI attempt: definitions equal in these are the same login
 _IPMI_ATTEMPT_KEYS = ('ipmi_method', 'interface_ip_prefix', 'username', 'password', 'args')
 
@@ -4758,6 +4805,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						log_offset = os.stat(ssh_log).st_size
 					except OSError:
 						log_offset = 0
+				# before the command can run: ssh's whole connect timeout is then never measured short (host.waited_out)
+				started = time.monotonic()
 				proc = subprocess.Popen(formatedCMD,stdout=subprocess.PIPE,stderr=subprocess.PIPE,stdin=stdin,start_new_session=own_session,env=env)
 				__running_procs.add(proc)
 				# the readers read through _CommandPipe: one can be given up when a background process holds its pipe
@@ -4905,6 +4954,7 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 					# anything came back (quiet) lists the host
 					if tool:
 						host.ssh_lines = slice(len(kept), len(kept) + len(own))
+						host.waited_out = 0 < _whole_seconds(DEFAULT_SSH_CONNECT_TIMEOUT) <= time.monotonic() - started
 						host.unreachable = quiet or _found_unreachable(host, returncode)
 					elif returncode == 0:
 						host.unreachable = False
@@ -5197,7 +5247,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		tool = None
 		if not host.shell and (not host.ipmi or ipmi_definition.get('ipmi_method') == 'ssh_ipmitool'):
 			tool = ('scp' if useScp else 'rsync') if host.files else 'ssh'
+		made = useScp and scp_like_rsync and host.gatherMode and _make_gather_directory(host)
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
+		if made:
+			_settle_gather_directory(host, returncode)
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
@@ -7446,10 +7499,12 @@ def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), n
 # timed out, and Host is down (EHOSTDOWN) for an address on its own network that does not answer. Only
 # the reason of ssh's own line counts, whole: curl's "Operation timed out after 5000 milliseconds" does not.
 # Network is unreachable is not one: this machine has no route to that network (it is offline, or has no IPv6), and
-# after a moment offline every host would still be skipped once the route is back. An IPv6-only name fails at once; a
-# name whose IPv4 address does not answer and whose IPv6 address has no route waits out ConnectTimeout first, and ssh
-# prints only its last error, this one (glibc puts an address with no route last, whatever gai.conf prefers)
+# after a moment offline every host would still be skipped once the route is back. The system says it at once: where the
+# whole ConnectTimeout went by first, an address before that one did not answer. ssh prints only its last address's error,
+# and glibc puts one with no route last, whatever gai.conf prefers (a name with an IPv4 address and an IPv6 one, from a
+# machine without IPv6)
 _SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out', 'Operation timed out', 'Host is down')
+_SSH_NO_ROUTE = 'Network is unreachable'
 # when ssh's ConnectTimeout runs out after the host took the connection but before its sshd said a word. ssh's own line
 # counts alone: OpenSSH 7.4 (EL7) prints it alone, 9.9 and 10.0 name the address on the next line (UNKNOWN through a
 # ProxyJump); 8.0 (EL8) prints its connect line instead
@@ -7533,15 +7588,16 @@ def _found_unreachable(host, returncode=...):
 	'''
 	Whether a try of mssh's own ssh, scp or rsync shows the host to be unreachable, so later runs skip it for a while (asked as
 	the try ends, with its lines in host.stderr, host.ssh_lines set and its code in returncode, before the host gets it; without
-	returncode, host.returncode): ssh's own lines say it could not connect for a reason that means nothing answered, or timed
-	out in the banner exchange (_ssh_connect_failure); or they say the connection ended before the host said a word, and a
+	returncode, host.returncode): ssh's own lines say it could not connect for a reason that means nothing answered (no route
+	only where the try took the whole connect timeout, host.waited_out), or timed out in the banner exchange
+	(_ssh_connect_failure); or they say the connection ended before the host said a word, and a
 	ProxyJump child's line says the jump host could not reach the host, or the child could not reach the jump host, for such a
 	reason. A remote command's lines, its own ssh's included, never count: they are not ssh's own. A try -t stopped before
 	anything came back (_came_back) is listed too, by the try's end itself (_execute_command).
 	'''
 	failure = _ssh_connect_failure(host, returncode)
 	if failure:
-		return failure[2] in _SSH_UNREACHABLE_REASONS or failure[2] == _SSH_BANNER_TIMEOUT
+		return failure[2] in _SSH_UNREACHABLE_REASONS or failure[2] == _SSH_BANNER_TIMEOUT or failure[2] == _SSH_NO_ROUTE and host.waited_out
 	if _ssh_failed(host, returncode) and _ssh_never_spoke(host):
 		# no remote command ran: a jump line or a connect line on stderr is the ProxyJump child's (a copy's connect line was
 		# read above, as ssh's own)
@@ -7992,7 +8048,7 @@ def record_command_history(kwargs):
 		args (str): The command arguments to record
 
 	Returns:
-		None
+		bool: Whether the run is in a file now (not for /dev/null, which keeps none, nor where it could not be written)
 	'''
 	global __global_suppress_printout
 	global __DEBUG_MODE
@@ -8012,17 +8068,95 @@ def record_command_history(kwargs):
 			# it follows <timestamp>\t<strCommand>\n
 			f.write(f'{int(time.time())}\t{strCommand}\n')
 			f.flush()
-			os.fsync(f.fileno())
+			recorded = stat.S_ISREG(os.fstat(f.fileno()).st_mode)
+			if recorded:
+				# (/dev/null, by which some turn the history off, knows no fsync: that was an error at every run)
+				os.fsync(f.fileno())
 			if history_file == os.path.expanduser(_BUILTIN_SETTINGS['DEFAULT_HISTORY_FILE']) and not os.path.islink(history_file):
 				# (one of another name, -hf, or behind a link may be shared on purpose)
 				_close_old_history(f, history_file)
 		if __DEBUG_MODE:
 			eprint(f'Command history recorded to {history_file}')
+		return recorded
 	except Exception as e:
 		eprint(f'Error recording command history: {e!r}')
 		if __DEBUG_MODE:
 			import traceback
 			eprint(traceback.format_exc().strip())
+
+#%% ------------ Record Last Runs Block ----------------
+# what the last runs leave in runtime_dir for the completion: the hosts arguments it puts first (mssh_complete.read_just_used), and the hosts
+# that failed, which the Ctrl-R menu offers (mssh_complete.read_last_failed)
+_JUST_USED_FILE = 'just-used.v1'
+_LAST_FAILED_FILE = 'last-failed.v1'
+# half as many as the menu shows rows, so that the usual hosts stay on its first page after a loop over many
+_JUST_USED_KEPT = 5
+
+def _logged_in(host, password):
+	'''
+	Whether a host's run shows that the login worked: its command printed something, or ended with a code that is neither ssh's for its own failure
+	(or sshpass's, where there is a password) nor mssh's for a command it stopped. So a mistyped command (127) was logged in, a denied user was not.
+	'''
+	if host.ipmi or host.files:
+		# (--ipmi ends with 1 where no login it knows worked. Of rsync's codes those it gives once connected: 23 and 24, a copy in part; the
+		# others may come before: 3 and 11 for a fault on this side too, 14 for an ssh that did not start)
+		return host.returncode in ((0, 23, 24) if host.files else (0,))
+	if host.unreachable is not False:
+		return False
+	# (a line typed in the display stands in stdout too, behind "> ")
+	return any(not line.startswith('> ') for line in host.stdout) or not (_ssh_failed(host) or host.returncode < 0
+		or host.returncode in (124, 130) + ((3,) + _SSHPASS_EXIT_CODES if password else ()))
+
+def _as_written(word):
+	'''Whether a host word is one login, as the user in it: CORP/alice@web1 is two hosts, root@pa.ss@web1 (to mssh) and root:pass@web1 (to sshd) are root's.'''
+	user, host = _user_and_host(word)
+	return _split_host_str(word) == [word] and '@'.join(filter(None, (user, host))) == word and ':' not in user
+
+def _keep_for_completion(name, text):
+	'''Write a file of runtime_dir, whole and for the operator alone. An error is told with --debug alone: the run's result is what counts.'''
+	try:
+		_replace_file(os.path.join(runtime_dir(), name), text.encode(), mode=0o600, follow=False, owner=False)
+	except Exception as e:
+		if __DEBUG_MODE:
+			eprint(f'Error writing {name}: {e!r}')
+
+def record_just_used(hosts, logged_in):
+	'''
+	Keep a run's hosts argument as typed, with the time the run ended, in front of those of earlier runs. Each word of it has to name a host of
+	logged_in (names of the run's hosts), with the user typed, or to stand in an argument kept before (one host of a list may be down since). That
+	keeps out, but for a few far-fetched cases, a password typed where a host or a user belongs, which the history has, as it is written before
+	a host is looked up.
+	'''
+	hosts = _typed_host_str(hosts)
+	if not logged_in or not hosts.isprintable():
+		return
+	try:
+		with open(os.path.join(runtime_dir(), _JUST_USED_FILE), encoding='utf-8') as handle:
+			kept = handle.read().splitlines()
+	except (OSError, TypeError, ValueError):
+		kept = []
+	before = {word for row in kept for word in _host_tokens_in_order(row.partition('\t')[2])}
+	# (a word without a user means the host, whichever user -u or an alias gave)
+	names = logged_in | {name.rpartition('@')[2] for name in logged_in}
+	if all(word in before or _as_written(word) and not names.isdisjoint(expand_hostnames_local(word)[0]) for word in _host_tokens_in_order(hosts)):
+		kept = [f'{int(time.time())}\t{hosts}'] + [row for row in kept if row.partition('\t')[2] != hosts]
+		_keep_for_completion(_JUST_USED_FILE, '\n'.join(kept[:_JUST_USED_KEPT]) + '\n')
+
+def record_failed_hosts(failed, ran, logged_in):
+	'''
+	Keep the hosts that did not return 0 in a run for the Ctrl-R menu, written as failed_hosts: names them; what an earlier run left stays where all
+	of the run's hosts failed, as those are the hosts just used. One with a user is kept only where a host was logged in to as that user, else it
+	may be a password typed as one (hunter2@web1).
+
+	Args:
+		failed (set): Names of the run's hosts that failed, or were skipped as unreachable, in some command or repeat
+		ran (set): Names of all of the run's hosts
+		logged_in (set): Names of those that were logged in to
+	'''
+	users = {''}.union(_user_and_host(name)[0] for name in logged_in)
+	names = {name for name in failed if _as_written(name) and _user_and_host(name)[0] in users}
+	if names and failed != ran:
+		_keep_for_completion(_LAST_FAILED_FILE, ','.join(compact_hostnames_local(names)) + '\n')
 
 #%% ------------ Main Block ----------------
 def _normalize_max_connections(max_connections):
@@ -10128,6 +10262,7 @@ def main(args = None):
 	# between runs, a long --repeat loop must not hold every run's output
 	failedHostNames = set()
 	succeededHosts = set()
+	loggedInHostNames = set()
 	# hosts not run because they were found unreachable in a recent run, or in an earlier command of
 	# this one (without -a also in an earlier repeat). They are neither failed nor succeeded: a script
 	# that wants hosts from an earlier run to fail passes -a, which tries them. A host skipped after it
@@ -10136,8 +10271,7 @@ def main(args = None):
 	# failed hosts whose server dropped the connection before login: they get a hint
 	droppedHostNames = set()
 	# record the command once: a line per repeat, each saying --repeat, would replay it repeat^2 times
-	if not args.no_history:
-		record_command_history(vars(args))
+	recorded = not args.no_history and record_command_history(vars(args))
 	# the command line runs its hosts and waits for them, whatever a config file sets for scripts
 	runArgs = dict(vars(args), no_history=True, return_unfinished=False, no_start=False)
 	for i in range(args.repeat):
@@ -10151,6 +10285,9 @@ def main(args = None):
 		if not __global_suppress_printout: 
 			eprint(f"Running the {i+1}/{args.repeat} time") if args.repeat > 1 else None
 		for host in run_command_on_hosts(**runArgs,called=False):
+			if _logged_in(host, args.password):
+				# (--ipmi: a 0 may be ipmitool's, which has users of its own, so it says nothing of the one in the name)
+				loggedInHostNames.add(host.name.rpartition('@')[2] if host.ipmi else host.name)
 			if host.skipped:
 				skippedHostNames.add(host.name)
 			elif host.returncode and host.returncode != 0:
@@ -10162,6 +10299,16 @@ def main(args = None):
 	# each failing host counts once, however many runs or commands it failed (or its --copy_id)
 	__mainReturnCode += len(failedHostNames - __failedHosts)
 	__failedHosts |= failedHostNames
+	# (only of a run that the history has: one kept out of it, by /dev/null too, leaves nothing for the completion either)
+	if recorded and _stream_is_terminal(sys.stderr):
+		record_just_used(args.hosts, loggedInHostNames)
+		# (what __failedHosts holds beside hosts of the run are words that named none, which may be anything typed by mistake)
+		ranHostNames = failedHostNames | succeededHosts | skippedHostNames
+		# (where no host that was tried failed, those skipped alone must not take the place of an earlier run's, which may still be to mend)
+		if ranHostNames & __failedHosts:
+			# (--ipmi counts no user of a name, as above: the hosts go in without it, else one with a user would never be kept)
+			bare = (lambda names: {name.rpartition('@')[2] for name in names}) if args.ipmi else set
+			record_failed_hosts(bare(ranHostNames & __failedHosts | skippedHostNames), bare(ranHostNames), loggedInHostNames)
 	succeededHosts -= __failedHosts
 	# a host that failed in the run is named after failed_hosts: only
 	skippedHostNames -= __failedHosts

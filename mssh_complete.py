@@ -21,7 +21,7 @@ try:
 except ImportError:  # not POSIX: the shells are, so nothing starts the detached processes there
 	fcntl = None
 
-version = '0.51'
+version = '0.52'
 __version__ = version
 PROTOCOL = 'MSSHC1'
 MSSH_NAMES = ('mssh', 'mssh3', 'multissh', 'multissh3', 'multiSSH3')
@@ -266,24 +266,6 @@ class ParserSpec(object):
 		# every option string, sorted
 		self.strings = sorted(self.by_string)
 		self._passwords = [option for option in self.options if option.dest in PASSWORD_DESTS]
-		# the letters of the password options' one-dash names of more than one letter (-ip: "ip"), and the letters of the flags
-		self._password_letters = tuple(string[1:] for option in self._passwords for string in option.strings if string[1] != '-' and len(string) > 2)
-		self._flag_letters = frozenset(string[1] for string, option in self.by_string.items() if len(string) == 2 and option.nargs == '0')
-
-	def password_after_flags(self, text):
-		'''
-		Whether a word writes a password option's one-dash name of more than one letter after short flags written together (-qip,
-		-Mqiphunter2, -qip=hunter2): mssh reads the flags, then -i with the value "p...", and stops, but a password was meant, in the
-		rest of the word or in the next one. Read by the letters alone, for the typed line's host check (_gives_password): no role and
-		no option comes of it.
-		'''
-		if text[:1] != '-':
-			return False
-		for letters in self._password_letters:
-			at = text.find(letters, 2)
-			if at > 0 and self._flag_letters.issuperset(text[1:at]):
-				return True
-		return False
 
 	def names_option(self, text):
 		'''
@@ -337,16 +319,14 @@ class ParserSpec(object):
 		of the value from where a word starts with "-" (the value's start, or after a "/" or a space). mssh 6.43 to 6.67 took
 		such a word after a bare --config_file for the file's name and wrote it after the working directory, and 6.68 still
 		recorded it after "=": nothing in the value marks where the typed word began, and options quoted together
-		("$OPTS": '-u root -p hunter2') put the password after a space. A one-dash spelling (-p hunter2, -pmy SECRET) counts
-		only where a space follows it, as the bare option took no such word without one: -prod/lab.json and -p.json are
-		file names, and an old line with -phunter2 stays offered (docs/limitations.md, a known limitation). mssh 6.69 and
-		later record a --config_file value only where that file is there.
+		("$OPTS": '-u root -p hunter2') put the password after a space. So a file or a folder named like -prod is kept back too: its
+		name cannot be told from -p with a password glued to it (docs/limitations.md). mssh 6.69 and later record a --config_file
+		value only where that file is there.
 		'''
 		for index, char in enumerate(value):
 			if char == '-' and (index == 0 or value[index - 1] in '/ '):
-				word = value[index:]
-				option, attached = self.lookup(word)
-				if option is not None and option.dest in PASSWORD_DESTS and attached and (word.startswith('--') or ' ' in word):
+				option, attached = self.lookup(value[index:])
+				if option is not None and option.dest in PASSWORD_DESTS and attached:
 					return True
 		return False
 
@@ -362,7 +342,7 @@ class ParserSpec(object):
 		(a quoted remote command's own words, 'ls --pass SECRET -a', which mssh runs and records as any command; a hosts word,
 		'web1 -p hunter2') and what an older mssh wrote to its history as one; the completion offers them as they stand. Nor -ip's letters
 		after short flags written together ("-qip x", "-qipx": argparse reads -q, then -i with the value "p...", and mssh stops), which
-		name no option here (password_after_flags reads them by their letters alone).
+		name no option here (_gives_password reads them by their letters alone).
 		'''
 		end = _name_end(text) if text.startswith('--') else len(text)
 		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
@@ -996,9 +976,12 @@ class Context(object):
 		separator (HOST_WORD) and "user@", a path's last part, the command word being completed;
 		what comes before is matched as typed
 	icase: how the word is matched in any case (a CaseFold: bash's completion-ignore-case), or None
+	words / roles / dests: mssh's words, the current one too, with their roles (assign_roles), and the dests of the options the
+		other words give (_given_dests): what the question to the host is read from (remote_question)
 	'''
 	__slots__ = ('slot', 'option', 'prefix', 'value_start', 'open_quote', 'quoted', 'hosts', 'options', 'separated',
-		'command_words', 'command_word_index', 'command_prefix', 'whole', 'mode', 'remote', 'files', 'features', 'fold_start', 'icase')
+		'command_words', 'command_word_index', 'command_prefix', 'whole', 'mode', 'remote', 'files', 'features', 'fold_start', 'icase',
+		'words', 'roles', 'dests')
 
 	def __init__(self, **values):
 		for name in self.__slots__:
@@ -1012,10 +995,16 @@ _PIPELINE_MARKS = ('||', '&&', '|', ';', '$(', '`', '(')
 # the marks of one character that a backslash in front of them can escape (a tuple: "in" of an empty string must be False). $( needs no
 # entry: \$\( is an escaped ( behind an escaped $, and in \$( the ( is a mark of its own
 _ESCAPABLE_MARKS = ('|', ';', '(', '`')
+# The closed quotes of a remote command ($'...', '...' and "...", in the group). A backslash and the character it takes are matched too, so
+# that a \' opens none, and so is all from a double quote on that holds more of a command than a plain $(...): its quotes nest ("$(ls | grep "a" zz)
+_CLOSED_QUOTE = (r'''(?s)(\$'(?:\\.|[^'\\])*'|'[^']*'|"~*")|\\.|"~*(?:\$\(|`).*'''.replace('~', r'''(?:\\.|\$\([^()"'`]*\)|\$(?!\()|[^"\\$`])'''))
+# a "&" that sends a command to the background: a blank behind it; no & (the mark &&), backslash, or > or < of a redirection in front
+_BACKGROUND = r'(?<![&\\<>])&(?=\s)'
 
 def _segment_start(text, shell=None):
 	'''Where the last pipeline segment of a command string starts. text is the dequoted word (the remote command as mssh gets it, with the
-	remote shell's own backslashes and quotes still in it; quotes are not read).
+	remote shell's own backslashes and quotes still in it). A mark in a quote that is closed is part of a word (grep 'a|b' zz); one in a
+	quote still open counts, as the quoted text may be a command for the shell ssh or sh -c starts (ssh n2 'cd /tmp; sha1s).
 
 	For every shell but zsh (and mssh's own editor) a plain search for the last mark, which reads no backslash, as in 6.50: those glues
 	complete the engine's words, where a start inside a word works (ssh n2 ls\\|sha1s completes sha1sum), and a mark behind a backslash may
@@ -1027,10 +1016,15 @@ def _segment_start(text, shell=None):
 	blank or the text's start in front, or a blank behind) it is read as 6.50 read it, as a mark that starts a command: ssh (also under
 	sudo) and watch hand the text to a shell of their own, where a backslash is how an operator is written for it (ssh n2 ls \\| sha1sum,
 	ssh n2 cd /tmp\\; sha1sum, echo `echo \\`sha1sum). An escaped & and then a & (cat zz\\&&systemctl rest; also cat zz\\&&&ls, through the
-	&& of the last two) ends a command, as 6.50 read it by its search for &&. No other & ends one: a typed a&b/ or a URL's ?a=1&b=2 is one
-	word, as the glue has always read it. Any other backslash takes the next character with it.'''
+	&& of the last two) ends a command, as 6.50 read it by its search for &&. Any other backslash takes the next character with it.
+
+	For every shell a & with a blank behind it (sleep 9 & tai) ends a command. No other & does: a typed a&b/ or a URL's ?a=1&b=2 is one
+	word, as the glue has always read it.'''
+	import re   # (no cost of its own: the line's hosts word is split with it too, _host_word)
+	text = re.sub(_CLOSED_QUOTE, lambda found: 'x' * len(found.group()) if found.group(1) else found.group(), text)
+	background = max([0] + [found.end() for found in re.finditer(_BACKGROUND, text)])
 	if shell != 'zsh':
-		start = 0
+		start = background
 		for mark in _PIPELINE_MARKS:
 			at = text.rfind(mark)
 			if at >= 0 and at + len(mark) > start:
@@ -1060,7 +1054,7 @@ def _segment_start(text, shell=None):
 				break
 		else:
 			at += 1
-	return start
+	return max(start, background)
 
 def parse_context(before, after, spec, shell=None):
 	'''
@@ -1159,6 +1153,7 @@ def parse_context(before, after, spec, shell=None):
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
 		command_words=command_words, command_word_index=command_word_index, command_prefix=command_prefix, whole=whole,
 		mode=mode, remote=_remote_path(SLOT_VALUE if files else slot, files or option, mode, dests), files=files,
+		words=words, roles=roles, dests=dests,
 		features=make_features(options, hosts, _join_commands(commands)),
 		fold_start=_fold_start(slot, option, prefix, value_start, cursor.current.quoted, command_prefix, mode))
 
@@ -1701,7 +1696,8 @@ class HostTable(object):
 		self.index = index
 		self.names = index.single('host_names') if index is not None else []
 		self.alias_names = index.single('alias_names') if index is not None else []
-		self.unavailable = frozenset(index.single('unavailable')) if index is not None else frozenset()
+		# mssh's unreachable list, which engine_for reads for each request (read_unavailable): every run's end changes it
+		self.unavailable = frozenset()
 		self._groups = None
 
 	def names_with_prefix(self, prefix, icase=None, start=0):
@@ -2056,19 +2052,27 @@ def _ssh_config_words(line):
 		args.append(''.join(arg))
 	return keyword, args
 
-def read_ssh_config(path, base_dir, names, users, read):
+def read_ssh_config(path, base_dir, names, users, read, controls=None, execs=None):
 	'''
-	Add the Host names (no patterns) and User values of an ssh config file and the files it Includes.
+	Add the Host names (no patterns), User and ControlPath values of an ssh config file and the files it Includes.
 
 	Args:
 		path (str): The config file
 		base_dir (str): Where relative Include paths start (~/.ssh or /etc/ssh)
 		names (set), users (set): Filled in
 		read (list): Paths read so far, appended to (also stops Include loops)
+		controls (set): Filled in with the ControlPath values, if given ("none", which turns sharing off, is none)
+		execs (set): Filled in with the Match lines that run a command (exec), if given, without the blanks around them, and with what is not
+			read here and may hold or be one: the Include lines that name a file by a ${VAR} or a % token, the Match and Include lines
+			that cannot be split here (a stray quote, a quoted keyword) and the files after the 65th
 	'''
 	import glob
 	path = os.path.expanduser(path)
-	if path in read or len(read) > 64:
+	if path in read:
+		return
+	if len(read) > 64:
+		if execs is not None:
+			execs.add(path)
 		return
 	try:
 		f = open(path, encoding='utf-8', errors='replace')
@@ -2078,19 +2082,28 @@ def read_ssh_config(path, base_dir, names, users, read):
 	with f:
 		for line in f:
 			key, args = _ssh_config_words(line)
+			# (ssh reads some of these: OpenSSH 7.4 and 8.0 a line with a stray quote, up to 10.6 a quoted keyword)
+			if execs is not None and (not key or key[:1] == '"') and line.lstrip(' \t"').lower().startswith(('match', 'include')):
+				execs.add(line.strip())
 			if key == 'host':
 				for pattern in args:
 					if pattern and not any(char in pattern for char in '*?!'):
 						names.add(pattern)
 			elif key == 'user' and args and args[0]:
 				users.add(args[0])
+			elif key == 'controlpath' and controls is not None and args and args[0].lower() != 'none':
+				controls.add(args[0])
+			elif key == 'match' and execs is not None and any(arg.lstrip('!').partition('=')[0].lower() == 'exec' for arg in args):
+				execs.add(line.strip())
 			elif key == 'include':
 				for pattern in args:
+					if execs is not None and ('$' in pattern or '%' in pattern):
+						execs.add(line.strip())   # (from OpenSSH 9.9 on ssh expands these: the file may hold such a line)
 					pattern = os.path.expanduser(pattern)
 					if not os.path.isabs(pattern):
 						pattern = os.path.join(base_dir, pattern)
 					for included in sorted(glob.glob(pattern)):
-						read_ssh_config(included, base_dir, names, users, read)
+						read_ssh_config(included, base_dir, names, users, read, controls, execs)
 
 def read_known_hosts(path):
 	'''Host names in a known_hosts file; hashed entries and patterns are skipped.'''
@@ -2287,6 +2300,28 @@ def serialize_knowledge(memory):
 	return (features, record_rows, postings, ['%.6g' % weight for weight in weights],
 		[str(count) for count, _ in uses], [str(last) for _, last in uses])
 
+# The options that leave ssh's way to a host as it is: which hosts, as which user, by which ssh with which options. On a line that gives
+# others TAB does not ask the host for its file names (remote_question): -ea, -pre, -M, -X, -11, --config_file, --script, those
+# for env files (they say what an alias stands for), and those of lines that run nothing. Nor on one with --host_file, which is among these
+# as a config may set one for all runs (_asks_as_the_run). An option in neither list fails a test
+# (tests/test_complete_remote.py, which holds the others); one the engine does not know is one of the others
+ASK_DESTS = frozenset(('username', 'password', 'identity_file', 'use_key', 'file', 'file_sync', 'scp', 'gather_mode', 'timeout',
+	'use_script_timeout', 'repeat', 'interval', 'ipmi_interface_ip_prefix', 'ipmi_username', 'ipmi_password', 'ipmi_args', 'ipmi_method',
+	'ipmi_retry_lockout_time', 'no_watch', 'window_width', 'window_height', 'single_window', 'error_only', 'no_output', 'return_zero',
+	'max_connections', 'json', 'success_hosts', 'greppable', 'skip_unreachable', 'unavailable_host_expiry', 'debug', 'copy_id',
+	'no_history', 'history_file', 'encoding', 'diff_display_threshold', 'force_truecolor', 'host_file'))
+
+def _asks_as_the_run(mssh, parser):
+	'''
+	Whether mssh's config leaves ssh's way to a host as it is (index builder side): it turns on none of the options outside ASK_DESTS
+	(DEFAULT_EXTRA_ARGS, a list too, is -ea's default), and mssh runs the ssh the PATH finds, not one of its own (_sshPath).
+	'''
+	import argparse
+	import shutil
+	ssh = mssh._binPaths.get('ssh')
+	return bool(ssh) and ssh == shutil.which('ssh') and all(not action.default or action.default == argparse.SUPPRESS
+		for action in parser._actions if action.option_strings and action.dest not in ASK_DESTS)
+
 def build_index(directory, now=None, mssh=None):
 	'''
 	Read every source and write the index into directory.
@@ -2317,13 +2352,16 @@ def build_index(directory, now=None, mssh=None):
 	# mssh's own reading, so the names marked as from the hosts file are the ones it finds there
 	for name, address in mssh.read_hosts_file(mssh.DEFAULT_HOST_FILE).items():
 		add(name, SRC_HOSTS_FILE, address)
-	ssh_names, users, ssh_paths = set(), set(), []
-	read_ssh_config('~/.ssh/config', os.path.expanduser('~/.ssh'), ssh_names, users, ssh_paths)
-	read_ssh_config('/etc/ssh/ssh_config', '/etc/ssh', ssh_names, users, ssh_paths)
+	ssh_names, users, ssh_paths, controls, execs = set(), set(), [], set(), set()
+	read_ssh_config('~/.ssh/config', os.path.expanduser('~/.ssh'), ssh_names, users, ssh_paths, controls, execs)
+	read_ssh_config('/etc/ssh/ssh_config', '/etc/ssh', ssh_names, users, ssh_paths, controls, execs)
 	for name in ssh_names:
 		add(name, SRC_SSH_CONFIG)
-	for name in read_known_hosts('~/.ssh/known_hosts'):
-		add(name, SRC_KNOWN_HOSTS)
+	# (the user's, and mssh's own, where ssh puts each host that mssh connects to while host keys are not checked)
+	known_hosts = [os.path.expanduser(path) for path in ('~/.ssh/known_hosts', mssh._KNOWN_HOSTS_FILE)]
+	for path in known_hosts:
+		for name in read_known_hosts(path):
+			add(name, SRC_KNOWN_HOSTS)
 	for address in read_arp():
 		add(address, SRC_ARP, address)
 	aliases = collect_aliases(mssh, history_tokens, set(hosts) | history_tokens)
@@ -2358,15 +2396,9 @@ def build_index(directory, now=None, mssh=None):
 			members = [host_number[member] for member in getattr(mssh, '__expand_hostname')(text, validate=False) if member in host_number]
 			if len(members) > 1:
 				group_rows.append([text] + [str(number) for number in sorted(members)])
-	unavailable = []
-	unavailable_path = mssh._unavailable_hosts_file_path()
-	if unavailable_path:
-		unavailable = sorted(name for name in mssh._read_unavailable_hosts_file(unavailable_path) if safe_field(name))
 	env_files = [os.path.expanduser(os.path.expandvars(path)) for path in (mssh._env_files or mssh.DEFAULT_ENV_FILES)]
-	sources = [history_path, mssh.DEFAULT_HOST_FILE, os.path.expanduser('~/.ssh/config'), '/etc/ssh/ssh_config',
-		os.path.expanduser('~/.ssh/known_hosts')] + ssh_paths + env_files + [os.path.expanduser(path) for path in mssh.CONFIG_FILE_CHAIN]
-	if unavailable_path:
-		sources.append(unavailable_path)
+	sources = [history_path, mssh.DEFAULT_HOST_FILE, os.path.expanduser('~/.ssh/config'), '/etc/ssh/ssh_config'
+		] + known_hosts + ssh_paths + env_files + [os.path.expanduser(path) for path in mssh.CONFIG_FILE_CHAIN]
 	sources += [os.path.abspath(mssh.__file__), os.path.abspath(__file__)]
 	seen = set()
 	source_rows = []
@@ -2385,7 +2417,12 @@ def build_index(directory, now=None, mssh=None):
 	}
 	sections = [
 		('spec', spec.to_rows()),
-		('config', [['users'] + sorted(user for user in users if safe_field(user))] + _flag_rows(*flag_settings(parser))),
+		# asks: whether TAB may ask a host for its file names: ssh shares connections here, mssh's config leaves ssh's way as it is, and ssh -G
+		# would run no command of the config's but those of mssh's own block, which look at local folders, and `true` (FreeIPA's client writes
+		# `Match exec true` into the system's ssh config of every machine it enrols)
+		('config', [['users'] + sorted(user for user in users if safe_field(user))] + _flag_rows(*flag_settings(parser))
+			+ [['asks', str(int(bool(controls) and execs <= {'Match exec true'}.union(line.strip() for line in mssh._control_master_block().split('\n'))
+				and _asks_as_the_run(mssh, parser)))]]),
 		('sources', source_rows),
 		('features', [features]),
 		('fweights', [fweights]),
@@ -2399,7 +2436,6 @@ def build_index(directory, now=None, mssh=None):
 		('aliases', alias_rows),
 		('alias_users', alias_user_rows),
 		('groups', group_rows),
-		('unavailable', [unavailable]),
 		# option combinations main() ignores: [option, kind, why, others...]
 		('no_effect', [[option, kind, why] + list(others) for option, kind, others, why in mssh.OPTION_NO_EFFECT]),
 	]
@@ -2419,22 +2455,24 @@ FIRST_BUILD_RESERVE = 0.1   # a query stops waiting for the first index this lon
 
 def check_freshness(index, now):
 	'''
-	Whether the index still matches its sources.
+	Whether the index still matches its sources, and the history lines it lacks.
 
 	Returns:
-		tuple: ('fresh' | 'tail' | 'rebuild', history lines appended since the index was built).
-			With 'tail' the appended lines are few enough to merge in memory.
+		tuple: ('fresh' | 'rebuild', history lines appended since the index was built).
+			Such lines make the index stale: a range or an alias in them, used for the first time, is known only to a rebuilt one. They are
+			given where they are few enough to merge in memory and the history file is the one indexed: the first query after a run knows it.
 	'''
 	history = index.header.get('history', '')
+	stale = False
 	for number in range(index.count('sources')):
 		row = index.row('sources', number)
 		if row and row[0] != history and file_signature(row[0]) != row:
-			return 'rebuild', []
+			stale = True
+			break
 	try:
-		if now - float(index.header.get('arp_at', '0')) > ARP_TTL:
-			return 'rebuild', []
+		stale = stale or now - float(index.header.get('arp_at', '0')) > ARP_TTL
 	except ValueError:
-		return 'rebuild', []
+		stale = True
 	try:
 		offset = int(index.header.get('history_offset', '0'))
 	except ValueError:
@@ -2442,19 +2480,17 @@ def check_freshness(index, now):
 	try:
 		st = os.stat(history)
 	except OSError:
-		return ('rebuild', []) if offset else ('fresh', [])
+		return ('rebuild', []) if offset or stale else ('fresh', [])
 	if str(st.st_ino) != index.header.get('history_ino', '') and offset:
 		return 'rebuild', []
 	if st.st_size < offset:
 		return 'rebuild', []
-	if st.st_size == offset:
-		return 'fresh', []
 	if st.st_size - offset > TAIL_LIMIT_BYTES:
 		return 'rebuild', []
 	lines, _, _ = read_history(history, offset)
 	if len(lines) > TAIL_LIMIT_ENTRIES:
 		return 'rebuild', []
-	return 'tail', lines
+	return 'rebuild' if stale or lines else 'fresh', lines
 
 def rebuild_failed(directory):
 	"""Whether the last rebuild failed, less than RETRY_AFTER ago (a failure that repeats, a full runtime
@@ -2538,6 +2574,11 @@ def load_for_query(directory, now, deadline=None):
 HOST_STATE_NAME = 'host-state.tsv'
 # mssh's unreachable list in its runtime directory, as multiSSH3._UNAVAILABLE_HOSTS_FILE names it (read_unavailable)
 UNAVAILABLE_NAME = 'unavailable_hosts.v2.csv'
+# what mssh's last runs left, as multiSSH3._JUST_USED_FILE and _LAST_FAILED_FILE name them (read_just_used, read_last_failed)
+JUST_USED_NAME = 'just-used.v1'
+LAST_FAILED_NAME = 'last-failed.v1'
+# seconds the hosts that failed are offered: in the history tests/replay.py was tuned with, most hosts arguments used again came within an hour
+LAST_FAILED_SHOWN = 3600.0
 PROBE_QUEUE_NAME = 'probe-queue'
 PROBE_LOCK_NAME = 'probe.lock'
 VALIDITY_FRESH = 600.0  # seconds a valid / invalid answer stays fresh
@@ -2665,19 +2706,43 @@ def read_unavailable(directory):
 			lines = f.read().split('\n')
 	except OSError:
 		return frozenset()
-	now = time.time()
-	written = None
-	entries = {}
-	for line in lines:
-		fields = line.strip().split(',')
-		if len(fields) != 2 or not fields[0] or not _is_digits(fields[1]):
-			continue
-		if fields[0] == '#written':
-			written = int(fields[1])
-		else:
-			entries[fields[0]] = int(fields[1])
-	shift = max(0, written - now) if written is not None else 0
-	return frozenset(host for host, expiry in entries.items() if expiry - shift > now)
+	# (every query reads it, so little is done line by line, and each time, one for the hosts of a run, is read once: 1.6 ms of CPU for
+	# 10,000 hosts, where a loop that checked and read every line took 9. isdecimal is true only of what int takes)
+	entries = {name: expiry for name, _, expiry in map(str.partition, lines, itertools.repeat(','))}
+	entries.pop('', None)
+	written = entries.pop('#written', '')
+	# (with the clock now before the time written, each host keeps the time it had left then)
+	after = max(time.time(), int(written) if written.isdecimal() else 0)
+	live = {expiry for expiry in set(entries.values()) if expiry.isdecimal() and int(expiry) > after}
+	return frozenset(itertools.compress(entries, map(live.__contains__, entries.values())))
+
+def read_just_used(directory, now):
+	'''
+	The hosts arguments of mssh's last runs that logged in (multiSSH3.record_just_used, which alone writes the file, whole, in the private
+	directory), with the unix time each run ended: those of the last JUST_USED_WINDOW seconds, or as far ahead of now (a clock set back since).
+	'''
+	try:
+		with open(os.path.join(directory, JUST_USED_NAME), encoding='utf-8', errors='replace') as f:
+			rows = [row.partition('\t') for row in f.read().split('\n')]
+	except OSError:
+		return {}
+	return {hosts: int(when) for when, _, hosts in rows if when.isdecimal() and abs(now - int(when)) < JUST_USED_WINDOW}
+
+def read_last_failed(directory, now):
+	'''
+	The hosts that mssh's last run with failures left for the Ctrl-R menu (multiSSH3.record_failed_hosts, which alone writes the file, whole,
+	in the private directory): (hosts argument, seconds since), or None: no file, an empty one, or one written more than LAST_FAILED_SHOWN
+	seconds ago or ahead of now (a clock set back since). A time a little ahead counts as now.
+	'''
+	if directory is None:
+		return None
+	try:
+		with open(os.path.join(directory, LAST_FAILED_NAME), encoding='utf-8', errors='replace') as f:
+			seconds = now - os.fstat(f.fileno()).st_mtime
+			text = f.read().rstrip('\n')
+	except OSError:
+		return None
+	return (text, seconds) if text and abs(seconds) <= LAST_FAILED_SHOWN else None
 
 def _queueable(host):
 	return bool(host) and '\t' not in host and not _has_control(host)
@@ -3695,6 +3760,16 @@ GROUP_THRESHOLD = 50       # list single hosts once a prefix matches at most thi
 HIDDEN_MEMBERS_LIMIT = 131072  # members of ranges typed before written out to hide them from a hosts TAB, at most (~25 ms)
 UNAVAILABLE_PENALTY = 0.5  # score factor for hosts mssh found unreachable
 SHELL_WEIGHT = 0.25        # weight of a shell history line next to an mssh history use
+# A hosts argument used lately gets, on top of its score, this many times the best candidate's: half of that for each half-life (seconds)
+# since the use, none after the window, where a 4096th is left. 3 and 300 are a compromise between histories that pull apart (tests/replay.py:
+# five made ones and a real one, 1 to 6 times and 100 to 900 seconds): a weaker bonus is better where a usual hosts argument comes
+# back after a look elsewhere, or each run picks its hosts anew; a longer half-life where runs on the same hosts are 5 to 25 minutes apart.
+# 150 seconds is a little better on three of the five made ones (0.3 to 2.7 points of first candidates), worse on the busy one (0.3), on the
+# real one and on the one with looks elsewhere (1.3 to 2.4), and clearly worse where runs are that far apart. That runs on the same hosts
+# mostly come within 5 minutes of each other is from the one real history
+JUST_USED = 3
+JUST_USED_HALF_LIFE = 300
+JUST_USED_WINDOW = 3600
 MAX_CANDIDATES = 200
 MAX_HOSTS_TEXT = 256       # longer host strings typed before are not offered whole
 MAGIC_STRINGS = ('#HOST#', '#HOSTNAME#', '#USER#', '#USERNAME#', '#ID#', '#I#', '#UUID#', '#RESOLVEDNAME#', '#IP#')
@@ -3737,8 +3812,9 @@ class Response(object):
 	candidates are replacements for the request's word, best first. delegate is
 	(word index, prefix, words) when the shell should add its own completion of a remote
 	command. ghost is the grey suggestion (SP2), diagnostics the warnings about the line (SP3).
+	question is the RemoteQuestion that `mssh-complete query` asks once this answer is out, or None.
 	'''
-	__slots__ = ('context', 'candidates', 'directives', 'delegate', 'ghost', 'diagnostics', 'unicode')
+	__slots__ = ('context', 'candidates', 'directives', 'delegate', 'ghost', 'diagnostics', 'unicode', 'question')
 
 	def __init__(self, context=None):
 		self.context = context
@@ -3749,6 +3825,7 @@ class Response(object):
 		self.diagnostics = []
 		# whether the reason line may hold Unicode
 		self.unicode = False
+		self.question = None
 
 def _command_name(text):
 	'''
@@ -3849,42 +3926,38 @@ def history_features(line, spec):
 
 def _gives_password(words, roles, spec):
 	'''
-	Whether a typed mssh's words spell one of its password options with a value, in whatever role (roles: assign_roles'): then no host of the
-	line is checked (Engine.diagnose). A word that spells one (ParserSpec.lookup: -p, -pSECRET, --password=SECRET, -qp, --pass) with a
-	value, attached or the next word that is no redirection holding its own target (2>/dev/null: not a lone operator, `>`, whose word is
-	read as the value, as bash and zsh do not read `>! x` alike), that is not a lone "-" (-p - asks for it), or that is still to be
-	typed; the same for a part of one word of mssh's options quoted together ('-u root -p' hunter2, which mssh stops at:
-	options_in_one_word; a part's value is the part after it, else the next word); a --config_file value holding one
-	(ParserSpec.holds_password_word); and -ip's letters behind short flags (ParserSpec.password_after_flags: `-qip hunter2`). Not after
-	the "--", nor in the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222). A remote command's own -p is mssh's too: mssh reads
-	its options among the words (`mssh web1 mkdir -p /srv/x` runs with the password /srv/x).
+	Whether a typed mssh's words may give a password, in whatever role (roles: assign_roles'): then no host of the line is checked
+	(Engine.diagnose). Not the words after the "--", nor the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222). A word does that
+	- names one of mssh's password options, as mssh reads it (ParserSpec.lookup: -p, -pSECRET, --password=SECRET, -qp, --pass), with a value,
+	  attached or the next word that is no redirection holding its own target (2>/dev/null: not a lone operator, `>`, whose word is read as
+	  the value, as bash and zsh do not read `>! x` alike), that is not a lone "-" (-p - asks for it), or that is still to be typed. A remote
+	  command's own -p is mssh's too: mssh reads its options among the words (`mssh web1 mkdir -p /srv/x` runs with the password /srv/x); or
+	- holds a word written like one, by its letters alone (PASSWORD_WORD, the rule for the shell's history): in front of the hosts word, as the
+	  word taken for the hosts may be the password there (--passwd hunter2; -X 'x -p' hunter2 behind `eval` or `watch`, which read the words
+	  once more), but for the option words -ea=-p2222 and -pre; behind it in options quoted together ('-u root -p') and in -ip behind short
+	  flags (-qip), where mssh stops, and in a --config_file value ('/dir/-p x').
 	'''
+	import re
+	hosts = next((index for index, (role, _) in enumerate(roles) if role == ROLE_HOSTS), len(words))
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
 		if role == ROLE_SEPARATOR:
 			break
 		text = token.text
-		if role == ROLE_VALUE and option.dest in PASSED_ON_DESTS:
+		dest = getattr(option, 'dest', '')
+		if role == ROLE_VALUE and dest in PASSED_ON_DESTS:
 			continue
-		if text[:1] == '-':
-			# options quoted together ('-u root -p') are read part by part, each as a word of its own, the first as the whole word
-			parts = text.split() if options_in_one_word(text) else [text]
-			for number, part in enumerate(parts):
-				if number and not _dash_led(part):
-					continue
-				named, attached = spec.lookup(part if number else text)
-				if named is None and spec.password_after_flags(part if number else text):
-					# -qip hunter2: mssh reads -q, then -i with the value "p", and stops; the password that was meant is in the line
-					return True
-				if named is None or named.dest not in PASSWORD_DESTS:
-					continue
-				if attached is None and number + 1 < len(parts):
-					attached = parts[number + 1]
-				elif attached is None:
-					attached = next((later.text for later, (kind, _) in zip(words[index + 1:], roles[index + 1:])
-						if kind != ROLE_REDIRECTION or _redirection(later.raw) != 1), None)
-				if attached != '-':
-					return True
-		if option is not None and option.dest == 'config_file' and spec.holds_password_word((text if role == ROLE_VALUE else spec.lookup(text)[1]) or ''):
+		named, attached = spec.lookup(text) if text[:1] == '-' else (None, None)
+		if named is not None and named.dest in PASSWORD_DESTS:
+			if attached is None:
+				attached = next((later.text for later, (kind, _) in zip(words[index + 1:], roles[index + 1:])
+					if kind != ROLE_REDIRECTION or _redirection(later.raw) != 1), None)
+			if attached != '-':
+				return True
+			continue
+		# (-ea=-p2222 and -pre are mssh's own options, and no password's)
+		other = role == ROLE_OPTION and (dest in PASSED_ON_DESTS or dest == 'interface_ip_prefix')
+		if (((index < hosts and not other) or dest == 'config_file' or options_in_one_word(text) or re.match('-[A-Za-z]+ip', text))
+				and re.search(PASSWORD_WORD, ' ' + text)):
 			return True
 	return False
 
@@ -3984,7 +4057,11 @@ def _stays_a_command_word(word, separated):
 
 class Engine(object):
 	'''Answers completion requests from parsed options, history knowledge and the host table.'''
-	def __init__(self, spec, knowledges=(), hosts=None, users=()):
+	def __init__(self, spec, knowledges=(), hosts=None, users=(), now=None):
+		# the unix time of the request
+		self.now = time.time() if now is None else now
+		# the hosts arguments that come first, with the unix time the last run of each ended (read_just_used)
+		self.just_used = {}
 		self.history_path = None
 		self.spec = spec
 		self.knowledges = [knowledge for knowledge in knowledges if knowledge is not None]
@@ -3999,6 +4076,8 @@ class Engine(object):
 		self.no_effect = []
 		# whether the shell runs in a UTF-8 locale, as its glue's request says (_measured_utf8), None if not said
 		self.shell_utf8 = None
+		# whether TAB may ask a host for its file names (the index's asks row)
+		self.asks = False
 
 	@property
 	def unicode(self):
@@ -4042,7 +4121,17 @@ class Engine(object):
 			# among the hosts listed beside the groups), and _frame drops it
 			if base is not None:
 				context.fold_start = max(context.fold_start, len(base))
-		candidates = self._slot_candidates(context, deadline, request.shell, response)
+		just_used = self.just_used if context.slot == SLOT_HOSTS else {}
+		# (those that a group would hide are listed for the picker's menu alone, which asks with the flag menu: at TAB one more name can shorten
+		# what is inserted)
+		candidates = self._slot_candidates(context, deadline, request.shell, response, just_used if request.flags.get('menu') == '1' else ())
+		if just_used and candidates:
+			best = max(candidate.score for candidate in candidates)
+			for candidate in candidates:
+				if candidate.text in just_used:
+					# (a use a little ahead of now, by a clock set back since, counts as one now)
+					age = max(0, self.now - just_used[candidate.text])
+					candidate.score += JUST_USED * best * 0.5 ** (float(age) / JUST_USED_HALF_LIFE)
 		if context.files:
 			response.directives.add('files')
 		if context.remote:
@@ -4051,6 +4140,12 @@ class Engine(object):
 		if request.flags.get('nosort') == '1':
 			response.directives.add('nosort')
 		response.candidates = self._frame(candidates, context, request, base, response.directives)
+		if 'ask' in request.flags:
+			try:
+				response.question = remote_question(self, request, context, base)
+			except Exception as e:
+				# (a broken row of the index, say: the answer at hand is not lost for it)
+				_debug(lambda: 'remote paths: no question: {!r}'.format(e))
 		return response
 
 	def _shell_history_held_back(self, request):
@@ -4075,7 +4170,7 @@ class Engine(object):
 		without fresh answers that this call left in the probe queue (never without probe, without
 		self.directory, or when the queue cannot be written).
 
-		No host of the line is checked, named or queued for the prober where one of its mssh spells a password option with a value
+		No host of the line is checked, named or queued for the prober where one of its mssh may give a password
 		(_gives_password, by spelling, whatever role the engine gave the word, so one it misreads, in a redirection or
 		behind a substitution, costs a warning and never the password): a line typed with `-p hunter2` gets its option warnings and no
 		unknown, unreachable, range or brace-split one. A password asked for with `-p -` or MSSH_PASSWORD gives none, and its hosts
@@ -4131,7 +4226,7 @@ class Engine(object):
 		braces; the hosts to ask the prober about go into wanted), its options (_option_diagnostics) and the words mssh reads as its
 		own (_command_diagnostics, without the redirections, which the shell takes out: assign_roles).
 		The hosts are checked only where the word the roles take for the hosts word is the one mssh gets, which one positive test of
-		the typed text tells, with no reading of the shell's grammar: not where an mssh of the line spells a password option (checked,
+		the typed text tells, with no reading of the shell's grammar: not where an mssh of the line may give a password (checked,
 		from diagnose); not unless every character of the line before the hosts word is in _PLAIN_LINE, but for what stands in closed
 		single quotes (_plain_text: a line holding a "$", backtick, brace, glob, backslash, < > ( ) # or ! outside them there is not
 		read: `mssh -u $(echo root -p) hunter2 web1 uptime` gives mssh the password hunter2, and `mssh $OPT ${x//;/ mssh }hunter2 web1
@@ -4792,8 +4887,11 @@ class Engine(object):
 		uses = self.usage(context, value)[0]
 		return float(uses) / (uses + SUPPORT)
 
-	def _slot_candidates(self, context, deadline, shell='zsh', response=None):
-		'''The slot values the providers rank for the current slot, unframed (they note directives on response).'''
+	def _slot_candidates(self, context, deadline, shell='zsh', response=None, just_used=()):
+		'''
+		The slot values the providers rank for the current slot, unframed (they note directives on response). just_used: hosts arguments that
+		are listed however many hosts there are (the picker's).
+		'''
 		response = Response(context) if response is None else response
 		if context.slot == SLOT_OPTION:
 			# (a password attached to its option, -pSECRET, is a password as after -p, -p= and --password=)
@@ -4804,7 +4902,7 @@ class Engine(object):
 		if context.slot == SLOT_VALUE:
 			return self._values(context, response, deadline)
 		if context.slot == SLOT_HOSTS:
-			return self._hosts(context.value, context, deadline)
+			return self._hosts(context.value, context, deadline, listed=just_used)
 		return self._commands(context, response, deadline)
 
 	def _continuation(self, context, value, shell, deadline):
@@ -4988,8 +5086,8 @@ class Engine(object):
 			members.update(itertools.islice((name for name in named if _starts(name, prefix, icase, start)), room))
 		return members
 
-	def _hosts(self, text, context, deadline, boost=frozenset()):
-		'''Candidates for a hosts argument whose text so far is text: complete its last host.'''
+	def _hosts(self, text, context, deadline, boost=frozenset(), listed=()):
+		'''Candidates for a hosts argument whose text so far is text: complete its last host. listed: hosts arguments no group hides.'''
 		cut, start = _last_host_start(text)
 		lead, host_prefix = text[:start], text[start:]
 		user = text[cut:start - 1] if start > cut else ''
@@ -5061,8 +5159,8 @@ class Engine(object):
 				out.append(Candidate(lead + group_text, description, 'groups' if len(members) > 1 else 'hosts', sum(host_score(member) for member in members)))
 			used = sorted((name for name in names if scores.get(name)), key=lambda name: -scores[name])[:20]
 			out.extend(single(name) for name in used)
-		# the hosts the hosts argument names stay listed one by one (for -X)
-		out.extend(single(name) for name in sorted(names & set(boost)))
+		# the hosts the hosts argument names stay listed one by one (for -X), and so do those of listed
+		out.extend(single(name) for name in sorted(names & set(boost).union(word[start:] for word in listed if _starts(word, lead))))
 		return out
 
 	def _commands(self, context, response, deadline):
@@ -5116,6 +5214,360 @@ class Engine(object):
 				# quoted argument, which mssh joins with the command's other words
 				response.directives.add('whole')
 		return out
+
+#%% ------------ The host's own file names ----------------
+# TAB in a path on the remote host asks that host for its names, over the connection ssh shares already and over nothing else: no
+# connection is opened, no key or password tried. Today's answer goes out first; only bash's own TAB asks (request flag ask=SECONDS).
+# seconds one TAB may wait for the host, both ssh processes together (MSSH_COMPLETE_REMOTE_TIMEOUT sets it, 0 asks nobody). Measured with
+# OpenSSH 7.4 to 10.6 on one machine: ssh -G 6 to 14 ms, a command over the connection 24 to 63 ms, a listing of 20,000 names 30 to 130 ms
+# (the look at a lone link adds about 50 ms there with bash 4.2 as sh, which expands the names; 0.35 s at 100,000 names). The rest is for the
+# way to the host and a login shell that loads a site's modules. Not in it: the 20 ms (Python 3.14) to 40 ms (3.6) that mssh takes to load and to
+# say whom to ask (_remote_destination), and 8 to 30 ms more for each 1,000 hosts of a group, the most on a busy machine
+REMOTE_LIMIT = 1.0
+REMOTE_PAUSE = 60.0       # seconds in which no host is asked after one did not answer in time: its command may hang there, in one of the ten sessions a connection has
+REMOTE_LATE_NAME = 'remote-paths.late'   # touched when a host did not answer in time
+# what became of the listings over each connection, lines of the connection (its socket) and one of: "ran", the first time (it is asked from then
+# on, however late it may be: what the server runs for a command does not change while a connection lasts), "other" (the host ran something else
+# in the listing's place, a forced command) or "late=SECONDS" (it had not started within the seconds given). Behind an "other" TAB does not ask
+# again: it would run that command each time. Nor behind two late ones with the seconds it would give now: that may be a second factor, which it
+# would ask for each time; one may be a host that is slow for once
+REMOTE_LISTINGS_NAME = 'remote-paths.listings'
+# bytes of a listing: some 100,000 names of 40 characters. A host that sends more is let go as a late one: the start that its names share is
+# not known, and it would fill the temporary directory for as long as it is waited for
+REMOTE_OUTPUT_LIMIT = 4 * 1024 * 1024
+# characters taken of a name: 255 bytes is the longest a Linux or macOS file system holds, and ls -p may put a "/" behind it. One name
+# of 100,000 from a host would keep bash busy for a quarter of a minute: readline puts a word on the line in quadratic time
+REMOTE_NAME_LIMIT = 256
+# names in a second answer. Measured in a real bash, 4.2 and 5.2, on a busy machine (the fastest of 9): one TAB with 5,000 names from a host
+# that answers at once took 0.4 s, today's answer with as many names of this machine 0.5 to 0.7 s; with 10,000 it took 0.8 s before the host's
+# own time, too near the limit
+REMOTE_CANDIDATES = 5000
+# the line in front of the names (what a startup file prints comes before it, with or without an end of its own; a forced command prints none)
+# and the one behind them, with the exit status of ls: without it the names may be cut short
+REMOTE_MARK = 'MSSH-LIST'
+REMOTE_END = 'MSSH-END '
+# The listing's ssh, which can use the shared connection at the socket alone. ssh connects by itself whenever that connection fails it (a
+# socket nobody listens at, one that just ended, no session left at the server): it then runs `false` in place of a connection and ends.
+# -F none: no option of the config. x.invalid: over a shared connection the name stands in messages only, and no DNS has it (RFC 2606)
+REMOTE_SSH = ('-F', 'none', '-o', 'ControlMaster=no', '-o', 'ProxyCommand=false', '-o', 'BatchMode=yes')
+# one command, read alike by the login shells bash, zsh, fish and csh; the script in it is run by sh. Its ls is the program and no alias, its
+# names are neither quoted nor translated; -p marks directories; -A leaves out . and .. No -L, which would mark a link to a directory too: ls
+# then looks at what every link leads to, and one link into a dead mount (/scratch on a sick node) holds it up for good. Only where one name
+# goes on from the text typed (its arguments are the directory and that text) is that name looked at: a directory, or a link to one, gets " /"
+# behind the status (ls marked a directory already)
+REMOTE_COMMAND = ("env LC_ALL=C QUOTING_STYLE=literal sh -c 'echo; echo " + REMOTE_MARK + '; ls -1Ap -- "$0"; s=$?; set -- "$0$1"*; '
+	'[ $# = 1 ] && [ -d "$1" ] && s="$s /"; echo ' + REMOTE_END + "$s' {} {}")
+# what may stand in a path sent to a host and in a name taken from one: letters and digits (of any language), and the marks that neither a
+# shell nor readline reads inside a word that starts with "/"
+_PLAIN_PATH = r'[\w/.+,@%=:-]*'
+# a user in front of a host, with its @: a name (ssh and the config's Match exec commands get it), not user:password
+_PLAIN_USER = _PLAIN.difference(',=/:%')
+
+class RemoteLate(Exception):
+	'''A host gave no whole answer in the time it had, or more than is read (REMOTE_OUTPUT_LIMIT).'''
+
+class RemoteQuestion(object):
+	'''
+	What TAB asks a host: the file names in the directory of path there. hosts: what of the line says which host (_line_hosts); lead: the
+	text of a quoted command in front of path; limit: the seconds it may take; base: what of the word the shell keeps (_word_base).
+	'''
+	__slots__ = ('engine', 'base', 'hosts', 'lead', 'path', 'limit')
+
+	def __init__(self, engine, base, hosts, lead, path, limit):
+		self.engine = engine
+		self.base = base
+		self.hosts = hosts
+		self.lead = lead
+		self.path = path
+		self.limit = limit
+
+	def answer(self, first):
+		'''
+		The second answer, which takes the place of first, today's: the names in the host's folder that go on from the text typed and nothing
+		else, as TAB gives them at a prompt there. No name of this machine's, by a delegate or the shell's own default, and no word of mssh's
+		history: beside the names it could only hold back what they share, and alone it names what the host does not have. Where no name goes
+		on, the answer offers nothing. Where the host gives no listing it holds the directive vain alone: first stands then, but goes in front of
+		no key that was typed meanwhile. None where no host is asked: first stands. After a host that is late none is asked for REMOTE_PAUSE seconds.
+		'''
+		import re
+		directory = self.path[:_path_start(self.path)]
+		typed = self.path[len(directory):]
+		directives = {'nodefault', 'listed'}
+		vain = Response(first.context)
+		vain.directives = {'vain'}
+		notes = os.path.join(self.engine.directory, REMOTE_LISTINGS_NAME)
+		try:
+			destination = _remote_destination(self.engine, *self.hosts)
+			# (the host's time starts here: a group of 10,000 hosts, written out on a busy machine, left it none, and one late host stops the asking for a minute)
+			until = time.monotonic() + self.limit
+			shared = _connection_to_ask(destination, self.limit, until, notes) if destination is not None else None
+			if shared is None:
+				return None
+			names = remote_names(shared, directory, typed, self.limit, until, directives, notes)
+		except RemoteLate:
+			_debug('remote paths: no answer in time')
+			with open(os.path.join(self.engine.directory, REMOTE_LATE_NAME), 'a') as f:
+				os.utime(f.name, None)
+			return vain
+		if names is None:
+			return vain
+		context = first.context
+		start = context.prefix[:context.value_start] + self.lead + directory
+		# a name goes in up to its first character that is not plain, or that is one too many, and is not finished there: left out, it would let
+		# another one look alone (job-new/ beside "job old/", behind rm -rf /scratch/jo), hidden or not, as readline counts it. Of one that starts with
+		# such a character nothing goes in, but it counts; "." and "..", and a start that reads so, are none (this directory and the one above).
+		# (in a terminal that is not UTF-8 only ASCII is plain: the second byte of a letter such as U+00DB is a control character there)
+		plain = re.compile(_PLAIN_PATH, 0 if self.engine.unicode else re.ASCII)
+		words = set()
+		for name in names:
+			part = plain.match(name, 0, REMOTE_NAME_LIMIT).group()
+			if part.rstrip('/') not in ('.', '..') and _starts(start + part, context.prefix, context.icase, context.fold_start):
+				words.add(start + part)
+				if part != name:
+					directives.add('unfinished')
+		words = sorted(words, key=lambda word: (word.lower(), word) if context.icase else word)
+		if context.icase and len(words) > 1 and words[0].lower() == words[-1].lower():
+			# (directories that differ only in case, which readline ignores: TAB stops in front of the "/", as at a prompt)
+			words = [word.rstrip('/') for word in words]
+		if len(words) > REMOTE_CANDIDATES:
+			# the last one in order stays: the start that the words shown share, which bash puts in, is then the start that all of them share
+			words = words[:REMOTE_CANDIDATES - 1] + words[-1:]
+		response = Response(context)
+		# (plain characters, in a quote or out of it: nothing to escape)
+		response.candidates = [Candidate(word[len(self.base):]) for word in words]
+		response.directives = {word for word in first.directives if word not in ('files', 'icase') and word[:5] != 'more='} | directives
+		return response
+
+def remote_question(engine, request, context, base):
+	'''
+	What to ask the host of the line for the word being typed (a RemoteQuestion), or None: every condition of the design's "When it asks",
+	each told without starting a process.
+
+	No password that a word of the line names as one leaves by it: the one word that goes to ssh is a host that the index has from elsewhere,
+	with its user, and the one that goes to the host is a path of plain characters behind no word that speaks of a password. Another program's
+	password that starts with a "/" and stands behind an option of another name (redis-cli -a /x) goes, to the host that gets it at Enter.
+	'''
+	import re
+	limit = _remote_limit(request.flags.get('ask', '0'))
+	# (a hosts file of the line's own says which names are hosts and stand for no group: mssh is asked by the one it reads without the option)
+	if not limit or not engine.asks or base is None or not context.dests <= ASK_DESTS or 'host_file' in context.dests:
+		return None
+	lead, path = '', context.value if context.remote else ''
+	if context.slot == SLOT_COMMAND and context.mode == 'plain':
+		lead, path = context.command_prefix, context.command_words[-1]
+		if lead[-1:] == '`':
+			# a path behind a closed `...`: what stands in front of its "/" is not known
+			return None
+		# (the words of a quoted command's text end at blanks and at the marks that end a command. An mssh run there has password options of its own)
+		if (any(_names_a_password(word) for word in context.command_words[:-1] + re.split(r'[\s;|&()`]+', lead))
+				or password_like(lead or ' '.join(context.command_words[:-1]))):
+			# the word being typed may be the password itself, 'mysql --pass /a/b', or a part of it: in a quoted command every word in front of
+			# the cursor counts, as a ; or a | that starts a command for the engine may stand in a password of its own quotes
+			return None
+	if path[:1] != '/' or not re.fullmatch(_PLAIN_PATH, path):
+		return None
+	_, inner, texts = _outer_view(request.before)
+	if len(inner) > len(texts):
+		# a substitution open at the cursor, which the operator's own shell runs: the path is read on this machine
+		return None
+	hosts = _line_hosts(engine, request, context)
+	if hosts is None or _remote_was_late(engine.directory):
+		return None
+	return RemoteQuestion(engine, base, hosts, lead, path, limit)
+
+def _names_a_password(word):
+	'''Whether a word of a remote command, as typed, is an option with "pass" in its name, or sshpass, whose -p takes the password.'''
+	name = word.strip('\'"\\').lower()
+	# (the option's name alone: the value behind its "=" may be any path, --exclude=/etc/passwd)
+	return name[:1] == '-' and 'pass' in name.partition('=')[0] or os.path.basename(name) == 'sshpass'
+
+def _remote_limit(text):
+	'''The seconds a request's ask flag gives: REMOTE_LIMIT where it names none, 0 (nobody is asked) for what is no number.'''
+	if not text:
+		return REMOTE_LIMIT
+	return float(text) if _is_digits(text.replace('.', '', 1)) else 0.0
+
+def _line_hosts(engine, request, context):
+	'''
+	What of the line says where its run goes, for _remote_destination: (the text of its hosts word, the user -u gives, whether an option stands in
+	front of that word), or None where mssh may take another word for its hosts, or get another text or user than the line shows.
+	'''
+	number = next((number for number, (role, _) in enumerate(context.roles) if role == ROLE_HOSTS), None)
+	if number is None or not _hosts_word_known(context.words, context.roles, engine.spec) or _shell_expands(context.words[number], request.shell):
+		return None
+	user = next((value for option, value in reversed(context.options) if option.dest == 'username' and value is not None), None)
+	if user is None and 'username' in context.dests:
+		# -u among short options written together (-quroot), whose value the options here do not hold
+		return None
+	return context.words[number].text, engine._line_user(user), number > 0
+
+def _remote_destination(engine, hosts, user, behind_option):
+	'''
+	The first host that a run on hosts (_line_hosts) goes to, of those that mssh does not have on its list of unreachable ones, as the run gives it to
+	ssh ([user@]host), or None where that one is not known.
+
+	Which hosts the text stands for, mssh says itself, as it does for a run that starts now: by this shell's variables, the env files and the hosts file
+	as they are. It looks nothing up for that, starts nothing and prints nothing. (The index has an answer too, its aliases, from another time and
+	maybe from another shell's variables: by that one TAB asked another host than the command went to. And no rule on the text tells where the two
+	agree: a variable may stand in front of a group, inside one, or have the name of one of its hosts.)
+
+	Known is only a host the index holds: a password that the line gives in a place where mssh takes it for the hosts (mssh -P hunter2 web1, where -P
+	is no password option of mssh's) is none. Two sources often hold a password as a host: mssh's history, once such a line has run, and an env file's
+	variable, a list of hosts to the index where a comma stands in it (DBPW=Tr0ub4,dor9). Where an option stands in front of the hosts word, they
+	alone do not make a name typed there known; the members of an alias typed by its own name are. (A third, mssh's own known hosts file, holds one
+	where DNS answered for such a line's word and an sshd stood there: it counts, as it is what makes the hosts one works on known.)
+	'''
+	mssh = _import_mssh()
+	# (mssh keeps a range or a network of more than this whole, as one name that nobody knows. Written out, a /12 took it 11 s and 1 GB)
+	mssh._HOSTS_PER_NAME_LIMIT = ALIAS_HOSTS_LIMIT
+	unavailable = read_unavailable(engine.directory)
+	for word in mssh._host_tokens_in_order(hosts):
+		doubted = SRC_HISTORY | SRC_ALIAS if behind_option and engine.hosts.alias_index(word.rpartition('@')[2]) is None else 0
+		# (a user typed with the word has taken the place of its hosts' own)
+		for name in mssh.expand_hostnames_local([word])[0]:
+			own_user, _, member = name.rpartition('@')
+			run = _run_name(member, '', user, own_user)
+			if run in unavailable:
+				continue
+			known = engine.hosts.sources(member) & ~doubted
+			plain = run[:1] != '-' and _PLAIN.issuperset(member) and _PLAIN_USER.issuperset(run[:-len(member)])
+			return run if known and plain else None
+	return None
+
+def _remote_was_late(directory):
+	'''Whether a host did not answer in time less than REMOTE_PAUSE ago.'''
+	try:
+		return 0 <= time.time() - os.stat(os.path.join(directory, REMOTE_LATE_NAME)).st_mtime < REMOTE_PAUSE
+	except OSError:
+		return False
+
+def _run_ssh(args, until, **variables):
+	'''
+	Run ssh: (its exit status, its output, as it is once ssh has ended). The status is None where ssh was not done by the time until
+	(time.monotonic()), or wrote more than REMOTE_OUTPUT_LIMIT: it is ended then.
+
+	In a session of its own: no terminal to ask anything on, and one group to end, the config's Match exec commands with it. Its output goes
+	to a file without a name: the process that holds the connection has a pipe open longer than our ssh lives. ssh gets no MSSH_PASSWORD, nor
+	the line typed, which `set -a` in the shell puts into the environment: in COMP_*, and in variables of the glue's and of bash-completion's,
+	whose names have small letters (only a name without any goes on).
+	'''
+	import signal
+	import subprocess
+	import tempfile
+	environment = {name: value for name, value in dict(os.environ, **variables).items() if name == name.upper() and name != 'MSSH_PASSWORD' and not name.startswith('COMP_')}
+	with tempfile.TemporaryFile() as output:
+		process = subprocess.Popen([arg.encode('utf-8', 'surrogateescape') for arg in ('ssh',) + tuple(args)], stdin=subprocess.DEVNULL,
+			stdout=output, stderr=subprocess.DEVNULL, env=environment, start_new_session=True)
+		while True:
+			status = process.poll()
+			late = os.fstat(output.fileno()).st_size > REMOTE_OUTPUT_LIMIT
+			if status is not None or late or time.monotonic() >= until:
+				break
+			time.sleep(0.002)   # (a tenth of what the fastest command over a connection takes)
+		if status is None:
+			os.killpg(process.pid, signal.SIGKILL)
+			try:
+				# (a moment to be reaped; one that sleeps in a dead mount of this machine's cannot end now)
+				process.wait(0.05)
+			except subprocess.TimeoutExpired:
+				pass
+		# (pread: the process that writes the output shares the file's position with us, a seek here would move where it writes)
+		return None if late else status, os.pread(output.fileno(), REMOTE_OUTPUT_LIMIT, 0)
+
+def _shared_connection(destination, until):
+	'''
+	The socket at which ssh shares its connection to destination, as the ssh config has it, and which one it is (a later connection has
+	another at the same path), or None: no sharing, one that asks the operator about each use (ControlMaster ask, autoask), no socket there,
+	or one of somebody else's. ssh -G connects nowhere.
+
+	Raises:
+		RemoteLate: ssh -G was not done by the time until
+	'''
+	import stat
+	status, output = _run_ssh(('-G', '--', destination), until)
+	if status is None:
+		raise RemoteLate()
+	settings = dict(line.partition(' ')[::2] for line in output.decode('utf-8', 'surrogateescape').split('\n'))
+	path = settings.get('controlpath', '')
+	if status or not path.startswith('/') or settings.get('controlmaster', '') in ('ask', 'autoask'):
+		return None
+	try:
+		found = os.lstat(path.encode('utf-8', 'surrogateescape'))
+	except OSError:
+		return None
+	return (path, '{}:{}'.format(found.st_ino, found.st_mtime_ns)) if stat.S_ISSOCK(found.st_mode) and found.st_uid == os.getuid() else None
+
+def _past_listings(notes, connection):
+	'''What the file notes (REMOTE_LISTINGS_NAME) says of the listings over connection.'''
+	try:
+		with open(notes) as f:
+			return [line[len(connection) + 1:-1] for line in f if line.startswith(connection + ' ')]
+	except OSError:
+		return []
+
+def _connection_to_ask(destination, limit, until, notes):
+	'''
+	The open connection to destination over which its names may be asked (_shared_connection), or None: there is none, or the listing does not
+	run over it (notes: the file that remembers those; limit: the seconds the host would be given).
+	'''
+	shared = _shared_connection(destination, until)
+	past = _past_listings(notes, shared[1]) if shared is not None else []
+	if 'ran' not in past and ('other' in past or past.count('late={:g}'.format(limit)) > 1):
+		return None
+	return shared
+
+def remote_names(shared, directory, typed, limit, until, directives, notes):
+	'''
+	The names in directory (its text ends in "/") on the host, a directory's with a "/", asked over the connection shared (_connection_to_ask),
+	or None: no listing. What became of it is written into the file notes. Whatever characters the names hold: what of them goes on the line,
+	the caller says. typed is the text behind the directory: where one name alone goes on from it and is a link to a directory, it gets its
+	"/" only if it was typed whole, as bash does it (rm -rf link/ empties what the link leads to); else "unfinished" goes into directives: no
+	space behind the name.
+
+	Raises:
+		RemoteLate: no answer by the time until, limit seconds after mssh said whom to ask, or one too long to read
+	'''
+	socket, connection = shared
+	past = _past_listings(notes, connection)
+	# (ssh reads a % in the path of -S. SHELL starts `false`: one that reads no startup file)
+	status, output = _run_ssh(REMOTE_SSH + ('-S', socket.replace('%', '%%'), '--', 'x.invalid', REMOTE_COMMAND.format(directory, typed)),
+		until, SHELL='/bin/sh')
+	lines = output.decode('utf-8', 'surrogateescape').split('\n')
+	ran = REMOTE_MARK in lines
+	# (255 with nothing printed is ssh's own and tells nothing of the host: no session left on the connection, or it ended)
+	if 'ran' not in past and (output or status != 255):
+		try:
+			with open(notes, 'a') as f:
+				f.write('{} {}\n'.format(connection, 'ran' if ran else 'late={:g}'.format(limit) if status is None else 'other'))
+		except OSError as e:
+			# (a full runtime directory costs no names, nor the pause behind a late host)
+			_debug('remote paths: {!r}'.format(e))
+	if status is None:
+		raise RemoteLate()
+	ended = _listing_end(output)
+	if status or ended is None or not ran:
+		return None
+	names = lines[lines.index(REMOTE_MARK) + 1:-2]
+	listed, _, link = ended.partition(' ')
+	if not names and listed != '0':
+		# not there, or not to be read; an empty one ends with 0. (With names the status says little: a file that goes while ls runs makes it fail)
+		return None
+	names = [name for name in names if name.rstrip('/') and '/' not in name[:-1]]
+	if link == '/':
+		# the host's glob took one name, a directory or a link to one: the one here that goes on from typed as written, hidden or not: beside a
+		# hidden one it is not alone, as at a prompt. One without a "/" is a link (ls marks a directory)
+		found = [number for number, name in enumerate(names) if name.startswith(typed)]
+		if len(found) == 1 and names[found[0]][-1] != '/':
+			if names[found[0]] == typed:
+				names[found[0]] += '/'
+			else:
+				directives.add('unfinished')
+	return names
+
+def _listing_end(output):
+	'''The exit status of ls in the last line of a listing's output (REMOTE_END), or None where that is another line, or not whole.'''
+	line = output[output.rfind(b'\n', 0, -1) + 1:].decode('utf-8', 'surrogateescape')
+	return line[len(REMOTE_END):-1] if line.startswith(REMOTE_END) and line[-1:] == '\n' else None
 
 #%% ------------ Protocol ----------------
 def parse_flags(text):
@@ -5204,6 +5656,7 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 	index, tail = (None, []) if directory is None else load_for_query(directory, now, deadline)
 	knowledges = []
 	users = ()
+	config = {}
 	if index is not None:
 		spec = ParserSpec.from_rows([index.row('spec', number) for number in range(index.count('spec'))])
 		knowledges.append(SnapshotKnowledge(index, now))
@@ -5226,13 +5679,17 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 		# fish lists its history newest first, the others oldest first
 		history = request.history[::-1] if request.shell == 'fish' else request.history
 		knowledges.append(shell_history_knowledge(history, spec))
-	engine = Engine(spec, knowledges, HostTable(index), users)
+	engine = Engine(spec, knowledges, HostTable(index), users, now)
+	if directory is not None:
+		engine.hosts.unavailable = read_unavailable(directory)
+		engine.just_used = read_just_used(directory, now)
 	# the locale the shell runs in, as its glue says
 	engine.shell_utf8 = _measured_utf8(request)
 	engine.history_path = index.header.get('history') if index is not None else os.path.expanduser('~/.mssh_history')
 	engine.directory = directory
 	engine.flag_sets, engine.flag_defaults = flags
 	engine.no_effect = no_effect
+	engine.asks = config.get('asks') == ['1']
 	return engine
 
 #%% ------------ Terminal ----------------
@@ -6041,6 +6498,36 @@ def _history_items(engine, history_lines, name, features):
 	order = sorted(range(len(entries)), key=lambda number: (-entries[number][0], -entries[number][1], number))
 	return [PickItem(entries[number][2], '', entries[number][3], entries[number][1]) for number in order]
 
+def _failed_skipped(unavailable, hosts, line_user):
+	'''
+	What the row of the hosts that failed adds when the next run would skip some of them: mssh's unreachable list asked for each host under
+	the name a run of the row gives it (_run_name), as for the rows of _hosts.
+	'''
+	if not unavailable:
+		return ''
+	names = [name for word in split_hosts(hosts) for name in (_range_names(word) if _range_size(word) else [word])]
+	skipped = sum(_run_name(host, user, line_user) in unavailable for user, _, host in (name.rpartition('@') for name in names))
+	if not skipped:
+		return ''
+	return ', unreachable recently' if skipped == len(names) else ', {} of {} unreachable'.format(skipped, len(names))
+
+def _add_last_failed(slot, engine, context, request, now):
+	'''
+	Put the hosts that the last run failed on (read_last_failed) among the rows of a hosts argument, where they go on from the text typed:
+	second, as the hosts just used are meant more often. A row that holds them already moves up there (not down) and says so.
+	'''
+	found = read_last_failed(engine.directory, now)
+	framed = engine._frame([Candidate(found[0])], context, request, _word_base(context, request)) if found else []
+	if not framed:
+		return
+	age = _age(found[1])
+	line_user = engine._line_user(next((value for option, value in reversed(context.options or ())
+		if option.dest == 'username' and value is not None), None))
+	place = next((number for number, item in enumerate(slot) if item.text == framed[0].text), None)
+	item = PickItem(framed[0].text) if place is None else slot.pop(place)
+	item.description = ('failed just now' if age == 'now' else 'failed {} ago'.format(age)) + _failed_skipped(engine.hosts.unavailable, found[0], line_user)
+	slot.insert(0 if place == 0 else 1, item)
+
 def picker_items(request, engine, history_lines, now=None):
 	'''
 	What the picker offers for a request. A row's uses count runs of mssh, as mssh's history holds them.
@@ -6068,13 +6555,16 @@ def picker_items(request, engine, history_lines, now=None):
 			tokens = lex(request.before)
 			if tokens and tokens[-1].text == word and request.before.endswith(tokens[-1].raw):
 				asked = tokens[-1].raw
-		response = engine.query(Request(request.shell, request.before, request.after, asked, request.shell_version, dict(request.flags, insert='1')))
+		inserted = Request(request.shell, request.before, request.after, asked, request.shell_version, dict(request.flags, insert='1', menu='1'))
+		response = engine.query(inserted)
 		# uses are runs of mssh: the shell's history does not count
 		counted = [knowledge for knowledge in engine.knowledges if not getattr(knowledge, 'shell', False)]
 		for candidate in response.candidates:
 			value = (candidate.raw or candidate.text)[context.value_start:]
 			uses, last = engine.usage(context, value, counted)
 			slot.append(PickItem(candidate.text, candidate.description, uses, last))
+		if context.slot == SLOT_HOSTS:
+			_add_last_failed(slot, engine, response.context, inserted, now)
 		title = {SLOT_HOSTS: 'hosts', SLOT_OPTION: 'options'}.get(context.slot, '')
 		if context.slot == SLOT_VALUE:
 			title = context.option.long
@@ -7257,9 +7747,13 @@ _mssh_complete_local_path() {
 _mssh_complete_is_dir() {
 	# whether $1, a name the delegate gave, is a directory here: its part kept as typed (_mssh_complete_head_name) read as
 	# this shell reads it (_mssh_complete_head_path, when _mssh_complete_head_read: an unset $ZZNONE reads as nothing), then
-	# the rest; a name without one as it is
-	if [[ -n $_mssh_complete_head_name ]]; then
-		(( _mssh_complete_head_read )) && [[ -d $_mssh_complete_head_path${1:${#_mssh_complete_head_name}} ]]
+	# the rest; a name without one as it is. A ~user being typed (~bi, for the one name ~bin) is one where this shell knows the
+	# user: the home itself is not looked at, which could mount it
+	local _mssh_complete_value _mssh_complete_name=$_mssh_complete_head_path${1:${#_mssh_complete_head_name}}
+	if [[ $_mssh_complete_head_path == '~'* && $_mssh_complete_name != */* ]]; then
+		(( ${#_mssh_complete_delegated[@]} == 1 )) && _mssh_complete_local_path "$_mssh_complete_name" && [[ $_mssh_complete_value != "$_mssh_complete_name" ]]
+	elif [[ -n $_mssh_complete_head_name ]]; then
+		(( _mssh_complete_head_read )) && [[ -d $_mssh_complete_name ]]
 	else
 		[[ -d $1 ]]
 	fi
@@ -7283,6 +7777,7 @@ _mssh_complete_remote() {
 	# text and stay. Reads and sets _mssh_complete_delegated of _mssh_complete_tab
 	local _mssh_complete_item _mssh_complete_value _mssh_complete_space _mssh_complete_path _mssh_complete_changing=0
 	local -a _mssh_complete_words=()
+	local -A _mssh_complete_own=()
 	if (( _mssh_complete_qcommand )); then
 		[[ $1 == text ]] && return 0
 		(( _mssh_complete_ble )) && [[ ${2-} != 1 ]] && return 0
@@ -7317,6 +7812,9 @@ _mssh_complete_remote() {
 		fi
 		return 0
 	fi
+	for _mssh_complete_item in ${_mssh_complete_reply[@]+"${_mssh_complete_reply[@]}"}; do
+		_mssh_complete_own["x$_mssh_complete_item"]=1
+	done
 	for _mssh_complete_item in ${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"}; do
 		_mssh_complete_space=
 		if [[ $1 == text ]]; then
@@ -7338,8 +7836,9 @@ _mssh_complete_remote() {
 			continue
 		fi
 		_mssh_complete_item=$_mssh_complete_value$_mssh_complete_space
-		# (in a quote not on ble.sh's second try, whose word it matches its own way)
-		if (( _mssh_complete_ble && ( ! _mssh_complete_inquote || ! _mssh_complete_asked_again ) )) && [[ ${2-} == 1 && $_mssh_complete_item != */ ]]; then
+		# (in a quote not on ble.sh's second try, whose word it matches its own way; not for a word mssh offers itself, which is the same
+		# word: the dedup keeps one, as under readline)
+		if (( _mssh_complete_ble && ( ! _mssh_complete_inquote || ! _mssh_complete_asked_again ) )) && [[ ${2-} == 1 && $_mssh_complete_item != */ && -z ${_mssh_complete_own["x$_mssh_complete_item"]-} ]]; then
 			# (alone, the word wants no space after its /)
 			if [[ ! -d $_mssh_complete_item ]] && _mssh_complete_is_dir "$_mssh_complete_path"; then
 				_mssh_complete_item+=/
@@ -7361,7 +7860,8 @@ _mssh_complete_unspace() {
 	# inserts, so a word that is shell text (scp's solo\ one.txt) goes as the name it stands for, unless the remote
 	# command is quoted: there it is the command's own text, which ble.sh quotes for the open quote. Otherwise
 	# (--opt= beside spaced words) nospace stays and the words are as given: neither shell appends a space to any of
-	# them, the engine's included, and the dedup reads an engine's word the same as a spaced one of the delegate's
+	# them, readline not to the engine's either (ble.sh gets those one by one: _mssh_complete_yield), and the dedup reads an
+	# engine's word the same as a spaced one of the delegate's
 	local _mssh_complete_item _mssh_complete_value
 	local -a _mssh_complete_words=()
 	for _mssh_complete_item in ${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"}; do
@@ -7451,7 +7951,7 @@ _mssh_complete_tab() {
 	local _mssh_complete_marking= _mssh_complete_marked=0 _mssh_complete_quote= _mssh_complete_head_name= _mssh_complete_head_text=
 	local _mssh_complete_unsplit=0 _mssh_complete_head_path= _mssh_complete_head_read=0 _mssh_complete_qcommand=0 _mssh_complete_inquote=0
 	local _mssh_complete_raw _mssh_complete_lead _mssh_complete_dot= _mssh_complete_again= _mssh_complete_asked_again=0 _mssh_complete_request
-	local _mssh_complete_local=0 _mssh_complete_there=0 _mssh_complete_first=0
+	local _mssh_complete_local=0 _mssh_complete_there=0 _mssh_complete_first=0 _mssh_complete_hosted=0 _mssh_complete_unfinished= _mssh_complete_mine=0
 	local -a _mssh_complete_reply=() _mssh_complete_xfields=() _mssh_complete_fields=() _mssh_complete_delegated=() _mssh_complete_words=()
 	local -A _mssh_complete_seen=()
 	if (( BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3 )); then
@@ -7513,6 +8013,9 @@ _mssh_complete_tab() {
 	if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
 		_mssh_complete_flags="nosort=1 ${_mssh_complete_flags#nosort=0 }"
 	fi
+	# a path on the remote host: the engine may ask that host for its names, over the connection ssh has open already, for this many
+	# seconds (none given: the engine's own limit; 0: never). Only here, at a TAB of bash's own: ble.sh completes while the operator types
+	(( _mssh_complete_ble )) || _mssh_complete_flags+=" ask=${MSSH_COMPLETE_REMOTE_TIMEOUT-}"
 	# readline's completion-ignore-case is read at every TAB (a bind or a re-read ~/.inputrc changes it), in
 	# the subshell writing the request: beside the engine's start, the subshell bind -v needs costs no time.
 	# No comment inside: bash 4.2 reads a quote or a parenthesis in a comment in <( ) as code
@@ -7520,15 +8023,31 @@ _mssh_complete_tab() {
 	# line: on a host logging idle shells out, a TAB on an mssh line and walking away stayed logged in. And for the same reason no
 	# plain read below, on what this function goes through (mapfile instead): read takes TMOUT for its timeout when it has none
 	# given and does not read a regular file (a pipe, or a here string from bash 5.1).
+	# An answer with more=SECONDS among its directives is whole, and another one may follow for so long, with the host's own names: that
+	# one stands in its place, if it comes whole. Keys typed while the host was asked go on from the line as it was seen: where it gave
+	# no names ("vain") and keys wait in the terminal (read -t 0), an answer with nothing in it takes the place of the first, whose words
+	# (of mssh's history, names of this machine) would go in front of them. No second one comes where there is no connection to ask over
+	_mssh_complete_item=$'^MSSHC1\nD ([^\n]* )?more=([0-9.]+)'
 	_mssh_complete_resp=$(
-		IFS= read -r -d '' -t "${MSSH_COMPLETE_TIMEOUT:-0.3}" _mssh_complete_resp < <(
+		{
+			IFS= read -r -d '' -t "${MSSH_COMPLETE_TIMEOUT:-0.3}" _mssh_complete_resp || return 1
+			if [[ ${_mssh_complete_resp:0:99} =~ $_mssh_complete_item ]]; then
+				if IFS= read -r -d '' -t "${BASH_REMATCH[2]}" _mssh_complete_one; then
+					if [[ $_mssh_complete_one != $'MSSHC1\nD vain\n'* ]]; then
+						_mssh_complete_resp=$_mssh_complete_one
+					elif read -t 0 2>/dev/null </dev/tty; then
+						_mssh_complete_resp=$'MSSHC1\nD nodefault\nE'
+					fi
+				fi
+			fi
+		} < <(
 			{
 				local _mssh_complete_ignoring=0
 				[[ $(bind -v 2>/dev/null) == *'completion-ignore-case on'* ]] && _mssh_complete_ignoring=1
 				printf '%s\0' MSSHC1 bash "$BASH_VERSION" "$_mssh_complete_flags icase=$_mssh_complete_ignoring" "$_mssh_complete_request" "$_mssh_complete_after" "$_mssh_complete_subword"
 				fc -ln -"${MSSH_COMPLETE_SHELL_HISTORY:-1000}" 2>/dev/null
 			} | _mssh_complete_engine query 2>/dev/null || :
-		) || return 1
+		)
 		printf '%s' "$_mssh_complete_resp"
 	) && _mssh_complete_answered=1
 	_mssh_complete_signals_back
@@ -7551,6 +8070,16 @@ _mssh_complete_tab() {
 							;;
 						files) _mssh_complete_files=1 ;;
 						icase) _mssh_complete_icase=1 ;;
+						# the host's own names: a word ending in / is a directory there, which gets no space and leaves a quote open
+						listed)
+							_mssh_complete_marked=1 _mssh_complete_hosted=1
+							# (no space in front of keys typed while the host was asked: what they add stays a part of the name. A quote is closed as at
+							# any time: Enter typed fast behind TAB runs the command)
+							read -t 0 2>/dev/null </dev/tty && compopt -o nospace 2>/dev/null
+							;;
+						# the one word is a link to a directory there, with no "/" until it is typed whole, or the start of a name that cannot stand
+						# on the line whole: it counts as a directory below
+						unfinished) _mssh_complete_unfinished=/ ;;
 						# the current word is in a quote of this shell (a quoted command, or a quoted argument mssh joins with the
 						# command's other words); whole: a quoted command's, its first one too (whose prefix is empty)
 						quoted) _mssh_complete_inquote=1 ;;
@@ -7672,6 +8201,8 @@ _mssh_complete_tab() {
 			# readline inserts them as they are, and ble.sh a noquote spec's
 			_mssh_complete_remote text
 		fi
+		# (how many of the words are mssh's own, for _mssh_complete_yield)
+		(( _mssh_complete_ble )) && declare -F ble/complete/cand/yield >/dev/null && _mssh_complete_mine=${#_mssh_complete_reply[@]}
 		_mssh_complete_reply+=(${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"})
 	fi
 	# (2, a copy's path on the remote host: mssh's own words, a destination used before, stand alone, as where ble.sh gave the names)
@@ -7829,10 +8360,11 @@ _mssh_complete_tab() {
 		compopt +o default +o bashdefault 2>/dev/null || :
 	fi
 	# a directory the glue marked for the remote shell (readline's mark found no such name) is a whole word: no space
-	(( _mssh_complete_marked && ${#COMPREPLY[@]} == 1 )) && [[ $COMPREPLY == */ ]] && { compopt -o nospace 2>/dev/null || :; }
+	(( _mssh_complete_marked && ${#COMPREPLY[@]} == 1 )) && [[ $COMPREPLY$_mssh_complete_unfinished == */ ]] && { compopt -o nospace 2>/dev/null || :; }
 	# readline ignoring case cannot tell apart words differing only in case and stops at their common start:
 	# when they alone are left (the engine's, a command's own and file names), the one starting with the word
-	# in its case goes in, else the first. test's = compares exactly, whatever nocasematch says
+	# in its case goes in, else the first. test's = compares exactly, whatever nocasematch says (the answer with the host's names carries no
+	# icase: there TAB stops where it does at a prompt)
 	if (( _mssh_complete_icase && ${#COMPREPLY[@]} > 1 )); then
 		_mssh_complete_one=${COMPREPLY[0]}
 		if (( _mssh_complete_typed_line )) && [[ $_mssh_complete_subword == '~'* && $_mssh_complete_one == '~'* ]]; then
@@ -7853,15 +8385,52 @@ _mssh_complete_tab() {
 			COMPREPLY=("$_mssh_complete_one")
 		fi
 	fi
-	(( _mssh_complete_inquote && ${#_mssh_complete_delegated[@]} && ${#COMPREPLY[@]} == 1 )) && [[ $COMPREPLY == */ ]] && _mssh_complete_stay
+	# readline lists the words as they stand (it lists file names by their last part): for a listing of the host's names the directory typed is
+	# taken off them, with the command typed in a quoted one. 63 is a second TAB's; not 33 (show-all-if-ambiguous), which inserts what the
+	# same words share. Never off a word that stands alone: after a TAB that found nothing bash 5.1 and later put it on the line at a listing too
+	if (( _mssh_complete_hosted && ${COMP_TYPE:-9} == 63 && ${#COMPREPLY[@]} > 1 )); then
+		_mssh_complete_one=${_mssh_complete_cur%"${_mssh_complete_cur##*/}"}
+		COMPREPLY=("${COMPREPLY[@]#"$_mssh_complete_one"}")
+	fi
+	(( _mssh_complete_inquote && (${#_mssh_complete_delegated[@]} || _mssh_complete_hosted) && ${#COMPREPLY[@]} == 1 )) &&
+		[[ $COMPREPLY$_mssh_complete_unfinished == */ ]] && _mssh_complete_stay
+	(( _mssh_complete_mine )) && _mssh_complete_yield
 	return 0
+}
+
+_mssh_complete_yield() {
+	# mssh's own remote words (the first _mssh_complete_mine of the reply) go to ble.sh one by one, out of COMPREPLY, each as a word like any
+	# other: quoted, with its space. The options of a completion function hold for its whole reply: with them ble.sh put a / and no space after a
+	# word that names a directory of this machine, no space after any word beside a nospace command's (--format=), and a bare ~ in front of a
+	# remote path, for this shell to expand (one typed bare stays so). A word that a nospace command gives too, without a space, is the command's
+	local comp_opts=: _mssh_complete_item _mssh_complete_one
+	local -a _mssh_complete_words=()
+	local -A _mssh_complete_given=()
+	if [[ $_mssh_complete_trim == ' ' ]]; then
+		for _mssh_complete_item in ${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"}; do
+			_mssh_complete_given["x$_mssh_complete_item"]=1
+		done
+	fi
+	for _mssh_complete_item in ${COMPREPLY[@]+"${COMPREPLY[@]}"}; do
+		_mssh_complete_one=x${_mssh_complete_item%"$_mssh_complete_trim"}
+		_mssh_complete_one=${_mssh_complete_seen[$_mssh_complete_one]-0}
+		if (( _mssh_complete_one > _mssh_complete_mine )) || [[ -n ${_mssh_complete_given["x$_mssh_complete_item"]-} ]]; then
+			_mssh_complete_words+=("$_mssh_complete_item")
+		elif [[ $_mssh_complete_item == '~'* && ${COMPS-} != '~'* && -z ${progcomp_prefix-} ]]; then
+			ble/complete/cand/yield word "$_mssh_complete_item" '' || :
+		else
+			ble/complete/cand/yield progcomp "${progcomp_prefix-}$_mssh_complete_item" :ble/no-mark-directories: || :
+		fi
+	done
+	COMPREPLY=(${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"})
 }
 
 _mssh_complete_stay() {
 	# a directory alone in a quote (one of the glue's own file names or the command's own completion, both in
-	# _mssh_complete_delegated): the quote stays open, so the operator goes on into it. Neither readline nor ble.sh closes it by
-	# a directory's own rule, as both test the word as a path here, and the word is the command typed (ls zzdir/) or the
-	# remote shell's (zzd\\&x/). Neither has an option for it either (readline's nospace only leaves out the space).
+	# _mssh_complete_delegated, or one the remote host listed, or a word that is not finished there): the quote stays
+	# open, so the operator goes on into it. Neither readline nor ble.sh closes it by a directory's own rule, as both
+	# test the word as a path here, and the word is the command typed (ls zzdir/) or the remote shell's (zzd\\&x/).
+	# Neither has an option for it either (readline's nospace only leaves out the space).
 	# ble.sh: inserted by its action for a part of a word, which adds nothing after it. readline: a second word that continues
 	# this one, so it inserts what they share and adds nothing. A bell for it then, as for any TAB with more than one name,
 	# and the two listed under show-all-if-ambiguous. Only for the completions that insert a word and may close the quote
@@ -7912,12 +8481,23 @@ _mssh_complete_expand_prompt() {
 	_mssh_complete_ps1=${PS1@P}
 }
 
+_mssh_complete_trace_prompt() {
+	# the same before bash 4.4, which has no @P: set -x writes PS4, which bash expands as it does PS1, in front of the command it
+	# traces, its first character once for each level (a shell that traces already stops first: its own lines would stand in front).
+	# None where the end of it is missing
+	_mssh_complete_ps1=$(exec 2>/dev/null; set +x; PS4="+|${PS1-}|" BASH_XTRACEFD=1; set -x; :)
+	[[ $_mssh_complete_ps1 == *'|:' ]] || _mssh_complete_ps1=
+	_mssh_complete_ps1=${_mssh_complete_ps1#*'|'}
+	_mssh_complete_ps1=${_mssh_complete_ps1%'|:'}
+}
+
 _mssh_complete_prompt() {
-	# the prompt the picker and the editor redraw (bash clears the line before a bind -x command):
-	# expanded on bash 4.4 and later, none before (no ${PS1@P})
+	# the prompt the picker and the editor redraw (bash clears the line before a bind -x command)
 	_mssh_complete_ps1=
 	if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
 		_mssh_complete_operator _mssh_complete_expand_prompt
+	else
+		_mssh_complete_operator _mssh_complete_trace_prompt
 	fi
 }
 
@@ -8508,6 +9088,10 @@ _mssh() {
 	local _mssh_complete_open=${compstate[quote]:#\`} _mssh_complete_lead= _mssh_complete_word=$words[CURRENT]
 	local -i _mssh_complete_dq=0 _mssh_complete_dq_ipre=0 _mssh_complete_ticked=0 _mssh_complete_texts_in=$compstate[nmatches] _mssh_complete_qkept=0
 	local -i _mssh_complete_texts_beside=0
+	# (what each of mssh's own words has behind the text typed, in a word holding no /, and not 0 where the command's first names have a
+	# directory here that every one of those words goes on below: _mssh_complete_compadd)
+	local -a _mssh_complete_rests
+	local -i _mssh_complete_below=0
 	local _mssh_complete_texts_typed= _mssh_complete_texts_read= _mssh_complete_tilde= _mssh_complete_split_typed= _mssh_complete_typed_last=
 	# (the word at the cursor of the text typed, as the remote shell splits it: _mssh_complete_add_texts)
 	local _mssh_complete_texts_last=
@@ -8696,6 +9280,11 @@ _mssh() {
 		_mssh_complete_texts_last=$_mssh_complete_fields[-1]
 		[[ $_mssh_complete_read == *[[:space:]] && $_mssh_complete_texts_last != *[[:space:]] ]] && _mssh_complete_texts_last=
 	fi
+	if [[ -z $_mssh_complete_lead && -z $SUFFIX && $_mssh_complete_texts_last != */* ]]; then
+		_mssh_complete_read=$_mssh_complete_asked
+		[[ -n $_mssh_complete_open ]] || _mssh_complete_read=${(Q)_mssh_complete_read}
+		_mssh_complete_rests=("${(@)_mssh_complete_texts#"$_mssh_complete_read"}")
+	fi
 	if (( _mssh_complete_dq )); then
 		_mssh_complete_dq_ran=1
 		for (( _mssh_complete_offset = 1; _mssh_complete_offset <= $#_mssh_complete_texts; _mssh_complete_offset++ )); do
@@ -8715,6 +9304,7 @@ _mssh() {
 					_mssh_complete_item=${_mssh_complete_item[$#_mssh_complete_read+1,-1]}
 				fi
 			fi
+			(( $#_mssh_complete_rests )) && _mssh_complete_rests[_mssh_complete_offset]=$_mssh_complete_item
 			_mssh_complete_quote_in "$_mssh_complete_item"
 			_mssh_complete_texts[_mssh_complete_offset]=$_mssh_complete_name$_mssh_complete_inq
 		done
@@ -8770,6 +9360,12 @@ _mssh() {
 			_mssh_complete_nodefault=1
 		fi
 		(( ${#_mssh_complete_texts} )) && _mssh_complete_add_texts after
+		# (zsh writes a directory's / for one match only, and mssh's words are others: where the command's one name is such a directory, that
+		# match goes in, by its number, as the directory alone does, and the next TAB offers the words below it)
+		if (( _mssh_complete_below && ! _mssh_complete_matches && compstate[nmatches] == _mssh_complete_texts_in + 1 )) && [[ $compstate[insert] == *unambiguous* ]]; then
+			compstate[insert]=$(( _mssh_complete_below == 1 ? 1 : compstate[nmatches] ))
+			compstate[list]=
+		fi
 		# nothing offered: what zsh offers for a command it has no completion for, file names (bash's
 		# -o default), unless the engine said there is nothing to offer here (nodefault: a password)
 		(( compstate[nmatches] > _mssh_complete_matches || _mssh_complete_nodefault )) || _mssh_complete_in_word default "$@"
@@ -9339,7 +9935,7 @@ _mssh_complete_compadd() {
 	local -i _mssh_complete_at=1 _mssh_complete_char _mssh_complete_quoted=0 _mssh_complete_arrays=0 _mssh_complete_filter=0
 	local -i _mssh_complete_plain=0 _mssh_complete_file=0 _mssh_complete_shown_at=0 _mssh_complete_shown_bare=0 _mssh_complete_hidden_at=0 _mssh_complete_index
 	local -i _mssh_complete_hidden_bare=0 _mssh_complete_rc=1 _mssh_complete_keys=0 _mssh_complete_suffixed=0 _mssh_complete_listing=0 _mssh_complete_atcommand=0
-	local -i _mssh_complete_at_equals=0 _mssh_complete_took=0 _mssh_complete_unmatched=0 _mssh_complete_ipre_given=0
+	local -i _mssh_complete_at_equals=0 _mssh_complete_took=0 _mssh_complete_unmatched=0 _mssh_complete_ipre_given=0 _mssh_complete_grouped=0
 	[[ $curcontext == *:-command-:* ]] && _mssh_complete_atcommand=1
 	# (how the words of this call reach the line: written for it already, with -Q, or raw, which zsh writes: _mssh_complete_tick)
 	local _mssh_complete_tickas=raw
@@ -9389,6 +9985,7 @@ _mssh_complete_compadd() {
 					(S) _mssh_complete_suffixed=1 ;;
 					([OA]) _mssh_complete_plain=1 ;;
 					(W) _mssh_complete_prefix=$_mssh_complete_value ;;
+					([JV]) _mssh_complete_grouped=1 ;;
 				esac
 				break
 			fi
@@ -9466,6 +10063,16 @@ _mssh_complete_compadd() {
 		done
 	else
 		_mssh_complete_in=("${(@)argv[_mssh_complete_at,-1]}")
+	fi
+	# (beside mssh's own words, which are in, whole and first: whether this call, the command's first with names, offers a directory here that
+	# every one of them goes on below, named with the characters no rule reads. _mssh has zsh write it, by its number: zsh counts the matches of
+	# a call that names no group before mssh's, and those of any other behind them)
+	if (( _mssh_complete_file && ! _mssh_complete_filter && ${#_mssh_complete_rests} )) &&
+		(( _mssh_complete_texts_in > _mssh_complete_matches && compstate[nmatches] == _mssh_complete_texts_in )); then
+		_mssh_complete_typed=("${(Q)PREFIX}${(@)^_mssh_complete_rests}")
+		_mssh_complete_name=${_mssh_complete_typed[1]%%/*}
+		[[ $_mssh_complete_name == [[:alnum:]_.,:=+@%-]## && -z ${_mssh_complete_typed:#"$_mssh_complete_name"/*} && -d $_mssh_complete_prefix$_mssh_complete_name ]] &&
+			(( ${_mssh_complete_in[(Ie)$_mssh_complete_name]} )) && _mssh_complete_below=$(( 1 + _mssh_complete_grouped ))
 	fi
 	# only names that start with the directories typed: those are the remote host's, and zsh's completion of file names takes each one for
 	# the start of a name of this machine, and wrote that name over it (mssh h rm sub/zz with subx/zzother here gave subx/zzother, and
@@ -10309,7 +10916,7 @@ _mssh_complete_ghost_cancel() {
 	# forget the pending query
 	[[ -n $_mssh_complete_fd ]] || return 0
 	zle -F $_mssh_complete_fd 2>/dev/null
-	exec {_mssh_complete_fd}<&- 2>/dev/null
+	{ exec {_mssh_complete_fd}<&-; } 2>/dev/null   # (behind the exec itself, 2>/dev/null would hold for the shell from then on)
 	_mssh_complete_fd=
 }
 
@@ -10499,7 +11106,7 @@ _mssh_complete_warn_cancel() {
 	# forget the pending query for warnings
 	[[ -n $_mssh_complete_warn_fd ]] || return 0
 	zle -F $_mssh_complete_warn_fd 2>/dev/null
-	exec {_mssh_complete_warn_fd}<&- 2>/dev/null
+	{ exec {_mssh_complete_warn_fd}<&-; } 2>/dev/null   # (as in _mssh_complete_ghost_cancel)
 	_mssh_complete_warn_fd=
 }
 
@@ -10855,6 +11462,9 @@ switch "$FISH_VERSION"
 							set blank '[\n\x{01}]'
 							set chars '([][\\\\\'"$`|&;<>()!*?{}# \t])'
 						end
+						# (a quote the remote command opens at the word's start, cat 'zz in double quotes: the names are looked up without it)
+						set -l opened (string match -r -- '^["\'](?=[^~"\'\\\\$`][^"\'\\\\$`]*$)' "$words[-1]")
+						test -n "$opened"; and set words[-1] (string sub -s 2 -- "$words[-1]")
 						test -n "$words[-1]"; and set words[-1] (string replace -ra '\\\\(.)' '$1' -- $words[-1])
 						set -l cmdline (string join ' ' -- (string escape -- $words[1..-2]))
 						if test -n "$words[-1]"
@@ -10880,7 +11490,13 @@ switch "$FISH_VERSION"
 							# (a control character stands in for the backslash: fish 3.3 reads a backslash before $1 as quoting it). A
 							# ~ a name starts with too: the word went to complete -C escaped, so it is a local name's, which the remote
 							# shell would expand
-							set parts[1] (string replace -ra -- $chars \x01'$1' $parts[1] | string replace -r -- '^~' \x01'~' | string replace -a \x01 '\\')
+							if test -z "$opened"
+								set parts[1] (string replace -ra -- $chars \x01'$1' $parts[1] | string replace -r -- '^~' \x01'~' | string replace -a \x01 '\\')
+							else
+								# (inside the quote opened, which ends behind a name, not behind a directory; none that it would not keep as it is)
+								string match -qr -- '["\'\\\\$`]' $parts[1]; and continue
+								set parts[1] $opened(string replace -r -- '([^/])$' '$1'$opened $parts[1])
+							end
 							set item (string join \t -- $parts)
 							printf '%s%s\n' $fields[2] $item
 						end
@@ -10890,8 +11506,12 @@ switch "$FISH_VERSION"
 				__mssh_complete_file_names "$word" $remote
 			end
 		end
+		# (-k: fish keeps the engine's order, where it would sort by name and the second TAB take the first by name. Not before fish 3.6, whose
+		# complete -C gives what fish itself offers behind a remote command in no order)
+		set -l keep -k
+		string match -qr '^3\.[0-5]\.' -- "$FISH_VERSION"; and set keep
 		for name in mssh mssh3 multissh multissh3 multiSSH3
-			complete -c $name -f -a '(__mssh_complete)'
+			complete -c $name -f $keep -a '(__mssh_complete)'
 		end
 end
 '''
@@ -11651,6 +12271,7 @@ def install(shell, home=None, environ=None, command=None, editor=False):
 		written = [path for path in paths['files'] if _write_glue(path, text, messages)]
 		if paths.get('keys') and written:
 			_write_glue(paths['keys'], render_glue('fish-keys', command), messages)
+			messages.append('note: these files need fish 3.0 or later; an older fish keeps its own completion')
 		if paths.get('rc') and written:
 			quoted = shlex.quote(_as_written(written[0]))
 			# always ends with status 0: a missing or broken file must not even change $? in a new shell
@@ -11811,9 +12432,37 @@ def _cmd_query():
 	except Exception as e:
 		_debug(lambda: 'query failed: {!r}'.format(e))
 		return 1
-	sys.stdout.buffer.write(format_response(response, nul=request.flags.get('nul', '1') != '0'))
+	nul = request.flags.get('nul', '1') != '0'
+	question = response.question
+	if question is not None:
+		# a second answer may follow: the shell waits for the seconds the host is given and one more, in which mssh says whom to ask and the shell
+		# reads the answer, a byte at a time: 5,000 words of 100 characters took it 0.4 to 0.9 s from the end of the host's listing (bash 5.2, a load
+		# of 130, 9 runs). A silent host costs nothing more: the shell's read ends with this process
+		response.directives.add('more={:.2f}'.format(question.limit + 1.0))
+	sys.stdout.buffer.write(format_response(response, nul=nul))
 	sys.stdout.buffer.flush()
+	if question is not None:
+		second = _ask_the_host(question, response)
+		if second is not None:
+			sys.stdout.buffer.write(format_response(second, nul=nul))
+			sys.stdout.buffer.flush()
 	return 0
+
+def _ask_the_host(question, first):
+	'''
+	question's answer (RemoteQuestion.answer), None where there is none, whatever the reason. A Ctrl-C or a closed terminal does not end
+	the engine here: it ends by the question's limit, which starts once mssh has said whom to ask, with the ssh it started, which would be left behind.
+	'''
+	import signal
+	handlers = [(number, signal.signal(number, signal.SIG_IGN)) for number in (signal.SIGINT, signal.SIGHUP)]
+	try:
+		return question.answer(first)
+	except Exception as e:
+		_debug(lambda: 'remote paths: no answer: {!r}'.format(e))
+		return None
+	finally:
+		for number, handler in handlers:
+			signal.signal(number, handler)
 
 def _prompt_from_flags(flags):
 	'''

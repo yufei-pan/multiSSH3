@@ -3,7 +3,7 @@
 FROM centos:7@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4
 RUN sed -i -e 's/^mirrorlist=/#mirrorlist=/' -e 's|^#\?baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|' /etc/yum.repos.d/CentOS-*.repo \
  && yum -y -q update \
- && yum -y -q install python3 bash-completion zsh which procps-ng xz gawk git \
+ && yum -y -q install python3 bash-completion zsh which procps-ng xz gawk git openssh-clients openssh-server \
  && yum clean all \
  && python3 -m pip install -q --disable-pip-version-check 'pip<22' \
  && python3 -m pip install -q --disable-pip-version-check 'pytest==7.0.1' 'pytest-xdist==2.5.0' 'pytest-forked==1.4.0' 'execnet==1.9.0'
@@ -20,5 +20,6 @@ RUN mkdir -p /opt/blesh && tar -xJf /tmp/blesh.tar.xz -C /opt/blesh --strip-comp
 RUN sed -i 's/\[\[ ! \$__ble_pid \]\] || builtin kill -0 "\$__ble_pid" &>\/dev\/null/[[ ! $__ble_pid ]] || { builtin kill -CHLD "$BASHPID"; builtin kill -0 "$__ble_pid"; } \&>\/dev\/null/' /opt/blesh/ble.sh \
  && grep -q 'builtin kill -CHLD "\$BASHPID"; builtin kill -0' /opt/blesh/ble.sh
 ENV MSSH_TEST_BLESH=/opt/blesh/ble.sh
-# run_matrix.sh runs as uid 65534, which is no user here (nobody is 99 on EL7): getpass.getuser() raised, and the whole suite failed by the hundreds
-RUN echo 'matrix:x:65534:65534::/tmp:/sbin/nologin' >> /etc/passwd && echo 'matrix:x:65534:' >> /etc/group
+# run_matrix.sh runs as uid 65534, which is no user here (nobody is 99 on EL7): getpass.getuser() raised, and the whole suite failed by the hundreds.
+# With a shell: the test of TAB's question to a host logs in to an sshd of its own as this user
+RUN echo 'matrix:x:65534:65534::/tmp:/bin/bash' >> /etc/passwd && echo 'matrix:x:65534:' >> /etc/group
