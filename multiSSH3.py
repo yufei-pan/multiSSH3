@@ -658,7 +658,7 @@ _SSH_CONFIG_PROBE_NAME = 'multissh3-unknown-host.invalid'
 def _ssh_config_values(hostname):
 	'''The ssh config for hostname from ssh -G (OpenSSH 6.8+, does not connect), or None.'''
 	try:
-		result = subprocess.run([_binPaths['ssh'], '-G', '--', hostname], stdout=subprocess.PIPE,
+		result = subprocess.run([_binPaths['ssh'], '-G'] + list(_ea_asked_with) + ['--', hostname], stdout=subprocess.PIPE,
 						  stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, universal_newlines=True, timeout=10)
 	except Exception:
 		return None
@@ -2255,9 +2255,9 @@ _counted_alias_loops = set()
 # that names were looked up as since the caches were last dropped
 _misread = {}
 _misread_met = set()
-# whether the run's -ea goes by a jump host, a proxy, a HostName or a config file of its own (_ea_may_know_names), and the names that were taken as typed because
-# of it, though nothing here knows them, since the caches were last dropped
-_ea_may_know = False
+# the words of the run's -ea that say where a name leads (_ask_ssh_with), and the names that were taken as typed, since a jump host or a proxy may know them,
+# though nothing here does, since the caches were last dropped
+_ea_asked_with = ()
 _taken_as_typed = set()
 
 def _local_hostname_source(hostname):
@@ -2408,7 +2408,7 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	if not why and (getIP(hostname,local=False) or _ssh_config_target(hostname)):
 		# (ssh config: a host behind a ProxyJump)
 		return [hostname]
-	if not why and _ea_may_know and re.match(r'(?![\d.-]*\Z)\w[\w.-]*\Z', hostname):
+	if not why and _ea_asked_with and re.match(r'(?![\d.-]*\Z)\w[\w.-]*\Z', hostname) and _names_a_proxy(_ssh_config_values(hostname)):
 		# (run_command_on_hosts says so, and a later run looks it up anew)
 		_taken_as_typed.add(hostname)
 		_names_not_found.add(hostname)
@@ -2845,6 +2845,8 @@ def expand_hostnames(hosts, hosts_only=False, username=None):
 	username sorted with it (admin@web2 before root@web1), for each user of a range of users in turn; a host named twice comes where
 	it is named first.
 
+	Names are looked up as the last run looked them up: with its no_env, and with the words of its extraargs that say where a name leads (_ask_ssh_with).
+
 	Args:
 		hosts (list): Host strings, one name, range or alias each (a set has no order)
 		hosts_only (bool): Ignored, kept for callers of 6.32 to 6.38
@@ -3027,7 +3029,7 @@ def _refresh_expansion_caches():
 			env_file_signatures.append((env_file, st.st_mode, st.st_uid) + ((st.st_size, st.st_mtime_ns, st.st_ctime_ns) if stat.S_ISREG(st.st_mode) else ()))
 		except OSError:
 			env_file_signatures.append((env_file, None))
-	state = (_no_env, _ea_may_know, tuple(env_file_signatures), frozenset(_explicit_env_files))
+	state = (_no_env, _ea_asked_with, tuple(env_file_signatures), frozenset(_explicit_env_files))
 	# only the variables expansion looked up matter, not e.g. TERM set by the curses fallback
 	env_changed = any(os.environ.get(name) != value for name, value in list(_consulted_env.items()))
 	if state != __expansion_env_state or env_changed:
@@ -4395,28 +4397,32 @@ def _extra_args_words(extraargs):
 
 # ssh's options that say how to get to a host, by their letter and, behind -o, by their name
 _ROUTE_LETTERS = {'p': 'port', 'J': 'proxyjump', 'F': 'config', 'b': 'bindaddress', 'B': 'bindinterface'}
-_ROUTE_RE = re.compile(r'\s*(Port|HostName|ProxyJump|ProxyCommand|BindAddress|BindInterface|AddressFamily)[\s=]+(.*)', re.IGNORECASE | re.DOTALL)
+_ROUTE_RE = re.compile(r'\s*(Port|HostName|ProxyJump|ProxyCommand|BindAddress|BindInterface|AddressFamily)[\s=]', re.IGNORECASE)
 
 def _ea_route(extraargs):
 	'''
-	The route that -ea names, {option: value} with the name that each has in ssh's config ('config' for the file of -F); empty where ssh goes to a host
-	as it does without -ea.
+	What -ea says of the way to a host: (the option as ssh's config names it, 'config' for the file of -F, its words in -ea) for each; empty where ssh goes to a
+	host as it does without -ea.
 	'''
-	route = {}
-	for _, flags, letter, value, _ in _ssh_options_read(_extra_args_words(extraargs)):
+	route = []
+	for words, flags, letter, value, _ in _ssh_options_read(_extra_args_words(extraargs)):
 		option = _ROUTE_RE.match(value) if letter == 'o' and value else None
-		name, value = (option.group(1).lower(), option.group(2)) if option else (_ROUTE_LETTERS.get(letter), value)
-		if name and value:
-			# (ssh takes the first)
-			route.setdefault(name, value.strip(' "'))
-		if '4' in flags or '6' in flags:
-			route.setdefault('addressfamily', flags)
+		name = option.group(1).lower() if option else _ROUTE_LETTERS.get(letter) if value else None
+		if name or '4' in flags or '6' in flags:
+			route.append((name or 'addressfamily', words))
 	return route
 
-def _ea_may_know_names(extraargs):
-	'''Whether -ea names a jump host, a proxy, a config file or a HostName, by which ssh may reach hosts that this machine has no address for.'''
-	route = _ea_route(extraargs)
-	return any(route.get(option, 'none').lower() != 'none' for option in ('proxyjump', 'proxycommand', 'config', 'hostname'))
+def _ask_ssh_with(extraargs):
+	'''
+	Have ssh -G asked with the words of -ea that say where a name leads, so a name is one that -ea's -F or HostName gives an address as it is one that the ssh
+	config does. (A name that they send to a jump host or a proxy is taken as typed: _validate_host)
+	'''
+	global _ea_asked_with
+	words = tuple(word for name, item in _ea_route(extraargs) if name in ('proxyjump', 'proxycommand', 'config', 'hostname') for word in item)
+	if words != _ea_asked_with:
+		_ea_asked_with = words
+		for cached_function in (_getIP, _ssh_config_values, _ssh_config_mapping, _ssh_config_target):
+			getattr(cached_function, 'cache_clear', lambda: None)()
 
 # where ssh keeps the keys of the hosts that mssh connects to while host keys are not checked: it adds each new one, and gives a host that shows
 # another key than the one kept here no password, ssh-agent or X11 display. Not the user's own known_hosts, whose keys were looked at. ssh expands
@@ -5136,6 +5142,10 @@ def _sshpass_program(formatedCMD):
 		return None
 	return os.path.basename(words[2]) if words[1] == '-e' else None
 
+def _names_a_proxy(config):
+	'''Whether a host's ssh config (_ssh_config_values) sends it through a ProxyJump or ProxyCommand. True where ssh -G did not say.'''
+	return config is None or any(config.get(key, 'none').lower() != 'none' for key in ('proxyjump', 'proxycommand'))
+
 def _may_go_through_a_proxy(host):
 	'''
 	Whether ssh may reach host through another host (ProxyJump, ProxyCommand), whose key mssh's host
@@ -5143,10 +5153,7 @@ def _may_go_through_a_proxy(host):
 	'''
 	if host.extraargs or 'ssh' not in _binPaths:
 		return True
-	config = _ssh_config_values(getattr(host, 'address', None) or host.name)
-	if config is None:
-		return True
-	return any(config.get(key, 'none').lower() != 'none' for key in ('proxyjump', 'proxycommand'))
+	return _names_a_proxy(_ssh_config_values(getattr(host, 'address', None) or host.name))
 
 def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0), returncode=...):
 	'''
@@ -8431,7 +8438,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	global __globalUnavailableHosts
 	global __global_suppress_printout
 	global _no_env
-	global _ea_may_know
 	global _emo
 	global _reader_gone
 	global _stopping
@@ -8453,7 +8459,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		_emo = _reader_gone = False
 		_stopping = False
 	_no_env = no_env
-	_ea_may_know = _ea_may_know_names(extraargs)
+	_ask_ssh_with(extraargs)
 	_reported_invalid_hosts.clear()
 	if called:
 		_look_up_again()
@@ -10163,7 +10169,6 @@ def set_global_with_args(args):
 	global _emo
 	global _stopping
 	global _no_env
-	global _ea_may_know
 	global _env_files
 	global _explicit_env_files
 	global __DEBUG_MODE
@@ -10185,7 +10190,7 @@ def set_global_with_args(args):
 	}
 	# set before main() echoes the command, which already expands the hosts
 	_no_env = args.no_env
-	_ea_may_know = _ea_may_know_names(args.extraargs)
+	_ask_ssh_with(args.extraargs)
 	_refresh_expansion_caches()
 	__DEBUG_MODE = args.debug
 	_encoding = args.encoding

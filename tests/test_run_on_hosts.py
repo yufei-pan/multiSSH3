@@ -1,3 +1,4 @@
+import os
 import pytest
 
 import multiSSH3
@@ -204,10 +205,15 @@ def test_a_host_whose_lookup_failed_once_is_in_the_next_call(monkeypatch, tmp_pa
 
 @pytest.fixture
 def behind_a_bastion(monkeypatch, tmp_path, capsys):
-	'''mssh(words): (exit code, the hosts it ran on, its errors and warnings), where no name resolves but web1 and web2, and every command ends with 0.'''
+	'''
+	mssh(words): (exit code, the hosts it ran on, its errors and warnings), where no name resolves but web1, web2 and inner1.corp, and every command ends with 0.
+	mssh.says: what the words of -ea that ssh -G is asked with (mssh.asked) make of a name, %h.
+	'''
 	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
-	monkeypatch.setattr(multiSSH3, "_resolve_dns", {"web1": "10.0.0.1", "web2": "10.0.0.2"}.get)
-	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", {"web1": "10.0.0.1", "web2": "10.0.0.2", "inner1.corp": "10.0.0.11"}.get)
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
+	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: dict({"hostname": hostname, "proxyjump": "none", "proxycommand": "none"},
+		**{key: value.replace("%h", hostname) for key, value in mssh.says.items() if multiSSH3._ea_asked_with == mssh.asked}))
 	ran = []
 
 	def succeed(host, sem, timeout=60, passwds=None, **kwargs):
@@ -221,11 +227,19 @@ def behind_a_bastion(monkeypatch, tmp_path, capsys):
 		with pytest.raises(SystemExit) as exc_info:
 			multiSSH3.main(["--no_watch", "--no_history", "-ef", "/dev/null"] + list(words) + ["uptime"])
 		return exc_info.value.code, sorted(ran), sorted(line for line in capsys.readouterr().err.splitlines() if line.startswith(("Error", "Warning")))
+	mssh.says, mssh.asked = {}, ()
 	return mssh
 
 
-@pytest.mark.parametrize("route", ["-J bastion", "-Jbastion", "-F site.conf", "-o ProxyJump=bastion", "-o 'ProxyCommand=ssh -W %h:%p bastion'", "-o HostName=%h.corp"])
-def test_a_name_that_only_the_route_of_ea_may_know_is_tried_as_typed(behind_a_bastion, route):
+@pytest.mark.parametrize("route, asked, says", [
+	("-J bastion", ("-J", "bastion"), {"proxyjump": "bastion"}),
+	("-p 2222 -Jbastion -C", ("-Jbastion",), {"proxyjump": "bastion"}),
+	("-vF site.conf", ("-vF", "site.conf"), {"proxyjump": "bastion"}),
+	("-o ProxyJump=bastion", ("-o", "ProxyJump=bastion"), {"proxyjump": "bastion"}),
+	("-o 'ProxyCommand=ssh -W %h:%p bastion'", ("-o", "ProxyCommand=ssh -W %h:%p bastion"), {"proxycommand": "ssh -W %h:%p bastion"}),
+])
+def test_a_name_that_only_the_route_of_ea_may_know_is_tried_as_typed(behind_a_bastion, route, asked, says):
+	behind_a_bastion.asked, behind_a_bastion.says = asked, says
 	# up to 6.90: 'inner1' is not a valid hostname, exit code 1, and nothing ran
 	as_typed = "Warning: no address found here for {}: taken as typed, as the route in -ea may know the name"
 	assert behind_a_bastion("-ea", route, "root@inner[1-3].hpc,web1") == (0, ["root@inner1.hpc", "root@inner2.hpc", "root@inner3.hpc", "web1"], [as_typed.format("inner[1-3].hpc")])
@@ -233,10 +247,34 @@ def test_a_name_that_only_the_route_of_ea_may_know_is_tried_as_typed(behind_a_ba
 	assert behind_a_bastion("-ea", route, "-X", "inner2", "inner[1-3]") == (0, ["inner1", "inner3"], [as_typed.format("inner1,inner3")])
 
 
+@pytest.mark.skipif(os.name != "posix", reason="sh")
+def test_ssh_is_asked_with_the_words_of_ea_that_say_where_a_name_leads(monkeypatch, tmp_path):
+	ssh = tmp_path / "ssh"
+	ssh.write_text("#!/bin/sh\necho hostname \"$*\"\n")
+	ssh.chmod(0o755)
+	monkeypatch.setitem(multiSSH3._binPaths, "ssh", str(ssh))
+	for extraargs, asked in (("-vp 2222 -J bastion -o 'HostName %h.corp' -C", "-G -J bastion -o HostName %h.corp -- web1"), (None, "-G -- web1")):
+		multiSSH3._ask_ssh_with(extraargs)
+		assert multiSSH3._ssh_config_values("web1") == {"hostname": asked}
+
+
+def test_ssh_says_where_a_name_leads_by_the_file_or_the_hostname_of_ea(behind_a_bastion):
+	# as for the ssh config: a name that they give an address is a host, known by that address too, and a slip, or a password in a host's place, is none
+	unknown = "Error: {!r} is not a valid hostname or IP address!"
+	behind_a_bastion.asked, behind_a_bastion.says = ("-o", "HostName=%h.corp"), {"hostname": "%h.corp"}
+	assert behind_a_bastion("-ea", "-o HostName=%h.corp", "inner1,hunter2,web1") == (1, ["inner1", "web1"], [unknown.format("hunter2")])
+	assert behind_a_bastion("-ea", "-o HostName=%h.corp", "-X", "10.0.0.11", "inner1,web1") == (0, ["web1"], [])
+	# (each run of a program by its own -ea)
+	assert behind_a_bastion("inner1,web1") == (1, ["web1"], [unknown.format("inner1")])
+	behind_a_bastion.asked, behind_a_bastion.says = ("-F", "/dev/null"), {}
+	assert behind_a_bastion("-ea", "-F /dev/null", "inner1,web1") == (1, ["web1"], [unknown.format("inner1")])
+
+
 def test_what_a_route_of_ea_cannot_know_is_an_error_as_before(behind_a_bastion):
 	unknown = "Error: {!r} is not a valid hostname or IP address!"
 	for route in ("-p 2222", "-J none", "-o ProxyCommand=none"):
 		assert behind_a_bastion("-ea", route, "inner1,web1") == (1, ["web1"], [unknown.format("inner1")])
+	behind_a_bastion.asked, behind_a_bastion.says = ("-J", "bastion"), {"proxyjump": "bastion"}
 	# no names: a range that lacks its end, an address of five numbers
 	assert behind_a_bastion("-ea", "-J bastion", "web1,10.0.0.0.1,inner[1-") == (2, ["web1"], [unknown.format("10.0.0.0.1"), unknown.format("inner[1-")])
 	# a slip in the list to skip: the host that was meant gets the command, and the exit code says so

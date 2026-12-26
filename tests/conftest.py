@@ -345,7 +345,7 @@ def restore_module_globals():
 		"__config_file_of": dict(multiSSH3.__config_file_of),
 		"ERRORS": list(multiSSH3.ERRORS),
 		"_no_env": multiSSH3._no_env,
-		"_ea_may_know": getattr(multiSSH3, "_ea_may_know", False),
+		"_ea_asked_with": getattr(multiSSH3, "_ea_asked_with", ()),
 		"__global_suppress_printout": multiSSH3.__global_suppress_printout,
 		"__mainReturnCode": multiSSH3.__mainReturnCode,
 		"__failedHosts": set(multiSSH3.__failedHosts),
