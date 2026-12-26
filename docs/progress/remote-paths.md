@@ -9,7 +9,7 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 | 2. when it asks | `Context` (the words and roles, the options given), `remote_question`, called by `Engine.query` for a request with `ask=SECONDS` |
 | 3. the asking | `_line_hosts` and `_remote_destination` (which host), `_run_ssh`, `_shared_connection`, `remote_names`, the pause (`REMOTE_LATE_NAME`), the connections that are not asked again (`REMOTE_LISTINGS_NAME`) |
 | 4. the second answer | `RemoteQuestion.answer`, `_cmd_query` (the directive `more`, then the second answer) |
-| 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole) |
+| 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole), and `read -t 0` for keys typed while the host was asked |
 | 5b. mssh's line editor | `editor_question` (the command the cursor is in), `editor_host_names`, `LineEditor._put_in`, `choose` in `_cmd_edit` (the menu), `Response.cut` (which names are cut short), the word `ask=` in `_mssh_complete_run_edit` |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
 | tests | tests/test_complete_remote.py (a fake ssh), test_complete_remote_shell.py (a real bash), test_complete_remote_sshd.py (a real ssh and sshd) |
@@ -82,13 +82,27 @@ The line editor (5b), on 2026-12-25:
 What the line editor's first review changed, on 2026-12-25:
 - A choice in the menu of the host's names takes nothing off the line (it had removed the rest of the path behind the cursor).
 - Names of which nothing can go in have no row in that menu.
-- A link to a directory chosen there gets no space: of a chosen name that would get one, the host is asked once more, for that name as a folder. (The names that go on from it would not tell of a link beside a longer name, /lib beside /lib64.) A link to a folder that cannot be listed keeps the space; one whose listing takes too long or is too long to read counts as a late host.
+- A link to a directory chosen there gets no space: of a chosen name that would get one, the host is asked once more, for that name as a folder. (The names that go on from it would not tell of a link beside a longer name, /lib beside /lib64.) A link to a folder that cannot be listed keeps the space; one whose listing takes too long or is too long to read counts as a late host. (The second question is gone since the security review, below.)
 - Keys typed while a host that gives no names was asked stay the line's: TAB opens no menu over keys that wait.
 - A title of that menu longer than 40 columns is shortened from the left.
-- In the Ctrl-R menu, released before: a choice takes a `$(...)` with no parentheses inside, or backticks, behind the cursor as a part of the word.
+- In the Ctrl-R menu, released before: a choice takes a `$(...)` with no parentheses inside, or backticks, behind the cursor as a part of the word. (Reverted since, below.)
 
 Runs after those changes, on 2026-12-25:
 - **The editor, remote and remote_shell test files and the picker's:** Python 3.14 654 passed, 2 failed, 2 skipped (the two were faults of new rows, mended; the editor's file then 96 passed); Python 3.6 618 passed, 40 skipped.
 - **test_complete_remote_shell.py in the shell images:** EL9 179 passed; bash 5.3 178 passed, 1 skipped; CentOS 7 (bash 4.2) 124 passed, 55 skipped (the editor's rows).
 - **Every completion test file,** Python 3.14: 7720 passed, 1 failed, 666 skipped, 13 expected failures. The one: a ble.sh row of test_complete_shells.py, whose index build in its setup was ended by a SIGTERM; who sent it is not known. Run alone, the build went through and the row was skipped, as that image has no ble.sh.
 - **On the code from before the review** the new and changed rows fail, but for those for wrong code that passed; 16 faults put in on purpose, one at a time: each fails a row.
+
+What the security review of the line editor changed, on 2026-12-25. One rule: keys typed while TAB waited for a host go on from the line as it was seen.
+- Where keys wait in the terminal when the host's answer is there, bash's own TAB and the editor's put no space behind a name and leave an open quote open; where the host gave no names, nothing of the history or of this machine goes in. Before, the space or the word went in first and the keys landed behind it (`rm -rf /srv/one/data *`). bash's own TAB had the same fault without the editor, so its fix is a commit that stands alone.
+- A name chosen in the editor's menu gets no space, and the second question to the host about it is gone. Its quote is closed behind a whole name.
+- No grey text stands while the host is asked.
+- The Ctrl-R menu's change above is reverted: it deleted typed text where the cursor stood inside backticks, and 6.89 covers the case it was made for.
+- Hangul's vowels and final consonants take no column: with a file name of them on the line, the redrawn prompt went a row too high at each key.
+
+Runs after those changes, on 2026-12-25:
+- **The two remote test files, the editor's, the picker's and the terminal's:** Python 3.14 796 passed, 2 skipped, 1 failed; Python 3.6 758 passed, 40 skipped, 1 failed. The one was a new assertion of the password sweep, too strict for the editor's answers, with no password in what it failed on; mended, the remote file passed on both (261 passed, 1 skipped; 259 passed, 3 skipped).
+- **test_complete_remote_shell.py in the shell images:** CentOS 7 (bash 4.2) 146 passed, 65 skipped (the editor's rows); Rocky 8 (bash 4.4) and Debian 13 (bash 5.2) 211 passed each; bash 5.0 and 5.3 210 passed, 1 skipped each.
+- **The editor's rows of test_complete_keys.py and test_complete_shells.py,** Python 3.14: 55 passed, 1 skipped.
+- **On the code before each fix** its new rows fail, but for those that hold what was already so (a directory, a name that cannot go in whole, nothing typed meanwhile, the idle logout). The rows for the folder with `$old` and `alpha`, the password sweep, Esc in the menu and the idle logout each fail with their code broken; the row for the variable that is not set passes with a slow `ssh`, where it failed before.
+- **Not run on it:** every completion test file, the whole suite, Python 3.11, EL9, a real sshd, ble.sh, macOS.
