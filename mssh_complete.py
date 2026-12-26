@@ -6694,9 +6694,9 @@ class LineEditor(object):
 
 	suggest(before) -> Ghost or None; complete(before) -> (candidate texts, word) where the texts
 	replace word at the end of before; pick(text, cursor, slot_only) -> (text, cursor) or None.
-	host_names(before, after) -> what the remote host has for TAB (editor_host_names), or None: then complete
-	is asked; choose(names, title) -> (the name chosen in a menu of them, the text typed behind it) or None. Of a chosen name that would get a space
-	host_names is asked once more, whether it is a folder (_put_in).
+	host_names(before, after) -> what the remote host has for TAB (editor_host_names), () where it was asked
+	and gave no names, or None where it was not asked: then complete is asked (after (), only where no typed
+	key waits); choose(names, title) -> (the name chosen in a menu of them, the text typed behind it) or None.
 	'''
 	def __init__(self, text, suggest=None, complete=None, pick=None, diagnose=None, unicode=None, host_names=None, choose=None):
 		self.text = text
@@ -6712,6 +6712,8 @@ class LineEditor(object):
 		self._ghost_for = None
 		# more typed keys are waiting (set by run): no suggestion is asked for until they are handled
 		self.busy = False
+		# whether typed keys wait in the terminal right now (run sets it): TAB asks after it has waited for a host
+		self.typed_ahead = lambda: False
 		# warnings: spans of the text to underline, the line shown under it, when to ask again (monotonic)
 		self.marks = []
 		self.reason = ''
@@ -6892,8 +6894,11 @@ class LineEditor(object):
 		if self.complete is None:
 			return
 		listed = self.host_names(self.text[:self.cursor], self.text[self.cursor:]) if self.host_names is not None else None
-		if listed is not None:
+		if listed:
 			self._put_in(*listed)
+			return
+		if listed is not None and self.typed_ahead():
+			# keys typed while the host was asked go on from the line as it was seen: no word of the history goes in front of them
 			return
 		texts, word = self.complete(self.text[:self.cursor])
 		if not texts:
@@ -6909,23 +6914,21 @@ class LineEditor(object):
 	def _put_in(self, names, typed, title):
 		'''
 		TAB where the remote host lists the folder (names, typed, title: editor_host_names), as bash's own TAB: one name goes in, with what
-		ends the word behind a whole one at the line's end; of several the start they share. Where that adds nothing the menu opens with
-		them, and the name chosen there goes in as one does. Of several names the listing does not say which is a link to a directory, so a
-		chosen one that would get a space is asked about once more: it gets none where the host lists it as a folder.
+		ends the word behind a whole one at the line's end, but not in front of keys typed while the host was asked; of several the start
+		they share. Where that adds nothing the menu opens with them. A whole name chosen there has its quote closed and gets no space: of
+		several names the listing does not say which is a link to a directory, which wants none.
 		'''
-		name, one, behind = _common_prefix(names), len(names) == 1, ''
+		name, chosen, behind = _common_prefix(names), False, ''
 		if len(names) > 1 and name == typed:
 			choice = self.choose(names, title)
 			if choice is None:
 				return
-			(name, behind), one = choice, True
+			(name, behind), chosen = choice, True
 		self._insert(name[len(typed):])
-		if one and names[name] and self.cursor == len(self.text):
-			folder = None
-			if len(names) > 1:
-				self.refresh()   # (the grey text is the new line's while the host is asked)
-				folder = self.host_names(self.text + '/', '')
-			if folder is None:
+		if (chosen or len(names) == 1) and names[name] and self.cursor == len(self.text):
+			if chosen:
+				self._insert(_completed_word_end(self.text).rstrip())
+			elif not self.typed_ahead():
 				self._insert(_completed_word_end(self.text))
 		self._insert(behind)
 
@@ -6999,6 +7002,7 @@ class LineEditor(object):
 				that key were not read: readline reads them next
 		'''
 		self._row = 0
+		self.typed_ahead = term.has_input
 		self.refresh()
 		self.refresh_warnings()
 		self.draw(term, prompt, style)
@@ -12684,19 +12688,21 @@ def editor_question(engine, before, after, flags):
 
 def editor_host_names(engine, before, after, flags):
 	'''
-	The remote host's names for TAB in the editor, between before and after: (names, typed, title), or None where the host is not asked
-	(editor_question) or does not list the folder. names: each name there that goes on from typed, the last part of the path before the cursor ->
-	whether it is whole, and a space goes behind it: not a directory's, nor one cut short, nor a lone link to a directory. title: for a menu of them,
-	host:folder, REMOTE_TITLE columns at most.
+	The remote host's names for TAB in the editor, between before and after: (names, typed, title), None where the host is not asked
+	(editor_question), () where it gives no listing of the folder. names: each name there that goes on from typed, the last part of the path before
+	the cursor -> whether it is whole, so that its quote is closed and, at TAB, a space goes behind it: not a directory's, nor one cut short, nor a
+	lone link to a directory. title: for a menu of them, host:folder, REMOTE_TITLE columns at most.
 	'''
 	try:
 		question, context = editor_question(engine, before, after, flags)
 	except Exception as e:
 		_debug(lambda: 'remote paths: no question: {!r}'.format(e))
 		return None
-	second = _ask_the_host(question, Response(context)) if question is not None else None
-	if second is None:
+	if question is None:
 		return None
+	second = _ask_the_host(question, Response(context))
+	if second is None:
+		return ()
 	directory = question.path[:_path_start(question.path)]
 	start = len(context.prefix) - len(question.path) + len(directory)
 	texts = [candidate.text for candidate in second.candidates]
@@ -12758,9 +12764,6 @@ def _cmd_edit(args):
 		return editor_completions(engine, before)
 
 	def pick(text, cursor, slot_only):
-		if slot_only and term.has_input():
-			# TAB's menu: keys typed while TAB waited for a host that then gave no names are the line's, as where it lists them (choose)
-			return None
 		if 'history' not in cache:
 			cache['history'] = read_history(engine.history_path)[0] if engine.history_path else []
 		request = Request('bash', text[:cursor], text[cursor:], None, history=history)
@@ -12780,7 +12783,9 @@ def _cmd_edit(args):
 		return picker if outcome == 'choose' else None
 
 	def host_names(before, after):
-		# (of keys that came at once nothing is drawn yet, and the host may take its time)
+		# (of keys that came at once nothing is drawn yet, and the host may take its time. No grey text meanwhile: the host's names may change
+		# the line that it goes on from)
+		editor.ghost, editor._ghost_for = '', None
 		editor.draw(term, prompt, style)
 		return editor_host_names(engine, before, after, flags)
 

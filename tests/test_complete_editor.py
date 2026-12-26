@@ -229,10 +229,10 @@ def test_a_directory_that_tab_puts_in_takes_the_grey_text_of_the_old_line_away()
 	assert (edit.text, edit.ghost) == ('mssh -f dir/', '')
 
 
-def host_tab(text, behind, names, typed, choice=None, folder=None, **kwargs):
+def host_tab(text, behind, names, typed, choice=None, ahead=False, **kwargs):
 	'''
-	The line around the cursor after TAB where the host has names (name -> whether a space goes behind it), what the menu was opened with, and what
-	the host was asked after that (before, after). folder: what it answers then (None: it lists no folder there).
+	The line around the cursor after TAB where the host has names (name -> whether it is whole), and what the menu was opened with. ahead: typed
+	keys wait when the host's answer is there.
 	'''
 	opened, asked = [], []
 
@@ -242,13 +242,14 @@ def host_tab(text, behind, names, typed, choice=None, folder=None, **kwargs):
 
 	def host_names(before, after):
 		asked.append((before, after))
-		return (names, typed, 'web1:/srv/') if len(asked) == 1 else folder
+		return names, typed, 'web1:/srv/'
 	edit = editor(text + behind, complete=lambda before: (['history'], ''), pick=lambda *given: pytest.fail('the menu of today'),
 		host_names=host_names, choose=choose, **kwargs)
 	edit.cursor = len(text)
+	edit.typed_ahead = lambda: ahead
 	keys(edit, 'tab')
-	assert asked[0] == (text, behind)
-	return edit.text[:edit.cursor], edit.text[edit.cursor:], opened, asked[1:]
+	assert asked == [(text, behind)]
+	return edit.text[:edit.cursor], edit.text[edit.cursor:], opened
 
 
 @pytest.mark.parametrize('text, behind, names, typed, expected', [
@@ -263,51 +264,46 @@ def host_tab(text, behind, names, typed, choice=None, folder=None, **kwargs):
 	('mssh h ls /srv/x', '', {}, 'x', 'mssh h ls /srv/x'), ('mssh h ls /srv/', '', {}, '', 'mssh h ls /srv/'),
 ])
 def test_tab_puts_the_host_s_names_in(text, behind, names, typed, expected):
-	assert host_tab(text, behind, names, typed) == (expected, behind, [], [])
+	assert host_tab(text, behind, names, typed) == (expected, behind, [])
+
+
+@pytest.mark.parametrize('text, names, typed, expected', [
+	# keys typed while the host was asked go right behind the name: no space in front of them, and an open quote stays open
+	('mssh h rm -rf /srv/sy', {'syslog': True}, 'sy', 'mssh h rm -rf /srv/syslog'), ('mssh h "ls /srv/sy', {'syslog': True}, 'sy', 'mssh h "ls /srv/syslog'),
+	("mssh h 'ls /srv/sy", {'syslog': True}, 'sy', "mssh h 'ls /srv/syslog"), ('mssh h cat /srv/M', {'My': False}, 'M', 'mssh h cat /srv/My'),
+])
+def test_tab_ends_no_word_in_front_of_keys_typed_while_the_host_was_asked(text, names, typed, expected):
+	assert host_tab(text, '', names, typed, ahead=True) == (expected, '', [])
 
 
 @pytest.mark.parametrize('text, behind, choice, before, after', [
 	('mssh h ls /srv/', '', None, 'mssh h ls /srv/', ''),
-	('mssh h ls /srv/', '', ('syslog', ''), 'mssh h ls /srv/syslog ', ''), ('mssh h "ls /srv/', '', ('syslog', ''), 'mssh h "ls /srv/syslog" ', ''),
+	# no space behind a chosen name, which may be a link to a directory (rm -rf current/*); a whole one has its quote closed
+	('mssh h rm -rf /srv/', '', ('current', ''), 'mssh h rm -rf /srv/current', ''), ('mssh h rm -rf /srv/', '', ('current', '/old'), 'mssh h rm -rf /srv/current/old', ''),
+	('mssh h "ls /srv/', '', ('current', ''), 'mssh h "ls /srv/current"', ''), ("mssh h 'ls /srv/", '', ('current', ''), "mssh h 'ls /srv/current'", ''),
 	('mssh h "ls /srv/', '', ('zz/', ''), 'mssh h "ls /srv/zz/', ''), ('mssh h ls /srv/', '', ('zz/', 'co'), 'mssh h ls /srv/zz/co', ''),
-	('mssh h ls /srv/', '', ('syslog', '-x'), 'mssh h ls /srv/syslog -x', ''),
-	# what stands behind the cursor stays, as at TAB, and a space goes behind a name at the line's end alone
+	# what stands behind the cursor stays, as at TAB
 	('mssh h rm -rf /srv/', '*.log', ('zz/', ''), 'mssh h rm -rf /srv/zz/', '*.log'),
 	('mssh h ls /srv/', '$(date +%F).log', ('zz/', ''), 'mssh h ls /srv/zz/', '$(date +%F).log'),
-	('mssh h "ls /srv/', 'old; id"', ('syslog', ''), 'mssh h "ls /srv/syslog', 'old; id"'), ('mssh h "ls /srv/', '"', ('syslog', ''), 'mssh h "ls /srv/syslog', '"'),
-	('mssh -G -f /srv/', ' h .', ('syslog', ''), 'mssh -G -f /srv/syslog', ' h .'), ('mssh h ls /srv/', 'old', ('syslog', 'co'), 'mssh h ls /srv/syslogco', 'old'),
+	('mssh h "ls /srv/', 'old; id"', ('current', ''), 'mssh h "ls /srv/current', 'old; id"'), ('mssh h "ls /srv/', '"', ('current', ''), 'mssh h "ls /srv/current', '"'),
+	('mssh -G -f /srv/', ' h .', ('current', ''), 'mssh -G -f /srv/current', ' h .'), ('mssh h ls /srv/', 'old', ('current', 'co'), 'mssh h ls /srv/currentco', 'old'),
 ])
-def test_a_host_s_name_chosen_in_the_menu_goes_in_as_at_tab(text, behind, choice, before, after):
-	names = {'syslog': True, 'zz/': False}
-	# (of a name that would get a space the host is asked whether it is a folder: it lists none there)
-	again = [(text + 'syslog/', '')] if choice and choice[0] == 'syslog' and not behind else []
-	assert host_tab(text, behind, names, '', choice) == (before, after, [(names, 'web1:/srv/')], again)
+def test_a_host_s_name_chosen_in_the_menu_goes_in_with_no_space(text, behind, choice, before, after):
+	names = {'current': True, 'zz/': False}
+	assert host_tab(text, behind, names, '', choice) == (before, after, [(names, 'web1:/srv/')])
 
 
-@pytest.mark.parametrize('text, typed_behind, expected', [
-	('mssh h rm -rf /srv/', '/old', 'mssh h rm -rf /srv/current/old'), ('mssh h "ls /srv/', '', 'mssh h "ls /srv/current'),
+@pytest.mark.parametrize('listed, ahead, expected', [
+	# nobody asked: what TAB did, keys waiting or not
+	(None, False, 'mssh gpu01 '), (None, True, 'mssh gpu01 '),
+	# a host asked that gave no names: the same, but nothing goes in front of keys typed meanwhile
+	((), False, 'mssh gpu01 '), ((), True, 'mssh g'),
 ])
-def test_a_link_to_a_directory_chosen_in_the_menu_gets_no_space(text, typed_behind, expected):
-	# (the listing of several names does not say of a link where it leads: asked about that name, the host lists it as a folder)
-	names = {'current': True, 'data': True}
-	assert host_tab(text, '', names, '', ('current', typed_behind), folder=({}, '', 'web1:/srv/current/')) == (
-		expected, '', [(names, 'web1:/srv/')], [(text + 'current/', '')])
-
-
-def test_the_grey_text_is_the_new_line_s_while_the_host_is_asked_about_a_chosen_name():
-	grey = []
-	edit = editor(complete=lambda before: ([], ''), suggest=lambda before: mc.Ghost('word', 'old-grey', 0.9) if before == 'mssh h ls /srv/' else None,
-		choose=lambda names, title: ('syslog', ''))
-	edit.host_names = lambda before, after: grey.append(edit.ghost) or (({'syslog': True, 'zz/': False}, '', 't') if len(grey) == 1 else None)
-	keys(edit, *'h ls /srv/')
-	keys(edit, 'tab')
-	assert (edit.text, grey) == ('mssh h ls /srv/syslog ', ['old-grey', ''])
-
-
-def test_where_the_host_gives_no_names_tab_offers_what_it_did():
-	edit = editor(complete=lambda before: (['gpu01'], 'g'), host_names=lambda before, after: None)
+def test_where_the_host_gives_no_names_tab_offers_what_it_did(listed, ahead, expected):
+	edit = editor(complete=lambda before: (['gpu01'], 'g'), host_names=lambda before, after: listed)
+	edit.typed_ahead = lambda: ahead
 	keys(edit, 'g', 'tab')
-	assert edit.text == 'mssh gpu01 '
+	assert edit.text == expected
 
 
 def test_run_hands_back_the_ending_key_and_leaves_later_keys_unread():

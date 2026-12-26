@@ -385,15 +385,16 @@ class Session(object):
 		self.resizes.append((len(self.output), rows, columns))
 		fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
 
-	def _busy(self):
+	def _busy(self, pid=None):
 		'''
-		What the shell is doing: (its state, the CPU time it used, whether it has children), from /proc, or from ps where
+		What the shell (or process pid) is doing: (its state, the CPU time it used, whether it has children), from /proc, or from ps where
 		there is none (macOS). None where neither can say.
 		'''
+		pid = pid or self.pid
 		try:
-			with open('/proc/{}/stat'.format(self.pid)) as f:
+			with open('/proc/{}/stat'.format(pid)) as f:
 				fields = f.read().rsplit(')', 1)[1].split()
-			with open('/proc/{}/task/{}/children'.format(self.pid, self.pid)) as f:
+			with open('/proc/{}/task/{}/children'.format(pid, pid)) as f:
 				children = bool(f.read().split())
 			return fields[0], int(fields[11]) + int(fields[12]), children
 		except (OSError, IndexError):
@@ -404,11 +405,11 @@ class Session(object):
 		except (OSError, subprocess.SubprocessError):
 			return None
 		rows = [row.split() for row in rows]
-		mine = [row for row in rows if len(row) == 4 and row[0] == str(self.pid)]
+		mine = [row for row in rows if len(row) == 4 and row[0] == str(pid)]
 		if not mine:
 			return None
 		# (ps marks a process asleep for over 20 s I: still asleep)
-		return 'S' if mine[0][2][0] == 'I' else mine[0][2][0], mine[0][3], any(len(row) == 4 and row[1] == str(self.pid) for row in rows)
+		return 'S' if mine[0][2][0] == 'I' else mine[0][2][0], mine[0][3], any(len(row) == 4 and row[1] == str(pid) for row in rows)
 
 	def state(self):
 		'''
@@ -458,15 +459,15 @@ class Session(object):
 		except (OSError, IndexError, ValueError):
 			return None
 
-	def wait_idle(self, timeout=WAIT, window=0.2):
+	def wait_idle(self, timeout=WAIT, window=0.2, pid=None):
 		'''
-		Wait until the shell has done with what was typed: asleep (not running, not waiting for the CPU, which
+		Wait until the shell (or process pid, a program it runs that reads the keys) has done with what was typed: asleep (not running, not waiting for the CPU, which
 		a loaded host makes it do for long), with no child (an engine still answering) and no CPU used for
 		window seconds. Returns whether it did (False at once for a shell that has exited); where neither /proc nor ps says, after a
 		fixed 0.3 s. ble.sh gives up a completion when a key comes while it runs, so a key sent after a time that was long enough
 		on an idle host found the line as typed on a loaded one. settle_down is this, failing the test when the shell did not settle.
 		'''
-		if self._busy() is None:
+		if self._busy(pid) is None:
 			time.sleep(0.3)
 			return False
 		end = time.monotonic() + timeout
@@ -474,7 +475,7 @@ class Session(object):
 		while time.monotonic() < end:
 			# what the shell writes meanwhile is read, so that it never waits on a full terminal
 			self.read_for(0.05)
-			now = self._busy()
+			now = self._busy(pid)
 			if now is not None and now[0] == 'Z':
 				return False
 			if now is None or now[0] != 'S' or now[2] or now != seen:
