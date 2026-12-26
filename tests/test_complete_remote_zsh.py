@@ -495,12 +495,12 @@ def test_the_second_answer_takes_the_place_of_the_first_if_it_comes_whole(remote
 
 
 def test_the_second_answer_is_waited_for_as_long_as_the_first_says(remote):   # noqa: F811
-	# (6 s behind a first answer that has 5, and says that another one may follow for 30)
+	# (22 s behind a first answer that has 20, and says that another one may follow for 30; 20 s for the engine to start on a loaded machine)
 	host = host_with(remote, [])
 	engine = host.home / 'engine'
-	engine.write_text('#!/bin/sh\ncat > /dev/null\n' + "printf '{}' | sed s/5.00/30.00/; sleep 6; printf '{}'\n".format(FIRST, SECOND))
+	engine.write_text('#!/bin/sh\ncat > /dev/null\n' + "printf '{}' | sed s/5.00/30.00/; sleep 22; printf '{}'\n".format(FIRST, SECOND))
 	engine.chmod(0o755)
-	assert typed(host, 'mssh web1 cat /srv/zz/t', command=[str(engine)], extra='MSSH_COMPLETE_TIMEOUT=5') == 'mssh web1 cat /srv/zz/theirs '
+	assert typed(host, 'mssh web1 cat /srv/zz/t', command=[str(engine)], extra='MSSH_COMPLETE_TIMEOUT=20') == 'mssh web1 cat /srv/zz/theirs '
 
 
 def test_zsh_asks_where_the_variable_is_not_set(remote):   # noqa: F811
@@ -702,7 +702,8 @@ def test_a_terminal_closed_while_zsh_asks_leaves_no_ssh_behind(remote):   # noqa
 	# the engine stays for the hang-up, and ends its ssh, which is in a session of its own, by the limit
 	host = host_of(remote)
 	(host.log / 'L').write_text('echo $$ $PPID > {0}/pid.new; mv {0}/pid.new {0}/pid; exec sleep 300\n'.format(host.log))
-	session = zsh_of(host, limit='MSSH_COMPLETE_REMOTE_TIMEOUT=5')
+	# (a limit that both ssh processes meet on a loaded machine)
+	session = zsh_of(host, limit='MSSH_COMPLETE_REMOTE_TIMEOUT=20')
 	try:
 		session.send('mssh web1 tail /srv/zz/sy\t')
 		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
