@@ -105,4 +105,9 @@ Runs after those changes, on 2026-12-25:
 - **test_complete_remote_shell.py in the shell images:** CentOS 7 (bash 4.2) 146 passed, 65 skipped (the editor's rows); Rocky 8 (bash 4.4) and Debian 13 (bash 5.2) 211 passed each; bash 5.0 and 5.3 210 passed, 1 skipped each.
 - **The editor's rows of test_complete_keys.py and test_complete_shells.py,** Python 3.14: 55 passed, 1 skipped.
 - **On the code before each fix** its new rows fail, but for those that hold what was already so (a directory, a name that cannot go in whole, nothing typed meanwhile, the idle logout). The rows for the folder with `$old` and `alpha`, the password sweep, Esc in the menu and the idle logout each fail with their code broken; the row for the variable that is not set passes with a slow `ssh`, where it failed before.
-- **Not run on it:** every completion test file, the whole suite, Python 3.11, EL9, a real sshd, ble.sh, macOS.
+
+On the code as it is now (keys typed ahead without an open connection come behind what TAB puts in, as before; a quote is closed in front of typed keys too), on 2026-12-25:
+- **Every completion test file,** Python 3.14: 7923 passed, 668 skipped, 13 expected failures. (The index build that a SIGTERM ended once, above, went through.)
+- **The two remote test files, the editor's, the picker's and the terminal's:** Python 3.14 813 passed, 2 skipped; Python 3.6 774 passed, 41 skipped.
+- **test_complete_remote_shell.py in the shell images:** Rocky 8 (bash 4.4) and Debian 13 (bash 5.2) 226 passed each; bash 5.3 225 passed, 1 skipped; CentOS 7 (bash 4.2) 158 passed, 68 skipped (the editor's rows).
+- **Not run on it:** the other test files, Python 3.11, a real sshd with the editor (what asks is bash's own TAB's, which ran against OpenSSH 7.4 to 10.6), macOS.
