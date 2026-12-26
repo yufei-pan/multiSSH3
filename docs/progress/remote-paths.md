@@ -183,7 +183,7 @@ zsh (5d), on 2026-12-26. Tried first in containers, zsh 5.0.2, 5.5.1, 5.8 and 5.
 What zsh's first review changed, on 2026-12-26:
 - **Nothing goes in front of the text behind the cursor:** no space and no closed quote, in the menu, with a key typed during the wait, with one name. With an open quote and `&& rm -rf old` behind the cursor, a chosen name closed the quote, and this machine would have run the rest.
 - **The open quote is read from the word as typed:** a word of two quotes got a stray one or none, a pair of backticks inside a double quote left it open, and mssh inside backticks got a `'`.
-- **A name's end behind the cursor** (`sy|slog`, `|data`) goes in with the name, not twice.
+- **A name's end behind the cursor** (`sy|slog`, `|data`) stays, and does not go in again.
 - **ssh gets neither `MATCH` nor `ZLE_LINE_ABORTED`;** `BUFFER` left the list, as nothing exports it to the engine.
 - **The real plugins were tried** (zsh 5.9, in the review): nobody is asked while typing. Where zsh-autocomplete's list already shows this machine's names for the path, TAB takes one and asks nobody (seen again after the changes). With fzf-tab lone names and menus outside quotes work; in a quote its menu never opens, and behind `$HOME` in a double quote its TAB writes the value out, both also with no host asked.
 
@@ -193,3 +193,9 @@ Runs after those changes, on 2026-12-26:
 - **Every zsh row** of test_complete_remote_zsh.py, test_complete_zsh_options.py, test_complete_shells.py and test_complete_keys.py, and the two calls of ssh: CentOS 7 (zsh 5.0.2) 2708 passed, 192 skipped; Debian 13 (zsh 5.9) 2874 passed, 26 skipped.
 - **test_complete_remote.py and test_complete_remote_shell.py,** Python 3.14: 556 passed, 71 skipped. The bash and fish glue are byte for byte as before.
 - **Not run on it:** the other test files, Python 3.11 and 3.6 by themselves, a real ssh and sshd with zsh, macOS.
+
+What zsh's re-review changed, on 2026-12-26:
+- **What stands behind the cursor stays, whole.** Where several names ended in it (`/srv/logs/|.log` with `a.log` and `b.log`), one TAB took it off the line, and an Enter typed ahead ran the command on the folder. A name's end that is there already is now left out of what goes in, and nothing takes from what was typed. So after `sy|slog` no space, quote or `/` comes, a link to a directory in front of a `/` is not doubled, and a name cut short beside a whole one no longer leaves the other looking alone.
+- **The cursor stays behind the name** where anything stands behind it: it jumped to the word's end, and keys typed meanwhile went behind `&& rm -rf old`.
+- **The opening quote stays** where blanks stand behind the cursor in a quote left open. zsh drops it as it puts in what several names share, after `compset -q` too and without mssh, so the released glue lost it as well, and the host's names did the same. Nothing goes in there now, and the names are listed.
+- **Two rows** that could fail on a slow machine have longer limits.
