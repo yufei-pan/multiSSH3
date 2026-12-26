@@ -222,7 +222,7 @@ class Server(object):
 			os.killpg(self.sshd.pid, signal.SIGKILL)
 			self.sshd.wait()
 		if self.folder is not None:
-			shutil.rmtree(self.folder)
+			shutil.rmtree(self.folder, ignore_errors=True)  # (the master that was told to exit takes its socket away in the same moment)
 
 
 @pytest.fixture
