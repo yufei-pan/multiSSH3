@@ -27,9 +27,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   './logs/#HOST#'` gives `./logs/h2/access.log` for a host without rsync and `./logs/h1/nginx/access.log`
   for the others. The retry also trusts the host with the names of what is written below the destination where this
   machine's scp is of OpenSSH before 9.0 (CentOS 7, EL8), as `-W` does; a word for rsync in `-ea`, as `-ea=--stats`, keeps
-  scp out.
+  scp out. A second run finds the destination there and puts the directory inside it, beside the first run's files. The way out: make the
+  destination first (`mkdir -p logs/h1 logs/h2`); every run then lands inside it.
 - Why: the host's files cannot be seen from here, and refusing the retry would also refuse a file gathered to
-  a new name.
+  a new name. Making the destination a directory first, and turning it back into the file where a lone file
+  came (written for 6.90, not taken), is more to go wrong than this, and moves the files that scripts read
+  where no host has rsync.
 - Revisit when: someone hits it.
 - Approved: 2026-10-24, the user chose "Keep it, record the gap" (the scp retry keeps copying a `dir/` as
   rsync would); on what it trusts the host with, the user, 2026-12-25: "As now".
@@ -104,13 +107,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: under `sudo -E` (or any sudo that keeps HOME), mssh runs as root and does not load
   the user's `~/.multiSSH3.config.json`: a file of another uid, skipped with the usual "owned by uid ..., not by
-  you or root" warning. So `sudo -E mssh --store_config_file` writes the settings of the system configs plus the
-  command line, and the user's earlier settings stay only in the `.bak` (the default answer `b`; `o` keeps no
-  copy). The file is written as the user since 6.40. Where a system config was loaded, that system config is
+  you or root" warning. Named, it is loaded: `sudo -E mssh --config_file=~/.multiSSH3.config.json ...`; with
+  `--store_config_file` too, the earlier settings are kept. Without that, `sudo -E mssh --store_config_file`
+  writes the settings of the system configs plus the command line, and the user's earlier settings stay only in
+  the `.bak` (the default answer `b`; `o` keeps no copy). Where a system config was loaded, that system config is
   the one written without a path, as for anyone with no config of their own.
-- Why: as root, mssh loads only configs of root's own: a config can set program paths (`_sshPath`, ...), so a
-  user's file would choose what root runs.
-- Revisit when: someone needs their own settings under `sudo -E`.
+- Why: as root, mssh loads by itself only configs of root's own: a config can set program paths (`_sshPath`, ...),
+  so a user's file would choose what root runs.
+- Revisit when: naming the file is not enough for someone.
 - Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
 
 ### Under sudo, a program calling main() runs its threads as the user while a config is written
@@ -123,17 +127,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   and its error handling, for a case no known program has.
 - Revisit when: a program calls `main()` with these options under sudo while its other threads work.
 - Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
-
-### Reading mssh's runtime state may create its directory
-- Kind: known limitation
-- What the operator sees: a library call that does not update the unreachable-hosts cache
-  (`will_update_unreachable_hosts=False`, `no_start`) and mssh-complete's index build create mssh's private
-  runtime directory (mode 0700) when it is missing, and tighten one of the operator's own that others can
-  read. 6.38 did that only when writing. `runtime_dir(create=False)` is still accepted and does the same.
-- Why: a separate read path had to predict where a write would go, and got it wrong in 6.36. One path cannot
-  disagree with itself.
-- Revisit when: a caller needs mssh to leave the runtime directory alone.
-- Approved: 2026-10-28, the user chose "One path (Recommended)".
 
 ### Esc does nothing while the terminal is under 3 rows
 - Kind: known limitation
@@ -148,30 +141,32 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### A dual-stack host that is down is waited out on every run
 - Kind: known limitation
 - What the operator sees: a name with an IPv4 address that does not answer and an IPv6 address this machine has no route to
-  makes ssh wait the whole ConnectTimeout (30 s by default) and print only its last error, `Network is unreachable` (`Cannot find
-  host! (port 22: Network is unreachable)` in the default output), as glibc gives ssh an address with no route last, whatever
-  `/etc/gai.conf` prefers. That reason does not put a host on the unreachable list, so such a host is tried, and waited out, on
-  every run, as in every version. Workaround: `AddressFamily inet` in the ssh config for such hosts, or `-ea -4`: ssh then gives
-  the IPv4 address's error, and the host goes on the list.
+  ends with ssh's `Network is unreachable` (`Cannot find host! (port 22: Network is unreachable)` in the default output), as glibc
+  gives ssh an address with no route last, whatever `/etc/gai.conf` prefers. mssh puts it on the unreachable list where ssh took
+  the whole of mssh's connect timeout (`DEFAULT_SSH_CONNECT_TIMEOUT`, 30 s). Where ssh was done with the IPv4 address sooner, it is
+  tried, and waited out, on every run: with a shorter `-o ConnectTimeout` in `-ea`, with that setting at 0, and for an address on this
+  machine's own network, for which the system says `No route to host` after a few seconds. Workaround: `AddressFamily inet` in
+  the ssh config for such hosts, or `-ea -4`: ssh then gives the IPv4 address's error, and the host goes on the list.
 - Why: `Network is unreachable` is about this machine's routes, not the host: an IPv6-only name fails with it at once, so a skip
   saves no wait, and after a moment offline every host would be skipped once the network is back. ssh does not say that an
-  address before the last one timed out.
+  address before the last one did not answer; only a wait as long as the timeout tells, and mssh knows no timeout but its own.
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
+- Narrowed: 6.90: such a name is listed where the try took the whole connect timeout. Up to 6.89 it never was.
 
 ### A file copy to a host that does not answer waits out the connect timeout twice
 - Kind: known limitation
 - What the operator sees: a file copy to a host that does not answer waits out ssh's connect timeout (30 s by default) twice,
   rsync's ssh and then scp's (rsync's again where `-ea` holds a word for rsync; scp's again where rsync turned down its options,
   as it does an attached `-i/path`), on the run that lists the host; later runs skip it. A host that is
-  not listed is waited out twice on every run: a down name whose IPv6 address has no route from here (`-ea -4` lists it, as [the dual-stack
-  entry](#a-dual-stack-host-that-is-down-is-waited-out-on-every-run) says), and one where mssh sees none of ssh's lines ([the
-  entry below](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). Under a `-t`
+  not listed is waited out twice on every run: some down names with an IPv4 and an IPv6 address ([the dual-stack
+  entry](#a-dual-stack-host-that-is-down-is-waited-out-on-every-run)), and one where mssh sees none of ssh's lines ([the
+  entry below](#a-down-host-that-mssh-does-not-put-on-the-unreachable-list)). Under a `-t`
   shorter than the connect timeout, `-t` stops rsync first: the host is listed after one wait, and scp is not tried. A copy whose
   host stops answering midway waits out ssh's keepalives (`ServerAliveInterval` times `ServerAliveCountMax`, 60 s by default);
   where rsync then exits 255 (a push may exit 10 and a gather 12 instead, by a race and rsync's version; those are not retried),
   the second connect timeout follows if the host stays down, and the host is then listed, unless your own `-E FILE` or `-yi KEY`
-  sits beside a word for rsync ([below](#without-sshs-own-lines-a-commands-host-that-cannot-be-reached-is-not-put-on-the-unreachable-list)). As in 6.56.
+  sits beside a word for rsync ([below](#a-down-host-that-mssh-does-not-put-on-the-unreachable-list)). As in 6.56.
 - Why: mssh tries scp after rsync's ssh failed, as in 6.56 (rsync once more where `-ea` holds a word for rsync), also when ssh's
   line says it could not connect. That line can name
   another host than the one meant (OpenSSH 7.4 read `-ea '-P 2223'`, which 6.58 gave rsync's ssh as written, as a host named
@@ -185,96 +180,55 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   or with `-q` said nothing, and the host was never listed.
 - Widened: 2026-12-07, 6.61, chief's decision C574 (C463's reason, the plan of the 6.61 deferral): after rsync turned
   down its options, scp runs once more where its ssh's line says it could not reach the host, and waits out the connect timeout
-  a second time, where 6.60 waited once. A host that line does not list there (ssh's lines hidden; a dual-stack name whose
-  IPv6 address has no route, waited out on its IPv4 address) is waited out once on every run, as in 6.60.
+  a second time, where 6.60 waited once. A host that line does not list there (ssh's lines hidden; up to 6.89 also a dual-stack
+  name whose IPv6 address has no route) is waited out once on every run, as in 6.60.
 
-### Without ssh's own lines, a command's host that cannot be reached is not put on the unreachable list
+### A down host that mssh does not put on the unreachable list
 - Kind: known limitation
-- What the operator sees: where mssh sees none of its ssh's own lines for a command (`-y` in `-ea`, as ssh refuses `-E` beside
-  it; your own `-E`, `-q`, or `-o LogLevel=QUIET` or `FATAL` in `-ea`, or `LogLevel QUIET` or `FATAL` in your ssh config
-  (`~/.ssh/config`, `/etc/ssh/ssh_config`), which leave mssh's log empty (`FATAL` keeps only ssh's fatal lines, below); a host
-  whose log file mssh cannot make: too many open files, a full filesystem), a host that cannot be reached is not put on the
-  unreachable list unless `-t` stopped it first, so each run waits it out, as in 6.55. A file copy to such a host with `LogLevel`
-  `QUIET` or `FATAL`, in `-ea` or in your ssh config, or with `-qi KEY` in `-ea` (ssh's `-q` behind its flags with an option and
-  its value, which rsync's ssh gets and scp reads as its own; a lone `-q` is rsync's), waits out the connect timeout twice on
-  every run:
-  every copy to a host that does not answer waits twice on the run that lists it ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)),
-  and with these settings a host that does not answer at connect prints nothing, so it is never listed unless `-t` stopped it
-  first. With `-yi KEY` or `-E FILE`, rsync's ssh logs to syslog or to FILE, and scp stands in without them: its ssh's line
-  lists the host, after two waits, as for any copy. Beside a word for rsync in `-ea`, rsync runs again in scp's place, with
-  them, and the host is never listed ([the entry
-  below](#with-a-word-for-rsync-in--ea-a-copy-whose-connection-failed-is-not-tried-with-scp)). A copy by `--scp` leaves them
-  out too, and lists the host after one wait. Under
-  `FATAL`, OpenSSH 7.4 still prints the banner timeout of a host that takes the connection and never sends its banner, which is
-  listed. A key copy with no command (`--copy_id` alone) never puts a down host on the list, so each such run
-  waits it out; a copy followed by a command does list it where mssh sees that command's ssh lines.
-- Why: mssh tells ssh's lines from the remote command's only by ssh's log (with `-y` they go to syslog, with your own `-E` to your
-  file, with `-q` nowhere, and where no log file can be made they share stderr with the command's), and since 6.55 a remote
-  command's own ssh never puts its host on the list. Reading ssh's lines from the stream they share with the command's, as before
-  6.55, could list a host for the command's own lines, the worse error. A copy whose rsync's ssh could not connect tries scp, or
-  rsync once more beside a word for rsync ([the entry above](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice)), and mssh does not read
-  ssh-copy-id's lines, which mix its ssh's with its own.
-- Revisit when: someone runs with those options and minds the wait.
-- Approved: 2026-12-05, the user's answer: "2. kl" (the option: known limitation).
-- Widened: 2026-12-05, chief's decision C444 (a widening of the user's same-day approval); 2026-12-05, chief's decision C445
-  (`LogLevel QUIET` in the ssh config named beside the `-ea` form); 2026-12-05, chief's decision C448 (`LogLevel FATAL`, which
-  hides ssh's connect line too, named beside `QUIET`)
-- Narrowed: 2026-12-06, 6.59, for a copy with `-E FILE` or `-yi KEY` (a `-y` in a word rsync's ssh gets): scp standing in gets
-  neither, so that copy's host is listed. Not for a lone `-y` or `-vy`, nor `-E` with its file attached: those are rsync's, and
-  scp gets them as written and refuses them, as in 6.58.
-- Widened: 2026-12-06, 6.60, the user's answer "(A) rsync word decides (Recommended)": `-E FILE` or `-yi KEY` beside a word for
-  rsync (above).
+- What the operator sees: in these cases a host that is down is tried, waited out and counted on every run, where others are skipped
+  for 10 minutes after the first:
+  - mssh sees none of its ssh's lines: `-y`, your own `-E`, `-q`, or `-o LogLevel=QUIET` or `FATAL` in `-ea`; `LogLevel QUIET` or
+    `FATAL` in your ssh config; or no log file could be made for the host (too many open files, a full filesystem). A `-t` shorter
+    than ssh's connect timeout (30 s by default) lists it all the same, and so does, under `FATAL`, OpenSSH 7.4's banner timeout.
+    A copy waits [twice](#a-file-copy-to-a-host-that-does-not-answer-waits-out-the-connect-timeout-twice) on every run there: with
+    `LogLevel` `QUIET` or `FATAL`, with `-qi KEY` (a lone `-q` is rsync's), and with `-E FILE` or `-yi KEY` beside a word for rsync
+    ([below](#with-a-word-for-rsync-in--ea-a-copy-whose-connection-failed-is-not-tried-with-scp)). Without such a word scp, which
+    gets neither `-E FILE` nor the `-y`, lists the host after the two waits, and `--scp` after one.
+  - `--copy_id` alone. With a command behind it, the command lists the host.
+  - under a `-t` shorter than ssh's connect timeout, ssh wrote a line before it tried to connect: its warning for a missing `-i` file
+    (`-k`, `-ea '-i ...'`), `Unsupported option` for a line of the ssh config (OpenSSH 10.0 on `RSAAuthentication` or
+    `CompressionLevel`), or debug lines (`-v`, `LogLevel DEBUG`). With a longer `-t`, or none, ssh's own line lists it.
+  - `--ipmi` under such a `-t`, where ipmitool runs on the host over ssh (`-im ssh_ipmitool`, no ipmitool here, or one that failed)
+    and nothing came back: a listed host even comes off, also where another definition's tool then fails here.
+- Why: a working host on the list is skipped with exit code 0, the worse error, so a line that may not be mssh's own ssh's, or not
+  about that host, lists none. Without ssh's log, its lines cannot be told from the remote command's; `ssh-copy-id` mixes them
+  with its own; a line ssh wrote before `-t` may be the host's answer; and ipmitool on a node whose ssh works can stay quiet past
+  `-t` when the BMC is wedged.
+- Revisit when: an operator minds the wait in one of these cases.
+- Approved: ssh's lines not seen: 2026-12-05, the user's answer "2. kl" (the option: known limitation), widened the same day by
+  chief's decisions C444, C445 and C448, narrowed 2026-12-06 in 6.59 (scp standing in gets neither `-E FILE` nor the `-y` of `-yi KEY`),
+  and widened that day in 6.60 by the user's answer "(A) rsync word decides (Recommended)" (the two beside a word for rsync). A line
+  before the connect: chief's decisions C480 (2026-12-05, under the user's answer "Keep 6.56's results (Recommended)") and C483
+  (2026-12-06). `--ipmi`: chief's decision C479 (2026-12-05), widened 2026-12-06 by the user's answer "yeah kl" and chief's decision
+  C491.
 
 ### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
 - Kind: known limitation
-- What the operator sees: `mssh -t 5 node 'sleep 20'` with `node` up: nothing comes back for 5 s, mssh stops the command (run 1
-  shows `Timeout!` and return code 124) and lists `node`, and later runs skip it, with exit 0, until the entry runs out (600 s by
-  default; `-a` tries it). As in 6.55, 6.56 and every version with `-t`; README says so under `-x, --skip_unreachable`.
-- Why: silence cannot tell a host that never answered from a command quiet from the start. Telling them apart needs ssh's text,
-  the rules every review round of 6.53 to 6.56 found wrong, or a connect timeout shorter than `-t`, which lists a working host
-  whose sshd greets late (6.57's build measured one greeting 1.5 s after the connect under `-t 2`, listed and skipped by the next
-  run).
-- Revisit when: an operator's quiet commands under `-t` are skipped and it matters, or ssh offers a sign of the login that mssh
-  can read without its text.
+- What the operator sees: a copy quiet past `-t` (rsync going through a large unchanged tree), or a command quiet past it where ssh
+  logs no notice on the host's key (`SSH_STRICT_HOST_KEY_CHECKING` true and the key known; a shared connection, `ControlMaster`;
+  `LogLevel` `ERROR` or less): mssh stops it (`Timeout!`, return code 124) and lists the host though it is up, and later runs skip
+  it, with exit 0, until the entry runs out (600 s by default; `-a` tries it). README says so under `-x, --skip_unreachable`.
+  Elsewhere the host of a quiet command is not listed (6.90), and the price is a host that sends its key and then hangs at login
+  (keys on a home folder that hangs): it is not skipped either, so each run waits `-t` for it and counts it as failed.
+- Why: silence cannot tell a host that never answered from a command quiet from the start. The notice on the key can, which ssh logs
+  once the host has sent it, and mssh can tell it from a jump host's only in a command's own log. A connect timeout shorter than
+  `-t` would list a working host whose sshd greets late (6.57's build measured one greeting 1.5 s after the connect under `-t 2`,
+  listed and skipped by the next run).
+- Revisit when: an operator's quiet copies under `-t` are skipped and it matters.
 - Approved: 2026-12-05, the user's answer "Keep 6.56's results (Recommended)" (option (b) of the question on which hosts `-t` may
   still list).
-
-### Under `-t`, a warning ssh gives while it reads its config or options keeps a down host off the unreachable list
-- Kind: known limitation
-- What the operator sees: with `-t` shorter than ssh's connect timeout (30 s by default), a host that does not answer is not put
-  on the unreachable list when ssh warned while reading its options or config: `Warning: Identity file ... not accessible` for a
-  missing `-i` file (`-k`, `-ea '-i ...'`), on stderr, or `FILE line N: Unsupported option "..."` (OpenSSH 10.0 on
-  `RSAAuthentication` or `CompressionLevel`, which 7.4 still takes), in ssh's log for a command and on stderr for a copy. The same
-  goes for ssh's debug lines (`-ea -v` on a command or an `--scp` copy, or `LogLevel DEBUG` in the ssh config), which ssh writes
-  before the connect fails (measured with `-ea -v` on a command, on OpenSSH 7.4 and 10.0). Each run waits it out until `-t` stops it, and counts it, as in
-  6.56 (and in 6.55 for the `-i` warning). With `-t` longer than ssh's own timeouts, ssh's line lists it.
-- Why: under `-t` a line ssh wrote before the stop is an answer unless mssh hides it from its output (`ERROR_MESSAGES_TO_IGNORE`),
-  as in 6.56; telling these lines from the host's first answer means rules on ssh's text. A connect timeout shorter than `-t`
-  lists a host with the `-i` warning by ssh's own line (measured on 6.57's first build), at the cost the user declined (a working
-  host whose sshd greets late is listed).
-- Revisit when: an operator under `-t` with such a warning or ssh's debug lines minds the wait.
-- Approved: 2026-12-05, chief's decision C480 (a widening under the user's answer "Keep 6.56's results (Recommended)")
-- Widened: 2026-12-06, chief's decision C483: ssh's debug lines (`-v`, `LogLevel DEBUG`).
-
-### Under `-t`, an `--ipmi` run whose `ssh_ipmitool` try `-t` stops before anything came back leaves the host off the unreachable list
-- Kind: known limitation
-- What the operator sees: `mssh --ipmi -t 5 node1 'power status'` where ipmitool here fails, so mssh runs ipmitool on the host
-  through its own ssh (`ssh_ipmitool`; also `-im ssh_ipmitool`, or no ipmitool here). If `node1` does not answer and `-t`
-  (shorter than ssh's 30 s connect timeout) stops that ssh before anything came back, `node1` is not listed (one a command listed
-  comes off), and each such run waits it out and counts it, as in 6.55 and 6.56; README says so under `-x, --skip_unreachable`.
-  Where a later definition run here (ipmitool or redfishtool) follows that try and fails, a listed `node1` comes off too, as in
-  6.55. 6.56 kept it listed after a failed redfishtool, and after a failed ipmitool only where mssh skipped that ipmitool's own
-  ssh retry as a repeat of the first try (`admin@node1` with the definition's user `admin`); where the retry ran, it was the
-  last try, quiet too, and 6.56 took the host off as well. A command without `--ipmi` lists it, and so does an `ssh_ipmitool`
-  try whose ssh says it could not connect.
-- Why: ipmitool on the host can stay quiet past `-t` when its BMC is wedged; listing would make every later command skip a node
-  whose ssh works.
-- Revisit when: an operator's `--ipmi` runs under `-t` keep waiting on down hosts.
-- Approved: 2026-12-05, chief's decision C479
-- Widened: 2026-12-06, the user's answer "yeah kl": a quiet `ssh_ipmitool` try followed by a failed redfishtool definition takes a
-  listed host off (6.56 kept it).
-- Widened: 2026-12-06, chief's decision C491: the same with a failed ipmitool definition run here in redfishtool's place (6.56
-  kept the host listed only where mssh skipped that ipmitool's ssh retry as a repeat of the first try).
+- Narrowed: 6.90, chief's decision C1299, 2026-12-25; the user is told (to undo: "a host that only sent its key still counts as
+  unreachable under -t"). Up to 6.89 `mssh -t 5 node 'sleep 20'` listed a working `node`.
 
 ### On a copy, a lone flag in `-ea` is rsync's, and scp reads `-l` and `-S` as its own
 - Kind: known limitation
@@ -535,39 +489,23 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-09, from 6.66's final review; deferred to 6.67, then 6.68, while the question was open; approved as a known
   limitation by the user, 2026-12-09.
 
-### `-k`, `-s` or `--store_config_file` right before `--config_file=FILE` takes the word after it
+### Two ways to write `--config_file` are read otherwise than you may mean
 - Kind: known limitation
-- What the operator sees: an option whose value is optional reads the line without `--config_file` and its file, so it
-  takes the next word as its value: `mssh -k --config_file=lab.json web1 uptime` uses `web1` as the key file and `uptime`
-  as the host, as `mssh -k web1 uptime` does, where the operator likely meant the default key and the host `web1`. The
-  same in 6.67 and every earlier version. The completion engine does not drop `--config_file` and its file first, so it
-  reads such a line as the operator likely meant, not as mssh runs it: in `mssh -k --config_file lab.json id
-  'web1 -p hunter2' uptime` it takes `id` for the hosts, so the warnings do not mark the hosts word mssh stops at.
-- Why: the rule keeps `mssh --store_config_file --config_file=base.json out.json` writing `out.json` (base untouched) and
-  `mssh -s --config_file=x src web1` syncing `src`; reading those options as given no value there rewrote base.json and
-  read `src` as a host (6.67's first try), and a rule for `-k` alone would be one more exception the warnings would have to
-  copy. README states the rule under `--config_file`. Reading such a line as mssh does would put a copy of mssh's rule in the
-  engine, which 6.71's design keeps out of it, for lines with `-k`, `-s` or `--store_config_file` right before
-  `--config_file`.
+- What the operator sees:
+  - Right behind an option whose value is optional (`-k`, `-s`, `--store_config_file`), `--config_file` and its file are read first, and
+    that option takes the next word: `mssh -k --config_file=lab.json web1 uptime` uses `web1` as the key file and `uptime` as the host, as
+    `mssh -k web1 uptime` does, where the default key and the host `web1` were likely meant. The warnings before Enter read such a line as
+    it was likely meant, so they miss a word mssh stops at there.
+  - After a bare `--config_file`, a file whose name starts with `-` is read as an option: `mssh --config_file -p.json node1 true` takes
+    `.json` as the password and loads `multiSSH3.config.json`, if that is there, and `-x.json` stops mssh (exit 2).
+    `--config_file=-p.json` and `--config_file ./-p.json` load the file.
+- Why: each word has one reading, which no rule for one option changes: `mssh --store_config_file --config_file=base.json out.json` is to
+  write `out.json` and `mssh -s --config_file=x src web1` to sync `src`, and whether `-pSECRET` is a password is not to depend on the
+  files of a folder. README states both rules under `--config_file`. A copy of the first in the warnings is more than the case is worth.
 - Revisit when: an operator reports it.
-- Approved: chief's decision, 2026-12-13 (C699), not the user's words: option (A), a known limitation with the one README
-  sentence stating the rule. The engine's reading by chief's decision C894, 2026-12-16, option (A) (undo: "build the engine's
-  role rule for --config_file beside an option whose value is optional"), not the user's words: the user may reverse it.
-
-### A bare `--config_file` cannot name a file whose name starts like a short option
-- Kind: known limitation
-- What the operator sees: mssh reads the word after a bare `--config_file` as it reads every word, so a file that is there
-  and whose name starts with `-` is read as an option, or stops mssh, and is not loaded. `mssh --config_file -p.json node1
-  true` takes `-p.json` as `-p` with the password `.json` (the `> mssh ...` line says `--password=-`), and loads
-  `multiSSH3.config.json` if that is there, else warns `Warning: Config file 'multiSSH3.config.json' not found, ignoring
-  it.`; `-u.json` sets the user name `.json`; `-x.json` stops mssh with exit 2 (`unrecognized arguments`). Measured on 6.69
-  (Python 3.6 and 3.11); 6.68 the same. `--config_file=-p.json` and `--config_file ./-p.json` load the file.
-- Why: one reader decides what every word is (lessons, 2026-12-13). Letting a file that is there win over the option
-  reading would make the same words mean two things by what the folder holds (whether `-pSECRET` is a password would
-  depend on the folder's contents), and `--config_file=FILE` names any file.
-- Revisit when: an operator reports it.
-- Approved: chief's decision, 2026-12-14 (C736), not the user's words: a known limitation with the one README line. To undo,
-  the user says: "let an existing file win over the option reading after a bare --config_file".
+- Approved: chief's decisions, not the user's words: C699, 2026-12-13, and for the warnings C894, 2026-12-16 (undo: "build the engine's role
+  rule for --config_file beside an option whose value is optional"); C736, 2026-12-14 (undo: "let an existing file win over the option
+  reading after a bare --config_file").
 
 ### A password written into another option's value is shown and recorded
 - Kind: known limitation
@@ -644,7 +582,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     encoding, and on Alpine Linux any line with such a byte in front of the option); and a line that names no mssh
     (`$MSSH -p SECRET web1`, or an alias of yours for mssh, `m -p SECRET web1`).
 
-  fish draws its own suggestion, where mssh has no hook, and so does a ble.sh from before 0.4.0-devel3 (0.3 included). Also drawn:
+  fish draws its own suggestion, where mssh has no hook (since fish 4.0 a function, `fish_should_add_to_history`, can keep a line out of
+  its history, as a space in front of the line does; mssh defines none), and so does a ble.sh from before 0.4.0-devel3 (0.3 included). Also drawn:
   after a zsh-autosuggestions loaded late with no prompt in between (zinit turbo with `_zsh_autosuggest_start` in `atload`), at the
   first key and on for as long as you type what it shows, or before zsh 5.3 at every key until the next prompt; after `ble-reload`
   (and `ble-update`, which ends in it), until the glue is read again or a new shell is opened; and, as in 6.79, with ble.sh's
@@ -1128,8 +1067,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
   - A range that counts down (`node[10-1]`) names no host: mssh warns, and does not count it, as a script's `node[1-$N]` with N of 0 is meant so.
     In a variable or alias that `-X` names, it says nothing.
-  - `10.0.1.*` (also `10.0.1.x`, `10.0.1.?`) names `10.0.1.1` to `10.0.1.254`, as among the hosts. In a run on a larger network (`10.0.0.0/22`)
-    `10.0.1.0` and `10.0.1.255` are hosts too: `10.0.1.0/24` skips all of them.
   - An address with the length of its network (`10.0.0.5/24`) is that host alone, and so is one with a length or a mask that no network has
     (`10.0.0.0/42`, `10.0.0.0/225.255.255.0`): mssh warns, and does not count it. A mask that starts as a host's address can (`/155.255.255.0`) is read
     as a second host, without a word.
@@ -1379,7 +1316,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `activate-global-python-argcomplete` sets it), `mssh h CMD <TAB>` for a remote command with no completion file
   of its own completes local file names, as with bash-completion alone. bash would run the `-D` completer for
   `CMD` itself. The glue itself starts no local program named like the remote command; the completion it asks may, for the command's
-  options: TAB behind `mssh h ls --` starts this machine's `ls --help`, as TAB behind a plain `ls` does.
+  options and names, as for the command typed here: TAB behind `mssh h ls --` starts this machine's `ls --help`, git's completion asks the `git` of this
+  machine, and bash-completion's for `kubectl` its `kubectl`.
 - Why: the `-D` completer runs the local program of that name (argcomplete starts it with `_ARGCOMPLETE=1`),
   which need not be the remote one, nor anything to run here; the glue loads a command's completion with
   bash-completion's loaders and does not call `-D`.
@@ -1443,8 +1381,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### With nocasematch on in bash, a Ctrl-C during a TAB can leave it off
 - Kind: known limitation
-- What the operator sees: with `shopt -s nocasematch` on in the interactive bash, a Ctrl-C while TAB, Ctrl-R
-  or the line editor is working can leave nocasematch off until it is turned on again. A command's
+- What the operator sees: with `shopt -s nocasematch` on in the interactive bash, a Ctrl-C while TAB works (on bash 4.3 to
+  5.2 only once mssh's query is answered, since 6.49) can leave nocasematch off until it is turned on again. A command's
   completion function, bash-completion's loaders, a Ctrl-R binding mssh took over and PS1's command
   substitutions run with nocasematch off and bash's default IFS, not the shell's; a compspec's `-X` pattern
   does not follow the shell's nocasematch.
@@ -1583,9 +1521,10 @@ each entry).
 - Kind: known limitation
 - What the operator sees: under readline, in a remote command typed in double quotes (`mssh h "cat zz<TAB>`), or a
   double-quoted argument (`mssh h cat "zz<TAB>`), a local file name holding `!` is not offered.
-- Why: with history expansion on, bash reads a `!` inside double quotes, and a backslash before it stays in the word, so
-  no writing of the name reaches the remote shell as named. In single quotes (`mssh h 'cat zz<TAB>`) the name is offered;
-  with `set +H` it can be typed.
+- Why: with history expansion on, bash reads a `!` inside double quotes, and a backslash before it stays in the word. Only a
+  writing that closes the quote around it (`"cat zz"\!"x"`) reaches the remote shell as named, and after one readline's word
+  starts behind the last quote, so the next TAB would find nothing. In single quotes (`mssh h 'cat zz<TAB>`) the name is
+  offered; with `set +H` it can be typed.
 - Revisit when: an operator needs such names in double-quoted commands.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
 
@@ -1664,7 +1603,7 @@ Found while confirming and reviewing 6.42's fixes (the user's words are in each 
   its background child, up to about 0.3 s on mssh lines (as long as mssh's suggestion strategy runs in it), and the
   `command true` it runs after starting that child, for about a millisecond. It cannot end the shell; press Ctrl-C
   again. zsh-autosuggestions' synchronous mode (`unset ZSH_AUTOSUGGEST_USE_ASYNC` after loading it) avoids it, with
-  mssh's grey text then given 50 ms.
+  mssh's grey text then given 80 ms.
 - Why: the cause is in the plugin's async fetch on zsh before 5.8, its child and its `command true` (zsh change 44214
   fixed the terminal handover in 5.8); mssh's own queries no longer take the terminal.
 - Revisit when: zsh-autosuggestions changes its async child (reported: https://github.com/zsh-users/zsh-autosuggestions/issues/861), or an operator hits it often.
@@ -1708,25 +1647,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone using `_expand` reports it.
 - Approved: 2026-11-05, the user chose "Known limitation (Recommended)".
 
-### ble.sh: a variable name typed inside a double-quoted command is completed with a space and the quote left open
+### ble.sh and zsh: a variable name typed inside a double-quoted command is completed with a space and the quote left open
 - Kind: known limitation
-- What the operator sees: with ble.sh, `mssh h "cat $HOM<TAB>` gives `"cat $HOME `: the variable's name and a space, the quote
-  still open. As in 6.42.
-- Why: low impact, seen at once, and the quote stays open.
+- What the operator sees: with ble.sh and in zsh, `mssh h "cat $HOM<TAB>` gives `"cat $HOME `: the variable's name and a space,
+  the quote still open. In zsh `"cat ${HOM` gives `"cat ${HOME} ` too, and `mssh h cat "$HOM` and `mssh -f "$HOM` do the same.
+- Why: both shells complete a variable's name with a completer of their own, not mssh's, for every command. It is seen at once.
 - Revisit when: someone reports it.
-- Approved: 2026-11-05, the user chose "Known limitation (Recommended)".
+- Approved: 2026-11-05, the user chose "Known limitation (Recommended)", for each of the two shells.
 
 ## Found in 6.43's second review
-
-### zsh: a variable name typed inside a double-quoted command is completed with a space and the quote left open
-- Kind: known limitation
-- What the operator sees: in zsh, `mssh h "cat $HOM<TAB>` gives `"cat $HOME ` (the name, a space, the quote still open) and
-  `"cat ${HOM` gives `"cat ${HOME} `. The same in `mssh h cat "$HOM`, `mssh -f "$HOM` and `mssh h "echo a; cat $HOM`.
-  A single-quoted command calls mssh's completion and stays right. Seen in zsh 5.0.2, 5.5.1, 5.8 and 5.9. 6.42 gave
-  `mssh h cat\ ` there, with the quote lost.
-- Why: zsh hands a parameter name to its own completer before `_mssh` is called.
-- Revisit when: the zsh glue wraps the parameter completer.
-- Approved: 2026-11-05, the user chose "Known limitation (Recommended)".
 
 ### bash-completion: a `~name` word closes the quote
 - Kind: known limitation
@@ -1949,33 +1878,21 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
-### zsh before 5.3: TAB in a quoted command whose completion mixes matchers takes the quote off the line
+### zsh: TAB in a quoted command whose completion mixes matchers can take the quote off the line
 - Kind: known limitation
-- What the operator sees: in zsh before 5.3 (5.0.2 on EL7), in a quoted command whose completion adds names with a matcher and then
-  without one, TAB takes the opening quote off the line, as in 6.49 and as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives
-  `mssh h zzc /etc --col`, the second TAB leaves it, the third gives `--color` and the fourth `--colother` (with zsh's default options).
-  zsh 5.3 and later keep the quote (6.50).
-- Why: zsh before 5.3 starts no menu by itself at the TAB after one that wrote nothing, so the check that keeps the quote on 5.3 and later
-  (`_mssh_complete_keep_head`) is off there: kept, the line stayed as typed TAB after TAB.
-- Revisit when: an operator on zsh before 5.3 asks. A TAB that finds the list of the same line still valid (`compstate[old_list]`) could
-  start the menu itself, but with `_oldlist` among the completers a first try lost the quote one TAB later than 6.49, and it adds a
-  second, version-gated path to the check that keeps the quote.
-- Noted: 2026-11-29; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
-- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
-
-### zsh: with `auto_list` off, `bash_auto_list` or `glob_complete`, TAB in a quoted command whose completion mixes matchers takes the quote off
-- Kind: known limitation
-- What the operator sees: in zsh 5.3 and later, with `auto_list` off and `auto_menu` on, with `bash_auto_list`, or with `glob_complete`,
-  in a quoted command whose completion adds names with a matcher and then without one, TAB takes the opening quote (or the words typed)
-  off the line, as 6.49 did and as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives `mssh h zzc /etc --col...`. With the other
-  option sets tried, 6.50 keeps the quote.
-- Why: zsh keeps no track of the list there: with `auto_list` off, a TAB that writes nothing leaves the next TAB starting nothing (an
-  earlier 6.50 build kept the line as typed for good that way), and with `glob_complete` a pattern may replace the word. Each try to cover
-  them added state that the reviews found faults in. The cause is zsh's own; the report to the zsh maintainers was sent on
-  2026-12-01 (drafted in docs/progress/zsh-mixed-matcher-quote-report.md).
+- What the operator sees: in zsh, in a quoted command whose completion adds names with a matcher and then without one, TAB can take the
+  opening quote (or the words typed) off the line, as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives `mssh h zzc /etc --col`.
+  Before zsh 5.3 (5.0.2 on EL7) it always does; the second TAB leaves the line, the third gives `--color` and the fourth `--colother` (with
+  zsh's default options). On zsh 5.3 and later it does only with `auto_list` off and `auto_menu` on, with `bash_auto_list`, or with
+  `glob_complete`; with the other option sets tried, 6.50 and later keep the quote.
+- Why: the cause is zsh's own, still there in 5.9.2 and in its source of 2026-11-25; the report to the zsh maintainers was sent on
+  2026-12-01 (drafted in docs/progress/zsh-mixed-matcher-quote-report.md). The check that keeps the quote elsewhere (`_mssh_complete_keep_head`) is off there, as
+  zsh starts no menu after a TAB that wrote nothing: kept, the line stayed as typed TAB after TAB. With `glob_complete` a pattern may
+  replace the word. Starting the menu from the list of the TAB before (`compstate[old_list]`) lost the quote one TAB later with `_oldlist`
+  among the completers, and each try to cover the options added state that the reviews found faults in.
 - Revisit when: zsh changes this, or an operator asks.
-- Noted: 2026-11-29.
-- Approved: chief's decision, 2026-11-30 (C304).
+- Noted: 2026-11-29. Two entries up to 6.89.
+- Approved: before zsh 5.3, 2026-12-02, the user chose "Known limitation (Recommended)"; with those options, chief's decision, 2026-11-30 (C304).
 
 ### zsh: a name holding `!` in a double quote that the remote command opens in a quoted command is not offered
 - Kind: known limitation

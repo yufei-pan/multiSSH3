@@ -696,6 +696,13 @@ def _ssh_config_target(hostname):
 		return None
 	return target
 
+def _whole_seconds(value):
+	'''A DEFAULT_SSH_* setting as ssh takes it: whole seconds, rounded up; 0, which leaves it to ssh, for what is no such number.'''
+	try:
+		return max(0, int(math.ceil(float(value))))
+	except (TypeError, ValueError, OverflowError):
+		return 0
+
 def _ssh_timeout_options():
 	'''
 	The -o options that make ssh give up on a host that does not answer, or stops answering, so it
@@ -707,11 +714,7 @@ def _ssh_timeout_options():
 	for keyword, value in (('ConnectTimeout', DEFAULT_SSH_CONNECT_TIMEOUT),
 			('ServerAliveInterval', DEFAULT_SSH_SERVER_ALIVE_INTERVAL),
 			('ServerAliveCountMax', DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX)):
-		try:
-			# ssh takes whole seconds: rounded up
-			number = max(0, int(math.ceil(float(value))))
-		except (TypeError, ValueError, OverflowError):
-			number = 0
+		number = _whole_seconds(value)
 		# mssh's ServerAliveCountMax only goes with mssh's ServerAliveInterval
 		if number and (keyword != 'ServerAliveCountMax' or 'ServerAliveInterval=' in ' '.join(options)):
 			options += ['-o', '{}={}'.format(keyword, number)]
@@ -1295,6 +1298,7 @@ class Host:
 		self.dropped_before_login = False # the last try ended with the server dropping ssh's connection before login (sshd MaxStartups?)
 		self.ssh_log = None # the file ssh writes its own messages to (-E), kept for the host's tries and removed when it ends
 		self.ssh_lines = None # where ssh's own messages of the last try are in stderr (a slice, empty without ssh's log), for the output's summary and password note: set when mssh's own ssh (-im ssh_ipmitool's too), scp or rsync ran; None for ssh-copy-id, for ipmitool or redfishtool run here, and for a run that never started
+		self.waited_out = False # whether the last try took at least the connect timeout mssh gives ssh (see _found_unreachable)
 		self.unreachable = None # what the run's tries showed of the host's ssh, set as each try ends: True when the last try that told found it unreachable (_found_unreachable, or -t stopped it before anything came back), False when it showed the host answered; None while no try told (a failed ssh-copy-id, ipmitool or redfishtool run here; nothing started)
 		self.gathers_to = None # a gather by rsync: its local destination, unless that was a symbolic link before the run (see _take_off_sent_link)
 		self.links_aside = [] # a gather by scp in rsync's place: the local links that made way for it, (path, target) (see _put_back_links)
@@ -2517,8 +2521,11 @@ def _expand_alias(alias, source):
 _HOSTS_PER_NAME_LIMIT = 1 << 20
 _TOO_MANY_HOSTS = f'stands for more than {_HOSTS_PER_NAME_LIMIT:,} hosts, the most mssh takes in one name: give a smaller range, such as 10.0.x.x'
 
-def _ipv4_octets(host):
-	'''The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255.'''
+def _ipv4_octets(host, to_skip=False):
+	'''
+	The values each octet of an IPv4 range (_IPV4_RANGE_RE) stands for, as text. The last holds no 0 and no 255, but for hosts to skip: a run on a
+	larger network has both.
+	'''
 	octets = []
 	for octet in host.replace('[','').replace(']','').strip().split('.'):
 		start, dash, end = octet.partition('-')
@@ -2526,7 +2533,8 @@ def _ipv4_octets(host):
 			octets.append([str(i) for i in range(0 if start in __wildCharacters else int(start), (255 if end in __wildCharacters else int(end)) + 1)])
 		else:
 			octets.append([str(i) for i in range(256)] if octet in __wildCharacters else [octet])
-	octets[-1] = [value for value in octets[-1] if value not in ('0', '255')]
+	if not to_skip:
+		octets[-1] = [value for value in octets[-1] if value not in ('0', '255')]
 	return octets
 
 def _range_count(text):
@@ -2851,7 +2859,7 @@ def _read_skip_hosts(given):
 						'it is neither looked up nor named here, and skips at most a host of that very name')
 				hidden = True
 			elif source == 'range':
-				ranges[name, hidden] = _network(name) or _ipv4_octets(name)
+				ranges[name, hidden] = _network(name) or _ipv4_octets(name, to_skip=True)
 				if not hidden:
 					_warn_of_length(name, where, not_skipped(host))
 			elif hidden or source == 'ip':
@@ -4132,6 +4140,43 @@ def _scp_cannot_copy_like_rsync(host):
 		return f'it would have to list the {len(sources)} entries of {directories} on its command line, more than a command line holds.'
 	return None
 
+def _make_gather_directory(host):
+	'''
+	Before a gather's scp that stands in for rsync: make the destination, where it is missing, for several sources or a glob, as rsync does.
+	Without it scp fails for several sources, and legacy scp writes each file that a glob matches over the one before, with return code 0.
+	Returns whether it made one. One plain source may be a file, which takes the destination's name; a glob ending with / gives its contents.
+	'''
+	if len(host.files) == 1 and not (glob.has_magic(host.files[0]) and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
+		return False
+	try:
+		os.mkdir(host.command)
+	except OSError:
+		# it is there, or scp says why it cannot be
+		return False
+	return True
+
+def _settle_gather_directory(host, returncode):
+	'''After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name.'''
+	destination = host.command
+	try:
+		names = os.listdir(destination)
+		if not names:
+			os.rmdir(destination)
+		elif len(host.files) == len(names) == 1 and returncode == 0 and not destination.endswith(('/', os.sep)):
+			gathered = os.path.join(destination, names[0])
+			if not os.path.isdir(gathered):
+				aside = '{}.{}'.format(destination, uuid4().hex)
+				os.rename(gathered, aside)
+				try:
+					os.rmdir(destination)
+				except OSError:
+					# another host's file came into it meanwhile
+					os.rename(aside, gathered)
+				else:
+					os.rename(aside, destination)
+	except OSError as error:
+		host.stderr.append(f'Warning: {destination} may be a directory with the gathered file in it: {error}')
+
 # the fields that make up one IPMI attempt: definitions equal in these are the same login
 _IPMI_ATTEMPT_KEYS = ('ipmi_method', 'interface_ip_prefix', 'username', 'password', 'args')
 
@@ -4758,6 +4803,8 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						log_offset = os.stat(ssh_log).st_size
 					except OSError:
 						log_offset = 0
+				# before the command can run: ssh's whole connect timeout is then never measured short (host.waited_out)
+				started = time.monotonic()
 				proc = subprocess.Popen(formatedCMD,stdout=subprocess.PIPE,stderr=subprocess.PIPE,stdin=stdin,start_new_session=own_session,env=env)
 				__running_procs.add(proc)
 				# the readers read through _CommandPipe: one can be given up when a background process holds its pipe
@@ -4795,9 +4842,9 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 						idle = now - max(host.lastUpdateTime, ssh_wrote)
 						if idle > timeout:
 							timed_out = True
-							# before ssh is stopped (what it prints from then on is about the stop): nothing came back (_came_back, as in
-							# 6.56). A host that never answers looks like that, but so does a command quiet from the start: both are
-							# listed as the try ends. Only mssh's own ssh, scp and rsync to the host (tool), not --ipmi (ipmitool on the
+							# before ssh is stopped (what it prints from then on is about the stop): nothing came back (_came_back). A host
+							# that never answers looks like that, and so does a copy, or a command over a shared connection, quiet from the
+							# start: all are listed as the try ends. Only mssh's own ssh, scp and rsync to the host (tool), not --ipmi (ipmitool on the
 							# host may be quiet long): ssh-copy-id, and ipmitool or redfishtool run here, say nothing of the host's ssh
 							quiet = bool(tool) and not host.ipmi and not _came_back(host, run_stdout_start, run_stderr_start, ssh_log,
 								log_offset if ssh_log else 0)
@@ -4905,6 +4952,7 @@ def _execute_command(host, formatedCMD, sem, timeout, retry_limit, passwords=(),
 					# anything came back (quiet) lists the host
 					if tool:
 						host.ssh_lines = slice(len(kept), len(kept) + len(own))
+						host.waited_out = 0 < _whole_seconds(DEFAULT_SSH_CONNECT_TIMEOUT) <= time.monotonic() - started
 						host.unreachable = quiet or _found_unreachable(host, returncode)
 					elif returncode == 0:
 						host.unreachable = False
@@ -5197,7 +5245,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		tool = None
 		if not host.shell and (not host.ipmi or ipmi_definition.get('ipmi_method') == 'ssh_ipmitool'):
 			tool = ('scp' if useScp else 'rsync') if host.files else 'ssh'
+		made = useScp and scp_like_rsync and host.gatherMode and _make_gather_directory(host)
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
+		if made:
+			_settle_gather_directory(host, returncode)
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
@@ -7306,8 +7357,9 @@ def _read_ssh_log(host, path, offset):
 
 def _ssh_logged_since(path, offset):
 	'''
-	Whether ssh logged a line since offset that is not one of the ignored notices: -t asks before it stops ssh, as 6.54 counted
-	a line of ssh's on stderr before the timeout's as the host's answer (ssh's "Permanently added" notice at a first login does not).
+	Whether ssh logged a line since offset that shows an answer: any but the notices mssh hides, and of those the one on the host's
+	key, which ssh logs once the host sent it (at the first login to a host with mssh's own host key options).
+	-t asks before it stops ssh.
 	'''
 	try:
 		with open(path, 'rb') as handle:
@@ -7315,7 +7367,8 @@ def _ssh_logged_since(path, offset):
 			data = handle.read()
 	except OSError:
 		return False
-	return any(line.strip() and not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line) for line in data.decode('utf-8', 'replace').splitlines())
+	return any(line.startswith('Warning: Permanently added ') or line.strip() and not __ERROR_MESSAGES_TO_IGNORE_REGEX.search(line)
+		for line in data.decode('utf-8', 'replace').splitlines())
 
 def _ssh_log_size(path):
 	'''The size of ssh's log, -1 when it cannot be looked at: -t counts its growth as output (any write, ignored notices too).'''
@@ -7328,7 +7381,8 @@ def _came_back(host, stdout_start, stderr_start, ssh_log=None, log_offset=0):
 	'''
 	Whether anything came back in the host's running try: a line on stdout, part of a line on either stream (held in the reader's
 	buffer), a stderr line other than the notices mssh hides (ERROR_MESSAGES_TO_IGNORE; ssh's warning for an -i file it cannot
-	stat counts, as in 6.55), or a line ssh logged that is not one of those notices (_ssh_logged_since).
+	stat counts, as in 6.55), or a line ssh logged that shows an answer (_ssh_logged_since). A copy has no log: its ssh's notice on
+	the host's key is on stderr beside a ProxyJump child's on the jump host's, and counts as little.
 	'''
 	# getvalue(), not tell(): after a \r the reader's place is 0 while its bytes stay (dd status=progress ends its lines with \r)
 	if len(host.stdout) > stdout_start or host.stdout_buffer.getvalue() or host.stderr_buffer.getvalue():
@@ -7446,10 +7500,12 @@ def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), n
 # timed out, and Host is down (EHOSTDOWN) for an address on its own network that does not answer. Only
 # the reason of ssh's own line counts, whole: curl's "Operation timed out after 5000 milliseconds" does not.
 # Network is unreachable is not one: this machine has no route to that network (it is offline, or has no IPv6), and
-# after a moment offline every host would still be skipped once the route is back. An IPv6-only name fails at once; a
-# name whose IPv4 address does not answer and whose IPv6 address has no route waits out ConnectTimeout first, and ssh
-# prints only its last error, this one (glibc puts an address with no route last, whatever gai.conf prefers)
+# after a moment offline every host would still be skipped once the route is back. The system says it at once: where the
+# whole ConnectTimeout went by first, an address before that one did not answer. ssh prints only its last address's error,
+# and glibc puts one with no route last, whatever gai.conf prefers (a name with an IPv4 address and an IPv6 one, from a
+# machine without IPv6)
 _SSH_UNREACHABLE_REASONS = ('No route to host', 'Connection timed out', 'Operation timed out', 'Host is down')
+_SSH_NO_ROUTE = 'Network is unreachable'
 # when ssh's ConnectTimeout runs out after the host took the connection but before its sshd said a word. ssh's own line
 # counts alone: OpenSSH 7.4 (EL7) prints it alone, 9.9 and 10.0 name the address on the next line (UNKNOWN through a
 # ProxyJump); 8.0 (EL8) prints its connect line instead
@@ -7533,15 +7589,16 @@ def _found_unreachable(host, returncode=...):
 	'''
 	Whether a try of mssh's own ssh, scp or rsync shows the host to be unreachable, so later runs skip it for a while (asked as
 	the try ends, with its lines in host.stderr, host.ssh_lines set and its code in returncode, before the host gets it; without
-	returncode, host.returncode): ssh's own lines say it could not connect for a reason that means nothing answered, or timed
-	out in the banner exchange (_ssh_connect_failure); or they say the connection ended before the host said a word, and a
+	returncode, host.returncode): ssh's own lines say it could not connect for a reason that means nothing answered (no route
+	only where the try took the whole connect timeout, host.waited_out), or timed out in the banner exchange
+	(_ssh_connect_failure); or they say the connection ended before the host said a word, and a
 	ProxyJump child's line says the jump host could not reach the host, or the child could not reach the jump host, for such a
 	reason. A remote command's lines, its own ssh's included, never count: they are not ssh's own. A try -t stopped before
 	anything came back (_came_back) is listed too, by the try's end itself (_execute_command).
 	'''
 	failure = _ssh_connect_failure(host, returncode)
 	if failure:
-		return failure[2] in _SSH_UNREACHABLE_REASONS or failure[2] == _SSH_BANNER_TIMEOUT
+		return failure[2] in _SSH_UNREACHABLE_REASONS or failure[2] == _SSH_BANNER_TIMEOUT or failure[2] == _SSH_NO_ROUTE and host.waited_out
 	if _ssh_failed(host, returncode) and _ssh_never_spoke(host):
 		# no remote command ran: a jump line or a connect line on stderr is the ProxyJump child's (a copy's connect line was
 		# read above, as ssh's own)
@@ -9152,8 +9209,8 @@ def get_parser():
 	parser.add_argument('-w',"--success_hosts", action='store_true', help=_plain_help(f"Output the hosts that succeeded in summary as well. (default: {DEFAULT_PRINT_SUCCESS_HOSTS})"), default=DEFAULT_PRINT_SUCCESS_HOSTS)
 	parser.add_argument('-P',"-g","--greppable",'--table', action='store_true', help=_plain_help(f"Output in greppable table. (default: {DEFAULT_GREPPABLE_MODE})"), default=DEFAULT_GREPPABLE_MODE)
 	su_group = parser.add_mutually_exclusive_group()
-	su_group.add_argument('-x',"-su","--skip_unreachable", action='store_true', help=_plain_help(f"Skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {DEFAULT_SKIP_UNREACHABLE})"), default=DEFAULT_SKIP_UNREACHABLE)
-	su_group.add_argument('-a',"-nsu","--no_skip_unreachable",dest = 'skip_unreachable', action='store_false', help=_plain_help(f"Do not skip unreachable hosts. Note: Hosts that time out before printing anything are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {not DEFAULT_SKIP_UNREACHABLE})"), default=not DEFAULT_SKIP_UNREACHABLE)
+	su_group.add_argument('-x',"-su","--skip_unreachable", action='store_true', help=_plain_help(f"Skip unreachable hosts. Note: Hosts that time out before they answer are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {DEFAULT_SKIP_UNREACHABLE})"), default=DEFAULT_SKIP_UNREACHABLE)
+	su_group.add_argument('-a',"-nsu","--no_skip_unreachable",dest = 'skip_unreachable', action='store_false', help=_plain_help(f"Do not skip unreachable hosts. Note: Hosts that time out before they answer are considered unreachable. Note: multiple command sequence will still auto skip unreachable hosts. (default: {not DEFAULT_SKIP_UNREACHABLE})"), default=not DEFAULT_SKIP_UNREACHABLE)
 	parser.add_argument('-uhe','--unavailable_host_expiry', type=_whole_number, help=_plain_help(f"Time in seconds to expire the unavailable hosts (default: {DEFAULT_UNAVAILABLE_HOST_EXPIRY})"), default=DEFAULT_UNAVAILABLE_HOST_EXPIRY)
 	parser.add_argument('-X',"-sh","--skip_hosts", type=str, action=_AddHosts, help=_plain_help(f"Skip the hosts in the list. Given again, it adds to the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
 	parser.add_argument('--generate_config_file', action='store_true', help='Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout')

@@ -50,9 +50,16 @@ def _run(fake_host, monkeypatch, proc, timeout=0, passwds=None, ctrl_c=False, **
 		return proc
 	monkeypatch.setattr(multiSSH3.subprocess, "Popen", start)
 	host = fake_host("mock-a", **host_kwargs)
-	# the command starts at 0 and is silent from then on
-	ticks = iter([0.0, 2.0])
-	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: next(ticks, 2.0))
+	# the command starts at 0 and is silent from then on: at 2 when mssh first looks at it, however often the clock is read
+	now = [0.0]
+	look = proc.poll
+
+	def poll():
+		now[0] = 2.0
+		return look()
+
+	proc.poll = poll
+	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: now[0])
 	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout, passwds)
 	return host
