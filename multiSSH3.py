@@ -8629,6 +8629,9 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if oneonone:
 		hosts = []
 		# skipped hosts get no command, unreachable hosts keep their command slot and are skipped below
+		if len(targetHostDic) == 1 and not (called or file or file_sync) and all(len(command.split()) == 1 for command in commands):
+			# one command typed word by word: a config may make every run one on one
+			commands = [' '.join(commands)]
 		if len(commands) != len(targetHostDic):
 			eprint("Error: the number of commands must be the same as the number of hosts")
 			eprint(f"Number of commands: {len(commands)}")
@@ -9804,9 +9807,8 @@ def process_config_file(args):
 
 def process_commands(args):
 	# (the words behind the hosts are paths in a copy. An empty word, a script's "$SVC" with nothing in it, is one of the command's words, as it is to
-	# ssh; one on one it is the command of its host)
-	one_word = (1,) if args.oneonone else (0, 1)
-	if not (args.file or args.file_sync) and len(args.commands) > 1 and all(len(command.split()) in one_word for command in args.commands):
+	# ssh. One on one each is the command of its host: see run_command_on_hosts)
+	if not (args.oneonone or args.file or args.file_sync) and len(args.commands) > 1 and all(len(command.split()) <= 1 for command in args.commands):
 		_drop_what_waits()
 		eprint("Multiple one word command detected, what to do? (1/m/n)")
 		eprint(f"1:  Run 1 command [{' '.join(args.commands)}] on all hosts ( default )")

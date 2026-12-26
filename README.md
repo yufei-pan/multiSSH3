@@ -687,7 +687,7 @@ mssh -ea="-o ProxyCommand='ssh -W %h:%p bastion'" allServers uptime
 - Hosts are taken in the order they are given. A range or an environment variable expands in its place in ascending order, e.g. `b,a[1-2]` pairs the commands with `b`, `a1`, `a2`. A host that the variable writes with a user other than `-u`'s is sorted with it ( `GRP='root@web1,admin@web2'` is `web2`, then `web1`; digits stand before letters, so `GRP='admin@10.0.0.1,10.0.0.2'` with `-u root` is `10.0.0.2`, then `admin@10.0.0.1` ), and a range of users takes the hosts once for each user ( with `-u`, one to which the variable gives a user comes once ). The `>` line that mssh prints keeps that order: run again, it pairs the hosts as the run did.
 - Hosts skipped with `-X, --skip_hosts` are left out before pairing, so give one command per remaining host. An unreachable host keeps its command, which is skipped.
 - With a sync ( `-fs`, or `-f` with no destination ) each host gets the path in its place: those of `-f` come first, then those of `-fs`, then the words behind the hosts, each in the order given. Quote a glob ( `'web*.conf'` ): mssh puts its files in ascending order in its place, as the hosts of a range, where the shell puts `web10.conf` before `web2.conf`. A path given twice is for two hosts. Where a path to send is not there, or one is empty, mssh stops and copies nothing.
-- If command list length is not equal to expanded host list length, an error will be raised.
+- If command list length is not equal to expanded host list length, an error will be raised. For one host, several words are one command.
 
 ### `-f, --file FILE` | None
 - The file to be copied to the hosts. Use -f multiple times to copy multiple files.
@@ -1490,6 +1490,7 @@ __DEBUG_MODE = False
 - A host that did not answer over one interface ( `-pre` ) is tried over another. Up to 6.90 it was skipped there too for 10 minutes, with exit code 0.
 - After a Ctrl-C the exit code is 1 at least. Up to 6.90 it was 0 where the key came between two commands or repeats, and a script went on though the rest had run nowhere. In the wait of `-i` mssh now ends at once, with its summary and the count of the hosts that failed.
 - A Ctrl-C while `--copy_id` asks for a password stops there. Up to 6.90 the host counted as done, the next one's turn came, and then the command ran on all.
+- `mssh -11 web1,web2 hostname uptime` runs in a script: with `-11` mssh does not ask whether several words are one command. For one host they are.
 - Two runs at the same time no longer undo each other's changes to the list of unreachable hosts.
 - `-ef A -efs B` reads both files, B last: a group that B sets, too or alone, has B's hosts. Up to 6.90 B was not read, without a word. A group from a pipe ( `-ef <(...)` ) whose lines come late is found, on older kernels too.
 - If you import multiSSH3: a host whose lookup failed once is in the next call again. Up to 6.90 it was left out of every later call, and only the first said so. The dict that `expand_hostnames()` gives is your own to change.

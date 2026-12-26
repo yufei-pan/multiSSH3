@@ -1703,3 +1703,24 @@ def test_a_reader_of_the_output_that_left_is_no_ctrl_c(monkeypatch, capsys):
 
 	assert (exc_info.value.code, ran) == (0, ["echo first"])
 	assert "Ctrl C" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv, ran, code", [
+	# up to 6.90 a script's line was taken for one command, "hostname uptime", for two hosts: exit code 255, nothing run
+	(["-11", "127.0.0.[1-2]", "hostname", "uptime"], [("127.0.0.1", "hostname"), ("127.0.0.2", "uptime")], 0),
+	(["-11", "127.0.0.[1-3]", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl"), ("127.0.0.2", "restart"), ("127.0.0.3", "slurmd")], 0),
+	# for one host they are the words of one command, as without -11 (a config may set DEFAULT_ONE_ON_ONE), and still are
+	(["-11", "127.0.0.1", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl restart slurmd")], 0),
+	(["-11", "127.0.0.1", "hostname -f", "uptime"], [], 255),
+	(["-11", "127.0.0.[1-2]", "systemctl", "restart", "slurmd"], [], 255),
+])
+def test_one_on_one_a_word_is_the_command_of_its_host(monkeypatch, capsys, argv, ran, code):
+	seen = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend((host.name, host.command) for host in hosts))
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(argv + ["--no_history"])
+
+	assert (seen, exc_info.value.code) == (ran, code)
+	# nothing is asked: the number of hosts says what is meant
+	assert "Multiple one word command" not in capsys.readouterr().err
