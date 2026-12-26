@@ -8514,9 +8514,9 @@ _mssh_complete_stay() {
 
 _mssh_complete_ble_pressed() {
 	# whether ble.sh completes at a TAB pressed. Its variable comp_type holds auto for the grey text and for the menu that opens by itself, and m, a
-	# or A when it tries again after a TAB that found nothing, to match in any order. Not in a ble.sh that does not say so, that does not say what
-	# was typed, or that lacks what the names go in by
-	(( _mssh_complete_typed_line )) && [[ ${comp_type-auto} != *auto* && :$comp_type: != *:[maA]:* ]] &&
+	# or A when it tries again after a TAB that found nothing, to match in any order. Not for a word it cannot evaluate (its comps_flags without v):
+	# it has no value of it to go by. Not in a ble.sh that does not say so, that does not say what was typed, or that lacks what the names go in by
+	(( _mssh_complete_typed_line )) && [[ ${comp_type-auto} != *auto* && :$comp_type: != *:[maA]:* && ${comps_flags-} == *v* ]] &&
 		declare -F ble/complete/cand/yield ble/decode/has-input ble/util/clock ble/util/msleep >/dev/null
 }
 
@@ -8540,22 +8540,22 @@ _mssh_complete_ble_names() {
 	# names of this machine's (a / behind the name of a directory here, a space behind a directory chosen in its menu, none that FIGNORE leaves
 	# out), and where a name does not go on from its value of the word it writes the word anew from that value: what a $TOKEN holds went on the
 	# line. Ours writes the text as typed up to its last /, the quotes typed behind that, then the name, which is of plain characters: nothing
-	# to quote. The menu leaves the directory out (COMP_PREFIX)
+	# to quote. The menu shows the name alone (COMP_PREFIX, show): under menu-complete-display-prefix it showed the directory with a value in it
 	local _mssh_complete_front=${progcomp_prefix-}${_mssh_complete_plain%"${_mssh_complete_plain##*/}"} _mssh_complete_typed=${_mssh_complete_subword//[!\/]/}
 	local _mssh_complete_kept=${COMPS%/*}/
 	_mssh_complete_item=${COMPS##*/}
 	_mssh_complete_kept+=${_mssh_complete_item//[^\'\"]/}
 	_mssh_complete_typed=${_mssh_complete_typed//?/*/}
-	# (ble.sh's own variables, local to its TAB: no FIGNORE, and no look whether the names fit)
-	COMP_PREFIX=${COMPV%/*}/ flag_force_fignore= flag_source_filter=1
+	# (ble.sh's own variables, local to its TAB: no FIGNORE)
+	COMP_PREFIX=${COMPV%/*}/ flag_force_fignore=
 	# (DATA, what goes in behind the name: a /, a space or nothing. A directory gets its / as it goes in or is shown, as ble.sh's own do: with the
 	# / in the word, TAB behind a directory typed whole at the menu would find that word there and ask nobody)
 	function ble/complete/action:mssh/initialize { INSERT=$_mssh_complete_kept${CAND##*/}; }
 	function ble/complete/action:mssh/complete {
-		[[ $DATA != ' ' ]] || ble/complete/action/complete.close-quotation
+		[[ $DATA != ' ' ]] && (( ${cand_count-1} < 2 )) || ble/complete/action/complete.close-quotation
 		ble/complete/action/complete.addtail "$DATA"
 	}
-	function ble/complete/action:mssh/init-menu-item { [[ $DATA != / ]] || suffix=/; }
+	function ble/complete/action:mssh/init-menu-item { show=${CAND##*/}; [[ $DATA != / ]] || suffix=/; }
 	# (the first name in the case typed goes to the front: where the case is ignored, ble.sh writes what several share as the front one has it, and
 	# readline as that one does)
 	_mssh_complete_words=()
@@ -8568,11 +8568,11 @@ _mssh_complete_ble_names() {
 			_mssh_complete_first=1
 		fi
 	done
-	# a space, and an open quote closed, only behind a name that alone goes on and is finished, and in a quote only at the line's end. Of several
-	# the answer does not say which is a link to a directory or cut short, and one of them is chosen in the menu; a quote closed in front of
-	# what stands behind the cursor would end the quoted command there, and this shell would run the rest ("cat /srv/one/ && rm x)
+	# a space, and an open quote closed, only behind a name that alone goes on and is finished, at the line's end: one chosen of several may be a
+	# link to a directory or cut short; in front of what stands behind the cursor a space makes that a word of its own (rm -rf data *), and a
+	# closed quote ends the command, whose rest this shell runs. Alt-* puts in all of several (cand_count), and closes each one's quote
 	_mssh_complete_one=
-	(( ${#_mssh_complete_words[@]} == 1 )) && [[ -z $_mssh_complete_unfinished && ( ${comps_flags-} != *[SEDI]* || $_mssh_complete_after != *[![:blank:]]* ) ]] &&
+	(( ${#_mssh_complete_words[@]} == 1 )) && [[ -z $_mssh_complete_unfinished && $_mssh_complete_after != *[![:blank:]]* ]] &&
 		_mssh_complete_one=' '
 	for _mssh_complete_item in ${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"}; do
 		if [[ $_mssh_complete_item == */ && $_mssh_complete_item != "$_mssh_complete_front" ]]; then
@@ -8582,7 +8582,7 @@ _mssh_complete_ble_names() {
 		fi
 	done
 	# (where no name goes on, the word typed is the one there is, and stays as typed: with none, ble.sh tries again, in any order)
-	(( ${#COMPREPLY[@]} )) || { COMP_PREFIX=$COMPV; ble/complete/cand/yield substr "$COMPV" ''; }
+	(( ${#COMPREPLY[@]} )) || { _mssh_complete_kept=$COMPS; ble/complete/cand/yield mssh '' ''; }
 	COMPREPLY=()
 }
 

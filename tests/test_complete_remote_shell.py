@@ -1090,14 +1090,14 @@ def test_ble_sh_takes_the_host_s_names_for_no_file_here_and_keeps_what_was_typed
 		('mssh web1 cat /srv/a:', ''), ('mssh web1 cat /srv/d:', 'e/'), ('mssh web1 cat /srv/d', ':e/'),
 		# (a quote opened inside the path stays, and is closed)
 		('mssh web1 cat /srv/zz/"sy', 'slog" '), ("mssh web1 cat /srv/zz/'sy", "slog' "),
-		# (a word that ble.sh cannot evaluate, for which it has no value at all: the text typed is there all the same)
-		('mssh web1 "echo ${!nope}; cat /srv/zz/sy', 'slog" '),
+		# (a word that ble.sh cannot evaluate, for which it has no value at all: nobody is asked)
+		('mssh web1 "echo ${!nope}; cat /srv/zz/sy', ''),
 	]
 	try:
 		assert [tabbed(session, line) for line, _ in rows] == [line + put_in for line, put_in in rows]
 	finally:
 		session.close()
-	assert len(host.calls()) == 2 * len(rows)
+	assert len(host.calls()) == 2 * (len(rows) - 1)
 
 
 @pytest.mark.parametrize('wrapper', ['', 'sudo ', 'nohup '], ids=['bare', 'sudo', 'nohup'])
@@ -1351,6 +1351,47 @@ def test_ble_sh_s_tab_leaves_a_variable_on_the_line_as_typed(remote, extra):   #
 	assert len(host.calls()) == 2 * len(rows)
 
 
+@pytest.mark.parametrize('extra', ['', "bind 'set completion-ignore-case on'"], ids=['', 'any case'])
+def test_ble_sh_s_tab_where_no_name_goes_on_leaves_the_line_as_typed(remote, extra):   # noqa: F811
+	# the word typed went on by ble.sh's own action for a word, which writes it anew from ble.sh's value: what $TOKEN held went on the line, a quote
+	# closed in front of the path was moved, and of a word that ble.sh cannot evaluate the command was lost, or with the case ignored doubled
+	host = host_with(remote, ['srv/one/data', 'srv/two/aX', 'srv/two/aY'])
+	session = blesh_of(host, extra='TOKEN=zq9\n' + extra)
+	asked = ['mssh web1 "curl -H $TOKEN -o "/srv/one/zz', 'mssh web1 "ls /tmp; cat "/srv/one/new']
+	unevaluable = ['mssh web1 "echo ${!nope}; cat /srv/one/zz', 'mssh web1 "echo ${!nope}; cat /srv/two/A']
+	try:
+		assert [tabbed(session, line) for line in asked + unevaluable] == asked + unevaluable
+		assert b'zq9' not in session.output
+	finally:
+		session.close()
+	assert len(host.calls()) == 2 * len(asked)
+
+
+def test_ble_sh_s_menu_shows_no_variable_s_value(remote):   # noqa: F811
+	# menu-complete-display-prefix, a common line of an inputrc: the menu showed the word typed up to the name, with what $TOKEN holds
+	host = host_with(remote, TREE)
+	session = blesh_of(host, extra="bind 'set menu-complete-display-prefix on'\nTOKEN=zq9")
+	try:
+		session.send('mssh web1 "curl -H $TOKEN; cat /srv/zz/\t')
+		screen_when(session, lambda rows: below(session) == IN_ZZ)
+		assert below(session) == IN_ZZ and b'zq9' not in session.output
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('quote', ['"', "'"], ids=['double', 'single'])
+def test_ble_sh_s_insert_all_closes_each_quote(remote, quote):   # noqa: F811
+	# Alt-* puts in every name, each with the word in front of it: in a quote left open, the next word stands outside one, and this shell runs it
+	host = host_with(remote, ['srv/two/ax', 'srv/two/ay'])
+	session = blesh_of(host)
+	try:
+		line = 'mssh web1 {}cd /srv && echo HERE /srv/two/'.format(quote)
+		start = line[len('mssh web1 '):]
+		assert tabbed(session, line, '\x1b*') == 'mssh web1 ' + ''.join('{0}{1}{2} '.format(start, name, quote) for name in ('ax', 'ay'))
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('line, behind', [
 	('mssh web1 "tail /srv/zz/sy', ' | head"'),
 	("mssh web1 'tail /srv/zz/sy", " | head'"),
@@ -1362,6 +1403,11 @@ def test_ble_sh_s_tab_leaves_a_variable_on_the_line_as_typed(remote, extra):   #
 	# (a quote that is not closed yet, and the rest of its command behind the cursor)
 	('mssh web1 "cat /srv/one/', ' && rm x'),
 	("mssh web1 'cat /srv/one/", ' x'),
+	# (unquoted, the cursor in front of the rest of a word: a space would make it a word of its own, a * the login folder's files behind rm -rf)
+	('mssh web1 rm -rf /srv/one/', '*'),
+	('mssh web1 rm -rf /srv/one/', '/*'),
+	('mssh web1 rm -rf /srv/one/', '.bak'),
+	('mssh web1 rm -rf /srv/zz/sy', '-old'),
 ])
 def test_ble_sh_s_tab_inside_the_line_puts_in_what_bash_s_own_does(remote, line, behind):   # noqa: F811
 	# (a quote that stands behind the cursor closes what is open there: a second one in front of it would end the quoted command in its middle)
@@ -1377,17 +1423,7 @@ def test_ble_sh_s_tab_inside_the_line_puts_in_what_bash_s_own_does(remote, line,
 		own.close()
 
 
-def test_a_key_typed_right_behind_tab_is_not_behind_a_space_in_ble_sh(remote):   # noqa: F811
-	# one write, TAB and the key: a space in front of the * would make it a word of its own behind rm -rf
-	host = host_with(remote, ['srv/one/data'])
-	session = blesh_of(host)
-	try:
-		assert tabbed(session, 'mssh web1 rm -rf /srv/one/', '\t*') == 'mssh web1 rm -rf /srv/one/*'
-	finally:
-		session.close()
-
-
-@pytest.mark.parametrize('wrapper', ['sudo -u $USER ', 'sudo -E ', 'sudo nohup ', 'sudo -p "a b" '])
+@pytest.mark.parametrize('wrapper', ['sudo -u $USER ', 'sudo -E ', 'sudo nohup ', 'sudo -p "a b" ', 'sudo /usr/local/bin/'])
 def test_ble_sh_asks_the_host_behind_sudo_with_options_as_bash_does(remote, wrapper):   # noqa: F811
 	# (ble.sh hands on the words evaluated, a $USER as its value and "a b" without its quotes: the line is cut at mssh's name)
 	if not os.path.exists('/usr/share/bash-completion/bash_completion'):
@@ -1417,10 +1453,10 @@ def test_ble_sh_s_tab_waits_for_the_host_as_long_as_the_variable_says(remote):  
 
 def test_ble_sh_waits_no_shorter_than_the_engine_says(remote):   # noqa: F811
 	# the seconds come with a fraction (more=3.00 for a limit of 2, 1.90 for one of 0.9): cut off, ble.sh gave up that much early. The second
-	# answer here comes 0.3 s behind the whole seconds of 1.01, and 0.7 s in front of the next one, which the wait is rounded up to
+	# answer here comes 0.1 s behind the whole seconds of 1.01, and 0.9 s in front of the next one, which the wait is rounded up to
 	host = host_with(remote, [])
 	engine = host.home / 'engine'
-	engine.write_text("#!/bin/sh\ncat > /dev/null\nprintf 'MSSHC1\\nD more=1.01\\nC /srv/first\\t\\t\\nE\\n\\0'\nsleep 1.3\n"
+	engine.write_text("#!/bin/sh\ncat > /dev/null\nprintf 'MSSHC1\\nD more=1.01\\nC /srv/first\\t\\t\\nE\\n\\0'\nsleep 1.1\n"
 		"printf 'MSSHC1\\nD nosort\\nC /srv/second\\t\\t\\nE\\n\\0'\n")
 	engine.chmod(0o755)
 	session = blesh_of(host, command=[str(engine)])
