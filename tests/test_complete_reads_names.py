@@ -128,6 +128,14 @@ def test_bash_a_completion_in_a_quote_gets_a_name_with_its_backslashes(tmp_path,
 	assert not ran, line
 
 
+@pytest.mark.parametrize('shell', ['bash', 'ble'])
+@pytest.mark.parametrize('typed', ['mssh h "zzeval \'a>ran', "mssh h 'zzeval \"a>ran", 'mssh h "zzeval \'a >ran'])
+def test_bash_a_word_whose_quote_the_glue_takes_off_stays_text(tmp_path, shell, typed):
+	# (the > stood in a quote of the remote command, which the names go in without: the completion gets it behind a backslash)
+	line, ran = tab(tmp_path, shell, typed, files=['alone'])
+	assert not ran, line
+
+
 @pytest.mark.parametrize('typed', ["mssh h 'cat $(touch ran)/a", "mssh h 'cat ${x-$(touch ran)}/a", 'mssh h "cat $HOME \\$(touch ran)/a', "mssh h 'zzeval $(touch ran) al",
 	"mssh h 'cat `touch ran`$HOME/a", 'mssh h "cat \\`touch ran\\`$HOME/a', 'mssh h "cat $HOME \\${x-\\`touch ran\\`}/a', "mssh h 'cat ${(e)zzv}/a", 'mssh h "cat $HOME \\${(e)zzv}/a'])
 def test_zsh_a_command_typed_for_the_remote_shell_is_not_run_here(tmp_path, typed):

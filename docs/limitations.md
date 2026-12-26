@@ -1103,14 +1103,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   C745, the same day, a part that 6.80 closed). The names with a space later in them: chief's decision, 2026-12-14 (C744), not the user's
   words: a known limitation with the README line 6.69 has. To undo, the user says: "narrow the keep-back rule again to 6.68's".
 
-### No prompt beside the Ctrl-R menu on bash 4.2 and 4.3
+### bash 4.2: a long prompt is not drawn beside the Ctrl-R menu
 - Kind: known limitation
-- What the operator sees: on bash 4.2 and 4.3, while the Ctrl-R menu is open, the line is drawn without its
-  prompt; the prompt comes back when the menu closes.
-- Why: bash before 4.4 cannot expand its prompt for a program (`${PS1@P}`); drawing it meant a 46-line PS1
-  expander of our own, for systems past their end of life.
-- Revisit when: an operator on bash 4.2 / 4.3 asks for it.
-- Approved: 2026-10-28, the user chose "No prompt on 4.2/4.3 (Recommended)".
+- What the operator sees: on bash 4.2, while the Ctrl-R menu is open, the line is drawn without its prompt where the prompt is
+  longer than about 95 characters once expanded, colour codes counted; the prompt comes back when the menu closes.
+- Why: bash before 4.4 cannot expand its prompt for a program (`${PS1@P}`). It does so in front of a command that it traces
+  (`set -x`), but 4.2 writes 99 characters of that at most (4.3 writes any).
+- Revisit when: an operator on bash 4.2 asks for it.
+- Approved: 2026-10-28, the user chose "No prompt on 4.2/4.3 (Recommended)". Narrowed in 6.90: before, no prompt was drawn on 4.2 and 4.3.
 
 ### Large ranges whose names repeat are counted with their repeats
 - Kind: known limitation
@@ -1171,22 +1171,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator on EL9 meets it.
 - Approved: chief's decision C1404, 2026-12-25, not the user's words. To undo, the user says: "mssh must take over bash's own completion behind sudo".
 
-### Under menu-complete or ble.sh's menu, mssh's words beside a nospace command's mixed words get no space
+### Under menu-complete, mssh's words beside a nospace command's mixed words get no space
 - Kind: known limitation
 - What the operator sees: with bash's TAB bound to `menu-complete`, when a remote command's compspec asks for
   nospace (git, scp, rsync, cd) and offers words with and without a trailing space (`--oneline ` beside
   `--format=`), cycling inserts mssh's own history words without a space. With TAB bound to `complete` (the
-  default) nothing changes. A word both mssh and the command offer is listed once. With ble.sh (since 6.40),
-  picking one of mssh's own words from ble.sh's menu beside such mixed words (git's `--format=` beside
-  `--oneline `) inserts it with no space; the command's `--oneline` gets its space. ble.sh's menu is its
-  default, so ble.sh users meet this more often than readline's menu-complete users.
-- Why: spacing them one by one took an open-quote scanner (its time grew with quotes times line length:
-  11.5 s on a 32,000-character line) and about 50 lines, for a case only menu-complete reaches. Under ble.sh,
-  handing mssh's words over with their space would make ble.sh insert them without the open quote of a quoted
-  remote command.
-- Revisit when: an operator using menu-complete or ble.sh asks for it.
-- Approved: 2026-10-28, the user chose "Drop it (Recommended)". Extended to ble.sh's menu: 2026-11-01, the user
-  chose "Extend the limitation (Recommended)".
+  default) nothing changes, and with ble.sh each gets its space. A word both mssh and the command offer is listed once.
+- Why: readline takes nospace for the whole reply; spacing the words one by one is a few lines, for a case only
+  menu-complete reaches.
+- Revisit when: an operator using menu-complete asks for it.
+- Approved: 2026-10-28, the user chose "Drop it (Recommended)".
 
 ### bash: a remote command with no completion file completes local file names where python-argcomplete's global completer is set
 - Kind: known limitation
@@ -1202,34 +1196,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator wants a remote command (`ansible-playbook`) completed from its local copy.
 - Approved: 2026-11-01, the user chose "Known limitation (Recommended)". The sentence on `--help` is corrected: chief's decision C1404, 2026-12-25, not the
   user's words.
-
-### ble.sh: a remote word of mssh's that names a local directory gets a / and no space
-- Kind: known limitation
-- What the operator sees: with ble.sh, one of mssh's own remote words (from its history) that names a
-  directory existing on this machine goes in with `/` and no space: with `othercmd srcx` in mssh's history and a
-  local directory `srcx`, `mssh h othercmd sr<TAB>` gives `srcx/`. Plain bash gives `srcx ` since 6.38. On a
-  remote that has the directory too, the word still names it. In a path that `-G` fetches, the `/` means to rsync what the directory holds: take it
-  off to fetch the directory itself (`mssh -G h -f res`; from 6.81 behind a `~/` too).
-- Why: ble.sh marks every word a completion function returns that names a directory here; its switch for that
-  (`ble/no-mark-directories`) applies to the whole reply, and would cost the remote command's local directory
-  names their `/` and missing space.
-- Revisit when: an operator hits it with a word that is not a directory on the remote.
-- Approved: 2026-11-01, the user chose "Known limitation (Recommended)"; the sentence on `-G`: chief's decision C1179, 2026-12-23, not the
-  user's words (to undo: 'mssh must not complete file names in more places').
-
-### ble.sh: a remote ~/ path from mssh's history goes in with a bare ~
-- Kind: known limitation
-- What the operator sees: with ble.sh, a remote path `~/...` that mssh offers from its history
-  (`mssh h cat <TAB>` with `cat ~/zznotes.txt` in its history) goes on the line as `~/zznotes.txt`, which this
-  shell expands to the local home before mssh runs; plain bash inserts `\~/zznotes.txt`, which the remote
-  shell expands. The path is right whenever the remote home is the same path as the local one (a shared home,
-  the same user). A `~` the operator typed stays as typed in every shell, as with `ssh h cat ~/x`, and so does a
-  typed `$HOME/` (since 6.41).
-- Why: ble.sh leaves the leading `~` of a completion function's word unescaped, and the glue cannot make it
-  escape one word: `noquote` and `ble/syntax-raw` apply to the whole reply. A ble.sh completion source of
-  mssh's own would, as a bigger change.
-- Revisit when: an operator whose remote home differs from the local one hits it.
-- Approved: 2026-11-01, the user chose "Known limitation (Recommended)".
 
 ### ble.sh: a word split at an = or : after a quote, backslash or expansion is read as in 6.39
 - Kind: known limitation
@@ -1272,12 +1238,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### Install on fish 2 succeeds and does nothing
 - Kind: known limitation
-- What the operator sees: `mssh --completion install fish` with fish 2.x prints what it wrote and exits 0;
-  the installed glue registers nothing on fish before 3.0, so TAB keeps fish's own completion. 6.38 refused
-  with a message.
-- Why: the version probe and its tests (about 90 lines) served a fish no supported distribution ships
-  (CentOS 7's EPEL, end of life 2024).
-- Revisit when: fish 2 comes back; then the glue's own guard can print the reason.
+- What the operator sees: `mssh --completion install fish` writes its files and exits 0 whatever fish is there, and says that
+  they need fish 3.0 or later (6.90). Fish 2 (CentOS 7's EPEL) loads nothing from them, so TAB keeps fish's own
+  completion. 6.38 refused with a message.
+- Why: the version probe and its tests took about 90 lines, for a fish few run.
+- Revisit when: an operator with fish 2 asks for completion there.
 - Approved: 2026-10-28, the user chose "Drop the refusal (Recommended)".
 
 ### A program calling mssh_complete's main() gets BrokenPipeError on its own prints once its stdout reader has gone
@@ -1390,16 +1355,6 @@ each entry).
   offered; with `set +H` it can be typed.
 - Revisit when: an operator needs such names in double-quoted commands.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
-
-### readline: a quote opened inside a quoted command gets no names
-- Kind: known limitation
-- What the operator sees: under readline, a word with its own open quote inside a quoted command (`mssh h "cat 'zz<TAB>`)
-  gets nothing. ble.sh, and readline after a `\"`, put the remote shell's word for the name in place of the word, that
-  quote dropped (`mssh h "cat zzamp\\&b"`), which the remote shell reads as named.
-- Why: inside readline's open double quote compgen keeps the `'` as part of the name, so it matches none; completing there
-  would need the glue to read the remote word's own quotes.
-- Revisit when: an operator types such quotes and misses the names.
-- Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
 
 ### A name holding `;`, `|` or `(` in a quoted command cannot be continued
 - Kind: known limitation
@@ -1520,17 +1475,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ## Found in 6.43's second review
 
-### bash-completion: a `~name` word closes the quote
-- Kind: known limitation
-- What the operator sees: with bash-completion loaded, `mssh h "cat ~bi<TAB>` gives `"cat ~bin" `, quote closed, for every
-  command that bash-completion has a completion for (`"cd ~bi`, `'cat ~bi`, `cat "~bi` too). A command with none
-  (`zzcmd`) stays open, `~bin/`, except on bash 4.2, where it closes too. As in 6.42 with bash-completion; without it,
-  fixed in 6.43.
-- Why: bash-completion's own completion of the command (`_tilde`) gives `~bin` beside the glue's word, and readline closes
-  the quote for it.
-- Revisit when: bash-completion changes `_tilde`.
-- Approved: 2026-11-05, the user chose "Known limitation (Recommended)"; the bash 4.2 case 2026-11-06, the same option.
-
 ### bash: the glue sourced while the shell is already in posix mode gives bash's default completion
 - Kind: known limitation
 - What the operator sees: on bash before 5.1 (4.2, 4.3, 4.4 and 5.0 checked), `set -o posix` (or `bash --posix`) before the glue
@@ -1540,19 +1484,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone runs an interactive posix-mode shell with the glue.
 - Approved: 2026-11-05, the user chose "Known limitation (Recommended)".
 
-### bash 4.2: a resize can draw the prompt beside the Ctrl-R menu
+### bash 4.2: a resize of a narrow window can leave old rows beside the Ctrl-R menu
 - Kind: known limitation
-- What the operator sees: on bash 4.2, after a window resize with the Ctrl-R menu open, the prompt can appear beside the
-  line, the way bash 4.4 and later always look: bash redraws its own line on a resize, and when that comes after the menu's
-  redraw the prompt stays. The box, filtering, Esc and the printed line stay right. It came up in 3 to 98 of 300 runs,
-  more under load. In a window so narrow that prompt and line wrap (forced at 22 columns, on a test terminal that does not
-  reflow), the wrapped text can overwrite the menu's top row until the next key, or old prompt rows can stay above the
-  line after Esc. The line stays right.
-- Why: `trap '' WINCH` around the menu stopped it, but bash then missed the new width, which is worse. A delayed second
-  redraw cannot guarantee the order, and drawing the prompt ourselves is the expander declined in "No prompt beside the
-  Ctrl-R menu on bash 4.2 and 4.3".
+- What the operator sees: on bash 4.2, after a window resize with the Ctrl-R menu open, in a window so narrow that prompt and
+  line wrap (forced at 22 columns, on a test terminal that does not reflow), the wrapped text can overwrite the menu's top row
+  until the next key, or old prompt rows can stay above the line after Esc. The line stays right.
+- Why: bash redraws its own line on a resize, and that can come after the menu's redraw. `trap '' WINCH` around the menu stopped
+  it, but bash then missed the new width, which is worse. A delayed second redraw cannot guarantee the order.
 - Revisit when: an operator on bash 4.2 asks for it.
-- Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
+- Approved: 2026-11-06, the user chose "Known limitation (Recommended)"; narrowed when the prompt came to stand beside the menu there too.
 
 ### bash before 5.1: a Ctrl-C during TAB leaves posix mode off
 - Kind: known limitation
@@ -1581,17 +1521,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: the plugin's `_zsh_autosuggest_modify` gives the old grey text back while keys are waiting (`$PENDING > 0 || $KEYS_QUEUED_COUNT > 0`),
   before it checks the text against what was typed. The glue drops the text in a `line-pre-redraw` hook, which zsh has from 5.3 only.
 - Revisit when: the plugin changes (it does the same alone with its own text); reported upstream as zsh-autosuggestions #862 (2026-11-06).
-- Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
-
-### Tab past its limit: a remote option that mssh has too gets a name quoted for this shell
-- Kind: known limitation
-- What the operator sees: when TAB's query misses MSSH_COMPLETE_TIMEOUT (a slow engine, a loaded machine) and a name here needs
-  quoting, `mssh h tail -f zza<TAB>` inserts it quoted for this shell, `zzamp\&b `, which the remote shell reads as
-  `tail -f zzamp&b`. The same after `grep -f`, `du -s`, `sort -k` and `rsync --file=`, on bash and zsh. Every other word that may be a
-  remote command's or a password gets nothing past the limit (6.44; before, all of them did).
-- Why: without the engine's answer the glue cannot tell a remote command's `-f` from mssh's own, and it takes a slow engine and a
-  name that needs quoting together.
-- Revisit when: someone hits it.
 - Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
 
 ### On a Mac, `pip` stops at an upgrade from, or an uninstall of, 6.87 and earlier
@@ -1652,22 +1581,16 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### zsh: a history name beside a directory stops TAB before its `/`
 - Kind: known limitation
-- What the operator sees: in zsh, with a directory `zzdir` here and `mssh h "cat zzdir/zzremote"` in history, `mssh h cat zzd<TAB>` gives
-  `zzdir`, without the `/` the directory alone gets (`zzdir/`), and `zz<TAB>` after it finds nothing: type the `/` first. In a quoted
-  command, inside backticks and inside `$( )` the same. A history entry typed as words (`cat zzdir/zzremote`) does not stop it. As in 6.46
-  to 6.51; since 6.52 also for a directory TAB writes with backslashes in a quoted command (`mssh h "cat zzd\\&x`, `zzd\\(x`), where 6.51
-  offered no history name in a double-quoted command and wrote the `/` at the second TAB, and in a single-quoted command wrote the
-  history name whole for one named with `(`, `;` or `|`. Behind a `/` typed in the word, a directory
-  the command's completion offers gets its `/` (6.50; since 6.52 also one named with `+`, `@`, `,`, `:`, `=` or `%`: `cat zzdir/zz+<TAB>`
-  gives `zzdir/zz+dir/`).
-- Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one, so the two share `zzdir`.
-  Holding the history name back fixes it, but both ways tried (6.48's copy of the command's names, 6.50's wait for the command's first
-  call) wrote a wrong line or lost the history name in some completions where 6.49 did not, so each was taken out.
-- Revisit when: zsh pairs calls with different matchers, or an operator asks. 6.52's zsh design found no wait that is not worse: one after
-  the command's calls takes the opening quote off a quoted command where a completion's calls carry matchers (160 of 384 rows on zsh 5.0.2,
-  80 on 5.9 under some options), and typed as words it costs the history name a TAB, a `zzdir ` with a blank where a completion gives the
-  name as a file and as a word, or a wider put-back of zsh's insert before 5.3.
-- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-29; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
+- What the operator sees: in zsh, with a directory `zzd&x` here and `mssh h "cat zzd\\&x/zzremote"` in history, `mssh h "cat zzd<TAB>` gives
+  `zzd\\&x`, without the `/` the directory alone gets, and `zz<TAB>` after it finds nothing: type the `/` first. The same for every directory
+  whose name TAB writes with a backslash; behind mssh's own file options (`mssh -f zzd<TAB>`); for a directory that a command offers as a
+  plain word too (`make` with a target `zzdir`); and where another history name starts as the directory does and does not go on below it
+  (`zzdirs`). Any other directory gets its `/` at the first TAB (6.90; before, none did).
+- Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one. Where every history name goes on
+  below the one directory the command offers, mssh tells zsh to write that directory. Holding the history name back was tried twice (6.48,
+  6.50) and wrote wrong lines elsewhere.
+- Revisit when: an operator asks.
+- Noted: 2026-11-16; narrowed in 6.90.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
 ### zsh: TAB inside a command substitution expands a bare `!b` from history
