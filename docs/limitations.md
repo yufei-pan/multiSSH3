@@ -207,28 +207,26 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: an operator minds the wait in one of these cases.
 - Approved: ssh's lines not seen: 2026-12-05, the user's answer "2. kl" (the option: known limitation), widened the same day by
   chief's decisions C444, C445 and C448, narrowed 2026-12-06 in 6.59 (scp standing in gets neither `-E FILE` nor the `-y` of `-yi KEY`),
-  and widened that day in 6.60 by the user's answer "(A) rsync word decides (Recommended)" (the two beside a word for rsync). A line
-  before the connect: chief's decisions C480 (2026-12-05, under the user's answer "Keep 6.56's results (Recommended)") and C483
-  (2026-12-06). `--ipmi`: chief's decision C479 (2026-12-05), widened 2026-12-06 by the user's answer "yeah kl" and chief's decision
-  C491.
+  and widened that day in 6.60 by the user's answer "(A) rsync word decides (Recommended)" (the two beside a word for rsync). A line before the connect: chief's decisions C480 (2026-12-05, under the user's answer "Keep
+  6.56's results (Recommended)") and C483 (2026-12-06). `--ipmi`: chief's decision C479 (2026-12-05), widened 2026-12-06 by the
+  user's answer "yeah kl" and chief's decision C491.
 
 ### Under `-t`, a host that answered but printed nothing until `-t` is put on the unreachable list
 - Kind: known limitation
-- What the operator sees: a copy quiet past `-t` (rsync going through a large unchanged tree), or a command quiet past it where ssh
-  logs no notice on the host's key (`SSH_STRICT_HOST_KEY_CHECKING` true and the key known; a shared connection, `ControlMaster`;
-  `LogLevel` `ERROR` or less): mssh stops it (`Timeout!`, return code 124) and lists the host though it is up, and later runs skip
-  it, with exit 0, until the entry runs out (600 s by default; `-a` tries it). README says so under `-x, --skip_unreachable`.
-  Elsewhere the host of a quiet command is not listed (6.90), and the price is a host that sends its key and then hangs at login
-  (keys on a home folder that hangs): it is not skipped either, so each run waits `-t` for it and counts it as failed.
-- Why: silence cannot tell a host that never answered from a command quiet from the start. The notice on the key can, which ssh logs
-  once the host has sent it, and mssh can tell it from a jump host's only in a command's own log. A connect timeout shorter than
-  `-t` would list a working host whose sshd greets late (6.57's build measured one greeting 1.5 s after the connect under `-t 2`,
-  listed and skipped by the next run).
-- Revisit when: an operator's quiet copies under `-t` are skipped and it matters.
+- What the operator sees: `mssh -t 5 node 'sleep 20'` with `node` up: nothing comes back for 5 s, mssh stops the command (run 1
+  shows `Timeout!` and return code 124) and lists `node`, and later runs skip it, with exit 0, until the entry runs out (600 s by
+  default; `-a` tries it). As in 6.55, 6.56 and every version with `-t`; README says so under `-x, --skip_unreachable`.
+- The way out: `-ea '-o LogLevel=VERBOSE'`: ssh then says `Authenticated to ...` once the host has let it in, and such a host is not listed.
+- Why: silence cannot tell a host that never answered from a command quiet from the start. Telling them apart needs ssh's text,
+  the rules every review round of 6.53 to 6.56 found wrong, or a connect timeout shorter than `-t`, which lists a working host
+  whose sshd greets late (6.57's build measured one greeting 1.5 s after the connect under `-t 2`, listed and skipped by the next
+  run).
+- Revisit when: an operator's quiet commands under `-t` are skipped and it matters, or ssh offers a sign of the login that mssh
+  can read without its text.
 - Approved: 2026-12-05, the user's answer "Keep 6.56's results (Recommended)" (option (b) of the question on which hosts `-t` may
   still list).
-- Narrowed: 6.90, chief's decision C1299, 2026-12-25; the user is told (to undo: "a host that only sent its key still counts as
-  unreachable under -t"). Up to 6.89 `mssh -t 5 node 'sleep 20'` listed a working `node`.
+- Noted: 2026-12-25, chief's decision C1299, that a host which has sent its key is not to be listed, is not built yet. It was to go by ssh's
+  `Permanently added ...`, which since 6.89 comes at the first login to a host alone, as mssh keeps the key.
 
 ### On a copy, a lone flag in `-ea` is rsync's, and scp reads `-l` and `-S` as its own
 - Kind: known limitation

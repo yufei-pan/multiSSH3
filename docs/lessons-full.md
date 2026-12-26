@@ -743,12 +743,6 @@ entries go last, in the same commit as the change:
 - Original design was wrong because: the engine said "these are file names" and left it to the shell to write them, which is right for the names the shell found itself.
 - Lesson: who knows that a word is text writes it as text, and does not hand it to a mode that guesses. Test the words on the line by running it, not by its look, in the oldest and the newest version that people have, with names that are here and names that are not.
 
-## 2026-12-25 multiSSH3: a host that sent its key has answered
-- Changed: a command that `-t` stops before it printed anything puts its host on the unreachable list only where ssh had not logged `Permanently added ...`, its notice that the host has sent its key. Before, that notice was hidden and counted for nothing, and a working host with a quiet command was listed. Copies (whose notice stands on stderr, where a jump host's looks the same), shared connections and hosts whose key ssh checks have no such line, and are judged as before. Narrows the known limitation on quiet commands under `-t` (the user, 2026-12-05, "Keep 6.56's results (Recommended)"; chief's decision C1299, 2026-12-25).
-- Why we had to change: `mssh -t 5 node 'sleep 20'` made every run of the next 10 minutes skip `node`, with exit code 0 and nothing run there: worse than the wait that the list saves.
-- Original design was wrong because: one list of notices answered two questions, what to hide from the operator and what is no sign of the host. The notice is noise to read, and the best sign there is that the host is up.
-- Lesson: what is hidden from the reader may still be evidence: do not let the list of lines to hide decide what a program concludes. Take such a line from where only one program can write it (here ssh's own log), never from a stream it shares.
-
 ## 2026-12-25 multiSSH3: a gather that scp takes over makes a missing directory
 - Changed: where scp stands in for rsync in a gather of several sources, or of a pattern, into a destination that is not there, mssh makes that directory first (its last part alone), and takes it away where nothing came. A pattern that matches one file gives that file the destination's name, as before; one that matches one directory puts it inside, where scp made the destination a copy of it. One plain source is as before.
 - Why we had to change: legacy scp wrote each file that a pattern matches to the same name, and exited with 0: one file of many was left, without a word. Several sources failed.

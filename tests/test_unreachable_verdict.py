@@ -21,8 +21,6 @@ from test_ssh_own_lines import BINS, FakeSsh, QuietSsh, Clock
 
 CONNECT = b"ssh: connect to host node1 port 22: Connection timed out\r\n"
 NO_ROUTE = b"ssh: connect to host node1 port 22: Network is unreachable\r\n"
-# ssh's notice on the host's key, which it logs once the host has sent it
-KEY = b"Warning: Permanently added 'node1' (ED25519) to the list of known hosts.\r\n"
 CLOSED = b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by 10.0.0.7 port 22\r\n"
 IPMI_FAIL = b"Error: Unable to establish IPMI v2 / RMCP+ session\n"
 NO_DEVICE = b"Could not open device at /dev/ipmi0 or /dev/ipmi/0 or /dev/ipmidev/0: No such file or directory\n"
@@ -194,54 +192,10 @@ def test_a_command_run_without_ssh_s_log_comes_off(fake_host, monkeypatch, tmp_p
 
 
 def test_a_command_t_stopped_before_anything_came_back_is_listed(fake_host, monkeypatch, tmp_path):
-	# a host that never answers looks like that, and so does an up one behind a shared connection whose command is quiet past -t
+	# a host that never answers looks like that, but so does an up host whose command is quiet past -t (both listed, as in 6.56)
 	outcome, programs, host = run(monkeypatch, tmp_path, fake_host, [quiet()], timeout=1)
 
 	assert outcome == "LIST" and host.returncode == 124
-
-
-def test_a_command_t_stopped_after_the_host_sent_its_key_comes_off(fake_host, monkeypatch, tmp_path):
-	# an up host whose command is quiet past -t (up to 6.89 the next runs skipped it, with exit 0), or one that hangs at login;
-	# also where the run took mssh's whole connect timeout, which speaks only beside ssh's word that there is no route
-	for timeout in (1, 40):
-		outcome, _, host = run(monkeypatch, tmp_path, fake_host, [quiet(logs=[(0.0, KEY)])], timeout=timeout)
-
-		assert outcome == "OFF" and host.returncode == 124
-
-
-def _runs_twice(monkeypatch, tmp_path, call, logged):
-	"""The ssh commands started in two runs of call (mssh's command line, or the library) for node1, whose ssh logs logged and is then quiet."""
-	monkeypatch.setattr(multiSSH3, "_binPaths", dict(BINS))
-	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: "10.0.0.7")
-	monkeypatch.setattr(multiSSH3, "_ssh_config_target", lambda hostname: None)
-	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
-	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
-	tmp_path.mkdir()
-	started = []
-	for _ in range(2):
-		clock = Clock(monkeypatch)
-
-		def popen(argv, **kwargs):
-			started.append([str(word) for word in argv])
-			return QuietSsh(argv, clock, logs=[(0.0, logged)] if logged else ())
-
-		monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
-		try:
-			call(str(tmp_path / "none.env"))
-		except SystemExit:
-			pass
-	return [argv for argv in started if "sleep 100" in argv]
-
-
-@pytest.mark.parametrize("call", [
-	lambda none: multiSSH3.main(["--script", "-t", "5", "-ef", none, "node1", "sleep 100"]),
-	lambda none: multiSSH3.main(["-SCRIPT", "-ef", none, "node1", "sleep 100"]),
-	lambda none: multiSSH3.main(["-T", "--no_watch", "--no_history", "-ef", none, "node1", "sleep 100"]),
-	lambda none: multiSSH3.run_command_on_hosts("node1", ["sleep 100"], no_watch=True, no_output=True),
-], ids=["--script", "-SCRIPT", "-T", "library"])
-def test_a_host_that_sent_its_key_is_tried_by_the_next_run_and_one_that_never_answered_is_skipped(monkeypatch, tmp_path, call):
-	assert len(_runs_twice(monkeypatch, tmp_path / "answered", call, KEY)) == 2
-	assert len(_runs_twice(monkeypatch, tmp_path / "silent", call, b"")) == 1
 
 
 def test_a_command_t_stopped_after_it_printed_comes_off(fake_host, monkeypatch, tmp_path):
