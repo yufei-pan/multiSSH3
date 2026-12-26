@@ -199,3 +199,10 @@ What zsh's re-review changed, on 2026-12-26:
 - **The cursor stays behind the name** where anything stands behind it: it jumped to the word's end, and keys typed meanwhile went behind `&& rm -rf old`.
 - **The opening quote stays** where blanks stand behind the cursor in a quote left open. zsh drops it as it puts in what several names share, after `compset -q` too and without mssh, so the released glue lost it as well, and the host's names did the same. Nothing goes in there now, and the names are listed.
 - **Two rows** that could fail on a slow machine have longer limits.
+
+Runs after the re-review, on 2026-12-26:
+- **On the code from before,** the new rows for the findings fail (zsh 5.9); those that pass there hold what was already so. Each change broken on purpose, one at a time: each fails a row.
+- **test_complete_remote_zsh.py** at the last change to the glue: CentOS 7 (zsh 5.0.2) 220 passed, 5 skipped; zsh 5.5.1, 5.8 and 5.9 (Debian 13) 225 passed each, the newest image with the two calls of ssh 226; Python 3.14's image, with those two calls, 224 passed, 2 skipped.
+- **Every zsh row** of that file, test_complete_zsh_options.py, test_complete_shells.py and test_complete_keys.py, and the two calls of ssh, before the last change (it lets the shared start go in where no quote is open): CentOS 7 2739 passed, 192 skipped; Debian 13 (zsh 5.9) 2905 passed, 26 skipped.
+- **The bash and fish glue** are byte for byte as before.
+- **Not run on it:** the other test files, Python 3.11 and 3.6 by themselves, a real ssh and sshd with zsh, macOS.
