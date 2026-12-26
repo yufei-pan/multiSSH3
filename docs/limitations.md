@@ -1893,7 +1893,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - What the operator sees: in `webs=web3 mssh webs rm /scratch/<TAB>`, in `export webs=web3; mssh webs …` on one line, or behind `env webs=…` or
   `sudo`, TAB gives the file names of the first host that `webs` has in this shell; Enter runs on the hosts that the line, or root, gives it.
   (bash 4.2, as on CentOS 7, asks nobody for the first form and the one with `env`.)
-- The way out: `export webs=web3` on a line of its own first.
+- The way out: `export webs=web3` on a line of its own first. Behind `sudo` that does not help, as root's mssh does not get it: type the host.
 - Why: bash hands a completion only the command from its name on, nothing of what stands in front.
 - Revisit when: bash does, or somebody meets it.
 - Approved: chief's decision C1474, 2026-12-26 (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
