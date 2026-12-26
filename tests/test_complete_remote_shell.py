@@ -1197,16 +1197,17 @@ def test_tab_behind_a_directory_typed_whole_at_ble_sh_s_menu_asks_for_its_names(
 
 @pytest.mark.parametrize('script, limit', [
 	('sleep 300', 'MSSH_COMPLETE_REMOTE_TIMEOUT=2'), ('exit 255', LIMIT), ('echo MSSH-LIST; echo MSSH-END 2', LIMIT),
-	('echo MSSH-LIST; echo zzwrong; sleep 300', 'MSSH_COMPLETE_REMOTE_TIMEOUT=2'), (None, 'MSSH_COMPLETE_REMOTE_TIMEOUT=0'), (None, 'another ble.sh'),
-], ids=['silent', 'no connection', 'no directory', 'cut in the middle', 'off', 'another ble.sh'])
+	('echo MSSH-LIST; echo zzwrong; sleep 300', 'MSSH_COMPLETE_REMOTE_TIMEOUT=2'), (None, 'MSSH_COMPLETE_REMOTE_TIMEOUT=0'), (None, 'no comp_type'),
+	(None, 'no comp_line'),
+], ids=['silent', 'no connection', 'no directory', 'cut in the middle', 'off', 'another ble.sh: comp_type', 'another ble.sh: comp_line'])
 def test_where_the_host_gives_no_names_ble_sh_s_tab_does_what_it_did(remote, script, limit):   # noqa: F811
 	host = host_with(remote, [], local=['zzplain'])
 	how = {'limit': limit}
 	if script is not None:
 		(host.log / 'L').write_text(script + '\n')
-	if limit == 'another ble.sh':
-		# (one that does not say what it completes for)
-		how = {'extra': 'eval "$(declare -f _mssh_complete | sed "1s/.*/_mssh_first ()/")"\n_mssh_complete() { local comp_type; unset -v comp_type; _mssh_first "$@"; }'}
+	if limit.startswith('no comp_'):
+		# (one that does not say what it completes for, or what was typed)
+		how = {'extra': 'eval "$(declare -f _mssh_complete | sed "1s/.*/_mssh_first ()/")"\n_mssh_complete() {{ local {0}; unset -v {0}; _mssh_first "$@"; }}'.format(limit[3:])}
 	session = blesh_of(host, **how)
 	try:
 		line = 'mssh web1 cat {}/'.format(host.local)
@@ -1314,3 +1315,84 @@ def test_ble_sh_asks_the_host_behind_sudo_with_options_as_bash_does(remote, wrap
 		ble.close()
 		own.close()
 	assert len(host.calls()) == 4
+
+
+def test_a_key_typed_right_behind_tab_is_not_behind_a_space_in_ble_sh(remote):   # noqa: F811
+	# one write, TAB and the key: a space in front of the * would make it a word of its own behind rm -rf
+	host = host_with(remote, ['srv/one/data'])
+	session = blesh_of(host)
+	try:
+		assert tabbed(session, 'mssh web1 rm -rf /srv/one/', '\t*') == 'mssh web1 rm -rf /srv/one/*'
+	finally:
+		session.close()
+
+
+def test_ble_sh_s_tab_waits_for_the_host_as_long_as_the_variable_says(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	(host.log / 'L').write_text('sleep {:g}\n{}'.format(mc.REMOTE_LIMIT + 1, LIST_BELOW.format(root=host.home / 'root')))
+	session = blesh_of(host)
+	try:
+		assert tabbed(session, 'mssh web1 tail /srv/zz/sy') == 'mssh web1 tail /srv/zz/syslog '
+	finally:
+		session.close()
+
+
+def test_ble_sh_waits_no_shorter_than_the_engine_says(remote):   # noqa: F811
+	# the seconds come with a fraction (more=3.00 for a limit of 2, 1.90 for one of 0.9): cut off, ble.sh gave up that much early. The second
+	# answer here comes 0.3 s behind the whole seconds of 1.01, and 0.7 s in front of the next one, which the wait is rounded up to
+	host = host_with(remote, [])
+	engine = host.home / 'engine'
+	engine.write_text("#!/bin/sh\ncat > /dev/null\nprintf 'MSSHC1\\nD more=1.01\\nC /srv/first\\t\\t\\nE\\n\\0'\nsleep 1.3\n"
+		"printf 'MSSHC1\\nD nosort\\nC /srv/second\\t\\t\\nE\\n\\0'\n")
+	engine.chmod(0o755)
+	session = blesh_of(host, command=[str(engine)])
+	try:
+		assert tabbed(session, 'mssh web1 cat /srv/') == 'mssh web1 cat /srv/second '
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line', ['mssh web1 cat {local}/zz', 'mssh web1 cat /var/log/u'], ids=['a name of this machine', 'a word of the history'])
+@pytest.mark.parametrize('key', ['s', '\r'], ids=['a letter', 'Enter'])
+def test_a_key_during_ble_sh_s_wait_gets_nothing_in_front_of_it(remote, line, key):   # noqa: F811
+	# today's answer has one name of this machine's here, or one word of the history: neither may stand in front of the key, which acts on the
+	# line as typed, an Enter as well
+	host = host_with(remote, TREE, local=['zzplain'])
+	holds(host)
+	line = line.format(local=host.local)
+	session = blesh_of(host, extra='mssh() { printf "RAN[%s]@@\\n" "$*"; }')
+	try:
+		session.send(line + '\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		session.send(key)
+		if key == '\r':
+			assert 'RAN[{}]@@'.format(line[len('mssh '):]) in session.read_until(b']@@')
+		else:
+			session.settle_down('the key')
+			assert session.line_after('', keys='') == line + key
+	finally:
+		(host.log / 'go').write_text('')
+		session.close()
+
+
+def test_a_tab_given_up_for_a_key_works_nothing_more_out_in_ble_sh(remote):   # noqa: F811
+	# a completion of the command's own stands for today's answer: it ran behind the key, which ble.sh then waited for (on a large folder of
+	# this machine's, seconds)
+	host = host_with(remote, TREE)
+	holds(host)
+	# (no grey text, which calls the command's completion behind every key)
+	session = blesh_of(host, extra='bleopt complete_auto_complete=\n_zzlog() {{ : > {0}/delegated; }}; complete -F _zzlog zzcmd'.format(host.log))
+	try:
+		session.send('mssh web1 zzcmd /srv/zz/sy\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		session.send('s')
+		session.settle_down('the key')
+		assert session.line_after('', keys='') == 'mssh web1 zzcmd /srv/zz/sys'
+		assert not (host.log / 'delegated').exists()
+		# (the completion does run for today's answer, which stands where no listing comes)
+		(host.log / 'L').write_text('exit 255\n')
+		tabbed(session, 'mssh web1 zzcmd /srv/zz/sy')
+		assert (host.log / 'delegated').exists()
+	finally:
+		(host.log / 'go').write_text('')
+		session.close()

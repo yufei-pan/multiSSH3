@@ -8082,14 +8082,17 @@ _mssh_complete_tab() {
 	# An answer with more=SECONDS among its directives is whole, and another one may follow for so long, with the host's own names: that
 	# one stands in its place, if it comes whole. Keys typed while the host was asked go on from the line as it was seen: where it gave
 	# no names ("vain") and keys wait in the terminal (read -t 0), an answer with nothing in it takes the place of the first, whose words
-	# (of mssh's history, names of this machine) would go in front of them. No second one comes where there is no connection to ask over
+	# (of mssh's history, names of this machine) would go in front of them. No second one comes where there is no connection to ask over. So too where a key
+	# ends the wait under ble.sh, which gives the TAB up: nothing is worked out for it then (file names here, a command's own completion)
 	_mssh_complete_item=$'^MSSHC1\nD ([^\n]* )?more=([0-9.]+)'
 	_mssh_complete_resp=$(
 		{
 			IFS= read -r -d '' -t "${MSSH_COMPLETE_TIMEOUT:-0.3}" _mssh_complete_resp || return 1
 			if [[ ${_mssh_complete_resp:0:99} =~ $_mssh_complete_item ]]; then
 				_mssh_complete_one=${BASH_REMATCH[2]}
-				if { (( ! _mssh_complete_ble )) || _mssh_complete_ble_ready "$_mssh_complete_one"; } && IFS= read -r -d '' -t "$_mssh_complete_one" _mssh_complete_one; then
+				if (( _mssh_complete_ble )) && ! _mssh_complete_ble_ready "$_mssh_complete_one"; then
+					! ble/decode/has-input || _mssh_complete_resp=$'MSSHC1\nD nodefault\nE'
+				elif IFS= read -r -d '' -t "$_mssh_complete_one" _mssh_complete_one; then
 					if [[ $_mssh_complete_one != $'MSSHC1\nD vain\n'* ]]; then
 						_mssh_complete_resp=$_mssh_complete_one
 					elif read -t 0 2>/dev/null </dev/tty; then
@@ -8518,11 +8521,12 @@ _mssh_complete_ble_pressed() {
 }
 
 _mssh_complete_ble_ready() {
-	# wait until stdin has something to read, or its end; 1 when a key is pressed, which gives up what ble.sh completes, or after $1 seconds (whole
-	# ones: the engine gives itself one less). It looks as _mssh_complete_ble_wait does, whose comment says why
+	# wait until stdin has something to read, or its end; 1 when a key is pressed, which gives up what ble.sh completes, or past $1 seconds: their
+	# whole ones and one more, as they come with a fraction and the engine gives the host one second less. It looks as _mssh_complete_ble_wait
+	# does, whose comment says why
 	local ret _mssh_complete_until
 	ble/util/clock
-	_mssh_complete_until=$((ret + ${1%%.*} * 1000))
+	_mssh_complete_until=$((ret + (${1%%.*} + 1) * 1000))
 	until builtin read -t 0; do
 		ble/decode/has-input && return 1
 		ble/util/clock
