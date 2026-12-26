@@ -184,7 +184,7 @@ def _copy_id_commands(monkeypatch, tmp_path, **kwargs):
 	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname.split("@")[-1])
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh-copy-id", "ssh-copy-id")
 	commands = []
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: commands.append(command) or 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: commands.append(command) or 0)
 	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda **run: commands.extend(host.command for host in run["hosts"]))
 	try:
 		multiSSH3.run_command_on_hosts(hosts="mock-a", copy_id=True, username="bob", no_watch=True, quiet=True,

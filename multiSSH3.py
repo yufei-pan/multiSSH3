@@ -310,6 +310,31 @@ def signal_handler(sig, frame):
 		_kill_commands_for_exit()
 		_exit_with_code(1, 'Exiting immediately due to Ctrl C')
 
+def _sleep(seconds):
+	'''Wait for seconds, or until mssh stops, as at a Ctrl C: Python goes on with a sleep that a signal came into.'''
+	while seconds > 0 and not _emo:
+		time.sleep(min(seconds, _MONITOR_WAKE))
+		seconds -= _MONITOR_WAKE
+
+def _run_on_terminal(command):
+	'''
+	The return code of a shell line that runs on the operator's terminal, 130 where a Ctrl C came meanwhile: the terminal gives it to the
+	program too, which may clean up, go on and end with a 0 (ssh-copy-id does).
+	'''
+	came = []
+	handler = signal.signal(signal.SIGINT, lambda sig, frame: came.append(sig)) if threading.current_thread() is threading.main_thread() else None
+	try:
+		process = subprocess.Popen(command, shell=True)
+		__running_procs.add(process)
+		try:
+			returncode = process.wait()
+		finally:
+			__running_procs.discard(process)
+	finally:
+		if handler is not None:
+			signal.signal(signal.SIGINT, handler)
+	return 130 if came or returncode == -signal.SIGINT else returncode
+
 def _kill_commands_for_exit():
 	'''
 	Kill the commands this process started (only those) and start no more: mssh exits right after.
@@ -1151,6 +1176,8 @@ def _typed_lines_changed_notify():
 		wake.set()
 
 _emo = False
+# set beside _emo where not a Ctrl-C stops the run but the end of whatever read mssh's output
+_reader_gone = False
 # set once the first command starts: before that, Ctrl-C has nothing to stop and exits
 _commands_started = False
 # set when mssh exits now (a second Ctrl C, SIGTERM, SIGHUP): no command may start any more
@@ -5172,15 +5199,6 @@ def _copy_id_command(host, identity_file=None, extraargs=None, with_files=False)
 	words.append(host)
 	return ' '.join(shlex.quote(word) for word in words)
 
-def _wait_status_return_code(status):
-	'''os.system's wait status as Popen gives a return code: the exit status, or -N when signal N ended it.'''
-	if hasattr(os, 'WIFSIGNALED') and os.WIFSIGNALED(status):
-		return -os.WTERMSIG(status)
-	if hasattr(os, 'WIFEXITED') and os.WIFEXITED(status):
-		return os.WEXITSTATUS(status)
-	# Windows: os.system returns the exit status itself
-	return status
-
 def _count_failed_copies(copied):
 	'''
 	Count each host ssh-copy-id failed on (--copy_id with a command) once towards the exit code, as a
@@ -5306,7 +5324,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 					sleep_seconds = int(ipmi_definition.get('retry_lockout_time'))
 					if sleep_seconds >= 0 and should_wait:
 						_note(host, f'Sleeping for {sleep_seconds} seconds...')
-						time.sleep(sleep_seconds)
+						_sleep(sleep_seconds)
 					elif sleep_seconds >= 0:
 						host.output.append('Skipping IPMI lockout wait; the controller was not reached.')
 				except Exception as e:
@@ -5317,7 +5335,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 					except (TypeError, ValueError):
 						fallback_seconds = -1
 					if fallback_seconds > 0 and should_wait:
-						time.sleep(fallback_seconds)
+						_sleep(fallback_seconds)
 			if ipmi_definition.get('ipmi_method') == 'ipmitool':
 				if ipmi_definition.get('interface_ip_prefix') == DEFAULT_IPMI_INTERFACE_IP_PREFIX:
 					ipmi_definition['interface_ip_prefix'] = DEFAULT_INTERFACE_IP_PREFIX
@@ -7070,12 +7088,13 @@ def _output_reader_gone():
 	Stop quietly when whatever reads our output has gone (mssh ... | head, or q in less).
 
 	Like a program SIGPIPE ends: no traceback, and no more commands or repeats start. What ran
-	still counts towards the exit code, as after a Ctrl-C between runs. stdout, and stderr when
+	still counts towards the exit code, which a Ctrl-C makes 1 at least. stdout, and stderr when
 	it is the same pipe (2>&1), are pointed at devnull as the Python docs suggest, so later
 	writes and the flush at exit do not fail again.
 	'''
 	global _emo
-	_emo = True
+	global _reader_gone
+	_emo = _reader_gone = True
 	try:
 		stdout_fd = sys.stdout.fileno()
 		fds = [stdout_fd]
@@ -8345,6 +8364,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	global __global_suppress_printout
 	global _no_env
 	global _emo
+	global _reader_gone
 	global _stopping
 	global __DEBUG_MODE
 	global __thread_start_delay
@@ -8361,7 +8381,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		no_start = _DEFAULT_NO_START
 	if called:
 		# a library call starts fresh; on the CLI a Ctrl-C (e.g. in an earlier --repeat run) stands
-		_emo = False
+		_emo = _reader_gone = False
 		_stopping = False
 	_no_env = no_env
 	_reported_invalid_hosts.clear()
@@ -8510,16 +8530,16 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					hosts.append(Host(host, command,identity_file=identity_file,shell=True,ip = targetHostDic[host],extraargs=extraargs,interface_ip_prefix=interface_ip_prefix))
 				else:
 					# ssh-copy-id asks for the password on the terminal, one host after the other. Every word of
-					# command is quoted; os.system, not Popen, so a Ctrl-C reaches only ssh-copy-id (see below)
+					# command is quoted
 					eprint(f"> {command}")
 					typed = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host], interface_ip_prefix=interface_ip_prefix)
-					typed.returncode = _wait_status_return_code(os.system(command))
+					typed.returncode = _run_on_terminal(command)
 					if typed.returncode == 0:
 						# ssh-copy-id logged in: the host answered
 						typed.unreachable = False
 					copied.append(typed)
-					if typed.returncode == -signal.SIGINT:
-						# os.system ignores Ctrl-C, the ssh-copy-id it ran got it: stop, as a shell loop does
+					if typed.returncode == 130:
+						# stop, as a shell loop does
 						eprint('Ctrl C caught, not copying the id to the other hosts')
 						_emo = True
 						break
@@ -8535,7 +8555,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			if not called:
 				_count_failed_copies(copied)
 			if _emo:
-				_abort(1, 'Ctrl C caught, not starting the command', called=called)
+				if called:
+					_abort(1, 'Ctrl C caught, not starting the command')
+				if not _reader_gone:
+					eprint('Ctrl C caught, not starting the command')
+				return copied
 		else:
 			eprint(f"Warning: ssh-copy-id not found in {_binPaths} , skipping copy id to the hosts")
 			if not (commands or file):
@@ -10053,7 +10077,8 @@ def set_global_with_args(args):
 	global DEFAULT_DIFF_DISPLAY_THRESHOLD
 	global FORCE_TRUECOLOR
 	global DEFAULT_HOST_FILE
-	_emo = False
+	global _reader_gone
+	_emo = _reader_gone = False
 	_stopping = False
 	# -ef takes the place of the default files, -efs adds to either
 	_env_files = [args.env_file] if args.env_file else DEFAULT_ENV_FILES
@@ -10310,12 +10335,12 @@ def main(args = None):
 	# the command line runs its hosts and waits for them, whatever a config file sets for scripts
 	runArgs = dict(vars(args), no_history=True, return_unfinished=False, no_start=False)
 	for i in range(args.repeat):
-		if _emo and i > 0:
-			# Ctrl-C during an earlier run: no more repeats. (Before the first one, the run itself stops, and says so)
-			break
-		if i > 0 and args.interval > 0:
+		if i > 0 and args.interval > 0 and not _emo:
 			eprint(f"Sleeping for {args.interval} seconds")
-			time.sleep(args.interval)
+			_sleep(args.interval)
+		if _emo and i > 0:
+			# Ctrl-C during an earlier run or since: no more repeats. (Before the first one, the run itself stops, and says so)
+			break
 
 		if not __global_suppress_printout: 
 			eprint(f"Running the {i+1}/{args.repeat} time") if args.repeat > 1 else None
@@ -10350,11 +10375,15 @@ def main(args = None):
 	# skipped in some commands or repeats and run in others (its time on the list ran out between them), where it returned 0:
 	# a line of its own, so the skipped line's "without trying" stays true of the hosts it names
 	partlySkippedHostNames = skippedHostNames & succeededHosts
+	# (not where the output's reader went: that is no failure)
+	stopped = _emo and not _reader_gone
 	# sort the failed hosts and succeeded hosts
 	if not __global_suppress_printout:
 		if __mainReturnCode > 0:
 			eprint(f'Complete. Failed hosts (Return Code not 0) count: {__mainReturnCode}')
 			eprint(f'failed_hosts: {_summary_host_list(__failedHosts)}')
+		elif stopped:
+			eprint('Stopped by Ctrl C. No host that ran until then failed.')
 		elif not skippedHostNames:
 			eprint('Complete. All hosts returned 0.')
 		else:
@@ -10375,7 +10404,8 @@ def main(args = None):
 	if threading.active_count() > 1 and not __global_suppress_printout: 
 		eprint(f'Remaining active thread: {threading.active_count()}')
 	
-	_exit_with_code(__mainReturnCode)
+	# after a Ctrl C no 0: what was left of the commands and repeats did not run
+	_exit_with_code(max(__mainReturnCode, int(stopped)))
 
 if __name__ == "__main__":
 	main()

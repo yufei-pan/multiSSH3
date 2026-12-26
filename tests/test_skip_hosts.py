@@ -421,7 +421,7 @@ def test_one_on_one_gives_no_command_to_a_host_left_out_under_another_user(known
 def test_no_id_is_copied_to_a_host_left_out_under_another_user(known, monkeypatch):
 	copied = []
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh-copy-id", "ssh-copy-id")
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: copied.append(command.split()[-1]) or 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: copied.append(command.split()[-1]) or 0)
 
 	multiSSH3.run_command_on_hosts("root@db1,db2", None, copy_id=True, skip_hosts="db1")
 

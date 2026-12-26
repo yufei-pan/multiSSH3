@@ -331,6 +331,7 @@ def _setting_copy(value):
 def restore_module_globals():
 	saved = {
 		"_emo": multiSSH3._emo,
+		"_reader_gone": getattr(multiSSH3, "_reader_gone", False),
 		"_commands_started": multiSSH3._commands_started,
 		"_stopping": multiSSH3._stopping,
 		"_env_files": list(multiSSH3._env_files),

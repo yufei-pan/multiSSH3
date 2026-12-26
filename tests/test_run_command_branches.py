@@ -719,7 +719,7 @@ def test_the_ipmi_lockout_wait_is_decided_by_the_try_s_own_code(fake_host, monke
 	tries = [FakeProc(returncode=124), FakeProc(stdout=b"Chassis Power is on\n")]
 	_patch_popen(monkeypatch, lambda argv, **kwargs: tries.pop(0))
 	sleeps = []
-	monkeypatch.setattr(multiSSH3.time, "sleep", sleeps.append)
+	monkeypatch.setattr(multiSSH3, "_sleep", sleeps.append)
 	definitions = _ipmi_logins(2)
 	for definition in definitions:
 		definition["retry_lockout_time"] = 5
@@ -2125,7 +2125,7 @@ def test_ipmi_invalid_retry_lockout_time_finishes_host(fake_host, monkeypatch):
 	monkeypatch.setitem(multiSSH3._binPaths, "sh", "/bin/sh")
 	monkeypatch.setattr(multiSSH3, "DEFAULT_IPMI_RETRY_LOCKOUT_TIME", -1)
 	sleeps = []
-	monkeypatch.setattr(multiSSH3.time, "sleep", _non_negative_sleep(sleeps))
+	monkeypatch.setattr(multiSSH3, "_sleep", _non_negative_sleep(sleeps))
 	monkeypatch.setattr(multiSSH3, "__handle_writing_stream", lambda *args: 0)
 	_patch_popen(monkeypatch, lambda argv, **kwargs: FakeProc(stderr=b"RAKP 2 HMAC is invalid\n", returncode=1))
 

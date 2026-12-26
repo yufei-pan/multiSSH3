@@ -166,7 +166,7 @@ def keys(monkeypatch):
 	'''The ssh-copy-id lines run on the terminal, each with exit code 0.'''
 	lines = []
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh-copy-id", "/bin/ssh-copy-id")
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: lines.append(command) or 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: lines.append(command) or 0)
 	return lines
 
 

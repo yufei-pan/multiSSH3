@@ -72,7 +72,7 @@ def test_ipmi_lockout_wait_after_unreached_attempt_still_waits_on_rejection(fake
 	monkeypatch.setitem(multiSSH3._binPaths, "sh", "/bin/sh")
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", "ssh")
 	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: procs.pop(0))
-	monkeypatch.setattr(multiSSH3.time, "sleep", sleeps.append)
+	monkeypatch.setattr(multiSSH3, "_sleep", sleeps.append)
 	monkeypatch.setattr(multiSSH3, "__handle_writing_stream", lambda *args: 0)
 	definitions = []
 	# two logins: the same login twice is run once

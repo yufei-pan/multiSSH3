@@ -450,7 +450,7 @@ def test_copy_id_does_not_repeat_username_and_quotes_arguments(monkeypatch, tmp_
 	monkeypatch.delitem(multiSSH3._binPaths, "sshpass", raising=False)
 	monkeypatch.setattr(multiSSH3, "SSH_STRICT_HOST_KEY_CHECKING", False)
 	commands = []
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: commands.append(command) or 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: commands.append(command) or 0)
 
 	multiSSH3.run_command_on_hosts(
 		hosts="mock-a",

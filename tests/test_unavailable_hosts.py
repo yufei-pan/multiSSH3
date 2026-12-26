@@ -659,7 +659,7 @@ def test_a_host_this_mssh_took_off_does_not_come_back_from_6_55_s_list(monkeypat
 	# finds it up and takes it off. The next plain run reads only this mssh's list, where it is off (it came back from 6.55's,
 	# skipped with exit 0). The copy runs alone: a command after it would take mock-a off by itself under -a
 	_6_55_list(_boot_id(), ["mock-a"])
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: 0)
 	monkeypatch.setattr(multiSSH3, "_binPaths", dict(multiSSH3._binPaths, **{"ssh-copy-id": "/bin/ssh-copy-id"}))
 
 	assert _main_ran(monkeypatch, first) == (0, ran)

@@ -26,7 +26,7 @@ def test_main_runs_immediately_and_sleeps_only_between_repeats(fake_host, monkey
 		return [host]
 
 	monkeypatch.setattr(multiSSH3, "run_command_on_hosts", fake_run)
-	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: events.append(("sleep", seconds)))
+	monkeypatch.setattr(multiSSH3, "_sleep", lambda seconds: events.append(("sleep", seconds)))
 
 	with pytest.raises(SystemExit) as exc_info:
 		multiSSH3.main(["mock-a", "true", "--repeat", "3", "--interval", "2", "--no_output", "--no_history"])
@@ -1091,23 +1091,20 @@ def test_the_skipped_line_leaves_out_only_a_host_that_failed_in_the_run(monkeypa
 	assert "Skipped 1 host unreachable in a recent run, without trying it: db1" in err
 
 
-def _clock_moved_by_the_interval(monkeypatch, interval):
+def _clock_moved_by_the_interval(monkeypatch):
 	'''
-	time.monotonic and time.time (the unreachable list's clock) move on by interval at each sleep of interval seconds (an -i),
-	without the wait; returns the list whose only item is how far they moved, for a test to move them too.
+	time.monotonic and time.time (the unreachable list's clock) move on by the interval between two repeats (-i), without the wait;
+	returns the list whose only item is how far they moved, for a test to move them too.
 	'''
-	now, wall, real_sleep = multiSSH3.time.monotonic, multiSSH3.time.time, multiSSH3.time.sleep
+	now, wall = multiSSH3.time.monotonic, multiSSH3.time.time
 	moved = [0]
 
 	def sleep(seconds):
-		if seconds == interval:
-			moved[0] += seconds
-		else:
-			real_sleep(seconds)
+		moved[0] += seconds
 
 	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: now() + moved[0])
 	monkeypatch.setattr(multiSSH3.time, "time", lambda: wall() + moved[0])
-	monkeypatch.setattr(multiSSH3.time, "sleep", sleep)
+	monkeypatch.setattr(multiSSH3, "_sleep", sleep)
 	return moved
 
 
@@ -1117,7 +1114,7 @@ _TRIED_IN_THE_OTHERS = "Skipped 1 host unreachable in a recent run in some comma
 def test_a_host_skipped_in_one_repeat_and_run_in_a_later_one_is_named_as_tried_in_the_others(monkeypatch, tmp_path, capsys):
 	# an interval longer than what is left of db1's time on the list: run 1 skips it, run 2 tries it (it returns 0). 6.51 and 6.52
 	# named it "without trying it"; not every host returned 0 in every run, so the first line stays
-	_clock_moved_by_the_interval(monkeypatch, 400)
+	_clock_moved_by_the_interval(monkeypatch)
 	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["db1"], ["--repeat", "2", "--interval", "400", "db1,app1", "true"])
 
 	err = capsys.readouterr().err
@@ -1131,7 +1128,7 @@ def test_a_host_skipped_in_one_repeat_and_run_in_a_later_one_is_named_as_tried_i
 
 def test_the_skipped_line_keeps_its_form_beside_a_host_tried_in_another_repeat(monkeypatch, tmp_path, capsys):
 	# web1 has 900 s left on the list, more than both runs: never tried. db1 has 300 s: tried in run 2
-	_clock_moved_by_the_interval(monkeypatch, 400)
+	_clock_moved_by_the_interval(monkeypatch)
 	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, {"db1": 300, "web1": 900},
 		["--repeat", "2", "--interval", "400", "-w", "web1,db1,app1", "true"])
 
@@ -1147,7 +1144,7 @@ def test_the_skipped_line_keeps_its_form_beside_a_host_tried_in_another_repeat(m
 
 def test_a_host_skipped_in_one_command_and_run_in_the_next_is_named_as_tried_in_the_others(monkeypatch, tmp_path, capsys):
 	# the first command runs longer than what is left of db1's time on the list: the clock moves on by 400 s as app1 runs it
-	moved = _clock_moved_by_the_interval(monkeypatch, 400)
+	moved = _clock_moved_by_the_interval(monkeypatch)
 
 	def after_run(host):
 		if host.command == "sleep 400":
@@ -1639,3 +1636,70 @@ def test_a_typed_timeout_goes_before_the_script_timeout(monkeypatch, given, time
 		multiSSH3.main(given + ["--no_history", "127.0.0.1", "true"])
 
 	assert (seen, exc_info.value.code) == ([timeout], 0)
+
+
+def _main_with_ctrl_c(monkeypatch, argv, at, returncodes=()):
+	'''
+	main(argv) with a Ctrl-C at one moment: 'after' the first command's hosts have ended, before anything is printed of them, or in the
+	'sleep' between two repeats. returncodes: the codes of the hosts of each command run, 0 where they end. Returns (exit code, commands run).
+	'''
+	ran, codes = [], list(returncodes)
+
+	def press():
+		multiSSH3.signal_handler(signal.SIGINT, None)
+
+	def run(hosts, **kwargs):
+		ran.append(hosts[0].command)
+		multiSSH3._commands_started = True
+		for host in hosts:
+			host.returncode = codes.pop(0) if codes else 0
+		if at == "after" and len(ran) == 1:
+			press()
+
+	slept = []
+
+	def sleep(seconds):
+		slept.append(seconds)
+		if at == "sleep" and len(slept) == 2:
+			press()
+
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", run)
+	monkeypatch.setattr(multiSSH3.time, "sleep", sleep)
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(argv + ["--no_history"])
+	assert sum(slept) < 1
+	return exc_info.value.code, ran
+
+
+@pytest.mark.parametrize("argv, at, returncodes, code, ran, said", [
+	# up to 6.90 the exit code was 0 and mssh said "All hosts returned 0": a script went on, with commands that had run nowhere
+	(["127.0.0.1", "first", "second"], "after", [], 1, ["first"], "Stopped by Ctrl C. No host that ran until then failed.\n"),
+	(["-r", "3", "127.0.0.1", "one more"], "after", [], 1, ["one more"], "Stopped by Ctrl C. No host that ran until then failed.\n"),
+	# and in the wait between two repeats mssh slept on to its end, then gave no summary, and hosts that had failed did not count
+	(["-r", "3", "-i", "3600", "127.0.0.1", "one more"], "sleep", [], 1, ["one more"], "Stopped by Ctrl C. No host that ran until then failed.\n"),
+	(["-r", "3", "-i", "3600", "127.0.0.[1-3]", "one more"], "sleep", [7, 0, 7], 2, ["one more"], "failed_hosts: 127.0.0.1,127.0.0.3\n"),
+	(["-Z", "127.0.0.1", "first", "second"], "after", [], 0, ["first"], "Stopped by Ctrl C. No host that ran until then failed.\n"),
+])
+def test_a_ctrl_c_with_no_host_running_is_no_success(monkeypatch, capsys, argv, at, returncodes, code, ran, said):
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args, **kwargs: "m")
+
+	assert _main_with_ctrl_c(monkeypatch, argv, at, returncodes) == (code, ran)
+	assert said in capsys.readouterr().err
+
+
+def test_a_reader_of_the_output_that_left_is_no_ctrl_c(monkeypatch, capsys):
+	# mssh h 'a b' 'c d' | head -1: no more commands start, and the exit code is that of what ran
+	monkeypatch.setattr(multiSSH3.os, "dup2", lambda *fds: None)
+	ran = []
+
+	def run(hosts, **kwargs):
+		ran.append(hosts[0].command)
+		hosts[0].returncode = 0
+		multiSSH3._output_reader_gone()
+
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", run)
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["127.0.0.1", "echo first", "echo second", "--no_history"])
+
+	assert (exc_info.value.code, ran) == (0, ["echo first"])
+	assert "Ctrl C" not in capsys.readouterr().err

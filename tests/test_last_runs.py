@@ -378,7 +378,7 @@ def test_a_host_skipped_as_unreachable_is_kept_with_those_that_failed(mssh, runt
 
 def test_a_failed_copy_id_counts_and_the_command_after_it_does_not_take_it_back(mssh, runtime, monkeypatch):
 	monkeypatch.setattr(multiSSH3, '_binPaths', dict(multiSSH3._binPaths, **{'ssh-copy-id': '/bin/ssh-copy-id'}))
-	monkeypatch.setattr(multiSSH3.os, 'system', lambda command: 256 if command.rstrip("'").endswith('web2') else 0)
+	monkeypatch.setattr(multiSSH3, '_run_on_terminal', lambda command: 1 if command.rstrip("'").endswith('web2') else 0)
 	mssh('web[1-3]', 'uptime', '--copy_id')
 	assert record(runtime) == 'web2\n'
 	(runtime / 'last-failed.v1').unlink()
