@@ -931,3 +931,52 @@ def test_generate_display_draws_a_countdown_that_changed_right_after_it_counted(
 	drawn = _frames(stub_curses_harness, host, monkeypatch, between)
 
 	assert any("Timeout in [4] seconds!" in text for text in drawn)
+
+
+def _rows_shown(window):
+	"""What window's rows below its title hold after all the calls it got, as curses does them."""
+	rows, at = [""] * window.getmaxyx()[0], 0
+	for method, args, _ in window.calls:
+		if method == "move":
+			at = args[0]
+		elif method == "deleteln":
+			rows = rows[:at] + rows[at + 1:] + [""]
+		elif method == "addnstr":
+			y, x, text = args[:3]
+			rows[y] = rows[y][:x].ljust(x) + text[:args[3]] + rows[y][x + args[3]:]
+	return [row.strip("│ ") for row in rows[1:]]
+
+
+@pytest.mark.parametrize("updates, shown", [
+	# the -t countdown, a second at a time, in the place of the last line
+	([(["line 1", "line 2", "line 3", "line 4", "Timeout in [{}] seconds!".format(left)], b"") for left in (3, 2, 1)], ["line 3", "line 4", "Timeout in [1] seconds!"]),
+	# a line that goes on, and then ends
+	([(["line 1", "line 2", "line 3", "line 4"], b"at %d %%" % done) for done in (10, 20, 30)], ["line 3", "line 4", "at 30 %"]),
+	([(["line 1", "line 2", "line 3", "line 4"], b"at 10 %"), (["line 1", "line 2", "line 3", "line 4", "at 100 %"], b"")], ["line 3", "line 4", "at 100 %"]),
+	([(["line 1", "line 2", "line 3", "line 4"], b""), (["line 1", "line 2", "line 3", "line 4", "line 5"], b"")], ["line 3", "line 4", "line 5"]),
+], ids=["countdown", "unfinished", "ended", "added"])
+def test_a_line_that_changes_scrolls_nothing_out_of_a_full_window(stub_curses_harness, fake_host, monkeypatch, updates, shown):
+	# up to 6.90 each update of the last line took one more line of the output off the window
+	host = _running_host(fake_host)
+
+	def between(frame):
+		if frame > len(updates):
+			host.returncode = 0
+			return
+		host.output, unfinished = list(updates[frame - 1][0]), updates[frame - 1][1]
+		if frame > 1 and len(host.output) == len(updates[frame - 2][0]) and not unfinished:
+			host.lineNumToPrintSet.add(len(host.output) - 1)
+		host.output_buffer = io.BytesIO()
+		host.output_buffer.write(unfinished)
+		host.lastUpdateTime += 1
+
+	polls = []
+	monkeypatch.setattr(stub_curses_harness.window, "getch", lambda: polls.append(None) or between(len(polls)) or -1)
+	monkeypatch.setattr(multiSSH3.time, "perf_counter", lambda: 1.0)
+	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: None)
+	stub_curses_harness.window.set_size(6, 60)
+	multiSSH3.__generate_display(stub_curses_harness.window, [host], min_char_len=50, min_line_len=4)
+
+	window = next(window for window in stub_curses_harness.windows if any("mock-a" in str(args) for _, args, _ in window.calls))
+	rows = _rows_shown(window)
+	assert rows[-3:] == shown and rows == (["line 2"] + shown)[-len(rows):]

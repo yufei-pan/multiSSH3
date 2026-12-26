@@ -6212,6 +6212,8 @@ def __generate_display(stdscr, hosts, lineToDisplay = -1,curserPosition = 0, min
 		indexOffset = 0
 		# collects the bytes of a character typed in several bytes, see _tui_typed_keys
 		key_decoder = codecs.getincrementaldecoder(_encoding)(errors='surrogateescape')
+		# the hosts whose window shows a line that had not ended when it was drawn
+		unfinished = set()
 		while host_stats['running'] > 0 or host_stats['waiting'] > 0:
 			# Check for keypress: an int key code, or a str for a character typed in several bytes (UTF-8)
 			for key in _tui_typed_keys(stdscr.getch(), key_decoder):
@@ -6359,8 +6361,11 @@ def __generate_display(stdscr, hosts, lineToDisplay = -1,curserPosition = 0, min
 				refresh_all = False
 			hostWindowUpdated = False
 			for host_window, host in zip(host_windows, hosts_to_display):
-				# we will only update the window if there is new output or the window is not fully printed
-				if host in rearrangedHosts:
+				# we will only update the window if there is new output or the window is not fully printed. A full window scrolls for each line drawn: where
+				# one that it shows changed (the -t countdown, a line not ended yet) it is drawn whole, or the output would scroll away
+				if host in rearrangedHosts or (host.lineNumToPrintSet or host in unfinished and host.lastPrintedUpdateTime != host.lastUpdateTime
+						) and len(host.output) >= host_window_height - 1:
+					unfinished.discard(host)
 					linePrintOut = f'{host.name}:[{host.command}]'.replace('\n', ' ').replace('\r', ' ').strip()
 					_curses_add_string_to_window(window=host_window, y=0, line=linePrintOut, color_pair_list=[-1, -1, 1],centered=True,fill_char='─',lead_str='┼',box_ansi_color=box_ansi_color)
 					# clear the window
@@ -6408,6 +6413,7 @@ def __generate_display(stdscr, hosts, lineToDisplay = -1,curserPosition = 0, min
 					try:
 						_curses_add_string_to_window(window=host_window, y=len(host.output) + 1, line=host.output_buffer.getvalue().decode(_encoding,errors='backslashreplace'), color_pair_list=host.current_color_pair,lead_str='│',keep_top_n_lines=1,box_ansi_color=box_ansi_color,fill_char='')
 						hostWindowUpdated = True
+						unfinished.add(host)
 					except Exception:
 						pass
 				if hostWindowUpdated:
