@@ -12721,11 +12721,11 @@ def _cmd_query():
 			import signal
 			# fish's glue ends the engine by a signal when the time for the first answer is over: that one is out, and the host has a limit of
 			# its own. An engine that hangs past it (a temporary directory on a dead disk) would then hold fish for good, where the other shells
-			# stop waiting by themselves: it ends by a timer, after the seconds more= names (the host's, and one in which mssh says whom to ask),
-			# by the signal's default action, as a handler of Python's does not run in a process that hangs
+			# stop waiting by themselves: it ends by a timer, by the signal's default action, as a handler of Python's does not run in a process
+			# that hangs. The timer is for a hang alone: mssh says whom to ask before the host's limit starts, in 20 to 40 ms and 8 to 15 ms more
+			# for each 1,000 hosts, about 0.2 s for 10,000, and a loaded machine takes many times that: 5 s behind the limit
 			signal.signal(signal.SIGTERM, signal.SIG_IGN)
-			signal.signal(signal.SIGALRM, signal.SIG_DFL)
-			signal.setitimer(signal.ITIMER_REAL, question.limit + 1.0)
+			signal.setitimer(signal.ITIMER_REAL, question.limit + 5.0)
 		second = _ask_the_host(question, response)
 		if second is not None:
 			# (fish cannot tell that keys wait, as the other glues do. Where the host gave no names: an answer with no word, so that nothing

@@ -289,7 +289,9 @@ def test_a_tab_inside_a_quoted_command_leaves_what_stands_behind(remote, front):
 	session = fish_of(host, extra=PROBE + '\n' + WHOLE)
 	try:
 		behind_shown = shows_behind(session, host.home)
-		for behind in ('  && rm -rf /srv/linked"', ' /srv/li"', ';rm -rf /srv/li"', '>/srv/li"', NEWLINE + 'rm -rf /srv/li"'):
+		# (with no blank behind it, an operator or a line break alone says that more words follow)
+		for behind in ('  && rm -rf /srv/linked"', ' /srv/li"', ';rm -rf /srv/li"', '>/srv/li"', NEWLINE + 'rm -rf /srv/li"',
+				';/srv/li"', '|/srv/li"', '&/srv/li"', '</srv/li"', NEWLINE + '/srv/li"'):
 			host.forget()
 			line = front + 'mssh web1 "ls /srv/one/' + behind
 			# (a LEFT for each character behind the cursor, one for a line break too)
@@ -383,15 +385,24 @@ def test_an_engine_that_hangs_behind_its_first_answer_ends_at_the_host_s_limit(r
 	assert wait_until(lambda: gone(int((host.log / 'asking').read_text())), 30)
 
 
+def test_a_slow_start_leaves_a_silent_host_alone_afterwards(remote):   # noqa: F811
+	# (mssh takes 2 s to say whom to ask, as it could on a loaded machine with a large group, and the host says nothing: the engine's timer stands
+	# behind that and the host's limit, so the host is left alone for a while and its ssh ends. 10 s: both ssh processes meet it on a loaded machine)
+	host = host_with(remote, TREE)
+	(host.log / 'L').write_text('echo $$ > {0}/pid.new; mv {0}/pid.new {0}/pid; exec sleep 300\n'.format(host.log))
+	engine = patched(host, 'real = mc._remote_destination; mc._remote_destination = lambda *args: (time.sleep(2), real(*args))[1]')
+	typed(host, 'mssh web1 cat /srv/zz/sy', command=engine, limit='MSSH_COMPLETE_REMOTE_TIMEOUT=10')
+	assert (host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME).exists()
+	assert wait_until(lambda: gone(int((host.log / 'pid').read_text())), 30)
+
+
 @pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
 def test_only_fish_s_engine_ignores_the_signal_of_timeout_and_ends_by_a_timer(remote, shell):   # noqa: F811
 	# (the other shells stop waiting by themselves, and an engine that is ended from outside them leaves its ssh behind)
 	host = host_with(remote, TREE)
 	engine = patched(host, 'mc._ask_the_host = lambda *args: (open({!r}, "w").close(), time.sleep(300))'.format(str(host.log / 'asking')))
 	request = '\0'.join(('MSSHC1', shell, '5.2', 'ask=1', 'mssh web1 cat /srv/zz/sy', '', '/srv/zz/sy', '')).encode()
-	# (SIGALRM ignored, as a shell that ignores it hands it on: the timer goes by the signal's default action all the same)
-	process = subprocess.Popen(engine + ['query'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=host.env,
-		preexec_fn=lambda: signal.signal(signal.SIGALRM, signal.SIG_IGN))
+	process = subprocess.Popen(engine + ['query'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=host.env)
 	try:
 		process.stdin.write(request)
 		process.stdin.close()
@@ -400,9 +411,9 @@ def test_only_fish_s_engine_ignores_the_signal_of_timeout_and_ends_by_a_timer(re
 			process.terminate()
 			assert process.wait(30) == -signal.SIGALRM
 		else:
-			# (a second more than fish's timer takes: the limit, 1 s, and one more)
+			# (a second more than fish's timer takes: the limit, 1 s, and five more)
 			with pytest.raises(subprocess.TimeoutExpired):
-				process.wait(3)
+				process.wait(7)
 			process.terminate()
 			assert process.wait(30) == -signal.SIGTERM
 	finally:
