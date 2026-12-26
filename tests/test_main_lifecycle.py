@@ -1621,3 +1621,21 @@ def test_an_env_file_that_is_a_pipe_is_read_once(monkeypatch, tmp_path):
 		os.close(read_end)
 
 	assert (seen, exc_info.value.code) == (["127.0.0.2"] * 2, 0)
+
+
+@pytest.mark.parametrize("given, timeout", [
+	(["-T", "-t", "0"], 0),
+	(["-t0", "-SCRIPT"], 0),
+	(["-T", "-t", "30"], 30),
+	(["-T"], multiSSH3.DEFAULT_TIMEOUT),
+	([], multiSSH3.DEFAULT_CLI_TIMEOUT),
+])
+def test_a_typed_timeout_goes_before_the_script_timeout(monkeypatch, given, timeout):
+	# up to 6.90 a typed -t 0, no timeout, was taken for none typed: -T stopped a command that was quiet for 50 s
+	seen = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, timeout, **kwargs: seen.append(timeout))
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(given + ["--no_history", "127.0.0.1", "true"])
+
+	assert (seen, exc_info.value.code) == ([timeout], 0)

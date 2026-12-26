@@ -9653,7 +9653,9 @@ def process_args(args = None):
 	extraargs_default = parser.get_default('extraargs')
 	# and whether -X is: a second one adds to the first, also where that repeats the default (_AddHosts)
 	skip_hosts_default = parser.get_default('skip_hosts')
-	parser.set_defaults(extraargs=_NOT_GIVEN, skip_hosts=_NOT_GIVEN, **{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
+	# and whether -t is: it goes before -T, a 0 (never) too
+	timeout_default = parser.get_default('timeout')
+	parser.set_defaults(extraargs=_NOT_GIVEN, skip_hosts=_NOT_GIVEN, timeout=_NOT_GIVEN, **{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
 	_install_signal_handlers()
 	args = _parse_command_line(parser, args)
 	_extraargs_given = args.extraargs is not _NOT_GIVEN
@@ -9661,6 +9663,10 @@ def process_args(args = None):
 		args.extraargs = extraargs_default
 	if args.skip_hosts is _NOT_GIVEN:
 		args.skip_hosts = skip_hosts_default
+	if args.timeout is _NOT_GIVEN:
+		args.timeout = timeout_default
+	else:
+		args.use_script_timeout = False
 	for dest in ('extraargs', 'ipmi_args'):
 		# argparse before Python 3.11 drops a "--" given as an option's value (the echo said --extraargs='[]')
 		if getattr(args, dest, None) == []:
@@ -10273,9 +10279,7 @@ def main(args = None):
 	set_global_with_args(args)
 	
 	if args.use_script_timeout:
-		# set timeout to the default script timeout if timeout is not set
-		if args.timeout == DEFAULT_CLI_TIMEOUT:
-			args.timeout = DEFAULT_TIMEOUT
+		args.timeout = DEFAULT_TIMEOUT
 	
 	if args.no_output:
 		__global_suppress_printout = True

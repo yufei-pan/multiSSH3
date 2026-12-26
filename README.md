@@ -746,6 +746,7 @@ mssh -f ./data/ allServers /tmp/data/
 ### `-T, --use_script_timeout` | False
 - In CLI, use `DEFAULT_TIMEOUT` as timeout value instead of `DEFAULT_CLI_TIMEOUT`.
 - This is to emulate the module interface behavior as if using in a script.
+- A `-t` on the line goes before it, `-t 0` too.
 
 ### `-r, --repeat REPEAT` | _`DEFAULT_REPEAT`_
 - Repeat the commands for a number of times.
@@ -1483,6 +1484,7 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.91 from 6.90
 
+- `-T -t 0` ( and `-SCRIPT -t 0` ) sets no timeout, as typed. Up to 6.90 it was 50 seconds: a command that printed nothing for so long, a backup, was stopped with return code 124. Look at what such lines of yours left.
 - A host that did not answer over one interface ( `-pre` ) is tried over another. Up to 6.90 it was skipped there too for 10 minutes, with exit code 0.
 - Two runs at the same time no longer undo each other's changes to the list of unreachable hosts.
 - `-ef A -efs B` reads both files, B last: a group that B sets, too or alone, has B's hosts. Up to 6.90 B was not read, without a word. A group from a pipe ( `-ef <(...)` ) whose lines come late is found, on older kernels too.
