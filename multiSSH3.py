@@ -2984,7 +2984,8 @@ def _refresh_expansion_caches():
 	for env_file in (_env_files if _env_files else DEFAULT_ENV_FILES):
 		try:
 			st = os.stat(os.path.expanduser(os.path.expandvars(env_file)))
-			env_file_signatures.append((env_file, st.st_mode, st.st_uid, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+			# (a pipe, as -ef <(...) is, gives its lines once: that they came does not change it)
+			env_file_signatures.append((env_file, st.st_mode, st.st_uid) + ((st.st_size, st.st_mtime_ns, st.st_ctime_ns) if stat.S_ISREG(st.st_mode) else ()))
 		except OSError:
 			env_file_signatures.append((env_file, None))
 	state = (_no_env, tuple(env_file_signatures), frozenset(_explicit_env_files))
@@ -10028,10 +10029,10 @@ def set_global_with_args(args):
 	global DEFAULT_HOST_FILE
 	_emo = False
 	_stopping = False
-	if args.env_file:
-		_env_files = [args.env_file]
-	else:
-		_env_files = DEFAULT_ENV_FILES + args.env_files if args.env_files else DEFAULT_ENV_FILES
+	# -ef takes the place of the default files, -efs adds to either
+	_env_files = [args.env_file] if args.env_file else DEFAULT_ENV_FILES
+	if args.env_files:
+		_env_files = _env_files + args.env_files
 	_explicit_env_files = {
 		os.path.abspath(os.path.expanduser(os.path.expandvars(path)))
 		for path in ([args.env_file] if args.env_file else []) + list(args.env_files or [])

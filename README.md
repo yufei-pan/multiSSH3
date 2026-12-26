@@ -343,9 +343,9 @@ Inside its own expansion, directly or through other aliases, an alias's name is 
 
 > Because command environment variables take precedence over env files, you can specify `-C, --no_env` or set `"DEFAULT_NO_ENV": true` in config file to disable environment variable lookup.
 
-> Use `-ef ENV_FILE, --env_file ENV_FILE` to specify a single env file to replace the default env file lookup chain. ( Only this file will be used. )
+> Use `-ef ENV_FILE, --env_file ENV_FILE` to specify a single env file to replace the default env file lookup chain.
 
-> Use `-efs ENV_FILES, --env_files ENV_FILES` to append files to the end of the default env file lookup chain. ( Files will be loaded first to last. )
+> Use `-efs ENV_FILES, --env_files ENV_FILES` to append files to the end of the default env file lookup chain, or behind the file of `-ef`. ( Files will be loaded first to last. )
 
 
 | `DEFAULT_ENV_FILES` |
@@ -860,7 +860,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `-ef, --env_file ENV_FILE` | None
 - Replace the env file look up chain with this env_file. ( Still work with `--no_env` )
-- Only this file will be used for env file hostname resolution. Where its name is empty ( a script's `"$ENV_FILE"` with nothing in it ), mssh says so and reads the default env files. Where no such file is there, mssh says so, reads no env file and goes on.
+- Only this file, and those of `-efs` behind it, will be used for env file hostname resolution. Where its name is empty ( a script's `"$ENV_FILE"` with nothing in it ), mssh says so and reads the default env files. Where no such file is there, mssh says so, reads no env file and goes on.
 - Useful when you want to use a specific env file for hostname resolution.
 
 ### `-efs, --env_files ENV_FILES` | _`DEFAULT_ENV_FILES`_
@@ -1485,6 +1485,7 @@ __DEBUG_MODE = False
 
 - A host that did not answer over one interface ( `-pre` ) is tried over another. Up to 6.90 it was skipped there too for 10 minutes, with exit code 0.
 - Two runs at the same time no longer undo each other's changes to the list of unreachable hosts.
+- `-ef A -efs B` reads both files, B last: a group that B sets, too or alone, has B's hosts. Up to 6.90 B was not read, without a word. A group from a pipe ( `-ef <(...)` ) whose lines come late is found, on older kernels too.
 
 ## Upgrading to 6.90 from 6.89
 

@@ -1568,3 +1568,56 @@ def test_sigterm_with_the_tui_up_kills_the_commands_and_restores_the_terminal(tm
 		kill_leftover_sleeps(pids)
 		os.close(slave)
 		os.close(master)
+
+
+@pytest.mark.parametrize("given, ran", [
+	(["-ef", "{first}", "-efs", "{second}"], ["127.0.0.2", "127.0.0.4", "127.0.0.3"]),
+	(["-efs", "{second}", "-ef", "{first}"], ["127.0.0.2", "127.0.0.4", "127.0.0.3"]),
+	(["-efs", "{first}", "-efs", "{second}"], ["127.0.0.2", "127.0.0.4", "127.0.0.3"]),
+])
+def test_files_that_efs_names_are_read_behind_the_one_of_ef(monkeypatch, tmp_path, given, ran):
+	# up to 6.90 -ef left the files of -efs unread, without a word: a group in both had the first one's hosts
+	(tmp_path / "first").write_text("MSSH_TEST_A=127.0.0.2\nMSSH_TEST_B=127.0.0.8\n")
+	(tmp_path / "second").write_text("MSSH_TEST_B=127.0.0.4\nMSSH_TEST_C=127.0.0.3\n")
+	seen = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend(host.name for host in hosts))
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main([word.format(first=tmp_path / "first", second=tmp_path / "second") for word in given]
+			+ ["--no_history", "MSSH_TEST_A,MSSH_TEST_B,MSSH_TEST_C", "true"])
+
+	assert (seen, exc_info.value.code) == (ran, 0)
+
+
+@pytest.mark.skipif(not os.path.isdir("/dev/fd"), reason="no /dev/fd, by which a shell names a pipe")
+def test_an_env_file_that_is_a_pipe_is_read_once(monkeypatch, tmp_path):
+	# mssh -ef <(make_groups) rack uptime: up to 6.90 the lines that came late moved the pipe's time, and it was read again, empty by then
+	read_end, write_end = os.pipe()
+	pipe = "/dev/fd/{}".format(read_end)
+	seen, written = [], []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend(host.name for host in hosts))
+	warning, stat = multiSSH3._host_file_warning, os.stat
+
+	def lines_come_late():
+		# (after the first look at the files and before the hosts are looked up)
+		os.write(write_end, b"MSSH_TEST_RACK=127.0.0.2\n")
+		os.close(write_end)
+		written.append(True)
+		return warning()
+
+	def stat_of_older_kernels(path, *args, **kwargs):
+		# (from Linux 6.15 on the time of such a pipe stays)
+		found = stat(path, *args, **kwargs)
+		if path != pipe or not written:
+			return found
+		return os.stat_result(tuple(found)[:8] + (found.st_mtime + 1, found.st_ctime + 1), {"st_mtime_ns": found.st_mtime_ns + 10**9, "st_ctime_ns": found.st_ctime_ns + 10**9})
+
+	monkeypatch.setattr(multiSSH3, "_host_file_warning", lines_come_late)
+	monkeypatch.setattr(os, "stat", stat_of_older_kernels)
+	try:
+		with pytest.raises(SystemExit) as exc_info:
+			multiSSH3.main(["-ef", pipe, "--no_history", "-r", "2", "MSSH_TEST_RACK", "true"])
+	finally:
+		os.close(read_end)
+
+	assert (seen, exc_info.value.code) == (["127.0.0.2"] * 2, 0)
