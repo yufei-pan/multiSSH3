@@ -289,9 +289,10 @@ def test_a_tab_inside_a_quoted_command_leaves_what_stands_behind(remote, front):
 	session = fish_of(host, extra=PROBE + '\n' + WHOLE)
 	try:
 		behind_shown = shows_behind(session, host.home)
-		# (with no blank behind it, an operator or a line break alone says that more words follow)
-		for behind in ('  && rm -rf /srv/linked"', ' /srv/li"', ';rm -rf /srv/li"', '>/srv/li"', NEWLINE + 'rm -rf /srv/li"',
-				';/srv/li"', '|/srv/li"', '&/srv/li"', '</srv/li"', NEWLINE + '/srv/li"'):
+		# (with no blank behind it, an operator alone says that more words follow: each stands where the engine by itself would take the line's last
+		# path for the one to complete. A line break reaches the glue's check as a blank)
+		for behind in ('  && rm -rf /srv/linked"', ' /srv/li"', ';rm -rf /srv/li"', NEWLINE + 'rm -rf /srv/li"', ';/srv/li"', '|/srv/li"',
+				'&&/srv/li"', '<(/srv/li"', '>(/srv/li"', NEWLINE + '/srv/li"'):
 			host.forget()
 			line = front + 'mssh web1 "ls /srv/one/' + behind
 			# (a LEFT for each character behind the cursor, one for a line break too)
