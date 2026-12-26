@@ -1384,16 +1384,19 @@ each entry).
 - Revisit when: an operator needs such names in double-quoted commands.
 - Approved: 2026-11-03, the user chose "Known limitation (Recommended)".
 
-### readline: a quote opened inside a quoted command gets no names for some words
+### readline: a quote opened inside a quoted command gets no names
 - Kind: known limitation
-- What the operator sees: in bash's own TAB, `mssh h "cat 'zz<TAB>` completes file names (6.90), but not with a `~` right behind that quote, or
-  with a `$`, a backtick, a `\` or another quote further on in the word. Where mssh's history holds a word that goes on from the text typed, that
-  word alone goes in, with ble.sh too.
-- Why: inside that quote the remote shell reads those characters as text, and the glue writes a name without the quote. A word of the history has
-  it: beside such a name, TAB would take the text typed off the line, back to where the two part.
-- Revisit when: an operator types such quotes and misses the names.
+- What the operator sees: under readline, a word with its own open quote inside a quoted command (`mssh h "cat 'zz<TAB>`)
+  gets nothing. ble.sh, and readline after a `\"`, put the remote shell's word for the name in place of the word, that
+  quote dropped (`mssh h "cat zzamp\\&b"`), which the remote shell reads as named. Where several names fit after a `\"`,
+  readline may drop that quote and put in nothing else: leave its closing one out then. ble.sh before bash 4.3 puts in
+  no name either. A word of mssh's history goes in behind a `'`, with that quote.
+- Why: inside readline's open double quote compgen keeps the `'` as part of the name, so it matches none; completing there
+  would need the glue to read the remote word's own quotes.
+  Tried while 6.90 was built, and taken out: names put in without that quote. Where several fit, or beside a word of mssh's
+  history, what all share ends in front of the quote, and TAB took typed text off the line.
+- Revisit when: 6.91, which is to write such names inside that quote, as in fish (6.90).
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
-- Narrowed: 6.90.
 
 ### A name holding `;`, `|` or `(` in a quoted command cannot be continued
 - Kind: known limitation

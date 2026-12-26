@@ -4874,38 +4874,22 @@ def test_bash_a_variable_other_names_start_with_is_listed_with_them(tmp_path):
 
 @pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
-@pytest.mark.parametrize('typed, name, completed', [
-	('mssh h "cat \'zz', 'zzamp&b', 'mssh h "cat zzamp\\\\&b" '),
-	('mssh h "cat \'zz', 'zzmy file', 'mssh h "cat zzmy\\\\ file" '),
-	("mssh h 'cat \"zz", 'zzamp&b', "mssh h 'cat zzamp\\&b' "),
-	('mssh h "cat \'sub/zz', 'sub/zzin', 'mssh h "cat sub/zzin" '),
-	# (a blank typed behind that quote: the word goes on as the remote shell's word for it, zzmy\ f)
-	('mssh h "cat \'zzmy f', 'zzmy file', 'mssh h "cat zzmy\\\\ file" '),
-	('mssh h "cat \'zz d/zz', 'zz d/zzin', 'mssh h "cat zz\\\\ d/zzin" '),
-], ids=['changed', 'blank', 'double-in-single', 'below', 'blank-typed', 'blank-below'])
-def test_bash_a_quote_opened_inside_a_quoted_command_gets_its_names(tmp_path, shell, bash_completion, typed, name, completed):
-	# inside readline's open quote compgen read the other quote as the name's first character, and bash 4.2 did so under ble.sh too: up
-	# to 6.89 nothing came there. The names go in as the remote shell's words, that quote dropped, as ble.sh had them on newer versions
-	line, got = review_line(tmp_path, shell, typed, files=[name], bash_completion=bash_completion)
-	if shell == 'ble' and bash_version() < (4, 3) and name == 'zz d/zzin':
-		# (ble.sh before bash 4.3 offers nothing inside a directory whose name the remote shell needs quoted, however it is typed)
-		assert line == typed
-		return
-	assert got == ['cat', name], line
-	if shell == 'readline':
-		assert line == completed
-
-
-@pytest.mark.parametrize('shell', ['readline', 'ble'])
-@pytest.mark.parametrize('typed, steps, completed', [
-	('mssh h "zzsvc \'zzal', [], 'mssh h "zzsvc zzalpha" '),
-	('mssh h "zzsvc \'zzb', ['et', '\t'], 'mssh h "zzsvc zzbeta" '),
-	('mssh h zzsvc "\'zzal', [], 'mssh h zzsvc "zzalpha" '),
-], ids=['one', 'two', 'argument'])
-def test_bash_a_quote_opened_inside_a_quoted_command_gets_the_words_of_the_command_s_own_completion(tmp_path, shell, typed, steps, completed):
-	# (it got the word with the quote, and had none for it)
-	line, got = review_line(tmp_path, shell, typed, extra="complete -W 'zzalpha zzbeta zzbravo' zzsvc", steps=steps)
-	assert line == completed
+@pytest.mark.parametrize('typed, names, by_ble', [
+	('mssh h "cat \'zz', ['zza', 'zzb'], None),
+	("mssh h 'cat \"zz", ['zza', 'zzb'], None),
+	('mssh h "cat \'sub/zz', ['sub/zza', 'sub/zzb'], None),
+	('mssh h "zzsvc \'zz', [], None),
+	('mssh h zzsvc "\'zzal', [], None),
+	('mssh h "cat \'zz', ['zzamp&b'], 'mssh h "cat zzamp\\\\&b" '),
+	("mssh h 'cat \"zz", ['zzfile'], "mssh h 'cat zzfile' "),
+	('mssh h "cat \'sub/zz', ['sub/zzin'], 'mssh h "cat sub/zzin" '),
+], ids=['two', 'two-double-in-single', 'two-below', 'command-s-own', 'command-s-own-argument', 'one', 'one-double-in-single', 'one-below'])
+def test_bash_a_quote_opened_inside_a_quoted_command_gets_no_names(tmp_path, shell, bash_completion, typed, names, by_ble):
+	# the approved entry (limitations, "readline: a quote opened inside a quoted command gets no names"): the text typed stays, letter for
+	# letter. Names that go in without that quote take it off the line where several fit (mssh h "cat zz) and nothing else goes in. ble.sh puts
+	# in one that stands alone, without it, from bash 4.3 on
+	line, _ = review_line(tmp_path, shell, typed, files=names, bash_completion=bash_completion, extra="complete -W 'zzalpha zzbeta zzbravo' zzsvc")
+	assert line == (by_ble if by_ble and shell == 'ble' and bash_version() >= (4, 3) else typed)
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
@@ -4915,8 +4899,8 @@ def test_bash_a_quote_opened_inside_a_quoted_command_gets_the_words_of_the_comma
 	('mssh h \'cat "zz', '\'cat "zz hist"\'', 'zzfile', 'mssh h \'cat "zz hist"\' '),
 ], ids=['name', 'pattern', 'double-in-single'])
 def test_bash_a_quote_opened_inside_a_quoted_command_stays_where_mssh_s_history_goes_on_from_it(tmp_path, shell, typed, history, name, completed):
-	# the word of the history has that quote and a name goes in without it: what the two share ends in front of the quote. TAB took the text
-	# typed off the line in plain bash (mssh h "cat ), and put nothing in with ble.sh
+	# (the word of the history has that quote, and goes in alone. Beside it a name written without the quote would take the text typed off the line:
+	# what the two share ends in front of the quote)
 	line, got = review_line(tmp_path, shell, typed, files=[name], history=[history])
 	assert line == completed
 
@@ -4939,13 +4923,6 @@ def test_fish_a_quote_opened_inside_a_quoted_command_gets_its_names(setup, tmp_p
 		(work / name).write_text('')
 	found = fish_complete(env, glue_file(home, 'fish'), typed, cwd=work)
 	assert sorted(text for text, _ in found) == expected
-
-
-@pytest.mark.parametrize('typed', ['mssh h "cat \'~/zz', 'mssh h "cat \'zz\\\\\\\\'])
-def test_bash_a_tilde_or_a_backslash_in_a_quote_opened_inside_a_quoted_command_gets_no_names(tmp_path, typed):
-	# (inside that quote both are the name's own characters)
-	line, got = review_line(tmp_path, 'readline', typed, files=['zzplain'], home_files=['zzplain'])
-	assert line == typed
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble'])

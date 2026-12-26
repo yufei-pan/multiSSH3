@@ -8154,17 +8154,6 @@ _mssh_complete_tab() {
 		fi
 		# where the words the glue writes start (_mssh_complete_write)
 		_mssh_complete_head "${_mssh_complete_subword:${#_mssh_complete_xfields[1]}}" || _mssh_complete_unsplit=1
-		# a quote the remote command opens at the word's start, cat 'zz in double quotes, is no part of the name, but compgen takes it for one
-		# (inside this shell's other quote; bash 4.2 also in front of a directory): off, and the word goes on as the remote shell's word for the
-		# same text (zz\ a for 'zz a: a completion may evaluate it), as the names go in. Not before a ~, which that quote keeps a name's, nor in a
-		# word holding a quote, a backslash, a $ or a backtick further on. Nor beside words of mssh's own, which have that quote: what both share
-		# ends in front of it, so readline would take the text typed off the line, and ble.sh put nothing in
-		_mssh_complete_one=${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-}
-		if (( _mssh_complete_inquote && ! ${#_mssh_complete_reply[@]} )) && [[ $_mssh_complete_one == [\"\'][!~]* && ${_mssh_complete_one:1} != *[\"\'\\\$\`]* && $_mssh_complete_subword == *"$_mssh_complete_one" ]]; then
-			_mssh_complete_remote_quote "${_mssh_complete_one:1}" "$_mssh_complete_remote_spaced"
-			_mssh_complete_subword=${_mssh_complete_subword%"$_mssh_complete_one"}$_mssh_complete_value
-			_mssh_complete_xfields[_mssh_complete_xfields[0]+2]=$_mssh_complete_value
-		fi
 		# a remote word starting with a quoted ~ names a local directory ~, which compgen would take for the home: it gets ./
 		# before the word (_mssh_complete_compgen, the default below)
 		[[ ${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-} == '\~'* ]] && _mssh_complete_dot=./
