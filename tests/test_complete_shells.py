@@ -4624,31 +4624,39 @@ def test_bash_a_quoted_command_s_name_holding_a_mark_gets_nothing_more(tmp_path,
 	assert line == typed, line
 
 
+# A mark in a quote the remote command closed ends no command: up to 6.89 the engine read none of those quotes, so the word behind one was a
+# command's name, and bash, ble.sh and fish offered no file name for it
+CLOSED_QUOTE_ROWS = pytest.mark.parametrize('typed, words', [
+	('mssh h "grep \'a;b\' zz', ['grep', 'a;b']),
+	('mssh h \'grep -E "err|warn" zz', ['grep', '-E', 'err|warn']),
+	('mssh h "awk \'{print \\$1; print \\$2}\' zz', ['awk', '{print $1; print $2}']),
+], ids=['semi', 'pipe', 'awk'])
+
+
 @pytest.mark.parametrize('bash_completion', [False, pytest.param(True, marks=needs_bash_completion)], ids=['no-bash-completion', 'bash-completion'])
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
-def test_bash_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_no_names(tmp_path, shell, bash_completion):
-	# the approved entry (limitations, "a name holding ;, | or ( in a quoted command cannot be continued"): the engine reads no quote of
-	# the remote command's own, so the ; of 'a;b' ends a command and zz is a command's name: nothing goes in
-	typed = 'mssh h "grep \'a;b\' zz'
+@CLOSED_QUOTE_ROWS
+def test_bash_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names(tmp_path, shell, bash_completion, typed, words):
 	line, got = review_line(tmp_path, shell, typed, files=['zzfile'], bash_completion=bash_completion)
-	assert line == typed, line
+	assert line == typed + 'file' + typed[7] + ' ', line
+	assert got == words + ['zzfile'], got
 
 
-def test_fish_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_no_names(setup, tmp_path):
+@CLOSED_QUOTE_ROWS
+def test_fish_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names(setup, tmp_path, typed, words):
 	env, home = setup
 	work = tmp_path / 'work'
 	work.mkdir()
 	(work / 'zzfile').write_text('')
-	found = fish_complete(env, glue_file(home, 'fish'), 'mssh h "grep \'a;b\' zz', cwd=work)
-	assert found == [], found
+	found = fish_complete(env, glue_file(home, 'fish'), typed, cwd=work)
+	assert [remote_shell_args(text) for text, _ in found] == [words + ['zzfile']], found
 
 
-def test_zsh_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names(tmp_path):
-	# (the entry: zsh completes it, from its default file names where the command's names give none)
-	typed = 'mssh h "grep \'a;b\' zz'
+@CLOSED_QUOTE_ROWS
+def test_zsh_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_names(tmp_path, typed, words):
 	line, got = review_line(tmp_path, 'zsh', typed, files=['zzfile'], pre='mssh() { :; }')
 	assert line == typed + 'file', line
-	assert got == ['grep', 'a;b', 'zzfile'], got
+	assert got == words + ['zzfile'], got
 
 
 # An escaped | ; ( or backtick at a word's edge, and an escaped & before the shell's own &&: the text after it is a command's, where a command
@@ -4665,6 +4673,8 @@ EDGE_ROWS = [
 	# (an escaped & and then the shell's background &; with a third & the last two are the shell's &&: 6.50 read both so)
 	('escaped-and-background', 'mssh h "cat zzx\\\\&&zzlocalf', None),
 	('escaped-and-two', 'mssh h "cat zzx\\\\&&&zzlocalf', None),
+	# (a background & with a blank behind it: up to 6.89 the word after it was sleep's argument)
+	('background', 'mssh h "sleep 9 & zzlocalf', None),
 ]
 EDGE_ROWS_BASH = [
 	# (the mark glued to the command's name behind it: one word for the first shell, a pipe and a command for ssh's)

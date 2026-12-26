@@ -964,8 +964,7 @@ def test_a_dash_m_among_short_options_gives_a_copy_no_ipmi_command_of_the_histor
 
 # --config_file values mssh 6.43 to 6.68 wrote to its history after the folder it ran in (6.69 records one only for a file it
 # loaded), and whether the Ctrl-R history tab and TAB offer them: kept back where a part starting with "-" reads as a password
-# option with its password (ParserSpec.holds_password_word; a part is a word starting at the value's start or after a "/" or a space),
-# a one-dash spelling only with a space after it
+# option with its password (ParserSpec.holds_password_word; a part is a word starting at the value's start or after a "/" or a space)
 OLD_CONFIG_FILE_VALUES = [
 	('--pass hunter2', False), ('--password=my SECRET', False), ('--ipmi_password=x SECRET', False), ('-p hunter2', False),
 	('-pmy SECRET', False), ('-ip x SECRET', False), ('--password=my/SECRET x', False), ('-pmy/SECRET x', False),
@@ -973,13 +972,14 @@ OLD_CONFIG_FILE_VALUES = [
 	# options quoted together after a bare --config_file ("$OPTS": 6.43 to 6.67 took the word for the file's name): the password
 	# follows a space
 	('-u root -p hunter2', False), ('-q -p hunter2', False), ('cfg.json -p hunter2', False), ('lab.json --pass hunter2', False),
-	# a file name, or -p with "rod/my lab.json", -p or -ip with a space later in it: the rule cannot tell, and keeps it back
-	('-prod/my lab.json', False), ('Q3 -p final.json', False), ('x -ip y.json', False),
-	('lab.json', True), ('my lab.json', True), ('-prod/lab.json', True), ('-p.json', True), ('-x y', True),
-	('--passive mode/lab.json', True), ('-u root.json', True), ('release -1.json', True), ('my lab -v2.json', True),
-	# spelled as a file name can be, so offered: the approved known limitation (docs/limitations.md, "An old history line with a
-	# one-dash password written with no space is offered back"; 6.68 offered them too)
-	('-phunter2', True), ('-p=hunter2', True), ('-u root -phunter2', True),
+	# the password glued to its one-dash option (up to 6.89 offered back, as a file name can be spelled so)
+	('-phunter2', False), ('-p=hunter2', False), ('-iphunter2', False), ('-qphunter2', False), ('-u root -phunter2', False), ('-phunter2/x', False),
+	# a file name, or -p with "rod/my lab.json": the rule cannot tell, and keeps back a file or a folder whose name, or a word in it, starts so
+	('-prod/my lab.json', False), ('Q3 -p final.json', False), ('x -ip y.json', False), ('-prod/lab.json', False), ('-p.json', False),
+	('a/-prod/lab.json', False), ('my -prod.json', False),
+	# no other name: a dash inside a word or in front of other letters, a file named -p alone
+	('lab.json', True), ('my lab.json', True), ('-x y', True), ('web-prod/lab.json', True), ('lab-p.json', True), ('node-ip.json', True), ('-p', True),
+	('--passive mode/lab.json', True), ('-u root.json', True), ('release -1.json', True), ('my lab -v2.json', True), ('-lab/x.json', True),
 ]
 
 
@@ -990,9 +990,12 @@ def test_an_old_config_file_value_holding_a_password_word_is_kept_back(value, of
 	engine = mc.Engine(SPEC, [memory(history)])
 	_, _, rows, _ = mc.picker_items(mc.Request('bash', 'mssh ', '', ''), engine, history, NOW)
 	rows = [row.text for row in rows]
-	tab = texts(engine.query(mc.Request('bash', 'mssh --config_file=/h/x/', '', '/h/x/')))
+	answer = engine.query(mc.Request('bash', 'mssh --config_file=/h/x/', '', '/h/x/'))
+	tab = texts(answer)
 	assert ([text for text in rows if value in text] != [], '/h/x/' + value in tab) == (offered, offered), (rows, tab)
 	assert [text for text in rows if 'other.json' in text] != [] and '/h/x/other.json' in tab
+	# (the shell lists the files that are there beside what mssh remembers, -prod/lab.json too)
+	assert 'files' in answer.directives
 
 
 def test_the_shell_history_offers_no_config_file_value_holding_a_password_word():
@@ -1007,7 +1010,7 @@ def test_the_shell_history_offers_no_config_file_value_holding_a_password_word()
 
 def test_the_grey_suggestion_never_offers_a_config_file_value_holding_a_password_word():
 	# Engine.suggest reads the same values as TAB (_values): a filter at TAB alone would draw the line in grey
-	for value in ('--pass hunter2', '-u root -p hunter2'):
+	for value in ('--pass hunter2', '-u root -p hunter2', '-phunter2', '-p=hunter2', '-u root -phunter2'):
 		history = [line(NOW - number, "-su --config_file={}".format(shlex.quote('/h/x/' + value)), 'node1', '"uptime"') for number in range(3)]
 		engine = mc.Engine(SPEC, [memory(history)])
 		for before in ('mssh --config_file=/h/x/', 'mssh -su --config_file=/h/x/', 'mssh --config_file /h/x/', 'mssh --config_file='):

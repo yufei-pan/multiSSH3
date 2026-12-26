@@ -266,24 +266,6 @@ class ParserSpec(object):
 		# every option string, sorted
 		self.strings = sorted(self.by_string)
 		self._passwords = [option for option in self.options if option.dest in PASSWORD_DESTS]
-		# the letters of the password options' one-dash names of more than one letter (-ip: "ip"), and the letters of the flags
-		self._password_letters = tuple(string[1:] for option in self._passwords for string in option.strings if string[1] != '-' and len(string) > 2)
-		self._flag_letters = frozenset(string[1] for string, option in self.by_string.items() if len(string) == 2 and option.nargs == '0')
-
-	def password_after_flags(self, text):
-		'''
-		Whether a word writes a password option's one-dash name of more than one letter after short flags written together (-qip,
-		-Mqiphunter2, -qip=hunter2): mssh reads the flags, then -i with the value "p...", and stops, but a password was meant, in the
-		rest of the word or in the next one. Read by the letters alone, for the typed line's host check (_gives_password): no role and
-		no option comes of it.
-		'''
-		if text[:1] != '-':
-			return False
-		for letters in self._password_letters:
-			at = text.find(letters, 2)
-			if at > 0 and self._flag_letters.issuperset(text[1:at]):
-				return True
-		return False
 
 	def names_option(self, text):
 		'''
@@ -337,16 +319,14 @@ class ParserSpec(object):
 		of the value from where a word starts with "-" (the value's start, or after a "/" or a space). mssh 6.43 to 6.67 took
 		such a word after a bare --config_file for the file's name and wrote it after the working directory, and 6.68 still
 		recorded it after "=": nothing in the value marks where the typed word began, and options quoted together
-		("$OPTS": '-u root -p hunter2') put the password after a space. A one-dash spelling (-p hunter2, -pmy SECRET) counts
-		only where a space follows it, as the bare option took no such word without one: -prod/lab.json and -p.json are
-		file names, and an old line with -phunter2 stays offered (docs/limitations.md, a known limitation). mssh 6.69 and
-		later record a --config_file value only where that file is there.
+		("$OPTS": '-u root -p hunter2') put the password after a space. So a file or a folder named like -prod is kept back too: its
+		name cannot be told from -p with a password glued to it (docs/limitations.md). mssh 6.69 and later record a --config_file
+		value only where that file is there.
 		'''
 		for index, char in enumerate(value):
 			if char == '-' and (index == 0 or value[index - 1] in '/ '):
-				word = value[index:]
-				option, attached = self.lookup(word)
-				if option is not None and option.dest in PASSWORD_DESTS and attached and (word.startswith('--') or ' ' in word):
+				option, attached = self.lookup(value[index:])
+				if option is not None and option.dest in PASSWORD_DESTS and attached:
 					return True
 		return False
 
@@ -362,7 +342,7 @@ class ParserSpec(object):
 		(a quoted remote command's own words, 'ls --pass SECRET -a', which mssh runs and records as any command; a hosts word,
 		'web1 -p hunter2') and what an older mssh wrote to its history as one; the completion offers them as they stand. Nor -ip's letters
 		after short flags written together ("-qip x", "-qipx": argparse reads -q, then -i with the value "p...", and mssh stops), which
-		name no option here (password_after_flags reads them by their letters alone).
+		name no option here (_gives_password reads them by their letters alone).
 		'''
 		end = _name_end(text) if text.startswith('--') else len(text)
 		name, sep, value = text[:end], text[end:end + 1], text[end + 1:]
@@ -1015,10 +995,16 @@ _PIPELINE_MARKS = ('||', '&&', '|', ';', '$(', '`', '(')
 # the marks of one character that a backslash in front of them can escape (a tuple: "in" of an empty string must be False). $( needs no
 # entry: \$\( is an escaped ( behind an escaped $, and in \$( the ( is a mark of its own
 _ESCAPABLE_MARKS = ('|', ';', '(', '`')
+# The closed quotes of a remote command ($'...', '...' and "...", in the group). A backslash and the character it takes are matched too, so
+# that a \' opens none, and so is all from a double quote on that holds more of a command than a plain $(...): its quotes nest ("$(ls | grep "a" zz)
+_CLOSED_QUOTE = (r'''(?s)(\$'(?:\\.|[^'\\])*'|'[^']*'|"~*")|\\.|"~*(?:\$\(|`).*'''.replace('~', r'''(?:\\.|\$\([^()"'`]*\)|\$(?!\()|[^"\\$`])'''))
+# a "&" that sends a command to the background: a blank behind it; no & (the mark &&), backslash, or > or < of a redirection in front
+_BACKGROUND = r'(?<![&\\<>])&(?=\s)'
 
 def _segment_start(text, shell=None):
 	'''Where the last pipeline segment of a command string starts. text is the dequoted word (the remote command as mssh gets it, with the
-	remote shell's own backslashes and quotes still in it; quotes are not read).
+	remote shell's own backslashes and quotes still in it). A mark in a quote that is closed is part of a word (grep 'a|b' zz); one in a
+	quote still open counts, as the quoted text may be a command for the shell ssh or sh -c starts (ssh n2 'cd /tmp; sha1s).
 
 	For every shell but zsh (and mssh's own editor) a plain search for the last mark, which reads no backslash, as in 6.50: those glues
 	complete the engine's words, where a start inside a word works (ssh n2 ls\\|sha1s completes sha1sum), and a mark behind a backslash may
@@ -1030,10 +1016,15 @@ def _segment_start(text, shell=None):
 	blank or the text's start in front, or a blank behind) it is read as 6.50 read it, as a mark that starts a command: ssh (also under
 	sudo) and watch hand the text to a shell of their own, where a backslash is how an operator is written for it (ssh n2 ls \\| sha1sum,
 	ssh n2 cd /tmp\\; sha1sum, echo `echo \\`sha1sum). An escaped & and then a & (cat zz\\&&systemctl rest; also cat zz\\&&&ls, through the
-	&& of the last two) ends a command, as 6.50 read it by its search for &&. No other & ends one: a typed a&b/ or a URL's ?a=1&b=2 is one
-	word, as the glue has always read it. Any other backslash takes the next character with it.'''
+	&& of the last two) ends a command, as 6.50 read it by its search for &&. Any other backslash takes the next character with it.
+
+	For every shell a & with a blank behind it (sleep 9 & tai) ends a command. No other & does: a typed a&b/ or a URL's ?a=1&b=2 is one
+	word, as the glue has always read it.'''
+	import re   # (no cost of its own: the line's hosts word is split with it too, _host_word)
+	text = re.sub(_CLOSED_QUOTE, lambda found: 'x' * len(found.group()) if found.group(1) else found.group(), text)
+	background = max([0] + [found.end() for found in re.finditer(_BACKGROUND, text)])
 	if shell != 'zsh':
-		start = 0
+		start = background
 		for mark in _PIPELINE_MARKS:
 			at = text.rfind(mark)
 			if at >= 0 and at + len(mark) > start:
@@ -1063,7 +1054,7 @@ def _segment_start(text, shell=None):
 				break
 		else:
 			at += 1
-	return start
+	return max(start, background)
 
 def parse_context(before, after, spec, shell=None):
 	'''
@@ -3934,42 +3925,38 @@ def history_features(line, spec):
 
 def _gives_password(words, roles, spec):
 	'''
-	Whether a typed mssh's words spell one of its password options with a value, in whatever role (roles: assign_roles'): then no host of the
-	line is checked (Engine.diagnose). A word that spells one (ParserSpec.lookup: -p, -pSECRET, --password=SECRET, -qp, --pass) with a
-	value, attached or the next word that is no redirection holding its own target (2>/dev/null: not a lone operator, `>`, whose word is
-	read as the value, as bash and zsh do not read `>! x` alike), that is not a lone "-" (-p - asks for it), or that is still to be
-	typed; the same for a part of one word of mssh's options quoted together ('-u root -p' hunter2, which mssh stops at:
-	options_in_one_word; a part's value is the part after it, else the next word); a --config_file value holding one
-	(ParserSpec.holds_password_word); and -ip's letters behind short flags (ParserSpec.password_after_flags: `-qip hunter2`). Not after
-	the "--", nor in the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222). A remote command's own -p is mssh's too: mssh reads
-	its options among the words (`mssh web1 mkdir -p /srv/x` runs with the password /srv/x).
+	Whether a typed mssh's words may give a password, in whatever role (roles: assign_roles'): then no host of the line is checked
+	(Engine.diagnose). Not the words after the "--", nor the value of -ea and -ia, ssh's and ipmitool's words (-ea -p2222). A word does that
+	- names one of mssh's password options, as mssh reads it (ParserSpec.lookup: -p, -pSECRET, --password=SECRET, -qp, --pass), with a value,
+	  attached or the next word that is no redirection holding its own target (2>/dev/null: not a lone operator, `>`, whose word is read as
+	  the value, as bash and zsh do not read `>! x` alike), that is not a lone "-" (-p - asks for it), or that is still to be typed. A remote
+	  command's own -p is mssh's too: mssh reads its options among the words (`mssh web1 mkdir -p /srv/x` runs with the password /srv/x); or
+	- holds a word written like one, by its letters alone (PASSWORD_WORD, the rule for the shell's history): in front of the hosts word, as the
+	  word taken for the hosts may be the password there (--passwd hunter2; -X 'x -p' hunter2 behind `eval` or `watch`, which read the words
+	  once more), but for the option words -ea=-p2222 and -pre; behind it in options quoted together ('-u root -p') and in -ip behind short
+	  flags (-qip), where mssh stops, and in a --config_file value ('/dir/-p x').
 	'''
+	import re
+	hosts = next((index for index, (role, _) in enumerate(roles) if role == ROLE_HOSTS), len(words))
 	for index, (token, (role, option)) in enumerate(zip(words, roles)):
 		if role == ROLE_SEPARATOR:
 			break
 		text = token.text
-		if role == ROLE_VALUE and option.dest in PASSED_ON_DESTS:
+		dest = getattr(option, 'dest', '')
+		if role == ROLE_VALUE and dest in PASSED_ON_DESTS:
 			continue
-		if text[:1] == '-':
-			# options quoted together ('-u root -p') are read part by part, each as a word of its own, the first as the whole word
-			parts = text.split() if options_in_one_word(text) else [text]
-			for number, part in enumerate(parts):
-				if number and not _dash_led(part):
-					continue
-				named, attached = spec.lookup(part if number else text)
-				if named is None and spec.password_after_flags(part if number else text):
-					# -qip hunter2: mssh reads -q, then -i with the value "p", and stops; the password that was meant is in the line
-					return True
-				if named is None or named.dest not in PASSWORD_DESTS:
-					continue
-				if attached is None and number + 1 < len(parts):
-					attached = parts[number + 1]
-				elif attached is None:
-					attached = next((later.text for later, (kind, _) in zip(words[index + 1:], roles[index + 1:])
-						if kind != ROLE_REDIRECTION or _redirection(later.raw) != 1), None)
-				if attached != '-':
-					return True
-		if option is not None and option.dest == 'config_file' and spec.holds_password_word((text if role == ROLE_VALUE else spec.lookup(text)[1]) or ''):
+		named, attached = spec.lookup(text) if text[:1] == '-' else (None, None)
+		if named is not None and named.dest in PASSWORD_DESTS:
+			if attached is None:
+				attached = next((later.text for later, (kind, _) in zip(words[index + 1:], roles[index + 1:])
+					if kind != ROLE_REDIRECTION or _redirection(later.raw) != 1), None)
+			if attached != '-':
+				return True
+			continue
+		# (-ea=-p2222 and -pre are mssh's own options, and no password's)
+		other = role == ROLE_OPTION and (dest in PASSED_ON_DESTS or dest == 'interface_ip_prefix')
+		if (((index < hosts and not other) or dest == 'config_file' or options_in_one_word(text) or re.match('-[A-Za-z]+ip', text))
+				and re.search(PASSWORD_WORD, ' ' + text)):
 			return True
 	return False
 
@@ -4182,7 +4169,7 @@ class Engine(object):
 		without fresh answers that this call left in the probe queue (never without probe, without
 		self.directory, or when the queue cannot be written).
 
-		No host of the line is checked, named or queued for the prober where one of its mssh spells a password option with a value
+		No host of the line is checked, named or queued for the prober where one of its mssh may give a password
 		(_gives_password, by spelling, whatever role the engine gave the word, so one it misreads, in a redirection or
 		behind a substitution, costs a warning and never the password): a line typed with `-p hunter2` gets its option warnings and no
 		unknown, unreachable, range or brace-split one. A password asked for with `-p -` or MSSH_PASSWORD gives none, and its hosts
@@ -4238,7 +4225,7 @@ class Engine(object):
 		braces; the hosts to ask the prober about go into wanted), its options (_option_diagnostics) and the words mssh reads as its
 		own (_command_diagnostics, without the redirections, which the shell takes out: assign_roles).
 		The hosts are checked only where the word the roles take for the hosts word is the one mssh gets, which one positive test of
-		the typed text tells, with no reading of the shell's grammar: not where an mssh of the line spells a password option (checked,
+		the typed text tells, with no reading of the shell's grammar: not where an mssh of the line may give a password (checked,
 		from diagnose); not unless every character of the line before the hosts word is in _PLAIN_LINE, but for what stands in closed
 		single quotes (_plain_text: a line holding a "$", backtick, brace, glob, backslash, < > ( ) # or ! outside them there is not
 		read: `mssh -u $(echo root -p) hunter2 web1 uptime` gives mssh the password hunter2, and `mssh $OPT ${x//;/ mssh }hunter2 web1
