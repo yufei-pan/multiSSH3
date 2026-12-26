@@ -8715,13 +8715,17 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if oneonone:
 		hosts = []
 		# skipped hosts get no command, unreachable hosts keep their command slot and are skipped below
-		if len(targetHostDic) == 1 and not (called or file or file_sync) and all(len(command.split()) == 1 for command in commands):
-			# one command typed word by word: a config may make every run one on one
-			commands = [' '.join(commands)]
-		if len(commands) != len(targetHostDic):
+		named = len(targetHostDic)
+		if commands and not (called or file or file_sync) and all(len(command.split()) == 1 for command in commands):
+			# Words typed one by one are one command only where the line itself names one host (a config may make every run one on one). Else each is
+			# the command of its host, and then none may be left out (no address, -X): which of the words were its own, nothing says
+			named = len(expand_hostnames_local(hostTokens)[0])
+			if len(set(hostTokens)) == named == len(targetHostDic) == 1:
+				commands = [' '.join(commands)]
+		if len(commands) != len(targetHostDic) or len(commands) > 1 and named > len(targetHostDic):
 			eprint("Error: the number of commands must be the same as the number of hosts")
 			eprint(f"Number of commands: {len(commands)}")
-			eprint(f"Number of hosts: {len(targetHostDic)}")
+			eprint(f"Number of hosts: {len(targetHostDic)}" + (f' of {named} named' if named > len(targetHostDic) else ''))
 			_abort(255, "Number of commands and hosts do not match", called=called)
 		if not __global_suppress_printout:
 			eprint('-'*80)

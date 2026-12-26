@@ -1713,8 +1713,26 @@ def test_a_reader_of_the_output_that_left_is_no_ctrl_c(monkeypatch, capsys):
 	(["-11", "127.0.0.1", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl restart slurmd")], 0),
 	(["-11", "127.0.0.1", "hostname -f", "uptime"], [], 255),
 	(["-11", "127.0.0.[1-2]", "systemctl", "restart", "slurmd"], [], 255),
+	# paths are no words of one command
+	(["-11", "-fs", "/etc/hosts", "-fs", "/etc/passwd", "127.0.0.1"], [], 255),
+	# (up to the first build of 6.91 an empty command ran, which is a login shell)
+	(["-11", "127.0.0.1"], [], 255),
+	# the words are one command only where the line itself names one host: not where the others were left out, as then web2's command became an
+	# argument of web1's
+	(["-11", "127.0.0.1,nodx1-typo", "hostname", "uptime"], [], 255),
+	(["-11", "-X", "127.0.0.2", "127.0.0.[1-2]", "hostname", "uptime"], [], 255),
+	(["-11", "MSSH_TEST_PAIR", "hostname", "uptime"], [], 255),
+	(["-11", "127.0.0.1,MSSH_TEST_NOBODY", "hostname", "uptime"], [], 255),
+	# nor do words go to the hosts that are left, one each, where the line named more: whose they were, nothing says
+	(["-11", "-X", "127.0.0.1", "127.0.0.[1-3]", "hostname", "uptime"], [], 255),
+	(["-11", "127.0.0.1,127.0.0.1", "hostname", "uptime"], [("127.0.0.1", "hostname uptime")], 0),
+	# a command of its own, or a command typed for the hosts that are left, goes as before
+	(["-11", "-X", "127.0.0.2", "127.0.0.[1-2]", "uptime"], [("127.0.0.1", "uptime")], 0),
+	(["-11", "-X", "127.0.0.2", "127.0.0.[1-3]", "hostname -f", "uptime -s"], [("127.0.0.1", "hostname -f"), ("127.0.0.3", "uptime -s")], 0),
 ])
 def test_one_on_one_a_word_is_the_command_of_its_host(monkeypatch, capsys, argv, ran, code):
+	monkeypatch.setenv("MSSH_TEST_PAIR", "127.0.0.1,nodx1-typo")
+	monkeypatch.setenv("MSSH_TEST_NOBODY", "")
 	seen = []
 	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend((host.name, host.command) for host in hosts))
 
