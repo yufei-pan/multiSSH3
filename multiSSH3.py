@@ -1310,6 +1310,7 @@ class Host:
 		self.address = None # the name or address ssh connects to (-pre changes it), set when the command is built
 		# also store a globally unique integer i from 0
 		self.i = i if i != -1 else _get_i()
+		self.index = None # the host's place among its run's hosts, from 0, the same in each command: #I# (without one, i)
 		self.uuid = uuid if uuid is not ... else uuid4()
 		# the key file mssh found: ssh expands a ~ from the passwd entry, not $HOME (sudo -E, containers)
 		self.identity_file = os.path.expanduser(identity_file) if identity_file else identity_file
@@ -1359,6 +1360,7 @@ class Host:
 			uuid=self.uuid,
 			ip=self.ip
 		)
+		newHost.index = self.index
 		newHost.returncode = self.returncode
 		# the default output prints copies of the hosts as they ran: the address ssh connected to, and where ssh's own lines are
 		newHost.address = self.address
@@ -4532,7 +4534,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 			current_user = getpass.getuser()
 			host.command = replace_magic_strings(host.command,['#USER#','#USERNAME#'],current_user,case_sensitive=False)
 		host.command = replace_magic_strings(host.command,['#ID#'],str(id(host)),case_sensitive=False)
-		host.command = replace_magic_strings(host.command,['#I#'],str(host.i),case_sensitive=False)
+		host.command = replace_magic_strings(host.command,['#I#'],str(host.i if host.index is None else host.index),case_sensitive=False)
 		host.command = replace_magic_strings(host.command,['#UUID#'],str(host.uuid),case_sensitive=False)
 		# hosts reachable only through the ssh config have no local IP: use the address ssh connects to
 		host.command = replace_magic_strings(host.command,['#IP#'],str(host.ip) if host.ip else host.address,case_sensitive=False)
@@ -8668,6 +8670,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			if not (commands or file):
 				# 127: the shell's code for a command it cannot find
 				_abort(127, "ssh-copy-id not found, no id copied", called=called)
+	places = {host: place for place, host in enumerate(targetHostDic)}
 	def new_host(host, command):
 		'''The Host running command on host: skipped (not run, return code 255) if it was unreachable in a recent run.'''
 		if file_sync:
@@ -8677,6 +8680,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		new = Host(host, command, files=files, ipmi=ipmi, interface_ip_prefix=interface_ip_prefix, scp=scp, extraargs=extraargs,
 			gatherMode=gather_mode, identity_file=identity_file, ip=targetHostDic[host])
 		new.file_sync = bool(file_sync)
+		new.index = places[host]
 		expiry = None if ipmi else listed(host)
 		if expiry is not None:
 			if not __global_suppress_printout:

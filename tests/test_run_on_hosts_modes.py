@@ -55,6 +55,28 @@ def test_run_on_hosts_oneonone(monkeypatch):
 	assert {h.command for h in hosts} == {"echo a", "echo b"}
 
 
+def test_the_index_of_a_host_is_the_same_in_each_command_and_repeat(monkeypatch):
+	# #I#: up to 6.90 the hosts of a second command, or of the next repeat, went on counting (2 and 3 on two hosts)
+	_mock_run(monkeypatch)
+	ran = []
+
+	def answer(host, sem, timeout=60, passwds=None, **kwargs):
+		multiSSH3._build_command(host, None, ...)
+		ran.append((host.name, host.command))
+		host.returncode = 0
+
+	monkeypatch.setattr(multiSSH3, "run_command", answer)
+	seen = set()
+	for _ in range(2):
+		for host in multiSSH3.run_command_on_hosts(hosts="mock-c,mock-a,mock-b", skip_hosts="mock-c", commands=["a #I#", "b #i#"], no_watch=True, no_history=True, called=True,
+				will_update_unreachable_hosts=False):
+			# (i stays a number that no other Host of the program has)
+			assert host.i not in seen
+			seen.add(host.i)
+
+	assert sorted(ran) == sorted([("mock-a", "a 0"), ("mock-a", "b 0"), ("mock-b", "a 1"), ("mock-b", "b 1")] * 2)
+
+
 def test_run_on_hosts_skip_hosts(monkeypatch):
 	_mock_run(monkeypatch)
 	hosts = multiSSH3.run_command_on_hosts(
