@@ -2248,7 +2248,7 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 #%% ------------ Expanding Hostnames ----------------
 # invalid host names reported during the current run_command_on_hosts call
 _reported_invalid_hosts = set()
-# the names that no lookup knew, for _look_up_again
+# the names reported as no host, for _look_up_again
 _names_not_found = set()
 # aliases met inside themselves that are no host either, each counted once towards the exit code
 _counted_alias_loops = set()
@@ -2420,8 +2420,7 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	if hostname not in counted:
 		__mainReturnCode += 1
 		counted.add(hostname)
-	if not why:
-		_names_not_found.add(hostname)
+	_names_not_found.add(hostname)
 	return []
 
 def _alias_words(name, source):
@@ -3032,7 +3031,7 @@ def _refresh_expansion_caches():
 
 def _look_up_again():
 	'''
-	Let the next lookups ask anew for the names that none knew, as a program that calls mssh again and again outlives a moment without DNS.
+	Let the next lookups ask anew for the names that were no host, as a program that calls mssh again and again outlives a moment without DNS.
 	What DNS gave for the others is kept.
 	'''
 	global __expansion_env_state
@@ -5240,7 +5239,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 		None
 	'''
 	try:
-		returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
+		# (None, as subprocess has it, is no timeout)
+		returncode = _run_tries(host, sem, timeout or 0, passwds, retry_limit, ipmi_definitions_list)
 	finally:
 		# however the tries ended
 		_take_off_sent_link(host)
@@ -10288,6 +10288,11 @@ def main(args = None):
 	global __global_suppress_printout
 	global __mainReturnCode
 	global __failedHosts
+	global __returnZero
+	# a program may call main() again: what an earlier call or a library run left is not this one's
+	__mainReturnCode, __failedHosts, __returnZero, __global_suppress_printout = 0, set(), False, False
+	_counted_alias_loops.clear()
+	_look_up_again()
 	_closed_output_to_devnull()
 	_escape_unencodable_output()
 	# until the commands start, a reader of our output that is gone ends mssh as SIGPIPE ends other tools

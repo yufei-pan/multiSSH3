@@ -1502,7 +1502,7 @@ __DEBUG_MODE = False
 - An `--ipmi` host that fails shows what `ipmitool` said, and not `Error: Exhausted all matching ipmi definitions!` alone.
 - Where one host printed a line more than the others, the lines behind it are shown once again, not once for each host.
 - If you import multiSSH3: `generate_output()` of several commands' results shows each command's; up to 6.90 only the last one's.
-- If you import multiSSH3: a host whose lookup failed once is in the next call again. Up to 6.90 it was left out of every later call, and only the first said so. The dict that `expand_hostnames()` gives is your own to change.
+- If you import multiSSH3: a host whose lookup failed once is in the next call again. Up to 6.90 it was left out of every later call, and only the first said so. The dict that `expand_hostnames()` gives is your own to change. A second `main()` counts its own failures alone, and `timeout=None` is no timeout.
 
 ## Upgrading to 6.90 from 6.89
 

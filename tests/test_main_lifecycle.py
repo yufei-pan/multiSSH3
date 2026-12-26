@@ -1724,3 +1724,42 @@ def test_one_on_one_a_word_is_the_command_of_its_host(monkeypatch, capsys, argv,
 	assert (seen, exc_info.value.code) == (ran, code)
 	# nothing is asked: the number of hosts says what is meant
 	assert "Multiple one word command" not in capsys.readouterr().err
+
+
+def test_a_second_main_starts_afresh(monkeypatch, tmp_path, capsys):
+	# up to 6.90 a program's second main() counted the hosts that failed in the first, and gave 0 for every failure after one with -Z
+	monkeypatch.setattr(multiSSH3, "_env_files", [str(tmp_path / "none.env")])
+	codes = {"127.0.0.1": 0, "127.0.0.2": 1}
+
+	def run(hosts, **kwargs):
+		for host in hosts:
+			host.returncode = codes[host.name]
+
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", run)
+
+	def main(*argv):
+		with pytest.raises(SystemExit) as exc_info:
+			multiSSH3.main(["--no_history"] + list(argv) + ["true"])
+		return exc_info.value.code or 0, capsys.readouterr().err
+
+	assert main("127.0.0.2")[0] == 1
+	code, said = main("127.0.0.1")
+	assert code == 0 and "Complete. All hosts returned 0." in said
+	assert main("-Z", "127.0.0.2")[0] == 0
+	# a name that is no host counts again
+	assert [main("-Q", "127.0.0.1,node[10-1],nodx1-typo")[0] for _ in range(2)] == [2, 2]
+	# and a library run in between, which prints nothing, does not keep the next one from it
+	multiSSH3.run_command_on_hosts("127.0.0.1", ["true"], no_start=True)
+	code, said = main("127.0.0.2")
+	assert code == 1 and "failed_hosts: 127.0.0.2" in said
+
+
+@pytest.mark.skipif(os.name != "posix", reason="sh")
+def test_a_timeout_of_none_is_no_timeout(fake_host, monkeypatch, tmp_path):
+	# up to 6.90 the command was started, and given up on with an error of mssh's own
+	monkeypatch.setitem(multiSSH3._binPaths, "sh", "/bin/sh")
+	host = fake_host("127.0.0.1", "echo done; exit 3", shell=True)
+
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=None)
+
+	assert (host.returncode, host.stdout, host.stderr) == (3, ["done"], [])
