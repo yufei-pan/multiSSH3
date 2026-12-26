@@ -764,6 +764,7 @@ mssh -f ./data/ allServers /tmp/data/
 - Will replace the host's resolved IP address header with `DEFAULT_IPMI_INTERFACE_IP_PREFIX` in this mode
 - Ex: `10.0.0.1` + `DEFAULT_IPMI_INTERFACE_IP_PREFIX='192.168'` -> `192.168.0.1`
 - If a login fails, mssh tries the next IPMI definition that applies to the host (see `DEFAULT_IPMI_DEFINITIONS` in [All Changable Config Options](#all-changable-config-options--global-variables-)), then falls back to ssh: it logs in to the host itself (with `-u` / `-p` when given, `MSSH_PASSWORD` and `DEFAULT_PASSWORD` too, at the `-pre` address rather than the `-mpre` one) and runs `ipmitool <command>` there. Where the hosts you give are the BMCs themselves, that is the BMC's own ssh server, which gets that password. Without `ipmitool` on this machine it goes to ssh at once.
+- Any exit code of `ipmitool` but 0 counts as a failed login, that of a command that the BMC refuses too. A host where none works ends with return code 1 and shows what each try printed.
 - Which IPMI logins it tries, and in which order: see [IPMI Logins](#ipmi-logins).
 
 > **IPMI logins default to `admin` / `admin`.** Unless `-iu` / `-ip` or a config file say otherwise, mssh runs `ipmitool -U admin -P admin` against every host's BMC. `-u` / `-p` (`DEFAULT_USERNAME` / `DEFAULT_PASSWORD`) are not used for IPMI logins, only for the ssh fallback. A wrong password can count towards a BMC's lockout, so give the right ones:
@@ -1494,6 +1495,7 @@ __DEBUG_MODE = False
 - `--add_control_master_config` that cannot write ends with exit code 1 on a line without a command. Up to 6.90 it was 0. `--copy_id` beside it or `--store_config_file` copies the key: the line ended before that, with exit code 0.
 - Two runs at the same time no longer undo each other's changes to the list of unreachable hosts.
 - `-ef A -efs B` reads both files, B last: a group that B sets, too or alone, has B's hosts. Up to 6.90 B was not read, without a word. A group from a pipe ( `-ef <(...)` ) whose lines come late is found, on older kernels too.
+- An `--ipmi` host that fails shows what `ipmitool` said, and not `Error: Exhausted all matching ipmi definitions!` alone.
 - Where one host printed a line more than the others, the lines behind it are shown once again, not once for each host.
 - If you import multiSSH3: `generate_output()` of several commands' results shows each command's; up to 6.90 only the last one's.
 - If you import multiSSH3: a host whose lookup failed once is in the next call again. Up to 6.90 it was left out of every later call, and only the first said so. The dict that `expand_hostnames()` gives is your own to change.

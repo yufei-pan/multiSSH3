@@ -5260,17 +5260,24 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 	# the IPMI command lines run on this host: one again (the ssh fallback every failed definition
 	# adds, or two definitions that end up the same) would only repeat a failed login
 	ran = set()
+	# what those that failed printed: the host's lines where no login is left
+	failed_stdout, failed_stderr = [], []
+	def no_login_left():
+		host.stdout[:0] = failed_stdout
+		host.stderr[:0] = failed_stderr
 	gather_copies = None
 	gather_links = None
 	gather_link_copies = []
 	while True:
 		if retry_limit < 0:
+			no_login_left()
 			_report(host, 'Error: Retry limit reached!')
 			return 1
 		line_counts = (len(host.output), len(host.stdout), len(host.stderr))
 		# (not the password this try used: an ssh_ipmitool definition brings its own, which is not for the tries after it)
 		action, formatedCMD, ipmi_definition, username, _, useScp, ipmi_definitions_list = _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync, rsync_xattrs, gather_links)
 		if action == 'stop':
+			no_login_left()
 			return
 		if action == 'run' and gather_copies is None and host.files and host.gatherMode and not useScp:
 			# where rsync puts each source, worked out before it runs
@@ -5317,6 +5324,9 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			if __DEBUG_MODE:
 				host.stderr.append('IPMI connection failed! Trying next ipmi definition...')
 			else:
+				failed_stdout += host.stdout
+				# (ssh's own lines without the host's name: hosts that failed alike are shown as one)
+				failed_stderr += [re.sub(r'^\S+@[^\s@:]+: (?=Permission denied \()', '', line) for line in _displayed_stderr(host, returncode)]
 				host.stdout = []
 				host.stderr = []
 			if ipmi_definition.get('retry_lockout_time'):
@@ -6674,9 +6684,9 @@ def _ssh_connect_error(line):
 	match = _SSH_CONNECT_ERROR.fullmatch(line.strip())
 	return match.groups() if match else None
 
-def _displayed_stderr(host):
+def _displayed_stderr(host, returncode=...):
 	'''
-	The stderr lines the pretty output shows for host.
+	The stderr lines the pretty output shows for host. returncode: the code of a try that is ending, before the host gets it.
 
 	When ssh could not connect to the host (_ssh_connect_failure: its own connect line, never a remote
 	command's), that line is shown as a summary without the host name, so unreachable hosts merge into one
@@ -6684,7 +6694,7 @@ def _displayed_stderr(host):
 	printed, and so is a copy's connect line when ssh says the host never spoke (_ssh_never_spoke): it is a
 	ProxyJump child's, and names the jump host. host.stderr keeps ssh's line for JSON and greppable output.
 	'''
-	failure = _ssh_connect_failure(host)
+	failure = _ssh_connect_failure(host, returncode)
 	if not failure or failure[2] not in _SSH_CONNECT_ERROR_SUMMARIES or _ssh_never_spoke(host):
 		return host.stderr
 	index, port, reason = failure

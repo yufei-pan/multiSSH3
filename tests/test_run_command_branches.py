@@ -2177,7 +2177,7 @@ def test_run_command_default_retry_limit_counts_current_ipmi_definitions(fake_ho
 
 	# each login, then ipmitool on the host over ssh: once, every failed login queues the same one
 	assert len(launches) == 9
-	assert host.stderr == ["Error: Exhausted all matching ipmi definitions!"]
+	assert host.stderr == ["Error: Unable to establish IPMI v2 / RMCP+ session"] * 9 + ["Error: Exhausted all matching ipmi definitions!"]
 
 
 def test_run_command_ipmi_with_files_succeeds(fake_host, monkeypatch):
