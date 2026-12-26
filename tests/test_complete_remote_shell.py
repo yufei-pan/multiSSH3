@@ -780,6 +780,24 @@ def test_keys_typed_while_the_host_is_asked_act_behind_the_tab(remote, line, key
 		session.close()
 
 
+def test_without_an_open_connection_keys_typed_ahead_in_the_editor_come_behind_what_tab_puts_in(remote):   # noqa: F811
+	# (as before: the one word of the history that fits, and its space)
+	host = host_with(remote, TREE)
+	(host.log / 'G').write_text('echo $$ > {0}/pid; while [ ! -e {0}/go ]; do sleep 0.05; done; echo controlpath none\n'.format(host.log))
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send('web1 cat /var/log/u\t')
+		assert wait_until((host.log / 'pid').exists), 'ssh -G was not asked'
+		session.send('| head')
+		(host.log / 'go').write_text('')
+		drawn = ['@@READY@@ mssh web1 cat /var/log/used.log | head']
+		assert screen_when(session, lambda rows: rows == drawn) == drawn
+		assert [call[0] for call in host.calls()] == ['-G']
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('line, drawn', [('mssh web1 rm -rf /srv/zz/sy', 'mssh web1 rm -rf /srv/zz/syslog'), ('mssh web1 rm -rf /srv/zz/', 'mssh web1 rm -rf /srv/zz/')])
 @pytest.mark.parametrize('key', ['\x03', '\r'], ids=['Ctrl-C', 'Enter'])
 def test_a_ctrl_c_or_an_enter_while_the_host_is_asked_acts_on_the_line(remote, line, drawn, key):   # noqa: F811

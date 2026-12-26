@@ -12691,8 +12691,8 @@ def editor_question(engine, before, after, flags):
 
 def editor_host_names(engine, before, after, flags):
 	'''
-	The remote host's names for TAB in the editor, between before and after: (names, typed, title), None where the host is not asked
-	(editor_question), () where it gives no listing of the folder. names: each name there that goes on from typed, the last part of the path before
+	The remote host's names for TAB in the editor, between before and after: (names, typed, title), None where no host is asked (editor_question, or
+	no connection is open), () where one gives no listing of the folder. names: each name there that goes on from typed, the last part of the path before
 	the cursor -> whether it is whole, so that its quote is closed and, at TAB, a space goes behind it: not a directory's, nor one cut short, nor a
 	lone link to a directory. title: for a menu of them, host:folder, REMOTE_TITLE columns at most.
 	'''
@@ -12701,10 +12701,10 @@ def editor_host_names(engine, before, after, flags):
 	except Exception as e:
 		_debug(lambda: 'remote paths: no question: {!r}'.format(e))
 		return None
-	if question is None:
-		return None
-	second = _ask_the_host(question, Response(context))
+	second = _ask_the_host(question, Response(context)) if question is not None else None
 	if second is None:
+		return None
+	if 'vain' in second.directives:
 		return ()
 	directory = question.path[:_path_start(question.path)]
 	start = len(context.prefix) - len(question.path) + len(directory)
