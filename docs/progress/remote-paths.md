@@ -116,3 +116,18 @@ On the code as it is now (keys typed ahead without an open connection come behin
 Rebased on 6.90, whose review changed which host is asked (mssh itself says it at that moment; the menu's title names that host), on 2026-12-26:
 - **Every completion test file,** Python 3.14: 8240 passed, 722 skipped. **The five files named above,** Python 3.6: 847 passed, 41 skipped, but for one test that the merge had cut in two; mended, that file 325 passed, 3 skipped.
 - **test_complete_remote_shell.py in the shell images:** Rocky 8 (bash 4.4) 230 passed; bash 5.3 229 passed, 1 skipped; CentOS 7 (bash 4.2) 162 passed, 68 skipped (the editor's rows).
+
+ble.sh (5c), on 2026-12-25:
+- **Measured,** four processors, a host that answers at once, medians of 4: from TAB to the menu on the screen.
+
+  | Names | bash 4.2 | bash 5.2 |
+  |---|---|---|
+  | 500 of the host's | 0.70 s | 0.29 s |
+  | 5,000 of the host's | 1.65 s | 1.05 s |
+  | today's answer with 5,000 local ones | 3.54 s | 1.76 s |
+  | ble.sh's own `ls` with 5,000 | 1.52 s | 0.97 s |
+
+- **test_complete_remote_shell.py and test_complete_blesh.py:** CentOS 7 (bash 4.2), both whole, 205 passed, 39 skipped (the line editor's rows, as it needs bash 4.4). Their rows for ble.sh: bash 4.4, EL9 (bash 5.1), EL10 and Debian 13 (bash 5.2) 82 passed each. A newer ble.sh (1529427), the main rows: 14 passed.
+- **test_complete_remote.py and test_complete_remote_shell.py,** Python 3.14 (no ble.sh there): 419 passed, 33 skipped. Not run: Python 3.11 and 3.6 but for the images above, every completion test file, a real sshd, macOS.
+- **The existing tests with ble.sh or the glue's text** in test_complete_keys.py and test_complete_shells.py, bash 5.2: 79 and 1502 passed, 15 skipped, 1 expected failure.
+- **On the glue from before,** 26 of the 28 rows that stood then failed; the other two say that nobody is asked, and fail with the asking broken. 23 faults put in on purpose, one at a time: each fails a row. (Three proved nothing at first: the rows were mended.)

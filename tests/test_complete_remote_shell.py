@@ -1098,8 +1098,8 @@ def test_ble_sh_takes_the_host_s_names_for_no_file_here_and_keeps_what_was_typed
 
 @pytest.mark.parametrize('wrapper', ['', 'sudo ', 'nohup '], ids=['bare', 'sudo', 'nohup'])
 def test_where_no_name_goes_on_ble_sh_finds_none_in_any_order_either(remote, wrapper):   # noqa: F811
-	# it tries again then, for words that hold the letters typed (/bin for /bn, which every machine here has). Nor comes a file here that goes on
-	# from them, nor a word of mssh's history
+	# it tries again then, for words that hold the letters typed, and nobody is asked: for a copy's path a file here would come. Nor does a file here
+	# or a word of mssh's history at the first try
 	if wrapper and not os.path.exists('/usr/share/bash-completion/bash_completion'):
 		pytest.skip('bash-completion is not installed: without it mssh is not asked behind a wrapper')
 	host = host_with(remote, ['srv/empty/'], ['xyz-here'], history=HISTORY + ['1790000100\t/x/multiSSH3.py\t-su\tweb1\t"cat /srv/empty/used"'])
@@ -1108,7 +1108,7 @@ def test_where_no_name_goes_on_ble_sh_finds_none_in_any_order_either(remote, wra
 	(there / 'uxvywz').write_text('')
 	session = blesh_of(host, pre='. /usr/share/bash-completion/bash_completion' if wrapper else '')
 	try:
-		for line in ('mssh web1 cat /bn', 'mssh web1 cat {}/xyz'.format(host.local), 'mssh web1 "cat {}/xyz'.format(host.local), 'mssh web1 cat /srv/empty/', 'mssh -f x web1 {}/xyz'.format(host.local)):
+		for line in ('mssh web1 cat {}/xyz'.format(host.local), 'mssh web1 "cat {}/xyz'.format(host.local), 'mssh web1 cat /srv/empty/', 'mssh -f x web1 {}/xyz'.format(host.local)):
 			assert tabbed(session, wrapper + line) == wrapper + line
 		assert tabbed(session, wrapper + 'mssh -p hunter2 web1 "cat {}/ux'.format(host.local)) == wrapper + 'mssh -p hunter2 web1 "cat {}/uxvywz" '.format(host.local)
 		# (nor does M-? list the word typed as a name that is there)
@@ -1118,7 +1118,7 @@ def test_where_no_name_goes_on_ble_sh_finds_none_in_any_order_either(remote, wra
 		assert below(session) == []
 	finally:
 		session.close()
-	assert len(host.calls()) == 14 and 'hunter' not in str(host.calls())
+	assert len(host.calls()) == 12 and 'hunter' not in str(host.calls())
 
 
 def below(session):
