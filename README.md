@@ -1489,22 +1489,27 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.91 from 6.90
 
-- `-T -t 0` ( and `-SCRIPT -t 0` ) sets no timeout, as typed. Up to 6.90 it was 50 seconds: a command that printed nothing for so long, a backup, was stopped with return code 124. Look at what such lines of yours left.
-- A host that did not answer over one interface ( `-pre` ) is tried over another. Up to 6.90 it was skipped there too for 10 minutes, with exit code 0.
-- After a Ctrl-C the exit code is 1 at least. Up to 6.90 it was 0 where the key came between two commands or repeats, and a script went on though the rest had run nowhere. In the wait of `-i` mssh now ends at once, with its summary and the count of the hosts that failed.
-- A Ctrl-C while `--copy_id` asks for a password stops there. Up to 6.90 the host counted as done, the next one's turn came, and then the command ran on all.
-- `mssh -11 web1,web2 hostname uptime` runs in a script: with `-11` mssh does not ask whether several words are one command. For one host they are.
-- `--add_control_master_config` that cannot write ends with exit code 1 on a line without a command. Up to 6.90 it was 0. `--copy_id` beside it or `--store_config_file` copies the key: the line ended before that, with exit code 0.
+**Look at this first**
+
+- If a script has `-T -t 0` or `-SCRIPT -t 0`: that was a timeout of 50 seconds up to 6.90. A command that printed nothing for so long, such as a backup, was stopped with return code 124. It is no timeout now.
+- If you use `-pre` ( or `DEFAULT_INTERFACE_IP_PREFIX` ) on some runs and not on others: a host that did not answer on one interface was skipped on the other too for 10 minutes, with exit code 0. It is tried there now. A command may not have run on such a host.
+- If you fetch a quoted pattern with `-W`, or without rsync on this machine, into a folder that is not there ( `mssh -W -G -f '/var/log/app*.log' nodes './logs/#HOST#'` ): an scp before OpenSSH 9.0 here ( CentOS 7, EL8 ) wrote each file over the one before, with exit code 0. `./logs/HOST` is a file then, the last one. mssh makes the folder now, and all files come.
+- If a script goes by the exit code: after a Ctrl-C it is 1 at least. It was 0 where the key came between two commands or repeats, though the rest had run nowhere. `--add_control_master_config` that cannot write gives 1 too, on a line without a command.
+- If you give both `-ef A` and `-efs B`: B is read too now, behind A. A group that B sets has B's hosts. Up to 6.90 B was left out without a word.
+- If you copied files with `-M`, or with `DEFAULT_IPMI` in the config: look for `ipmitool NAME` in the home directories of the hosts. A copy to `NAME` went there, with exit code 0; one to a full path failed. Such a copy goes to the path that you give now, over ssh, and the BMCs get no login for it.
+
+**Better now**
+
+- In the wait of `-i` a Ctrl-C ends mssh at once, with its summary and the count of the hosts that failed. While `ssh-copy-id` asks for a password it ends `--copy_id` there; on some systems ( EL9 ) mssh went on to the next host, and then ran the command.
 - Two runs at the same time no longer undo each other's changes to the list of unreachable hosts.
-- `-ef A -efs B` reads both files, B last: a group that B sets, too or alone, has B's hosts. Up to 6.90 B was not read, without a word. A group from a pipe ( `-ef <(...)` ) whose lines come late is found, on older kernels too.
-- `mssh -M -f app.conf nodes /opt/`, or a copy where the config has `DEFAULT_IPMI`, copies to `/opt/`. Up to 6.90 the file went to a new folder `ipmitool ` in the home directory of the login, with exit code 0: look there. The BMCs got a login each for nothing.
-- With `-W`, or without rsync on this machine, a quoted pattern fetched into a folder that is not there makes it, and all files come. Up to 6.90 an scp before OpenSSH 9.0 here ( CentOS 7, EL8 ) wrote each file over the one before, with exit code 0: where `./logs/HOST` of such a line is a file, it is the last one.
-- `-uk` with a `--config_file` that sets `DEFAULT_SSH_KEY_SEARCH_PATH` takes the key from that folder. Up to 6.90 it looked in the default one.
-- An `--ipmi` host that fails shows what `ipmitool` said, and not `Error: Exhausted all matching ipmi definitions!` alone.
+- `mssh -11 web1,web2 hostname uptime` runs in a script: with `-11` mssh does not ask whether several words are one command. For one host they are.
+- `--copy_id` beside `--store_config_file` or `--add_control_master_config` copies the key, and beside a file that is not there it stops before the key is copied.
+- `-uk` with a `--config_file` that sets `DEFAULT_SSH_KEY_SEARCH_PATH` takes the key from that folder.
+- `-ef <(...)` finds a group whose lines come late, on older kernels too.
+- An `--ipmi` host that fails shows what `ipmitool` said.
 - Where one host printed a line more than the others, the lines behind it are shown once again, not once for each host.
-- In the display the `-t` countdown and a progress line stay in their row, and no longer push the output out of a full window.
-- If you import multiSSH3: `generate_output()` of several commands' results shows each command's; up to 6.90 only the last one's.
-- If you import multiSSH3: a host whose lookup failed once is in the next call again. Up to 6.90 it was left out of every later call, and only the first said so. The dict that `expand_hostnames()` gives is your own to change. A second `main()` counts its own failures alone, and `timeout=None` is no timeout.
+- In the display the `-t` countdown and a progress line stay in their row, and push no output out of a full window.
+- If you import multiSSH3: a host whose lookup failed once is in the next call again ( it was left out of every later one ), `generate_output()` shows the results of each of several commands, `timeout=None` is no timeout, the dict of `expand_hostnames()` is your own to change, and a second `main()` counts its own failures alone.
 
 ## Upgrading to 6.90 from 6.89
 

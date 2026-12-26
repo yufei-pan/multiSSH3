@@ -359,7 +359,7 @@ def test_the_library_goes_on_where_it_is_given_no_destination(here):
 ])
 @pytest.mark.parametrize("configured", [False, True], ids=["-M", "DEFAULT_IPMI"])
 def test_a_copy_beside_ipmi_goes_over_ssh(here, monkeypatch, capsys, argv, command, files, configured):
-	# up to 6.90 the BMC was asked to run "/opt/", then the copy went over ssh to "ipmitool /opt/"
+	# up to 6.90 the BMC was asked to run "/opt/", then the copy went over ssh, to "ipmitool /opt/" on the host
 	if configured:
 		monkeypatch.setattr(multiSSH3, "DEFAULT_IPMI", True)
 	modes = []

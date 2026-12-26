@@ -749,3 +749,27 @@ entries go last, in the same commit as the change:
 - Why we had to change: legacy scp wrote each file that a pattern matches to the same name, and exited with 0: one file of many was left, without a word. Several sources failed.
 - Original design was wrong because: the stand-in was asked whether it can copy these sources as rsync does by the sources alone. What scp makes of a destination that is not there, and that rsync makes one, was looked at for one lone directory only.
 - Lesson: before one program stands in for another, run both side by side over each shape of the input and each state of the target (there, missing, with a / at the end), and compare what is on the disk afterwards, not the exit codes alone.
+
+## 2026-12-26 multiSSH3: the list of unreachable hosts goes by the address
+- Changed: with an interface prefix (`-pre`, `DEFAULT_INTERFACE_IP_PREFIX`) a host stands in `unavailable_hosts.v2.csv` by the address that the prefix makes of it (`root@10.9.0.7`), without one by its name as before. A run reads the file again as it ends and changes only its own hosts there. The format is the same; an older mssh and the completion read such an address as one more host.
+- Why we had to change: a host whose InfiniBand link was down was skipped over the management network too, with exit code 0. Of two runs at once the one that ended later wrote back what it had read at its start, so a host that answered again was skipped once more.
+- Original design was wrong because: the list was made when a host had one way to it, and its key stayed the name when `-pre` gave it others. The file was taken for the run's own, though it is there for runs to share.
+- Lesson: what is remembered about a thing is remembered under all that it depends on: here the address that ssh goes to, not the name that was typed. A file that several processes write is read again right before each write, and a process changes only what it found out itself.
+
+## 2026-12-26 multiSSH3: a stop is no success
+- Changed: after a Ctrl-C mssh ends with 1 at least (`-Z` still gives 0), and says `Stopped by Ctrl C.` in place of `Complete. All hosts returned 0.`. The wait of `-i` ends at once, with the summary. A Ctrl-C while ssh-copy-id runs on the terminal gives its host 130 (a library had -2) and stops. `--add_control_master_config` that fails gives 1 on a line without a command.
+- Why we had to change: between two commands or repeats the exit code was 0, so a script went on though the rest had run on no host. ssh-copy-id cleans up at a Ctrl-C and may end with 0: its host counted as done, and the command then ran on all.
+- Original design was wrong because: the exit code was the count of the hosts that failed, and a stop with no host running fails none. For ssh-copy-id mssh went by the status of the program, which says what the program made of the key, not that it was pressed.
+- Lesson: an exit code of 0 says that all that was asked for is done: whatever ends a run early makes it another one, whether or not something failed. A signal is taken where it arrives, by a handler of one's own, not read off what another program returns.
+
+## 2026-12-26 multiSSH3: a typed value is not told from the default by its value
+- Changed: any `-t` on the line goes before `-T` and `-SCRIPT`, one that repeats the default too: `-T -t 0` is no timeout. It was DEFAULT_TIMEOUT, 50 s. `-ef A -efs B` reads B behind A; B was not read.
+- Why we had to change: `-t 0`, the one value that means never, was the default, so it was taken for "not given", and a quiet backup was stopped. The files of `-efs` went away without a word where `-ef` stood beside them.
+- Original design was wrong because: whether an option was given was asked of its value after the parse, where it can no longer be seen. One option's branch forgot that the other could be there.
+- Lesson: where a rule depends on whether something was given, keep that (a default that no one can type), and do not compare values. For each pair of options say what both together mean: both count, or mssh says which does not.
+
+## 2026-12-26 multiSSH3: a failed try's words are kept until one works
+- Changed: an `--ipmi` host where no login works shows what each try printed, then `Error: Exhausted all matching ipmi definitions!`. The return code stays 1. A copy beside `--ipmi` goes over ssh as without it, with a warning; the BMC is not asked.
+- Why we had to change: every exit code but 0 sends mssh on to the next login, and each new try cleared the lines of the one before. A command that the BMC refused looked like a wrong password, and like a BMC that is down. A copy to `conf` ran `ipmitool conf` on the BMC, and landed in a folder of that name in the home directory, with exit code 0.
+- Original design was wrong because: the clearing was made for the case where a later try works. Where none does, the last thing that is left is mssh's own word that nothing worked, which says nothing of why. That `--ipmi` changes the command, and that a copy's command is a path, stood in two places that did not know each other.
+- Lesson: before clearing what a try said, ask what is shown if none works. An option that rewrites the command looks first whether there is one.
