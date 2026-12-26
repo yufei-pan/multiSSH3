@@ -10916,7 +10916,7 @@ _mssh_complete_ghost_cancel() {
 	# forget the pending query
 	[[ -n $_mssh_complete_fd ]] || return 0
 	zle -F $_mssh_complete_fd 2>/dev/null
-	exec {_mssh_complete_fd}<&- 2>/dev/null
+	{ exec {_mssh_complete_fd}<&-; } 2>/dev/null   # (behind the exec itself, 2>/dev/null would hold for the shell from then on)
 	_mssh_complete_fd=
 }
 
@@ -11106,7 +11106,7 @@ _mssh_complete_warn_cancel() {
 	# forget the pending query for warnings
 	[[ -n $_mssh_complete_warn_fd ]] || return 0
 	zle -F $_mssh_complete_warn_fd 2>/dev/null
-	exec {_mssh_complete_warn_fd}<&- 2>/dev/null
+	{ exec {_mssh_complete_warn_fd}<&-; } 2>/dev/null   # (as in _mssh_complete_ghost_cancel)
 	_mssh_complete_warn_fd=
 }
 

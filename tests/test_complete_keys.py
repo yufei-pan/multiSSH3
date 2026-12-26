@@ -2381,6 +2381,22 @@ def test_zsh_ctrl_c_drops_a_line_while_its_grey_text_is_asked_for(home):
 		session.close()
 
 
+@pytest.mark.parametrize('typed', ['mssh gp', 'mssh gpu099 '], ids=['grey-text', 'warning'])
+def test_zsh_keeps_its_stderr_when_a_question_is_dropped(home, typed):
+	# (up to 6.89 the shell's own stderr went to /dev/null with it, so that no command said an error for the rest of the session)
+	require_zsh_5_3()
+	env, home = home
+	session = zsh_with(env, home, command=slow_engine(home, 1))
+	try:
+		session.send(typed)
+		time.sleep(0.5)
+		session.send('\x15')  # the line goes while the engine is asked about it
+		session.send('[[ -t 2 ]] && print still-$((40 + 2)) || print gone-$((40 + 3))\r')
+		assert 'still-42' in session.read_until(b'-4') + session.read_for(0.3)
+	finally:
+		session.close()
+
+
 def zsh_syntax_highlighting():
 	"""The line loading zsh-syntax-highlighting; skip without it, unless MSSH_REQUIRE_SHELLS lists it."""
 	if not os.path.isfile(ZSH_SH):

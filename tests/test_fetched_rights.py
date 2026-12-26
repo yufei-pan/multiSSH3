@@ -6,6 +6,7 @@ import os
 import shlex
 import shutil
 import stat
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -203,7 +204,12 @@ def test_a_name_with_control_characters_is_quoted(logs, capsys):
 	assert "\x1b" not in line and "$'{}/bin/s\\x1b[2Ju\\n'".format(logs) in line
 
 
-@pytest.mark.parametrize("kwargs, said", [(dict(), 1), (dict(no_output=True), 0), (dict(gather_mode=False), 0)], ids=["fetch", "quiet_as_a_library_call_is", "push"])
+# (a Mac's own rsync turns down mssh's options and scp stands in: it brings no such bit, and makes no folder on the host)
+with_rsync = pytest.mark.skipif(sys.platform == "darwin", reason="asks for an rsync that takes mssh's options")
+
+
+@pytest.mark.parametrize("kwargs, said", [pytest.param(dict(), 1, marks=with_rsync), (dict(no_output=True), 0), pytest.param(dict(gather_mode=False), 0, marks=with_rsync)],
+	ids=["fetch", "quiet_as_a_library_call_is", "push"])
 def test_a_run_says_it_after_its_output(real_host, logs, monkeypatch, capsys, kwargs, said):  # noqa: F811
 	_put(real_host.srv / "su", 0o4755)
 	options = dict(file=str(real_host.srv / "su"), gather_mode=True, no_watch=True, no_history=True, called=True, no_output=False, will_update_unreachable_hosts=False,
