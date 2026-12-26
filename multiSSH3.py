@@ -8685,11 +8685,10 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			if not called:
 				_count_failed_copies(copied)
 			if _emo:
-				if called:
-					_abort(1, 'Ctrl C caught, not starting the command')
-				if not _reader_gone:
-					eprint('Ctrl C caught, not starting the command')
-				return copied
+				if _reader_gone and not called:
+					# the reader of our output left while the keys went out (| less, q): no command starts, so this is no success. It is no Ctrl C either
+					_exit_with_code(max(1, __mainReturnCode))
+				_abort(1, 'Ctrl C caught, not starting the command', called=called)
 		else:
 			eprint(f"Warning: ssh-copy-id not found in {_binPaths} , skipping copy id to the hosts")
 			if not (commands or file):

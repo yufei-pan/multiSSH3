@@ -300,37 +300,46 @@ def test_cli_copy_id_without_password_counts_failed_copies(monkeypatch, tmp_path
 
 @pytest.mark.skipif(os.name != "posix", reason="sh")
 @pytest.mark.parametrize("words", [[], ["hostname"]], ids=["the key alone", "with a command"])
-@pytest.mark.parametrize("after", ["exit 0", "trap - INT; kill -INT $$"], ids=["goes on", "ends"])
-def test_copy_id_ctrl_c_on_the_terminal_stops_before_the_next_host(monkeypatch, tmp_path, capsys, words, after):
+@pytest.mark.parametrize("told, after", [(True, "exit 0"), (True, "trap - INT; kill -INT $$"), (False, "trap - INT; kill -INT $$")], ids=["goes on", "ends", "it and its shell"])
+def test_copy_id_ctrl_c_on_the_terminal_stops_before_the_next_host(monkeypatch, tmp_path, capsys, words, told, after):
 	# (up to 6.90 mssh saw no Ctrl-C there: ssh-copy-id clears up at one and may exit with 0, so its host counted as done and the next one's turn came)
 	copied, tool, popen = tmp_path / "copied", tmp_path / "ssh-copy-id", multiSSH3.subprocess.Popen
-	tool.write_text("#!/bin/sh\ntrap : INT\nfor host; do :; done\necho $host >> {}\nkill -INT {}\n{}\n".format(copied, os.getpid(), after))
+	# (not told: the program and its shell get the signal and mssh says nothing of it, as in a call off the main thread, where no handler of mssh's is installed)
+	tool.write_text("#!/bin/sh\ntrap : INT\nfor host; do :; done\necho $host >> {}\n{}\n{}\n".format(copied, ("kill -INT {}" if told else "[ $PPID = {} ] || kill -INT $PPID").format(os.getpid()), after))
 	tool.chmod(0o755)
 	path = _listed(tmp_path, "mock-a")
 	listed = path.read_text()
 	argvs = _fake_tools(monkeypatch, tmp_path, bins={"sh": "/bin/sh", "ssh": "/bin/ssh", "ssh-copy-id": str(tool)})
-	monkeypatch.setattr(multiSSH3.subprocess, "Popen", popen)
+	# only the terminal's shell line runs for real: a command that started all the same is recorded, and reaches no network
+	fake = multiSSH3.subprocess.Popen
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: (popen if kwargs.get("shell") else fake)(argv, **kwargs))
 	monkeypatch.setattr(multiSSH3, "_emo", False)
 
 	assert _main("-ci", "-a", "mock-[a-c]", *words) == 1
 	err = capsys.readouterr().err
 
 	assert copied.read_text() == "mock-a\n" and argvs == []
-	assert "failed_hosts: mock-a\n" in err and "Ctrl C caught, not copying the id to the other hosts" in err
+	assert "Ctrl C caught, not copying the id to the other hosts" in err
 	assert ("Ctrl C caught, not starting the command" in err) == bool(words)
+	# with a command nothing is summed up: it ran nowhere. The key alone was what was asked for, and its host failed
+	assert ("failed_hosts: mock-a\n" in err) == (not words)
+	# and the next Ctrl-C is for mssh again
+	assert signal.getsignal(signal.SIGINT) is multiSSH3.signal_handler
 	# nothing says that the host answered: it stays on the list of unreachable hosts
 	assert path.read_text().splitlines()[1:] == listed.splitlines()[1:]
 
 
-def test_copy_id_with_a_command_into_a_closed_reader_ends_with_the_count(monkeypatch, tmp_path, capsys):
-	# mssh -ci -p - new[01-20] hostname | less, and q while the keys go out: that is no Ctrl-C
-	argvs = _fake_tools(monkeypatch, tmp_path, results={"mock-b": (b"", b"", 6)})
+@pytest.mark.parametrize("failing, code", [(["mock-b", "mock-c"], 2), ([], 1)], ids=["two keys fail", "every key is copied"])
+def test_copy_id_with_a_command_into_a_closed_reader_is_no_success(monkeypatch, tmp_path, capsys, failing, code):
+	# mssh -ci -p - new[01-20] hostname | less, and q while the keys go out: that is no Ctrl-C, and the command ran nowhere
+	argvs = _fake_tools(monkeypatch, tmp_path, results={name: (b"", b"", 6) for name in failing})
 	monkeypatch.setattr(multiSSH3, "_stream_output", lambda *args, **kwargs: multiSSH3._output_reader_gone())
 	monkeypatch.setattr(multiSSH3.os, "dup2", lambda *fds: None)
 
-	assert _main("-ci", "-p", "pw", "mock-[a-c]", "hostname") == 1
+	assert _main("-ci", "-p", "pw", "--success_hosts", "mock-[a-c]", "hostname") == code
 	assert len(argvs) == len(_copy_id_lines(argvs)) == 3
-	assert "Ctrl C" not in capsys.readouterr().err
+	err = capsys.readouterr().err
+	assert "Ctrl C" not in err and "succeeded_hosts" not in err and "Complete" not in err
 
 
 def _listed(tmp_path, *names):
