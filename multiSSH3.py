@@ -2255,7 +2255,7 @@ _counted_alias_loops = set()
 # that names were looked up as since the caches were last dropped
 _misread = {}
 _misread_met = set()
-# whether the run's -ea goes by a jump host, a proxy or a config file of its own (_ea_may_know_names), and the names that were taken as typed because
+# whether the run's -ea goes by a jump host, a proxy, a HostName or a config file of its own (_ea_may_know_names), and the names that were taken as typed because
 # of it, though nothing here knows them, since the caches were last dropped
 _ea_may_know = False
 _taken_as_typed = set()
@@ -4414,9 +4414,9 @@ def _ea_route(extraargs):
 	return route
 
 def _ea_may_know_names(extraargs):
-	'''Whether -ea names a jump host, a proxy or a config file, which may know hosts that this machine has no address for.'''
+	'''Whether -ea names a jump host, a proxy, a config file or a HostName, by which ssh may reach hosts that this machine has no address for.'''
 	route = _ea_route(extraargs)
-	return any(route.get(option, 'none').lower() != 'none' for option in ('proxyjump', 'proxycommand', 'config'))
+	return any(route.get(option, 'none').lower() != 'none' for option in ('proxyjump', 'proxycommand', 'config', 'hostname'))
 
 # where ssh keeps the keys of the hosts that mssh connects to while host keys are not checked: it adds each new one, and gives a host that shows
 # another key than the one kept here no password, ssh-agent or X11 display. Not the user's own known_hosts, whose keys were looked at. ssh expands

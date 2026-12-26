@@ -327,7 +327,7 @@ When hostname need to be resolved, mssh will check in the following order:
     - Redo the whole range -> hostname resolution logic with the resolved env variable value.
 - Lookup using `socket.getaddrinfo()` to query dns server ( IPv4 preferred, IPv6 accepted ). Names are looked up in parallel.
 - If the ssh config (`ssh -G`) maps the name to another `HostName` or through a `ProxyJump` / `ProxyCommand`, it is valid ( `#IP#` uses the `HostName`'s address when it resolves ). A catch-all block such as `Host *` only counts when it gives the name a `HostName` that resolves (e.g. `HostName %h.corp.example`), so typos are still rejected.
-- With `-J`, `-F`, or `-o` with `ProxyJump` or `ProxyCommand` in `-ea`, a name that is still unknown is taken as typed, with a warning: the bastion, or that config file, may know it. If neither does, ssh fails on that host and it counts as failed. In `-X` such a name leaves out the host given by the same name; one that no host of the run has is an error, as without `-ea`.
+- With `-J`, `-F`, or `-o` with `ProxyJump`, `ProxyCommand` or `HostName` ( `%h.corp` ) in `-ea`, a name that is still unknown is taken as typed, with a warning: the bastion, or that config file, may know it. If neither does, ssh fails on that host and it counts as failed. In `-X` such a name leaves out the host given by the same name; one that no host of the run has is an error, as without `-ea`.
 
 > TLDR:
 >
@@ -1506,7 +1506,7 @@ __DEBUG_MODE = False
 
 **Better now**
 
-- `mssh -ea '-J bastion' inner1 uptime` runs where only the bastion knows `inner1`, with a warning that the name is taken as typed. It ended with `'inner1' is not a valid hostname`. So with `-F` and a `ProxyCommand` in `-ea`. A mistyped name is tried there too ( with the password of `-p`, if the bastion knows a host of that name ).
+- `mssh -ea '-J bastion' inner1 uptime` runs where only the bastion knows `inner1`, with a warning that the name is taken as typed. It ended with `'inner1' is not a valid hostname`. So with `-F`, a `ProxyCommand` and a `HostName` in `-ea`. A mistyped name is tried there too ( with the password of `-p`, if the bastion knows a host of that name ).
 - In the wait of `-i` a Ctrl-C ends mssh at once, with its summary and the count of the hosts that failed. While `ssh-copy-id` asks for a password it ends `--copy_id` there; on some systems ( EL9 ) mssh went on to the next host, and then ran the command.
 - Two runs at the same time no longer undo each other's changes to the list of unreachable hosts.
 - `mssh -11 web1,web2 hostname uptime` runs in a script: with `-11` mssh does not ask whether several words are one command. For one host they are.

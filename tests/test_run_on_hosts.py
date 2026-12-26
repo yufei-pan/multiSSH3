@@ -224,7 +224,7 @@ def behind_a_bastion(monkeypatch, tmp_path, capsys):
 	return mssh
 
 
-@pytest.mark.parametrize("route", ["-J bastion", "-Jbastion", "-F site.conf", "-o ProxyJump=bastion", "-o 'ProxyCommand=ssh -W %h:%p bastion'"])
+@pytest.mark.parametrize("route", ["-J bastion", "-Jbastion", "-F site.conf", "-o ProxyJump=bastion", "-o 'ProxyCommand=ssh -W %h:%p bastion'", "-o HostName=%h.corp"])
 def test_a_name_that_only_the_route_of_ea_may_know_is_tried_as_typed(behind_a_bastion, route):
 	# up to 6.90: 'inner1' is not a valid hostname, exit code 1, and nothing ran
 	as_typed = "Warning: no address found here for {}: taken as typed, as the route in -ea may know the name"
