@@ -1359,6 +1359,9 @@ def test_ble_sh_s_tab_leaves_a_variable_on_the_line_as_typed(remote, extra):   #
 	('mssh web1 "cat /srv/one/', '"'),
 	('mssh web1 cat /srv/one/', ' x'),
 	('mssh web1 "cat /srv/zz/conf.d/', '; echo "a"'),
+	# (a quote that is not closed yet, and the rest of its command behind the cursor)
+	('mssh web1 "cat /srv/one/', ' && rm x'),
+	("mssh web1 'cat /srv/one/", ' x'),
 ])
 def test_ble_sh_s_tab_inside_the_line_puts_in_what_bash_s_own_does(remote, line, behind):   # noqa: F811
 	# (a quote that stands behind the cursor closes what is open there: a second one in front of it would end the quoted command in its middle)

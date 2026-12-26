@@ -8568,11 +8568,11 @@ _mssh_complete_ble_names() {
 			_mssh_complete_first=1
 		fi
 	done
-	# a space, and an open quote closed, only behind a name that alone goes on and is finished, with no quote behind the cursor. Of several the
-	# answer does not say which is a link to a directory or cut short, and one of them is chosen in the menu; a quote behind the cursor closes
-	# what is open here, and a second one in front of it would end the quoted command in its middle
+	# a space, and an open quote closed, only behind a name that alone goes on and is finished, and in a quote only at the line's end. Of several
+	# the answer does not say which is a link to a directory or cut short, and one of them is chosen in the menu; a quote closed in front of
+	# what stands behind the cursor would end the quoted command there, and this shell would run the rest ("cat /srv/one/ && rm x)
 	_mssh_complete_one=
-	(( ${#_mssh_complete_words[@]} == 1 )) && [[ -z $_mssh_complete_unfinished && ( ${comps_flags-} != *[SEDI]* || $_mssh_complete_after != *[\"\']* ) ]] &&
+	(( ${#_mssh_complete_words[@]} == 1 )) && [[ -z $_mssh_complete_unfinished && ( ${comps_flags-} != *[SEDI]* || $_mssh_complete_after != *[![:blank:]]* ) ]] &&
 		_mssh_complete_one=' '
 	for _mssh_complete_item in ${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"}; do
 		if [[ $_mssh_complete_item == */ && $_mssh_complete_item != "$_mssh_complete_front" ]]; then

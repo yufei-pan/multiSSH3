@@ -134,7 +134,7 @@ ble.sh (5c), on 2026-12-25:
 
 What the review of ble.sh's TAB changed, on 2026-12-25:
 - The names go in by an action of the glue's own, which writes the text as typed up to its last `/`, then the name. By ble.sh's own actions a variable's value could go onto the line (`$TOKEN` became what it held), and a name chosen among several got a space, a link to a directory among them (`rm -rf link /*`).
-- A space, and a closed quote, come only behind a name that alone goes on and is finished, with no quote behind the cursor.
+- A space, and a closed quote, come only behind a name that alone goes on and is finished, and in a quote only at the line's end: closed in front of the rest of a quoted command, it would leave that rest to this shell.
 - Behind `sudo` with options (`-u $USER`, `-p "a b"`) the line is cut at mssh's name: cut by ble.sh's words, which are evaluated, nobody was asked.
 - A TAB given up for a key works nothing more out, and the wait is taken up to the next whole second (cut off, a limit of 0.9 s waited 1 s for an engine that says 1.9).
 
