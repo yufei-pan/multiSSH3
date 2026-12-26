@@ -1088,6 +1088,10 @@ def test_ble_sh_takes_the_host_s_names_for_no_file_here_and_keeps_what_was_typed
 		('mssh web1 cat /srv/zz/na', 'me.o '), ('mssh web1 cat /srv/zz/x.p', ''),
 		('mssh web1 "ls $ROOT; cat /srv/zz/sy', 'slog" '), ('mssh web1 "ls $ROOT; cat /srv/zz/none', ''),
 		('mssh web1 cat /srv/a:', ''), ('mssh web1 cat /srv/d:', 'e/'), ('mssh web1 cat /srv/d', ':e/'),
+		# (a quote opened inside the path stays, and is closed)
+		('mssh web1 cat /srv/zz/"sy', 'slog" '), ("mssh web1 cat /srv/zz/'sy", "slog' "),
+		# (a word that ble.sh cannot evaluate, for which it has no value at all: the text typed is there all the same)
+		('mssh web1 "echo ${!nope}; cat /srv/zz/sy', 'slog" '),
 	]
 	try:
 		assert [tabbed(session, line) for line, _ in rows] == [line + put_in for line, put_in in rows]
@@ -1127,13 +1131,15 @@ def below(session):
 
 
 @pytest.mark.parametrize('line, names, tabs, expected', [
-	('mssh web1 tail /srv/zz/', IN_ZZ, 2, 'mssh web1 tail /srv/zz/secure.1 '),
-	("mssh web1 'cd /srv && tail /srv/zz/", IN_ZZ, 4, "mssh web1 'cd /srv && tail /srv/zz/syslog' "),
+	# (of several names the answer does not say which is a link to a directory or cut short: a chosen one gets no space, and no quote is closed)
+	('mssh web1 tail /srv/zz/', IN_ZZ, 2, 'mssh web1 tail /srv/zz/secure.1'),
+	("mssh web1 'cd /srv && tail /srv/zz/", IN_ZZ, 4, "mssh web1 'cd /srv && tail /srv/zz/syslog"),
 	# a directory: no space, and the quote stays open
 	('mssh web1 ls /srv/zz/', IN_ZZ, 1, 'mssh web1 ls /srv/zz/conf.d/'),
 	('mssh web1 "ls /srv/zz/', IN_ZZ, 1, 'mssh web1 "ls /srv/zz/conf.d/'),
-	('mssh -f x web1 /srv/zz/', IN_ZZ, 2, 'mssh -f x web1 /srv/zz/secure.1 '),
-	('mssh web1 cat /srv/mix/sys', ['sys', 'syslog'], 2, 'mssh web1 cat /srv/mix/syslog '),   # (a whole name beside a cut one)
+	('mssh -f x web1 /srv/zz/', IN_ZZ, 2, 'mssh -f x web1 /srv/zz/secure.1'),
+	('mssh web1 cat /srv/mix/sys', ['sys', 'syslog'], 2, 'mssh web1 cat /srv/mix/syslog'),   # (a whole name beside a cut one)
+	('mssh web1 cat /srv/mix/sys', ['sys', 'syslog'], 1, 'mssh web1 cat /srv/mix/sys'),   # (and the cut one, of "sys log")
 	('mssh web1 ls /srv/bin/', ['data/'], 1, 'mssh web1 ls /srv/bin/'),   # (and beside one of which nothing can go in: an empty entry, the first)
 ])
 def test_ble_sh_s_menu_shows_the_names_alone_and_puts_the_chosen_one_in(remote, line, names, tabs, expected):   # noqa: F811
@@ -1187,6 +1193,7 @@ def test_tab_behind_a_directory_typed_whole_at_ble_sh_s_menu_asks_for_its_names(
 	try:
 		session.send('mssh web1 ls /srv/zz/\t')
 		screen_when(session, lambda rows: below(session) == IN_ZZ)
+		assert below(session) == IN_ZZ
 		session.settle_down()
 		session.send('conf.d/')
 		session.settle_down()
@@ -1299,6 +1306,84 @@ def test_of_hostile_names_ble_sh_and_its_menu_take_the_plain_start_alone(remote)
 		session.close()
 
 
+@pytest.mark.parametrize('line', ['mssh web1 -- rm -rf /srv/lnk/', 'mssh web1 "rm -rf /srv/lnk/'], ids=['words', 'in a quote'])
+@pytest.mark.parametrize('choose', [['cur', '\t'], ['\t', '\r']], ids=['by letters', 'by Enter'])
+def test_a_link_chosen_in_ble_sh_s_menu_gets_no_space(remote, line, choose):   # noqa: F811
+	# a space behind a link to a directory left a /* typed next alone behind rm -rf; of several names the glue does not know which one is a link
+	host = host_with(remote, ['srv/lnk/other', 'srv/zz/'])
+	os.symlink('../zz', str(host.home / 'root' / 'srv/lnk/current'))
+	session = blesh_of(host)
+	try:
+		session.send(line + '\t')
+		screen_when(session, lambda rows: below(session) == ['current', 'other'])
+		assert below(session) == ['current', 'other']
+		for keys in choose + ['/*']:
+			session.settle_down()
+			session.send(keys)
+		session.settle_down()
+		assert session.line_after('', keys='') == line + 'current/*'
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('extra', ['', "bind 'set completion-ignore-case on'"], ids=['', 'any case'])
+def test_ble_sh_s_tab_leaves_a_variable_on_the_line_as_typed(remote, extra):   # noqa: F811
+	# where a name did not go on from ble.sh's value of the word, or the word anew was shorter, ble.sh wrote it from that value: what $TOKEN held
+	# went on the line (the values here are shorter than their names, which the second takes)
+	host = host_with(remote, ['srv/num/', 'srv/one/data', 'srv/two/secure.1', 'srv/two/secure.2', 'srv/zz/syslog'])
+	session = blesh_of(host, extra='TOKEN=zq9\nWHERE=qz8\n' + extra)
+	# (the line in front of the name, the start of the name typed, and what stands behind the front after TAB; the quote open at the cursor, and
+	# closed in front of the path)
+	rows = [
+		('mssh web1 "curl -H $TOKEN -o /srv/', 'nu', 'num/'),
+		('mssh web1 "curl -H $TOKEN -o /srv/one/', 'd', 'data" '),
+		('mssh web1 "curl -H $TOKEN -o "/srv/one/', 'd', 'data '),
+		('mssh web1 "cd $WHERE && tail /srv/zz/', 'sy', 'syslog" '),
+		('mssh web1 "echo $TOKEN; cat /srv/two/', 'se', 'secure.'),   # (two names, the start they share)
+	]
+	# (where the case is ignored, typed in the other one: the name then takes the place of what was typed)
+	typed_in = str.upper if extra else str
+	try:
+		assert [tabbed(session, front + typed_in(start)) for front, start, _ in rows] == [front + name for front, _, name in rows]
+		assert b'zq9' not in session.output and b'qz8' not in session.output
+	finally:
+		session.close()
+	assert len(host.calls()) == 2 * len(rows)
+
+
+@pytest.mark.parametrize('line, behind', [
+	('mssh web1 "tail /srv/zz/sy', ' | head"'),
+	("mssh web1 'tail /srv/zz/sy", " | head'"),
+	('mssh web1 "cat /srv/one/', ' | wc"'),
+	('mssh web1 cat "/srv/one/', '" x'),
+	('mssh web1 "cat /srv/one/', '"'),
+	('mssh web1 cat /srv/one/', ' x'),
+	('mssh web1 "cat /srv/zz/conf.d/', '; echo "a"'),
+])
+def test_ble_sh_s_tab_inside_the_line_puts_in_what_bash_s_own_does(remote, line, behind):   # noqa: F811
+	# (a quote that stands behind the cursor closes what is open there: a second one in front of it would end the quoted command in its middle)
+	host = host_with(remote, TREE + ['srv/one/data'])
+	ble, own = blesh_of(host), session_of(host)
+	try:
+		keys = behind + LEFT * len(behind) + '\t'
+		expected = own.line_after(line, keys)
+		assert expected != line + behind
+		assert tabbed(ble, line, keys) == expected
+	finally:
+		ble.close()
+		own.close()
+
+
+def test_a_key_typed_right_behind_tab_is_not_behind_a_space_in_ble_sh(remote):   # noqa: F811
+	# one write, TAB and the key: a space in front of the * would make it a word of its own behind rm -rf
+	host = host_with(remote, ['srv/one/data'])
+	session = blesh_of(host)
+	try:
+		assert tabbed(session, 'mssh web1 rm -rf /srv/one/', '\t*') == 'mssh web1 rm -rf /srv/one/*'
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('wrapper', ['sudo -u $USER ', 'sudo -E ', 'sudo nohup ', 'sudo -p "a b" '])
 def test_ble_sh_asks_the_host_behind_sudo_with_options_as_bash_does(remote, wrapper):   # noqa: F811
 	# (ble.sh hands on the words evaluated, a $USER as its value and "a b" without its quotes: the line is cut at mssh's name)
@@ -1315,16 +1400,6 @@ def test_ble_sh_asks_the_host_behind_sudo_with_options_as_bash_does(remote, wrap
 		ble.close()
 		own.close()
 	assert len(host.calls()) == 4
-
-
-def test_a_key_typed_right_behind_tab_is_not_behind_a_space_in_ble_sh(remote):   # noqa: F811
-	# one write, TAB and the key: a space in front of the * would make it a word of its own behind rm -rf
-	host = host_with(remote, ['srv/one/data'])
-	session = blesh_of(host)
-	try:
-		assert tabbed(session, 'mssh web1 rm -rf /srv/one/', '\t*') == 'mssh web1 rm -rf /srv/one/*'
-	finally:
-		session.close()
 
 
 def test_ble_sh_s_tab_waits_for_the_host_as_long_as_the_variable_says(remote):   # noqa: F811

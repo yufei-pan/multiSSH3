@@ -8517,7 +8517,7 @@ _mssh_complete_ble_pressed() {
 	# or A when it tries again after a TAB that found nothing, to match in any order. Not in a ble.sh that does not say so, that does not say what
 	# was typed, or that lacks what the names go in by
 	(( _mssh_complete_typed_line )) && [[ ${comp_type-auto} != *auto* && :$comp_type: != *:[maA]:* ]] &&
-		declare -F ble/complete/cand/yield ble/complete/cand/yield.initialize ble/decode/has-input ble/util/clock ble/util/msleep >/dev/null
+		declare -F ble/complete/cand/yield ble/decode/has-input ble/util/clock ble/util/msleep >/dev/null
 }
 
 _mssh_complete_ble_ready() {
@@ -8536,20 +8536,26 @@ _mssh_complete_ble_ready() {
 }
 
 _mssh_complete_ble_names() {
-	# hand the host's names (COMPREPLY) to ble.sh, each as what it is there: out of COMPREPLY it takes them for names of this machine's (a / behind
-	# the name of a directory here, a space behind a directory chosen in its menu, none that FIGNORE leaves out). In front of each stands ble.sh's
-	# own value of the text typed there, by which it keeps that text; the menu leaves the directory out (COMP_PREFIX). Where no name goes on, the
-	# word typed is the one there is: with none, ble.sh tries again, in any order
-	local "${_ble_complete_yield_varnames[@]/%/=}"
+	# hand the host's names (COMPREPLY) to ble.sh, by an action of the glue's own. Out of COMPREPLY, and by its own actions, it takes them for
+	# names of this machine's (a / behind the name of a directory here, a space behind a directory chosen in its menu, none that FIGNORE leaves
+	# out), and where a name does not go on from its value of the word it writes the word anew from that value: what a $TOKEN holds went on the
+	# line. Ours writes the text as typed up to its last /, the quotes typed behind that, then the name, which is of plain characters: nothing
+	# to quote. The menu leaves the directory out (COMP_PREFIX)
 	local _mssh_complete_front=${progcomp_prefix-}${_mssh_complete_plain%"${_mssh_complete_plain##*/}"} _mssh_complete_typed=${_mssh_complete_subword//[!\/]/}
+	local _mssh_complete_kept=${COMPS%/*}/
+	_mssh_complete_item=${COMPS##*/}
+	_mssh_complete_kept+=${_mssh_complete_item//[^\'\"]/}
 	_mssh_complete_typed=${_mssh_complete_typed//?/*/}
 	# (ble.sh's own variables, local to its TAB: no FIGNORE, and no look whether the names fit)
 	COMP_PREFIX=${COMPV%/*}/ flag_force_fignore= flag_source_filter=1
-	# a directory gets its / as it goes in or is shown, as ble.sh's own do: with the / in the word, TAB behind a directory typed whole at the menu
-	# would find that word there and ask nobody
-	function ble/complete/action:mssh-directory/initialize { ble/complete/action/quote-insert; }
-	function ble/complete/action:mssh-directory/complete { ble/complete/action/complete.addtail /; }
-	function ble/complete/action:mssh-directory/init-menu-item { suffix=/; }
+	# (DATA, what goes in behind the name: a /, a space or nothing. A directory gets its / as it goes in or is shown, as ble.sh's own do: with the
+	# / in the word, TAB behind a directory typed whole at the menu would find that word there and ask nobody)
+	function ble/complete/action:mssh/initialize { INSERT=$_mssh_complete_kept${CAND##*/}; }
+	function ble/complete/action:mssh/complete {
+		[[ $DATA != ' ' ]] || ble/complete/action/complete.close-quotation
+		ble/complete/action/complete.addtail "$DATA"
+	}
+	function ble/complete/action:mssh/init-menu-item { [[ $DATA != / ]] || suffix=/; }
 	# (the first name in the case typed goes to the front: where the case is ignored, ble.sh writes what several share as the front one has it, and
 	# readline as that one does)
 	_mssh_complete_words=()
@@ -8562,17 +8568,20 @@ _mssh_complete_ble_names() {
 			_mssh_complete_first=1
 		fi
 	done
-	# (written as a command's name is, for which ble.sh looks at no file here and leaves a = and a : as they are)
-	ble/complete/cand/yield.initialize command
+	# a space, and an open quote closed, only behind a name that alone goes on and is finished, with no quote behind the cursor. Of several the
+	# answer does not say which is a link to a directory or cut short, and one of them is chosen in the menu; a quote behind the cursor closes
+	# what is open here, and a second one in front of it would end the quoted command in its middle
+	_mssh_complete_one=
+	(( ${#_mssh_complete_words[@]} == 1 )) && [[ -z $_mssh_complete_unfinished && ( ${comps_flags-} != *[SEDI]* || $_mssh_complete_after != *[\"\']* ) ]] &&
+		_mssh_complete_one=' '
 	for _mssh_complete_item in ${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"}; do
-		if [[ $_mssh_complete_item == "$_mssh_complete_front" || ( -n $_mssh_complete_unfinished && ${#_mssh_complete_words[@]} == 1 ) ]]; then
-			ble/complete/cand/yield substr "$_mssh_complete_item" ''
-		elif [[ $_mssh_complete_item == */ ]]; then
-			ble/complete/cand/yield mssh-directory "${_mssh_complete_item%/}" ''
+		if [[ $_mssh_complete_item == */ && $_mssh_complete_item != "$_mssh_complete_front" ]]; then
+			ble/complete/cand/yield mssh "${_mssh_complete_item%/}" /
 		else
-			ble/complete/cand/yield word "$_mssh_complete_item" ''
+			ble/complete/cand/yield mssh "$_mssh_complete_item" "$_mssh_complete_one"
 		fi
 	done
+	# (where no name goes on, the word typed is the one there is, and stays as typed: with none, ble.sh tries again, in any order)
 	(( ${#COMPREPLY[@]} )) || { COMP_PREFIX=$COMPV; ble/complete/cand/yield substr "$COMPV" ''; }
 	COMPREPLY=()
 }
