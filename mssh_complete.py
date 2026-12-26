@@ -10765,7 +10765,7 @@ _mssh_complete_keep_head() {
 	emulate -L zsh
 	# (in a quote left open, with blanks alone behind the cursor, zsh drops the opening quote as it puts in the start that several matches
 	# share, after compset -q and without mssh too: nothing goes in)
-	[[ $compstate[insert] == *unambiguous* && -z $QISUFFIX && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} &&
+	[[ $compstate[insert] == *unambiguous* && $compstate[all_quotes] == *[\'\"\$]* && -z $QISUFFIX && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} &&
 		$BUFFER[CURSOR+1,-1] == [[:blank:]]* && $BUFFER[CURSOR+1,-1] != *[^[:blank:]]* ]] && (( compstate[nmatches] > 1 )) && compstate[insert]=
 	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
 		[[ $compstate[insert] != automenu* || $compstate[list] == (list|autolist|ambiguous)* ]] &&

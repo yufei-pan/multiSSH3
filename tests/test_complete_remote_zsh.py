@@ -284,6 +284,14 @@ def test_the_opening_quote_stays_where_blanks_stand_behind_the_cursor(remote, li
 		session.close()
 
 
+@pytest.mark.parametrize('settings', ['', 'setopt complete_in_word'], ids=['stock', 'complete-in-word'])
+@pytest.mark.parametrize('blanks', [' ', '   '], ids=['one-blank', 'three-blanks'])
+def test_with_no_quote_open_the_start_the_names_share_goes_in_in_front_of_blanks(remote, settings, blanks):   # noqa: F811
+	line = 'mssh web1 cat /srv/two/lo'
+	host = host_with(remote, ['srv/two/log-a', 'srv/two/log-b'])
+	assert typed(host, line + blanks, LEFT * len(blanks) + '\t', extra=settings) == line + 'g-' + blanks
+
+
 # an open quote, and behind the cursor what this machine would run if the quote closed there
 @pytest.mark.parametrize('settings', ['', "zstyle ':completion:*' menu select", 'setopt menu_complete', "zstyle ':completion:*' menu yes select"],
 	ids=['auto_menu', 'menu-select', 'menu_complete', 'menu-yes-select'])
