@@ -6521,7 +6521,7 @@ def mergeOutput(merging_hostnames,outputs_by_hostname,output,diff_display_thresh
 	def get_multiset_index_for_hostname(hostname):
 		index = indexes[hostname]
 		tracking_index = min(index + diff_display_item_count,len(outputs_by_hostname[hostname]))
-		tracking_iter = itertools.islice(outputs_by_hostname[hostname], tracking_index)
+		tracking_iter = itertools.islice(outputs_by_hostname[hostname], tracking_index, None)
 		return [deque(outputs_by_hostname[hostname][index:tracking_index],maxlen=diff_display_item_count),tracking_iter]
 	def advance(dict,key):
 		try:
@@ -6906,6 +6906,16 @@ def _output_chunks(hosts, usejson, greppable, quiet, encoding, keyPressesIn, err
 			CMDsOut = [''.join(cmd).encode(encoding=encoding,errors='backslashreplace').decode(encoding=encoding,errors='backslashreplace').replace('\\n', '↵') for cmd in keyPressesIn if cmd]
 			yield 'User Inputs: '+ '\nUser Inputs: '.join(CMDsOut)
 	else:
+		# run_command_on_hosts gives a program one Host for each command that ran on it: the results of each command are a text of their own
+		commands = [{}]
+		for host in hosts:
+			if host.name in commands[-1]:
+				commands.append({})
+			commands[-1][host.name] = host
+		*earlier, hosts = [list(command.values()) for command in commands]
+		for results in earlier:
+			yield from _output_chunks(results, False, False, quiet, encoding, None, False)
+			yield '\n'
 		try:
 			diff_display_threshold = float(DEFAULT_DIFF_DISPLAY_THRESHOLD)
 			if diff_display_threshold < 0 or diff_display_threshold > 1:

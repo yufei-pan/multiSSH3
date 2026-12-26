@@ -298,3 +298,37 @@ def test_one_differing_host_leaves_the_rest_as_one_range(fake_host, monkeypatch)
 
 	assert "node[1-4]" in out
 	assert "node4,node[1-3]" not in out
+
+
+def _one_line_more(at):
+	'''The output of three hosts, 100 lines each, and at line at one more on node2.'''
+	lines = ["line {}".format(number) for number in range(100)]
+	more = lines[:at] + ["one more"] + lines[at:]
+	return {"node1": lines, "node2": more, "node3": lines}
+
+
+@pytest.mark.parametrize("at", [5, 9, 25, 60, 95])
+def test_the_lines_behind_one_that_a_host_has_more_are_shown_once(fake_host, monkeypatch, at):
+	# up to 6.90 each of them came once for every host, under a header of its own, unless the one more stood among the first few
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda *args, **kwargs: (120, 50))
+	out = multiSSH3.generate_output(_hosts_with_outputs(fake_host, _one_line_more(at)), errors_only=False).splitlines()
+
+	assert [out.count(" line {}".format(number)) for number in range(100)] == [1] * 100
+	assert out.count(" one more") == 1
+	assert sum("■" in line for line in out) == 3
+
+
+def test_the_text_of_several_commands_has_each_of_their_results(fake_host, monkeypatch):
+	# a program that prints what run_command_on_hosts gave for two commands: up to 6.90 only the last one's results were there, a failure of the first lost
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda *args, **kwargs: (120, 50))
+	hosts = []
+	for command, codes in (("stop svc", (0, 1)), ("start svc", (0, 0))):
+		for name, code in zip(("node1", "node2"), codes):
+			host = fake_host(name, command)
+			host.stdout, host.returncode = ["{} {}".format(command, "ok" if code == 0 else "failed")], code
+			hosts.append(host)
+
+	first, second = (multiSSH3.generate_output(hosts[at:at + 2], errors_only=False) for at in (0, 2))
+	assert multiSSH3.generate_output(hosts, errors_only=False) == first + "\n" + second
+	assert "stop svc failed" in first and " start svc ok" in second
+	assert multiSSH3.generate_output(hosts, errors_only=True) == multiSSH3.generate_output(hosts[1:2], errors_only=False)
