@@ -346,6 +346,123 @@ def test_a_ctrl_c_while_the_host_is_asked(remote):   # noqa: F811
 		session.close()
 
 
+# (one file in a folder of its own, so that TAB behind the folder has one name to put in)
+ONE = ['srv/one/data']
+# (a word of mssh's history in a folder that no machine has: a name of this machine's in /var/log would stand beside it)
+OLD_BACKUP = ['1790000100\t/x/multiSSH3.py\t-su\tweb1\t"cat /srv/zz/old-backup"']
+
+
+def typed_meanwhile(host, line, keys, then='', limit=LIMIT, which='L', **how):
+	'''
+	The command line after TAB on line, keys typed while the host is asked. then: what the host does once they are typed (nothing: it lists);
+	which: G for the look for the connection in place of the listing.
+	'''
+	(host.log / which).write_text('echo $$ > {0}/pid.new; mv {0}/pid.new {0}/pid; while [ ! -e {0}/go ]; do sleep 0.05; done; {1}\n{2}'.format(
+		host.log, then, LIST_BELOW.format(root=host.home / 'root')))
+	session = session_of(host, limit=limit, **how)
+	try:
+		session.send(line + '\t')
+		end = time.monotonic() + WAIT
+		while not (host.log / 'pid').exists():
+			assert time.monotonic() < end, 'the host was not asked'
+			session.read_for(0.05)
+		session.send(keys)
+		(host.log / 'go').write_text('')
+		return session.line_after('', '')
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, keys, expected', [
+	# one file: what is typed on stays part of its path
+	('mssh web1 rm -rf /srv/one/', '*', 'mssh web1 rm -rf /srv/one/data*'),
+	('mssh -f x web1 /srv/one/', '*', 'mssh -f x web1 /srv/one/data*'),
+	# a quote is closed behind it as at any time, with no space: with the quote typed on, one is open, and Enter runs nothing
+	('mssh web1 "rm -rf /srv/one/', '*"', 'mssh web1 "rm -rf /srv/one/data"*"'),
+	("mssh web1 'rm -rf /srv/one/", "*'", "mssh web1 'rm -rf /srv/one/data'*'"),
+	('mssh web1 rm -rf "/srv/one/', '*', 'mssh web1 rm -rf "/srv/one/data"*'),
+	# a TAB is a key too: the name goes in for the first, the space for the second
+	('mssh web1 rm -rf /srv/one/', '\t', 'mssh web1 rm -rf /srv/one/data '),
+	# a directory, and the start of a name that cannot go in whole: as at any time
+	('mssh web1 ls /srv/z', 'x', 'mssh web1 ls /srv/zz/x'),
+	('mssh web1 "ls /srv/z', 'x"', 'mssh web1 "ls /srv/zz/x"'),
+	('mssh web1 cat /opt/M', 'y', 'mssh web1 cat /opt/Myy'),
+	('mssh web1 "cat /opt/M', 'y"', 'mssh web1 "cat /opt/Myy"'),
+	# nothing typed meanwhile: the quote closed and the space
+	('mssh web1 rm -rf /srv/one/', '', 'mssh web1 rm -rf /srv/one/data '),
+	('mssh web1 "rm -rf /srv/one/', '', 'mssh web1 "rm -rf /srv/one/data" '),
+])
+def test_keys_typed_while_the_host_is_asked_go_on_from_the_name(remote, line, keys, expected):   # noqa: F811
+	host = host_with(remote, TREE + ONE)
+	assert typed_meanwhile(host, line, keys) == expected
+
+
+@pytest.mark.parametrize('line, ran', [
+	('mssh web1 "cat /srv/one/', 'cat /srv/one/data'), ("mssh web1 'cat /srv/one/", 'cat /srv/one/data'), ('mssh web1 cat "/srv/one/', 'cat /srv/one/data'),
+	('mssh web1 cat /srv/one/', 'cat /srv/one/data'), ('mssh web1 "cat /srv/zz/se', None),
+])
+def test_an_enter_typed_while_the_host_is_asked_runs_the_command_completed(remote, line, ran):   # noqa: F811
+	# (of two names the start they share goes in, and the quote stays open, as at any time: Enter runs nothing)
+	host = host_with(remote, TREE + ONE)
+	typed_meanwhile(host, line, '\r', extra='mssh() { shift; printf "%s" "$*" > "$HOME/ran"; }')
+	assert ((host.home / 'ran').read_text() if ran else os.path.exists(str(host.home / 'ran'))) == (ran or False)
+
+
+@pytest.mark.parametrize('line, extra, bash_completion, expected', [
+	# of several names menu-complete puts the first in, with a space at any other time
+	('mssh web1 rm -rf /srv/two/', "bind 'TAB: menu-complete'", False, 'mssh web1 rm -rf /srv/two/a.log*'),
+	('mssh web1 rm -rf /srv/one/', "bind 'set show-all-if-ambiguous on'", False, 'mssh web1 rm -rf /srv/one/data*'),
+	# (each alone: under set -u the bash-completion of CentOS 7 and EL8, 2.1 and 2.7, ends every TAB behind sudo with an unbound variable of its own)
+	('sudo mssh web1 rm -rf /srv/one/', '', True, 'sudo mssh web1 rm -rf /srv/one/data*'),
+	('mssh web1 rm -rf /srv/one/', 'set -u', False, 'mssh web1 rm -rf /srv/one/data*'),
+], ids=['menu-complete', 'show-all-if-ambiguous', 'sudo', 'nounset'])
+def test_no_space_goes_in_front_of_typed_keys_however_tab_is_set(remote, line, extra, bash_completion, expected):   # noqa: F811
+	if bash_completion and not os.path.exists('/usr/share/bash-completion/bash_completion'):
+		pytest.skip('bash-completion is not installed: without it mssh is not asked behind a wrapper')
+	host = host_with(remote, TREE + ONE + ['srv/two/a.log', 'srv/two/b.log'])
+	assert typed_meanwhile(host, line, '*', extra=extra, bash_completion=bash_completion) == expected
+
+
+# (no listing comes, or none within the limit: 3 s for both ssh processes, far above what the keys take to be typed once the host is asked)
+@pytest.mark.parametrize('then, limit', [('exit 255', LIMIT), ('exec sleep 300', 'MSSH_COMPLETE_REMOTE_TIMEOUT=3')], ids=['no answer', 'late'])
+@pytest.mark.parametrize('line, keys, expected', [
+	# nothing goes in front of the keys: not the one word of mssh's history that fits, nor the one name of this machine
+	('mssh web1 cat /srv/zz/ol', 'log', 'mssh web1 cat /srv/zz/ollog'),
+	('mssh web1 "cat /srv/zz/ol', 'log"', 'mssh web1 "cat /srv/zz/ollog"'),
+	('mssh web1 cat {local}/zz', 'log', 'mssh web1 cat {local}/zzlog'),
+	# nothing typed meanwhile: what TAB gives where the host has no names
+	('mssh web1 cat /srv/zz/ol', '', 'mssh web1 cat /srv/zz/old-backup '),
+	('mssh web1 cat {local}/zz', '', 'mssh web1 cat {local}/zzplain '),
+])
+def test_keys_typed_while_a_host_is_asked_in_vain_go_on_from_the_line(remote, then, limit, line, keys, expected):   # noqa: F811
+	host = host_with(remote, TREE, local=['zzplain'], history=HISTORY + OLD_BACKUP)
+	assert typed_meanwhile(host, line.format(local=host.local), keys, then, limit) == expected.format(local=host.local)
+
+
+@pytest.mark.parametrize('line, keys, expected', [
+	('mssh web1 cat /srv/zz/ol', 'log', 'mssh web1 cat /srv/zz/old-backup log'),
+	('mssh web1 cat {local}/zz', '| head', 'mssh web1 cat {local}/zzplain | head'),
+])
+def test_without_an_open_connection_keys_typed_ahead_come_behind_what_tab_puts_in(remote, line, keys, expected):   # noqa: F811
+	# (as before: nobody is waited for but ssh -G, which looks for the connection in a few ms, and TAB Enter typed fast runs the line completed)
+	host = host_with(remote, TREE, local=['zzplain'], history=HISTORY + OLD_BACKUP)
+	assert typed_meanwhile(host, line.format(local=host.local), keys, "echo 'controlpath none'; exit 0", which='G') == expected.format(local=host.local)
+	assert [call[0] for call in host.calls()] == ['-G']
+
+
+def test_the_idle_logout_outlives_a_tab_that_the_host_answered(remote):   # noqa: F811
+	# (behind the host's names the shell itself looks for typed keys, with read -t 0: before bash 5.2 a read there that waits cancels the alarm
+	# of the line's TMOUT)
+	host = host_with(remote, ONE)
+	session = session_of(host, extra='TMOUT=5')
+	try:
+		session.send('mssh web1 rm -rf /srv/one/\t')
+		assert 'auto-logout' in session.read_until(b'auto-logout')
+		assert len(host.calls()) == 2
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('line, whose', [
 	# the operator's own shell runs what is open here: this machine's names
 	('mssh web1 "echo $(cat ', 'plain'), ('mssh web1 echo "$(cat ', 'plain'), ('mssh web1 echo $(cat ', 'plain'),

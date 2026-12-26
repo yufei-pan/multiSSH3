@@ -23,7 +23,7 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import ENGINE, WAIT, build_index, make_home
-from test_complete_remote import directives, without_more, words
+from test_complete_remote import VAIN, directives, without_more, words
 from waits import gone, wait_until
 
 
@@ -175,6 +175,11 @@ class Server(object):
 		assert (done.returncode, done.stderr) == (0, b'')
 		answers = [answer.decode().split('\n') for answer in done.stdout.split(b'\0')[:-1]]
 		self.came(seen, opened)
+		if answers[-1] == VAIN:
+			# (the host was asked, and today's answer stands)
+			assert len(answers) == 2 and self.calls() == ['-G', '-F']
+			return answers[:1]
+		assert (len(answers) == 2) == (os.path.exists(self.path('calls')) and self.calls() == ['-G', '-F'])
 		return answers
 
 	def came(self, seen, opened):

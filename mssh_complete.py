@@ -5284,22 +5284,29 @@ class RemoteQuestion(object):
 		The second answer, which takes the place of first, today's: the names in the host's folder that go on from the text typed and nothing
 		else, as TAB gives them at a prompt there. No name of this machine's, by a delegate or the shell's own default, and no word of mssh's
 		history: beside the names it could only hold back what they share, and alone it names what the host does not have. Where no name goes
-		on, the answer offers nothing. None where the host gives no listing: then first stands. After a host that is late no host is asked for
-		REMOTE_PAUSE seconds.
+		on, the answer offers nothing. Where the host gives no listing it holds the directive vain alone: first stands then, but goes in front of
+		no key that was typed meanwhile. None where no host is asked: first stands. After a host that is late none is asked for REMOTE_PAUSE seconds.
 		'''
 		import re
 		directory = self.path[:_path_start(self.path)]
 		typed = self.path[len(directory):]
 		directives = {'nodefault', 'listed'}
+		vain = Response(first.context)
+		vain.directives = {'vain'}
+		until = time.monotonic() + self.limit
+		notes = os.path.join(self.engine.directory, REMOTE_LISTINGS_NAME)
 		try:
-			names = remote_names(self.destination, directory, typed, self.limit, directives, os.path.join(self.engine.directory, REMOTE_LISTINGS_NAME))
+			shared = _connection_to_ask(self.destination, self.limit, until, notes)
+			if shared is None:
+				return None
+			names = remote_names(shared, directory, typed, self.limit, until, directives, notes)
 		except RemoteLate:
 			_debug('remote paths: no answer in time')
 			with open(os.path.join(self.engine.directory, REMOTE_LATE_NAME), 'a') as f:
 				os.utime(f.name, None)
-			return None
+			return vain
 		if names is None:
-			return None
+			return vain
 		context = first.context
 		start = context.prefix[:context.value_start] + self.lead + directory
 		# a name goes in up to its first character that is not plain, or that is one too many, and is not finished there: left out, it would let
@@ -5476,26 +5483,30 @@ def _past_listings(notes, connection):
 	except OSError:
 		return []
 
-def remote_names(destination, directory, typed, limit, directives, notes):
+def _connection_to_ask(destination, limit, until, notes):
 	'''
-	The names in directory (its text ends in "/") on destination, a directory's with a "/", asked over the connection to it that is open, or
-	None: no open connection, no listing, or a connection over which it does not run (notes: the file that remembers those). Whatever
-	characters the names hold: what of them goes on the line, the caller says. typed is the text behind the directory: where one name alone
-	goes on from it and is a link to a directory, it gets its "/" only if it was typed whole, as bash does it (rm -rf link/ empties what the
-	link leads to); else "unfinished" goes into directives: no space behind the name.
+	The open connection to destination over which its names may be asked (_shared_connection), or None: there is none, or the listing does not
+	run over it (notes: the file that remembers those; limit: the seconds the host would be given).
+	'''
+	shared = _shared_connection(destination, until)
+	past = _past_listings(notes, shared[1]) if shared is not None else []
+	if 'ran' not in past and ('other' in past or past.count('late={:g}'.format(limit)) > 1):
+		return None
+	return shared
+
+def remote_names(shared, directory, typed, limit, until, directives, notes):
+	'''
+	The names in directory (its text ends in "/") on the host, a directory's with a "/", asked over the connection shared (_connection_to_ask),
+	or None: no listing. What became of it is written into the file notes. Whatever characters the names hold: what of them goes on the line,
+	the caller says. typed is the text behind the directory: where one name alone goes on from it and is a link to a directory, it gets its
+	"/" only if it was typed whole, as bash does it (rm -rf link/ empties what the link leads to); else "unfinished" goes into directives: no
+	space behind the name.
 
 	Raises:
-		RemoteLate: no answer within limit seconds, or one too long to read
+		RemoteLate: no answer by the time until, limit seconds after TAB, or one too long to read
 	'''
-	until = time.monotonic() + limit
-	shared = _shared_connection(destination, until)
-	if shared is None:
-		return None
 	socket, connection = shared
 	past = _past_listings(notes, connection)
-	late = 'late={:g}'.format(limit)
-	if 'ran' not in past and ('other' in past or past.count(late) > 1):
-		return None
 	# (ssh reads a % in the path of -S. SHELL starts `false`: one that reads no startup file)
 	status, output = _run_ssh(REMOTE_SSH + ('-S', socket.replace('%', '%%'), '--', 'x.invalid', REMOTE_COMMAND.format(directory, typed)),
 		until, SHELL='/bin/sh')
@@ -5505,7 +5516,7 @@ def remote_names(destination, directory, typed, limit, directives, notes):
 	if 'ran' not in past and (output or status != 255):
 		try:
 			with open(notes, 'a') as f:
-				f.write('{} {}\n'.format(connection, 'ran' if ran else late if status is None else 'other'))
+				f.write('{} {}\n'.format(connection, 'ran' if ran else 'late={:g}'.format(limit) if status is None else 'other'))
 		except OSError as e:
 			# (a full runtime directory costs no names, nor the pause behind a late host)
 			_debug('remote paths: {!r}'.format(e))
@@ -7991,13 +8002,21 @@ _mssh_complete_tab() {
 	# plain read below, on what this function goes through (mapfile instead): read takes TMOUT for its timeout when it has none
 	# given and does not read a regular file (a pipe, or a here string from bash 5.1).
 	# An answer with more=SECONDS among its directives is whole, and another one may follow for so long, with the host's own names: that
-	# one stands in its place, if it comes whole
+	# one stands in its place, if it comes whole. Keys typed while the host was asked go on from the line as it was seen: where it gave
+	# no names ("vain") and keys wait in the terminal (read -t 0), an answer with nothing in it takes the place of the first, whose words
+	# (of mssh's history, names of this machine) would go in front of them. No second one comes where there is no connection to ask over
 	_mssh_complete_item=$'^MSSHC1\nD ([^\n]* )?more=([0-9.]+)'
 	_mssh_complete_resp=$(
 		{
 			IFS= read -r -d '' -t "${MSSH_COMPLETE_TIMEOUT:-0.3}" _mssh_complete_resp || return 1
 			if [[ ${_mssh_complete_resp:0:99} =~ $_mssh_complete_item ]]; then
-				IFS= read -r -d '' -t "${BASH_REMATCH[2]}" _mssh_complete_one && _mssh_complete_resp=$_mssh_complete_one
+				if IFS= read -r -d '' -t "${BASH_REMATCH[2]}" _mssh_complete_one; then
+					if [[ $_mssh_complete_one != $'MSSHC1\nD vain\n'* ]]; then
+						_mssh_complete_resp=$_mssh_complete_one
+					elif read -t 0 2>/dev/null </dev/tty; then
+						_mssh_complete_resp=$'MSSHC1\nD nodefault\nE'
+					fi
+				fi
 			fi
 		} < <(
 			{
@@ -8030,7 +8049,12 @@ _mssh_complete_tab() {
 						files) _mssh_complete_files=1 ;;
 						icase) _mssh_complete_icase=1 ;;
 						# the host's own names: a word ending in / is a directory there, which gets no space and leaves a quote open
-						listed) _mssh_complete_marked=1 _mssh_complete_hosted=1 ;;
+						listed)
+							_mssh_complete_marked=1 _mssh_complete_hosted=1
+							# (no space in front of keys typed while the host was asked: what they add stays a part of the name. A quote is closed as at
+							# any time: Enter typed fast behind TAB runs the command)
+							read -t 0 2>/dev/null </dev/tty && compopt -o nospace 2>/dev/null
+							;;
 						# the one word is a link to a directory there, with no "/" until it is typed whole, or the start of a name that cannot stand
 						# on the line whole: it counts as a directory below
 						unfinished) _mssh_complete_unfinished=/ ;;
