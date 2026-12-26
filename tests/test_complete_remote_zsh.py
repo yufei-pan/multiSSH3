@@ -11,7 +11,7 @@ import mssh_complete as mc
 from complete_shell_harness import ENGINE, WAIT, glue_text, zsh_session, zsh_version
 from test_complete_keys import ZAS, runtime, screen
 from test_complete_remote import HISTORY, remote  # noqa: F401 (remote: the fixture)
-from test_complete_remote_shell import (COMPLETED, CUT, IN_ZZ, JOBS, LIMIT, LINK, LIST_BELOW, OLD_BACKUP, ONE, TREE, USED_JOBS, folders,
+from test_complete_remote_shell import (COMPLETED, CUT, IN_ZZ, JOBS, LIMIT, LINK, OLD_BACKUP, ONE, TREE, USED_JOBS, folders,
 	holds, host_with, session_of)
 from waits import gone, wait_until
 
@@ -67,6 +67,9 @@ OF_ZSH = [
 	('mssh web1 cat /srv/"zz/sy', 'mssh web1 cat /srv/"zz/syslog" '),
 	('mssh web1 cat /srv/zz/\\s\'y', 'mssh web1 cat /srv/zz/\\s\'yslog\' '),
 	('mssh web1 rm $HOME *.log ~/x /srv/zz/sy', 'mssh web1 rm $HOME *.log ~/x /srv/zz/syslog '),
+	('mssh web1 "awk \'{print $1}\' /srv/zz/sy', 'mssh web1 "awk \'{print $1}\' /srv/zz/syslog" '),
+	("mssh web1 'for n in {1..3}; do cat /srv/zz/sy", "mssh web1 'for n in {1..3}; do cat /srv/zz/syslog' "),
+	('mssh web1 ls /op', 'mssh web1 ls /opt/'),
 	# in a command of another shell's
 	('bash -c "mssh web1 ls /srv/z', 'bash -c "mssh web1 ls /srv/zz/'),
 	('bash -c "mssh web1 cat /srv/zz/sy', 'bash -c "mssh web1 cat /srv/zz/syslog'),   # (zsh's own way there)
@@ -410,6 +413,8 @@ def meanwhile(host, line, keys, then='', which='L', **how):
 	('mssh web1 "rm -rf /srv/one/', '*"', 'mssh web1 "rm -rf /srv/one/data"*"'),
 	("mssh web1 'rm -rf /srv/one/", "*'", "mssh web1 'rm -rf /srv/one/data'*'"),
 	('mssh web1 "rm -rf $HOME /srv/one/', '*"', 'mssh web1 "rm -rf $HOME /srv/one/data"*"'),
+	# a TAB is a key too: the name goes in for the first, the space for the second
+	('mssh web1 rm -rf /srv/one/', '\t', 'mssh web1 rm -rf /srv/one/data '),
 	# a directory, and the start of a name that cannot go in whole: as at any time
 	('mssh web1 "ls /srv/z', 'x"', 'mssh web1 "ls /srv/zz/x"'),
 	('mssh web1 "cat /opt/M', 'y"', 'mssh web1 "cat /opt/Myy"'),
