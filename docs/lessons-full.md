@@ -773,3 +773,33 @@ entries go last, in the same commit as the change:
 - Why we had to change: every exit code but 0 sends mssh on to the next login, and each new try cleared the lines of the one before. A command that the BMC refused looked like a wrong password, and like a BMC that is down. A copy to `conf` ran `ipmitool conf` on the BMC, and landed in a folder of that name in the home directory, with exit code 0.
 - Original design was wrong because: the clearing was made for the case where a later try works. Where none does, the last thing that is left is mssh's own word that nothing worked, which says nothing of why. That `--ipmi` changes the command, and that a copy's command is a path, stood in two places that did not know each other.
 - Lesson: before clearing what a try said, ask what is shown if none works. An option that rewrites the command looks first whether there is one.
+
+## 2026-12-26 multiSSH3: a route in -ea leaves the list of unreachable hosts alone
+- Changed: a run whose `-ea` or `DEFAULT_EXTRA_ARGS` names a route (a port, a jump host, a proxy, a config file, an address or interface to go from, an address family) neither skips the hosts on the list nor writes it. Its later commands still skip what its first one found down. The file and its format stay as they are.
+- Why we had to change: a host whose sshd on port 2222 was down was skipped on port 22 too, for 10 minutes, with exit code 0, and the other way round.
+- Original design was wrong because: the list knew a host by its name, then by its address (the entry above), and what `-ea` does to the way there is written in ssh's own words, which mssh hands on without a look.
+- Lesson: where what a remembered fact depends on cannot be put into its key plainly, do not remember it for that case, and say what this costs: a wait is better than a host left out.
+
+## 2026-12-26 multiSSH3: a name that only the route in -ea may know is taken as typed
+- Changed: with `-J`, `-F`, `ProxyJump` or `ProxyCommand` in `-ea`, a name without an address here is a host, with a warning; it was an error, and left out. A library gets a Host for it, that ends with ssh's 255 where nobody knows the name. In a skip list it leaves out the host given by that name; one that no host of the run has is an error as before.
+- Why we had to change: `mssh -ea '-J bastion' inner1` could not run at all, though the operator had said where the name is known.
+- Original design was wrong because: mssh looked a name up here to catch slips, and refused what this machine does not know. ssh leaves the lookup to the jump host.
+- Lesson: a check made here of something that another machine decides can only warn. Before a name that was refused is let through, look at each place that took "refused" for granted: the list to skip, and what is kept of a word that may be a password.
+
+## 2026-12-26 multiSSH3: #I# is the host's place in the run
+- Changed: `#I#` is the host's index among the hosts of the run, from 0, in each command and repeat (`Host.index`). It was `Host.i`, a count of every Host the program made: 2 and 3 for the second command on two hosts. `Host.i` stays; a Host that a program makes itself has no index, and gets its `i`.
+- Why we had to change: README says "the index of the host". A script that gives each host a port or a share of the work by it was right for one command alone.
+- Original design was wrong because: a counter made for telling objects apart was at hand, and equal to the index in the first try.
+- Lesson: what an operator is given under a name is worked out from what the name says, not from an inner number that happens to be equal. Try it with a second command and a second repeat.
+
+## 2026-12-26 multiSSH3: a config's __DEBUG_MODE holds
+- Changed: `"__DEBUG_MODE": true` in a config is the default of `--debug`, so a run from the command line prints the debug lines. It did nothing there.
+- Why we had to change: README lists it among the settings, and it was read and then written over.
+- Original design was wrong because: `--debug` had a default of its own, `False`, and the run took the option's value for the setting's.
+- Lesson: an option that a setting stands behind takes its default from that setting. For each setting that is documented, a test sets it in a config and looks at the run, not at the variable right after the load.
+
+## 2026-12-26 multiSSH3: print_output shows what each host gave
+- Changed: `print_output(hosts)` prints every host. After a run in a program it printed the hosts that failed alone, or `Success`. `generate_output(hosts, errors_only=True)` still gives that; mssh's own output is as before.
+- Why we had to change: a program that asked for the output got one word.
+- Original design was wrong because: one switch meant both "mssh says nothing of its own" and "only the errors are of interest". A run in a program sets it for the first, and print_output read it for the second.
+- Lesson: one switch, one meaning. A function that a caller uses to see a result takes what to leave out from its arguments, not from what an earlier call left behind.
