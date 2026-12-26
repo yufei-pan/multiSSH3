@@ -3916,8 +3916,10 @@ def _scp_shell_quoted(path, keep_globs):
 	return quoted if keep_globs else quoted.replace('\\\n', "'\n'")
 
 # what a shell reads as one word: plain characters, globs and braces, quotes in pairs, a \ in front of anything but a letter or digit (mnt-a\x2db is a name),
-# $NAME, ${...} and $(...), with one more pair of these brackets inside ( $(basename $(pwd)) ), $'...' and `...`
-_SHELL_WORD_RE = re.compile(r'''(?!#)(?:[^\s'"\\$`;&|<>()]|\\[^\w\n]|'[^']*'|"(?:[^"\\]|\\.)*"|\$(?:[A-Za-z_]\w*(?!\w)|\{\w(?:[^\s{}]|\{[^\s{}]*\})*\}|\((?:[^()]|\([^()]*\))*\)|'(?:[^'\\]|\\.)*')|`[^`]*`)*''')
+# $NAME and ${NAME}
+_SHELL_WORD_RE = re.compile(r'''(?!#)(?:[^\s'"\\$`;&|<>()]|\\[^\w\n]|'[^']*'|"(?:[^"\\]|\\.)*"|\$(?:[A-Za-z_]\w*(?!\w)|\{\w+\}))*''')
+# what is a shell's alone to read, however deep: whose home ~user is, `...`, $(...), $'...', $"..." and a ${...} that is more than a name
+_SHELL_ONLY_RE = re.compile(r'''\A~(?!/)|`|\$(?:[('"]|\{(?!\w+\}))''')
 
 def _rsync_remote_paths(paths, typed, words=()):
 	'''
@@ -3925,14 +3927,14 @@ def _rsync_remote_paths(paths, typed, words=()):
 	for globs and a ~. With -s (rsync 3.0 and later) no shell reads them: the host's rsync reads the globs, and ~/ is where a login starts.
 
 	A typed path that is one word to a shell may be written for it (my\\ app, 'my app', $USER): it goes on as typed, to be read as this rsync does. One that the
-	shell would take apart (my app, it's, a(1)) goes with -s, but for ~user, which only a shell knows, and where words, -ea's for rsync, or the environment ask
-	for rsync's old reading. A sync's directory (not typed) is a name found here, and goes with -s where a shell would read anything in it; only a glob in it
-	may still find another directory on the host ([ab] finds a).
+	shell would take apart (my app, it's, a(1)) goes with -s, but where it holds what only a shell reads (_SHELL_ONLY_RE: ~user, $(date +%F)), and where words,
+	-ea's for rsync, or the environment ask for rsync's old reading. A sync's directory (not typed) is a name found here, and goes with -s where a shell would
+	read anything in it; only a glob in it may still find another directory on the host ([ab] finds a).
 	'''
 	if typed:
 		# (with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: it goes as typed too)
 		read = [re.sub(r'(\\\W)|\\\w', r'\1', path) if any('\\' in name and re.search(r'[*?[]', name) for name in path.split('/')) else path for path in paths]
-		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, read)) or any(re.match(r'~(?!/)', path) for path in paths)
+		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, read)) or any(map(_SHELL_ONLY_RE.search, paths))
 			or '--old-args' in words or os.environ.get('RSYNC_OLD_ARGS', '0') not in ('', '0'))
 	else:
 		as_it_is = not any(char in _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS for path in paths for char in path)
@@ -4079,13 +4081,13 @@ def _links_out_of_destination(host):
 def _places_of(source, destination, as_written=False):
 	'''
 	What lies in the directory destination under the name of a gather's source, or under the names that the host's shell makes of it; the destination itself
-	where the host alone knows the name: of ~ and ., of a [[:digit:]], which glob has not, or, but for a source that goes to the host as_written (scp's), behind
-	a $, a quote or a \\.
+	where the host alone knows the name: of ~ and ., of a [[:digit:]] or a [^a], which glob reads otherwise, or, but for a source that goes to the host as_written
+	(scp's), behind a $, a quote or a \\. With braces the name as it is too: scp from OpenSSH 9.0 on knows none.
 	'''
 	name = source.rstrip('/').rsplit('/', 1)[-1]
-	if name in ('', '.', '..') or '[:' in name or re.match(r'~[^/]*/*\Z', source) or not as_written and re.search(r'[$`\'"\\]', name):
+	if name in ('', '.', '..') or re.search(r'\[[:^]', name) or re.match(r'~[^/]*/*\Z', source) or not as_written and re.search(r'[$`\'"\\]', name):
 		return [os.path.join(destination, '')]
-	places = [place for name in _brace_alternatives(name) for place in [os.path.join(destination, name)] + glob.glob(os.path.join(glob.escape(destination), name))]
+	places = [place for name in [name] + _brace_alternatives(name) for place in [os.path.join(destination, name)] + glob.glob(os.path.join(glob.escape(destination), name))]
 	return [place for place in dict.fromkeys(places) if os.path.lexists(place)]
 
 def _put_back_links(host):
@@ -5141,8 +5143,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 		returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
 	finally:
 		# however the tries ended
-		_put_back_links(host)
 		_take_off_sent_link(host)
+		_put_back_links(host)
 	if returncode is not None:
 		note = _changed_host_key_note(host)
 		if note:

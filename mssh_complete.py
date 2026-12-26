@@ -6718,11 +6718,15 @@ _mssh_complete_run_command() {
 }
 
 _mssh_complete_may_run() {
-	# whether the text $1 may hold a command, read without its quotes and backslashes: one in $( ), backticks, <( ) or >( ), in bash 5.3's
-	# ${ command; } and ${| command; }, or what reads the text of a variable once more: ${NAME@P}, ${!NAME}, and arithmetic, $[ ] and ${NAME[ ]}
+	# whether the text $1 may hold a command, read without its quotes and backslashes: a backtick, <( or >(, or a $ with any bracket behind it but a plain ${NAME}
+	# (no =~ here: with some C libraries it finds nothing in a name with a byte that is no UTF-8)
 	local _mssh_complete_in=${1//[\\\'\"]/}
-	[[ $_mssh_complete_in == *[\$\<\>]\(* || $_mssh_complete_in == *\`* || $_mssh_complete_in == *\$\{[[:space:]\|]* || $_mssh_complete_in == *\$\{*@P* ||
-		$_mssh_complete_in == *\$\[* || $_mssh_complete_in == *\$\{*[[!]* ]]
+	[[ $_mssh_complete_in == *[\$\<\>]\(* || $_mssh_complete_in == *\`* || $_mssh_complete_in == *\$\[* ]] && return
+	while [[ $_mssh_complete_in == *\$\{* ]]; do
+		_mssh_complete_in=${_mssh_complete_in#*\$\{}
+		[[ ${_mssh_complete_in#"${_mssh_complete_in%%[!A-Za-z0-9_]*}"} == [!\}]* ]] && return
+	done
+	return 1
 }
 
 _mssh_complete_dequote() {

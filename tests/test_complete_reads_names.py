@@ -61,11 +61,31 @@ def test_bash_an_empty_directory_s_name_is_a_name(tmp_path, typed, name):
 
 
 @pytest.mark.parametrize('typed', ['mssh h cat da', 'mssh h zzunknown da', 'mssh h zznaive da', 'mssh h ./da', 'mssh -f da', 'mssh da'])
-@pytest.mark.parametrize('name', ['da=${PWD@P}', 'da:${PWD@P}', 'da"${PWD@P}', 'da=$[${PWD##*,}]', 'da=${v[${PWD##*,}]}'])
+@pytest.mark.parametrize('name', ['da=${PWD@P}', 'da:${PWD@P}', 'da"${PWD@P}', 'da=$[${PWD##*,}]', 'da=${v[${PWD##*,}]}', 'da"${PWD:${PWD##*,}}'])
 def test_bash_the_name_of_the_folder_one_stands_in_is_a_name(tmp_path, typed, name):
 	here = 'zz$(' + RUN + ')' if '@P' in name else 'zz,v[$(' + RUN + ')]'
 	line, _ = tab(tmp_path, 'bash', typed, dirs=[here + '/' + name], steps=['\t', '\t'], extra="cd '{}'".format(here))
 	assert line.endswith('/') and not [where for where, _, names in os.walk(str(tmp_path / 'work')) if 'ran' in names], line
+
+
+@pytest.mark.parametrize('may, texts', [
+	(False, ['$HOME/a', '${HOME}/run[1]/a@P!/b:c/', '${HOME}/${USER}/', '"${HOME}"/a', '\\$HOME/a', '$1/', '${1}/', '$?/', '$$x', 'price$5/', 'a$', 'a$/', '{a,b}/', 'a(b)/', 'a<b/', '${HO', '\udcff${HOME}/']),
+	(True, ['$(x)/', '$((1+1))/', '`x`/', '<(x)/', '>(x)/', '$[1]/', '${x@P}/', '${!x}/', '${x[0]}/', '${x:0}/', '${x:-y}/', '${x%/*}/', '${x^}/', '${#x}/', '${ x; }/', '${| x; }/', '${${x}}/', '${x}${y:0}/', '$"("x)/', '\\$\\{x:0\\}/',
+		'\udcff${x:0}/', '${x}\udcff$[1]/']),
+])
+def test_bash_what_counts_as_a_command(tmp_path, may, texts):
+	# (only what is known to hold none passes: a $NAME, a ${NAME}, a $ that begins nothing. A form that a later bash brings counts, as every other. \udcff: a byte that is no UTF-8)
+	script = '. "$1"; shift; for text; do _mssh_complete_may_run "$text" && printf "%s\\n" "$text"; done'
+	output = subprocess.run([require_shell('bash'), '-c', script, 'probe', str(glue_file(tmp_path, 'bash'))] + [text.encode('utf-8', 'surrogateescape') for text in texts], stdout=subprocess.PIPE, timeout=30)
+	assert output.stdout.decode('utf-8', 'surrogateescape').split('\n')[:-1] == (texts if may else [])
+
+
+@pytest.mark.parametrize('shell', ['bash', 'ble'])
+def test_bash_behind_a_longer_expansion_the_word_stays_as_typed(tmp_path, shell):
+	# (up to 6.88 the names behind it went in as a broken word: bash cuts the word at the :)
+	typed = 'mssh h cat ${VAR:-x}/zzf'
+	line, _ = tab(tmp_path, shell, typed, files=['x/zzf&1'])
+	assert line.rstrip() == typed
 
 
 @pytest.mark.parametrize('typed, expected', [('bin/to', 'bin/tool '), ('./bin/to', './bin/tool '), ('$PWD/bin/to', '$PWD/bin/tool '), ('~/zzb/to', '~/zzb/'), ('"bin/to', '"bin/tool" ')])

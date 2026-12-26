@@ -245,6 +245,9 @@ def test_scp_brings_a_tree_over_links_that_lead_out_and_leaves_the_others(real_h
 	(["~"], "carol/x", "../y", False),
 	(["/var/log/app[[:digit:]]"], "app1", "/etc", True),
 	(["/var/log/app[![:digit:]]"], "appx", "/etc", True),
+	(["/var/log/app[^0-9]"], "appx", "/etc", True),
+	# (scp from OpenSSH 9.0 on knows no braces)
+	(["/var/log/{a,b}"], "{a,b}", "/etc", True),
 	# (scp gets what a shell would read as the name that it is: nothing else can come in its place)
 	(["/srv/o'brien.csv"], "o'brien.csv", "/etc", True),
 	(["/srv/o'brien.csv"], ".ssh/config", "/etc", False),

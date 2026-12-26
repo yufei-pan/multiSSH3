@@ -304,6 +304,18 @@ def test_what_was_typed_before_a_question_is_no_answer_to_it(terminal_stdin, mon
 		assert os.path.exists(str(config) + ".bak") == (not answered)
 
 
+def test_what_is_typed_while_mssh_is_in_the_background_is_not_its_to_throw_away(terminal_stdin, monkeypatch):
+	# (it is for the program in the foreground, and the terminal would stop mssh for the asking)
+	master, slave = terminal_stdin
+	monkeypatch.setattr(multiSSH3.os, "tcgetpgrp", lambda fd: os.getpgrp() + 1)
+	os.write(master, b"ls\n")
+	assert select.select([slave], [], [], WAIT)[0]
+
+	multiSSH3._drop_what_waits()
+
+	assert _next_read(slave) == b"ls\n"
+
+
 def test_prompt_leaves_no_reader_behind_when_time_is_up(terminal_stdin, capsys):
 	# the TUI starts right after the prompt: a reader left waiting on the terminal took its first line
 	master, slave = terminal_stdin

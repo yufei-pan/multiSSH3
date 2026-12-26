@@ -136,7 +136,7 @@ def test_no_typed_path_is_written_anew(tmp_path, typed, scp):
 @pytest.mark.parametrize("typed, words", [(typed, [typed]) for typed in SHELL_WORDS] + [
 	# more than one word to a shell, or none that it can read: no shell is to read it
 	("/etc/my app/", ["-s", "/etc/my app/"]),
-	("/etc/it's;$(x)`y`&|<>()#!/", ["-s", "/etc/it's;$(x)`y`&|<>()#!/"]),
+	("/etc/it's;&|<>()#!/", ["-s", "/etc/it's;&|<>()#!/"]),
 	("~/my app/*.log", ["-s", "./my app/*.log"]),
 	("/scratch/$x y/", ["-s", "/scratch/$x y/"]),
 	("/a(1)/", ["-s", "/a(1)/"]),
@@ -150,8 +150,13 @@ def test_no_typed_path_is_written_anew(tmp_path, typed, scp):
 	("/units/mnt-a\\\\x2d*.mount", ["/units/mnt-a\\\\x2d*.mount"]),
 	("/mnt-a\\x2db/*.log", ["-s", "/mnt-a\\x2db/*.log"]),
 	("/my app/a\\x2d*", ["-s", "/my app/a\\x2d*"]),
-	# (only a shell knows whose home it is)
+	("/data/${RUN}/my app/", ["-s", "/data/${RUN}/my app/"]),
+	# (only a shell knows whose home it is, and reads any longer expansion, however deep: as typed, whatever else is there)
 	("~carol/my app/", ["~carol/my app/"]),
+	("/data/${RUN:-$(date +%F)}/", ["/data/${RUN:-$(date +%F)}/"]),
+	("/data/$(a $(b $(c d)))/", ["/data/$(a $(b $(c d)))/"]),
+	("/data/${#RUN}/`a b`/$\"c d\"/", ["/data/${#RUN}/`a b`/$\"c d\"/"]),
+	("/data/$(date +%F)/my app/", ["/data/$(date +%F)/my app/"]),
 ])
 def test_rsync_keeps_the_host_s_shell_from_a_typed_path_that_it_would_take_apart(fake_host, monkeypatch, typed, words):
 	_, (push,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], command=typed)
@@ -167,10 +172,9 @@ def test_a_path_that_is_the_host_s_shell_s_to_read_keeps_the_others_as_typed_too
 	assert "-s" not in fetch and fetch[-3:] == ["mock-a:~carol/x", "mock-a:/my app", "/new/"]
 
 
-@pytest.mark.parametrize("path", ["$LONG_NAME/" * 7 + "my app", "$(a$(b)" * 500 + " ", "${a:-${b}" * 500 + " ", "$'a\\'b" * 500 + " ", "\\x*[" * 1000 + " "],
-	ids=["variables", "commands", "defaults", "quotes", "globs"])
+@pytest.mark.parametrize("path", ["$LONG_NAME/" * 7 + "my app", '"' + "a" * 5000, "'a'" * 2000 + " ", "\\x*[" * 1000 + " "], ids=["variables", "quote", "quotes", "globs"])
 def test_a_long_path_is_read_at_once(path):
-	# (each name in one way alone: in every way it can be cut, the time grows ninefold with each)
+	# (each part in one way alone: in every way it can be cut, the time grows ninefold with each name, and doubles with each character in a quote left open)
 	started = time.process_time()
 	assert multiSSH3._rsync_remote_paths([path], True)[1] == ["-s"]
 	assert time.process_time() - started < 1

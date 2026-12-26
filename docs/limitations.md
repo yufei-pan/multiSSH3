@@ -41,9 +41,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   else can write in; the folder of a destination such as `/tmp` is open to other users, and what lies in one gathered into comes
   from the hosts. `-ea='--partial-dir=/root/.rsync-partial'` names a private folder on the receiving side
   (in a fetch, for one host at a time: files of one name from several hosts would meet there).
-  In a fetch, a host that you do not trust can have a file of yours on this machine deleted so, with the exit code 0: seen with the rsync
-  of CentOS 7 (3.1.2) and EL8 (3.1.3) here, and with EL9's 3.2.3 and 3.2.5; not with 3.2.7 and 3.5.0. Up to 6.88 too. Fetch from such a
-  host with a private folder named so, or with `-W`.
+  In a fetch, a host that you do not trust can have a file of yours on this machine deleted so, by one fetch and with the exit code 0: seen
+  with every rsync of CentOS 7 (3.1.2) here, with EL8's 3.1.3-12 to -19 and EL9's 3.2.3 and 3.2.5; not with EL8's 3.1.3-28 and -30, EL9's
+  3.2.7-4, and 3.5.0. Up to 6.88 too. Fetch from such a host with a private folder named so every time, or with `-W` into a new folder: in
+  one that a fetch by rsync went to, `-W` writes through the links that it left there, over the same file.
 - Why: a large copy that goes on where it stopped is worth it, in `/tmp` and in a gather too.
 - Revisit when: someone hits it.
 - Approved: the user, 2026-12-25: "As now"; for the deletion in a fetch, the same day: "As now everywhere".
@@ -1587,15 +1588,6 @@ each entry).
 - Revisit when: an operator types such quotes and misses the names.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
 
-### bash: a default-value expansion in a remote word is written broken
-- Kind: known limitation
-- What the operator sees: under readline and ble.sh, `mssh h cat ${VAR:-x}/zzf<TAB>` puts in a broken word
-  (`${VAR:-x\\\}/zzf...`, ble.sh `'${VAR:-x\}/zzf\&1'`), which mssh and the remote shell read wrong; 6.40 did the same.
-- Why: the word bash completes starts after the `:` (`COMP_WORDBREAKS`; ble.sh splits it there too), so the glue sees
-  `-x}/zzf` and writes that part as a name.
-- Revisit when: an operator types such expansions in a remote command.
-- Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
-
 ### A name holding `;`, `|` or `(` in a quoted command cannot be continued
 - Kind: known limitation
 - What the operator sees: in a quoted command, a word holding the remote shell's `;`, `|` or `(` quoted for it
@@ -2077,3 +2069,24 @@ Ctrl-R or during TAB's query losing the line's first letter).
   from TAB until their first use.
 - Revisit when: someone meets it.
 - Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").
+
+### A second jump host that refuses the user is asked up to four times, with OpenSSH 8.0 to 9.8
+- Kind: deferred
+- What the operator sees: with `-J a,b`, where b takes the login and then refuses the user without a word (PAM), mssh makes that login up to four
+  times for each host behind it, a copy up to eight times. As in 6.88. The first jump host, and the host itself, are asked once.
+- Why: the ssh in the middle names no address in its line, and mssh reads the lines together.
+- Revisit when: 6.90, which goes by the first line alone.
+
+### A path on the host with a blank and a name with a glob and a `\` of its own finds nothing
+- Kind: deferred
+- What the operator sees: `mssh -G -f '/srv/x y\x2d*' web1 ./`, or `mnt-a\x2d*` beside `my app` in one copy, ends with exit code 1, and a push makes a folder
+  of that very name. 6.88 with an rsync of 2022 or later fetched them. Give the two an `-f` of their own, or a command of their own.
+- Why: with `-s` rsync reads the `\` as a quote, and without it an old rsync takes the blank for an end.
+- Revisit when: 6.90, which asks rsync once how it reads paths.
+
+### Two small ones of scp and of a busy jump host
+- Kind: deferred
+- What the operator sees: a `[!x]` in a path to fetch by scp finds nothing (exit code 1; `[^x]` does). And 2 to 4% of the connections that a busy jump host turns
+  away end with `Broken pipe` and are not tried again. Both as in 6.88.
+- Why: scp quotes the `!` for the host's shell; and mssh does not know that line yet.
+- Revisit when: 6.90.
