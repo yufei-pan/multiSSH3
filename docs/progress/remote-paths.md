@@ -94,7 +94,7 @@ Runs after those changes, on 2026-12-25:
 - **On the code from before the review** the new and changed rows fail, but for those for wrong code that passed; 16 faults put in on purpose, one at a time: each fails a row.
 
 What the security review of the line editor changed, on 2026-12-25. One rule: keys typed while TAB waited for a host go on from the line as it was seen.
-- Where keys wait in the terminal when the host's answer is there, bash's own TAB and the editor's put no space behind a name and leave an open quote open; where the host gave no names, nothing of the history or of this machine goes in. Before, the space or the word went in first and the keys landed behind it (`rm -rf /srv/one/data *`). bash's own TAB had the same fault without the editor, so its fix is a commit that stands alone.
+- Where keys wait in the terminal when the host's answer is there, bash's own TAB and the editor's put no space behind a name (a quote is closed as at any time, or Enter typed fast behind TAB would stop at `>`); where a host was asked and gave no names, nothing of the history or of this machine goes in. Without an open connection TAB is as before. Before, the space or the word went in first and the keys landed behind it (`rm -rf /srv/one/data *`). bash's own TAB had the same fault without the editor, so its fix is a commit that stands alone.
 - A name chosen in the editor's menu gets no space, and the second question to the host about it is gone. Its quote is closed behind a whole name.
 - No grey text stands while the host is asked.
 - The Ctrl-R menu's change above is reverted: it deleted typed text where the cursor stood inside backticks, and 6.89 covers the case it was made for.

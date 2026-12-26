@@ -268,11 +268,11 @@ def test_tab_puts_the_host_s_names_in(text, behind, names, typed, expected):
 
 
 @pytest.mark.parametrize('text, names, typed, expected', [
-	# keys typed while the host was asked go right behind the name: no space in front of them, and an open quote stays open
-	('mssh h rm -rf /srv/sy', {'syslog': True}, 'sy', 'mssh h rm -rf /srv/syslog'), ('mssh h "ls /srv/sy', {'syslog': True}, 'sy', 'mssh h "ls /srv/syslog'),
-	("mssh h 'ls /srv/sy", {'syslog': True}, 'sy', "mssh h 'ls /srv/syslog"), ('mssh h cat /srv/M', {'My': False}, 'M', 'mssh h cat /srv/My'),
+	# keys typed while the host was asked go right behind the name: no space in front of them. A quote is closed as at any time, for Enter
+	('mssh h rm -rf /srv/sy', {'syslog': True}, 'sy', 'mssh h rm -rf /srv/syslog'), ('mssh h "ls /srv/sy', {'syslog': True}, 'sy', 'mssh h "ls /srv/syslog"'),
+	("mssh h 'ls /srv/sy", {'syslog': True}, 'sy', "mssh h 'ls /srv/syslog'"), ('mssh h cat /srv/M', {'My': False}, 'M', 'mssh h cat /srv/My'),
 ])
-def test_tab_ends_no_word_in_front_of_keys_typed_while_the_host_was_asked(text, names, typed, expected):
+def test_tab_puts_no_space_in_front_of_keys_typed_while_the_host_was_asked(text, names, typed, expected):
 	assert host_tab(text, '', names, typed, ahead=True) == (expected, '', [])
 
 
@@ -304,6 +304,14 @@ def test_where_the_host_gives_no_names_tab_offers_what_it_did(listed, ahead, exp
 	edit.typed_ahead = lambda: ahead
 	keys(edit, 'g', 'tab')
 	assert edit.text == expected
+
+
+def test_a_key_typed_while_tab_looks_for_words_of_the_history_behind_a_host_asked_in_vain_counts_too():
+	typed = []
+	edit = editor(complete=lambda before: (typed.append('x') or ['gpu01'], 'g'), host_names=lambda before, after: ())
+	edit.typed_ahead = lambda: bool(typed)
+	keys(edit, 'g', 'tab')
+	assert edit.text == 'mssh g'
 
 
 def test_run_hands_back_the_ending_key_and_leaves_later_keys_unread():

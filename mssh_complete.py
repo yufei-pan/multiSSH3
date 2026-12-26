@@ -6900,10 +6900,10 @@ class LineEditor(object):
 		if listed:
 			self._put_in(*listed)
 			return
+		texts, word = self.complete(self.text[:self.cursor])
 		if listed is not None and self.typed_ahead():
 			# keys typed while the host was asked go on from the line as it was seen: no word of the history goes in front of them
 			return
-		texts, word = self.complete(self.text[:self.cursor])
 		if not texts:
 			return
 		common = _common_prefix(texts)
@@ -6929,10 +6929,8 @@ class LineEditor(object):
 			(name, behind), chosen = choice, True
 		self._insert(name[len(typed):])
 		if (chosen or len(names) == 1) and names[name] and self.cursor == len(self.text):
-			if chosen:
-				self._insert(_completed_word_end(self.text).rstrip())
-			elif not self.typed_ahead():
-				self._insert(_completed_word_end(self.text))
+			end = _completed_word_end(self.text)
+			self._insert(end.rstrip() if chosen or self.typed_ahead() else end)
 		self._insert(behind)
 
 	def _pick(self, slot_only):

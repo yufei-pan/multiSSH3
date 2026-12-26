@@ -750,10 +750,10 @@ def test_a_name_chosen_in_the_menu_gets_no_space(remote, line, keys, behind, exp
 	# where the menu would open the keys are the line's, as at bash's own TAB
 	('mssh web1 tail /srv/zz/', 'sy\t', 'mssh web1 tail /srv/zz/syslog '),
 	('mssh web1 tail /srv/zz/sy', '| head', 'mssh web1 tail /srv/zz/syslog| head'),
-	# one name: what is typed on stays part of its path, and an open quote stays open
+	# one name: what is typed on stays part of its path; a quote is closed behind it as at any time
 	('mssh web1 tail /srv/one/', '*', 'mssh web1 tail /srv/one/data*'),
-	('mssh web1 "tail /srv/one/', '*"', 'mssh web1 "tail /srv/one/data*"'),
-	("mssh web1 'tail /srv/one/", "*'", "mssh web1 'tail /srv/one/data*'"),
+	('mssh web1 "tail /srv/one/', '*"', 'mssh web1 "tail /srv/one/data"*"'),
+	("mssh web1 'tail /srv/one/", "*'", "mssh web1 'tail /srv/one/data'*'"),
 	# the start of a name that cannot go in whole, and a directory
 	('mssh web1 cat /opt/M', 'y', 'mssh web1 cat /opt/Myy'),
 	('mssh web1 "ls /srv/z', 'x"', 'mssh web1 "ls /srv/zz/x"'),
@@ -798,7 +798,9 @@ def test_without_an_open_connection_keys_typed_ahead_in_the_editor_come_behind_w
 		session.close()
 
 
-@pytest.mark.parametrize('line, drawn', [('mssh web1 rm -rf /srv/zz/sy', 'mssh web1 rm -rf /srv/zz/syslog'), ('mssh web1 rm -rf /srv/zz/', 'mssh web1 rm -rf /srv/zz/')])
+@pytest.mark.parametrize('line, drawn', [('mssh web1 rm -rf /srv/zz/sy', 'mssh web1 rm -rf /srv/zz/syslog'), ('mssh web1 rm -rf /srv/zz/', 'mssh web1 rm -rf /srv/zz/'),
+	# (the quote closed: with it open, Enter would stop at bash's next prompt)
+	('mssh web1 "rm -rf /srv/zz/sy', 'mssh web1 "rm -rf /srv/zz/syslog"')])
 @pytest.mark.parametrize('key', ['\x03', '\r'], ids=['Ctrl-C', 'Enter'])
 def test_a_ctrl_c_or_an_enter_while_the_host_is_asked_acts_on_the_line(remote, line, drawn, key):   # noqa: F811
 	host = host_with(remote, TREE)
@@ -811,7 +813,7 @@ def test_a_ctrl_c_or_an_enter_while_the_host_is_asked_acts_on_the_line(remote, l
 		session.send(key)
 		(host.log / 'go').write_text('')
 		if key == '\r':
-			assert '@@RAN[{}]@@'.format(drawn[len('mssh '):]) in session.read_until(b']@@')
+			assert '@@RAN[{}]@@'.format(drawn[len('mssh '):].replace('"', '')) in session.read_until(b']@@')
 		else:
 			dropped = ['@@READY@@ ' + drawn + '^C', '@@READY@@']
 			def shown(rows):
