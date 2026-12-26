@@ -1082,7 +1082,9 @@ def test_ble_sh_takes_the_host_s_names_for_no_file_here_and_keeps_what_was_typed
 		(host.home / 'root' / host.local.strip('/')).mkdir(parents=True, exist_ok=True)
 		there = host.home / 'root' / host.local.strip('/') / path.strip('/')
 		there.mkdir() if path[-1] == '/' else there.write_text('')
-	session = blesh_of(host, extra='cd {}\nFIGNORE=.o:.p\nROOT=/srv'.format(host.local))
+	session = blesh_of(host, extra='cd {}\nFIGNORE=.o:.p\nROOT=/srv\nbad="a b"'.format(host.local))
+	# (bad holds no variable's name: from bash 4.4 ${!bad} is an error, and ble.sh has no value for the word. 4.2 reads it as nothing)
+	unread = bash_version(host.env) >= 404
 	rows = [
 		('mssh web1 cat {}/no'.format(host.local), 'tes '), ('mssh web1 "cat {}/da'.format(host.local), 'ta/'),
 		('mssh web1 cat /srv/zz/na', 'me.o '), ('mssh web1 cat /srv/zz/x.p', ''),
@@ -1091,13 +1093,13 @@ def test_ble_sh_takes_the_host_s_names_for_no_file_here_and_keeps_what_was_typed
 		# (a quote opened inside the path stays, and is closed)
 		('mssh web1 cat /srv/zz/"sy', 'slog" '), ("mssh web1 cat /srv/zz/'sy", "slog' "),
 		# (a word that ble.sh cannot evaluate, for which it has no value at all: nobody is asked)
-		('mssh web1 "echo ${!nope}; cat /srv/zz/sy', ''),
+		('mssh web1 "echo ${!bad}; cat /srv/zz/sy', '' if unread else 'slog" '),
 	]
 	try:
 		assert [tabbed(session, line) for line, _ in rows] == [line + put_in for line, put_in in rows]
 	finally:
 		session.close()
-	assert len(host.calls()) == 2 * (len(rows) - 1)
+	assert len(host.calls()) == 2 * (len(rows) - unread)
 
 
 @pytest.mark.parametrize('wrapper', ['', 'sudo ', 'nohup '], ids=['bare', 'sudo', 'nohup'])
@@ -1356,9 +1358,10 @@ def test_ble_sh_s_tab_where_no_name_goes_on_leaves_the_line_as_typed(remote, ext
 	# the word typed went on by ble.sh's own action for a word, which writes it anew from ble.sh's value: what $TOKEN held went on the line, a quote
 	# closed in front of the path was moved, and of a word that ble.sh cannot evaluate the command was lost, or with the case ignored doubled
 	host = host_with(remote, ['srv/one/data', 'srv/two/aX', 'srv/two/aY'])
-	session = blesh_of(host, extra='TOKEN=zq9\n' + extra)
+	session = blesh_of(host, extra='TOKEN=zq9\nbad="a b"\n' + extra)
 	asked = ['mssh web1 "curl -H $TOKEN -o "/srv/one/zz', 'mssh web1 "ls /tmp; cat "/srv/one/new']
-	unevaluable = ['mssh web1 "echo ${!nope}; cat /srv/one/zz', 'mssh web1 "echo ${!nope}; cat /srv/two/A']
+	# (from bash 4.4, where ble.sh cannot evaluate them: see test_ble_sh_takes_the_host_s_names_for_no_file_here_and_keeps_what_was_typed)
+	unevaluable = ['mssh web1 "echo ${!bad}; cat /srv/one/zz', 'mssh web1 "echo ${!bad}; cat /srv/two/A'] if bash_version(host.env) >= 404 else []
 	try:
 		assert [tabbed(session, line) for line in asked + unevaluable] == asked + unevaluable
 		assert b'zq9' not in session.output

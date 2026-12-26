@@ -146,7 +146,7 @@ Runs after those changes, on 2026-12-25 and 26:
 - **Not run on it:** every completion test file, Python 3.11, a newer ble.sh, a real sshd, macOS.
 
 What the second review of ble.sh's TAB changed, on 2026-12-26:
-- Where no name goes on, the word typed goes in by the glue's own action, as typed. By ble.sh's action for a word it was written anew from ble.sh's value: a variable's value on the line, a quote closed in front of the path moved, and for a word ble.sh cannot evaluate (`${!nope}`) the command lost or doubled. For such a word nobody is asked any more.
+- Where no name goes on, the word typed goes in by the glue's own action, as typed. By ble.sh's action for a word it was written anew from ble.sh's value: a variable's value on the line, a quote closed in front of the path moved, and for a word ble.sh cannot evaluate (from bash 4.4 `${!x}` where `x` holds no variable's name) the command lost or doubled. For such a word nobody is asked any more.
 - The menu shows the name alone also under `menu-complete-display-prefix`, where it showed the directory with a variable's value in it.
 - Alt-* (insert all) closes each quote: left open, the next command stood outside a quote.
 - A space comes only where nothing but blanks stands behind the cursor, out of a quote too (`rm -rf data *`).
