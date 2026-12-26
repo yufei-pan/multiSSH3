@@ -155,14 +155,14 @@ def test_the_next_tab_goes_on_inside_the_directory(remote, opener, extra):   # n
 	('', 'mssh web1 cat /srv/{zz/sy', '', 'mssh web1 cat /srv/{zz/sy'),
 	# text right behind the cursor stays one word with the name
 	('setopt complete_in_word', 'mssh web1 rm /srv/one/*', LEFT, 'mssh web1 rm /srv/one/data*'),
-	# a name's end that stands behind the cursor goes in with the name, not twice (sy|slog), where several names go on the one that ends so.
-	# Nothing is left behind it then, so zsh's space or / comes, as at zsh's own TAB
-	('setopt complete_in_word', 'mssh web1 cat /srv/zz/syslog', LEFT * len('slog'), 'mssh web1 cat /srv/zz/syslog '),
-	('setopt complete_in_word', 'mssh web1 rm /srv/one/data', LEFT * len('data'), 'mssh web1 rm /srv/one/data '),
+	# a name's end that stands behind the cursor stays, and does not go in again (sy|slog), where several names go on the one that ends so.
+	# It stands behind the cursor, so no space, quote or / comes behind the name
+	('setopt complete_in_word', 'mssh web1 cat /srv/zz/syslog', LEFT * len('slog'), 'mssh web1 cat /srv/zz/syslog'),
+	('setopt complete_in_word', 'mssh web1 rm /srv/one/data', LEFT * len('data'), 'mssh web1 rm /srv/one/data'),
 	('setopt complete_in_word', 'mssh web1 "cat /srv/zz/syslog; id"', LEFT * len('slog; id"'), 'mssh web1 "cat /srv/zz/syslog; id"'),
-	('setopt complete_in_word', 'mssh web1 rm /srv/zz/secure.1', LEFT * len('.1'), 'mssh web1 rm /srv/zz/secure.1 '),
+	('setopt complete_in_word', 'mssh web1 rm /srv/zz/secure.1', LEFT * len('.1'), 'mssh web1 rm /srv/zz/secure.1'),
 	('setopt complete_in_word', 'mssh web1 ls /srv/zz/conf.d', LEFT * len('z/conf.d'), 'mssh web1 ls /srv/zz/conf.d'),
-	('setopt complete_in_word', 'mssh web1 ls /srv/zz', LEFT, 'mssh web1 ls /srv/zz/'),
+	('setopt complete_in_word', 'mssh web1 ls /srv/zz', LEFT, 'mssh web1 ls /srv/zz'),
 	# (and one that no name ends in stays behind what goes in)
 	('setopt complete_in_word', 'mssh web1 cat /srv/zz/syx', LEFT, 'mssh web1 cat /srv/zz/syslogx'),
 	# (nor is a letter taken off that the name ends in, but in front of the cursor)
@@ -171,6 +171,94 @@ def test_the_next_tab_goes_on_inside_the_directory(remote, opener, extra):   # n
 ])
 def test_a_path_with_the_cursor_inside_the_line(remote, settings, line, keys, expected):   # noqa: F811
 	assert typed(host_of(remote, TREE + ONE), line, keys + '\t', extra=settings) == expected
+
+
+# several names, and one, that end in what stands behind the cursor; a link to a directory beside a directory, a name cut short beside a whole one
+ENDS = ['srv/two/a.log', 'srv/two/b.log', 'srv/lo/a-1.log', 'srv/lo/a-2.log', 'srv/d/run1/', 'srv/d/run2/', 'srv/o/one/', 'srv/o/other/', 'srv/od/', 'srv/k/k=v1',
+	'srv/j/job old.log', 'srv/j/job-new.log', 'srv/m/messages-2024_1', 'srv/app/releases/conf']
+
+
+def ends_host(remote):   # noqa: F811
+	host = host_with(remote, ENDS)
+	os.symlink('releases', str(host.home / 'root' / 'srv' / 'app' / 'current'))
+	return host
+
+
+@pytest.mark.parametrize('line, rest, expected', [
+	# of several names the start they share goes in, and the end stays where it stood: no TAB takes a letter of it
+	('mssh web1 rm -rf /srv/two/', '.log', 'mssh web1 rm -rf /srv/two/.log'),
+	('mssh web1 "rm -rf /srv/two/', '.log && rm old', 'mssh web1 "rm -rf /srv/two/.log && rm old'),
+	('mssh web1 cat /srv/lo/a', '.log', 'mssh web1 cat /srv/lo/a-.log'),
+	# so a directory's / in front of a /
+	('mssh web1 ls /srv/app/rel', '/conf', 'mssh web1 ls /srv/app/releases/conf'),
+	('mssh web1 rm -rf /srv/d/', '/out', 'mssh web1 rm -rf /srv/d/run/out'),
+	('mssh web1 rm /srv/o', '/*', 'mssh web1 rm /srv/o/*'),
+	('mssh web1 rm /srv/o/', '/*', 'mssh web1 rm /srv/o/o/*'),
+	# a link to a directory, whose name comes without its /, and a directory
+	('mssh web1 ls /srv/app/cur', 'rent/conf', 'mssh web1 ls /srv/app/current/conf'),
+	('mssh web1 ls /srv/app/rel', 'eases/conf', 'mssh web1 ls /srv/app/releases/conf'),
+	('mssh web1 rm -rf /srv/app/', '/*', 'mssh web1 rm -rf /srv/app//*'),
+	# one of the names is cut short (job old.log): the one beside it is not the only one
+	('mssh web1 rm /srv/j/jo', '.log', 'mssh web1 rm /srv/j/job.log'),
+	# a - and a _ in the end, and a =, which is no command's path to look up
+	('mssh web1 cat /srv/m/mes', 'sages-2024_1', 'mssh web1 cat /srv/m/messages-2024_1'),
+	('mssh web1 cat /srv/k/', '=v1', 'mssh web1 cat /srv/k/k=v1'),
+])
+def test_what_stands_behind_the_cursor_stays_whatever_names_fit(remote, line, rest, expected):   # noqa: F811
+	assert typed(ends_host(remote), line + rest, LEFT * len(rest) + '\t', extra='setopt complete_in_word') == expected
+
+
+def test_a_link_to_a_directory_is_listed_in_front_of_a_slash(remote):   # noqa: F811
+	session = zsh_of(ends_host(remote), extra='setopt complete_in_word')
+	try:
+		rows = listed(session, 'mssh web1 ls /srv/app//*' + LEFT * 2)
+		assert ' '.join(rows).split() == ['current', 'releases/'], rows
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('settings, keys', [('', '\t\t'), ("zstyle ':completion:*' menu select", '\t\t\r'), ('setopt menu_complete', '\t'), ("zstyle ':completion:*' menu yes select", '\t\r')],
+	ids=['auto_menu', 'menu-select', 'menu_complete', 'menu-yes-select'])
+def test_a_name_chosen_in_the_menu_goes_in_front_of_the_end_that_stands_there(remote, settings, keys):   # noqa: F811
+	session = zsh_of(ends_host(remote), extra='setopt complete_in_word\n' + settings)
+	try:
+		session.send('mssh web1 rm /srv/two/.log' + LEFT * len('.log'))
+		session.settle_down()
+		for key in keys:
+			session.send(key)
+			session.settle_down()
+		assert session.line_after('', '') == 'mssh web1 rm /srv/two/a.log'
+	finally:
+		session.close()
+
+
+def test_an_enter_typed_while_the_host_is_asked_runs_the_end_that_stands_behind_the_cursor(remote):   # noqa: F811
+	host = ends_host(remote)
+	meanwhile(host, 'mssh web1 rm -rf /srv/two/.log' + LEFT * len('.log'), '\r', extra='setopt complete_in_word\n' + MSSH)
+	assert (host.home / 'ran').read_text() == 'rm -rf /srv/two/.log'
+
+
+# (no key typed while TAB waits: the cursor is looked at by a letter typed behind it)
+@pytest.mark.parametrize('settings, expected', [('', 'mssh web1 "cat /srv/one/datax && rm -rf old'),
+	('setopt always_to_end', 'mssh web1 "cat /srv/one/data && rm -rf oldx')], ids=['stock', 'always_to_end'])
+def test_after_tab_the_cursor_stays_behind_the_name(remote, settings, expected):   # noqa: F811
+	rest = ' && rm -rf old'
+	session = zsh_of(host_with(remote, ONE), extra='setopt complete_in_word\n' + settings)
+	try:
+		session.send('mssh web1 "cat /srv/one/' + rest + LEFT * len(rest) + '\t')
+		session.settle_down()
+		assert session.line_after('x', '') == expected
+	finally:
+		session.close()
+
+
+# (in an open quote zsh gives the completion none of them, and takes them itself as the quote closes)
+@pytest.mark.parametrize('line, blanks, expected', [
+	('mssh web1 "cat /srv/one/', '   ', 'mssh web1 "cat /srv/one/data" '),
+	('mssh web1 cat /srv/one/', ' ', 'mssh web1 cat /srv/one/data  '),
+], ids=['open-quote', 'outside'])
+def test_blanks_alone_behind_the_cursor(remote, line, blanks, expected):   # noqa: F811
+	assert typed(host_with(remote, ONE), line + blanks, LEFT * len(blanks) + '\t', extra='setopt complete_in_word') == expected
 
 
 # an open quote, and behind the cursor what this machine would run if the quote closed there
@@ -202,11 +290,12 @@ def test_no_quote_closes_in_front_of_what_stands_behind_the_cursor(remote, setti
 
 
 @pytest.mark.parametrize('line, rest, keys, expected', [
-	('mssh web1 "cat /srv/one/', ' && rm -rf old', 'x', 'mssh web1 "cat /srv/one/data && rm -rf oldx'),
-	("mssh web1 'cat /srv/one/", '; rm -rf old', 'x', "mssh web1 'cat /srv/one/data; rm -rf oldx"),
+	('mssh web1 "cat /srv/one/', ' && rm -rf old', 'x', 'mssh web1 "cat /srv/one/datax && rm -rf old'),
+	("mssh web1 'cat /srv/one/", '; rm -rf old', 'x', "mssh web1 'cat /srv/one/datax; rm -rf old"),
 	('mssh web1 "cat /srv/one/', ' && rm -rf old', '', 'mssh web1 "cat /srv/one/data && rm -rf old'),
+	('mssh web1 rm /srv/one/', '.bak', 'x', 'mssh web1 rm /srv/one/datax.bak'),
 ])
-def test_no_quote_closes_in_front_of_that_with_keys_typed_while_the_host_is_asked(remote, line, rest, keys, expected):   # noqa: F811
+def test_keys_typed_while_the_host_is_asked_go_behind_the_name_in_front_of_what_stands_there(remote, line, rest, keys, expected):   # noqa: F811
 	assert meanwhile(host_with(remote, TREE + ONE), line + rest + LEFT * len(rest), keys, extra='setopt complete_in_word') == expected
 
 
