@@ -1189,6 +1189,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: chief's decision C1403, 2026-12-25, not the user's words. To undo, the user says: "try a dropped login again also where the host may have
   refused it". It ends the retry of a command without ssh's log, which the user had kept on 2026-10-24 ("Drop the check (Recommended)").
 
+### A jump host that refuses the user after the login is tried again, with OpenSSH 9.9 or later
+- Kind: known limitation
+- What the operator sees: with OpenSSH 9.9 or later on this machine, where the first jump host takes the login and then refuses the user without a word
+  (PAM: an expired account, `pam_access`), mssh makes that login up to four times for each host behind it, a copy up to eight times (rsync, then scp),
+  with the password of `-p` where there is one. The hint at the end names both causes. As in 6.88. With an older OpenSSH it is made once, by a copy twice.
+- The way out: mend the account on the jump host.
+- Why: ssh says the same of a jump host whose `MaxStartups` turns connections away, `Connection closed by ADDRESS port PORT` and no more. With many hosts
+  behind one jump host that is the common case, and not trying again would fail scripts that work today.
+- Revisit when: ssh's lines tell the two apart.
+- Approved: chief's decision C1419, 2026-12-25, not the user's words. To undo, the user says: "never try a login at a jump host twice".
+
 ### A sync of a directory whose name is a pattern can go to its neighbour
 - Kind: known limitation
 - What the operator sees: `mssh -fs -f '/data/[ab]' web1` goes to `/data/a` on the host where that is there. As in 6.88.
