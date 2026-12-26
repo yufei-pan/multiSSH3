@@ -11,7 +11,7 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 | 4. the second answer | `RemoteQuestion.answer`, `_cmd_query` (the directive `more`, then the second answer) |
 | 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole), and `read -t 0` for keys typed while the host was asked |
 | 5b. mssh's line editor | `editor_question` (the command the cursor is in), `editor_host_names`, `LineEditor._put_in`, `choose` in `_cmd_edit` (the menu), `Response.cut` (which names are cut short), the word `ask=` in `_mssh_complete_run_edit` |
-| 5c. ble.sh | `_mssh_complete_ble_pressed` (which TAB asks), `_mssh_complete_ble_ready` (the wait that a key ends), `_mssh_complete_ble_names` (the names, handed to ble.sh one by one), the line behind sudo in `_mssh_complete_tab`, `COMPS` and `COMPV` in `_run_ssh` |
+| 5c. ble.sh | `_mssh_complete_ble_pressed` (which TAB asks), `_mssh_complete_ble_ready` (the wait that a key ends), `_mssh_complete_ble_names` (the names, put in by an action of the glue's own), the line behind sudo in `_mssh_complete_tab`, `COMPS` and `COMPV` in `_run_ssh` |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
 | tests | tests/test_complete_remote.py (a fake ssh), test_complete_remote_shell.py (a real bash), test_complete_remote_sshd.py (a real ssh and sshd) |
 
@@ -131,3 +131,17 @@ ble.sh (5c), on 2026-12-25:
 - **test_complete_remote.py and test_complete_remote_shell.py,** Python 3.14 (no ble.sh there): 419 passed, 33 skipped. Not run: Python 3.11 and 3.6 but for the images above, every completion test file, a real sshd, macOS.
 - **The existing tests with ble.sh or the glue's text** in test_complete_keys.py and test_complete_shells.py, bash 5.2: 79 and 1502 passed, 15 skipped, 1 expected failure.
 - **On the glue from before,** 26 of the 28 rows that stood then failed; the other two say that nobody is asked, and fail with the asking broken. 23 faults put in on purpose, one at a time: each fails a row. (Three proved nothing at first: the rows were mended.)
+
+What the review of ble.sh's TAB changed, on 2026-12-25:
+- The names go in by an action of the glue's own, which writes the text as typed up to its last `/`, then the name. By ble.sh's own actions a variable's value could go onto the line (`$TOKEN` became what it held), and a name chosen among several got a space, a link to a directory among them (`rm -rf link /*`).
+- A space, and a closed quote, come only behind a name that alone goes on and is finished, with no quote behind the cursor.
+- Behind `sudo` with options (`-u $USER`, `-p "a b"`) the line is cut at mssh's name: cut by ble.sh's words, which are evaluated, nobody was asked.
+- A TAB given up for a key works nothing more out, and the wait is taken up to the next whole second (cut off, a limit of 0.9 s waited 1 s for an engine that says 1.9).
+
+Runs after those changes, on 2026-12-25 and 26:
+- **The ble.sh rows of test_complete_remote_shell.py and test_complete_blesh.py:** bash 4.2 (CentOS 7), 4.4 (Rocky 8), 5.1 (EL9), 5.2 (Debian 13, and the image with the newest Python): 112 passed each.
+- **test_complete_remote.py and test_complete_remote_shell.py,** Python 3.14 (no ble.sh there): 474 passed, 60 skipped.
+- **14 faults put in on purpose,** one at a time, on bash 5.2: each fails a row.
+- **Measured** as in the table above, with the glue's own action: 5,000 of the host's names took 1.71 s on bash 4.2 and 0.57 s on 5.2, 500 took 0.61 and 0.23 s.
+- **Not run on it:** every completion test file, Python 3.11, a newer ble.sh, a real sshd, macOS.
+
