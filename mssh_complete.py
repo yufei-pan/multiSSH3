@@ -8018,6 +8018,14 @@ _mssh_complete_tab() {
 	if (( _mssh_complete_ble )) && [[ -n ${comp_line+set} && -n ${comp_point+set} && -n ${COMPS+set} && $COMPS == "${progcomp_prefix-}"* ]]; then
 		_mssh_complete_typed_line=1
 		_mssh_complete_before=${comp_line:0:comp_point}
+		# (behind sudo or nohup, bash-completion hands on the words from mssh's name on, and the line starts there for the engine too)
+		if [[ ${comp_words[0]-} != "${COMP_WORDS[0]-}" ]]; then
+			_mssh_complete_line=$_mssh_complete_before
+			for _mssh_complete_item in ${comp_words[@]+"${comp_words[@]}"}; do
+				[[ $_mssh_complete_item == "${COMP_WORDS[0]-}" ]] && { _mssh_complete_before=$_mssh_complete_line; break; }
+				_mssh_complete_line=${_mssh_complete_line#*"$_mssh_complete_item"}
+			done
+		fi
 		_mssh_complete_after=${comp_line:comp_point}
 		_mssh_complete_subword=${COMPS:${#progcomp_prefix}}
 		# the name to complete files for: ble.sh's own value of the word, COMPV (quotes off, a ~ and a $HOME expanded here), which
