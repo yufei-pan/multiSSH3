@@ -1279,7 +1279,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### In a quoted command, a word glued to a background `&` is completed as the command's argument
 - Kind: known limitation
-- What the operator sees: in bash, ble.sh and fish, `mssh h "sleep 9 &tai<TAB>` completes no command's name, though the remote shell starts a
+- What the operator sees: in every shell `mssh h "sleep 9 &tai<TAB>` completes no command's name, though the remote shell starts a
   command there. With a blank behind the `&` it does (6.90).
 - Why: a `&` inside a word looks the same: `mssh h "cat a&b/zz<TAB>` for a directory `a&b` here, or `?a=1&b=2` in an address.
 - Revisit when: an operator asks.
@@ -1395,7 +1395,8 @@ each entry).
   would need the glue to read the remote word's own quotes.
   Tried while 6.90 was built, and taken out: names put in without that quote. Where several fit, or beside a word of mssh's
   history, what all share ends in front of the quote, and TAB took typed text off the line.
-- Revisit when: 6.91, which is to write such names inside that quote, as in fish (6.90).
+- Revisit when: 6.91, which is to write such names inside that quote, as in fish (6.90), and to leave a `\"` where several names fit: that
+  readline takes it off the line is a fault that is planned to go (6.89 has it too), not a part of the approval below.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
 
 ### A name holding `;`, `|` or `(` in a quoted command cannot be continued
@@ -1891,6 +1892,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: known limitation
 - What the operator sees: in `webs=web3 mssh webs rm /scratch/<TAB>`, in `export webs=web3; mssh webs …` on one line, or behind `env webs=…` or
   `sudo`, TAB gives the file names of the first host that `webs` has in this shell; Enter runs on the hosts that the line, or root, gives it.
+  (bash 4.2, as on CentOS 7, asks nobody for the first form and the one with `env`.)
 - The way out: `export webs=web3` on a line of its own first.
 - Why: bash hands a completion only the command from its name on, nothing of what stands in front.
 - Revisit when: bash does, or somebody meets it.

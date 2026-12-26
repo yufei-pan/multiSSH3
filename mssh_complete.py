@@ -5220,9 +5220,9 @@ class Engine(object):
 # connection is opened, no key or password tried. Today's answer goes out first; only bash's own TAB asks (request flag ask=SECONDS).
 # seconds one TAB may wait for the host, both ssh processes together (MSSH_COMPLETE_REMOTE_TIMEOUT sets it, 0 asks nobody). Measured with
 # OpenSSH 7.4 to 10.6 on one machine: ssh -G 6 to 14 ms, a command over the connection 24 to 63 ms, a listing of 20,000 names 30 to 130 ms
-# (the look at a lone link adds about 50 ms there with bash 4.2 as sh, which expands the names; 0.35 s at 100,000 names). mssh, which says
-# whom to ask (_remote_destination), takes 20 ms (Python 3.14) to 40 ms (3.6) to load and answer, and 8 to 15 ms more for each 1,000 hosts of a group.
-# The rest is for the way to the host and a login shell that loads a site's modules
+# (the look at a lone link adds about 50 ms there with bash 4.2 as sh, which expands the names; 0.35 s at 100,000 names). The rest is for the
+# way to the host and a login shell that loads a site's modules. Not in it: the 20 ms (Python 3.14) to 40 ms (3.6) that mssh takes to load and to
+# say whom to ask (_remote_destination), and 8 to 30 ms more for each 1,000 hosts of a group, the most on a busy machine
 REMOTE_LIMIT = 1.0
 REMOTE_PAUSE = 60.0       # seconds in which no host is asked after one did not answer in time: its command may hang there, in one of the ten sessions a connection has
 REMOTE_LATE_NAME = 'remote-paths.late'   # touched when a host did not answer in time
@@ -5295,10 +5295,11 @@ class RemoteQuestion(object):
 		directives = {'nodefault', 'listed'}
 		vain = Response(first.context)
 		vain.directives = {'vain'}
-		until = time.monotonic() + self.limit
 		notes = os.path.join(self.engine.directory, REMOTE_LISTINGS_NAME)
 		try:
 			destination = _remote_destination(self.engine, *self.hosts)
+			# (the host's time starts here: a group of 10,000 hosts, written out on a busy machine, left it none, and one late host stops the asking for a minute)
+			until = time.monotonic() + self.limit
 			shared = _connection_to_ask(destination, self.limit, until, notes) if destination is not None else None
 			if shared is None:
 				return None
@@ -5524,7 +5525,7 @@ def remote_names(shared, directory, typed, limit, until, directives, notes):
 	space behind the name.
 
 	Raises:
-		RemoteLate: no answer by the time until, limit seconds after TAB, or one too long to read
+		RemoteLate: no answer by the time until, limit seconds after mssh said whom to ask, or one too long to read
 	'''
 	socket, connection = shared
 	past = _past_listings(notes, connection)
@@ -12434,9 +12435,9 @@ def _cmd_query():
 	nul = request.flags.get('nul', '1') != '0'
 	question = response.question
 	if question is not None:
-		# a second answer may follow: the shell waits for the seconds the host is given and one more. It reads the answer a byte at a time: 5,000
-		# words of 100 characters took it 0.4 to 0.9 s from the end of the host's listing (bash 5.2, a load of 130, 9 runs). A silent host costs
-		# nothing more: the shell's read ends with this process
+		# a second answer may follow: the shell waits for the seconds the host is given and one more, in which mssh says whom to ask and the shell
+		# reads the answer, a byte at a time: 5,000 words of 100 characters took it 0.4 to 0.9 s from the end of the host's listing (bash 5.2, a load
+		# of 130, 9 runs). A silent host costs nothing more: the shell's read ends with this process
 		response.directives.add('more={:.2f}'.format(question.limit + 1.0))
 	sys.stdout.buffer.write(format_response(response, nul=nul))
 	sys.stdout.buffer.flush()
@@ -12450,7 +12451,7 @@ def _cmd_query():
 def _ask_the_host(question, first):
 	'''
 	question's answer (RemoteQuestion.answer), None where there is none, whatever the reason. A Ctrl-C or a closed terminal does not end
-	the engine here: it ends by the question's limit, with the ssh it started, which would be left behind.
+	the engine here: it ends by the question's limit, which starts once mssh has said whom to ask, with the ssh it started, which would be left behind.
 	'''
 	import signal
 	handlers = [(number, signal.signal(number, signal.SIG_IGN)) for number in (signal.SIGINT, signal.SIGHUP)]

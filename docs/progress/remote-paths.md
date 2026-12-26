@@ -26,7 +26,7 @@ What the reviews changed:
 - Tests that could not fail now can, each tried with its behaviour broken. CI requires the sshd test, and the CentOS 7 image has an sshd (the image was not rebuilt here, and the workflow has not run).
 - A `Match exec` line of the ssh config turns the asking off, mssh's own and `Match exec true` aside; so does an Include that ssh expands itself.
 - A path inside a substitution that the operator's own shell runs is asked of nobody, and ssh gets none of the typed line by its environment.
-- Which hosts the typed word stands for, mssh itself says at the TAB, by the shell's variables and the env files as they are then (`_remote_destination`), and no longer the index's aliases, which another time and another shell's variables had made: TAB could ask another host than the command went to. The test compares the two for 50 words, with the hosts taken from a run of mssh.
+- Which hosts the typed word stands for, mssh itself says at the TAB, by the shell's variables and the env files as they are then (`_remote_destination`), and no longer the index's aliases, which another time and another shell's variables had made: TAB could ask another host than the command went to. The test compares the two for 52 lines, with the hosts taken from a run of mssh.
 
 Measured, on a busy machine (the fastest of 9 each), TAB with that many names, the host's against today's answer with as many local ones:
 

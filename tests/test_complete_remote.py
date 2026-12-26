@@ -254,6 +254,7 @@ ASKED = [
 	('mssh dns[2-4] tail /var/log/', '', 'dns2', '/var/log/'),
 	# (behind an option too where its own name is typed, and its members right behind mssh)
 	('mssh -q racks tail /var/log/', '', 'rack7', '/var/log/'),
+	('mssh -q ops@racks tail /var/log/', '', 'ops@rack7', '/var/log/'),
 	('mssh rack8 tail /var/log/', '', 'rack8', '/var/log/'),
 	# in quotes, behind other commands, in front of other words
 	("mssh web1 'tail /var/log/", '', 'web1', '/var/log/'),
@@ -899,6 +900,22 @@ def test_the_engine_ends_within_the_limit_and_a_tenth_of_a_second(remote, monkey
 		assert asked.answer(mc.Response()).directives == {'vain'}
 		took.append(time.monotonic() - began)
 	assert min(took) >= 0.6 and min(took) <= 0.7, took
+
+
+def test_the_time_mssh_takes_to_say_whom_to_ask_is_not_the_host_s(remote, monkeypatch):
+	# (a group of 10,000 hosts on a busy machine: its first host counted as late before anybody asked it, and no host was asked for a minute)
+	host = remote()
+	as_the_engine_s_process(host, monkeypatch)
+	first = mc.answer(mc.Request('bash', 'mssh web1 tail /var/log/s', '', '/var/log/s', flags={'ask': '30'}))
+	whom, clock, passed = mc._remote_destination, time.monotonic, []
+	def slow(*given):
+		passed.append(31)
+		return whom(*given)
+	monkeypatch.setattr(mc, '_remote_destination', slow)
+	monkeypatch.setattr(time, 'monotonic', lambda: clock() + sum(passed))
+	second = mc._ask_the_host(first.question, first)
+	assert passed and [candidate.text for candidate in second.candidates] == ['/var/log/secure', '/var/log/sssd/', '/var/log/syslog']
+	assert not (host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME).exists()
 
 
 # ---- what is taken for an answer
