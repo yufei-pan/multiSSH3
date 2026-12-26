@@ -151,3 +151,9 @@ What the second review of ble.sh's TAB changed, on 2026-12-26:
 - Alt-* (insert all) closes each quote: left open, the next command stood outside a quote.
 - A space comes only where nothing but blanks stands behind the cursor, out of a quote too (`rm -rf data *`).
 - Gone: ble.sh's switch that skips its look whether a name fits (its filter lets every name through where a host is asked), and a row that tested nothing of the glue.
+
+Runs after those changes, on 2026-12-26:
+- **The ble.sh rows of test_complete_remote_shell.py and test_complete_blesh.py:** CentOS 7 (bash 4.2) and Rocky 8 (4.4) 123 passed each. EL9 (5.1), Debian 13 (5.2) and the image with the newest Python 123 passed each before the two tests with a word that ble.sh cannot evaluate changed, and their 3 cases after. (4.2 and 4.4 first failed 3 cases: `${!nope}` is no error there.)
+- **test_complete_remote_shell.py,** Python 3.14 (no ble.sh there): 225 passed, 70 skipped.
+- **Each change broken on purpose,** one at a time, on bash 5.2: each fails a row; the two on the word typed on 4.4 too.
+- **Not run on it:** every completion test file, Python 3.11, a newer ble.sh, a real sshd, macOS.
