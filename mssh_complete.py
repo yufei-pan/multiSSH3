@@ -2302,7 +2302,8 @@ def serialize_knowledge(memory):
 
 # The options that leave ssh's way to a host as it is: which hosts, as which user, by which ssh with which options. On a line that gives
 # others TAB does not ask the host for its file names (remote_question): -ea, -pre, -M, -X, -11, --config_file, --script, those
-# for env files (they say what an alias stands for), and those of lines that run nothing. An option in neither list fails a test
+# for env files (they say what an alias stands for), and those of lines that run nothing. Nor on one with --host_file, which is among these
+# as a config may set one for all runs (_asks_as_the_run). An option in neither list fails a test
 # (tests/test_complete_remote.py, which holds the others); one the engine does not know is one of the others
 ASK_DESTS = frozenset(('username', 'password', 'identity_file', 'use_key', 'file', 'file_sync', 'scp', 'gather_mode', 'timeout',
 	'use_script_timeout', 'repeat', 'interval', 'ipmi_interface_ip_prefix', 'ipmi_username', 'ipmi_password', 'ipmi_args', 'ipmi_method',
@@ -5219,7 +5220,8 @@ class Engine(object):
 # connection is opened, no key or password tried. Today's answer goes out first; only bash's own TAB asks (request flag ask=SECONDS).
 # seconds one TAB may wait for the host, both ssh processes together (MSSH_COMPLETE_REMOTE_TIMEOUT sets it, 0 asks nobody). Measured with
 # OpenSSH 7.4 to 10.6 on one machine: ssh -G 6 to 14 ms, a command over the connection 24 to 63 ms, a listing of 20,000 names 30 to 130 ms
-# (the look at a lone link adds about 50 ms there with bash 4.2 as sh, which expands the names; 0.35 s at 100,000 names).
+# (the look at a lone link adds about 50 ms there with bash 4.2 as sh, which expands the names; 0.35 s at 100,000 names). mssh, which says
+# whom to ask (_remote_destination), takes 20 ms (Python 3.14) to 40 ms (3.6) to load and answer, and 8 to 15 ms more for each 1,000 hosts of a group.
 # The rest is for the way to the host and a login shell that loads a site's modules
 REMOTE_LIMIT = 1.0
 REMOTE_PAUSE = 60.0       # seconds in which no host is asked after one did not answer in time: its command may hang there, in one of the ten sessions a connection has
@@ -5266,15 +5268,15 @@ class RemoteLate(Exception):
 
 class RemoteQuestion(object):
 	'''
-	What TAB asks a host: the file names in the directory of path there. destination: [user@]host as the run gives it to ssh; lead: the
+	What TAB asks a host: the file names in the directory of path there. hosts: what of the line says which host (_line_hosts); lead: the
 	text of a quoted command in front of path; limit: the seconds it may take; base: what of the word the shell keeps (_word_base).
 	'''
-	__slots__ = ('engine', 'base', 'destination', 'lead', 'path', 'limit')
+	__slots__ = ('engine', 'base', 'hosts', 'lead', 'path', 'limit')
 
-	def __init__(self, engine, base, destination, lead, path, limit):
+	def __init__(self, engine, base, hosts, lead, path, limit):
 		self.engine = engine
 		self.base = base
-		self.destination = destination
+		self.hosts = hosts
 		self.lead = lead
 		self.path = path
 		self.limit = limit
@@ -5296,7 +5298,8 @@ class RemoteQuestion(object):
 		until = time.monotonic() + self.limit
 		notes = os.path.join(self.engine.directory, REMOTE_LISTINGS_NAME)
 		try:
-			shared = _connection_to_ask(self.destination, self.limit, until, notes)
+			destination = _remote_destination(self.engine, *self.hosts)
+			shared = _connection_to_ask(destination, self.limit, until, notes) if destination is not None else None
 			if shared is None:
 				return None
 			names = remote_names(shared, directory, typed, self.limit, until, directives, notes)
@@ -5345,7 +5348,8 @@ def remote_question(engine, request, context, base):
 	'''
 	import re
 	limit = _remote_limit(request.flags.get('ask', '0'))
-	if not limit or not engine.asks or base is None or not context.dests <= ASK_DESTS:
+	# (a hosts file of the line's own says which names are hosts and stand for no group: mssh is asked by the one it reads without the option)
+	if not limit or not engine.asks or base is None or not context.dests <= ASK_DESTS or 'host_file' in context.dests:
 		return None
 	lead, path = '', context.value if context.remote else ''
 	if context.slot == SLOT_COMMAND and context.mode == 'plain':
@@ -5365,10 +5369,10 @@ def remote_question(engine, request, context, base):
 	if len(inner) > len(texts):
 		# a substitution open at the cursor, which the operator's own shell runs: the path is read on this machine
 		return None
-	destination = _remote_destination(engine, request, context)
-	if destination is None or _remote_was_late(engine.directory):
+	hosts = _line_hosts(engine, request, context)
+	if hosts is None or _remote_was_late(engine.directory):
 		return None
-	return RemoteQuestion(engine, base, destination, lead, path, limit)
+	return RemoteQuestion(engine, base, hosts, lead, path, limit)
 
 def _names_a_password(word):
 	'''Whether a word of a remote command, as typed, is an option with "pass" in its name, or sshpass, whose -p takes the password.'''
@@ -5382,18 +5386,10 @@ def _remote_limit(text):
 		return REMOTE_LIMIT
 	return float(text) if _is_digits(text.replace('.', '', 1)) else 0.0
 
-def _remote_destination(engine, request, context):
+def _line_hosts(engine, request, context):
 	'''
-	The first host of the line's hosts word that mssh does not have on its list of unreachable ones, as the run gives it to ssh
-	([user@]host), or None where that is not known. Only a host the index holds: a password that the line gives in a place where mssh
-	takes it for the hosts (mssh -P hunter2 web1, where -P is no password option of mssh's) is none. Two sources often hold a password as a
-	host: mssh's history, once such a line has run, and an env file's variable, a list of hosts to the index where a comma stands in it
-	(DBPW=Tr0ub4,dor9). Where an option stands in front of the hosts word, they alone do not make a name typed there known; the members of
-	an alias typed by its own name are. (A third, mssh's own known hosts file, holds one where DNS answered for such a line's word and an sshd
-	stood there: it counts, as it is what makes the hosts one works on known.)
-	To mssh a variable of this shell stands in front of the env files, DNS and the ssh config, and it may have been set, here or in another
-	shell, since the index was built: a name that is one is known only where its value gives the hosts the index has of it, by names that are
-	no variables themselves.
+	What of the line says where its run goes, for _remote_destination: (the text of its hosts word, the user -u gives, whether an option stands in
+	front of that word), or None where mssh may take another word for its hosts, or get another text or user than the line shows.
 	'''
 	number = next((number for number, (role, _) in enumerate(context.roles) if role == ROLE_HOSTS), None)
 	if number is None or not _hosts_word_known(context.words, context.roles, engine.spec) or _shell_expands(context.words[number], request.shell):
@@ -5402,19 +5398,34 @@ def _remote_destination(engine, request, context):
 	if user is None and 'username' in context.dests:
 		# -u among short options written together (-quroot), whose value the options here do not hold
 		return None
-	user = engine._line_user(user)
+	return context.words[number].text, engine._line_user(user), number > 0
+
+def _remote_destination(engine, hosts, user, behind_option):
+	'''
+	The first host that a run on hosts (_line_hosts) goes to, of those that mssh does not have on its list of unreachable ones, as the run gives it to
+	ssh ([user@]host), or None where that one is not known.
+
+	Which hosts the text stands for, mssh says itself, as it does for a run that starts now: by this shell's variables, the env files and the hosts file
+	as they are. It looks nothing up for that, starts nothing and prints nothing. (The index has an answer too, its aliases, from another time and
+	maybe from another shell's variables: by that one TAB asked another host than the command went to. And no rule on the text tells where the two
+	agree: a variable may stand in front of a group, inside one, or have the name of one of its hosts.)
+
+	Known is only a host the index holds: a password that the line gives in a place where mssh takes it for the hosts (mssh -P hunter2 web1, where -P
+	is no password option of mssh's) is none. Two sources often hold a password as a host: mssh's history, once such a line has run, and an env file's
+	variable, a list of hosts to the index where a comma stands in it (DBPW=Tr0ub4,dor9). Where an option stands in front of the hosts word, they
+	alone do not make a name typed there known; the members of an alias typed by its own name are. (A third, mssh's own known hosts file, holds one
+	where DNS answered for such a line's word and an sshd stood there: it counts, as it is what makes the hosts one works on known.)
+	'''
+	mssh = _import_mssh()
+	# (mssh keeps a range or a network of more than this whole, as one name that nobody knows. Written out, a /12 took it 11 s and 1 GB)
+	mssh._HOSTS_PER_NAME_LIMIT = ALIAS_HOSTS_LIMIT
 	unavailable = read_unavailable(engine.directory)
-	for typed_user, name, _ in _host_parts(context.words[number]):
-		if not name:
-			return None
-		members, _, own_users = engine._host_members(name) or ([name], 1, [''])
-		if _in_environ(name) and not engine._valid_at_once(name):
-			value = os.environ[name]
-			if engine._members(value) != set(members) or any(_in_environ(word.rpartition('@')[2]) for word in split_hosts(value)):
-				return None
-		doubted = SRC_HISTORY | SRC_ALIAS if number and engine.hosts.alias_index(name) is None else 0
-		for member, own_user in zip(members, own_users):
-			run = _run_name(member, typed_user, user, own_user)
+	for word in mssh._host_tokens_in_order(hosts):
+		doubted = SRC_HISTORY | SRC_ALIAS if behind_option and engine.hosts.alias_index(word.rpartition('@')[2]) is None else 0
+		# (a user typed with the word has taken the place of its hosts' own)
+		for name in mssh.expand_hostnames_local([word])[0]:
+			own_user, _, member = name.rpartition('@')
+			run = _run_name(member, '', user, own_user)
 			if run in unavailable:
 				continue
 			known = engine.hosts.sources(member) & ~doubted

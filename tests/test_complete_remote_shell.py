@@ -305,6 +305,17 @@ def test_a_host_that_gives_no_answer_leaves_this_machine_s_names(remote, why, sc
 	assert len(host.calls()) == 2
 
 
+@pytest.mark.parametrize('set_there, asked', [('', 'web2'), ('export webs=web3', 'web3'), ('unset webs', 'web1'), ('declare +x webs; webs=web3', 'web1')])
+def test_a_group_is_what_it_is_in_the_shell_where_tab_is_pressed(remote, set_there, asked):   # noqa: F811
+	# the index was built from a shell with webs=web2, in front of the env file's web1. A variable that is not exported is none to a command
+	host = host_with(remote, TREE, known='web1,web2,web3 ssh-rsa AAAA\n', env_lines='webs=web1\n')
+	host.env['webs'] = 'web2'
+	build_index(host.env)
+	line = 'mssh webs tail /srv/zz/sy'
+	assert typed(host, line, extra=set_there) == line + 'slog '
+	assert [call[-1] for call in host.calls() if call[0] == '-G'] == [asked]
+
+
 @pytest.mark.parametrize('how', [{'limit': 'MSSH_COMPLETE_REMOTE_TIMEOUT=0'}, {'limit': 'MSSH_COMPLETE_REMOTE_TIMEOUT=soon'}, {'glue': 'older'}], ids=str)
 def test_where_nobody_is_asked(remote, how):   # noqa: F811
 	# turned off; a glue file from before (it sends no such flag, so the engine says no "more")
@@ -444,7 +455,7 @@ def test_keys_typed_while_a_host_is_asked_in_vain_go_on_from_the_line(remote, th
 	('mssh web1 cat {local}/zz', '| head', 'mssh web1 cat {local}/zzplain | head'),
 ])
 def test_without_an_open_connection_keys_typed_ahead_come_behind_what_tab_puts_in(remote, line, keys, expected):   # noqa: F811
-	# (as before: nobody is waited for but ssh -G, which looks for the connection in a few ms, and TAB Enter typed fast runs the line completed)
+	# (as before: nobody is waited for but mssh and ssh -G, which look for the connection in some 30 ms, and TAB Enter typed fast runs the line completed)
 	host = host_with(remote, TREE, local=['zzplain'], history=HISTORY + OLD_BACKUP)
 	assert typed_meanwhile(host, line.format(local=host.local), keys, "echo 'controlpath none'; exit 0", which='G') == expected.format(local=host.local)
 	assert [call[0] for call in host.calls()] == ['-G']

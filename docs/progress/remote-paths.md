@@ -7,7 +7,7 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 |---|---|
 | 1. the options that leave ssh's way to a host as it is, and what the config says | `ASK_DESTS` and `_asks_as_the_run` beside `build_index`; `read_ssh_config` (a `ControlPath` line; the `Match exec` lines and the Include lines that ssh expands itself, which turn the asking off); the `asks` row in the index's `config` section; `engine_for` and `Engine.asks`; the test that every option of mssh stands in one of the two lists |
 | 2. when it asks | `Context` (the words and roles, the options given), `remote_question`, called by `Engine.query` for a request with `ask=SECONDS` |
-| 3. the asking | `_run_ssh`, `_shared_connection`, `remote_names`, the pause (`REMOTE_LATE_NAME`), the connections that are not asked again (`REMOTE_LISTINGS_NAME`) |
+| 3. the asking | `_line_hosts` and `_remote_destination` (which host), `_run_ssh`, `_shared_connection`, `remote_names`, the pause (`REMOTE_LATE_NAME`), the connections that are not asked again (`REMOTE_LISTINGS_NAME`) |
 | 4. the second answer | `RemoteQuestion.answer`, `_cmd_query` (the directive `more`, then the second answer) |
 | 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole) |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
@@ -26,6 +26,7 @@ What the reviews changed:
 - Tests that could not fail now can, each tried with its behaviour broken. CI requires the sshd test, and the CentOS 7 image has an sshd (the image was not rebuilt here, and the workflow has not run).
 - A `Match exec` line of the ssh config turns the asking off, mssh's own and `Match exec true` aside; so does an Include that ssh expands itself.
 - A path inside a substitution that the operator's own shell runs is asked of nobody, and ssh gets none of the typed line by its environment.
+- Which hosts the typed word stands for, mssh itself says at the TAB, by the shell's variables and the env files as they are then (`_remote_destination`), and no longer the index's aliases, which another time and another shell's variables had made: TAB could ask another host than the command went to. The test compares the two for 50 words, with the hosts taken from a run of mssh.
 
 Measured, on a busy machine (the fastest of 9 each), TAB with that many names, the host's against today's answer with as many local ones:
 

@@ -3,6 +3,8 @@ TAB in a path on the remote host asks that host for its file names, over the con
 takes for an answer, and that no password and no other word of the line gets out. A fake ssh stands in for the real one here, which
 test_complete_remote_sshd.py runs; the shells are in test_complete_remote_shell.py.
 '''
+import collections
+import copy
 import json
 import os
 import re
@@ -40,8 +42,8 @@ OTHER_DESTS = {
 	'store_config_file': 'runs nothing', 'generate_config_file': 'runs nothing', 'completion': 'runs nothing', 'help': 'runs nothing', 'version': 'runs nothing',
 }
 FAKE_SSH = '''#!/bin/sh
-# argv, one line a call, its words between \\x1f; the environment beside it
-{{ printf '%s\\037' "$@"; echo; }} >> {log}/calls
+# argv, one line a call, its words between \\x1f, in one write (mssh starts several at once); the environment beside it
+called=$(printf '%s\\037' "$@"); printf '%s\\n' "$called" >> {log}/calls
 env >> {log}/environment
 if [ "$1" = -G ]; then
 	. {log}/G
@@ -315,7 +317,7 @@ NOT_ASKED = [
 	('mssh -ea -p2222 web1 tail /var/log/', ''), ("mssh -ea '-p 2222' web1 tail /var/log/", ''), ("mssh '-ea -p2222' web1 tail /var/log/", ''),
 	('mssh -pre 10.1. web1 tail /var/log/', ''), ('mssh -M web1 tail /var/log/', ''), ('mssh -qM web1 tail /var/log/', ''), ('mssh -X web1 web1,web2 tail /var/log/', ''),
 	('mssh web1,web2 tail /var/log/', ' -X web1'), ('mssh -11 web1 tail /var/log/', ''), ('mssh --config_file=x.json web1 tail /var/log/', ''),
-	('mssh -ef x.env web1 tail /var/log/', ''), ('mssh -efs x.env web1 tail /var/log/', ''), ('mssh -C web1 tail /var/log/', ''), ('mssh --script web1 tail /var/log/', ''),
+	('mssh -ef x.env web1 tail /var/log/', ''), ('mssh -efs x.env web1 tail /var/log/', ''), ('mssh --host_file x web1 tail /var/log/', ''), ('mssh web1 tail /var/log/', ' --host_file=x'), ('mssh -C web1 tail /var/log/', ''), ('mssh --script web1 tail /var/log/', ''),
 	# mssh stops at the line before its hosts word
 	('mssh --passwd web2 web1 tail /var/log/', ''), ('mssh -ia -P web2 web1 tail /var/log/', ''), ("mssh 'web1 -p x' tail /var/log/", ''),
 	# the same where a mark that ends a command stands in the password itself, and, the price of that, behind such a mark that is one
@@ -346,12 +348,28 @@ def lines(tmp_path_factory):
 	host.close()
 
 
-def question(host, monkeypatch, before, after='', flags='ask=30'):
+Asked = collections.namedtuple('Asked', 'destination path limit answer')
+
+
+def as_the_engine_s_process(host, monkeypatch):
+	'''This process with the environment that host gives the engine's, and with mssh as one that starts now has it: nothing read before, the hosts file of host's.'''
 	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
 		monkeypatch.setenv(name, host.env[name])
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_HOST_FILE', str(host.home / 'hosts'))
+	monkeypatch.setattr(multiSSH3, '_HOSTS_PER_NAME_LIMIT', multiSSH3._HOSTS_PER_NAME_LIMIT)
+	multiSSH3._etc_hosts.clear()
+	multiSSH3.getIP.cache_clear()
+	multiSSH3._refresh_expansion_caches()
+
+
+def question(host, monkeypatch, before, after='', flags='ask=30'):
+	'''What a TAB at before asks and of which host, or None where it asks nobody.'''
+	as_the_engine_s_process(host, monkeypatch)
 	word = before.rsplit(' ', 1)[-1].lstrip('"\'')
 	request = mc.Request('bash', before, after, word, flags=mc.parse_flags(flags))
-	return mc.answer(request).question
+	asked = mc.answer(request).question
+	destination = asked and mc._remote_destination(asked.engine, *asked.hosts)
+	return Asked(destination, asked.path, asked.limit, asked.answer) if destination else None
 
 
 @pytest.mark.parametrize('before, after, destination, directory', ASKED)
@@ -369,36 +387,116 @@ def test_a_line_that_asks_nobody(lines, monkeypatch, before, after):
 	assert after is not None or question(lines, monkeypatch, before, '', 'ask=').limit == mc.REMOTE_LIMIT
 
 
-@pytest.mark.parametrize('typed, variables, destination', [
-	# the value that the index has, in any order
-	('webs', {'webs': 'web1,web2'}, 'web1'), ('webs', {'webs': 'ops@web2 web1'}, 'web1'),
-	# another one: set since, in another shell, or in front of the one of an env file. A variable takes the place of a host's name too
-	('webs', {'webs': 'web2'}, None), ('webs', {'webs': 'web2,10.0.0.7'}, None), ('web1', {'web1': 'web2'}, None), ('web1,web2', {'web1': 'web2'}, None),
-	('ops@webs', {'webs': 'web2'}, None), ('webs', {'webs': ''}, None), ('dns1', {'dns1': 'web1'}, None),
-	# a name in the value that is a variable itself
-	('all', {'all': 'racks,web1'}, 'rack7'), ('all', {'all': 'racks,web1', 'racks': 'web2'}, None),
-	# (one that the line does not name; and to mssh the hosts file stands in front of them)
-	('webs', {'racks': 'web2'}, 'web1'), ('db9', {'db9': 'web2'}, 'db9'),
-])
-def test_a_variable_of_this_shell_is_asked_for_by_the_value_it_has_now(remote, monkeypatch, typed, variables, destination):
-	# (up to then the first host of the value that the index was built with was asked, and the command went to another one)
-	host = remote(env_lines='webs=web2,web1\nracks=rack7,rack8\nall=racks,web1\n')
-	(host.home / 'hosts').write_text('10.0.0.9 db9\n')
-	build_index(host.env)
-	for name, value in variables.items():
-		monkeypatch.setenv(name, value)
-	asked = question(host, monkeypatch, 'mssh {} tail /var/log/'.format(typed))
-	assert (asked and asked.destination) == destination
+# ---- which host: the one that the command goes to, whatever the index has of the word from another time or another shell
+# the env file. (none: an empty group; loop: one that holds its own name; inner, outer: filled in from a name that the file sets, and from one that it does
+# not; the last three have the names of known hosts, and TAB offers none of them as a group: a blank in the list, a name like a secret's, a network)
+GROUPS = ('webs=web2,web1\nracks=rack7,rack8\nall=racks,web1\nowned=ops@web1,web2\nnone=\nloop=loop,web3\ninner=$racks,web1\nouter=$beyond,web2\n'
+	'gpu1="web3 web2"\npassweb=web3,web2\nnet1=10.0.0.8/30\n')
+# (the hosts as typed, the variables of the shell that the index was built from, those of the shell at TAB and at Enter, and where the command goes:
+# written here to be read, the test has it from mssh itself. TAB asks the first of them)
+WHICH_HOST = [
+	# hosts by their names, a list, ranges, a user in front; one that the ssh config alone knows; one of the hosts file; addresses and a network
+	('web1', {}, {}, 'web1'), ('web3,web1', {}, {}, 'web3 web1'), ('web[2-3],web1', {}, {}, 'web2 web3 web1'), ('web[a-b]', {}, {}, 'weba webb'), ('ops@web1', {}, {}, 'ops@web1'),
+	('root@admin@web1', {}, {}, 'root@web1'), ('al@corp.example@web1', {}, {}, 'al@corp.example@web1'),
+	('dns1', {}, {}, 'dns1'), ('db9', {}, {}, 'db9'), ('10.0.0.7', {}, {}, '10.0.0.7'), ('10.0.0.[7-8]', {}, {}, '10.0.0.7 10.0.0.8'), ('10.0.0.008', {}, {}, '10.0.0.8'),
+	('10.0.0.8/30', {}, {}, '10.0.0.9 10.0.0.10'),
+	# a group of the env file, a group of groups, one with a user in it, which a user typed takes the place of and -u does not
+	('webs', {}, {}, 'web1 web2'), ('all', {}, {}, 'rack7 rack8 web1'), ('owned', {}, {}, 'ops@web1 web2'), ('root@owned', {}, {}, 'root@web1 root@web2'),
+	('-u root owned', {}, {}, 'ops@web1 root@web2'), ('none,web1', {}, {}, 'web1'), ('none', {}, {}, ''), ('loop', {}, {}, 'loop web3'), ('inner', {}, {}, 'rack7 rack8 web1'),
+	('gpu1', {}, {}, 'web2 web3'), ('passweb', {}, {}, 'web2 web3'), ('net1', {}, {}, '10.0.0.9 10.0.0.10'),
+	# a variable alone: as it was, changed since, set since
+	('mine', {'mine': 'web2,web3'}, {'mine': 'web2,web3'}, 'web2 web3'), ('mine', {'mine': 'web1'}, {'mine': 'web2'}, 'web2'), ('mine', {}, {'mine': 'web2'}, 'web2'),
+	# a variable and a group of the env file: set since, unset since, changed since, set to nothing
+	('webs', {}, {'webs': 'web3'}, 'web3'), ('webs', {'webs': 'web3'}, {}, 'web1 web2'), ('webs', {'webs': 'web3'}, {'webs': 'web2'}, 'web2'), ('webs', {}, {'webs': ''}, ''),
+	('ops@webs', {}, {'webs': 'web3'}, 'ops@web3'), ('web3,webs', {}, {'webs': 'web2'}, 'web3 web2'), ('-q webs', {'webs': 'web3'}, {'webs': 'web2'}, 'web2'),
+	# one inside the other, both ways, and a variable in a variable
+	('all', {}, {'racks': 'web2'}, 'web1 web2'), ('all', {'racks': 'web2'}, {}, 'rack7 rack8 web1'), ('mine', {}, {'mine': 'racks,web3'}, 'rack7 rack8 web3'),
+	('mine', {}, {'mine': 'racks', 'racks': 'web3'}, 'web3'), ('mine', {}, {'mine': 'yours', 'yours': 'web3,web2'}, 'web2 web3'),
+	('inner', {}, {'racks': 'web2'}, 'rack7 rack8 web1'), ('outer', {'beyond': 'web1'}, {'beyond': 'web3'}, 'web2 web3'),
+	# a variable with the name of a host: typed, in a range, in a group. (A name of the hosts file is that host)
+	('web1', {}, {'web1': 'web3'}, 'web3'), ('web[1-2]', {}, {'web1': 'web3'}, 'web2 web3'), ('webs', {}, {'web1': 'web3'}, 'web2 web3'), ('webs', {'web1': 'web3'}, {}, 'web1 web2'),
+	('db9', {}, {'db9': 'web2'}, 'db9'), ('mine', {}, {'mine': 'db9', 'db9': 'web2'}, 'db9'),
+	# a user in the value: here and not there
+	('webs', {}, {'webs': 'ops@web3'}, 'ops@web3'), ('owned', {}, {'owned': 'web1,web2'}, 'web1 web2'), ('mine', {'mine': 'ops@web1'}, {'mine': 'adm@web1'}, 'adm@web1'),
+	('-u root webs', {}, {'webs': 'ops@web3,web1'}, 'ops@web3 root@web1'),
+]
+KNOWN = 'web1,web2,web3,weba,webb,rack7,rack8,dns1,gpu1,passweb,net1,10.0.0.7,10.0.0.8,10.0.0.9 ssh-rsa AAAA\n'
+# mssh runs on a name that DNS knows, or the ssh config: here that knows every one, but for the name mssh compares them with
+KNOWS_ALL = '[ "$3" = {} ] || echo hostname 10.1.1.1'.format(multiSSH3._SSH_CONFIG_PROBE_NAME)
 
 
-def test_a_question_that_cannot_be_made_costs_no_answer(lines, monkeypatch):
-	# a broken row of the index, which nothing else reads for this word
-	monkeypatch.setattr(mc.HostTable, 'sources', lambda self, name: int(''))
-	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
-		monkeypatch.setenv(name, lines.env[name])
+@pytest.fixture(scope='module')
+def site(tmp_path_factory):
+	# (hosts arguments used before: the index has a variable of such a name for a group)
+	host = Remote(tmp_path_factory.mktemp('site'), known=KNOWN, env_lines=GROUPS,
+		history=HISTORY + ['{}\t/x/multiSSH3.py\t-su\t{}\t"uptime"'.format(1790000100 + number, name) for number, name in enumerate(('mine', 'webs', 'web1', 'racks'))])
+	(host.home / 'hosts').write_text('10.0.0.99 db9\n')
+	host.says(more=KNOWS_ALL)
+	yield host
+	host.close()
+
+
+def asked_and_reached(host, typed, now):
+	'''The host that TAB asks, or None, and those that the command goes to, in mssh's order, from a shell that has the variables now.'''
+	here = copy.copy(host)
+	here.env = dict(host.env, **now)
+	here.forget()
+	answers = here.query('mssh {} tail /var/log/s'.format(typed))
+	calls = here.calls()
+	assert [call[0] for call in calls] in ([], ['-G', '-F']) and len(answers) == (2 if calls else 1)
+	here.forget()
+	run = subprocess.run([sys.executable, multiSSH3.__file__, '--no_history', '-nw', '-m', '1'] + typed.split() + ['uptime'], env=here.env,
+		stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=WAIT)
+	reached = [call[-2] for call in here.calls() if call[0] != '-G']
+	# (an empty group beside a host counts as a failed one)
+	assert reached or run.returncode, run.stdout
+	return calls[0][-1] if calls else None, reached
+
+
+@pytest.mark.parametrize('typed, built, now, hosts', WHICH_HOST, ids=lambda value: ' '.join(map('='.join, value.items())) if isinstance(value, dict) else value)
+def test_tab_asks_the_first_host_that_the_command_goes_to(site, typed, built, now, hosts):
+	build_index(dict(site.env, **built))
+	asked, reached = asked_and_reached(site, typed, now)
+	assert reached == hosts.split()
+	assert asked == (reached[0] if reached else None)
+
+
+def test_a_variable_that_is_gone_is_no_group_any_more(site):
+	# (to mssh its name is a host then, which nobody has heard of: TAB asks nobody)
+	build_index(dict(site.env, mine='web2'))
+	assert asked_and_reached(site, 'mine', {}) == (None, ['mine'])
+
+
+def test_tab_goes_by_the_env_file_as_it_is_now(remote):
+	# (the index is built anew behind the first TAB that finds the file changed)
+	host = remote(known=KNOWN, env_lines=GROUPS)
+	host.says(more=KNOWS_ALL)
+	(host.home / 'hosts.env').write_text('webs=rack7,web3\nadded=web2\n')
+	assert asked_and_reached(host, 'webs', {}) == ('rack7', ['rack7', 'web3'])
+	(host.home / 'hosts.env').write_text('webs=web3\nadded=rack8,web2\n')
+	assert asked_and_reached(host, 'added', {}) == ('rack8', ['rack8', 'web2'])
+
+
+def test_more_hosts_than_the_index_takes_in_one_name_are_not_written_out(remote, monkeypatch):
+	host = remote(env_lines='net=10.0.0.0/12\nnode=10.0.0.0/16\n', known='10.0.0.1 ssh-rsa AAAA\n')
+	for typed, destination in (('10.0.0.0/16', '10.0.0.1'), ('node', '10.0.0.1'), ('10.0.0.0/12', None), ('net', None), ('10.0-15.x.x', None)):
+		asked = question(host, monkeypatch, 'mssh {} tail /var/'.format(typed))
+		assert (asked and asked.destination) == destination, typed
+
+
+def test_a_question_that_cannot_be_made_or_asked_costs_no_answer(lines, monkeypatch):
+	def broken(*given):
+		raise ValueError('a broken row of the index')
+	as_the_engine_s_process(lines, monkeypatch)
 	line = 'mssh web1 tail /var/log/s'
-	answers = [mc.answer(mc.Request('bash', line, '', '/var/log/s', flags=flags)) for flags in ({'ask': '30'}, {})]
-	assert mc.format_response(answers[0]) == mc.format_response(answers[1]) and answers[0].question is None and answers[0].delegate
+	# (what the question is read from, and what tells which host it goes to)
+	for place, name, made in ((mc, '_line_hosts', False), (mc.HostTable, 'sources', True), (multiSSH3, 'expand_hostnames_local', True)):
+		with monkeypatch.context() as patch:
+			patch.setattr(place, name, broken)
+			answers = [mc.answer(mc.Request('bash', line, '', '/var/log/s', flags=flags)) for flags in ({'ask': '30'}, {})]
+			assert mc.format_response(answers[0]) == mc.format_response(answers[1]) and answers[0].delegate
+			assert (answers[0].question is not None) == made
+			assert not made or mc._ask_the_host(answers[0].question, answers[0]) is None
 
 
 def test_a_host_on_the_list_of_unreachable_ones_is_left_out(remote, monkeypatch):
@@ -525,8 +623,11 @@ def test_no_password_reaches_ssh(tmp_path, monkeypatch):
 		if not set(secret) & set(' ,;|/&\t[')]
 	host = Remote(tmp_path, history=history)
 	try:
-		for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
-			monkeypatch.setenv(name, host.env[name])
+		as_the_engine_s_process(host, monkeypatch)
+		def looked_up(*given):
+			pytest.fail('mssh looked a word of the line up to say which hosts it is')
+		for name in ('_resolve_dns', '_ssh_config_values', 'eprint'):
+			monkeypatch.setattr(multiSSH3, name, looked_up)
 		engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''))
 		assert engine.asks and engine.hosts.sources('hunter2') == mc.SRC_HISTORY
 		# (bash hands a completion function the command alone: no `echo hunter2 |` and no `sshpass -p hunter2` in front of the mssh)
@@ -541,13 +642,14 @@ def test_no_password_reaches_ssh(tmp_path, monkeypatch):
 				line.replace('uptime', '"mysql --password \'a;/se/hunter2')]
 			for before in starts:
 				answered = engine.query(mc.Request('bash', before, '', before.split(' ')[-1].lstrip('"\''), flags={'ask': '30'})).question
-				if answered is not None:
-					asked.append((before, answered))
+				destination = answered and mc._remote_destination(engine, *answered.hosts)
+				if destination is not None:
+					asked.append((before, destination, answered.path))
 		assert len(asked) > 100   # (most of them are asked, of the host they name)
-		for before, answered in asked:
-			gets_out = '{} {}'.format(answered.destination, answered.path)
+		for before, destination, path in asked:
+			gets_out = '{} {}'.format(destination, path)
 			assert not [secret for secret in SECRETS if secret in gets_out], (before, gets_out)
-			assert before.endswith(answered.path), before   # (the word being typed and nothing in front of it)
+			assert before.endswith(path), before   # (the word being typed and nothing in front of it)
 	finally:
 		host.close()
 
