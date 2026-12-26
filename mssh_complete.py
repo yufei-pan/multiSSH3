@@ -5219,8 +5219,8 @@ class Engine(object):
 
 #%% ------------ The host's own file names ----------------
 # TAB in a path on the remote host asks that host for its names, over the connection ssh shares already and over nothing else: no
-# connection is opened, no key or password tried. Today's answer goes out first; only TAB in bash asks (request flag ask=SECONDS): its own,
-# one pressed in ble.sh, and the line editor's, which has the answer from editor_host_names.
+# connection is opened, no key or password tried. Today's answer goes out first; only a TAB that was pressed asks (request flag ask=SECONDS):
+# bash's own, one in ble.sh, zsh's, and the line editor's, which has the answer from editor_host_names.
 # seconds one TAB may wait for the host, both ssh processes together (MSSH_COMPLETE_REMOTE_TIMEOUT sets it, 0 asks nobody). Measured with
 # OpenSSH 7.4 to 10.6 on one machine: ssh -G 6 to 14 ms, a command over the connection 24 to 63 ms, a listing of 20,000 names 30 to 130 ms
 # (the look at a lone link adds about 50 ms there with bash 4.2 as sh, which expands the names; 0.35 s at 100,000 names). The rest is for the
@@ -9212,7 +9212,7 @@ _mssh() {
 	local -A _mssh_complete_compsys_options
 	_mssh_complete_compsys_options=("${(@kv)options}")
 	emulate -L zsh
-	local _mssh_complete_before _mssh_complete_after _mssh_complete_flags _mssh_complete_resp _mssh_complete_chunk _mssh_complete_locale
+	local _mssh_complete_before _mssh_complete_after _mssh_complete_flags _mssh_complete_resp _mssh_complete_chunk _mssh_complete_locale _mssh_complete_first=
 	local _mssh_complete_line _mssh_complete_item _mssh_complete_name _mssh_complete_qfd _mssh_complete_kind _mssh_complete_rest _mssh_complete_read _mssh_complete_value _mssh_complete_inq
 	local -F _mssh_complete_end
 	local -i _mssh_complete_remaining _mssh_complete_files=0 _mssh_complete_nodefault=0 _mssh_complete_delegating=0 _mssh_complete_qcommand=0 _mssh_complete_inquote=0
@@ -9294,6 +9294,20 @@ _mssh() {
 	_mssh_complete_after="$SUFFIX ${(j: :)words[CURRENT+1,-1]}"
 	_mssh_complete_read_locale
 	_mssh_complete_flags="nosort=1 icase=0 zas=$(( ${+functions[_zsh_autosuggest_start]} )) term=$TERM $_mssh_complete_locale"
+	# a path on the remote host: the engine may ask that host for its names, as at a TAB of bash's own (_mssh_complete_tab there). Only at a
+	# TAB that was pressed: not in a completion made while the operator types, by zsh-autosuggestions (in a process of its own, whose $$ is
+	# another), predict-on (at a letter's key) or zsh-autocomplete (at none). A letter typed in zsh's interactive menu, which a TAB opened and
+	# which completes anew at each letter, counts as one. Once a TAB: behind sudo zsh calls this again for each matcher and completer while
+	# nothing goes in. And only where the word typed is the one zsh has read, but for its quoting, and is known up to the cursor (not
+	# /srv/{a,b: _mssh_complete_put_in writes it as it was typed)
+	_mssh_complete_item=${words[CURRENT]#"$compstate[quote]"}
+	_mssh_complete_value=$IPREFIX$PREFIX$SUFFIX$ISUFFIX$QISUFFIX
+	if [[ $$ == $_mssh_complete_shell && -z $compstate[mssh_asked] &&
+		( $KEYS == *$'\t' || $MENUMODE == interactive && $compstate[insert] == menu ) &&
+		$_mssh_complete_item == *"$SUFFIX$ISUFFIX$QISUFFIX" && ${_mssh_complete_item//[\\\'\"]/} == "${_mssh_complete_value//[\\\'\"]/}" ]]; then
+		compstate[mssh_asked]=1
+		_mssh_complete_flags+=" ask=$MSSH_COMPLETE_REMOTE_TIMEOUT"
+	fi
 	# job control off while the query starts, before zsh 5.8, and Ctrl-C ignored in it (see _mssh_complete_setup);
 	# in a function of its own: a command's completion runs below in the shell's options
 	() {
@@ -9315,9 +9329,26 @@ _mssh() {
 		zselect -t $_mssh_complete_remaining -r $_mssh_complete_qfd || break
 		sysread -i $_mssh_complete_qfd _mssh_complete_chunk || break
 		_mssh_complete_resp+=$_mssh_complete_chunk
+		if [[ -z $_mssh_complete_first && $_mssh_complete_resp == *$'\0'* ]]; then
+			# the first answer is whole. With more=SECONDS among its directives another one may follow for so long (in the same chunk too),
+			# with the host's own names, which takes its place if it comes whole
+			_mssh_complete_first=${_mssh_complete_resp%%$'\0'*}$'\0'
+			_mssh_complete_resp=${_mssh_complete_resp#*$'\0'}
+			_mssh_complete_line=${${(f)_mssh_complete_first}[2]}
+			[[ $_mssh_complete_line == D\ *more=<->.<->* ]] || break
+			(( _mssh_complete_end = EPOCHREALTIME + ${${_mssh_complete_line##*more=}%% *} ))
+		fi
 		[[ $_mssh_complete_resp == *$'\0' ]] && break
 	done
 	exec {_mssh_complete_qfd}<&-
+	# (keys typed while the host was asked go on from the line as it was seen: where it gave no names ("vain") and none wait in the terminal,
+	# the first answer stands; else nothing goes in, as where no name goes on)
+	[[ $_mssh_complete_resp == MSSHC1$'\n'D\ vain$'\n'* ]] && (( ! PENDING && ! KEYS_QUEUED_COUNT )) && _mssh_complete_resp=
+	if [[ $_mssh_complete_resp == MSSHC1$'\n'*$'\n'E$'\n'$'\0' ]]; then
+		_mssh_complete_put_in
+		return 0
+	fi
+	_mssh_complete_resp=$_mssh_complete_first
 	# no answer (the engine failed, was too slow, or speaks another protocol) offers nothing, and what zsh offers below only where
 	# file names are right (_mssh_complete_local_word)
 	if [[ $_mssh_complete_resp != MSSHC1$'\n'*$'\n'E$'\n'$'\0' ]]; then
@@ -9521,6 +9552,47 @@ _mssh() {
 		fi
 	}
 	return 0
+}
+
+_mssh_complete_put_in() {
+	# the host's own names, the second answer of _mssh: those in the folder typed that go on from the text typed, plain characters all. The
+	# word stands in front of them as it was typed (zsh would write it again from what it read of it), and of each name goes in what is not
+	# typed yet, so neither its quoting nor a matcher of the operator's has a say. Where no name goes on, nothing goes in behind the word: a
+	# match all the same, as with none zsh goes on to the matchers and completers behind, which put a name of this machine's in
+	emulate -L zsh
+	local _mssh_complete_typed=${PREFIX##*/} _mssh_complete_close=
+	local -a _mssh_complete_names _mssh_complete_dirs _mssh_complete_suffix
+	_mssh_complete_fields=("${(@f)_mssh_complete_resp}")
+	_mssh_complete_names=("${(@M)_mssh_complete_fields:#C *}")
+	_mssh_complete_names=("${(@)${(@)_mssh_complete_names#C }%%$'\t'*}")
+	# (each starts with the text typed, as the engine read it, up to its last /: it holds as many of them as PREFIX)
+	_mssh_complete_dirs=("${(@s:/:)_mssh_complete_names[1]}")
+	_mssh_complete_dirs=("${(@)_mssh_complete_dirs[1,${#PREFIX//[^\/]/}]}")
+	_mssh_complete_names=("${(@)_mssh_complete_names#"${(j:/:)_mssh_complete_dirs}/"}")
+	(( $#_mssh_complete_names )) || _mssh_complete_names=('')
+	IPREFIX=${${words[CURRENT]#"$compstate[quote]"}%"$SUFFIX$ISUFFIX$QISUFFIX"}
+	PREFIX=
+	ISUFFIX=$SUFFIX$ISUFFIX
+	SUFFIX=
+	# behind a whole name goes the end of a quote that is open, and a space where it is the one name (without -S zsh puts in both, where it
+	# keeps the quote). No space in front of keys typed meanwhile: what they add stays a part of the name. Nor behind one of several, which
+	# zsh's menu can choose: it may be a link to a directory. Nor where the quote ends behind the cursor: zsh's space would go in front of that
+	if [[ -z $QISUFFIX ]] && _mssh_complete_inner_quote "$compstate[quote]$IPREFIX"; then
+		_mssh_complete_close=\"
+		_mssh_complete_inner_quote "$compstate[quote]$IPREFIX\"" && _mssh_complete_close=\'
+	fi
+	if [[ $_mssh_complete_fields[2] == *unfinished* || -z $_mssh_complete_names[1] ]]; then
+		# (a name that is not finished there, which of several the answer does not say, or none)
+		_mssh_complete_suffix=(-S '')
+	elif (( PENDING + KEYS_QUEUED_COUNT || $#_mssh_complete_names > 1 )) || [[ -n $QISUFFIX ]]; then
+		_mssh_complete_suffix=(-S "$_mssh_complete_close")
+	elif [[ -n $_mssh_complete_close && -z $compstate[quote] ]]; then
+		_mssh_complete_suffix=(-S "$_mssh_complete_close ")
+	fi
+	_mssh_complete_dirs=("${(@M)_mssh_complete_names:#*/}")
+	_mssh_complete_names=("${(@)_mssh_complete_names:#*/}")
+	(( $#_mssh_complete_dirs )) && compadd -J mssh -d _mssh_complete_dirs -Q -S '' -- "${(@)_mssh_complete_dirs#"$_mssh_complete_typed"}"
+	(( $#_mssh_complete_names )) && compadd -J mssh -d _mssh_complete_names -Q "${_mssh_complete_suffix[@]}" -- "${(@)_mssh_complete_names#"$_mssh_complete_typed"}"
 }
 
 _mssh_complete_add_texts() {
@@ -10875,6 +10947,8 @@ _mssh_complete_engine() {
 }
 
 typeset -g _mssh_complete_start_script=@START@
+# (the shell itself, for TAB: see _mssh)
+typeset -g _mssh_complete_shell=$$
 
 _mssh_complete_start_pick() {
 	# the picker, reading the request on stdin: MSSH_COMPLETE_START_TIMEOUT seconds (2) at most to take

@@ -228,7 +228,7 @@ def test_the_two_calls_of_ssh(remote):
 	environment = (host.log / 'environment').read_text().split('\n')
 	# (the config's Match exec commands run by the operator's shell, as in the run; what starts `false` reads no startup file)
 	assert [line for line in environment if line.startswith('SHELL=')] == ['SHELL=/bin/zzshell', 'SHELL=/bin/sh']
-	assert not any(password in '\n'.join(environment) for password in ('hunter2', 'hunter3', 'hunter4', 'hunter5', 'hunter6', 'hunter7'))
+	assert not any(password in '\n'.join(environment) for password in ('hunter{}'.format(number) for number in range(2, 10)))
 
 
 # ---- when it asks: (the line up to the cursor, what follows it, the destination and the directory asked for, or None)
