@@ -1,0 +1,62 @@
+# Remote paths over an open connection: notes of the build
+
+Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything is in `mssh_complete.py` (engine, index, bash glue), its tests and README; `multiSSH3.py` does not change.
+
+## Places each part must reach
+| Part | Where |
+|---|---|
+| 1. the options that leave ssh's way to a host as it is, and what the config says | `ASK_DESTS` and `_asks_as_the_run` beside `build_index`; `read_ssh_config` (a `ControlPath` line; the `Match exec` lines and the Include lines that ssh expands itself, which turn the asking off); the `asks` row in the index's `config` section; `engine_for` and `Engine.asks`; the test that every option of mssh stands in one of the two lists |
+| 2. when it asks | `Context` (the words and roles, the options given), `remote_question`, called by `Engine.query` for a request with `ask=SECONDS` |
+| 3. the asking | `_run_ssh`, `_shared_connection`, `remote_names`, the pause (`REMOTE_LATE_NAME`), the connections that are not asked again (`REMOTE_LISTINGS_NAME`) |
+| 4. the second answer | `RemoteQuestion.answer`, `_cmd_query` (the directive `more`, then the second answer) |
+| 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole) |
+| 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
+| tests | tests/test_complete_remote.py (a fake ssh), test_complete_remote_shell.py (a real bash), test_complete_remote_sshd.py (a real ssh and sshd) |
+
+## State
+All six parts are built and tested. The findings of the reviews are in.
+
+What the reviews changed:
+- The second answer holds the host's names alone, no word of mssh's history: beside the names one can only hold back what they share, and where none goes on it names what the host does not have.
+- A name that cannot stand on the line whole (`job old/`) is offered up to its first such character: left out, it let another name look alone.
+- One name that alone goes on from the text typed and is a link to a directory gets its `/` only where it is typed whole (the host's command looks at that one); before that it goes in with no space.
+- An ssh that has ended is waited for no longer; output that ends in no line end hides no names; of a name no more than 256 characters are taken.
+- The index keeps format 3. The password check reads every word of a quoted command, and an option's name alone.
+- Up to 5,000 words (200 before, which did not show); a second TAB's listing takes off the directory typed.
+- Tests that could not fail now can, each tried with its behaviour broken. CI requires the sshd test, and the CentOS 7 image has an sshd (the image was not rebuilt here, and the workflow has not run).
+- A `Match exec` line of the ssh config turns the asking off, mssh's own and `Match exec true` aside; so does an Include that ssh expands itself.
+- A path inside a substitution that the operator's own shell runs is asked of nobody, and ssh gets none of the typed line by its environment.
+
+Measured, on a busy machine (the fastest of 9 each), TAB with that many names, the host's against today's answer with as many local ones:
+
+| Names | bash 4.2 | bash 5.2 |
+|---|---|---|
+| 200 | 74 / 52 ms | 62 / 56 ms |
+| 500 | 99 / 99 ms | 77 / 68 ms |
+| 1,000 | 139 / 192 ms | 124 / 117 ms |
+| 2,000 | 174 / 275 ms | 206 / 254 ms |
+| 5,000 | 404 / 706 ms | 425 / 482 ms |
+| 10,000 | 807 / 1,240 ms | 826 / 892 ms |
+
+The host's glob of the lone link adds, with bash 4.2 as `sh`, about 50 ms at 20,000 names and 0.35 s at 100,000; with a short text typed that matches few, less.
+
+Runs on 2026-12-25 with the host's names alone and names that cannot go in whole, before hidden names and names that start with another character counted:
+- **The two remote test files:** CentOS 7 (bash 4.2) inside its whole set, below; EL8 and EL9 340 passed, 1 skipped each; Debian 13 (bash 5.2) 340 passed, 1 skipped; bash 5.3 with busybox's `ls` 337 passed, 4 skipped. Before the last changes to three tests: Python 3.14 and 3.11 339 passed, 2 skipped each, Python 3.6 307 passed, 34 skipped. First runs that failed did so by the tests alone: a spelling that the locale's order picks (bash 4.2 and 4.4), and a line break in a name, for which busybox's `ls` prints a `?`.
+- **A real ssh and sshd,** OpenSSH 7.4, 8.0, 9.9, 10.0 and 10.6: 18 passed each, and the listing with tcsh, zsh and (10.0, 10.6) fish as login shells.
+- **Every completion test file** on the CentOS 7 image: 7442 passed, 500 skipped, 14 expected failures. `test_complete_blesh.py` with ble.sh installed: 48 passed.
+- **With the old second answer put back,** 11 of the 12 rows of the two tests on it fail (the twelfth is the text typed itself, which that answer left out too); with a name left out, finished, or picked among two cases, as before, the tests on that fail.
+- **TAB against a prompt in the same folder,** 360 random folders with such names and texts typed, half of them with the case ignored, one TAB and two, in bash 5.2: the same up to the first character that cannot go in, but for a lone link to a directory that is typed in another case, which gets a space.
+- **Not run when this was written:** every completion test file on Python 3.14, 3.11 and 3.6.
+
+On the code as it is now (hidden names and names that start with another character count, directories in two cases):
+- **The two remote test files and the index's,** Python 3.14 with bash, zsh and fish: 383 passed, 2 skipped. The two remote files on CentOS 7 (bash 4.2): 339 passed, 2 skipped.
+- **A real ssh and sshd,** OpenSSH 7.4, 8.0, 9.9, 10.0 and 10.6: 18 passed each, and the listing with tcsh, zsh and (10.0, 10.6) fish as login shells.
+- **Not run on it when this was written:** Python 3.11 and 3.6, the shell images but for what stands above, every completion test file, the whole suite, macOS.
+
+Earlier that day, with words of mssh's history beside the names:
+- **Every completion test file,** Python 3.14: 7257 passed, 640 skipped, 13 expected failures. One test failed once in an earlier run by file groups (`test_query_command_end_to_end`, a test from before this branch): a query waits 2 s at most for the first index, whatever deadline the test sets, and the machine was loaded; with that wait cut short the engine gives the very answer the test got.
+- **Every completion test file,** Python 3.11: 7240 passed, 657 skipped, 13 expected failures.
+- **The two remote test files** in the shell images: CentOS 7 (bash 4.2) 293 passed, 2 skipped; EL8, EL9 and Debian 13 294 passed, 1 skipped each; bash 5.3 291 passed, 4 skipped.
+- **A real ssh and sshd,** OpenSSH 7.4, 8.0, 9.9, 10.0 and 10.6: in the four cases in which ssh goes on to connect (nobody listens at the socket, the connection ends between the two calls, the socket goes right before the listing, no session left) the server saw no new connection, and with the block taken out exactly one. The listing is read alike with bash, tcsh, zsh and (10.0, 10.6) fish as login shells, and by GNU's and busybox's `ls`.
+- **A TAB with sharing set up, a known host and nobody connected** costs one `ssh -G` more: 79 ms against 52 ms with one `ControlPath` line, 82 ms against 44 ms with mssh's own block (its two `Match exec` lines); medians of 20 each, by turns, on a loaded machine.
+- **A TAB that asks nobody** costs what it did: medians of 150 each, by turns, before and after: 63 and 59 ms, 54 and 56 ms, 72 and 75 ms; the fastest quarter 44 and 44, 40 and 43, 49 and 52 ms.

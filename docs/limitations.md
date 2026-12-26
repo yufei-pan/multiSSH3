@@ -2111,3 +2111,49 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: offered only where it had been logged in to before, a node that was down at the first run would never be in the row, which is the case the row is for.
 - Revisit when: someone meets it.
 - Approved: the user, 2026-12-25: "Accept it (Recommended)".
+
+### TAB asks the host for file names in bash's own TAB only
+- Kind: deferred
+- What the operator sees: under ble.sh, in mssh's line editor, in zsh and fish, TAB in a path on the remote host offers this machine's names,
+  as before.
+- Why: each shell's part is a step of its own, after bash's is in use.
+- Revisit when: planned for the version after the one that brings this.
+- Noted: 2026-12-25.
+
+### TAB shows no more than 5,000 names of a folder on the host
+- Kind: known limitation
+- What the operator sees: where more than 5,000 names in a folder on the host go on from the text typed, TAB lists the first 4,999 in order and the
+  last, with no sign that some are missing. What TAB puts in is right all the same: it is the start that all of them share.
+- The way out: more letters typed bring the rest.
+- Why: bash reads the answer slowly: with 10,000 names one TAB took 0.8 s before the host's own time.
+- Revisit when: someone looks for files by TAB in folders of tens of thousands of names.
+- Approved: chief's decision C1394, 2026-12-25 (not the user's words; to undo: "show every name, however long TAB takes").
+
+### TAB puts a name on the host with a space or a shell character in only up to there
+- Kind: known limitation
+- What the operator sees: for `My Data` on the host TAB puts `My` on the line, with no space behind it, and nothing of a name that starts with such a
+  character. A name of this machine's goes in whole at a prompt.
+- The way out: type the rest, quoted for both shells: `mssh web1 'ls "/srv/My Data"'`.
+- Why: such a name needs quotes for two shells, this one and the host's. Cut there, it puts nothing wrong on the line, and no other name looks alone
+  beside it.
+- Revisit when: such names are common on someone's hosts.
+- Approved: chief's decision C1395, 2026-12-25 (not the user's words; to undo: "quote such names for both shells").
+
+### bash 4.3 to 5.2: a Ctrl-C while TAB waits for the host counts once the wait is over
+- Kind: known limitation
+- What the operator sees: a Ctrl-C pressed while TAB waits for a slow host does nothing until the wait is over, after about a second (two at most), and
+  the line then stays as it is. On bash 4.2 and 5.3 it drops the line at once. No host is asked for a minute after one that was late, so this does not
+  come at every TAB.
+- The way out: a shorter wait, `MSSH_COMPLETE_REMOTE_TIMEOUT`.
+- Why: these versions take the key only after a completion function has ended.
+- Revisit when: bash before 5.3 is no longer supported, or an operator minds it.
+- Approved: chief's decision C1396, 2026-12-25 (not the user's words; to undo: "TAB waits less than a second for the host").
+
+### A host that is late at the first two TABs over a connection is not asked for file names again over it
+- Kind: known limitation
+- What the operator sees: where the listing has not started within the wait (a second) at the first two TABs over a connection, TAB gives this machine's
+  names from then on, until that connection has ended. A host that has given its names once over the connection is not concerned.
+- The way out: more seconds, `MSSH_COMPLETE_REMOTE_TIMEOUT=3`, which count at once; or a new connection (`ssh -O exit web1` ends this one).
+- Why: a server that waits for a second factor looks the same from here, and each TAB would ask for it anew.
+- Revisit when: hosts that are slow at the first use and quick later are common somewhere.
+- Approved: chief's decision C1406, 2026-12-25 (not the user's words; to undo: "ask a slow host once a minute for as long as the connection lasts").
