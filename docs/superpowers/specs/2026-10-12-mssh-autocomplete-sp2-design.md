@@ -139,7 +139,7 @@ If the editor cannot start (missing engine, Python error before it reads a key),
 | ← / → | Move; → at the end accepts the suggestion |
 | Ctrl-A / Home, Ctrl-E / End | Move to the start of the editor's part / the end (End accepts the suggestion) |
 | Alt-→, Ctrl-→, Alt-F / Alt-←, Ctrl-←, Alt-B | Accept the next suggested word, else move a word / move back a word |
-| TAB | Insert the candidates' common prefix like bash; when nothing would be inserted, open the slot menu (the picker's slot tab) |
+| TAB | Insert the candidates' common prefix like bash; when nothing would be inserted, open the slot menu (the picker's slot tab); in a path on a remote host with an open connection, that host's names (2026-12-24-mssh-remote-paths-design.md, "In the line editor") |
 | Ctrl-R | The picker, in-process |
 | Enter | Hand back with `run` |
 | Ctrl-C | Hand back with `abandon` |

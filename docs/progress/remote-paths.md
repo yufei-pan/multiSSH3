@@ -9,12 +9,13 @@ Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything 
 | 2. when it asks | `Context` (the words and roles, the options given), `remote_question`, called by `Engine.query` for a request with `ask=SECONDS` |
 | 3. the asking | `_line_hosts` and `_remote_destination` (which host), `_run_ssh`, `_shared_connection`, `remote_names`, the pause (`REMOTE_LATE_NAME`), the connections that are not asked again (`REMOTE_LISTINGS_NAME`) |
 | 4. the second answer | `RemoteQuestion.answer`, `_cmd_query` (the directive `more`, then the second answer) |
-| 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole) |
+| 5. the glue (bash) | the flag, the second read, `listed` (no space behind a directory, the quote stays open), `unfinished` (nor behind a link to one that is not typed whole, nor behind the start of a name that cannot go in whole), and `read -t 0` for keys typed while the host was asked |
+| 5b. mssh's line editor | `editor_question` (the command the cursor is in), `editor_host_names`, `LineEditor._put_in`, `choose` in `_cmd_edit` (the menu), `Response.cut` (which names are cut short), the word `ask=` in `_mssh_complete_run_edit` |
 | 6. docs | README; the spec's text where the build went another way; docs/lessons.md and lessons-full.md |
 | tests | tests/test_complete_remote.py (a fake ssh), test_complete_remote_shell.py (a real bash), test_complete_remote_sshd.py (a real ssh and sshd) |
 
 ## State
-All six parts are built and tested. The findings of the reviews are in.
+All six parts are built and tested. The findings of the reviews are in. The line editor (5b) is built after them, on its own branch; its runs stand at the end.
 
 What the reviews changed:
 - The second answer holds the host's names alone, no word of mssh's history: beside the names one can only hold back what they share, and where none goes on it names what the host does not have.
@@ -61,3 +62,56 @@ Earlier that day, with words of mssh's history beside the names:
 - **A real ssh and sshd,** OpenSSH 7.4, 8.0, 9.9, 10.0 and 10.6: in the four cases in which ssh goes on to connect (nobody listens at the socket, the connection ends between the two calls, the socket goes right before the listing, no session left) the server saw no new connection, and with the block taken out exactly one. The listing is read alike with bash, tcsh, zsh and (10.0, 10.6) fish as login shells, and by GNU's and busybox's `ls`.
 - **A TAB with sharing set up, a known host and nobody connected** costs one `ssh -G` more: 79 ms against 52 ms with one `ControlPath` line, 82 ms against 44 ms with mssh's own block (its two `Match exec` lines); medians of 20 each, by turns, on a loaded machine.
 - **A TAB that asks nobody** costs what it did: medians of 150 each, by turns, before and after: 63 and 59 ms, 54 and 56 ms, 72 and 75 ms; the fastest quarter 44 and 44, 40 and 43, 49 and 52 ms.
+
+The line editor (5b), on 2026-12-25:
+- **Measured,** Python 3.14 and bash 5.2, a host that answers at once, medians of 9: TAB to the line on the screen, or to the open menu, and a key typed in that menu.
+
+  | Names | bash's own TAB | the editor's TAB | the menu opens | a key in it |
+  |---|---|---|---|---|
+  | 5 | 194 ms | 25 ms | 43 ms | 1 ms |
+  | 1,000 | 242 ms | 20 ms | 28 ms | 2 ms |
+  | 5,000 | 527 ms | 27 ms | 32 ms | 5 ms |
+
+  (The editor runs already, where each TAB of bash's own starts the engine and reads its answer a byte at a time.)
+- **test_complete_editor.py, test_complete_remote.py and test_complete_remote_shell.py:** Python 3.14 and 3.11 511 passed, 2 skipped each; Python 3.6 473 passed, 40 skipped.
+- **test_complete_remote_shell.py in the shell images:** bash 5.0 and 5.3 162 passed, 1 skipped each; EL9 (bash 5.1) and Debian 13 (bash 5.2) 163 passed each; CentOS 7 (bash 4.2) 124 passed, 39 skipped: the editor's rows, as it needs bash 4.4.
+- **Every completion test file,** Python 3.14: 7688 passed, 667 skipped, 13 expected failures. (Not run: 3.11 and 3.6 but for the three files, a real sshd with the editor, macOS.)
+- **On the engine from before,** the new rows fail, but for the ones that say that nobody is asked; those fail with the asking broken. 27 faults put in on purpose, one at a time: each fails a row.
+- **Looked at once, by hand:** the terminal closed while a silent host is asked (the engine and its ssh are gone when the limit is over; a row since the review), the window made narrower meanwhile, two TABs at once.
+
+What the line editor's first review changed, on 2026-12-25:
+- A choice in the menu of the host's names takes nothing off the line (it had removed the rest of the path behind the cursor).
+- Names of which nothing can go in have no row in that menu.
+- A link to a directory chosen there gets no space: of a chosen name that would get one, the host is asked once more, for that name as a folder. (The names that go on from it would not tell of a link beside a longer name, /lib beside /lib64.) A link to a folder that cannot be listed keeps the space; one whose listing takes too long or is too long to read counts as a late host. (The second question is gone since the security review, below.)
+- Keys typed while a host that gives no names was asked stay the line's: TAB opens no menu over keys that wait.
+- A title of that menu longer than 40 columns is shortened from the left.
+- In the Ctrl-R menu, released before: a choice takes a `$(...)` with no parentheses inside, or backticks, behind the cursor as a part of the word. (Reverted since, below.)
+
+Runs after those changes, on 2026-12-25:
+- **The editor, remote and remote_shell test files and the picker's:** Python 3.14 654 passed, 2 failed, 2 skipped (the two were faults of new rows, mended; the editor's file then 96 passed); Python 3.6 618 passed, 40 skipped.
+- **test_complete_remote_shell.py in the shell images:** EL9 179 passed; bash 5.3 178 passed, 1 skipped; CentOS 7 (bash 4.2) 124 passed, 55 skipped (the editor's rows).
+- **Every completion test file,** Python 3.14: 7720 passed, 1 failed, 666 skipped, 13 expected failures. The one: a ble.sh row of test_complete_shells.py, whose index build in its setup was ended by a SIGTERM; who sent it is not known. Run alone, the build went through and the row was skipped, as that image has no ble.sh.
+- **On the code from before the review** the new and changed rows fail, but for those for wrong code that passed; 16 faults put in on purpose, one at a time: each fails a row.
+
+What the security review of the line editor changed, on 2026-12-25. One rule: keys typed while TAB waited for a host go on from the line as it was seen.
+- Where keys wait in the terminal when the host's answer is there, bash's own TAB and the editor's put no space behind a name (a quote is closed as at any time, or Enter typed fast behind TAB would stop at `>`); where a host was asked and gave no names, nothing of the history or of this machine goes in. Without an open connection TAB is as before. Before, the space or the word went in first and the keys landed behind it (`rm -rf /srv/one/data *`). bash's own TAB had the same fault without the editor, so its fix is a commit that stands alone.
+- A name chosen in the editor's menu gets no space, and the second question to the host about it is gone. Its quote is closed behind a whole name.
+- No grey text stands while the host is asked.
+- The Ctrl-R menu's change above is reverted: it deleted typed text where the cursor stood inside backticks, and 6.89 covers the case it was made for.
+- Hangul's vowels and final consonants take no column: with a file name of them on the line, the redrawn prompt went a row too high at each key.
+
+Runs after those changes, on 2026-12-25:
+- **The two remote test files, the editor's, the picker's and the terminal's:** Python 3.14 796 passed, 2 skipped, 1 failed; Python 3.6 758 passed, 40 skipped, 1 failed. The one was a new assertion of the password sweep, too strict for the editor's answers, with no password in what it failed on; mended, the remote file passed on both (261 passed, 1 skipped; 259 passed, 3 skipped).
+- **test_complete_remote_shell.py in the shell images:** CentOS 7 (bash 4.2) 146 passed, 65 skipped (the editor's rows); Rocky 8 (bash 4.4) and Debian 13 (bash 5.2) 211 passed each; bash 5.0 and 5.3 210 passed, 1 skipped each.
+- **The editor's rows of test_complete_keys.py and test_complete_shells.py,** Python 3.14: 55 passed, 1 skipped.
+- **On the code before each fix** its new rows fail, but for those that hold what was already so (a directory, a name that cannot go in whole, nothing typed meanwhile, the idle logout). The rows for the folder with `$old` and `alpha`, the password sweep, Esc in the menu and the idle logout each fail with their code broken; the row for the variable that is not set passes with a slow `ssh`, where it failed before.
+
+On the code as it is now (keys typed ahead without an open connection come behind what TAB puts in, as before; a quote is closed in front of typed keys too), on 2026-12-25:
+- **Every completion test file,** Python 3.14: 7923 passed, 668 skipped, 13 expected failures. (The index build that a SIGTERM ended once, above, went through.)
+- **The two remote test files, the editor's, the picker's and the terminal's:** Python 3.14 813 passed, 2 skipped; Python 3.6 774 passed, 41 skipped.
+- **test_complete_remote_shell.py in the shell images:** Rocky 8 (bash 4.4) and Debian 13 (bash 5.2) 226 passed each; bash 5.3 225 passed, 1 skipped; CentOS 7 (bash 4.2) 158 passed, 68 skipped (the editor's rows).
+- **Not run on it:** the other test files, Python 3.11, a real sshd with the editor (what asks is bash's own TAB's, which ran against OpenSSH 7.4 to 10.6), macOS.
+
+Rebased on 6.90, whose review changed which host is asked (mssh itself says it at that moment; the menu's title names that host), on 2026-12-26:
+- **Every completion test file,** Python 3.14: 8240 passed, 722 skipped. **The five files named above,** Python 3.6: 847 passed, 41 skipped, but for one test that the merge had cut in two; mended, that file 325 passed, 3 skipped.
+- **test_complete_remote_shell.py in the shell images:** Rocky 8 (bash 4.4) 230 passed; bash 5.3 229 passed, 1 skipped; CentOS 7 (bash 4.2) 162 passed, 68 skipped (the editor's rows).

@@ -10,7 +10,9 @@ import pytest
 
 import mssh_complete as mc
 from complete_shell_harness import ENGINE, WAIT, bash_session, blesh_session, build_index, run_in_a_session, require_shell
+from test_complete_keys import FAKE_MSSH, screen, screen_when
 from test_complete_remote import HISTORY, remote  # noqa: F401 (remote: the fixture)
+from waits import gone, wait_until
 
 # the host's root is {root}: its paths become this machine's below that, and the real ls lists them
 LIST_BELOW = '''for last; do :; done
@@ -64,8 +66,8 @@ TREE = ['srv/zz/syslog', 'srv/zz/secure.1', 'srv/zz/secure.2', 'srv/zz/conf.d/',
 LINK = ('srv/linked', 'zz')
 
 
-@pytest.mark.parametrize('bash_completion', [False, True], ids=['no-bash-completion', 'bash-completion'])
-@pytest.mark.parametrize('line, expected', [
+# (the line in front of TAB and behind it)
+COMPLETED = [
 	# a file: a space, and the quote closed
 	('mssh web1 tail /srv/zz/sy', 'mssh web1 tail /srv/zz/syslog '),
 	("mssh web1 'tail /srv/zz/sy", "mssh web1 'tail /srv/zz/syslog' "),
@@ -104,7 +106,11 @@ LINK = ('srv/linked', 'zz')
 	('mssh web1 ls /srv/linked', 'mssh web1 ls /srv/linked/'),
 	("mssh web1 'ls /srv/linked", "mssh web1 'ls /srv/linked/"),
 	('mssh -f x web1 /srv/linked', 'mssh -f x web1 /srv/linked/'),
-])
+]
+
+
+@pytest.mark.parametrize('bash_completion', [False, True], ids=['no-bash-completion', 'bash-completion'])
+@pytest.mark.parametrize('line, expected', COMPLETED)
 def test_the_host_s_names_complete_the_path(remote, bash_completion, line, expected):   # noqa: F811
 	if bash_completion and not os.path.exists('/usr/share/bash-completion/bash_completion'):
 		pytest.skip('bash-completion is not installed')
@@ -530,11 +536,12 @@ def test_ble_sh_asks_no_host(remote):   # noqa: F811
 	assert host.calls() == []
 
 
-def test_the_other_shells_the_menu_and_the_editor_ask_no_host(remote, monkeypatch):   # noqa: F811
-	# the glue of no other shell carries the flag, and the engine's own queries (the editor's, the menu's, the warnings') start no ssh
+def test_the_other_shells_the_menu_and_typing_in_the_editor_ask_no_host(remote, monkeypatch):   # noqa: F811
+	# the glue of no other shell carries the flag (bash's carries it twice: its TAB and its editor), and the engine's own queries (the menu's,
+	# the warnings', the editor's TAB where the host gives no names) start no ssh
 	host = host_with(remote, TREE)
 	texts = {name: mc.render_glue(name, ENGINE) for name in mc.SHELLS + ('fish-keys',)}
-	assert [name for name, text in sorted(texts.items()) if 'ask=' in text] == ['bash'] and texts['bash'].count('ask=') == 1
+	assert [name for name, text in sorted(texts.items()) if 'ask=' in text] == ['bash'] and texts['bash'].count('ask=') == 2
 	for name in ('HOME', 'XDG_RUNTIME_DIR', 'PATH'):
 		monkeypatch.setenv(name, host.env[name])
 	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''))
@@ -545,3 +552,498 @@ def test_the_other_shells_the_menu_and_the_editor_ask_no_host(remote, monkeypatc
 	assert host.calls() == []
 	build_index(host.env)
 	assert host.calls() == []
+
+
+# ---------------------------------------------------------------- mssh's line editor
+LEFT = '\x1b[D'
+# (of a glue file from before, whose editor is not told what MSSH_COMPLETE_REMOTE_TIMEOUT says)
+EDITOR_FLAG = ' ask=${MSSH_COMPLETE_REMOTE_TIMEOUT-}" -- "$READLINE_LINE '
+
+
+def editor_of(host, extra='', **how):
+	'''A session whose line editor is on (a blank in front of a line keeps that line out of it).'''
+	if bash_version(host.env) < 404:
+		pytest.skip('the mssh line editor needs bash 4.4 or later')
+	return session_of(host, extra=FAKE_MSSH + '\n' + extra, pre='MSSH_COMPLETE_EDITOR=1', **how)
+
+
+def editors(host):
+	'''The process of each editor that took the terminal, as the debug log says (its lines start with the time and the process).'''
+	log = host.home.parent / 'runtime' / 'multiSSH3' / 'complete.log'
+	lines = log.read_text(encoding='utf-8', errors='replace').split('\n') if log.exists() else []
+	return [int(line.split()[1]) for line in lines if 'edit: ready' in line]
+
+
+def open_editor(host, session):
+	'''Type mssh and a space, and wait until the editor has the terminal.'''
+	before = len(editors(host))
+	session.send('mssh ')
+	assert wait_until(lambda: len(editors(host)) > before), screen(session)
+
+
+def handed_back(session, keys=''):
+	'''The command line after keys: the print key goes with them, for which the editor has no use, so it hands the line back.'''
+	session.send(keys + session.print_key)
+	text = session.read_until(b']@@')
+	session.send('\x05\x15')   # (the whole line goes, wherever the cursor is)
+	return text[text.rfind('@@LINE[') + 7:text.rfind(']@@')]
+
+
+def edited(host, session, line, keys='\t'):
+	'''The command line after line and keys, all typed at once into the editor; a menu that TAB opens is left as it is, with Esc.'''
+	def read_all():
+		# (a key that came while TAB waits for the host would count as typed ahead: the next one goes when the editor reads again)
+		assert session.wait_idle(pid=editors(host)[-1]), screen(session)
+	open_editor(host, session)
+	session.send(line[len('mssh '):] + keys)
+	read_all()
+	if any('type to filter' in row for row in screen(session)):
+		session.send('\x1b')
+		read_all()
+	return handed_back(session)
+
+
+def holds(host):
+	'''The host's listing says that it runs (log/pid) and waits until the test writes log/go.'''
+	(host.log / 'L').write_text('echo $$ > {0}/pid.new; mv {0}/pid.new {0}/pid; while [ ! -e {0}/go ]; do sleep 0.05; done\n{1}'.format(
+		host.log, LIST_BELOW.format(root=host.home / 'root')))
+
+
+def test_the_editor_puts_the_host_s_names_in(remote):   # noqa: F811
+	host = host_with(remote, TREE + ['etc/passwd'])
+	os.symlink(LINK[1], str(host.home / 'root' / LINK[0]))
+	session = editor_of(host)
+	try:
+		assert [edited(host, session, line) for line, _ in COMPLETED] == [expected for _, expected in COMPLETED]
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('opener', ['', "'", '"'])
+def test_the_editor_s_tab_puts_in_what_bash_s_own_does(remote, opener):   # noqa: F811
+	rows = JOBS + CUT
+	host = host_with(remote, folders(rows), history=HISTORY + [used.replace('/scratch', '/{}/scratch'.format(number)) for number in range(len(JOBS)) for used in USED_JOBS])
+	session = editor_of(host)
+	try:
+		for number, (names, text) in enumerate(rows):
+			line = 'mssh web1 {}ls /{}/scratch/{}'.format(opener, number, text)
+			assert ' ' + edited(host, session, line) == session.line_after(' ' + line), (names, text)
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, behind, expected', [
+	('mssh -G -f /srv/zz/sy', ' web1 .', 'mssh -G -f /srv/zz/syslog web1 .'),
+	('mssh web1 "tail /srv/zz/sy', ' | head"', 'mssh web1 "tail /srv/zz/syslog | head"'),
+	('mssh web1 "tail /srv/zz/sy', '"', 'mssh web1 "tail /srv/zz/syslog"'),
+	# (another command's option, no -u of this mssh's)
+	('mssh web1 ls /srv/z', ' | sort -u ops', 'mssh web1 ls /srv/zz/ | sort -u ops'),
+])
+def test_the_editor_s_tab_inside_the_line(remote, line, behind, expected):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = editor_of(host)
+	try:
+		assert edited(host, session, line, behind + LEFT * len(behind) + '\t') == expected
+	finally:
+		session.close()
+	assert host.calls()[0] == ['-G', '--', 'web1']
+
+
+def menu(session):
+	'''The rows of the menu on the screen, and its title.'''
+	lines = screen(session)
+	title = next(line for line in lines if line[:1] in ('\u250c', '+'))
+	return [line[3:].strip(' |\u2502') for line in lines if line[:1] in ('\u2502', '|') and line[3:].strip(' |\u2502')], title
+
+
+@pytest.mark.parametrize('line, names, keys, counter, expected', [
+	# (no space behind a chosen name)
+	('mssh web1 tail /srv/zz/', IN_ZZ, 'sysl', '1/1', 'mssh web1 tail /srv/zz/syslog'),
+	("mssh web1 'cd /srv && tail /srv/zz/", IN_ZZ, 'sysl', '1/1', "mssh web1 'cd /srv && tail /srv/zz/syslog'"),
+	('mssh web1 tail /srv/zz/secure.', ['secure.1', 'secure.2'], '\x1b[B', '2/2', 'mssh web1 tail /srv/zz/secure.2'),
+	# a directory, and the start of a name that cannot go in whole: no space, and the quote stays open
+	('mssh web1 ls /srv/zz/', IN_ZZ, 'conf', '1/1', 'mssh web1 ls /srv/zz/conf.d/'),
+	('mssh web1 "ls /srv/zz/', IN_ZZ, 'conf', '1/1', 'mssh web1 "ls /srv/zz/conf.d/'),
+	('mssh web1 ls "/srv/cut/job', ['job', 'job-new/'], '', '1/2', 'mssh web1 ls "/srv/cut/job'),
+	("mssh web1 'rm -rf /srv/cut/job", ['job', 'job-new/'], 'new', '1/1', "mssh web1 'rm -rf /srv/cut/job-new/"),
+	('mssh web1 cat /srv/mix/sys', ['sys', 'syslog'], 'syslog', '1/1', 'mssh web1 cat /srv/mix/syslog'),   # (a whole name beside a cut one)
+	('mssh -f x web1 /srv/zz/', IN_ZZ, 'sysl', '1/1', 'mssh -f x web1 /srv/zz/syslog'),
+	# a name of which nothing can go in has no row
+	('mssh web1 cat /srv/odd/', ['alpha', 'beta'], '', '1/2', 'mssh web1 cat /srv/odd/alpha'),
+	# and it still holds back what goes in at TAB: alpha is not alone beside it
+	('mssh web1 cat /srv/dollar/', ['alpha'], '', '1/1', 'mssh web1 cat /srv/dollar/alpha'),
+])
+def test_where_tab_adds_nothing_the_menu_opens_with_the_host_s_names(remote, line, names, keys, counter, expected):   # noqa: F811
+	host = host_with(remote, TREE + ['srv/mix/sys log', 'srv/mix/syslog', 'srv/odd/$old', 'srv/odd/alpha', 'srv/odd/beta', 'srv/dollar/$old', 'srv/dollar/alpha'],
+		history=HISTORY + USED_BELOW)
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send(line[len('mssh '):] + '\t')
+		session.read_until(b'type to filter')
+		shown, title = menu(session)
+		assert shown == names and ' web1:' + re.search('/[a-z/]*/', line.rsplit(' ', 1)[1]).group() + ' ' in title
+		session.send(keys)
+		assert screen_when(session, lambda rows: ' {} '.format(counter) in menu(session)[1]) and counter in menu(session)[1]
+		session.send('\r')
+		session.read_until(b'@@READY@@')   # (the editor drew the line again)
+		assert handed_back(session) == expected
+	finally:
+		session.close()
+	# (ssh -G and one listing: the menu asks nobody)
+	assert len(host.calls()) == 2
+
+
+def test_a_choice_in_the_menu_leaves_what_stands_behind_the_cursor(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = editor_of(host)
+	try:
+		for before, behind, keys, expected in (('mssh web1 "rm -rf /srv/zz/', '*.log; true"', 'conf', 'mssh web1 "rm -rf /srv/zz/conf.d/*.log; true"'),
+				('mssh -G -f /srv/zz/', ' web1 .', 'sysl', 'mssh -G -f /srv/zz/syslog web1 .')):
+			open_editor(host, session)
+			session.send(before[len('mssh '):] + behind + LEFT * len(behind) + '\t')
+			session.read_until(b'type to filter')
+			session.send(keys + '\r')
+			session.read_until(b'@@READY@@')
+			assert handed_back(session) == expected
+	finally:
+		session.close()
+
+
+# (a link to a directory, one of them beside a name that starts as it does (/lib beside /lib64), and a link to a file)
+TWO = ['srv/two/data', 'srv/two/job', 'srv/two/job-new/', 'srv/two/lib64/', 'srv/zz/only']
+TWO_LINKS = {'srv/two/current': '../zz', 'srv/two/lib': '../zz', 'srv/two/pointer': 'data'}
+
+
+@pytest.mark.parametrize('line, keys, behind, expected', [
+	('mssh web1 rm -rf /srv/two/', 'curr', '/old', 'mssh web1 rm -rf /srv/two/current/old'),
+	('mssh web1 "ls /srv/two/', 'curr', '', 'mssh web1 "ls /srv/two/current"'),
+	('mssh web1 ls /srv/two/', 'lib', '', 'mssh web1 ls /srv/two/lib'),
+	('mssh web1 ls /srv/two/', 'data', '', 'mssh web1 ls /srv/two/data'),
+	("mssh web1 'ls /srv/two/", 'data', '', "mssh web1 'ls /srv/two/data'"),
+	('mssh web1 ls /srv/two/', 'pointer', '', 'mssh web1 ls /srv/two/pointer'),
+	('mssh web1 ls /srv/two/', 'job', '', 'mssh web1 ls /srv/two/job'),
+], ids=['a link to a directory', 'in a quote', 'a link beside a longer name', 'a file', 'a file in a quote', 'a link to a file', 'a file beside a directory'])
+def test_a_name_chosen_in_the_menu_gets_no_space(remote, line, keys, behind, expected):   # noqa: F811
+	# of several names the listing does not say which is a link to a directory, which wants none
+	host = host_with(remote, TWO)
+	for name, target in TWO_LINKS.items():
+		os.symlink(target, str(host.home / 'root' / name))
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send(line[len('mssh '):] + '\t')
+		session.read_until(b'type to filter')
+		session.send(keys)
+		assert screen_when(session, lambda rows: keys in menu(session)[1]) and keys in menu(session)[1]
+		session.send('\r' + behind)
+		session.read_until(b'@@READY@@')
+		assert handed_back(session) == expected
+	finally:
+		session.close()
+	assert len(host.calls()) == 2
+
+
+@pytest.mark.parametrize('line, keys, expected', [
+	# the first TAB puts zz/ in, and the second is behind sy
+	('mssh web1 tail /srv/z', 'sy\t', 'mssh web1 tail /srv/zz/syslog '),
+	# where the menu would open the keys are the line's, as at bash's own TAB
+	('mssh web1 tail /srv/zz/', 'sy\t', 'mssh web1 tail /srv/zz/syslog '),
+	('mssh web1 tail /srv/zz/sy', '| head', 'mssh web1 tail /srv/zz/syslog| head'),
+	# one name: what is typed on stays part of its path; a quote is closed behind it as at any time
+	('mssh web1 tail /srv/one/', '*', 'mssh web1 tail /srv/one/data*'),
+	('mssh web1 "tail /srv/one/', '*"', 'mssh web1 "tail /srv/one/data"*"'),
+	("mssh web1 'tail /srv/one/", "*'", "mssh web1 'tail /srv/one/data'*'"),
+	# the start of a name that cannot go in whole, and a directory
+	('mssh web1 cat /opt/M', 'y', 'mssh web1 cat /opt/Myy'),
+	('mssh web1 "ls /srv/z', 'x"', 'mssh web1 "ls /srv/zz/x"'),
+	# nothing typed meanwhile: the space
+	('mssh web1 tail /srv/one/', '', 'mssh web1 tail /srv/one/data '),
+])
+def test_keys_typed_while_the_host_is_asked_act_behind_the_tab(remote, line, keys, expected):   # noqa: F811
+	host = host_with(remote, TREE + ONE)
+	holds(host)
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send(line[len('mssh '):] + '\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		# (the line as typed is on the screen while the host is asked)
+		assert screen_when(session, lambda rows: rows == ['@@READY@@ ' + line]) == ['@@READY@@ ' + line]
+		session.send(keys)
+		(host.log / 'go').write_text('')
+		# (the one line there is on the screen)
+		drawn = ['@@READY@@ ' + expected.rstrip()]
+		assert screen_when(session, lambda rows: rows == drawn) == drawn
+		assert handed_back(session) == expected
+	finally:
+		session.close()
+
+
+def test_without_an_open_connection_keys_typed_ahead_in_the_editor_come_behind_what_tab_puts_in(remote):   # noqa: F811
+	# (as before: the one word of the history that fits, and its space)
+	host = host_with(remote, TREE)
+	(host.log / 'G').write_text('echo $$ > {0}/pid; while [ ! -e {0}/go ]; do sleep 0.05; done; echo controlpath none\n'.format(host.log))
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send('web1 cat /var/log/u\t')
+		assert wait_until((host.log / 'pid').exists), 'ssh -G was not asked'
+		session.send('| head')
+		(host.log / 'go').write_text('')
+		drawn = ['@@READY@@ mssh web1 cat /var/log/used.log | head']
+		assert screen_when(session, lambda rows: rows == drawn) == drawn
+		assert [call[0] for call in host.calls()] == ['-G']
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, drawn', [('mssh web1 rm -rf /srv/zz/sy', 'mssh web1 rm -rf /srv/zz/syslog'), ('mssh web1 rm -rf /srv/zz/', 'mssh web1 rm -rf /srv/zz/'),
+	# (the quote closed: with it open, Enter would stop at bash's next prompt)
+	('mssh web1 "rm -rf /srv/zz/sy', 'mssh web1 "rm -rf /srv/zz/syslog"')])
+@pytest.mark.parametrize('key', ['\x03', '\r'], ids=['Ctrl-C', 'Enter'])
+def test_a_ctrl_c_or_an_enter_while_the_host_is_asked_acts_on_the_line(remote, line, drawn, key):   # noqa: F811
+	host = host_with(remote, TREE)
+	holds(host)
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send(line[len('mssh '):] + '\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		session.send(key)
+		(host.log / 'go').write_text('')
+		if key == '\r':
+			assert '@@RAN[{}]@@'.format(drawn[len('mssh '):].replace('"', '')) in session.read_until(b']@@')
+		else:
+			dropped = ['@@READY@@ ' + drawn + '^C', '@@READY@@']
+			def shown(rows):
+				return [row.replace(' ^C', '^C') for row in rows]
+			assert shown(screen_when(session, lambda rows: shown(rows) == dropped)) == dropped and b'@@RAN' not in session.output
+		assert edited(host, session, 'mssh web1 tail /srv/zz/sy') == 'mssh web1 tail /srv/zz/syslog '
+	finally:
+		session.close()
+
+
+# (with used.log, two words of mssh's history go on from /var/log/u and share no more: a TAB the host gives no names opens the menu of them)
+UNKNOWN = ['1790000040\t/x/multiSSH3.py\t-su\tweb1\t"cat /var/log/unknown.log"']
+
+
+# (from /var/log/use one word of the history goes on, which TAB alone would put in)
+@pytest.mark.parametrize('typed', ['mssh web1 cat /var/log/u', 'mssh web1 cat /var/log/use'], ids=['two words', 'one word'])
+@pytest.mark.parametrize('keys', ['\r', '\x03', '| head'], ids=['Enter', 'Ctrl-C', 'text'])
+def test_keys_typed_while_a_host_that_gives_no_names_is_asked_are_the_line_s(remote, typed, keys):   # noqa: F811
+	host = host_with(remote, TREE, history=HISTORY + UNKNOWN)
+	(host.log / 'L').write_text('echo $$ > {0}/pid.new; mv {0}/pid.new {0}/pid; while [ ! -e {0}/go ]; do sleep 0.05; done; exit 255\n'.format(host.log))
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send(typed[len('mssh '):] + '\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		session.send(keys)
+		(host.log / 'go').write_text('')
+		if keys == '\r':
+			assert '@@RAN[{}]@@'.format(typed[len('mssh '):]) in session.read_until(b']@@')
+		elif keys == '\x03':
+			dropped = ['@@READY@@ ' + typed + '^C', '@@READY@@']
+			def shown(rows):
+				return [row.replace(' ^C', '^C') for row in rows]
+			assert shown(screen_when(session, lambda rows: shown(rows) == dropped)) == dropped and b'@@RAN' not in session.output
+		else:
+			drawn = ['@@READY@@ ' + typed + '| head']
+			assert screen_when(session, lambda rows: rows == drawn) == drawn
+			assert handed_back(session) == typed + '| head'
+	finally:
+		session.close()
+
+
+def test_no_grey_text_stands_while_the_host_is_asked(remote):   # noqa: F811
+	# the host's names may change the line it goes on from, and a right arrow would then take another one
+	used = ['{}\t/x/multiSSH3.py\t-su\tweb1\t"cat /srv/zz/syslog.old"'.format(1790000100 + number) for number in range(6)]
+	host = host_with(remote, TREE, history=HISTORY + used)
+	holds(host)
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send('web1 cat /srv/zz/sy')
+		grey = ['@@READY@@ mssh web1 cat /srv/zz/syslog.old']
+		assert screen_when(session, lambda rows: rows == grey) == grey
+		session.send('\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		drawn = ['@@READY@@ mssh web1 cat /srv/zz/sy']
+		assert screen_when(session, lambda rows: rows == drawn) == drawn
+		(host.log / 'go').write_text('')
+		drawn = ['@@READY@@ mssh web1 cat /srv/zz/syslog']
+		assert screen_when(session, lambda rows: rows == drawn) == drawn
+		assert handed_back(session) == 'mssh web1 cat /srv/zz/syslog '
+	finally:
+		session.close()
+
+
+def test_the_editor_asks_where_the_variable_is_not_set(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = editor_of(host, limit='')
+	try:
+		open_editor(host, session)
+		# (the default limit is 1 s, which a loaded machine can miss: that the host was asked is what counts, by the calls ssh wrote down, or by
+		# the note of a late host where ssh was ended before it wrote its own)
+		late = host.home.parent / 'runtime' / 'multiSSH3' / mc.REMOTE_LATE_NAME
+		session.send('web1 tail /srv/zz/sy\t')
+		assert wait_until(lambda: host.calls() or late.exists()), screen(session)
+	finally:
+		session.close()
+
+
+def test_what_is_typed_right_behind_the_menu_s_enter_is_kept(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send('web1 tail /srv/zz/\t')
+		session.read_until(b'type to filter')
+		session.send('sysl\r| head')
+		session.read_until(b'@@READY@@')
+		assert handed_back(session) == 'mssh web1 tail /srv/zz/syslog| head'
+	finally:
+		session.close()
+
+
+def test_esc_in_the_menu_of_the_host_s_names_leaves_the_editor_running(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send('web1 tail /srv/zz/\t')
+		assert 'type to filter' in session.read_until(b'type to filter')
+		session.send('\x1b')
+		drawn = ['@@READY@@ mssh web1 tail /srv/zz/']
+		assert screen_when(session, lambda rows: rows == drawn) == drawn
+		# (the editor's own menu again: bash's TAB, where the line went back to it, has none)
+		session.send('\t')
+		assert 'type to filter' in session.read_until(b'type to filter')
+		session.send('\x1b')
+		assert screen_when(session, lambda rows: rows == drawn) == drawn
+		assert handed_back(session) == 'mssh web1 tail /srv/zz/'
+	finally:
+		session.close()
+
+
+def test_a_terminal_closed_while_the_editor_asks_leaves_no_ssh_behind(remote):   # noqa: F811
+	# the engine stays for the hang-up, and ends its ssh, which is in a session of its own, by the limit
+	host = host_with(remote, TREE)
+	(host.log / 'L').write_text('echo $$ $PPID > {0}/pid.new; mv {0}/pid.new {0}/pid; exec sleep 300\n'.format(host.log))
+	session = editor_of(host, limit='MSSH_COMPLETE_REMOTE_TIMEOUT=5')
+	try:
+		open_editor(host, session)
+		session.send('web1 tail /srv/zz/sy\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		ssh, engine = map(int, (host.log / 'pid').read_text().split())
+		# the terminal closes: what reads its master goes, and the last hold on it, so the kernel hangs up the shell and what runs in it
+		session._screen.kill()
+		session._screen.wait()
+		with open(os.devnull) as nothing:
+			os.dup2(nothing.fileno(), session.fd)
+		assert wait_until(lambda: gone(ssh) and gone(engine))
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('script, limit', [
+	('sleep 300', 'MSSH_COMPLETE_REMOTE_TIMEOUT=2'), ('exit 255', LIMIT), ('echo MSSH-LIST; echo MSSH-END 2', LIMIT),
+	('echo MSSH-LIST; echo unknown.log; sleep 300', 'MSSH_COMPLETE_REMOTE_TIMEOUT=2'),
+	(None, 'MSSH_COMPLETE_REMOTE_TIMEOUT=0'), (None, 'export MSSH_COMPLETE_REMOTE_TIMEOUT=0'), (None, 'MSSH_COMPLETE_REMOTE_TIMEOUT=soon'), (None, 'an older glue'),
+], ids=['silent', 'no connection', 'no directory', 'cut in the middle', 'off', 'off, exported', 'no number', 'an older glue'])
+def test_where_the_host_gives_no_names_the_editor_s_tab_does_what_it_did(remote, script, limit):   # noqa: F811
+	host = host_with(remote, ['var/log/unknown.log'])
+	how = {'limit': limit}
+	if limit == 'an older glue':
+		text = mc.render_glue('bash', ENGINE)
+		assert text.count(EDITOR_FLAG) == 1
+		how = {'glue': text.replace(EDITOR_FLAG, '" -- "$READLINE_LINE ')}
+	if script is not None:
+		(host.log / 'L').write_text(script + '\n')
+	session = editor_of(host, **how)
+	try:
+		# (a word of mssh's history, which stands back where the host answers)
+		assert edited(host, session, 'mssh web1 cat /var/log/u') == 'mssh web1 cat /var/log/used.log '
+	finally:
+		session.close()
+	assert len(host.calls()) == (0 if script is None else 2)
+
+
+@pytest.mark.parametrize('limit', [LIMIT, 'export ' + LIMIT], ids=['a variable of the shell', 'exported'])
+def test_the_editor_waits_as_long_as_the_variable_says(remote, limit):   # noqa: F811
+	host = host_with(remote, TREE)
+	(host.log / 'L').write_text('sleep {:g}\n{}'.format(mc.REMOTE_LIMIT + 1, LIST_BELOW.format(root=host.home / 'root')))
+	session = editor_of(host, limit=limit)
+	try:
+		assert edited(host, session, 'mssh web1 tail /srv/zz/sy') == 'mssh web1 tail /srv/zz/syslog '
+	finally:
+		session.close()
+
+
+def test_the_editor_gives_the_terminal_back_to_a_shell_that_logs_idle_ones_out(remote):   # noqa: F811
+	# the wait for a silent host counts as time without a key (from bash 5.1 on the shell's own alarm ends it), and its ssh ends by the limit
+	host = host_with(remote, TREE)
+	(host.log / 'L').write_text('echo $$ > {}/pid; exec sleep 300\n'.format(host.log))
+	session = editor_of(host, extra='TMOUT=10', limit='MSSH_COMPLETE_REMOTE_TIMEOUT=11')
+	try:
+		open_editor(host, session)
+		session.send('web1 tail /srv/zz/sy\t')
+		assert 'auto-logout' in session.read_until(b'auto-logout')
+		assert wait_until(lambda: gone(int((host.log / 'pid').read_text())))
+	finally:
+		session.close()
+
+
+def test_nothing_but_tab_asks_a_host_in_the_editor(remote):   # noqa: F811
+	# typing, the grey text, the warnings and Ctrl-R's menu (a word used once is not drawn in grey)
+	host = host_with(remote, TREE, history=HISTORY[:1] * 6)
+	session = editor_of(host)
+	try:
+		open_editor(host, session)
+		session.send('web1 cat /var/log/u')
+		grey = '\x1b[38;5;244msed.log'
+		assert grey in session.read_until(grey.encode())
+		session.send('\x12')
+		session.read_until(b'type to filter')
+		assert menu(session)[0] and 'web1:' not in menu(session)[1]
+		session.send('\x1b')
+		session.read_until(b'@@READY@@')
+		assert handed_back(session) == 'mssh web1 cat /var/log/u'
+		assert host.calls() == []
+	finally:
+		session.close()
+
+
+def test_no_password_leaves_the_editor(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = editor_of(host, extra='set -a\nMSSH_PASSWORD=hunter3')
+	try:
+		line = 'mssh -p hunter2 web1 cat /srv/zz/'
+		assert edited(host, session, line + 'sy') == line + 'syslog '
+		assert edited(host, session, 'mssh web1 "mysql --password /srv/zz/sy') == 'mssh web1 "mysql --password /srv/zz/sy'
+	finally:
+		session.close()
+	assert len(host.calls()) == 2 and 'hunter' not in str(host.calls()) + (host.log / 'environment').read_text()
+
+
+def test_of_hostile_names_the_editor_and_its_menu_take_the_plain_start_alone(remote):   # noqa: F811
+	names = ['a$(touch x)', 'b`touch x`', 'c\x1b[2Jpwned', 'd\x1b]0;pwned\x07', 'e\u202epwned', 'f;pwned', 'g pwned', "h'pwned", '\x1b[31mpwned', '~pwned', '!pwned']
+	host = host_with(remote, ['srv/' + name for name in names])
+	session = editor_of(host)
+	try:
+		for name in names[:8]:
+			line = 'mssh web1 ls /srv/' + name[0]
+			assert edited(host, session, line) == line, repr(name)
+		open_editor(host, session)
+		mark = len(session.output)
+		session.send('web1 ls /srv/\t')
+		session.read_until(b'type to filter')
+		assert menu(session)[0] == ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+		drawn = session.output[mark:]
+		assert b'pwned' not in drawn and b'touch' not in drawn and b'\x1b[2J' not in drawn
+		session.send('\r')
+		session.read_until(b'@@READY@@')
+		assert handed_back(session) == 'mssh web1 ls /srv/a'
+	finally:
+		session.close()

@@ -363,6 +363,8 @@ def test_keys_typed_right_after_the_choice_are_in_the_new_line():
 	# the shell's operators end a word
 	('mssh web1 up|date; ls', 'uptime', 'mssh web1 uptime |; ls'),
 	('mssh web1 up|date>out', 'uptime', 'mssh web1 uptime |>out'),
+	# the cursor in backticks: what stands behind the word it is in stays (the backtick that closes them opens nothing)
+	('mssh web1 echo `da|`.log x `id` y', 'date', 'mssh web1 echo date |x `id` y'),
 ])
 def test_a_choice_takes_the_place_of_the_whole_word_at_the_cursor(typed, chosen, expected):
 	before, after = typed.split('|')

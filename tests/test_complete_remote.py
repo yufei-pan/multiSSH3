@@ -487,6 +487,18 @@ def test_more_hosts_than_the_index_takes_in_one_name_are_not_written_out(remote,
 		assert (asked and asked.destination) == destination, typed
 
 
+def test_the_menu_s_title_names_the_host_that_was_asked(remote, monkeypatch):
+	# (of a group the first that the command goes to, by the variables of this shell)
+	host = remote(env_lines='webs=web2,web1\n')
+	as_the_engine_s_process(host, monkeypatch)
+	flags = {'ask': '30'}
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', '', flags=flags))
+	assert mc.editor_host_names(engine, 'mssh -u ops webs ls /srv/', '', flags)[2] == 'ops@web1:/srv/'
+	monkeypatch.setenv('webs', 'web2')
+	multiSSH3._refresh_expansion_caches()
+	assert mc.editor_host_names(engine, 'mssh webs ls /srv/', '', flags)[2] == 'web2:/srv/'
+
+
 def test_a_question_that_cannot_be_made_or_asked_costs_no_answer(lines, monkeypatch):
 	def broken(*given):
 		raise ValueError('a broken row of the index')
@@ -500,6 +512,65 @@ def test_a_question_that_cannot_be_made_or_asked_costs_no_answer(lines, monkeypa
 			assert mc.format_response(answers[0]) == mc.format_response(answers[1]) and answers[0].delegate
 			assert (answers[0].question is not None) == made
 			assert not made or mc._ask_the_host(answers[0].question, answers[0]) is None
+
+
+def editor_question(host, monkeypatch, before, after='', flags='ask=30'):
+	'''What a TAB in the line editor asks and of which host, or None where it asks nobody.'''
+	as_the_engine_s_process(host, monkeypatch)
+	asked = mc.editor_question(mc.engine_for(mc.Request('bash', 'mssh ', '', '')), before, after, mc.parse_flags(flags))[0]
+	destination = asked and mc._remote_destination(asked.engine, *asked.hosts)
+	return Asked(destination, asked.path, asked.limit, asked.answer) if destination else None
+
+
+def test_the_line_editor_s_tab_asks_as_bash_s_own_does(lines, monkeypatch):
+	for before, after, destination, directory in ASKED:
+		asked = editor_question(lines, monkeypatch, before, after)
+		assert asked and (asked.destination, asked.path[:asked.path.rfind('/') + 1], asked.limit) == (destination, directory, 30.0), before
+	for before, after in NOT_ASKED:
+		if before.endswith('s\\y'):
+			continue   # (only bash cannot put a name behind a word that holds a backslash)
+		for flags in ('ask=30',) if after is not None else ('', 'ask=0', 'ask=x'):
+			assert editor_question(lines, monkeypatch, before, after or '', flags) is None, before
+
+
+@pytest.mark.parametrize('before, after, destination', [
+	# the command the cursor is in, as bash gives a completion function no more of the line
+	('mssh web2 uptime; mssh web1 ls /srv/', '', 'web1'), ('mssh -X web1 web2 uptime && mssh ops@web1 ls /srv/', '', 'ops@web1'),
+	('mssh web1 ls /srv/', ' | sort -u ops', 'web1'), ('mssh web1 ls /srv/', '; mssh -ea "-p 22" web2 uptime', 'web1'),
+	('mssh web2 "echo $(date)" `id`; mssh web1 "echo $(date); ls /srv/', ' $(id)"', 'web1'),
+	# (with the text of its own substitutions, which may name the program whose password is typed)
+	('mssh web2 "$(date)"; mssh web1 "$(which sshpass) -p /srv/', '', None),
+	# another program's, on this machine
+	('mssh web1 uptime | tee /srv/', '', None), ('mssh web1 uptime; cat /srv/', '', None), ('mssh web1 uptime && ls web1 /srv/', '', None),
+	('mssh web1 uptime; x=$(mssh web1 ls /srv/', '', None), ('mssh web1 uptime;/srv/', '', None),
+])
+def test_the_line_editor_s_tab_asks_for_the_command_the_cursor_is_in(lines, monkeypatch, before, after, destination):
+	asked = editor_question(lines, monkeypatch, before, after)
+	assert (asked and (asked.destination, asked.path)) == (destination and (destination, '/srv/'))
+
+
+@pytest.mark.parametrize('directory, utf8', [
+	('/srv/', True), ('/scratch/projects/molecular-dynamics/run-2026-07/outputs/', True),
+	('/scratch/projects/molecular-dynamics/run-2026-07/outputs/', False), ('/srv/' + '\u9879\u76ee' * 20 + '/last/', True),
+], ids=['short', 'long', 'long, ascii', 'wide characters'])
+def test_a_long_folder_leaves_the_menu_its_counter_and_filter(remote, monkeypatch, directory, utf8):
+	# 80 columns: the menu is drawn one column short of them (Picker.run). The longest counter, and 20 characters of filter
+	host = remote()
+	as_the_engine_s_process(host, monkeypatch)
+	flags = {'ask': '30', 'utf8': '1' if utf8 else '0'}
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', '', flags=flags))
+	names, typed, title = mc.editor_host_names(engine, 'mssh web1 ls ' + directory, '', flags)
+	rows = ['a' * 20 + '{:04d}'.format(number) for number in range(mc.REMOTE_CANDIDATES)]
+	picker = mc.Picker([mc.PickItem(row) for row in rows], [], title, unicode=utf8)
+	picker.query, picker.selected = 'a' * 20, len(rows) - 1
+	head = picker.render(79, 10)[0]
+	assert ' {} {}'.format('\u00b7' if utf8 else ':', 'a' * 20) in head and ' 5000/5000 ' in head
+	whole = 'web1:' + directory
+	if directory == '/srv/':
+		assert title == whole
+	else:
+		mark = '\u2026' if utf8 else '...'
+		assert title.startswith(mark) and whole.endswith(title[len(mark):]) and title.endswith(directory[-9:])
 
 
 def test_a_host_on_the_list_of_unreachable_ones_is_left_out(remote, monkeypatch):
@@ -639,20 +710,25 @@ def test_no_password_reaches_ssh(tmp_path, monkeypatch):
 		lines += ['mssh {} web1 uptime'.format(options) for options, _ in SPELLINGS + SHELL_SPELLINGS + TAB_SPELLINGS]
 		lines += ['mssh -P hunter2 web1 uptime', 'mssh -u root,-p hunter2 web1 uptime', 'mssh -u root -P hunter2 web1 uptime', 'mssh -q hunter2 web1 uptime']
 		assert len(lines) > 150
-		asked = []
+		asked, by_the_editor = [], []
 		for line in lines:
 			starts = [line + ' /var/lo', line + ' cat /var/lo', line.replace('uptime', 'cat /var/lo'), line.replace('uptime', "'cat /var/lo"), line.replace('uptime', '"cat /var/lo'),
 				line.replace('uptime', '"mysql --password \'a;/se/hunter2')]
 			for before in starts:
-				answered = engine.query(mc.Request('bash', before, '', before.split(' ')[-1].lstrip('"\''), flags={'ask': '30'})).question
-				destination = answered and mc._remote_destination(engine, *answered.hosts)
-				if destination is not None:
-					asked.append((before, destination, answered.path))
-		assert len(asked) > 100   # (most of them are asked, of the host they name)
-		for before, destination, path in asked:
+				at_tab = engine.query(mc.Request('bash', before, '', before.split(' ')[-1].lstrip('"\''), flags={'ask': '30'})).question
+				# (and the line editor's TAB, which cuts the command out of the line itself)
+				for answered, found in ((at_tab, asked), (mc.editor_question(engine, before, '', {'ask': '30'})[0], by_the_editor)):
+					destination = answered and mc._remote_destination(engine, *answered.hosts)
+					if destination is not None:
+						found.append((before, destination, answered.path))
+		assert len(asked) > 100 and len(by_the_editor) > 100   # (most of them are asked, of the host they name)
+		for before, destination, path in asked + by_the_editor:
 			gets_out = '{} {}'.format(destination, path)
 			assert not [secret for secret in SECRETS if secret in gets_out], (before, gets_out)
+		for before, _, path in asked:
 			assert before.endswith(path), before   # (the word being typed and nothing in front of it)
+		for before, _, path in by_the_editor:
+			assert before.rstrip('"\'').endswith(path), before   # (the editor asks right behind a quote just typed, too)
 	finally:
 		host.close()
 

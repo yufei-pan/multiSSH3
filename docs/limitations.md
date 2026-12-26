@@ -1880,11 +1880,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: the user, 2026-12-25: "Accept it (Recommended)".
 
-### TAB asks the host for file names in bash's own TAB only
+### TAB asks the host for file names in bash's own TAB and the line editor only
 - Kind: deferred
-- What the operator sees: under ble.sh, in mssh's line editor, in zsh and fish, TAB in a path on the remote host offers this machine's names,
-  as before.
-- Why: each shell's part is a step of its own, after bash's is in use.
+- What the operator sees: under ble.sh, in zsh and fish, TAB in a path on the remote host offers this machine's names, as before.
+- Why: each shell's part is a step of its own.
 - Revisit when: planned for the version after the one that brings this.
 - Noted: 2026-12-25.
 
@@ -1898,6 +1897,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: bash does, or somebody meets it.
 - Approved: chief's decision C1474, 2026-12-26 (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
   did not ask for it; it comes with the remote paths of their pick of 2026-12-25.
+
+### In mssh's line editor TAB matches names in the case typed
+- Kind: deferred
+- What the operator sees: with readline's `completion-ignore-case` on, `/srv/da<TAB>` gives `/srv/Data/` at bash's own TAB and nothing in the line editor; so too
+  for hosts and options, as before.
+- The way out: type the name's own case.
+- Why: the editor is not told of the setting, and it puts names in behind what was typed, whose case it would have to change.
+- Revisit when: planned, for all that the editor's TAB completes at once.
+- Noted: 2026-12-25.
 
 ### TAB shows no more than 5,000 names of a folder on the host
 - Kind: known limitation
@@ -1922,11 +1930,23 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: known limitation
 - What the operator sees: a Ctrl-C pressed while TAB waits for a slow host does nothing until the wait is over, after about a second (two at most), and
   the line then stays as it is. On bash 4.2 and 5.3 it drops the line at once. No host is asked for a minute after one that was late, so this does not
-  come at every TAB.
+  come at every TAB. In mssh's line editor, on every bash, it also counts once the wait is over, and drops the line then.
 - The way out: a shorter wait, `MSSH_COMPLETE_REMOTE_TIMEOUT`.
-- Why: these versions take the key only after a completion function has ended.
+- Why: these versions take the key only after a completion function has ended, and the line editor reads no key while it waits.
 - Revisit when: bash before 5.3 is no longer supported, or an operator minds it.
-- Approved: chief's decision C1396, 2026-12-25 (not the user's words; to undo: "TAB waits less than a second for the host").
+- Approved: chief's decision C1396, 2026-12-25 (not the user's words; to undo: "TAB waits less than a second for the host"); for the line editor, chief's decision
+  C1429, 2026-12-25 (not the user's words; to undo: "look for Ctrl-C during the wait").
+
+### bash 4.2 to 5.0: two quick TABs while a host is asked in vain put nothing in
+- Kind: known limitation
+- What the operator sees: TAB TAB while TAB waits for a host that then gives no names (a second at most): the one fitting word of mssh's history, or name of
+  this machine, is listed under the line and does not go in; further TABs list it again until another key is typed. A single TAB, or two after the wait, puts
+  it in as before, and so do two without an open connection. bash 5.1 and later put it in at the second.
+- The way out: one TAB, or a key more.
+- Why: keys typed while TAB waits go on from the line as the operator saw it, so the first TAB puts nothing in front of the second, and the shell cannot tell
+  which key waits; bash before 5.1 only lists at a second TAB.
+- Revisit when: somebody presses TAB twice by habit on hosts that are often slow.
+- Approved: chief's decision C1491, 2026-12-26 (not the user's words; to undo: "look for a way to let a waiting TAB not count").
 
 ### A host that is late at the first two TABs over a connection is not asked for file names again over it
 - Kind: known limitation
