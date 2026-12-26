@@ -4146,8 +4146,8 @@ def _make_gather_directory(host):
 	Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0.
 	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
-	# (a brace is a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log)
-	directory = host.command.endswith(('/', os.sep)) or '{' in host.files[0] or glob.has_magic(host.files[0])
+	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
+	directory = host.command.endswith(('/', os.sep)) or glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
 	if len(host.files) == 1 and not (directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
 		return False
 	try:
@@ -8068,11 +8068,13 @@ def record_command_history(kwargs):
 			# it follows <timestamp>\t<strCommand>\n
 			f.write(f'{int(time.time())}\t{strCommand}\n')
 			f.flush()
-			os.fsync(f.fileno())
+			recorded = stat.S_ISREG(os.fstat(f.fileno()).st_mode)
+			if recorded:
+				# (/dev/null, by which some turn the history off, knows no fsync: that was an error at every run)
+				os.fsync(f.fileno())
 			if history_file == os.path.expanduser(_BUILTIN_SETTINGS['DEFAULT_HISTORY_FILE']) and not os.path.islink(history_file):
 				# (one of another name, -hf, or behind a link may be shared on purpose)
 				_close_old_history(f, history_file)
-			recorded = stat.S_ISREG(os.fstat(f.fileno()).st_mode)
 		if __DEBUG_MODE:
 			eprint(f'Command history recorded to {history_file}')
 		return recorded

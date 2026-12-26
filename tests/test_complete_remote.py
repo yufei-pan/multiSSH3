@@ -269,6 +269,8 @@ ASKED = [
 	('mssh -G --file=/var/log/', ' web1 .', 'web1', '/var/log/'),
 	('mssh web1 mkdir -m 755 /srv/', '', 'web1', '/srv/'),
 	("mssh web1 'mkdir -p /srv/", '', 'web1', '/srv/'),
+	# (mssh in the path alone: the host runs none)
+	("mssh web1 'mkdir -p /etc/multiSSH3/", '', 'web1', '/etc/multiSSH3/'), ('mssh web1 -- cp -p x /opt/mssh/', '', 'web1', '/opt/mssh/'),
 	# ("pass" in a word that is no option)
 	('mssh web1 diff /etc/passwd /etc/pas', '', 'web1', '/etc/'),
 	('mssh web1 "cat /etc/passwd /var/lo', '', 'web1', '/var/'),

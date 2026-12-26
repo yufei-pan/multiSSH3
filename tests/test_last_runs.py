@@ -352,12 +352,13 @@ def test_a_config_file_that_keeps_no_history_keeps_no_record(mssh, runtime, monk
 
 
 @pytest.mark.parametrize('off', ['/dev/null', 'link', 'folder'])
-def test_a_run_that_the_history_does_not_have_leaves_neither_file(tmp_path, mssh, runtime, off):
-	# the history turned off by its file, not by --no_history, or one that cannot be written
+def test_a_run_that_the_history_does_not_have_leaves_neither_file(tmp_path, mssh, runtime, capsys, off):
+	# the history turned off by its file, not by --no_history, or one that cannot be written, which alone is an error
 	(tmp_path / 'link').symlink_to(os.devnull)
 	(tmp_path / 'folder').mkdir()
 	mssh('web[1-2]', 'uptime', codes={'web1': 1}, history=tmp_path / off)
 	assert os.listdir(str(runtime)) == []
+	assert ('Error recording command history' in capsys.readouterr().err) == (off == 'folder')
 
 
 def test_a_host_counts_that_failed_in_one_command_or_one_repeat(mssh, runtime):

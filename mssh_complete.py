@@ -5359,7 +5359,7 @@ def remote_question(engine, request, context, base):
 			return None
 		# (the words of a quoted command's text end at blanks and at the marks that end a command. An mssh run there has password options of its own)
 		if (any(_names_a_password(word) for word in context.command_words[:-1] + re.split(r'[\s;|&()`]+', lead))
-				or password_like((lead or ' '.join(context.command_words[:-1])) + ' ' + path)):
+				or password_like(lead or ' '.join(context.command_words[:-1]))):
 			# the word being typed may be the password itself, 'mysql --pass /a/b', or a part of it: in a quoted command every word in front of
 			# the cursor counts, as a ; or a | that starts a command for the engine may stand in a password of its own quotes
 			return None

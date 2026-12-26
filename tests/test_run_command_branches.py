@@ -876,6 +876,8 @@ def test_gather_scp_retry_for_a_plain_source(fake_host, monkeypatch):
 	# braces are a pattern too, which the host's shell reads
 	(["app/{a,b}.log"], "new", ["new/a.log", "new/b.log"], 0),
 	(["app/{a,gone}.log"], "new", ["new/a.log"], 1),
+	# (these are none, but a part of a name: scp makes the destination a copy, as of any plain directory)
+	(["{id}"], "new", ["new/d.log"], 0),
 	# that matches one file, which is the destination then, unless that ends with /
 	(["app/a*"], "new", ["new"], 0),
 	(["app/a*"], "new/", ["new/a.log"], 0),
@@ -888,13 +890,14 @@ def test_gather_scp_retry_for_a_plain_source(fake_host, monkeypatch):
 	(["app"], "new/", ["new/app/a.log", "new/app/b.log", "new/app/sub/c.log"], 0),
 	(["gone"], "new/", [], 1),
 ], ids=["files", "file-and-directory", "directory-there", "parent-missing", "nothing-came", "glob", "glob-of-a-directory", "glob-of-nothing",
-	"braces", "braces-of-a-file", "glob-of-a-file", "glob-of-a-file-into-a-directory", "glob-of-contents", "one-file", "one-file-into-a-directory", "a-directory-into-a-directory",
+	"braces", "braces-of-a-file", "braces-in-a-name", "glob-of-a-file", "glob-of-a-file-into-a-directory", "glob-of-contents", "one-file", "one-file-into-a-directory", "a-directory-into-a-directory",
 	"nothing-came-for-a-directory"])
 def test_a_gather_that_scp_takes_over_is_laid_out_as_rsync_s(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode):
 	remote, here = tmp_path / "remote", tmp_path / "here"
 	(remote / "app" / "sub").mkdir(parents=True)
-	for name in ("a.log", "b.log", "sub/c.log"):
-		(remote / "app" / name).write_text(name)
+	(remote / "{id}").mkdir()
+	for name in ("app/a.log", "app/b.log", "app/sub/c.log", "{id}/d.log"):
+		(remote / name).write_text(name)
 	(here / "there").mkdir(parents=True)
 	start = multiSSH3.subprocess.Popen
 	calls = []
