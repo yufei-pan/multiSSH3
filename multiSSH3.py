@@ -9794,7 +9794,7 @@ def process_config_file(args):
 		else:
 			configFileToWriteTo = None
 		written = write_default_config(args,configFileToWriteTo,force=args.generate_config_file)
-		if not args.commands and not args.file:
+		if not args.commands and not args.file and not args.copy_id:
 			# a failed write already printed the new config, the file holds the old one (or nothing)
 			if configFileToWriteTo and written:
 				# what was written: root may not read it back (an NFS home that squashes root)
@@ -10021,6 +10021,7 @@ def _move_aside_and_replace(target, aside, new):
 
 def process_control_master_config(args):
 	if args.add_control_master_config:
+		failed = False
 		try:
 			ssh_config_file = os.path.expanduser('~/.ssh/config')
 			# the same rules as write_default_config: under sudo the user's own ~/.ssh is written with their
@@ -10058,13 +10059,16 @@ def process_control_master_config(args):
 					eprint("Warning: ~/.ssh/config line {} is {!r}, which mssh's README once gave: {}. Take the line out.".format(index + len(lines), lines[-1].decode(), why))
 		except PermissionError as e:
 			# a link of someone else, or a file we may not write: nothing to debug
+			failed = True
 			eprint(f"Error adding ControlMaster configuration: {e}")
 		except Exception as e:
+			failed = True
 			eprint(f"Error adding ControlMaster configuration: {e}")
 			import traceback
 			traceback.print_exc()
-		if not args.commands and not args.file:
-			_exit_with_code(0, "Done configuring ControlMaster.")
+		if not args.commands and not args.file and not args.copy_id:
+			# (as after --store_config_file: a command on the line runs, and the exit code is its own)
+			_exit_with_code(1 if failed and not args.return_zero else 0, None if failed else "Done configuring ControlMaster.")
 	return args
 
 def set_global_with_args(args):

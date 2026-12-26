@@ -473,3 +473,15 @@ def test_cli_copy_id_says_when_there_is_no_key_in_the_home_directory(monkeypatch
 	assert not exc_info.value.code and (" -i " in line) == bool(key)
 	warnings = [text for text in capsys.readouterr().err.splitlines() if "gives no key" in text]
 	assert warnings == ([] if key else ["Warning: {} gives no key: ssh-copy-id installs the keys of your ssh-agent, or else the newest one in ~/.ssh.".format(option)])
+
+
+@pytest.mark.parametrize("option, written", [("--add_control_master_config", ".ssh/config"), ("--store_config_file={}/mssh.json", "mssh.json")])
+def test_the_key_is_copied_where_the_line_writes_a_config_too(monkeypatch, tmp_path, option, written):
+	# up to 6.90 mssh ended once the config was written, with exit code 0 and no key copied
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.setenv("HOME", str(tmp_path))
+	monkeypatch.setattr(multiSSH3, "__configs_from_file", {})
+
+	assert _main(option.format(tmp_path), "-ci", "-p", "pw", "mock-[a-b]") == 0
+	assert (tmp_path / written).exists()
+	assert [line.rsplit(" ", 1)[1] for line in _copy_id_lines(argvs)] == ["mock-a", "mock-b"]

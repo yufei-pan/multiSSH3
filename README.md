@@ -1028,7 +1028,7 @@ The count stops at 255, as an exit status only has 8 bits. `-Z, --return_zero` m
 
 After a Ctrl-C it is 1 at least: the commands and repeats that were left did not run.
 
-Before anything runs, mssh can also stop with: 2 for a bad option, 66 when a copy has no path to copy ( none is given, or none of them is there: an empty path never is ) or an empty destination, 255 when `-11, --oneonone` gets a different number of commands and hosts, or in a sync a path that is not there, and 1 for Ctrl-C ( 130 at the `-p` or `-ip` password prompt ) or a `--store_config_file` that failed on a line without a command.
+Before anything runs, mssh can also stop with: 2 for a bad option, 66 when a copy has no path to copy ( none is given, or none of them is there: an empty path never is ) or an empty destination, 255 when `-11, --oneonone` gets a different number of commands and hosts, or in a sync a path that is not there, and 1 for Ctrl-C ( 130 at the `-p` or `-ip` password prompt ) or a `--store_config_file` or `--add_control_master_config` that failed on a line without a command.
 
 The return code shown for each host is the command's own, or: 255 when ssh could not connect ( or the host was skipped as unreachable ), 124 when `-t, --timeout` stopped it, 130 when Ctrl-C stopped it ( the first Ctrl-C also keeps hosts still waiting for a connection slot from starting: they say `Not started: Ctrl C` ), and -1 for an error in mssh itself.
 
@@ -1491,6 +1491,7 @@ __DEBUG_MODE = False
 - After a Ctrl-C the exit code is 1 at least. Up to 6.90 it was 0 where the key came between two commands or repeats, and a script went on though the rest had run nowhere. In the wait of `-i` mssh now ends at once, with its summary and the count of the hosts that failed.
 - A Ctrl-C while `--copy_id` asks for a password stops there. Up to 6.90 the host counted as done, the next one's turn came, and then the command ran on all.
 - `mssh -11 web1,web2 hostname uptime` runs in a script: with `-11` mssh does not ask whether several words are one command. For one host they are.
+- `--add_control_master_config` that cannot write ends with exit code 1 on a line without a command. Up to 6.90 it was 0. `--copy_id` beside it or `--store_config_file` copies the key: the line ended before that, with exit code 0.
 - Two runs at the same time no longer undo each other's changes to the list of unreachable hosts.
 - `-ef A -efs B` reads both files, B last: a group that B sets, too or alone, has B's hosts. Up to 6.90 B was not read, without a word. A group from a pipe ( `-ef <(...)` ) whose lines come late is found, on older kernels too.
 - If you import multiSSH3: a host whose lookup failed once is in the next call again. Up to 6.90 it was left out of every later call, and only the first said so. The dict that `expand_hostnames()` gives is your own to change.
