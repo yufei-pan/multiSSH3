@@ -145,3 +145,9 @@ Runs after those changes, on 2026-12-25 and 26:
 - **Measured** as in the table above, with the glue's own action: 5,000 of the host's names took 1.71 s on bash 4.2 and 0.57 s on 5.2, 500 took 0.61 and 0.23 s.
 - **Not run on it:** every completion test file, Python 3.11, a newer ble.sh, a real sshd, macOS.
 
+What the second review of ble.sh's TAB changed, on 2026-12-26:
+- Where no name goes on, the word typed goes in by the glue's own action, as typed. By ble.sh's action for a word it was written anew from ble.sh's value: a variable's value on the line, a quote closed in front of the path moved, and for a word ble.sh cannot evaluate (`${!nope}`) the command lost or doubled. For such a word nobody is asked any more.
+- The menu shows the name alone also under `menu-complete-display-prefix`, where it showed the directory with a variable's value in it.
+- Alt-* (insert all) closes each quote: left open, the next command stood outside a quote.
+- A space comes only where nothing but blanks stands behind the cursor, out of a quote too (`rm -rf data *`).
+- Gone: ble.sh's switch that skips its look whether a name fits (its filter lets every name through where a host is asked), and a row that tested nothing of the glue.
