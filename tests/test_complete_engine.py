@@ -791,6 +791,9 @@ def test_one_on_one_in_the_history_of_the_shell():
 	# on one host, one command
 	learned = [text[2:] for text, _ in mc.shell_history_knowledge(['mssh -11 web1 hostname uptime'], SPEC).feature_range('c:')]
 	assert learned == ['hostname uptime']
+	# (one of the words quoted with a blank in it: the others are still commands of hosts of their own)
+	lines = ["mssh -11 web1,web2,web3 'systemctl status nginx' uptime hostname"]
+	assert sorted(text[2:] for text, _ in mc.shell_history_knowledge(lines, SPEC).feature_range('c:')) == ['hostname', 'systemctl status nginx', 'uptime']
 
 
 @pytest.mark.parametrize('hosts, user', [('web1', ''), ('web1,web1', ''), ('web1,web2', ''), ('web[1-2]', ''), ('u[1-2]@web1', ''),
