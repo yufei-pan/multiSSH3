@@ -253,7 +253,9 @@ def test_ssh_is_asked_with_the_words_of_ea_that_say_where_a_name_leads(monkeypat
 	ssh.write_text("#!/bin/sh\necho hostname \"$*\"\n")
 	ssh.chmod(0o755)
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", str(ssh))
-	for extraargs, asked in (("-vp 2222 -J bastion -o 'HostName %h.corp' -C", "-G -J bastion -o HostName %h.corp -- web1"), (None, "-G -- web1")):
+	# (rsync's -FF, its filter files, and -aJv, its --omit-link-times, are neither a config file nor a jump host of ssh's)
+	for extraargs, asked in (("-vp 2222 -J bastion -o 'HostName %h.corp' -C", "-G -J bastion -o HostName %h.corp -- web1"), ("-avFF --delete", "-G -- web1"),
+			("-FF", "-G -- web1"), ("-aJv", "-G -- web1"), ("-F F", "-G -F F -- web1"), ("-vJbastion", "-G -vJbastion -- web1"), (None, "-G -- web1")):
 		multiSSH3._ask_ssh_with(extraargs)
 		assert multiSSH3._ssh_config_values("web1") == {"hostname": asked}
 
@@ -282,6 +284,13 @@ def test_what_a_route_of_ea_cannot_know_is_an_error_as_before(behind_a_bastion):
 		["Error: -X, --skip_hosts: hosts NOT skipped for 'wbe1': 'wbe1' is no host of this run, and has no address here"])
 	# and a later run of the same program without the route
 	assert behind_a_bastion("inner1,web1") == (1, ["web1"], [unknown.format("inner1")])
+
+
+def test_no_name_is_taken_as_typed_where_ssh_does_not_say_where_it_leads(behind_a_bastion, monkeypatch):
+	# a file of -F that is not there, an option ssh does not take, a time-out: ssh fails on such words too, and a slip, or a host to skip, would get through
+	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: None)
+	for route in ("-J bastion", "-F /no/such/file"):
+		assert behind_a_bastion("-ea", route, "inner1,web1") == (1, ["web1"], ["Error: 'inner1' is not a valid hostname or IP address!"])
 
 
 def test_a_name_taken_as_typed_is_not_left_out_by_an_address_and_the_warning_says_it(behind_a_bastion):

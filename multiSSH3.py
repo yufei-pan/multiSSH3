@@ -2409,7 +2409,8 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	if not why and (getIP(hostname,local=False) or _ssh_config_target(hostname)):
 		# (ssh config: a host behind a ProxyJump)
 		return [hostname]
-	if not why and _ea_asked_with and re.match(r'(?![\d.-]*\Z)\w[\w.-]*\Z', hostname) and _names_a_proxy(_ssh_config_values(hostname)):
+	if not why and _ea_asked_with and re.match(r'(?![\d.-]*\Z)\w[\w.-]*\Z', hostname) and _names_a_proxy(_ssh_config_values(hostname) or {}):
+		# ("or {}": where ssh -G did not answer, as with a file of -F that is not there, no proxy takes it: ssh would fail on those words too)
 		# (run_command_on_hosts says so, and a later run looks it up anew)
 		_taken_as_typed.add(hostname)
 		_names_not_found.add(hostname)
@@ -4413,8 +4414,9 @@ def _ea_route(extraargs):
 	for words, flags, letter, value, _ in _ssh_options_read(_extra_args_words(extraargs)):
 		option = _ROUTE_RE.match(value) if letter == 'o' and value else None
 		name = option.group(1).lower() if option else _ROUTE_LETTERS.get(letter) if value else None
-		if letter == 'B' and name and value.isdigit():
-			# rsync's own -B, its block size: no interface is named so
+		# rsync's own flags, which read as ssh's: -B SIZE (its block size), -pt and -pogt (a port is a number), and one letter with one more behind it in the
+		# same word, as -FF, -aJv and -abz (no jump host, file or address is written so)
+		if name and (letter == 'B' and value.isdigit() or letter == 'p' and not value.isdigit() or len(words) == 1 and len(value) == 1):
 			name = None
 		if name or '4' in flags or '6' in flags:
 			route.append((name or 'addressfamily', words))

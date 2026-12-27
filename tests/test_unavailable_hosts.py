@@ -1252,9 +1252,10 @@ def test_a_host_down_over_a_route_of_ea_is_skipped_over_that_route_alone(monkeyp
 	assert len(read) == 1 and "mock-a" not in read
 
 
-@pytest.mark.parametrize("extraargs, another_route", [("-p 2222", True), ("-C -o ConnectTimeout=5", False), ("-B 131072", False), (None, False)])
+@pytest.mark.parametrize("extraargs, another_route", [("-p 2222", True), ("-F F", True), ("-C -o ConnectTimeout=5", False), ("-B 131072", False),
+	("-avFF", False), ("-pt", False), ("-pogt", False), ("-abz", False), ("-aJv", False), (None, False)])
 def test_a_host_down_over_ssh_s_own_way_is_tried_over_a_route_of_ea(monkeypatch, tmp_path, extraargs, another_route):
-	# (-B with a number is rsync's block size, and no route)
+	# (-B with a number is rsync's block size; -FF, -pt, -pogt, -abz and -aJv are its flags too: no route)
 	path, run = _runs_with_ea(monkeypatch, tmp_path, [], "mock-a")
 
 	assert run(["one"], extraargs) == ((["one"], [False]) if another_route else ([], [True]))
