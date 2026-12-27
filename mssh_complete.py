@@ -7504,6 +7504,20 @@ _mssh_complete_dequote() {
 	done
 }
 
+_mssh_complete_mapfile() {
+	# mapfile -t $1 (an array's name, -O N in front of it to add to it) of what the command "${@:2}" prints. Not by <( ) in the
+	# operator's shell: bash sets $! to its PID, and the operator's kill $! and wait $! would name that. The "." keeps the line breaks at
+	# the end, which $( ) would drop. (IFS, to split $1: a command's completion function may have set it)
+	local _mssh_complete_out IFS=$_mssh_complete_default_ifs
+	{ _mssh_complete_out=$("${@:2}" || :; printf .); } 2>/dev/null
+	_mssh_complete_out=${_mssh_complete_out%.}
+	if [[ -n $_mssh_complete_out ]]; then
+		mapfile -t $1 <<< "${_mssh_complete_out%$'\n'}"
+	else
+		mapfile -t $1 </dev/null
+	fi
+}
+
 _mssh_complete_here() {
 	# this machine's file names for the word $1, as compgen -f gives them; $2: the same word with the quoting its directories were typed with, $3
 	# the quote open in front of it; $4: 1 for programs and directories alone (compgen -c reads the names it finds once more, on bash 5.1). A
@@ -7546,12 +7560,12 @@ _mssh_complete_compgen() {
 	# (\~/ as the remote shell reads it) gets ./ before it and off its words (_mssh_complete_dot): compgen would read the home
 	local _mssh_complete_item _mssh_complete_before=${#_mssh_complete_results[@]}
 	local -a _mssh_complete_found=()
-	mapfile -t _mssh_complete_found < <(_mssh_complete_operator compgen "$@" -- "${_mssh_complete_dot-}$_mssh_complete_current" 2>/dev/null || :)
+	_mssh_complete_mapfile _mssh_complete_found _mssh_complete_operator compgen "$@" -- "${_mssh_complete_dot-}$_mssh_complete_current"
 	for _mssh_complete_item in ${_mssh_complete_found[@]+"${_mssh_complete_found[@]}"}; do
 		_mssh_complete_results+=("${_mssh_complete_item#"${_mssh_complete_dot-}"}")
 	done
 	if (( ${#_mssh_complete_results[@]} == _mssh_complete_before )) && [[ -n $_mssh_complete_head ]]; then
-		mapfile -t _mssh_complete_found < <(_mssh_complete_operator compgen "$@" -- "$_mssh_complete_tail" 2>/dev/null || :)
+		_mssh_complete_mapfile _mssh_complete_found _mssh_complete_operator compgen "$@" -- "$_mssh_complete_tail"
 		for _mssh_complete_item in ${_mssh_complete_found[@]+"${_mssh_complete_found[@]}"}; do
 			_mssh_complete_results+=("$_mssh_complete_head$_mssh_complete_item")
 		done
@@ -7571,7 +7585,6 @@ _mssh_complete_delegate() {
 	local _mssh_complete_options _mssh_complete_func= _mssh_complete_command= _mssh_complete_prev
 	local -a _mssh_complete_generate=()
 	local _mssh_complete_tail _mssh_complete_head _mssh_complete_filing=0
-	# every process substitution below ends with "|| :": bash 4.4 exits a set -e shell after one that failed
 	shift 3
 	local -a _mssh_complete_words=("$@") _mssh_complete_results=()
 	local _mssh_complete_current=${_mssh_complete_words[_mssh_complete_cword]-}
@@ -7590,13 +7603,13 @@ _mssh_complete_delegate() {
 	_mssh_complete_head=${_mssh_complete_current%"$_mssh_complete_tail"}
 	if _mssh_complete_may_run "${_mssh_complete_current%"${_mssh_complete_current##*/}"}"; then
 		# (a word whose directories may hold a command goes to no completion: the file names there)
-		mapfile -t _mssh_complete_results < <(_mssh_complete_here "$_mssh_complete_current" "${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-}" || :)
+		_mssh_complete_mapfile _mssh_complete_results _mssh_complete_here "$_mssh_complete_current" "${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-}"
 		(( ${#_mssh_complete_results[@]} )) && { compopt -o filenames 2>/dev/null || :; }
 	elif [[ $_mssh_complete_cword -eq 0 ]]; then
 		if [[ $_mssh_complete_current == */* ]]; then
-			mapfile -t _mssh_complete_results < <(_mssh_complete_here "$_mssh_complete_current" "${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-}" '' 1 || :)
+			_mssh_complete_mapfile _mssh_complete_results _mssh_complete_here "$_mssh_complete_current" "${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-}" '' 1
 		else
-			mapfile -t _mssh_complete_results < <(compgen -c -- "$_mssh_complete_current" 2>/dev/null || :)
+			_mssh_complete_mapfile _mssh_complete_results compgen -c -- "$_mssh_complete_current"
 		fi
 		# bash completes a command's name as a file name: quoted, and a directory marked
 		(( ${#_mssh_complete_results[@]} )) && { compopt -o filenames 2>/dev/null || :; }
@@ -7666,8 +7679,8 @@ _mssh_complete_delegate() {
 			if [[ -n $_mssh_complete_command ]]; then
 				# its output lines, blank ones left out (aws_completer prints a lone newline for nothing)
 				local -a _mssh_complete_found=()
-				mapfile -t _mssh_complete_found < <(_mssh_complete_operator _mssh_complete_run_command "$_mssh_complete_command" "$_mssh_complete_cmd" \
-					"${_mssh_complete_words[_mssh_complete_cword]}" "$_mssh_complete_prev" 2>/dev/null </dev/null || :)
+				_mssh_complete_mapfile _mssh_complete_found _mssh_complete_operator _mssh_complete_run_command "$_mssh_complete_command" "$_mssh_complete_cmd" \
+					"${_mssh_complete_words[_mssh_complete_cword]}" "$_mssh_complete_prev" </dev/null
 				for _mssh_complete_item in ${_mssh_complete_found[@]+"${_mssh_complete_found[@]}"}; do
 					[[ -n $_mssh_complete_item ]] && _mssh_complete_results+=("$_mssh_complete_item")
 				done
@@ -8487,7 +8500,7 @@ _mssh_complete_tab() {
 			# Nor in ble.sh, whose value of the word has the $ expanded, and which keeps the part typed itself
 			_mssh_complete_local=1
 			_mssh_complete_head "$_mssh_complete_cur" || _mssh_complete_unsplit=1
-			mapfile -t _mssh_complete_delegated < <(_mssh_complete_here "$_mssh_complete_plain" "$_mssh_complete_plain" "$_mssh_complete_opened" || :)
+			_mssh_complete_mapfile _mssh_complete_delegated _mssh_complete_here "$_mssh_complete_plain" "$_mssh_complete_plain" "$_mssh_complete_opened"
 			_mssh_complete_reply=()
 			_mssh_complete_filenames ' -o filenames '
 			_mssh_complete_reply=(${_mssh_complete_delegated[@]+"${_mssh_complete_delegated[@]}"})
@@ -8512,12 +8525,12 @@ _mssh_complete_tab() {
 				[[ $_mssh_complete_one == '~/'* ]] && _mssh_complete_item=${HOME-}/${_mssh_complete_one:2}
 				[[ -n ${progcomp_prefix-} || $_mssh_complete_one == '~/'* ]] && _mssh_complete_trim=/ _mssh_complete_marked=1
 				_mssh_complete_first=${#_mssh_complete_reply[@]}
-				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(builtin cd -P "$_mssh_complete_item" 2>/dev/null && {
+				_mssh_complete_mapfile "-O ${#_mssh_complete_reply[@]} _mssh_complete_reply" eval 'builtin cd -P "$_mssh_complete_item" && {
 					compgen -P "$_mssh_complete_one" -f -- "$_mssh_complete_value"
 					(( _mssh_complete_marked )) && compgen -P "$_mssh_complete_one" -S / -d -- "$_mssh_complete_value"
-				} 2>/dev/null || :)
+				}'
 			else
-				mapfile -t -O ${#_mssh_complete_reply[@]} _mssh_complete_reply < <(_mssh_complete_here "$_mssh_complete_plain" "$_mssh_complete_plain" "$_mssh_complete_opened" || :)
+				_mssh_complete_mapfile "-O ${#_mssh_complete_reply[@]} _mssh_complete_reply" _mssh_complete_here "$_mssh_complete_plain" "$_mssh_complete_plain" "$_mssh_complete_opened"
 				if (( ! ${#_mssh_complete_reply[@]} )); then
 					# (none: what bash's own default gives then, a variable that is being typed, is no file name: its $ stays bare)
 					compopt +o filenames 2>/dev/null || :
@@ -8576,7 +8589,7 @@ _mssh_complete_tab() {
 		_mssh_complete_delegated=()
 		_mssh_complete_one='^\$(\{?)([A-Za-z_][A-Za-z0-9_]*)\}?$'
 		if [[ $_mssh_complete_raw == '~'* && $_mssh_complete_raw != */* ]]; then
-			mapfile -t _mssh_complete_words < <(compgen -u -- "${_mssh_complete_value:1}" 2>/dev/null || :)
+			_mssh_complete_mapfile _mssh_complete_words compgen -u -- "${_mssh_complete_value:1}"
 			for _mssh_complete_item in ${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"}; do
 				_mssh_complete_delegated+=("$_mssh_complete_lead~$_mssh_complete_item/")
 			done
@@ -8587,7 +8600,7 @@ _mssh_complete_tab() {
 			_mssh_complete_one=${BASH_REMATCH[2]}
 			_mssh_complete_words=("$_mssh_complete_one")
 			if [[ -z ${BASH_REMATCH[1]} ]]; then
-				mapfile -t _mssh_complete_words < <(compgen -v -- "$_mssh_complete_one" 2>/dev/null || :)
+				_mssh_complete_mapfile _mssh_complete_words compgen -v -- "$_mssh_complete_one"
 			fi
 			if (( ${#_mssh_complete_words[@]} > 1 )); then
 				# (as typed, the name changed: ble.sh lists them itself)
@@ -8607,7 +8620,7 @@ _mssh_complete_tab() {
 				fi
 			fi
 		else
-			mapfile -t _mssh_complete_words < <(_mssh_complete_here "$_mssh_complete_dot$_mssh_complete_value" "$_mssh_complete_raw" || :)
+			_mssh_complete_mapfile _mssh_complete_words _mssh_complete_here "$_mssh_complete_dot$_mssh_complete_value" "$_mssh_complete_raw"
 			for _mssh_complete_item in ${_mssh_complete_words[@]+"${_mssh_complete_words[@]}"}; do
 				_mssh_complete_delegated+=("$_mssh_complete_lead${_mssh_complete_item#"$_mssh_complete_dot"}")
 			done
@@ -8933,7 +8946,7 @@ _mssh_complete_previous() {
 	local _mssh_complete_line
 	local -a _mssh_complete_bound=()
 	_mssh_complete_found=
-	mapfile -t _mssh_complete_bound < <(bind -m "$1" -X 2>/dev/null || :)
+	_mssh_complete_mapfile _mssh_complete_bound bind -m "$1" -X
 	for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
 		# bind -X prints '"\C-r": "command"', from bash 5.3 on '"\C-r" "command"'
 		[[ $_mssh_complete_line == '"\C-r": "'*'"' || $_mssh_complete_line == '"\C-r" "'*'"' ]] || continue
@@ -8945,7 +8958,7 @@ _mssh_complete_previous() {
 		_mssh_complete_found=x:${_mssh_complete_line//'\\'/'\'}
 		return 0
 	done
-	mapfile -t _mssh_complete_bound < <(bind -m "$1" -s 2>/dev/null; bind -m "$1" -p 2>/dev/null || :)
+	_mssh_complete_mapfile _mssh_complete_bound eval "bind -m $1 -s; bind -m $1 -p"
 	for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
 		if [[ $_mssh_complete_line == '"\C-r": '* ]]; then
 			_mssh_complete_found=$_mssh_complete_line
@@ -9039,7 +9052,9 @@ if [[ -n ${BLE_VERSION-} ]]; then
 	_mssh_complete_ble_bind() {
 		# take Ctrl-R in ble.sh keymap $1 when its binding is a widget or a command
 		local _mssh_complete_line
-		while IFS= read -r _mssh_complete_line; do
+		local -a _mssh_complete_bound=()
+		_mssh_complete_mapfile _mssh_complete_bound ble-bind -m "$1" -P
+		for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
 			# the key is the fourth word: a command bound with -x or -c is printed quoted after it, and may
 			# hold " -f C-r " itself. The keymap is printed quoted ('emacs'), or not by other versions
 			case $_mssh_complete_line in
@@ -9050,7 +9065,7 @@ if [[ -n ${BLE_VERSION-} ]]; then
 					return 0
 					;;
 			esac
-		done < <(ble-bind -m "$1" -P 2>/dev/null || :)
+		done
 	}
 	blehook/eval-after-load keymap_emacs '_mssh_complete_guard _mssh_complete_ble_bind emacs'
 	blehook/eval-after-load keymap_vi '_mssh_complete_guard _mssh_complete_ble_bind vi_imap'
@@ -9299,7 +9314,7 @@ elif [[ $- == *i* ]] && (( BASH_VERSINFO[0] >= 4 )); then
 			# numbers) or GREP_OPTIONS would change what it prints
 			_mssh_complete_binding=
 			local -a _mssh_complete_bound=()
-			mapfile -t _mssh_complete_bound < <(bind -m emacs -p 2>/dev/null || :)
+			_mssh_complete_mapfile _mssh_complete_bound bind -m emacs -p
 			for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
 				if [[ $_mssh_complete_line == '" ": '* ]]; then
 					_mssh_complete_binding=${_mssh_complete_line#'" ": '}

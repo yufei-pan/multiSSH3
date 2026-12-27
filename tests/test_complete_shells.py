@@ -8066,6 +8066,46 @@ def test_uninstall_says_nothing_of_a_dump_without_mssh(tmp_path, shell, dump):
 	assert not [message for message in messages if 'zcompdump' in message]
 
 
+def test_bash_tab_and_the_first_prompt_leave_the_last_background_job_to_the_operator(tmp_path):
+	# $! (kill $!, wait $!) is the PID of every <( ) that bash starts: the glue ran them in the operator's shell, at the first prompt and at
+	# TAB on a command's name, on file names, on what a command's completion offers, on users and on variables
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	(home / 'zzfile').write_text('')
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra="complete -C 'echo zzbee' zzc; complete -W zzword zzw")
+	try:
+		session.settle = True
+		session.send('echo "@@${!-none}@@"\r')
+		assert '@@none@@' in session.read_until(b'@@\r\n')
+		session.send('sleep 100 & job=$!\r')
+		session.read_until(b'@@READY@@')
+		for line in ('mssh web1 sle', 'mssh web1 "sle', 'mssh -f ./zzf', 'mssh web1 ./zzf', 'mssh web1 cat ./zzf', 'mssh web1 zzc zz',
+				'mssh web1 zzw zz', 'mssh web1 cd ~roo', 'mssh web1 echo $HOM'):
+			session.line_after(line)
+			session.send('echo "@@$(( $! == job ))@@"\r')
+			assert '@@1@@' in session.read_until(b'@@\r\n'), line
+	finally:
+		session.close()
+
+
+def test_blesh_tab_and_the_first_prompt_leave_the_last_background_job_to_the_operator(tmp_path):
+	# as in plain bash: the glue asks ble.sh for the Ctrl-R binding in the operator's shell, once its keymap is loaded
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	session = blesh_session(home, env, glue_file(home, 'bash'))
+	try:
+		session.send('echo "@@${!-none}@@"\r')
+		assert '@@none@@' in session.read_until(b'@@none@@')
+		session.send('sleep 100 & job=$!\r')
+		session.settle_down()
+		session.send('mssh web1 sle\t')
+		session.settle_down()
+		session.send('\x15echo "@@$(( $! == job ))@@"\r')
+		assert '@@1@@' in session.read_until(b'@@1@@')
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('typed', ['mssh --ver', 'mssh h ls zzp', 'mssh h "ls zzd', 'mssh h zzc', 'mssh -f zzp'])
 def test_bash_tab_on_an_mssh_line_leaves_the_auto_logout_of_tmout(tmp_path, typed):
 	# before bash 5.2 a read in the shell with a timeout, also the one read takes from TMOUT itself for a pipe (from bash 5.1 a
