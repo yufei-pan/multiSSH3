@@ -1928,11 +1928,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - What the operator sees: in `mssh web1 "grep "$name" /srv/lo<TAB>` (several quoted parts with an expansion between them) TAB does what it did before; bash's
   asks the host. So too in a double-quoted command that holds an expansion, with any text of that quote behind the cursor: `mssh web1 "tail $HOME/x /var/lo<TAB>"`,
   `mssh web1 "cat $HOME/x /srv/lo<TAB> && id"`. With zsh-autopair, which types the closing quote itself, that is every double-quoted command with a `$VAR`.
+  Nor does it ask where zsh reads or may read the word otherwise than typed: behind a `\` and a line break in a double-quoted command (other than right behind
+  its opening quote), with `rc_quotes` for a word with a `'` behind its opening quote, for an `mssh` inside another command's quotes where zsh has changed the
+  text, at an `expand-or-complete-prefix` TAB that puts a blank at the cursor, and in `$'...'` where anything stands behind the cursor on the line.
 - The way out: for the first, one pair of quotes (`"grep '$name' /srv/lo<TAB>`); for the second, take what stands behind the cursor away before TAB.
 - Why: zsh hands the completion such a word rewritten, without its quotes, so the engine sees no quoted command; to send it as typed would change what TAB
-  answers there today.
+  answers there today. Of a word that zsh has changed TAB would write that back, and Enter could run a part of the remote command here.
 - Revisit when: someone meets it.
-- Approved: chief's decision C1542, 2026-12-26 (not the user's words). It is a gap in the user's pick of 2026-12-24, "TAB asks that host for its file names".
+- Approved: chief's decisions C1542, 2026-12-26, and C1584, 2026-12-27, for the words that zsh reads otherwise (not the user's words). It is a gap in the user's pick of 2026-12-24, "TAB asks that host for its file names".
 
 ### With zsh-autocomplete, TAB takes this machine's name where the plugin's list already shows one
 - Kind: known limitation

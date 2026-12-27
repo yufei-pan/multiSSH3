@@ -343,8 +343,9 @@ NOT_ASKED = [
 	# the same where the word typed is a quoted argument with a blank in it, which may be the password or hold its end
 	("mssh web1 mysql --db-password 'x /se/cr", ''), ('mssh web1 mysql --db-password "x /se/cr', ''), ("mssh web1 -- mysql --pass 'a b /se/cr", ''),
 	("mssh web1 -- sshpass 'a b /se/cr", ''),
-	# (and behind an option of its own: the word in front of that one)
+	# (and behind an option of its own, others of its options in front of that one)
 	("mssh web1 -- sshpass -p 'x /se/cr", ''), ('mssh web1 -- sudo /usr/bin/sshpass -p "x /se/cr', ''),
+	("mssh web1 -- sshpass -v -p 'x /se/cr", ''), ("mssh web1 -- sshpass -P word -p 'x /se/cr", ''),
 	# a substitution that is open at the path and that the operator's own shell runs: the path is this machine's
 	('mssh web1 "echo $(cat /var/lo', ''), ('mssh web1 echo "$(cat /var/lo', ''), ('mssh web1 echo $(cat /var/lo', ''), ('mssh web1 $(cat /var/lo', ''),
 	('mssh web1 "echo `cat /var/lo', ''), ('mssh web1 echo `cat /var/lo', ''), ('mssh web1 echo <(cat /var/lo', ''), ('mssh web1 echo >(cat /var/lo', ''),
