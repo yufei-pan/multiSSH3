@@ -768,6 +768,25 @@ def test_the_su_or_nsu_that_mssh_writes_by_itself_teaches_no_option(home, monkey
 	assert [[text for _, text in knowledge.feature_range('o:')] for knowledge in engine.knowledges] == [[taught], [taught]]
 
 
+@pytest.mark.parametrize('name, flag, option', [
+	('DEFAULT_NO_WATCH', '-q', '--no_watch'), ('DEFAULT_JSON_MODE', '-j', '--json'), ('DEFAULT_ONE_ON_ONE', '-11', '--oneonone'),
+	('DEFAULT_IPMI', '--ipmi', '--ipmi'),
+])
+def test_a_flag_that_the_mssh_config_turns_on_teaches_no_option(home, monkeypatch, name, flag, option):
+	# mssh writes it into every line it records: TAB offered it first, and grey text drew it
+	monkeypatch.setattr(multiSSH3, name, True)
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	entry = '{}\t/x/multiSSH3.py\t-su {} -g\tweb1\t"uptime"\n'.format
+	then = int(NOW)
+	(home / '.mssh_history').write_text(entry(then - 30, flag) * 2)
+	_, directory = build()
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write(entry(then - 10, flag))
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
+	# -g, which the config does not turn on, is the operator's choice
+	assert [[text for _, text in knowledge.feature_range('o:')] for knowledge in engine.knowledges] == [['o:--greppable'], ['o:--greppable']]
+
+
 def test_a_relative_env_or_hosts_file_of_the_config_starts_no_rebuild_in_its_folder(home, monkeypatch):
 	# mssh reads such a path from the folder it runs in; the index is built from "/"
 	(home / 'hosts').write_text('10.1.2.3 relhost\n')

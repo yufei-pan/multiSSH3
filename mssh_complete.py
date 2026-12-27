@@ -412,6 +412,10 @@ def _flag_rows(sets, defaults):
 	return [['flag_sets'] + ['{}={}'.format(string, int(value)) for string, value in sorted(sets.items())],
 		['flag_defaults'] + ['{}={}'.format(dest, int(value)) for dest, value in sorted(defaults.items())]]
 
+def _states_the_default(spec, sets, defaults):
+	'''The option features that say no more than the mssh config does: mssh writes these flags into each line of its history.'''
+	return frozenset('o:' + string for string, value in sets.items() if string in spec.by_string and defaults.get(spec.by_string[string].dest) == value)
+
 def _flag_values(fields):
 	'''The 'name=0|1' fields of an index config row as name -> bool.'''
 	values = {}
@@ -1629,19 +1633,18 @@ class MemoryKnowledge(object):
 			count, last = self._uses.get(feature, (0, 0))
 			self._uses[feature] = (count + 1, max(last, ts))
 
-	def add_history(self, lines, spec, now, skipping=True, alias_size=_one_host):
+	def add_history(self, lines, spec, now, own=('o:--skip_unreachable',), alias_size=_one_host):
 		'''
 		Add ~/.mssh_history lines, each weighted by its age.
 
-		skipping: whether the mssh config skips unreachable hosts by default. mssh writes -su or -nsu into every line it records, so the
-		one that states the default is mssh's own word, no choice of the operator's, and teaches nothing. alias_size: a name of a hosts
-		argument -> how many hosts it stands for.
+		own: the option features that state the mssh config's default (_states_the_default). mssh writes such a flag into every line it
+		records (-su or -nsu, and a flag that the config turns on), so it is mssh's own word, no choice of the operator's, and teaches
+		nothing; as given here, the stock config's. alias_size: a name of a hosts argument -> how many hosts it stands for.
 		'''
-		own = 'o:--skip_unreachable' if skipping else 'o:--no_skip_unreachable'
 		for line in lines:
 			entry = parse_history_line(line, spec)
 			if entry is not None:
-				self.add([feature for feature in entry.features(alias_size) if feature != own], use_weight(now - entry.ts), entry.ts)
+				self.add([feature for feature in entry.features(alias_size) if feature not in own], use_weight(now - entry.ts), entry.ts)
 
 	def record_count(self):
 		return len(self.records)
@@ -2472,7 +2475,7 @@ def build_index(directory, now=None, mssh=None):
 	flag_sets, flag_defaults = flag_settings(parser)
 	memory = MemoryKnowledge()
 	# (a name that mssh takes for an alias counts as several hosts: words are joined only where the line surely names one)
-	memory.add_history(lines, spec, now, flag_defaults['skip_unreachable'],
+	memory.add_history(lines, spec, now, _states_the_default(spec, flag_sets, flag_defaults),
 		lambda name: 2 if mssh._local_hostname_source(name) in ('env', 'env_file') else 1)
 	features, record_rows, postings, fweights, fcounts, flast = serialize_knowledge(memory)
 	history_tokens = {feature[2:] for feature in features if feature.startswith('t:')}
@@ -5916,7 +5919,7 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 	table = HostTable(index)
 	if tail:
 		memory = MemoryKnowledge()
-		memory.add_history(tail, spec, now, flags[1].get('skip_unreachable', True), table.named)
+		memory.add_history(tail, spec, now, _states_the_default(spec, *flags), table.named)
 		knowledges.append(memory)
 	engine = Engine(spec, knowledges, table, users, now)
 	if directory is not None:
