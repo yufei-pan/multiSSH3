@@ -368,6 +368,48 @@ def test_a_word_at_the_line_s_end_is_asked_about_where_the_cursor_s_place_is_kno
 		session.close()
 
 
+# fish reads "\\" and "\'" in single quotes as one character, and a "\" with a line break in double quotes as none; the engine reads
+# neither, and TAB wrote the word anew by what it read
+@pytest.mark.parametrize('line, keys', [
+	(r"mssh web1 'printf a\\b; tail /srv/zz/sy", '\t'),
+	(r"mssh web1 'printf a\\b; tail /srv/zz/sy'", LEFT + '\t'),
+	(r"mssh web1 'echo \'x\'; tail /srv/zz/sy", '\t'),
+	('mssh web1 "printf a; \\' + NEWLINE + 'tail /srv/zz/sy', '\t'),
+	('sudo mssh web1 "printf a; \\' + NEWLINE + 'tail /srv/zz/sy', '\t'),
+], ids=['a backslash pair', 'inside the quote', 'a quote', 'a line break', 'a line break behind sudo'])
+def test_a_quoted_word_that_fish_reads_otherwise_asks_no_host(remote, line, keys):   # noqa: F811
+	host = host_of(remote)
+	session = fish_of(host, extra=WHOLE)
+	try:
+		assert session.line_after(line, keys) == line.replace(NEWLINE, '\\n')
+		assert host.calls() == []
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, rest', [
+	# (another word's quotes; in single quotes a backslash that fish keeps as it is; in double quotes what both read alike)
+	(r"mssh web1 'a\\b' /srv/zz/sy", 'slog '),
+	(r"mssh web1 'a\nb \"c\"; tail /srv/zz/sy", "slog' "),
+	(r'mssh web1 "printf a\\\\b \"c\"; tail /srv/zz/sy', 'slog" '),
+])
+def test_a_quoted_word_that_both_read_alike_asks_the_host(remote, line, rest):   # noqa: F811
+	host = host_of(remote)
+	assert typed(host, line) == line + rest
+	assert len(host.calls()) == 2
+
+
+@pytest.mark.parametrize('word, otherwise', [
+	# a backslash pair or a quote behind a backslash in single quotes, also in a later span; a backslash in double quotes in front of a line
+	# break, which the glue sends as a blank
+	(r"'a\\b", True), (r"'a\'b'", True), (r"""x'y'"z"'a\\""", True), ('"a\\\nb', True), (r'"a\ b"', True),
+	# alike: a backslash that fish keeps too, pairs and quotes in double quotes, escapes outside quotes, a quote left open
+	(r"'a\nb'", False), (r'"a\\ b"', False), (r'"it\'s \\"', False), (r"\'a\\b", False), (r'a\ \\b\"c', False), (r""""a'b" 'c"d""", False), ('', False),
+])
+def test_which_words_fish_reads_otherwise_than_the_engine(word, otherwise):
+	assert mc._fish_reads_otherwise(word) == otherwise
+
+
 def test_a_script_s_complete_gets_the_host_s_names_and_prints_nothing(remote):   # noqa: F811
 	# (where no terminal is, fish's commandline says so for what the glue asks it)
 	host = host_of(remote)
