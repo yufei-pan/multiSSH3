@@ -431,7 +431,7 @@ LEARNED = [
 	('mssh web1 -qj rpm -qa', ['c:rpm -qa', 'h:web1', 'm:plain', 'p:rpm', 's:rpm -qa', 't:web1']),
 	('mssh web1 -- -qj uptime', ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
 	('mssh web1 -qj -- -qj uptime', ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
-	("mssh web1 'ls -l' -qj uptime", ['c:-qj', 'c:ls -l', 'c:uptime', 'h:web1', 'm:plain', 'p:-qj', 'p:ls', 'p:uptime', 's:ls -l', 't:web1']),
+	("mssh web1 'ls -l' -qj uptime", ['c:-qj uptime', 'c:ls -l', 'h:web1', 'm:plain', 'p:-qj', 'p:ls', 's:-qj uptime', 's:ls -l', 't:web1']),
 	('mssh web1 -qz uptime', ['c:-qz uptime', 'h:web1', 'm:plain', 'p:-qz', 's:-qz uptime', 't:web1']),
 ]
 # ... and the lines that teach nothing: one that holds a word written like a password option, wherever it stands and whatever would read it
@@ -563,11 +563,13 @@ def test_the_hosts_and_command_tab_learns_from_a_plain_line_are_those_mssh_runs(
 
 
 @pytest.mark.parametrize('line, commands', [
-	# a word holding a blank: mssh runs each word as a command of its own (multiSSH3.process_commands)
-	("mssh web1 echo a 'b c'", ['a', 'b c', 'echo']),
+	# a word holding a blank: mssh runs each word as a command of its own (multiSSH3.process_commands). The unquoted words beside it
+	# are still learned as one
+	("mssh web1 echo a 'b c'", ['b c', 'echo a']),
 	("mssh web1 'uptime' 'df -h'", ['df -h', 'uptime']),
+	("mssh web1 'ls -la' redis-cli info", ['ls -la', 'redis-cli info']),
 ])
-def test_tab_learns_each_word_as_a_command_where_one_holds_a_blank(line, commands):
+def test_tab_learns_a_word_with_a_blank_as_a_command_and_the_words_beside_it_as_one(line, commands):
 	assert sorted(feature[2:] for feature in mc.history_features(line, SPEC) if feature.startswith('c:')) == commands
 
 

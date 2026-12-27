@@ -924,8 +924,10 @@ def line_features(words, spec, apart=None):
 	if _mode(option.dest for option, _ in options) in PATH_MODES:
 		texts = _join_commands(commands)
 	# as mssh runs them (multiSSH3.process_commands), however they were quoted here: one command of them all, but where a word holds a
-	# blank each word is a command of its own
-	elif all(len(text.split()) <= 1 for text in texts) and not (apart(words, roles) if apart else each_apart(words, roles, spec)):
+	# blank each word is a command of its own, and the unquoted words beside it are still learned as one
+	elif any(len(text.split()) > 1 for text in texts):
+		texts = _join_commands(commands)
+	elif not (apart(words, roles) if apart else each_apart(words, roles, spec)):
 		texts = [' '.join(texts)]
 	return make_features(options, hosts, texts)
 
