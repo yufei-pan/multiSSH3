@@ -9575,12 +9575,11 @@ _mssh_complete_put_in() {
 	# word stands in front of them as it was typed (zsh would write it again from what it read of it), and of each name goes in what is not
 	# typed yet, so neither its quoting nor a matcher of the operator's has a say. Where no name goes on, nothing goes in behind the word: a
 	# match all the same, as with none zsh goes on to the matchers and completers behind, which put a name of this machine's in
-	# (no_equals: a = that stands behind the cursor is a letter in the pattern of its end below, not a command's path)
-	emulate -L zsh; setopt extended_glob no_equals
+	emulate -L zsh; setopt extended_glob
 	# (with blanks behind the cursor in an open quote, several matches can take the quote off the line: _mssh_complete_keep_head)
 	typeset -g _mssh_complete_kept_head= _mssh_complete_kept_line=$CURSOR:$BUFFER; comppostfuncs+=(_mssh_complete_keep_head)
 	local _mssh_complete_typed=${PREFIX##*/} _mssh_complete_close=
-	local -a _mssh_complete_names _mssh_complete_dirs _mssh_complete_suffix
+	local -a _mssh_complete_names _mssh_complete_dirs _mssh_complete_suffix _mssh_complete_slash
 	_mssh_complete_fields=("${(@f)_mssh_complete_resp}")
 	_mssh_complete_names=("${(@M)_mssh_complete_fields:#C *}")
 	_mssh_complete_names=("${(@)${(@)_mssh_complete_names#C }%%$'\t'*}")
@@ -9594,15 +9593,13 @@ _mssh_complete_put_in() {
 	IPREFIX=${_mssh_complete_word#"$compstate[quote]"}
 	PREFIX=
 	# (what was typed behind the cursor stays on the line, whole: SUFFIX goes into ISUFFIX, and nothing here takes from them. The end of a
-	# name that stands there already, sy|slog, is left out of what goes in instead: where names end so, of them alone, as at zsh's own TAB.
-	# And so a directory's / in front of one)
+	# name that stands there already, sy|slog, is left out of what goes in instead: where names end so, of them alone, as at zsh's own TAB)
 	local _mssh_complete_ending=${(M)SUFFIX##[[:alnum:]._+,@%=:-]#}
 	_mssh_complete_dirs=("${(@M)_mssh_complete_names:#"$_mssh_complete_typed"*"$_mssh_complete_ending"(|/)}")
 	# (not where one of several is cut short: its end is not known, and another one would look alone)
 	if (( $#_mssh_complete_dirs )) && [[ $#_mssh_complete_names == 1 || $_mssh_complete_fields[2] != *unfinished* ]]; then
 		_mssh_complete_names=("${(@)_mssh_complete_dirs}")
 	fi
-	[[ -n $_mssh_complete_ending || $SUFFIX == /* ]] && _mssh_complete_ending="$_mssh_complete_ending(|/)"
 	ISUFFIX=$SUFFIX$ISUFFIX
 	SUFFIX=
 	# behind a whole name goes the end of the quote that is open at the cursor, and a space where it is the one name (without -S zsh puts in
@@ -9627,17 +9624,14 @@ _mssh_complete_put_in() {
 	fi
 	_mssh_complete_dirs=("${(@M)_mssh_complete_names:#*/}")
 	_mssh_complete_names=("${(@)_mssh_complete_names:#*/}")
-	# (where nothing stands behind the cursor in the word, a directory's / is one that zsh takes back, as behind its own names, at Enter, a blank
-	# or a ; : behind a link's name it names the folder that the link leads to, and rm -rf or rsync do another thing with it. In front of
-	# anything that stands there, a closing quote too, it stays: zsh takes a -S suffix back only with the cursor at the word's end)
-	if (( $#_mssh_complete_dirs )); then
-		if [[ -z $ISUFFIX$QISUFFIX ]]; then
-			compadd -J mssh -d _mssh_complete_dirs -Q -q -S / -- "${(@)${(@)_mssh_complete_dirs#"$_mssh_complete_typed"}%/}"
-		else
-			compadd -J mssh -d _mssh_complete_dirs -Q -S '' -- "${(@)${(@)_mssh_complete_dirs#"$_mssh_complete_typed"}%%$~_mssh_complete_ending}"
-		fi
-	fi
-	(( $#_mssh_complete_names )) && compadd -J mssh -d _mssh_complete_names -Q "${_mssh_complete_suffix[@]}" -- "${(@)${(@)_mssh_complete_names#"$_mssh_complete_typed"}%%$~_mssh_complete_ending}"
+	# (a directory's / is shown in the list, and goes in without it. Behind it comes a / that zsh takes back, as behind its own names, at Enter,
+	# a blank or a ; : behind a link's name it names the folder that the link leads to, and rm -rf or rsync do another thing with it. None comes
+	# where the rest of the word, its closing quote or more words stand behind the cursor, as no space and no quote do there: zsh takes such a
+	# suffix back only with the cursor at the word's end, and in front of a closing quote it stayed)
+	_mssh_complete_slash=(-S '')
+	[[ -n $ISUFFIX$QISUFFIX$words[CURRENT+1,-1] ]] || _mssh_complete_slash=(-q -S /)
+	(( $#_mssh_complete_dirs )) && compadd -J mssh -d _mssh_complete_dirs -Q "${_mssh_complete_slash[@]}" -- "${(@)${(@)${(@)_mssh_complete_dirs#"$_mssh_complete_typed"}%/}%"$_mssh_complete_ending"}"
+	(( $#_mssh_complete_names )) && compadd -J mssh -d _mssh_complete_names -Q "${_mssh_complete_suffix[@]}" -- "${(@)${(@)_mssh_complete_names#"$_mssh_complete_typed"}%"$_mssh_complete_ending"}"
 }
 
 _mssh_complete_add_texts() {

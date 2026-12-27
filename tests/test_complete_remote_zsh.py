@@ -145,11 +145,13 @@ def test_the_next_tab_goes_on_inside_the_directory(remote, opener, extra):   # n
 	('', 'mssh -G -f /srv/zz/sy web1 .', LEFT * len(' web1 .'), 'mssh -G -f /srv/zz/syslog web1 .'),
 	# zsh completes the word whole, wherever the cursor stands in it, and with complete_in_word the part in front of the cursor
 	('', 'mssh web1 cat /srv/zz/sy', LEFT * 3, 'mssh web1 cat /srv/zz/syslog '),
-	('', 'mssh web1 "ls /srv/z" x', LEFT * 3, 'mssh web1 "ls /srv/zz/" x'),
+	# (a directory goes in without its / in front of anything: a closing quote, the words behind, the rest of the word)
+	('', 'mssh web1 "ls /srv/z" x', LEFT * 3, 'mssh web1 "ls /srv/zz" x'),
+	('', 'mssh web1 ls /srv/z -l', LEFT * len(' -l'), 'mssh web1 ls /srv/zz -l'),
 	('', 'mssh web1 "cat /srv/zz/sy"', LEFT, 'mssh web1 "cat /srv/zz/syslog"'),
-	('setopt complete_in_word', 'mssh web1 "ls /srv/z" x', LEFT * 3, 'mssh web1 "ls /srv/zz/" x'),
-	('setopt complete_in_word', 'mssh web1 ls /srv/z*.log', LEFT * 5, 'mssh web1 ls /srv/zz/*.log'),
-	('setopt complete_in_word', 'mssh web1 "ls /srv/z; id"', LEFT * 5, 'mssh web1 "ls /srv/zz/; id"'),
+	('setopt complete_in_word', 'mssh web1 "ls /srv/z" x', LEFT * 3, 'mssh web1 "ls /srv/zz" x'),
+	('setopt complete_in_word', 'mssh web1 ls /srv/z*.log', LEFT * 5, 'mssh web1 ls /srv/zz*.log'),
+	('setopt complete_in_word', 'mssh web1 "ls /srv/z; id"', LEFT * 5, 'mssh web1 "ls /srv/zz; id"'),
 	# (the word typed is not known: nobody is asked)
 	('setopt complete_in_word', "mssh web1 ls /srv/z'a b'", LEFT * 5, "mssh web1 ls /srv/z'a b'"),
 	('', 'mssh web1 cat /srv/{zz/sy', '', 'mssh web1 cat /srv/{zz/sy'),
@@ -979,6 +981,32 @@ def test_what_is_typed_behind_a_directory(remote, line, keys, ran):   # noqa: F8
 		session.send(line + '\t')
 		session.settle_down()
 		session.send(keys)
+		session.settle_down()
+		assert (host.home / 'ran').read_text() == ran
+	finally:
+		session.close()
+
+
+# zsh takes a / of this kind back only with the cursor at the word's end: in front of a closing quote, of the rest of the word or of more
+# words none goes in
+# (with more of the command behind, complete_in_word: else zsh completes at the word's end, and the path is left as it is)
+@pytest.mark.parametrize('setting, line, rest, ran', [
+	('', 'mssh web1 rm -rf "/srv/current', '"', 'rm -rf /srv/current'),
+	('', "mssh web1 rm -rf '/srv/current", "'", 'rm -rf /srv/current'),
+	('', 'mssh web1 rm -rf "/srv/da', '"', 'rm -rf /srv/data'),
+	('', "mssh web1 rm -rf '/srv/da", "'", 'rm -rf /srv/data'),
+	('setopt complete_in_word', 'mssh web1 "rm -rf /srv/current', ' && ls"', 'rm -rf /srv/current && ls'),
+	('setopt complete_in_word', "mssh web1 'rm -rf /srv/da", " && ls'", 'rm -rf /srv/data && ls'),
+	('', 'mssh web1 rsync -a "/srv/da', '" /backup', 'rsync -a /srv/data /backup'),
+], ids=['link-double', 'link-single', 'directory-double', 'directory-single', 'link-more-behind', 'directory-more-behind', 'rsync'])
+def test_no_slash_goes_in_front_of_what_stands_behind_the_cursor(remote, setting, line, rest, ran):   # noqa: F811
+	host = host_with(remote, ['srv/data/keep'])
+	os.symlink('data', str(host.home / 'root' / 'srv' / 'current'))
+	session = zsh_of(host, extra=MSSH + '\n' + setting)
+	try:
+		session.send(line + rest + LEFT * len(rest) + '\t')
+		session.settle_down()
+		session.send('\r')
 		session.settle_down()
 		assert (host.home / 'ran').read_text() == ran
 	finally:
