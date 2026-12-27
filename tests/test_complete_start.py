@@ -79,6 +79,13 @@ def test_an_answer_is_not_lost_where_the_temporary_folder_takes_no_write(tmp_pat
 	assert os.listdir(str(folder)) == []
 
 
+def test_an_exported_noclobber_keeps_no_answer_back(tmp_path):
+	# (where sh is bash the option counts in the script: SHELLOPTS in the environment)
+	done = subprocess.run(['bash', '-c', 'set -o noclobber; export SHELLOPTS; exec "$@"', 'bash', 'bash', '-c', mc.START_SCRIPT,
+		'sh', str(WAIT), 'sh', '-c', 'echo "picked $(cat)"'], input=b'the request', stdout=subprocess.PIPE, timeout=WAIT)
+	assert (done.returncode, done.stdout) == (0, b'picked the request\n')
+
+
 def test_a_picker_quick_to_start_runs_as_long_as_the_operator_takes(tmp_path):
 	# past the time limit, which leaves the picker 3 s to take the terminal
 	code, out, taken, running = start(tmp_path, limit=3, delay=0, picking=4, status=0)

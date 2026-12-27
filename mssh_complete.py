@@ -7330,7 +7330,8 @@ echo 2>/dev/null >"$dir/answer" || { rm -rf "$dir"; exec "$@"; }
 trap 'rm -rf "$dir"; exit 129' HUP
 trap 'rm -rf "$dir"; exit 143' TERM
 exec 3<&0
-MSSH_COMPLETE_CLAIM=$dir/claim "$@" <&3 3<&- >"$dir/answer" &
+# (>|: the file is there, and an exported noclobber counts here where sh is bash)
+MSSH_COMPLETE_CLAIM=$dir/claim "$@" <&3 3<&- >|"$dir/answer" &
 pid=$!
 exec 3<&-
 stop() {
@@ -9098,28 +9099,29 @@ _mssh_complete_previous() {
 	# below, and a here string in its place needs a temporary directory that takes a write (a full disk, a quota)
 	# mapfile, no read: this runs at the first prompt, where a read on a pipe takes TMOUT for its timeout and, before bash 5.2,
 	# cancels the alarm of that line: a login left at its first prompt stayed logged in
-	local _mssh_complete_line
+	# (macros, shell commands, functions, in this order: before bash 5.1 bind -X lists a macro too, whose text then ran as a command)
+	local _mssh_complete_line _mssh_complete_kind
 	local -a _mssh_complete_bound=()
-	mapfile -t _mssh_complete_bound < <(bind -m "$1" -X 2>/dev/null || :)
-	for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
-		# bind -X prints '"\C-r": "command"', from bash 5.3 on '"\C-r" "command"'
-		[[ $_mssh_complete_line == '"\C-r": "'*'"' || $_mssh_complete_line == '"\C-r" "'*'"' ]] || continue
-		_mssh_complete_line=${_mssh_complete_line#'"\C-r"'}
-		_mssh_complete_line=${_mssh_complete_line#:}
-		_mssh_complete_line=${_mssh_complete_line#' "'}
-		_mssh_complete_line=${_mssh_complete_line%'"'}
-		_mssh_complete_line=${_mssh_complete_line//'\"'/'"'}
-		# (in an assignment of its own: bash 4.2 keeps the quotes of a replacement that stands in double quotes)
-		_mssh_complete_line=${_mssh_complete_line//'\\'/'\'}
-		printf 'x:%s' "$_mssh_complete_line"
-		return 0
-	done
-	mapfile -t _mssh_complete_bound < <(bind -m "$1" -s 2>/dev/null; bind -m "$1" -p 2>/dev/null || :)
-	for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
-		if [[ $_mssh_complete_line == '"\C-r": '* ]]; then
-			printf %s "$_mssh_complete_line"
+	for _mssh_complete_kind in -s -X -p; do
+		mapfile -t _mssh_complete_bound < <(bind -m "$1" "$_mssh_complete_kind" 2>/dev/null || :)
+		for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
+			if [[ $_mssh_complete_kind != -X ]]; then
+				[[ $_mssh_complete_line == '"\C-r": '* ]] || continue
+				printf %s "$_mssh_complete_line"
+				return 0
+			fi
+			# bind -X prints '"\C-r": "command"', from bash 5.3 on '"\C-r" "command"'
+			[[ $_mssh_complete_line == '"\C-r": "'*'"' || $_mssh_complete_line == '"\C-r" "'*'"' ]] || continue
+			_mssh_complete_line=${_mssh_complete_line#'"\C-r"'}
+			_mssh_complete_line=${_mssh_complete_line#:}
+			_mssh_complete_line=${_mssh_complete_line#' "'}
+			_mssh_complete_line=${_mssh_complete_line%'"'}
+			_mssh_complete_line=${_mssh_complete_line//'\"'/'"'}
+			# (in an assignment of its own: bash 4.2 keeps the quotes of a replacement that stands in double quotes)
+			_mssh_complete_line=${_mssh_complete_line//'\\'/'\'}
+			printf 'x:%s' "$_mssh_complete_line"
 			return 0
-		fi
+		done
 	done
 	return 1
 }
