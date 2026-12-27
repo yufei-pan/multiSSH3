@@ -626,6 +626,36 @@ def test_without_an_open_connection_keys_typed_ahead_come_behind_what_tab_puts_i
 	assert [call[0] for call in host.calls()] == ['-G']
 
 
+def parent_of(pid):
+	return int(subprocess.run(['ps', '-o', 'ppid=', '-p', str(pid)], stdout=subprocess.PIPE, timeout=30).stdout)
+
+
+@pytest.mark.parametrize('end', ['the answer', 'a TERM'])
+def test_nothing_of_the_line_is_in_a_file_while_the_host_is_asked(remote, end):   # noqa: F811
+	# (without timeout, as on macOS, the request and the answer pass through files: their names go once they are open, or a password on the
+	# line stood in one for the whole wait)
+	host = without_timeout(host_of(remote), 'no timeout')
+	folder = empty_tmpdir(host)
+	holds(host)
+	session = fish_of(host, limit='MSSH_COMPLETE_REMOTE_TIMEOUT=20')
+	try:
+		line = 'mssh -p hunter2 web1 tail /srv/zz/sy'
+		session.send(line + '\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		assert os.listdir(str(folder)) == []
+		if end == 'a TERM':
+			# (to the sh that waits: the parent of the engine, which started ssh)
+			os.kill(parent_of(parent_of(int((host.log / 'pid').read_text()))), signal.SIGTERM)
+		else:
+			(host.log / 'go').write_text('')
+			line += 'slog '
+		assert session.line_after('', '') == line
+		assert os.listdir(str(folder)) == []
+	finally:
+		(host.log / 'go').write_text('')
+		session.close()
+
+
 @WITH_AND_WITHOUT_TIMEOUT
 def test_a_ctrl_c_leaves_the_line_and_no_ssh_behind_the_limit(remote, timeout):   # noqa: F811
 	# (a limit that both ssh processes meet on a loaded machine; the Ctrl-C comes as soon as the host is asked)

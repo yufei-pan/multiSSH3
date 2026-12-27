@@ -11612,8 +11612,10 @@ function __mssh_complete_query --argument-names flags before after word
 	else
 		# no coreutils timeout (macOS): sh keeps the time limit. It runs the engine in the background on
 		# files (the request read whole first, so fish never waits to write it), and a timer that ends
-		# it as timeout does; it prints what the engine has written once that has ended. A failure
-		# to start the engine is then sh's to report (fish prints its own on the terminal)
+		# it as timeout does; it prints what the engine has written once that has ended. The files are
+		# the operator's alone and lose their names once they are open: the line typed, a password on
+		# it too, stands in no file that has a name while the engine runs. A failure to start the
+		# engine is then sh's to report (fish prints its own on the terminal)
 		set lines (__mssh_complete_request "$flags" "$before" "$after" "$word" | command sh -c '
 			limit=$1
 			shift
@@ -11625,14 +11627,15 @@ function __mssh_complete_query --argument-names flags before after word
 			trap cleanup HUP INT TERM
 			request=$(mktemp) && answer=$(mktemp) || cleanup
 			cat >"$request"
-			"$@" <"$request" >"$answer" &
+			exec 3<"$request" 4>"$answer" 5<"$answer"
+			rm -f "$request" "$answer"
+			"$@" <&3 >&4 3<&- 4>&- 5<&- &
 			engine=$!
-			(sleep "$limit"; kill "$engine") >/dev/null 2>&1 &
+			(sleep "$limit"; kill "$engine") >/dev/null 2>&1 3<&- 4>&- 5<&- &
 			timer=$!
 			wait "$engine"
 			kill "$timer"
-			cat "$answer"
-			rm -f "$request" "$answer"
+			cat <&5
 		' sh $limit @ENGINE@ query 2>/dev/null)
 	end
 	# the second answer takes the place of the first if it is whole, but for "vain" (the host gave no names)
