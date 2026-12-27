@@ -8747,11 +8747,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		named = len(targetHostDic)
 		if commands and not (called or file or file_sync) and all(len(command.split()) == 1 for command in commands):
 			# Words typed one by one are one command only where the line itself names one host (a config may make every run one on one). Else each is
-			# the command of its host, and then none may be left out (no address, -X): which of the words were its own, nothing says
+			# the command of its host, and then none may lack an address here: which of the words was its own, nothing says (one that -X leaves out has none)
 			named = len(expand_hostnames_local(hostTokens)[0])
 			if len(set(hostTokens)) == named == len(targetHostDic) == 1:
 				commands = [' '.join(commands)]
-		if len(commands) != len(targetHostDic) or len(commands) > 1 and named > len(targetHostDic):
+		if len(commands) != len(targetHostDic) or len(commands) > 1 and named > len(namedHosts):
 			eprint("Error: the number of commands must be the same as the number of hosts")
 			eprint(f"Number of commands: {len(commands)}")
 			eprint(f"Number of hosts: {len(targetHostDic)}" + (f' of {named} named' if named > len(targetHostDic) else ''))

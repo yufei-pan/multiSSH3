@@ -1729,16 +1729,27 @@ def test_a_reader_of_the_output_that_left_is_no_ctrl_c(monkeypatch, capsys, pres
 	(["-11", "-X", "127.0.0.2", "127.0.0.[1-2]", "hostname", "uptime"], [], 255),
 	(["-11", "MSSH_TEST_PAIR", "hostname", "uptime"], [], 255),
 	(["-11", "127.0.0.1,MSSH_TEST_NOBODY", "hostname", "uptime"], [], 255),
-	# nor do words go to the hosts that are left, one each, where the line named more: whose they were, nothing says
-	(["-11", "-X", "127.0.0.1", "127.0.0.[1-3]", "hostname", "uptime"], [], 255),
+	# nor do words go to the hosts that are left, one each, where one of those named has no address: whose they were, nothing says. One that -X leaves out has none
+	(["-11", "127.0.0.1,nodx1-typo,127.0.0.3", "hostname", "uptime"], [], 255),
+	(["-11", "-X", "127.0.0.1", "127.0.0.[1-3]", "hostname", "uptime"], [("127.0.0.2", "hostname"), ("127.0.0.3", "uptime")], 0),
 	(["-11", "127.0.0.1,127.0.0.1", "hostname", "uptime"], [("127.0.0.1", "hostname uptime")], 0),
 	# a command of its own, or a command typed for the hosts that are left, goes as before
 	(["-11", "-X", "127.0.0.2", "127.0.0.[1-2]", "uptime"], [("127.0.0.1", "uptime")], 0),
 	(["-11", "-X", "127.0.0.2", "127.0.0.[1-3]", "hostname -f", "uptime -s"], [("127.0.0.1", "hostname -f"), ("127.0.0.3", "uptime -s")], 0),
+	# one host by an alias, a user in front or -r: its words stay one command
+	(["-11", "MSSH_TEST_ONE", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl restart slurmd")], 0),
+	(["-11", "root@127.0.0.1", "systemctl", "restart", "slurmd"], [("root@127.0.0.1", "systemctl restart slurmd")], 0),
+	(["-11", "-r", "2", "127.0.0.1", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl restart slurmd")] * 2, 0),
+	# -X by a name: more words than hosts are left
+	(["-11", "-X", "localhost", "localhost,127.0.0.2", "hostname", "uptime"], [], 255),
+	# a host that only the jump host of -ea knows has its word as any other
+	(["-11", "-ea=-J bastion", "127.0.0.1,nodx1-typo", "hostname", "uptime"], [("127.0.0.1", "hostname"), ("nodx1-typo", "uptime")], 0),
 ])
 def test_one_on_one_a_word_is_the_command_of_its_host(monkeypatch, capsys, argv, ran, code):
 	monkeypatch.setenv("MSSH_TEST_PAIR", "127.0.0.1,nodx1-typo")
 	monkeypatch.setenv("MSSH_TEST_NOBODY", "")
+	monkeypatch.setenv("MSSH_TEST_ONE", "127.0.0.1")
+	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: {"proxyjump": "bastion"} if "-J" in multiSSH3._ea_asked_with else {})
 	seen = []
 	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend((host.name, host.command) for host in hosts))
 
