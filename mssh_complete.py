@@ -3557,11 +3557,12 @@ def _brace_split(token, shell, unicode):
 	return Diagnostic(token.start, token.start + len(raw), 'range', message)
 
 def _is_ip_address(name):
-	'''A dotted IPv4 address, or anything with a colon (IPv6: host names hold none).'''
+	'''A dotted IPv4 address, or an IPv6 one, with a zone or without: no other word with a colon is (web1:22).'''
 	parts = name.split('.')
 	if len(parts) == 4 and all(_is_digits(part) and int(part) <= 255 for part in parts):
 		return True
-	return ':' in name
+	# (Python before 3.9 reads no zone)
+	return ':' in name and _is_ip(name.partition('%')[0])
 
 def _ipv4_range(name):
 	'''

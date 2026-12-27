@@ -137,6 +137,17 @@ def test_a_quoted_host_word_without_expansions_is_checked_as_mssh_reads_it(engin
 	assert warnings_if_all_unknown(engine, 'mssh $USER@gpu017,login1 uptime') == []
 
 
+@pytest.mark.parametrize('word, marked', [
+	# mssh takes no port with a host
+	('web1:22', True), ('root@web1:22', True),
+	('::1', False), ('fd00::5', False), ('fe80::1%eth0', False), ('::ffff:10.0.0.1', False),
+])
+def test_a_colon_makes_a_word_an_address_only_where_it_is_one_of_ipv6(engine, word, marked):
+	seed(engine, **{word.rpartition('@')[2]: 'invalid'})
+	found = warnings(engine, 'mssh {} uptime'.format(word))[0]
+	assert [(shown, kind) for shown, kind, _ in found] == ([(word, 'unknown')] if marked else [])
+
+
 def test_a_glob_is_checked_as_typed(engine):
 	# an unmatched glob reaches mssh as typed (mssh takes [ ], * and ? in ranges)
 	assert warnings_if_all_unknown(engine, 'mssh node* uptime')[0][2] == 'node*: unknown host'
