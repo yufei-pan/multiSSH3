@@ -1,6 +1,6 @@
 # Remote paths over an open connection: notes of the build
 
-Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything is in `mssh_complete.py` (engine, index, bash glue), its tests and README; `multiSSH3.py` does not change.
+Spec: docs/superpowers/specs/2026-12-24-mssh-remote-paths-design.md. Everything is in `mssh_complete.py` (engine, index, the shells' glue), its tests and README; `multiSSH3.py` does not change.
 
 ## Places each part must reach
 | Part | Where |
