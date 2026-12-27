@@ -518,10 +518,10 @@ TWO = ['srv/two/a.log', 'srv/two/current/', 'srv/two/deep/']
 	('mssh web1 rm -rf /srv/two/', 1, 'mssh web1 rm -rf /srv/two/a.log/*'),
 	# (a link to a directory there: a space would make all of / an argument)
 	('mssh web1 rm -rf /srv/two/', 2, 'mssh web1 rm -rf /srv/two/current/*'),
-	('mssh web1 rm -rf /srv/two/', 3, 'mssh web1 rm -rf /srv/two/deep//*'),
+	('mssh web1 rm -rf /srv/two/', 3, 'mssh web1 rm -rf /srv/two/deep/*'),
 	# behind a file the quote is closed
 	('mssh web1 "rm -rf /srv/two/', 1, 'mssh web1 "rm -rf /srv/two/a.log"/*'),
-	('mssh web1 "rm -rf /srv/two/', 3, 'mssh web1 "rm -rf /srv/two/deep//*'),
+	('mssh web1 "rm -rf /srv/two/', 3, 'mssh web1 "rm -rf /srv/two/deep/*'),
 	('mssh web1 "rm -rf $HOME /srv/two/', 1, 'mssh web1 "rm -rf $HOME /srv/two/a.log"/*'),
 	# mssh in backticks: no quote of the word's own
 	('echo `mssh web1 rm -rf /srv/two/', 1, 'echo `mssh web1 rm -rf /srv/two/a.log/*'),
@@ -932,6 +932,53 @@ def test_tab_leaves_a_word_that_zsh_has_otherwise(remote, setting, line, rest, e
 		assert expected != line + rest or host.calls() == []
 	finally:
 		session.close()
+
+
+# the / behind a directory is one that zsh takes back, as it does behind its own names: at Enter, at a blank, at a ;
+@pytest.mark.parametrize('quote, keys', [('', '\r'), ('', ' x\r'), ('', '; :\r'), ('"', '"\r'), ("'", "'\r")], ids=['enter', 'blank', 'semicolon', 'double-quote', 'single-quote'])
+def test_a_directory_s_slash_goes_as_it_does_behind_zsh_s_own_names(remote, quote, keys):   # noqa: F811
+	host = host_with(remote, ['srv/data/keep'])
+	os.symlink('data', str(host.home / 'root' / 'srv' / 'current'))
+	ran = host.home / 'ran'
+	session = zsh_of(host, extra='mssh() { shift; print -rn -- "$*" > ~/ran }\nrm() { print -rn -- "rm $*" > ~/ran }\ncd ~/root/srv')
+	try:
+		done = []
+		for line in ('rm -rf {}current', 'mssh web1 rm -rf {}/srv/current'):
+			session.send(line.format(quote) + '\t')
+			session.settle_down()
+			session.send(keys)
+			session.settle_down()
+			done.append(ran.read_text())
+			ran.unlink()
+		assert done[1] == done[0].replace('current', '/srv/current')
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, keys, ran', [
+	('mssh web1 rsync -a /srv/da', ' /backup\r', 'rsync -a /srv/data /backup'),
+	('mssh web1 ls /srv/da', '/keep\r', 'ls /srv/data/keep'),
+])
+def test_what_is_typed_behind_a_directory(remote, line, keys, ran):   # noqa: F811
+	host = host_with(remote, ['srv/data/keep'])
+	session = zsh_of(host, extra=MSSH)
+	try:
+		session.send(line + '\t')
+		session.settle_down()
+		session.send(keys)
+		session.settle_down()
+		assert (host.home / 'ran').read_text() == ran
+	finally:
+		session.close()
+
+
+# (the Enter and the blank typed while the host is asked, so that zsh has them when TAB ends)
+@pytest.mark.parametrize('keys, ran', [('\r', 'rm -rf /srv/current'), (' x\r', 'rm -rf /srv/current x')], ids=['enter', 'blank'])
+def test_a_directory_s_slash_goes_at_keys_typed_while_the_host_is_asked(remote, keys, ran):   # noqa: F811
+	host = host_with(remote, ['srv/data/keep'])
+	os.symlink('data', str(host.home / 'root' / 'srv' / 'current'))
+	meanwhile(host, 'mssh web1 rm -rf /srv/current', keys, extra=MSSH)
+	assert (host.home / 'ran').read_text() == ran
 
 
 # ---------------------------------------------------------------- the line typed stays here

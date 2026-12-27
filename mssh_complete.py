@@ -9619,7 +9619,16 @@ _mssh_complete_put_in() {
 	fi
 	_mssh_complete_dirs=("${(@M)_mssh_complete_names:#*/}")
 	_mssh_complete_names=("${(@)_mssh_complete_names:#*/}")
-	(( $#_mssh_complete_dirs )) && compadd -J mssh -d _mssh_complete_dirs -Q -S '' -- "${(@)${(@)_mssh_complete_dirs#"$_mssh_complete_typed"}%%$~_mssh_complete_ending}"
+	# (where nothing stands behind the cursor in the word, a directory's / is one that zsh takes back, as behind its own names, at Enter, a blank
+	# or a ; : behind a link's name it names the folder that the link leads to, and rm -rf or rsync do another thing with it. In front of
+	# anything that stands there, a closing quote too, it stays: zsh takes a -S suffix back only with the cursor at the word's end)
+	if (( $#_mssh_complete_dirs )); then
+		if [[ -z $ISUFFIX$QISUFFIX ]]; then
+			compadd -J mssh -d _mssh_complete_dirs -Q -q -S / -- "${(@)${(@)_mssh_complete_dirs#"$_mssh_complete_typed"}%/}"
+		else
+			compadd -J mssh -d _mssh_complete_dirs -Q -S '' -- "${(@)${(@)_mssh_complete_dirs#"$_mssh_complete_typed"}%%$~_mssh_complete_ending}"
+		fi
+	fi
 	(( $#_mssh_complete_names )) && compadd -J mssh -d _mssh_complete_names -Q "${_mssh_complete_suffix[@]}" -- "${(@)${(@)_mssh_complete_names#"$_mssh_complete_typed"}%%$~_mssh_complete_ending}"
 }
 
