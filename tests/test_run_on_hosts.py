@@ -253,9 +253,13 @@ def test_ssh_is_asked_with_the_words_of_ea_that_say_where_a_name_leads(monkeypat
 	ssh.write_text("#!/bin/sh\necho hostname \"$*\"\n")
 	ssh.chmod(0o755)
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", str(ssh))
-	# (rsync's -FF, its filter files, and -aJv, its --omit-link-times, are neither a config file nor a jump host of ssh's)
+	# (rsync's -FF, its filter files, -aFFz, those and its -z, and -aJv, its --omit-link-times, are neither a config file nor a jump host of ssh's.
+	# ssh takes "none" for no file, and a file that is there is one, however it is written)
+	(tmp_path / "site.conf").write_text("")
+	attached = "-F{}".format(tmp_path / "site.conf")
 	for extraargs, asked in (("-vp 2222 -J bastion -o 'HostName %h.corp' -C", "-G -J bastion -o HostName %h.corp -- web1"), ("-avFF --delete", "-G -- web1"),
-			("-FF", "-G -- web1"), ("-aJv", "-G -- web1"), ("-F F", "-G -F F -- web1"), ("-vJbastion", "-G -vJbastion -- web1"), (None, "-G -- web1")):
+			("-FF", "-G -- web1"), ("-aFFz --delete", "-G -- web1"), ("-avFFP", "-G -- web1"), ("-aJv", "-G -- web1"), ("-F F", "-G -F F -- web1"),
+			("-Fnone", "-G -Fnone -- web1"), (attached, "-G %s -- web1" % attached), ("-vJbastion", "-G -vJbastion -- web1"), (None, "-G -- web1")):
 		multiSSH3._ask_ssh_with(extraargs)
 		assert multiSSH3._ssh_config_values("web1") == {"hostname": asked}
 
@@ -302,6 +306,29 @@ def test_a_name_taken_as_typed_is_not_left_out_by_an_address_and_the_warning_say
 		assert behind_a_bastion("-ea", "-J bastion", "-X", by_address, "inner1,web1") == (0, ["inner1"], [warning])
 	# a name with an address here leaves that address out too
 	assert behind_a_bastion("-ea", "-J bastion", "-X", "web2", "inner1,web1,web2") == (0, ["inner1", "web1"], [warning])
+
+
+def test_a_name_for_the_key_alone_is_looked_up_by_the_own_ssh_config(monkeypatch, tmp_path):
+	# ssh-copy-id gets no -F: up to 6.90 the key went to own1, which the file of -F does not know. What runs behind the key goes by the file
+	monkeypatch.setattr(multiSSH3, "_unavailable_hosts_file_path", lambda create=True: str(tmp_path / "unavailable.csv"))
+	monkeypatch.setattr(multiSSH3, "_resolve_dns", lambda name: None)
+	for tool in ("ssh", "ssh-copy-id"):
+		monkeypatch.setitem(multiSSH3._binPaths, tool, tool)
+	known = {(): {"own1": "10.0.0.5"}, ("-F", "site.conf"): {"site1": "10.0.0.7"}}
+	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: {"hostname": known[multiSSH3._ea_asked_with].get(hostname, hostname)})
+	keys, ran = [], []
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: keys.append(command.split()[-1]) or 0)
+
+	def succeed(host, sem, timeout=60, passwds=None, **kwargs):
+		ran.append(host.name)
+		host.returncode = 0
+
+	monkeypatch.setattr(multiSSH3, "run_command", succeed)
+	for behind, keys_to, ran_on in (([], ["own1"], []), (["uptime"], ["site1"], ["site1"]), ([], ["own1"], [])):
+		del keys[:], ran[:]
+		with pytest.raises(SystemExit) as exc_info:
+			multiSSH3.main(["--no_watch", "--no_history", "--copy_id", "-ef", "/dev/null", "-ea", "-F site.conf", "own1,site1"] + behind)
+		assert (exc_info.value.code, keys, ran) == (1, keys_to, ran_on)
 
 
 def test_a_slip_in_the_skip_list_of_a_config_names_its_file(behind_a_bastion, monkeypatch):

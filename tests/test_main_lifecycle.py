@@ -1729,6 +1729,9 @@ def test_a_reader_of_the_output_that_left_is_no_ctrl_c(monkeypatch, capsys, pres
 	(["-11", "-X", "127.0.0.2", "127.0.0.[1-2]", "hostname", "uptime"], [], 255),
 	(["-11", "MSSH_TEST_PAIR", "hostname", "uptime"], [], 255),
 	(["-11", "127.0.0.1,MSSH_TEST_NOBODY", "hostname", "uptime"], [], 255),
+	# a range of users is one name and two logins: each takes a word, and it hides no name that is no host
+	(["-11", "u[1-2]@127.0.0.1", "hostname", "uptime"], [("u1@127.0.0.1", "hostname"), ("u2@127.0.0.1", "uptime")], 0),
+	(["-11", "u[1-2]@127.0.0.1,nodx1-typo", "hostname", "uptime"], [], 255),
 	# nor do words go to the hosts that are left, one each, where one of those named has no address: whose they were, nothing says. One that -X leaves out has none
 	(["-11", "127.0.0.1,nodx1-typo,127.0.0.3", "hostname", "uptime"], [], 255),
 	(["-11", "-X", "127.0.0.1", "127.0.0.[1-3]", "hostname", "uptime"], [("127.0.0.2", "hostname"), ("127.0.0.3", "uptime")], 0),

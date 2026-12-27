@@ -4415,20 +4415,23 @@ def _ea_route(extraargs):
 		option = _ROUTE_RE.match(value) if letter == 'o' and value else None
 		name = option.group(1).lower() if option else _ROUTE_LETTERS.get(letter) if value else None
 		# rsync's own flags, which read as ssh's: -B SIZE (its block size), -pt and -pogt (a port is a number), and one letter with one more behind it in the
-		# same word, as -FF, -aJv and -abz (no jump host, file or address is written so)
-		if name and (letter == 'B' and value.isdigit() or letter == 'p' and not value.isdigit() or len(words) == 1 and len(value) == 1):
+		# same word, as -FF, -aJv and -abz (no jump host, file or address is written so), and behind F any flags that name no file here, as -aFFz: ssh stops
+		# on a file that is not there ("none" is its word for no file)
+		if name and (letter == 'B' and value.isdigit() or letter == 'p' and not value.isdigit() or len(words) == 1 and (len(value) == 1
+				or letter == 'F' and value.lower() != 'none' and not os.path.exists(os.path.expanduser(value)))):
 			name = None
 		if name or '4' in flags or '6' in flags:
 			route.append((name or 'addressfamily', words))
 	return route
 
-def _ask_ssh_with(extraargs):
+def _ask_ssh_with(extraargs, key_alone=False):
 	'''
 	Have ssh -G asked with the words of -ea that say where a name leads, so a name is one that -ea's -F or HostName gives an address as it is one that the ssh
 	config does. (A name that they send to a jump host or a proxy is taken as typed: _validate_host)
+	key_alone: for --copy_id with no command and no copy behind it the ssh config alone says so, as ssh-copy-id gets no -F (_copy_id_command).
 	'''
 	global _ea_asked_with
-	words = tuple(word for name, item in _ea_route(extraargs) if name in ('proxyjump', 'proxycommand', 'config', 'hostname') for word in item)
+	words = tuple(word for name, item in _ea_route(extraargs) if name in ('proxyjump', 'proxycommand', 'hostname') or name == 'config' and not key_alone for word in item)
 	if words != _ea_asked_with:
 		_ea_asked_with = words
 		for cached_function in (_getIP, _ssh_config_values, _ssh_config_mapping, _ssh_config_target):
@@ -8478,7 +8481,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		_emo = False
 		_stopping = False
 	_no_env = no_env
-	_ask_ssh_with(extraargs)
+	_ask_ssh_with(extraargs, copy_id and not (commands or file or files))
 	_reported_invalid_hosts.clear()
 	if called:
 		_look_up_again()
@@ -8745,8 +8748,10 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		named = len(targetHostDic)
 		if commands and not (called or file or file_sync) and all(len(command.split()) == 1 for command in commands):
 			# Words typed one by one are one command only where the line itself names one host (a config may make every run one on one). Else each is
-			# the command of its host, and then none may lack an address here: which of the words was its own, nothing says (one that -X leaves out has none)
-			named = len(expand_hostnames_local(hostTokens)[0])
+			# the command of its host, and then each name has to be a host: which of the words was its own, nothing says (one that -X leaves out has none)
+			# (counted host by host: a range of users is one name here and a login for each user in namedHosts, which would hide a name that is no host)
+			lost = Counter(name.rpartition('@')[2] for name in expand_hostnames_local(hostTokens)[0]) - Counter(name.rpartition('@')[2] for name in namedHosts)
+			named = len(namedHosts) + sum(lost.values())
 			if len(set(hostTokens)) == named == len(targetHostDic) == 1:
 				commands = [' '.join(commands)]
 		if len(commands) != len(targetHostDic) or len(commands) > 1 and named > len(namedHosts):
@@ -10214,7 +10219,7 @@ def set_global_with_args(args):
 	}
 	# set before main() echoes the command, which already expands the hosts
 	_no_env = args.no_env
-	_ask_ssh_with(args.extraargs)
+	_ask_ssh_with(args.extraargs, args.copy_id and not (args.commands or args.file))
 	_refresh_expansion_caches()
 	__DEBUG_MODE = args.debug
 	_encoding = args.encoding
