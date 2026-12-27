@@ -261,3 +261,61 @@ def test_mssh_says_so_before_its_help(capsys):
 	out, err = capsys.readouterr()
 	assert out.startswith('usage:')
 	assert "Note: mssh read -h after the remote command's first word as its own option" in err
+
+
+# ---------------------------------------------------------------- a remote command whose -f or -s mssh reads as its own is no copy
+
+@pytest.fixture
+def copied(tmp_path, monkeypatch):
+	'''Run mssh with these words in a folder of its own; what it would have copied or run (None: nothing), and its exit code.'''
+	for name in ('a.txt', 'b.txt', 'tool.sh', 'etc.passwd'):
+		(tmp_path / name).write_text(name)
+	(tmp_path / 'tool.sh').chmod(0o755)
+	(tmp_path / 'bin').mkdir()
+	for name in ('rm', 'grep', 'useradd', 'du', 'tail', 'test'):
+		(tmp_path / 'bin' / name).write_text('#!/bin/sh\n')
+		(tmp_path / 'bin' / name).chmod(0o755)
+	monkeypatch.chdir(str(tmp_path))
+	monkeypatch.setenv('PATH', str(tmp_path / 'bin'))
+	calls = []
+	def ran(hosts, commands, **more):
+		calls.append((commands, more.get('files') or more.get('file'), more.get('file_sync')))
+		return []
+	monkeypatch.setattr(multiSSH3, 'run_command_on_hosts', ran)
+	monkeypatch.setattr(multiSSH3, '__mainReturnCode', 0)
+	def run(*words):
+		del calls[:]
+		with pytest.raises(SystemExit) as end:
+			multiSSH3.main(['web1'] + [word.replace('BIN', str(tmp_path / 'bin')) for word in words] + ['--no_history', '-ef', str(tmp_path / 'none.env')])
+		return bool(calls), end.value.code
+	return run
+
+
+@pytest.mark.parametrize('words', [
+	['rm', '-f', 'a.txt'], ['rm', '-f', 'a.txt', '/etc/x'], ['grep', '-f', 'a.txt', '/etc/passwd'], ['useradd', '-s', './tool.sh', 'joe'], ['test', '-f', 'a.txt'],
+	['du', '-s', './a.txt'], ['du', './a.txt', '-s'], ['du', './a.txt', './b.txt', '-fs'],
+	# not on this machine: a sync has no such path, and a copy has no two destinations without a /
+	['nosuch', '-s', './a.txt'], ['nosuch', 'sub', '-f', 'a.txt'], ['nosuch', '-f', 'a.txt', '/etc/x'], ['./nosuch', '-s', './a.txt'],
+	# by the program's whole path
+	['BIN/du', '-s', './a.txt'], ['BIN/du', './a.txt', '-s'], ['BIN/tail', '-f', 'a.txt'], ['BIN/rm', '-f', './tool.sh', '/etc/x'],
+	# a fetch too: the first word would be a file here
+	['grep', '-G', '-f', '/etc/x', '/etc/passwd'],
+], ids=' '.join)
+def test_a_command_whose_f_or_s_mssh_reads_is_no_copy(copied, capsys, words):
+	# (Up to 6.90 `grep -f LIST /etc/passwd` put LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in that of theirs.)
+	assert copied(*words) == (False, 66)
+	assert 'Quote the command as a whole' in capsys.readouterr().err
+	assert copied(*(words + ['-Z'])) == (False, 0)
+
+
+@pytest.mark.parametrize('words', [
+	['/tmp/', '-f', 'a.txt'], ['./back', '-f', 'a.txt'], ['back', '-f', 'a.txt'], ['/a/', '/b/', '-f', 'a.txt'],
+	['a.txt', '-fs'], ['a.txt', 'b.txt', '-fs'], ['./a.txt', '-s'], ['./a.txt', './typo', '-fs'], ['./tool.sh', '-s'], ['./tool.sh', './a.txt', '-fs'],
+	['BIN/tail', '-f', './tool.sh'], ['./dst', '-G', '-f', '/var/log/x'], ['/var/log/x', '-G', '-s'],
+	# the option in front of the words is mssh's, whatever they are
+	['-f', 'a.txt', 'rm'], ['-s', './a.txt', './b.txt'],
+	# quoted
+	['rm -f a.txt'], ['du -s ./a.txt', '-q'], ['uptime'],
+], ids=' '.join)
+def test_a_copy_with_its_option_behind_goes_on(copied, words):
+	assert copied(*words)[0]

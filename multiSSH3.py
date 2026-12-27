@@ -9679,19 +9679,16 @@ _SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
 _DISPLAY_FLAGS = frozenset(('no_watch', 'json', 'greppable', 'no_output', 'error_only', 'success_hosts',
 	'single_window', 'return_zero', 'no_history', 'debug', 'force_truecolor'))
 
-def _options_after_the_command_note(argv, parser=None):
+def _options_after_the_command(argv, parser=None):
 	'''
-	A note for the words of argv mssh reads as its own options after the first word of the remote
-	command, or None. mssh reads its options anywhere on the line, so a remote command typed
-	unquoted loses them: `mssh all df -h` prints mssh's help, `mssh all uname -a` runs uname without
-	-a. Words after "--" are the command's, and mssh reads no option after a word it stops at.
+	The words of argv mssh reads as its own options after the first word of the remote command: a list of (where the word behind it and its value stands, the
+	word, its readings, whether it takes a value), and where the last word stands that is no option and no value (-1: there is none). mssh reads its options
+	anywhere on the line, so a remote command typed unquoted loses them: `mssh all df -h` prints mssh's help, `mssh all uname -a` runs uname without -a. Words
+	after "--" are the command's, and mssh reads no option after a word it stops at.
 
 	The shell has removed the quotes, so `mssh web1 'uptime' -q` reads as `mssh web1 uptime -q`.
-	Nothing is noted where the line shows the option was meant for mssh: after a command word the
-	shell could not have given unquoted (one holding a space or a shell character), and for display
-	flags (_DISPLAY_FLAGS) at the end of the line. The note repeats no typed word but the option
-	words, without their values (_shown_option_word). It reads the words as mssh does (_with_passed_on_values:
-	'-p hunter2' is -p=hunter2).
+	Nothing is listed after a command word the shell could not have given unquoted (one holding a space or a shell character): there the option was meant for
+	mssh. It reads the words as mssh does (_with_passed_on_values: '-p hunter2' is -p=hunter2).
 	'''
 	parser = parser or get_parser()
 	actions = parser._option_string_actions
@@ -9726,8 +9723,15 @@ def _options_after_the_command_note(argv, parser=None):
 			index += 1
 		if len(positionals) >= 2 and not quoted:
 			found.append((index, word, readings, takes_next or readings[-1].nargs != 0))
+	return found, positionals[-1] if positionals else -1
+
+def _options_after_the_command_note(argv, parser=None):
+	'''
+	A note for the options that _options_after_the_command lists, or None. Not for display flags (_DISPLAY_FLAGS) at the end of the line, which were meant for
+	mssh. The note repeats no typed word but the option words, without their values (_shown_option_word).
+	'''
+	found, last = _options_after_the_command(argv, parser)
 	# a display flag is noted only among the command's words, not after the last of them
-	last = positionals[-1] if positionals else -1
 	found = [(word, readings) for at, word, readings, takes_value in found
 		if takes_value or at <= last or not all(action.dest in _DISPLAY_FLAGS for action in readings)]
 	if not found:
@@ -9746,6 +9750,30 @@ def _options_after_the_command_note(argv, parser=None):
 	return ("Note: mssh read {} after the remote command's first word as its own option{} ({}). If {} meant for the remote "
 		"command, quote the command.").format(', '.join(_shown_option_word(word, readings) for word, readings in found),
 		's' if several else '', ', '.join(names), 'they were' if several else 'it was')
+
+def _is_no_copy(args, argv):
+	'''
+	Whether the words behind the hosts are a remote command whose own -f or -s mssh read as its --file or --file_sync. As a copy, `grep -f LIST /etc/passwd` puts
+	LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in the place of theirs, and the exit code is 0. A copy with the
+	option behind its words has a destination first (web1 /tmp/ -f a.txt) or a path of this machine (web1 ./data -fs). So it is a command where that first word
+	- has no / and is a program (rm, grep, useradd), or, but for a sync, has none and is not the only one (sudo rm);
+	- is an executable file here (/usr/bin/tail -f LOG, /usr/bin/du -s /etc), unless a program is to go there (/usr/local/bin/tool -f ./tool) or it is all that
+	  a sync names;
+	- of a sync, is not here.
+	'''
+	def runs(path):
+		return os.path.isfile(path) and os.access(path, os.X_OK)
+	found, last = _options_after_the_command(argv)
+	taken = [(at, word, dest) for at, word, readings, _ in found for dest in ('file', 'file_sync') if any(action.dest == dest for action in readings)]
+	if not taken or not args.commands:
+		return False
+	first, more, sync = args.commands[0], any(at <= last for at, _, _ in taken), any(dest == 'file_sync' for _, _, dest in taken)
+	if os.sep not in first and (not sync and len(args.commands) > 1 or shutil.which(first) or shutil.which(first, path='/usr/sbin:/sbin')):  # (a user's PATH may lack these two)
+		return True
+	if sync:
+		return not args.gather_mode and (not (os.path.lexists(first) or glob.glob(first))
+			or runs(first) and any(word == '-s' for _, word, _ in taken) and len(args.commands) + len(args.file or ()) > 1)
+	return runs(first) and (more or not any(map(runs, args.file or ())))
 
 # the IPMI options: argparse dest -> IPMI definition key
 _IPMI_OPTIONS = (
@@ -10408,7 +10436,8 @@ def main(args = None):
 	try:
 		try:
 			# before the parse: -h there prints mssh's help and exits
-			note = _options_after_the_command_note(sys.argv[1:] if args is None else args)
+			typed = sys.argv[1:] if args is None else list(args)
+			note = _options_after_the_command_note(typed)
 		except Exception as e:
 			note = None
 			if __DEBUG_MODE:
@@ -10418,6 +10447,9 @@ def main(args = None):
 		args = process_args(args)
 		if args.completion:
 			_exit_with_code(_completion_command(args.completion))
+		if _is_no_copy(args, typed):
+			_exit_with_code(0 if args.return_zero else 66, "Nothing is copied and nothing runs: the words behind the hosts look like a remote command, whose -f or -s mssh read as its own.\n"
+				"Quote the command as a whole ( mssh HOSTS 'COMMAND ...' ). For a copy, write that option in front of the hosts ( mssh -f FILE HOSTS DESTINATION ).")
 		# all three before -p - asks for the password, a config file is written and the line is echoed or recorded
 		_stop_at_ea_wanting_a_value(args)
 		if args.gather_mode and not (args.file or args.file_sync):
