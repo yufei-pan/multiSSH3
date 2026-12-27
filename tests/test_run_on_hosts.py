@@ -341,8 +341,8 @@ def test_a_host_to_skip_is_looked_up_until_it_resolves(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("keep_going", [False, True], ids=["skipping as usual", "with -a"])
-def test_a_name_taken_as_typed_is_not_written_to_the_list_of_unreachable_hosts(behind_a_bastion, monkeypatch, tmp_path, keep_going):
-	# it may be a password typed among the hosts, and with the jump host down it counts as unreachable like every host behind it
+def test_a_name_taken_as_typed_that_is_down_is_skipped_by_the_next_run_as_any_host(behind_a_bastion, monkeypatch, tmp_path, keep_going):
+	# (the list has the name for 10 minutes; the history holds the line for good)
 	behind_a_bastion.asked, behind_a_bastion.says = ("-J", "bastion"), {"proxyjump": "bastion"}
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 	ran = []
@@ -358,5 +358,9 @@ def test_a_name_taken_as_typed_is_not_written_to_the_list_of_unreachable_hosts(b
 	# the commands behind the first skip both, as hosts that a command of this run found down
 	assert sorted(ran) == ["hunter2", "web1"] and [host.skipped for host in hosts] == [False, False, True, True, True, True]
 	listed = multiSSH3._read_unavailable_hosts_file(str(tmp_path / "unavailable.csv"))
-	assert [name.partition(" ")[0] for name in listed] == ["web1"]
-	assert "hunter2" not in (tmp_path / "unavailable.csv").read_text()
+	assert sorted(name.partition(" ")[0] for name in listed) == ["hunter2", "web1"]
+	# and so does the next run over the same route
+	del ran[:]
+	hosts = multiSSH3.run_command_on_hosts(hosts="web1,hunter2", commands=["four"], extraargs="-J bastion", skip_unreachable=True, called=True,
+		no_watch=True, no_output=True, no_history=True)
+	assert ran == [] and [host.skipped for host in hosts] == [True, True]

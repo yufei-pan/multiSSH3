@@ -7771,10 +7771,7 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 	path = _unavailable_hosts_file_path()
 	unavailable_to_persist = _read_unavailable_hosts_file(path) if path and os.path.exists(path) else dict(__globalUnavailableHosts)
 	unavailable_to_persist.update(found)
-	# a name taken as typed (_validate_host) may be a password typed among the hosts: the run skips it, the file does not hold it
-	unwritten = {name: expiry for name, expiry in {**unavailableHosts, **found}.items() if name.rpartition('@')[2].partition(' ')[0] in _taken_as_typed}
-	canonical_unavailable = _write_unavailable_hosts_file(path, unavailable_to_persist, availableHosts.union(unwritten))
-	canonical_unavailable.update((name, expiry) for name, expiry in unwritten.items() if name not in availableHosts)
+	canonical_unavailable = _write_unavailable_hosts_file(path, unavailable_to_persist, availableHosts)
 	own = {name: canonical_unavailable[name] for name in set(unavailableHosts).union(found) if name in canonical_unavailable}
 	__globalUnavailableHosts.clear()
 	__globalUnavailableHosts.update(canonical_unavailable)
