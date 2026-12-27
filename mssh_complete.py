@@ -7299,6 +7299,8 @@ class LineEditor(object):
 START_SCRIPT = r"""limit=$1
 shift
 dir=$(mktemp -d 2>/dev/null) || exec "$@"
+# a full disk or a quota can still make the folder: where it takes no byte either, the picker goes without it, as its answer would be lost
+echo 2>/dev/null >"$dir/answer" || { rm -rf "$dir"; exec "$@"; }
 # a hang-up (the terminal closed with the menu open) or a TERM ends the script here, not at its last line: the folder goes first
 trap 'rm -rf "$dir"; exit 129' HUP
 trap 'rm -rf "$dir"; exit 143' TERM

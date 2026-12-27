@@ -912,6 +912,20 @@ def test_editor_hands_back_a_broken_prefix(home):
 		session.close()
 
 
+def test_editor_keeps_the_typed_line_where_the_temporary_directory_takes_no_write(home):
+	# the editor's answer went through a file there: Enter left "mssh " and the typed line was gone
+	env, home = home
+	session = editor_session(env, home)
+	try:
+		# (the disk fills after the first prompt took the keys)
+		session.send(FULL_TMP + '\r')
+		session.read_until(b'@@READY@@')
+		session.send('mssh web1 uptime\r')
+		assert '@@RAN[web1 uptime]@@' in session.read_until(b'@@RAN[web1 uptime]@@', timeout=30)
+	finally:
+		session.close()
+
+
 def test_editor_replays_keys_it_does_not_handle(home):
 	env, home = home
 	session = editor_session(env, home)
