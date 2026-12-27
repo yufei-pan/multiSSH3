@@ -4052,21 +4052,25 @@ def shell_history_knowledge(lines, spec, apart=None):
 # what may stand in front of an mssh that a line of the shell's history runs: the shell's words that a command follows, and programs that
 # run the command named behind them (python, which runs multiSSH3.py, is one too: _runs_mssh)
 _BEFORE_A_COMMAND = frozenset(('do', 'then', 'else', 'elif', 'if', 'while', 'until', 'command', 'exec', 'time', 'sudo', 'doas', 'env',
-	'nohup', 'nice', 'timeout', 'watch'))
+	'nohup', 'nice', 'timeout', 'watch', 'noglob', 'nocorrect', 'builtin'))
 
 def _runs_mssh(command, start):
 	'''
 	Whether mssh, command[start] (_mssh_start), is the command that command runs (the words of a line up to a separator): in front of it
-	stand only NAME=value settings, words of _BEFORE_A_COMMAND and python, and, behind one of those, dash words and numbers (sudo -E,
-	nice -n 5, timeout 60). Not where mssh is a word of another command (grep mssh FILE, cp mssh DIR/).
+	stand only NAME=value settings, words of _BEFORE_A_COMMAND and python, and, behind one of those, dash words and words that start with
+	a digit (sudo -E, nice -n 5, timeout 5m). Not where mssh is a word of another command (grep mssh FILE, cp mssh DIR/), nor where
+	command[start] is a setting whose value ends in such a name (MSSH_HOME=/opt/mssh ./run.sh).
 	'''
 	behind = False
+	setting, sign, _ = command[start].text.partition('=')
+	if sign and setting.isidentifier():
+		return False
 	for token in command[:start]:
 		name = _command_name(token.text)
 		setting, sign, _ = token.text.partition('=')
 		if name in _BEFORE_A_COMMAND or name.rstrip('.0123456789') == 'python':
 			behind = True
-		elif not (sign and setting.isidentifier() or behind and (token.text[:1] == '-' or token.text.replace('.', '', 1).isdigit())):
+		elif not (sign and setting.isidentifier() or behind and token.text[:1] in ('-',) + tuple(_DIGITS)):
 			return False
 	return True
 

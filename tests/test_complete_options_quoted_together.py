@@ -467,7 +467,11 @@ def test_tab_learns_nothing_from_a_line_with_a_password_option_s_word_or_one_tha
 
 
 # a line of the shell's history teaches hosts only where mssh is the command it runs
-@pytest.mark.parametrize('line', ['grep mssh /var/log/messages', 'cp mssh /usr/local/bin/', 'sudo cp mssh /usr/local/bin/', 'time grep mssh /var/log/messages'])
+@pytest.mark.parametrize('line', ['grep mssh /var/log/messages', 'cp mssh /usr/local/bin/', 'sudo cp mssh /usr/local/bin/', 'time grep mssh /var/log/messages',
+	# a setting whose value ends in such a name, in front of another program
+	'MSSH_HOME=/opt/mssh ./deploy.sh prod', 'PYTHONPATH=/x/multiSSH3 python3 app.py',
+	# a dash word or a number with no program in front of it that takes one
+	'-v mssh web1 uptime', '5 mssh web1 uptime'])
 def test_a_line_where_mssh_is_a_word_of_another_command_teaches_nothing(line):
 	assert mc.history_features(line, SPEC) == []
 
@@ -475,6 +479,8 @@ def test_a_line_where_mssh_is_a_word_of_another_command_teaches_nothing(line):
 @pytest.mark.parametrize('line', ['FOO=1 mssh web1 uptime', 'sudo -E mssh web1 uptime', 'env LANG=C nohup mssh web1 uptime', 'time mssh web1 uptime',
 	'nice -n 5 mssh web1 uptime', 'timeout 60 /usr/bin/mssh web1 uptime', 'watch -n 2.5 mssh web1 uptime', 'sudo -u 1000 mssh web1 uptime',
 	'python3 /opt/multiSSH3.py web1 uptime', 'sudo /usr/bin/python3.11 -u multiSSH3.py web1 uptime', 'while true; do mssh web1 uptime; done',
+	'timeout 60s mssh web1 uptime', 'timeout 5m mssh web1 uptime', 'nice -n 10 timeout 1h mssh web1 uptime', 'noglob mssh web1 uptime',
+	'nocorrect mssh web1 uptime', 'builtin command mssh web1 uptime',
 	'if true; then mssh web1 uptime; fi', 'grep mssh /var/log/messages; mssh web1 uptime'])
 def test_tab_learns_an_mssh_behind_settings_and_programs_that_run_it(line):
 	assert mc.history_features(line, SPEC) == UPTIME
