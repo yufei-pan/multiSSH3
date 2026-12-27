@@ -293,6 +293,8 @@ ASKED = [
 	('mssh web1 cat \'a b /var/lo', '', 'web1', '/var/'),
 	# (an option in front of such an argument is no sshpass's)
 	('mssh web1 -- grep -r \'x /etc/pas', '', 'web1', '/etc/'),
+	# mssh's own password option right in front of the command is none of the command's words
+	('mssh web1 --password=x "ls /var/lo', '', 'web1', '/var/'), ('mssh web1 --password=x /var/lo', '', 'web1', '/var/'), ('mssh web1 --ipmi_password=x "ls /var/lo', '', 'web1', '/var/'),
 ]
 NOT_ASKED = [
 	('mssh web1 "x=1;sshpass -p \'a;/x/y', ''),
@@ -761,6 +763,16 @@ def test_no_password_stands_in_the_arguments_or_the_environment_of_ssh(remote, l
 	host.query(line)
 	assert not [call for call in host.calls() if 'hunter2' in ' '.join(call)]
 	assert not (host.log / 'environment').exists() or 'hunter2' not in (host.log / 'environment').read_text()
+
+
+# the host is asked behind mssh's own password option, and the password is in none of the words that it is asked with
+@pytest.mark.parametrize('line', ['mssh web1 --password=hunter2 "cat /var/lo', "mssh web1 --password=/se/hunter2 'cat /var/lo", 'mssh web1 --ipmi_password=hunter2 /var/lo'])
+def test_mssh_s_own_password_in_front_of_the_command_stays_here(remote, line):
+	host = remote()
+	host.query(line)
+	assert len(host.calls()) == 2
+	assert not [call for call in host.calls() if 'hunter2' in ' '.join(call)]
+	assert 'hunter2' not in (host.log / 'environment').read_text()
 
 
 # ---- the ways it can fail: today's answer, and nothing more

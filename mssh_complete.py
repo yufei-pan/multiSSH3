@@ -5375,9 +5375,10 @@ def remote_question(engine, request, context, base):
 			return None
 		# (the words of a quoted command's text end at blanks and at the marks that end a command. An mssh run there has password options of its own.
 		# Of a quoted argument with a blank in it, 'x /a', command_words holds that text's words alone: the one in front of its quote is the line's,
-		# and an sshpass anywhere in front, whose option it may stand behind)
+		# and counts but for an option of mssh's own, --password=x; an sshpass anywhere in front counts, whose option the quote may stand behind)
 		front = [word.text for word in split_at_cursor(request.before, '', True).before]
-		if (any(_names_a_password(word) for word in front[-1:] + context.command_words[:-1] + re.split(r'[\s;|&()`]+', lead))
+		in_front = front[-1:] if context.roles[len(front) - 2][0] != ROLE_OPTION else []
+		if (any(_names_a_password(word) for word in in_front + context.command_words[:-1] + re.split(r'[\s;|&()`]+', lead))
 				or any(os.path.basename(word) == 'sshpass' for word in front)
 				or password_like(lead or ' '.join(context.command_words[:-1]))):
 			# the word being typed may be the password itself, 'mysql --pass /a/b', or a part of it: in a quoted command every word in front of
