@@ -2654,7 +2654,7 @@ _PINGS = ('', 'answer', 'silent', 'none')
 def read_host_states(directory):
 	'''host -> HostState from host-state.tsv; {} for a missing, foreign or other-boot file.'''
 	try:
-		with open(os.path.join(directory, HOST_STATE_NAME), encoding='utf-8', errors='replace') as f:
+		with open(os.path.join(directory, HOST_STATE_NAME), encoding='utf-8', errors='surrogateescape') as f:
 			lines = f.read().split('\n')
 	except OSError:
 		return {}
@@ -2685,7 +2685,8 @@ def write_host_states(directory, states):
 			repr(float(state.pinged_at)), repr(float(state.answered_at))]))
 	fd, temporary = tempfile.mkstemp(prefix='.host-state.', dir=directory)
 	try:
-		with os.fdopen(fd, 'w', encoding='utf-8') as f:
+		# (a host is a word of the line, whose bytes need not be UTF-8)
+		with os.fdopen(fd, 'w', encoding='utf-8', errors='surrogateescape') as f:
 			f.write('\n'.join(lines) + '\n')
 		os.replace(temporary, os.path.join(directory, HOST_STATE_NAME))
 	except BaseException:
