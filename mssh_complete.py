@@ -7200,9 +7200,9 @@ class LineEditor(object):
 
 	def _put_in(self, names, typed, title):
 		'''
-		TAB where the remote host lists the folder (names, typed, title: editor_host_names), as bash's own TAB: one name goes in, with what
-		ends the word behind a whole one at the line's end, but not in front of keys typed while the host was asked; of several the start
-		they share. Where that adds nothing the menu opens with them. A whole name chosen there has its quote closed and gets no space: of
+		TAB where the remote host lists the folder (names, typed, title: editor_host_names), as bash's own TAB: one name goes in, and behind
+		a whole one at the line's end its closing quote and a space, the space not in front of keys typed while the host was asked; of several
+		the start they share. Where that adds nothing the menu opens with them. A whole name chosen there has its quote closed and gets no space: of
 		several names the listing does not say which is a link to a directory, which wants none.
 		'''
 		name, chosen, behind = _common_prefix(names), False, ''
@@ -8820,7 +8820,7 @@ _mssh_complete_ble_pressed() {
 
 _mssh_complete_ble_ready() {
 	# wait until stdin has something to read, or its end; 1 when a key is pressed, which gives up what ble.sh completes, or past $1 seconds: their
-	# whole ones and one more, as they come with a fraction and the engine gives the host one second less. It looks as _mssh_complete_ble_wait
+	# whole ones and one more, as they come with a fraction. It looks as _mssh_complete_ble_wait
 	# does, whose comment says why
 	local ret _mssh_complete_until
 	ble/util/clock

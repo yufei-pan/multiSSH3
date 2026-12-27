@@ -1472,7 +1472,7 @@ def test_ble_sh_s_tab_waits_for_the_host_as_long_as_the_variable_says(remote):  
 
 
 def test_ble_sh_waits_no_shorter_than_the_engine_says(remote):   # noqa: F811
-	# the seconds come with a fraction (more=3.00 for a limit of 2, 1.90 for one of 0.9): cut off, ble.sh gave up that much early. The second
+	# the seconds come with a fraction: cut off, ble.sh gave up that much early. The second
 	# answer here comes 0.1 s behind the whole seconds of 1.01, and 0.9 s in front of the next one, which the wait is rounded up to
 	host = host_with(remote, [])
 	engine = host.home / 'engine'
