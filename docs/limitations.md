@@ -1820,6 +1820,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-12-22; narrowed 2026-12-23 (6.80).
 - Approved: chief's decision C1111, 2026-12-23, not the user's words. To undo, the user says: 'end every correction behind sudo mssh'.
 
+### With an interface prefix, the completion does not say that a host is down
+- Kind: known limitation
+- What the operator sees: with `-pre` on the line, or `DEFAULT_INTERFACE_IP_PREFIX` in the config, no warning, no last place in TAB and no note in the Ctrl-R menu
+  for a host that mssh recently found unreachable. The run skips it as ever, and says so.
+- Why: mssh lists such a host by the address that the prefix makes, so that a host with one link down is tried over the other. For that address the completion
+  would have to look the name up, which TAB does not.
+- Revisit when: a site that sets the prefix for all its runs asks for it.
+- Approved: chief's decision C1584, 2026-12-27 (not the user's words; to undo: "keep each host's address in the index").
+
 ### TAB offers no group from an env file that the config names by a relative path
 - Kind: known limitation
 - What the operator sees: with `DEFAULT_ENV_FILES: ["hosts.env"]` a run reads the file of the folder it starts in; TAB does not offer that file's groups,
