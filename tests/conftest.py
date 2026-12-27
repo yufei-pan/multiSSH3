@@ -236,6 +236,8 @@ def _clear_expand_caches():
 	multiSSH3.__expansion_env_state = None
 	getattr(multiSSH3, "_consulted_env", {}).clear()
 	getattr(multiSSH3, "_reported_invalid_hosts", set()).clear()
+	getattr(multiSSH3, "_names_not_found", set()).clear()
+	getattr(multiSSH3, "_taken_as_typed", set()).clear()
 	for name in (
 		"getIP",
 		"readEnvFromFile",
@@ -330,6 +332,7 @@ def _setting_copy(value):
 def restore_module_globals():
 	saved = {
 		"_emo": multiSSH3._emo,
+		"_reader_gone": getattr(multiSSH3, "_reader_gone", False),
 		"_commands_started": multiSSH3._commands_started,
 		"_stopping": multiSSH3._stopping,
 		"_env_files": list(multiSSH3._env_files),
@@ -342,6 +345,7 @@ def restore_module_globals():
 		"__config_file_of": dict(multiSSH3.__config_file_of),
 		"ERRORS": list(multiSSH3.ERRORS),
 		"_no_env": multiSSH3._no_env,
+		"_ea_asked_with": getattr(multiSSH3, "_ea_asked_with", ()),
 		"__global_suppress_printout": multiSSH3.__global_suppress_printout,
 		"__mainReturnCode": multiSSH3.__mainReturnCode,
 		"__failedHosts": set(multiSSH3.__failedHosts),

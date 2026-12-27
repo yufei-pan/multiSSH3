@@ -208,6 +208,19 @@ def test_the_real_block_is_not_taken_for_the_old_one(home, monkeypatch, capsys):
 	assert 'already' in err and 'Warning' not in err
 
 
+def test_a_current_block_that_was_changed_by_hand_is_not_taken_for_the_old_one(home, monkeypatch, capsys):
+	monkeypatch.setattr(multiSSH3, '_RUN_USER_ROOT', '/run/user')
+	monkeypatch.setattr(multiSSH3, '_SHM_DIR', '/dev/shm')
+	changed = block().replace(b'ControlPersist 3600', b'ControlPersist 600')
+	config = write_config(home, changed)
+
+	add_control_master_config(monkeypatch)
+
+	# (up to 6.90 its ControlPath line, which stands behind a Match, was said to make every ssh fail)
+	assert config.read_bytes() == changed + b'\n' + block()
+	assert 'Warning' not in capsys.readouterr().err
+
+
 def test_a_second_copy_of_the_old_block_is_removed(home, monkeypatch):
 	config = write_config(home, OLD_BLOCK + b'Host gw\n  User me\n' + OLD_APPENDED)
 	add_control_master_config(monkeypatch)
@@ -228,7 +241,8 @@ def test_a_failed_write_leaves_the_config_as_it_was(home, monkeypatch, capsys):
 		raise OSError(28, 'No space left on device')
 
 	monkeypatch.setattr(multiSSH3.os, 'fsync', full_disk)
-	add_control_master_config(monkeypatch)
+	# (up to 6.90 the exit code was 0, and mssh said "Done configuring ControlMaster.")
+	assert add_control_master_config(monkeypatch) == 1
 	assert config.read_bytes() == before
 	assert sorted(os.listdir(str(home / '.ssh'))) == ['config']
 	assert 'No space left' in capsys.readouterr().err
@@ -364,7 +378,7 @@ def test_a_symlinked_config_of_someone_else_is_not_written_through(home, monkeyp
 	link = home / '.ssh' / 'config'
 	link.symlink_to(victim)
 	monkeypatch.setattr(multiSSH3, '_own_symlink', lambda path: False)  # as root, a link someone else made
-	assert add_control_master_config(monkeypatch) == 0
+	assert add_control_master_config(monkeypatch) == 1
 	assert victim.read_bytes() == b'precious' and link.is_symlink()
 	err = capsys.readouterr().err
 	assert 'symlink owned by someone else' in err and 'Traceback' not in err
@@ -442,7 +456,7 @@ def test_root_does_not_follow_a_strangers_ssh_config_link(home, monkeypatch, tmp
 	if sudo:
 		monkeypatch.setenv('SUDO_UID', str(SUDO_USER_ID))
 		monkeypatch.setenv('SUDO_GID', str(SUDO_USER_ID))
-	assert add_control_master_config(monkeypatch) == 0
+	assert add_control_master_config(monkeypatch) == 1
 	assert victim.read_bytes() == b'precious' and link.is_symlink()
 
 
@@ -456,7 +470,7 @@ def test_an_ssh_config_that_is_a_device_stays_one(home, monkeypatch, capsys, tmp
 	(home / '.ssh').mkdir(mode=0o700)
 	(home / '.ssh' / 'config').symlink_to(device)
 
-	assert add_control_master_config(monkeypatch) == 0
+	assert add_control_master_config(monkeypatch) == 1
 
 	assert stat.S_ISCHR(os.lstat(str(device)).st_mode) and sorted(os.listdir(str(tmp_path))) == ['home', 'null']
 	assert capsys.readouterr().err == "Error adding ControlMaster configuration: '{}/.ssh/config' is not a regular file, nothing added\n".format(home)

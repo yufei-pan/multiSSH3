@@ -160,7 +160,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the whole of mssh's connect timeout (`DEFAULT_SSH_CONNECT_TIMEOUT`, 30 s). Where ssh was done with the IPv4 address sooner, it is
   tried, and waited out, on every run: with a shorter `-o ConnectTimeout` in `-ea`, with that setting at 0, and for an address on this
   machine's own network, for which the system says `No route to host` after a few seconds. Workaround: `AddressFamily inet` in
-  the ssh config for such hosts, or `-ea -4`: ssh then gives the IPv4 address's error, and the host goes on the list.
+  the ssh config for such hosts, or `-ea -4` on every run: ssh then gives the IPv4 address's error, and the host goes on the list (a run with
+  `-ea -4` keeps its own entries there).
 - Why: `Network is unreachable` is about this machine's routes, not the host: an IPv6-only name fails with it at once, so a skip
   saves no wait, and after a moment offline every host would be skipped once the network is back. ssh does not say that an
   address before the last one did not answer; only a wait as long as the timeout tells, and mssh knows no timeout but its own.
@@ -398,6 +399,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     [its entry](#ctrl-rs-row-of-failed-hosts-can-show-a-password-typed-in-a-list-beside-a-good-host).
   - Sent to the host by TAB, as the start of a file name, where it starts with a `/` and stands behind an option without `pass` in its name:
     [its entry](#a-password-that-starts-with-a--goes-to-the-host-at-tab).
+  - Typed among the hosts beside a jump host or a proxy in `-ea`: it goes there as a host's name, and into its log:
+    [its entry](#a-password-typed-among-the-hosts-beside-a-jump-host-in--ea-goes-to-that-jump-host).
   - Kept in files in ble.sh's run folder by a glue file from before 6.78, which writes the line as typed and up to 1,000 lines of the
     shell's history there (README, [Upgrading to 6.78](../README.md#upgrading-to-678-from-677)).
 
@@ -685,7 +688,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   with options quoted together in one word (`mssh web1 '-ia -P SECRET' uptime`; the value of `-ea` or `-ia` does not count) or a
   quote left open (the first line of an entry of several), whose words may hold a password. Nor does a line where, before the hosts
   word, an option's word holds a space (`'-t 5'`, `--key='/my keys/id'`, `-u='john smith'`); written as two words
-  (`-k '/my keys/id'`) it is learned. mssh's own history
+  (`-k '/my keys/id'`) it is learned. Nor does a line where mssh is not the command it runs, but a word of another one: in front of
+  it may stand settings (`X=1`), the shell's own words (`do`, `then`, `if`, `while`, `time`, `command`, `builtin`, `noglob`,
+  `nocorrect`, ...) and `sudo`, `doas`, `env`, `nohup`, `nice`, `timeout`, `watch` and `python` with their dash words and numbers
+  (`timeout 5m`), and no other program; `sudo -u bob mssh ...`, `ssh jump mssh ...`, `xargs mssh ...` and `eval mssh ...` teach
+  nothing (up to 6.90 `grep mssh /var/log/messages` taught `var` and `log` as hosts). mssh's own history
   has every run it recorded, so this shows for runs with `--no_history` or from before that history. TAB also learns some
   passwords that 6.79 left out: another program's, glued to its option in a remote command typed as words with no `--`, with a `~`, `[`
   or `]` in it (`mssh web1 redis-cli -aSEC~RET ping`), in double quotes a `;`, `&`, `|` or a tab too, and in single quotes any
@@ -695,14 +702,20 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   mssh's own, where a glob behind the hosts word makes the option of a file's name (`mssh web1 -[p] SECRET uptime` beside a file `-p`).
   mssh's own grey text can also offer a command of mssh's own history sooner than with 6.79, another program's password in it
   (`echo SECRET | sudo -S reboot`, after a few runs on the same hosts): a line of the shell's history that now teaches nothing stood
-  against it before. `--no_history` keeps a run out of that history; a space in front of the line does not.
+  against it before. From 6.91 on it comes sooner still, as a line that only names mssh (`grep mssh FILE`, `ssh jump mssh ...`) stands against nothing
+  any more: at `mssh ` a command run twice is drawn, and so is a password typed twice where the hosts belong (`mssh SECRET web1 uptime`). A remote
+  command typed as words with a quoted one among them (`mssh web1 vault login 'SECRET'`) is learned as the one command that mssh runs, so the grey text
+  draws it whole after one run (6.90 did so only without the quotes; with them TAB offered `SECRET` by itself); and with `-11` on several hosts each word is a
+  command of its own, which TAB offers by itself. `--no_history` keeps a run out of that history; a space in front of the line does not.
 - Why: what the shell makes of the rest is not known from the line, and guesses at it taught passwords.
 - Revisit when: an operator misses such an offer.
 - Approved: chief's decision C1109, 2026-12-23, not the user's words; it takes the place of C898 and of part (3) of C915. To undo,
   the user says: "TAB must learn from every mssh line of the shell's history". The passwords it learns that 6.79 left out: chief's
   decision C1119, 2026-12-23 (the tab, the single quotes in front of a `=`, `-u '-x SECRET'` and the quote left open by its clause on
   more odd spellings; undo: "mssh must also hold ipmitool's own -P typed at mssh"). The command of mssh's own history offered sooner:
-  chief's decision C1140, 2026-12-23 (undo: "mssh must not offer a command that holds another program's password").
+  chief's decision C1140, 2026-12-23 (undo: "mssh must not offer a command that holds another program's password"). Only lines that
+  run mssh: chief's decision C1566, 2026-12-26 (not the user's words). What the grey text draws sooner, and TAB by itself, from 6.91 on: chief's
+  decision C1630, 2026-12-27 (not the user's words; the undo of C1140 undoes it).
 - Noted: 2026-12-23, 6.80's plan and build; its fix round the same day added the quote left open and the options quoted together. It
   takes the place of the entry of 6.72 on a word holding a substitution.
 
@@ -889,6 +902,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: the user, 2026-12-25: "As now"
 - Noted: 2026-12-25, found by a reading of the whole program for 6.89.
 
+### An option of a remote command typed without quotes can still be taken for mssh's own
+- Kind: deferred
+- What the operator sees: mssh takes a word such as `-r`, `-u` or `-m` for its own option wherever it stands on the line, says so in a note on stderr, and goes on.
+  `mssh nodes shutdown -r +5` runs `shutdown` five times ( `-r` is `--repeat` ), which powers the hosts off; `mssh root@web1 crontab -u joe FILE` runs `crontab FILE`, root's;
+  `mssh nodes install -m 0600 FILE DIR` loses the mode. A `-f` or `-s` of a command that mssh can tell stops with exit code 66 and copies nothing. Not told, and still a copy:
+  a program that is not on this machine, by its path outside `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin` ( `mssh nodes /opt/app/bin/ctl -f /etc/app.conf` copies the file over it )
+  or its name ( `mssh nodes slurmd -f /etc/slurm.conf` makes a file `slurmd` in the home directory ); and a program here outside those folders with a `-s` as the last word, or with `-f` and
+  a file that can run ( `mssh nodes /opt/slurm/bin/sinfo -s` syncs that file ).
+- The way out: quote the command: `mssh nodes 'shutdown -r +5'`. The word is marked before Enter where the completion is installed.
+- Why: mssh's options may follow the command ( `mssh nodes uptime -q` ), and scripts use that. Which of them may, and what mssh does with the others, is a change of its own.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
 ### A copy with no hosts on the line goes to every host of `DEFAULT_HOSTS`
 - Kind: known limitation
 - What the operator sees: `mssh -fs FILE` copies FILE to every host of `DEFAULT_HOSTS` (`all` unless a config file sets it), as `mssh -h` says of a line
@@ -972,7 +998,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`hosts NOT skipped for 'node[2-]'`), and the command runs on the hosts it was to leave out. It counts as a failed host, so the exit code tells;
   where DNS or your ssh config takes it for one host (the `3` of `10.0.0.1,3` is `0.0.0.3`; `node*` under a `Host node*` with a ProxyJump), it is a
   warning, and the exit code does not tell. In a program that calls the library nothing is raised: the lines go to stderr, an error once in the
-  program's life, and a name that did not resolve is not looked up again. Besides:
+  program's life. Besides:
   - A slip that could be a host's name or address (`wbe1`, `node1-3`, `10.0.0.1O`, `10.0.0.11` for `10.0.0.1`). mssh reports a name that does not
     resolve and counts it; it says nothing where the slip is another host,
     where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
@@ -984,7 +1010,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - What stands behind an option typed into the list (`-X 'web1 -q db3'`) may be a password, so mssh does not ask DNS for it, and leaves it out of its
     messages, the `Skipping hosts:` line too: it skips a host given by that very name, or by an address this machine knows without DNS. The option is
     reported; the command runs on db3 where the hosts name it by its address or another name (6.81 looked db3 up, and a password too).
-  - Another name of a host for which mssh finds no address (one behind a ProxyJump): it is compared by the name typed alone, so `-X db1` does
+  - Another name of a host for which mssh finds no address (one behind a ProxyJump, or a name taken as typed, which no network or address skips either): it
+    is compared by the name typed alone, so `-X db1` does
     not skip `db1.example.com`.
   - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address. So `-X fd00::/64`
     does not skip a name that has an IPv4 address too.
@@ -1019,9 +1046,12 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   name with addresses of both kinds beside an IPv6 network, and a mask that starts as a host's address can.
 - Widened: 2026-12-24, chief's decisions C1199 and C1204 (not the user's words; to undo: "leave a skip list with an option in it out of the history", "a password typed in
   the wrong place must never be shown"): the words of a list that a library call records in the history, of a generator too.
+- Widened: 2026-12-26, 6.91, chief's decision C1550 (not the user's words; to undo: "refuse such names on a line whose -X holds a network or an address"): a name that only a
+  jump host or a proxy in `-ea` may know, which no network or address in the list leaves out; the run's warning says so. Up to 6.90 such a name was refused.
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
+- Narrowed: 6.91: each `run_command_on_hosts` call of a program, and each `main()`, looks up again what did not resolve in an earlier one (`expand_hostnames` alone does not).
 
 ### Some connections that a busy host turns away are not tried again
 - Kind: known limitation
@@ -1395,7 +1425,7 @@ each entry).
   would need the glue to read the remote word's own quotes.
   Tried while 6.90 was built, and taken out: names put in without that quote. Where several fit, or beside a word of mssh's
   history, what all share ends in front of the quote, and TAB took typed text off the line.
-- Revisit when: 6.91, which is to write such names inside that quote, as in fish (6.90), and to leave a `\"` where several names fit: that
+- Revisit when: the next version, which is to write such names inside that quote, as in fish (6.90), and to leave a `\"` where several names fit: that
   readline takes it off the line is a fault that is planned to go (6.89 has it too), not a part of the approval below.
 - Approved: 2026-11-03, the user chose "Both known limitations (Recommended)".
 
@@ -1481,11 +1511,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
   loaded one) after TAB on an mssh line (bash 4.3 to 5.2), Ctrl-R on an mssh line, or the space that opens the line editor is still a
   signal: now and then it is lost, or the line is dropped and Ctrl-C only rings at the new prompt until the next Enter (bash 5.1
   and 5.2), or a line is left that Enter runs without its first letter. After that moment a Ctrl-C is a key until the menu or the
-  editor closes or mssh's query is answered.
+  editor closes or mssh's query is answered. While the remote command's own completion works (a slow `systemctl` list, a slow folder),
+  which can take long, it is a signal again: on bash 4.3 to 5.2 it can leave a line that Enter runs without its first letter (`mssh ...` as `ssh ...`), as with
+  any completion function there, without mssh too.
 - Why: bash has nothing that turns the signal off before a first command has run, and the glue's first command is the `stty -isig`
   that does; an INT trap in its place was what made every later Ctrl-C on the line lose the first letter (bash 4.3 to 5.0).
 - Revisit when: an operator hits it.
-- Approved: 2026-11-25, chief's decision C245 (not the user's words).
+- Approved: 2026-11-25, chief's decision C245 (not the user's words); the remote command's own completion: chief's decision C1577,
+  2026-12-26 (not the user's words; to undo: "look for a way to hold the signal back").
 
 ### bash 4.3 to 5.2: a Ctrl-C while a remote command's own completion works
 - Kind: known limitation
@@ -1805,6 +1838,87 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-12-22; narrowed 2026-12-23 (6.80).
 - Approved: chief's decision C1111, 2026-12-23, not the user's words. To undo, the user says: 'end every correction behind sudo mssh'.
 
+### With an interface prefix, the completion does not say that a host is down
+- Kind: known limitation
+- What the operator sees: with `-pre` on the line, or `DEFAULT_INTERFACE_IP_PREFIX` in the config, no warning, no last place in TAB and no note in the Ctrl-R menu
+  for a host that mssh recently found unreachable. The run skips it as ever, and says so. The same beside `--config_file` on the line, beside a typed `-ea`
+  that names a route (`-J`, `-p`, ...) or that the shell expands (any typed `-ea`, where `DEFAULT_EXTRA_ARGS` names a route), and with `-mpre` beside `--ipmi`.
+- Why: mssh lists such a host by the address that the prefix makes, so that a host with one link down is tried over the other. For that address the completion
+  would have to look the name up, which TAB does not. A file named on the line can hold a route or a prefix, which TAB does not read, and an `-ea` of the line's
+  own takes the hosts another way than the config's: a warning could be wrong there.
+- Revisit when: a site that sets the prefix for all its runs asks for it.
+- Approved: chief's decision C1584, 2026-12-27 (not the user's words; to undo: "keep each host's address in the index"); beside `--config_file`
+  or an `-ea` of its own: chief's decision C1617, 2026-12-27 (not the user's words; to undo: "read the file named on the line at every TAB").
+
+### zsh 5.8 and before: `source ~/.zshrc` can drop your own widget on a key that takes the grey text
+- Kind: deferred
+- What the operator sees: with zsh-syntax-highlighting loaded, and a widget of your own on `end-of-line` or another of these keys that the file does not define again
+  (a system file does, or a guard keeps it to the first time), that widget no longer runs after `source ~/.zshrc`; the key does what zsh's own does, and takes the
+  grey text. Up to 6.90 it printed `maximum nested function level reached` there.
+- The way out: a new zsh.
+- Why: the glue keeps one name for what a key did before, and the second reading puts the plugin's wrapper in its place.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
+### bash before 5.1: with a full temporary directory, TAB on an mssh line prints an error
+- Kind: deferred
+- What the operator sees: `cannot create temp file for here-document: No space left on device` beside the line, as up to 6.90. The line stays as typed.
+- Why: the glue reads the engine's answer and this machine's file names by here-strings, for which that bash writes a file.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
+### Where a config file turns one on one on, mssh asks about single words beside a typed `-11` too
+- Kind: deferred
+- What the operator sees: with `DEFAULT_ONE_ON_ONE` in a config, `mssh -11 web1,web2 hostname uptime` asks whether the words are one command, as in 6.90; a script takes
+  them for one, so two hosts end with 255 and nothing runs.
+- The way out: leave `DEFAULT_ONE_ON_ONE` out of the config, and type `-11`.
+- Why: mssh does not know a typed `-11` from the config's.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
+### With `-M` as a word of its own, TAB asks no host for the destination of a copy
+- Kind: deferred
+- What the operator sees: `mssh -M -f fw web1 /tm<TAB>` offers no names of web1 (`-Mf` does). Such a copy goes over ssh from 6.91 on, whatever `-M` says.
+- Why: the completion takes the line for one of ipmitool.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
+### A setting whose value ends in mssh's name is taken for mssh itself
+- Kind: deferred
+- What the operator sees: `MSSH_HOME=/opt/mssh mssh web1 uptime` warns `mssh: unknown host`, and TAB learns nothing from that line; `LOG=/x/mssh ./run.sh web1` gets
+  a warning on `run.sh`. As up to 6.90. Nothing else changes: the line runs as typed.
+- The way out: `export MSSH_HOME=/opt/mssh` on a line of its own.
+- Why: the first word that ends in mssh's name counts as mssh, also behind a `=`.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
+### TAB offers no group from an env file that the config names by a relative path
+- Kind: known limitation
+- What the operator sees: with `DEFAULT_ENV_FILES: ["hosts.env"]` a run reads the file of the folder it starts in; TAB does not offer that file's groups,
+  and marks none of its names as known.
+- The way out: the full path in the config.
+- Why: the path names another file in each folder, and the index is built once for all of them.
+- Revisit when: an operator reports it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
+### TAB counts a closed `$(...)` with a blank in it as several words
+- Kind: known limitation
+- What the operator sees: `mssh $(cat web1) upt<TAB>` offers this machine's file names where commands are due, and `mssh -u $(cat web1) we<TAB>` no hosts. A
+  `$(hosts)` with no blank inside is read right. Nothing runs by it, and no warning is wrong.
+- The way out: type the rest, or put the output in a variable first.
+- Why: the engine cuts the line at the blank; it would have to read the shell's nesting.
+- Revisit when: someone who types such lines asks for it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
+### bash: after a choice in the Ctrl-R menu, a line of several rows is drawn wrong
+- Kind: known limitation
+- What the operator sees: where the command chosen, or the line it goes into, takes more than one row, the screen shows a wrong piece of it afterwards. The line
+  that bash holds and runs is right.
+- The way out: Ctrl-L draws it again.
+- Why: bash draws the line anew after the menu as if it stood in one row.
+- Revisit when: someone minds it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
 ### TAB offers a variable of an env file that holds a network only once you have used it
 - Kind: known limitation
 - What the operator sees: with `lab='10.0.0.0/24'` or `rack='node[1, 3]'` (a list with a blank) in an env file, `mssh lab uptime` works, but TAB does not offer
@@ -1832,32 +1946,32 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - What the operator sees: with `-J a,b`, where b takes the login and then refuses the user without a word (PAM), mssh makes that login up to four
   times for each host behind it, a copy up to eight times. As in 6.88. The first jump host, and the host itself, are asked once.
 - Why: the ssh in the middle names no address in its line, and mssh reads the lines together.
-- Revisit when: 6.91, which goes by the first line alone.
+- Revisit when: the next version, which goes by the first line alone.
 
 ### A path on the host with a blank and a name with a glob and a `\` of its own finds nothing
 - Kind: deferred
 - What the operator sees: `mssh -G -f '/srv/x y\x2d*' web1 ./`, or `mnt-a\x2d*` beside `my app` in one copy, ends with exit code 1, and a push makes a folder
   of that very name. 6.88 with an rsync of 2022 or later fetched them. Give the two an `-f` of their own, or a command of their own.
 - Why: with `-s` rsync reads the `\` as a quote, and without it an old rsync takes the blank for an end.
-- Revisit when: 6.91, which asks rsync once how it reads paths.
+- Revisit when: the next version, which asks rsync once how it reads paths.
 
 ### Two small ones of scp and of a busy jump host
 - Kind: deferred
 - What the operator sees: a `[!x]` in a path to fetch by scp finds nothing (exit code 1; `[^x]` does). And 2 to 4% of the connections that a busy jump host turns
   away end with `Broken pipe` and are not tried again. Both as in 6.88.
 - Why: scp quotes the `!` for the host's shell; and mssh does not know that line yet.
-- Revisit when: 6.91.
+- Revisit when: the next version.
 
 ### A pattern fetched by an old scp over a file that lies there keeps one of its files
 - Kind: deferred
 - What the operator sees: with an scp of OpenSSH before 9.0 here (CentOS 7, EL8), `mssh -G -f '/var/log/app*.log' nodes './logs/#HOST#'` from hosts
   without rsync, where `./logs/HOST` is a file, as a run leaves it that found one match, or a link of yours to nothing: each file is written over it,
-  the last one stays, and the exit code is 0. With `-W`, and where this machine has no rsync, the same also where nothing lies there. As in 6.89. The other way round, a run
+  the last one stays, and the exit code is 0. So it is with `-W`, and where this machine has no rsync. As in 6.89. The other way round, a run
   that is stopped midway leaves `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there.
-- The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands. With `-W`, and without rsync here,
-  make the folder first.
+- The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands.
 - Why: how many files a pattern matches is not known before scp has run, and for one of them a file is the right place.
-- Revisit when: 6.91: scp into a folder beside it, and a look at what came.
+- Revisit when: the next version: scp into a folder beside it, and a look at what came.
+- Narrowed: 6.91: with `-W`, and without rsync here, mssh makes a folder that is not there for a pattern too. Up to 6.90 one of the files was kept there as well.
 
 ### After a run, a typed list with a host that is down does not come first
 - Kind: known limitation
@@ -1880,24 +1994,192 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: the user, 2026-12-25: "Accept it (Recommended)".
 
-### TAB asks the host for file names in bash's own TAB only
+### With ble.sh, TAB in a menu that opened by itself asks no host
+- Kind: known limitation
+- What the operator sees: with `bleopt complete_auto_menu` on (off by default), ble.sh opens a menu when you pause. It holds this machine's names, and a TAB then
+  goes into it: no host is asked, and where the folder is on this machine too (`/var/log`), a name of this machine's goes in. Where no menu has opened, TAB
+  asks the host.
+- The way out: press TAB before the menu opens.
+- Why: ble.sh takes the TAB for its menu; asking for that menu would ask a host while you only pause, and only a TAB may.
+- Revisit when: someone uses that option.
+- Approved: chief's decision C1504, 2026-12-26 (not the user's words; to undo: "ask the host for ble.sh's own menu too").
+
+### With ble.sh, TAB does nothing in a double-quoted command that holds a `$(...)` or a `!`
+- Kind: known limitation
+- What the operator sees: with `$(...)`, backticks, `$((...))`, a `!`, a `$` on its own or more than a name in `${...}` (`${X:-y}`, `${A[1]}`) inside the
+  double quotes, TAB does nothing, where bash's own TAB completes: for every completion, not only a path on the host. So does a `${!x}` that bash cannot read.
+  `$X`, `${X}` and `${#X}` work.
+- The way out: single quotes around the command, where the remote shell reads those.
+- Why: ble.sh calls no completion function there; for such a `${!x}` it does, but has no value for the word.
+- Revisit when: a newer ble.sh calls it.
+- Approved: chief's decision C1504, 2026-12-26 (not the user's words; to undo: "report it to ble.sh's author").
+
+### With ble.sh, a second TAB while a host is asked opens ble.sh's menu
+- Kind: known limitation
+- What the operator sees: TAB TAB while TAB waits for the host (a second at most): the name goes in highlighted, the first Enter accepts it and a second one runs
+  the line. Nothing wrong goes on the line.
+- The way out: one TAB.
+- Why: it is what ble.sh does with two TABs.
+- Revisit when: it gets in someone's way.
+- Approved: chief's decision C1504, 2026-12-26 (not the user's words).
+
+### In fish, two more TABs while a host is asked can put a `/` behind a name that TAB cuts short
 - Kind: deferred
-- What the operator sees: under ble.sh, in mssh's line editor, in zsh and fish, TAB in a path on the remote host offers this machine's names,
-  as before.
-- Why: each shell's part is a step of its own, after bash's is in use.
-- Revisit when: planned for the version after the one that brings this.
-- Noted: 2026-12-25.
+- What the operator sees: three quick TABs in `mssh web1 cat /srv/x/<TAB><TAB><TAB>`, where the one name there is `x y` (TAB writes a name up to its blank, or another
+  character that it does not write): `/srv/x/x/`, with a `/` that the host does not have. One TAB or two give `/srv/x/x`.
+- The way out: one TAB, or take the `/` away.
+- Why: a second word with a `/` keeps fish from putting its space in front of the keys that wait, and the engine offers it behind an unfinished name too.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
+### In fish, keys typed ahead can end up behind fish's space or a closing quote
+- Kind: known limitation
+- What the operator sees: `mssh web1 rm -rf /srv/one/<TAB><TAB>*` typed without waiting, where `data` is the one name there, leaves `/srv/one/data *`. With Enter it
+  runs that, and the `*` stands alone: this folder's names on this machine, sent to the host's rm. On fish 4.2 one TAB is enough where the whole command is typed
+  before the prompt is there (while the one before still runs), or where the terminal answers fish late. With the closing quote already behind the cursor, keys
+  typed while TAB waits go behind it: in `"rm -rf /srv/one/<TAB>"`, ` && rm -rf old` typed meanwhile would run on this machine.
+- The way out: wait for the name before a second TAB or before typing on; on fish 4.2, wait for the prompt too. `MSSH_COMPLETE_REMOTE_TIMEOUT=0` does not help
+  on 4.2.
+- Why: the second TAB chooses in fish's list, and fish puts its space behind the choice; fish 4.2 holds such keys where mssh cannot see them; fish leaves the
+  cursor behind the quote of a completed word, as with its own file names.
+- Revisit when: fish lets a completion leave out the space and the closing quote, or an operator hits it.
+- Approved: chief's decision C1544, 2026-12-26 (not the user's words; to undo: "no host names at TAB in fish").
+
+### In fish the start of a name that cannot go in whole gets a space
+- Kind: known limitation
+- What the operator sees: for `My Data` on the host TAB puts `My ` on the line, and in a quote closes it. With `notes` beside `notes (old)`, `no<TAB>` gives
+  `notes ` and no list, so the name can look like the only one, and Enter runs on `notes`.
+- The way out: type the rest, quoted for both shells.
+- Why: a completion in fish cannot say that a word is unfinished. A made-up second name would reach the line at the next TAB.
+- Revisit when: such names are common on someone's hosts.
+- Approved: chief's decision C1542, 2026-12-26 (not the user's words).
+
+### In fish TAB matches the host's names from their start and in the case typed
+- Kind: known limitation
+- What the operator sees: fish finds its own files also by a part in the middle, or in another case; of the host's, `/srv/da<TAB>` does not find `Data`, nor
+  `/srv/log<TAB>` `syslog`.
+- The way out: type the name's start, in its own case.
+- Why: for any other match fish writes the whole word anew, quotes and all.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1542, 2026-12-26 (not the user's words).
+
+### In fish one TAB puts a linked directory in with its `/`, and `rm -rf` then empties what the link leads to
+- Kind: known limitation
+- What the operator sees: `mssh web1 rm -rf /srv/cur<TAB>` gives `/srv/current/`, where `current` is a link to a directory; Enter empties the directory it leads
+  to and leaves the link. fish does the same with a link here. In zsh the `/` goes again at Enter, a blank or a `;`; in bash it comes at a second TAB.
+- The way out: take the `/` away before Enter.
+- Why: it is what fish does with every link; offered without the `/` it would cost one key more at each.
+- Revisit when: someone minds it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
+### In fish before 3.7, TAB asks no host in a quoted command behind `sudo` and the like, or under another name for mssh
+- Kind: known limitation
+- What the operator sees: `sudo mssh web1 "tail /var/log/<TAB>` gives what TAB gave before, not web1's names; so too behind `and`, `or`, `not`, `time`, `exec`,
+  `command`, `builtin` and `if`, and where mssh is called by an alias or a `--wraps` name of another length. A path outside quotes, and a quoted command behind
+  plain `mssh`, are asked about as ever.
+- The way out: plain `mssh`, or fish 3.7 or later.
+- Why: fish 3.3 (3.0 to 3.6 are taken to do the same) does not say there where in the word the cursor stands, and a wrong place completes a path behind the
+  cursor.
+- Revisit when: an operator on such a fish minds it.
+- Approved: chief's decision C1578, 2026-12-26 (not the user's words).
+
+### In fish before 3.7, under a longer name for mssh, TAB can by chance complete the path behind the cursor
+- Kind: known limitation
+- What the operator sees: with `alias cluster-batch mssh` (9 characters longer than mssh), the cursor in the middle of a quoted command and exactly 9 characters
+  behind it in the word, `cluster-batch web1 "rm -rf /srv/one/| /srv/li"` becomes `... /srv/one/ /srv/linked/"` where `linked` is the one name that goes on. If it is
+  a link to a directory, Enter then empties the directory it leads to. The change shows on the line.
+- The way out: call mssh by its own name, or read the line before Enter; fish 3.7 or later.
+- Why: the two lengths by which mssh tells whether it knows the cursor's place agree by chance. To close it, TAB would ask no host in any quoted command there.
+- Revisit when: somebody meets it.
+- Approved: chief's decision C1578, 2026-12-26 (not the user's words; to undo: "ask no host in any quoted command on fish before 3.7").
+
+### In fish, TAB reads quotes as bash does
+- Kind: deferred
+- What the operator sees: in a word whose single quotes hold `\\` or `\'`, or whose double quotes hold a `\` in front of a line break or a blank, or that holds a
+  `\` in front of a line break or a blank outside its quotes, as between two quoted parts, TAB asks no host.
+  With this machine's names it does as before: a name that goes in writes the word anew by bash's reading, every `\\` in single quotes doubled and the line break
+  turned into `\ `, so the hosts get another command (`s/\\./_/g` where `s/\./_/g` was meant). In a double-quoted word with `` \` `` TAB puts nothing in.
+  With this machine's names the word behind one that holds `\'` is hit too: a TAB there puts a piece of the earlier word in front of the name
+  (`mssh web1 echo 'it\'s' /x/l` becomes `... 'it\'s' it\\s\ /x/log-a`, in fish 4 `... 'it\'s' 'it\\s /x/log-a'`). The host's names go in right there.
+- The way out: finish such a name by hand, or read the line before Enter.
+- Why: the engine splits fish's line by bash's quoting rules.
+- Revisit when: planned for the next version, which is to read fish's quotes as fish does.
+- Noted: 2026-12-26.
+
+### In zsh, TAB asks no host in some commands that hold a `$VAR`
+- Kind: known limitation
+- What the operator sees: in `mssh web1 "grep "$name" /srv/lo<TAB>` (several quoted parts with an expansion between them) TAB does what it did before; bash's
+  asks the host. So too in a double-quoted command that holds an expansion, with any text of that quote behind the cursor: `mssh web1 "tail $HOME/x /var/lo<TAB>"`,
+  `mssh web1 "cat $HOME/x /srv/lo<TAB> && id"`. With zsh-autopair, which types the closing quote itself, that is every double-quoted command with a `$VAR`.
+  Nor does it ask where zsh reads or may read the word otherwise than typed: behind a `\` and a line break in a double-quoted command (other than right behind
+  its opening quote), with `rc_quotes` for a word with a `'` behind its opening quote, for an `mssh` inside another command's quotes where zsh has changed the
+  text or anything stands behind the cursor, inside a quoted word where your `completer` list has `_prefix` in front of `_complete`, at an
+  `expand-or-complete-prefix` TAB that puts a blank at the cursor, and in `$'...'` where anything stands behind the cursor on the line.
+- The way out: for the first, one pair of quotes (`"grep '$name' /srv/lo<TAB>`); for the second, take what stands behind the cursor away before TAB.
+- Why: zsh hands the completion such a word rewritten, without its quotes, so the engine sees no quoted command; to send it as typed would change what TAB
+  answers there today. Of a word that zsh has changed TAB would write that back, and Enter could run a part of the remote command here.
+- Revisit when: someone meets it.
+- Approved: chief's decisions C1542, 2026-12-26, and C1584 and C1628, 2026-12-27, for the words that zsh reads otherwise (not the user's words). It is a gap in the user's pick of 2026-12-24, "TAB asks that host for its file names".
+
+### With zsh-autocomplete, TAB takes this machine's name where the plugin's list already shows one
+- Kind: known limitation
+- What the operator sees: the plugin lists this machine's names while you type; where the folder typed is here too (`/var/log`), TAB puts one of those on the
+  line and no host is asked. Where its list shows none, TAB asks the host.
+- Why: the plugin's TAB takes from its own list and does not call mssh, as before.
+- Revisit when: someone using zsh-autocomplete meets it.
+- Approved: chief's decision C1542, 2026-12-26 (not the user's words). It is a gap in the user's pick of 2026-12-24, "TAB asks that host for its file names".
+
+### In zsh, in a quote left open with only blanks behind the cursor, TAB lists the names and puts nothing in
+- Kind: known limitation
+- What the operator sees: in `mssh web1 'cat /var/log/sy<TAB>  ` (the quote not closed, only blanks behind the cursor) with several names going on, the line
+  stays and the names are listed, also where they share more than is typed. So too behind a quote closed inside the word (`cat "/var/log/"sy`). This machine's
+  names too. From zsh 5.3 on, with `auto_list` and `auto_menu` on (the defaults), the next TAB starts the menu; before 5.3, or with `auto_list` off, a further
+  TAB opens no menu, and with `auto_list` off nothing is listed either. With `menu_complete` a name goes in at the first TAB, and the quote stays.
+- The way out: delete the blanks, or type on until one name is left.
+- Why: zsh puts the old word back without its quotes where the new text is shorter than that word with its blanks, and this machine would then run what stands
+  behind a `;` or `&&` in it. zsh does not tell the completion how long that word is.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1542, 2026-12-26 (not the user's words).
+
+### A quoted command with a line break in it gets no names from the host
+- Kind: deferred
+- What the operator sees: in `mssh web1 "cat x` with a line break and `cat /var/lo<TAB>` behind it, in bash and in zsh, the host is asked and nothing goes in. With
+  `;` in place of the line break it completes.
+- Why: the engine's answer holds each name with the text in front of it, and a name with a line break in it is not sent.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-26.
+
+### With ble.sh, TAB on this machine's names can write a variable's value onto the line
+- Kind: deferred
+- What the operator sees: where TAB puts in a name of this machine's or a word of mssh's history (no open connection, no listing, a path of this machine's), a
+  `$NAME` earlier in the same quoted command can be written out as its value, on the line, on the screen and, once run, in the history: `"curl -H $TOKEN -o
+  "/here/one/d` becomes `'curl -H VALUE -o /here/one/data'` where the value is no longer than the name. With `completion-ignore-case` on and the name typed in
+  another case, whatever its length. The same up to 6.90. The host's names, put in by mssh's own way, leave the text as typed.
+- The way out: single quotes around the command, where the remote shell reads the variable.
+- Why: those names go in by ble.sh's own actions, which write the word anew from its value; ble.sh does the same to its own file names.
+- Revisit when: planned, by the way the host's names go in; this machine's names need quoting on top.
+- Noted: 2026-12-26.
 
 ### TAB asks the host of a group as this shell has it, not as the line sets it
 - Kind: known limitation
 - What the operator sees: in `webs=web3 mssh webs rm /scratch/<TAB>`, in `export webs=web3; mssh webs …` on one line, or behind `env webs=…` or
   `sudo`, TAB gives the file names of the first host that `webs` has in this shell; Enter runs on the hosts that the line, or root, gives it.
-  (bash 4.2, as on CentOS 7, asks nobody for the first form and the one with `env`.)
+  (bash 4.2, as on CentOS 7, asks nobody for the first form and the one with `env`. fish asks the right host for the first form. In fish `ssh jump mssh webs …`
+  asks this machine's `webs` too, as fish completes what stands behind `ssh` as a line of its own; bash and zsh ask nobody there.)
 - The way out: `export webs=web3` on a line of its own first. Behind `sudo` that does not help, as root's mssh does not get it: type the host.
-- Why: bash hands a completion only the command from its name on, nothing of what stands in front.
-- Revisit when: bash does, or somebody meets it.
-- Approved: chief's decision C1474, 2026-12-26 (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
-  did not ask for it; it comes with the remote paths of their pick of 2026-12-25.
+- Why: the shell hands a completion only the command from its name on, nothing of what stands in front.
+- Revisit when: a shell does, or somebody meets it.
+- Approved: chief's decisions C1474, 2026-12-26, for bash, C1542, the same day, for zsh and fish, and C1566, the same day, for fish behind `ssh` (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
+  did not ask for it; it comes with the remote paths of their pick of 2026-12-24.
+
+### In zsh and in mssh's line editor TAB matches the host's names in the case typed
+- Kind: deferred
+- What the operator sees: with readline's `completion-ignore-case` on, `/srv/da<TAB>` gives `/srv/Data/` at bash's own TAB and nothing in the line editor; so too
+  for hosts and options there, as before. In zsh, whatever `matcher-list` says, `/srv/da<TAB>` does not give the host's `Data/`.
+- The way out: type the name's own case.
+- Why: neither is told of the setting, and each puts names in behind what was typed, whose case it would have to change.
+- Revisit when: planned, for all that the editor's TAB completes at once.
+- Noted: 2026-12-25.
 
 ### TAB shows no more than 5,000 names of a folder on the host
 - Kind: known limitation
@@ -1910,7 +2192,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### TAB puts a name on the host with a space or a shell character in only up to there
 - Kind: known limitation
-- What the operator sees: for `My Data` on the host TAB puts `My` on the line, with no space behind it, and nothing of a name that starts with such a
+- What the operator sees: for `My Data` on the host TAB puts `My` on the line, with no space behind it (fish puts one: its own entry), and nothing of a name that starts with such a
   character. A name of this machine's goes in whole at a prompt.
 - The way out: type the rest, quoted for both shells: `mssh web1 'ls "/srv/My Data"'`.
 - Why: such a name needs quotes for two shells, this one and the host's. Cut there, it puts nothing wrong on the line, and no other name looks alone
@@ -1920,13 +2202,28 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### bash 4.3 to 5.2: a Ctrl-C while TAB waits for the host counts once the wait is over
 - Kind: known limitation
-- What the operator sees: a Ctrl-C pressed while TAB waits for a slow host does nothing until the wait is over, after about a second (two at most), and
+- What the operator sees: a Ctrl-C pressed while TAB waits for a slow host does nothing until the wait is over, after about a second (at most the wait's
+  limit, `MSSH_COMPLETE_REMOTE_TIMEOUT`, and 5 s more where mssh's completion itself hangs), and
   the line then stays as it is. On bash 4.2 and 5.3 it drops the line at once. No host is asked for a minute after one that was late, so this does not
-  come at every TAB.
+  come at every TAB. In mssh's line editor, on every bash, it also counts once the wait is over, and drops the line then. In fish too
+  where `timeout` is installed, as on Linux, and the line stays; without it, as on macOS, it counts at once.
 - The way out: a shorter wait, `MSSH_COMPLETE_REMOTE_TIMEOUT`.
-- Why: these versions take the key only after a completion function has ended.
+- Why: these versions take the key only after a completion function has ended, the line editor reads no key while it waits, and in fish the engine stays to
+  end its ssh.
 - Revisit when: bash before 5.3 is no longer supported, or an operator minds it.
-- Approved: chief's decision C1396, 2026-12-25 (not the user's words; to undo: "TAB waits less than a second for the host").
+- Approved: chief's decision C1396, 2026-12-25 (not the user's words; to undo: "TAB waits less than a second for the host"); for the line editor, chief's decision
+  C1429, 2026-12-25 (not the user's words; to undo: "look for Ctrl-C during the wait"); for fish, chief's decision C1542, 2026-12-26 (not the user's words).
+
+### bash 4.2 to 5.0: two quick TABs while a host is asked in vain put nothing in
+- Kind: known limitation
+- What the operator sees: TAB TAB while TAB waits for a host that then gives no names (a second at most): the one fitting word of mssh's history, or name of
+  this machine, is listed under the line and does not go in; further TABs list it again until another key is typed. A single TAB, or two after the wait, puts
+  it in as before, and so do two without an open connection. bash 5.1 and later put it in at the second.
+- The way out: one TAB, or a key more.
+- Why: keys typed while TAB waits go on from the line as the operator saw it, so the first TAB puts nothing in front of the second, and the shell cannot tell
+  which key waits; bash before 5.1 only lists at a second TAB.
+- Revisit when: somebody presses TAB twice by habit on hosts that are often slow.
+- Approved: chief's decision C1491, 2026-12-26 (not the user's words; to undo: "look for a way to let a waiting TAB not count").
 
 ### A host that is late at the first two TABs over a connection is not asked for file names again over it
 - Kind: known limitation
@@ -1940,11 +2237,51 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### A password that starts with a `/` goes to the host at TAB
 - Kind: known limitation
-- What the operator sees: in bash, with a connection to web1 open, TAB in such a word (`mssh web1 redis-cli -a /SECRET<TAB>`) sends it to web1
+- What the operator sees: in bash (with ble.sh and in mssh's line editor too), zsh and fish, with a connection to web1 open, TAB in such a word (`mssh web1 redis-cli -a /SECRET<TAB>`) sends it to web1
   before Enter, as the start of a file name to look for: for a moment it stands in `ps` on both machines, and in web1's log where that logs
   commands. It takes a password that starts with a `/`, holds only letters, digits and `._-+,@%=:/`, and stands behind no option with `pass`
   in its name (`redis-cli -a`, `ldapsearch -w`, `--token`). Behind `--password`, `sshpass -p` and mssh's own options nothing is sent.
-- The way out: no TAB in such a word, or `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc`.
+  A password in quotes with a blank in it and then a `/` ( `redis-cli -a 'x /secret'` ) goes out in part in the same way, `/` and `secret`: it reads as a command with a path in it.
+- The way out: no TAB in such a word, or `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc` or `~/.zshrc` (`set -g MSSH_COMPLETE_REMOTE_TIMEOUT 0` in fish's `config.fish`).
 - Why: nothing tells it from a path, and at Enter the same host gets it in the same place.
 - Revisit when: someone meets it.
-- Approved: chief's decision C1465, 2026-12-25 (not the user's words; to undo: "ask the host only behind commands known to take paths").
+- Approved: chief's decisions C1465, 2026-12-25, for bash, and C1543, 2026-12-26, for zsh and fish (not the user's words; to undo: "ask the host only behind commands known to take paths"). The
+  password with a blank: chief's decision C1617, 2026-12-27 (not the user's words; the same words undo it).
+
+### A password typed among the hosts beside a jump host in `-ea` goes to that jump host
+- Kind: known limitation
+- What the operator sees: `mssh -ea '-J bastion' hunter2 web1 uptime`, where `hunter2` was meant for `-p`. A name that has no address here may be one that only the
+  jump host knows, so mssh takes it as typed, with a warning, and ssh asks the jump host for a host of that name: its sshd writes the word into its log. It also
+  stands in the `>` line, in the output, in `ps` while ssh runs, in mssh's history (not with `--no_history`) and, where the jump host does not answer, in mssh's
+  own list of unreachable hosts until its time there is over (`-uhe`, 10 minutes by default) and a later run writes the list. So with a `ProxyCommand` or a file of `-F` that names either, and on every line where
+  `DEFAULT_EXTRA_ARGS` has one. Where a host answers under any name (a `ProxyCommand` or a `HostName` there that leads to one host, a DNS behind the jump
+  host that knows every name), the run logs in, with exit code 0, and the word is kept among the hosts just used, which TAB offers first, and (not with
+  such a `HostName`) in `~/.ssh/mssh_known_hosts`. Without such a route the word is an error, as up to 6.90, and goes to DNS alone.
+- The way out: give the password with `-p`, or `-p -` and type it. To take such a word out again, delete its line with an editor in mssh's history (`~/.mssh_history`), in
+  `~/.ssh/mssh_known_hosts` and in the files `just-used.v1`, `last-failed.v1` and `unavailable_hosts.v2.csv` of mssh's private runtime directory (`$XDG_RUNTIME_DIR/multiSSH3`,
+  else where README's `--skip_unreachable` says), and in your shell's history; then run `mssh-complete rebuild`, as TAB's index beside those
+  files holds the word until it is made anew, and change the password, as the jump host's log has it.
+- Why: only the jump host can say that the word names no host.
+- Revisit when: someone is hit by it.
+- Approved: chief's decision C1548, 2026-12-26 (not the user's words, and not their approval of this limit; chief went by what they wrote on 2026-12-25: "in general, don't want
+  mssh to not work when the operator clearly means it"; to undo: "no name that only the jump host knows, as in 6.90"). Where a host answers under any name: chief's decision
+  C1630, 2026-12-27 (the same words undo it). Asked for: no.
+
+### In a program with threads, the jump host in one call's `-ea` counts for the names of another
+- Kind: known limitation
+- What the operator sees: a program calls `run_command_on_hosts` from two threads at the same time, one call with a jump host in `extraargs`, one without. A name that
+  only the jump host knows can be refused in the first, and a mistyped name taken for a host in the second (33 of 40 calls aimed at it); ssh then fails on that host.
+  The `mssh` command never does this.
+- The way out: make such calls one after the other, or put the jump host into the ssh config.
+- Why: how names are looked up is one setting for the process, as `no_env` is; one for each call goes through about ten functions.
+- Revisit when: someone has such a program.
+- Approved: chief's decision C1549, 2026-12-26 (not the user's words; to undo: "carry it through each call"). Asked for: no.
+
+### A second main() in a program keeps settings of the first
+- Kind: deferred
+- What the operator sees: in a program that calls `main()` twice, the second call keeps what the first was given by `--config_file`, `-dt` or
+  `--force_truecolor` where it does not give that again: with its own `--config_file`, every setting of the first file that the new one does not set
+  (`DEFAULT_PASSWORD`, `DEFAULT_HOSTS`). It looks names up in the hosts file that the first call read, also with a `--host_file` of its own: a name
+  may go to the address that file gave it. As in 6.90.
+- Why: mssh keeps each as the setting that the next call starts from, and reads a hosts file once in a process.
+- Revisit when: the next version.

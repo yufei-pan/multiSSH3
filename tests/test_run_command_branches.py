@@ -719,7 +719,7 @@ def test_the_ipmi_lockout_wait_is_decided_by_the_try_s_own_code(fake_host, monke
 	tries = [FakeProc(returncode=124), FakeProc(stdout=b"Chassis Power is on\n")]
 	_patch_popen(monkeypatch, lambda argv, **kwargs: tries.pop(0))
 	sleeps = []
-	monkeypatch.setattr(multiSSH3.time, "sleep", sleeps.append)
+	monkeypatch.setattr(multiSSH3, "_sleep", sleeps.append)
 	definitions = _ipmi_logins(2)
 	for definition in definitions:
 		definition["retry_lockout_time"] = 5
@@ -893,6 +893,32 @@ def test_gather_scp_retry_for_a_plain_source(fake_host, monkeypatch):
 	"braces", "braces-of-a-file", "braces-in-a-name", "glob-of-a-file", "glob-of-a-file-into-a-directory", "glob-of-contents", "one-file", "one-file-into-a-directory", "a-directory-into-a-directory",
 	"nothing-came-for-a-directory"])
 def test_a_gather_that_scp_takes_over_is_laid_out_as_rsync_s(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode):
+	_a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode)
+
+
+@pytest.mark.parametrize("sources, destination, laid_out, returncode", [
+	# up to 6.90 legacy scp wrote each file over the one before: the last one was left, return code 0
+	(["app/*.log"], "new", ["new/a.log", "new/b.log"], 0),
+	(["app/{a,b}.log"], "new", ["new/a.log", "new/b.log"], 0),
+	(["app/*.log"], "new/", ["new/a.log", "new/b.log"], 0),
+	# what one match gives is where it was: a file under the destination's name, and a directory too, whatever ends the destination
+	(["app/a*"], "new", ["new"], 0),
+	(["ap*"], "new", ["new/a.log", "new/b.log", "new/sub/c.log"], 0),
+	(["ap*"], "new/", ["new/a.log", "new/b.log", "new/sub/c.log"], 0),
+	(["app/z*"], "new", [], 1),
+	# and scp's own rules hold for the rest
+	(["app"], "new/", ["new/a.log", "new/b.log", "new/sub/c.log"], 0),
+	(["app/a.log"], "new", ["new"], 0),
+	(["app/a.log"], "new/", [], 1),
+	(["app/a.log", "app/b.log"], "new", [], 1),
+	(["app/*.log"], "there", ["there/a.log", "there/b.log"], 0),
+])
+def test_a_gather_of_a_pattern_with_scp_keeps_every_file(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode):
+	_a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode, scp=True)
+
+
+def _a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode, **host_kwargs):
+	'''A gather that legacy scp runs, with host_kwargs scp=True, or takes over from rsync: the files below here afterwards, and the return code.'''
 	remote, here = tmp_path / "remote", tmp_path / "here"
 	(remote / "app" / "sub").mkdir(parents=True)
 	(remote / "{id}").mkdir()
@@ -919,10 +945,10 @@ def test_a_gather_that_scp_takes_over_is_laid_out_as_rsync_s(fake_host, monkeypa
 	monkeypatch.setitem(multiSSH3._binPaths, "rsync", "rsync")
 	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
 	_patch_popen(monkeypatch, fake_popen)
-	host = fake_host("mock-a", "{}/{}".format(here, destination), files=["{}/{}".format(remote, path) for path in sources], gatherMode=True)
+	host = fake_host("mock-a", "{}/{}".format(here, destination), files=["{}/{}".format(remote, path) for path in sources], gatherMode=True, **host_kwargs)
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 
-	assert calls == ["rsync", "scp"] and host.returncode == returncode
+	assert calls == (["scp"] if host_kwargs else ["rsync", "scp"]) and host.returncode == returncode
 	assert sorted(str(path.relative_to(here)) for path in here.rglob("*") if path.is_file()) == laid_out
 	# no empty directory, and no name of mssh's own
 	assert sorted(path.name for path in here.iterdir()) == (["new", "there"] if laid_out and destination != "there" else ["there"])
@@ -939,13 +965,13 @@ def test_one_gathered_file_stays_in_the_directory_that_another_host_uses(fake_ho
 		raise OSError(errno.ENOTEMPTY, "Directory not empty")
 
 	monkeypatch.setattr(multiSSH3.os, "rmdir", rmdir)
-	multiSSH3._settle_gather_directory(host, 0)
+	multiSSH3._settle_gather_directory(host, 0, True)
 
 	assert sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*")) == ["new", "new/a.log", "new/b.log"]
 	assert host.stderr == []
 
 
-def test_scp_by_the_operator_makes_no_directory(fake_host, monkeypatch, tmp_path):
+def test_scp_by_the_operator_makes_no_directory_for_several_sources(fake_host, monkeypatch, tmp_path):
 	# --scp: scp's own rules, as ever
 	host, _ = _copy_with_results(fake_host, monkeypatch, [FakeProc(returncode=1)], ["/a", "/b"], command=str(tmp_path / "new"), scp=True, gatherMode=True)
 
@@ -2125,7 +2151,7 @@ def test_ipmi_invalid_retry_lockout_time_finishes_host(fake_host, monkeypatch):
 	monkeypatch.setitem(multiSSH3._binPaths, "sh", "/bin/sh")
 	monkeypatch.setattr(multiSSH3, "DEFAULT_IPMI_RETRY_LOCKOUT_TIME", -1)
 	sleeps = []
-	monkeypatch.setattr(multiSSH3.time, "sleep", _non_negative_sleep(sleeps))
+	monkeypatch.setattr(multiSSH3, "_sleep", _non_negative_sleep(sleeps))
 	monkeypatch.setattr(multiSSH3, "__handle_writing_stream", lambda *args: 0)
 	_patch_popen(monkeypatch, lambda argv, **kwargs: FakeProc(stderr=b"RAKP 2 HMAC is invalid\n", returncode=1))
 
@@ -2177,7 +2203,7 @@ def test_run_command_default_retry_limit_counts_current_ipmi_definitions(fake_ho
 
 	# each login, then ipmitool on the host over ssh: once, every failed login queues the same one
 	assert len(launches) == 9
-	assert host.stderr == ["Error: Exhausted all matching ipmi definitions!"]
+	assert host.stderr == ["Error: Unable to establish IPMI v2 / RMCP+ session"] * 9 + ["Error: Exhausted all matching ipmi definitions!"]
 
 
 def test_run_command_ipmi_with_files_succeeds(fake_host, monkeypatch):

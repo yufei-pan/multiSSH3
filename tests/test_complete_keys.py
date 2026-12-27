@@ -26,6 +26,9 @@ HISTORY = ['17900000{:02d}\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"'.form
 ]
 SHELL_HISTORY = 'echo aa1\necho aa2\necho bb\n'
 FAKE_MSSH = 'mssh() { printf "@@RAN[%s]@@\\n" "$*"; }'
+# what a temporary directory that takes no write (a full disk, a quota) is to a shell: a folder can still be made there, and every write
+# of a file fails (a file size limit of 0 stands for it, its signal ignored so that the write returns an error)
+FULL_TMP = "trap '' XFSZ; ulimit -f 0"
 RIGHT = '\x1b[C'
 LEFT = '\x1b[D'
 UP = '\x1b[A'
@@ -262,6 +265,26 @@ def test_bash_ctrl_r_on_other_lines_calls_a_previous_shell_command(home, where):
 		session.close()
 
 
+@pytest.mark.parametrize('before', ['', 'bind -x \'"\\C-r": echo never\'\n'], ids=['alone', 'over a shell command'])
+def test_bash_ctrl_r_on_other_lines_is_a_previous_macro(home, before):
+	# (before bash 5.1 bind -X lists macros with the shell commands: the macro's text ran as one)
+	env, home = home
+	if before and bash_version(env) < 43:
+		pytest.skip('bash 4.2 cannot list bind -x bindings')
+	if before and bash_version(env) == 51:
+		pytest.skip('bash 5.1 drops another bind -x key, here the one that prints the line, where a macro takes the place of one')
+	session = bash_session(home, env, glue_file(home, 'bash'), pre=before + 'bind \'"\\C-r": "MACRO"\'')
+	try:
+		assert printed(session, 'ls \x12') == 'ls MACRO'
+		# (Ctrl-R is the macro until the next prompt)
+		session.send('\x15\r')
+		session.settle_down()
+		session.send('mssh gpu[01-16] \x12')
+		assert 'commands for' in session.read_until(b'commands for')
+	finally:
+		session.close()
+
+
 # Ctrl-R as fzf's key-bindings.bash binds it from bash 4 on (atuin and mcfly bind it with bind -x too)
 FZF_CTRL_R = r'''_fakefzf() { READLINE_LINE=FZF; READLINE_POINT=3; }
 bind -m emacs-standard -x '"\C-r": _fakefzf'
@@ -300,11 +323,27 @@ def test_bash_reads_a_shell_command_binding_in_both_formats(home, separator):
 	env, home = home
 	script = r'''. "$1"
 bind() { [[ $3 == -X ]] && printf '%s\n' '"\C-x\C-p"SEP"echo x"' '"\C-r"SEP"__fzf_history__ \"a\\b\""'; }
-_mssh_complete_previous emacs && printf '%s\n' "$_mssh_complete_found"
+_mssh_complete_found=$(_mssh_complete_previous emacs) && printf '%s\n' "$_mssh_complete_found"
 '''.replace('SEP', separator)
 	result = subprocess.run([require_shell('bash'), '-c', script, 'bash', str(glue_file(home, 'bash'))], env=env,
 		stdout=subprocess.PIPE, timeout=30)
 	assert result.stdout.decode() == 'x:__fzf_history__ "a\\b"\n'
+
+
+@pytest.mark.parametrize('editor', ['', '1'])
+def test_bash_the_first_prompt_takes_its_keys_where_the_temporary_directory_takes_no_write(home, editor):
+	# bash up to 5.0 writes a here string to a file there: the first prompt said "cannot create temp file" and left Ctrl-R and space
+	env, home = home
+	session = bash_session(home, dict(env, MSSH_COMPLETE_EDITOR=editor), glue_file(home, 'bash'), extra=FULL_TMP)
+	try:
+		session.send('echo "@@$(bind -s | grep -cF \'"\\C-r": "\\C-x\\C-o\')@@"\r')
+		assert '@@1@@' in session.read_until(b'@@\r\n')
+		if editor and bash_version(env) >= 44:
+			session.send('echo "@@$(bind -s | grep -cF \'" ": "\\C-x\\C-t\')@@"\r')
+			assert '@@1@@' in session.read_until(b'@@\r\n')
+		assert b'here-document' not in session.output
+	finally:
+		session.close()
 
 
 def test_bash_picker_leaves_keys_typed_after_the_choice(home):
@@ -893,12 +932,58 @@ def test_editor_hands_back_a_broken_prefix(home):
 		session.close()
 
 
+def test_editor_keeps_the_typed_line_where_the_temporary_directory_takes_no_write(home):
+	# the editor's answer went through a file there: Enter left "mssh " and the typed line was gone
+	env, home = home
+	session = editor_session(env, home)
+	try:
+		# (the disk fills after the first prompt took the keys)
+		session.send(FULL_TMP + '\r')
+		session.read_until(b'@@READY@@')
+		session.send('mssh web1 uptime\r')
+		assert '@@RAN[web1 uptime]@@' in session.read_until(b'@@RAN[web1 uptime]@@')
+	finally:
+		session.close()
+
+
 def test_editor_replays_keys_it_does_not_handle(home):
 	env, home = home
 	session = editor_session(env, home)
 	try:
 		# up: readline's previous-history
 		assert printed(session, 'mssh x' + UP) == 'echo bb'
+	finally:
+		session.close()
+
+
+def test_editor_what_ctrl_u_takes_comes_back_with_ctrl_y(home):
+	env, home = home
+	session = editor_session(env, home)
+	try:
+		session.send('mssh ')
+		assert editor_has_the_terminal(env, session)
+		session.send('host1 uptime')
+		time.sleep(0.5)
+		assert printed(session, '\x15') == ''
+		assert printed(session, '\x19') == 'mssh host1 uptime'
+	finally:
+		session.close()
+
+
+def test_editor_what_ctrl_w_takes_comes_back_with_ctrl_y_there(home):
+	env, home = home
+	session = editor_session(env, home)
+	try:
+		session.send('mssh ')
+		assert editor_has_the_terminal(env, session)
+		session.send('gpu[01-16] uptime')
+		time.sleep(0.5)
+		session.send('\x17')
+		# the editor goes on: its grey text for the line as it is cut
+		assert 'nvidia-smi' in session.read_until(b'nvidia-smi')
+		session.send('\x19')
+		time.sleep(0.5)
+		assert printed(session, '') == 'mssh gpu[01-16] uptime'
 	finally:
 		session.close()
 
@@ -1671,6 +1756,28 @@ def test_blesh_ctrl_r_opens_the_picker_and_keeps_isearch_elsewhere(home, pre):
 		session.send('\x07')
 	finally:
 		session.close()
+
+
+def test_blesh_ctrl_r_is_taken_where_the_temporary_directory_takes_no_write():
+	# no ble.sh: the glue's function cut out, with what ble-bind -P prints. bash up to 5.0 writes a here string to a file there
+	script = glue_function('bash', '_mssh_complete_ble_bind', '\t') + r'''
+ble-bind() {
+	if [[ $3 == -P ]]; then
+		printf '%s\n' "ble-bind -m 'emacs' -x C-a 'echo -f C-r zz'" "ble-bind -m 'emacs' -f C-r $widget" "ble-bind -m 'emacs' -f C-s x"
+	else
+		echo "bound: $*"
+	fi
+}
+sleep 1000 > /dev/null 2>&1 & mine=$!
+''' + FULL_TMP + r'''
+widget='history-isearch backward'; _mssh_complete_ble_bind emacs
+echo "was: ${_mssh_complete_previous_emacs-}"
+widget=mssh-complete/ctrl-r; _mssh_complete_ble_bind emacs
+[[ $! == "$mine" ]] && echo own
+kill "$mine"
+'''
+	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+	assert (done.stdout.decode(), done.stderr) == ("bound: -m emacs -f C-r mssh-complete/ctrl-r\nwas: -m 'emacs' -f C-r history-isearch backward\nown\n", b'')
 
 
 def test_blesh_ctrl_r_goes_on_without_an_engine_slow_to_start(home):
@@ -2454,6 +2561,95 @@ def test_zsh_grey_text_stays_grey_with_zsh_syntax_highlighting(home):
 		while not greyed(session, 'nvidia-smi') and time.monotonic() < deadline:
 			session.read_for(0.2)
 		assert greyed(session, 'nvidia-smi')
+	finally:
+		session.close()
+
+
+def accept_keys_work(session):
+	'''
+	Right, Ctrl-E, Ctrl-F and Alt-F take the grey text on an mssh line, whole or its first word, and do their own job on another, with no
+	message of zsh's.
+	'''
+	for key, taken, moved in ((RIGHT, PICKED, 'echo aXb'), ('\x05', PICKED, 'echo abX'), ('\x06', PICKED, 'echo aXb'), ('\x1bf', PICKED[:2], 'echo abX')):
+		session.send('\x15mssh gp')
+		session.read_until(b'nvidia-smi')
+		session.settle_down()
+		assert words(printed(session, key)) == taken, repr(key)
+		assert printed(session, '\x15echo ab' + LEFT * 2 + key + 'X') == moved, repr(key)
+	for message in (b'maximum nested', b'No such widget'):
+		assert message not in session.output, session.output[-2000:]
+
+
+def test_zsh_the_accept_keys_work_after_the_rc_file_is_read_again(home):
+	require_zsh_5_3()
+	# zsh-syntax-highlighting wraps every widget, before zsh 5.9 by the widget's name: the glue, set up again, took the wrapper around its
+	# own widget for the operator's, and each called the other
+	env, home = home
+	session = zsh_with(env, home, extra=zsh_syntax_highlighting())
+	try:
+		session.send('source $ZDOTDIR/.zshrc\r')
+		session.read_until(b'@@READY@@')
+		accept_keys_work(session)
+	finally:
+		session.close()
+
+
+def test_zsh_the_accept_keys_work_after_an_rc_file_that_defines_one_of_the_widgets_is_read_again(home):
+	require_zsh_5_3()
+	# the operator's own rc lines define end-of-line: read again, they took the glue's place, and Ctrl-E took no grey text any more
+	env, home = home
+	session = zsh_with(env, home, rc_before='_mine() { zle .end-of-line }\nzle -N end-of-line _mine')
+	try:
+		accept_keys_work(session)
+		session.send('\x15source $ZDOTDIR/.zshrc\r')
+		session.read_until(b'@@READY@@')
+		accept_keys_work(session)
+	finally:
+		session.close()
+
+
+def test_zsh_the_accept_keys_work_with_zsh_syntax_highlighting_loaded_after_the_first_prompt(home):
+	require_zsh_5_3()
+	# as plugin managers load it: it wraps the glue's widgets, and what they call, by their names
+	env, home = home
+	session = zsh_with(env, home)
+	try:
+		session.send(zsh_syntax_highlighting() + '\r')
+		session.read_until(b'@@READY@@')
+		accept_keys_work(session)
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('widget, taken, moved', [('forward-char', PICKED, 'echo aXb'), ('end-of-line', PICKED, 'echo abX'),
+	('forward-word', PICKED[:2], 'echo abX')])
+def test_zsh_a_widget_of_the_operators_that_calls_an_accept_widget(home, widget, taken, moved):
+	require_zsh_5_3()
+	# zsh leaves $WIDGET at the widget the key is bound to: the glue looked for the operator's end-of-line under that name
+	env, home = home
+	session = zsh_with(env, home, extra="_mine() {{ zle {}; }}\nzle -N _mine\nbindkey '^X^T' _mine".format(widget))
+	try:
+		assert printed(session, 'echo ab' + LEFT * 2 + '\x18\x14X') == moved
+		session.send('\x15mssh gp')
+		session.read_until(b'nvidia-smi')
+		session.settle_down()
+		assert words(printed(session, '\x18\x14')) == taken
+		assert b'No such widget' not in session.output
+	finally:
+		session.close()
+
+
+def test_zsh_a_nested_mssh_keeps_the_compadd_a_plugin_made_its_own(tmp_path):
+	# (a completion plugin wraps compadd in a function of this name: the glue puts its own around it for the remote command's completion,
+	# and the completion of an mssh in that command took both away)
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	session = zsh_session(home, env, glue_file(home, 'zsh'), extra='compadd() { builtin compadd "$@" }')
+	try:
+		session.settle = True
+		session.line_after('mssh web1 mssh web2 sle')
+		session.send('print -r -- "@@${functions[compadd]-gone} ${+functions[_mssh_complete_saved_compadd]}@@"\r')
+		assert '@@\tbuiltin compadd "$@" 0@@' in session.read_until(b'@@\r\n')
 	finally:
 		session.close()
 

@@ -261,3 +261,96 @@ def test_mssh_says_so_before_its_help(capsys):
 	out, err = capsys.readouterr()
 	assert out.startswith('usage:')
 	assert "Note: mssh read -h after the remote command's first word as its own option" in err
+
+
+# ---------------------------------------------------------------- a remote command whose -f or -s mssh reads as its own is no copy
+
+@pytest.fixture
+def copied(tmp_path, monkeypatch):
+	'''Run mssh with these words in a folder of its own; what it would have copied or run (None: nothing), and its exit code.'''
+	for name in ('a.txt', 'b.txt', 'tool.sh', 'tail', 'ls-2', 'etc.passwd'):
+		(tmp_path / name).write_text(name)
+	(tmp_path / 'tool.sh').chmod(0o755)
+	(tmp_path / 'ls-2').chmod(0o755)
+	(tmp_path / 'bin').mkdir()
+	for name in ('rm', 'grep', 'useradd', 'du', 'tail', 'test', 'ln', 'ls', 'tool.sh'):
+		(tmp_path / 'bin' / name).write_text('#!/bin/sh\n')
+		(tmp_path / 'bin' / name).chmod(0o755)
+	monkeypatch.chdir(str(tmp_path))
+	monkeypatch.setenv('PATH', str(tmp_path / 'bin'))
+	calls = []
+	def ran(hosts, commands, **more):
+		calls.append((commands, more.get('files') or more.get('file'), more.get('file_sync')))
+		return []
+	monkeypatch.setattr(multiSSH3, 'run_command_on_hosts', ran)
+	monkeypatch.setattr(multiSSH3, '__mainReturnCode', 0)
+	def run(*words):
+		del calls[:]
+		with pytest.raises(SystemExit) as end:
+			multiSSH3.main(['web1'] + [word.replace('BIN', str(tmp_path / 'bin')) for word in words] + ['--no_history', '-ef', str(tmp_path / 'none.env')])
+		return bool(calls), end.value.code
+	return run
+
+
+@pytest.mark.parametrize('words', [
+	['rm', '-f', 'a.txt'], ['rm', '-f', 'a.txt', '/etc/x'], ['grep', '-f', 'a.txt', '/etc/passwd'], ['useradd', '-s', './tool.sh', 'joe'], ['test', '-f', 'a.txt'],
+	['du', '-s', './a.txt'], ['du', './a.txt', '-s'], ['du', './a.txt', './b.txt', '-fs'],
+	# not on this machine: a sync has no such path, and a copy has no two destinations without a /
+	['nosuch', '-s', './a.txt'], ['nosuch', 'sub', '-f', 'a.txt'], ['nosuch', '-f', 'a.txt', '/etc/x'], ['./nosuch', '-s', './a.txt'],
+	# by the program's whole path
+	['BIN/du', '-s', './a.txt'], ['BIN/tail', '-f', 'a.txt'], ['BIN/rm', '-f', './tool.sh', '/etc/x'],
+	# (`/bin/rm -f /usr/local/bin/tool` put the tool in the place of each host's rm)
+	['/bin/rm', '-f', './tool.sh'],
+	# (`/bin/hostname -s` put this machine's in the place of each host's)
+	['/bin/ls', '-s'], ['/bin/ls', '-G', '-s'], ['/bin/ls', './a.txt', '-s'],
+	# in the system's folders it need not be on this machine (`/usr/sbin/slurmd -f slurm.conf` from a head node that has the file and no slurmd)
+	['/usr/sbin/nosuch', '-f', 'a.txt'], ['/usr/bin/nosuch', '-f', './tool.sh'],
+	# with letters behind the s, or before it
+	['BIN/du', '-sk', './a.txt'], ['BIN/ln', '-sf', './a.txt', './b.txt'], ['BIN/ln', '-fs', './a.txt', './b.txt'], ['ln', '-fs', './a.txt', './b.txt'],
+	# behind a quoted word of the command
+	['grep', 'a b', '-f', 'a.txt', '/etc/passwd'], ['grep', 'a b', '-s', './a.txt'], ['du -h', '-s', './a.txt'], ['grep -v x', '-f', 'a.txt', '/etc/passwd'],
+	# with a variable set, and a program that is on the hosts alone
+	['LD_LIBRARY_PATH=/opt/lib', '/opt/app/bin/app', '-f', 'a.txt'], ['CC=ccache gcc', '/opt/app/bin/make', '-f', 'a.txt'], ['/opt/app/bin/ctl', 'start', '-f', './tool.sh'],
+	['a.txt', '-s', 'reload'],
+	# a fetch too: the first word would be a file here
+	['grep', '-G', '-f', '/etc/x', '/etc/passwd'], ['BIN/useradd', '-G', 'wheel', '-s', '/bin/bash', 'joe'], ['nosuch', '-G', 'wheel', '-s', '/bin/bash', 'joe'],
+], ids=' '.join)
+def test_a_command_whose_f_or_s_mssh_reads_is_no_copy(copied, capsys, words):
+	# (Up to 6.90 `grep -f LIST /etc/passwd` put LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in that of theirs.)
+	assert copied(*words) == (False, 66)
+	assert 'Quote the command as a whole' in capsys.readouterr().err
+	assert copied(*(words + ['-Z'])) == (False, 0)
+
+
+@pytest.mark.parametrize('words', [
+	['/tmp/', '-f', 'a.txt'], ['./back', '-f', 'a.txt'], ['back', '-f', 'a.txt'], ['/a/', '/b/', '-f', 'a.txt'],
+	['a.txt', '-fs'], ['a.txt', 'b.txt', '-fs'], ['./a.txt', '-s'], ['./a.txt', './typo', '-fs'], ['./tool.sh', '-s'], ['./tool.sh', './a.txt', '-fs'],
+	['./dst', '-G', '-f', '/var/log/x'], ['/var/log/x', '-G', '-s'], ['-G', '/var/log/x', '-s', '/var/log/y'], ['./*.txt', '-s'], ['./**/a.txt', '-s'], ['./a.txt', '-s', ''],
+	# a file to its own name, and a program to a program's place
+	['BIN/tool.sh', '-f', './tool.sh'], ['BIN/tail', '-f', 'tail'], ['tail', '-f', './tail'], ['BIN/du', '-f', './tool.sh'], ['/bin/ls', '-f', './ls-2'],
+	['ls', '-f', './ls-2'], ['/usr/bin/', '-f', 'a.txt'],
+	# programs to their own places (`/usr/local/bin/* -s`)
+	['BIN/du', 'BIN/tool.sh', '-s'],
+	# -fs as the last word is mssh's, also behind a file named as a program is, and where one of the files is gone
+	['tool.sh', '-fs'], ['tool.sh', 'a.txt', '-fs'], ['gone', 'a.txt', '-fs'], ['./gone', './a.txt', '-fs'], ['test', '-G', '-fs'], ['./a.txt', '-fs', './b.txt'],
+	['my dir', '-f', 'a.txt'], ['/a/', '/b c/', '-f', 'a.txt'],
+	# the option in front of the words is mssh's, whatever they are
+	['-f', 'a.txt', 'rm'], ['-s', './a.txt', './b.txt'],
+	# quoted
+	['rm -f a.txt'], ['du -s ./a.txt', '-q'], ['uptime'],
+], ids=' '.join)
+def test_a_copy_with_its_option_behind_goes_on(copied, words):
+	assert copied(*words)[0]
+
+
+def test_on_windows_a_destination_with_a_slash_is_no_program(monkeypatch):
+	args = multiSSH3.process_args(['web1', '/a/', '/b/', '-f', 'a.txt'])
+	monkeypatch.setattr(multiSSH3.os, 'sep', '\\')
+	assert not multiSSH3._is_no_copy(args, ['web1', '/a/', '/b/', '-f', 'a.txt'])
+
+
+def test_a_program_that_only_roots_path_has_is_one(monkeypatch):
+	# (a user's PATH may lack /usr/sbin: `useradd -f a.txt`)
+	monkeypatch.setattr(multiSSH3.shutil, 'which', lambda name, path=None: '/usr/sbin/' + name if path and '/usr/sbin' in path.split(':') else None)
+	line = ['web1', 'zzadd', '-f', 'a.txt']
+	assert multiSSH3._is_no_copy(multiSSH3.process_args(line), line)

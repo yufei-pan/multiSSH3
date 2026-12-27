@@ -288,12 +288,15 @@ def test_a_host_is_left_out_by_the_address_that_pre_gives_it(known, skipped, ran
 
 @pytest.mark.parametrize("setting, value", [("_ipmi_command_line", {"interface_ip_prefix": "10.2."}),
 	("DEFAULT_IPMI_DEFINITIONS", [{"interface_ip_prefix": "10.2.", "username": "x", "password": "px"}])], ids=["-mpre", "a login's own"])
-def test_a_host_is_left_out_by_the_address_of_its_bmc(known, monkeypatch, setting, value):
+def test_a_host_is_left_out_by_the_address_of_its_bmc(known, monkeypatch, tmp_path, setting, value):
 	# (with --ipmi web2's command goes to 10.2.0.2)
 	monkeypatch.setattr(multiSSH3, setting, value)
 
 	assert _library("web[1-3]", "10.2.0.2", ipmi=True) == ["web1", "web3"]
 	assert _library("web[1-3]", "10.1.0.2", ipmi=True) == ["web1", "web3"]
+	# a copy goes over ssh, and not to a host that the line leaves out by that address
+	(tmp_path / "fw.bin").write_text("")
+	assert _library("web[1-3]", "10.2.0.2", ipmi=True, file=str(tmp_path / "fw.bin")) == ["web1", "web3"]
 	# (with ssh that is no address of web2)
 	assert _library("web[1-3]", "10.2.0.2") == ["web1", "web2", "web3"]
 
@@ -421,7 +424,7 @@ def test_one_on_one_gives_no_command_to_a_host_left_out_under_another_user(known
 def test_no_id_is_copied_to_a_host_left_out_under_another_user(known, monkeypatch):
 	copied = []
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh-copy-id", "ssh-copy-id")
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: copied.append(command.split()[-1]) or 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: copied.append(command.split()[-1]) or 0)
 
 	multiSSH3.run_command_on_hosts("root@db1,db2", None, copy_id=True, skip_hosts="db1")
 

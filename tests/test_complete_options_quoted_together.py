@@ -36,6 +36,7 @@ shell's history.
 import contextlib
 import io
 import itertools
+import shlex
 import sys
 
 import pytest
@@ -465,6 +466,26 @@ def test_tab_learns_nothing_from_a_line_with_a_password_option_s_word_or_one_tha
 	assert mc.history_features(line, SPEC) == []
 
 
+# a line of the shell's history teaches hosts only where mssh is the command it runs
+@pytest.mark.parametrize('line', ['grep mssh /var/log/messages', 'cp mssh /usr/local/bin/', 'sudo cp mssh /usr/local/bin/', 'time grep mssh /var/log/messages',
+	# a setting whose value ends in such a name, in front of another program
+	'MSSH_HOME=/opt/mssh ./deploy.sh prod', 'PYTHONPATH=/x/multiSSH3 python3 app.py',
+	# a dash word or a number with no program in front of it that takes one
+	'-v mssh web1 uptime', '5 mssh web1 uptime'])
+def test_a_line_where_mssh_is_a_word_of_another_command_teaches_nothing(line):
+	assert mc.history_features(line, SPEC) == []
+
+
+@pytest.mark.parametrize('line', ['FOO=1 mssh web1 uptime', 'sudo -E mssh web1 uptime', 'env LANG=C nohup mssh web1 uptime', 'time mssh web1 uptime',
+	'nice -n 5 mssh web1 uptime', 'timeout 60 /usr/bin/mssh web1 uptime', 'watch -n 2.5 mssh web1 uptime', 'sudo -u 1000 mssh web1 uptime',
+	'python3 /opt/multiSSH3.py web1 uptime', 'sudo /usr/bin/python3.11 -u multiSSH3.py web1 uptime', 'while true; do mssh web1 uptime; done',
+	'timeout 60s mssh web1 uptime', 'timeout 5m mssh web1 uptime', 'nice -n 10 timeout 1h mssh web1 uptime', 'noglob mssh web1 uptime',
+	'nocorrect mssh web1 uptime', 'builtin command mssh web1 uptime',
+	'if true; then mssh web1 uptime; fi', 'grep mssh /var/log/messages; mssh web1 uptime'])
+def test_tab_learns_an_mssh_behind_settings_and_programs_that_run_it(line):
+	assert mc.history_features(line, SPEC) == UPTIME
+
+
 def test_after_short_options_written_together_before_the_hosts_word_tab_and_the_grey_text_offer_the_command():
 	# 0.39 offered `-qj` after `mssh web1 `, and the grey text drew `-qj uptime` there and `web1 "-qj uptime"` after `mssh `
 	history = ['mssh -qj web1 uptime'] * 3
@@ -529,7 +550,9 @@ def test_a_password_option_typed_after_the_hosts_word_draws_no_password_a_comman
 # runs `rpm`) it keeps them a word of the command, which TAB completes as a remote command's flag, so no such line is here
 ORACLE_LINES = ['mssh web1 uptime', 'mssh -qj web1 uptime', 'mssh web1 -qj uptime', 'mssh web1 -quroot uptime', 'mssh web1 -qt5 df /tmp',
 	'mssh web1 -qj -jq uptime', 'mssh web1 -qj uptime -q', 'mssh web1 -qj uptime -u root', 'mssh web1 -qj -t 5 uptime', 'mssh web1 -qj',
-	'mssh web1 -qj -- ls -la', 'mssh web1 -- -qj uptime', 'mssh -- web1 -qj uptime', 'mssh -q web1 -qj -- df /tmp', 'mssh web1 -qj -- -qj uptime']
+	'mssh web1 -qj -- ls -la', 'mssh web1 -- -qj uptime', 'mssh -- web1 -qj uptime', 'mssh -q web1 -qj -- df /tmp', 'mssh web1 -qj -- -qj uptime',
+	# command words quoted on the typed line are one command all the same, where none holds a blank
+	"mssh web1 grep 'foo' /var/log/x", 'mssh web1 systemctl status "sshd"']
 
 
 @pytest.mark.parametrize('line', ORACLE_LINES, ids=repr)
@@ -539,10 +562,33 @@ def test_the_hosts_and_command_tab_learns_from_a_plain_line_are_those_mssh_runs(
 	parser = _PARSER[0]
 	actions = parser._option_string_actions
 	with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-		_, rest = multiSSH3._config_file_given(multiSSH3._with_passed_on_values(line.split()[1:], actions), actions)
+		_, rest = multiSSH3._config_file_given(multiSSH3._with_passed_on_values(shlex.split(line)[1:], actions), actions)
 		namespace = multiSSH3._parse_command_line(parser, rest)
 	runs = sorted(['h:' + namespace.hosts] + (['c:' + ' '.join(namespace.commands)] if namespace.commands else []))
 	assert sorted(feature for feature in mc.history_features(line, SPEC) if feature[:2] in ('h:', 'c:')) == runs
+
+
+@pytest.mark.parametrize('line, commands', [
+	# a word holding a blank: mssh runs each word as a command of its own (multiSSH3.process_commands). The unquoted words beside it
+	# are still learned as one
+	("mssh web1 echo a 'b c'", ['b c', 'echo a']),
+	("mssh web1 'uptime' 'df -h'", ['df -h', 'uptime']),
+	("mssh web1 'ls -la' redis-cli info", ['ls -la', 'redis-cli info']),
+])
+def test_tab_learns_a_word_with_a_blank_as_a_command_and_the_words_beside_it_as_one(line, commands):
+	assert sorted(feature[2:] for feature in mc.history_features(line, SPEC) if feature.startswith('c:')) == commands
+
+
+@pytest.mark.parametrize('line, paths', [
+	('mssh -s -q web1 /etc/hosts /etc/resolv.conf', ['/etc/hosts', '/etc/resolv.conf']),
+	("mssh -fs -q web1 ./one ./two '/etc/my file'", ['./one', './two', '/etc/my file']),
+	# a command's own -f or -s, which mssh reads as a copy's: its words are no paths of one
+	('mssh web1 rm -f /tmp/a /tmp/b', []),
+	('mssh -q web1 ./deploy.sh -s prod now', []),
+])
+def test_tab_learns_each_path_of_a_copy_as_its_own(line, paths):
+	# (learned together, TAB offered them as one path: mssh then finds no such file and copies nothing)
+	assert sorted(feature[2:] for feature in mc.history_features(line, SPEC) if feature.startswith('f:')) == paths
 
 
 def test_a_line_of_many_short_options_written_together_asks_where_the_command_starts_once(monkeypatch):
@@ -1326,7 +1372,7 @@ SINGLE_QUOTED = ["mssh -u '$x' web1 uptime ", "mssh -k '~/.ssh/id (x)' web1 upti
 	"echo '(a) > b' && mssh web1 uptime ", "cd '/srv/a;b' && mssh web1 uptime ", "mssh -u 'a''b' web1 uptime ", "mssh -u '$x' -k '${y}' web1 uptime ",
 	# the lines the fifth round lost the check of (the design check's cost list) and keep it now: a variable, `$@` and a brace group in single
 	# quotes
-	"mssh -u '$USER' web1 uptime ", "mssh -u '$@' web1 uptime ", "mssh -ea '-o ProxyCommand=nc {h}' web1 uptime ",
+	"mssh -u '$USER' web1 uptime ", "mssh -u '$@' web1 uptime ", "mssh -ea '-o LocalCommand=nc {h}' web1 uptime ",
 	# a single quote in double quotes opens none: the span after it is the next one
 	"mssh -u \"it's\" -k '$x' web1 uptime ", "mssh -u \"'\" -k '$x' web1 uptime "]
 NOT_SINGLE_QUOTED = ["mssh -u 'a\\b' web1 uptime ", "mssh -u 'a\\' web1 uptime ", "mssh -u 'a\\'b' web1 uptime ", 'mssh -u "$x" web1 uptime ',
@@ -1546,11 +1592,10 @@ def test_a_word_of_two_equals_signs_is_no_name_of_mssh_and_a_quoted_equals_word_
 # among another program's arguments (`htpasswd -b FILE mssh hunter2`, a secret typed after it; `sudo -u mssh mssh web1 uptime`, the user named
 # mssh, no secret), are read as an mssh's words when typed: the secret is taken for a hosts word, looked up by the prober and named as unknown
 # (6.72 did the same); of the last line the engine checks `mssh` and not web1 (chief's decisions C895, C908 and C914; the cause is a list of
-# programs and what they take an mssh word for). From the shell's history TAB learns them so, but for the second, whose `-p` is a word written
-# like a password option (such a word in front of the hosts, `-X 'x -p'`, is GUARDED's). The rows pin that: a change to what they read is a
-# decision to take again
-RESIDUAL = [("eval mssh -u '$OPT' hunter2 web1 uptime ", ['hunter2'], True), ("eval mssh -ea '-o A=b -p' hunter2 web1 uptime ", ['hunter2'], False),
-	('htpasswd -b FILE mssh hunter2 ', ['hunter2'], True), ('sudo -u mssh mssh web1 uptime ', ['mssh'], True)]
+# programs and what they take an mssh word for). From the shell's history TAB learns only where mssh is the command the line runs
+# (_runs_mssh): of these, the last alone. The rows pin that: a change to what they read is a decision to take again
+RESIDUAL = [("eval mssh -u '$OPT' hunter2 web1 uptime ", ['hunter2'], False), ("eval mssh -ea '-o A=b -p' hunter2 web1 uptime ", ['hunter2'], False),
+	('htpasswd -b FILE mssh hunter2 ', ['hunter2'], False), ('sudo -u mssh mssh web1 uptime ', ['mssh'], True)]
 
 
 @pytest.mark.parametrize('line, hosts, learned', RESIDUAL, ids=[line for line, _, _ in RESIDUAL])

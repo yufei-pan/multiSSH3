@@ -180,6 +180,24 @@ def test_greppable_output_has_a_line_per_host_when_outputs_match(monkeypatch, tm
 	assert sorted(_greppable_rows(out)) == [("127.0.0.1", "hi"), ("127.0.0.2", "hi"), ("127.0.0.3", "hi")]
 
 
+@pytest.mark.parametrize("quiet", [False, True])
+def test_print_output_shows_every_host_after_a_run_of_a_program(monkeypatch, capsys, quiet):
+	# up to 6.90 the run, which prints nothing of its own in a program, left print_output with "Success" alone, or with the failed hosts
+	def answer(host, sem, timeout=60, passwds=None, **kwargs):
+		host.stdout.append("hi from " + host.name)
+		host.returncode = int(host.command == "two" and host.name == "10.0.0.8")
+
+	monkeypatch.setattr(multiSSH3, "run_command", answer)
+	for command in ("one", "two"):
+		hosts = multiSSH3.run_command_on_hosts("10.0.0.7,10.0.0.8", [command], quiet=quiet, no_history=True, will_update_unreachable_hosts=False)
+		capsys.readouterr()
+
+		text = multiSSH3.print_output(hosts, greppable=True)
+
+		assert _greppable_rows(text) == [("10.0.0.7", "hi from 10.0.0.7"), ("10.0.0.8", "hi from 10.0.0.8")]
+		assert capsys.readouterr().out == text + "\n"
+
+
 def test_script_output_names_every_failed_host(monkeypatch, tmp_path, capsys):
 	code, out = _run_main_with_fake_ssh(monkeypatch, tmp_path, capsys,
 		["--script", "127.0.0.[1-6]", "echo flag missing >&2; exit 1"])
@@ -298,3 +316,73 @@ def test_one_differing_host_leaves_the_rest_as_one_range(fake_host, monkeypatch)
 
 	assert "node[1-4]" in out
 	assert "node4,node[1-3]" not in out
+
+
+def _one_line_more(at):
+	'''The output of three hosts, 100 lines each, and at line at one more on node2.'''
+	lines = ["line {}".format(number) for number in range(100)]
+	more = lines[:at] + ["one more"] + lines[at:]
+	return {"node1": lines, "node2": more, "node3": lines}
+
+
+@pytest.mark.parametrize("at", [5, 9, 25, 60, 95])
+def test_the_lines_behind_one_that_a_host_has_more_are_shown_once(fake_host, monkeypatch, at):
+	# up to 6.90 each of them came once for every host, under a header of its own, unless the one more stood among the first few
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda *args, **kwargs: (120, 50))
+	out = multiSSH3.generate_output(_hosts_with_outputs(fake_host, _one_line_more(at)), errors_only=False).splitlines()
+
+	assert [out.count(" line {}".format(number)) for number in range(100)] == [1] * 100
+	assert out.count(" one more") == 1
+	assert sum("■" in line for line in out) == 3
+
+
+# outputs with lines that come again and again: a blank line at every fifth, and units (like systemctl's list) of which every one has the same two lines
+_BLANKS = ["" if number % 5 == 0 else "line {}".format(number) for number in range(1, 101)]
+_UNITS = [line for number in range(40) for line in ("unit {}".format(number), "  active", "  no errors")]
+
+
+def _other_at(lines, at, other="X"):
+	return lines[:at] + [other] + lines[at + 1:]
+
+
+@pytest.mark.parametrize("outputs, shown, headers", [
+	# a host with another line in place of one that comes again: each line behind it was shown twice, once for that host and once for the others
+	([_BLANKS, _other_at(_BLANKS, 49), _BLANKS], 101, 4),
+	([_BLANKS, _other_at(_BLANKS, 94), _BLANKS], 101, 4),
+	([_UNITS, _other_at(_UNITS, 61, "  failed"), _UNITS], 121, 4),
+	([_UNITS, _other_at(_UNITS, 61, "  failed"), _other_at(_UNITS, 91, "  failed"), _UNITS], 122, 7),
+	# one unit more on one host
+	([_UNITS, _UNITS[:60] + ["unit new", "  active", "  no errors"] + _UNITS[60:], _UNITS], 123, 3),
+], ids=["a blank at 50", "a blank at 95", "one unit failed", "two units on two hosts", "one unit more"])
+def test_a_line_that_comes_again_is_not_waited_for(monkeypatch, outputs, shown, headers):
+	monkeypatch.setattr(multiSSH3, "get_terminal_color_capability", lambda: "None")
+	outputs = {"node{}".format(number): list(lines) for number, lines in enumerate(outputs, 1)}
+	out = []
+	multiSSH3.mergeOutput(set(outputs), outputs, out, multiSSH3.DEFAULT_DIFF_DISPLAY_THRESHOLD, 120)
+
+	of_host, names = {name: [] for name in outputs}, []
+	for line in out:
+		if line.startswith("■"):
+			names = multiSSH3.expand_hostnames_local([line[1:].strip()])[0]
+			continue
+		for name in names:
+			of_host[name].append(line)
+	# each host has its lines, all of them and in order, and no more lines stand there than that takes
+	assert of_host == outputs
+	assert (sum(not line.startswith("■") for line in out), sum(line.startswith("■") for line in out)) == (shown, headers)
+
+
+def test_the_text_of_several_commands_has_each_of_their_results(fake_host, monkeypatch):
+	# a program that prints what run_command_on_hosts gave for two commands: up to 6.90 only the last one's results were there, a failure of the first lost
+	monkeypatch.setattr(multiSSH3, "get_terminal_size", lambda *args, **kwargs: (120, 50))
+	hosts = []
+	for command, codes in (("stop svc", (0, 1)), ("start svc", (0, 0))):
+		for name, code in zip(("node1", "node2"), codes):
+			host = fake_host(name, command)
+			host.stdout, host.returncode = ["{} {}".format(command, "ok" if code == 0 else "failed")], code
+			hosts.append(host)
+
+	first, second = (multiSSH3.generate_output(hosts[at:at + 2], errors_only=False) for at in (0, 2))
+	assert multiSSH3.generate_output(hosts, errors_only=False) == first + "\n" + second
+	assert "stop svc failed" in first and " start svc ok" in second
+	assert multiSSH3.generate_output(hosts, errors_only=True) == multiSSH3.generate_output(hosts[1:2], errors_only=False)

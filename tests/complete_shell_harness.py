@@ -321,6 +321,37 @@ def until_ctrl_c_is_trapped(pid):
 		assert time.monotonic() < end, 'the script {} did not come to its wait within {:g} s: state {}, {} children'.format(pid, WAIT, state, children)
 		time.sleep(0.01)
 
+def waiting(pid):
+	'''
+	What a process and those below it wait for, as a text for a failure message: pid, name and state (S asleep, R running, Z: one its parent has not
+	reaped, as bash 4.2 can leave a job whose SIGCHLD it lost), the system call it sleeps in (its number and first argument, with the file where
+	that is a descriptor), and its children the same way in brackets. From /proc (Linux).
+	'''
+	try:
+		with open('/proc/{}/stat'.format(pid)) as f:
+			name, _, rest = f.read().partition('(')[2].rpartition(')')
+		text = '{} {} {}'.format(pid, name, rest.split()[0])
+	except (OSError, IndexError):
+		return '{} gone'.format(pid)
+	try:
+		with open('/proc/{}/syscall'.format(pid)) as f:
+			call = f.read().split()
+		text += ' in call {}({}'.format(call[0], call[1])
+		try:
+			text += ' ' + os.readlink('/proc/{}/fd/{}'.format(pid, int(call[1], 16)))
+		except (OSError, ValueError):
+			pass
+		text += ')'
+	except (OSError, IndexError):   # (running, or not ours to look at)
+		pass
+	try:
+		with open('/proc/{}/task/{}/children'.format(pid, pid)) as f:
+			children = f.read().split()
+	except OSError:
+		children = []
+	return text + (' [{}]'.format(', '.join(map(waiting, children))) if children else '')
+
+
 class Session(object):
 	'''An interactive shell on a pseudo-terminal. print_key makes the shell print its command line.'''
 	def __init__(self, argv, env, cwd=None, print_key='\x18\x10', settle=False):
@@ -385,15 +416,16 @@ class Session(object):
 		self.resizes.append((len(self.output), rows, columns))
 		fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
 
-	def _busy(self):
+	def _busy(self, pid=None):
 		'''
-		What the shell is doing: (its state, the CPU time it used, whether it has children), from /proc, or from ps where
+		What the shell (or process pid) is doing: (its state, the CPU time it used, whether it has children), from /proc, or from ps where
 		there is none (macOS). None where neither can say.
 		'''
+		pid = pid or self.pid
 		try:
-			with open('/proc/{}/stat'.format(self.pid)) as f:
+			with open('/proc/{}/stat'.format(pid)) as f:
 				fields = f.read().rsplit(')', 1)[1].split()
-			with open('/proc/{}/task/{}/children'.format(self.pid, self.pid)) as f:
+			with open('/proc/{}/task/{}/children'.format(pid, pid)) as f:
 				children = bool(f.read().split())
 			return fields[0], int(fields[11]) + int(fields[12]), children
 		except (OSError, IndexError):
@@ -404,35 +436,23 @@ class Session(object):
 		except (OSError, subprocess.SubprocessError):
 			return None
 		rows = [row.split() for row in rows]
-		mine = [row for row in rows if len(row) == 4 and row[0] == str(self.pid)]
+		mine = [row for row in rows if len(row) == 4 and row[0] == str(pid)]
 		if not mine:
 			return None
 		# (ps marks a process asleep for over 20 s I: still asleep)
-		return 'S' if mine[0][2][0] == 'I' else mine[0][2][0], mine[0][3], any(len(row) == 4 and row[1] == str(self.pid) for row in rows)
+		return 'S' if mine[0][2][0] == 'I' else mine[0][2][0], mine[0][3], any(len(row) == 4 and row[1] == str(pid) for row in rows)
 
 	def state(self):
 		'''
-		What the shell is doing, as a text for a failure message: its state (S asleep, R running), its own CPU time, and each child's
-		pid, name and state (Z: one the shell has not reaped, as bash 4.2 can leave a job whose SIGCHLD it lost). From /proc; where
-		there is none (macOS), what _busy says.
+		What the shell is doing, as a text for a failure message: its state (S asleep, R running), its own CPU time, and what it and the
+		processes below it wait for (waiting). From /proc; where there is none (macOS), what _busy says.
 		'''
 		try:
 			with open('/proc/{}/stat'.format(self.pid)) as f:
 				fields = f.read().rsplit(')', 1)[1].split()
-			with open('/proc/{}/task/{}/children'.format(self.pid, self.pid)) as f:
-				children = f.read().split()
 		except (OSError, IndexError):
 			return '(state, CPU time, any child) {}'.format(self._busy())
-		described = []
-		for child in children:
-			try:
-				with open('/proc/{}/stat'.format(child)) as f:
-					name, _, rest = f.read().partition('(')[2].rpartition(')')
-				described.append('{} {} {}'.format(child, name, rest.split()[0]))
-			except (OSError, IndexError):
-				described.append(child + ' gone')
-		text = 'state {}, {:.2f} s of CPU, children: {}'.format(fields[0], (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK'),
-			', '.join(described) or 'none')
+		text = 'state {}, {:.2f} s of CPU, {}'.format(fields[0], (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK'), waiting(self.pid))
 		if fields[0] == 'Z':
 			# (left for close to reap)
 			ended = os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
@@ -458,15 +478,15 @@ class Session(object):
 		except (OSError, IndexError, ValueError):
 			return None
 
-	def wait_idle(self, timeout=WAIT, window=0.2):
+	def wait_idle(self, timeout=WAIT, window=0.2, pid=None):
 		'''
-		Wait until the shell has done with what was typed: asleep (not running, not waiting for the CPU, which
+		Wait until the shell (or process pid, a program it runs that reads the keys) has done with what was typed: asleep (not running, not waiting for the CPU, which
 		a loaded host makes it do for long), with no child (an engine still answering) and no CPU used for
 		window seconds. Returns whether it did (False at once for a shell that has exited); where neither /proc nor ps says, after a
 		fixed 0.3 s. ble.sh gives up a completion when a key comes while it runs, so a key sent after a time that was long enough
 		on an idle host found the line as typed on a loaded one. settle_down is this, failing the test when the shell did not settle.
 		'''
-		if self._busy() is None:
+		if self._busy(pid) is None:
 			time.sleep(0.3)
 			return False
 		end = time.monotonic() + timeout
@@ -474,7 +494,7 @@ class Session(object):
 		while time.monotonic() < end:
 			# what the shell writes meanwhile is read, so that it never waits on a full terminal
 			self.read_for(0.05)
-			now = self._busy()
+			now = self._busy(pid)
 			if now is not None and now[0] == 'Z':
 				return False
 			if now is None or now[0] != 'S' or now[2] or now != seen:

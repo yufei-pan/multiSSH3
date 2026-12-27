@@ -1,3 +1,4 @@
+import json
 import pytest
 
 import multiSSH3
@@ -124,3 +125,16 @@ def test_find_ssh_key_file_without_a_key(tmp_path, monkeypatch):
 	(tmp_path / ".ssh").mkdir()
 	(tmp_path / ".ssh" / "id_ecdsa").write_text("k")
 	assert multiSSH3.find_ssh_key_file() == "~/.ssh/id_ecdsa"
+
+
+def test_uk_takes_the_key_from_the_folder_that_the_config_file_names(tmp_path, monkeypatch):
+	# up to 6.90 from the folder of the default config files: a --config_file is read after the import
+	monkeypatch.setenv("HOME", str(tmp_path))
+	for folder in (".ssh", "lab"):
+		(tmp_path / folder).mkdir()
+		(tmp_path / folder / "id_ed25519").write_text("k")
+	(tmp_path / "lab.json").write_text(json.dumps({"DEFAULT_SSH_KEY_SEARCH_PATH": str(tmp_path / "lab")}))
+
+	args = multiSSH3.process_keys(multiSSH3.process_args(["--config_file={}/lab.json".format(tmp_path), "-uk", "127.0.0.1", "true"]))
+
+	assert args.identity_file == str(tmp_path / "lab" / "id_ed25519")

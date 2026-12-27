@@ -2,6 +2,7 @@
 import contextlib
 import io
 import os
+import random
 import string
 import subprocess
 import sys
@@ -135,6 +136,17 @@ def test_a_quoted_host_word_without_expansions_is_checked_as_mssh_reads_it(engin
 	# with an expansion beside it (a variable, $USER@) nothing is said about the word
 	assert warnings_if_all_unknown(engine, "mssh 'gpu017',login1 uptime")[0][2] == 'gpu017: unknown host'
 	assert warnings_if_all_unknown(engine, 'mssh $USER@gpu017,login1 uptime') == []
+
+
+@pytest.mark.parametrize('word, marked', [
+	# mssh takes no port with a host
+	('web1:22', True), ('root@web1:22', True),
+	('::1', False), ('fd00::5', False), ('fe80::1%eth0', False), ('::ffff:10.0.0.1', False),
+])
+def test_a_colon_makes_a_word_an_address_only_where_it_is_one_of_ipv6(engine, word, marked):
+	seed(engine, **{word.rpartition('@')[2]: 'invalid'})
+	found = warnings(engine, 'mssh {} uptime'.format(word))[0]
+	assert [(shown, kind) for shown, kind, _ in found] == ([(word, 'unknown')] if marked else [])
 
 
 def test_a_glob_is_checked_as_typed(engine):
@@ -700,6 +712,31 @@ def test_when_skipping_is_off_by_default_only_su_skips(skipping):
 	assert warnings(skipping, 'mssh -su node05 uptime')[0][0][2] == 'node05: will be skipped — unreachable in a recent mssh run'
 
 
+@pytest.mark.parametrize('line, skipped', [
+	('mssh -qa node05 uptime', False),
+	('mssh -aq node05 uptime', False),
+	# mssh reads its options among the command's words too
+	('mssh node05 uptime -qa', False),
+	# -Mq is --ipmi and --no_watch
+	("mssh -Mq node05 'power status'", False),
+	# (a copy goes over ssh all the same, and skips)
+	('mssh -M -f conf node05 /etc/', True),
+	('mssh -Mqf conf node05 /etc/', True),
+	# behind the "--" it is a word of the command
+	('mssh -- node05 uptime -qa', True),
+])
+def test_flags_written_together_count_for_skipping(skipping, line, skipped):
+	unavailable(skipping, 'node05')
+	found = [item for item in warnings(skipping, line)[0] if item[1] == 'unreachable']
+	assert found == [('node05', 'unreachable', 'node05: {}unreachable in a recent mssh run'.format('will be skipped — ' if skipped else ''))]
+
+
+def test_skipping_turned_on_by_a_flag_written_with_another(skipping):
+	skipping.flag_defaults['skip_unreachable'] = False
+	unavailable(skipping, 'node05')
+	assert warnings(skipping, 'mssh -qx node05 uptime')[0] == [('node05', 'unreachable', 'node05: will be skipped — unreachable in a recent mssh run')]
+
+
 @pytest.mark.parametrize('options', ['--ipmi ', '-su --ipmi ', '--script --ipmi '])
 def test_with_ipmi_unreachable_hosts_are_not_skipped(skipping, options):
 	# mssh skips them only without --ipmi: powering on a host that is down is what --ipmi is for
@@ -974,6 +1011,206 @@ def test_warnings_follow_what_mssh_skips(skipping, monkeypatch, tmp_path, line):
 	assert skips == len(every) > 0
 
 
+# mssh lists a host that is down by the way it took there: the address that -pre makes, or a mark of the route that -ea names. On such a line
+# the plain name says nothing, of the unreachable list and of ping alike
+
+# -ea values that name a route, and values that name none (rsync's own words among them)
+ROUTES = ['-J bastion', '-p 2222', '-o Port=2222', '-4', '-F site.conf', '-o HostName=web.site', '-b 10.0.0.1', '-o ProxyCommand=nc']
+NO_ROUTES = ['-v', '-o ConnectTimeout=5', '-B 131072', '-avz', '-aFFz', '-v -pt', '--delete', '-i key']
+
+
+def down_both_ways(engine):
+	'''node05 on the unreachable list, login1 silent to ping since it answered 4 minutes ago.'''
+	unavailable(engine, 'node05')
+	mc.write_host_states(engine.directory, {'login1': mc.HostState('valid', NOW, 'silent', NOW - 10, NOW - 240)})
+
+
+def said_down(engine, options):
+	'''Which of the two down hosts a line with these options warns about.'''
+	return [word for word, kind, _ in warnings(engine, 'mssh {} node05,login1 uptime'.format(options))[0] if kind == 'unreachable']
+
+
+@pytest.mark.parametrize('value', ROUTES + NO_ROUTES)
+def test_nothing_is_said_down_where_the_route_of_ea_is_another(skipping, value):
+	down_both_ways(skipping)
+	# mssh itself says under which name it lists, and looks up, a host of such a line
+	plain = multiSSH3._listed_as('node05', '10.0.0.5', None, value) == 'node05'
+	assert plain == (value in NO_ROUTES)
+	assert said_down(skipping, "-ea '{}'".format(value)) == (['node05', 'login1'] if plain else [])
+
+
+@pytest.mark.parametrize('line, plain', [
+	("mssh -ea='-J b' node05 uptime", False),
+	("mssh --extraargs '-J b' node05 uptime", False),
+	("mssh --extraargs='-J b' node05 uptime", False),
+	("mssh -q -ea '-p 2222' node05 uptime", False),
+	# mssh reads its options among the command's words too
+	("mssh node05 uptime -ea '-p 2222'", False),
+	# the last -ea is the one
+	("mssh -ea '-p 2222' -ea -v node05 uptime", True),
+	("mssh -ea -v -ea '-p 2222' node05 uptime", False),
+	# behind the "--" it is a word of the command
+	("mssh -- node05 uptime -ea '-p 2222'", True),
+	# what the shell makes of it may name any route
+	('mssh node05 -ea "$OPTS" uptime', False),
+	('mssh node05 -ea="`cat opts`" uptime', False),
+])
+def test_the_ea_of_the_line(skipping, line, plain):
+	unavailable(skipping, 'node05')
+	assert [kind for _, kind, _ in warnings(skipping, line)[0] if kind == 'unreachable'] == (['unreachable'] if plain else [])
+
+
+@pytest.mark.parametrize('options, plain', [
+	('-pre 10.9', False),
+	('-pre=10.9', False),
+	('--interface_ip_prefix 10.9', False),
+	("-pre ''", True),
+	('-M -mpre 10.9', False),
+	('--ipmi --ipmi_interface_ip_prefix=10.9', False),
+	# without --ipmi the BMCs' prefix does nothing, nor for a copy, which goes over ssh
+	('-mpre 10.9', True),
+	('-M -mpre 10.9 -f conf', True),
+])
+def test_nothing_is_said_down_where_a_prefix_makes_another_address(skipping, options, plain):
+	down_both_ways(skipping)
+	# (-pre's address is another name on mssh's list)
+	assert multiSSH3._listed_as('node05', '10.0.0.5', '10.9', None) == '10.9.0.5'
+	assert said_down(skipping, options) == (['node05', 'login1'] if plain else [])
+
+
+@pytest.mark.parametrize('name, options, given, plain', [
+	('DEFAULT_INTERFACE_IP_PREFIX', '', '10.9', False),
+	('DEFAULT_INTERFACE_IP_PREFIX', "-pre ''", '10.9', True),
+	('DEFAULT_IPMI_INTERFACE_IP_PREFIX', '-M', '10.9', False),
+	('DEFAULT_IPMI_INTERFACE_IP_PREFIX', '', '10.9', True),
+])
+def test_a_prefix_of_the_mssh_config(skipping, monkeypatch, name, options, given, plain):
+	monkeypatch.setattr(multiSSH3, name, given)
+	skipping.spec = mc.spec_from_parser(multiSSH3.get_parser())
+	unavailable(skipping, 'node05')
+	assert bool(warnings(skipping, 'mssh {} node05 uptime'.format(options))[0]) == plain
+
+
+def test_a_prefix_of_the_mssh_config_for_ipmi_counts_where_the_config_turns_ipmi_on(skipping, monkeypatch):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_IPMI_INTERFACE_IP_PREFIX', '10.9')
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_IPMI', True)
+	parser = multiSSH3.get_parser()
+	skipping.spec = mc.spec_from_parser(parser)
+	skipping.flag_sets, skipping.flag_defaults = mc.flag_settings(parser)
+	unavailable(skipping, 'node05')
+	assert warnings(skipping, 'mssh node05 uptime')[0] == []
+
+
+def test_the_route_of_the_mssh_config_stands_where_the_line_gives_none(skipping):
+	down_both_ways(skipping)
+	# as the index holds what DEFAULT_EXTRA_ARGS says (test_complete_index): mssh lists node05 with that route's mark
+	skipping.route, skipping.mark = frozenset(['port']), multiSSH3._listed_as('', '', None, '-p 2222')
+	unavailable(skipping, 'node05' + skipping.mark)
+	# mssh's list counts, ping does not: it goes by the plain name
+	assert said_down(skipping, '') == ['node05']
+	# -ea on the line stands in the config's place: nothing is said there
+	assert said_down(skipping, '-ea -v') == []
+	# ... and an entry with no mark, from such a line's run, is none of the config's way
+	unavailable(skipping, 'node05')
+	assert said_down(skipping, '') == []
+
+
+@pytest.mark.parametrize('options', ['--config_file=site.json', '--config_file site.json', '-q --config_file="my site.json"'])
+def test_nothing_is_said_down_beside_a_config_file(skipping, options):
+	# the file may give a route or a prefix of its own: by that way mssh lists, and looks up, another name
+	down_both_ways(skipping)
+	assert said_down(skipping, '') == ['node05', 'login1']
+	assert said_down(skipping, options) == []
+
+
+def test_an_entry_by_another_way_is_no_plain_name(skipping):
+	entries = [multiSSH3._listed_as('node05', '10.0.0.5', None, '-J b'), multiSSH3._listed_as('node05', '10.0.0.5', '10.9', None)]
+	assert multiSSH3._listed_as('node05', '10.0.0.5', None, None) == 'node05' and 'node05' not in entries
+	unavailable(skipping, *entries)
+	assert warnings(skipping, 'mssh node05 uptime')[0] == []
+	assert warnings(skipping, 'mssh node[04-05] uptime')[0] == []
+
+
+def test_ea_route_reads_ea_as_mssh_does(tmp_path, monkeypatch):
+	monkeypatch.chdir(str(tmp_path))
+	# (Fz and ox: named like the end of rsync's flags)
+	for name in ('site.conf', 'Fz', 'ox', 'M--fake-super'):
+		(tmp_path / name).write_text('')
+	def mssh_reads(value):
+		return {name for name, _ in multiSSH3._ea_route(value)}
+	table = ROUTES + NO_ROUTES + ['', ' ', '-', '--', '-J', '-p', '-o', '-F', '-Fsite.conf', '-F./site.conf', '-F/etc/ssh/x', '-F~/x', '-F../x', '-aFM--fake-super', '-Fnone', '-F none',
+		'-Fnofile', '-F nofile', '-FFz', '-F Fz', '-FF', '-avFF', '-avFFP', '-aJv', '-abz', '-pogt', '-p2222', '-p2', '-p 2', '-P4', '-P 2222',
+		'-P2222', '-vP 2222', '-vp2222', '-P', '-P x', '-J -v', '-J bastion -p 22', '-vi key -J b', '-4C', '-6', '-vvv4', '-oPort=1',
+		'-o port=1', '-oProxyJump=b', '-o  HostName x', '-o AddressFamily=inet', '-o "ProxyCommand=ssh -W %h:%p b"', '-o BindInterface=eth0',
+		'-o BindAddress=10.0.0.1', '-o User=x', '-l root', '-e ssh', '-B eth0', '-B131072', '--port=2', '--rsh ssh -J b', 'J b',
+		'-J b "unclosed', "-o 'ProxyJump b'", '-zJ b', '-Jb', '-bx', '-b x', '-1p 22']
+	for value in table:
+		assert mc.ea_route(value) == mssh_reads(value), value
+	# and words of these letters in any order, the same ones at every run
+	rng = random.Random(3)
+	letters = 'pPJFbBo46vaz12'
+	parts = ['22', 'x', 'Port=2', 'ProxyJump=b', 'site.conf', 'none', '-', '--']
+	for _ in range(20000):
+		words = []
+		for _ in range(rng.randrange(1, 5)):
+			if rng.random() < 0.6:
+				words.append('-' + ''.join(rng.choice(letters) for _ in range(rng.randrange(1, 4))) + rng.choice(['', '', '', '2222', 'x', '=1']))
+			else:
+				words.append(rng.choice(parts))
+		value = ' '.join(words)
+		assert mc.ea_route(value) == mssh_reads(value), value
+
+
+# with these a run asks ssh, with -ea's words, where a name leads: no name is unknown by DNS and your ssh config alone
+ASKED = ['-J bastion', '-o ProxyJump=bastion', '-o ProxyCommand=nc', '-F site.conf', '-o HostName=web.site']
+NOT_ASKED = ['-v', '-p 2222', '-4', '-b 10.0.0.1', '-o ConnectTimeout=5', '-aFFz']
+
+
+@pytest.mark.parametrize('value', ASKED + NOT_ASKED)
+def test_no_host_is_unknown_where_the_run_asks_ssh_with_ea(skipping, monkeypatch, value):
+	monkeypatch.setattr(multiSSH3, '_ea_asked_with', ())
+	multiSSH3._ask_ssh_with(value)
+	asked = bool(multiSSH3._ea_asked_with)
+	multiSSH3._ask_ssh_with(None)
+	assert asked == (value in ASKED)
+	seed(skipping, gpu017='invalid', inner1='invalid', inner2='invalid')
+	found = [kind for _, kind, _ in warnings(skipping, "mssh -ea '{}' gpu017,inner[1-2] uptime".format(value))[0]]
+	assert found == ([] if asked else ['unknown', 'range'])
+
+
+@pytest.mark.parametrize('line', ["mssh -ea '-J bastion' inner[1-20] uptime", "mssh -ea '-J bastion' inner1,10.0.0.1 uptime",
+	'mssh --config_file=site.json inner1 uptime'])
+def test_nobody_is_asked_about_a_host_of_which_nothing_can_be_said(skipping, line):
+	# (beside a jump host no name is unknown, and ping says nothing of the plain name: nobody is to be asked)
+	assert warnings(skipping, line) == ([], False)
+	assert not skipping.started
+
+
+def test_nobody_is_asked_where_the_config_s_route_is_a_jump_host(skipping):
+	skipping.route, skipping.mark = frozenset(['proxyjump']), multiSSH3._listed_as('', '', None, '-J bastion')
+	assert warnings(skipping, 'mssh inner[1-20] uptime') == ([], False)
+	assert not skipping.started
+	# ... while mssh's list is said all the same
+	unavailable(skipping, 'inner1' + skipping.mark)
+	found, pending = warnings(skipping, 'mssh inner1 uptime')
+	assert [kind for _, kind, _ in found] == ['unreachable'] and not pending and not skipping.started
+
+
+def test_an_unknown_host_is_marked_where_the_config_s_route_is_a_port(skipping):
+	# ssh is asked about no name there: DNS says which are hosts, as with no route
+	skipping.route, skipping.mark = frozenset(['port']), multiSSH3._listed_as('', '', None, '-p 2222')
+	assert warnings(skipping, 'mssh gpu017 uptime') == ([], True)
+	seed(skipping, gpu017='invalid')
+	assert [kind for _, kind, _ in warnings(skipping, 'mssh gpu017 uptime')[0]] == ['unknown']
+
+
+def test_no_host_is_unknown_where_the_config_has_ssh_asked(skipping):
+	seed(skipping, gpu017='invalid')
+	skipping.route = frozenset(['proxyjump'])
+	assert warnings(skipping, 'mssh gpu017 uptime')[0] == []
+	assert [kind for _, kind, _ in warnings(skipping, 'mssh -ea -v gpu017 uptime')[0]] == ['unknown']
+
+
 def test_options_of_one_exclusive_group(skipping):
 	assert warnings(skipping, 'mssh -su -nsu node01 uptime')[0] == [('-nsu', 'options', '-nsu cannot be used with -su (mssh stops with an error)')]
 	# the same option twice is allowed
@@ -1186,6 +1423,10 @@ def no_effect(skipping):
 	('mssh --script -nsu node01 true', []),
 	('mssh -iu admin node01 true', [('-iu', 'options', '-iu does nothing: only used with --ipmi')]),
 	('mssh -M -iu admin node01 true', []),
+	# --ipmi written together with another flag
+	('mssh -Mq -iu admin node01 true', []),
+	('mssh -iu admin -qM node01 true', []),
+	('mssh -qj -iu admin node01 true', [('-iu', 'options', '-iu does nothing: only used with --ipmi')]),
 	('mssh -iu admin --generate_config_file node01 true', []),
 	# the message names the option, never the value given with it
 	('mssh -ip=secret node01 true', [('-ip=secret', 'options', '-ip does nothing: only used with --ipmi')]),

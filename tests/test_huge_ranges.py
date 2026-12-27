@@ -184,12 +184,13 @@ def _run_main(monkeypatch, tmp_path, capsys, argv):
 	return exc_info.value.code, sorted(ran), [line for line in capsys.readouterr().err.splitlines() if not line.startswith("> ")]
 
 
+# (seven hosts, one more than fit: these run in the tests' own process, which an mssh that writes x.x.x.x out would fill the memory with)
 def test_mssh_runs_on_the_other_hosts_and_counts_the_name_once(six_hosts_a_name, monkeypatch, tmp_path, capsys):
-	code, ran, err = _run_main(monkeypatch, tmp_path, capsys, ["-u", "root", "--repeat", "2", "-X", "10.0.0.9", "x.x.x.x,10.0.0.1"])
+	code, ran, err = _run_main(monkeypatch, tmp_path, capsys, ["-u", "root", "--repeat", "2", "-X", "10.0.0.9", "10.1.0.1-7,10.0.0.1"])
 
 	assert (code, ran) == (1, ["root@10.0.0.1"] * 2)
-	assert err.count(TOO_MANY.format("x.x.x.x")[:-1]) == 1
-	assert [line for line in err if "x.x.x.x" in line][1:] == ["failed_hosts: x.x.x.x"]
+	assert err.count(TOO_MANY.format("10.1.0.1-7")[:-1]) == 1
+	assert [line for line in err if "10.1.0.1-7" in line][1:] == ["failed_hosts: 10.1.0.1-7"]
 
 
 def test_names_that_join_past_the_limit_all_run(six_hosts_a_name, monkeypatch, tmp_path, capsys):
@@ -199,4 +200,4 @@ def test_names_that_join_past_the_limit_all_run(six_hosts_a_name, monkeypatch, t
 
 
 def test_mssh_stops_when_every_name_is_past_the_limit(six_hosts_a_name, monkeypatch, tmp_path, capsys):
-	assert _run_main(monkeypatch, tmp_path, capsys, ["x.x.x.x"]) == (1, [], [TOO_MANY.format("x.x.x.x")[:-1], "Exiting: no hosts to run on"])
+	assert _run_main(monkeypatch, tmp_path, capsys, ["10.1.0.1-7"]) == (1, [], [TOO_MANY.format("10.1.0.1-7")[:-1], "Exiting: no hosts to run on"])

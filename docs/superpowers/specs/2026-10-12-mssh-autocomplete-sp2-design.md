@@ -139,7 +139,7 @@ If the editor cannot start (missing engine, Python error before it reads a key),
 | ← / → | Move; → at the end accepts the suggestion |
 | Ctrl-A / Home, Ctrl-E / End | Move to the start of the editor's part / the end (End accepts the suggestion) |
 | Alt-→, Ctrl-→, Alt-F / Alt-←, Ctrl-←, Alt-B | Accept the next suggested word, else move a word / move back a word |
-| TAB | Insert the candidates' common prefix like bash; when nothing would be inserted, open the slot menu (the picker's slot tab) |
+| TAB | Insert the candidates' common prefix like bash; when nothing would be inserted, open the slot menu (the picker's slot tab); in a path on a remote host with an open connection, that host's names (2026-12-24-mssh-remote-paths-design.md, "In the line editor") |
 | Ctrl-R | The picker, in-process |
 | Enter | Hand back with `run` |
 | Ctrl-C | Hand back with `abandon` |
@@ -148,8 +148,8 @@ If the editor cannot start (missing engine, Python error before it reads a key),
 
 The editor always hands back the line and the cursor; readline carries on.
 
-- **The prefix breaks** (Backspace into `mssh `, Ctrl-U, Ctrl-W reaching the prefix): action `edit` with the edited text.
-- **A key the editor does not handle** (↑/↓, Ctrl-K, Ctrl-L, Alt-shortcuts, function keys, anything else): action `pass` with the key's bytes. The glue binds `\C-x\C-y` to a macro of those bytes, so readline applies the operator's own binding for that key.
+- **The prefix breaks** (Backspace into `mssh `): action `edit` with the edited text.
+- **A key the editor does not handle** (↑/↓, Ctrl-K, Ctrl-U, Ctrl-L, Alt-shortcuts, function keys, anything else): action `pass` with the key's bytes. The glue binds `\C-x\C-y` to a macro of those bytes, so readline applies the operator's own binding for that key.
 - **Enter**: `run` → `\C-x\C-y` bound to `accept-line`.
 - **Ctrl-C**: `abandon` → the line is emptied and `\C-x\C-y` bound to `accept-line`, which shows a fresh prompt without running anything.
 - **Any failure** after starting: action `edit` with the text as it was when the editor started, or as typed so far if the editor still knows it.

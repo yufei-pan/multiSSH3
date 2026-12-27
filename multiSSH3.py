@@ -11,6 +11,7 @@ import errno
 import functools
 import getpass
 import glob
+import hashlib
 import io
 import ipaddress
 import itertools
@@ -47,10 +48,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.90'
+version = '6.91'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-26'
+COMMIT_DATE = '2026-12-27'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -309,6 +310,31 @@ def signal_handler(sig, frame):
 		eprint('Ctrl C caught again, exiting immediately!')
 		_kill_commands_for_exit()
 		_exit_with_code(1, 'Exiting immediately due to Ctrl C')
+
+def _sleep(seconds):
+	'''Wait for seconds, or until mssh stops, as at a Ctrl C: Python goes on with a sleep that a signal came into.'''
+	while seconds > 0 and not _emo:
+		time.sleep(min(seconds, _MONITOR_WAKE))
+		seconds -= _MONITOR_WAKE
+
+def _run_on_terminal(command):
+	'''
+	The return code of a shell line that runs on the operator's terminal, 130 where a Ctrl C came meanwhile: the terminal gives it to the
+	program too, which may clean up, go on and end with a 0 (ssh-copy-id does).
+	'''
+	came = []
+	handler = signal.signal(signal.SIGINT, lambda sig, frame: came.append(sig)) if threading.current_thread() is threading.main_thread() else None
+	try:
+		process = subprocess.Popen(command, shell=True)
+		__running_procs.add(process)
+		try:
+			returncode = process.wait()
+		finally:
+			__running_procs.discard(process)
+	finally:
+		if handler is not None:
+			signal.signal(signal.SIGINT, handler)
+	return 130 if came or returncode == -signal.SIGINT else returncode
 
 def _kill_commands_for_exit():
 	'''
@@ -633,7 +659,7 @@ _SSH_CONFIG_PROBE_NAME = 'multissh3-unknown-host.invalid'
 def _ssh_config_values(hostname):
 	'''The ssh config for hostname from ssh -G (OpenSSH 6.8+, does not connect), or None.'''
 	try:
-		result = subprocess.run([_binPaths['ssh'], '-G', '--', hostname], stdout=subprocess.PIPE,
+		result = subprocess.run([_binPaths['ssh'], '-G'] + list(_ea_asked_with) + ['--', hostname], stdout=subprocess.PIPE,
 						  stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, universal_newlines=True, timeout=10)
 	except Exception:
 		return None
@@ -1151,6 +1177,8 @@ def _typed_lines_changed_notify():
 		wake.set()
 
 _emo = False
+# set beside _emo where not a Ctrl-C stops the run but the end of whatever read mssh's output
+_reader_gone = False
 # set once the first command starts: before that, Ctrl-C has nothing to stop and exits
 _commands_started = False
 # set when mssh exits now (a second Ctrl C, SIGTERM, SIGHUP): no command may start any more
@@ -1283,6 +1311,7 @@ class Host:
 		self.address = None # the name or address ssh connects to (-pre changes it), set when the command is built
 		# also store a globally unique integer i from 0
 		self.i = i if i != -1 else _get_i()
+		self.index = None # the host's place among its run's hosts, from 0, the same in each command: #I# (without one, i)
 		self.uuid = uuid if uuid is not ... else uuid4()
 		# the key file mssh found: ssh expands a ~ from the passwd entry, not $HOME (sudo -E, containers)
 		self.identity_file = os.path.expanduser(identity_file) if identity_file else identity_file
@@ -1332,6 +1361,7 @@ class Host:
 			uuid=self.uuid,
 			ip=self.ip
 		)
+		newHost.index = self.index
 		newHost.returncode = self.returncode
 		# the default output prints copies of the hosts as they ran: the address ssh connected to, and where ssh's own lines are
 		newHost.address = self.address
@@ -1351,20 +1381,17 @@ class Host:
 		return newHost
 
 #%% ------------ Exportable Help Functions ----------------
-def find_ssh_key_file(searchPath = DEFAULT_SSH_KEY_SEARCH_PATH):
+def find_ssh_key_file(searchPath = ...):
 	'''
 	Find the ssh public key file
 
 	Args:
-		searchPath (str, optional): The path to search. Defaults to DEFAULT_SSH_KEY_SEARCH_PATH.
+		searchPath (str, optional): The path to search. Defaults to DEFAULT_SSH_KEY_SEARCH_PATH as it is now: a --config_file is read after the import.
 
 	Returns:
 		str: The path to the ssh key file
 	'''
-	if searchPath:
-		sshKeyPath = searchPath
-	else:
-		sshKeyPath ='~/.ssh'
+	sshKeyPath = (DEFAULT_SSH_KEY_SEARCH_PATH if searchPath is ... else searchPath) or '~/.ssh'
 	for sshKeyFile in POSSIBLE_SSH_KEY_FILES:
 		if os.path.exists(os.path.expanduser(os.path.join(sshKeyPath,sshKeyFile))):
 			return os.path.join(sshKeyPath,sshKeyFile)
@@ -2221,12 +2248,18 @@ def compact_hostnames(Hostnames,verify = True, hosts_only = False):
 #%% ------------ Expanding Hostnames ----------------
 # invalid host names reported during the current run_command_on_hosts call
 _reported_invalid_hosts = set()
+# the names reported as no host, for _look_up_again
+_names_not_found = set()
 # aliases met inside themselves that are no host either, each counted once towards the exit code
 _counted_alias_loops = set()
 # what readEnvFromFile may not have as the shell has it: alias -> {(name, why)}, its own name or that of a variable in it; and those of the aliases
 # that names were looked up as since the caches were last dropped
 _misread = {}
 _misread_met = set()
+# the words of the run's -ea that say where a name leads (_ask_ssh_with), and the names that were taken as typed, since a jump host or a proxy may know them,
+# though nothing here does, since the caches were last dropped
+_ea_asked_with = ()
+_taken_as_typed = set()
 
 def _local_hostname_source(hostname):
 	'''
@@ -2376,6 +2409,14 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	if not why and (getIP(hostname,local=False) or _ssh_config_target(hostname)):
 		# (ssh config: a host behind a ProxyJump)
 		return [hostname]
+	if not why and _ea_asked_with and re.match(r'(?![\d.-]*\Z)\w[\w.-]*\Z', hostname) and _names_a_proxy(_ssh_config_values(hostname) or {}):
+		# ("or {}": where ssh -G did not answer, as with a file of -F that is not there, no proxy takes it: ssh would fail on those words too)
+		# (run_command_on_hosts says so, and a later run looks it up anew)
+		_taken_as_typed.add(hostname)
+		_names_not_found.add(hostname)
+		# (it may as well be an alias that the env files only ever add to)
+		_misread_met.update(_misread.get(hostname, ()))
+		return [hostname]
 	global __mainReturnCode
 	global __failedHosts
 	# count once towards the exit code. The failed hosts are expanded again to be listed:
@@ -2391,6 +2432,7 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 	if hostname not in counted:
 		__mainReturnCode += 1
 		counted.add(hostname)
+	_names_not_found.add(hostname)
 	return []
 
 def _alias_words(name, source):
@@ -2807,6 +2849,8 @@ def expand_hostnames(hosts, hosts_only=False, username=None):
 	username sorted with it (admin@web2 before root@web1), for each user of a range of users in turn; a host named twice comes where
 	it is named first.
 
+	Names are looked up as the last run looked them up: with its no_env, and with the words of its extraargs that say where a name leads (_ask_ssh_with).
+
 	Args:
 		hosts (list): Host strings, one name, range or alias each (a set has no order)
 		hosts_only (bool): Ignored, kept for callers of 6.32 to 6.38
@@ -2819,7 +2863,8 @@ def expand_hostnames(hosts, hosts_only=False, username=None):
 		hosts = [hosts]
 	# (whole, with a dot in its domain or without: no second user is ever part of it. But behind a ":" stands a password)
 	username = str(username or '').strip(string.whitespace + '@')
-	return __expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), username.partition('@')[0] if ':' in username else username)
+	# (a dict of the caller's own: the one kept for the next call stays as it is)
+	return dict(__expand_hostnames(hosts if isinstance(hosts, frozenset) else tuple(hosts), username.partition('@')[0] if ':' in username else username))
 
 def _shown(part):
 	'''A part of a skip list as it may be shown and looked up: an option to its first letter, else all to a "=": a password may follow.'''
@@ -2829,6 +2874,11 @@ def _without_quotes(text):
 	'''A skip list before it is split, without quotes: OPTS="-X '10.0.0.0/24'"; mssh $OPTS ... passes them on, and no host's name holds one.'''
 	return re.sub('[\'"]', '', text)
 
+def _skip_list_name(given):
+	'''What a message about the list of hosts to skip starts with: the setting and its file, where the list is DEFAULT_SKIP_HOSTS of a config file.'''
+	configured = given == __configs_from_file.get('DEFAULT_SKIP_HOSTS') and __config_file_of.get('DEFAULT_SKIP_HOSTS')
+	return f'DEFAULT_SKIP_HOSTS in config file {configured!r}: ' if configured else '-X, --skip_hosts: '
+
 @cache_decorator
 def _read_skip_hosts(given):
 	'''
@@ -2837,8 +2887,7 @@ def _read_skip_hosts(given):
 
 	What mssh cannot read is reported and counted once (the answer is cached), and the run goes on: a script's list outlives its hosts and its DNS.
 	'''
-	configured = given == __configs_from_file.get('DEFAULT_SKIP_HOSTS') and __config_file_of.get('DEFAULT_SKIP_HOSTS')
-	where = f'DEFAULT_SKIP_HOSTS in config file {configured!r}: ' if configured else '-X, --skip_hosts: '
+	where = _skip_list_name(given)
 	@functools.lru_cache(maxsize=None)
 	def not_skipped(host):
 		# (cached: one long part, node[1,3,5, ...], can hold every name)
@@ -2984,18 +3033,33 @@ def _refresh_expansion_caches():
 	for env_file in (_env_files if _env_files else DEFAULT_ENV_FILES):
 		try:
 			st = os.stat(os.path.expanduser(os.path.expandvars(env_file)))
-			env_file_signatures.append((env_file, st.st_mode, st.st_uid, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+			# (a pipe, as -ef <(...) is, gives its lines once: that they came does not change it)
+			env_file_signatures.append((env_file, st.st_mode, st.st_uid) + ((st.st_size, st.st_mtime_ns, st.st_ctime_ns) if stat.S_ISREG(st.st_mode) else ()))
 		except OSError:
 			env_file_signatures.append((env_file, None))
-	state = (_no_env, tuple(env_file_signatures), frozenset(_explicit_env_files))
+	state = (_no_env, _ea_asked_with, tuple(env_file_signatures), frozenset(_explicit_env_files))
 	# only the variables expansion looked up matter, not e.g. TERM set by the curses fallback
 	env_changed = any(os.environ.get(name) != value for name, value in list(_consulted_env.items()))
 	if state != __expansion_env_state or env_changed:
 		__expansion_env_state = state
 		_consulted_env.clear()
 		_misread_met.clear()
+		_taken_as_typed.clear()
 		for cached_function in (readEnvFromFile, __validate_expand_hostname, _range_names, __expand_hostname, __expand_hostnames, _read_skip_hosts):
 			cached_function.cache_clear()
+
+def _look_up_again():
+	'''
+	Let the next lookups ask anew for the names that were no host, as a program that calls mssh again and again outlives a moment without DNS.
+	What DNS gave for the others is kept.
+	'''
+	global __expansion_env_state
+	if _names_not_found:
+		_names_not_found.clear()
+		known = {name: ip for name, ip in list(_dns_cache.items()) if ip}
+		_clear_ip_caches()
+		_dns_cache.update(known)
+		__expansion_env_state = None
 
 
 #%% ------------ Run Command Block ----------------
@@ -4140,15 +4204,17 @@ def _scp_cannot_copy_like_rsync(host):
 		return f'it would have to list the {len(sources)} entries of {directories} on its command line, more than a command line holds.'
 	return None
 
-def _make_gather_directory(host):
+def _make_gather_directory(host, like_rsync):
 	'''
-	Before a gather's scp that stands in for rsync: make the destination, where it is missing, for several sources, a pattern, or where a / ends it, as rsync does.
-	Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0.
+	Before a gather's scp that stands in for rsync (like_rsync): make the destination, where it is missing, for several sources, a pattern, or where a / ends it,
+	as rsync does. Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0:
+	so for a pattern with --scp too, whose own rules hold for the rest.
 	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
 	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
-	directory = host.command.endswith(('/', os.sep)) or glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
-	if len(host.files) == 1 and not (directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
+	pattern = glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
+	directory = pattern or like_rsync and host.command.endswith(('/', os.sep))
+	if (len(host.files) == 1 or not like_rsync) and not (len(host.files) == 1 and directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
 		return False
 	try:
 		os.mkdir(host.command)
@@ -4157,16 +4223,19 @@ def _make_gather_directory(host):
 		return False
 	return True
 
-def _settle_gather_directory(host, returncode):
-	'''After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name.'''
-	destination = host.command
+def _settle_gather_directory(host, returncode, like_rsync):
+	'''
+	After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name. With --scp one
+	directory that a glob matched takes the name too, as scp gives it to that.
+	'''
+	destination, slash = host.command.rstrip('/' + os.sep), host.command.endswith(('/', os.sep))
 	try:
 		names = os.listdir(destination)
 		if not names:
 			os.rmdir(destination)
-		elif len(host.files) == len(names) == 1 and returncode == 0 and not destination.endswith(('/', os.sep)):
+		elif len(host.files) == len(names) == 1 and returncode == 0:
 			gathered = os.path.join(destination, names[0])
-			if not os.path.isdir(gathered):
+			if not like_rsync if os.path.isdir(gathered) else not slash:
 				aside = '{}.{}'.format(destination, uuid4().hex)
 				os.rename(gathered, aside)
 				try:
@@ -4334,6 +4403,43 @@ def _extra_args_words(extraargs):
 		return [str(arg) for arg in extraargs]
 	return []
 
+# ssh's options that say how to get to a host, by their letter and, behind -o, by their name
+_ROUTE_LETTERS = {'p': 'port', 'J': 'proxyjump', 'F': 'config', 'b': 'bindaddress', 'B': 'bindinterface'}
+_ROUTE_RE = re.compile(r'\s*(Port|HostName|ProxyJump|ProxyCommand|BindAddress|BindInterface|AddressFamily)[\s=]', re.IGNORECASE)
+
+def _ea_route(extraargs):
+	'''
+	What -ea says of the way to a host: (the option as ssh's config names it, 'config' for the file of -F, its words in -ea) for each; empty where ssh goes to a
+	host as it does without -ea.
+	'''
+	route = []
+	for words, flags, letter, value, _ in _ssh_options_read(_extra_args_words(extraargs)):
+		option = _ROUTE_RE.match(value) if letter == 'o' and value else None
+		name = option.group(1).lower() if option else _ROUTE_LETTERS.get(letter) if value else None
+		# rsync's own flags, which read as ssh's: -B SIZE (its block size), -pt and -pogt (a port is a number), and one letter with one more behind it in the
+		# same word, as -FF, -aJv and -abz (no jump host, file or address is written so), and behind F all but a path that starts with a /, a . or a ~, as -aFFz
+		# and -aFM--fake-super ("none" is ssh's word for no file). Whether a file of that name lies here is not looked at: in a shared folder it may be
+		# somebody else's, and ssh -G runs the commands of a file's Match exec lines
+		if name and (letter == 'B' and value.isdigit() or letter == 'p' and not value.isdigit() or len(words) == 1 and (len(value) == 1
+				or letter == 'F' and value.lower() != 'none' and value[0] not in './~')):
+			name = None
+		if name or '4' in flags or '6' in flags:
+			route.append((name or 'addressfamily', words))
+	return route
+
+def _ask_ssh_with(extraargs, key_alone=False):
+	'''
+	Have ssh -G asked with the words of -ea that say where a name leads, so a name is one that -ea's -F or HostName gives an address as it is one that the ssh
+	config does. (A name that they send to a jump host or a proxy is taken as typed: _validate_host)
+	key_alone: for --copy_id with no command and no copy behind it the ssh config alone says so, as ssh-copy-id gets no -F (_copy_id_command).
+	'''
+	global _ea_asked_with
+	words = tuple(word for name, item in _ea_route(extraargs) if name in ('proxyjump', 'proxycommand', 'hostname') or name == 'config' and not key_alone for word in item)
+	if words != _ea_asked_with:
+		_ea_asked_with = words
+		for cached_function in (_getIP, _ssh_config_values, _ssh_config_mapping, _ssh_config_target):
+			getattr(cached_function, 'cache_clear', lambda: None)()
+
 # where ssh keeps the keys of the hosts that mssh connects to while host keys are not checked: it adds each new one, and gives a host that shows
 # another key than the one kept here no password, ssh-agent or X11 display. Not the user's own known_hosts, whose keys were looked at. ssh expands
 # the ~, makes the file, and goes on where it cannot write it; many ssh at once each append a line to it
@@ -4465,7 +4571,7 @@ def _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync=False, r
 			current_user = getpass.getuser()
 			host.command = replace_magic_strings(host.command,['#USER#','#USERNAME#'],current_user,case_sensitive=False)
 		host.command = replace_magic_strings(host.command,['#ID#'],str(id(host)),case_sensitive=False)
-		host.command = replace_magic_strings(host.command,['#I#'],str(host.i),case_sensitive=False)
+		host.command = replace_magic_strings(host.command,['#I#'],str(host.i if host.index is None else host.index),case_sensitive=False)
 		host.command = replace_magic_strings(host.command,['#UUID#'],str(host.uuid),case_sensitive=False)
 		# hosts reachable only through the ssh config have no local IP: use the address ssh connects to
 		host.command = replace_magic_strings(host.command,['#IP#'],str(host.ip) if host.ip else host.address,case_sensitive=False)
@@ -4676,6 +4782,21 @@ def _prefixed_address(ip, prefix):
 		return ip
 	numbers = str(prefix).rstrip('.').split('.')
 	return '.'.join(numbers[:3] + str(ip).split('.')[min(3, len(numbers)):])
+
+def _reached_as(name, ip, prefix):
+	'''
+	What mssh reaches a host by, its user in front: its name, or the address that an interface IP prefix puts in the name's place. The list of
+	unreachable hosts knows it by this: a host that is down on one interface may well answer on another.
+	'''
+	address = _prefixed_address(ip, prefix)
+	return name if address == ip else ''.join(name.rpartition('@')[:2]) + address
+
+def _listed_as(name, ip, prefix, extraargs):
+	'''A host's name on the list of unreachable hosts: _reached_as, and, where -ea names a route (_ea_route), a mark of that route behind a blank.'''
+	# (a digest, as a ProxyCommand can hold a password; 12 hex digits put two routes alike with a chance of 1 in 2^48; of two -p, ssh takes the first)
+	route = sorted(_ea_route(extraargs), key=lambda item: item[0])
+	mark = ' ' + hashlib.sha256(repr(route).encode()).hexdigest()[:12] if route else ''
+	return _reached_as(name, ip, prefix) + mark
 
 def _interface_prefix_warning(prefix, names):
 	'''The warning for hosts an interface IP prefix cannot apply to: mssh connects to them by name.'''
@@ -5044,6 +5165,10 @@ def _sshpass_program(formatedCMD):
 		return None
 	return os.path.basename(words[2]) if words[1] == '-e' else None
 
+def _names_a_proxy(config):
+	'''Whether a host's ssh config (_ssh_config_values) sends it through a ProxyJump or ProxyCommand. True where ssh -G did not say.'''
+	return config is None or any(config.get(key, 'none').lower() != 'none' for key in ('proxyjump', 'proxycommand'))
+
 def _may_go_through_a_proxy(host):
 	'''
 	Whether ssh may reach host through another host (ProxyJump, ProxyCommand), whose key mssh's host
@@ -5051,10 +5176,7 @@ def _may_go_through_a_proxy(host):
 	'''
 	if host.extraargs or 'ssh' not in _binPaths:
 		return True
-	config = _ssh_config_values(getattr(host, 'address', None) or host.name)
-	if config is None:
-		return True
-	return any(config.get(key, 'none').lower() != 'none' for key in ('proxyjump', 'proxycommand'))
+	return _names_a_proxy(_ssh_config_values(getattr(host, 'address', None) or host.name))
 
 def _sshpass_failure(host, formatedCMD, line_starts=(0, 0, 0), returncode=...):
 	'''
@@ -5145,15 +5267,6 @@ def _copy_id_command(host, identity_file=None, extraargs=None, with_files=False)
 	words.append(host)
 	return ' '.join(shlex.quote(word) for word in words)
 
-def _wait_status_return_code(status):
-	'''os.system's wait status as Popen gives a return code: the exit status, or -N when signal N ended it.'''
-	if hasattr(os, 'WIFSIGNALED') and os.WIFSIGNALED(status):
-		return -os.WTERMSIG(status)
-	if hasattr(os, 'WIFEXITED') and os.WIFEXITED(status):
-		return os.WEXITSTATUS(status)
-	# Windows: os.system returns the exit status itself
-	return status
-
 def _count_failed_copies(copied):
 	'''
 	Count each host ssh-copy-id failed on (--copy_id with a command) once towards the exit code, as a
@@ -5190,7 +5303,8 @@ def run_command(host, sem, timeout=60,passwds=None, retry_limit = ...,ipmi_defin
 		None
 	'''
 	try:
-		returncode = _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list)
+		# (None, as subprocess has it, is no timeout)
+		returncode = _run_tries(host, sem, timeout or 0, passwds, retry_limit, ipmi_definitions_list)
 	finally:
 		# however the tries ended
 		_take_off_sent_link(host)
@@ -5215,17 +5329,24 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 	# the IPMI command lines run on this host: one again (the ssh fallback every failed definition
 	# adds, or two definitions that end up the same) would only repeat a failed login
 	ran = set()
+	# what those that failed printed: the host's lines where no login is left
+	failed_stdout, failed_stderr = [], []
+	def no_login_left():
+		host.stdout[:0] = failed_stdout
+		host.stderr[:0] = failed_stderr
 	gather_copies = None
 	gather_links = None
 	gather_link_copies = []
 	while True:
 		if retry_limit < 0:
+			no_login_left()
 			_report(host, 'Error: Retry limit reached!')
 			return 1
 		line_counts = (len(host.output), len(host.stdout), len(host.stderr))
 		# (not the password this try used: an ssh_ipmitool definition brings its own, which is not for the tries after it)
 		action, formatedCMD, ipmi_definition, username, _, useScp, ipmi_definitions_list = _build_command(host, passwds, ipmi_definitions_list, scp_like_rsync, rsync_xattrs, gather_links)
 		if action == 'stop':
+			no_login_left()
 			return
 		if action == 'run' and gather_copies is None and host.files and host.gatherMode and not useScp:
 			# where rsync puts each source, worked out before it runs
@@ -5247,10 +5368,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		tool = None
 		if not host.shell and (not host.ipmi or ipmi_definition.get('ipmi_method') == 'ssh_ipmitool'):
 			tool = ('scp' if useScp else 'rsync') if host.files else 'ssh'
-		made = useScp and scp_like_rsync and host.gatherMode and _make_gather_directory(host)
+		made = useScp and host.gatherMode and _make_gather_directory(host, scp_like_rsync)
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
 		if made:
-			_settle_gather_directory(host, returncode)
+			_settle_gather_directory(host, returncode, scp_like_rsync)
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
@@ -5258,6 +5379,8 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			# before any other try, which would follow it (after a 0, the links' second copy takes it off, or run_command)
 			_take_off_sent_link(host)
 		if stop:
+			# (a Ctrl-C ends a try as one that failed: what it had printed stays, its command may have run)
+			no_login_left()
 			return returncode
 		sshpass_failure = _sshpass_failure(host, formatedCMD, attempt_line_starts, returncode)
 		host.output.extend(sshpass_failure)
@@ -5272,6 +5395,9 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			if __DEBUG_MODE:
 				host.stderr.append('IPMI connection failed! Trying next ipmi definition...')
 			else:
+				failed_stdout += host.stdout
+				# (ssh's own lines without the host's name: hosts that failed alike are shown as one)
+				failed_stderr += [re.sub(r'^\S+@[^\s@:]+: (?=Permission denied \()', '', line) for line in _displayed_stderr(host, returncode)]
 				host.stdout = []
 				host.stderr = []
 			if ipmi_definition.get('retry_lockout_time'):
@@ -5279,7 +5405,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 					sleep_seconds = int(ipmi_definition.get('retry_lockout_time'))
 					if sleep_seconds >= 0 and should_wait:
 						_note(host, f'Sleeping for {sleep_seconds} seconds...')
-						time.sleep(sleep_seconds)
+						_sleep(sleep_seconds)
 					elif sleep_seconds >= 0:
 						host.output.append('Skipping IPMI lockout wait; the controller was not reached.')
 				except Exception as e:
@@ -5290,7 +5416,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 					except (TypeError, ValueError):
 						fallback_seconds = -1
 					if fallback_seconds > 0 and should_wait:
-						time.sleep(fallback_seconds)
+						_sleep(fallback_seconds)
 			if ipmi_definition.get('ipmi_method') == 'ipmitool':
 				if ipmi_definition.get('interface_ip_prefix') == DEFAULT_IPMI_INTERFACE_IP_PREFIX:
 					ipmi_definition['interface_ip_prefix'] = DEFAULT_INTERFACE_IP_PREFIX
@@ -6155,6 +6281,8 @@ def __generate_display(stdscr, hosts, lineToDisplay = -1,curserPosition = 0, min
 		indexOffset = 0
 		# collects the bytes of a character typed in several bytes, see _tui_typed_keys
 		key_decoder = codecs.getincrementaldecoder(_encoding)(errors='surrogateescape')
+		# the hosts whose window shows a line that had not ended when it was drawn
+		unfinished = set()
 		while host_stats['running'] > 0 or host_stats['waiting'] > 0:
 			# Check for keypress: an int key code, or a str for a character typed in several bytes (UTF-8)
 			for key in _tui_typed_keys(stdscr.getch(), key_decoder):
@@ -6302,8 +6430,11 @@ def __generate_display(stdscr, hosts, lineToDisplay = -1,curserPosition = 0, min
 				refresh_all = False
 			hostWindowUpdated = False
 			for host_window, host in zip(host_windows, hosts_to_display):
-				# we will only update the window if there is new output or the window is not fully printed
-				if host in rearrangedHosts:
+				# we will only update the window if there is new output or the window is not fully printed. A full window scrolls for each line drawn: where
+				# one that it shows changed (the -t countdown, a line not ended yet) it is drawn whole, or the output would scroll away
+				if host in rearrangedHosts or (host.lineNumToPrintSet or host in unfinished and host.lastPrintedUpdateTime != host.lastUpdateTime
+						) and len(host.output) >= host_window_height - 1:
+					unfinished.discard(host)
 					linePrintOut = f'{host.name}:[{host.command}]'.replace('\n', ' ').replace('\r', ' ').strip()
 					_curses_add_string_to_window(window=host_window, y=0, line=linePrintOut, color_pair_list=[-1, -1, 1],centered=True,fill_char='─',lead_str='┼',box_ansi_color=box_ansi_color)
 					# clear the window
@@ -6351,6 +6482,7 @@ def __generate_display(stdscr, hosts, lineToDisplay = -1,curserPosition = 0, min
 					try:
 						_curses_add_string_to_window(window=host_window, y=len(host.output) + 1, line=host.output_buffer.getvalue().decode(_encoding,errors='backslashreplace'), color_pair_list=host.current_color_pair,lead_str='│',keep_top_n_lines=1,box_ansi_color=box_ansi_color,fill_char='')
 						hostWindowUpdated = True
+						unfinished.add(host)
 					except Exception:
 						pass
 				if hostWindowUpdated:
@@ -6476,7 +6608,7 @@ def mergeOutput(merging_hostnames,outputs_by_hostname,output,diff_display_thresh
 	def get_multiset_index_for_hostname(hostname):
 		index = indexes[hostname]
 		tracking_index = min(index + diff_display_item_count,len(outputs_by_hostname[hostname]))
-		tracking_iter = itertools.islice(outputs_by_hostname[hostname], tracking_index)
+		tracking_iter = itertools.islice(outputs_by_hostname[hostname], tracking_index, None)
 		return [deque(outputs_by_hostname[hostname][index:tracking_index],maxlen=diff_display_item_count),tracking_iter]
 	def advance(dict,key):
 		try:
@@ -6513,7 +6645,9 @@ def mergeOutput(merging_hostnames,outputs_by_hostname,output,diff_display_thresh
 		buddy = currentLines[lineToAdd].copy()
 		if len(buddy) < len(working_index_keys):
 			# we need to check the futures then
-			if any(lineToAdd in futures[hostname][0] for hostname in working_index_keys - buddy):
+			# (not for a line that comes again in what is left of this host: a host with another line in its place, a blank or a counter, would then be
+			# waited for at the next one, and fall behind for good, each line of it shown twice)
+			if any(lineToAdd in futures[hostname][0] for hostname in working_index_keys - buddy) and lineToAdd not in itertools.islice(futures[golden_hostname][0], 1, None):
 				defer = True
 				working_index_keys -= buddy
 		if not defer:
@@ -6629,9 +6763,9 @@ def _ssh_connect_error(line):
 	match = _SSH_CONNECT_ERROR.fullmatch(line.strip())
 	return match.groups() if match else None
 
-def _displayed_stderr(host):
+def _displayed_stderr(host, returncode=...):
 	'''
-	The stderr lines the pretty output shows for host.
+	The stderr lines the pretty output shows for host. returncode: the code of a try that is ending, before the host gets it.
 
 	When ssh could not connect to the host (_ssh_connect_failure: its own connect line, never a remote
 	command's), that line is shown as a summary without the host name, so unreachable hosts merge into one
@@ -6639,7 +6773,7 @@ def _displayed_stderr(host):
 	printed, and so is a copy's connect line when ssh says the host never spoke (_ssh_never_spoke): it is a
 	ProxyJump child's, and names the jump host. host.stderr keeps ssh's line for JSON and greppable output.
 	'''
-	failure = _ssh_connect_failure(host)
+	failure = _ssh_connect_failure(host, returncode)
 	if not failure or failure[2] not in _SSH_CONNECT_ERROR_SUMMARIES or _ssh_never_spoke(host):
 		return host.stderr
 	index, port, reason = failure
@@ -6861,6 +6995,16 @@ def _output_chunks(hosts, usejson, greppable, quiet, encoding, keyPressesIn, err
 			CMDsOut = [''.join(cmd).encode(encoding=encoding,errors='backslashreplace').decode(encoding=encoding,errors='backslashreplace').replace('\\n', '↵') for cmd in keyPressesIn if cmd]
 			yield 'User Inputs: '+ '\nUser Inputs: '.join(CMDsOut)
 	else:
+		# run_command_on_hosts gives a program one Host for each command that ran on it: the results of each command are a text of their own
+		commands = [{}]
+		for host in hosts:
+			if host.name in commands[-1]:
+				commands.append({})
+			commands[-1][host.name] = host
+		*earlier, hosts = [list(command.values()) for command in commands]
+		for results in earlier:
+			yield from _output_chunks(results, False, False, quiet, encoding, None, False)
+			yield '\n'
 		try:
 			diff_display_threshold = float(DEFAULT_DIFF_DISPLAY_THRESHOLD)
 			if diff_display_threshold < 0 or diff_display_threshold > 1:
@@ -6992,22 +7136,22 @@ def _note_rights_gathered(hosts, started):
 
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''
-	Print / generate the output of the hosts to the terminal
+	Print / generate the output of the hosts to the terminal: of every host, whether it failed or not, and however quiet the run was. (Those that failed
+	alone: generate_output with errors_only)
 
 	Args:
 		hosts (list): A list of Host objects
 		usejson (bool, optional): Whether to print the output in JSON format. Defaults to False.
-		quiet (bool, optional): Whether to print the output. Defaults to False.
+		quiet (bool, optional): Only return the output, print nothing. Defaults to False.
 
 	Returns:
-		str: The pretty output generated 
+		str: The pretty output generated
 	'''
-	global __global_suppress_printout
 	global _encoding
 	global __keyPressesIn
 	for host in hosts:
 		host.output.clear()
-	rtnStr = generate_output(hosts,usejson,greppable,encoding=_encoding,keyPressesIn=__keyPressesIn,errors_only=__global_suppress_printout)
+	rtnStr = generate_output(hosts,usejson,greppable,encoding=_encoding,keyPressesIn=__keyPressesIn)
 	if not quiet:
 		try:
 			# flushed now: a reader that is gone fails here, not in the flush at exit
@@ -7020,7 +7164,7 @@ def _stream_output(hosts,usejson = False,greppable = False):
 	'''
 	print_output for mssh's own run: the output goes to stdout a chunk at a time as it is made, instead of
 	being made into one string first, then encoded whole to print (more memory than the hosts' output itself
-	takes, several times over). Prints the same text, returns nothing.
+	takes, several times over). Prints the same text (with --error_only of the hosts that failed alone), returns nothing.
 	'''
 	for host in hosts:
 		host.output.clear()
@@ -7043,11 +7187,14 @@ def _output_reader_gone():
 	Stop quietly when whatever reads our output has gone (mssh ... | head, or q in less).
 
 	Like a program SIGPIPE ends: no traceback, and no more commands or repeats start. What ran
-	still counts towards the exit code, as after a Ctrl-C between runs. stdout, and stderr when
+	still counts towards the exit code, which a Ctrl-C makes 1 at least. stdout, and stderr when
 	it is the same pipe (2>&1), are pointed at devnull as the Python docs suggest, so later
 	writes and the flush at exit do not fail again.
 	'''
 	global _emo
+	global _reader_gone
+	# (a Ctrl-C that came first stands: one that ends tee too left no reader, and was no success)
+	_reader_gone = _reader_gone or not _emo
 	_emo = True
 	try:
 		stdout_fd = sys.stdout.fileno()
@@ -7615,30 +7762,30 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 	Put what the finished hosts' tries showed (Host.unreachable) on the unreachable list, and write it. A host the last try that
 	told found unreachable is listed for unavailable_host_expiry seconds; one it showed to answer (a try that returned 0, or one
 	of mssh's own ssh, scp or rsync that did not show it unreachable, without ssh's log too) comes off; a host no try told of
-	keeps its entry as it was. unavailableHosts is the run's own: the shared list, or under -a a dict of what this run found,
-	which an entry of an earlier run left as it was does not join.
+	keeps its entry as it was, and so does each that another mssh put on the list, or took off, since this run read it: the file is
+	read again. unavailableHosts is the run's own: the shared list, or under -a a dict of what this run found, which an entry of an
+	earlier run left as it was does not join.
 	'''
 	global __globalUnavailableHosts
-	availableHosts = set()
+	availableHosts, found = set(), {}
 	for host in hosts:
+		name = _listed_as(host.name, host.ip, host.interface_ip_prefix, host.extraargs)
 		if host.unreachable:
-			unavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
-			__globalUnavailableHosts[host.name] =  int(time.time() + unavailable_host_expiry)
+			found[name] = int(time.time() + unavailable_host_expiry)
 		elif host.unreachable is False:
-			availableHosts.add(host.name)
-			unavailableHosts.pop(host.name, None)
-			__globalUnavailableHosts.pop(host.name, None)
-	unavailable_to_persist = dict(__globalUnavailableHosts)
-	unavailable_to_persist.update(unavailableHosts)
-	canonical_unavailable = _write_unavailable_hosts_file(_unavailable_hosts_file_path(), unavailable_to_persist, availableHosts)
-	own = {name: canonical_unavailable[name] for name in unavailableHosts if name in canonical_unavailable}
+			availableHosts.add(name)
+	path = _unavailable_hosts_file_path()
+	unavailable_to_persist = _read_unavailable_hosts_file(path) if path and os.path.exists(path) else dict(__globalUnavailableHosts)
+	unavailable_to_persist.update(found)
+	canonical_unavailable = _write_unavailable_hosts_file(path, unavailable_to_persist, availableHosts)
+	own = {name: canonical_unavailable[name] for name in set(unavailableHosts).union(found) if name in canonical_unavailable}
 	__globalUnavailableHosts.clear()
 	__globalUnavailableHosts.update(canonical_unavailable)
 	if unavailableHosts is not __globalUnavailableHosts:
 		unavailableHosts.clear()
 		unavailableHosts.update(own)
 	if __DEBUG_MODE:
-		print(f'Unreachable hosts: {unavailableHosts}')
+		eprint(f'Unreachable hosts: {unavailableHosts}')
 
 def _stream_is_terminal(stream):
 	'''True when stream is an open terminal: False when it is redirected, closed, or None (its fd was closed at start).'''
@@ -8146,7 +8293,7 @@ def record_failed_hosts(failed, ran, logged_in):
 	'''
 	Keep the hosts that did not return 0 in a run for the Ctrl-R menu, written as failed_hosts: names them; what an earlier run left stays where all
 	of the run's hosts failed, as those are the hosts just used. One with a user is kept only where a host was logged in to as that user, else it
-	may be a password typed as one (hunter2@web1).
+	may be a password typed as one (hunter2@web1); so may a name that nothing here knows, unless it was logged in to.
 
 	Args:
 		failed (set): Names of the run's hosts that failed, or were skipped as unreachable, in some command or repeat
@@ -8154,7 +8301,7 @@ def record_failed_hosts(failed, ran, logged_in):
 		logged_in (set): Names of those that were logged in to
 	'''
 	users = {''}.union(_user_and_host(name)[0] for name in logged_in)
-	names = {name for name in failed if _as_written(name) and _user_and_host(name)[0] in users}
+	names = {name for name in failed if _as_written(name) and _user_and_host(name)[0] in users and (name in logged_in or name.rpartition('@')[2] not in _taken_as_typed)}
 	if names and failed != ran:
 		_keep_for_completion(_LAST_FAILED_FILE, ','.join(compact_hostnames_local(names)) + '\n')
 
@@ -8275,21 +8422,21 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		commands (list or None): List of commands to run on the hosts. If files are used, defines the destination: an empty one ('' or ['']) stops the call, None and [] copy each file to its own path. Default: None.
 		oneonone (bool): If True, run each command on the corresponding host (1:1 mapping). Default: DEFAULT_ONE_ON_ONE.
 		timeout (int): Idle timeout: stop a host's command after this many seconds without output. Default: DEFAULT_TIMEOUT.
-		password (str): The ssh password. With ipmi, only for the ssh to a host whose IPMI logins all failed: the BMCs' login is DEFAULT_IPMI_USERNAME and DEFAULT_IPMI_PASSWORD. Default: DEFAULT_PASSWORD.
+		password (str): The ssh password. With ipmi, only for a copy, and for the ssh to a host whose IPMI logins all failed: the BMCs' login is DEFAULT_IPMI_USERNAME and DEFAULT_IPMI_PASSWORD. Default: DEFAULT_PASSWORD.
 		no_watch (bool): If True, do not use curses TUI; just print output. Default: DEFAULT_NO_WATCH.
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
 		max_connections (int): Maximum concurrent SSH sessions. Default: 4 * os.cpu_count().
 		file (path, iterable of paths or None): Files to copy to hosts. '', None and [] are no file: commands run on the hosts. An empty path in a list is a file that is not there. Default: None.
 		files: Deprecated: more files, as file. Default: None.
-		ipmi (bool): Use IPMI instead of SSH. Default: DEFAULT_IPMI.
+		ipmi (bool): Use IPMI instead of SSH; a copy goes over ssh, as without it. Default: DEFAULT_IPMI.
 		interface_ip_prefix (str or None): Override IP prefix for host connection. Default: DEFAULT_INTERFACE_IP_PREFIX.
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
 		scp (bool): Use scp for file transfer (instead of rsync). Default: DEFAULT_SCP.
 		gather_mode (bool): Gather files from hosts (pull mode). Default: False.
 		username (str or None): The ssh user (with ipmi, as password). Default: DEFAULT_USERNAME.
 		extraargs (str or list or None): Extra args for SSH/SCP/rsync. Default: DEFAULT_EXTRA_ARGS.
-		skip_unreachable (bool): Skip hosts marked as unreachable (each is returned, not run, with return code 255). Default: DEFAULT_SKIP_UNREACHABLE.
+		skip_unreachable (bool): Skip hosts marked as unreachable (each is returned, not run, with return code 255). With a route in extraargs a host is listed, and skipped, for that route alone. Default: DEFAULT_SKIP_UNREACHABLE.
 		no_env (bool): Do not load environment variables from shell. Default: DEFAULT_NO_ENV.
 		greppable (bool): Output in greppable table format. Default: DEFAULT_GREPPABLE_MODE.
 		will_update_unreachable_hosts (bool): Update global unreachable hosts file. Default: _DEFAULT_UPDATE_UNREACHABLE_HOSTS.
@@ -8337,7 +8484,10 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		_emo = False
 		_stopping = False
 	_no_env = no_env
+	_ask_ssh_with(extraargs, copy_id and not (commands or file or files))
 	_reported_invalid_hosts.clear()
+	if called:
+		_look_up_again()
 	_refresh_expansion_caches()
 	# processRunOnHosts switches sharing on for each command: not here, as no_start runs none
 	_reset_shared_lines(sharing=False)
@@ -8363,6 +8513,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		read_from = unavailable_path
 		if os.path.exists(unavailable_path):
 			loaded_unavailable = _read_unavailable_hosts_file(unavailable_path)
+			# (a host that another mssh took off since this program's last run is off here too)
+			__globalUnavailableHosts.clear()
 		else:
 			# after an upgrade from 6.55 a run reads its list, until one writes ours (with the hosts it read, as any list it read):
 			# from then on ours is the list (a host this mssh takes off stays off)
@@ -8399,6 +8551,18 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	targetHostDic = namedHosts = expand_hostnames(hostTokens, username=username)
 	for misread in sorted(_misread_met):
 		_warn_of_misread(*misread)
+	if _taken_as_typed:
+		named = {host.rpartition('@')[2] for host in namedHosts}
+		for name in sorted(_taken_as_typed & (skipNames - named)):
+			# (as without a route in -ea: it may be a slip, and the host that was meant gets the command)
+			_validate_host(name, to_skip=f'{_skip_list_name(skip_hosts)}hosts NOT skipped for {name!r}: ', why='is no host of this run, and has no address here')
+		as_typed = _taken_as_typed & (named - skipNames)
+		if as_typed and not (quiet or no_output):
+			# (a network, a wildcard or an address to skip cannot leave such a name out: there is no address to compare)
+			# (skipNames holds the address of each name to skip too, so an alias, a hosts-file name or a DNS name leaves out by address as well)
+			by_address = skipRanges or any(getIP(name, local=True) == name for name in skipNames)
+			eprint(f"Warning: no address found here for {','.join(compact_hostnames_local(as_typed))}: taken as typed, as the route in -ea may know the name"
+				+ (' ( -X by address leaves none of them out )' if by_address else ''))
 	def on_hosts():
 		'''The hosts named and those skipped, for the lines that say what runs. (A million hosts take a minute: not where no line does)'''
 		return f"on hosts: {','.join(compact_hostnames_local(namedHosts))}" + (f"; skipping: {skipHostStr}" if skipHostStr else '')
@@ -8433,6 +8597,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			or address and skipRanges and in_range(address) for address in {ip}.union(_prefixed_address(ip, prefix) for prefix in prefixes(host)))}
 		if not targetHostDic and not called:
 			eprint('Warning: -X, --skip_hosts leaves no hosts to run on')
+	if ipmi and (file or file_sync):
+		# (a config may make every run one of --ipmi. Behind the skip list: a host left out by its BMC's address gets no copy either)
+		ipmi = False
+		if not (quiet or no_output):
+			eprint('Warning: --ipmi copies no files: they go to the hosts over ssh, as without it')
 	if not (quiet or no_output):
 		# said once here, to a script too: run_command's own warning only reaches the TUI
 		unprefixed = {}
@@ -8449,67 +8618,10 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			unavailable_host_expiry=unavailable_host_expiry, pre_merge=pre_merge_hosts)
 	def listed(host):
 		'''When host stops being skipped, when it was unreachable in a recent run (with -a, in an earlier command of this run); else None.'''
-		if skip_unreachable and host in unavailableHosts and unavailableHosts[host] > time.time():
-			return unavailableHosts[host]
+		name = _listed_as(host, targetHostDic[host], interface_ip_prefix, extraargs)
+		if skip_unreachable and name in unavailableHosts and unavailableHosts[name] > time.time():
+			return unavailableHosts[name]
 		return None
-	if copy_id:
-		if 'ssh-copy-id' in _binPaths:
-			# we will copy the id to the hosts
-			if any(letter == 'F' for _, _, letter, _, _ in _ssh_options_read(_extra_args_words(extraargs))) and not (quiet or no_output):
-				eprint("Warning: ssh-copy-id takes no -F of -ea's: the key goes to the hosts as your own ssh config has them")
-			hosts = []
-			# the ssh-copy-id runs: their results are the hosts' results, a failed one is a failed host
-			copied = []
-			for host in targetHostDic:
-				under_sshpass = bool(password and 'sshpass' in _binPaths)
-				# host already carries user@ when username is set, see expand_hostnames. The key goes to the address the commands go to (-pre)
-				address = _prefixed_address(targetHostDic[host], interface_ip_prefix)
-				command = _copy_id_command(host if address == targetHostDic[host] else ''.join(host.rpartition('@')[:2]) + address, identity_file, extraargs, with_files=bool(file or file_sync))
-				expiry = listed(host)
-				if expiry is not None:
-					# skipped as its command is (-a tries it): reported with the other copies, not counted
-					skipped = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host])
-					if not __global_suppress_printout:
-						eprint(f"Skipping unavailable host: {host}")
-					_mark_skipped_unreachable(skipped, expiry, this_run_only)
-					(hosts if under_sshpass else copied).append(skipped)
-					continue
-				if under_sshpass or no_start:
-					# _build_command puts sshpass in front: the password stays out of the command mssh shows
-					hosts.append(Host(host, command,identity_file=identity_file,shell=True,ip = targetHostDic[host],extraargs=extraargs,interface_ip_prefix=interface_ip_prefix))
-				else:
-					# ssh-copy-id asks for the password on the terminal, one host after the other. Every word of
-					# command is quoted; os.system, not Popen, so a Ctrl-C reaches only ssh-copy-id (see below)
-					eprint(f"> {command}")
-					typed = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host])
-					typed.returncode = _wait_status_return_code(os.system(command))
-					if typed.returncode == 0:
-						# ssh-copy-id logged in: the host answered
-						typed.unreachable = False
-					copied.append(typed)
-					if typed.returncode == -signal.SIGINT:
-						# os.system ignores Ctrl-C, the ssh-copy-id it ran got it: stop, as a shell loop does
-						eprint('Ctrl C caught, not copying the id to the other hosts')
-						_emo = True
-						break
-			if copied and will_update_unreachable_hosts:
-				# as for the copies under -p (processRunOnHosts): one that succeeded takes its host off the list
-				_update_unreachable_list(copied, unavailableHosts, unavailable_host_expiry)
-			if hosts and not no_start:
-				run(hosts)
-			copied += hosts
-			if not (commands or file):
-				# main() counts the hosts ssh-copy-id failed on, as for any command
-				return copied
-			if not called:
-				_count_failed_copies(copied)
-			if _emo:
-				_abort(1, 'Ctrl C caught, not starting the command', called=called)
-		else:
-			eprint(f"Warning: ssh-copy-id not found in {_binPaths} , skipping copy id to the hosts")
-			if not (commands or file):
-				# 127: the shell's code for a command it cannot find
-				_abort(127, "ssh-copy-id not found, no id copied", called=called)
 	if file and not commands:
 		# if files are specified but not target dir, we default to file sync mode
 		file_sync = True
@@ -8556,6 +8668,67 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 					eprint('Warning: ' + _KEPT_LINK_WARNINGS[why].format(path=path, target=target))
 		if __DEBUG_MODE:
 			eprint(f"Files: {file!r}")
+	if copy_id:
+		if 'ssh-copy-id' in _binPaths:
+			# we will copy the id to the hosts
+			if any(letter == 'F' for _, _, letter, _, _ in _ssh_options_read(_extra_args_words(extraargs))) and not (quiet or no_output):
+				eprint("Warning: ssh-copy-id takes no -F of -ea's: the key goes to the hosts as your own ssh config has them")
+			hosts = []
+			# the ssh-copy-id runs: their results are the hosts' results, a failed one is a failed host
+			copied = []
+			for host in targetHostDic:
+				under_sshpass = bool(password and 'sshpass' in _binPaths)
+				# host already carries user@ when username is set, see expand_hostnames. The key goes to the address the commands go to (-pre)
+				command = _copy_id_command(_reached_as(host, targetHostDic[host], interface_ip_prefix), identity_file, extraargs, with_files=bool(file or file_sync))
+				expiry = listed(host)
+				if expiry is not None:
+					# skipped as its command is (-a tries it): reported with the other copies, not counted
+					skipped = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host])
+					if not __global_suppress_printout:
+						eprint(f"Skipping unavailable host: {host}")
+					_mark_skipped_unreachable(skipped, expiry, this_run_only)
+					(hosts if under_sshpass else copied).append(skipped)
+					continue
+				if under_sshpass or no_start:
+					# _build_command puts sshpass in front: the password stays out of the command mssh shows
+					hosts.append(Host(host, command,identity_file=identity_file,shell=True,ip = targetHostDic[host],extraargs=extraargs,interface_ip_prefix=interface_ip_prefix))
+				else:
+					# ssh-copy-id asks for the password on the terminal, one host after the other. Every word of
+					# command is quoted
+					eprint(f"> {command}")
+					typed = Host(host, command, identity_file=identity_file, shell=True, ip=targetHostDic[host], extraargs=extraargs, interface_ip_prefix=interface_ip_prefix)
+					typed.returncode = _run_on_terminal(command)
+					if typed.returncode == 0:
+						# ssh-copy-id logged in: the host answered
+						typed.unreachable = False
+					copied.append(typed)
+					if typed.returncode == 130:
+						# stop, as a shell loop does
+						eprint('Ctrl C caught, not copying the id to the other hosts')
+						_emo = True
+						break
+			if copied and will_update_unreachable_hosts:
+				# as for the copies under -p (processRunOnHosts): one that succeeded takes its host off the list
+				_update_unreachable_list(copied, unavailableHosts, unavailable_host_expiry)
+			if hosts and not no_start:
+				run(hosts)
+			copied += hosts
+			if not (commands or file):
+				# main() counts the hosts ssh-copy-id failed on, as for any command
+				return copied
+			if not called:
+				_count_failed_copies(copied)
+			if _emo:
+				if _reader_gone and not called:
+					# the reader of our output left while the keys went out (| less, q): no command starts, so this is no success. It is no Ctrl C either
+					_exit_with_code(max(1, __mainReturnCode))
+				_abort(1, 'Ctrl C caught, not starting the command', called=called)
+		else:
+			eprint(f"Warning: ssh-copy-id not found in {_binPaths} , skipping copy id to the hosts")
+			if not (commands or file):
+				# 127: the shell's code for a command it cannot find
+				_abort(127, "ssh-copy-id not found, no id copied", called=called)
+	places = {host: place for place, host in enumerate(targetHostDic)}
 	def new_host(host, command):
 		'''The Host running command on host: skipped (not run, return code 255) if it was unreachable in a recent run.'''
 		if file_sync:
@@ -8565,6 +8738,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		new = Host(host, command, files=files, ipmi=ipmi, interface_ip_prefix=interface_ip_prefix, scp=scp, extraargs=extraargs,
 			gatherMode=gather_mode, identity_file=identity_file, ip=targetHostDic[host])
 		new.file_sync = bool(file_sync)
+		new.index = places[host]
 		expiry = None if ipmi else listed(host)
 		if expiry is not None:
 			if not __global_suppress_printout:
@@ -8574,10 +8748,19 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	if oneonone:
 		hosts = []
 		# skipped hosts get no command, unreachable hosts keep their command slot and are skipped below
-		if len(commands) != len(targetHostDic):
+		named = len(targetHostDic)
+		if commands and not (called or file or file_sync) and all(len(command.split()) == 1 for command in commands):
+			# Words typed one by one are one command only where the line itself names one host. Else each is
+			# the command of its host, and then each name has to be a host: which of the words was its own, nothing says (one that -X leaves out has none)
+			# (counted host by host: a range of users is one name here and a login for each user in namedHosts, which would hide a name that is no host)
+			lost = Counter(name.rpartition('@')[2] for name in expand_hostnames_local(hostTokens)[0]) - Counter(name.rpartition('@')[2] for name in namedHosts)
+			named = len(namedHosts) + sum(lost.values())
+			if len(set(hostTokens)) == named == len(targetHostDic) == 1:
+				commands = [' '.join(commands)]
+		if len(commands) != len(targetHostDic) or len(commands) > 1 and named > len(namedHosts):
 			eprint("Error: the number of commands must be the same as the number of hosts")
 			eprint(f"Number of commands: {len(commands)}")
-			eprint(f"Number of hosts: {len(targetHostDic)}")
+			eprint(f"Number of hosts: {len(targetHostDic)}" + (f' of {named} named' if named > len(targetHostDic) else ''))
 			_abort(255, "Number of commands and hosts do not match", called=called)
 		if not __global_suppress_printout:
 			eprint('-'*80)
@@ -9217,9 +9400,10 @@ def get_parser():
 	parser.add_argument('-uhe','--unavailable_host_expiry', type=_whole_number, help=_plain_help(f"Time in seconds to expire the unavailable hosts (default: {DEFAULT_UNAVAILABLE_HOST_EXPIRY})"), default=DEFAULT_UNAVAILABLE_HOST_EXPIRY)
 	parser.add_argument('-X',"-sh","--skip_hosts", type=str, action=_AddHosts, help=_plain_help(f"Skip the hosts in the list. Given again, it adds to the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
 	parser.add_argument('--generate_config_file', action='store_true', help='Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout')
-	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, Warning: will over write CLI options. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
+	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, after the default ones. An option given on the command line wins over its setting. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
 	parser.add_argument('--store_config_file',type = _path_to_write,nargs='?',help=_plain_help(f'Refresh / store the specified config file with new params and command line args into the config file. Defaults to the first config file found in search path: {__working_config_file}'),const=...)
-	parser.add_argument('--debug', action='store_true', help='Print debug information')
+	# (as the config has it: the setting itself is what an earlier main() in this program was given)
+	parser.add_argument('--debug', action='store_true', help='Print debug information', default=__configs_from_file.get('__DEBUG_MODE', False))
 	parser.add_argument('-ci','--copy_id', action='store_true', help='Copy the ssh id to the hosts')
 	parser.add_argument('-I','-nh','--no_history', action='store_true', help=_plain_help(f'Do not record the command to history. Default: {DEFAULT_NO_HISTORY}'), default=DEFAULT_NO_HISTORY)
 	parser.add_argument('-hf','--history_file', type=str, help=_plain_help(f'The file to store the history. (default: {DEFAULT_HISTORY_FILE})'), default=DEFAULT_HISTORY_FILE)
@@ -9495,19 +9679,16 @@ _SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
 _DISPLAY_FLAGS = frozenset(('no_watch', 'json', 'greppable', 'no_output', 'error_only', 'success_hosts',
 	'single_window', 'return_zero', 'no_history', 'debug', 'force_truecolor'))
 
-def _options_after_the_command_note(argv, parser=None):
+def _options_after_the_command(argv, parser=None):
 	'''
-	A note for the words of argv mssh reads as its own options after the first word of the remote
-	command, or None. mssh reads its options anywhere on the line, so a remote command typed
-	unquoted loses them: `mssh all df -h` prints mssh's help, `mssh all uname -a` runs uname without
-	-a. Words after "--" are the command's, and mssh reads no option after a word it stops at.
+	The words of argv mssh reads as its own options after the first word of the remote command: a list of (where the word behind it and its value stands, the
+	word, its readings, whether it takes a value, whether it stands behind a quoted word), and where the last word stands that is no option and no value (-1:
+	there is none). mssh reads its options anywhere on the line, so a remote command typed unquoted loses them: `mssh all df -h` prints mssh's help, `mssh all
+	uname -a` runs uname without -a. Words after "--" are the command's, and mssh reads no option after a word it stops at.
 
 	The shell has removed the quotes, so `mssh web1 'uptime' -q` reads as `mssh web1 uptime -q`.
-	Nothing is noted where the line shows the option was meant for mssh: after a command word the
-	shell could not have given unquoted (one holding a space or a shell character), and for display
-	flags (_DISPLAY_FLAGS) at the end of the line. The note repeats no typed word but the option
-	words, without their values (_shown_option_word). It reads the words as mssh does (_with_passed_on_values:
-	'-p hunter2' is -p=hunter2).
+	A command word that the shell could not have given unquoted holds a space or a shell character: behind one the option was most likely meant for mssh.
+	It reads the words as mssh does (_with_passed_on_values: '-p hunter2' is -p=hunter2).
 	'''
 	parser = parser or get_parser()
 	actions = parser._option_string_actions
@@ -9540,12 +9721,19 @@ def _options_after_the_command_note(argv, parser=None):
 				or not _looks_like_option(words[index], actions)):
 			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values)
 			index += 1
-		if len(positionals) >= 2 and not quoted:
-			found.append((index, word, readings, takes_next or readings[-1].nargs != 0))
+		if len(positionals) >= 2:
+			found.append((index, word, readings, takes_next or readings[-1].nargs != 0, quoted))
+	return found, positionals[-1] if positionals else -1
+
+def _options_after_the_command_note(argv, parser=None):
+	'''
+	A note for the options that _options_after_the_command lists, or None. Not behind a quoted word, nor for display flags (_DISPLAY_FLAGS) at the end of the
+	line, which were meant for mssh. The note repeats no typed word but the option words, without their values (_shown_option_word).
+	'''
+	found, last = _options_after_the_command(argv, parser)
 	# a display flag is noted only among the command's words, not after the last of them
-	last = positionals[-1] if positionals else -1
-	found = [(word, readings) for at, word, readings, takes_value in found
-		if takes_value or at <= last or not all(action.dest in _DISPLAY_FLAGS for action in readings)]
+	found = [(word, readings) for at, word, readings, takes_value, quoted in found
+		if not quoted and (takes_value or at <= last or not all(action.dest in _DISPLAY_FLAGS for action in readings))]
 	if not found:
 		return None
 	names = []
@@ -9562,6 +9750,50 @@ def _options_after_the_command_note(argv, parser=None):
 	return ("Note: mssh read {} after the remote command's first word as its own option{} ({}). If {} meant for the remote "
 		"command, quote the command.").format(', '.join(_shown_option_word(word, readings) for word, readings in found),
 		's' if several else '', ', '.join(names), 'they were' if several else 'it was')
+
+def _is_no_copy(args, argv):
+	'''
+	Whether the words behind the hosts are a remote command whose own -f or -s mssh read as its --file or --file_sync. As a copy, `grep -f LIST /etc/passwd` puts
+	LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in the place of theirs, and the exit code is 0. A copy with the
+	option behind its words has a destination first (web1 /tmp/ -f a.txt) or a path of this machine (web1 ./data -fs). So it is a command where that first word
+	- is a program: its name (rm, grep, useradd), or a path in the system's own folders, here or not (/bin/hostname -s, /usr/sbin/slurmd -f CONF);
+	- is another executable file here (/usr/local/bin/tool -f CONF), but for a sync that names no path behind its -s (/usr/local/bin/* -s);
+	- sets a variable (LD_LIBRARY_PATH=/opt/lib /opt/app/bin/app), or is one of several destinations of which one has no / (/opt/app/bin/ctl start, sudo rm);
+	- of a sync, or the path behind its -s, is not here (nginx -s reload). In a fetch, whose paths are the hosts': where one of the words has no /.
+	No command: a file that goes to its own name, or a program that goes to a program's place (/usr/local/bin/tool -f ./new.sh; for the first kind only where its
+	name begins with that program's: /bin/rm -f ./oldtool). Nor a -fs with no word behind it but its path (web1 tool notes -fs), which is mssh's own, but where
+	a program is named and not all of the words are here.
+	'''
+	first, files = args.commands[0] if args.commands else '', args.file or []
+	if not first or not (files or args.file_sync):
+		return False
+	def named(path):
+		return os.path.lexists(path) or bool(glob.glob(path, recursive=True))
+	def runs(path):
+		return os.path.isfile(path) and os.access(path, os.X_OK)
+	def bare(word):
+		return {'/', os.sep}.isdisjoint(word)
+	found, last = _options_after_the_command(argv)
+	taken = [(at, word) for at, word, readings, _, _ in found if any(action.dest in ('file', 'file_sync') for action in readings)]
+	if not taken:
+		return False
+	folder, place = os.path.split(first)
+	program = (bool(shutil.which(first) or shutil.which(first, path='/usr/sbin:/sbin')) if bare(first)  # (a user's PATH may lack these two)
+		else bool(place) and folder in ('/bin', '/sbin', '/usr/bin', '/usr/sbin'))
+	if args.file_sync:
+		if all(at > last and word.partition('=')[0] in ('-fs', '--file_sync') for at, word in taken):
+			return program and not args.gather_mode and not all(map(named, args.commands))
+		if program or runs(first) and files:
+			return True
+		if args.gather_mode:
+			return bool(files) and any(map(bare, args.commands))
+		return not all(map(named, [first] + [path for path in files if path]))
+	if re.match(r'[A-Za-z_]\w*=', first) or len(args.commands) > 1 and any(map(bare, args.commands)):
+		return True
+	def goes_there(path):
+		name = os.path.basename(path)
+		return name == place or (args.gather_mode or runs(path)) and (not program or name.startswith(place))
+	return (program or runs(first)) and not (all(at > last for at, _ in taken) and any(map(goes_there, files)))
 
 # the IPMI options: argparse dest -> IPMI definition key
 _IPMI_OPTIONS = (
@@ -9622,7 +9854,9 @@ def process_args(args = None):
 	extraargs_default = parser.get_default('extraargs')
 	# and whether -X is: a second one adds to the first, also where that repeats the default (_AddHosts)
 	skip_hosts_default = parser.get_default('skip_hosts')
-	parser.set_defaults(extraargs=_NOT_GIVEN, skip_hosts=_NOT_GIVEN, **{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
+	# and whether -t is: it goes before -T, a 0 (never) too
+	timeout_default = parser.get_default('timeout')
+	parser.set_defaults(extraargs=_NOT_GIVEN, skip_hosts=_NOT_GIVEN, timeout=_NOT_GIVEN, **{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
 	_install_signal_handlers()
 	args = _parse_command_line(parser, args)
 	_extraargs_given = args.extraargs is not _NOT_GIVEN
@@ -9630,6 +9864,10 @@ def process_args(args = None):
 		args.extraargs = extraargs_default
 	if args.skip_hosts is _NOT_GIVEN:
 		args.skip_hosts = skip_hosts_default
+	if args.timeout is _NOT_GIVEN:
+		args.timeout = timeout_default
+	else:
+		args.use_script_timeout = False
 	for dest in ('extraargs', 'ipmi_args'):
 		# argparse before Python 3.11 drops a "--" given as an option's value (the echo said --extraargs='[]')
 		if getattr(args, dest, None) == []:
@@ -9645,7 +9883,7 @@ def process_args(args = None):
 		args.env_file = None
 	elif args.env_file and names_no_file(args.env_file):
 		# (the default files are not read in its place: an alias of theirs may stand for other machines. As for --config_file, no typed word is repeated)
-		eprint('Warning: -ef, --env_file has a path with no file: no env file is read.')
+		eprint('Warning: -ef, --env_file has a path with no file: the default env files are not read.')
 	if '' in args.env_files:
 		eprint('Warning: -efs, --env_files has an empty path: it adds no file.')
 		args.env_files = [path for path in args.env_files if path]
@@ -9730,7 +9968,9 @@ def process_config_file(args):
 		else:
 			configFileToWriteTo = None
 		written = write_default_config(args,configFileToWriteTo,force=args.generate_config_file)
-		if not args.commands and not args.file:
+		# (with a command or a copy the exit code is theirs. Beside --copy_id alone a store that failed ends the run here, with 1, as up to 6.90: the
+		# key would be copied and the code be 0)
+		if not args.commands and not args.file and (not args.copy_id or configFileToWriteTo and not written):
 			# a failed write already printed the new config, the file holds the old one (or nothing)
 			if configFileToWriteTo and written:
 				# what was written: root may not read it back (an NFS home that squashes root)
@@ -9743,9 +9983,12 @@ def process_config_file(args):
 
 def process_commands(args):
 	# (the words behind the hosts are paths in a copy. An empty word, a script's "$SVC" with nothing in it, is one of the command's words, as it is to
-	# ssh; one on one it is the command of its host)
+	# ssh; one on one it is the command of its host. A typed -11 says that each word is (run_command_on_hosts), so nothing is asked. A config that makes every
+	# run one on one does not say it of this line, `mssh web1,web2 sudo reboot`: reboot would run on web2, so mssh asks, as without it; beside such a config also
+	# where -11 is typed)
 	one_word = (1,) if args.oneonone else (0, 1)
-	if not (args.file or args.file_sync) and len(args.commands) > 1 and all(len(command.split()) in one_word for command in args.commands):
+	if (not (args.oneonone and not DEFAULT_ONE_ON_ONE or args.file or args.file_sync) and len(args.commands) > 1
+			and all(len(command.split()) in one_word for command in args.commands)):
 		_drop_what_waits()
 		eprint("Multiple one word command detected, what to do? (1/m/n)")
 		eprint(f"1:  Run 1 command [{' '.join(args.commands)}] on all hosts ( default )")
@@ -9868,11 +10111,9 @@ def _with_control_master_block(content):
 def _old_control_paths(content):
 	'''Line numbers of the old block's ControlPath left in content (a copy of it someone changed).'''
 	stripped = [line.strip() for line in content.splitlines()]
-	block_lines = [line.strip() for line in _control_master_block().encode().splitlines()]
-	# the current block's first Match has the same line, with the real /run/user
-	start = _find_lines(stripped, block_lines)
-	ours = range(start, start + len(block_lines)) if start >= 0 else ()
-	return [index + 1 for index, line in enumerate(stripped) if line == _OLD_CONTROL_MASTER_LINES[2] and index not in ours]
+	# (behind a Match of the current block, whatever was changed in the rest of it, the same line counts only where the place is there)
+	guards = [line.strip() for line in _control_master_block().encode().splitlines() if line.startswith(b'Match exec ')]
+	return [index + 1 for index, line in enumerate(stripped) if line == _OLD_CONTROL_MASTER_LINES[2] and not (index and stripped[index - 1] in guards)]
 
 def _replace_file(path, content, mode=None, follow=True, owner=True, aside=None):
 	'''
@@ -9958,6 +10199,7 @@ def _move_aside_and_replace(target, aside, new):
 
 def process_control_master_config(args):
 	if args.add_control_master_config:
+		failed = False
 		try:
 			ssh_config_file = os.path.expanduser('~/.ssh/config')
 			# the same rules as write_default_config: under sudo the user's own ~/.ssh is written with their
@@ -9995,13 +10237,16 @@ def process_control_master_config(args):
 					eprint("Warning: ~/.ssh/config line {} is {!r}, which mssh's README once gave: {}. Take the line out.".format(index + len(lines), lines[-1].decode(), why))
 		except PermissionError as e:
 			# a link of someone else, or a file we may not write: nothing to debug
+			failed = True
 			eprint(f"Error adding ControlMaster configuration: {e}")
 		except Exception as e:
+			failed = True
 			eprint(f"Error adding ControlMaster configuration: {e}")
 			import traceback
 			traceback.print_exc()
-		if not args.commands and not args.file:
-			_exit_with_code(0, "Done configuring ControlMaster.")
+		if not args.commands and not args.file and not args.copy_id:
+			# (as after --store_config_file: a command on the line runs, and the exit code is its own)
+			_exit_with_code(1 if failed and not args.return_zero else 0, None if failed else "Done configuring ControlMaster.")
 	return args
 
 def set_global_with_args(args):
@@ -10016,18 +10261,20 @@ def set_global_with_args(args):
 	global DEFAULT_DIFF_DISPLAY_THRESHOLD
 	global FORCE_TRUECOLOR
 	global DEFAULT_HOST_FILE
-	_emo = False
+	global _reader_gone
+	_emo = _reader_gone = False
 	_stopping = False
-	if args.env_file:
-		_env_files = [args.env_file]
-	else:
-		_env_files = DEFAULT_ENV_FILES + args.env_files if args.env_files else DEFAULT_ENV_FILES
+	# -ef takes the place of the default files, -efs adds to either
+	_env_files = [args.env_file] if args.env_file else DEFAULT_ENV_FILES
+	if args.env_files:
+		_env_files = _env_files + args.env_files
 	_explicit_env_files = {
 		os.path.abspath(os.path.expanduser(os.path.expandvars(path)))
 		for path in ([args.env_file] if args.env_file else []) + list(args.env_files or [])
 	}
 	# set before main() echoes the command, which already expands the hosts
 	_no_env = args.no_env
+	_ask_ssh_with(args.extraargs, args.copy_id and not (args.commands or args.file))
 	_refresh_expansion_caches()
 	__DEBUG_MODE = args.debug
 	_encoding = args.encoding
@@ -10190,6 +10437,14 @@ def main(args = None):
 	global __global_suppress_printout
 	global __mainReturnCode
 	global __failedHosts
+	global __returnZero
+	global _commands_started
+	# a program may call main() again: what an earlier call or a library run left is not this one's
+	__mainReturnCode, __failedHosts, __returnZero, __global_suppress_printout = 0, set(), DEFAULT_RETURN_ZERO, False
+	# (nothing runs yet: a Ctrl-C now stops it all, at the question about one-word commands too)
+	_commands_started = False
+	_counted_alias_loops.clear()
+	_look_up_again()
 	_closed_output_to_devnull()
 	_escape_unencodable_output()
 	# until the commands start, a reader of our output that is gone ends mssh as SIGPIPE ends other tools
@@ -10201,7 +10456,8 @@ def main(args = None):
 	try:
 		try:
 			# before the parse: -h there prints mssh's help and exits
-			note = _options_after_the_command_note(sys.argv[1:] if args is None else args)
+			typed = sys.argv[1:] if args is None else list(args)
+			note = _options_after_the_command_note(typed)
 		except Exception as e:
 			note = None
 			if __DEBUG_MODE:
@@ -10211,6 +10467,9 @@ def main(args = None):
 		args = process_args(args)
 		if args.completion:
 			_exit_with_code(_completion_command(args.completion))
+		if _is_no_copy(args, typed):
+			_exit_with_code(0 if args.return_zero else 66, "Nothing is copied and nothing runs: the words behind the hosts look like a remote command, whose -f or -s mssh read as its own.\n"
+				"Quote the command as a whole ( mssh HOSTS 'COMMAND ...' ). For a copy, write the option and its path in front of the hosts ( mssh -f FILE HOSTS DESTINATION, mssh -fs PATH HOSTS ).")
 		# all three before -p - asks for the password, a config file is written and the line is echoed or recorded
 		_stop_at_ea_wanting_a_value(args)
 		if args.gather_mode and not (args.file or args.file_sync):
@@ -10242,9 +10501,7 @@ def main(args = None):
 	set_global_with_args(args)
 	
 	if args.use_script_timeout:
-		# set timeout to the default script timeout if timeout is not set
-		if args.timeout == DEFAULT_CLI_TIMEOUT:
-			args.timeout = DEFAULT_TIMEOUT
+		args.timeout = DEFAULT_TIMEOUT
 	
 	if args.no_output:
 		__global_suppress_printout = True
@@ -10275,12 +10532,12 @@ def main(args = None):
 	# the command line runs its hosts and waits for them, whatever a config file sets for scripts
 	runArgs = dict(vars(args), no_history=True, return_unfinished=False, no_start=False)
 	for i in range(args.repeat):
-		if _emo and i > 0:
-			# Ctrl-C during an earlier run: no more repeats. (Before the first one, the run itself stops, and says so)
-			break
-		if i > 0 and args.interval > 0:
+		if i > 0 and args.interval > 0 and not _emo:
 			eprint(f"Sleeping for {args.interval} seconds")
-			time.sleep(args.interval)
+			_sleep(args.interval)
+		if _emo and i > 0:
+			# Ctrl-C during an earlier run or since: no more repeats. (Before the first one, the run itself stops, and says so)
+			break
 
 		if not __global_suppress_printout: 
 			eprint(f"Running the {i+1}/{args.repeat} time") if args.repeat > 1 else None
@@ -10306,8 +10563,8 @@ def main(args = None):
 		ranHostNames = failedHostNames | succeededHosts | skippedHostNames
 		# (where no host that was tried failed, those skipped alone must not take the place of an earlier run's, which may still be to mend)
 		if ranHostNames & __failedHosts:
-			# (--ipmi counts no user of a name, as above: the hosts go in without it, else one with a user would never be kept)
-			bare = (lambda names: {name.rpartition('@')[2] for name in names}) if args.ipmi else set
+			# (--ipmi counts no user of a name, as above: the hosts go in without it, else one with a user would never be kept. A copy goes over ssh)
+			bare = (lambda names: {name.rpartition('@')[2] for name in names}) if args.ipmi and not (args.file or args.file_sync) else set
 			record_failed_hosts(bare(ranHostNames & __failedHosts | skippedHostNames), bare(ranHostNames), loggedInHostNames)
 	succeededHosts -= __failedHosts
 	# a host that failed in the run is named after failed_hosts: only
@@ -10315,11 +10572,15 @@ def main(args = None):
 	# skipped in some commands or repeats and run in others (its time on the list ran out between them), where it returned 0:
 	# a line of its own, so the skipped line's "without trying" stays true of the hosts it names
 	partlySkippedHostNames = skippedHostNames & succeededHosts
+	# (not where the output's reader went: that is no failure)
+	stopped = _emo and not _reader_gone
 	# sort the failed hosts and succeeded hosts
 	if not __global_suppress_printout:
 		if __mainReturnCode > 0:
 			eprint(f'Complete. Failed hosts (Return Code not 0) count: {__mainReturnCode}')
 			eprint(f'failed_hosts: {_summary_host_list(__failedHosts)}')
+		elif stopped:
+			eprint('Stopped by Ctrl C. No host that ran until then failed.')
 		elif not skippedHostNames:
 			eprint('Complete. All hosts returned 0.')
 		else:
@@ -10340,7 +10601,8 @@ def main(args = None):
 	if threading.active_count() > 1 and not __global_suppress_printout: 
 		eprint(f'Remaining active thread: {threading.active_count()}')
 	
-	_exit_with_code(__mainReturnCode)
+	# after a Ctrl C no 0: what was left of the commands and repeats did not run
+	_exit_with_code(max(__mainReturnCode, int(stopped)))
 
 if __name__ == "__main__":
 	main()

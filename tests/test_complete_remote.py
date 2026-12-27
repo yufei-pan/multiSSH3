@@ -182,8 +182,8 @@ def test_the_host_s_names_come_as_a_second_answer(remote):
 	host = remote()
 	first, second = host.query('mssh web1 tail /var/log/s')
 	assert without_more(first) == host.query('mssh web1 tail /var/log/s', flags='')[0]
-	# (the shell waits a second longer than the host is given: it reads the answer a byte at a time)
-	assert 'more=31.00' in directives(first) and any(line[:2] == 'X ' for line in first)
+	# (the shell waits five seconds longer than the host is given: mssh says whom to ask meanwhile, and the shell reads the answer)
+	assert 'more=35.00' in directives(first) and any(line[:2] == 'X ' for line in first)
 	assert words(second) == ['/var/log/secure', '/var/log/sssd/', '/var/log/syslog']
 	assert {'nodefault', 'listed'} <= set(directives(second)) and not any(word.startswith('more') for word in directives(second))
 	assert not [line for line in second if line[:2] == 'X '] and second[-2:] == ['E', '']
@@ -216,10 +216,11 @@ def test_today_s_answer_is_out_while_the_host_is_still_asked(remote):
 
 def test_the_two_calls_of_ssh(remote):
 	host = remote()
-	# (with `set -a` the shell exports the glue's variables, bash-completion's (tail, behind sudo) and COMP_*, which hold the line typed, a
-	# password on it too)
+	# (with `set -a` the shell exports the glue's variables, bash-completion's (tail, behind sudo), ble.sh's (COMPS, COMPV) and COMP_*, which hold
+	# the line typed, a password on it too; zsh its own, test_with_all_export_no_word_of_the_line_reaches_ssh)
 	host.env.update(MSSH_PASSWORD='hunter2', SHELL='/bin/zzshell', _mssh_complete_request='mssh -p hunter3', COMP_LINE='mssh -p hunter4',
-		tail=' mssh -p hunter5 web1')
+		tail=' mssh -p hunter5 web1', COMPS='"cat x hunter6', COMPV='cat x hunter7', POSTDISPLAY=' -p hunter8', ISUFFIX='hunter9',
+		MATCH='hunter10', ZLE_LINE_ABORTED='mssh -p hunter11')
 	host.query('mssh -u ops web1 tail /var/log/s')
 	assert host.calls() == [['-G', '--', 'ops@web1'], ['-F', 'none', '-o', 'ControlMaster=no', '-o', 'ProxyCommand=false', '-o', 'BatchMode=yes',
 		'-S', host.socket.replace('%', '%%'), '--', 'x.invalid',
@@ -228,7 +229,7 @@ def test_the_two_calls_of_ssh(remote):
 	environment = (host.log / 'environment').read_text().split('\n')
 	# (the config's Match exec commands run by the operator's shell, as in the run; what starts `false` reads no startup file)
 	assert [line for line in environment if line.startswith('SHELL=')] == ['SHELL=/bin/zzshell', 'SHELL=/bin/sh']
-	assert not any(password in '\n'.join(environment) for password in ('hunter2', 'hunter3', 'hunter4', 'hunter5'))
+	assert not any(password in '\n'.join(environment) for password in ('hunter{}'.format(number) for number in range(2, 12)))
 
 
 # ---- when it asks: (the line up to the cursor, what follows it, the destination and the directory asked for, or None)
@@ -287,6 +288,13 @@ ASKED = [
 	('mssh web1 "echo $(dirname $(date)) $((1+2)); cat /var/lo', '', 'web1', '/var/'),
 	('mssh web1 "echo `date`; cat /var/lo', '', 'web1', '/var/'),
 	('mssh web1 echo "$(date)" /var/lo', '', 'web1', '/var/'),
+	# a quoted argument with a blank in it behind a word that speaks of no password
+	('mssh web1 mysql --db-password x diff --label \'a b /var/lo', '', 'web1', '/var/'),
+	('mssh web1 cat \'a b /var/lo', '', 'web1', '/var/'),
+	# (an option in front of such an argument is no sshpass's)
+	('mssh web1 -- grep -r \'x /etc/pas', '', 'web1', '/etc/'),
+	# mssh's own password option right in front of the command is none of the command's words
+	('mssh web1 --password=x "ls /var/lo', '', 'web1', '/var/'), ('mssh web1 --password=x /var/lo', '', 'web1', '/var/'), ('mssh web1 --ipmi_password=x "ls /var/lo', '', 'web1', '/var/'),
 ]
 NOT_ASKED = [
 	('mssh web1 "x=1;sshpass -p \'a;/x/y', ''),
@@ -334,6 +342,12 @@ NOT_ASKED = [
 	# (refused before that: mssh reads this -p as its own, so the path is its password's value)
 	('mssh web1 mysql -p /se/cr', ''),
 	("mssh web1 '/usr/bin/sshpass -p /se/cr", ''),
+	# the same where the word typed is a quoted argument with a blank in it, which may be the password or hold its end
+	("mssh web1 mysql --db-password 'x /se/cr", ''), ('mssh web1 mysql --db-password "x /se/cr', ''), ("mssh web1 -- mysql --pass 'a b /se/cr", ''),
+	("mssh web1 -- sshpass 'a b /se/cr", ''),
+	# (and behind an option of its own, others of its options in front of that one)
+	("mssh web1 -- sshpass -p 'x /se/cr", ''), ('mssh web1 -- sudo /usr/bin/sshpass -p "x /se/cr', ''),
+	("mssh web1 -- sshpass -v -p 'x /se/cr", ''), ("mssh web1 -- sshpass -P word -p 'x /se/cr", ''),
 	# a substitution that is open at the path and that the operator's own shell runs: the path is this machine's
 	('mssh web1 "echo $(cat /var/lo', ''), ('mssh web1 echo "$(cat /var/lo', ''), ('mssh web1 echo $(cat /var/lo', ''), ('mssh web1 $(cat /var/lo', ''),
 	('mssh web1 "echo `cat /var/lo', ''), ('mssh web1 echo `cat /var/lo', ''), ('mssh web1 echo <(cat /var/lo', ''), ('mssh web1 echo >(cat /var/lo', ''),
@@ -365,11 +379,11 @@ def as_the_engine_s_process(host, monkeypatch):
 	multiSSH3._refresh_expansion_caches()
 
 
-def question(host, monkeypatch, before, after='', flags='ask=30'):
+def question(host, monkeypatch, before, after='', flags='ask=30', shell='bash'):
 	'''What a TAB at before asks and of which host, or None where it asks nobody.'''
 	as_the_engine_s_process(host, monkeypatch)
 	word = before.rsplit(' ', 1)[-1].lstrip('"\'')
-	request = mc.Request('bash', before, after, word, flags=mc.parse_flags(flags))
+	request = mc.Request(shell, before, after, word, flags=mc.parse_flags(flags))
 	asked = mc.answer(request).question
 	destination = asked and mc._remote_destination(asked.engine, *asked.hosts)
 	return Asked(destination, asked.path, asked.limit, asked.answer) if destination else None
@@ -388,6 +402,13 @@ def test_a_line_that_asks_nobody(lines, monkeypatch, before, after):
 	for flags in ('ask=30',) if after is not None else ('', 'ask=0', 'ask=0.0', 'ask=-1', 'ask=x', 'ask=inf', 'ask=nan', 'ask=1e3'):
 		assert question(lines, monkeypatch, before, after or '', flags) is None, flags
 	assert after is not None or question(lines, monkeypatch, before, '', 'ask=').limit == mc.REMOTE_LIMIT
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+@pytest.mark.parametrize('before', ["mssh web1 mysql --db-password 'x /se/cr", 'mssh web1 mysql --db-password "x /se/cr', 'mssh web1 mysql --db-password "x; y /se/cr',
+	"mssh web1 -- sshpass -p 'x /se/cr"])
+def test_a_password_with_a_blank_behind_its_option_asks_nobody(lines, monkeypatch, shell, before):
+	assert question(lines, monkeypatch, before, shell=shell) is None
 
 
 # ---- which host: the one that the command goes to, whatever the index has of the word from another time or another shell
@@ -487,6 +508,18 @@ def test_more_hosts_than_the_index_takes_in_one_name_are_not_written_out(remote,
 		assert (asked and asked.destination) == destination, typed
 
 
+def test_the_menu_s_title_names_the_host_that_was_asked(remote, monkeypatch):
+	# (of a group the first that the command goes to, by the variables of this shell)
+	host = remote(env_lines='webs=web2,web1\n')
+	as_the_engine_s_process(host, monkeypatch)
+	flags = {'ask': '30'}
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', '', flags=flags))
+	assert mc.editor_host_names(engine, 'mssh -u ops webs ls /srv/', '', flags)[2] == 'ops@web1:/srv/'
+	monkeypatch.setenv('webs', 'web2')
+	multiSSH3._refresh_expansion_caches()
+	assert mc.editor_host_names(engine, 'mssh webs ls /srv/', '', flags)[2] == 'web2:/srv/'
+
+
 def test_a_question_that_cannot_be_made_or_asked_costs_no_answer(lines, monkeypatch):
 	def broken(*given):
 		raise ValueError('a broken row of the index')
@@ -500,6 +533,65 @@ def test_a_question_that_cannot_be_made_or_asked_costs_no_answer(lines, monkeypa
 			assert mc.format_response(answers[0]) == mc.format_response(answers[1]) and answers[0].delegate
 			assert (answers[0].question is not None) == made
 			assert not made or mc._ask_the_host(answers[0].question, answers[0]) is None
+
+
+def editor_question(host, monkeypatch, before, after='', flags='ask=30'):
+	'''What a TAB in the line editor asks and of which host, or None where it asks nobody.'''
+	as_the_engine_s_process(host, monkeypatch)
+	asked = mc.editor_question(mc.engine_for(mc.Request('bash', 'mssh ', '', '')), before, after, mc.parse_flags(flags))[0]
+	destination = asked and mc._remote_destination(asked.engine, *asked.hosts)
+	return Asked(destination, asked.path, asked.limit, asked.answer) if destination else None
+
+
+def test_the_line_editor_s_tab_asks_as_bash_s_own_does(lines, monkeypatch):
+	for before, after, destination, directory in ASKED:
+		asked = editor_question(lines, monkeypatch, before, after)
+		assert asked and (asked.destination, asked.path[:asked.path.rfind('/') + 1], asked.limit) == (destination, directory, 30.0), before
+	for before, after in NOT_ASKED:
+		if before.endswith('s\\y'):
+			continue   # (only bash cannot put a name behind a word that holds a backslash)
+		for flags in ('ask=30',) if after is not None else ('', 'ask=0', 'ask=x'):
+			assert editor_question(lines, monkeypatch, before, after or '', flags) is None, before
+
+
+@pytest.mark.parametrize('before, after, destination', [
+	# the command the cursor is in, as bash gives a completion function no more of the line
+	('mssh web2 uptime; mssh web1 ls /srv/', '', 'web1'), ('mssh -X web1 web2 uptime && mssh ops@web1 ls /srv/', '', 'ops@web1'),
+	('mssh web1 ls /srv/', ' | sort -u ops', 'web1'), ('mssh web1 ls /srv/', '; mssh -ea "-p 22" web2 uptime', 'web1'),
+	('mssh web2 "echo $(date)" `id`; mssh web1 "echo $(date); ls /srv/', ' $(id)"', 'web1'),
+	# (with the text of its own substitutions, which may name the program whose password is typed)
+	('mssh web2 "$(date)"; mssh web1 "$(which sshpass) -p /srv/', '', None),
+	# another program's, on this machine
+	('mssh web1 uptime | tee /srv/', '', None), ('mssh web1 uptime; cat /srv/', '', None), ('mssh web1 uptime && ls web1 /srv/', '', None),
+	('mssh web1 uptime; x=$(mssh web1 ls /srv/', '', None), ('mssh web1 uptime;/srv/', '', None),
+])
+def test_the_line_editor_s_tab_asks_for_the_command_the_cursor_is_in(lines, monkeypatch, before, after, destination):
+	asked = editor_question(lines, monkeypatch, before, after)
+	assert (asked and (asked.destination, asked.path)) == (destination and (destination, '/srv/'))
+
+
+@pytest.mark.parametrize('directory, utf8', [
+	('/srv/', True), ('/scratch/projects/molecular-dynamics/run-2026-07/outputs/', True),
+	('/scratch/projects/molecular-dynamics/run-2026-07/outputs/', False), ('/srv/' + '\u9879\u76ee' * 20 + '/last/', True),
+], ids=['short', 'long', 'long, ascii', 'wide characters'])
+def test_a_long_folder_leaves_the_menu_its_counter_and_filter(remote, monkeypatch, directory, utf8):
+	# 80 columns: the menu is drawn one column short of them (Picker.run). The longest counter, and 20 characters of filter
+	host = remote()
+	as_the_engine_s_process(host, monkeypatch)
+	flags = {'ask': '30', 'utf8': '1' if utf8 else '0'}
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', '', flags=flags))
+	names, typed, title = mc.editor_host_names(engine, 'mssh web1 ls ' + directory, '', flags)
+	rows = ['a' * 20 + '{:04d}'.format(number) for number in range(mc.REMOTE_CANDIDATES)]
+	picker = mc.Picker([mc.PickItem(row) for row in rows], [], title, unicode=utf8)
+	picker.query, picker.selected = 'a' * 20, len(rows) - 1
+	head = picker.render(79, 10)[0]
+	assert ' {} {}'.format('\u00b7' if utf8 else ':', 'a' * 20) in head and ' 5000/5000 ' in head
+	whole = 'web1:' + directory
+	if directory == '/srv/':
+		assert title == whole
+	else:
+		mark = '\u2026' if utf8 else '...'
+		assert title.startswith(mark) and whole.endswith(title[len(mark):]) and title.endswith(directory[-9:])
 
 
 def test_a_host_on_the_list_of_unreachable_ones_is_left_out(remote, monkeypatch):
@@ -639,20 +731,25 @@ def test_no_password_reaches_ssh(tmp_path, monkeypatch):
 		lines += ['mssh {} web1 uptime'.format(options) for options, _ in SPELLINGS + SHELL_SPELLINGS + TAB_SPELLINGS]
 		lines += ['mssh -P hunter2 web1 uptime', 'mssh -u root,-p hunter2 web1 uptime', 'mssh -u root -P hunter2 web1 uptime', 'mssh -q hunter2 web1 uptime']
 		assert len(lines) > 150
-		asked = []
+		asked, by_the_editor = [], []
 		for line in lines:
 			starts = [line + ' /var/lo', line + ' cat /var/lo', line.replace('uptime', 'cat /var/lo'), line.replace('uptime', "'cat /var/lo"), line.replace('uptime', '"cat /var/lo'),
 				line.replace('uptime', '"mysql --password \'a;/se/hunter2')]
 			for before in starts:
-				answered = engine.query(mc.Request('bash', before, '', before.split(' ')[-1].lstrip('"\''), flags={'ask': '30'})).question
-				destination = answered and mc._remote_destination(engine, *answered.hosts)
-				if destination is not None:
-					asked.append((before, destination, answered.path))
-		assert len(asked) > 100   # (most of them are asked, of the host they name)
-		for before, destination, path in asked:
+				at_tab = engine.query(mc.Request('bash', before, '', before.split(' ')[-1].lstrip('"\''), flags={'ask': '30'})).question
+				# (and the line editor's TAB, which cuts the command out of the line itself)
+				for answered, found in ((at_tab, asked), (mc.editor_question(engine, before, '', {'ask': '30'})[0], by_the_editor)):
+					destination = answered and mc._remote_destination(engine, *answered.hosts)
+					if destination is not None:
+						found.append((before, destination, answered.path))
+		assert len(asked) > 100 and len(by_the_editor) > 100   # (most of them are asked, of the host they name)
+		for before, destination, path in asked + by_the_editor:
 			gets_out = '{} {}'.format(destination, path)
 			assert not [secret for secret in SECRETS if secret in gets_out], (before, gets_out)
+		for before, _, path in asked:
 			assert before.endswith(path), before   # (the word being typed and nothing in front of it)
+		for before, _, path in by_the_editor:
+			assert before.rstrip('"\'').endswith(path), before   # (the editor asks right behind a quote just typed, too)
 	finally:
 		host.close()
 
@@ -666,6 +763,16 @@ def test_no_password_stands_in_the_arguments_or_the_environment_of_ssh(remote, l
 	host.query(line)
 	assert not [call for call in host.calls() if 'hunter2' in ' '.join(call)]
 	assert not (host.log / 'environment').exists() or 'hunter2' not in (host.log / 'environment').read_text()
+
+
+# the host is asked behind mssh's own password option, and the password is in none of the words that it is asked with
+@pytest.mark.parametrize('line', ['mssh web1 --password=hunter2 "cat /var/lo', "mssh web1 --password=/se/hunter2 'cat /var/lo", 'mssh web1 --ipmi_password=hunter2 /var/lo'])
+def test_mssh_s_own_password_in_front_of_the_command_stays_here(remote, line):
+	host = remote()
+	host.query(line)
+	assert len(host.calls()) == 2
+	assert not [call for call in host.calls() if 'hunter2' in ' '.join(call)]
+	assert 'hunter2' not in (host.log / 'environment').read_text()
 
 
 # ---- the ways it can fail: today's answer, and nothing more

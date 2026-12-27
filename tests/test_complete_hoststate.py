@@ -33,6 +33,14 @@ def test_states_survive_a_write_and_a_read(directory):
 	assert os.listdir(directory) == [mc.HOST_STATE_NAME]
 
 
+def test_a_host_name_that_is_no_utf_8_is_written_and_read_as_it_is(directory):
+	# a word of the line holding a byte that is no UTF-8 (surrogateescape): writing it failed, and the prober then kept nothing at all of
+	# that batch, the other hosts' answers included
+	name = b'caf\xe9'.decode('utf-8', 'surrogateescape')
+	mc.write_host_states(directory, {name: mc.HostState('invalid', NOW), 'node1': mc.HostState('valid', NOW)})
+	assert sorted(mc.read_host_states(directory)) == sorted([name, 'node1'])
+
+
 def test_states_from_another_boot_are_ignored(directory, monkeypatch):
 	mc.write_host_states(directory, {'node1': mc.HostState('valid', NOW)})
 	monkeypatch.setattr(mc, 'boot_id', lambda: 'boot-b')

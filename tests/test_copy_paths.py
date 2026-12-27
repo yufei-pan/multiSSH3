@@ -166,7 +166,7 @@ def keys(monkeypatch):
 	'''The ssh-copy-id lines run on the terminal, each with exit code 0.'''
 	lines = []
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh-copy-id", "/bin/ssh-copy-id")
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: lines.append(command) or 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: lines.append(command) or 0)
 	return lines
 
 
@@ -350,3 +350,22 @@ def test_the_library_goes_on_where_it_is_given_no_destination(here):
 		assert run("", file="a", file_sync=True, gather_mode=gather_mode) == synced
 	# with no file it is no copy, and an empty command is one
 	assert run([""]) == [("", None)]
+
+
+@pytest.mark.parametrize("argv, command, files", [
+	(["-f", "a", "h1", "/opt/"], "/opt/", ["a"]),
+	(["-fs", "a", "h1"], "{here}/", ["{here}/a"]),
+	(["-G", "-f", "/var/log/x", "h1", "logs/"], "logs/", ["/var/log/x"]),
+])
+@pytest.mark.parametrize("configured", [False, True], ids=["-M", "DEFAULT_IPMI"])
+def test_a_copy_beside_ipmi_goes_over_ssh(here, monkeypatch, capsys, argv, command, files, configured):
+	# up to 6.90 the BMC was asked to run "/opt/", then the copy went over ssh, to "ipmitool /opt/" on the host
+	if configured:
+		monkeypatch.setattr(multiSSH3, "DEFAULT_IPMI", True)
+	modes = []
+	process = multiSSH3.processRunOnHosts
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: modes.extend(host.ipmi for host in hosts) or process(hosts=hosts, **kwargs))
+
+	assert _main(monkeypatch, capsys, ([] if configured else ["-M"]) + argv) == (0, [("h1", command.format(here=here), [path.format(here=here) for path in files])],
+		["Warning: --ipmi copies no files: they go to the hosts over ssh, as without it"])
+	assert modes == [False]

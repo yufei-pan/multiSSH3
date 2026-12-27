@@ -591,7 +591,7 @@ def test_the_real_query_queues_no_password_with_the_cursor_in_the_word_mssh_stop
 	# the sixth fix round: what stands in a closed pair of single quotes with no backslash is plain whatever it holds, and `=mssh` is read as
 	# mssh (zsh runs it so; the query asks as bash, which finds no such command and never runs the line: the engine's check is for nothing
 	# there, which is what the row shows: it reads the word as mssh's)
-	"mssh -u '$USER' web1 uptime ", "mssh -k '(a;b)' web1 uptime ", "mssh -ea '-o ProxyCommand=nc {h}' web1 uptime ", '=mssh -u root web1 uptime ',
+	"mssh -u '$USER' web1 uptime ", "mssh -k '(a;b)' web1 uptime ", "mssh -ea '-o LocalCommand=nc {h}' web1 uptime ", '=mssh -u root web1 uptime ',
 	# the seventh round: a hosts word that starts with a brace and holds a "-" inside a name keeps its check (`{web-1,web-2}` is two words)
 	'mssh {web-1,web-2} uptime '])
 def test_the_real_query_checks_the_hosts_of_a_line_giving_no_password(tmp_path, typed):

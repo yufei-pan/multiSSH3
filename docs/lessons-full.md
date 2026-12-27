@@ -749,3 +749,69 @@ entries go last, in the same commit as the change:
 - Why we had to change: legacy scp wrote each file that a pattern matches to the same name, and exited with 0: one file of many was left, without a word. Several sources failed.
 - Original design was wrong because: the stand-in was asked whether it can copy these sources as rsync does by the sources alone. What scp makes of a destination that is not there, and that rsync makes one, was looked at for one lone directory only.
 - Lesson: before one program stands in for another, run both side by side over each shape of the input and each state of the target (there, missing, with a / at the end), and compare what is on the disk afterwards, not the exit codes alone.
+
+## 2026-12-26 multiSSH3: the list of unreachable hosts goes by the address
+- Changed: with an interface prefix (`-pre`, `DEFAULT_INTERFACE_IP_PREFIX`) a host stands in `unavailable_hosts.v2.csv` by the address that the prefix makes of it (`root@10.9.0.7`), without one by its name as before. A run reads the file again as it ends and changes only its own hosts there. The format is the same; an older mssh and the completion read such an address as one more host.
+- Why we had to change: a host whose InfiniBand link was down was skipped over the management network too, with exit code 0. Of two runs at once the one that ended later wrote back what it had read at its start, so a host that answered again was skipped once more.
+- Original design was wrong because: the list was made when a host had one way to it, and its key stayed the name when `-pre` gave it others. The file was taken for the run's own, though it is there for runs to share.
+- Lesson: what is remembered about a thing is remembered under all that it depends on: here the address that ssh goes to, not the name that was typed. A file that several processes write is read again right before each write, and a process changes only what it found out itself.
+
+## 2026-12-26 multiSSH3: a stop is no success
+- Changed: after a Ctrl-C mssh ends with 1 at least (`-Z` still gives 0), and says `Stopped by Ctrl C.` in place of `Complete. All hosts returned 0.`. The wait of `-i` ends at once, with the summary. A Ctrl-C while ssh-copy-id runs on the terminal gives its host 130 (a library had -2) and stops. `--add_control_master_config` that fails gives 1 on a line without a command.
+- Why we had to change: between two commands or repeats the exit code was 0, so a script went on though the rest had run on no host. ssh-copy-id cleans up at a Ctrl-C and may end with 0: its host counted as done, and the command then ran on all.
+- Original design was wrong because: the exit code was the count of the hosts that failed, and a stop with no host running fails none. For ssh-copy-id mssh went by the status of the program, which says what the program made of the key, not that it was pressed.
+- Lesson: an exit code of 0 says that all that was asked for is done: whatever ends a run early makes it another one, whether or not something failed. A signal is taken where it arrives, by a handler of one's own, not read off what another program returns.
+
+## 2026-12-26 multiSSH3: a typed value is not told from the default by its value
+- Changed: any `-t` on the line goes before `-T` and `-SCRIPT`, one that repeats the default too: `-T -t 0` is no timeout. It was DEFAULT_TIMEOUT, 50 s. `-ef A -efs B` reads B behind A; B was not read.
+- Why we had to change: `-t 0`, the one value that means never, was the default, so it was taken for "not given", and a quiet backup was stopped. The files of `-efs` went away without a word where `-ef` stood beside them.
+- Original design was wrong because: whether an option was given was asked of its value after the parse, where it can no longer be seen. One option's branch forgot that the other could be there.
+- Lesson: where a rule depends on whether something was given, keep that (a default that no one can type), and do not compare values. For each pair of options say what both together mean: both count, or mssh says which does not.
+
+## 2026-12-26 multiSSH3: a failed try's words are kept until one works
+- Changed: an `--ipmi` host where no login works shows what each try printed, then `Error: Exhausted all matching ipmi definitions!`. The return code stays 1. A copy beside `--ipmi` goes over ssh as without it, with a warning; the BMC is not asked.
+- Why we had to change: every exit code but 0 sends mssh on to the next login, and each new try cleared the lines of the one before. A command that the BMC refused looked like a wrong password, and like a BMC that is down. A copy to `conf` ran `ipmitool conf` on the BMC, and landed as `ipmitool conf` in the home directory, with exit code 0.
+- Original design was wrong because: the clearing was made for the case where a later try works. Where none does, the last thing that is left is mssh's own word that nothing worked, which says nothing of why. That `--ipmi` changes the command, and that a copy's command is a path, stood in two places that did not know each other.
+- Lesson: before clearing what a try said, ask what is shown if none works. An option that rewrites the command looks first whether there is one.
+
+## 2026-12-26 multiSSH3: the list of unreachable hosts knows the route in -ea
+- Changed: with a route in `-ea` or `DEFAULT_EXTRA_ARGS` (a port, a `HostName`, a jump host, a proxy, a config file, an address or interface to go from, an address family) a host stands on the list by what mssh reaches it by and a mark of that route, a digest of its words. A host that is down over one route is skipped over that one alone. The format of the file is the same, and a reader that asks for a host by its name (an older mssh) finds no marked entry; the completion reads those of `DEFAULT_EXTRA_ARGS`' route.
+- Why we had to change: a host whose sshd on port 2222 was down was skipped on port 22 too, for 10 minutes, with exit code 0, and the other way round.
+- What was built first, and why it was wrong: a run with a route neither skipped by the list nor wrote it. That ended the skip over another route, and took from a script that gives the same route on every line what 6.90 gave it: every run waited out each down host. It also needed a special case for `-4`, and a later command of the same run forgot what an earlier one had found.
+- Lesson: what is remembered about a thing is remembered under all that it depends on. Where that is written in another program's words, the key can hold a digest of them: it only has to keep two ways apart, not to understand them. Try that before giving up remembering, which everyone who always goes that way pays for.
+
+## 2026-12-26 multiSSH3: a name that only the route in -ea may know is taken as typed
+- Changed: `ssh -G` is asked with the `-J`, `-F`, `ProxyJump`, `ProxyCommand` or `HostName` of `-ea`, and a name without an address here that goes to a jump host or a proxy by them is a host, with a warning; it was an error, and left out. A library gets a Host for it, that ends with ssh's 255 where nobody knows the name. Where it is down behind the jump host, the list of unreachable hosts holds it as any name, under the mark of its route. In a skip list it leaves out the host given by that name; one that no host of the run has is an error as before.
+- Why we had to change: `mssh -ea '-J bastion' inner1` could not run at all, though the operator had said where the name is known.
+- Original design was wrong because: mssh looked a name up here to catch slips, and refused what this machine does not know. ssh leaves the lookup to the jump host.
+- Lesson: a check made here of something that another machine decides can only warn. Before a name that was refused is let through, look at each place that took "refused" for granted: the list to skip, and what is kept of a word that may be a password.
+
+## 2026-12-26 multiSSH3: #I# is the host's place in the run
+- Changed: `#I#` is the host's index among the hosts of the run, from 0, in each command and repeat (`Host.index`). It was `Host.i`, a count of every Host the program made: 2 and 3 for the second command on two hosts. `Host.i` stays; a Host that a program makes itself has no index, and gets its `i`.
+- Why we had to change: README says "the index of the host". A script that gives each host a port or a share of the work by it was right for one command alone.
+- Original design was wrong because: a counter made for telling objects apart was at hand, and equal to the index in the first try.
+- Lesson: what an operator is given under a name is worked out from what the name says, not from an inner number that happens to be equal. Try it with a second command and a second repeat.
+
+## 2026-12-26 multiSSH3: a config's __DEBUG_MODE holds
+- Changed: `"__DEBUG_MODE": true` in a config is the default of `--debug`, so a run from the command line prints the debug lines. It did nothing there.
+- Why we had to change: README lists it among the settings, and it was read and then written over.
+- Original design was wrong because: `--debug` had a default of its own, `False`, and the run took the option's value for the setting's.
+- Lesson: an option that a setting stands behind takes its default from that setting. For each setting that is documented, a test sets it in a config and looks at the run, not at the variable right after the load.
+
+## 2026-12-26 multiSSH3: print_output shows what each host gave
+- Changed: `print_output(hosts)` prints every host. After a run in a program it printed the hosts that failed alone, or `Success`. `generate_output(hosts, errors_only=True)` still gives that; mssh's own output is as before.
+- Why we had to change: a program that asked for the output got one word.
+- Original design was wrong because: one switch meant both "mssh says nothing of its own" and "only the errors are of interest". A run in a program sets it for the first, and print_output read it for the second.
+- Lesson: one switch, one meaning. A function that a caller uses to see a result takes what to leave out from its arguments, not from what an earlier call left behind.
+
+## 2026-12-26 multiSSH3: with -11, words are one command only where the line names one host
+- Changed: several single words are one command where the line names one host. Where it names more, each word is the command of its host, and a name that is no host for mssh stops the line with 255. One that `-X` leaves out has no word. mssh asks no question where `-11` is typed; where a config turns it on, it asks as before, typed or not, as nobody said of this line that its words are apart.
+- Why we had to change: up to 6.90 mssh asked about such words, and in a script took them for one command: where one host was left of those named, it ran all the words as one, the next host's command an argument of the first. The first build of 6.91 did the same without the question.
+- Original design was wrong because: how the words were to be read was taken from the number of hosts that were left, after some had been left out.
+- Lesson: where the words of a line are paired with targets by their place, take how to read them from what the line names, never from what is left of it, and stop where one is missing that the operator did not leave out.
+
+## 2026-12-27 multiSSH3: a remote command whose -f or -s mssh read as its own is no copy
+- Changed: `mssh web1 grep -f LIST /etc/passwd`, `mssh web1 useradd -s /bin/bash joe` and the like end with exit code 66 and copy nothing, where the option stands behind the first word of what looks like a remote command: a program's name, a program's whole path, a variable set in front of one, several words of which one has no `/`, or, for a `-s`, a word that is no path here. A copy with its option behind a destination or a path goes on, but for the forms that README's "Upgrading to 6.91" names, and so does a `-fs` as the line's last word. A program that is not on this machine is still taken for a destination.
+- Why we had to change: mssh reads its options anywhere on the line, so `-f` and `-s` of an unquoted command were its own `--file` and `--file_sync`: LIST went over each host's /etc/passwd, this machine's bash over theirs, `du -s /etc` this machine's /etc over theirs, with a note on stderr and exit code 0. From 6.83 on, which stopped asking about single words in a sync, `du /etc -s` did so too.
+- Original design was wrong because: the note was written as if the worst were another output. `-f` and `-s` turn the command into a write to the hosts ( with a `-G`, to this machine ). Others that change what is done have the note alone still: `mssh web1 shutdown -r +5` runs `shutdown` five times, which powers the host off. The parser had what it took to tell (the option stands behind a program's name) and used it for the text alone.
+- Lesson: when a line can be read in two ways, look at what the wrong reading does. Where it only shows something else, a note is enough; where it writes over somebody's data, stop.

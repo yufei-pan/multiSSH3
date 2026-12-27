@@ -318,6 +318,19 @@ def test_documented_underscore_settings_can_be_set(monkeypatch, tmp_path):
 	assert getattr(multiSSH3, "__DEBUG_MODE") is True
 
 
+@pytest.mark.parametrize("config, options, debug", [({"__DEBUG_MODE": True}, [], True), ({"__DEBUG_MODE": False}, ["--debug"], True),
+	({"__DEBUG_MODE": False}, [], False), ({}, [], False)])
+def test_debug_mode_of_a_config_holds_for_the_run(monkeypatch, tmp_path, config, options, debug):
+	# up to 6.90 the command line's own "no --debug" was written over it as the run started
+	# (what an earlier main() with --debug in the same program left does not count)
+	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", True)
+	args = _process_args_with_config(monkeypatch, tmp_path, config, *(options + ["127.0.0.1", "true"]))
+
+	multiSSH3.set_global_with_args(args)
+
+	assert getattr(multiSSH3, "__DEBUG_MODE") is debug
+
+
 def test_etc_hosts_from_a_config_must_map_names_to_addresses(tmp_path, capsys):
 	path = _write_config(tmp_path / "multiSSH3.config.json", {"_etc_hosts": {"node1": 5}})
 

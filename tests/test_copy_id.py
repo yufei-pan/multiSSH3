@@ -1,6 +1,6 @@
 """
 --copy_id: what ssh-copy-id is given, and how its results count. The tools are fakes: Popen records
-each command line and ends it as the test says, os.system stands for the runs on the terminal.
+each command line and ends it as the test says, _run_on_terminal stands for the runs on the terminal.
 """
 import io
 import json
@@ -95,7 +95,7 @@ def test_the_key_goes_to_the_address_the_command_goes_to(monkeypatch, tmp_path, 
 @pytest.mark.parametrize("commands", [None, ["true"]])
 def test_no_start_copies_no_key(monkeypatch, tmp_path, password, commands):
 	argvs = _fake_tools(monkeypatch, tmp_path)
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: argvs.append(command) or 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: argvs.append(command) or 0)
 
 	hosts = _run(hosts="mock-[a-b]", commands=commands, copy_id=True, password=password, no_start=True)
 
@@ -122,7 +122,7 @@ def test_copy_id_takes_the_extra_args_ssh_copy_id_knows(monkeypatch, tmp_path):
 @pytest.mark.parametrize("extraargs, said", [("-F /etc/cfg -p 2222", True), ("-vF /etc/cfg", True), ("-p 2222", False), (None, False)])
 def test_a_config_file_that_ssh_copy_id_does_not_take_is_named(monkeypatch, tmp_path, capsys, password, extraargs, said):
 	_fake_tools(monkeypatch, tmp_path)
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: 0)
 
 	_run(hosts="mock-[a-b]", copy_id=True, password=password, extraargs=extraargs, quiet=False, no_output=False)
 
@@ -185,7 +185,7 @@ def test_beside_files_a_word_that_scp_or_rsync_reads_is_no_user(monkeypatch, tmp
 def test_copy_id_without_password_asks_on_the_terminal_with_the_same_options(monkeypatch, tmp_path):
 	argvs = _fake_tools(monkeypatch, tmp_path, bins={k: v for k, v in BINS.items() if k != "sshpass"})
 	typed = []
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: typed.append(command) or 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: typed.append(command) or 0)
 
 	hosts = _run(hosts="mock-[a-b]", copy_id=True, username="bob", extraargs="-p 2222")
 
@@ -279,18 +279,18 @@ def test_cli_copy_id_fetches_the_files_on_the_line_after_the_key(monkeypatch, tm
 	assert [argv[-2:] for argv in argvs[1:]] == [["mock-a:" + str(tmp_path / "a.conf"), str(tmp_path) + os.sep]]
 
 
-def test_cli_copy_id_with_a_file_that_is_not_there_stops_after_the_key(monkeypatch, tmp_path):
+def test_cli_copy_id_with_a_file_that_is_not_there_stops_before_the_key(monkeypatch, tmp_path):
+	# (up to 6.90 the key was copied first, and the 66 hid the hosts where that had failed)
 	argvs = _fake_tools(monkeypatch, tmp_path)
 	monkeypatch.chdir(tmp_path)
 
 	assert _main("-ci", "-p", "pw", "-f", "nothere", "mock-a") == 66
-	assert len(argvs) == len(_copy_id_lines(argvs)) == 1
+	assert argvs == []
 
 
 def test_cli_copy_id_without_password_counts_failed_copies(monkeypatch, tmp_path, capsys):
 	_fake_tools(monkeypatch, tmp_path, bins={k: v for k, v in BINS.items() if k != "sshpass"})
-	# os.system returns a wait status: exit status 1 is 256
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: 256 if command.endswith("mock-b") else 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: 1 if command.endswith("mock-b") else 0)
 
 	code = _main("-ci", "mock-[a-b]")
 
@@ -298,18 +298,48 @@ def test_cli_copy_id_without_password_counts_failed_copies(monkeypatch, tmp_path
 	assert "failed_hosts: mock-b" in capsys.readouterr().err
 
 
-def test_copy_id_ctrl_c_on_the_terminal_stops_before_the_next_host(monkeypatch, tmp_path, capsys):
-	_fake_tools(monkeypatch, tmp_path, bins={k: v for k, v in BINS.items() if k != "sshpass"})
-	typed = []
-	# os.system itself ignores Ctrl-C: the terminal's SIGINT ended ssh-copy-id (its shell), not mssh
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: typed.append(command) or signal.SIGINT)
+@pytest.mark.skipif(os.name != "posix", reason="sh")
+@pytest.mark.parametrize("words", [[], ["hostname"]], ids=["the key alone", "with a command"])
+@pytest.mark.parametrize("told, after", [(True, "exit 0"), (True, "trap - INT; kill -INT $$"), (False, "trap - INT; kill -INT $$")], ids=["goes on", "ends", "it and its shell"])
+def test_copy_id_ctrl_c_on_the_terminal_stops_before_the_next_host(monkeypatch, tmp_path, capsys, words, told, after):
+	# (up to 6.90 mssh saw no Ctrl-C there: ssh-copy-id clears up at one and may exit with 0, so its host counted as done and the next one's turn came)
+	copied, tool, popen = tmp_path / "copied", tmp_path / "ssh-copy-id", multiSSH3.subprocess.Popen
+	# (not told: the program and its shell get the signal and mssh says nothing of it, as in a call off the main thread, where no handler of mssh's is installed)
+	tool.write_text("#!/bin/sh\ntrap : INT\nfor host; do :; done\necho $host >> {}\n{}\n{}\n".format(copied, ("kill -INT {}" if told else "[ $PPID = {} ] || kill -INT $PPID").format(os.getpid()), after))
+	tool.chmod(0o755)
+	path = _listed(tmp_path, "mock-a")
+	listed = path.read_text()
+	argvs = _fake_tools(monkeypatch, tmp_path, bins={"sh": "/bin/sh", "ssh": "/bin/ssh", "ssh-copy-id": str(tool)})
+	# only the terminal's shell line runs for real: a command that started all the same is recorded, and reaches no network
+	fake = multiSSH3.subprocess.Popen
+	monkeypatch.setattr(multiSSH3.subprocess, "Popen", lambda argv, **kwargs: (popen if kwargs.get("shell") else fake)(argv, **kwargs))
 	monkeypatch.setattr(multiSSH3, "_emo", False)
 
-	hosts = _run(hosts="mock-[a-c]", copy_id=True, quiet=False)
+	assert _main("-ci", "-a", "mock-[a-c]", *words) == 1
+	err = capsys.readouterr().err
 
-	assert len(typed) == 1
-	assert [host.returncode for host in hosts] == [-signal.SIGINT]
-	assert "Ctrl C" in capsys.readouterr().err
+	assert copied.read_text() == "mock-a\n" and argvs == []
+	assert "Ctrl C caught, not copying the id to the other hosts" in err
+	assert ("Ctrl C caught, not starting the command" in err) == bool(words)
+	# with a command nothing is summed up: it ran nowhere. The key alone was what was asked for, and its host failed
+	assert ("failed_hosts: mock-a\n" in err) == (not words)
+	# and the next Ctrl-C is for mssh again
+	assert signal.getsignal(signal.SIGINT) is multiSSH3.signal_handler
+	# nothing says that the host answered: it stays on the list of unreachable hosts
+	assert path.read_text().splitlines()[1:] == listed.splitlines()[1:]
+
+
+@pytest.mark.parametrize("failing, code", [(["mock-b", "mock-c"], 2), ([], 1)], ids=["two keys fail", "every key is copied"])
+def test_copy_id_with_a_command_into_a_closed_reader_is_no_success(monkeypatch, tmp_path, capsys, failing, code):
+	# mssh -ci -p - new[01-20] hostname | less, and q while the keys go out: that is no Ctrl-C, and the command ran nowhere
+	argvs = _fake_tools(monkeypatch, tmp_path, results={name: (b"", b"", 6) for name in failing})
+	monkeypatch.setattr(multiSSH3, "_stream_output", lambda *args, **kwargs: multiSSH3._output_reader_gone())
+	monkeypatch.setattr(multiSSH3.os, "dup2", lambda *fds: None)
+
+	assert _main("-ci", "-p", "pw", "--success_hosts", "mock-[a-c]", "hostname") == code
+	assert len(argvs) == len(_copy_id_lines(argvs)) == 3
+	err = capsys.readouterr().err
+	assert "Ctrl C" not in err and "succeeded_hosts" not in err and "Complete" not in err
 
 
 def _listed(tmp_path, *names):
@@ -330,12 +360,11 @@ def _listed(tmp_path, *names):
 ], ids=["failed", "succeeded"])
 @pytest.mark.parametrize("typed", [False, True], ids=["sshpass", "typed"])
 def test_a_copy_id_run_leaves_the_unreachable_list_as_it_was_unless_it_answered(monkeypatch, tmp_path, copy_result, kept, typed):
-	# with -p under sshpass, or without it on the terminal (os.system): the same list update. -a tries a listed host (without it
+	# with -p under sshpass, or without it on the terminal: the same list update. -a tries a listed host (without it
 	# the copy is skipped, as the command is)
 	argvs = _fake_tools(monkeypatch, tmp_path, results={"mock-a": copy_result})
 	typed_lines = []
-	# os.system's wait status: exit status 1 is 256
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: typed_lines.append(command) or copy_result[2] * 256)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: typed_lines.append(command) or copy_result[2])
 	path = _listed(tmp_path, "mock-a")
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 
@@ -353,7 +382,7 @@ def test_copy_id_skips_a_host_on_the_unreachable_list_as_a_command_does(monkeypa
 	# 6.56 copied the key to it: the copy waited out ssh's connect timeout and its failure counted, while its command was skipped
 	argvs = _fake_tools(monkeypatch, tmp_path, bins={k: v for k, v in BINS.items() if k != "sshpass"} if typed else BINS)
 	typed_lines = []
-	monkeypatch.setattr(multiSSH3.os, "system", lambda line: typed_lines.append(line) or 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda line: typed_lines.append(line) or 0)
 	path = _listed(tmp_path, "mock-a")
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
 
@@ -454,3 +483,27 @@ def test_cli_copy_id_says_when_there_is_no_key_in_the_home_directory(monkeypatch
 	assert not exc_info.value.code and (" -i " in line) == bool(key)
 	warnings = [text for text in capsys.readouterr().err.splitlines() if "gives no key" in text]
 	assert warnings == ([] if key else ["Warning: {} gives no key: ssh-copy-id installs the keys of your ssh-agent, or else the newest one in ~/.ssh.".format(option)])
+
+
+@pytest.mark.parametrize("option, written", [("--add_control_master_config", ".ssh/config"), ("--store_config_file={}/mssh.json", "mssh.json")])
+def test_the_key_is_copied_where_the_line_writes_a_config_too(monkeypatch, tmp_path, option, written):
+	# up to 6.90 mssh ended once the config was written, with exit code 0 and no key copied
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.setenv("HOME", str(tmp_path))
+	monkeypatch.setattr(multiSSH3, "__configs_from_file", {})
+
+	assert _main(option.format(tmp_path), "-ci", "-p", "pw", "mock-[a-b]") == 0
+	assert (tmp_path / written).exists()
+	assert sorted(line.rsplit(" ", 1)[1] for line in _copy_id_lines(argvs)) == ["mock-a", "mock-b"]
+
+
+@pytest.mark.parametrize("words, code, copies", [([], 1, 0), (["hostname"], 0, 1)], ids=["the key alone", "with a command"])
+def test_a_config_that_cannot_be_stored_beside_copy_id(monkeypatch, tmp_path, words, code, copies):
+	# the key alone: the exit code would be the copy's, 0, and nothing would say that the config is not stored. With a command the code is the command's, as
+	# beside one without --copy_id
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3, "__configs_from_file", {})
+	(tmp_path / "a file").write_text("")
+
+	assert _main("--store_config_file={}/a file/mssh.json".format(tmp_path), "-ci", "-p", "pw", "mock-a", *words) == code
+	assert len(_copy_id_lines(argvs)) == copies

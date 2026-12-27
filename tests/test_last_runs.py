@@ -272,7 +272,7 @@ def logins(name):
 	return 0 if there and user in ('', 'root', 'alice', 'alice@corp.example') else DENIED
 
 
-@pytest.mark.parametrize('options', [(), ('-u', 'root'), ('--ipmi',), ('-p', 'other')], ids=' '.join)
+@pytest.mark.parametrize('options', [(), ('-u', 'root'), ('--ipmi',), ('-p', 'other'), ('-ea', '-J bastion')], ids=' '.join)
 @pytest.mark.parametrize('dns', ['plain', 'wildcard'])
 def test_no_password_in_or_beside_the_hosts_is_kept(mssh, runtime, monkeypatch, dns, options):
 	# (wildcard: each name has an address, as some home routers answer; it logs nobody in)
@@ -295,6 +295,13 @@ def test_ipmi_counts_no_user_of_a_hosts_name(mssh, runtime, words):
 	assert kept(runtime) == ([] if '@' in words[-1] else ['web[1-3]']) and record(runtime) == 'web2\n'
 	mssh('--ipmi', 'web[1-3]', 'power status', codes={'web1': 1})
 	assert kept(runtime)[0] == 'web[1-3]' and record(runtime) == 'web1\n'
+
+
+def test_a_copy_with_ipmi_keeps_the_user_of_the_host_that_failed(mssh, runtime, tmp_path):
+	# (It goes over ssh, as that user: a line picked from the Ctrl-R menu is to log in as it did.)
+	(tmp_path / 'fw').write_text('fw')
+	mssh('--ipmi', '-f', str(tmp_path / 'fw'), 'deploy@web[1-3]', '/tmp/', codes={'deploy@web2': 1})
+	assert record(runtime) == 'deploy@web2\n'
 
 
 # ---------------------------------------------------------------- the hosts that failed
@@ -378,7 +385,7 @@ def test_a_host_skipped_as_unreachable_is_kept_with_those_that_failed(mssh, runt
 
 def test_a_failed_copy_id_counts_and_the_command_after_it_does_not_take_it_back(mssh, runtime, monkeypatch):
 	monkeypatch.setattr(multiSSH3, '_binPaths', dict(multiSSH3._binPaths, **{'ssh-copy-id': '/bin/ssh-copy-id'}))
-	monkeypatch.setattr(multiSSH3.os, 'system', lambda command: 256 if command.rstrip("'").endswith('web2') else 0)
+	monkeypatch.setattr(multiSSH3, '_run_on_terminal', lambda command: 1 if command.rstrip("'").endswith('web2') else 0)
 	mssh('web[1-3]', 'uptime', '--copy_id')
 	assert record(runtime) == 'web2\n'
 	(runtime / 'last-failed.v1').unlink()
@@ -406,6 +413,12 @@ def test_after_a_ctrl_c_the_hosts_it_ended_are_kept(mssh, runtime):
 def test_a_failed_host_is_kept_where_its_user_logged_in(mssh, runtime, hosts, codes, there):
 	mssh(hosts, 'uptime', codes=codes)
 	assert record(runtime) == (there + '\n' if there else None)
+
+
+def test_a_failed_name_that_nothing_here_knows_is_kept_where_it_logged_in(mssh, runtime):
+	# (a jump host in -ea may know it; one that did not log in may be a password typed among the hosts)
+	mssh('-ea', '-J bastion', 'web1,nosuch-a,nosuch-b', 'uptime', codes={'nosuch-a': 1, 'nosuch-b': DENIED})
+	assert record(runtime) == 'nosuch-a\n'
 
 
 def offered(runtime):

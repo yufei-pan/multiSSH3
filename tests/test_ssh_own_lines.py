@@ -967,7 +967,7 @@ JUMP_NOTICE = b"Warning: Permanently added 'jump' (ED25519) to the list of known
 	(dict(), b"", JUMP_NOTICE + b"make: warning: jobserver unavailable\n", False),
 	(dict(), b".", JUMP_NOTICE, False),
 	# ssh's own warning for the -i it was given (-ea, or mssh's -k naming a missing key), on stderr before anything of the host's
-	(dict(extraargs="-o ConnectTimeout=30 -4i /nonexistent/i_key"), b"", MISSING_KEY, False),
+	(dict(extraargs="-o ConnectTimeout=30 -Ci /nonexistent/i_key"), b"", MISSING_KEY, False),
 	(dict(identity_file="/nonexistent/i_key"), b"", MISSING_KEY, False),
 	(dict(identity_file="/nonexistent/i_key"), b"", MISSING_KEY + JUMP_NOTICE, False),
 ], ids=["quiet", "ignored-notice", "ignored-notices", "stdout-byte", "stderr-byte", "stdout-line", "stdout-partial", "stderr-line",
