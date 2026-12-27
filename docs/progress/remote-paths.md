@@ -216,3 +216,18 @@ Runs of the two, on 2026-12-26:
 - **With it set back:** the rows for it fail on the narrowed code (zsh 5.0.2 and 5.9). test_complete_remote_zsh.py and the zsh rows of test_complete_shells.py: CentOS 7 2714 passed, 83 skipped; Debian 13 (zsh 5.9) 2774 passed, 23 skipped. test_complete_remote_zsh.py: Rocky 8 and Rocky 9 243 passed each; Python 3.14's image 241 passed, 2 skipped.
 - **A sweep of lines with blanks or text behind the cursor,** in several setups and with one to three TABs, 2,215 runs each on zsh 5.0.2 and 5.9: in none did TAB leave a part of a quoted command for this shell to run.
 - **Not run on it:** the other test files, Python 3.11 and 3.6 in their own images, a real ssh and sshd with zsh, macOS.
+
+What zsh's security fixes changed, on 2026-12-26 and 27:
+- **A host is asked only where the word that goes back on the line stands there;** a directory's `/` became one that zsh takes back; the options behind a closed quote are read; a Ctrl-C while TAB waits leaves no pipe open; a quoted argument with a blank behind an option that names a password asks nobody.
+- **Then three loose ends:** no `/` goes in where the rest of a word, a closing quote or more words stand behind the cursor (in front of a closing quote it stayed); in `$'...'` a host is asked only with nothing behind the cursor on the line; an option of `sshpass`'s in front of such a quoted argument asks nobody.
+
+Runs after the first of the two, on 2026-12-26 and 27:
+- **On the code from before,** 50 of the new rows fail on zsh 5.9, 40 on 5.0.2.
+- **test_complete_remote_zsh.py** and the zsh rows of test_complete_shells.py: CentOS 7 (zsh 5.0.2) 2755 passed, 83 skipped; Debian 13 (zsh 5.9) 2815 passed, 23 skipped. test_complete_remote_zsh.py: Rocky 8 and Rocky 9 284 passed each. Python 3.14's image, with test_complete_remote.py and test_complete_remote_shell.py: 850 passed, 73 skipped. One test helper changed after these; its 23 rows passed again on each image.
+- **Sweeps of lines with words of many shapes** on zsh 5.0.2 and 5.9 (on 5.9 with every shell option, one at a time): the only lines whose typed text changed had a `\` and a line break right behind the opening quote (and, on 5.0.2, some a `$'...'` word, mended in the second of the two). zsh itself dies on some nested lines, with the code from before too.
+
+Runs after the three loose ends, on 2026-12-27:
+- **On the code from before,** the new and changed rows fail: 17 on zsh 5.0.2, 16 on 5.9.
+- **test_complete_remote_zsh.py:** CentOS 7 (zsh 5.0.2) 287 passed, 6 skipped; Debian 13 (zsh 5.9), Rocky 8 and Rocky 9 293 passed each. With test_complete_remote.py in Python 3.14's image: 635 passed, 3 skipped; test_complete_remote_shell.py there: 229 passed, 70 skipped.
+- **The sweeps of blanks or text behind the cursor** (2,221 runs on zsh 5.0.2 and on 5.9) **and of mssh inside another shell's quotes:** no run changes typed text that did not before, and none leaves a part of a command for this shell. Fewer ask, all of the difference in `$'...'`.
+- **Not run on it:** the other test files, Python 3.11 and 3.6 by themselves, a real ssh and sshd with zsh, macOS.
