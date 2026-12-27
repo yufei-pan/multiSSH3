@@ -7047,21 +7047,12 @@ class LineEditor(object):
 				self.cursor = self._word_right()
 		elif name in ('alt-left', 'ctrl-left', 'alt-b'):
 			self.cursor = self._word_left()
-		elif name == 'ctrl-u':
-			self.text = self.text[self.cursor:]
-			self.cursor = 0
-			return 'pass', b''
-		elif name == 'ctrl-w':
-			start = self._word_left()
-			if start <= self.prefix and self.cursor == self.prefix:
-				return 'pass', raw
-			self.text = self.text[:start] + self.text[self.cursor:]
-			self.cursor = start
 		elif name == 'tab':
 			self._tab()
 		elif name == 'ctrl-r':
 			self._pick(False)
 		else:
+			# (Ctrl-U and Ctrl-W too: what readline cuts is there for Ctrl-Y)
 			return 'pass', raw
 		self.refresh()
 		self.refresh_warnings()

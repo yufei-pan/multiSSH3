@@ -903,6 +903,21 @@ def test_editor_replays_keys_it_does_not_handle(home):
 		session.close()
 
 
+@pytest.mark.parametrize('key, left', [('\x15', ''), ('\x17', 'mssh host1 ')], ids=['ctrl-u', 'ctrl-w'])
+def test_editor_what_ctrl_u_and_ctrl_w_take_comes_back_with_ctrl_y(home, key, left):
+	env, home = home
+	session = editor_session(env, home)
+	try:
+		session.send('mssh ')
+		assert editor_has_the_terminal(env, session)
+		session.send('host1 uptime')
+		time.sleep(0.5)
+		assert printed(session, key) == left
+		assert printed(session, '\x19') == 'mssh host1 uptime'
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('esc', ['\x1b', '\x1b[27u', '\x1b[27;1;27~'])
 def test_editor_hands_esc_to_readline_however_the_terminal_sends_it(home, esc):
 	env, home = home

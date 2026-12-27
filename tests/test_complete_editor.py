@@ -116,15 +116,13 @@ def test_moving_left_of_the_prefix_hands_the_line_back():
 	assert edit.handle('left', b'\x1b[D') == ('pass', b'\x1b[D')
 
 
-def test_ctrl_u_and_ctrl_w_at_the_prefix_hand_the_line_back():
+@pytest.mark.parametrize('name, raw', [('ctrl-u', b'\x15'), ('ctrl-w', b'\x17')])
+def test_ctrl_u_and_ctrl_w_are_readlines_to_do(name, raw):
+	# the line goes back uncut and readline cuts it: what it takes is there for Ctrl-Y
 	edit = editor('mssh ')
-	keys(edit, 'a', 'b')
-	assert edit.handle('ctrl-u', b'\x15') == ('pass', b'')
-	assert (edit.text, edit.cursor) == ('', 0)
-	edit = editor('mssh ')
-	keys(edit, 'a', 'b')
-	assert edit.handle('ctrl-w', b'\x17') is None and edit.text == 'mssh '
-	assert edit.handle('ctrl-w', b'\x17') == ('pass', b'\x17')
+	keys(edit, 'a', ' ', 'b', 'left')
+	assert edit.handle(name, raw) == ('pass', raw)
+	assert (edit.text, edit.cursor) == ('mssh a b', 7)
 
 
 def test_home_goes_to_the_start_of_the_editors_part():
