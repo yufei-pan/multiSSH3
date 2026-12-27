@@ -689,10 +689,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   quote left open (the first line of an entry of several), whose words may hold a password. Nor does a line where, before the hosts
   word, an option's word holds a space (`'-t 5'`, `--key='/my keys/id'`, `-u='john smith'`); written as two words
   (`-k '/my keys/id'`) it is learned. Nor does a line where mssh is not the command it runs, but a word of another one: in front of
-  it may stand settings (`X=1`), the shell's own words (`do`, `then`, `if`, `while`, `time`, ...) and `sudo`, `doas`, `env`, `nohup`,
-  `nice`, `timeout`, `watch` and `python` with their dash words and numbers; `sudo -u bob mssh ...`, `ssh jump mssh ...`,
-  `xargs mssh ...` and `eval mssh ...` teach nothing (up to 6.90 `grep mssh /var/log/messages` taught `var` and `log` as hosts).
-  mssh's own history
+  it may stand settings (`X=1`), the shell's own words (`do`, `then`, `if`, `while`, `time`, `command`, `builtin`, `noglob`,
+  `nocorrect`, ...) and `sudo`, `doas`, `env`, `nohup`, `nice`, `timeout`, `watch` and `python` with their dash words and numbers
+  (`timeout 5m`), and no other program; `sudo -u bob mssh ...`, `ssh jump mssh ...`, `xargs mssh ...` and `eval mssh ...` teach
+  nothing (up to 6.90 `grep mssh /var/log/messages` taught `var` and `log` as hosts). mssh's own history
   has every run it recorded, so this shows for runs with `--no_history` or from before that history. TAB also learns some
   passwords that 6.79 left out: another program's, glued to its option in a remote command typed as words with no `--`, with a `~`, `[`
   or `]` in it (`mssh web1 redis-cli -aSEC~RET ping`), in double quotes a `;`, `&`, `|` or a tab too, and in single quotes any
@@ -1979,7 +1979,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### bash 4.3 to 5.2: a Ctrl-C while TAB waits for the host counts once the wait is over
 - Kind: known limitation
-- What the operator sees: a Ctrl-C pressed while TAB waits for a slow host does nothing until the wait is over, after about a second (two at most), and
+- What the operator sees: a Ctrl-C pressed while TAB waits for a slow host does nothing until the wait is over, after about a second (at most the wait's
+  limit, `MSSH_COMPLETE_REMOTE_TIMEOUT`, and 5 s more where mssh's completion itself hangs), and
   the line then stays as it is. On bash 4.2 and 5.3 it drops the line at once. No host is asked for a minute after one that was late, so this does not
   come at every TAB. In mssh's line editor, on every bash, it also counts once the wait is over, and drops the line then.
 - The way out: a shorter wait, `MSSH_COMPLETE_REMOTE_TIMEOUT`.
