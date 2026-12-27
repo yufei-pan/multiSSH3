@@ -265,6 +265,26 @@ def test_bash_ctrl_r_on_other_lines_calls_a_previous_shell_command(home, where):
 		session.close()
 
 
+@pytest.mark.parametrize('before', ['', 'bind -x \'"\\C-r": echo never\'\n'], ids=['alone', 'over a shell command'])
+def test_bash_ctrl_r_on_other_lines_is_a_previous_macro(home, before):
+	# (before bash 5.1 bind -X lists macros with the shell commands: the macro's text ran as one)
+	env, home = home
+	if before and bash_version(env) < 43:
+		pytest.skip('bash 4.2 cannot list bind -x bindings')
+	if before and bash_version(env) == 51:
+		pytest.skip('bash 5.1 drops another bind -x key, here the one that prints the line, where a macro takes the place of one')
+	session = bash_session(home, env, glue_file(home, 'bash'), pre=before + 'bind \'"\\C-r": "MACRO"\'')
+	try:
+		assert printed(session, 'ls \x12') == 'ls MACRO'
+		# (Ctrl-R is the macro until the next prompt)
+		session.send('\x15\r')
+		session.settle_down()
+		session.send('mssh gpu[01-16] \x12')
+		assert 'commands for' in session.read_until(b'commands for')
+	finally:
+		session.close()
+
+
 # Ctrl-R as fzf's key-bindings.bash binds it from bash 4 on (atuin and mcfly bind it with bind -x too)
 FZF_CTRL_R = r'''_fakefzf() { READLINE_LINE=FZF; READLINE_POINT=3; }
 bind -m emacs-standard -x '"\C-r": _fakefzf'
