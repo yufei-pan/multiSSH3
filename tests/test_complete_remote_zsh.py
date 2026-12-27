@@ -857,6 +857,83 @@ def test_a_terminal_closed_while_zsh_asks_leaves_no_ssh_behind(remote):   # noqa
 		session.close()
 
 
+# ---------------------------------------------------------------- where the word that zsh has is not the one on the line
+# What goes back on the line is zsh's own copy of the word, which is not always the word typed: a host is asked only where the two agree.
+# What would run on this machine is written down: by mssh and rm, and by the commands that are handed a text to run, which run it with these.
+# (zsh's completion asks some of these programs for their --version or --help, and completes by the answer: those go to the program itself)
+WRITTEN = r'''_written() { [[ $2 == --* ]] && { command "$@"; return 1 }; print -r -- "${(j: :)${(qq)@}}" >> ~/ran }
+mssh() { _written mssh "$@" }; rm() { _written rm "$@" }; tail() { _written tail "$@" }
+bash() { _written bash "$@" && (eval "$2") }; sh() { _written sh "$@" && (eval "$2") }; su() { _written su "$@" && (eval "$3") }
+sudo() { "$@" }; watch() { _written watch "$@" && (eval "$1") }
+setopt no_nomatch; mkdir -p ~/work; cd ~/work; : > thesis.tex; : > photos'''
+NEWLINE = '\x16\n'   # (a line break that goes on the line: ^V in front of it)
+PREFIX_TAB = "bindkey '^I' expand-or-complete-prefix"
+# (setting, what stands in front of the cursor, what stands behind it, the line after TAB, what closes the quote that is left open)
+AS_TYPED = [(setting, line, rest, line + rest, closer) for setting, line, rest, closer in [
+	# inside another command's quotes zsh has the word without the quote that the text there starts with
+	('', 'bash -c "mssh web1 \\"cd /srv/old; rm -rf *; tail \\$f /srv/lo/l', '', '\\""'),
+	('', 'sh -c "mssh web1 \\"cd \\$OLD && rm -rf *; tail -n 5 /srv/lo/l', '', '\\""'),
+	('', 'su root -c "mssh web1 \\"tail \\$f /srv/lo/l', '', '\\""'),
+	('', 'watch "mssh web1 \\"echo \\$HOME; cat /srv/lo/l', '', '\\""'),
+	('', 'sudo sh -c "mssh web1 \\"echo \\`pwd\\`; rm -rf *; tail /srv/lo/l', '', '\\""'),
+	# a \ and a line break in a $(...)
+	('', 'mssh web1 "x=$(date \\' + NEWLINE + '  +%F); rm -rf /srv/lo/l', '', '"'),
+	# two ' in a quote are one to zsh with rc_quotes, here with none written so
+	('setopt rc_quotes', "mssh web1 'cd /x; '\"echo it's; rm -rf /srv/lo/l", '', '"'),
+	# zsh puts a blank where the cursor stands
+	(PREFIX_TAB, 'mssh web1 "rm -rf /home/old', '/tmp/x"', ''),
+	# in $'...' zsh can have the cursor one character in front of where it is
+	('setopt complete_in_word', "mssh web1 $'rm -rf /srv/one/x", "'", ''),
+	('setopt complete_in_word', "mssh web1 $'rm -rf /srv/one/d", "'", ''),
+]]
+# with rc_quotes: a host is asked for no word with a ' behind its opening quote
+AS_TYPED += [('setopt rc_quotes', line, '', line, closer) for line, closer in [
+	("mssh web1 'echo it''s; rm -rf /srv/lo/l", "'"), ("mssh web1 'echo it''s; rm -rf /srv/one/", "'"), ("mssh web1 'echo it'\\''s; rm -rf /srv/lo/l", "'"),
+	("mssh web1 'a''b'\"; rm -rf /srv/lo/l", '"'), ("mssh web1 \"echo it''s; rm -rf /srv/lo/l", '"'), ("mssh web1 $'it''s; rm -rf /srv/lo/l", "'"),
+	("mssh web1 'x; grep '\"'\"' /srv/lo/l", "'"), ("mssh web1 \"grep 'x' /srv/lo/l", '"'), ("mssh web1 'grep '''' /srv/lo/l", "'"),
+]]
+AS_TYPED += [('setopt rc_quotes', line, '', line + 'og-', closer) for line, closer in [
+	("mssh web1 'cat x; rm -rf /srv/lo/l", "'"), ("mssh web1 'x' '' /srv/lo/l", ''), ("mssh web1 '' 'cat /srv/lo/l", "'"),
+]]
+# (in $'...' with nothing behind the cursor, the name goes in as anywhere)
+AS_TYPED += [('setopt complete_in_word', "mssh web1 $'rm -rf /srv/lo/l", '', "mssh web1 $'rm -rf /srv/lo/log-", "'")]
+
+
+def as_it_stands(session):
+	'''The line as zsh has it, which stays.'''
+	session.send(session.print_key)
+	text = session.read_until(b']@@')
+	return text[text.rfind('@@LINE[') + 7:text.rfind(']@@')].replace('\r\n', '\n')
+
+
+@pytest.mark.parametrize('setting, line, rest, expected, closer', AS_TYPED)
+def test_tab_leaves_a_word_that_zsh_has_otherwise(remote, setting, line, rest, expected, closer):   # noqa: F811
+	host = host_with(remote, ['srv/one/data', 'srv/lo/log-a', 'srv/lo/log-b', 'srv/lo/xray', 'home/old/tmp/x', 'tmp/x'])
+	ran = host.home / 'ran'
+	session = zsh_of(host, extra=WRITTEN + '\n' + setting)
+	try:
+		lines, runs = [], []
+		# (without TAB, then with it: this machine runs what stands on the line)
+		for tab in ('', '\t'):
+			host.forget()
+			session.send(line + rest + LEFT * len(rest) + tab)
+			session.settle_down()
+			lines.append(as_it_stands(session))
+			# (zsh's completion runs some of these commands itself: what counts is what Enter runs)
+			if ran.exists():
+				ran.unlink()
+			for keys in ('\r', closer + '\r')[:2 if closer else 1]:
+				session.send(keys)
+				session.settle_down()
+			runs.append(ran.read_text() if ran.exists() else None)
+		assert runs[0]
+		assert lines[1] == expected.replace(NEWLINE, '\n')
+		assert runs[1] == (runs[0] if expected == line + rest else runs[0].replace('/srv/lo/l', '/srv/lo/log-'))
+		assert expected != line + rest or host.calls() == []
+	finally:
+		session.close()
+
+
 # ---------------------------------------------------------------- the line typed stays here
 def test_with_all_export_no_word_of_the_line_reaches_ssh(remote):   # noqa: F811
 	# zsh has the line in parameters of its own (PREFIX), which are exported there once something sets them, as a widget or a completion of
