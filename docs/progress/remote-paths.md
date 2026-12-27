@@ -197,7 +197,7 @@ Runs after those changes, on 2026-12-26:
 What zsh's re-review changed, on 2026-12-26:
 - **What stands behind the cursor stays, whole.** Where several names ended in it (`/srv/logs/|.log` with `a.log` and `b.log`), one TAB took it off the line, and an Enter typed ahead ran the command on the folder. A name's end that is there already is now left out of what goes in, and nothing takes from what was typed. So after `sy|slog` no space, quote or `/` comes, a link to a directory in front of a `/` is not doubled, and a name cut short beside a whole one no longer leaves the other looking alone.
 - **The cursor stays behind the name** where anything stands behind it: it jumped to the word's end, and keys typed meanwhile went behind `&& rm -rf old`.
-- **The opening quote stays** where blanks stand behind the cursor in a quote left open. zsh drops it where the start that several names share adds nothing to the text typed, after `compset -q` too and without mssh, so the released glue lost it as well, and the host's names did the same. That start, which would add nothing, is held back now and the names are listed; one that adds something goes in, and the quote stays.
+- **The opening quote stays** where blanks stand behind the cursor in a quote left open. zsh puts the old word back without its quotes where the new text is shorter than that word with its blanks, after `compset -q` too and without mssh, so the released glue lost it as well, and the host's names did the same. Nothing goes in there now where several names go on, and they are listed.
 - **Two rows** that could fail on a slow machine have longer limits.
 
 Runs after the re-review, on 2026-12-26:
@@ -206,3 +206,13 @@ Runs after the re-review, on 2026-12-26:
 - **Every zsh row** of that file, test_complete_zsh_options.py, test_complete_shells.py and test_complete_keys.py, and the two calls of ssh, before the last change (it lets the shared start go in where no quote is open): CentOS 7 2739 passed, 192 skipped; Debian 13 (zsh 5.9) 2905 passed, 26 skipped.
 - **The bash and fish glue** are byte for byte as before.
 - **Not run on it:** the other test files, Python 3.11 and 3.6 by themselves, a real ssh and sshd with zsh, macOS.
+
+Two more changes to zsh's glue, on 2026-12-26:
+- **A name's end stays out beside a name cut short too:** a name chosen in the menu there got its end twice.
+- **Blanks behind the cursor:** what is held back was narrowed to a shared start that adds nothing, and then set back. zsh loses the quote wherever the new text is shorter than the old word with its blanks, so with enough blanks a start that added something took the quote off. Where several names go on, nothing goes in there.
+
+Runs of the two, on 2026-12-26:
+- **With the narrowed one:** test_complete_remote_zsh.py and the zsh rows of test_complete_shells.py: CentOS 7 (zsh 5.0.2) 2711 passed, 82 skipped and one `menu select` row failed, which is skipped before zsh 5.3 since; Debian 13 (zsh 5.9) 2771 passed, 23 skipped. test_complete_remote_zsh.py: Rocky 8, Rocky 9 and Debian 13 with Python 3.15 240 passed each; Python 3.14's image 238 passed, 2 skipped.
+- **With it set back:** the rows for it fail on the narrowed code (zsh 5.0.2 and 5.9). test_complete_remote_zsh.py and the zsh rows of test_complete_shells.py: CentOS 7 2714 passed, 83 skipped; Debian 13 (zsh 5.9) 2774 passed, 23 skipped. test_complete_remote_zsh.py: Rocky 8 and Rocky 9 243 passed each; Python 3.14's image 241 passed, 2 skipped.
+- **A sweep of lines with blanks or text behind the cursor,** in several setups and with one to three TABs, 2,215 runs each on zsh 5.0.2 and 5.9: in none did TAB leave a part of a quoted command for this shell to run.
+- **Not run on it:** the other test files, Python 3.11 and 3.6 in their own images, a real ssh and sshd with zsh, macOS.
