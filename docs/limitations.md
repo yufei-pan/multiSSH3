@@ -1916,12 +1916,36 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: it gets in someone's way.
 - Approved: chief's decision C1504, 2026-12-26 (not the user's words).
 
-### TAB asks the host for file names in bash and zsh only
-- Kind: deferred
-- What the operator sees: in fish, TAB in a path on the remote host offers this machine's names, as before.
-- Why: each shell's part is a step of its own.
-- Revisit when: planned for the version after the one that brings this.
-- Noted: 2026-12-25.
+### In fish, keys typed ahead can end up behind fish's space or a closing quote
+- Kind: known limitation
+- What the operator sees: `mssh web1 rm -rf /srv/one/<TAB><TAB>*` typed without waiting, where `data` is the one name there, leaves `/srv/one/data *`. With Enter it
+  runs that, and the `*` stands alone: this folder's names on this machine, sent to the host's rm. On fish 4.2 one TAB is enough where the whole command is typed
+  before the prompt is there (while the one before still runs), or where the terminal answers fish late. With the closing quote already behind the cursor, keys
+  typed while TAB waits go behind it: in `"rm -rf /srv/one/<TAB>"`, ` && rm -rf old` typed meanwhile would run on this machine.
+- The way out: wait for the name before a second TAB or before typing on; on fish 4.2, wait for the prompt too. `MSSH_COMPLETE_REMOTE_TIMEOUT=0` does not help
+  on 4.2.
+- Why: the second TAB chooses in fish's list, and fish puts its space behind the choice; fish 4.2 holds such keys where mssh cannot see them; fish leaves the
+  cursor behind the quote of a completed word, as with its own file names.
+- Revisit when: fish lets a completion leave out the space and the closing quote, or an operator hits it.
+- Approved: chief's decision C1544, 2026-12-26 (not the user's words; to undo: "no host names at TAB in fish").
+
+### In fish the start of a name that cannot go in whole gets a space
+- Kind: known limitation
+- What the operator sees: for `My Data` on the host TAB puts `My ` on the line, and in a quote closes it. With `notes` beside `notes (old)`, `no<TAB>` gives
+  `notes ` and no list, so the name can look like the only one, and Enter runs on `notes`.
+- The way out: type the rest, quoted for both shells.
+- Why: a completion in fish cannot say that a word is unfinished. A made-up second name would reach the line at the next TAB.
+- Revisit when: such names are common on someone's hosts.
+- Approved: chief's decision C1542, 2026-12-26 (not the user's words).
+
+### In fish TAB matches the host's names from their start and in the case typed
+- Kind: known limitation
+- What the operator sees: fish finds its own files also by a part in the middle, or in another case; of the host's, `/srv/da<TAB>` does not find `Data`, nor
+  `/srv/log<TAB>` `syslog`.
+- The way out: type the name's start, in its own case.
+- Why: for any other match fish writes the whole word anew, quotes and all.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1542, 2026-12-26 (not the user's words).
 
 ### In zsh, TAB asks no host in some commands that hold a `$VAR`
 - Kind: known limitation
@@ -1980,11 +2004,11 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: known limitation
 - What the operator sees: in `webs=web3 mssh webs rm /scratch/<TAB>`, in `export webs=web3; mssh webs …` on one line, or behind `env webs=…` or
   `sudo`, TAB gives the file names of the first host that `webs` has in this shell; Enter runs on the hosts that the line, or root, gives it.
-  (bash 4.2, as on CentOS 7, asks nobody for the first form and the one with `env`.)
+  (bash 4.2, as on CentOS 7, asks nobody for the first form and the one with `env`. fish asks the right host for the first form.)
 - The way out: `export webs=web3` on a line of its own first. Behind `sudo` that does not help, as root's mssh does not get it: type the host.
 - Why: the shell hands a completion only the command from its name on, nothing of what stands in front.
-- Revisit when: bash or zsh does, or somebody meets it.
-- Approved: chief's decisions C1474, 2026-12-26, for bash, and C1542, the same day, for zsh (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
+- Revisit when: a shell does, or somebody meets it.
+- Approved: chief's decisions C1474, 2026-12-26, for bash, and C1542, the same day, for zsh and fish (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
   did not ask for it; it comes with the remote paths of their pick of 2026-12-25.
 
 ### In zsh and in mssh's line editor TAB matches the host's names in the case typed
@@ -2007,7 +2031,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### TAB puts a name on the host with a space or a shell character in only up to there
 - Kind: known limitation
-- What the operator sees: for `My Data` on the host TAB puts `My` on the line, with no space behind it, and nothing of a name that starts with such a
+- What the operator sees: for `My Data` on the host TAB puts `My` on the line, with no space behind it (fish puts one: its own entry), and nothing of a name that starts with such a
   character. A name of this machine's goes in whole at a prompt.
 - The way out: type the rest, quoted for both shells: `mssh web1 'ls "/srv/My Data"'`.
 - Why: such a name needs quotes for two shells, this one and the host's. Cut there, it puts nothing wrong on the line, and no other name looks alone
@@ -2019,12 +2043,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: known limitation
 - What the operator sees: a Ctrl-C pressed while TAB waits for a slow host does nothing until the wait is over, after about a second (two at most), and
   the line then stays as it is. On bash 4.2 and 5.3 it drops the line at once. No host is asked for a minute after one that was late, so this does not
-  come at every TAB. In mssh's line editor, on every bash, it also counts once the wait is over, and drops the line then.
+  come at every TAB. In mssh's line editor, on every bash, it also counts once the wait is over, and drops the line then. In fish too
+  where `timeout` is installed, as on Linux, and the line stays; without it, as on macOS, it counts at once.
 - The way out: a shorter wait, `MSSH_COMPLETE_REMOTE_TIMEOUT`.
-- Why: these versions take the key only after a completion function has ended, and the line editor reads no key while it waits.
+- Why: these versions take the key only after a completion function has ended, the line editor reads no key while it waits, and in fish the engine stays to
+  end its ssh.
 - Revisit when: bash before 5.3 is no longer supported, or an operator minds it.
 - Approved: chief's decision C1396, 2026-12-25 (not the user's words; to undo: "TAB waits less than a second for the host"); for the line editor, chief's decision
-  C1429, 2026-12-25 (not the user's words; to undo: "look for Ctrl-C during the wait").
+  C1429, 2026-12-25 (not the user's words; to undo: "look for Ctrl-C during the wait"); for fish, chief's decision C1542, 2026-12-26 (not the user's words).
 
 ### bash 4.2 to 5.0: two quick TABs while a host is asked in vain put nothing in
 - Kind: known limitation
@@ -2049,14 +2075,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### A password that starts with a `/` goes to the host at TAB
 - Kind: known limitation
-- What the operator sees: in bash and zsh, with a connection to web1 open, TAB in such a word (`mssh web1 redis-cli -a /SECRET<TAB>`) sends it to web1
+- What the operator sees: in bash, zsh and fish, with a connection to web1 open, TAB in such a word (`mssh web1 redis-cli -a /SECRET<TAB>`) sends it to web1
   before Enter, as the start of a file name to look for: for a moment it stands in `ps` on both machines, and in web1's log where that logs
   commands. It takes a password that starts with a `/`, holds only letters, digits and `._-+,@%=:/`, and stands behind no option with `pass`
   in its name (`redis-cli -a`, `ldapsearch -w`, `--token`). Behind `--password`, `sshpass -p` and mssh's own options nothing is sent.
-- The way out: no TAB in such a word, or `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc` or `~/.zshrc`.
+- The way out: no TAB in such a word, or `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc` or `~/.zshrc` (`set -g MSSH_COMPLETE_REMOTE_TIMEOUT 0` in fish's `config.fish`).
 - Why: nothing tells it from a path, and at Enter the same host gets it in the same place.
 - Revisit when: someone meets it.
-- Approved: chief's decisions C1465, 2026-12-25, for bash, and C1543, 2026-12-26, for zsh (not the user's words; to undo: "ask the host only behind commands known to take paths").
+- Approved: chief's decisions C1465, 2026-12-25, for bash, and C1543, 2026-12-26, for zsh and fish (not the user's words; to undo: "ask the host only behind commands known to take paths").
 
 ### A password typed among the hosts beside a jump host in `-ea` goes to that jump host
 - Kind: known limitation
