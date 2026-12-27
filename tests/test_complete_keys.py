@@ -26,6 +26,9 @@ HISTORY = ['17900000{:02d}\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"'.form
 ]
 SHELL_HISTORY = 'echo aa1\necho aa2\necho bb\n'
 FAKE_MSSH = 'mssh() { printf "@@RAN[%s]@@\\n" "$*"; }'
+# what a temporary directory that takes no write (a full disk, a quota) is to a shell: a folder can still be made there, and every write
+# of a file fails (a file size limit of 0 stands for it, its signal ignored so that the write returns an error)
+FULL_TMP = "trap '' XFSZ; ulimit -f 0"
 RIGHT = '\x1b[C'
 LEFT = '\x1b[D'
 UP = '\x1b[A'
@@ -300,11 +303,27 @@ def test_bash_reads_a_shell_command_binding_in_both_formats(home, separator):
 	env, home = home
 	script = r'''. "$1"
 bind() { [[ $3 == -X ]] && printf '%s\n' '"\C-x\C-p"SEP"echo x"' '"\C-r"SEP"__fzf_history__ \"a\\b\""'; }
-_mssh_complete_previous emacs && printf '%s\n' "$_mssh_complete_found"
+_mssh_complete_found=$(_mssh_complete_previous emacs) && printf '%s\n' "$_mssh_complete_found"
 '''.replace('SEP', separator)
 	result = subprocess.run([require_shell('bash'), '-c', script, 'bash', str(glue_file(home, 'bash'))], env=env,
 		stdout=subprocess.PIPE, timeout=30)
 	assert result.stdout.decode() == 'x:__fzf_history__ "a\\b"\n'
+
+
+@pytest.mark.parametrize('editor', ['', '1'])
+def test_bash_the_first_prompt_takes_its_keys_where_the_temporary_directory_takes_no_write(home, editor):
+	# bash up to 5.0 writes a here string to a file there: the first prompt said "cannot create temp file" and left Ctrl-R and space
+	env, home = home
+	session = bash_session(home, dict(env, MSSH_COMPLETE_EDITOR=editor), glue_file(home, 'bash'), extra=FULL_TMP)
+	try:
+		session.send('echo "@@$(bind -s | grep -cF \'"\\C-r": "\\C-x\\C-o\')@@"\r')
+		assert '@@1@@' in session.read_until(b'@@\r\n')
+		if editor and bash_version(env) >= 44:
+			session.send('echo "@@$(bind -s | grep -cF \'" ": "\\C-x\\C-t\')@@"\r')
+			assert '@@1@@' in session.read_until(b'@@\r\n')
+		assert b'here-document' not in session.output
+	finally:
+		session.close()
 
 
 def test_bash_picker_leaves_keys_typed_after_the_choice(home):

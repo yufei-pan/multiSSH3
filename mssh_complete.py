@@ -8930,14 +8930,14 @@ _mssh_complete_arm() {
 }
 
 _mssh_complete_previous() {
-	# the Ctrl-R binding of readline keymap $1, as a bind argument or x:<shell command> (bind -x),
-	# into _mssh_complete_found; fails when it is unbound or cannot be told (bind -x before bash 4.3).
+	# prints the Ctrl-R binding of readline keymap $1, as a bind argument or x:<shell command> (bind -x);
+	# fails when it is unbound or cannot be told (bind -x before bash 4.3). Call it in $( ): bash sets $! to the PID of the <( )
+	# below, and a here string in its place needs a temporary directory that takes a write (a full disk, a quota)
 	# mapfile, no read: this runs at the first prompt, where a read on a pipe takes TMOUT for its timeout and, before bash 5.2,
 	# cancels the alarm of that line: a login left at its first prompt stayed logged in
 	local _mssh_complete_line
 	local -a _mssh_complete_bound=()
-	_mssh_complete_found=
-	_mssh_complete_mapfile _mssh_complete_bound bind -m "$1" -X
+	mapfile -t _mssh_complete_bound < <(bind -m "$1" -X 2>/dev/null || :)
 	for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
 		# bind -X prints '"\C-r": "command"', from bash 5.3 on '"\C-r" "command"'
 		[[ $_mssh_complete_line == '"\C-r": "'*'"' || $_mssh_complete_line == '"\C-r" "'*'"' ]] || continue
@@ -8946,13 +8946,15 @@ _mssh_complete_previous() {
 		_mssh_complete_line=${_mssh_complete_line#' "'}
 		_mssh_complete_line=${_mssh_complete_line%'"'}
 		_mssh_complete_line=${_mssh_complete_line//'\"'/'"'}
-		_mssh_complete_found=x:${_mssh_complete_line//'\\'/'\'}
+		# (in an assignment of its own: bash 4.2 keeps the quotes of a replacement that stands in double quotes)
+		_mssh_complete_line=${_mssh_complete_line//'\\'/'\'}
+		printf 'x:%s' "$_mssh_complete_line"
 		return 0
 	done
-	_mssh_complete_mapfile _mssh_complete_bound eval "bind -m $1 -s; bind -m $1 -p"
+	mapfile -t _mssh_complete_bound < <(bind -m "$1" -s 2>/dev/null; bind -m "$1" -p 2>/dev/null || :)
 	for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
 		if [[ $_mssh_complete_line == '"\C-r": '* ]]; then
-			_mssh_complete_found=$_mssh_complete_line
+			printf %s "$_mssh_complete_line"
 			return 0
 		fi
 	done
@@ -9284,7 +9286,7 @@ elif [[ $- == *i* ]] && (( BASH_VERSINFO[0] >= 4 )); then
 		[[ -o emacs || -o vi ]] || return $_mssh_complete_keys_status
 		for _mssh_complete_keymap in emacs vi-insert; do
 			# take Ctrl-R only when its binding can be called back (and is not already ours)
-			if _mssh_complete_previous "$_mssh_complete_keymap" && [[ $_mssh_complete_found != *'\C-x\C-y"' ]]; then
+			if _mssh_complete_found=$(_mssh_complete_previous "$_mssh_complete_keymap") && [[ $_mssh_complete_found != *'\C-x\C-y"' ]]; then
 				printf -v "_mssh_complete_previous_${_mssh_complete_keymap//-/_}" '%s' "$_mssh_complete_found"
 				# a Ctrl-R bound with bind -x (fzf, atuin) is unbound first: when a bind replaces a bind -x
 				# key, bash 5.1 drops the command of another bind -x key (our hook key, or the operator's)
@@ -9302,15 +9304,14 @@ elif [[ $- == *i* ]] && (( BASH_VERSINFO[0] >= 4 )); then
 		# from bash 4.4 on (bash 4.2 redraws a wrapped line wrongly after every bind -x command)
 		if [[ ${MSSH_COMPLETE_EDITOR-} == 1 ]] && (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
 			# what space does, read without grep: the operator's grep alias or function (colours, line
-			# numbers) or GREP_OPTIONS would change what it prints
-			_mssh_complete_binding=
-			local -a _mssh_complete_bound=()
-			_mssh_complete_mapfile _mssh_complete_bound bind -m emacs -p
-			for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
-				if [[ $_mssh_complete_line == '" ": '* ]]; then
-					_mssh_complete_binding=${_mssh_complete_line#'" ": '}
-				fi
-			done
+			# numbers) or GREP_OPTIONS would change what it prints. In $( ), as _mssh_complete_previous
+			_mssh_complete_binding=$(
+				mapfile -t _mssh_complete_bound < <(bind -m emacs -p 2>/dev/null || :)
+				for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
+					[[ $_mssh_complete_line == '" ": '* ]] && printf %s "${_mssh_complete_line#'" ": '}"
+				done
+				:
+			)
 			# space is ours already when the rc file is sourced again: keep the binding it had before
 			if [[ -z $_mssh_complete_binding && $(bind -m emacs -s 2>/dev/null) == *'" ": "\C-x\C-t\C-x\C-y"'* ]]; then
 				_mssh_complete_binding=${_mssh_complete_space_previous:-self-insert}

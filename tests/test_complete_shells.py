@@ -7537,7 +7537,8 @@ def test_a_failed_rc_write_leaves_the_rc_file_as_it_was(tmp_path, change):
 		pytest.skip('macOS counts an O_APPEND write against the file size limit from the start of the file, not its end: the limit stops no append here')
 	env, home = make_home(tmp_path)
 	rc = home / '.bashrc'
-	rc.write_text(''.join('alias x{0}="echo {0}"  # user line {0}\n'.format(number) for number in range(6000)))
+	# (12000 lines: half of the file, the limit below, is about twice the glue, which still has to be written)
+	rc.write_text(''.join('alias x{0}="echo {0}"  # user line {0}\n'.format(number) for number in range(12000)))
 	if change != 'add':
 		assert mc.install('bash', home=str(home), environ=env, command=ENGINE)[0] == 0
 	before = rc.read_bytes()
