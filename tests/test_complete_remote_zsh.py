@@ -934,6 +934,19 @@ def test_tab_leaves_a_word_that_zsh_has_otherwise(remote, setting, line, rest, e
 		session.close()
 
 
+# the cursor in front of the quote that closes the word: the options behind it say who is asked, and whether anyone is
+@pytest.mark.parametrize('setting', ['', 'setopt complete_in_word'], ids=['stock', 'complete-in-word'])
+@pytest.mark.parametrize('behind, destination', [
+	('"', 'web1'), ('" -u root', 'root@web1'), ('" -X web1', None), ('" -ea "-p 2222"', None),
+])
+def test_the_options_behind_a_closed_quote_are_seen(remote, setting, behind, destination):   # noqa: F811
+	line = 'mssh web1 "ls /srv/one/'
+	host = host_with(remote, ONE)
+	after = typed(host, line + behind, LEFT * len(behind) + '\t', extra=setting)
+	assert [call[-1] for call in host.calls() if call[0] == '-G'] == ([destination] if destination else [])
+	assert after == line + ('data' if destination else '') + behind
+
+
 # the / behind a directory is one that zsh takes back, as it does behind its own names: at Enter, at a blank, at a ;
 @pytest.mark.parametrize('quote, keys', [('', '\r'), ('', ' x\r'), ('', '; :\r'), ('"', '"\r'), ("'", "'\r")], ids=['enter', 'blank', 'semicolon', 'double-quote', 'single-quote'])
 def test_a_directory_s_slash_goes_as_it_does_behind_zsh_s_own_names(remote, quote, keys):   # noqa: F811
