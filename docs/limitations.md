@@ -399,6 +399,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     [its entry](#ctrl-rs-row-of-failed-hosts-can-show-a-password-typed-in-a-list-beside-a-good-host).
   - Sent to the host by TAB, as the start of a file name, where it starts with a `/` and stands behind an option without `pass` in its name:
     [its entry](#a-password-that-starts-with-a--goes-to-the-host-at-tab).
+  - Typed among the hosts beside a jump host or a proxy in `-ea`: it goes there as a host's name, and into its log:
+    [its entry](#a-password-typed-among-the-hosts-beside-a-jump-host-in--ea-goes-to-that-jump-host).
   - Kept in files in ble.sh's run folder by a glue file from before 6.78, which writes the line as typed and up to 1,000 lines of the
     shell's history there (README, [Upgrading to 6.78](../README.md#upgrading-to-678-from-677)).
 
@@ -985,7 +987,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - What stands behind an option typed into the list (`-X 'web1 -q db3'`) may be a password, so mssh does not ask DNS for it, and leaves it out of its
     messages, the `Skipping hosts:` line too: it skips a host given by that very name, or by an address this machine knows without DNS. The option is
     reported; the command runs on db3 where the hosts name it by its address or another name (6.81 looked db3 up, and a password too).
-  - Another name of a host for which mssh finds no address (one behind a ProxyJump): it is compared by the name typed alone, so `-X db1` does
+  - Another name of a host for which mssh finds no address (one behind a ProxyJump, or a name taken as typed, which no network or address skips either): it
+    is compared by the name typed alone, so `-X db1` does
     not skip `db1.example.com`.
   - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address. So `-X fd00::/64`
     does not skip a name that has an IPv4 address too.
@@ -1020,6 +1023,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   name with addresses of both kinds beside an IPv6 network, and a mask that starts as a host's address can.
 - Widened: 2026-12-24, chief's decisions C1199 and C1204 (not the user's words; to undo: "leave a skip list with an option in it out of the history", "a password typed in
   the wrong place must never be shown"): the words of a list that a library call records in the history, of a generator too.
+- Widened: 2026-12-26, 6.91, chief's decision C1550 (not the user's words; to undo: "refuse such names on a line whose -X holds a network or an address"): a name that only a
+  jump host or a proxy in `-ea` may know, which no network or address in the list leaves out; the run's warning says so. Up to 6.90 such a name was refused.
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
@@ -1970,6 +1975,29 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: nothing tells it from a path, and at Enter the same host gets it in the same place.
 - Revisit when: someone meets it.
 - Approved: chief's decision C1465, 2026-12-25 (not the user's words; to undo: "ask the host only behind commands known to take paths").
+
+### A password typed among the hosts beside a jump host in `-ea` goes to that jump host
+- Kind: known limitation
+- What the operator sees: `mssh -ea '-J bastion' web1 hunter2 uptime`, where `hunter2` was meant for `-p`. A name that has no address here may be one that only the
+  jump host knows, so mssh takes it as typed, with a warning, and ssh asks the jump host for a host of that name: its sshd writes the word into its log. It also
+  stands in the `>` line, in the output, in `ps` while ssh runs, in mssh's history (not with `--no_history`) and, where the jump host does not answer, in mssh's
+  own list of unreachable hosts until another run writes that list. So with a `ProxyCommand` or a file of `-F` that names either, and on every line where
+  `DEFAULT_EXTRA_ARGS` has one. Without such a route the word is an error, as up to 6.90, and goes to DNS alone.
+- The way out: give the password with `-p`, or `-p -` and type it.
+- Why: only the jump host can say that the word names no host.
+- Revisit when: someone is hit by it.
+- Approved: chief's decision C1548, 2026-12-26, by the user's words of 2026-12-25: "in general, don't want mssh to not work when the operator clearly means it" (to undo: "no
+  name that only the jump host knows, as in 6.90"). Asked for: no.
+
+### In a program with threads, the jump host in one call's `-ea` counts for the names of another
+- Kind: known limitation
+- What the operator sees: a program calls `run_command_on_hosts` from two threads at the same time, one call with a jump host in `extraargs`, one without. A name that
+  only the jump host knows can be refused in the first, and a mistyped name taken for a host in the second (33 of 40 calls aimed at it); ssh then fails on that host.
+  The `mssh` command never does this.
+- The way out: make such calls one after the other, or put the jump host into the ssh config.
+- Why: how names are looked up is one setting for the process, as `no_env` is; one for each call goes through about ten functions.
+- Revisit when: someone has such a program.
+- Approved: chief's decision C1549, 2026-12-26 (not the user's words; to undo: "carry it through each call"). Asked for: no.
 
 ### A second main() in a program keeps settings of the first
 - Kind: deferred
