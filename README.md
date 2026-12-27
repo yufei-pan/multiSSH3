@@ -1491,6 +1491,8 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.91 from 6.90
 
+In zsh, in fish, in bash with ble.sh and in mssh's line editor, a path on the host that starts with `/` now completes with the names that are there, as at bash's own TAB since 6.90: over a connection that ssh already holds open, and only there ( [more](#file-names-from-the-remote-host) ).
+
 **Look at this first**
 
 - If you give both `-ef A` and `-efs B`, look at B first: it is read now, behind A. A group that both set has B's hosts, so the line runs on other hosts than before, without a word. Up to 6.90 B was left out.
@@ -1507,7 +1509,9 @@ __DEBUG_MODE = False
 - If a command or a path has `#I#` in it, on a line with several commands, `-r` or `-ci`, or in a program that calls mssh more than once: it is the host's index in that run each time now ( 0 and 1 on two hosts ). Up to 6.90 only the first command of the first run had that, and with `-ci` not even that one. `#UUID#` is as before: a new one for each host and command.
 - If a program of yours imports multiSSH3 and calls `print_output(hosts)`: it prints what every host gave. After a run it printed the hosts that failed alone, or `Success`; for that text take `generate_output(hosts, errors_only=True)`.
 - If your config has `"__DEBUG_MODE": true` ( somebody wrote it there: no mssh stores it ): it did nothing in a run from the command line, and prints the debug lines of `--debug` now. Take it out, or set it to `false`.
-- For TAB: run `mssh --completion install` in each shell you use it in, then open a new shell: bash, ble.sh and zsh have new glue.
+- For TAB: run `mssh --completion install` in each shell you use it in, then open a new shell: bash, ble.sh, zsh and fish have new glue.
+- TAB in `mssh web1 tail /var/log/` runs `ls` on web1 in zsh, fish, ble.sh and the line editor too, over the connection that is open, and offers its names alone. It opens none itself and tries no key or password. A forced command, or a second factor for each command, applies to that `ls` too. A password that starts with a `/` and stands where a path could ( `redis-cli -a /x` ) goes to the host at TAB, a moment before Enter sends it ( [limitations](docs/limitations.md#a-password-that-starts-with-a--goes-to-the-host-at-tab) ). `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc` or `~/.zshrc` ( `set -g MSSH_COMPLETE_REMOTE_TIMEOUT 0` in fish's `config.fish` ) turns it off.
+- In fish a linked directory on the host comes with its `/` at the first TAB, as one here does: `rm -rf` then empties what the link leads to. And wait for the name before you type on: behind a second TAB a `*` stands alone ( [more](#file-names-from-the-remote-host) ).
 - From your shell's history TAB learns hosts and commands only where mssh is the command that the line runs. In front of it may stand only settings (`X=1`), the shell's own words (`then`, `do`, `while`, `time`, `command`, `builtin`, `noglob`, `nocorrect`, ...), and `sudo`, `doas`, `env`, `nohup`, `nice`, `timeout`, `watch` and `python` with their dash words and numbers (`timeout 5m`). `grep mssh /var/log/messages` teaches no host `var` any more; `ssh jump mssh ...`, `xargs mssh ...` and `sudo -u bob mssh ...` teach nothing either. mssh's own history has every run made here as you, as before.
 
 **Better now**
@@ -1520,6 +1524,9 @@ __DEBUG_MODE = False
 - Where one host printed a line more than the others, the lines behind it are shown once for all of them, not once for each host.
 - In the display the `-t` countdown and a progress line stay in their row, and push no output out of a full window.
 - If you import multiSSH3: a host whose lookup failed once is in the next `run_command_on_hosts` call again ( it was left out of every later one ), `generate_output()` shows the results of each of several commands, `timeout=None` is no timeout, the dict of `expand_hostnames()` is your own to change, and a second `main()` counts its own failures alone ( what the first was given by `--config_file`, `-dt` and `--force_truecolor`, and the hosts file it read, still carry over to it: [limitations](docs/limitations.md#a-second-main-in-a-program-keeps-settings-of-the-first) ).
+- ble.sh: `sudo mssh` and `nohup mssh` complete as in plain bash. A word that ble.sh keeps in the environment no longer reaches ssh under `set -a`.
+- zsh: with a quote open and only blanks behind the cursor, TAB no longer takes the opening quote off the line: it lists the names and puts nothing in ( [limitations](docs/limitations.md#in-zsh-in-a-quote-left-open-with-only-blanks-behind-the-cursor-tab-lists-the-names-and-puts-nothing-in) ).
+- A password in quotes with a blank in it, behind an option with `pass` in its name or behind `sshpass`, asks no host at TAB.
 - What the completion says before Enter follows the run: with `-pre`, `--config_file` or a route in a typed `-ea` nothing is said of a host being down or skipped ( a route in `DEFAULT_EXTRA_ARGS` keeps those warnings on lines with no `-ea` ), with a jump host, a proxy, `-F` or `HostName` there no host is marked unknown, and with `-11` on several hosts, or a range of users in `-u`, TAB completes each word as a command of its own.
 - A host typed with a port ( `web1:22` ) is marked, and options written together ( `-qa`, `-Mq` ) are seen by the warnings. A host name that is not UTF-8 no longer silences the warnings for the others.
 - TAB and the grey text no longer take a flag that mssh itself writes into its history, `-su`, `-nsu` or one that your config turns on, for your most used option.

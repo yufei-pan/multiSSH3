@@ -2180,10 +2180,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
   before Enter, as the start of a file name to look for: for a moment it stands in `ps` on both machines, and in web1's log where that logs
   commands. It takes a password that starts with a `/`, holds only letters, digits and `._-+,@%=:/`, and stands behind no option with `pass`
   in its name (`redis-cli -a`, `ldapsearch -w`, `--token`). Behind `--password`, `sshpass -p` and mssh's own options nothing is sent.
+  A password in quotes with a blank in it and then a `/` ( `redis-cli -a 'x /secret'` ) goes out in part in the same way, `/` and `secret`: it reads as a command with a path in it.
 - The way out: no TAB in such a word, or `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc` or `~/.zshrc` (`set -g MSSH_COMPLETE_REMOTE_TIMEOUT 0` in fish's `config.fish`).
 - Why: nothing tells it from a path, and at Enter the same host gets it in the same place.
 - Revisit when: someone meets it.
-- Approved: chief's decisions C1465, 2026-12-25, for bash, and C1543, 2026-12-26, for zsh and fish (not the user's words; to undo: "ask the host only behind commands known to take paths").
+- Approved: chief's decisions C1465, 2026-12-25, for bash, and C1543, 2026-12-26, for zsh and fish (not the user's words; to undo: "ask the host only behind commands known to take paths"). The
+  password with a blank: chief's decision C1617, 2026-12-27 (not the user's words; the same words undo it).
 
 ### A password typed among the hosts beside a jump host in `-ea` goes to that jump host
 - Kind: known limitation
