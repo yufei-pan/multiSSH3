@@ -9325,7 +9325,9 @@ _mssh() {
 	# the line. rc_quotes reads two ' as one, which quotes set aside do not show: no host is asked then for a word with a ' behind its opening
 	# quote. In $'...' zsh can have the cursor one character off, and put a name or a blank in front of what was typed; and inside another
 	# command's quotes ($QIPREFIX holds more than the quote that is open at the cursor) words leaves out quotes that stand behind the cursor,
-	# which quotes set aside do not show either: in both a host is asked only with nothing at all behind the cursor on the line
+	# which quotes set aside do not show either: in both a host is asked only with nothing at all behind the cursor on the line. Nor inside a
+	# quoted word where the completer _prefix, in front of _complete, has put what stands behind the cursor into ISUFFIX: zsh then took what
+	# stood in front of it off the line
 	_mssh_complete_item=${words[CURRENT]#"$compstate[quote]"}
 	_mssh_complete_value=$IPREFIX$PREFIX$SUFFIX$ISUFFIX$QISUFFIX
 	if [[ $$ == $_mssh_complete_shell && -z $compstate[mssh_asked] &&
@@ -9333,6 +9335,7 @@ _mssh() {
 		$_mssh_complete_item == *"$SUFFIX$ISUFFIX$QISUFFIX" && ${_mssh_complete_item//[\\\'\"]/} == "${_mssh_complete_value//[\\\'\"]/}" &&
 		${BUFFER//[\'\"]/} == *"${${:-${QIPREFIX%"$compstate[quote]"}$_mssh_complete_item}//[\'\"]/}"* &&
 		( $compstate[quote] != \$\' && $QIPREFIX == "$compstate[quote]" || -z $RBUFFER ) &&
+		( -z $ISUFFIX || -z $compstate[quote] ) &&
 		( $_mssh_complete_compsys_options[rcquotes] != on || $_mssh_complete_item != *\'* ) ]]; then
 		compstate[mssh_asked]=1
 		_mssh_complete_flags+=" ask=$MSSH_COMPLETE_REMOTE_TIMEOUT"

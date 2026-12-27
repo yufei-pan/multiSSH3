@@ -859,6 +859,16 @@ def test_a_terminal_closed_while_zsh_asks_leaves_no_ssh_behind(remote):   # noqa
 		session.close()
 
 
+def test_with_the_completer_prefix_in_front_no_host_is_asked_inside_a_quoted_word(remote):   # noqa: F811
+	# (zsh took the text in front of the cursor off the line there; outside quotes the host's names go in as ever)
+	host = host_with(remote, ['srv/lo/log-a', 'srv/lo/log-b'])
+	settings = "setopt complete_in_word\nzstyle ':completion:*' completer _prefix _complete"
+	typed(host, 'mssh web1 "cat /srv/lo/lx"', LEFT * 2 + '\t', extra=settings)
+	assert not host.calls()
+	assert '/srv/lo/log-' in typed(host, 'mssh web1 cat /srv/lo/lx', LEFT + '\t', extra=settings)
+	assert host.calls()
+
+
 # ---------------------------------------------------------------- where the word that zsh has is not the one on the line
 # What goes back on the line is zsh's own copy of the word, which is not always the word typed: a host is asked only where the two agree.
 # What would run on this machine is written down: by mssh and rm, and by the commands that are handed a text to run, which run it with these.
