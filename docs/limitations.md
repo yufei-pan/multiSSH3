@@ -1493,11 +1493,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
   loaded one) after TAB on an mssh line (bash 4.3 to 5.2), Ctrl-R on an mssh line, or the space that opens the line editor is still a
   signal: now and then it is lost, or the line is dropped and Ctrl-C only rings at the new prompt until the next Enter (bash 5.1
   and 5.2), or a line is left that Enter runs without its first letter. After that moment a Ctrl-C is a key until the menu or the
-  editor closes or mssh's query is answered.
+  editor closes or mssh's query is answered. While the remote command's own completion works (a slow `systemctl` list), which can take
+  long, it is a signal again: on bash 5.2 it can leave a line that Enter runs without its first letter (`mssh ...` as `ssh ...`), as with
+  any completion function there, without mssh too.
 - Why: bash has nothing that turns the signal off before a first command has run, and the glue's first command is the `stty -isig`
   that does; an INT trap in its place was what made every later Ctrl-C on the line lose the first letter (bash 4.3 to 5.0).
 - Revisit when: an operator hits it.
-- Approved: 2026-11-25, chief's decision C245 (not the user's words).
+- Approved: 2026-11-25, chief's decision C245 (not the user's words); the remote command's own completion: chief's decision C1577,
+  2026-12-26 (not the user's words; to undo: "look for a way to hold the signal back").
 
 ### bash 4.3 to 5.2: a Ctrl-C while a remote command's own completion works
 - Kind: known limitation
