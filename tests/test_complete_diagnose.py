@@ -1162,6 +1162,24 @@ def test_no_host_is_unknown_where_the_run_asks_ssh_with_ea(skipping, monkeypatch
 	assert found == ([] if asked else ['unknown', 'range'])
 
 
+@pytest.mark.parametrize('line', ["mssh -ea '-J bastion' inner[1-20] uptime", "mssh -ea '-J bastion' inner1,10.0.0.1 uptime",
+	'mssh --config_file=site.json inner1 uptime'])
+def test_nobody_is_asked_about_a_host_of_which_nothing_can_be_said(skipping, line):
+	# (beside a jump host no name is unknown, and ping says nothing of the plain name: nobody is to be asked)
+	assert warnings(skipping, line) == ([], False)
+	assert not skipping.started
+
+
+def test_nobody_is_asked_where_the_config_s_route_is_a_jump_host(skipping):
+	skipping.route, skipping.mark = frozenset(['proxyjump']), multiSSH3._listed_as('', '', None, '-J bastion')
+	assert warnings(skipping, 'mssh inner[1-20] uptime') == ([], False)
+	assert not skipping.started
+	# ... while mssh's list is said all the same
+	unavailable(skipping, 'inner1' + skipping.mark)
+	found, pending = warnings(skipping, 'mssh inner1 uptime')
+	assert [kind for _, kind, _ in found] == ['unreachable'] and not pending and not skipping.started
+
+
 def test_no_host_is_unknown_where_the_config_has_ssh_asked(skipping):
 	seed(skipping, gpu017='invalid')
 	skipping.route = frozenset(['proxyjump'])

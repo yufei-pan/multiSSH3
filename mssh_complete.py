@@ -4526,6 +4526,10 @@ class Engine(object):
 		in mssh's unavailable list, and _line_settings of the line).
 		'''
 		def verdict(host):
+			if reach[3] and (reach[5] or self.mark):
+				# (no name is unknown where ssh is asked about it, and ping says nothing where mssh goes another way or by a route of the
+				# config: nobody is asked)
+				return 'unsure'
 			answer = self._verdict(host, states, now, wanted)
 			return 'unsure' if answer == 'invalid' and self._mssh_may_know(host, reach) else answer
 		def unreachable(host, user, own_user=''):
