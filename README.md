@@ -1525,11 +1525,13 @@ __DEBUG_MODE = False
 - TAB and the grey text no longer take a flag that mssh itself writes into its history, `-su`, `-nsu` or one that your config turns on, for your most used option.
 - A name behind `--file=`, or another file option of mssh's, is this machine's behind the hosts too, written for this shell.
 - TAB offers the hosts of every file that ssh's `Include` names, not of the first 65 alone.
+- The paths of a copy with several of them ( `mssh -s nodes /etc/hosts /etc/resolv.conf` ), learned from your shell's history, are offered one by one, not as one word.
 - `mssh --completion uninstall` no longer joins two lines of your rc file.
 - After a TAB on an mssh line, and at a new shell's first prompt, `kill $!` and `wait $!` still name your own background job ( bash, with ble.sh too ).
 - Where `PROMPT_COMMAND` is exported, a shell started from yours no longer prints `_mssh_complete_rearm: command not found` at every prompt.
 - zsh: the keys that take the grey text ( →, End, Ctrl-E, Ctrl-F, Alt-F ) work beside zsh-syntax-highlighting on zsh 5.8 and before, after `source ~/.zshrc` too, and where a widget of yours calls them. TAB on `mssh a mssh b ...` no longer takes a plugin's `compadd` away.
 - In the line editor, what Ctrl-U or Ctrl-W cuts comes back with Ctrl-Y. Ctrl-W cuts inside the editor, so grey text and warnings go on, and its word comes back while the editor has the line.
+- A line typed in the line editor is no longer lost at Enter where the temporary directory is full.
 - On an overloaded machine, keys typed while TAB waits for a silent host no longer get a name of this machine or a word of your history in front of them.
 
 ## Upgrading to 6.90 from 6.89
