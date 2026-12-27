@@ -902,6 +902,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: the user, 2026-12-25: "As now"
 - Noted: 2026-12-25, found by a reading of the whole program for 6.89.
 
+### An option of a remote command typed without quotes can still be taken for mssh's own
+- Kind: deferred
+- What the operator sees: mssh takes a word such as `-r`, `-u` or `-m` for its own option wherever it stands on the line, says so in a note on stderr, and goes on.
+  `mssh nodes shutdown -r +5` runs `shutdown` five times ( `-r` is `--repeat` ), which powers the hosts off; `mssh root@web1 crontab -u joe FILE` runs `crontab FILE`, root's;
+  `mssh nodes install -m 0600 FILE DIR` loses the mode. A `-f` or `-s` of a command that mssh can tell stops with exit code 66 and copies nothing. Not told: a program that is
+  not on this machine, given by its path ( `mssh nodes /opt/app/bin/ctl -f /etc/app.conf` copies the file over it ).
+- The way out: quote the command: `mssh nodes 'shutdown -r +5'`. The word is marked before Enter where the completion is installed.
+- Why: mssh's options may follow the command ( `mssh nodes uptime -q` ), and scripts use that. Which of them may, and what mssh does with the others, is a change of its own.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
 ### A copy with no hosts on the line goes to every host of `DEFAULT_HOSTS`
 - Kind: known limitation
 - What the operator sees: `mssh -fs FILE` copies FILE to every host of `DEFAULT_HOSTS` (`all` unless a config file sets it), as `mssh -h` says of a line

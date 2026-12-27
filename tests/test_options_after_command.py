@@ -272,7 +272,7 @@ def copied(tmp_path, monkeypatch):
 		(tmp_path / name).write_text(name)
 	(tmp_path / 'tool.sh').chmod(0o755)
 	(tmp_path / 'bin').mkdir()
-	for name in ('rm', 'grep', 'useradd', 'du', 'tail', 'test'):
+	for name in ('rm', 'grep', 'useradd', 'du', 'tail', 'test', 'ln', 'tool.sh'):
 		(tmp_path / 'bin' / name).write_text('#!/bin/sh\n')
 		(tmp_path / 'bin' / name).chmod(0o755)
 	monkeypatch.chdir(str(tmp_path))
@@ -298,8 +298,16 @@ def copied(tmp_path, monkeypatch):
 	['nosuch', '-s', './a.txt'], ['nosuch', 'sub', '-f', 'a.txt'], ['nosuch', '-f', 'a.txt', '/etc/x'], ['./nosuch', '-s', './a.txt'],
 	# by the program's whole path
 	['BIN/du', '-s', './a.txt'], ['BIN/du', './a.txt', '-s'], ['BIN/tail', '-f', 'a.txt'], ['BIN/rm', '-f', './tool.sh', '/etc/x'],
+	# (`/bin/rm -f /usr/local/bin/tool` put the tool in the place of each host's rm)
+	['BIN/rm', '-f', './tool.sh'],
+	# with letters behind the s, or before it
+	['BIN/du', '-sk', './a.txt'], ['BIN/ln', '-sf', './a.txt', './b.txt'], ['BIN/ln', '-fs', './a.txt', './b.txt'], ['ln', '-fs', './a.txt', './b.txt'],
+	# behind a quoted word of the command
+	['grep', 'a b', '-f', 'a.txt', '/etc/passwd'], ['grep', 'a b', '-s', './a.txt'],
+	# with a variable set, and a program that is on the hosts alone
+	['LD_LIBRARY_PATH=/opt/lib', '/opt/app/bin/app', '-f', 'a.txt'], ['/opt/app/bin/ctl', 'start', '-f', 'a.txt'], ['a.txt', '-s', 'reload'],
 	# a fetch too: the first word would be a file here
-	['grep', '-G', '-f', '/etc/x', '/etc/passwd'],
+	['grep', '-G', '-f', '/etc/x', '/etc/passwd'], ['BIN/useradd', '-G', 'wheel', '-s', '/bin/bash', 'joe'], ['nosuch', '-G', 'wheel', '-s', '/bin/bash', 'joe'],
 ], ids=' '.join)
 def test_a_command_whose_f_or_s_mssh_reads_is_no_copy(copied, capsys, words):
 	# (Up to 6.90 `grep -f LIST /etc/passwd` put LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in that of theirs.)
@@ -311,7 +319,10 @@ def test_a_command_whose_f_or_s_mssh_reads_is_no_copy(copied, capsys, words):
 @pytest.mark.parametrize('words', [
 	['/tmp/', '-f', 'a.txt'], ['./back', '-f', 'a.txt'], ['back', '-f', 'a.txt'], ['/a/', '/b/', '-f', 'a.txt'],
 	['a.txt', '-fs'], ['a.txt', 'b.txt', '-fs'], ['./a.txt', '-s'], ['./a.txt', './typo', '-fs'], ['./tool.sh', '-s'], ['./tool.sh', './a.txt', '-fs'],
-	['BIN/tail', '-f', './tool.sh'], ['./dst', '-G', '-f', '/var/log/x'], ['/var/log/x', '-G', '-s'],
+	['BIN/tool.sh', '-f', './tool.sh'], ['./dst', '-G', '-f', '/var/log/x'], ['/var/log/x', '-G', '-s'],
+	# -fs as the last word is mssh's, also behind a file named as a program is, and where one of the files is gone
+	['tool.sh', '-fs'], ['tool.sh', 'a.txt', '-fs'], ['gone', 'a.txt', '-fs'], ['./gone', './a.txt', '-fs'], ['test', '-G', '-fs'], ['./a.txt', '-fs', './b.txt'],
+	['my dir', '-f', 'a.txt'], ['/a/', '/b c/', '-f', 'a.txt'],
 	# the option in front of the words is mssh's, whatever they are
 	['-f', 'a.txt', 'rm'], ['-s', './a.txt', './b.txt'],
 	# quoted
@@ -319,3 +330,9 @@ def test_a_command_whose_f_or_s_mssh_reads_is_no_copy(copied, capsys, words):
 ], ids=' '.join)
 def test_a_copy_with_its_option_behind_goes_on(copied, words):
 	assert copied(*words)[0]
+
+
+def test_on_windows_a_destination_with_a_slash_is_no_program(monkeypatch):
+	args = multiSSH3.process_args(['web1', '/a/', '/b/', '-f', 'a.txt'])
+	monkeypatch.setattr(multiSSH3.os, 'sep', '\\')
+	assert not multiSSH3._is_no_copy(args, ['web1', '/a/', '/b/', '-f', 'a.txt'])

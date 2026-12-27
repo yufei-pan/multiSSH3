@@ -9682,13 +9682,13 @@ _DISPLAY_FLAGS = frozenset(('no_watch', 'json', 'greppable', 'no_output', 'error
 def _options_after_the_command(argv, parser=None):
 	'''
 	The words of argv mssh reads as its own options after the first word of the remote command: a list of (where the word behind it and its value stands, the
-	word, its readings, whether it takes a value), and where the last word stands that is no option and no value (-1: there is none). mssh reads its options
-	anywhere on the line, so a remote command typed unquoted loses them: `mssh all df -h` prints mssh's help, `mssh all uname -a` runs uname without -a. Words
-	after "--" are the command's, and mssh reads no option after a word it stops at.
+	word, its readings, whether it takes a value, whether it stands behind a quoted word), and where the last word stands that is no option and no value (-1:
+	there is none). mssh reads its options anywhere on the line, so a remote command typed unquoted loses them: `mssh all df -h` prints mssh's help, `mssh all
+	uname -a` runs uname without -a. Words after "--" are the command's, and mssh reads no option after a word it stops at.
 
 	The shell has removed the quotes, so `mssh web1 'uptime' -q` reads as `mssh web1 uptime -q`.
-	Nothing is listed after a command word the shell could not have given unquoted (one holding a space or a shell character): there the option was meant for
-	mssh. It reads the words as mssh does (_with_passed_on_values: '-p hunter2' is -p=hunter2).
+	A command word that the shell could not have given unquoted holds a space or a shell character: behind one the option was most likely meant for mssh.
+	It reads the words as mssh does (_with_passed_on_values: '-p hunter2' is -p=hunter2).
 	'''
 	parser = parser or get_parser()
 	actions = parser._option_string_actions
@@ -9721,19 +9721,19 @@ def _options_after_the_command(argv, parser=None):
 				or not _looks_like_option(words[index], actions)):
 			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values)
 			index += 1
-		if len(positionals) >= 2 and not quoted:
-			found.append((index, word, readings, takes_next or readings[-1].nargs != 0))
+		if len(positionals) >= 2:
+			found.append((index, word, readings, takes_next or readings[-1].nargs != 0, quoted))
 	return found, positionals[-1] if positionals else -1
 
 def _options_after_the_command_note(argv, parser=None):
 	'''
-	A note for the options that _options_after_the_command lists, or None. Not for display flags (_DISPLAY_FLAGS) at the end of the line, which were meant for
-	mssh. The note repeats no typed word but the option words, without their values (_shown_option_word).
+	A note for the options that _options_after_the_command lists, or None. Not behind a quoted word, nor for display flags (_DISPLAY_FLAGS) at the end of the
+	line, which were meant for mssh. The note repeats no typed word but the option words, without their values (_shown_option_word).
 	'''
 	found, last = _options_after_the_command(argv, parser)
 	# a display flag is noted only among the command's words, not after the last of them
-	found = [(word, readings) for at, word, readings, takes_value in found
-		if takes_value or at <= last or not all(action.dest in _DISPLAY_FLAGS for action in readings)]
+	found = [(word, readings) for at, word, readings, takes_value, quoted in found
+		if not quoted and (takes_value or at <= last or not all(action.dest in _DISPLAY_FLAGS for action in readings))]
 	if not found:
 		return None
 	names = []
@@ -9756,24 +9756,35 @@ def _is_no_copy(args, argv):
 	Whether the words behind the hosts are a remote command whose own -f or -s mssh read as its --file or --file_sync. As a copy, `grep -f LIST /etc/passwd` puts
 	LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in the place of theirs, and the exit code is 0. A copy with the
 	option behind its words has a destination first (web1 /tmp/ -f a.txt) or a path of this machine (web1 ./data -fs). So it is a command where that first word
-	- has no / and is a program (rm, grep, useradd), or, but for a sync, has none and is not the only one (sudo rm);
-	- is an executable file here (/usr/bin/tail -f LOG, /usr/bin/du -s /etc), unless a program is to go there (/usr/local/bin/tool -f ./tool) or it is all that
-	  a sync names;
-	- of a sync, is not here.
+	- has no / and is a program (rm, grep, useradd);
+	- is an executable file here (/usr/bin/tail -f LOG, /usr/bin/du -sk /etc), unless a program of its name is to go there (/usr/local/bin/tool -f ./tool), or it
+	  is all that a sync names;
+	- of a copy with destinations, sets a variable (LD_LIBRARY_PATH=/opt/lib app), or one of several has no / (/opt/app/bin/ctl start, sudo rm);
+	- of a sync, or the path behind its -s, is not here (nginx -s reload).
+	A -fs with no word behind it but its path is mssh's own (web1 tool notes -fs): no command, but where a program is named and not all of the words are here.
 	'''
+	first, files = args.commands[0] if args.commands else '', args.file or []
+	if not first or _SHELL_CHARACTERS.intersection(first) or not (files or args.file_sync):
+		return False
+	def named(path):
+		return os.path.lexists(path) or bool(glob.glob(path))
 	def runs(path):
 		return os.path.isfile(path) and os.access(path, os.X_OK)
+	def bare(word):
+		return {'/', os.sep}.isdisjoint(word)
 	found, last = _options_after_the_command(argv)
-	taken = [(at, word, dest) for at, word, readings, _ in found for dest in ('file', 'file_sync') if any(action.dest == dest for action in readings)]
-	if not taken or not args.commands:
+	taken = [(at, word) for at, word, readings, _, _ in found if any(action.dest in ('file', 'file_sync') for action in readings)]
+	if not taken:
 		return False
-	first, more, sync = args.commands[0], any(at <= last for at, _, _ in taken), any(dest == 'file_sync' for _, _, dest in taken)
-	if os.sep not in first and (not sync and len(args.commands) > 1 or shutil.which(first) or shutil.which(first, path='/usr/sbin:/sbin')):  # (a user's PATH may lack these two)
-		return True
-	if sync:
-		return not args.gather_mode and (not (os.path.lexists(first) or glob.glob(first))
-			or runs(first) and any(word == '-s' for _, word, _ in taken) and len(args.commands) + len(args.file or ()) > 1)
-	return runs(first) and (more or not any(map(runs, args.file or ())))
+	program = bare(first) and bool(shutil.which(first) or shutil.which(first, path='/usr/sbin:/sbin'))  # (a user's PATH may lack these two)
+	if args.file_sync:
+		if all(at > last and word.partition('=')[0] in ('-fs', '--file_sync') for at, word in taken):
+			return program and not args.gather_mode and not all(map(named, args.commands))
+		return (program or runs(first) and len(args.commands) + len(files) > 1
+			or not (args.gather_mode and not files) and not all(map(named, [first] + files)))
+	return (program or bool(re.match(r'[A-Za-z_]\w*=', first)) or len(args.commands) > 1 and any(map(bare, args.commands))
+		or runs(first) and (any(at <= last for at, _ in taken)
+			or not any((args.gather_mode or runs(path)) and os.path.basename(path).startswith(os.path.basename(first)) for path in files)))
 
 # the IPMI options: argparse dest -> IPMI definition key
 _IPMI_OPTIONS = (
@@ -10449,7 +10460,7 @@ def main(args = None):
 			_exit_with_code(_completion_command(args.completion))
 		if _is_no_copy(args, typed):
 			_exit_with_code(0 if args.return_zero else 66, "Nothing is copied and nothing runs: the words behind the hosts look like a remote command, whose -f or -s mssh read as its own.\n"
-				"Quote the command as a whole ( mssh HOSTS 'COMMAND ...' ). For a copy, write that option in front of the hosts ( mssh -f FILE HOSTS DESTINATION ).")
+				"Quote the command as a whole ( mssh HOSTS 'COMMAND ...' ). For a copy, write the option and its path in front of the hosts ( mssh -f FILE HOSTS DESTINATION, mssh -fs PATH HOSTS ).")
 		# all three before -p - asks for the password, a config file is written and the line is echoed or recorded
 		_stop_at_ea_wanting_a_value(args)
 		if args.gather_mode and not (args.file or args.file_sync):
