@@ -770,7 +770,7 @@ entries go last, in the same commit as the change:
 
 ## 2026-12-26 multiSSH3: a failed try's words are kept until one works
 - Changed: an `--ipmi` host where no login works shows what each try printed, then `Error: Exhausted all matching ipmi definitions!`. The return code stays 1. A copy beside `--ipmi` goes over ssh as without it, with a warning; the BMC is not asked.
-- Why we had to change: every exit code but 0 sends mssh on to the next login, and each new try cleared the lines of the one before. A command that the BMC refused looked like a wrong password, and like a BMC that is down. A copy to `conf` ran `ipmitool conf` on the BMC, and landed in a folder of that name in the home directory, with exit code 0.
+- Why we had to change: every exit code but 0 sends mssh on to the next login, and each new try cleared the lines of the one before. A command that the BMC refused looked like a wrong password, and like a BMC that is down. A copy to `conf` ran `ipmitool conf` on the BMC, and landed as `ipmitool conf` in the home directory, with exit code 0.
 - Original design was wrong because: the clearing was made for the case where a later try works. Where none does, the last thing that is left is mssh's own word that nothing worked, which says nothing of why. That `--ipmi` changes the command, and that a copy's command is a path, stood in two places that did not know each other.
 - Lesson: before clearing what a try said, ask what is shown if none works. An option that rewrites the command looks first whether there is one.
 
@@ -803,3 +803,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: a program that asked for the output got one word.
 - Original design was wrong because: one switch meant both "mssh says nothing of its own" and "only the errors are of interest". A run in a program sets it for the first, and print_output read it for the second.
 - Lesson: one switch, one meaning. A function that a caller uses to see a result takes what to leave out from its arguments, not from what an earlier call left behind.
+
+## 2026-12-26 multiSSH3: with -11, words are one command only where the line names one host
+- Changed: several single words are one command where the line names one host. Where it names more, each word is the command of its host, and a host that is left out (no address, `-X`) stops the line with 255. mssh asks no question.
+- Why we had to change: up to 6.90 mssh asked about such words, and in a script took them for one command: where one host was left of those named, it ran all the words as one, the next host's command an argument of the first. The first build of 6.91 did the same without the question.
+- Original design was wrong because: how the words were to be read was taken from the number of hosts that were left, after some had been left out.
+- Lesson: where the words of a line are paired with targets by their place, take how to read them from what the line names, never from what is left of it, and stop where one was left out.

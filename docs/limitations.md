@@ -985,7 +985,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - What stands behind an option typed into the list (`-X 'web1 -q db3'`) may be a password, so mssh does not ask DNS for it, and leaves it out of its
     messages, the `Skipping hosts:` line too: it skips a host given by that very name, or by an address this machine knows without DNS. The option is
     reported; the command runs on db3 where the hosts name it by its address or another name (6.81 looked db3 up, and a password too).
-  - Another name of a host for which mssh finds no address (one behind a ProxyJump): it is compared by the name typed alone, so `-X db1` does
+  - Another name of a host for which mssh finds no address (one behind a ProxyJump, or a name taken as typed, which no network or address
+    skips either): it is compared by the name typed alone, so `-X db1` does
     not skip `db1.example.com`.
   - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address. So `-X fd00::/64`
     does not skip a name that has an IPv4 address too.
@@ -1023,7 +1024,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
-- Narrowed: 6.91: each call of a program looks up again what did not resolve in the one before it.
+- Narrowed: 6.91: each `run_command_on_hosts` call of a program, and each `main()`, looks up again what did not resolve in an earlier one (`expand_hostnames` alone does not).
 
 ### Some connections that a busy host turns away are not tried again
 - Kind: known limitation
