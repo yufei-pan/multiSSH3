@@ -1823,11 +1823,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
 ### With an interface prefix, the completion does not say that a host is down
 - Kind: known limitation
 - What the operator sees: with `-pre` on the line, or `DEFAULT_INTERFACE_IP_PREFIX` in the config, no warning, no last place in TAB and no note in the Ctrl-R menu
-  for a host that mssh recently found unreachable. The run skips it as ever, and says so.
+  for a host that mssh recently found unreachable. The run skips it as ever, and says so. The same beside `--config_file` on the line, and beside an `-ea` of its own
+  where the config names a route (`DEFAULT_EXTRA_ARGS` with `-J`, `-p`, ...).
 - Why: mssh lists such a host by the address that the prefix makes, so that a host with one link down is tried over the other. For that address the completion
-  would have to look the name up, which TAB does not.
+  would have to look the name up, which TAB does not. A file named on the line can hold a route or a prefix, which TAB does not read, and an `-ea` of the line's
+  own takes the hosts another way than the config's: a warning could be wrong there.
 - Revisit when: a site that sets the prefix for all its runs asks for it.
-- Approved: chief's decision C1584, 2026-12-27 (not the user's words; to undo: "keep each host's address in the index").
+- Approved: chief's decision C1584, 2026-12-27 (not the user's words; to undo: "keep each host's address in the index"); beside `--config_file`
+  or an `-ea` of its own: chief's decision C1617, 2026-12-27 (not the user's words; to undo: "read the file named on the line at every TAB").
 
 ### TAB offers no group from an env file that the config names by a relative path
 - Kind: known limitation
