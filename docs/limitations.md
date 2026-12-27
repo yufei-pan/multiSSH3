@@ -1947,6 +1947,25 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: chief's decision C1542, 2026-12-26 (not the user's words).
 
+### In fish one TAB puts a linked directory in with its `/`, and `rm -rf` then empties what the link leads to
+- Kind: known limitation
+- What the operator sees: `mssh web1 rm -rf /srv/cur<TAB>` gives `/srv/current/`, where `current` is a link to a directory; Enter empties the directory it leads
+  to and leaves the link. fish does the same with a link here. In zsh the `/` goes again at Enter, a blank or a `;`; in bash it comes at a second TAB.
+- The way out: take the `/` away before Enter.
+- Why: it is what fish does with every link; offered without the `/` it would cost one key more at each.
+- Revisit when: someone minds it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
+### In fish, TAB reads quotes as bash does
+- Kind: deferred
+- What the operator sees: in a word whose single quotes hold `\\` or `\'`, or whose double quotes hold a `\` in front of a line break or a blank, TAB asks no host.
+  With this machine's names it does as before: a name that goes in writes the word anew by bash's reading, every `\\` in single quotes doubled and the line break
+  turned into `\ `, so the hosts get another command (`s/\\./_/g` where `s/\./_/g` was meant). In a double-quoted word with `` \` `` TAB puts nothing in.
+- The way out: finish such a name by hand, or read the line before Enter.
+- Why: the engine splits fish's line by bash's quoting rules.
+- Revisit when: planned for the next version, which is to read fish's quotes as fish does.
+- Noted: 2026-12-26.
+
 ### In zsh, TAB asks no host in some commands that hold a `$VAR`
 - Kind: known limitation
 - What the operator sees: in `mssh web1 "grep "$name" /srv/lo<TAB>` (several quoted parts with an expansion between them) TAB does what it did before; bash's
@@ -2004,11 +2023,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: known limitation
 - What the operator sees: in `webs=web3 mssh webs rm /scratch/<TAB>`, in `export webs=web3; mssh webs …` on one line, or behind `env webs=…` or
   `sudo`, TAB gives the file names of the first host that `webs` has in this shell; Enter runs on the hosts that the line, or root, gives it.
-  (bash 4.2, as on CentOS 7, asks nobody for the first form and the one with `env`. fish asks the right host for the first form.)
+  (bash 4.2, as on CentOS 7, asks nobody for the first form and the one with `env`. fish asks the right host for the first form. In fish `ssh jump mssh webs …`
+  asks this machine's `webs` too, as fish completes what stands behind `ssh` as a line of its own; bash and zsh ask nobody there.)
 - The way out: `export webs=web3` on a line of its own first. Behind `sudo` that does not help, as root's mssh does not get it: type the host.
 - Why: the shell hands a completion only the command from its name on, nothing of what stands in front.
 - Revisit when: a shell does, or somebody meets it.
-- Approved: chief's decisions C1474, 2026-12-26, for bash, and C1542, the same day, for zsh and fish (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
+- Approved: chief's decisions C1474, 2026-12-26, for bash, C1542, the same day, for zsh and fish, and C1566, the same day, for fish behind `ssh` (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
   did not ask for it; it comes with the remote paths of their pick of 2026-12-25.
 
 ### In zsh and in mssh's line editor TAB matches the host's names in the case typed
