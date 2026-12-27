@@ -2089,16 +2089,12 @@ def read_ssh_config(path, base_dir, names, users, read, controls=None, execs=Non
 		read (list): Paths read so far, appended to (also stops Include loops)
 		controls (set): Filled in with the ControlPath values, if given ("none", which turns sharing off, is none)
 		execs (set): Filled in with the Match lines that run a command (exec), if given, without the blanks around them, and with what is not
-			read here and may hold or be one: the Include lines that name a file by a ${VAR} or a % token, the Match and Include lines
-			that cannot be split here (a stray quote, a quoted keyword) and the files after the 65th
+			read here and may hold or be one: the Include lines that name a file by a ${VAR} or a % token, and the Match and Include lines
+			that cannot be split here (a stray quote, a quoted keyword)
 	'''
 	import glob
 	path = os.path.expanduser(path)
 	if path in read:
-		return
-	if len(read) > 64:
-		if execs is not None:
-			execs.add(path)
 		return
 	try:
 		f = open(path, encoding='utf-8', errors='replace')

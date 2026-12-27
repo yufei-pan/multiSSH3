@@ -130,6 +130,19 @@ def test_the_index_holds_the_hosts_file_names_mssh_resolves(home, tmp_path, monk
 	multiSSH3.getIP.cache_clear()
 
 
+def test_every_file_the_ssh_config_includes_is_read(home):
+	# ssh reads every one, however many there are
+	folder = home / '.ssh' / 'config.d'
+	folder.mkdir()
+	for number in range(80):
+		(folder / '{:02d}.conf'.format(number)).write_text('Host inc{:02d}\n'.format(number))
+	# ... each once, so that one naming the main config again ends
+	(folder / '99.conf').write_text('Include config\n')
+	(home / '.ssh' / 'config').write_text('Include config.d/*\n')
+	index, _ = build()
+	assert [name for name in mc.HostTable(index).names if name.startswith('inc')] == ['inc{:02d}'.format(number) for number in range(80)]
+
+
 def test_alias_members_keep_their_users(home):
 	# mssh runs postgres@db1 for dbs, and records its failures under that name
 	with open(str(home / 'hosts.env'), 'a') as f:
