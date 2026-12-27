@@ -995,6 +995,47 @@ def test_a_directory_s_slash_goes_at_keys_typed_while_the_host_is_asked(remote, 
 
 
 # ---------------------------------------------------------------- the line typed stays here
+def pipes_of(pid):
+	'''The pipes that process pid holds.'''
+	found = []
+	for fd in os.listdir('/proc/{}/fd'.format(pid)):
+		try:
+			to = os.readlink('/proc/{}/fd/{}'.format(pid, fd))
+		except OSError:
+			continue
+		if to.startswith('pipe:'):
+			found.append(to)
+	return sorted(found)
+
+
+def test_a_ctrl_c_while_tab_waits_leaves_no_engine_and_no_descriptor(remote):   # noqa: F811
+	# (a folder whose answer holds more than a pipe does: an engine that could still write it would wait there for as long as the shell ran)
+	host = host_with(remote, ['srv/zz/syslog'])
+	below = (host.log / 'L').read_text()
+	host.lists(*['n{:04d}.log'.format(number) for number in range(6000)])
+	(host.log / 'L').write_text('echo $PPID > {0}/pid.new; mv {0}/pid.new {0}/pid; while [ ! -e {0}/go ]; do sleep 0.05; done; cat {0}/names\n'.format(host.log))
+	session = zsh_of(host)
+	try:
+		assert session.line_after('mssh web1 -', '\t') is not None
+		counted = os.path.isdir('/proc/self/fd')
+		before = counted and pipes_of(session.pid)
+		session.send('mssh web1 ls /srv/\t')
+		assert wait_until((host.log / 'pid').exists), 'the host was not asked'
+		session.send('\x03')
+		# (the shell goes on at once: the listing comes behind the Ctrl-C)
+		session.send(session.print_key)
+		assert '@@LINE[mssh web1 ls /srv/]@@' in session.read_until(b']@@')
+		(host.log / 'go').write_text('')
+		assert wait_until(lambda: gone(int((host.log / 'pid').read_text())), 40)
+		session.send('\x15')
+		session.settle_down()
+		assert not counted or pipes_of(session.pid) == before
+		(host.log / 'L').write_text(below)
+		assert session.line_after('mssh web1 cat /srv/zz/sy') == 'mssh web1 cat /srv/zz/syslog '
+	finally:
+		session.close()
+
+
 def test_with_all_export_no_word_of_the_line_reaches_ssh(remote):   # noqa: F811
 	# zsh has the line in parameters of its own (PREFIX), which are exported there once something sets them, as a widget or a completion of
 	# the operator's does; so are a match on the line (MATCH) and a line given up by Ctrl-C (ZLE_LINE_ABORTED)

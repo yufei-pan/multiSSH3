@@ -9331,25 +9331,30 @@ _mssh() {
 	}
 	(( _mssh_complete_end = EPOCHREALTIME + ${MSSH_COMPLETE_TIMEOUT:-0.3} ))
 	_mssh_complete_resp=
-	while true; do
-		# whole hundredths for zselect, rounded up: truncated, a limit of 0.3 waited 0.29 s
-		(( _mssh_complete_remaining = (_mssh_complete_end - EPOCHREALTIME) * 100 + 0.99 ))
-		(( _mssh_complete_remaining > 0 )) || break
-		zselect -t $_mssh_complete_remaining -r $_mssh_complete_qfd || break
-		sysread -i $_mssh_complete_qfd _mssh_complete_chunk || break
-		_mssh_complete_resp+=$_mssh_complete_chunk
-		if [[ -z $_mssh_complete_first && $_mssh_complete_resp == *$'\0'* ]]; then
-			# the first answer is whole. With more=SECONDS among its directives another one may follow for so long (in the same chunk too),
-			# with the host's own names, which takes its place if it comes whole
-			_mssh_complete_first=${_mssh_complete_resp%%$'\0'*}$'\0'
-			_mssh_complete_resp=${_mssh_complete_resp#*$'\0'}
-			_mssh_complete_line=${${(f)_mssh_complete_first}[2]}
-			[[ $_mssh_complete_line == D\ *more=<->.<->* ]] || break
-			(( _mssh_complete_end = EPOCHREALTIME + ${${_mssh_complete_line##*more=}%% *} ))
-		fi
-		[[ $_mssh_complete_resp == *$'\0' ]] && break
-	done
-	exec {_mssh_complete_qfd}<&-
+	# the descriptor is closed however the wait ends. A Ctrl-C ends the whole completion in the loop: with it left open, an engine whose
+	# second answer is more than a pipe holds waited on the write for as long as the shell ran
+	{
+		while true; do
+			# whole hundredths for zselect, rounded up: truncated, a limit of 0.3 waited 0.29 s
+			(( _mssh_complete_remaining = (_mssh_complete_end - EPOCHREALTIME) * 100 + 0.99 ))
+			(( _mssh_complete_remaining > 0 )) || break
+			zselect -t $_mssh_complete_remaining -r $_mssh_complete_qfd || break
+			sysread -i $_mssh_complete_qfd _mssh_complete_chunk || break
+			_mssh_complete_resp+=$_mssh_complete_chunk
+			if [[ -z $_mssh_complete_first && $_mssh_complete_resp == *$'\0'* ]]; then
+				# the first answer is whole. With more=SECONDS among its directives another one may follow for so long (in the same chunk too),
+				# with the host's own names, which takes its place if it comes whole
+				_mssh_complete_first=${_mssh_complete_resp%%$'\0'*}$'\0'
+				_mssh_complete_resp=${_mssh_complete_resp#*$'\0'}
+				_mssh_complete_line=${${(f)_mssh_complete_first}[2]}
+				[[ $_mssh_complete_line == D\ *more=<->.<->* ]] || break
+				(( _mssh_complete_end = EPOCHREALTIME + ${${_mssh_complete_line##*more=}%% *} ))
+			fi
+			[[ $_mssh_complete_resp == *$'\0' ]] && break
+		done
+	} always {
+		exec {_mssh_complete_qfd}<&-
+	}
 	# (keys typed while the host was asked go on from the line as it was seen: where it gave no names ("vain") and none wait in the terminal,
 	# the first answer stands; else nothing goes in, as where no name goes on)
 	[[ $_mssh_complete_resp == MSSHC1$'\n'D\ vain$'\n'* ]] && (( ! PENDING && ! KEYS_QUEUED_COUNT )) && _mssh_complete_resp=
