@@ -61,15 +61,48 @@ def test_bash_completes_in_a_real_shell(setup, bash_completion, debug):
 		assert debug_log_size(env) == logged
 
 
-def test_bash_ignores_the_heal_a_shell_of_6_38_left_in_an_exported_prompt_command(tmp_path):
-	# 6.38 put _mssh_complete_heal; in PROMPT_COMMAND, which a tmux pane or a nested bash inherits when it is exported
+@pytest.mark.parametrize('left', ['heal', 'rearm', 'keys'])
+def test_bash_takes_out_what_an_older_shell_left_in_an_exported_prompt_command(tmp_path, left):
+	# 6.38 put _mssh_complete_heal; in PROMPT_COMMAND, and up to 6.90 _mssh_complete_rearm; and _mssh_complete_keys;, which a tmux pane or a
+	# nested bash inherits when it is exported
 	env, home = make_home(tmp_path, HISTORY)
-	session = bash_session(home, dict(env, PROMPT_COMMAND='_mssh_complete_heal;history -a'), glue_file(home, 'bash'), False)
+	session = bash_session(home, dict(env, PROMPT_COMMAND='_mssh_complete_{};history -a'.format(left)), glue_file(home, 'bash'), False)
 	try:
 		session.send('true\r')
 		session.read_until(b'@@READY@@')
 		session.send('true\r')
 		session.read_until(b'@@READY@@')
+		session.send('echo "@@[${PROMPT_COMMAND}]@@"\r')
+		assert '@@[history -a]@@' in session.read_until(b']@@\r\n')
+	finally:
+		session.close()
+	assert b'command not found' not in session.output
+
+
+@pytest.mark.parametrize('operators', ["export PROMPT_COMMAND=:", "PROMPT_COMMAND=(: 'zzstatus=$?')"], ids=['exported', 'array'])
+def test_bash_a_shell_started_from_this_one_says_nothing_of_the_glue_s_entries_in_prompt_command(tmp_path, operators):
+	# a shell without the glue inherits an exported PROMPT_COMMAND, and with it the entries that take the keys at the first prompt and
+	# Ctrl-R at the next one: one started by the rc file behind the mssh block, and one by a command found with Ctrl-R
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	(home / '.bash_history').write_text('bash --norc --noprofile -i\n')
+	session = bash_session(home, env, glue_file(home, 'bash'), False, pre=operators,
+		extra="printf 'true\\ntrue\\n' | bash --norc --noprofile -i")
+	try:
+		session.send('\x12norc\r')
+		session.read_until(b'$ ')
+		session.send('true\r')
+		session.send('echo "zz""child=$SHLVL"\r')
+		assert 'zzchild=2' in session.read_until(b'zzchild=2')
+		session.send('exit\r')
+		session.read_until(b'@@READY@@')
+		# the keys are taken again at the next prompt, and the entry is gone
+		session.send('echo "@@[${PROMPT_COMMAND[*]}]@@"\r')
+		assert '_mssh' not in session.read_until(b']@@\r\n').rsplit('@@[', 1)[1]
+		session.read_until(b'@@READY@@')
+		session.send('mssh gpu[01-16] \x12')
+		assert 'commands for gpu' in session.read_until(b'commands for gpu')
+		session.send('\x1b')
 	finally:
 		session.close()
 	assert b'command not found' not in session.output
@@ -1846,7 +1879,7 @@ def test_zsh_a_quoted_word_right_of_the_cursor_after_mssh_s_name_stays_as_it_is(
 @pytest.mark.parametrize('typed, files, dirs', [
 	# a quote opened after the = of a remote command's option, and nothing it could complete: left as typed (6.43 did; the option
 	# was cut off the word, and the completion read the rest as a name: mssh h sort --output="zz gave --output="zzreport.txt")
-	('mssh h sort --output="zz', ['report.txt'], []), ('mssh h sort --output="/tmp/zz', ['report.txt'], []), ('mssh h grep --file="zz', ['report.txt'], []),
+	('mssh h sort --output="zz', ['report.txt'], []), ('mssh h sort --output="/tmp/zz', ['report.txt'], []), ('mssh h grep --exclude-from="zz', ['report.txt'], []),
 	('mssh h rsync --exclude-from="zz', ['report.txt'], []), ('mssh h ssh -F="zz', ['report.txt'], []), ('mssh h ssh -i="zz', ['report.txt'], []),
 	('mssh h ssh -o="zz', ['report.txt'], []), ('mssh h zzcmd --out="zz', ['report.txt'], []),
 ])
@@ -3534,6 +3567,12 @@ def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed
 	assert offered in found, found
 
 
+@pytest.mark.parametrize('typed', ['mssh h tar --file=zz', 'mssh h /srv/ --file=zz'])
+def test_fish_offers_this_machine_s_name_behind_a_file_option_of_mssh_s_own(setup, tmp_path, typed):
+	# as fish's own text, which fish quotes for itself: nothing for the remote shell, whose word it is not
+	assert fish_offers(setup, tmp_path, typed, ['zza&b']) == ['--file=zza&b']
+
+
 # --- a copy's path on the remote host, and a completer that corrects behind sudo (6.80)
 
 # each way of giving a copy, the word at the cursor its path on the remote host, or this machine's
@@ -3815,7 +3854,7 @@ def test_fish_tab_leaves_a_copy_s_path_on_the_remote_host_as_typed(setup, tmp_pa
 		session.close()
 
 
-@pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h grep --file=', marks=GNU_TOOLS),
+@pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h tar --exclude-from=', marks=GNU_TOOLS),
 	'mssh h git --git-dir=', pytest.param('mssh h cp --target-directory=', marks=GNU_TOOLS), pytest.param('sudo mssh h tar --directory=', marks=GNU_TOOLS)])
 def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_what_was_typed(tmp_path, prefix):
 	# the word was erased (mssh h tar ), or gained its directory twice (--target-directory="$PWD/zzd/innzzd/)
@@ -3827,7 +3866,7 @@ def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_wh
 	pytest.param('mssh h ls --sort="ti', 'mssh h ls --sort="time" ', marks=GNU_TOOLS),
 	# (and the same option with no quote: the = is the completion's, not the glue's)
 	pytest.param('mssh h ls --color=au', 'mssh h ls --color=auto ', marks=GNU_TOOLS), ('mssh h sort --output=zzpl', 'mssh h sort --output=zzplain '),
-	pytest.param('mssh h grep --file=zzpl', 'mssh h grep --file=zzplain ', marks=GNU_TOOLS)])
+	pytest.param('mssh h tar --exclude-from=zzpl', 'mssh h tar --exclude-from=zzplain ', marks=GNU_TOOLS)])
 def test_zsh_a_remote_option_s_value_completes_with_and_without_a_quote_after_the_equals_sign(tmp_path, typed, expected):
 	line, _ = review_line(tmp_path, 'zsh', typed, files=['zzplain'], pre='mssh() { :; }')
 	assert line == expected, line
@@ -3843,21 +3882,35 @@ def test_zsh_mssh_s_own_option_keeps_the_quote_opened_after_its_equals_sign(tmp_
 
 
 @GNU_TOOLS
-@pytest.mark.parametrize('typed, expected', [('mssh h tar --file="zza', 'mssh h tar --file="zza\\\\&b" '), ('mssh h tar --file=zza', 'mssh h tar --file=zza\\\\\\&b ')])
+@pytest.mark.parametrize('typed, expected', [('mssh h tar --exclude-from="zza', 'mssh h tar --exclude-from="zza\\\\&b" '), ('mssh h tar --exclude-from=zza', 'mssh h tar --exclude-from=zza\\\\\\&b ')])
 def test_zsh_a_name_needing_quotes_after_a_remote_option_s_equals_sign_reaches_the_remote_shell_as_named(tmp_path, typed, expected):
 	# with or without the quote opened after the =, written for that quote and then for the remote shell
 	line, got = review_line(tmp_path, 'zsh', typed, files=['zza&b'], pre='mssh() { :; }')
 	assert line == expected, line
-	assert got == ['tar', '--file=zza&b'], got
+	assert got == ['tar', '--exclude-from=zza&b'], got
+
+
+@GNU_TOOLS
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+@pytest.mark.parametrize('typed, expected', [
+	('mssh h tar --file=zza', 'mssh h tar --file=zza\\&b '),
+	('mssh h /srv/ --file=zza', 'mssh h /srv/ --file=zza\\&b '),
+	('mssh h tar --file="zza', 'mssh h tar --file="zza&b" '),
+	# behind the "--" it is a word of the remote command: quoted for the remote shell too
+	('mssh h -- tar --file=zza', 'mssh h -- tar --file=zza\\\\\\&b '),
+], ids=['a command', 'a path', 'a quote opened', 'behind the double dash'])
+def test_a_file_option_of_mssh_s_own_behind_the_hosts_is_quoted_for_this_shell(tmp_path, shell, typed, expected):
+	line, _ = review_line(tmp_path, shell, typed, files=['zza&b'], pre='mssh() { :; }', read_remote=False)
+	assert line == expected, line
 
 
 @pytest.mark.parametrize('typed, steps, expected, name', [
-	pytest.param('mssh h tar --file="zzd', ['\t'], 'mssh h tar --file="zzd\\\\&x/zzin" ', 'zzd&x/zzin', marks=GNU_TOOLS),
-	pytest.param('mssh h tar --file="zzd\\\\&x/zz', [], 'mssh h tar --file="zzd\\\\&x/zzin" ', 'zzd&x/zzin', marks=GNU_TOOLS),
-	pytest.param('mssh h tar --file="$PWD/zzd', ['\t'], 'mssh h tar --file="$PWD/zzd\\\\&x/zzin" ', None, marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="zzd', ['\t'], 'mssh h tar --exclude-from="zzd\\\\&x/zzin" ', 'zzd&x/zzin', marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="zzd\\\\&x/zz', [], 'mssh h tar --exclude-from="zzd\\\\&x/zzin" ', 'zzd&x/zzin', marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="$PWD/zzd', ['\t'], 'mssh h tar --exclude-from="$PWD/zzd\\\\&x/zzin" ', None, marks=GNU_TOOLS),
 	('mssh h sort --output="zzd', ['\t'], 'mssh h sort --output="zzd\\\\&x/zzin" ', 'zzd&x/zzin'),
-	pytest.param('mssh h tar --file="zzd', ['\t', '\t'], 'mssh h tar --file="zzd\\\\&x/sub\\\\&y/zzin" ', 'zzd&x/sub&y/zzin', marks=GNU_TOOLS),
-	pytest.param('mssh h tar --file="zzd', ['\t'], 'mssh h tar --file="zzd\\\\\\$v/zzin" ', 'zzd$v/zzin', marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="zzd', ['\t', '\t'], 'mssh h tar --exclude-from="zzd\\\\&x/sub\\\\&y/zzin" ', 'zzd&x/sub&y/zzin', marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="zzd', ['\t'], 'mssh h tar --exclude-from="zzd\\\\\\$v/zzin" ', 'zzd$v/zzin', marks=GNU_TOOLS),
 ])
 def test_zsh_names_inside_a_directory_after_a_quote_at_a_remote_option_s_equals_sign(tmp_path, typed, steps, expected, name):
 	# the directory goes in as the remote shell's word in the quote (zzd\\&x/), and the next TAB went on into it: zsh reads the word for no
@@ -7212,6 +7265,32 @@ def test_uninstall_restores_rc_files(tmp_path, shell):
 	assert sorted(left) == sorted([str(home / '.bashrc'), str(home / '.zshrc'), str(home / '.mssh_history'), str(home / '.multiSSH3.config.json')])
 
 
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+@pytest.mark.parametrize('rc, by_hand, added, left', [
+	# a last line with no line break: the one install ended it with stays once a line stands behind the block
+	('export EDITOR=vim', None, 'alias k=kubectl\n', 'export EDITOR=vim\nalias k=kubectl\n'),
+	('export EDITOR=vim', None, 'alias k=kubectl\r\n', 'export EDITOR=vim\nalias k=kubectl\r\n'),
+	# the blank line in front of the block taken out by hand
+	('set -o vi\n', ('\n\n#', '\n#'), 'alias k=kubectl\n', 'set -o vi\nalias k=kubectl\n'),
+	# ... and what install put there still goes, with a line behind the block and without one
+	('set -o vi\n', None, 'alias k=kubectl\n', 'set -o vi\nalias k=kubectl\n'),
+	('set -o vi\r\n', None, '', 'set -o vi\r\n'),
+	('', None, 'alias k=kubectl\n', 'alias k=kubectl\n'),
+], ids=['no line break', 'CRLF behind it', 'blank line taken out', 'a line added', 'CRLF file', 'empty file'])
+def test_uninstall_keeps_the_lines_around_the_block_apart(tmp_path, shell, rc, by_hand, added, left):
+	env, home = make_home(tmp_path)
+	path = home / '.{}rc'.format(shell)
+	path.write_bytes(rc.encode())
+	assert mc.install(shell, home=str(home), environ=env)[0] == 0
+	text = path.read_bytes().decode()
+	assert mc.RC_BEGIN in text
+	if by_hand:
+		text = text.replace(*by_hand)
+	path.write_bytes((text + added).encode())
+	assert mc.uninstall(shell, home=str(home), environ=env)[0] == 0
+	assert path.read_bytes().decode() == left
+
+
 def test_uninstall_deletes_an_rc_file_it_created(tmp_path):
 	env, home = make_home(tmp_path)
 	mc.install('zsh', home=str(home), environ=env)
@@ -7458,7 +7537,8 @@ def test_a_failed_rc_write_leaves_the_rc_file_as_it_was(tmp_path, change):
 		pytest.skip('macOS counts an O_APPEND write against the file size limit from the start of the file, not its end: the limit stops no append here')
 	env, home = make_home(tmp_path)
 	rc = home / '.bashrc'
-	rc.write_text(''.join('alias x{0}="echo {0}"  # user line {0}\n'.format(number) for number in range(6000)))
+	# (12000 lines: half of the file, the limit below, is about twice the glue, which still has to be written)
+	rc.write_text(''.join('alias x{0}="echo {0}"  # user line {0}\n'.format(number) for number in range(12000)))
 	if change != 'add':
 		assert mc.install('bash', home=str(home), environ=env, command=ENGINE)[0] == 0
 	before = rc.read_bytes()
@@ -7985,6 +8065,58 @@ def test_uninstall_says_nothing_of_a_dump_without_mssh(tmp_path, shell, dump):
 	_, messages = mc.uninstall(shell, home=str(home), environ=env)
 
 	assert not [message for message in messages if 'zcompdump' in message]
+
+
+def test_bash_tab_and_the_first_prompt_leave_the_last_background_job_to_the_operator(tmp_path):
+	# $! (kill $!, wait $!) is the PID of every <( ) that bash starts: the glue ran them in the operator's shell, at the first prompt and at
+	# TAB on a command's name, on file names, on what a command's completion offers, on users and on variables
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	(home / 'zzfile').write_text('')
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra="complete -C 'echo zzbee' zzc; complete -W zzword zzw")
+	try:
+		session.settle = True
+		session.send('echo "@@${!-none}@@"\r')
+		assert '@@none@@' in session.read_until(b'@@\r\n')
+		session.send('true & job=$!\r')
+		session.read_until(b'@@READY@@')
+		# (a word broken at =, one whose directory may hold a command, and one of this machine's behind -f with a $ in it too)
+		for line in ('mssh web1 sle', 'mssh web1 "sle', 'mssh -f ./zzf', 'mssh web1 ./zzf', 'mssh web1 cat ./zzf', 'mssh web1 zzc zz',
+				'mssh web1 zzw zz', 'mssh web1 cd ~roo', 'mssh web1 echo $HOM', 'mssh web1 zzw x=zz', "mssh web1 cat './$(zz)/zz", 'mssh -f "$PWD/zzf'):
+			session.line_after(line)
+			session.send('echo "@@$(( $! == job ))@@"\r')
+			assert '@@1@@' in session.read_until(b'@@\r\n'), line
+	finally:
+		session.close()
+
+
+def test_bash_the_first_prompt_with_the_line_editor_on_leaves_the_last_background_job_to_the_operator(tmp_path):
+	# the glue reads what space does there: by a <( ) of the operator's shell, $! named it
+	env, home = make_home(tmp_path, HISTORY)
+	session = bash_session(home, dict(env, MSSH_COMPLETE_EDITOR='1'), glue_file(home, 'bash'), False)
+	try:
+		session.send('echo "@@${!-none}@@"\r')
+		assert '@@none@@' in session.read_until(b'@@\r\n')
+	finally:
+		session.close()
+
+
+def test_blesh_tab_and_the_first_prompt_leave_the_last_background_job_to_the_operator(tmp_path):
+	# as in plain bash: the glue asks ble.sh for the Ctrl-R binding in the operator's shell, once its keymap is loaded
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	session = blesh_session(home, env, glue_file(home, 'bash'))
+	try:
+		session.send('echo "@@${!-none}@@"\r')
+		assert '@@none@@' in session.read_until(b'@@none@@')
+		session.send('true & job=$!\r')
+		session.settle_down()
+		session.send('mssh web1 sle\t')
+		session.settle_down()
+		session.send('\x15echo "@@$(( $! == job ))@@"\r')
+		assert '@@1@@' in session.read_until(b'@@1@@')
+	finally:
+		session.close()
 
 
 @pytest.mark.parametrize('typed', ['mssh --ver', 'mssh h ls zzp', 'mssh h "ls zzd', 'mssh h zzc', 'mssh -f zzp'])

@@ -130,6 +130,19 @@ def test_the_index_holds_the_hosts_file_names_mssh_resolves(home, tmp_path, monk
 	multiSSH3.getIP.cache_clear()
 
 
+def test_every_file_the_ssh_config_includes_is_read(home):
+	# ssh reads every one, however many there are
+	folder = home / '.ssh' / 'config.d'
+	folder.mkdir()
+	for number in range(80):
+		(folder / '{:02d}.conf'.format(number)).write_text('Host inc{:02d}\n'.format(number))
+	# ... each once, so that one naming the main config again ends
+	(folder / '99.conf').write_text('Include config\n')
+	(home / '.ssh' / 'config').write_text('Include config.d/*\n')
+	index, _ = build()
+	assert [name for name in mc.HostTable(index).names if name.startswith('inc')] == ['inc{:02d}'.format(number) for number in range(80)]
+
+
 def test_alias_members_keep_their_users(home):
 	# mssh runs postgres@db1 for dbs, and records its failures under that name
 	with open(str(home / 'hosts.env'), 'a') as f:
@@ -319,6 +332,121 @@ def test_the_unreachable_list_is_read_when_a_query_starts_not_from_the_index(hom
 	assert (row.text, row.description) == ('bastion', 'failed 1m ago, unreachable recently')
 	# the index is not stale for it
 	assert mc.check_freshness(index, 1789990400) == ('fresh', []) and asked == []
+
+
+@pytest.mark.parametrize('before', ["mssh -ea '-J b' ", 'mssh -pre 10.9 '])
+def test_the_ctrl_r_row_of_failed_hosts_says_nothing_of_the_list_where_mssh_takes_another_way(home, monkeypatch, before):
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: None)
+	_, directory = build(1789990360)
+	multiSSH3._write_unavailable_hosts_file(multiSSH3._unavailable_hosts_file_path(), {'bastion': time.time() + 600})
+	record = os.path.join(directory, mc.LAST_FAILED_NAME)
+	with open(record, 'w') as f:
+		f.write('bastion\n')
+	os.utime(record, (1789990340, 1789990340))
+	request = mc.Request('zsh', before, '', '')
+	rows = mc.picker_items(request, mc.engine_for(request, directory, 1789990400), [], 1789990400)[0]
+	row = next(row for row in rows if row.text == 'bastion')
+	assert row.description == 'failed 1m ago'
+
+
+@pytest.mark.parametrize('value, route', [
+	(None, []),
+	('-v', []),
+	('-p 2222', ['port']),
+	(['-J', 'bastion', '-o', 'ProxyCommand=sshpass -p hunter2 nc'], ['proxycommand', 'proxyjump']),
+])
+def test_the_route_of_default_extra_args_reaches_a_query(home, monkeypatch, value, route):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_EXTRA_ARGS', value)
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: None)
+	_, directory = build(1789990360)
+	request = mc.Request('zsh', 'mssh ', '', '')
+	mark = multiSSH3._listed_as('', '', None, value)
+	assert bool(mark) == bool(route)
+	engine = mc.engine_for(request, directory, 1789990400)
+	assert sorted(engine.route) == route and engine.mark == mark
+	# without an index too
+	monkeypatch.setattr(mc, '_import_mssh', lambda: multiSSH3)
+	engine = mc.engine_for(request, None, 1789990400)
+	assert sorted(engine.route) == route and engine.mark == mark
+	# (the names alone and the mark, a digest: a ProxyCommand can hold a password)
+	index = mc.NsvIndex.load(os.path.join(directory, mc.INDEX_NAME))
+	assert [index.row('config', number) for number in range(index.count('config'))][-1] == ['route', mark] + route
+
+
+def test_a_host_that_failed_by_the_route_of_the_mssh_config_is_said_down(home, monkeypatch):
+	# mssh lists such a host with a mark of that route: the completion said nothing of it on any line (a site behind a jump host)
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_EXTRA_ARGS', '-J bastion')
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: None)
+	_, directory = build(1789990360)
+	# (jump2's entry is by no route: from a run with an -ea of its own)
+	listed = multiSSH3._listed_as('jump1', 'jump1', None, '-J bastion')
+	multiSSH3._write_unavailable_hosts_file(multiSSH3._unavailable_hosts_file_path(), {listed: time.time() + 600, 'jump2': time.time() + 600})
+	record = os.path.join(directory, mc.LAST_FAILED_NAME)
+	with open(record, 'w') as f:
+		f.write('jump1\n')
+	os.utime(record, (1789990340, 1789990340))
+	request = mc.Request('zsh', 'mssh jum', '', 'jum')
+	candidates = mc.answer(request, directory=directory, now=1789990400).candidates
+	assert [(candidate.text, candidate.description) for candidate in candidates] == [('jump2', ''), ('jump1', 'unreachable recently')]
+	row = mc.picker_items(request, mc.engine_for(request, directory, 1789990400), [], 1789990400)[0][1]
+	assert (row.text, row.description) == ('jump1', 'failed 1m ago, unreachable recently')
+	found = mc.engine_for(request, directory, 1789990400).diagnose(mc.Request('bash', 'mssh jump1,jump2 uptime', '', ''), probe=False, now=1789990400)[0]
+	assert [item.message for item in found if item.kind == 'unreachable'] == ['jump1: will be skipped - unreachable in a recent mssh run']
+
+
+def test_the_lines_of_the_shell_s_history_are_one_on_one_where_the_config_says_so(home, monkeypatch):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_ONE_ON_ONE', True)
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	(home / '.mssh_history').write_text('')
+	_, directory = build()
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', '', history=['mssh web1,web2 hostname uptime']), directory, NOW)
+	assert sorted(text[2:] for _, text in engine.knowledges[-1].feature_range('c:')) == ['hostname', 'uptime']
+
+
+def test_the_words_of_a_one_on_one_line_on_a_group_are_learned_as_mssh_ran_them(home, monkeypatch):
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	# a group of one host, a group with a blank in its list and a network's variable, each used as a host
+	(home / 'hosts.env').write_text('head=web1\nrack="web1 web2"\nSUBNET="10.9.9.0/30 web9"\n')
+	entry = '{}\t/x/multiSSH3.py\t-su -11{}\t{}\t{}\n'.format
+	then = int(NOW)
+	(home / '.mssh_history').write_text(entry(then - 40, '', 'head', 'systemctl status slurmd') + entry(then - 30, '', 'rack', 'hostname uptime')
+		+ entry(then - 20, '', 'SUBNET', 'true'))
+	index, directory = build()
+	table = mc.HostTable(index)
+	assert table.named('head') == 1 and table.named('rack') == 2
+	# ... the network's addresses do not stand at TAB
+	assert table.alias_index('SUBNET') is None and not [name for name in table.names if name.startswith('10.9.9.') and name != '10.9.9.9']
+
+	def learned(knowledge):
+		return sorted(text[2:] for _, text in knowledge.feature_range('c:'))
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
+	assert learned(engine.knowledges[0]) == ['hostname', 'systemctl status slurmd', 'true', 'uptime']
+	# ... and from the lines the index does not hold yet, a range of users a login each
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write(entry(then - 10, '', 'head', 'journalctl -u slurmd') + entry(then - 5, '', 'rack', 'date df')
+			+ entry(then - 2, " -u='u[1-2]'", 'web7', 'id who'))
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
+	assert learned(engine.knowledges[1]) == ['date', 'df', 'id', 'journalctl -u slurmd', 'who']
+
+
+def test_the_words_of_a_one_on_one_line_are_learned_as_mssh_ran_them(home, monkeypatch):
+	monkeypatch.setenv('grp', 'web1,web2')
+	with open(str(home / '.mssh_history'), 'a') as f:
+		for hosts, words in (('solo1', 'ls /data1'), ('grp', 'ls /data2'), ('solo1,solo2', 'ls /data3')):
+			f.write('1789990000\t/x/multiSSH3.py\t-11 -su\t{}\t{}\n'.format(hosts, words))
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: None)
+	_, directory = build(1789990360)
+	def learned(engine):
+		# (the index's knowledge gives (number, text), a tail's (text, text))
+		return sorted({value[2:] for knowledge in engine.knowledges for lead in ('c:ls', 'c:/data') for pair in knowledge.feature_range(lead)
+			for value in pair if isinstance(value, str)})
+	request = mc.Request('zsh', 'mssh ', '', '')
+	assert learned(mc.engine_for(request, directory, 1789990400)) == ['/data2', '/data3', 'ls', 'ls /data1']
+	# and a line that the index does not hold yet
+	with open(str(home / '.mssh_history'), 'a') as f:
+		for hosts, words in (('solo1', 'ls /data4'), ('grp', 'ls /data5')):
+			f.write('1789990390\t/x/multiSSH3.py\t-11 -su\t{}\t{}\n'.format(hosts, words))
+	assert learned(mc.engine_for(request, directory, 1789990400)) == ['/data2', '/data3', '/data5', 'ls', 'ls /data1', 'ls /data4']
 
 
 @pytest.mark.parametrize('change, lines', [('source', True), ('arp', True), ('no history when built', True), ('another file', False), ('shrunk', False), ('too many', False)])
@@ -653,6 +781,58 @@ def test_the_index_records_what_flags_do_and_their_defaults(home, monkeypatch):
 	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
 	assert engine.flag_sets['--no_skip_unreachable'] is False and engine.flag_sets['--skip_unreachable'] is True
 	assert engine.flag_defaults['skip_unreachable'] is False and engine.flag_defaults['ipmi'] is multiSSH3.DEFAULT_IPMI
+
+
+@pytest.mark.parametrize('skipping, own, chosen, taught', [
+	(True, '-su', '-nsu', 'o:--no_skip_unreachable'),
+	(False, '-nsu', '-su', 'o:--skip_unreachable'),
+])
+def test_the_su_or_nsu_that_mssh_writes_by_itself_teaches_no_option(home, monkeypatch, skipping, own, chosen, taught):
+	# mssh writes one of the two into every line it records, the config's default unless the line said otherwise
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_SKIP_UNREACHABLE', skipping)
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	entry = '{}\t/x/multiSSH3.py\t{}\tweb1\t"uptime"\n'.format
+	then = int(NOW)
+	(home / '.mssh_history').write_text(entry(then - 30, own) + entry(then - 20, chosen))
+	_, directory = build()
+	# ... from the index, and from the lines it does not have yet
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write(entry(then - 10, own) + entry(then - 5, chosen))
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
+	assert len(engine.knowledges) == 2
+	assert [[text for _, text in knowledge.feature_range('o:')] for knowledge in engine.knowledges] == [[taught], [taught]]
+
+
+@pytest.mark.parametrize('name, flag, option', [
+	('DEFAULT_NO_WATCH', '-q', '--no_watch'), ('DEFAULT_JSON_MODE', '-j', '--json'), ('DEFAULT_ONE_ON_ONE', '-11', '--oneonone'),
+	('DEFAULT_IPMI', '--ipmi', '--ipmi'),
+])
+def test_a_flag_that_the_mssh_config_turns_on_teaches_no_option(home, monkeypatch, name, flag, option):
+	# mssh writes it into every line it records: TAB offered it first, and grey text drew it
+	monkeypatch.setattr(multiSSH3, name, True)
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	entry = '{}\t/x/multiSSH3.py\t-su {} -g\tweb1\t"uptime"\n'.format
+	then = int(NOW)
+	(home / '.mssh_history').write_text(entry(then - 30, flag) * 2)
+	_, directory = build()
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write(entry(then - 10, flag))
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
+	# -g, which the config does not turn on, is the operator's choice
+	assert [[text for _, text in knowledge.feature_range('o:')] for knowledge in engine.knowledges] == [['o:--greppable'], ['o:--greppable']]
+
+
+def test_a_relative_env_or_hosts_file_of_the_config_starts_no_rebuild_in_its_folder(home, monkeypatch):
+	# mssh reads such a path from the folder it runs in; the index is built from "/"
+	(home / 'hosts').write_text('10.1.2.3 relhost\n')
+	monkeypatch.setattr(multiSSH3, '_env_files', [])
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_ENV_FILES', ['hosts.env'])
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_HOST_FILE', 'hosts')
+	monkeypatch.setattr(multiSSH3, '_etc_hosts', {})
+	monkeypatch.chdir('/')
+	index, _ = build()
+	monkeypatch.chdir(str(home))
+	assert mc.check_freshness(index, NOW) == ('fresh', [])
 
 
 def test_the_index_records_option_combinations_with_no_effect(home):

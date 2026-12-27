@@ -148,8 +148,8 @@ If the editor cannot start (missing engine, Python error before it reads a key),
 
 The editor always hands back the line and the cursor; readline carries on.
 
-- **The prefix breaks** (Backspace into `mssh `, Ctrl-U, Ctrl-W reaching the prefix): action `edit` with the edited text.
-- **A key the editor does not handle** (↑/↓, Ctrl-K, Ctrl-L, Alt-shortcuts, function keys, anything else): action `pass` with the key's bytes. The glue binds `\C-x\C-y` to a macro of those bytes, so readline applies the operator's own binding for that key.
+- **The prefix breaks** (Backspace into `mssh `): action `edit` with the edited text.
+- **A key the editor does not handle** (↑/↓, Ctrl-K, Ctrl-U, Ctrl-L, Alt-shortcuts, function keys, anything else): action `pass` with the key's bytes. The glue binds `\C-x\C-y` to a macro of those bytes, so readline applies the operator's own binding for that key.
 - **Enter**: `run` → `\C-x\C-y` bound to `accept-line`.
 - **Ctrl-C**: `abandon` → the line is emptied and `\C-x\C-y` bound to `accept-line`, which shows a fresh prompt without running anything.
 - **Any failure** after starting: action `edit` with the text as it was when the editor started, or as typed so far if the editor still knows it.

@@ -4,12 +4,13 @@ host's root), where they go in words and in quotes, and what is left when the ho
 '''
 import os
 import re
+import sys
 import time
 
 import pytest
 
 import mssh_complete as mc
-from complete_shell_harness import ENGINE, WAIT, bash_session, blesh_session, build_index, run_in_a_session, require_shell
+from complete_shell_harness import ENGINE, REPO, WAIT, bash_session, blesh_session, build_index, run_in_a_session, require_shell
 from test_complete_keys import FAKE_MSSH, from_the_line, screen, screen_when
 from test_complete_remote import HISTORY, remote  # noqa: F401 (remote: the fixture)
 from waits import gone, wait_until
@@ -454,6 +455,22 @@ def test_no_space_goes_in_front_of_typed_keys_however_tab_is_set(remote, line, e
 def test_keys_typed_while_a_host_is_asked_in_vain_go_on_from_the_line(remote, then, limit, line, keys, expected):   # noqa: F811
 	host = host_with(remote, TREE, local=['zzplain'], history=HISTORY + OLD_BACKUP)
 	assert typed_meanwhile(host, line.format(local=host.local), keys, then, limit) == expected.format(local=host.local)
+
+
+def patched(host, patch):
+	'''The command of an engine that is the real one, but for patch: statements about mc, which is mssh_complete.'''
+	path = host.home / 'patched.py'
+	path.write_text('import sys, time\nsys.path.insert(0, {!r})\nimport mssh_complete as mc\n{}\nsys.exit(mc._cmd_query())\n'.format(str(REPO), patch))
+	return [sys.executable, '-I', str(path)]
+
+
+def test_keys_typed_while_a_host_is_asked_go_on_from_the_line_also_where_saying_whom_to_ask_takes_long(remote):   # noqa: F811
+	# an overloaded machine: mssh took 2 s to say whom to ask, so the engine's "vain" for a silent host came later than the shell waited for
+	# it, and today's word went in front of the keys
+	host = host_with(remote, TREE, local=['zzplain'], history=HISTORY + OLD_BACKUP)
+	command = patched(host, 'whom = mc._remote_destination\ndef slow(*given):\n\ttime.sleep(2)\n\treturn whom(*given)\nmc._remote_destination = slow')
+	line = 'mssh web1 cat {}/zz'.format(host.local)
+	assert typed_meanwhile(host, line, 'log', 'exec sleep 300', 'MSSH_COMPLETE_REMOTE_TIMEOUT=3', command=command) == line + 'log'
 
 
 @pytest.mark.parametrize('line, keys, expected', [

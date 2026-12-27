@@ -688,7 +688,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   with options quoted together in one word (`mssh web1 '-ia -P SECRET' uptime`; the value of `-ea` or `-ia` does not count) or a
   quote left open (the first line of an entry of several), whose words may hold a password. Nor does a line where, before the hosts
   word, an option's word holds a space (`'-t 5'`, `--key='/my keys/id'`, `-u='john smith'`); written as two words
-  (`-k '/my keys/id'`) it is learned. mssh's own history
+  (`-k '/my keys/id'`) it is learned. Nor does a line where mssh is not the command it runs, but a word of another one: in front of
+  it may stand settings (`X=1`), the shell's own words (`do`, `then`, `if`, `while`, `time`, `command`, `builtin`, `noglob`,
+  `nocorrect`, ...) and `sudo`, `doas`, `env`, `nohup`, `nice`, `timeout`, `watch` and `python` with their dash words and numbers
+  (`timeout 5m`), and no other program; `sudo -u bob mssh ...`, `ssh jump mssh ...`, `xargs mssh ...` and `eval mssh ...` teach
+  nothing (up to 6.90 `grep mssh /var/log/messages` taught `var` and `log` as hosts). mssh's own history
   has every run it recorded, so this shows for runs with `--no_history` or from before that history. TAB also learns some
   passwords that 6.79 left out: another program's, glued to its option in a remote command typed as words with no `--`, with a `~`, `[`
   or `]` in it (`mssh web1 redis-cli -aSEC~RET ping`), in double quotes a `;`, `&`, `|` or a tab too, and in single quotes any
@@ -705,7 +709,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the user says: "TAB must learn from every mssh line of the shell's history". The passwords it learns that 6.79 left out: chief's
   decision C1119, 2026-12-23 (the tab, the single quotes in front of a `=`, `-u '-x SECRET'` and the quote left open by its clause on
   more odd spellings; undo: "mssh must also hold ipmitool's own -P typed at mssh"). The command of mssh's own history offered sooner:
-  chief's decision C1140, 2026-12-23 (undo: "mssh must not offer a command that holds another program's password").
+  chief's decision C1140, 2026-12-23 (undo: "mssh must not offer a command that holds another program's password"). Only lines that
+  run mssh: chief's decision C1566, 2026-12-26 (not the user's words).
 - Noted: 2026-12-23, 6.80's plan and build; its fix round the same day added the quote left open and the options quoted together. It
   takes the place of the entry of 6.72 on a word holding a substitution.
 
@@ -1488,11 +1493,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
   loaded one) after TAB on an mssh line (bash 4.3 to 5.2), Ctrl-R on an mssh line, or the space that opens the line editor is still a
   signal: now and then it is lost, or the line is dropped and Ctrl-C only rings at the new prompt until the next Enter (bash 5.1
   and 5.2), or a line is left that Enter runs without its first letter. After that moment a Ctrl-C is a key until the menu or the
-  editor closes or mssh's query is answered.
+  editor closes or mssh's query is answered. While the remote command's own completion works (a slow `systemctl` list, a slow folder),
+  which can take long, it is a signal again: on bash 4.4 to 5.2 it can leave a line that Enter runs without its first letter (`mssh ...` as `ssh ...`), as with
+  any completion function there, without mssh too.
 - Why: bash has nothing that turns the signal off before a first command has run, and the glue's first command is the `stty -isig`
   that does; an INT trap in its place was what made every later Ctrl-C on the line lose the first letter (bash 4.3 to 5.0).
 - Revisit when: an operator hits it.
-- Approved: 2026-11-25, chief's decision C245 (not the user's words).
+- Approved: 2026-11-25, chief's decision C245 (not the user's words); the remote command's own completion: chief's decision C1577,
+  2026-12-26 (not the user's words; to undo: "look for a way to hold the signal back").
 
 ### bash 4.3 to 5.2: a Ctrl-C while a remote command's own completion works
 - Kind: known limitation
@@ -1812,6 +1820,54 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Noted: 2026-12-22; narrowed 2026-12-23 (6.80).
 - Approved: chief's decision C1111, 2026-12-23, not the user's words. To undo, the user says: 'end every correction behind sudo mssh'.
 
+### With an interface prefix, the completion does not say that a host is down
+- Kind: known limitation
+- What the operator sees: with `-pre` on the line, or `DEFAULT_INTERFACE_IP_PREFIX` in the config, no warning, no last place in TAB and no note in the Ctrl-R menu
+  for a host that mssh recently found unreachable. The run skips it as ever, and says so. The same beside `--config_file` on the line, and beside an `-ea` of its own
+  where the config names a route (`DEFAULT_EXTRA_ARGS` with `-J`, `-p`, ...).
+- Why: mssh lists such a host by the address that the prefix makes, so that a host with one link down is tried over the other. For that address the completion
+  would have to look the name up, which TAB does not. A file named on the line can hold a route or a prefix, which TAB does not read, and an `-ea` of the line's
+  own takes the hosts another way than the config's: a warning could be wrong there.
+- Revisit when: a site that sets the prefix for all its runs asks for it.
+- Approved: chief's decision C1584, 2026-12-27 (not the user's words; to undo: "keep each host's address in the index"); beside `--config_file`
+  or an `-ea` of its own: chief's decision C1617, 2026-12-27 (not the user's words; to undo: "read the file named on the line at every TAB").
+
+### A setting whose value ends in mssh's name is taken for mssh itself
+- Kind: deferred
+- What the operator sees: `MSSH_HOME=/opt/mssh mssh web1 uptime` warns `mssh: unknown host`, and TAB learns nothing from that line; `LOG=/x/mssh ./run.sh web1` gets
+  a warning on `run.sh`. As up to 6.90. Nothing else changes: the line runs as typed.
+- The way out: `export MSSH_HOME=/opt/mssh` on a line of its own.
+- Why: the first word that ends in mssh's name counts as mssh, also behind a `=`.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
+### TAB offers no group from an env file that the config names by a relative path
+- Kind: known limitation
+- What the operator sees: with `DEFAULT_ENV_FILES: ["hosts.env"]` a run reads the file of the folder it starts in; TAB does not offer that file's groups,
+  and marks none of its names as known.
+- The way out: the full path in the config.
+- Why: the path names another file in each folder, and the index is built once for all of them.
+- Revisit when: an operator reports it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
+### TAB counts a closed `$(...)` with a blank in it as several words
+- Kind: known limitation
+- What the operator sees: `mssh $(cat web1) upt<TAB>` offers this machine's file names where commands are due, and `mssh -u $(cat web1) we<TAB>` no hosts. A
+  `$(hosts)` with no blank inside is read right. Nothing runs by it, and no warning is wrong.
+- The way out: type the rest, or put the output in a variable first.
+- Why: the engine cuts the line at the blank; it would have to read the shell's nesting.
+- Revisit when: someone who types such lines asks for it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
+### bash: after a choice in the Ctrl-R menu, a line of several rows is drawn wrong
+- Kind: known limitation
+- What the operator sees: where the command chosen, or the line it goes into, takes more than one row, the screen shows a wrong piece of it afterwards. The line
+  that bash holds and runs is right.
+- The way out: Ctrl-L draws it again.
+- Why: bash draws the line anew after the menu as if it stood in one row.
+- Revisit when: someone minds it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
 ### TAB offers a variable of an env file that holds a network only once you have used it
 - Kind: known limitation
 - What the operator sees: with `lab='10.0.0.0/24'` or `rack='node[1, 3]'` (a list with a blank) in an env file, `mssh lab uptime` works, but TAB does not offer
@@ -2085,7 +2141,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### bash 4.3 to 5.2: a Ctrl-C while TAB waits for the host counts once the wait is over
 - Kind: known limitation
-- What the operator sees: a Ctrl-C pressed while TAB waits for a slow host does nothing until the wait is over, after about a second (two at most), and
+- What the operator sees: a Ctrl-C pressed while TAB waits for a slow host does nothing until the wait is over, after about a second (at most the wait's
+  limit, `MSSH_COMPLETE_REMOTE_TIMEOUT`, and 5 s more where mssh's completion itself hangs), and
   the line then stays as it is. On bash 4.2 and 5.3 it drops the line at once. No host is asked for a minute after one that was late, so this does not
   come at every TAB. In mssh's line editor, on every bash, it also counts once the wait is over, and drops the line then. In fish too
   where `timeout` is installed, as on Linux, and the line stays; without it, as on macOS, it counts at once.
