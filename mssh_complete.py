@@ -9312,7 +9312,7 @@ _mssh() {
 		_mssh_complete_before="${(j: :)words[1,CURRENT-1]} $_mssh_complete_lead${_mssh_complete_open}$_mssh_complete_asked"
 	fi
 	# (with the cursor in front of a closing quote, that quote is in QISUFFIX: without it the engine read the options behind as words in the quote)
-	_mssh_complete_after="$SUFFIX$ISUFFIX$QISUFFIX ${(j: :)words[CURRENT+1,-1]}"
+	_mssh_complete_after="$SUFFIX$QISUFFIX ${(j: :)words[CURRENT+1,-1]}"
 	_mssh_complete_read_locale
 	_mssh_complete_flags="nosort=1 icase=0 zas=$(( ${+functions[_zsh_autosuggest_start]} )) term=$TERM $_mssh_complete_locale"
 	# a path on the remote host: the engine may ask that host for its names, as at a TAB of bash's own (_mssh_complete_tab there). Only at a

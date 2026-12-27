@@ -866,6 +866,7 @@ def test_a_terminal_closed_while_zsh_asks_leaves_no_ssh_behind(remote):   # noqa
 WRITTEN = r'''_written() { [[ $2 == --* ]] && { command "$@"; return 1 }; print -r -- "${(j: :)${(qq)@}}" >> ~/ran }
 mssh() { _written mssh "$@" }; rm() { _written rm "$@" }; tail() { _written tail "$@" }
 bash() { _written bash "$@" && (eval "$2") }; sh() { _written sh "$@" && (eval "$2") }; su() { _written su "$@" && (eval "$3") }
+zsh() { _written zsh "$@" && (eval "$2") }
 sudo() { "$@" }; watch() { _written watch "$@" && (eval "$1") }
 setopt no_nomatch; mkdir -p ~/work; cd ~/work; : > thesis.tex; : > photos'''
 NEWLINE = '\x16\n'   # (a line break that goes on the line: ^V in front of it)
@@ -878,6 +879,9 @@ AS_TYPED = [(setting, line, rest, line + rest, closer) for setting, line, rest, 
 	('', 'su root -c "mssh web1 \\"tail \\$f /srv/lo/l', '', '\\""'),
 	('', 'watch "mssh web1 \\"echo \\$HOME; cat /srv/lo/l', '', '\\""'),
 	('', 'sudo sh -c "mssh web1 \\"echo \\`pwd\\`; rm -rf *; tail /srv/lo/l', '', '\\""'),
+	# the outer quote's text starts in front of the word
+	('', 'zsh -c "mssh web1 $\'echo $(id); cat /srv/lo/l', '', '\'"'),
+	('', 'bash -c "mssh web1 $\'echo $(id); cat /srv/lo/l', '', '\'"'),
 	# a quoted part right behind the outer quote, one name going on and several
 	('', "bash -c 'mssh web1 cat /srv/one/d", "'\"x\"", ''),
 	('', "bash -c 'mssh web1 cat /srv/lo/l", "'\"x\"", ''),
