@@ -1956,6 +1956,27 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone minds it.
 - Approved: chief's decision C1566, 2026-12-26 (not the user's words).
 
+### In fish before 3.7, TAB asks no host in a quoted command behind `sudo` and the like, or under another name for mssh
+- Kind: known limitation
+- What the operator sees: `sudo mssh web1 "tail /var/log/<TAB>` gives what TAB gave before, not web1's names; so too behind `and`, `or`, `not`, `time`, `exec`,
+  `command`, `builtin` and `if`, and where mssh is called by an alias or a `--wraps` name of another length. A path outside quotes, and a quoted command behind
+  plain `mssh`, are asked about as ever.
+- The way out: plain `mssh`, or fish 3.7 or later.
+- Why: fish 3.3 (3.0 to 3.6 are taken to do the same) does not say there where in the word the cursor stands, and a wrong place completes a path behind the
+  cursor.
+- Revisit when: an operator on such a fish minds it.
+- Approved: chief's decision C1578, 2026-12-26 (not the user's words).
+
+### In fish before 3.7, under a longer name for mssh, TAB can by chance complete the path behind the cursor
+- Kind: known limitation
+- What the operator sees: with `alias cluster-batch mssh` (9 characters longer than mssh), the cursor in the middle of a quoted command and exactly 9 characters
+  behind it in the word, `cluster-batch web1 "rm -rf /srv/one/| /srv/li"` becomes `... /srv/one/ /srv/linked/"` where `linked` is the one name that goes on. If it is
+  a link to a directory, Enter then empties the directory it leads to. The change shows on the line.
+- The way out: call mssh by its own name, or read the line before Enter; fish 3.7 or later.
+- Why: the two lengths by which mssh tells whether it knows the cursor's place agree by chance. To close it, TAB would ask no host in any quoted command there.
+- Revisit when: somebody meets it.
+- Approved: chief's decision C1578, 2026-12-26 (not the user's words; to undo: "ask no host in any quoted command on fish before 3.7").
+
 ### In fish, TAB reads quotes as bash does
 - Kind: deferred
 - What the operator sees: in a word whose single quotes hold `\\` or `\'`, or whose double quotes hold a `\` in front of a line break or a blank, TAB asks no host.
