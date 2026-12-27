@@ -149,7 +149,8 @@ def test_a_failure_message_names_what_every_process_below_the_shell_waits_for(tm
 		dict(os.environ))
 	try:
 		session.read_until((b'reads',))
-		assert wait_until(lambda: pipe in session.state()), session.state()
-		assert re.search(r'^state S, .* \[\d+ \S+ S.* \[\d+ \S+ S in call \d+\(0x\w+ ' + re.escape(pipe) + r'\)\]\]$', session.state()), session.state()
+		# (looked at again until all three wait: one that has just started the next is running for a moment)
+		told = r'^state S, .* \[\d+ \S+ S.* \[\d+ \S+ S in call \d+\(0x\w+ ' + re.escape(pipe) + r'\)\]\]$'
+		assert wait_until(lambda: re.search(told, session.state())), session.state()
 	finally:
 		session.close()
