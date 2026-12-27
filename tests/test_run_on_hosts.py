@@ -329,3 +329,25 @@ def test_a_host_to_skip_is_looked_up_until_it_resolves(monkeypatch, tmp_path):
 	assert names() == names() == names() == ["mssh-test-late"]
 	down[0] = False
 	assert names() == []
+
+
+@pytest.mark.parametrize("keep_going", [False, True], ids=["skipping as usual", "with -a"])
+def test_a_name_taken_as_typed_is_not_written_to_the_list_of_unreachable_hosts(behind_a_bastion, monkeypatch, tmp_path, keep_going):
+	# it may be a password typed among the hosts, and with the jump host down it counts as unreachable like every host behind it
+	behind_a_bastion.asked, behind_a_bastion.says = ("-J", "bastion"), {"proxyjump": "bastion"}
+	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
+	ran = []
+
+	def down(host, sem, timeout=60, passwds=None, **kwargs):
+		ran.append(host.name)
+		host.unreachable, host.returncode = True, 255
+
+	monkeypatch.setattr(multiSSH3, "run_command", down)
+	hosts = multiSSH3.run_command_on_hosts(hosts="web1,hunter2", commands=["one", "two", "three"], extraargs="-J bastion", skip_unreachable=not keep_going,
+		called=not keep_going, no_watch=True, no_output=True, no_history=True)
+
+	# the commands behind the first skip both, as hosts that a command of this run found down
+	assert sorted(ran) == ["hunter2", "web1"] and [host.skipped for host in hosts] == [False, False, True, True, True, True]
+	listed = multiSSH3._read_unavailable_hosts_file(str(tmp_path / "unavailable.csv"))
+	assert [name.partition(" ")[0] for name in listed] == ["web1"]
+	assert "hunter2" not in (tmp_path / "unavailable.csv").read_text()
