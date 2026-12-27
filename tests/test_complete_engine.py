@@ -758,6 +758,7 @@ RESTARTS = [line(NOW - number, '-su', 'web1', '"systemctl restart nginx"') for n
 	('mssh -11 -u u[1-2] web1 systemctl ', False, True),
 	('mssh -11 -u=$who web1 systemctl ', False, True),
 	('mssh -11 -u admin web1 systemctl ', False, False),
+	('mssh -11 -u u[1-2] -u admin web1 systemctl ', False, False),
 	('mssh -11 -u u[1-2] root@web1 systemctl ', False, False),
 ])
 def test_one_on_one_on_several_hosts_each_word_is_a_command(before, default, apart):

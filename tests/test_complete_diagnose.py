@@ -1190,6 +1190,14 @@ def test_nobody_is_asked_where_the_config_s_route_is_a_jump_host(skipping):
 	assert [kind for _, kind, _ in found] == ['unreachable'] and not pending and not skipping.started
 
 
+def test_an_unknown_host_is_marked_where_the_config_s_route_is_a_port(skipping):
+	# ssh is asked about no name there: DNS says which are hosts, as with no route
+	skipping.route, skipping.mark = frozenset(['port']), multiSSH3._listed_as('', '', None, '-p 2222')
+	assert warnings(skipping, 'mssh gpu017 uptime') == ([], True)
+	seed(skipping, gpu017='invalid')
+	assert [kind for _, kind, _ in warnings(skipping, 'mssh gpu017 uptime')[0]] == ['unknown']
+
+
 def test_no_host_is_unknown_where_the_config_has_ssh_asked(skipping):
 	seed(skipping, gpu017='invalid')
 	skipping.route = frozenset(['proxyjump'])

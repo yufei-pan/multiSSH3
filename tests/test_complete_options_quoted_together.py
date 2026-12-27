@@ -582,6 +582,9 @@ def test_tab_learns_a_word_with_a_blank_as_a_command_and_the_words_beside_it_as_
 @pytest.mark.parametrize('line, paths', [
 	('mssh -s -q web1 /etc/hosts /etc/resolv.conf', ['/etc/hosts', '/etc/resolv.conf']),
 	("mssh -fs -q web1 ./one ./two '/etc/my file'", ['./one', './two', '/etc/my file']),
+	# a command's own -f or -s, which mssh reads as a copy's: its words are no paths of one
+	('mssh web1 rm -f /tmp/a /tmp/b', []),
+	('mssh -q web1 ./deploy.sh -s prod now', []),
 ])
 def test_tab_learns_each_path_of_a_copy_as_its_own(line, paths):
 	# (learned together, TAB offered them as one path: mssh then finds no such file and copies nothing)

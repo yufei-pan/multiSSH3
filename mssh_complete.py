@@ -932,7 +932,12 @@ def line_features(words, spec, apart=None):
 	# a copy's words are paths, each one its own. Else they are learned as mssh runs them (multiSSH3.process_commands), however they were
 	# quoted here: one on one with several logins each a command of its own, else one command of them all. Where a word holds a blank mssh
 	# runs each word as a command too; the unquoted words beside it are still learned as one
-	if _mode(option.dest for option, _ in options) not in PATH_MODES and not (apart(words, roles) if apart else each_apart(words, roles, spec)):
+	if _mode(option.dest for option, _ in options) in PATH_MODES:
+		# (not where the copy's option stands behind a word of the command, rm -f A B, which mssh reads as a copy: they were meant for one)
+		first = next((number for number, (role, _) in enumerate(roles) if role == ROLE_COMMAND and not _dash_led(words[number].text)), len(roles))
+		if _mode(option.dest for _, option in roles[:first] if option is not None) not in PATH_MODES:
+			texts = []
+	elif not (apart(words, roles) if apart else each_apart(words, roles, spec)):
 		texts = _join_commands(commands) if any(len(text.split()) > 1 for text in texts) else [' '.join(texts)]
 	return make_features(options, hosts, texts)
 
