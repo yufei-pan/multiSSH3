@@ -369,6 +369,26 @@ def test_the_route_of_default_extra_args_reaches_a_query(home, monkeypatch, valu
 	assert [index.row('config', number) for number in range(index.count('config'))][-1] == ['route'] + route
 
 
+def test_the_words_of_a_one_on_one_line_are_learned_as_mssh_ran_them(home, monkeypatch):
+	monkeypatch.setenv('grp', 'web1,web2')
+	with open(str(home / '.mssh_history'), 'a') as f:
+		for hosts, words in (('solo1', 'ls /data1'), ('grp', 'ls /data2'), ('solo1,solo2', 'ls /data3')):
+			f.write('1789990000\t/x/multiSSH3.py\t-11 -su\t{}\t{}\n'.format(hosts, words))
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: None)
+	_, directory = build(1789990360)
+	def learned(engine):
+		# (the index's knowledge gives (number, text), a tail's (text, text))
+		return sorted({value[2:] for knowledge in engine.knowledges for lead in ('c:ls', 'c:/data') for pair in knowledge.feature_range(lead)
+			for value in pair if isinstance(value, str)})
+	request = mc.Request('zsh', 'mssh ', '', '')
+	assert learned(mc.engine_for(request, directory, 1789990400)) == ['/data2', '/data3', 'ls', 'ls /data1']
+	# and a line that the index does not hold yet
+	with open(str(home / '.mssh_history'), 'a') as f:
+		for hosts, words in (('solo1', 'ls /data4'), ('grp', 'ls /data5')):
+			f.write('1789990390\t/x/multiSSH3.py\t-11 -su\t{}\t{}\n'.format(hosts, words))
+	assert learned(mc.engine_for(request, directory, 1789990400)) == ['/data2', '/data3', '/data5', 'ls', 'ls /data1', 'ls /data4']
+
+
 @pytest.mark.parametrize('change, lines', [('source', True), ('arp', True), ('no history when built', True), ('another file', False), ('shrunk', False), ('too many', False)])
 def test_a_stale_index_still_gives_the_lines_it_lacks(home, change, lines):
 	# only from the file it indexed, and no more than can be merged in memory

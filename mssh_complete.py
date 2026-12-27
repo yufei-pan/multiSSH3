@@ -881,12 +881,38 @@ def _collect(words, roles, spec, skip=()):
 				commands.append((text, token.quoted))
 	return [(option, value) for option, value in options], hosts, commands
 
-def line_features(words, spec):
+#%% ------------ One on one ----------------
+def _one_host(name):
+	return 1
+
+def _names_several_hosts(hosts, alias_size):
+	'''
+	Whether a hosts argument names more than one host: a list, a range or a network, an alias of more (alias_size: a name -> how many hosts it
+	stands for), or what the shell expands.
+	'''
+	words = set(split_hosts(hosts))
+	return len(words) > 1 or any(_EXPANSION_CHARS.intersection(word) or '/' in word or _range_size(word) != 1
+		or _ipv4_range(word.rpartition('@')[2]) or alias_size(word.rpartition('@')[2]) > 1 for word in words)
+
+def each_apart(words, roles, spec, default=False, alias_size=_one_host, hosts=None):
+	'''
+	Whether mssh takes each command word of a line, typed one by one, for the command of one host, and not all of them for one command: one on
+	one (-11, or default, the config's) on a line that names several hosts (multiSSH3.run_command_on_hosts). hosts: the hosts argument, else the
+	line's.
+	'''
+	if not (default or any(option.dest == 'oneonone' for option in _flags_given(words, roles, spec))):
+		return False
+	if hosts is None:
+		hosts = next((token.text for token, (role, _) in zip(words, roles) if role == ROLE_HOSTS), '')
+	return _names_several_hosts(hosts, alias_size)
+
+def line_features(words, spec, apart=None):
 	'''
 	Features of a complete mssh command line (program name excluded), as the shell's history holds it: none where the hosts word is not
 	known (_hosts_word_known), where a quote is left open (the first line of an entry of several lines), or where a word holds options
 	quoted together (options_in_one_word, the value of -ea and -ia apart), before the hosts word or after it: mssh stops there, and a part
 	of such a word, or of the open text, may be a password (`web1 '-ia -P SECRET'`, `web1 'export PGPASSWORD=SECRET; psql -c "`).
+	apart(words, roles): each_apart with what the caller knows of the config and the aliases.
 	'''
 	roles = assign_roles(words, spec)
 	if (words and words[-1].open_quote or not _hosts_word_known(words, roles, spec)
@@ -899,7 +925,7 @@ def line_features(words, spec):
 		texts = _join_commands(commands)
 	# as mssh runs them (multiSSH3.process_commands), however they were quoted here: one command of them all, but where a word holds a
 	# blank each word is a command of its own
-	elif all(len(text.split()) <= 1 for text in texts):
+	elif all(len(text.split()) <= 1 for text in texts) and not (apart(words, roles) if apart else each_apart(words, roles, spec)):
 		texts = [' '.join(texts)]
 	return make_features(options, hosts, texts)
 
@@ -998,10 +1024,11 @@ class Context(object):
 	icase: how the word is matched in any case (a CaseFold: bash's completion-ignore-case), or None
 	words / roles / dests: mssh's words, the current one too, with their roles (assign_roles), and the dests of the options the
 		other words give (_given_dests): what the question to the host is read from (remote_question)
+	apart: in a command, whether each of its words is a command of its own (each_apart)
 	'''
 	__slots__ = ('slot', 'option', 'prefix', 'value_start', 'open_quote', 'quoted', 'hosts', 'options', 'separated',
 		'command_words', 'command_word_index', 'command_prefix', 'whole', 'mode', 'remote', 'files', 'features', 'fold_start', 'icase',
-		'words', 'roles', 'dests')
+		'words', 'roles', 'dests', 'apart')
 
 	def __init__(self, **values):
 		for name in self.__slots__:
@@ -1076,7 +1103,7 @@ def _segment_start(text, shell=None):
 			at += 1
 	return max(start, background)
 
-def parse_context(before, after, spec, shell=None):
+def parse_context(before, after, spec, shell=None, apart=None):
 	'''
 	What the cursor completes in an mssh command line, with the rest of the line as features.
 
@@ -1085,6 +1112,7 @@ def parse_context(before, after, spec, shell=None):
 		after (str): The line after the cursor
 		spec (ParserSpec): The mssh options
 		shell (str): The shell that asks ('zsh' reads a quoted command's backslashes as zsh does: _segment_start)
+		apart: apart(words, roles), whether each command word is a command of its own (each_apart)
 
 	Returns:
 		Context, or None when the cursor is on the program name, or on a redirection or its target (`mssh -p 2> `): the shell's
@@ -1116,9 +1144,14 @@ def parse_context(before, after, spec, shell=None):
 		slot = SLOT_COMMAND
 	skip = {current}
 	command_words = command_word_index = command_prefix = whole = None
+	alone = False
 	if slot == SLOT_COMMAND:
 		# the command words without whitespace the current word continues; argparse drops a "--" between them
+		# (one on one on several hosts, where each word is the command of its host, it continues none)
+		alone = bool(apart and apart(words, roles))
 		def joins(index):
+			if alone:
+				return False
 			role = roles[index][0]
 			# (mssh joins every command word without whitespace, quoted or not: grep 'a' "zz is one command, and zz a would be
 			# two words of it)
@@ -1173,8 +1206,8 @@ def parse_context(before, after, spec, shell=None):
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
 		command_words=command_words, command_word_index=command_word_index, command_prefix=command_prefix, whole=whole,
 		mode=mode, remote=_remote_path(SLOT_VALUE if files else slot, files or option, mode, dests), files=files,
-		words=words, roles=roles, dests=dests,
-		features=make_features(options, hosts, _join_commands(commands)),
+		words=words, roles=roles, dests=dests, apart=alone,
+		features=make_features(options, hosts, [text for text, _ in commands] if alone else _join_commands(commands)),
 		fold_start=_fold_start(slot, option, prefix, value_start, cursor.current.quoted, command_prefix, mode))
 
 def _fold_start(slot, option, prefix, value_start, quoted, command_prefix, mode):
@@ -1209,8 +1242,15 @@ class HistoryEntry(object):
 		self.hosts = hosts
 		self.commands = commands
 
-	def features(self):
-		return make_features(self.options, self.hosts, [command for command in self.commands if command.strip()])
+	def features(self, alias_size=_one_host):
+		commands = [command for command in self.commands if command.strip()]
+		# one on one mssh records the words typed one by one as they were typed, and runs them as one command where the line names one host
+		# (-11 is in the line then, whoever turned it on)
+		if (len(commands) > 1 and all(len(command.split()) == 1 for command in self.commands)
+				and any(option.dest == 'oneonone' for option, _ in self.options) and _mode(option.dest for option, _ in self.options) not in PATH_MODES
+				and not _names_several_hosts(self.hosts, alias_size)):
+			commands = [' '.join(commands)]
+		return make_features(self.options, self.hosts, commands)
 
 def history_options(field, spec):
 	'''
@@ -1587,18 +1627,19 @@ class MemoryKnowledge(object):
 			count, last = self._uses.get(feature, (0, 0))
 			self._uses[feature] = (count + 1, max(last, ts))
 
-	def add_history(self, lines, spec, now, skipping=True):
+	def add_history(self, lines, spec, now, skipping=True, alias_size=_one_host):
 		'''
 		Add ~/.mssh_history lines, each weighted by its age.
 
 		skipping: whether the mssh config skips unreachable hosts by default. mssh writes -su or -nsu into every line it records, so the
-		one that states the default is mssh's own word, no choice of the operator's, and teaches nothing.
+		one that states the default is mssh's own word, no choice of the operator's, and teaches nothing. alias_size: a name of a hosts
+		argument -> how many hosts it stands for.
 		'''
 		own = 'o:--skip_unreachable' if skipping else 'o:--no_skip_unreachable'
 		for line in lines:
 			entry = parse_history_line(line, spec)
 			if entry is not None:
-				self.add([feature for feature in entry.features() if feature != own], use_weight(now - entry.ts), entry.ts)
+				self.add([feature for feature in entry.features(alias_size) if feature != own], use_weight(now - entry.ts), entry.ts)
 
 	def record_count(self):
 		return len(self.records)
@@ -1817,6 +1858,11 @@ class HostTable(object):
 
 	def alias_size(self, index):
 		return len(self.index.row('aliases', index)) - 1
+
+	def named(self, name):
+		'''How many hosts a name of a hosts argument stands for, as the index knows: an alias's members, else 1.'''
+		number = self.alias_index(name)
+		return 1 if number is None else self.alias_size(number)
 
 	def groups(self):
 		'''(range text, member names) of the host groups found when the index was built.'''
@@ -2422,7 +2468,9 @@ def build_index(directory, now=None, mssh=None):
 	lines, offset, inode = read_history(history_path)
 	flag_sets, flag_defaults = flag_settings(parser)
 	memory = MemoryKnowledge()
-	memory.add_history(lines, spec, now, flag_defaults['skip_unreachable'])
+	# (a name that mssh takes for an alias counts as several hosts: words are joined only where the line surely names one)
+	memory.add_history(lines, spec, now, flag_defaults['skip_unreachable'],
+		lambda name: 2 if mssh._local_hostname_source(name) in ('env', 'env_file') else 1)
 	features, record_rows, postings, fweights, fcounts, flast = serialize_knowledge(memory)
 	history_tokens = {feature[2:] for feature in features if feature.startswith('t:')}
 	hosts = {}
@@ -3987,13 +4035,13 @@ def _common_prefix(texts):
 		end += 1
 	return low[:end]
 
-def shell_history_knowledge(lines, spec):
+def shell_history_knowledge(lines, spec, apart=None):
 	'''The shell's history as weak records (history_features).'''
 	memory = MemoryKnowledge()
 	memory.shell = True
 	count = len(lines)
 	for position, line in enumerate(lines):
-		features = history_features(line, spec)
+		features = history_features(line, spec, apart)
 		if features:
 			memory.add(features, SHELL_WEIGHT * 0.998 ** (count - 1 - position))
 	return memory
@@ -4019,7 +4067,7 @@ def _runs_mssh(command, start):
 			return False
 	return True
 
-def history_features(line, spec):
+def history_features(line, spec, apart=None):
 	'''
 	What TAB and mssh's grey text learn from one line of the shell's history: from each mssh it runs (_runs_mssh), its own words
 	(line_features); from a line that names no mssh, the line as a local command. A line that names mssh teaches nothing where it holds a
@@ -4036,7 +4084,8 @@ def history_features(line, spec):
 		found = [(command, start) for command in _typed_commands(line) for start in (_mssh_start(command),) if start is not None]
 		if found:
 			# (hosts and commands only where mssh is the command; nor is such a line learned as a local command)
-			return sorted({feature for command, start in found if _runs_mssh(command, start) for feature in line_features(command[start + 1:], spec)})
+			return sorted({feature for command, start in found if _runs_mssh(command, start)
+				for feature in line_features(command[start + 1:], spec, apart)})
 	return command_features(line)
 
 def _gives_password(words, roles, spec):
@@ -4228,6 +4277,10 @@ class Engine(object):
 		'''mssh's unreachable list as it counts for a line: nothing of it where the line takes another way (_line_way).'''
 		return frozenset() if self._line_way(words, roles)[1] else self.hosts.unavailable
 
+	def _apart(self, words, roles, hosts=None):
+		'''each_apart with the config's default and the index's aliases.'''
+		return each_apart(words, roles, self.spec, self.flag_defaults.get('oneonone', False), self.hosts.named, hosts)
+
 	@property
 	def unicode(self):
 		'''Whether to write in Unicode (messages, the picker): as the shell's glue said of its locale; an older glue says nothing, ASCII.'''
@@ -4238,7 +4291,7 @@ class Engine(object):
 		diag = request.flags.get('diag') == '1'
 		if ghost or diag:
 			# grey text and warnings come without candidates
-			response = Response(parse_context(request.before, request.after, self.spec, request.shell))
+			response = Response(parse_context(request.before, request.after, self.spec, request.shell, self._apart))
 			if ghost:
 				response.ghost = self.suggest(request, deadline)
 				if response.ghost is None and self._shell_history_held_back(request):
@@ -4253,7 +4306,7 @@ class Engine(object):
 				except Exception as e:
 					_debug(lambda: 'diagnostics failed: {!r}'.format(e))
 			return response
-		context = parse_context(request.before, request.after, self.spec, request.shell)
+		context = parse_context(request.before, request.after, self.spec, request.shell, self._apart)
 		response = Response(context)
 		if context is None:
 			return response
@@ -4927,10 +4980,10 @@ class Engine(object):
 		tokens = lex(request.before)
 		if not tokens or _command_name(tokens[0].text) not in MSSH_NAMES:
 			return None
-		context = parse_context(request.before, request.after, self.spec, request.shell)
+		context = parse_context(request.before, request.after, self.spec, request.shell, self._apart)
 		if context is None or (context.slot == SLOT_VALUE and context.option.dest in PASSWORD_DESTS):
 			return None
-		if context.slot == SLOT_COMMAND and not context.quoted and context.mode == 'plain' and context.command_words:
+		if context.slot == SLOT_COMMAND and not context.quoted and context.mode == 'plain' and context.command_words and not context.apart:
 			return self._suggest_command_words(context, request.shell, deadline)
 		typed = context.value
 		values = {}
@@ -5073,8 +5126,10 @@ class Engine(object):
 		text = ''
 		shares = []
 		if context.slot == SLOT_HOSTS:
+			hosts = value
 			features.update(make_features([], value, []))
 		else:
+			hosts = context.hosts
 			features.add('v:{}={}'.format(context.option.dest, value))
 			if not context.hosts:
 				hosts, share = _top_share(self._feature_values('h:', features, deadline))
@@ -5083,6 +5138,9 @@ class Engine(object):
 				text += ' ' + _shell_escape(shell, hosts)
 				shares.append(share)
 				features.update(make_features([], hosts, []))
+		# one on one on several hosts each needs a command of its own: with one command mssh stops
+		if self._apart(context.words, context.roles, hosts):
+			return text, min(shares, default=0.0)
 		command, share = _top_share(self._feature_values('c:', features, deadline))
 		quote = _quote_command(command, shell) if command is not None else None
 		if quote is None:
@@ -5834,15 +5892,12 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 		flags = flag_settings(parser)
 		no_effect = [(option, kind, tuple(others), why) for option, kind, others, why in mssh.OPTION_NO_EFFECT]
 		config = {'route': _config_route(mssh, parser)}
+	table = HostTable(index)
 	if tail:
 		memory = MemoryKnowledge()
-		memory.add_history(tail, spec, now, flags[1].get('skip_unreachable', True))
+		memory.add_history(tail, spec, now, flags[1].get('skip_unreachable', True), table.named)
 		knowledges.append(memory)
-	if request.history:
-		# fish lists its history newest first, the others oldest first
-		history = request.history[::-1] if request.shell == 'fish' else request.history
-		knowledges.append(shell_history_knowledge(history, spec))
-	engine = Engine(spec, knowledges, HostTable(index), users, now)
+	engine = Engine(spec, knowledges, table, users, now)
 	if directory is not None:
 		engine.hosts.unavailable = read_unavailable(directory)
 		engine.just_used = read_just_used(directory, now)
@@ -5854,6 +5909,10 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 	engine.no_effect = no_effect
 	engine.asks = config.get('asks') == ['1']
 	engine.route = frozenset(config.get('route', ()))
+	if request.history:
+		# fish lists its history newest first, the others oldest first
+		history = request.history[::-1] if request.shell == 'fish' else request.history
+		engine.knowledges.append(shell_history_knowledge(history, spec, engine._apart))
 	return engine
 
 #%% ------------ Terminal ----------------

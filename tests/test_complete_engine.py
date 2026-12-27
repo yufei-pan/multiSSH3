@@ -707,6 +707,101 @@ def test_icase_matches_option_names_in_any_case_only_where_the_word_names_none_a
 		assert texts(query(before, flags=ICASE)) == [], before
 
 
+# one on one (-11, or DEFAULT_ONE_ON_ONE) with words typed one by one: on several hosts each word is the command of its host, on one they are
+# one command (multiSSH3.run_command_on_hosts). mssh's history keeps the words as typed
+
+@pytest.mark.parametrize('options, hosts, learned', [
+	('-11', 'web1', ['systemctl restart nginx']),
+	('-11', 'root@web1', ['systemctl restart nginx']),
+	('-11', 'web1,web2', ['nginx', 'restart', 'systemctl']),
+	('-11', 'web[1-2]', ['nginx', 'restart', 'systemctl']),
+	('-11', 'u[1-2]@web1', ['nginx', 'restart', 'systemctl']),
+	('-11', '10.0.0.0/30', ['nginx', 'restart', 'systemctl']),
+	('-11', '10.0.0.1-3', ['nginx', 'restart', 'systemctl']),
+	('-11', 'grp', ['nginx', 'restart', 'systemctl']),
+	('', 'web1', ['nginx', 'restart', 'systemctl']),
+])
+def test_the_commands_of_a_one_on_one_history_line(options, hosts, learned):
+	# (the last: a line without -11 whose words mssh recorded apart is one whose commands were given so)
+	knowledge = mc.MemoryKnowledge()
+	knowledge.add_history([line(NOW, '-su ' + options, hosts, 'systemctl restart nginx')], SPEC, NOW, alias_size=lambda name: 2 if name == 'grp' else 1)
+	assert sorted(text[2:] for text, _ in knowledge.feature_range('c:')) == learned
+
+
+def one_on_one_engine(history, hosts=None, default=False):
+	engine = mc.Engine(SPEC, [memory(history)], hosts)
+	engine.flag_defaults = {'oneonone': default}
+	return engine
+
+
+RESTARTS = [line(NOW - number, '-su', 'web1', '"systemctl restart nginx"') for number in range(5)]
+
+
+@pytest.mark.parametrize('before, default, apart', [
+	('mssh web1,web2 systemctl ', False, False),
+	('mssh -11 web1 systemctl ', False, False),
+	('mssh -11 web1,web2 systemctl ', False, True),
+	('mssh web1,web2 -11 systemctl ', False, True),
+	('mssh web1,web2 systemctl ', True, True),
+	('mssh -11 web[1-2] systemctl ', False, True),
+])
+def test_one_on_one_on_several_hosts_each_word_is_a_command(before, default, apart):
+	engine = one_on_one_engine(RESTARTS, default=default)
+	response = engine.query(mc.Request('bash', before, '', ''))
+	# not the next word of the command: the first of another host's
+	assert ('restart' in texts(response)) != apart
+	assert response.delegate == ((0, '', ['']) if apart else (1, '', ['systemctl', '']))
+	ghost = engine.suggest(mc.Request('bash', before, '', ''))
+	assert (ghost is None or 'restart' not in ghost.text) == apart
+
+
+def test_one_on_one_on_an_alias_of_several_hosts(tmp_path):
+	table = _host_table(tmp_path, ['web1', 'web2'], aliases=[('grp', ['web1', 'web2']), ('one', ['web1'])])
+	for hosts, delegate in (('grp', (0, '', [''])), ('one', (1, '', ['systemctl', '']))):
+		engine = one_on_one_engine(RESTARTS, table)
+		assert engine.query(mc.Request('bash', 'mssh -11 {} systemctl '.format(hosts), '', '')).delegate == delegate
+
+
+def test_one_on_one_on_several_hosts_the_grey_text_adds_no_command_behind_them():
+	history = [line(NOW - 100 * number, '-su', 'web[1-2]', '"uptime"') for number in range(6)]
+	assert one_on_one_engine(history).suggest(mc.Request('bash', 'mssh we', '', '')).text == 'b[1-2] "uptime"'
+	# one command for two hosts: mssh would stop
+	assert one_on_one_engine(history).suggest(mc.Request('bash', 'mssh -11 we', '', '')).text == 'b[1-2]'
+
+
+def test_one_on_one_in_the_history_of_the_shell():
+	lines = ['mssh -11 web1,web2 hostname uptime'] * 3
+	learned = sorted(text[2:] for text, _ in mc.shell_history_knowledge(lines, SPEC).feature_range('c:'))
+	assert learned == ['hostname', 'uptime']
+	# on one host, one command
+	learned = [text[2:] for text, _ in mc.shell_history_knowledge(['mssh -11 web1 hostname uptime'], SPEC).feature_range('c:')]
+	assert learned == ['hostname uptime']
+
+
+@pytest.mark.parametrize('hosts', ['web1', 'web1,web1', 'web1,web2', 'web[1-2]', 'u[1-2]@web1', 'grp', 'one', '10.0.0.1-2'])
+def test_words_run_apart_where_mssh_runs_them_apart(monkeypatch, tmp_path, hosts):
+	# mssh itself (nothing started) says which command each host gets
+	monkeypatch.setattr(multiSSH3, '_resolve_dns', lambda hostname: '10.9.9.9')
+	monkeypatch.setattr(multiSSH3, '_env_files', [str(tmp_path / 'none.env')])
+	monkeypatch.setattr(multiSSH3, '_unavailable_hosts_file_path', lambda create=True: str(tmp_path / 'unavailable.csv'))
+	monkeypatch.setenv('grp', 'web1,web2')
+	monkeypatch.setenv('one', 'web1')
+	multiSSH3.getIP.cache_clear()
+	table = _host_table(tmp_path, ['web1', 'web2'], aliases=[('grp', ['web1', 'web2']), ('one', ['web1'])])
+	try:
+		found = multiSSH3.expand_hostnames([hosts])
+		words = ['w{}'.format(number) for number in range(max(len(found), 2))]
+		if len(found) > 1:
+			words = words[:len(found)]
+		ran = multiSSH3.run_command_on_hosts(hosts=[hosts], commands=list(words), oneonone=True, no_start=True, quiet=True, no_history=True,
+			called=False, will_update_unreachable_hosts=False)
+	finally:
+		multiSSH3.getIP.cache_clear()
+	apart = [host.command for host in ran] != [' '.join(words)]
+	tokens = mc.lex('-11 {} {}'.format(hosts, ' '.join(words)))
+	assert mc.each_apart(tokens, mc.assign_roles(tokens, SPEC), SPEC, alias_size=table.named) == apart
+
+
 # mssh records a failure under the name it ran the host as, and so looks it up: user@host when a user
 # applies (typed with the host, else -u, else the mssh config's), the bare name otherwise
 
