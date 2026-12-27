@@ -9617,6 +9617,10 @@ _mssh() {
 		unfunction _mssh_complete_saved_compadd 2>/dev/null
 		(( ${+functions[compadd]} )) && functions[_mssh_complete_saved_compadd]=$functions[compadd]
 		functions[compadd]=$functions[_mssh_complete_compadd]
+	else
+		# (one in place already, of an mssh whose remote command this is, is that call's to take away: taken here, the compadd under it,
+		# a plugin's, was gone with it at that call's end)
+		_mssh_complete_wrap=0
 	fi
 	{
 		# mssh's own words go in before the completions' names (after them, in a quoted command mssh h "ls --co became mssh h ls --co),
@@ -11239,7 +11243,7 @@ _mssh_complete_ghost_redraw() {
 		# zsh-autosuggestions loaded after the first prompt (zinit turbo, zsh-defer): mssh becomes
 		# its first strategy, and once it has wrapped the widgets its grey text replaces ours
 		_mssh_complete_zas_strategy
-		if [[ $widgets[forward-char] != user:_mssh_complete_accept ]]; then
+		if [[ $widgets[forward-char] != user:_mssh_complete_accept_forward-char ]]; then
 			_mssh_complete_ghost_handover
 			return 0
 		fi
@@ -11297,19 +11301,21 @@ _mssh_complete_ghost_finish() {
 	_mssh_complete_last=
 }
 
-_mssh_complete_accept() {
-	# forward-char, end-of-line, forward-word and their vi forms: with grey text showing at the
-	# end of the line, take all of it (one word for the word widgets); else do the usual
+_mssh_complete_accept_for() {
+	# forward-char, end-of-line, forward-word and their vi forms, $1 the one: with grey text showing at the end of the line, take all of it
+	# (one word for the word widgets); else do the usual, $2: the builtin, or the operator's widget under its alias. Each widget has a
+	# function of its own that says which it is: $WIDGET stays the caller's when one of the operator's widgets calls it (zle end-of-line)
 	emulate -L zsh
 	setopt extended_glob
 	# prefixed: the widget it falls back to runs inside
-	local _mssh_complete_take
+	local _mssh_complete_widget=$1 _mssh_complete_usual=$2 _mssh_complete_take
 	local -a _mssh_complete_words
+	shift 2
 	# (what is drawn is what is taken: a Ctrl-C empties POSTDISPLAY and leaves _mssh_complete_shown, and one widget calling two
 	# accept widgets runs no redraw hook between the calls, so the second would take the same text again)
 	if [[ -n $_mssh_complete_shown && $POSTDISPLAY == "$_mssh_complete_shown" ]] && (( CURSOR == $#BUFFER )); then
 		_mssh_complete_take=$_mssh_complete_shown
-		if [[ $WIDGET == *forward-word ]]; then
+		if [[ $_mssh_complete_widget == *forward-word ]]; then
 			# the first shell word, escapes and quotes kept with it
 			_mssh_complete_words=(${(z)_mssh_complete_take})
 			_mssh_complete_take=${_mssh_complete_words[1]:+${(M)_mssh_complete_take##[[:space:]]#}${_mssh_complete_words[1]}}
@@ -11319,7 +11325,7 @@ _mssh_complete_accept() {
 		CURSOR=$#BUFFER
 		return 0
 	fi
-	zle _mssh_complete_orig_$WIDGET -- "$@"
+	zle $_mssh_complete_usual -- "$@"
 }
 
 _mssh_complete_ghost_setup() {
@@ -11332,7 +11338,7 @@ _mssh_complete_ghost_setup() {
 	is-at-least 5.3 || return 0
 	[[ -n $TERM && $TERM != dumb ]] || return 0
 	zmodload zsh/zleparameter zsh/system 2>/dev/null || return 0
-	local _mssh_complete_widget _mssh_complete_key
+	local _mssh_complete_widget _mssh_complete_usual _mssh_complete_key
 	typeset -g _mssh_complete_fd= _mssh_complete_asked= _mssh_complete_last= _mssh_complete_shown= _mssh_complete_drawn=
 	typeset -g _mssh_complete_style=fg=8
 	[[ $TERM == *256col* ]] && _mssh_complete_style=fg=244
@@ -11343,9 +11349,19 @@ _mssh_complete_ghost_setup() {
 	add-zle-hook-widget line-pre-redraw _mssh_complete_ghost_redraw
 	add-zle-hook-widget line-finish _mssh_complete_ghost_finish
 	for _mssh_complete_widget in forward-char vi-forward-char end-of-line vi-end-of-line forward-word emacs-forward-word vi-forward-word; do
-		[[ -n ${widgets[$_mssh_complete_widget]} && ${widgets[$_mssh_complete_widget]} != user:_mssh_complete_accept ]] || continue
-		zle -A $_mssh_complete_widget _mssh_complete_orig_$_mssh_complete_widget
-		zle -N $_mssh_complete_widget _mssh_complete_accept
+		# once: at a second setup (the rc file read again) what is there may be another plugin's wrapper around the glue's own, which taken
+		# for the operator's widget would make the two call each other (an older glue made an alias for each widget it took)
+		[[ -n ${widgets[$_mssh_complete_widget]} ]] &&
+			(( ! ${+functions[_mssh_complete_accept_$_mssh_complete_widget]} && ! ${+widgets[_mssh_complete_orig_$_mssh_complete_widget]} )) || continue
+		# a builtin is called by its own name, .NAME, with no alias: a plugin loaded later wraps an alias of a builtin as one, and calls
+		# the ".NAME" of the alias, which is none
+		_mssh_complete_usual=.$_mssh_complete_widget
+		if [[ $widgets[$_mssh_complete_widget] != builtin ]]; then
+			_mssh_complete_usual=_mssh_complete_orig_$_mssh_complete_widget
+			zle -A $_mssh_complete_widget $_mssh_complete_usual
+		fi
+		functions[_mssh_complete_accept_$_mssh_complete_widget]="_mssh_complete_accept_for $_mssh_complete_widget $_mssh_complete_usual \"\$@\""
+		zle -N $_mssh_complete_widget _mssh_complete_accept_$_mssh_complete_widget
 	done
 	# Ctrl-Right and Alt-Right take a word, unless they are bound already
 	for _mssh_complete_key in '^[[1;5C' '^[[1;3C'; do

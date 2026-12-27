@@ -2458,6 +2458,81 @@ def test_zsh_grey_text_stays_grey_with_zsh_syntax_highlighting(home):
 		session.close()
 
 
+def accept_keys_work(session):
+	'''
+	Right, Ctrl-E, Ctrl-F and Alt-F take the grey text on an mssh line, whole or its first word, and do their own job on another, with no
+	message of zsh's.
+	'''
+	for key, taken, moved in ((RIGHT, PICKED, 'echo aXb'), ('\x05', PICKED, 'echo abX'), ('\x06', PICKED, 'echo aXb'), ('\x1bf', PICKED[:2], 'echo abX')):
+		session.send('\x15mssh gp')
+		session.read_until(b'nvidia-smi')
+		session.settle_down()
+		assert words(printed(session, key)) == taken, repr(key)
+		assert printed(session, '\x15echo ab' + LEFT * 2 + key + 'X') == moved, repr(key)
+	for message in (b'maximum nested', b'No such widget'):
+		assert message not in session.output, session.output[-2000:]
+
+
+def test_zsh_the_accept_keys_work_after_the_rc_file_is_read_again(home):
+	require_zsh_5_3()
+	# zsh-syntax-highlighting wraps every widget, before zsh 5.9 by the widget's name: the glue, set up again, took the wrapper around its
+	# own widget for the operator's, and each called the other
+	env, home = home
+	session = zsh_with(env, home, extra=zsh_syntax_highlighting())
+	try:
+		session.send('source $ZDOTDIR/.zshrc\r')
+		session.read_until(b'@@READY@@')
+		accept_keys_work(session)
+	finally:
+		session.close()
+
+
+def test_zsh_the_accept_keys_work_with_zsh_syntax_highlighting_loaded_after_the_first_prompt(home):
+	require_zsh_5_3()
+	# as plugin managers load it: it wraps the glue's widgets, and what they call, by their names
+	env, home = home
+	session = zsh_with(env, home)
+	try:
+		session.send(zsh_syntax_highlighting() + '\r')
+		session.read_until(b'@@READY@@')
+		accept_keys_work(session)
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('widget, taken, moved', [('forward-char', PICKED, 'echo aXb'), ('end-of-line', PICKED, 'echo abX'),
+	('forward-word', PICKED[:2], 'echo abX')])
+def test_zsh_a_widget_of_the_operators_that_calls_an_accept_widget(home, widget, taken, moved):
+	require_zsh_5_3()
+	# zsh leaves $WIDGET at the widget the key is bound to: the glue looked for the operator's end-of-line under that name
+	env, home = home
+	session = zsh_with(env, home, extra="_mine() {{ zle {}; }}\nzle -N _mine\nbindkey '^X^T' _mine".format(widget))
+	try:
+		assert printed(session, 'echo ab' + LEFT * 2 + '\x18\x14X') == moved
+		session.send('\x15mssh gp')
+		session.read_until(b'nvidia-smi')
+		session.settle_down()
+		assert words(printed(session, '\x18\x14')) == taken
+		assert b'No such widget' not in session.output
+	finally:
+		session.close()
+
+
+def test_zsh_a_nested_mssh_keeps_the_compadd_a_plugin_made_its_own(tmp_path):
+	# (a completion plugin wraps compadd in a function of this name: the glue puts its own around it for the remote command's completion,
+	# and the completion of an mssh in that command took both away)
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	session = zsh_session(home, env, glue_file(home, 'zsh'), extra='compadd() { builtin compadd "$@" }')
+	try:
+		session.settle = True
+		session.line_after('mssh web1 mssh web2 sle')
+		session.send('print -r -- "@@${functions[compadd]-gone} ${+functions[_mssh_complete_saved_compadd]}@@"\r')
+		assert '@@\tbuiltin compadd "$@" 0@@' in session.read_until(b'@@\r\n')
+	finally:
+		session.close()
+
+
 def test_zsh_alt_f_takes_an_escaped_word_whole(tmp_path):
 	require_zsh_5_3()
 	env, home = make_home(tmp_path, ["17900000{:02d}\t/x/multiSSH3.py\t-su -f='my file.txt'\tnode1\t/tmp".format(number) for number in range(6)])
