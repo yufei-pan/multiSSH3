@@ -277,8 +277,9 @@ def test_blanks_alone_behind_the_cursor(remote, line, blanks, expected):   # noq
 	assert typed(host_with(remote, ONE), line + blanks, LEFT * len(blanks) + '\t', extra='setopt complete_in_word') == expected
 
 
-# zsh takes the opening quote off the line where the start several names share adds nothing to what is typed, with blanks behind the cursor in
-# a quote left open: without the quote this machine runs what stands behind a ; or && in it
+# zsh puts the old word back without its quotes where the new text is shorter than that word with the blanks behind the cursor, in a quote left
+# open: without the quote this machine runs what stands behind a ; or && in it. So where several names go on there, nothing goes in, and they
+# are listed
 @pytest.mark.parametrize('line, rest, names, expected', [
 	# the command's own completion, after compset -q (this machine's names); and the host's names, which the glue puts in itself
 	("mssh web1 'cat /srv/two/ ", '  ', 'alpha beta', None), ('mssh web1 "cat /srv/two/ ', '  ', 'alpha beta', None),
@@ -302,20 +303,55 @@ def test_the_opening_quote_stays_where_blanks_stand_behind_the_cursor(remote, li
 		session.close()
 
 
-# where the start the names share adds something to what is typed, zsh keeps the quote, so it goes in: zsh takes the blanks of an open quote then
+# so too where the start the names share would add to what is typed: how long the old word is, $compstate does not say
 @pytest.mark.parametrize('settings', ['', 'setopt complete_in_word'], ids=['stock', 'complete-in-word'])
-@pytest.mark.parametrize('line, expected', [
+@pytest.mark.parametrize('line, names', [
 	# this machine's names and the host's
-	("mssh web1 'cat sec", "mssh web1 'cat secure-"), ('mssh web1 "cat /srv/lo/l', 'mssh web1 "cat /srv/lo/log-'), ("mssh web1 $'cat sec", "mssh web1 $'cat secure-"),
-	# (no quote is open at the cursor, behind one that is closed: the blanks stay)
-	('mssh web1 cat "/srv/lo/"l', 'mssh web1 cat "/srv/lo/"log-  '),
+	("mssh web1 'cat sec", 'secure-a secure-b'), ('mssh web1 "cat /srv/lo/l', 'log-a log-b'), ("mssh web1 $'cat sec", 'secure-a secure-b'),
+	# (behind a quote that is closed zsh would keep it: held all the same, as $compstate[all_quotes] names that quote too)
+	('mssh web1 cat "/srv/lo/"l', 'log-a log-b'),
 ], ids=['single', 'double', 'dollar', 'closed'])
-def test_blanks_behind_the_cursor_do_not_hold_back_a_start_that_adds_something(remote, settings, line, expected):   # noqa: F811
+def test_a_start_that_would_add_something_is_listed_too_in_front_of_blanks_in_an_open_quote(remote, settings, line, names):   # noqa: F811
 	host = host_with(remote, ['srv/lo/log-a', 'srv/lo/log-b'])
 	(host.home / 'cwd').mkdir()
 	for name in ('secure-a', 'secure-b'):
 		(host.home / 'cwd' / name).write_text('')
-	assert typed(host, line + '  ', LEFT * 2 + '\t', extra=settings + '\ncd ~/cwd') == expected
+	session = zsh_of(host, extra=settings + '\ncd ~/cwd')
+	try:
+		rows = listed(session, line + '  ' + LEFT * 2)
+		assert ' '.join(rows).split() == names.split(), rows
+		assert session.line_after('', '') == line + '  '
+	finally:
+		session.close()
+
+
+# TAB, then Enter, with more blanks behind the cursor than the start the names share would add to the line: without its opening quote this
+# machine runs the rm itself
+@pytest.mark.parametrize('line, blanks, command', [
+	# the names go on to log-; they share nothing more; a quote inside the quoted command
+	("mssh web1 'cd x; rm /srv/lo/l", 5, 'cd x; rm /srv/lo/l'),
+	("mssh web1 $'cd x; rm -rf /srv/two/", 3, 'cd x; rm -rf /srv/two/'),
+	("mssh web1 'echo it'\\''s; rm -rf /srv/two/", 4, "echo it's; rm -rf /srv/two/"),
+], ids=['single', 'dollar', 'inner-quote'])
+def test_an_enter_behind_tab_runs_nothing_here_with_blanks_behind_the_cursor(remote, line, blanks, command):   # noqa: F811
+	host = host_with(remote, ['srv/two/a.log', 'srv/two/b.log', 'srv/lo/log-a', 'srv/lo/log-b'])
+	mssh, rm = host.home / 'ran', host.home / 'removed'
+	session = zsh_of(host, extra='setopt complete_in_word\n' + MSSH + '\nrm() { printf "%s" "$*" > "$HOME/removed"; }')
+	try:
+		session.send(line + ' ' * blanks + LEFT * blanks + '\t')
+		session.settle_down()
+		session.send('\r')
+		session.settle_down()
+		# (the line is printed once Enter has been taken: the quote is open still, so nothing has run)
+		session.line_after('', '')
+		assert not rm.exists() and not mssh.exists()
+		# and as the quote closes the command goes to mssh whole
+		session.send("'\r")
+		session.settle_down()
+		session.line_after('', '')
+		assert not rm.exists() and mssh.read_text() == command + ' ' * blanks + '\n'
+	finally:
+		session.close()
 
 
 @pytest.mark.parametrize('settings', ['', 'setopt complete_in_word'], ids=['stock', 'complete-in-word'])

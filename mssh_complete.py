@@ -10761,12 +10761,11 @@ _mssh_complete_keep_head() {
 	# one started nothing, for good); never for a pattern glob_complete replaces (compstate[pattern_match]). Only for its own line: a
 	# Ctrl-C can leave it registered (zsh 5.5.1 to 5.9)
 	emulate -L zsh
-	# (in a quote left open, with blanks alone behind the cursor, zsh drops the opening quote where the start that several matches share adds
-	# nothing to the text typed, after compset -q and without mssh too: that insert is held back, which would add nothing. $BUFFER has the
-	# opening quote taken out here, unambiguous has it in front)
-	[[ $compstate[insert] == *unambiguous* && $compstate[all_quotes] == *[\'\"]* && -z $QISUFFIX && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} &&
-		$BUFFER[CURSOR+1,-1] == [[:blank:]]* && $BUFFER[CURSOR+1,-1] != *[^[:blank:]]* && $BUFFER[1,CURSOR] == *"${compstate[unambiguous]#[\'\"]}" ]] &&
-		(( compstate[nmatches] > 1 )) && compstate[insert]=
+	# (in a quote left open, with blanks alone behind the cursor, zsh puts the old word back without its quotes where the new text is shorter
+	# than that word with the blanks, after compset -q and without mssh too. $compstate does not say how long that word is, so where several
+	# names go on, nothing goes in there, and they are listed)
+	[[ $compstate[insert] == *unambiguous* && $compstate[all_quotes] == *[\'\"\$]* && -z $QISUFFIX && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} &&
+		$BUFFER[CURSOR+1,-1] == [[:blank:]]* && $BUFFER[CURSOR+1,-1] != *[^[:blank:]]* ]] && (( compstate[nmatches] > 1 )) && compstate[insert]=
 	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
 		[[ $compstate[insert] != automenu* || $compstate[list] == (list|autolist|ambiguous)* ]] &&
 		[[ -z $compstate[pattern_match] && $ZSH_VERSION != (4.*|5.[0-2](|.*)) ]] &&
