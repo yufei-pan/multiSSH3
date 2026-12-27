@@ -702,6 +702,18 @@ def test_the_glue_gets_file_names_behind_an_equals_sign_where_mssh_reads_a_copy_
 		assert not read or ('remote' in response.directives) == remote, typed
 
 
+@pytest.mark.parametrize('line', ['mssh h tar --file=zz', 'mssh h /srv/ --file=zz', 'mssh h tar -f=zz', 'mssh h tar --env_file=zz'])
+def test_a_file_option_of_mssh_s_own_behind_the_hosts_takes_this_machine_s_names(line):
+	# mssh reads the option also behind the hosts, where the line is no copy: this shell reads the name, not the host's
+	response = mc.Engine(SPEC).query(mc.Request('zsh', line, '', line.split()[-1]))
+	assert ('files' in response.directives, response.delegate, 'remote' in response.directives) == (True, None, False)
+
+
+def test_behind_the_double_dash_a_file_option_of_mssh_s_is_a_word_of_the_command():
+	response = mc.Engine(SPEC).query(mc.Request('zsh', 'mssh h -- tar --file=zz', '', '--file=zz'))
+	assert 'files' not in response.directives and response.delegate is not None
+
+
 def test_no_old_value_is_offered_where_mssh_s_options_were_not_read_before():
 	# (an old value of -ia can hold ipmitool's password, the name of an old file one too, a command that goes on after the value another program's)
 	knowledge = mc.MemoryKnowledge()

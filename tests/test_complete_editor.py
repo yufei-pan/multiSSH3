@@ -178,7 +178,8 @@ def test_editor_lists_files_behind_an_equals_sign_wherever_mssh_reads_a_path(tmp
 		(tmp_path / name).write_text('')
 	monkeypatch.chdir(tmp_path)
 	engine = mc.Engine(mc.spec_from_parser(multiSSH3.get_parser()), [])
-	mine = 'grep' not in typed and '--' not in typed
+	# (mssh reads its own options behind a remote command's words too, up to the "--")
+	mine = '--' not in typed
 	for option in ('-f', '--file', '-k', '--key', '-qf', '-Gf', '-qk', '-qGs'):
 		for path, names in (('su', ['sub/', 'surplus']), ('sub/', ['sub/a\\ b=c', 'sub/zz']), ('"sub/a', ['"sub/a b=c']), ('sub/a\\ b=', ['sub/a\\ b=c']), ('zq', [])):
 			word = option + '=' + path

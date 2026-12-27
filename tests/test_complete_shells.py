@@ -1846,7 +1846,7 @@ def test_zsh_a_quoted_word_right_of_the_cursor_after_mssh_s_name_stays_as_it_is(
 @pytest.mark.parametrize('typed, files, dirs', [
 	# a quote opened after the = of a remote command's option, and nothing it could complete: left as typed (6.43 did; the option
 	# was cut off the word, and the completion read the rest as a name: mssh h sort --output="zz gave --output="zzreport.txt")
-	('mssh h sort --output="zz', ['report.txt'], []), ('mssh h sort --output="/tmp/zz', ['report.txt'], []), ('mssh h grep --file="zz', ['report.txt'], []),
+	('mssh h sort --output="zz', ['report.txt'], []), ('mssh h sort --output="/tmp/zz', ['report.txt'], []), ('mssh h grep --exclude-from="zz', ['report.txt'], []),
 	('mssh h rsync --exclude-from="zz', ['report.txt'], []), ('mssh h ssh -F="zz', ['report.txt'], []), ('mssh h ssh -i="zz', ['report.txt'], []),
 	('mssh h ssh -o="zz', ['report.txt'], []), ('mssh h zzcmd --out="zz', ['report.txt'], []),
 ])
@@ -3534,6 +3534,12 @@ def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed
 	assert offered in found, found
 
 
+@pytest.mark.parametrize('typed', ['mssh h tar --file=zz', 'mssh h /srv/ --file=zz'])
+def test_fish_offers_this_machine_s_name_behind_a_file_option_of_mssh_s_own(setup, tmp_path, typed):
+	# as fish's own text, which fish quotes for itself: nothing for the remote shell, whose word it is not
+	assert fish_offers(setup, tmp_path, typed, ['zza&b']) == ['--file=zza&b']
+
+
 # --- a copy's path on the remote host, and a completer that corrects behind sudo (6.80)
 
 # each way of giving a copy, the word at the cursor its path on the remote host, or this machine's
@@ -3815,7 +3821,7 @@ def test_fish_tab_leaves_a_copy_s_path_on_the_remote_host_as_typed(setup, tmp_pa
 		session.close()
 
 
-@pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h grep --file=', marks=GNU_TOOLS),
+@pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h tar --exclude-from=', marks=GNU_TOOLS),
 	'mssh h git --git-dir=', pytest.param('mssh h cp --target-directory=', marks=GNU_TOOLS), pytest.param('sudo mssh h tar --directory=', marks=GNU_TOOLS)])
 def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_what_was_typed(tmp_path, prefix):
 	# the word was erased (mssh h tar ), or gained its directory twice (--target-directory="$PWD/zzd/innzzd/)
@@ -3827,7 +3833,7 @@ def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_wh
 	pytest.param('mssh h ls --sort="ti', 'mssh h ls --sort="time" ', marks=GNU_TOOLS),
 	# (and the same option with no quote: the = is the completion's, not the glue's)
 	pytest.param('mssh h ls --color=au', 'mssh h ls --color=auto ', marks=GNU_TOOLS), ('mssh h sort --output=zzpl', 'mssh h sort --output=zzplain '),
-	pytest.param('mssh h grep --file=zzpl', 'mssh h grep --file=zzplain ', marks=GNU_TOOLS)])
+	pytest.param('mssh h tar --exclude-from=zzpl', 'mssh h tar --exclude-from=zzplain ', marks=GNU_TOOLS)])
 def test_zsh_a_remote_option_s_value_completes_with_and_without_a_quote_after_the_equals_sign(tmp_path, typed, expected):
 	line, _ = review_line(tmp_path, 'zsh', typed, files=['zzplain'], pre='mssh() { :; }')
 	assert line == expected, line
@@ -3843,21 +3849,35 @@ def test_zsh_mssh_s_own_option_keeps_the_quote_opened_after_its_equals_sign(tmp_
 
 
 @GNU_TOOLS
-@pytest.mark.parametrize('typed, expected', [('mssh h tar --file="zza', 'mssh h tar --file="zza\\\\&b" '), ('mssh h tar --file=zza', 'mssh h tar --file=zza\\\\\\&b ')])
+@pytest.mark.parametrize('typed, expected', [('mssh h tar --exclude-from="zza', 'mssh h tar --exclude-from="zza\\\\&b" '), ('mssh h tar --exclude-from=zza', 'mssh h tar --exclude-from=zza\\\\\\&b ')])
 def test_zsh_a_name_needing_quotes_after_a_remote_option_s_equals_sign_reaches_the_remote_shell_as_named(tmp_path, typed, expected):
 	# with or without the quote opened after the =, written for that quote and then for the remote shell
 	line, got = review_line(tmp_path, 'zsh', typed, files=['zza&b'], pre='mssh() { :; }')
 	assert line == expected, line
-	assert got == ['tar', '--file=zza&b'], got
+	assert got == ['tar', '--exclude-from=zza&b'], got
+
+
+@GNU_TOOLS
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+@pytest.mark.parametrize('typed, expected', [
+	('mssh h tar --file=zza', 'mssh h tar --file=zza\\&b '),
+	('mssh h /srv/ --file=zza', 'mssh h /srv/ --file=zza\\&b '),
+	('mssh h tar --file="zza', 'mssh h tar --file="zza&b" '),
+	# behind the "--" it is a word of the remote command: quoted for the remote shell too
+	('mssh h -- tar --file=zza', 'mssh h -- tar --file=zza\\\\\\&b '),
+], ids=['a command', 'a path', 'a quote opened', 'behind the double dash'])
+def test_a_file_option_of_mssh_s_own_behind_the_hosts_is_quoted_for_this_shell(tmp_path, shell, typed, expected):
+	line, _ = review_line(tmp_path, shell, typed, files=['zza&b'], pre='mssh() { :; }', read_remote=False)
+	assert line == expected, line
 
 
 @pytest.mark.parametrize('typed, steps, expected, name', [
-	pytest.param('mssh h tar --file="zzd', ['\t'], 'mssh h tar --file="zzd\\\\&x/zzin" ', 'zzd&x/zzin', marks=GNU_TOOLS),
-	pytest.param('mssh h tar --file="zzd\\\\&x/zz', [], 'mssh h tar --file="zzd\\\\&x/zzin" ', 'zzd&x/zzin', marks=GNU_TOOLS),
-	pytest.param('mssh h tar --file="$PWD/zzd', ['\t'], 'mssh h tar --file="$PWD/zzd\\\\&x/zzin" ', None, marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="zzd', ['\t'], 'mssh h tar --exclude-from="zzd\\\\&x/zzin" ', 'zzd&x/zzin', marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="zzd\\\\&x/zz', [], 'mssh h tar --exclude-from="zzd\\\\&x/zzin" ', 'zzd&x/zzin', marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="$PWD/zzd', ['\t'], 'mssh h tar --exclude-from="$PWD/zzd\\\\&x/zzin" ', None, marks=GNU_TOOLS),
 	('mssh h sort --output="zzd', ['\t'], 'mssh h sort --output="zzd\\\\&x/zzin" ', 'zzd&x/zzin'),
-	pytest.param('mssh h tar --file="zzd', ['\t', '\t'], 'mssh h tar --file="zzd\\\\&x/sub\\\\&y/zzin" ', 'zzd&x/sub&y/zzin', marks=GNU_TOOLS),
-	pytest.param('mssh h tar --file="zzd', ['\t'], 'mssh h tar --file="zzd\\\\\\$v/zzin" ', 'zzd$v/zzin', marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="zzd', ['\t', '\t'], 'mssh h tar --exclude-from="zzd\\\\&x/sub\\\\&y/zzin" ', 'zzd&x/sub&y/zzin', marks=GNU_TOOLS),
+	pytest.param('mssh h tar --exclude-from="zzd', ['\t'], 'mssh h tar --exclude-from="zzd\\\\\\$v/zzin" ', 'zzd$v/zzin', marks=GNU_TOOLS),
 ])
 def test_zsh_names_inside_a_directory_after_a_quote_at_a_remote_option_s_equals_sign(tmp_path, typed, steps, expected, name):
 	# the directory goes in as the remote shell's word in the quote (zzd\\&x/), and the next TAB went on into it: zsh reads the word for no

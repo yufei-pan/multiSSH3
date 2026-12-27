@@ -1162,7 +1162,7 @@ def parse_context(before, after, spec, shell=None):
 		mode = _mode(dests - {'ipmi'})
 	name, sep, _ = prefix.partition('=')
 	files = None
-	if sep and (slot == SLOT_OPTION or slot == SLOT_COMMAND and mode in PATH_MODES and (ROLE_SEPARATOR, None) not in roles[:current]):
+	if sep and (slot == SLOT_OPTION or slot == SLOT_COMMAND and (ROLE_SEPARATOR, None) not in roles[:current]):
 		# mssh takes the path there for the option's value (Context.files). The word keeps its slot: mssh's old values of the option, whose names
 		# can hold a password, come in no new place
 		readings = read_option_word(name, spec)[1]
@@ -5254,7 +5254,8 @@ class Engine(object):
 					if len(words) > len(typed) and words[:len(typed)] == typed and _starts(words[len(typed)], partial, icase, start) and _stays_a_command_word(words[len(typed)], dashes):
 						following[words[len(typed)]] = following.get(words[len(typed)], 0.0) + score
 				out.extend(Candidate(text, '', 'history', score) for text, score in following.items())
-		if context.mode == 'plain' and context.command_words is not None:
+		# (not behind the = of a file option of mssh's own, Context.files: that names a file of this machine, which this shell reads)
+		if context.mode == 'plain' and context.command_words is not None and not context.files:
 			response.delegate = (context.command_word_index, context.command_prefix, list(context.command_words))
 			if context.quoted:
 				# the current word is in a quote of this shell: the glues write the names for the open quote
