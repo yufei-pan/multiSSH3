@@ -705,7 +705,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   against it before. From 6.91 on it comes sooner still, as a line that only names mssh (`grep mssh FILE`, `ssh jump mssh ...`) stands against nothing
   any more: at `mssh ` a command run twice is drawn, and so is a password typed twice where the hosts belong (`mssh SECRET web1 uptime`). A remote
   command typed as words with a quoted one among them (`mssh web1 vault login 'SECRET'`) is learned as the one command that mssh runs, so the grey text
-  draws it whole after one run, as it did without the quotes, where TAB offered `SECRET` by itself; and with `-11` on several hosts each word is a
+  draws it whole after one run (6.90 did so only without the quotes; with them TAB offered `SECRET` by itself); and with `-11` on several hosts each word is a
   command of its own, which TAB offers by itself. `--no_history` keeps a run out of that history; a space in front of the line does not.
 - Why: what the shell makes of the rest is not known from the line, and guesses at it taught passwords.
 - Revisit when: an operator misses such an offer.
@@ -1854,6 +1854,22 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: planned for the next version.
 - Noted: 2026-12-27.
 
+### Where a config file turns one on one on, mssh asks about single words beside a typed `-11` too
+- Kind: deferred
+- What the operator sees: with `DEFAULT_ONE_ON_ONE` in a config, `mssh -11 web1,web2 hostname uptime` asks whether the words are one command, as in 6.90; a script takes
+  them for one, so two hosts end with 255 and nothing runs.
+- The way out: leave `DEFAULT_ONE_ON_ONE` out of the config, and type `-11`.
+- Why: mssh does not know a typed `-11` from the config's.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
+### With `-M` as a word of its own, TAB asks no host for the destination of a copy
+- Kind: deferred
+- What the operator sees: `mssh -M -f fw web1 /tm<TAB>` offers no names of web1 (`-Mf` does). Such a copy goes over ssh from 6.91 on, whatever `-M` says.
+- Why: the completion takes the line for one of ipmitool.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
 ### A setting whose value ends in mssh's name is taken for mssh itself
 - Kind: deferred
 - What the operator sees: `MSSH_HOME=/opt/mssh mssh web1 uptime` warns `mssh: unknown host`, and TAB learns nothing from that line; `LOG=/x/mssh ./run.sh web1` gets
@@ -1994,10 +2010,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: it gets in someone's way.
 - Approved: chief's decision C1504, 2026-12-26 (not the user's words).
 
-### In fish, a second TAB while a host is asked can put a `/` behind a name that the host cut short
+### In fish, two more TABs while a host is asked can put a `/` behind a name that TAB cuts short
 - Kind: deferred
-- What the operator sees: two quick TABs in `mssh web1 cat /srv/x<TAB><TAB>`, where the name that goes in is only a part of one (it holds a blank or another character that
-  TAB does not write): `/srv/x/x/`, with a `/` that the host does not have. One TAB gives `/srv/x/x`.
+- What the operator sees: three quick TABs in `mssh web1 cat /srv/x/<TAB><TAB><TAB>`, where the one name there is `x y` (TAB writes a name up to its blank, or another
+  character that it does not write): `/srv/x/x/`, with a `/` that the host does not have. One TAB or two give `/srv/x/x`.
 - The way out: one TAB, or take the `/` away.
 - Why: a second word with a `/` keeps fish from putting its space in front of the keys that wait, and the engine offers it behind an unfinished name too.
 - Revisit when: planned for the next version.
@@ -2226,11 +2242,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
   stands in the `>` line, in the output, in `ps` while ssh runs, in mssh's history (not with `--no_history`) and, where the jump host does not answer, in mssh's
   own list of unreachable hosts until its time there is over (`-uhe`, 10 minutes by default) and a later run writes the list. So with a `ProxyCommand` or a file of `-F` that names either, and on every line where
   `DEFAULT_EXTRA_ARGS` has one. Where a host answers under any name (a `ProxyCommand` or a `HostName` there that leads to one host, a DNS behind the jump
-  host that knows every name), the run logs in, with exit code 0, and the word is kept among the hosts just used, which TAB offers first, and, but with
-  such a `HostName`, in `~/.ssh/mssh_known_hosts`. Without such a route the word is an error, as up to 6.90, and goes to DNS alone.
+  host that knows every name), the run logs in, with exit code 0, and the word is kept among the hosts just used, which TAB offers first, and (not with
+  such a `HostName`) in `~/.ssh/mssh_known_hosts`. Without such a route the word is an error, as up to 6.90, and goes to DNS alone.
 - The way out: give the password with `-p`, or `-p -` and type it. To take such a word out again, delete its line with an editor in mssh's history (`~/.mssh_history`), in
   `~/.ssh/mssh_known_hosts` and in the files `just-used.v1`, `last-failed.v1` and `unavailable_hosts.v2.csv` of mssh's private runtime directory (`$XDG_RUNTIME_DIR/multiSSH3`,
-  else where README's `--skip_unreachable` says), and in your shell's history; then change the password, as the jump host's log has it.
+  else where README's `--skip_unreachable` says), and in your shell's history; then run `mssh-complete rebuild`, as TAB's index beside those
+  files holds the word until it is made anew, and change the password, as the jump host's log has it.
 - Why: only the jump host can say that the word names no host.
 - Revisit when: someone is hit by it.
 - Approved: chief's decision C1548, 2026-12-26 (not the user's words, and not their approval of this limit; chief went by what they wrote on 2026-12-25: "in general, don't want

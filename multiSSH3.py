@@ -9936,7 +9936,8 @@ def process_config_file(args):
 def process_commands(args):
 	# (the words behind the hosts are paths in a copy. An empty word, a script's "$SVC" with nothing in it, is one of the command's words, as it is to
 	# ssh; one on one it is the command of its host. A typed -11 says that each word is (run_command_on_hosts), so nothing is asked. A config that makes every
-	# run one on one does not say it of this line, `mssh web1,web2 sudo reboot`: reboot would run on web2, so mssh asks, as without it)
+	# run one on one does not say it of this line, `mssh web1,web2 sudo reboot`: reboot would run on web2, so mssh asks, as without it; beside such a config also
+	# where -11 is typed)
 	one_word = (1,) if args.oneonone else (0, 1)
 	if (not (args.oneonone and not DEFAULT_ONE_ON_ONE or args.file or args.file_sync) and len(args.commands) > 1
 			and all(len(command.split()) in one_word for command in args.commands)):
@@ -10510,8 +10511,8 @@ def main(args = None):
 		ranHostNames = failedHostNames | succeededHosts | skippedHostNames
 		# (where no host that was tried failed, those skipped alone must not take the place of an earlier run's, which may still be to mend)
 		if ranHostNames & __failedHosts:
-			# (--ipmi counts no user of a name, as above: the hosts go in without it, else one with a user would never be kept)
-			bare = (lambda names: {name.rpartition('@')[2] for name in names}) if args.ipmi else set
+			# (--ipmi counts no user of a name, as above: the hosts go in without it, else one with a user would never be kept. A copy goes over ssh)
+			bare = (lambda names: {name.rpartition('@')[2] for name in names}) if args.ipmi and not (args.file or args.file_sync) else set
 			record_failed_hosts(bare(ranHostNames & __failedHosts | skippedHostNames), bare(ranHostNames), loggedInHostNames)
 	succeededHosts -= __failedHosts
 	# a host that failed in the run is named after failed_hosts: only

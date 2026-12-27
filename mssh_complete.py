@@ -9212,13 +9212,13 @@ if [[ -n ${BLE_VERSION-} ]]; then
 	}
 
 	_mssh_complete_ble_bind() {
-		# take Ctrl-R in ble.sh keymap $1 when its binding is a widget or a command. The <( ) in $( ): see _mssh_complete_previous
+		# take Ctrl-R in ble.sh keymap $1 when its binding is a widget or a command. The <( ) in $( ): see _mssh_complete_previous.
+		# The key is the fourth word: a command bound with -x or -c is printed quoted after it, and may
+		# hold " -f C-r " itself. The keymap is printed quoted ('emacs'), or not by other versions
 		local _mssh_complete_line
 		_mssh_complete_line=$(
 			mapfile -t _mssh_complete_bound < <(ble-bind -m "$1" -P 2>/dev/null || :)
 			for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
-				# the key is the fourth word: a command bound with -x or -c is printed quoted after it, and may
-				# hold " -f C-r " itself. The keymap is printed quoted ('emacs'), or not by other versions
 				if [[ $_mssh_complete_line == "ble-bind -m '$1' -"[fxc]" C-r "* || $_mssh_complete_line == "ble-bind -m $1 -"[fxc]" C-r "* ]]; then
 					printf %s "$_mssh_complete_line"
 					break

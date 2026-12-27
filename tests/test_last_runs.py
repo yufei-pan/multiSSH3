@@ -297,6 +297,13 @@ def test_ipmi_counts_no_user_of_a_hosts_name(mssh, runtime, words):
 	assert kept(runtime)[0] == 'web[1-3]' and record(runtime) == 'web1\n'
 
 
+def test_a_copy_with_ipmi_keeps_the_user_of_the_host_that_failed(mssh, runtime, tmp_path):
+	# (It goes over ssh, as that user: a line picked from the Ctrl-R menu is to log in as it did.)
+	(tmp_path / 'fw').write_text('fw')
+	mssh('--ipmi', '-f', str(tmp_path / 'fw'), 'deploy@web[1-3]', '/tmp/', codes={'deploy@web2': 1})
+	assert record(runtime) == 'deploy@web2\n'
+
+
 # ---------------------------------------------------------------- the hosts that failed
 
 
