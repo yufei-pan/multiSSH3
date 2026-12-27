@@ -1352,7 +1352,7 @@ SINGLE_QUOTED = ["mssh -u '$x' web1 uptime ", "mssh -k '~/.ssh/id (x)' web1 upti
 	"echo '(a) > b' && mssh web1 uptime ", "cd '/srv/a;b' && mssh web1 uptime ", "mssh -u 'a''b' web1 uptime ", "mssh -u '$x' -k '${y}' web1 uptime ",
 	# the lines the fifth round lost the check of (the design check's cost list) and keep it now: a variable, `$@` and a brace group in single
 	# quotes
-	"mssh -u '$USER' web1 uptime ", "mssh -u '$@' web1 uptime ", "mssh -ea '-o ProxyCommand=nc {h}' web1 uptime ",
+	"mssh -u '$USER' web1 uptime ", "mssh -u '$@' web1 uptime ", "mssh -ea '-o LocalCommand=nc {h}' web1 uptime ",
 	# a single quote in double quotes opens none: the span after it is the next one
 	"mssh -u \"it's\" -k '$x' web1 uptime ", "mssh -u \"'\" -k '$x' web1 uptime "]
 NOT_SINGLE_QUOTED = ["mssh -u 'a\\b' web1 uptime ", "mssh -u 'a\\' web1 uptime ", "mssh -u 'a\\'b' web1 uptime ", 'mssh -u "$x" web1 uptime ',

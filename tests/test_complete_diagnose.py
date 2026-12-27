@@ -1132,6 +1132,30 @@ def test_ea_route_reads_ea_as_mssh_does(tmp_path, monkeypatch):
 		assert mc.ea_route(value) == mssh_reads(value), value
 
 
+# with these a run asks ssh, with -ea's words, where a name leads: no name is unknown by DNS and your ssh config alone
+ASKED = ['-J bastion', '-o ProxyJump=bastion', '-o ProxyCommand=nc', '-F site.conf', '-o HostName=web.site']
+NOT_ASKED = ['-v', '-p 2222', '-4', '-b 10.0.0.1', '-o ConnectTimeout=5', '-aFFz']
+
+
+@pytest.mark.parametrize('value', ASKED + NOT_ASKED)
+def test_no_host_is_unknown_where_the_run_asks_ssh_with_ea(skipping, monkeypatch, value):
+	monkeypatch.setattr(multiSSH3, '_ea_asked_with', ())
+	multiSSH3._ask_ssh_with(value)
+	asked = bool(multiSSH3._ea_asked_with)
+	multiSSH3._ask_ssh_with(None)
+	assert asked == (value in ASKED)
+	seed(skipping, gpu017='invalid', inner1='invalid', inner2='invalid')
+	found = [kind for _, kind, _ in warnings(skipping, "mssh -ea '{}' gpu017,inner[1-2] uptime".format(value))[0]]
+	assert found == ([] if asked else ['unknown', 'range'])
+
+
+def test_no_host_is_unknown_where_the_config_has_ssh_asked(skipping):
+	seed(skipping, gpu017='invalid')
+	skipping.route = frozenset(['proxyjump'])
+	assert warnings(skipping, 'mssh gpu017 uptime')[0] == []
+	assert [kind for _, kind, _ in warnings(skipping, 'mssh -ea -v gpu017 uptime')[0]] == ['unknown']
+
+
 def test_options_of_one_exclusive_group(skipping):
 	assert warnings(skipping, 'mssh -su -nsu node01 uptime')[0] == [('-nsu', 'options', '-nsu cannot be used with -su (mssh stops with an error)')]
 	# the same option twice is allowed

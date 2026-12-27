@@ -4534,8 +4534,9 @@ class Engine(object):
 	def _mssh_may_know(self, name, reach):
 		'''
 		Whether mssh may know a name the prober found nowhere: the line names its own hosts, env or
-		config files (mssh reads them at Enter, from the shell's directory), or the name is a variable
-		of the shell (the prober may have started from another shell).
+		config files (mssh reads them at Enter, from the shell's directory), has mssh ask ssh about it
+		(a jump host, a proxy, -F or HostName in -ea), or the name is a variable of the shell (the
+		prober may have started from another shell).
 		'''
 		return reach[3] or _in_environ(name.rsplit('@', 1)[-1].strip().strip('$'))
 
@@ -4797,8 +4798,8 @@ class Engine(object):
 	def _line_settings(self, words, roles):
 		'''
 		(whether unreachable hosts are skipped, the ping expiry in seconds, whether the line names
-		its own lookup files, the user -u gives or '', whether the plain name of a host says nothing here: _line_way) for the options of a
-		line.
+		its own lookup files or has mssh ask ssh about them, the user -u gives or '', whether the plain name of a host says nothing here)
+		for the options of a line (_line_way tells the last, and the route that has ssh asked).
 
 		Skipping: the last of -su / -nsu on the line, else the mssh config's default (--script leaves it as it is, since 6.51);
 		--ipmi never skips (mssh reaches the host's BMC). Ping expiry:
@@ -4832,7 +4833,8 @@ class Engine(object):
 		if expiry is None:
 			default = next((option.default for option in self.spec.options if option.dest == 'unavailable_host_expiry'), '')
 			expiry = int(default) if _is_digits(default) else 600
-		return skipping, expiry, lookup, self._line_user(user), self._line_way(words, roles)[1]
+		route, other = self._line_way(words, roles)
+		return skipping, expiry, lookup or bool(route & _ASKED_ROUTES), self._line_user(user), other
 
 	def _line_user(self, given):
 		'''
