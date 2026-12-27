@@ -6934,6 +6934,8 @@ class LineEditor(object):
 		self.text = text
 		self.cursor = len(text)
 		self.prefix = len(text)
+		# what the last Ctrl-W cut, those one behind another together, for Ctrl-Y; the key before
+		self.cut = self._key = ''
 		self.suggest = suggest
 		self.complete = complete
 		self.pick = pick
@@ -7025,6 +7027,7 @@ class LineEditor(object):
 			replay; ('abandon', b'') to drop the line
 		'''
 		at_end = self.cursor == len(self.text)
+		before, self._key = self._key, name
 		if name == 'enter':
 			return 'pass', raw
 		if name == 'ctrl-c':
@@ -7060,12 +7063,19 @@ class LineEditor(object):
 				self.cursor = self._word_right()
 		elif name in ('alt-left', 'ctrl-left', 'alt-b'):
 			self.cursor = self._word_left()
+		elif name == 'ctrl-w' and self.cursor > self.prefix:
+			start = self._word_left()
+			self.cut = self.text[start:self.cursor] + (self.cut if before == name else '')
+			self.text = self.text[:start] + self.text[self.cursor:]
+			self.cursor = start
+		elif name == 'ctrl-y' and self.cut:
+			self._insert(self.cut)
 		elif name == 'tab':
 			self._tab()
 		elif name == 'ctrl-r':
 			self._pick(False)
 		else:
-			# (Ctrl-U and Ctrl-W too: what readline cuts is there for Ctrl-Y)
+			# (Ctrl-U too: what readline cuts is there for Ctrl-Y)
 			return 'pass', raw
 		self.refresh()
 		self.refresh_warnings()

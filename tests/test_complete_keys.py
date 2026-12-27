@@ -922,8 +922,7 @@ def test_editor_replays_keys_it_does_not_handle(home):
 		session.close()
 
 
-@pytest.mark.parametrize('key, left', [('\x15', ''), ('\x17', 'mssh host1 ')], ids=['ctrl-u', 'ctrl-w'])
-def test_editor_what_ctrl_u_and_ctrl_w_take_comes_back_with_ctrl_y(home, key, left):
+def test_editor_what_ctrl_u_takes_comes_back_with_ctrl_y(home):
 	env, home = home
 	session = editor_session(env, home)
 	try:
@@ -931,8 +930,26 @@ def test_editor_what_ctrl_u_and_ctrl_w_take_comes_back_with_ctrl_y(home, key, le
 		assert editor_has_the_terminal(env, session)
 		session.send('host1 uptime')
 		time.sleep(0.5)
-		assert printed(session, key) == left
+		assert printed(session, '\x15') == ''
 		assert printed(session, '\x19') == 'mssh host1 uptime'
+	finally:
+		session.close()
+
+
+def test_editor_what_ctrl_w_takes_comes_back_with_ctrl_y_there(home):
+	env, home = home
+	session = editor_session(env, home)
+	try:
+		session.send('mssh ')
+		assert editor_has_the_terminal(env, session)
+		session.send('gpu[01-16] uptime')
+		time.sleep(0.5)
+		session.send('\x17')
+		# the editor goes on: its grey text for the line as it is cut
+		assert 'nvidia-smi' in session.read_until(b'nvidia-smi', timeout=20)
+		session.send('\x19')
+		time.sleep(0.5)
+		assert printed(session, '') == 'mssh gpu[01-16] uptime'
 	finally:
 		session.close()
 

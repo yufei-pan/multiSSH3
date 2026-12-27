@@ -116,13 +116,41 @@ def test_moving_left_of_the_prefix_hands_the_line_back():
 	assert edit.handle('left', b'\x1b[D') == ('pass', b'\x1b[D')
 
 
-@pytest.mark.parametrize('name, raw', [('ctrl-u', b'\x15'), ('ctrl-w', b'\x17')])
-def test_ctrl_u_and_ctrl_w_are_readlines_to_do(name, raw):
+def test_ctrl_u_is_readlines_to_do():
 	# the line goes back uncut and readline cuts it: what it takes is there for Ctrl-Y
 	edit = editor('mssh ')
 	keys(edit, 'a', ' ', 'b', 'left')
-	assert edit.handle(name, raw) == ('pass', raw)
+	assert edit.handle('ctrl-u', b'\x15') == ('pass', b'\x15')
 	assert (edit.text, edit.cursor) == ('mssh a b', 7)
+
+
+def test_ctrl_w_cuts_a_word_in_the_editor_and_ctrl_y_there_puts_it_back():
+	edit = editor()
+	keys(edit, 'g', 'p', ' ', 'u', 'p')
+	assert edit.handle('ctrl-w', b'\x17') is None and edit.text == 'mssh gp '
+	assert edit.handle('ctrl-w', b'\x17') is None and (edit.text, edit.cursor) == ('mssh ', 5)
+	# those one behind another come back together
+	assert edit.handle('ctrl-y', b'\x19') is None and (edit.text, edit.cursor) == ('mssh gp up', 10)
+	# after another key a cut stands alone
+	keys(edit, 'left', 'right')
+	edit.handle('ctrl-w', b'\x17')
+	assert edit.handle('ctrl-y', b'\x19') is None and edit.text == 'mssh gp up'
+	edit.handle('ctrl-y', b'\x19')
+	assert edit.text == 'mssh gp upup'
+
+
+def test_grey_text_goes_on_after_ctrl_w():
+	edit = editor()
+	keys(edit, *'gpu[01-16] x')
+	assert edit.handle('ctrl-w', b'\x17') is None
+	assert (edit.text, edit.ghost) == ('mssh gpu[01-16] ', '"nvidia-smi"')
+
+
+def test_ctrl_w_and_ctrl_y_with_nothing_of_the_editors_to_act_on_are_readlines():
+	# in front of the editor's part Ctrl-W cuts readline's "mssh ", and Ctrl-Y with no cut of the editor's yanks readline's
+	edit = editor()
+	assert edit.handle('ctrl-w', b'\x17') == ('pass', b'\x17')
+	assert edit.handle('ctrl-y', b'\x19') == ('pass', b'\x19')
 
 
 def test_home_goes_to_the_start_of_the_editors_part():
