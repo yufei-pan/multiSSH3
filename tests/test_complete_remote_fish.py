@@ -28,6 +28,12 @@ WHOLE = r'''bind \cx\cp 'printf "@@LINE[%s]@@\\n" (commandline | string join "\\
 # as if the cursor stood there. Asked of the fish that runs, not read off its version
 PROBE = '''function probe; end; complete -c probe -f -a '(printf "%s\\n" (commandline -ct) (commandline -p) > ~/probe)' '''
 WITH_AND_WITHOUT_TIMEOUT = pytest.mark.parametrize('timeout', ['timeout', 'no timeout'])
+# fish 3.3 counts the cursor's place on the line as typed, while behind sudo or under another name of mssh's it completes a line it
+# rewrote: the place in the word is then not known. Asked of the fish that runs
+PLACE = '''function placed; end; complete -c placed -f -a '(commandline -C -t > ~/place)' '''
+# other names of the operator's for mssh, longer and shorter, as an alias or --wraps gives them
+OTHER_NAMES = 'alias multi-run mssh\nalias m mssh\nfunction cluster-run --wraps mssh; end'
+FRONTS = pytest.mark.parametrize('front', ['', 'sudo ', 'echo a; ', 'echo a' + NEWLINE], ids=['bare', 'sudo', 'behind a command', 'on a second line'])
 
 
 def fish_of(host, extra='', limit=LIMIT, command=ENGINE, keys=False):
@@ -68,6 +74,13 @@ def shows_behind(session, home):
 	session.line_after('probe ab c', LEFT * 3 + '\t')
 	cleared(session)
 	return (home / 'probe').read_text().split('\n')[:2] == ['a', 'probe ab c']
+
+
+def knows_the_place(session, home):
+	'''Whether this fish says where in its word the cursor stands behind sudo too (PLACE, which the session was given).'''
+	session.line_after('sudo placed ab')
+	cleared(session)
+	return (home / 'place').read_text() == '2\n'
 
 
 def patched(host, patch):
@@ -126,7 +139,6 @@ OF_FISH = [
 	('mssh web1 cat /srv/zz/yslo', 'mssh web1 cat /srv/zz/yslo'),
 	('mssh web1 cat /srv/zz/SYSL', 'mssh web1 cat /srv/zz/SYSL'),
 	('sudo mssh web1 cat /srv/zz/sy', 'sudo mssh web1 cat /srv/zz/syslog '),
-	('sudo mssh web1 "cat /srv/zz/sy', 'sudo mssh web1 "cat /srv/zz/syslog" '),
 	# the cursor's command behind another on the line
 	('echo a; mssh web1 cat /srv/zz/sy', 'echo a; mssh web1 cat /srv/zz/syslog '),
 ]
@@ -214,12 +226,18 @@ def test_where_no_name_goes_on_the_line_stays(remote, wrapper):   # noqa: F811
 	folder = host.home / 'root' / host.local.strip('/')
 	folder.mkdir(parents=True)
 	(folder / 'other').write_text('')
-	session = fish_of(host)
+	session = fish_of(host, extra=PLACE)
 	try:
+		knows = knows_the_place(session, host.home)
 		for line in ('mssh web1 rm {}/zz', 'mssh web1 "cat $HOME/x; rm {}/zz', 'mssh web1 cat /srv/zz/ol', "mssh web1 'cat /srv/empty/", 'mssh -f x web1 {}/zz', 'mssh -G web1 -f {}/zz'):
 			host.forget()
+			asked = knows or not wrapper or not ('"' in line or "'" in line)
 			line = wrapper + line.format(host.local)
-			assert (session.line_after(line), len(host.calls())) == (line, 2)
+			went = session.line_after(line)
+			assert len(host.calls()) == (2 if asked else 0), line
+			# (where nobody is asked, TAB does what it did before)
+			if asked:
+				assert went == line
 	finally:
 		session.close()
 
@@ -281,14 +299,15 @@ def test_text_behind_the_cursor(remote, line, behind, expected, seen):   # noqa:
 		session.close()
 
 
-@pytest.mark.parametrize('front', ['', 'sudo ', 'echo a; ', 'echo a' + NEWLINE], ids=['bare', 'sudo', 'behind a command', 'on a second line'])
+@FRONTS
 def test_a_tab_inside_a_quoted_command_leaves_what_stands_behind(remote, front):   # noqa: F811
 	# (a fish that gives the whole word with the cursor inside it, PROBE, would have the last path completed: a lone link on the host would get
 	# its "/", and rm -rf link/ empties what the link leads to. Nobody is asked there; at the word's end the host is, wherever the command stands)
 	host = host_of(remote)
-	session = fish_of(host, extra=PROBE + '\n' + WHOLE)
+	session = fish_of(host, extra=PROBE + '\n' + PLACE + '\n' + WHOLE)
 	try:
 		behind_shown = shows_behind(session, host.home)
+		asks = knows_the_place(session, host.home) or front != 'sudo '
 		# (with no blank behind it, an operator alone says that more words follow: each stands where the engine by itself would take the line's last
 		# path for the one to complete. A line break reaches the glue's check as a blank)
 		for behind in ('  && rm -rf /srv/linked"', ' /srv/li"', ';rm -rf /srv/li"', NEWLINE + 'rm -rf /srv/li"', ';/srv/li"', '|/srv/li"',
@@ -298,12 +317,53 @@ def test_a_tab_inside_a_quoted_command_leaves_what_stands_behind(remote, front):
 			# (a LEFT for each character behind the cursor, one for a line break too)
 			keys = LEFT * len(behind.replace(NEWLINE, ' ')) + '\t'
 			assert session.line_after(line, keys) == line.replace(NEWLINE, '\\n')
-			assert len(host.calls()) == (2 if behind_shown else 0), behind
+			assert len(host.calls()) == (2 if behind_shown and asks else 0), behind
 			cleared(session)
 		host.forget()
 		line = front + 'mssh web1 "ls /srv/z'
-		assert session.line_after(line) == line.replace(NEWLINE, '\\n') + 'z/'
-		assert len(host.calls()) == 2
+		went = session.line_after(line)
+		assert len(host.calls()) == (2 if asks else 0)
+		if asks:
+			assert went == line.replace(NEWLINE, '\\n') + 'z/'
+	finally:
+		session.close()
+
+
+@FRONTS
+def test_by_another_name_no_path_behind_the_cursor_is_completed(remote, front):   # noqa: F811
+	# (fish 3.3 then gives the whole of the cursor's word and counts the cursor's place on the line as typed: the last path was completed, and
+	# a lone link there got its "/")
+	host = host_of(remote, TREE + ONE)
+	os.symlink(LINK[1], str(host.home / 'root' / LINK[0]))
+	session = fish_of(host, extra=OTHER_NAMES + '\n' + WHOLE)
+	try:
+		for name in ('multi-run', 'm', 'cluster-run'):
+			for behind in (' /srv/li"', ' /srv/li', ';/srv/li"', ' x /srv/li"'):
+				line = front + name + ' web1 "ls /srv/one/' + behind
+				assert session.line_after(line, LEFT * len(behind) + '\t') == line.replace(NEWLINE, '\\n')
+				cleared(session)
+	finally:
+		session.close()
+
+
+@FRONTS
+def test_a_word_at_the_line_s_end_is_asked_about_where_the_cursor_s_place_is_known(remote, front):   # noqa: F811
+	# (a word without a blank always: nothing can stand behind the cursor there but the rest of one path)
+	host = host_of(remote)
+	session = fish_of(host, extra=OTHER_NAMES + '\n' + PLACE + '\n' + WHOLE)
+	try:
+		knows = knows_the_place(session, host.home)
+		for name in ('mssh', 'multi-run', 'm', 'cluster-run'):
+			for typed_line, quoted in ((' web1 ls /srv/z', False), (' web1 "ls /srv/z', True), (' web1 "ls /srv/a;' + NEWLINE + 'ls /srv/z', True)):
+				host.forget()
+				line = front + name + typed_line
+				asked = knows or not quoted or name == 'mssh' and front != 'sudo '
+				went = session.line_after(line)
+				assert len(host.calls()) == (2 if asked else 0), line
+				# (a quoted command with a line break in it gets no names, as a limitation says)
+				if asked and NEWLINE not in typed_line:
+					assert went == line.replace(NEWLINE, '\\n') + 'z/'
+				cleared(session)
 	finally:
 		session.close()
 
@@ -573,9 +633,9 @@ def test_a_terminal_closed_while_the_host_is_asked_leaves_nothing_behind(remote,
 def test_no_word_of_the_line_reaches_ssh(remote):   # noqa: F811
 	# (an operator who exports variables of the names that the glue has for the line)
 	host = host_of(remote)
-	session = fish_of(host, extra='for name in before after full word lines flags; set -gx $name x; end; set -gx MSSH_PASSWORD hunter2')
+	session = fish_of(host, extra='for name in before after full word lines flags cursor upto; set -gx $name x; end; set -gx MSSH_PASSWORD hunter2')
 	try:
-		for line in ('mssh -p hunter2 web1 cat /srv/zz/sy', 'sudo mssh -p hunter2 web1 "echo $HOME; cat /srv/zz/sy'):
+		for line in ('sudo mssh -p hunter2 web1 cat /srv/zz/sy', 'mssh -p hunter2 web1 "echo $HOME; cat /srv/zz/sy'):
 			assert session.line_after(line) == line + 'slog' + ('" ' if '"' in line else ' ')
 	finally:
 		session.close()

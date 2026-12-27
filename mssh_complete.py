@@ -11688,9 +11688,16 @@ switch "$FISH_VERSION"
 			set -l word (commandline -ct)
 			set -l remote 0
 			# (a TAB: fish's own suggestions call no function. In a path on the remote host the engine may ask that host for its names. Not where
-			# more words of a quoted command stand behind the cursor in the word: fish 3.7 and 4.2 give the whole, and the last path would be completed)
+			# more words of a quoted command stand behind the cursor in the word: fish 3.7 and 4.2 give the whole, as 3.3 and 4.0 do under another
+			# name of mssh's, and the last path would be completed)
 			set -l ask "ask=$MSSH_COMPLETE_REMOTE_TIMEOUT"
 			set -l at (commandline -C -t 2>/dev/null)
+			# (before fish 3.7, -C counts on the line as typed, while behind sudo, and, time and the like, or under another name of mssh's, fish
+			# completes a line that it rewrote: where -C is not the length of that line up to its cursor, the place in the word is not known.
+			# Seen in 3.3; 3.0 to 3.6 are taken to do as it does)
+			set -l cursor (commandline -C 2>/dev/null)
+			set -l upto (commandline -cb 2>/dev/null)
+			string match -qr '^3\.[0-6]\.' -- "$FISH_VERSION"; and test "$cursor" != (string length -- "$upto"); and set at 0
 			string match -qr -- "^.{$at}.*[\s;&|<>]" "$word" 2>/dev/null; and set ask
 			set -l lines (__mssh_complete_query "nul=0 $ask" "$before" "$after" "$word")
 			or begin
