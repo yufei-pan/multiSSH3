@@ -1832,6 +1832,23 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: chief's decision C1584, 2026-12-27 (not the user's words; to undo: "keep each host's address in the index"); beside `--config_file`
   or an `-ea` of its own: chief's decision C1617, 2026-12-27 (not the user's words; to undo: "read the file named on the line at every TAB").
 
+### zsh 5.8 and before: `source ~/.zshrc` can drop your own widget on a key that takes the grey text
+- Kind: deferred
+- What the operator sees: with zsh-syntax-highlighting loaded, and a widget of your own on `end-of-line` or another of these keys that the file does not define again
+  (a system file does, or a guard keeps it to the first time), that widget no longer runs after `source ~/.zshrc`; the key does what zsh's own does, and takes the
+  grey text. Up to 6.90 it printed `maximum nested function level reached` there.
+- The way out: a new zsh.
+- Why: the glue keeps one name for what a key did before, and the second reading puts the plugin's wrapper in its place.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
+### bash 4.2: with a full temporary directory, TAB on an mssh line prints an error
+- Kind: deferred
+- What the operator sees: `cannot create temp file for here-document: No space left on device` beside the line, as up to 6.90. The line stays as typed.
+- Why: the glue reads the engine's answer by a here-string, for which that bash writes a file.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
 ### A setting whose value ends in mssh's name is taken for mssh itself
 - Kind: deferred
 - What the operator sees: `MSSH_HOME=/opt/mssh mssh web1 uptime` warns `mssh: unknown host`, and TAB learns nothing from that line; `LOG=/x/mssh ./run.sh web1` gets
