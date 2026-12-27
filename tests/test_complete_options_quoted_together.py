@@ -573,6 +573,15 @@ def test_tab_learns_a_word_with_a_blank_as_a_command_and_the_words_beside_it_as_
 	assert sorted(feature[2:] for feature in mc.history_features(line, SPEC) if feature.startswith('c:')) == commands
 
 
+@pytest.mark.parametrize('line, paths', [
+	('mssh -s -q web1 /etc/hosts /etc/resolv.conf', ['/etc/hosts', '/etc/resolv.conf']),
+	("mssh -fs -q web1 ./one ./two '/etc/my file'", ['./one', './two', '/etc/my file']),
+])
+def test_tab_learns_each_path_of_a_copy_as_its_own(line, paths):
+	# (learned together, TAB offered them as one path: mssh then finds no such file and copies nothing)
+	assert sorted(feature[2:] for feature in mc.history_features(line, SPEC) if feature.startswith('f:')) == paths
+
+
 def test_a_line_of_many_short_options_written_together_asks_where_the_command_starts_once(monkeypatch):
 	# _collect asks _command_start once a line, not once a dash word: its first build asked at each of the 500 clusters of a line like this
 	# one, which a grey-text request took 668 ms to read (6.75: 3 ms; the request's limit is 300 ms)

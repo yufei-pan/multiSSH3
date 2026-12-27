@@ -921,14 +921,14 @@ def line_features(words, spec, apart=None):
 		return []
 	options, hosts, commands = _collect(words, roles, spec)
 	texts = [text for text, _ in commands]
-	if _mode(option.dest for option, _ in options) in PATH_MODES:
-		texts = _join_commands(commands)
-	# as mssh runs them (multiSSH3.process_commands), however they were quoted here: one command of them all, but where a word holds a
-	# blank each word is a command of its own, and the unquoted words beside it are still learned as one
-	elif any(len(text.split()) > 1 for text in texts):
-		texts = _join_commands(commands)
-	elif not (apart(words, roles) if apart else each_apart(words, roles, spec)):
-		texts = [' '.join(texts)]
+	# a copy's words are paths, each one its own. Else they are learned as mssh runs them (multiSSH3.process_commands), however they were
+	# quoted here: one command of them all, but each a command of its own one on one on several hosts. Where a word holds a blank mssh runs
+	# each word as a command too; the unquoted words beside it are still learned as one
+	if _mode(option.dest for option, _ in options) not in PATH_MODES:
+		if any(len(text.split()) > 1 for text in texts):
+			texts = _join_commands(commands)
+		elif not (apart(words, roles) if apart else each_apart(words, roles, spec)):
+			texts = [' '.join(texts)]
 	return make_features(options, hosts, texts)
 
 def _hosts_word_known(words, roles, spec):
