@@ -9768,7 +9768,7 @@ def _is_no_copy(args, argv):
 	if not first or not (files or args.file_sync):
 		return False
 	def named(path):
-		return os.path.lexists(path) or bool(glob.glob(path))
+		return os.path.lexists(path) or bool(glob.glob(path, recursive=True))
 	def runs(path):
 		return os.path.isfile(path) and os.access(path, os.X_OK)
 	def bare(word):

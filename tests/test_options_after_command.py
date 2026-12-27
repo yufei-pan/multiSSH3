@@ -325,7 +325,7 @@ def test_a_command_whose_f_or_s_mssh_reads_is_no_copy(copied, capsys, words):
 @pytest.mark.parametrize('words', [
 	['/tmp/', '-f', 'a.txt'], ['./back', '-f', 'a.txt'], ['back', '-f', 'a.txt'], ['/a/', '/b/', '-f', 'a.txt'],
 	['a.txt', '-fs'], ['a.txt', 'b.txt', '-fs'], ['./a.txt', '-s'], ['./a.txt', './typo', '-fs'], ['./tool.sh', '-s'], ['./tool.sh', './a.txt', '-fs'],
-	['./dst', '-G', '-f', '/var/log/x'], ['/var/log/x', '-G', '-s'], ['-G', '/var/log/x', '-s', '/var/log/y'], ['./*.txt', '-s'], ['./a.txt', '-s', ''],
+	['./dst', '-G', '-f', '/var/log/x'], ['/var/log/x', '-G', '-s'], ['-G', '/var/log/x', '-s', '/var/log/y'], ['./*.txt', '-s'], ['./**/a.txt', '-s'], ['./a.txt', '-s', ''],
 	# a file to its own name, and a program to a program's place
 	['BIN/tool.sh', '-f', './tool.sh'], ['BIN/tail', '-f', 'tail'], ['tail', '-f', './tail'], ['BIN/du', '-f', './tool.sh'], ['/bin/ls', '-f', './ls-2'],
 	['ls', '-f', './ls-2'], ['/usr/bin/', '-f', 'a.txt'],
