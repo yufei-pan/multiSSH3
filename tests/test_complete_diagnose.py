@@ -700,6 +700,28 @@ def test_when_skipping_is_off_by_default_only_su_skips(skipping):
 	assert warnings(skipping, 'mssh -su node05 uptime')[0][0][2] == 'node05: will be skipped — unreachable in a recent mssh run'
 
 
+@pytest.mark.parametrize('line, skipped', [
+	('mssh -qa node05 uptime', False),
+	('mssh -aq node05 uptime', False),
+	# mssh reads its options among the command's words too
+	('mssh node05 uptime -qa', False),
+	# -Mq is --ipmi and --no_watch
+	("mssh -Mq node05 'power status'", False),
+	# behind the "--" it is a word of the command
+	('mssh -- node05 uptime -qa', True),
+])
+def test_flags_written_together_count_for_skipping(skipping, line, skipped):
+	unavailable(skipping, 'node05')
+	found = [item for item in warnings(skipping, line)[0] if item[1] == 'unreachable']
+	assert found == [('node05', 'unreachable', 'node05: {}unreachable in a recent mssh run'.format('will be skipped — ' if skipped else ''))]
+
+
+def test_skipping_turned_on_by_a_flag_written_with_another(skipping):
+	skipping.flag_defaults['skip_unreachable'] = False
+	unavailable(skipping, 'node05')
+	assert warnings(skipping, 'mssh -qx node05 uptime')[0] == [('node05', 'unreachable', 'node05: will be skipped — unreachable in a recent mssh run')]
+
+
 @pytest.mark.parametrize('options', ['--ipmi ', '-su --ipmi ', '--script --ipmi '])
 def test_with_ipmi_unreachable_hosts_are_not_skipped(skipping, options):
 	# mssh skips them only without --ipmi: powering on a host that is down is what --ipmi is for
@@ -1186,6 +1208,10 @@ def no_effect(skipping):
 	('mssh --script -nsu node01 true', []),
 	('mssh -iu admin node01 true', [('-iu', 'options', '-iu does nothing: only used with --ipmi')]),
 	('mssh -M -iu admin node01 true', []),
+	# --ipmi written together with another flag
+	('mssh -Mq -iu admin node01 true', []),
+	('mssh -iu admin -qM node01 true', []),
+	('mssh -qj -iu admin node01 true', [('-iu', 'options', '-iu does nothing: only used with --ipmi')]),
 	('mssh -iu admin --generate_config_file node01 true', []),
 	# the message names the option, never the value given with it
 	('mssh -ip=secret node01 true', [('-ip=secret', 'options', '-ip does nothing: only used with --ipmi')]),

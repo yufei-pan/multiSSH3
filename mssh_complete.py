@@ -942,6 +942,19 @@ def _given_dests(words, roles, spec, current):
 			dests.update(reading[0].dest for reading in read_option_word(token.text, spec)[1])
 	return dests
 
+def _flags_given(words, roles, spec):
+	'''
+	The flags a typed mssh line gives, in order: each word's own, or those written together in it (-qa, -Mq), a word to which assign_roles
+	gives no one option. In front of the "--", as mssh reads them.
+	'''
+	for token, (role, _) in zip(words, roles):
+		if role == ROLE_SEPARATOR:
+			return
+		if role in (ROLE_OPTION, ROLE_COMMAND):
+			for option, _, _ in read_option_word(token.text, spec)[1]:
+				if option.nargs == '0':
+					yield option
+
 def _remote_path(slot, option, mode, dests):
 	'''
 	Whether the word being typed is a path on the remote host, in a copy. With -f: the words after the hosts, where the files go. With -G:
@@ -4301,7 +4314,7 @@ class Engine(object):
 				split = _brace_split(token, request.shell, self.unicode)
 				if split is not None:
 					found.append(split)
-		found.extend(self._option_diagnostics(options))
+		found.extend(self._option_diagnostics(options, {option.long for option in _flags_given(words, roles, self.spec)}))
 		found.extend(command)
 		return found
 
@@ -4413,15 +4426,16 @@ class Engine(object):
 			wanted.append(name)
 		return state.fresh_validity(now) if state is not None else ''
 
-	def _option_diagnostics(self, options):
+	def _option_diagnostics(self, options, flags):
 		'''
 		Conflicting options: two of one exclusive group (the later one is marked), a value option
 		given twice with different values (the earlier one), an option with no effect on this line
 		(OPTION_NO_EFFECT). options: (token, OptionSpec, name, value, word typed, value typed) per
 		word mssh reads as its options (read_option_word: not one it stops at, '--pass=x'), in order.
+		flags: the long strings of the line's flags (_flags_given), those written together too.
 		'''
 		found = []
-		on_line = {option.long for _, option, _, _, word_done, _ in options if word_done}
+		on_line = {option.long for _, option, _, _, word_done, _ in options if word_done} | flags
 		groups = {}
 		values = {}
 		for token, option, name, value, word_done, value_done in options:
@@ -4659,7 +4673,7 @@ class Engine(object):
 		default). Lookup files: --env_file(s), --host_file, --config_file. User: the last -u on the
 		line, else the mssh config's default (_line_user).
 		'''
-		flags = {}
+		flags = {option.dest: self.flag_sets[option.long] for option in _flags_given(words, roles, self.spec) if option.long in self.flag_sets}
 		expiry = None
 		lookup = False
 		user = None
@@ -4668,9 +4682,7 @@ class Engine(object):
 				continue
 			if role == ROLE_OPTION and option.dest in LOOKUP_DESTS:
 				lookup = True
-			if role == ROLE_OPTION and option.nargs == '0' and option.long in self.flag_sets:
-				flags[option.dest] = self.flag_sets[option.long]
-			elif option.dest == 'unavailable_host_expiry':
+			if option.dest == 'unavailable_host_expiry':
 				value = token.text if role == ROLE_VALUE else self.spec.lookup(token.text)[1]
 				if value is not None and _is_digits(value):
 					expiry = int(value)
