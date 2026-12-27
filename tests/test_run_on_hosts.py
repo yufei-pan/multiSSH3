@@ -293,12 +293,15 @@ def test_no_name_is_taken_as_typed_where_ssh_does_not_say_where_it_leads(behind_
 		assert behind_a_bastion("-ea", route, "inner1,web1") == (1, ["web1"], ["Error: 'inner1' is not a valid hostname or IP address!"])
 
 
-def test_a_name_taken_as_typed_is_not_left_out_by_an_address_and_the_warning_says_it(behind_a_bastion):
+def test_a_name_taken_as_typed_is_not_left_out_by_an_address_and_the_warning_says_it(behind_a_bastion, monkeypatch):
 	behind_a_bastion.asked, behind_a_bastion.says = ("-J", "bastion"), {"proxyjump": "bastion"}
 	warning = "Warning: no address found here for inner1: taken as typed, as the route in -ea may know the name ( -X by address leaves none of them out )"
 	# inner1 may well stand in that network, where only the bastion can tell
-	for by_address in ("10.0.0.0/24", "10.0.0.x", "10.0.0.1"):
+	monkeypatch.setenv("MSSH_TEST_MAINT", "10.0.0.1")
+	for by_address in ("10.0.0.0/24", "10.0.0.x", "10.0.0.1", "MSSH_TEST_MAINT"):
 		assert behind_a_bastion("-ea", "-J bastion", "-X", by_address, "inner1,web1") == (0, ["inner1"], [warning])
+	# a name with an address here leaves that address out too
+	assert behind_a_bastion("-ea", "-J bastion", "-X", "web2", "inner1,web1,web2") == (0, ["inner1", "web1"], [warning])
 
 
 def test_a_slip_in_the_skip_list_of_a_config_names_its_file(behind_a_bastion, monkeypatch):

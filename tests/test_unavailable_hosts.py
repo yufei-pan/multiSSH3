@@ -1250,6 +1250,11 @@ def test_a_host_down_over_a_route_of_ea_is_skipped_over_that_route_alone(monkeyp
 	(tmp_path / mssh_complete.UNAVAILABLE_NAME).write_text(path.read_text())
 	read = mssh_complete.read_unavailable(str(tmp_path))
 	assert len(read) == 1 and "mock-a" not in read
+	# answering over the route (-a tries it), it comes off
+	del down[:]
+	multiSSH3.run_command_on_hosts(hosts="mock-a", commands=["eight"], extraargs=extraargs, skip_unreachable=False, no_watch=True, no_output=True,
+		no_history=True, called=True)
+	assert multiSSH3._read_unavailable_hosts_file(str(path)) == {}
 
 
 @pytest.mark.parametrize("extraargs, another_route", [("-p 2222", True), ("-F F", True), ("-C -o ConnectTimeout=5", False), ("-B 131072", False),
@@ -1261,6 +1266,17 @@ def test_a_host_down_over_ssh_s_own_way_is_tried_over_a_route_of_ea(monkeypatch,
 	assert run(["one"], extraargs) == ((["one"], [False]) if another_route else ([], [True]))
 	# and it stays listed for ssh's own way, though it answers over the route
 	assert run(["two"]) == ([], [True])
+
+
+def test_a_route_s_mark_is_the_same_in_whatever_order_and_of_two_ports_the_first_counts():
+	def listed(extraargs, prefix=None):
+		return multiSSH3._listed_as("root@web1", "10.0.0.7", prefix, extraargs)
+
+	assert listed("-p 2222 -J bastion") == listed("-J bastion -C -p 2222") != listed("-p 2222")
+	# (ssh goes by the first, so these are two routes)
+	assert listed("-p 2222 -p 22") != listed("-p 22 -p 2222")
+	# -pre's address stands with a route too
+	assert listed("-p 2222", "10.9").startswith("root@10.9.0.7 ")
 
 
 def test_a_key_copied_over_a_route_of_ea_leaves_the_list_as_it_was(monkeypatch, tmp_path):

@@ -8558,7 +8558,8 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		as_typed = _taken_as_typed & (named - skipNames)
 		if as_typed and not (quiet or no_output):
 			# (a network, a wildcard or an address to skip cannot leave such a name out: there is no address to compare)
-			by_address = skipRanges or any(word.rpartition('@')[2] == getIP(word.rpartition('@')[2], local=True) for word in _host_tokens_in_order(skip_hosts))
+			# (skipNames holds the address of each name to skip too, so an alias, a hosts-file name or a DNS name leaves out by address as well)
+			by_address = skipRanges or any(getIP(name, local=True) == name for name in skipNames)
 			eprint(f"Warning: no address found here for {','.join(compact_hostnames_local(as_typed))}: taken as typed, as the route in -ea may know the name"
 				+ (' ( -X by address leaves none of them out )' if by_address else ''))
 	def on_hosts():
