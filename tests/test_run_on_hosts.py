@@ -284,6 +284,23 @@ def test_what_a_route_of_ea_cannot_know_is_an_error_as_before(behind_a_bastion):
 	assert behind_a_bastion("inner1,web1") == (1, ["web1"], [unknown.format("inner1")])
 
 
+def test_a_name_taken_as_typed_is_not_left_out_by_an_address_and_the_warning_says_it(behind_a_bastion):
+	behind_a_bastion.asked, behind_a_bastion.says = ("-J", "bastion"), {"proxyjump": "bastion"}
+	warning = "Warning: no address found here for inner1: taken as typed, as the route in -ea may know the name ( -X by address leaves none of them out )"
+	# inner1 may well stand in that network, where only the bastion can tell
+	for by_address in ("10.0.0.0/24", "10.0.0.x", "10.0.0.1"):
+		assert behind_a_bastion("-ea", "-J bastion", "-X", by_address, "inner1,web1") == (0, ["inner1"], [warning])
+
+
+def test_a_slip_in_the_skip_list_of_a_config_names_its_file(behind_a_bastion, monkeypatch):
+	behind_a_bastion.asked, behind_a_bastion.says = ("-J", "bastion"), {"proxyjump": "bastion"}
+	monkeypatch.setattr(multiSSH3, "DEFAULT_SKIP_HOSTS", "wbe1")
+	monkeypatch.setattr(multiSSH3, "__configs_from_file", {"DEFAULT_SKIP_HOSTS": "wbe1"})
+	monkeypatch.setattr(multiSSH3, "__config_file_of", {"DEFAULT_SKIP_HOSTS": "/etc/x.json"})
+	assert behind_a_bastion("-ea", "-J bastion", "web1") == (1, ["web1"],
+		["Error: DEFAULT_SKIP_HOSTS in config file '/etc/x.json': hosts NOT skipped for 'wbe1': 'wbe1' is no host of this run, and has no address here"])
+
+
 def test_the_hosts_a_caller_was_given_are_its_own(monkeypatch, tmp_path):
 	# up to 6.90 a program that took a host out of what expand_hostnames gave it took it out of its later runs too
 	monkeypatch.setattr(multiSSH3, "_env_files", [str(tmp_path / "none.env")])

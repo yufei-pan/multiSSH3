@@ -2871,6 +2871,11 @@ def _without_quotes(text):
 	'''A skip list before it is split, without quotes: OPTS="-X '10.0.0.0/24'"; mssh $OPTS ... passes them on, and no host's name holds one.'''
 	return re.sub('[\'"]', '', text)
 
+def _skip_list_name(given):
+	'''What a message about the list of hosts to skip starts with: the setting and its file, where the list is DEFAULT_SKIP_HOSTS of a config file.'''
+	configured = given == __configs_from_file.get('DEFAULT_SKIP_HOSTS') and __config_file_of.get('DEFAULT_SKIP_HOSTS')
+	return f'DEFAULT_SKIP_HOSTS in config file {configured!r}: ' if configured else '-X, --skip_hosts: '
+
 @cache_decorator
 def _read_skip_hosts(given):
 	'''
@@ -2879,8 +2884,7 @@ def _read_skip_hosts(given):
 
 	What mssh cannot read is reported and counted once (the answer is cached), and the run goes on: a script's list outlives its hosts and its DNS.
 	'''
-	configured = given == __configs_from_file.get('DEFAULT_SKIP_HOSTS') and __config_file_of.get('DEFAULT_SKIP_HOSTS')
-	where = f'DEFAULT_SKIP_HOSTS in config file {configured!r}: ' if configured else '-X, --skip_hosts: '
+	where = _skip_list_name(given)
 	@functools.lru_cache(maxsize=None)
 	def not_skipped(host):
 		# (cached: one long part, node[1,3,5, ...], can hold every name)
@@ -5367,6 +5371,8 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 			# before any other try, which would follow it (after a 0, the links' second copy takes it off, or run_command)
 			_take_off_sent_link(host)
 		if stop:
+			# (a Ctrl-C ends a try as one that failed: what it had printed stays, its command may have run)
+			no_login_left()
 			return returncode
 		sshpass_failure = _sshpass_failure(host, formatedCMD, attempt_line_starts, returncode)
 		host.output.extend(sshpass_failure)
@@ -7179,7 +7185,9 @@ def _output_reader_gone():
 	'''
 	global _emo
 	global _reader_gone
-	_emo = _reader_gone = True
+	# (a Ctrl-C that came first stands: one that ends tee too left no reader, and was no success)
+	_reader_gone = _reader_gone or not _emo
+	_emo = True
 	try:
 		stdout_fd = sys.stdout.fileno()
 		fds = [stdout_fd]
@@ -7769,7 +7777,7 @@ def _update_unreachable_list(hosts, unavailableHosts, unavailable_host_expiry):
 		unavailableHosts.clear()
 		unavailableHosts.update(own)
 	if __DEBUG_MODE:
-		print(f'Unreachable hosts: {unavailableHosts}')
+		eprint(f'Unreachable hosts: {unavailableHosts}')
 
 def _stream_is_terminal(stream):
 	'''True when stream is an open terminal: False when it is redirected, closed, or None (its fd was closed at start).'''
@@ -8449,7 +8457,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 	global __global_suppress_printout
 	global _no_env
 	global _emo
-	global _reader_gone
 	global _stopping
 	global __DEBUG_MODE
 	global __thread_start_delay
@@ -8466,7 +8473,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		no_start = _DEFAULT_NO_START
 	if called:
 		# a library call starts fresh; on the CLI a Ctrl-C (e.g. in an earlier --repeat run) stands
-		_emo = _reader_gone = False
+		_emo = False
 		_stopping = False
 	_no_env = no_env
 	_ask_ssh_with(extraargs)
@@ -8545,10 +8552,13 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		named = {host.rpartition('@')[2] for host in namedHosts}
 		for name in sorted(_taken_as_typed & (skipNames - named)):
 			# (as without a route in -ea: it may be a slip, and the host that was meant gets the command)
-			_validate_host(name, to_skip=f'-X, --skip_hosts: hosts NOT skipped for {name!r}: ', why='is no host of this run, and has no address here')
+			_validate_host(name, to_skip=f'{_skip_list_name(skip_hosts)}hosts NOT skipped for {name!r}: ', why='is no host of this run, and has no address here')
 		as_typed = _taken_as_typed & (named - skipNames)
 		if as_typed and not (quiet or no_output):
-			eprint(f"Warning: no address found here for {','.join(compact_hostnames_local(as_typed))}: taken as typed, as the route in -ea may know the name")
+			# (a network, a wildcard or an address to skip cannot leave such a name out: there is no address to compare)
+			by_address = skipRanges or any(word.rpartition('@')[2] == getIP(word.rpartition('@')[2], local=True) for word in _host_tokens_in_order(skip_hosts))
+			eprint(f"Warning: no address found here for {','.join(compact_hostnames_local(as_typed))}: taken as typed, as the route in -ea may know the name"
+				+ (' ( -X by address leaves none of them out )' if by_address else ''))
 	def on_hosts():
 		'''The hosts named and those skipped, for the lines that say what runs. (A million hosts take a minute: not where no line does)'''
 		return f"on hosts: {','.join(compact_hostnames_local(namedHosts))}" + (f"; skipping: {skipHostStr}" if skipHostStr else '')
@@ -9379,7 +9389,7 @@ def get_parser():
 	parser.add_argument('-uhe','--unavailable_host_expiry', type=_whole_number, help=_plain_help(f"Time in seconds to expire the unavailable hosts (default: {DEFAULT_UNAVAILABLE_HOST_EXPIRY})"), default=DEFAULT_UNAVAILABLE_HOST_EXPIRY)
 	parser.add_argument('-X',"-sh","--skip_hosts", type=str, action=_AddHosts, help=_plain_help(f"Skip the hosts in the list. Given again, it adds to the list. (default: {DEFAULT_SKIP_HOSTS if DEFAULT_SKIP_HOSTS else 'None'})"), default=DEFAULT_SKIP_HOSTS)
 	parser.add_argument('--generate_config_file', action='store_true', help='Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout')
-	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, after the default ones. Options on the command line go before its settings. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
+	parser.add_argument('--config_file', type=str,nargs='?', help='Load additional config file to apply, after the default ones. An option given on the command line wins over its setting. Use without a path will use multiSSH3.config.json',const='multiSSH3.config.json',default=None)
 	parser.add_argument('--store_config_file',type = _path_to_write,nargs='?',help=_plain_help(f'Refresh / store the specified config file with new params and command line args into the config file. Defaults to the first config file found in search path: {__working_config_file}'),const=...)
 	# (as the config has it: the setting itself is what an earlier main() in this program was given)
 	parser.add_argument('--debug', action='store_true', help='Print debug information', default=__configs_from_file.get('__DEBUG_MODE', False))
@@ -9814,7 +9824,7 @@ def process_args(args = None):
 		args.env_file = None
 	elif args.env_file and names_no_file(args.env_file):
 		# (the default files are not read in its place: an alias of theirs may stand for other machines. As for --config_file, no typed word is repeated)
-		eprint('Warning: -ef, --env_file has a path with no file: no env file is read.')
+		eprint('Warning: -ef, --env_file has a path with no file: the default env files are not read.')
 	if '' in args.env_files:
 		eprint('Warning: -efs, --env_files has an empty path: it adds no file.')
 		args.env_files = [path for path in args.env_files if path]
@@ -9899,7 +9909,9 @@ def process_config_file(args):
 		else:
 			configFileToWriteTo = None
 		written = write_default_config(args,configFileToWriteTo,force=args.generate_config_file)
-		if not args.commands and not args.file and not args.copy_id:
+		# (with a command or a copy the exit code is theirs. Beside --copy_id alone a store that failed ends the run here, with 1, as up to 6.90: the
+		# key would be copied and the code be 0)
+		if not args.commands and not args.file and (not args.copy_id or configFileToWriteTo and not written):
 			# a failed write already printed the new config, the file holds the old one (or nothing)
 			if configFileToWriteTo and written:
 				# what was written: root may not read it back (an NFS home that squashes root)
@@ -10363,8 +10375,11 @@ def main(args = None):
 	global __mainReturnCode
 	global __failedHosts
 	global __returnZero
+	global _commands_started
 	# a program may call main() again: what an earlier call or a library run left is not this one's
-	__mainReturnCode, __failedHosts, __returnZero, __global_suppress_printout = 0, set(), False, False
+	__mainReturnCode, __failedHosts, __returnZero, __global_suppress_printout = 0, set(), DEFAULT_RETURN_ZERO, False
+	# (nothing runs yet: a Ctrl-C now stops it all, at the question about one-word commands too)
+	_commands_started = False
 	_counted_alias_loops.clear()
 	_look_up_again()
 	_closed_output_to_devnull()

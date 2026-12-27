@@ -938,7 +938,7 @@ mssh -f ./data/ allServers /tmp/data/
 
 ### `--config_file [CONFIG_FILE]` | None
 - Additional config file path to load options from.
-- Will be loaded last thus overwriting other config file values. Options on the command line go before its settings.
+- Loaded after the default config files, so its settings win over theirs. An option given on the command line wins over the file's setting.
 - Use without value to use `multiSSH3.config.json` in the current working directory. Where the name given is empty ( a script's `"$CONF"` with nothing in it ), mssh says so and reads only the default config files.
 - The file is named after `=` (`--config_file=FILE`), or as the next word unless mssh reads that word as an option or stops at it, or on Python 3.6 takes it as a command word ([the rules](#remote-commands-with-options)). A file whose name starts with `-` is therefore given as `--config_file=FILE`: after a bare `--config_file`, `-p.json` is `-p` with the value `.json` ([limitations](docs/limitations.md#two-ways-to-write---config_file-are-read-otherwise-than-you-may-mean)). `--config_file` in an option's value place is an error, except after `-ea` and `-ia`, which take it as their value (`-p --config_file=x` exits 2), and an option whose value is optional (`-k`, `-s`, `--store_config_file`) reads the line without `--config_file` and its file (`--store_config_file --config_file=base.json out.json` writes `out.json`).
 - It only names a file to read, also with `--generate_config_file`, which still prints to stdout. A `CONFIG_FILE` that does not exist, or is a directory, is ignored whole and not created: the warning, `Warning: The file given with --config_file was not found, ignoring it.`, names nothing, and the `> mssh ...` line and the history leave the option out. Only mssh's default name, `multiSSH3.config.json` (what a bare `--config_file` takes), is named when it is missing: `Warning: Config file 'multiSSH3.config.json' not found, ignoring it.`
@@ -1168,7 +1168,7 @@ options:
   --generate_config_file
                         Restore / generate using the build-in default configs with default config file chain and command line argument to write to --store_config_file / stdout
   --config_file [CONFIG_FILE]
-                        Load additional config file to apply, after the default ones. Options on the command line go before its settings. Use without a path will use multiSSH3.config.json
+                        Load additional config file to apply, after the default ones. An option given on the command line wins over its setting. Use without a path will use multiSSH3.config.json
   --store_config_file [STORE_CONFIG_FILE]
                         Refresh / store the specified config file with new params and command line args into the config file. Defaults to the first config file found in search path: /home/user/.multiSSH3.config.json
   --debug               Print debug information

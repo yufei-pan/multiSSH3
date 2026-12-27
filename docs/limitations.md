@@ -1970,3 +1970,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: nothing tells it from a path, and at Enter the same host gets it in the same place.
 - Revisit when: someone meets it.
 - Approved: chief's decision C1465, 2026-12-25 (not the user's words; to undo: "ask the host only behind commands known to take paths").
+
+### A second main() in a program keeps three options of the first
+- Kind: deferred
+- What the operator sees: in a program that calls `main()` twice, a second call without `--host_file`, `-dt` or `--force_truecolor` takes what the
+  first one was given: a name may go to the address that the first call's host file gave it. As in 6.90.
+- Why: each of the three is written into the setting that the next call's parser takes as its default.
+- Revisit when: the next version.

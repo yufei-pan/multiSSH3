@@ -435,3 +435,22 @@ def test_a_login_that_works_shows_its_own_output_alone(monkeypatch):
 	multiSSH3.run_command(host, threading.Semaphore(1), 5, ipmi_definitions_list=[{'username': 'a'}, {'username': 'b'}])
 
 	assert (host.returncode, host.stdout, host.stderr) == (0, ['Chassis Power is on'], [])
+
+
+def test_a_ctrl_c_in_a_try_leaves_what_it_had_printed(monkeypatch):
+	# the try that a Ctrl-C ends counts as a login that failed, and the next one does not start: its command may have run, and what it printed
+	# was lost (up to 6.90 too)
+	monkeypatch.setattr(multiSSH3, '_binPaths', {name: '/bin/' + name for name in ('sh', 'ipmitool', 'ssh')})
+	monkeypatch.setattr(multiSSH3, '_emo', False)
+
+	def popen(argv, **kwargs):
+		multiSSH3._emo = True
+		return _Ended(b'Chassis Power Control: Cycle\n', b'', 130)
+
+	monkeypatch.setattr(multiSSH3.subprocess, 'Popen', popen)
+	host = multiSSH3.Host('bmc1', 'power cycle', ipmi=True, ip='10.0.0.1')
+
+	multiSSH3.run_command(host, threading.Semaphore(1))
+
+	assert host.returncode == 130
+	assert host.stdout == ['Chassis Power Control: Cycle'] and host.stderr[-1:] == ['Not started: Ctrl C']

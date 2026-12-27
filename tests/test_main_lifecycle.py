@@ -663,7 +663,7 @@ def test_an_empty_path_to_an_added_env_file_or_a_hosts_file_is_said_once(monkeyp
 	assert not [line for line in said + history.read_text().splitlines() if "=''" in line]
 
 
-NO_ENV_FILE = "Warning: -ef, --env_file has a path with no file: no env file is read."
+NO_ENV_FILE = "Warning: -ef, --env_file has a path with no file: the default env files are not read."
 NO_ADDED_ENV_FILE = "Warning: -efs, --env_files has a path with no file: it adds none."
 
 
@@ -672,6 +672,8 @@ NO_ADDED_ENV_FILE = "Warning: -efs, --env_files has a path with no file: it adds
 	(["-ef", "{none}"], "127.0.0.9", ["127.0.0.9"], 0, [NO_ENV_FILE]),
 	(["-ef", "{none}", "--script"], "127.0.0.9,MSSH_TEST_RACK", ["127.0.0.9"], 1, [NO_ENV_FILE]),
 	(["-ef", "{folder}"], "127.0.0.9", ["127.0.0.9"], 0, [NO_ENV_FILE]),
+	# (the files of -efs are read all the same)
+	(["-ef", "{none}", "-efs", "{own}"], "MSSH_TEST_RACK", ["127.0.0.2"], 0, [NO_ENV_FILE]),
 	(["-efs", "{none}", "-efs", "{own}", "-efs", "{none}"], "MSSH_TEST_RACK", ["127.0.0.2"], 0, [NO_ADDED_ENV_FILE]),
 	(["-efs", "{none}"], "MSSH_TEST_RACK", ["127.0.0.1"], 0, [NO_ADDED_ENV_FILE]),
 	# one that is there and cannot be read
@@ -1687,22 +1689,26 @@ def test_a_ctrl_c_with_no_host_running_is_no_success(monkeypatch, capsys, argv, 
 	assert said in capsys.readouterr().err
 
 
-def test_a_reader_of_the_output_that_left_is_no_ctrl_c(monkeypatch, capsys):
-	# mssh h 'a b' 'c d' | head -1: no more commands start, and the exit code is that of what ran
+@pytest.mark.parametrize("pressed, code", [(False, 0), (True, 1)], ids=["the reader left", "a Ctrl-C that ended the reader too"])
+def test_a_reader_of_the_output_that_left_is_no_ctrl_c(monkeypatch, capsys, pressed, code):
+	# mssh h 'a b' 'c d' | head -1: no more commands start, and the exit code is that of what ran. mssh h 'a b' 'c d' | tee log, and a Ctrl-C,
+	# which ends tee too: the second command ran nowhere, so no 0
 	monkeypatch.setattr(multiSSH3.os, "dup2", lambda *fds: None)
 	ran = []
 
 	def run(hosts, **kwargs):
 		ran.append(hosts[0].command)
 		hosts[0].returncode = 0
+		# (what signal_handler does for the first Ctrl-C)
+		multiSSH3._emo = pressed or multiSSH3._emo
 		multiSSH3._output_reader_gone()
 
 	monkeypatch.setattr(multiSSH3, "processRunOnHosts", run)
 	with pytest.raises(SystemExit) as exc_info:
 		multiSSH3.main(["127.0.0.1", "echo first", "echo second", "--no_history"])
 
-	assert (exc_info.value.code, ran) == (0, ["echo first"])
-	assert "Ctrl C" not in capsys.readouterr().err
+	assert (exc_info.value.code or 0, ran) == (code, ["echo first"])
+	assert ("Ctrl C" in capsys.readouterr().err) == pressed
 
 
 @pytest.mark.parametrize("argv, ran, code", [
@@ -1781,3 +1787,32 @@ def test_a_timeout_of_none_is_no_timeout(fake_host, monkeypatch, tmp_path):
 	multiSSH3.run_command(host, threading.Semaphore(1), timeout=None)
 
 	assert (host.returncode, host.stdout, host.stderr) == (3, ["done"], [])
+
+
+@pytest.mark.parametrize("configured, code", [(True, 0), (False, 2)])
+def test_a_config_that_returns_zero_holds_from_the_start(monkeypatch, configured, code):
+	# DEFAULT_RETURN_ZERO, where mssh ends before it takes over the options: -p - with nobody to ask
+	monkeypatch.setattr(multiSSH3, "DEFAULT_RETURN_ZERO", configured)
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: False)
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["--no_history", "-p", "-", "127.0.0.1", "true"])
+
+	assert exc_info.value.code == code
+
+
+def test_a_ctrl_c_at_the_question_of_a_second_main_runs_nothing(monkeypatch, capsys):
+	# a program that calls main() again: what ran before left the Ctrl-C handler to think that commands run, and the command then ran all the same
+	monkeypatch.setattr(multiSSH3, "_commands_started", True)
+	monkeypatch.setattr(multiSSH3, "_emo", False)
+	ran = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: ran.extend(hosts))
+
+	def asked(*args, **kwargs):
+		multiSSH3.signal_handler(multiSSH3.signal.SIGINT, None)
+		return ""
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", asked)
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["127.0.0.1", "echo", "one", "--no_history"])
+
+	assert (exc_info.value.code, ran) == (1, [])

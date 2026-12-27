@@ -495,3 +495,15 @@ def test_the_key_is_copied_where_the_line_writes_a_config_too(monkeypatch, tmp_p
 	assert _main(option.format(tmp_path), "-ci", "-p", "pw", "mock-[a-b]") == 0
 	assert (tmp_path / written).exists()
 	assert sorted(line.rsplit(" ", 1)[1] for line in _copy_id_lines(argvs)) == ["mock-a", "mock-b"]
+
+
+@pytest.mark.parametrize("words, code, copies", [([], 1, 0), (["hostname"], 0, 1)], ids=["the key alone", "with a command"])
+def test_a_config_that_cannot_be_stored_beside_copy_id(monkeypatch, tmp_path, words, code, copies):
+	# the key alone: the exit code would be the copy's, 0, and nothing would say that the config is not stored. With a command the code is the command's, as
+	# beside one without --copy_id
+	argvs = _fake_tools(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3, "__configs_from_file", {})
+	(tmp_path / "a file").write_text("")
+
+	assert _main("--store_config_file={}/a file/mssh.json".format(tmp_path), "-ci", "-p", "pw", "mock-a", *words) == code
+	assert len(_copy_id_lines(argvs)) == copies

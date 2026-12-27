@@ -1177,6 +1177,14 @@ def test_a_host_that_answers_again_on_its_interface_comes_off_the_list(monkeypat
 	assert multiSSH3._read_unavailable_hosts_file(str(path)) == {}
 
 
+def test_a_host_that_another_mssh_took_off_the_list_is_tried_by_a_program_s_next_call(monkeypatch, tmp_path):
+	path, run = _runs_over(monkeypatch, tmp_path, {"10.0.0.7"})
+	assert (run(None), run(None)) == (["mock-a"], [])
+	path.write_text("#written,{}\n".format(int(multiSSH3.time.time())))
+
+	assert run(None) == ["mock-a"]
+
+
 @pytest.mark.parametrize("skip_unreachable", [True, False])
 def test_what_another_mssh_put_on_the_list_meanwhile_stays(monkeypatch, tmp_path, skip_unreachable):
 	# up to 6.90 the one that ended later wrote back the list as it had read it at its start: a host that another had found to answer again
@@ -1264,3 +1272,14 @@ def test_a_key_copied_over_a_route_of_ea_leaves_the_list_as_it_was(monkeypatch, 
 	multiSSH3.run_command_on_hosts(hosts="mock-a", copy_id=True, extraargs="-p 2222", no_watch=True, no_output=True, no_history=True, called=True)
 
 	assert len(copied) == 1 and "mock-a" in multiSSH3._read_unavailable_hosts_file(str(path))
+
+
+def test_the_debug_line_of_the_list_leaves_stdout_to_the_output(monkeypatch, tmp_path, capsys):
+	# with "__DEBUG_MODE": true in a config (6.91 reads it in a command-line run too) the list was printed ahead of -j's output
+	_runs_with_ea(monkeypatch, tmp_path, [None])
+	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", True)
+
+	multiSSH3.run_command_on_hosts(hosts="mock-a", commands=["true"], no_watch=True, no_output=True, no_history=True, called=True)
+
+	said = capsys.readouterr()
+	assert said.out == "" and "Unreachable hosts: {'mock-a': " in said.err
