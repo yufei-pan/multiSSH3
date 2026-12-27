@@ -878,6 +878,9 @@ AS_TYPED = [(setting, line, rest, line + rest, closer) for setting, line, rest, 
 	('', 'su root -c "mssh web1 \\"tail \\$f /srv/lo/l', '', '\\""'),
 	('', 'watch "mssh web1 \\"echo \\$HOME; cat /srv/lo/l', '', '\\""'),
 	('', 'sudo sh -c "mssh web1 \\"echo \\`pwd\\`; rm -rf *; tail /srv/lo/l', '', '\\""'),
+	# a quoted part right behind the outer quote, one name going on and several
+	('', "bash -c 'mssh web1 cat /srv/one/d", "'\"x\"", ''),
+	('', "bash -c 'mssh web1 cat /srv/lo/l", "'\"x\"", ''),
 	# a \ and a line break in a $(...)
 	('', 'mssh web1 "x=$(date \\' + NEWLINE + '  +%F); rm -rf /srv/lo/l', '', '"'),
 	# two ' in a quote are one to zsh with rc_quotes, here with none written so
