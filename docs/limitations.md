@@ -1832,6 +1832,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: chief's decision C1584, 2026-12-27 (not the user's words; to undo: "keep each host's address in the index"); beside `--config_file`
   or an `-ea` of its own: chief's decision C1617, 2026-12-27 (not the user's words; to undo: "read the file named on the line at every TAB").
 
+### A setting whose value ends in mssh's name is taken for mssh itself
+- Kind: deferred
+- What the operator sees: `MSSH_HOME=/opt/mssh mssh web1 uptime` warns `mssh: unknown host`, and TAB learns nothing from that line; `LOG=/x/mssh ./run.sh web1` gets
+  a warning on `run.sh`. As up to 6.90. Nothing else changes: the line runs as typed.
+- The way out: `export MSSH_HOME=/opt/mssh` on a line of its own.
+- Why: the first word that ends in mssh's name counts as mssh, also behind a `=`.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-27.
+
 ### TAB offers no group from an env file that the config names by a relative path
 - Kind: known limitation
 - What the operator sees: with `DEFAULT_ENV_FILES: ["hosts.env"]` a run reads the file of the folder it starts in; TAB does not offer that file's groups,
