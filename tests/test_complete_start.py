@@ -42,8 +42,11 @@ def start(tmp_path, limit, delay, picking=0, status=0, request=b'the request', c
 	started = time.monotonic()
 	process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True, env=dict(os.environ, TMPDIR=str(folder)))
 	try:
-		process.stdin.write(request)
-		process.stdin.close()
+		try:
+			process.stdin.write(request)
+			process.stdin.close()
+		except BrokenPipeError:
+			pass  # (with no time at all the script can have ended before the request is written)
 		if ctrl_c:
 			there = tmp_path / 'fake-picker.picks' if ctrl_c == 'picking' else pids
 			end = time.monotonic() + WAIT
