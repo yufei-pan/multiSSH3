@@ -889,26 +889,30 @@ def _collect(words, roles, spec, skip=()):
 def _one_host(name):
 	return 1
 
-def _names_several_hosts(hosts, alias_size):
+def _names_several_hosts(hosts, alias_size, user=''):
 	'''
-	Whether a hosts argument names more than one host: a list, a range or a network, an alias of more (alias_size: a name -> how many hosts it
-	stands for), or what the shell expands.
+	Whether a run on a hosts argument makes more than one login: it is a list, a range or a network, an alias of more (alias_size: a name -> how
+	many hosts it stands for) or what the shell expands, or user, -u's value, names several users, each of which mssh logs in as to each host
+	written with none of its own.
 	'''
 	words = set(split_hosts(hosts))
+	users = bool(_EXPANSION_CHARS.intersection(user)) or _range_size(user) != 1
 	return len(words) > 1 or any(_EXPANSION_CHARS.intersection(word) or '/' in word or _range_size(word) != 1
-		or _ipv4_range(word.rpartition('@')[2]) or alias_size(word.rpartition('@')[2]) > 1 for word in words)
+		or _ipv4_range(word.rpartition('@')[2]) or alias_size(word.rpartition('@')[2]) > 1 or users and '@' not in word for word in words)
 
 def each_apart(words, roles, spec, default=False, alias_size=_one_host, hosts=None):
 	'''
 	Whether mssh takes each command word of a line, typed one by one, for the command of one host, and not all of them for one command: one on
-	one (-11, or default, the config's) on a line that names several hosts (multiSSH3.run_command_on_hosts). hosts: the hosts argument, else the
+	one (-11, or default, the config's) on a line that makes several logins (multiSSH3.run_command_on_hosts). hosts: the hosts argument, else the
 	line's.
 	'''
 	if not (default or any(option.dest == 'oneonone' for option in _flags_given(words, roles, spec))):
 		return False
 	if hosts is None:
 		hosts = next((token.text for token, (role, _) in zip(words, roles) if role == ROLE_HOSTS), '')
-	return _names_several_hosts(hosts, alias_size)
+	users = [token.text if role == ROLE_VALUE else spec.lookup(token.text)[1] for token, (role, option) in zip(words, roles)
+		if option is not None and option.dest == 'username']
+	return _names_several_hosts(hosts, alias_size, next((user for user in reversed(users) if user), ''))
 
 def line_features(words, spec, apart=None):
 	'''
@@ -926,8 +930,8 @@ def line_features(words, spec, apart=None):
 	options, hosts, commands = _collect(words, roles, spec)
 	texts = [text for text, _ in commands]
 	# a copy's words are paths, each one its own. Else they are learned as mssh runs them (multiSSH3.process_commands), however they were
-	# quoted here: one command of them all, but each a command of its own one on one on several hosts. Where a word holds a blank mssh runs
-	# each word as a command too; the unquoted words beside it are still learned as one
+	# quoted here: one command of them all, but each a command of its own one on one with several logins. Where a word holds a blank mssh
+	# runs each word as a command too; the unquoted words beside it are still learned as one
 	if _mode(option.dest for option, _ in options) not in PATH_MODES:
 		if any(len(text.split()) > 1 for text in texts):
 			texts = _join_commands(commands)
@@ -1254,7 +1258,8 @@ class HistoryEntry(object):
 		# (-11 is in the line then, whoever turned it on)
 		if (len(commands) > 1 and all(len(command.split()) == 1 for command in self.commands)
 				and any(option.dest == 'oneonone' for option, _ in self.options) and _mode(option.dest for option, _ in self.options) not in PATH_MODES
-				and not _names_several_hosts(self.hosts, alias_size)):
+				and not _names_several_hosts(self.hosts, alias_size,
+					next((value for option, value in reversed(self.options) if option.dest == 'username' and value), ''))):
 			commands = [' '.join(commands)]
 		return make_features(self.options, self.hosts, commands)
 
@@ -2333,9 +2338,10 @@ def collect_aliases(mssh, history_tokens, known):
 
 	An env file variable counts when it was used as a host, when its value holds a "," or a
 	range, or when everything it expands to is an IP address or a known host. Values with other
-	characters (paths, prompts, ...) never count, nor does a network: a no_proxy's or a SUBNET's
-	addresses would stand at TAB in place of the few hosts known in it. A variable whose name says
-	that it holds a secret (MYPASS='hunter2,x9') counts only once it was used as a host.
+	characters (paths, prompts, ...) never count, but for the blanks of a list once it was used as
+	a host, nor does a network: a no_proxy's or a SUBNET's addresses would stand at TAB in place of
+	the few hosts known in it. A variable whose name says that it holds a secret
+	(MYPASS='hunter2,x9') counts only once it was used as a host.
 
 	Returns:
 		dict: name -> (source, member host names, the user each member is written with or '')
@@ -2366,11 +2372,17 @@ def collect_aliases(mssh, history_tokens, known):
 		if name in history_tokens or ',' in value or '[' in value or all(_is_ip(member) or member in known for member in members):
 			aliases[name] = ('env_file', members, users)
 	for name in history_tokens:
-		if name in aliases or not name.isidentifier() or not _in_environ(name):
+		if name in aliases or not name.isidentifier():
+			continue
+		exported = _in_environ(name)
+		# (an env file's list with blanks in it, rack="web1 web2", is none of the loop's above, and mssh runs its hosts apart. Not one with
+		# a "/": a network's addresses would stand at TAB)
+		value = variables.get(name) or ''
+		if not (exported or value and '/' not in value and set(value) <= _ALIAS_VALUE_CHARS.union(' \t')):
 			continue
 		members, users = expand(name)
 		if members and members != [name]:
-			aliases[name] = ('env', members, users)
+			aliases[name] = ('env' if exported else 'env_file', members, users)
 	return aliases
 
 def file_signature(path):
@@ -2474,9 +2486,9 @@ def build_index(directory, now=None, mssh=None):
 	lines, offset, inode = read_history(history_path)
 	flag_sets, flag_defaults = flag_settings(parser)
 	memory = MemoryKnowledge()
-	# (a name that mssh takes for an alias counts as several hosts: words are joined only where the line surely names one)
+	# (as many hosts as mssh makes of a name: an alias's members, one of any other)
 	memory.add_history(lines, spec, now, _states_the_default(spec, flag_sets, flag_defaults),
-		lambda name: 2 if mssh._local_hostname_source(name) in ('env', 'env_file') else 1)
+		lambda name: len(mssh.expand_hostnames_local([name])[0]))
 	features, record_rows, postings, fweights, fcounts, flast = serialize_knowledge(memory)
 	history_tokens = {feature[2:] for feature in features if feature.startswith('t:')}
 	hosts = {}

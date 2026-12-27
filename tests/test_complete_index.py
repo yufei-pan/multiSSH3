@@ -394,6 +394,32 @@ def test_a_host_that_failed_by_the_route_of_the_mssh_config_is_said_down(home, m
 	assert [item.message for item in found if item.kind == 'unreachable'] == ['jump1: will be skipped - unreachable in a recent mssh run']
 
 
+def test_the_words_of_a_one_on_one_line_on_a_group_are_learned_as_mssh_ran_them(home, monkeypatch):
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	# a group of one host, a group with a blank in its list and a network's variable, each used as a host
+	(home / 'hosts.env').write_text('head=web1\nrack="web1 web2"\nSUBNET="10.9.9.0/30 web9"\n')
+	entry = '{}\t/x/multiSSH3.py\t-su -11{}\t{}\t{}\n'.format
+	then = int(NOW)
+	(home / '.mssh_history').write_text(entry(then - 40, '', 'head', 'systemctl status slurmd') + entry(then - 30, '', 'rack', 'hostname uptime')
+		+ entry(then - 20, '', 'SUBNET', 'true'))
+	index, directory = build()
+	table = mc.HostTable(index)
+	assert table.named('head') == 1 and table.named('rack') == 2
+	# ... the network's addresses do not stand at TAB
+	assert table.alias_index('SUBNET') is None and not [name for name in table.names if name.startswith('10.9.9.') and name != '10.9.9.9']
+
+	def learned(knowledge):
+		return sorted(text[2:] for _, text in knowledge.feature_range('c:'))
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
+	assert learned(engine.knowledges[0]) == ['hostname', 'systemctl status slurmd', 'true', 'uptime']
+	# ... and from the lines the index does not hold yet, a range of users a login each
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write(entry(then - 10, '', 'head', 'journalctl -u slurmd') + entry(then - 5, '', 'rack', 'date df')
+			+ entry(then - 2, " -u='u[1-2]'", 'web7', 'id who'))
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
+	assert learned(engine.knowledges[1]) == ['date', 'df', 'id', 'journalctl -u slurmd', 'who']
+
+
 def test_the_words_of_a_one_on_one_line_are_learned_as_mssh_ran_them(home, monkeypatch):
 	monkeypatch.setenv('grp', 'web1,web2')
 	with open(str(home / '.mssh_history'), 'a') as f:
