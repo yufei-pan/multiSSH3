@@ -61,15 +61,48 @@ def test_bash_completes_in_a_real_shell(setup, bash_completion, debug):
 		assert debug_log_size(env) == logged
 
 
-def test_bash_ignores_the_heal_a_shell_of_6_38_left_in_an_exported_prompt_command(tmp_path):
-	# 6.38 put _mssh_complete_heal; in PROMPT_COMMAND, which a tmux pane or a nested bash inherits when it is exported
+@pytest.mark.parametrize('left', ['heal', 'rearm', 'keys'])
+def test_bash_takes_out_what_an_older_shell_left_in_an_exported_prompt_command(tmp_path, left):
+	# 6.38 put _mssh_complete_heal; in PROMPT_COMMAND, and up to 6.90 _mssh_complete_rearm; and _mssh_complete_keys;, which a tmux pane or a
+	# nested bash inherits when it is exported
 	env, home = make_home(tmp_path, HISTORY)
-	session = bash_session(home, dict(env, PROMPT_COMMAND='_mssh_complete_heal;history -a'), glue_file(home, 'bash'), False)
+	session = bash_session(home, dict(env, PROMPT_COMMAND='_mssh_complete_{};history -a'.format(left)), glue_file(home, 'bash'), False)
 	try:
 		session.send('true\r')
 		session.read_until(b'@@READY@@')
 		session.send('true\r')
 		session.read_until(b'@@READY@@')
+		session.send('echo "@@[${PROMPT_COMMAND}]@@"\r')
+		assert '@@[history -a]@@' in session.read_until(b']@@\r\n')
+	finally:
+		session.close()
+	assert b'command not found' not in session.output
+
+
+@pytest.mark.parametrize('operators', ["export PROMPT_COMMAND=:", "PROMPT_COMMAND=(: 'zzstatus=$?')"], ids=['exported', 'array'])
+def test_bash_a_shell_started_from_this_one_says_nothing_of_the_glue_s_entries_in_prompt_command(tmp_path, operators):
+	# a shell without the glue inherits an exported PROMPT_COMMAND, and with it the entries that take the keys at the first prompt and
+	# Ctrl-R at the next one: one started by the rc file behind the mssh block, and one by a command found with Ctrl-R
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	(home / '.bash_history').write_text('bash --norc --noprofile -i\n')
+	session = bash_session(home, env, glue_file(home, 'bash'), False, pre=operators,
+		extra="printf 'true\\ntrue\\n' | bash --norc --noprofile -i")
+	try:
+		session.send('\x12norc\r')
+		session.read_until(b'$ ')
+		session.send('true\r')
+		session.send('echo "zz""child=$SHLVL"\r')
+		assert 'zzchild=2' in session.read_until(b'zzchild=2')
+		session.send('exit\r')
+		session.read_until(b'@@READY@@')
+		# the keys are taken again at the next prompt, and the entry is gone
+		session.send('echo "@@[${PROMPT_COMMAND[*]}]@@"\r')
+		assert '_mssh' not in session.read_until(b']@@\r\n').rsplit('@@[', 1)[1]
+		session.read_until(b'@@READY@@')
+		session.send('mssh gpu[01-16] \x12')
+		assert 'commands for gpu' in session.read_until(b'commands for gpu')
+		session.send('\x1b')
 	finally:
 		session.close()
 	assert b'command not found' not in session.output

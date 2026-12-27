@@ -8888,11 +8888,15 @@ _mssh_complete_ctrl_r_key() {
 			bind -m "$_mssh_complete_keymap" "$_mssh_complete_binding"
 			bind -m "$_mssh_complete_keymap" '"\C-x\C-y": "\C-r"'
 			_mssh_complete_unarmed="${_mssh_complete_unarmed-} $_mssh_complete_keymap"
-			[[ ${PROMPT_COMMAND-} == *_mssh_complete_rearm\;* ]] || PROMPT_COMMAND="_mssh_complete_rearm;${PROMPT_COMMAND-}"
+			[[ ${PROMPT_COMMAND-} == *'${_mssh_complete_at_next-};'* ]] || PROMPT_COMMAND='${_mssh_complete_at_next-};'"${PROMPT_COMMAND-}"
 			;;
 	esac
 	return 0
 }
+
+# the glue's entries in PROMPT_COMMAND name their functions through variables that are not exported: a shell started from this one
+# inherits an exported PROMPT_COMMAND but no function, and an entry is nothing there
+_mssh_complete_at_next=_mssh_complete_rearm
 
 _mssh_complete_rearm() {
 	# PROMPT_COMMAND, once after a Ctrl-R fallback: Ctrl-R opens the picker again
@@ -8907,7 +8911,7 @@ _mssh_complete_rearm_now() {
 		[[ -n $_mssh_complete_keymap ]] && _mssh_complete_arm "$_mssh_complete_keymap"
 	done
 	_mssh_complete_unarmed=
-	PROMPT_COMMAND=${PROMPT_COMMAND//_mssh_complete_rearm;/}
+	PROMPT_COMMAND=${PROMPT_COMMAND//'${_mssh_complete_at_next-};'/}
 	return $_mssh_complete_status
 }
 
@@ -8999,8 +9003,11 @@ _mssh_complete_space_key() {
 	(( READLINE_POINT += 1 ))
 }
 
-# a shell of 6.38 put _mssh_complete_heal; in PROMPT_COMMAND, and an exported one reaches this shell (a tmux pane): this glue has no heal
+# a shell of 6.38 put _mssh_complete_heal; in PROMPT_COMMAND, and older glue _mssh_complete_rearm; or _mssh_complete_keys; as they stand: an
+# exported one reaches this shell (a tmux pane), where they come out (this glue has no heal, and its own entries are written otherwise)
 [[ ${PROMPT_COMMAND-} == *_mssh_complete_heal\;* ]] && PROMPT_COMMAND=${PROMPT_COMMAND//_mssh_complete_heal;/}
+[[ ${PROMPT_COMMAND-} == *_mssh_complete_rearm\;* ]] && PROMPT_COMMAND=${PROMPT_COMMAND//_mssh_complete_rearm;/}
+[[ ${PROMPT_COMMAND-} == *_mssh_complete_keys\;* ]] && PROMPT_COMMAND=${PROMPT_COMMAND//_mssh_complete_keys;/}
 
 if [[ -n ${BLE_VERSION-} ]]; then
 	_mssh_complete_bytes=0
@@ -9267,7 +9274,7 @@ elif [[ $- == *i* ]] && (( BASH_VERSINFO[0] >= 4 )); then
 
 	_mssh_complete_take_keys() {
 		local _mssh_complete_keys_status=$1 _mssh_complete_keymap _mssh_complete_line _mssh_complete_binding
-		PROMPT_COMMAND=${PROMPT_COMMAND//_mssh_complete_keys;/}
+		PROMPT_COMMAND=${PROMPT_COMMAND//'${_mssh_complete_at_first-};'/}
 		[[ -o emacs || -o vi ]] || return $_mssh_complete_keys_status
 		for _mssh_complete_keymap in emacs vi-insert; do
 			# take Ctrl-R only when its binding can be called back (and is not already ours)
@@ -9312,7 +9319,8 @@ elif [[ $- == *i* ]] && (( BASH_VERSINFO[0] >= 4 )); then
 		fi
 		return $_mssh_complete_keys_status
 	}
-	[[ ${PROMPT_COMMAND-} == *_mssh_complete_keys\;* ]] || PROMPT_COMMAND="_mssh_complete_keys;${PROMPT_COMMAND-}"
+	_mssh_complete_at_first=_mssh_complete_keys
+	[[ ${PROMPT_COMMAND-} == *'${_mssh_complete_at_first-};'* ]] || PROMPT_COMMAND='${_mssh_complete_at_first-};'"${PROMPT_COMMAND-}"
 fi
 '''
 
