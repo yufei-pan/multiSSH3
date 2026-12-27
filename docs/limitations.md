@@ -1979,9 +1979,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### In fish, TAB reads quotes as bash does
 - Kind: deferred
-- What the operator sees: in a word whose single quotes hold `\\` or `\'`, or whose double quotes hold a `\` in front of a line break or a blank, TAB asks no host.
+- What the operator sees: in a word whose single quotes hold `\\` or `\'`, or whose double quotes hold a `\` in front of a line break or a blank, or that holds a
+  `\` in front of a line break or a blank outside its quotes, as between two quoted parts, TAB asks no host.
   With this machine's names it does as before: a name that goes in writes the word anew by bash's reading, every `\\` in single quotes doubled and the line break
   turned into `\ `, so the hosts get another command (`s/\\./_/g` where `s/\./_/g` was meant). In a double-quoted word with `` \` `` TAB puts nothing in.
+  With this machine's names the word behind one that holds `\'` is hit too: a TAB there puts a piece of the earlier word in front of the name
+  (`mssh web1 echo 'it\'s' /x/l` becomes `... 'it\'s' it\\s\ /x/log-a`, in fish 4 `... 'it\'s' 'it\\s /x/log-a'`). The host's names go in right there.
 - The way out: finish such a name by hand, or read the line before Enter.
 - Why: the engine splits fish's line by bash's quoting rules.
 - Revisit when: planned for the next version, which is to read fish's quotes as fish does.
