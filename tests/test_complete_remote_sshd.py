@@ -275,7 +275,7 @@ def test_a_directory_that_is_not_there_or_is_a_file_gives_no_answer(server):
 def test_no_connection_open(server):
 	host = server()
 	answers = host.tab()
-	assert len(answers) == 1 and 'more=61.00' in directives(answers[0]) and host.calls() == ['-G']
+	assert len(answers) == 1 and 'more=65.00' in directives(answers[0]) and host.calls() == ['-G']
 
 
 def end(pid):

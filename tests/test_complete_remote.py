@@ -182,8 +182,8 @@ def test_the_host_s_names_come_as_a_second_answer(remote):
 	host = remote()
 	first, second = host.query('mssh web1 tail /var/log/s')
 	assert without_more(first) == host.query('mssh web1 tail /var/log/s', flags='')[0]
-	# (the shell waits a second longer than the host is given: it reads the answer a byte at a time)
-	assert 'more=31.00' in directives(first) and any(line[:2] == 'X ' for line in first)
+	# (the shell waits five seconds longer than the host is given: mssh says whom to ask meanwhile, and the shell reads the answer)
+	assert 'more=35.00' in directives(first) and any(line[:2] == 'X ' for line in first)
 	assert words(second) == ['/var/log/secure', '/var/log/sssd/', '/var/log/syslog']
 	assert {'nodefault', 'listed'} <= set(directives(second)) and not any(word.startswith('more') for word in directives(second))
 	assert not [line for line in second if line[:2] == 'X '] and second[-2:] == ['E', '']

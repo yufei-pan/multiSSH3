@@ -12730,10 +12730,13 @@ def _cmd_query():
 	nul = request.flags.get('nul', '1') != '0'
 	question = response.question
 	if question is not None:
-		# a second answer may follow: the shell waits for the seconds the host is given and one more, in which mssh says whom to ask and the shell
-		# reads the answer, a byte at a time: 5,000 words of 100 characters took it 0.4 to 0.9 s from the end of the host's listing (bash 5.2, a load
-		# of 130, 9 runs). A silent host costs nothing more: the shell's read ends with this process
-		response.directives.add('more={:.2f}'.format(question.limit + 1.0))
+		# a second answer may follow: the shell waits for the seconds the host is given and five more. A backstop for an engine that hangs, no
+		# limit on its work: in them mssh says whom to ask (20 to 40 ms, and 8 to 30 ms more for each 1,000 hosts, many times that on a loaded
+		# machine) and the shell reads the answer, a byte at a time (5,000 words of 100 characters took it 0.4 to 0.9 s from the end of the host's
+		# listing: bash 5.2, a load of 130, 9 runs). With one second in place of five a loaded machine gave up before the answer, and today's word
+		# went in front of keys typed meanwhile (on 0.7 of a CPU: 37 TABs of 80, none of 80 with five). A silent host costs nothing more: the
+		# shell's read ends with this process
+		response.directives.add('more={:.2f}'.format(question.limit + 5.0))
 	sys.stdout.buffer.write(format_response(response, nul=nul))
 	sys.stdout.buffer.flush()
 	if question is not None:
