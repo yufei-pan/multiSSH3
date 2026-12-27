@@ -394,6 +394,15 @@ def test_a_host_that_failed_by_the_route_of_the_mssh_config_is_said_down(home, m
 	assert [item.message for item in found if item.kind == 'unreachable'] == ['jump1: will be skipped - unreachable in a recent mssh run']
 
 
+def test_the_lines_of_the_shell_s_history_are_one_on_one_where_the_config_says_so(home, monkeypatch):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_ONE_ON_ONE', True)
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	(home / '.mssh_history').write_text('')
+	_, directory = build()
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', '', history=['mssh web1,web2 hostname uptime']), directory, NOW)
+	assert sorted(text[2:] for _, text in engine.knowledges[-1].feature_range('c:')) == ['hostname', 'uptime']
+
+
 def test_the_words_of_a_one_on_one_line_on_a_group_are_learned_as_mssh_ran_them(home, monkeypatch):
 	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
 	# a group of one host, a group with a blank in its list and a network's variable, each used as a host

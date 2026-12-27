@@ -8078,13 +8078,25 @@ def test_bash_tab_and_the_first_prompt_leave_the_last_background_job_to_the_oper
 		session.settle = True
 		session.send('echo "@@${!-none}@@"\r')
 		assert '@@none@@' in session.read_until(b'@@\r\n')
-		session.send('sleep 100 & job=$!\r')
+		session.send('true & job=$!\r')
 		session.read_until(b'@@READY@@')
+		# (a word broken at =, one whose directory may hold a command, and one of this machine's behind -f with a $ in it too)
 		for line in ('mssh web1 sle', 'mssh web1 "sle', 'mssh -f ./zzf', 'mssh web1 ./zzf', 'mssh web1 cat ./zzf', 'mssh web1 zzc zz',
-				'mssh web1 zzw zz', 'mssh web1 cd ~roo', 'mssh web1 echo $HOM'):
+				'mssh web1 zzw zz', 'mssh web1 cd ~roo', 'mssh web1 echo $HOM', 'mssh web1 zzw x=zz', "mssh web1 cat './$(zz)/zz", 'mssh -f "$PWD/zzf'):
 			session.line_after(line)
 			session.send('echo "@@$(( $! == job ))@@"\r')
 			assert '@@1@@' in session.read_until(b'@@\r\n'), line
+	finally:
+		session.close()
+
+
+def test_bash_the_first_prompt_with_the_line_editor_on_leaves_the_last_background_job_to_the_operator(tmp_path):
+	# the glue reads what space does there: by a <( ) of the operator's shell, $! named it
+	env, home = make_home(tmp_path, HISTORY)
+	session = bash_session(home, dict(env, MSSH_COMPLETE_EDITOR='1'), glue_file(home, 'bash'), False)
+	try:
+		session.send('echo "@@${!-none}@@"\r')
+		assert '@@none@@' in session.read_until(b'@@\r\n')
 	finally:
 		session.close()
 
@@ -8097,7 +8109,7 @@ def test_blesh_tab_and_the_first_prompt_leave_the_last_background_job_to_the_ope
 	try:
 		session.send('echo "@@${!-none}@@"\r')
 		assert '@@none@@' in session.read_until(b'@@none@@')
-		session.send('sleep 100 & job=$!\r')
+		session.send('true & job=$!\r')
 		session.settle_down()
 		session.send('mssh web1 sle\t')
 		session.settle_down()

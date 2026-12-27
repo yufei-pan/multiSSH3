@@ -732,6 +732,13 @@ def test_the_commands_of_a_one_on_one_history_line(options, hosts, learned):
 	assert sorted(text[2:] for text, _ in knowledge.feature_range('c:')) == learned
 
 
+def test_the_paths_of_a_copy_one_on_one_are_not_joined():
+	# on one host the words typed one by one are one command, but a copy's words are its paths
+	knowledge = mc.MemoryKnowledge()
+	knowledge.add_history([line(NOW, '-su -11 -fs', 'web1', '/etc/hosts /etc/resolv.conf')], SPEC, NOW)
+	assert sorted(text[2:] for text, _ in knowledge.feature_range('f:')) == ['/etc/hosts', '/etc/resolv.conf']
+
+
 def one_on_one_engine(history, hosts=None, default=False):
 	engine = mc.Engine(SPEC, [memory(history)], hosts)
 	engine.flag_defaults = {'oneonone': default}

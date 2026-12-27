@@ -1087,6 +1087,16 @@ def test_a_prefix_of_the_mssh_config(skipping, monkeypatch, name, options, given
 	assert bool(warnings(skipping, 'mssh {} node05 uptime'.format(options))[0]) == plain
 
 
+def test_a_prefix_of_the_mssh_config_for_ipmi_counts_where_the_config_turns_ipmi_on(skipping, monkeypatch):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_IPMI_INTERFACE_IP_PREFIX', '10.9')
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_IPMI', True)
+	parser = multiSSH3.get_parser()
+	skipping.spec = mc.spec_from_parser(parser)
+	skipping.flag_sets, skipping.flag_defaults = mc.flag_settings(parser)
+	unavailable(skipping, 'node05')
+	assert warnings(skipping, 'mssh node05 uptime')[0] == []
+
+
 def test_the_route_of_the_mssh_config_stands_where_the_line_gives_none(skipping):
 	down_both_ways(skipping)
 	# as the index holds what DEFAULT_EXTRA_ARGS says (test_complete_index): mssh lists node05 with that route's mark

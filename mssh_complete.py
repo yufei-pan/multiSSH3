@@ -4279,8 +4279,6 @@ class Engine(object):
 		'''
 		given = {}
 		for token, (role, option) in zip(words, roles):
-			if role == ROLE_SEPARATOR:
-				break
 			if option is not None and option.dest in ('extraargs', 'interface_ip_prefix', 'ipmi_interface_ip_prefix', 'config_file'):
 				value = token.text if role == ROLE_VALUE else self.spec.lookup(token.text)[1]
 				if value is not None:
