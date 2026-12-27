@@ -253,13 +253,17 @@ def test_ssh_is_asked_with_the_words_of_ea_that_say_where_a_name_leads(monkeypat
 	ssh.write_text("#!/bin/sh\necho hostname \"$*\"\n")
 	ssh.chmod(0o755)
 	monkeypatch.setitem(multiSSH3._binPaths, "ssh", str(ssh))
-	# (rsync's -FF, its filter files, -aFFz, those and its -z, and -aJv, its --omit-link-times, are neither a config file nor a jump host of ssh's.
-	# ssh takes "none" for no file, and a file that is there is one, however it is written)
-	(tmp_path / "site.conf").write_text("")
+	# (rsync's -FF, its filter files, -aFFz, those and its -z, and -aJv, its --omit-link-times, are neither a config file nor a jump host of ssh's, also
+	# where a file named like the end of such a word lies in the folder: somebody else's, its commands would run here. ssh takes "none" for no file)
+	monkeypatch.chdir(tmp_path)
+	for name in ("site.conf", "F", "Fz", "FP", "M--fake-super", "f- *.o"):
+		(tmp_path / name).write_text("")
 	attached = "-F{}".format(tmp_path / "site.conf")
 	for extraargs, asked in (("-vp 2222 -J bastion -o 'HostName %h.corp' -C", "-G -J bastion -o HostName %h.corp -- web1"), ("-avFF --delete", "-G -- web1"),
 			("-FF", "-G -- web1"), ("-aFFz --delete", "-G -- web1"), ("-avFFP", "-G -- web1"), ("-aJv", "-G -- web1"), ("-F F", "-G -F F -- web1"),
-			("-Fnone", "-G -Fnone -- web1"), (attached, "-G %s -- web1" % attached), ("-vJbastion", "-G -vJbastion -- web1"), (None, "-G -- web1")):
+			("-Fnone", "-G -Fnone -- web1"), (attached, "-G %s -- web1" % attached), ("-F./site.conf", "-G -F./site.conf -- web1"), ("-Fsite.conf", "-G -- web1"),
+			("-aFM--fake-super", "-G -- web1"), ("-aF'f- *.o'", "-G -- web1"), ("-F Fz", "-G -F Fz -- web1"), ("-F site.conf", "-G -F site.conf -- web1"),
+			("-vJbastion", "-G -vJbastion -- web1"), (None, "-G -- web1")):
 		multiSSH3._ask_ssh_with(extraargs)
 		assert multiSSH3._ssh_config_values("web1") == {"hostname": asked}
 
@@ -306,6 +310,18 @@ def test_a_name_taken_as_typed_is_not_left_out_by_an_address_and_the_warning_say
 		assert behind_a_bastion("-ea", "-J bastion", "-X", by_address, "inner1,web1") == (0, ["inner1"], [warning])
 	# a name with an address here leaves that address out too
 	assert behind_a_bastion("-ea", "-J bastion", "-X", "web2", "inner1,web1,web2") == (0, ["inner1", "web1"], [warning])
+
+
+def test_of_a_name_taken_as_typed_it_is_said_what_the_env_file_adds_to_it(behind_a_bastion, tmp_path):
+	# a group that the env file only adds to is none to mssh: up to 6.90 the error said so, and the warning why
+	behind_a_bastion.asked, behind_a_bastion.says = ("-J", "bastion"), {"proxyjump": "bastion"}
+	env_file = tmp_path / "groups.env"
+	env_file.write_text("mssh_test_grp+=,web2\n")
+	multiSSH3._warn_of_misread.cache_clear()
+	code, ran, said = behind_a_bastion("-ea", "-J bastion", "-ef", str(env_file), "mssh_test_grp,web1")
+	assert (code, ran) == (0, ["mssh_test_grp", "web1"])
+	assert ["mssh_test_grp: taken as typed" in line for line in said] == [False, True]
+	assert said[0].startswith("Warning: 'mssh_test_grp' is read without a line of {!r} that adds to it".format(str(env_file)))
 
 
 def test_a_name_for_the_key_alone_is_looked_up_by_the_own_ssh_config(monkeypatch, tmp_path):

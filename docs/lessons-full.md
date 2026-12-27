@@ -805,7 +805,7 @@ entries go last, in the same commit as the change:
 - Lesson: one switch, one meaning. A function that a caller uses to see a result takes what to leave out from its arguments, not from what an earlier call left behind.
 
 ## 2026-12-26 multiSSH3: with -11, words are one command only where the line names one host
-- Changed: several single words are one command where the line names one host. Where it names more, each word is the command of its host, and a name that is no host for mssh stops the line with 255. One that `-X` leaves out has no word. mssh asks no question.
+- Changed: several single words are one command where the line names one host. Where it names more, each word is the command of its host, and a name that is no host for mssh stops the line with 255. One that `-X` leaves out has no word. mssh asks no question where `-11` is typed; where the config alone turns it on, it asks as before, as nobody said of this line that its words are apart.
 - Why we had to change: up to 6.90 mssh asked about such words, and in a script took them for one command: where one host was left of those named, it ran all the words as one, the next host's command an argument of the first. The first build of 6.91 did the same without the question.
 - Original design was wrong because: how the words were to be read was taken from the number of hosts that were left, after some had been left out.
 - Lesson: where the words of a line are paired with targets by their place, take how to read them from what the line names, never from what is left of it, and stop where one is missing that the operator did not leave out.

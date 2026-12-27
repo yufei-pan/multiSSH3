@@ -2414,6 +2414,8 @@ def _validate_host(hostname, loop=None, why='', to_skip=''):
 		# (run_command_on_hosts says so, and a later run looks it up anew)
 		_taken_as_typed.add(hostname)
 		_names_not_found.add(hostname)
+		# (it may as well be an alias that the env files only ever add to)
+		_misread_met.update(_misread.get(hostname, ()))
 		return [hostname]
 	global __mainReturnCode
 	global __failedHosts
@@ -4415,10 +4417,11 @@ def _ea_route(extraargs):
 		option = _ROUTE_RE.match(value) if letter == 'o' and value else None
 		name = option.group(1).lower() if option else _ROUTE_LETTERS.get(letter) if value else None
 		# rsync's own flags, which read as ssh's: -B SIZE (its block size), -pt and -pogt (a port is a number), and one letter with one more behind it in the
-		# same word, as -FF, -aJv and -abz (no jump host, file or address is written so), and behind F any flags that name no file here, as -aFFz: ssh stops
-		# on a file that is not there ("none" is its word for no file)
+		# same word, as -FF, -aJv and -abz (no jump host, file or address is written so), and behind F all but a path that starts with a /, a . or a ~, as -aFFz
+		# and -aFM--fake-super ("none" is ssh's word for no file). Whether a file of that name lies here is not looked at: in a shared folder it may be
+		# somebody else's, and ssh -G runs the commands of a file's Match exec lines
 		if name and (letter == 'B' and value.isdigit() or letter == 'p' and not value.isdigit() or len(words) == 1 and (len(value) == 1
-				or letter == 'F' and value.lower() != 'none' and not os.path.exists(os.path.expanduser(value)))):
+				or letter == 'F' and value.lower() != 'none' and value[0] not in './~')):
 			name = None
 		if name or '4' in flags or '6' in flags:
 			route.append((name or 'addressfamily', words))
@@ -8419,14 +8422,14 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		commands (list or None): List of commands to run on the hosts. If files are used, defines the destination: an empty one ('' or ['']) stops the call, None and [] copy each file to its own path. Default: None.
 		oneonone (bool): If True, run each command on the corresponding host (1:1 mapping). Default: DEFAULT_ONE_ON_ONE.
 		timeout (int): Idle timeout: stop a host's command after this many seconds without output. Default: DEFAULT_TIMEOUT.
-		password (str): The ssh password. With ipmi, only for the ssh to a host whose IPMI logins all failed: the BMCs' login is DEFAULT_IPMI_USERNAME and DEFAULT_IPMI_PASSWORD. Default: DEFAULT_PASSWORD.
+		password (str): The ssh password. With ipmi, only for a copy, and for the ssh to a host whose IPMI logins all failed: the BMCs' login is DEFAULT_IPMI_USERNAME and DEFAULT_IPMI_PASSWORD. Default: DEFAULT_PASSWORD.
 		no_watch (bool): If True, do not use curses TUI; just print output. Default: DEFAULT_NO_WATCH.
 		json (bool): If True, output results in JSON format. Default: DEFAULT_JSON_MODE.
 		called (bool): If True, function is called programmatically (not CLI). Default: _DEFAULT_CALLED.
 		max_connections (int): Maximum concurrent SSH sessions. Default: 4 * os.cpu_count().
 		file (path, iterable of paths or None): Files to copy to hosts. '', None and [] are no file: commands run on the hosts. An empty path in a list is a file that is not there. Default: None.
 		files: Deprecated: more files, as file. Default: None.
-		ipmi (bool): Use IPMI instead of SSH. Default: DEFAULT_IPMI.
+		ipmi (bool): Use IPMI instead of SSH; a copy goes over ssh, as without it. Default: DEFAULT_IPMI.
 		interface_ip_prefix (str or None): Override IP prefix for host connection. Default: DEFAULT_INTERFACE_IP_PREFIX.
 		return_unfinished (bool): If True, return hosts even if not finished. Default: _DEFAULT_RETURN_UNFINISHED.
 		scp (bool): Use scp for file transfer (instead of rsync). Default: DEFAULT_SCP.
@@ -8537,11 +8540,6 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		no_output = called
 	if quiet:
 		__global_suppress_printout = True
-	if ipmi and (file or file_sync):
-		# (a config may make every run one of --ipmi)
-		ipmi = False
-		if not (quiet or no_output):
-			eprint('Warning: --ipmi copies no files: they go to the hosts over ssh, as without it')
 	# We create the hosts
 	if hosts is None:
 		# the default hosts as a config file set them, not as they were when mssh was imported
@@ -8599,6 +8597,11 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 			or address and skipRanges and in_range(address) for address in {ip}.union(_prefixed_address(ip, prefix) for prefix in prefixes(host)))}
 		if not targetHostDic and not called:
 			eprint('Warning: -X, --skip_hosts leaves no hosts to run on')
+	if ipmi and (file or file_sync):
+		# (a config may make every run one of --ipmi. Behind the skip list: a host left out by its BMC's address gets no copy either)
+		ipmi = False
+		if not (quiet or no_output):
+			eprint('Warning: --ipmi copies no files: they go to the hosts over ssh, as without it')
 	if not (quiet or no_output):
 		# said once here, to a script too: run_command's own warning only reaches the TUI
 		unprefixed = {}
@@ -8747,7 +8750,7 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		# skipped hosts get no command, unreachable hosts keep their command slot and are skipped below
 		named = len(targetHostDic)
 		if commands and not (called or file or file_sync) and all(len(command.split()) == 1 for command in commands):
-			# Words typed one by one are one command only where the line itself names one host (a config may make every run one on one). Else each is
+			# Words typed one by one are one command only where the line itself names one host. Else each is
 			# the command of its host, and then each name has to be a host: which of the words was its own, nothing says (one that -X leaves out has none)
 			# (counted host by host: a range of users is one name here and a login for each user in namedHosts, which would hide a name that is no host)
 			lost = Counter(name.rpartition('@')[2] for name in expand_hostnames_local(hostTokens)[0]) - Counter(name.rpartition('@')[2] for name in namedHosts)
@@ -9932,8 +9935,11 @@ def process_config_file(args):
 
 def process_commands(args):
 	# (the words behind the hosts are paths in a copy. An empty word, a script's "$SVC" with nothing in it, is one of the command's words, as it is to
-	# ssh. One on one each is the command of its host: see run_command_on_hosts)
-	if not (args.oneonone or args.file or args.file_sync) and len(args.commands) > 1 and all(len(command.split()) <= 1 for command in args.commands):
+	# ssh; one on one it is the command of its host. A typed -11 says that each word is (run_command_on_hosts), so nothing is asked. A config that makes every
+	# run one on one does not say it of this line, `mssh web1,web2 sudo reboot`: reboot would run on web2, so mssh asks, as without it)
+	one_word = (1,) if args.oneonone else (0, 1)
+	if (not (args.oneonone and not DEFAULT_ONE_ON_ONE or args.file or args.file_sync) and len(args.commands) > 1
+			and all(len(command.split()) in one_word for command in args.commands)):
 		_drop_what_waits()
 		eprint("Multiple one word command detected, what to do? (1/m/n)")
 		eprint(f"1:  Run 1 command [{' '.join(args.commands)}] on all hosts ( default )")

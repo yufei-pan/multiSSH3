@@ -288,12 +288,15 @@ def test_a_host_is_left_out_by_the_address_that_pre_gives_it(known, skipped, ran
 
 @pytest.mark.parametrize("setting, value", [("_ipmi_command_line", {"interface_ip_prefix": "10.2."}),
 	("DEFAULT_IPMI_DEFINITIONS", [{"interface_ip_prefix": "10.2.", "username": "x", "password": "px"}])], ids=["-mpre", "a login's own"])
-def test_a_host_is_left_out_by_the_address_of_its_bmc(known, monkeypatch, setting, value):
+def test_a_host_is_left_out_by_the_address_of_its_bmc(known, monkeypatch, tmp_path, setting, value):
 	# (with --ipmi web2's command goes to 10.2.0.2)
 	monkeypatch.setattr(multiSSH3, setting, value)
 
 	assert _library("web[1-3]", "10.2.0.2", ipmi=True) == ["web1", "web3"]
 	assert _library("web[1-3]", "10.1.0.2", ipmi=True) == ["web1", "web3"]
+	# a copy goes over ssh, and not to a host that the line leaves out by that address
+	(tmp_path / "fw.bin").write_text("")
+	assert _library("web[1-3]", "10.2.0.2", ipmi=True, file=str(tmp_path / "fw.bin")) == ["web1", "web3"]
 	# (with ssh that is no address of web2)
 	assert _library("web[1-3]", "10.2.0.2") == ["web1", "web2", "web3"]
 

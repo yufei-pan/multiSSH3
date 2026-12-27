@@ -941,7 +941,7 @@ def test_editor_keeps_the_typed_line_where_the_temporary_directory_takes_no_writ
 		session.send(FULL_TMP + '\r')
 		session.read_until(b'@@READY@@')
 		session.send('mssh web1 uptime\r')
-		assert '@@RAN[web1 uptime]@@' in session.read_until(b'@@RAN[web1 uptime]@@', timeout=30)
+		assert '@@RAN[web1 uptime]@@' in session.read_until(b'@@RAN[web1 uptime]@@')
 	finally:
 		session.close()
 
@@ -980,7 +980,7 @@ def test_editor_what_ctrl_w_takes_comes_back_with_ctrl_y_there(home):
 		time.sleep(0.5)
 		session.send('\x17')
 		# the editor goes on: its grey text for the line as it is cut
-		assert 'nvidia-smi' in session.read_until(b'nvidia-smi', timeout=20)
+		assert 'nvidia-smi' in session.read_until(b'nvidia-smi')
 		session.send('\x19')
 		time.sleep(0.5)
 		assert printed(session, '') == 'mssh gpu[01-16] uptime'
@@ -1756,6 +1756,28 @@ def test_blesh_ctrl_r_opens_the_picker_and_keeps_isearch_elsewhere(home, pre):
 		session.send('\x07')
 	finally:
 		session.close()
+
+
+def test_blesh_ctrl_r_is_taken_where_the_temporary_directory_takes_no_write():
+	# no ble.sh: the glue's function cut out, with what ble-bind -P prints. bash up to 5.0 writes a here string to a file there
+	script = glue_function('bash', '_mssh_complete_ble_bind', '\t') + r'''
+ble-bind() {
+	if [[ $3 == -P ]]; then
+		printf '%s\n' "ble-bind -m 'emacs' -x C-a 'echo -f C-r zz'" "ble-bind -m 'emacs' -f C-r $widget" "ble-bind -m 'emacs' -f C-s x"
+	else
+		echo "bound: $*"
+	fi
+}
+sleep 1000 > /dev/null 2>&1 & mine=$!
+''' + FULL_TMP + r'''
+widget='history-isearch backward'; _mssh_complete_ble_bind emacs
+echo "was: ${_mssh_complete_previous_emacs-}"
+widget=mssh-complete/ctrl-r; _mssh_complete_ble_bind emacs
+[[ $! == "$mine" ]] && echo own
+kill "$mine"
+'''
+	done = subprocess.run([require_shell('bash'), '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+	assert (done.stdout.decode(), done.stderr) == ("bound: -m emacs -f C-r mssh-complete/ctrl-r\nwas: -m 'emacs' -f C-r history-isearch backward\nown\n", b'')
 
 
 def test_blesh_ctrl_r_goes_on_without_an_engine_slow_to_start(home):

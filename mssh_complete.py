@@ -1816,7 +1816,7 @@ def ea_route(text):
 		name = option.group(1).lower() if option else _ROUTE_LETTERS.get(letter) if value else None
 		# (rsync's own words that read as ssh's, -B SIZE, -pt, -aFFz: _ea_route says how mssh tells them)
 		if name and (letter == 'B' and value.isdigit() or letter == 'p' and not value.isdigit() or alone and (len(value) == 1
-				or letter == 'F' and value.lower() != 'none' and not os.path.exists(os.path.expanduser(value)))):
+				or letter == 'F' and value.lower() != 'none' and value[0] not in './~')):
 			name = None
 		if name or '4' in flags or '6' in flags:
 			found.add(name or 'addressfamily')
@@ -4296,9 +4296,13 @@ class Engine(object):
 			route = _ASKED_ROUTES
 		else:
 			route = ea_route(given['extraargs'][0])
-		ipmi = self.flag_defaults.get('ipmi') or any(option.dest == 'ipmi' for option in _flags_given(words, roles, self.spec))
-		prefix = setting('interface_ip_prefix') or ipmi and setting('ipmi_interface_ip_prefix')
+		prefix = setting('interface_ip_prefix') or self._to_bmcs(words, roles) and setting('ipmi_interface_ip_prefix')
 		return route, bool(prefix or 'config_file' in given or not usual and (route or self.mark))
+
+	def _to_bmcs(self, words, roles):
+		'''Whether the line's run goes to the hosts' BMCs: with --ipmi, but for a copy, which goes over ssh all the same.'''
+		dests = _given_dests(words, roles, self.spec, None)
+		return ('ipmi' in dests or self.flag_defaults.get('ipmi', False)) and _mode(dests - {'ipmi'}) not in PATH_MODES
 
 	def listed(self, names):
 		'''mssh's unreachable list as it counts for a line that takes the config's own way: the names with its route's mark, without it.'''
@@ -4890,7 +4894,7 @@ class Engine(object):
 		for the options of a line (_line_way tells the last, and the route that has ssh asked).
 
 		Skipping: the last of -su / -nsu on the line, else the mssh config's default (--script leaves it as it is, since 6.51);
-		--ipmi never skips (mssh reaches the host's BMC). Ping expiry:
+		--ipmi skips no host but for a copy (mssh reaches the host's BMC). Ping expiry:
 		$MSSH_COMPLETE_PING_TTL, else mssh's unreachable host expiry (-uhe on the line, else its
 		default). Lookup files: --env_file(s), --host_file, --config_file. User: the last -u on the
 		line, else the mssh config's default (_line_user).
@@ -4914,7 +4918,7 @@ class Engine(object):
 					user = value
 		def flag(dest):
 			return flags.get(dest, self.flag_defaults.get(dest, False))
-		skipping = flag('skip_unreachable') and not flag('ipmi')
+		skipping = flag('skip_unreachable') and not self._to_bmcs(words, roles)
 		ttl = os.environ.get('MSSH_COMPLETE_PING_TTL', '')
 		if _is_digits(ttl) and int(ttl) > 0:
 			expiry = int(ttl)
@@ -9208,22 +9212,22 @@ if [[ -n ${BLE_VERSION-} ]]; then
 	}
 
 	_mssh_complete_ble_bind() {
-		# take Ctrl-R in ble.sh keymap $1 when its binding is a widget or a command
+		# take Ctrl-R in ble.sh keymap $1 when its binding is a widget or a command. The <( ) in $( ): see _mssh_complete_previous
 		local _mssh_complete_line
-		local -a _mssh_complete_bound=()
-		_mssh_complete_mapfile _mssh_complete_bound ble-bind -m "$1" -P
-		for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
-			# the key is the fourth word: a command bound with -x or -c is printed quoted after it, and may
-			# hold " -f C-r " itself. The keymap is printed quoted ('emacs'), or not by other versions
-			case $_mssh_complete_line in
-				"ble-bind -m '$1' -"[fxc]" C-r "*|"ble-bind -m $1 -"[fxc]" C-r "*)
-					[[ $_mssh_complete_line == *mssh-complete/ctrl-r* ]] && return 0
-					printf -v "_mssh_complete_previous_$1" '%s' "${_mssh_complete_line#ble-bind }"
-					ble-bind -m "$1" -f C-r mssh-complete/ctrl-r
-					return 0
-					;;
-			esac
-		done
+		_mssh_complete_line=$(
+			mapfile -t _mssh_complete_bound < <(ble-bind -m "$1" -P 2>/dev/null || :)
+			for _mssh_complete_line in ${_mssh_complete_bound[@]+"${_mssh_complete_bound[@]}"}; do
+				# the key is the fourth word: a command bound with -x or -c is printed quoted after it, and may
+				# hold " -f C-r " itself. The keymap is printed quoted ('emacs'), or not by other versions
+				if [[ $_mssh_complete_line == "ble-bind -m '$1' -"[fxc]" C-r "* || $_mssh_complete_line == "ble-bind -m $1 -"[fxc]" C-r "* ]]; then
+					printf %s "$_mssh_complete_line"
+					break
+				fi
+			done
+		)
+		[[ -n $_mssh_complete_line && $_mssh_complete_line != *mssh-complete/ctrl-r* ]] || return 0
+		printf -v "_mssh_complete_previous_$1" '%s' "${_mssh_complete_line#ble-bind }"
+		ble-bind -m "$1" -f C-r mssh-complete/ctrl-r
 	}
 	blehook/eval-after-load keymap_emacs '_mssh_complete_guard _mssh_complete_ble_bind emacs'
 	blehook/eval-after-load keymap_vi '_mssh_complete_guard _mssh_complete_ble_bind vi_imap'
@@ -9884,7 +9888,8 @@ _mssh_complete_put_in() {
 	emulate -L zsh; setopt extended_glob
 	# (with blanks behind the cursor in an open quote, several matches can take the quote off the line: _mssh_complete_keep_head)
 	typeset -g _mssh_complete_kept_head= _mssh_complete_kept_line=$CURSOR:$BUFFER; comppostfuncs+=(_mssh_complete_keep_head)
-	local _mssh_complete_typed=${PREFIX##*/} _mssh_complete_close=
+	# (inside another command's quotes PREFIX has the backslashes and quotes that the word is typed with, \sy: the names, of plain characters, hold none)
+	local _mssh_complete_typed=${${PREFIX##*/}//[\\\'\"]/} _mssh_complete_close=
 	local -a _mssh_complete_names _mssh_complete_dirs _mssh_complete_suffix _mssh_complete_slash
 	_mssh_complete_fields=("${(@f)_mssh_complete_resp}")
 	_mssh_complete_names=("${(@M)_mssh_complete_fields:#C *}")

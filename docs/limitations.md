@@ -2194,7 +2194,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### A password that starts with a `/` goes to the host at TAB
 - Kind: known limitation
-- What the operator sees: in bash, zsh and fish, with a connection to web1 open, TAB in such a word (`mssh web1 redis-cli -a /SECRET<TAB>`) sends it to web1
+- What the operator sees: in bash (with ble.sh and in mssh's line editor too), zsh and fish, with a connection to web1 open, TAB in such a word (`mssh web1 redis-cli -a /SECRET<TAB>`) sends it to web1
   before Enter, as the start of a file name to look for: for a moment it stands in `ps` on both machines, and in web1's log where that logs
   commands. It takes a password that starts with a `/`, holds only letters, digits and `._-+,@%=:/`, and stands behind no option with `pass`
   in its name (`redis-cli -a`, `ldapsearch -w`, `--token`). Behind `--password`, `sshpass -p` and mssh's own options nothing is sent.
@@ -2207,7 +2207,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### A password typed among the hosts beside a jump host in `-ea` goes to that jump host
 - Kind: known limitation
-- What the operator sees: `mssh -ea '-J bastion' web1 hunter2 uptime`, where `hunter2` was meant for `-p`. A name that has no address here may be one that only the
+- What the operator sees: `mssh -ea '-J bastion' hunter2 web1 uptime`, where `hunter2` was meant for `-p`. A name that has no address here may be one that only the
   jump host knows, so mssh takes it as typed, with a warning, and ssh asks the jump host for a host of that name: its sshd writes the word into its log. It also
   stands in the `>` line, in the output, in `ps` while ssh runs, in mssh's history (not with `--no_history`) and, where the jump host does not answer, in mssh's
   own list of unreachable hosts until another run writes that list. So with a `ProxyCommand` or a file of `-F` that names either, and on every line where

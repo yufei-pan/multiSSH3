@@ -1715,7 +1715,7 @@ def test_a_reader_of_the_output_that_left_is_no_ctrl_c(monkeypatch, capsys, pres
 	# up to 6.90 a script's line was taken for one command, "hostname uptime", for two hosts: exit code 255, nothing run
 	(["-11", "127.0.0.[1-2]", "hostname", "uptime"], [("127.0.0.1", "hostname"), ("127.0.0.2", "uptime")], 0),
 	(["-11", "127.0.0.[1-3]", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl"), ("127.0.0.2", "restart"), ("127.0.0.3", "slurmd")], 0),
-	# for one host they are the words of one command, as without -11 (a config may set DEFAULT_ONE_ON_ONE), and still are
+	# for one host they are the words of one command, as without -11, and still are
 	(["-11", "127.0.0.1", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl restart slurmd")], 0),
 	(["-11", "127.0.0.1", "hostname -f", "uptime"], [], 255),
 	(["-11", "127.0.0.[1-2]", "systemctl", "restart", "slurmd"], [], 255),
@@ -1762,6 +1762,28 @@ def test_one_on_one_a_word_is_the_command_of_its_host(monkeypatch, capsys, argv,
 	assert (seen, exc_info.value.code) == (ran, code)
 	# nothing is asked: the number of hosts says what is meant
 	assert "Multiple one word command" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("answer, hosts, ran, code", [
+	# (no answer, as in a script)
+	("", "127.0.0.[1-2]", [], 255),
+	("1", "127.0.0.[1-2]", [], 255),
+	("m", "127.0.0.[1-2]", [("127.0.0.1", "sudo"), ("127.0.0.2", "reboot")], 0),
+	("n", "127.0.0.[1-2]", [], 0),
+	("", "127.0.0.1", [("127.0.0.1", "sudo reboot")], 0),
+])
+def test_one_on_one_by_the_config_alone_a_line_of_single_words_is_asked_about(monkeypatch, capsys, answer, hosts, ran, code):
+	# nobody typed -11 here: reboot is not run on 127.0.0.2 unasked
+	monkeypatch.setattr(multiSSH3, "DEFAULT_ONE_ON_ONE", True)
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args, **kwargs: answer)
+	seen = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend((host.name, host.command) for host in hosts))
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main([hosts, "sudo", "reboot", "--no_history"])
+
+	assert (seen, exc_info.value.code) == (ran, code)
+	assert "Multiple one word command" in capsys.readouterr().err
 
 
 def test_a_second_main_starts_afresh(monkeypatch, tmp_path, capsys):

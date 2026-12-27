@@ -64,6 +64,11 @@ OF_ZSH = [
 	('mssh web1 "echo \\"$HOME\\" \\$HOME; tail /srv/zz/sy', 'mssh web1 "echo \\"$HOME\\" \\$HOME; tail /srv/zz/syslog" '),
 	("mssh web1 'echo it'\\''s; tail /srv/zz/sy", "mssh web1 'echo it'\\''s; tail /srv/zz/syslog' "),
 	('mssh web1 cat /srv/\\zz/sy', 'mssh web1 cat /srv/\\zz/syslog '),
+	# (in the name itself too, as bash writes 0000\\:3b)
+	('mssh web1 cat /srv/zz/\\sy', 'mssh web1 cat /srv/zz/\\syslog '),
+	('mssh web1 cat /srv/one\\:t', 'mssh web1 cat /srv/one\\:two '),
+	('mssh web1 tail /srv/zz/s\\e', 'mssh web1 tail /srv/zz/s\\ecure.'),
+	('mssh web1 cat /srv/zz/"s"y', 'mssh web1 cat /srv/zz/"s"yslog '),
 	('mssh web1 cat /srv/"zz/sy', 'mssh web1 cat /srv/"zz/syslog" '),
 	('mssh web1 cat /srv/zz/\\s\'y', 'mssh web1 cat /srv/zz/\\s\'yslog\' '),
 	('mssh web1 rm $HOME *.log ~/x /srv/zz/sy', 'mssh web1 rm $HOME *.log ~/x /srv/zz/syslog '),
@@ -73,6 +78,10 @@ OF_ZSH = [
 	# in a command of another shell's
 	('bash -c "mssh web1 ls /srv/z', 'bash -c "mssh web1 ls /srv/zz/'),
 	('bash -c "mssh web1 cat /srv/zz/sy', 'bash -c "mssh web1 cat /srv/zz/syslog'),   # (zsh's own way there)
+	('bash -c "mssh web1 cat /srv/zz/\\sy', 'bash -c "mssh web1 cat /srv/zz/\\syslog'),
+	('bash -c "mssh web1 cat /srv/zz/\'sy\'', 'bash -c "mssh web1 cat /srv/zz/\'sy\'slog'),
+	("sh -c 'mssh web1 cat /srv/one\\:t", "sh -c 'mssh web1 cat /srv/one\\:two"),
+	("sh -c 'mssh web1 cat /srv/zz/s\\e", "sh -c 'mssh web1 cat /srv/zz/s\\ecure."),
 	("sh -c 'mssh web1 \"cat /srv/zz/sy", "sh -c 'mssh web1 \"cat /srv/zz/syslog\" "),
 	# a word of more than one quote, and a pair of backticks inside one: the quote that is open at the cursor is closed, or none
 	('mssh web1 cat "/srv/zz/"sy', 'mssh web1 cat "/srv/zz/"syslog '),

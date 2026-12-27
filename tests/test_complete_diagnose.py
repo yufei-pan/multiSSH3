@@ -719,6 +719,9 @@ def test_when_skipping_is_off_by_default_only_su_skips(skipping):
 	('mssh node05 uptime -qa', False),
 	# -Mq is --ipmi and --no_watch
 	("mssh -Mq node05 'power status'", False),
+	# (a copy goes over ssh all the same, and skips)
+	('mssh -M -f conf node05 /etc/', True),
+	('mssh -Mqf conf node05 /etc/', True),
 	# behind the "--" it is a word of the command
 	('mssh -- node05 uptime -qa', True),
 ])
@@ -1064,8 +1067,9 @@ def test_the_ea_of_the_line(skipping, line, plain):
 	("-pre ''", True),
 	('-M -mpre 10.9', False),
 	('--ipmi --ipmi_interface_ip_prefix=10.9', False),
-	# without --ipmi the BMCs' prefix does nothing
+	# without --ipmi the BMCs' prefix does nothing, nor for a copy, which goes over ssh
 	('-mpre 10.9', True),
+	('-M -mpre 10.9 -f conf', True),
 ])
 def test_nothing_is_said_down_where_a_prefix_makes_another_address(skipping, options, plain):
 	down_both_ways(skipping)
@@ -1129,11 +1133,13 @@ def test_an_entry_by_another_way_is_no_plain_name(skipping):
 
 def test_ea_route_reads_ea_as_mssh_does(tmp_path, monkeypatch):
 	monkeypatch.chdir(str(tmp_path))
-	(tmp_path / 'site.conf').write_text('')
+	# (Fz and ox: named like the end of rsync's flags)
+	for name in ('site.conf', 'Fz', 'ox', 'M--fake-super'):
+		(tmp_path / name).write_text('')
 	def mssh_reads(value):
 		return {name for name, _ in multiSSH3._ea_route(value)}
-	table = ROUTES + NO_ROUTES + ['', ' ', '-', '--', '-J', '-p', '-o', '-F', '-Fsite.conf', '-Fnone', '-F none',
-		'-Fnofile', '-F nofile', '-FF', '-avFF', '-avFFP', '-aJv', '-abz', '-pogt', '-p2222', '-p2', '-p 2', '-P4', '-P 2222',
+	table = ROUTES + NO_ROUTES + ['', ' ', '-', '--', '-J', '-p', '-o', '-F', '-Fsite.conf', '-F./site.conf', '-F/etc/ssh/x', '-F~/x', '-F../x', '-aFM--fake-super', '-Fnone', '-F none',
+		'-Fnofile', '-F nofile', '-FFz', '-F Fz', '-FF', '-avFF', '-avFFP', '-aJv', '-abz', '-pogt', '-p2222', '-p2', '-p 2', '-P4', '-P 2222',
 		'-P2222', '-vP 2222', '-vp2222', '-P', '-P x', '-J -v', '-J bastion -p 22', '-vi key -J b', '-4C', '-6', '-vvv4', '-oPort=1',
 		'-o port=1', '-oProxyJump=b', '-o  HostName x', '-o AddressFamily=inet', '-o "ProxyCommand=ssh -W %h:%p b"', '-o BindInterface=eth0',
 		'-o BindAddress=10.0.0.1', '-o User=x', '-l root', '-e ssh', '-B eth0', '-B131072', '--port=2', '--rsh ssh -J b', 'J b',
