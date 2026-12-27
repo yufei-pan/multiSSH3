@@ -360,13 +360,38 @@ def test_the_route_of_default_extra_args_reaches_a_query(home, monkeypatch, valu
 	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: None)
 	_, directory = build(1789990360)
 	request = mc.Request('zsh', 'mssh ', '', '')
-	assert sorted(mc.engine_for(request, directory, 1789990400).route) == route
+	mark = multiSSH3._listed_as('', '', None, value)
+	assert bool(mark) == bool(route)
+	engine = mc.engine_for(request, directory, 1789990400)
+	assert sorted(engine.route) == route and engine.mark == mark
 	# without an index too
 	monkeypatch.setattr(mc, '_import_mssh', lambda: multiSSH3)
-	assert sorted(mc.engine_for(request, None, 1789990400).route) == route
-	# (the names alone: a ProxyCommand can hold a password)
+	engine = mc.engine_for(request, None, 1789990400)
+	assert sorted(engine.route) == route and engine.mark == mark
+	# (the names alone and the mark, a digest: a ProxyCommand can hold a password)
 	index = mc.NsvIndex.load(os.path.join(directory, mc.INDEX_NAME))
-	assert [index.row('config', number) for number in range(index.count('config'))][-1] == ['route'] + route
+	assert [index.row('config', number) for number in range(index.count('config'))][-1] == ['route', mark] + route
+
+
+def test_a_host_that_failed_by_the_route_of_the_mssh_config_is_said_down(home, monkeypatch):
+	# mssh lists such a host with a mark of that route: the completion said nothing of it on any line (a site behind a jump host)
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_EXTRA_ARGS', '-J bastion')
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: None)
+	_, directory = build(1789990360)
+	# (jump2's entry is by no route: from a run with an -ea of its own)
+	listed = multiSSH3._listed_as('jump1', 'jump1', None, '-J bastion')
+	multiSSH3._write_unavailable_hosts_file(multiSSH3._unavailable_hosts_file_path(), {listed: time.time() + 600, 'jump2': time.time() + 600})
+	record = os.path.join(directory, mc.LAST_FAILED_NAME)
+	with open(record, 'w') as f:
+		f.write('jump1\n')
+	os.utime(record, (1789990340, 1789990340))
+	request = mc.Request('zsh', 'mssh jum', '', 'jum')
+	candidates = mc.answer(request, directory=directory, now=1789990400).candidates
+	assert [(candidate.text, candidate.description) for candidate in candidates] == [('jump2', ''), ('jump1', 'unreachable recently')]
+	row = mc.picker_items(request, mc.engine_for(request, directory, 1789990400), [], 1789990400)[0][1]
+	assert (row.text, row.description) == ('jump1', 'failed 1m ago, unreachable recently')
+	found = mc.engine_for(request, directory, 1789990400).diagnose(mc.Request('bash', 'mssh jump1,jump2 uptime', '', ''), probe=False, now=1789990400)[0]
+	assert [item.message for item in found if item.kind == 'unreachable'] == ['jump1: will be skipped - unreachable in a recent mssh run']
 
 
 def test_the_words_of_a_one_on_one_line_are_learned_as_mssh_ran_them(home, monkeypatch):

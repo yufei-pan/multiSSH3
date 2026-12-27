@@ -858,11 +858,15 @@ def test_no_host_is_last_or_labeled_where_mssh_takes_another_way(tmp_path, optio
 	assert unreachable_labels('mssh {}node[04-05] -X node0'.format(options), table) == {'node04': '', 'node05': ''}
 
 
-def test_no_host_is_last_where_the_config_names_a_route(tmp_path):
-	table = _host_table(tmp_path, ['node04', 'node05'], unavailable=['node04'])
+def test_a_host_that_is_down_by_the_config_s_route_is_last(tmp_path):
+	table = _host_table(tmp_path, ['node04', 'node05'])
 	engine = mc.Engine(SPEC, [], table)
-	engine.route = frozenset(['proxyjump'])
-	assert texts(engine.query(mc.Request('bash', 'mssh node0', '', 'node0'))) == ['node04', 'node05']
+	engine.route, engine.mark = frozenset(['proxyjump']), ' 0123456789ab'
+	# (as engine_for sets it: the entries with the config's mark, without it. node05 was down by another way)
+	table.unavailable = engine.listed(frozenset(['node04 0123456789ab', 'node05']))
+	assert texts(engine.query(mc.Request('bash', 'mssh node0', '', 'node0'))) == ['node05', 'node04']
+	# -ea on the line takes its own way: nothing of the list
+	assert texts(engine.query(mc.Request('bash', 'mssh -ea -v node0', '', 'node0'))) == ['node04', 'node05']
 
 
 def test_skip_hosts_prefers_members_of_the_hosts_argument(tmp_path):

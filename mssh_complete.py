@@ -1812,10 +1812,11 @@ def ea_route(text):
 
 def _config_route(mssh, parser):
 	'''
-	What the mssh config's DEFAULT_EXTRA_ARGS names of the way to a host (mssh's own reading, on the side that imports it): the options' names
-	alone, as a ProxyCommand can hold a password.
+	What the mssh config's DEFAULT_EXTRA_ARGS says of the way to a host (mssh's own reading, on the side that imports it): the mark that mssh puts
+	behind a host's name on its list of unreachable ones for this route ('' for none), then the route's options by name alone, as a ProxyCommand
+	can hold a password.
 	'''
-	return sorted({name for name, _ in mssh._ea_route(parser.get_default('extraargs'))})
+	return [mssh._listed_as('', '', None, parser.get_default('extraargs'))] + sorted({name for name, _ in mssh._ea_route(parser.get_default('extraargs'))})
 
 #%% ------------ Hosts ----------------
 SRC_HOSTS_FILE, SRC_SSH_CONFIG, SRC_KNOWN_HOSTS, SRC_ARP, SRC_HISTORY, SRC_ALIAS = 1, 2, 4, 8, 16, 32
@@ -4242,14 +4243,17 @@ class Engine(object):
 		self.shell_utf8 = None
 		# whether TAB may ask a host for its file names (the index's asks row)
 		self.asks = False
-		# the options of DEFAULT_EXTRA_ARGS that say how ssh gets to a host, as ea_route names them (the index's route row)
+		# the options of DEFAULT_EXTRA_ARGS that say how ssh gets to a host, as ea_route names them, and the mark that mssh puts behind the
+		# names of the hosts it lists as unreachable by that way, '' for none (the index's route row, _config_route)
 		self.route = frozenset()
+		self.mark = ''
 
 	def _line_way(self, words, roles):
 		'''
-		(the route of this line's -ea, as ea_route names it: the line's last -ea, else DEFAULT_EXTRA_ARGS's, self.route; whether the plain name
-		of a host says nothing on this line). mssh takes another way to a host where -ea names a route, -pre gives a prefix, or --ipmi goes
-		with one (-mpre). Of an -ea that the shell expands nothing is known: it counts as any route.
+		(the route of this line's -ea, as ea_route names it: the line's last -ea, else DEFAULT_EXTRA_ARGS's, self.route; whether mssh's list
+		and ping say nothing of a host on this line). mssh takes another way to a host where -pre gives a prefix, --ipmi goes with one (-mpre),
+		or the line's own -ea names a route or stands for DEFAULT_EXTRA_ARGS's one. A line with no -ea takes the config's way, under which mssh
+		lists a host with its mark (listed). Of an -ea that the shell expands nothing is known: it counts as any route.
 		'''
 		given = {}
 		for token, (role, option) in zip(words, roles):
@@ -4263,7 +4267,8 @@ class Engine(object):
 			if dest in given:
 				return given[dest][0]
 			return next((option.default for option in self.spec.options if option.dest == dest), '')
-		if 'extraargs' not in given:
+		usual = 'extraargs' not in given
+		if usual:
 			route = self.route
 		elif _EXPANSION_CHARS.intersection(given['extraargs'][1]):
 			route = _ASKED_ROUTES
@@ -4271,7 +4276,11 @@ class Engine(object):
 			route = ea_route(given['extraargs'][0])
 		ipmi = self.flag_defaults.get('ipmi') or any(option.dest == 'ipmi' for option in _flags_given(words, roles, self.spec))
 		prefix = setting('interface_ip_prefix') or ipmi and setting('ipmi_interface_ip_prefix')
-		return route, bool(route or prefix)
+		return route, bool(prefix or not usual and (route or self.mark))
+
+	def listed(self, names):
+		'''mssh's unreachable list as it counts for a line that takes the config's own way: the names with its route's mark, without it.'''
+		return frozenset(name[:-len(self.mark)] for name in names if name.endswith(self.mark)) if self.mark else names
 
 	def _listed_for(self, words, roles):
 		'''mssh's unreachable list as it counts for a line: nothing of it where the line takes another way (_line_way).'''
@@ -4396,7 +4405,7 @@ class Engine(object):
 			return [], False
 		cursor = len(request.before)
 		states = self.host_states() if states is None else states
-		unavailable = read_unavailable(self.directory) if self.directory else frozenset()
+		unavailable = self.listed(read_unavailable(self.directory)) if self.directory else frozenset()
 		wanted = []
 		found = []
 		def typing(token):
@@ -4911,7 +4920,8 @@ class Engine(object):
 		if run_name in unavailable:
 			dash, _ = _punctuation(self.unicode)
 			return '{}: {}unreachable in a recent mssh run'.format(name, 'will be skipped' + dash if skipping else '')
-		if (state is not None and state.fresh_ping(now) == 'silent' and state.answered_at
+		# (ping goes by the plain name, not by a config's route: it says nothing there)
+		if (not self.mark and state is not None and state.fresh_ping(now) == 'silent' and state.answered_at
 				and now - state.answered_at <= expiry):
 			return '{}: no answer to ping (answered {} min ago)'.format(name, max(1, int((now - state.answered_at) // 60)))
 		return None
@@ -5908,7 +5918,9 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 	engine.flag_sets, engine.flag_defaults = flags
 	engine.no_effect = no_effect
 	engine.asks = config.get('asks') == ['1']
-	engine.route = frozenset(config.get('route', ()))
+	route = config.get('route') or ['']
+	engine.mark, engine.route = route[0], frozenset(route[1:])
+	engine.hosts.unavailable = engine.listed(engine.hosts.unavailable)
 	if request.history:
 		# fish lists its history newest first, the others oldest first
 		history = request.history[::-1] if request.shell == 'fish' else request.history

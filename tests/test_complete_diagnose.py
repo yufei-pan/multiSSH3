@@ -1089,11 +1089,16 @@ def test_a_prefix_of_the_mssh_config(skipping, monkeypatch, name, options, given
 
 def test_the_route_of_the_mssh_config_stands_where_the_line_gives_none(skipping):
 	down_both_ways(skipping)
-	# as the index holds what DEFAULT_EXTRA_ARGS names (test_complete_index)
-	skipping.route = frozenset(['port'])
+	# as the index holds what DEFAULT_EXTRA_ARGS says (test_complete_index): mssh lists node05 with that route's mark
+	skipping.route, skipping.mark = frozenset(['port']), multiSSH3._listed_as('', '', None, '-p 2222')
+	unavailable(skipping, 'node05' + skipping.mark)
+	# mssh's list counts, ping does not: it goes by the plain name
+	assert said_down(skipping, '') == ['node05']
+	# -ea on the line stands in the config's place: nothing is said there
+	assert said_down(skipping, '-ea -v') == []
+	# ... and an entry with no mark, from such a line's run, is none of the config's way
+	unavailable(skipping, 'node05')
 	assert said_down(skipping, '') == []
-	# -ea on the line stands in its place
-	assert said_down(skipping, '-ea -v') == ['node05', 'login1']
 
 
 def test_an_entry_by_another_way_is_no_plain_name(skipping):
