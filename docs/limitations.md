@@ -907,9 +907,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: mssh takes a word such as `-r`, `-u` or `-m` for its own option wherever it stands on the line, says so in a note on stderr, and goes on.
   `mssh nodes shutdown -r +5` runs `shutdown` five times ( `-r` is `--repeat` ), which powers the hosts off; `mssh root@web1 crontab -u joe FILE` runs `crontab FILE`, root's;
   `mssh nodes install -m 0600 FILE DIR` loses the mode. A `-f` or `-s` of a command that mssh can tell stops with exit code 66 and copies nothing. Not told, and still a copy:
-  a program that is not on this machine, by its path ( `mssh nodes /opt/app/bin/ctl -f /etc/app.conf` copies the file over it ) or its name ( `mssh nodes slurmd -f /etc/slurm.conf`
-  makes a file `slurmd` in the home directory ); and a program here outside `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin`, with nothing behind it but `-s`, or `-f` and a file that can run
-  ( `mssh nodes /opt/slurm/bin/sinfo -s` syncs that file ).
+  a program that is not on this machine, by its path outside `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin` ( `mssh nodes /opt/app/bin/ctl -f /etc/app.conf` copies the file over it )
+  or its name ( `mssh nodes slurmd -f /etc/slurm.conf` makes a file `slurmd` in the home directory ); and a program here outside those folders with a `-s` as the last word, or with `-f` and
+  a file that can run ( `mssh nodes /opt/slurm/bin/sinfo -s` syncs that file ).
 - The way out: quote the command: `mssh nodes 'shutdown -r +5'`. The word is marked before Enter where the completion is installed.
 - Why: mssh's options may follow the command ( `mssh nodes uptime -q` ), and scripts use that. Which of them may, and what mssh does with the others, is a change of its own.
 - Revisit when: planned for the next version.

@@ -9756,13 +9756,13 @@ def _is_no_copy(args, argv):
 	Whether the words behind the hosts are a remote command whose own -f or -s mssh read as its --file or --file_sync. As a copy, `grep -f LIST /etc/passwd` puts
 	LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in the place of theirs, and the exit code is 0. A copy with the
 	option behind its words has a destination first (web1 /tmp/ -f a.txt) or a path of this machine (web1 ./data -fs). So it is a command where that first word
-	- is a program: its name (rm, grep, useradd), or its path in the system's own folders (/bin/hostname -s, /usr/bin/tail -f LOG);
-	- is another executable file here (/usr/local/bin/tool -f CONF), but for a sync of that file alone;
-	- sets a variable (CC="ccache gcc" make), or is one of several destinations of which one has no / (/opt/app/bin/ctl start, sudo rm);
+	- is a program: its name (rm, grep, useradd), or a path in the system's own folders, here or not (/bin/hostname -s, /usr/sbin/slurmd -f CONF);
+	- is another executable file here (/usr/local/bin/tool -f CONF), but for a sync that names no path behind its -s (/usr/local/bin/* -s);
+	- sets a variable (LD_LIBRARY_PATH=/opt/lib /opt/app/bin/app), or is one of several destinations of which one has no / (/opt/app/bin/ctl start, sudo rm);
 	- of a sync, or the path behind its -s, is not here (nginx -s reload). In a fetch, whose paths are the hosts': where one of the words has no /.
-	No command: a file that goes to its own name, or a program that goes to a program's place (/usr/local/bin/tool -f ./new.sh; in the system's folders only where
-	its name begins with that program's: /bin/rm -f ./oldtool). Nor a -fs with no word behind it but its path (web1 tool notes -fs), which is mssh's own, but
-	where a program is named and not all of the words are here.
+	No command: a file that goes to its own name, or a program that goes to a program's place (/usr/local/bin/tool -f ./new.sh; for the first kind only where its
+	name begins with that program's: /bin/rm -f ./oldtool). Nor a -fs with no word behind it but its path (web1 tool notes -fs), which is mssh's own, but where
+	a program is named and not all of the words are here.
 	'''
 	first, files = args.commands[0] if args.commands else '', args.file or []
 	if not first or not (files or args.file_sync):
@@ -9777,25 +9777,22 @@ def _is_no_copy(args, argv):
 	taken = [(at, word) for at, word, readings, _, _ in found if any(action.dest in ('file', 'file_sync') for action in readings)]
 	if not taken:
 		return False
+	folder, place = os.path.split(first)
 	program = (bool(shutil.which(first) or shutil.which(first, path='/usr/sbin:/sbin')) if bare(first)  # (a user's PATH may lack these two)
-		else runs(first) and os.path.dirname(first) in ('/bin', '/sbin', '/usr/bin', '/usr/sbin'))
+		else bool(place) and folder in ('/bin', '/sbin', '/usr/bin', '/usr/sbin'))
 	if args.file_sync:
 		if all(at > last and word.partition('=')[0] in ('-fs', '--file_sync') for at, word in taken):
 			return program and not args.gather_mode and not all(map(named, args.commands))
-		if program or runs(first) and len(args.commands) + len(files) > 1:
+		if program or runs(first) and files:
 			return True
 		if args.gather_mode:
 			return bool(files) and any(map(bare, args.commands))
 		return not all(map(named, [first] + [path for path in files if path]))
-	if re.match(r'[A-Za-z_]\w*=', first):
-		return True
-	if _SHELL_CHARACTERS.intersection(first):
-		return False
-	if len(args.commands) > 1 and any(map(bare, args.commands)):
+	if re.match(r'[A-Za-z_]\w*=', first) or len(args.commands) > 1 and any(map(bare, args.commands)):
 		return True
 	def goes_there(path):
-		name, place = os.path.basename(path), os.path.basename(first)
-		return name == place or (args.gather_mode or runs(path)) and (not program or not bare(first) and name.startswith(place))
+		name = os.path.basename(path)
+		return name == place or (args.gather_mode or runs(path)) and (not program or name.startswith(place))
 	return (program or runs(first)) and not (all(at > last for at, _ in taken) and any(map(goes_there, files)))
 
 # the IPMI options: argparse dest -> IPMI definition key

@@ -298,15 +298,17 @@ def copied(tmp_path, monkeypatch):
 	# not on this machine: a sync has no such path, and a copy has no two destinations without a /
 	['nosuch', '-s', './a.txt'], ['nosuch', 'sub', '-f', 'a.txt'], ['nosuch', '-f', 'a.txt', '/etc/x'], ['./nosuch', '-s', './a.txt'],
 	# by the program's whole path
-	['BIN/du', '-s', './a.txt'], ['BIN/du', './a.txt', '-s'], ['BIN/tail', '-f', 'a.txt'], ['BIN/rm', '-f', './tool.sh', '/etc/x'],
+	['BIN/du', '-s', './a.txt'], ['BIN/tail', '-f', 'a.txt'], ['BIN/rm', '-f', './tool.sh', '/etc/x'],
 	# (`/bin/rm -f /usr/local/bin/tool` put the tool in the place of each host's rm)
-	['/bin/rm', '-f', './tool.sh'], ['ls', '-f', './ls-2'],
+	['/bin/rm', '-f', './tool.sh'],
 	# (`/bin/hostname -s` put this machine's in the place of each host's)
 	['/bin/ls', '-s'], ['/bin/ls', '-G', '-s'], ['/bin/ls', './a.txt', '-s'],
+	# in the system's folders it need not be on this machine (`/usr/sbin/slurmd -f slurm.conf` from a head node that has the file and no slurmd)
+	['/usr/sbin/nosuch', '-f', 'a.txt'], ['/usr/bin/nosuch', '-f', './tool.sh'],
 	# with letters behind the s, or before it
 	['BIN/du', '-sk', './a.txt'], ['BIN/ln', '-sf', './a.txt', './b.txt'], ['BIN/ln', '-fs', './a.txt', './b.txt'], ['ln', '-fs', './a.txt', './b.txt'],
 	# behind a quoted word of the command
-	['grep', 'a b', '-f', 'a.txt', '/etc/passwd'], ['grep', 'a b', '-s', './a.txt'], ['du -h', '-s', './a.txt'],
+	['grep', 'a b', '-f', 'a.txt', '/etc/passwd'], ['grep', 'a b', '-s', './a.txt'], ['du -h', '-s', './a.txt'], ['grep -v x', '-f', 'a.txt', '/etc/passwd'],
 	# with a variable set, and a program that is on the hosts alone
 	['LD_LIBRARY_PATH=/opt/lib', '/opt/app/bin/app', '-f', 'a.txt'], ['CC=ccache gcc', '/opt/app/bin/make', '-f', 'a.txt'], ['/opt/app/bin/ctl', 'start', '-f', './tool.sh'],
 	['a.txt', '-s', 'reload'],
@@ -326,6 +328,9 @@ def test_a_command_whose_f_or_s_mssh_reads_is_no_copy(copied, capsys, words):
 	['./dst', '-G', '-f', '/var/log/x'], ['/var/log/x', '-G', '-s'], ['-G', '/var/log/x', '-s', '/var/log/y'], ['./*.txt', '-s'], ['./a.txt', '-s', ''],
 	# a file to its own name, and a program to a program's place
 	['BIN/tool.sh', '-f', './tool.sh'], ['BIN/tail', '-f', 'tail'], ['tail', '-f', './tail'], ['BIN/du', '-f', './tool.sh'], ['/bin/ls', '-f', './ls-2'],
+	['ls', '-f', './ls-2'], ['/usr/bin/', '-f', 'a.txt'],
+	# programs to their own places (`/usr/local/bin/* -s`)
+	['BIN/du', 'BIN/tool.sh', '-s'],
 	# -fs as the last word is mssh's, also behind a file named as a program is, and where one of the files is gone
 	['tool.sh', '-fs'], ['tool.sh', 'a.txt', '-fs'], ['gone', 'a.txt', '-fs'], ['./gone', './a.txt', '-fs'], ['test', '-G', '-fs'], ['./a.txt', '-fs', './b.txt'],
 	['my dir', '-f', 'a.txt'], ['/a/', '/b c/', '-f', 'a.txt'],
