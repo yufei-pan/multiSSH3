@@ -675,6 +675,19 @@ def test_the_su_or_nsu_that_mssh_writes_by_itself_teaches_no_option(home, monkey
 	assert [[text for _, text in knowledge.feature_range('o:')] for knowledge in engine.knowledges] == [[taught], [taught]]
 
 
+def test_a_relative_env_or_hosts_file_of_the_config_starts_no_rebuild_in_its_folder(home, monkeypatch):
+	# mssh reads such a path from the folder it runs in; the index is built from "/"
+	(home / 'hosts').write_text('10.1.2.3 relhost\n')
+	monkeypatch.setattr(multiSSH3, '_env_files', [])
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_ENV_FILES', ['hosts.env'])
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_HOST_FILE', 'hosts')
+	monkeypatch.setattr(multiSSH3, '_etc_hosts', {})
+	monkeypatch.chdir('/')
+	index, _ = build()
+	monkeypatch.chdir(str(home))
+	assert mc.check_freshness(index, NOW) == ('fresh', [])
+
+
 def test_the_index_records_option_combinations_with_no_effect(home):
 	_, directory = build()
 	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)

@@ -2430,7 +2430,9 @@ def build_index(directory, now=None, mssh=None):
 	seen = set()
 	source_rows = []
 	for path in sources:
-		if path not in seen and safe_field(path):
+		# (a relative one, as a config may give for the env files and the hosts file, names another file in each folder: a query would never
+		# find it as the build, run from "/", did, and every TAB would start a rebuild)
+		if os.path.isabs(path) and path not in seen and safe_field(path):
 			seen.add(path)
 			source_rows.append(file_signature(path))
 	header = {
