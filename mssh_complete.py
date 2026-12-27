@@ -1587,12 +1587,18 @@ class MemoryKnowledge(object):
 			count, last = self._uses.get(feature, (0, 0))
 			self._uses[feature] = (count + 1, max(last, ts))
 
-	def add_history(self, lines, spec, now):
-		'''Add ~/.mssh_history lines, each weighted by its age.'''
+	def add_history(self, lines, spec, now, skipping=True):
+		'''
+		Add ~/.mssh_history lines, each weighted by its age.
+
+		skipping: whether the mssh config skips unreachable hosts by default. mssh writes -su or -nsu into every line it records, so the
+		one that states the default is mssh's own word, no choice of the operator's, and teaches nothing.
+		'''
+		own = 'o:--skip_unreachable' if skipping else 'o:--no_skip_unreachable'
 		for line in lines:
 			entry = parse_history_line(line, spec)
 			if entry is not None:
-				self.add(entry.features(), use_weight(now - entry.ts), entry.ts)
+				self.add([feature for feature in entry.features() if feature != own], use_weight(now - entry.ts), entry.ts)
 
 	def record_count(self):
 		return len(self.records)
@@ -2355,8 +2361,9 @@ def build_index(directory, now=None, mssh=None):
 	spec = spec_from_parser(parser)
 	history_path = os.path.expanduser(mssh.DEFAULT_HISTORY_FILE)
 	lines, offset, inode = read_history(history_path)
+	flag_sets, flag_defaults = flag_settings(parser)
 	memory = MemoryKnowledge()
-	memory.add_history(lines, spec, now)
+	memory.add_history(lines, spec, now, flag_defaults['skip_unreachable'])
 	features, record_rows, postings, fweights, fcounts, flast = serialize_knowledge(memory)
 	history_tokens = {feature[2:] for feature in features if feature.startswith('t:')}
 	hosts = {}
@@ -2440,7 +2447,7 @@ def build_index(directory, now=None, mssh=None):
 		# asks: whether TAB may ask a host for its file names: ssh shares connections here, mssh's config leaves ssh's way as it is, and ssh -G
 		# would run no command of the config's but those of mssh's own block, which look at local folders, and `true` (FreeIPA's client writes
 		# `Match exec true` into the system's ssh config of every machine it enrols)
-		('config', [['users'] + sorted(user for user in users if safe_field(user))] + _flag_rows(*flag_settings(parser))
+		('config', [['users'] + sorted(user for user in users if safe_field(user))] + _flag_rows(flag_sets, flag_defaults)
 			+ [['asks', str(int(bool(controls) and execs <= {'Match exec true'}.union(line.strip() for line in mssh._control_master_block().split('\n'))
 				and _asks_as_the_run(mssh, parser)))]]),
 		('sources', source_rows),
@@ -5703,7 +5710,7 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 		no_effect = [(option, kind, tuple(others), why) for option, kind, others, why in mssh.OPTION_NO_EFFECT]
 	if tail:
 		memory = MemoryKnowledge()
-		memory.add_history(tail, spec, now)
+		memory.add_history(tail, spec, now, flags[1].get('skip_unreachable', True))
 		knowledges.append(memory)
 	if request.history:
 		# fish lists its history newest first, the others oldest first

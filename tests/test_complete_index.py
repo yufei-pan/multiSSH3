@@ -655,6 +655,26 @@ def test_the_index_records_what_flags_do_and_their_defaults(home, monkeypatch):
 	assert engine.flag_defaults['skip_unreachable'] is False and engine.flag_defaults['ipmi'] is multiSSH3.DEFAULT_IPMI
 
 
+@pytest.mark.parametrize('skipping, own, chosen, taught', [
+	(True, '-su', '-nsu', 'o:--no_skip_unreachable'),
+	(False, '-nsu', '-su', 'o:--skip_unreachable'),
+])
+def test_the_su_or_nsu_that_mssh_writes_by_itself_teaches_no_option(home, monkeypatch, skipping, own, chosen, taught):
+	# mssh writes one of the two into every line it records, the config's default unless the line said otherwise
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_SKIP_UNREACHABLE', skipping)
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	entry = '{}\t/x/multiSSH3.py\t{}\tweb1\t"uptime"\n'.format
+	then = int(NOW)
+	(home / '.mssh_history').write_text(entry(then - 30, own) + entry(then - 20, chosen))
+	_, directory = build()
+	# ... from the index, and from the lines it does not have yet
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write(entry(then - 10, own) + entry(then - 5, chosen))
+	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
+	assert len(engine.knowledges) == 2
+	assert [[text for _, text in knowledge.feature_range('o:')] for knowledge in engine.knowledges] == [[taught], [taught]]
+
+
 def test_the_index_records_option_combinations_with_no_effect(home):
 	_, directory = build()
 	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW)
