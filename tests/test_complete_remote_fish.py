@@ -387,6 +387,28 @@ def test_a_quoted_word_that_fish_reads_otherwise_asks_no_host(remote, line, keys
 		session.close()
 
 
+# outside quotes fish takes a "\" and a line break out and reads "\ " as a blank; the glue sends both as "\ ", which the engine reads as a blank:
+# between the quoted parts of a word TAB wrote the line break anew as that blank, an argument more for the command on the host
+@pytest.mark.parametrize('line, ran', [
+	("mssh web1 'cat /backup'\\" + NEWLINE + '/srv/zz/sy', 'cat /backup/srv/zz/sy'),
+	('mssh web1 "cat /backup"\\' + NEWLINE + '/srv/zz/sy', 'cat /backup/srv/zz/sy'),
+	("mssh web1 'cat /backup'\\ /srv/zz/sy", 'cat /backup /srv/zz/sy'),
+], ids=['a line break behind single quotes', 'a line break behind double quotes', 'a blank'])
+def test_a_backslash_outside_quotes_in_front_of_a_line_break_or_a_blank_asks_no_host(remote, line, ran):   # noqa: F811
+	host = host_of(remote)
+	session = fish_of(host, extra=RUNS)
+	try:
+		# (not line_after, which takes the cursor's line off once it has read it)
+		session.send(line + '\t')
+		session.settle_down('the TAB')
+		session.send('\r')
+		session.settle_down('the Enter')
+		assert (host.home / 'ran').read_text() == ran
+		assert host.calls() == []
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('line, rest', [
 	# (another word's quotes; in single quotes a backslash that fish keeps as it is; in double quotes what both read alike)
 	(r"mssh web1 'a\\b' /srv/zz/sy", 'slog '),
@@ -401,10 +423,11 @@ def test_a_quoted_word_that_both_read_alike_asks_the_host(remote, line, rest):  
 
 @pytest.mark.parametrize('word, otherwise', [
 	# a backslash pair or a quote behind a backslash in single quotes, also in a later span; a backslash in double quotes in front of a line
-	# break, which the glue sends as a blank
+	# break, which the glue sends as a blank; and outside quotes too in front of a line break or a blank, which the glue sends the same
 	(r"'a\\b", True), (r"'a\'b'", True), (r"""x'y'"z"'a\\""", True), ('"a\\\nb', True), (r'"a\ b"', True),
-	# alike: a backslash that fish keeps too, pairs and quotes in double quotes, escapes outside quotes, a quote left open
-	(r"'a\nb'", False), (r'"a\\ b"', False), (r'"it\'s \\"', False), (r"\'a\\b", False), (r'a\ \\b\"c', False), (r""""a'b" 'c"d""", False), ('', False),
+	('\'a\'\\\n/b', True), (r"""'a'\ /b""", True), (r'a\ \\b\"c', True),
+	# alike: a backslash that fish keeps too, pairs and quotes in double quotes, other escapes outside quotes, a quote left open
+	(r"'a\nb'", False), (r'"a\\ b"', False), (r'"it\'s \\"', False), (r"\'a\\b", False), (r'a\;\\b\"c', False), (r""""a'b" 'c"d""", False), ('', False),
 ])
 def test_which_words_fish_reads_otherwise_than_the_engine(word, otherwise):
 	assert mc._fish_reads_otherwise(word) == otherwise

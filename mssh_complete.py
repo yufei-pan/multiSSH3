@@ -5398,13 +5398,14 @@ def remote_question(engine, request, context, base):
 
 def _fish_reads_otherwise(word):
 	'''
-	Whether fish reads a quoted part of word, its own word as the glue sends it, otherwise than lex does: in single quotes a backslash in front
-	of a backslash or a quote, which is one character to fish; in double quotes a backslash and a line break, none to fish, which reaches here
-	as a blank. TAB would write the word anew by what lex reads: another command on every host.
+	Whether fish reads word, its own word as the glue sends it, otherwise than lex does: in single quotes a backslash in front of a backslash
+	or a quote, which is one character to fish; in double quotes, and outside quotes, a backslash and a line break, none to fish, which reaches
+	here as a blank (so a backslash and a blank counts too, which outside quotes both read alike). TAB would write the word anew by what lex
+	reads: another command on every host.
 	'''
 	import re
 	# (outside quotes, or quoted and read alike: a part that is neither ends the match)
-	return not re.fullmatch(r"""(?:[^\\'"]|\\.|'(?:[^'\\]|\\[^'\\])*(?:'|\Z)|"(?:[^"\\]|\\[^ \n])*(?:"|\Z))*""", word, re.S)
+	return not re.fullmatch(r"""(?:[^\\'"]|\\[^ \n]|'(?:[^'\\]|\\[^'\\])*(?:'|\Z)|"(?:[^"\\]|\\[^ \n])*(?:"|\Z))*""", word, re.S)
 
 def _names_a_password(word):
 	'''Whether a word of a remote command, as typed, is an option with "pass" in its name, or sshpass, whose -p takes the password.'''
