@@ -11339,6 +11339,10 @@ _mssh_complete_accept_for() {
 	local _mssh_complete_widget=$1 _mssh_complete_usual=$2 _mssh_complete_take
 	local -a _mssh_complete_words
 	shift 2
+	# (called again by what it calls: at a second setup, the rc file read again, the glue took a plugin's wrapper around its own widget for
+	# the usual one. The builtin ends that)
+	[[ " ${_mssh_complete_accepting-} " == *" $_mssh_complete_widget "* ]] && _mssh_complete_usual=.$_mssh_complete_widget
+	local _mssh_complete_accepting="${_mssh_complete_accepting-} $_mssh_complete_widget"
 	# (what is drawn is what is taken: a Ctrl-C empties POSTDISPLAY and leaves _mssh_complete_shown, and one widget calling two
 	# accept widgets runs no redraw hook between the calls, so the second would take the same text again)
 	if [[ -n $_mssh_complete_shown && $POSTDISPLAY == "$_mssh_complete_shown" ]] && (( CURSOR == $#BUFFER )); then
@@ -11377,10 +11381,11 @@ _mssh_complete_ghost_setup() {
 	add-zle-hook-widget line-pre-redraw _mssh_complete_ghost_redraw
 	add-zle-hook-widget line-finish _mssh_complete_ghost_finish
 	for _mssh_complete_widget in forward-char vi-forward-char end-of-line vi-end-of-line forward-word emacs-forward-word vi-forward-word; do
-		# once: at a second setup (the rc file read again) what is there may be another plugin's wrapper around the glue's own, which taken
-		# for the operator's widget would make the two call each other (an older glue made an alias for each widget it took)
-		[[ -n ${widgets[$_mssh_complete_widget]} ]] &&
-			(( ! ${+functions[_mssh_complete_accept_$_mssh_complete_widget]} && ! ${+widgets[_mssh_complete_orig_$_mssh_complete_widget]} )) || continue
+		# taken again where what is there is not the glue's own: an rc file read again may define the widget anew (_mssh_complete_accept_for
+		# ends a plugin's wrapper around the glue's own). Not where an older glue took it (its alias, and no accept function of this one):
+		# its one function ends nothing, and the two would call each other
+		[[ -n ${widgets[$_mssh_complete_widget]} && ${widgets[$_mssh_complete_widget]} != user:_mssh_complete_accept* ]] &&
+			(( ! ${+widgets[_mssh_complete_orig_$_mssh_complete_widget]} || ${+functions[_mssh_complete_accept_$_mssh_complete_widget]} )) || continue
 		# a builtin is called by its own name, .NAME, with no alias: a plugin loaded later wraps an alias of a builtin as one, and calls
 		# the ".NAME" of the alias, which is none
 		_mssh_complete_usual=.$_mssh_complete_widget

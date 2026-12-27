@@ -2538,6 +2538,20 @@ def test_zsh_the_accept_keys_work_after_the_rc_file_is_read_again(home):
 		session.close()
 
 
+def test_zsh_the_accept_keys_work_after_an_rc_file_that_defines_one_of_the_widgets_is_read_again(home):
+	require_zsh_5_3()
+	# the operator's own rc lines define end-of-line: read again, they took the glue's place, and Ctrl-E took no grey text any more
+	env, home = home
+	session = zsh_with(env, home, rc_before='_mine() { zle .end-of-line }\nzle -N end-of-line _mine')
+	try:
+		accept_keys_work(session)
+		session.send('\x15source $ZDOTDIR/.zshrc\r')
+		session.read_until(b'@@READY@@')
+		accept_keys_work(session)
+	finally:
+		session.close()
+
+
 def test_zsh_the_accept_keys_work_with_zsh_syntax_highlighting_loaded_after_the_first_prompt(home):
 	require_zsh_5_3()
 	# as plugin managers load it: it wraps the glue's widgets, and what they call, by their names
