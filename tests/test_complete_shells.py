@@ -7212,6 +7212,32 @@ def test_uninstall_restores_rc_files(tmp_path, shell):
 	assert sorted(left) == sorted([str(home / '.bashrc'), str(home / '.zshrc'), str(home / '.mssh_history'), str(home / '.multiSSH3.config.json')])
 
 
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+@pytest.mark.parametrize('rc, by_hand, added, left', [
+	# a last line with no line break: the one install ended it with stays once a line stands behind the block
+	('export EDITOR=vim', None, 'alias k=kubectl\n', 'export EDITOR=vim\nalias k=kubectl\n'),
+	('export EDITOR=vim', None, 'alias k=kubectl\r\n', 'export EDITOR=vim\nalias k=kubectl\r\n'),
+	# the blank line in front of the block taken out by hand
+	('set -o vi\n', ('\n\n#', '\n#'), 'alias k=kubectl\n', 'set -o vi\nalias k=kubectl\n'),
+	# ... and what install put there still goes, with a line behind the block and without one
+	('set -o vi\n', None, 'alias k=kubectl\n', 'set -o vi\nalias k=kubectl\n'),
+	('set -o vi\r\n', None, '', 'set -o vi\r\n'),
+	('', None, 'alias k=kubectl\n', 'alias k=kubectl\n'),
+], ids=['no line break', 'CRLF behind it', 'blank line taken out', 'a line added', 'CRLF file', 'empty file'])
+def test_uninstall_keeps_the_lines_around_the_block_apart(tmp_path, shell, rc, by_hand, added, left):
+	env, home = make_home(tmp_path)
+	path = home / '.{}rc'.format(shell)
+	path.write_bytes(rc.encode())
+	assert mc.install(shell, home=str(home), environ=env)[0] == 0
+	text = path.read_bytes().decode()
+	assert mc.RC_BEGIN in text
+	if by_hand:
+		text = text.replace(*by_hand)
+	path.write_bytes((text + added).encode())
+	assert mc.uninstall(shell, home=str(home), environ=env)[0] == 0
+	assert path.read_bytes().decode() == left
+
+
 def test_uninstall_deletes_an_rc_file_it_created(tmp_path):
 	env, home = make_home(tmp_path)
 	mc.install('zsh', home=str(home), environ=env)

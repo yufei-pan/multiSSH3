@@ -12176,9 +12176,12 @@ def _remove_rc_block(rc, messages):
 	begin, start, _, body_end, end = found
 	by_hand = ['to remove it anyway, delete lines {} to {} of it (the mssh block) yourself'.format(
 		text.count('\n', 0, start) + 1, text.count('\n', 0, body_end) + 1)]
-	# the line break install put before the block goes with it
+	# the line break install put before the block goes with it, but not where it is all that ends the line there now: a last line that had
+	# none, with something written behind the block since
 	head = text[:start]
-	head = head[:-2] if head.endswith('\r\n') else head[:-1] if head.endswith('\n') else head
+	cut = head[:-2] if head.endswith('\r\n') else head[:-1] if head.endswith('\n') else head
+	if not text[end:] or not cut or cut.endswith('\n'):
+		head = cut
 	text = head + text[end:]
 	if begin == RC_BEGIN_CREATED and not text and not os.path.islink(rc):
 		try:
