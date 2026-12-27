@@ -110,7 +110,7 @@ def commands_run(monkeypatch, config=None, argv=(), host='bmc1', command_line=Tr
 	target = multiSSH3.Host(host, 'power status', ipmi=True, ip='10.0.0.1')
 	target.interactive_stdin = False
 	multiSSH3.run_command(target, threading.Semaphore(1), 5, password)
-	assert target.stderr == ['Error: Exhausted all matching ipmi definitions!']
+	assert target.stderr == [AUTH_FAILURE.decode().strip()] * len(runs) + ['Error: Exhausted all matching ipmi definitions!']
 	return runs
 
 
@@ -392,3 +392,65 @@ def test_end_to_end_definitions_only(tmp_path):
 def test_end_to_end_command_line_login_with_config_login(tmp_path):
 	runs = _mssh_ipmi_run(tmp_path, {'DEFAULT_IPMI_USERNAME': 'cfguser', 'DEFAULT_IPMI_PASSWORD': 'cfgpass'}, ['-iu', 'cliuser'])
 	assert _ipmitool_logins(runs) == [('cliuser', 'cfgpass')]
+
+
+class _Ended(FailingProc):
+	def __init__(self, stdout, stderr, returncode):
+		super().__init__()
+		self.stdout, self.stderr, self.returncode = io.BytesIO(stdout), io.BytesIO(stderr), returncode
+
+
+@pytest.mark.parametrize('ssh_said, shown', [
+	('ssh: connect to host {} port 22: Connection refused', 'SSH not reachable! (port 22: Connection refused)'),
+	('root@{}: Permission denied (publickey,password).', 'Permission denied (publickey,password).'),
+])
+def test_where_no_login_works_the_host_shows_what_each_try_said(monkeypatch, capsys, ssh_said, shown):
+	# up to 6.90 there was nothing but "Error: Exhausted all matching ipmi definitions!", for a command that the BMC refused too
+	monkeypatch.setattr(multiSSH3, '_binPaths', {name: '/bin/' + name for name in ('sh', 'ipmitool', 'ssh')})
+
+	def popen(argv, **kwargs):
+		if argv[:2] == ['/bin/sh', '-c']:
+			return _Ended(b'Locating sensor record...\n', b'Sensor data record not found\n', 1)
+		host = argv[argv.index('--') + 1]
+		with open(argv[argv.index('-E') + 1], 'a') as log:
+			log.write(ssh_said.format(host) + '\n')
+		return _Ended(b'', b'', 255)
+
+	monkeypatch.setattr(multiSSH3.subprocess, 'Popen', popen)
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(['-M', '-nw', '-I', '127.0.0.[1-2]', 'sensor get Nosuch'])
+
+	assert exc_info.value.code == 2
+	# hosts that failed alike are still shown as one
+	assert [line.strip() for line in capsys.readouterr().out.splitlines()[1:-1]] == ['■ 127.0.0.[1-2]', '█ EXECUTED COMMAND:', 'ipmitool sensor get Nosuch',
+		'▓ STDOUT:', 'Locating sensor record...', '▒ STDERR:', 'Sensor data record not found', shown, 'Error: Exhausted all matching ipmi definitions!', '░ RETURN CODE: 1']
+
+
+def test_a_login_that_works_shows_its_own_output_alone(monkeypatch):
+	monkeypatch.setattr(multiSSH3, '_binPaths', {name: '/bin/' + name for name in ('sh', 'ipmitool', 'ssh')})
+	tries = [FailingProc(), _Ended(b'Chassis Power is on\n', b'', 0)]
+	monkeypatch.setattr(multiSSH3.subprocess, 'Popen', lambda argv, **kwargs: tries.pop(0))
+	host = multiSSH3.Host('bmc1', 'power status', ipmi=True, ip='10.0.0.1')
+
+	multiSSH3.run_command(host, threading.Semaphore(1), 5, ipmi_definitions_list=[{'username': 'a'}, {'username': 'b'}])
+
+	assert (host.returncode, host.stdout, host.stderr) == (0, ['Chassis Power is on'], [])
+
+
+def test_a_ctrl_c_in_a_try_leaves_what_it_had_printed(monkeypatch):
+	# the try that a Ctrl-C ends counts as a login that failed, and the next one does not start: its command may have run, and what it printed
+	# was lost (up to 6.90 too)
+	monkeypatch.setattr(multiSSH3, '_binPaths', {name: '/bin/' + name for name in ('sh', 'ipmitool', 'ssh')})
+	monkeypatch.setattr(multiSSH3, '_emo', False)
+
+	def popen(argv, **kwargs):
+		multiSSH3._emo = True
+		return _Ended(b'Chassis Power Control: Cycle\n', b'', 130)
+
+	monkeypatch.setattr(multiSSH3.subprocess, 'Popen', popen)
+	host = multiSSH3.Host('bmc1', 'power cycle', ipmi=True, ip='10.0.0.1')
+
+	multiSSH3.run_command(host, threading.Semaphore(1))
+
+	assert host.returncode == 130
+	assert host.stdout == ['Chassis Power Control: Cycle'] and host.stderr[-1:] == ['Not started: Ctrl C']

@@ -1438,6 +1438,12 @@
   "shell": false,
   "sleeps": [],
   "stderr": [
+   "Error: Unable to establish IPMI v2 / RMCP+ session",
+   "unauthorized name",
+   "Error: Unable to establish IPMI v2 / RMCP+ session",
+   "unauthorized name",
+   "Error: Unable to establish IPMI v2 / RMCP+ session",
+   "unauthorized name",
    "Error: Exhausted all matching ipmi definitions!"
   ],
   "stdout": []

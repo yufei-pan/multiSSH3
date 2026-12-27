@@ -180,6 +180,7 @@ def run_scenario(monkeypatch, scenario):
 	monkeypatch.setattr(multiSSH3.getpass, "getuser", lambda: "tester")
 	sleeps = []
 	monkeypatch.setattr(multiSSH3.time, "sleep", sleeps.append)
+	monkeypatch.setattr(multiSSH3, "_sleep", sleeps.append)
 	results = list(scenario["results"])
 	argvs = []
 	# the variables each command's environment got on top of mssh's: the passwords sshpass and ipmitool read

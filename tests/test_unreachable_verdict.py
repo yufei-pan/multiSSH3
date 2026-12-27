@@ -287,14 +287,15 @@ def test_a_copy_whose_rsync_and_scp_could_not_connect_is_listed(fake_host, monke
 	assert outcome == "LIST" and programs == ["rsync", "scp"] and host.returncode == 255
 
 
-def test_a_copy_whose_rsync_s_ssh_line_names_another_host_comes_off_when_scp_copies(fake_host, monkeypatch, tmp_path):
+def test_a_copy_whose_rsync_s_ssh_line_names_another_host_answered_when_scp_copies(fake_host, monkeypatch, tmp_path):
 	# -ea '-P 2223' on OpenSSH 7.4 with a default route: rsync's ssh takes -P as a flag and 2223 as the host name, and times out;
-	# the rsync try finds the host unreachable. scp reads -P 2223 as its port and copies: the host comes off (measured, as in 6.56)
+	# the rsync try finds the host unreachable. scp reads -P 2223 as its port and copies: the host answered (measured, as in 6.56). On
+	# the list it stays: that it answers on -ea's port says nothing of ssh's own
 	outcome, programs, host = copy(monkeypatch, tmp_path, fake_host,
 		[fake(returncode=255, stderr=b"ssh: connect to host 2223 port 22: Connection timed out\r\n" + RSYNC_CLOSED), fake(returncode=0)],
 		before=scp_can, extraargs="-P 2223")
 
-	assert outcome == "OFF" and programs == ["rsync", "scp"] and host.returncode == 0
+	assert outcome == "KEEP" and host.unreachable is False and programs == ["rsync", "scp"] and host.returncode == 0
 
 
 def test_a_copy_whose_rsync_reached_the_host_comes_off_when_ctrl_c_comes_before_scp(fake_host, monkeypatch, tmp_path):

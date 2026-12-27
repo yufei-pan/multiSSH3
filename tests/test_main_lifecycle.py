@@ -26,7 +26,7 @@ def test_main_runs_immediately_and_sleeps_only_between_repeats(fake_host, monkey
 		return [host]
 
 	monkeypatch.setattr(multiSSH3, "run_command_on_hosts", fake_run)
-	monkeypatch.setattr(multiSSH3.time, "sleep", lambda seconds: events.append(("sleep", seconds)))
+	monkeypatch.setattr(multiSSH3, "_sleep", lambda seconds: events.append(("sleep", seconds)))
 
 	with pytest.raises(SystemExit) as exc_info:
 		multiSSH3.main(["mock-a", "true", "--repeat", "3", "--interval", "2", "--no_output", "--no_history"])
@@ -663,7 +663,7 @@ def test_an_empty_path_to_an_added_env_file_or_a_hosts_file_is_said_once(monkeyp
 	assert not [line for line in said + history.read_text().splitlines() if "=''" in line]
 
 
-NO_ENV_FILE = "Warning: -ef, --env_file has a path with no file: no env file is read."
+NO_ENV_FILE = "Warning: -ef, --env_file has a path with no file: the default env files are not read."
 NO_ADDED_ENV_FILE = "Warning: -efs, --env_files has a path with no file: it adds none."
 
 
@@ -672,6 +672,8 @@ NO_ADDED_ENV_FILE = "Warning: -efs, --env_files has a path with no file: it adds
 	(["-ef", "{none}"], "127.0.0.9", ["127.0.0.9"], 0, [NO_ENV_FILE]),
 	(["-ef", "{none}", "--script"], "127.0.0.9,MSSH_TEST_RACK", ["127.0.0.9"], 1, [NO_ENV_FILE]),
 	(["-ef", "{folder}"], "127.0.0.9", ["127.0.0.9"], 0, [NO_ENV_FILE]),
+	# (the files of -efs are read all the same)
+	(["-ef", "{none}", "-efs", "{own}"], "MSSH_TEST_RACK", ["127.0.0.2"], 0, [NO_ENV_FILE]),
 	(["-efs", "{none}", "-efs", "{own}", "-efs", "{none}"], "MSSH_TEST_RACK", ["127.0.0.2"], 0, [NO_ADDED_ENV_FILE]),
 	(["-efs", "{none}"], "MSSH_TEST_RACK", ["127.0.0.1"], 0, [NO_ADDED_ENV_FILE]),
 	# one that is there and cannot be read
@@ -1091,23 +1093,20 @@ def test_the_skipped_line_leaves_out_only_a_host_that_failed_in_the_run(monkeypa
 	assert "Skipped 1 host unreachable in a recent run, without trying it: db1" in err
 
 
-def _clock_moved_by_the_interval(monkeypatch, interval):
+def _clock_moved_by_the_interval(monkeypatch):
 	'''
-	time.monotonic and time.time (the unreachable list's clock) move on by interval at each sleep of interval seconds (an -i),
-	without the wait; returns the list whose only item is how far they moved, for a test to move them too.
+	time.monotonic and time.time (the unreachable list's clock) move on by the interval between two repeats (-i), without the wait;
+	returns the list whose only item is how far they moved, for a test to move them too.
 	'''
-	now, wall, real_sleep = multiSSH3.time.monotonic, multiSSH3.time.time, multiSSH3.time.sleep
+	now, wall = multiSSH3.time.monotonic, multiSSH3.time.time
 	moved = [0]
 
 	def sleep(seconds):
-		if seconds == interval:
-			moved[0] += seconds
-		else:
-			real_sleep(seconds)
+		moved[0] += seconds
 
 	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: now() + moved[0])
 	monkeypatch.setattr(multiSSH3.time, "time", lambda: wall() + moved[0])
-	monkeypatch.setattr(multiSSH3.time, "sleep", sleep)
+	monkeypatch.setattr(multiSSH3, "_sleep", sleep)
 	return moved
 
 
@@ -1117,7 +1116,7 @@ _TRIED_IN_THE_OTHERS = "Skipped 1 host unreachable in a recent run in some comma
 def test_a_host_skipped_in_one_repeat_and_run_in_a_later_one_is_named_as_tried_in_the_others(monkeypatch, tmp_path, capsys):
 	# an interval longer than what is left of db1's time on the list: run 1 skips it, run 2 tries it (it returns 0). 6.51 and 6.52
 	# named it "without trying it"; not every host returned 0 in every run, so the first line stays
-	_clock_moved_by_the_interval(monkeypatch, 400)
+	_clock_moved_by_the_interval(monkeypatch)
 	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, ["db1"], ["--repeat", "2", "--interval", "400", "db1,app1", "true"])
 
 	err = capsys.readouterr().err
@@ -1131,7 +1130,7 @@ def test_a_host_skipped_in_one_repeat_and_run_in_a_later_one_is_named_as_tried_i
 
 def test_the_skipped_line_keeps_its_form_beside_a_host_tried_in_another_repeat(monkeypatch, tmp_path, capsys):
 	# web1 has 900 s left on the list, more than both runs: never tried. db1 has 300 s: tried in run 2
-	_clock_moved_by_the_interval(monkeypatch, 400)
+	_clock_moved_by_the_interval(monkeypatch)
 	code, ran = _main_with_unreachable_cached(monkeypatch, tmp_path, {"db1": 300, "web1": 900},
 		["--repeat", "2", "--interval", "400", "-w", "web1,db1,app1", "true"])
 
@@ -1147,7 +1146,7 @@ def test_the_skipped_line_keeps_its_form_beside_a_host_tried_in_another_repeat(m
 
 def test_a_host_skipped_in_one_command_and_run_in_the_next_is_named_as_tried_in_the_others(monkeypatch, tmp_path, capsys):
 	# the first command runs longer than what is left of db1's time on the list: the clock moves on by 400 s as app1 runs it
-	moved = _clock_moved_by_the_interval(monkeypatch, 400)
+	moved = _clock_moved_by_the_interval(monkeypatch)
 
 	def after_run(host):
 		if host.command == "sleep 400":
@@ -1568,3 +1567,266 @@ def test_sigterm_with_the_tui_up_kills_the_commands_and_restores_the_terminal(tm
 		kill_leftover_sleeps(pids)
 		os.close(slave)
 		os.close(master)
+
+
+@pytest.mark.parametrize("given, ran", [
+	(["-ef", "{first}", "-efs", "{second}"], ["127.0.0.2", "127.0.0.4", "127.0.0.3"]),
+	(["-efs", "{second}", "-ef", "{first}"], ["127.0.0.2", "127.0.0.4", "127.0.0.3"]),
+	(["-efs", "{first}", "-efs", "{second}"], ["127.0.0.2", "127.0.0.4", "127.0.0.3"]),
+])
+def test_files_that_efs_names_are_read_behind_the_one_of_ef(monkeypatch, tmp_path, given, ran):
+	# up to 6.90 -ef left the files of -efs unread, without a word: a group in both had the first one's hosts
+	(tmp_path / "first").write_text("MSSH_TEST_A=127.0.0.2\nMSSH_TEST_B=127.0.0.8\n")
+	(tmp_path / "second").write_text("MSSH_TEST_B=127.0.0.4\nMSSH_TEST_C=127.0.0.3\n")
+	seen = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend(host.name for host in hosts))
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main([word.format(first=tmp_path / "first", second=tmp_path / "second") for word in given]
+			+ ["--no_history", "MSSH_TEST_A,MSSH_TEST_B,MSSH_TEST_C", "true"])
+
+	assert (seen, exc_info.value.code) == (ran, 0)
+
+
+@pytest.mark.skipif(not os.path.isdir("/dev/fd"), reason="no /dev/fd, by which a shell names a pipe")
+def test_an_env_file_that_is_a_pipe_is_read_once(monkeypatch, tmp_path):
+	# mssh -ef <(make_groups) rack uptime: up to 6.90 the lines that came late moved the pipe's time, and it was read again, empty by then
+	read_end, write_end = os.pipe()
+	pipe = "/dev/fd/{}".format(read_end)
+	seen, written = [], []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend(host.name for host in hosts))
+	warning, stat = multiSSH3._host_file_warning, os.stat
+
+	def lines_come_late():
+		# (after the first look at the files and before the hosts are looked up)
+		os.write(write_end, b"MSSH_TEST_RACK=127.0.0.2\n")
+		os.close(write_end)
+		written.append(True)
+		return warning()
+
+	def stat_of_older_kernels(path, *args, **kwargs):
+		# (from Linux 6.15 on the time of such a pipe stays)
+		found = stat(path, *args, **kwargs)
+		if path != pipe or not written:
+			return found
+		return os.stat_result(tuple(found)[:8] + (found.st_mtime + 1, found.st_ctime + 1), {"st_mtime_ns": found.st_mtime_ns + 10**9, "st_ctime_ns": found.st_ctime_ns + 10**9})
+
+	monkeypatch.setattr(multiSSH3, "_host_file_warning", lines_come_late)
+	monkeypatch.setattr(os, "stat", stat_of_older_kernels)
+	try:
+		with pytest.raises(SystemExit) as exc_info:
+			multiSSH3.main(["-ef", pipe, "--no_history", "-r", "2", "MSSH_TEST_RACK", "true"])
+	finally:
+		os.close(read_end)
+
+	assert (seen, exc_info.value.code) == (["127.0.0.2"] * 2, 0)
+
+
+@pytest.mark.parametrize("given, timeout", [
+	(["-T", "-t", "0"], 0),
+	(["-t0", "-SCRIPT"], 0),
+	(["-T", "-t", "30"], 30),
+	(["-T"], multiSSH3.DEFAULT_TIMEOUT),
+	([], multiSSH3.DEFAULT_CLI_TIMEOUT),
+])
+def test_a_typed_timeout_goes_before_the_script_timeout(monkeypatch, given, timeout):
+	# up to 6.90 a typed -t 0, no timeout, was taken for none typed: -T stopped a command that was quiet for 50 s
+	seen = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, timeout, **kwargs: seen.append(timeout))
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(given + ["--no_history", "127.0.0.1", "true"])
+
+	assert (seen, exc_info.value.code) == ([timeout], 0)
+
+
+def _main_with_ctrl_c(monkeypatch, argv, at, returncodes=()):
+	'''
+	main(argv) with a Ctrl-C at one moment: 'after' the first command's hosts have ended, before anything is printed of them, or in the
+	'sleep' between two repeats. returncodes: the codes of the hosts of each command run, 0 where they end. Returns (exit code, commands run).
+	'''
+	ran, codes = [], list(returncodes)
+
+	def press():
+		multiSSH3.signal_handler(signal.SIGINT, None)
+
+	def run(hosts, **kwargs):
+		ran.append(hosts[0].command)
+		multiSSH3._commands_started = True
+		for host in hosts:
+			host.returncode = codes.pop(0) if codes else 0
+		if at == "after" and len(ran) == 1:
+			press()
+
+	slept = []
+
+	def sleep(seconds):
+		slept.append(seconds)
+		if at == "sleep" and len(slept) == 2:
+			press()
+
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", run)
+	monkeypatch.setattr(multiSSH3.time, "sleep", sleep)
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(argv + ["--no_history"])
+	assert sum(slept) < 1
+	return exc_info.value.code, ran
+
+
+@pytest.mark.parametrize("argv, at, returncodes, code, ran, said", [
+	# up to 6.90 the exit code was 0 and mssh said "All hosts returned 0": a script went on, with commands that had run nowhere
+	(["127.0.0.1", "first", "second"], "after", [], 1, ["first"], "Stopped by Ctrl C. No host that ran until then failed.\n"),
+	(["-r", "3", "127.0.0.1", "one more"], "after", [], 1, ["one more"], "Stopped by Ctrl C. No host that ran until then failed.\n"),
+	# and in the wait between two repeats mssh slept on to its end, then gave no summary, and hosts that had failed did not count
+	(["-r", "3", "-i", "3600", "127.0.0.1", "one more"], "sleep", [], 1, ["one more"], "Stopped by Ctrl C. No host that ran until then failed.\n"),
+	(["-r", "3", "-i", "3600", "127.0.0.[1-3]", "one more"], "sleep", [7, 0, 7], 2, ["one more"], "failed_hosts: 127.0.0.1,127.0.0.3\n"),
+	(["-Z", "127.0.0.1", "first", "second"], "after", [], 0, ["first"], "Stopped by Ctrl C. No host that ran until then failed.\n"),
+])
+def test_a_ctrl_c_with_no_host_running_is_no_success(monkeypatch, capsys, argv, at, returncodes, code, ran, said):
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args, **kwargs: "m")
+
+	assert _main_with_ctrl_c(monkeypatch, argv, at, returncodes) == (code, ran)
+	assert said in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("pressed, code", [(False, 0), (True, 1)], ids=["the reader left", "a Ctrl-C that ended the reader too"])
+def test_a_reader_of_the_output_that_left_is_no_ctrl_c(monkeypatch, capsys, pressed, code):
+	# mssh h 'a b' 'c d' | head -1: no more commands start, and the exit code is that of what ran. mssh h 'a b' 'c d' | tee log, and a Ctrl-C,
+	# which ends tee too: the second command ran nowhere, so no 0
+	monkeypatch.setattr(multiSSH3.os, "dup2", lambda *fds: None)
+	ran = []
+
+	def run(hosts, **kwargs):
+		ran.append(hosts[0].command)
+		hosts[0].returncode = 0
+		# (what signal_handler does for the first Ctrl-C)
+		multiSSH3._emo = pressed or multiSSH3._emo
+		multiSSH3._output_reader_gone()
+
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", run)
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["127.0.0.1", "echo first", "echo second", "--no_history"])
+
+	assert (exc_info.value.code or 0, ran) == (code, ["echo first"])
+	assert ("Ctrl C" in capsys.readouterr().err) == pressed
+
+
+@pytest.mark.parametrize("argv, ran, code", [
+	# up to 6.90 a script's line was taken for one command, "hostname uptime", for two hosts: exit code 255, nothing run
+	(["-11", "127.0.0.[1-2]", "hostname", "uptime"], [("127.0.0.1", "hostname"), ("127.0.0.2", "uptime")], 0),
+	(["-11", "127.0.0.[1-3]", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl"), ("127.0.0.2", "restart"), ("127.0.0.3", "slurmd")], 0),
+	# for one host they are the words of one command, as without -11 (a config may set DEFAULT_ONE_ON_ONE), and still are
+	(["-11", "127.0.0.1", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl restart slurmd")], 0),
+	(["-11", "127.0.0.1", "hostname -f", "uptime"], [], 255),
+	(["-11", "127.0.0.[1-2]", "systemctl", "restart", "slurmd"], [], 255),
+	# paths are no words of one command
+	(["-11", "-fs", "/etc/hosts", "-fs", "/etc/passwd", "127.0.0.1"], [], 255),
+	# (up to the first build of 6.91 an empty command ran, which is a login shell)
+	(["-11", "127.0.0.1"], [], 255),
+	# the words are one command only where the line itself names one host: not where the others were left out, as then web2's command became an
+	# argument of web1's
+	(["-11", "127.0.0.1,nodx1-typo", "hostname", "uptime"], [], 255),
+	(["-11", "-X", "127.0.0.2", "127.0.0.[1-2]", "hostname", "uptime"], [], 255),
+	(["-11", "MSSH_TEST_PAIR", "hostname", "uptime"], [], 255),
+	(["-11", "127.0.0.1,MSSH_TEST_NOBODY", "hostname", "uptime"], [], 255),
+	# a range of users is one name and two logins: each takes a word, and it hides no name that is no host
+	(["-11", "u[1-2]@127.0.0.1", "hostname", "uptime"], [("u1@127.0.0.1", "hostname"), ("u2@127.0.0.1", "uptime")], 0),
+	(["-11", "u[1-2]@127.0.0.1,nodx1-typo", "hostname", "uptime"], [], 255),
+	# nor do words go to the hosts that are left, one each, where one of those named has no address: whose they were, nothing says. One that -X leaves out has none
+	(["-11", "127.0.0.1,nodx1-typo,127.0.0.3", "hostname", "uptime"], [], 255),
+	(["-11", "-X", "127.0.0.1", "127.0.0.[1-3]", "hostname", "uptime"], [("127.0.0.2", "hostname"), ("127.0.0.3", "uptime")], 0),
+	(["-11", "127.0.0.1,127.0.0.1", "hostname", "uptime"], [("127.0.0.1", "hostname uptime")], 0),
+	# a command of its own, or a command typed for the hosts that are left, goes as before
+	(["-11", "-X", "127.0.0.2", "127.0.0.[1-2]", "uptime"], [("127.0.0.1", "uptime")], 0),
+	(["-11", "-X", "127.0.0.2", "127.0.0.[1-3]", "hostname -f", "uptime -s"], [("127.0.0.1", "hostname -f"), ("127.0.0.3", "uptime -s")], 0),
+	# one host by an alias, a user in front or -r: its words stay one command
+	(["-11", "MSSH_TEST_ONE", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl restart slurmd")], 0),
+	(["-11", "root@127.0.0.1", "systemctl", "restart", "slurmd"], [("root@127.0.0.1", "systemctl restart slurmd")], 0),
+	(["-11", "-r", "2", "127.0.0.1", "systemctl", "restart", "slurmd"], [("127.0.0.1", "systemctl restart slurmd")] * 2, 0),
+	# -X by a name: more words than hosts are left
+	(["-11", "-X", "localhost", "localhost,127.0.0.2", "hostname", "uptime"], [], 255),
+	# a host that only the jump host of -ea knows has its word as any other
+	(["-11", "-ea=-J bastion", "127.0.0.1,nodx1-typo", "hostname", "uptime"], [("127.0.0.1", "hostname"), ("nodx1-typo", "uptime")], 0),
+])
+def test_one_on_one_a_word_is_the_command_of_its_host(monkeypatch, capsys, argv, ran, code):
+	monkeypatch.setenv("MSSH_TEST_PAIR", "127.0.0.1,nodx1-typo")
+	monkeypatch.setenv("MSSH_TEST_NOBODY", "")
+	monkeypatch.setenv("MSSH_TEST_ONE", "127.0.0.1")
+	monkeypatch.setattr(multiSSH3, "_ssh_config_values", lambda hostname: {"proxyjump": "bastion"} if "-J" in multiSSH3._ea_asked_with else {})
+	seen = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: seen.extend((host.name, host.command) for host in hosts))
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(argv + ["--no_history"])
+
+	assert (seen, exc_info.value.code) == (ran, code)
+	# nothing is asked: the number of hosts says what is meant
+	assert "Multiple one word command" not in capsys.readouterr().err
+
+
+def test_a_second_main_starts_afresh(monkeypatch, tmp_path, capsys):
+	# up to 6.90 a program's second main() counted the hosts that failed in the first, and gave 0 for every failure after one with -Z
+	monkeypatch.setattr(multiSSH3, "_env_files", [str(tmp_path / "none.env")])
+	codes = {"127.0.0.1": 0, "127.0.0.2": 1}
+
+	def run(hosts, **kwargs):
+		for host in hosts:
+			host.returncode = codes[host.name]
+
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", run)
+
+	def main(*argv):
+		with pytest.raises(SystemExit) as exc_info:
+			multiSSH3.main(["--no_history"] + list(argv) + ["true"])
+		return exc_info.value.code or 0, capsys.readouterr().err
+
+	assert main("127.0.0.2")[0] == 1
+	code, said = main("127.0.0.1")
+	assert code == 0 and "Complete. All hosts returned 0." in said
+	assert main("-Z", "127.0.0.2")[0] == 0
+	# a name that is no host counts again
+	assert [main("-Q", "127.0.0.1,node[10-1],nodx1-typo")[0] for _ in range(2)] == [2, 2]
+	# and a library run in between, which prints nothing, does not keep the next one from it
+	multiSSH3.run_command_on_hosts("127.0.0.1", ["true"], no_start=True)
+	code, said = main("127.0.0.2")
+	assert code == 1 and "failed_hosts: 127.0.0.2" in said
+
+
+@pytest.mark.skipif(os.name != "posix", reason="sh")
+def test_a_timeout_of_none_is_no_timeout(fake_host, monkeypatch, tmp_path):
+	# up to 6.90 the command was started, and given up on with an error of mssh's own
+	monkeypatch.setitem(multiSSH3._binPaths, "sh", "/bin/sh")
+	host = fake_host("127.0.0.1", "echo done; exit 3", shell=True)
+
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=None)
+
+	assert (host.returncode, host.stdout, host.stderr) == (3, ["done"], [])
+
+
+@pytest.mark.parametrize("configured, code", [(True, 0), (False, 2)])
+def test_a_config_that_returns_zero_holds_from_the_start(monkeypatch, configured, code):
+	# DEFAULT_RETURN_ZERO, where mssh ends before it takes over the options: -p - with nobody to ask
+	monkeypatch.setattr(multiSSH3, "DEFAULT_RETURN_ZERO", configured)
+	monkeypatch.setattr(multiSSH3, "_terminal_to_ask_on", lambda: False)
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["--no_history", "-p", "-", "127.0.0.1", "true"])
+
+	assert exc_info.value.code == code
+
+
+def test_a_ctrl_c_at_the_question_of_a_second_main_runs_nothing(monkeypatch, capsys):
+	# a program that calls main() again: what ran before left the Ctrl-C handler to think that commands run, and the command then ran all the same
+	monkeypatch.setattr(multiSSH3, "_commands_started", True)
+	monkeypatch.setattr(multiSSH3, "_emo", False)
+	ran = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, **kwargs: ran.extend(hosts))
+
+	def asked(*args, **kwargs):
+		multiSSH3.signal_handler(multiSSH3.signal.SIGINT, None)
+		return ""
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", asked)
+
+	with pytest.raises(SystemExit) as exc_info:
+		multiSSH3.main(["127.0.0.1", "echo", "one", "--no_history"])
+
+	assert (exc_info.value.code, ran) == (1, [])

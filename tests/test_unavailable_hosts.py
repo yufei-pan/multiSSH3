@@ -1,11 +1,13 @@
 import locale
 import os
+import re
 import stat
 import subprocess
 import sys
 
 import pytest
 
+import mssh_complete
 import multiSSH3
 from waits import WAIT
 from conftest import MULTISSH3_PY, finish_run
@@ -659,7 +661,7 @@ def test_a_host_this_mssh_took_off_does_not_come_back_from_6_55_s_list(monkeypat
 	# finds it up and takes it off. The next plain run reads only this mssh's list, where it is off (it came back from 6.55's,
 	# skipped with exit 0). The copy runs alone: a command after it would take mock-a off by itself under -a
 	_6_55_list(_boot_id(), ["mock-a"])
-	monkeypatch.setattr(multiSSH3.os, "system", lambda command: 0)
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: 0)
 	monkeypatch.setattr(multiSSH3, "_binPaths", dict(multiSSH3._binPaths, **{"ssh-copy-id": "/bin/ssh-copy-id"}))
 
 	assert _main_ran(monkeypatch, first) == (0, ran)
@@ -1126,3 +1128,175 @@ def test_host_that_printed_before_timing_out_is_not_unreachable(fake_host, monke
 	host = finish_run(fake_host("mock-a", "true"), 124, stderr, [], stdout)
 
 	assert _unreachable_after_run(monkeypatch, tmp_path, host, cached=["mock-a"]) == set()
+
+
+def _runs_over(monkeypatch, tmp_path, down):
+	'''
+	run(prefix, **kwargs): the hosts whose command a run of mock-a (10.0.0.7) with this interface prefix started. One found
+	unreachable is one whose address in ssh's place is in down, a set that the test may change between the runs.
+	'''
+	path = _cache_unreachable(monkeypatch, tmp_path)
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: "10.0.0.7")
+	ran = []
+
+	def answer(host, sem, timeout=60, passwds=None, **kwargs):
+		ran.append(host.name)
+		host.unreachable = multiSSH3._prefixed_address(host.ip, host.interface_ip_prefix) in down
+		host.returncode = 255 if host.unreachable else 0
+
+	monkeypatch.setattr(multiSSH3, "run_command", answer)
+
+	def run(prefix, hosts="mock-a", **kwargs):
+		del ran[:]
+		multiSSH3.run_command_on_hosts(hosts=hosts, commands=["true"], interface_ip_prefix=prefix, no_watch=True, no_output=True, no_history=True, called=True, **kwargs)
+		return list(ran)
+
+	return path, run
+
+
+@pytest.mark.parametrize("down, listed_by, tried_by", [("10.9.0.7", "10.9", None), ("10.0.0.7", None, "10.9"), ("10.9.0.7", "10.9.", "10.8")])
+def test_a_host_down_on_one_interface_is_tried_over_another(monkeypatch, tmp_path, down, listed_by, tried_by):
+	# up to 6.90 a host whose InfiniBand link was down (-pre) was skipped over the management network too, with exit code 0
+	path, run = _runs_over(monkeypatch, tmp_path, {down})
+
+	assert run(listed_by) == ["mock-a"]
+	# over the interface that did not answer it is skipped, over another it is tried; that it answers there says nothing of the first
+	assert run(listed_by) == []
+	assert run(tried_by) == ["mock-a"]
+	assert run(listed_by) == []
+	assert len(multiSSH3._read_unavailable_hosts_file(str(path))) == 1
+
+
+def test_a_host_that_answers_again_on_its_interface_comes_off_the_list(monkeypatch, tmp_path):
+	down = {"10.9.0.7"}
+	path, run = _runs_over(monkeypatch, tmp_path, down)
+
+	assert run("10.9", hosts="root@mock-a") == ["root@mock-a"]
+	down.clear()
+	assert run("10.9", hosts="root@mock-a", skip_unreachable=False) == ["root@mock-a"]
+	assert multiSSH3._read_unavailable_hosts_file(str(path)) == {}
+
+
+def test_a_host_that_another_mssh_took_off_the_list_is_tried_by_a_program_s_next_call(monkeypatch, tmp_path):
+	path, run = _runs_over(monkeypatch, tmp_path, {"10.0.0.7"})
+	assert (run(None), run(None)) == (["mock-a"], [])
+	path.write_text("#written,{}\n".format(int(multiSSH3.time.time())))
+
+	assert run(None) == ["mock-a"]
+
+
+@pytest.mark.parametrize("skip_unreachable", [True, False])
+def test_what_another_mssh_put_on_the_list_meanwhile_stays(monkeypatch, tmp_path, skip_unreachable):
+	# up to 6.90 the one that ended later wrote back the list as it had read it at its start: a host that another had found to answer again
+	# was skipped once more, with exit code 0, and one that it had found unreachable was waited out again
+	path = _cache_unreachable(monkeypatch, tmp_path, "mock-b", "mock-c")
+	expiry = int(multiSSH3.time.time()) + 200
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: hostname)
+
+	def meanwhile(host, sem, timeout=60, passwds=None, **kwargs):
+		if host.name == "mock-a":
+			path.write_text("#written,{}\nmock-c,{}\nmock-d,{}\n".format(int(multiSSH3.time.time()), expiry, expiry))
+		host.unreachable = host.name == "mock-a"
+		host.returncode = 255 if host.unreachable else 0
+
+	monkeypatch.setattr(multiSSH3, "run_command", meanwhile)
+	multiSSH3.run_command_on_hosts(hosts="mock-a,mock-e", commands=["true"], skip_unreachable=skip_unreachable, no_watch=True, no_output=True, no_history=True, called=True)
+
+	listed = multiSSH3._read_unavailable_hosts_file(str(path))
+	assert sorted(listed) == ["mock-a", "mock-c", "mock-d"] and listed["mock-c"] == expiry
+	assert sorted(multiSSH3.__globalUnavailableHosts) == ["mock-a", "mock-c", "mock-d"]
+
+
+def _runs_with_ea(monkeypatch, tmp_path, down, *listed):
+	'''
+	run(commands, extraargs): (the commands that a run of mock-a with this -ea started, whether each Host was skipped). The host is down for the values of
+	-ea in down, a list that the test may change between the runs.
+	'''
+	path = _cache_unreachable(monkeypatch, tmp_path, *listed)
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: "10.0.0.7")
+	ran = []
+
+	def answer(host, sem, timeout=60, passwds=None, **kwargs):
+		ran.append(host.command)
+		host.unreachable = host.extraargs in down
+		host.returncode = 255 if host.unreachable else 0
+
+	monkeypatch.setattr(multiSSH3, "run_command", answer)
+
+	def run(commands, extraargs=None):
+		del ran[:]
+		hosts = multiSSH3.run_command_on_hosts(hosts="mock-a", commands=commands, extraargs=extraargs, no_watch=True, no_output=True, no_history=True, called=True)
+		return list(ran), [host.skipped for host in hosts]
+
+	return path, run
+
+
+@pytest.mark.parametrize("extraargs", ["-p 2222", "-vp2222", ["-J", "bastion"], "-F site.conf", "-b 10.9.0.1", "-B ib0", "-4", "-6", "-o Port=2222",
+	"-oproxyjump=none", "-o 'ProxyCommand ssh -W %h:%p bastion'", "-o HostName=%h.ib", "-o BindAddress=10.9.0.1", "-o BindInterface=ib0", "-o AddressFamily=inet"])
+def test_a_host_down_over_a_route_of_ea_is_skipped_over_that_route_alone(monkeypatch, tmp_path, extraargs):
+	# up to 6.90 a host that did not answer on -ea's port was skipped on ssh's own too, with exit code 0
+	down = [extraargs]
+	path, run = _runs_with_ea(monkeypatch, tmp_path, down)
+
+	# (the commands behind the first in the same run do not wait for the host once more, nor does the next run over the same route)
+	assert run(["one", "two", "three"], extraargs) == (["one"], [False, True, True])
+	assert run(["four"], extraargs) == ([], [True])
+	# tried over ssh's own way, and over another route, each of which leaves this route's entry
+	assert run(["five"]) == (["five"], [False])
+	assert run(["six"], "-J elsewhere") == (["six"], [False])
+	assert run(["seven"], extraargs) == ([], [True])
+	# the list holds no word of the route: a mark behind the name, which no reader that asks for the name takes for the host
+	assert re.match(r"#written,\d+\nmock-a [0-9a-f]{12},\d+\n\Z", path.read_text())
+	(tmp_path / mssh_complete.UNAVAILABLE_NAME).write_text(path.read_text())
+	read = mssh_complete.read_unavailable(str(tmp_path))
+	assert len(read) == 1 and "mock-a" not in read
+	# answering over the route (-a tries it), it comes off
+	del down[:]
+	multiSSH3.run_command_on_hosts(hosts="mock-a", commands=["eight"], extraargs=extraargs, skip_unreachable=False, no_watch=True, no_output=True,
+		no_history=True, called=True)
+	assert multiSSH3._read_unavailable_hosts_file(str(path)) == {}
+
+
+@pytest.mark.parametrize("extraargs, another_route", [("-p 2222", True), ("-F F", True), ("-C -o ConnectTimeout=5", False), ("-B 131072", False),
+	("-avFF", False), ("-aFFz", False), ("-pt", False), ("-pogt", False), ("-abz", False), ("-aJv", False), (None, False)])
+def test_a_host_down_over_ssh_s_own_way_is_tried_over_a_route_of_ea(monkeypatch, tmp_path, extraargs, another_route):
+	# (-B with a number is rsync's block size; -FF, -aFFz, -pt, -pogt, -abz and -aJv are its flags too: no route)
+	path, run = _runs_with_ea(monkeypatch, tmp_path, [], "mock-a")
+
+	assert run(["one"], extraargs) == ((["one"], [False]) if another_route else ([], [True]))
+	# and it stays listed for ssh's own way, though it answers over the route
+	assert run(["two"]) == ([], [True])
+
+
+def test_a_route_s_mark_is_the_same_in_whatever_order_and_of_two_ports_the_first_counts():
+	def listed(extraargs, prefix=None):
+		return multiSSH3._listed_as("root@web1", "10.0.0.7", prefix, extraargs)
+
+	assert listed("-p 2222 -J bastion") == listed("-J bastion -C -p 2222") != listed("-p 2222")
+	# (ssh goes by the first, so these are two routes)
+	assert listed("-p 2222 -p 22") != listed("-p 22 -p 2222")
+	# -pre's address stands with a route too
+	assert listed("-p 2222", "10.9").startswith("root@10.9.0.7 ")
+
+
+def test_a_key_copied_over_a_route_of_ea_leaves_the_list_as_it_was(monkeypatch, tmp_path):
+	path = _cache_unreachable(monkeypatch, tmp_path, "mock-a")
+	monkeypatch.setattr(multiSSH3, "getIP", lambda hostname, local=False: "10.0.0.7")
+	monkeypatch.setattr(multiSSH3, "_binPaths", dict(multiSSH3._binPaths, **{"ssh-copy-id": "/usr/bin/ssh-copy-id"}))
+	copied = []
+	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: copied.append(command) or 0)
+
+	multiSSH3.run_command_on_hosts(hosts="mock-a", copy_id=True, extraargs="-p 2222", no_watch=True, no_output=True, no_history=True, called=True)
+
+	assert len(copied) == 1 and "mock-a" in multiSSH3._read_unavailable_hosts_file(str(path))
+
+
+def test_the_debug_line_of_the_list_leaves_stdout_to_the_output(monkeypatch, tmp_path, capsys):
+	# with "__DEBUG_MODE": true in a config (6.91 reads it in a command-line run too) the list was printed ahead of -j's output
+	_runs_with_ea(monkeypatch, tmp_path, [None])
+	monkeypatch.setattr(multiSSH3, "__DEBUG_MODE", True)
+
+	multiSSH3.run_command_on_hosts(hosts="mock-a", commands=["true"], no_watch=True, no_output=True, no_history=True, called=True)
+
+	said = capsys.readouterr()
+	assert said.out == "" and "Unreachable hosts: {'mock-a': " in said.err

@@ -160,7 +160,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the whole of mssh's connect timeout (`DEFAULT_SSH_CONNECT_TIMEOUT`, 30 s). Where ssh was done with the IPv4 address sooner, it is
   tried, and waited out, on every run: with a shorter `-o ConnectTimeout` in `-ea`, with that setting at 0, and for an address on this
   machine's own network, for which the system says `No route to host` after a few seconds. Workaround: `AddressFamily inet` in
-  the ssh config for such hosts, or `-ea -4`: ssh then gives the IPv4 address's error, and the host goes on the list.
+  the ssh config for such hosts, or `-ea -4` on every run: ssh then gives the IPv4 address's error, and the host goes on the list (a run with
+  `-ea -4` keeps its own entries there).
 - Why: `Network is unreachable` is about this machine's routes, not the host: an IPv6-only name fails with it at once, so a skip
   saves no wait, and after a moment offline every host would be skipped once the network is back. ssh does not say that an
   address before the last one did not answer; only a wait as long as the timeout tells, and mssh knows no timeout but its own.
@@ -972,7 +973,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   (`hosts NOT skipped for 'node[2-]'`), and the command runs on the hosts it was to leave out. It counts as a failed host, so the exit code tells;
   where DNS or your ssh config takes it for one host (the `3` of `10.0.0.1,3` is `0.0.0.3`; `node*` under a `Host node*` with a ProxyJump), it is a
   warning, and the exit code does not tell. In a program that calls the library nothing is raised: the lines go to stderr, an error once in the
-  program's life, and a name that did not resolve is not looked up again. Besides:
+  program's life. Besides:
   - A slip that could be a host's name or address (`wbe1`, `node1-3`, `10.0.0.1O`, `10.0.0.11` for `10.0.0.1`). mssh reports a name that does not
     resolve and counts it; it says nothing where the slip is another host,
     where your DNS answers for any name, or where a `Host` pattern with a ProxyJump in your ssh config takes it (`node1-3` under `Host node*`).
@@ -1022,6 +1023,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-23. What was deferred here in 6.81 is mended in 6.82 (IPv4 networks, the silence about a bare number and about a range that counts
   down, a second `-X`, a user in front of a host with no address, calls from several threads but for the one above), but for names in a form mssh does
   not read: they are reported, with the word that their hosts are not skipped. The IPv6 network, deferred in 6.82, is read since 6.83.
+- Narrowed: 6.91: each `run_command_on_hosts` call of a program, and each `main()`, looks up again what did not resolve in an earlier one (`expand_hostnames` alone does not).
 
 ### Some connections that a busy host turns away are not tried again
 - Kind: known limitation
@@ -1852,12 +1854,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: deferred
 - What the operator sees: with an scp of OpenSSH before 9.0 here (CentOS 7, EL8), `mssh -G -f '/var/log/app*.log' nodes './logs/#HOST#'` from hosts
   without rsync, where `./logs/HOST` is a file, as a run leaves it that found one match, or a link of yours to nothing: each file is written over it,
-  the last one stays, and the exit code is 0. With `-W`, and where this machine has no rsync, the same also where nothing lies there. As in 6.89. The other way round, a run
+  the last one stays, and the exit code is 0. So it is with `-W`, and where this machine has no rsync. As in 6.89. The other way round, a run
   that is stopped midway leaves `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there.
-- The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands. With `-W`, and without rsync here,
-  make the folder first.
+- The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands.
 - Why: how many files a pattern matches is not known before scp has run, and for one of them a file is the right place.
-- Revisit when: 6.91: scp into a folder beside it, and a look at what came.
+- Revisit when: the next version: scp into a folder beside it, and a look at what came.
+- Narrowed: 6.91: with `-W`, and without rsync here, mssh makes a folder that is not there for a pattern too. Up to 6.90 one of the files was kept there as well.
 
 ### After a run, a typed list with a host that is down does not come first
 - Kind: known limitation
@@ -1968,3 +1970,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: nothing tells it from a path, and at Enter the same host gets it in the same place.
 - Revisit when: someone meets it.
 - Approved: chief's decision C1465, 2026-12-25 (not the user's words; to undo: "ask the host only behind commands known to take paths").
+
+### A second main() in a program keeps settings of the first
+- Kind: deferred
+- What the operator sees: in a program that calls `main()` twice, the second call keeps what the first was given by `--config_file`, `-dt` or
+  `--force_truecolor` where it does not give that again: with its own `--config_file`, every setting of the first file that the new one does not set
+  (`DEFAULT_PASSWORD`, `DEFAULT_HOSTS`). It looks names up in the hosts file that the first call read, also with a `--host_file` of its own: a name
+  may go to the address that file gave it. As in 6.90.
+- Why: mssh keeps each as the setting that the next call starts from, and reads a hosts file once in a process.
+- Revisit when: the next version.
