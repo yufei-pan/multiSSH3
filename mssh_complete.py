@@ -894,7 +894,14 @@ def line_features(words, spec):
 				for token, (role, option) in zip(words, roles))):
 		return []
 	options, hosts, commands = _collect(words, roles, spec)
-	return make_features(options, hosts, _join_commands(commands))
+	texts = [text for text, _ in commands]
+	if _mode(option.dest for option, _ in options) in PATH_MODES:
+		texts = _join_commands(commands)
+	# as mssh runs them (multiSSH3.process_commands), however they were quoted here: one command of them all, but where a word holds a
+	# blank each word is a command of its own
+	elif all(len(text.split()) <= 1 for text in texts):
+		texts = [' '.join(texts)]
+	return make_features(options, hosts, texts)
 
 def _hosts_word_known(words, roles, spec):
 	'''

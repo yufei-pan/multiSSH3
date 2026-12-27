@@ -36,6 +36,7 @@ shell's history.
 import contextlib
 import io
 import itertools
+import shlex
 import sys
 
 import pytest
@@ -430,7 +431,7 @@ LEARNED = [
 	('mssh web1 -qj rpm -qa', ['c:rpm -qa', 'h:web1', 'm:plain', 'p:rpm', 's:rpm -qa', 't:web1']),
 	('mssh web1 -- -qj uptime', ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
 	('mssh web1 -qj -- -qj uptime', ['c:-qj uptime', 'h:web1', 'm:plain', 'p:-qj', 's:-qj uptime', 't:web1']),
-	("mssh web1 'ls -l' -qj uptime", ['c:-qj uptime', 'c:ls -l', 'h:web1', 'm:plain', 'p:-qj', 'p:ls', 's:-qj uptime', 's:ls -l', 't:web1']),
+	("mssh web1 'ls -l' -qj uptime", ['c:-qj', 'c:ls -l', 'c:uptime', 'h:web1', 'm:plain', 'p:-qj', 'p:ls', 'p:uptime', 's:ls -l', 't:web1']),
 	('mssh web1 -qz uptime', ['c:-qz uptime', 'h:web1', 'm:plain', 'p:-qz', 's:-qz uptime', 't:web1']),
 ]
 # ... and the lines that teach nothing: one that holds a word written like a password option, wherever it stands and whatever would read it
@@ -529,7 +530,9 @@ def test_a_password_option_typed_after_the_hosts_word_draws_no_password_a_comman
 # runs `rpm`) it keeps them a word of the command, which TAB completes as a remote command's flag, so no such line is here
 ORACLE_LINES = ['mssh web1 uptime', 'mssh -qj web1 uptime', 'mssh web1 -qj uptime', 'mssh web1 -quroot uptime', 'mssh web1 -qt5 df /tmp',
 	'mssh web1 -qj -jq uptime', 'mssh web1 -qj uptime -q', 'mssh web1 -qj uptime -u root', 'mssh web1 -qj -t 5 uptime', 'mssh web1 -qj',
-	'mssh web1 -qj -- ls -la', 'mssh web1 -- -qj uptime', 'mssh -- web1 -qj uptime', 'mssh -q web1 -qj -- df /tmp', 'mssh web1 -qj -- -qj uptime']
+	'mssh web1 -qj -- ls -la', 'mssh web1 -- -qj uptime', 'mssh -- web1 -qj uptime', 'mssh -q web1 -qj -- df /tmp', 'mssh web1 -qj -- -qj uptime',
+	# command words quoted on the typed line are one command all the same, where none holds a blank
+	"mssh web1 grep 'foo' /var/log/x", 'mssh web1 systemctl status "sshd"']
 
 
 @pytest.mark.parametrize('line', ORACLE_LINES, ids=repr)
@@ -539,10 +542,19 @@ def test_the_hosts_and_command_tab_learns_from_a_plain_line_are_those_mssh_runs(
 	parser = _PARSER[0]
 	actions = parser._option_string_actions
 	with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-		_, rest = multiSSH3._config_file_given(multiSSH3._with_passed_on_values(line.split()[1:], actions), actions)
+		_, rest = multiSSH3._config_file_given(multiSSH3._with_passed_on_values(shlex.split(line)[1:], actions), actions)
 		namespace = multiSSH3._parse_command_line(parser, rest)
 	runs = sorted(['h:' + namespace.hosts] + (['c:' + ' '.join(namespace.commands)] if namespace.commands else []))
 	assert sorted(feature for feature in mc.history_features(line, SPEC) if feature[:2] in ('h:', 'c:')) == runs
+
+
+@pytest.mark.parametrize('line, commands', [
+	# a word holding a blank: mssh runs each word as a command of its own (multiSSH3.process_commands)
+	("mssh web1 echo a 'b c'", ['a', 'b c', 'echo']),
+	("mssh web1 'uptime' 'df -h'", ['df -h', 'uptime']),
+])
+def test_tab_learns_each_word_as_a_command_where_one_holds_a_blank(line, commands):
+	assert sorted(feature[2:] for feature in mc.history_features(line, SPEC) if feature.startswith('c:')) == commands
 
 
 def test_a_line_of_many_short_options_written_together_asks_where_the_command_starts_once(monkeypatch):
