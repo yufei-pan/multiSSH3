@@ -288,6 +288,9 @@ ASKED = [
 	('mssh web1 "echo $(dirname $(date)) $((1+2)); cat /var/lo', '', 'web1', '/var/'),
 	('mssh web1 "echo `date`; cat /var/lo', '', 'web1', '/var/'),
 	('mssh web1 echo "$(date)" /var/lo', '', 'web1', '/var/'),
+	# a quoted argument with a blank in it behind a word that speaks of no password
+	('mssh web1 mysql --db-password x diff --label \'a b /var/lo', '', 'web1', '/var/'),
+	('mssh web1 cat \'a b /var/lo', '', 'web1', '/var/'),
 ]
 NOT_ASKED = [
 	('mssh web1 "x=1;sshpass -p \'a;/x/y', ''),
@@ -335,6 +338,9 @@ NOT_ASKED = [
 	# (refused before that: mssh reads this -p as its own, so the path is its password's value)
 	('mssh web1 mysql -p /se/cr', ''),
 	("mssh web1 '/usr/bin/sshpass -p /se/cr", ''),
+	# the same where the word typed is a quoted argument with a blank in it, which may be the password or hold its end
+	("mssh web1 mysql --db-password 'x /se/cr", ''), ('mssh web1 mysql --db-password "x /se/cr', ''), ("mssh web1 -- mysql --pass 'a b /se/cr", ''),
+	("mssh web1 -- sshpass 'a b /se/cr", ''),
 	# a substitution that is open at the path and that the operator's own shell runs: the path is this machine's
 	('mssh web1 "echo $(cat /var/lo', ''), ('mssh web1 echo "$(cat /var/lo', ''), ('mssh web1 echo $(cat /var/lo', ''), ('mssh web1 $(cat /var/lo', ''),
 	('mssh web1 "echo `cat /var/lo', ''), ('mssh web1 echo `cat /var/lo', ''), ('mssh web1 echo <(cat /var/lo', ''), ('mssh web1 echo >(cat /var/lo', ''),
@@ -366,11 +372,11 @@ def as_the_engine_s_process(host, monkeypatch):
 	multiSSH3._refresh_expansion_caches()
 
 
-def question(host, monkeypatch, before, after='', flags='ask=30'):
+def question(host, monkeypatch, before, after='', flags='ask=30', shell='bash'):
 	'''What a TAB at before asks and of which host, or None where it asks nobody.'''
 	as_the_engine_s_process(host, monkeypatch)
 	word = before.rsplit(' ', 1)[-1].lstrip('"\'')
-	request = mc.Request('bash', before, after, word, flags=mc.parse_flags(flags))
+	request = mc.Request(shell, before, after, word, flags=mc.parse_flags(flags))
 	asked = mc.answer(request).question
 	destination = asked and mc._remote_destination(asked.engine, *asked.hosts)
 	return Asked(destination, asked.path, asked.limit, asked.answer) if destination else None
@@ -389,6 +395,12 @@ def test_a_line_that_asks_nobody(lines, monkeypatch, before, after):
 	for flags in ('ask=30',) if after is not None else ('', 'ask=0', 'ask=0.0', 'ask=-1', 'ask=x', 'ask=inf', 'ask=nan', 'ask=1e3'):
 		assert question(lines, monkeypatch, before, after or '', flags) is None, flags
 	assert after is not None or question(lines, monkeypatch, before, '', 'ask=').limit == mc.REMOTE_LIMIT
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+@pytest.mark.parametrize('before', ["mssh web1 mysql --db-password 'x /se/cr", 'mssh web1 mysql --db-password "x /se/cr', 'mssh web1 mysql --db-password "x; y /se/cr'])
+def test_a_password_with_a_blank_behind_its_option_asks_nobody(lines, monkeypatch, shell, before):
+	assert question(lines, monkeypatch, before, shell=shell) is None
 
 
 # ---- which host: the one that the command goes to, whatever the index has of the word from another time or another shell
