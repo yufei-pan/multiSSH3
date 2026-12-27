@@ -1916,12 +1916,51 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: it gets in someone's way.
 - Approved: chief's decision C1504, 2026-12-26 (not the user's words).
 
-### TAB asks the host for file names in bash only
+### TAB asks the host for file names in bash and zsh only
 - Kind: deferred
-- What the operator sees: in zsh and fish, TAB in a path on the remote host offers this machine's names, as before.
+- What the operator sees: in fish, TAB in a path on the remote host offers this machine's names, as before.
 - Why: each shell's part is a step of its own.
 - Revisit when: planned for the version after the one that brings this.
 - Noted: 2026-12-25.
+
+### In zsh, TAB asks no host in some commands that hold a `$VAR`
+- Kind: known limitation
+- What the operator sees: in `mssh web1 "grep "$name" /srv/lo<TAB>` (several quoted parts with an expansion between them) TAB does what it did before; bash's
+  asks the host. So too in a double-quoted command that holds an expansion, with any text of that quote behind the cursor: `mssh web1 "tail $HOME/x /var/lo<TAB>"`,
+  `mssh web1 "cat $HOME/x /srv/lo<TAB> && id"`. With zsh-autopair, which types the closing quote itself, that is every double-quoted command with a `$VAR`.
+- The way out: for the first, one pair of quotes (`"grep '$name' /srv/lo<TAB>`); for the second, take what stands behind the cursor away before TAB.
+- Why: zsh hands the completion such a word rewritten, without its quotes, so the engine sees no quoted command; to send it as typed would change what TAB
+  answers there today.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1542, 2026-12-26 (not the user's words). It is a gap in the user's pick of 2026-12-24, "TAB asks that host for its file names".
+
+### With zsh-autocomplete, TAB takes this machine's name where the plugin's list already shows one
+- Kind: known limitation
+- What the operator sees: the plugin lists this machine's names while you type; where the folder typed is here too (`/var/log`), TAB puts one of those on the
+  line and no host is asked. Where its list shows none, TAB asks the host.
+- Why: the plugin's TAB takes from its own list and does not call mssh, as before.
+- Revisit when: someone using zsh-autocomplete meets it.
+- Approved: chief's decision C1542, 2026-12-26 (not the user's words). It is a gap in the user's pick of 2026-12-24, "TAB asks that host for its file names".
+
+### In zsh, in a quote left open with only blanks behind the cursor, TAB lists the names and puts nothing in
+- Kind: known limitation
+- What the operator sees: in `mssh web1 'cat /var/log/sy<TAB>  ` (the quote not closed, only blanks behind the cursor) with several names going on, the line
+  stays and the names are listed, also where they share more than is typed. So too behind a quote closed inside the word (`cat "/var/log/"sy`). This machine's
+  names too. From zsh 5.3 on, with `auto_list` and `auto_menu` on (the defaults), the next TAB starts the menu; before 5.3, or with `auto_list` off, a further
+  TAB opens no menu, and with `auto_list` off nothing is listed either. With `menu_complete` a name goes in at the first TAB, and the quote stays.
+- The way out: delete the blanks, or type on until one name is left.
+- Why: zsh puts the old word back without its quotes where the new text is shorter than that word with its blanks, and this machine would then run what stands
+  behind a `;` or `&&` in it. zsh does not tell the completion how long that word is.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1542, 2026-12-26 (not the user's words).
+
+### A quoted command with a line break in it gets no names from the host
+- Kind: deferred
+- What the operator sees: in `mssh web1 "cat x` with a line break and `cat /var/lo<TAB>` behind it, in bash and in zsh, the host is asked and nothing goes in. With
+  `;` in place of the line break it completes.
+- Why: the engine's answer holds each name with the text in front of it, and a name with a line break in it is not sent.
+- Revisit when: planned for the next version.
+- Noted: 2026-12-26.
 
 ### With ble.sh, TAB on this machine's names can write a variable's value onto the line
 - Kind: deferred
@@ -1940,17 +1979,17 @@ Ctrl-R or during TAB's query losing the line's first letter).
   `sudo`, TAB gives the file names of the first host that `webs` has in this shell; Enter runs on the hosts that the line, or root, gives it.
   (bash 4.2, as on CentOS 7, asks nobody for the first form and the one with `env`.)
 - The way out: `export webs=web3` on a line of its own first. Behind `sudo` that does not help, as root's mssh does not get it: type the host.
-- Why: bash hands a completion only the command from its name on, nothing of what stands in front.
-- Revisit when: bash does, or somebody meets it.
-- Approved: chief's decision C1474, 2026-12-26 (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
+- Why: the shell hands a completion only the command from its name on, nothing of what stands in front.
+- Revisit when: bash or zsh does, or somebody meets it.
+- Approved: chief's decisions C1474, 2026-12-26, for bash, and C1542, the same day, for zsh (not the user's words; the user may reverse it with "ask nobody for a group's name, ever"). The user
   did not ask for it; it comes with the remote paths of their pick of 2026-12-25.
 
-### In mssh's line editor TAB matches names in the case typed
+### In zsh and in mssh's line editor TAB matches the host's names in the case typed
 - Kind: deferred
 - What the operator sees: with readline's `completion-ignore-case` on, `/srv/da<TAB>` gives `/srv/Data/` at bash's own TAB and nothing in the line editor; so too
-  for hosts and options, as before.
+  for hosts and options there, as before. In zsh, whatever `matcher-list` says, `/srv/da<TAB>` does not give the host's `Data/`.
 - The way out: type the name's own case.
-- Why: the editor is not told of the setting, and it puts names in behind what was typed, whose case it would have to change.
+- Why: neither is told of the setting, and each puts names in behind what was typed, whose case it would have to change.
 - Revisit when: planned, for all that the editor's TAB completes at once.
 - Noted: 2026-12-25.
 
@@ -2007,14 +2046,14 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### A password that starts with a `/` goes to the host at TAB
 - Kind: known limitation
-- What the operator sees: in bash, with a connection to web1 open, TAB in such a word (`mssh web1 redis-cli -a /SECRET<TAB>`) sends it to web1
+- What the operator sees: in bash and zsh, with a connection to web1 open, TAB in such a word (`mssh web1 redis-cli -a /SECRET<TAB>`) sends it to web1
   before Enter, as the start of a file name to look for: for a moment it stands in `ps` on both machines, and in web1's log where that logs
   commands. It takes a password that starts with a `/`, holds only letters, digits and `._-+,@%=:/`, and stands behind no option with `pass`
   in its name (`redis-cli -a`, `ldapsearch -w`, `--token`). Behind `--password`, `sshpass -p` and mssh's own options nothing is sent.
-- The way out: no TAB in such a word, or `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc`.
+- The way out: no TAB in such a word, or `MSSH_COMPLETE_REMOTE_TIMEOUT=0` in `~/.bashrc` or `~/.zshrc`.
 - Why: nothing tells it from a path, and at Enter the same host gets it in the same place.
 - Revisit when: someone meets it.
-- Approved: chief's decision C1465, 2026-12-25 (not the user's words; to undo: "ask the host only behind commands known to take paths").
+- Approved: chief's decisions C1465, 2026-12-25, for bash, and C1543, 2026-12-26, for zsh (not the user's words; to undo: "ask the host only behind commands known to take paths").
 
 ### A password typed among the hosts beside a jump host in `-ea` goes to that jump host
 - Kind: known limitation
