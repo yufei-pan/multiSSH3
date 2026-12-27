@@ -688,7 +688,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   with options quoted together in one word (`mssh web1 '-ia -P SECRET' uptime`; the value of `-ea` or `-ia` does not count) or a
   quote left open (the first line of an entry of several), whose words may hold a password. Nor does a line where, before the hosts
   word, an option's word holds a space (`'-t 5'`, `--key='/my keys/id'`, `-u='john smith'`); written as two words
-  (`-k '/my keys/id'`) it is learned. mssh's own history
+  (`-k '/my keys/id'`) it is learned. Nor does a line where mssh is not the command it runs, but a word of another one: in front of
+  it may stand settings (`X=1`), the shell's own words (`do`, `then`, `if`, `while`, `time`, ...) and `sudo`, `doas`, `env`, `nohup`,
+  `nice`, `timeout`, `watch` and `python` with their dash words and numbers; `sudo -u bob mssh ...`, `ssh jump mssh ...`,
+  `xargs mssh ...` and `eval mssh ...` teach nothing (up to 6.90 `grep mssh /var/log/messages` taught `var` and `log` as hosts).
+  mssh's own history
   has every run it recorded, so this shows for runs with `--no_history` or from before that history. TAB also learns some
   passwords that 6.79 left out: another program's, glued to its option in a remote command typed as words with no `--`, with a `~`, `[`
   or `]` in it (`mssh web1 redis-cli -aSEC~RET ping`), in double quotes a `;`, `&`, `|` or a tab too, and in single quotes any
@@ -705,7 +709,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the user says: "TAB must learn from every mssh line of the shell's history". The passwords it learns that 6.79 left out: chief's
   decision C1119, 2026-12-23 (the tab, the single quotes in front of a `=`, `-u '-x SECRET'` and the quote left open by its clause on
   more odd spellings; undo: "mssh must also hold ipmitool's own -P typed at mssh"). The command of mssh's own history offered sooner:
-  chief's decision C1140, 2026-12-23 (undo: "mssh must not offer a command that holds another program's password").
+  chief's decision C1140, 2026-12-23 (undo: "mssh must not offer a command that holds another program's password"). Only lines that
+  run mssh: chief's decision C1566, 2026-12-26 (not the user's words).
 - Noted: 2026-12-23, 6.80's plan and build; its fix round the same day added the quote left open and the options quoted together. It
   takes the place of the entry of 6.72 on a word holding a substitution.
 
@@ -1811,6 +1816,33 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: an operator reports it.
 - Noted: 2026-12-22; narrowed 2026-12-23 (6.80).
 - Approved: chief's decision C1111, 2026-12-23, not the user's words. To undo, the user says: 'end every correction behind sudo mssh'.
+
+### TAB offers no group from an env file that the config names by a relative path
+- Kind: known limitation
+- What the operator sees: with `DEFAULT_ENV_FILES: ["hosts.env"]` a run reads the file of the folder it starts in; TAB does not offer that file's groups,
+  and marks none of its names as known.
+- The way out: the full path in the config.
+- Why: the path names another file in each folder, and the index is built once for all of them.
+- Revisit when: an operator reports it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
+### TAB counts a closed `$(...)` with a blank in it as several words
+- Kind: known limitation
+- What the operator sees: `mssh $(cat web1) upt<TAB>` offers this machine's file names where commands are due, and `mssh -u $(cat web1) we<TAB>` no hosts. A
+  `$(hosts)` with no blank inside is read right. Nothing runs by it, and no warning is wrong.
+- The way out: type the rest, or put the output in a variable first.
+- Why: the engine cuts the line at the blank; it would have to read the shell's nesting.
+- Revisit when: someone who types such lines asks for it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
+
+### bash: after a choice in the Ctrl-R menu, a line of several rows is drawn wrong
+- Kind: known limitation
+- What the operator sees: where the command chosen, or the line it goes into, takes more than one row, the screen shows a wrong piece of it afterwards. The line
+  that bash holds and runs is right.
+- The way out: Ctrl-L draws it again.
+- Why: bash draws the line anew after the menu as if it stood in one row.
+- Revisit when: someone minds it.
+- Approved: chief's decision C1566, 2026-12-26 (not the user's words).
 
 ### TAB offers a variable of an env file that holds a network only once you have used it
 - Kind: known limitation
