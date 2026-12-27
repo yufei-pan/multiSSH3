@@ -466,6 +466,20 @@ def test_tab_learns_nothing_from_a_line_with_a_password_option_s_word_or_one_tha
 	assert mc.history_features(line, SPEC) == []
 
 
+# a line of the shell's history teaches hosts only where mssh is the command it runs
+@pytest.mark.parametrize('line', ['grep mssh /var/log/messages', 'cp mssh /usr/local/bin/', 'sudo cp mssh /usr/local/bin/', 'time grep mssh /var/log/messages'])
+def test_a_line_where_mssh_is_a_word_of_another_command_teaches_nothing(line):
+	assert mc.history_features(line, SPEC) == []
+
+
+@pytest.mark.parametrize('line', ['FOO=1 mssh web1 uptime', 'sudo -E mssh web1 uptime', 'env LANG=C nohup mssh web1 uptime', 'time mssh web1 uptime',
+	'nice -n 5 mssh web1 uptime', 'timeout 60 /usr/bin/mssh web1 uptime', 'watch -n 2.5 mssh web1 uptime', 'sudo -u 1000 mssh web1 uptime',
+	'python3 /opt/multiSSH3.py web1 uptime', 'sudo /usr/bin/python3.11 -u multiSSH3.py web1 uptime', 'while true; do mssh web1 uptime; done',
+	'if true; then mssh web1 uptime; fi', 'grep mssh /var/log/messages; mssh web1 uptime'])
+def test_tab_learns_an_mssh_behind_settings_and_programs_that_run_it(line):
+	assert mc.history_features(line, SPEC) == UPTIME
+
+
 def test_after_short_options_written_together_before_the_hosts_word_tab_and_the_grey_text_offer_the_command():
 	# 0.39 offered `-qj` after `mssh web1 `, and the grey text drew `-qj uptime` there and `web1 "-qj uptime"` after `mssh `
 	history = ['mssh -qj web1 uptime'] * 3
@@ -1558,11 +1572,10 @@ def test_a_word_of_two_equals_signs_is_no_name_of_mssh_and_a_quoted_equals_word_
 # among another program's arguments (`htpasswd -b FILE mssh hunter2`, a secret typed after it; `sudo -u mssh mssh web1 uptime`, the user named
 # mssh, no secret), are read as an mssh's words when typed: the secret is taken for a hosts word, looked up by the prober and named as unknown
 # (6.72 did the same); of the last line the engine checks `mssh` and not web1 (chief's decisions C895, C908 and C914; the cause is a list of
-# programs and what they take an mssh word for). From the shell's history TAB learns them so, but for the second, whose `-p` is a word written
-# like a password option (such a word in front of the hosts, `-X 'x -p'`, is GUARDED's). The rows pin that: a change to what they read is a
-# decision to take again
-RESIDUAL = [("eval mssh -u '$OPT' hunter2 web1 uptime ", ['hunter2'], True), ("eval mssh -ea '-o A=b -p' hunter2 web1 uptime ", ['hunter2'], False),
-	('htpasswd -b FILE mssh hunter2 ', ['hunter2'], True), ('sudo -u mssh mssh web1 uptime ', ['mssh'], True)]
+# programs and what they take an mssh word for). From the shell's history TAB learns only where mssh is the command the line runs
+# (_runs_mssh): of these, the last alone. The rows pin that: a change to what they read is a decision to take again
+RESIDUAL = [("eval mssh -u '$OPT' hunter2 web1 uptime ", ['hunter2'], False), ("eval mssh -ea '-o A=b -p' hunter2 web1 uptime ", ['hunter2'], False),
+	('htpasswd -b FILE mssh hunter2 ', ['hunter2'], False), ('sudo -u mssh mssh web1 uptime ', ['mssh'], True)]
 
 
 @pytest.mark.parametrize('line, hosts, learned', RESIDUAL, ids=[line for line, _, _ in RESIDUAL])

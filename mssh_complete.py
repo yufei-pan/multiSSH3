@@ -3935,12 +3935,34 @@ def shell_history_knowledge(lines, spec):
 			memory.add(features, SHELL_WEIGHT * 0.998 ** (count - 1 - position))
 	return memory
 
+# what may stand in front of an mssh that a line of the shell's history runs: the shell's words that a command follows, and programs that
+# run the command named behind them (python, which runs multiSSH3.py, is one too: _runs_mssh)
+_BEFORE_A_COMMAND = frozenset(('do', 'then', 'else', 'elif', 'if', 'while', 'until', 'command', 'exec', 'time', 'sudo', 'doas', 'env',
+	'nohup', 'nice', 'timeout', 'watch'))
+
+def _runs_mssh(command, start):
+	'''
+	Whether mssh, command[start] (_mssh_start), is the command that command runs (the words of a line up to a separator): in front of it
+	stand only NAME=value settings, words of _BEFORE_A_COMMAND and python, and, behind one of those, dash words and numbers (sudo -E,
+	nice -n 5, timeout 60). Not where mssh is a word of another command (grep mssh FILE, cp mssh DIR/).
+	'''
+	behind = False
+	for token in command[:start]:
+		name = _command_name(token.text)
+		setting, sign, _ = token.text.partition('=')
+		if name in _BEFORE_A_COMMAND or name.rstrip('.0123456789') == 'python':
+			behind = True
+		elif not (sign and setting.isidentifier() or behind and (token.text[:1] == '-' or token.text.replace('.', '', 1).isdigit())):
+			return False
+	return True
+
 def history_features(line, spec):
 	'''
-	What TAB and mssh's grey text learn from one line of the shell's history: from each mssh of it, its own words (line_features), else the
-	line as a local command. A line that names mssh teaches nothing where it holds a word written like a password option (password_like)
-	or anything but plain text (_PLAIN_HISTORY): what the shell makes of the rest is not known from the line, and mssh's own history has
-	each run as mssh got it, with no password of mssh's own options in it. Nor does a line that names MSSH_PASSWORD, the variable that holds one.
+	What TAB and mssh's grey text learn from one line of the shell's history: from each mssh it runs (_runs_mssh), its own words
+	(line_features); from a line that names no mssh, the line as a local command. A line that names mssh teaches nothing where it holds a
+	word written like a password option (password_like) or anything but plain text (_PLAIN_HISTORY): what the shell makes of the rest is not
+	known from the line, and mssh's own history has each run as mssh got it, with no password of mssh's own options in it. Nor does a line
+	that names MSSH_PASSWORD, the variable that holds one.
 	'''
 	if 'MSSH_PASSWORD' in line:
 		return []
@@ -3948,9 +3970,10 @@ def history_features(line, spec):
 		# (_SUBSTITUTED typed in a line is no substitution, and _typed_commands counts it as one of its own marks)
 		if password_like(line) or _SUBSTITUTED in line or not _plain_text(line, _PLAIN_HISTORY):
 			return []
-		runs = mssh_runs(line)
-		if runs:
-			return sorted({feature for words in runs for feature in line_features(words, spec)})
+		found = [(command, start) for command in _typed_commands(line) for start in (_mssh_start(command),) if start is not None]
+		if found:
+			# (hosts and commands only where mssh is the command; nor is such a line learned as a local command)
+			return sorted({feature for command, start in found if _runs_mssh(command, start) for feature in line_features(command[start + 1:], spec)})
 	return command_features(line)
 
 def _gives_password(words, roles, spec):
