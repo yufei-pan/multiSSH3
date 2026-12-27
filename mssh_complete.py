@@ -5373,9 +5373,11 @@ def remote_question(engine, request, context, base):
 			# a path behind a closed `...`: what stands in front of its "/" is not known
 			return None
 		# (the words of a quoted command's text end at blanks and at the marks that end a command. An mssh run there has password options of its own.
-		# Of a quoted argument with a blank in it, 'x /a', command_words holds that text's words alone: the one in front of its quote is the line's)
-		front = split_at_cursor(request.before, '', True).before[-1].text
-		if (any(_names_a_password(word) for word in [front] + context.command_words[:-1] + re.split(r'[\s;|&()`]+', lead))
+		# Of a quoted argument with a blank in it, 'x /a', command_words holds that text's words alone: the one in front of its quote is the line's,
+		# and where that is an option, the sshpass that it may belong to stands in front of it)
+		front = [word.text for word in split_at_cursor(request.before, '', True).before[-2:]]
+		if (any(_names_a_password(word) for word in front[-1:] + context.command_words[:-1] + re.split(r'[\s;|&()`]+', lead))
+				or front[-1][:1] == '-' and os.path.basename(front[0]) == 'sshpass'
 				or password_like(lead or ' '.join(context.command_words[:-1]))):
 			# the word being typed may be the password itself, 'mysql --pass /a/b', or a part of it: in a quoted command every word in front of
 			# the cursor counts, as a ; or a | that starts a command for the engine may stand in a password of its own quotes

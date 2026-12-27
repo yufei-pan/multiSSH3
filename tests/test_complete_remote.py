@@ -291,6 +291,8 @@ ASKED = [
 	# a quoted argument with a blank in it behind a word that speaks of no password
 	('mssh web1 mysql --db-password x diff --label \'a b /var/lo', '', 'web1', '/var/'),
 	('mssh web1 cat \'a b /var/lo', '', 'web1', '/var/'),
+	# (an option in front of such an argument is no sshpass's)
+	('mssh web1 -- grep -r \'x /etc/pas', '', 'web1', '/etc/'),
 ]
 NOT_ASKED = [
 	('mssh web1 "x=1;sshpass -p \'a;/x/y', ''),
@@ -341,6 +343,8 @@ NOT_ASKED = [
 	# the same where the word typed is a quoted argument with a blank in it, which may be the password or hold its end
 	("mssh web1 mysql --db-password 'x /se/cr", ''), ('mssh web1 mysql --db-password "x /se/cr', ''), ("mssh web1 -- mysql --pass 'a b /se/cr", ''),
 	("mssh web1 -- sshpass 'a b /se/cr", ''),
+	# (and behind an option of its own: the word in front of that one)
+	("mssh web1 -- sshpass -p 'x /se/cr", ''), ('mssh web1 -- sudo /usr/bin/sshpass -p "x /se/cr', ''),
 	# a substitution that is open at the path and that the operator's own shell runs: the path is this machine's
 	('mssh web1 "echo $(cat /var/lo', ''), ('mssh web1 echo "$(cat /var/lo', ''), ('mssh web1 echo $(cat /var/lo', ''), ('mssh web1 $(cat /var/lo', ''),
 	('mssh web1 "echo `cat /var/lo', ''), ('mssh web1 echo `cat /var/lo', ''), ('mssh web1 echo <(cat /var/lo', ''), ('mssh web1 echo >(cat /var/lo', ''),
@@ -398,7 +402,8 @@ def test_a_line_that_asks_nobody(lines, monkeypatch, before, after):
 
 
 @pytest.mark.parametrize('shell', ['bash', 'zsh'])
-@pytest.mark.parametrize('before', ["mssh web1 mysql --db-password 'x /se/cr", 'mssh web1 mysql --db-password "x /se/cr', 'mssh web1 mysql --db-password "x; y /se/cr'])
+@pytest.mark.parametrize('before', ["mssh web1 mysql --db-password 'x /se/cr", 'mssh web1 mysql --db-password "x /se/cr', 'mssh web1 mysql --db-password "x; y /se/cr',
+	"mssh web1 -- sshpass -p 'x /se/cr"])
 def test_a_password_with_a_blank_behind_its_option_asks_nobody(lines, monkeypatch, shell, before):
 	assert question(lines, monkeypatch, before, shell=shell) is None
 
