@@ -753,6 +753,23 @@ def test_hosts_unreachable_recently_for_the_user_of_the_line_rank_last(tmp_path)
 	assert texts(query('mssh node0', knowledges=[], hosts=table)) == ['node04', 'node05']
 
 
+@pytest.mark.parametrize('options', ["-ea '-J b' ", "-ea='-p 2222' ", '-pre 10.9 ', '-M -mpre 10.9 '])
+def test_no_host_is_last_or_labeled_where_mssh_takes_another_way(tmp_path, options):
+	# mssh looks such a line's hosts up under other names than the plain ones (test_complete_diagnose)
+	table = _host_table(tmp_path, ['node04', 'node05'], unavailable=['node04'])
+	assert unreachable_labels('mssh node0', table) == {'node04': 'unreachable recently', 'node05': ''}
+	assert unreachable_labels('mssh {}node0'.format(options), table) == {'node04': '', 'node05': ''}
+	assert texts(query('mssh {}node0'.format(options), word='node0', knowledges=[], hosts=table)) == ['node04', 'node05']
+	assert unreachable_labels('mssh {}node[04-05] -X node0'.format(options), table) == {'node04': '', 'node05': ''}
+
+
+def test_no_host_is_last_where_the_config_names_a_route(tmp_path):
+	table = _host_table(tmp_path, ['node04', 'node05'], unavailable=['node04'])
+	engine = mc.Engine(SPEC, [], table)
+	engine.route = frozenset(['proxyjump'])
+	assert texts(engine.query(mc.Request('bash', 'mssh node0', '', 'node0'))) == ['node04', 'node05']
+
+
 def test_skip_hosts_prefers_members_of_the_hosts_argument(tmp_path):
 	table = _host_table(tmp_path, ['n1', 'n2', 'n3', 'm1'])
 	assert texts(query('mssh n[2-3] -X ', knowledges=[], hosts=table))[:2] == ['n2', 'n3']

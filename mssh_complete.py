@@ -1713,6 +1713,69 @@ def score_features(knowledges, prefix, line_features, deadline=None, icase=None,
 					scores[text] += math.log1p(weight) * value
 	return scores
 
+#%% ------------ Another way to a host ----------------
+# mssh lists a host that is down under the way it took there (the address that -pre makes, a mark of -ea's route), and asks ssh about a name
+# that goes through a jump host: on such a line the plain name says nothing. Which words of -ea name a route multiSSH3._ea_route says; a query
+# does not import multiSSH3, so that reading stands here too, and a test compares the two
+
+# ssh's letters that take a value and those that take none, and the route's letters and -o names (multiSSH3._SSH_OPTIONS_WITH_VALUE,
+# _SSH_FLAGS, _ROUTE_LETTERS, _ROUTE_RE)
+_SSH_VALUE_LETTERS = 'BbcDEeFIiJLlmOoPpQRSWw'
+_SSH_FLAG_LETTERS = '1246ACGKMNTVXYafgknqstvxy'
+_ROUTE_LETTERS = {'p': 'port', 'J': 'proxyjump', 'F': 'config', 'b': 'bindaddress', 'B': 'bindinterface'}
+_ROUTE_OPTION = r'\s*(Port|HostName|ProxyJump|ProxyCommand|BindAddress|BindInterface|AddressFamily)[\s=]'
+# with one of these a run asks ssh about its names, or takes them as typed (multiSSH3._ask_ssh_with)
+_ASKED_ROUTES = frozenset(('proxyjump', 'proxycommand', 'config', 'hostname'))
+
+def ea_route(text):
+	'''
+	The options in -ea's text that say how ssh gets to a host, by the names ssh's config gives them ('config' for -F), as multiSSH3._ea_route
+	reads them; empty where ssh goes as it does without -ea.
+	'''
+	import re
+	import shlex
+	lexer = shlex.shlex(text, posix=True)
+	lexer.whitespace_split = True
+	lexer.commenters = ''
+	try:
+		words = list(lexer)
+	except ValueError:
+		words = text.split()
+	found = set()
+	index = 0
+	while index < len(words):
+		word = words[index]
+		index += 1
+		if len(word) < 2 or word[0] != '-' or word[1] == '-':
+			continue
+		# ssh's flags, then at most one letter that takes a value, in the same word or the next
+		at = next((at for at in range(1, len(word)) if word[at] in _SSH_VALUE_LETTERS), len(word))
+		flags, letter, value = word[1:at], word[at:at + 1], word[at + 1:]
+		if any(flag not in _SSH_FLAG_LETTERS for flag in flags) or letter in ('p', 'P') and len(value) == 1 and value.isdigit():
+			continue
+		alone = True
+		if letter and not value and index < len(words) and not words[index].startswith('-'):
+			value, alone = words[index], False
+			index += 1
+		if letter == 'P' and value.isdigit():
+			letter = 'p'
+		option = re.match(_ROUTE_OPTION, value, re.IGNORECASE) if letter == 'o' else None
+		name = option.group(1).lower() if option else _ROUTE_LETTERS.get(letter) if value else None
+		# (rsync's own words that read as ssh's, -B SIZE, -pt, -aFFz: _ea_route says how mssh tells them)
+		if name and (letter == 'B' and value.isdigit() or letter == 'p' and not value.isdigit() or alone and (len(value) == 1
+				or letter == 'F' and value.lower() != 'none' and not os.path.exists(os.path.expanduser(value)))):
+			name = None
+		if name or '4' in flags or '6' in flags:
+			found.add(name or 'addressfamily')
+	return frozenset(found)
+
+def _config_route(mssh, parser):
+	'''
+	What the mssh config's DEFAULT_EXTRA_ARGS names of the way to a host (mssh's own reading, on the side that imports it): the options' names
+	alone, as a ProxyCommand can hold a password.
+	'''
+	return sorted({name for name, _ in mssh._ea_route(parser.get_default('extraargs'))})
+
 #%% ------------ Hosts ----------------
 SRC_HOSTS_FILE, SRC_SSH_CONFIG, SRC_KNOWN_HOSTS, SRC_ARP, SRC_HISTORY, SRC_ALIAS = 1, 2, 4, 8, 16, 32
 
@@ -2447,7 +2510,7 @@ def build_index(directory, now=None, mssh=None):
 		# `Match exec true` into the system's ssh config of every machine it enrols)
 		('config', [['users'] + sorted(user for user in users if safe_field(user))] + _flag_rows(flag_sets, flag_defaults)
 			+ [['asks', str(int(bool(controls) and execs <= {'Match exec true'}.union(line.strip() for line in mssh._control_master_block().split('\n'))
-				and _asks_as_the_run(mssh, parser)))]]),
+				and _asks_as_the_run(mssh, parser)))], ['route'] + _config_route(mssh, parser)]),
 		('sources', source_rows),
 		('features', [features]),
 		('fweights', [fweights]),
@@ -4130,6 +4193,40 @@ class Engine(object):
 		self.shell_utf8 = None
 		# whether TAB may ask a host for its file names (the index's asks row)
 		self.asks = False
+		# the options of DEFAULT_EXTRA_ARGS that say how ssh gets to a host, as ea_route names them (the index's route row)
+		self.route = frozenset()
+
+	def _line_way(self, words, roles):
+		'''
+		(the route of this line's -ea, as ea_route names it: the line's last -ea, else DEFAULT_EXTRA_ARGS's, self.route; whether the plain name
+		of a host says nothing on this line). mssh takes another way to a host where -ea names a route, -pre gives a prefix, or --ipmi goes
+		with one (-mpre). Of an -ea that the shell expands nothing is known: it counts as any route.
+		'''
+		given = {}
+		for token, (role, option) in zip(words, roles):
+			if role == ROLE_SEPARATOR:
+				break
+			if option is not None and option.dest in ('extraargs', 'interface_ip_prefix', 'ipmi_interface_ip_prefix'):
+				value = token.text if role == ROLE_VALUE else self.spec.lookup(token.text)[1]
+				if value is not None:
+					given[option.dest] = value, token.raw
+		def setting(dest):
+			if dest in given:
+				return given[dest][0]
+			return next((option.default for option in self.spec.options if option.dest == dest), '')
+		if 'extraargs' not in given:
+			route = self.route
+		elif _EXPANSION_CHARS.intersection(given['extraargs'][1]):
+			route = _ASKED_ROUTES
+		else:
+			route = ea_route(given['extraargs'][0])
+		ipmi = self.flag_defaults.get('ipmi') or any(option.dest == 'ipmi' for option in _flags_given(words, roles, self.spec))
+		prefix = setting('interface_ip_prefix') or ipmi and setting('ipmi_interface_ip_prefix')
+		return route, bool(route or prefix)
+
+	def _listed_for(self, words, roles):
+		'''mssh's unreachable list as it counts for a line: nothing of it where the line takes another way (_line_way).'''
+		return frozenset() if self._line_way(words, roles)[1] else self.hosts.unavailable
 
 	@property
 	def unicode(self):
@@ -4357,8 +4454,7 @@ class Engine(object):
 	def _host_diagnostics(self, token, states, now, wanted, reach):
 		'''
 		Unknown hosts, range surprises and unreachable hosts in a hosts word. reach is (the hosts
-		in mssh's unavailable list, whether they are skipped, the ping expiry, whether the line
-		names its own lookup files, the user -u gives).
+		in mssh's unavailable list, and _line_settings of the line).
 		'''
 		def verdict(host):
 			answer = self._verdict(host, states, now, wanted)
@@ -4701,7 +4797,8 @@ class Engine(object):
 	def _line_settings(self, words, roles):
 		'''
 		(whether unreachable hosts are skipped, the ping expiry in seconds, whether the line names
-		its own lookup files, the user -u gives or '') for the options of a line.
+		its own lookup files, the user -u gives or '', whether the plain name of a host says nothing here: _line_way) for the options of a
+		line.
 
 		Skipping: the last of -su / -nsu on the line, else the mssh config's default (--script leaves it as it is, since 6.51);
 		--ipmi never skips (mssh reaches the host's BMC). Ping expiry:
@@ -4735,7 +4832,7 @@ class Engine(object):
 		if expiry is None:
 			default = next((option.default for option in self.spec.options if option.dest == 'unavailable_host_expiry'), '')
 			expiry = int(default) if _is_digits(default) else 600
-		return skipping, expiry, lookup, self._line_user(user)
+		return skipping, expiry, lookup, self._line_user(user), self._line_way(words, roles)[1]
 
 	def _line_user(self, given):
 		'''
@@ -4753,6 +4850,9 @@ class Engine(object):
 		ping does not depend on the user.
 		'''
 		unavailable, skipping, expiry = reach[:3]
+		# (where the line takes another way to its hosts, neither the list nor ping says anything of it: _line_way)
+		if reach[5]:
+			return None
 		if run_name in unavailable:
 			dash, _ = _punctuation(self.unicode)
 			return '{}: {}unreachable in a recent mssh run'.format(name, 'will be skipped' + dash if skipping else '')
@@ -5166,7 +5266,7 @@ class Engine(object):
 		names.update(name for name in scores if '[' not in name and '/' not in name)
 		names -= aliases
 		# mssh's list is keyed by the name a host runs as: the user typed with it, else -u's (for -X's too: the label says how the run would find them)
-		unavailable = self.hosts.unavailable
+		unavailable = self._listed_for(context.words, context.roles)
 		line_user = self._line_user(next((value for option, value in reversed(context.options or ())
 			if option.dest == 'username' and value is not None), None))
 		def unreachable(name):
@@ -5731,6 +5831,7 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 		spec = spec_from_parser(parser)
 		flags = flag_settings(parser)
 		no_effect = [(option, kind, tuple(others), why) for option, kind, others, why in mssh.OPTION_NO_EFFECT]
+		config = {'route': _config_route(mssh, parser)}
 	if tail:
 		memory = MemoryKnowledge()
 		memory.add_history(tail, spec, now, flags[1].get('skip_unreachable', True))
@@ -5750,6 +5851,7 @@ def engine_for(request, directory=Ellipsis, now=None, deadline=None):
 	engine.flag_sets, engine.flag_defaults = flags
 	engine.no_effect = no_effect
 	engine.asks = config.get('asks') == ['1']
+	engine.route = frozenset(config.get('route', ()))
 	return engine
 
 #%% ------------ Terminal ----------------
@@ -6588,7 +6690,8 @@ def _add_last_failed(slot, engine, context, request, now):
 		if option.dest == 'username' and value is not None), None))
 	place = next((number for number, item in enumerate(slot) if item.text == framed[0].text), None)
 	item = PickItem(framed[0].text) if place is None else slot.pop(place)
-	item.description = ('failed just now' if age == 'now' else 'failed {} ago'.format(age)) + _failed_skipped(engine.hosts.unavailable, found[0], line_user)
+	item.description = ('failed just now' if age == 'now' else 'failed {} ago'.format(age)) + _failed_skipped(
+		engine._listed_for(context.words, context.roles), found[0], line_user)
 	slot.insert(0 if place == 0 else 1, item)
 
 def picker_items(request, engine, history_lines, now=None):

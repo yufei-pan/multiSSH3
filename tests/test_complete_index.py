@@ -334,6 +334,41 @@ def test_the_unreachable_list_is_read_when_a_query_starts_not_from_the_index(hom
 	assert mc.check_freshness(index, 1789990400) == ('fresh', []) and asked == []
 
 
+@pytest.mark.parametrize('before', ["mssh -ea '-J b' ", 'mssh -pre 10.9 '])
+def test_the_ctrl_r_row_of_failed_hosts_says_nothing_of_the_list_where_mssh_takes_another_way(home, monkeypatch, before):
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: None)
+	_, directory = build(1789990360)
+	multiSSH3._write_unavailable_hosts_file(multiSSH3._unavailable_hosts_file_path(), {'bastion': time.time() + 600})
+	record = os.path.join(directory, mc.LAST_FAILED_NAME)
+	with open(record, 'w') as f:
+		f.write('bastion\n')
+	os.utime(record, (1789990340, 1789990340))
+	request = mc.Request('zsh', before, '', '')
+	rows = mc.picker_items(request, mc.engine_for(request, directory, 1789990400), [], 1789990400)[0]
+	row = next(row for row in rows if row.text == 'bastion')
+	assert row.description == 'failed 1m ago'
+
+
+@pytest.mark.parametrize('value, route', [
+	(None, []),
+	('-v', []),
+	('-p 2222', ['port']),
+	(['-J', 'bastion', '-o', 'ProxyCommand=sshpass -p hunter2 nc'], ['proxycommand', 'proxyjump']),
+])
+def test_the_route_of_default_extra_args_reaches_a_query(home, monkeypatch, value, route):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_EXTRA_ARGS', value)
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: None)
+	_, directory = build(1789990360)
+	request = mc.Request('zsh', 'mssh ', '', '')
+	assert sorted(mc.engine_for(request, directory, 1789990400).route) == route
+	# without an index too
+	monkeypatch.setattr(mc, '_import_mssh', lambda: multiSSH3)
+	assert sorted(mc.engine_for(request, None, 1789990400).route) == route
+	# (the names alone: a ProxyCommand can hold a password)
+	index = mc.NsvIndex.load(os.path.join(directory, mc.INDEX_NAME))
+	assert [index.row('config', number) for number in range(index.count('config'))][-1] == ['route'] + route
+
+
 @pytest.mark.parametrize('change, lines', [('source', True), ('arp', True), ('no history when built', True), ('another file', False), ('shrunk', False), ('too many', False)])
 def test_a_stale_index_still_gives_the_lines_it_lacks(home, change, lines):
 	# only from the file it indexed, and no more than can be merged in memory

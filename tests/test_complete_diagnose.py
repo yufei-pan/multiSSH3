@@ -2,6 +2,7 @@
 import contextlib
 import io
 import os
+import random
 import string
 import subprocess
 import sys
@@ -1005,6 +1006,130 @@ def test_warnings_follow_what_mssh_skips(skipping, monkeypatch, tmp_path, line):
 		multiSSH3.getIP.cache_clear()
 	# each name mssh runs was recorded once, alone
 	assert skips == len(every) > 0
+
+
+# mssh lists a host that is down by the way it took there: the address that -pre makes, or a mark of the route that -ea names. On such a line
+# the plain name says nothing, of the unreachable list and of ping alike
+
+# -ea values that name a route, and values that name none (rsync's own words among them)
+ROUTES = ['-J bastion', '-p 2222', '-o Port=2222', '-4', '-F site.conf', '-o HostName=web.site', '-b 10.0.0.1', '-o ProxyCommand=nc']
+NO_ROUTES = ['-v', '-o ConnectTimeout=5', '-B 131072', '-avz', '-aFFz', '-v -pt', '--delete', '-i key']
+
+
+def down_both_ways(engine):
+	'''node05 on the unreachable list, login1 silent to ping since it answered 4 minutes ago.'''
+	unavailable(engine, 'node05')
+	mc.write_host_states(engine.directory, {'login1': mc.HostState('valid', NOW, 'silent', NOW - 10, NOW - 240)})
+
+
+def said_down(engine, options):
+	'''Which of the two down hosts a line with these options warns about.'''
+	return [word for word, kind, _ in warnings(engine, 'mssh {} node05,login1 uptime'.format(options))[0] if kind == 'unreachable']
+
+
+@pytest.mark.parametrize('value', ROUTES + NO_ROUTES)
+def test_nothing_is_said_down_where_the_route_of_ea_is_another(skipping, value):
+	down_both_ways(skipping)
+	# mssh itself says under which name it lists, and looks up, a host of such a line
+	plain = multiSSH3._listed_as('node05', '10.0.0.5', None, value) == 'node05'
+	assert plain == (value in NO_ROUTES)
+	assert said_down(skipping, "-ea '{}'".format(value)) == (['node05', 'login1'] if plain else [])
+
+
+@pytest.mark.parametrize('line, plain', [
+	("mssh -ea='-J b' node05 uptime", False),
+	("mssh --extraargs '-J b' node05 uptime", False),
+	("mssh --extraargs='-J b' node05 uptime", False),
+	("mssh -q -ea '-p 2222' node05 uptime", False),
+	# mssh reads its options among the command's words too
+	("mssh node05 uptime -ea '-p 2222'", False),
+	# the last -ea is the one
+	("mssh -ea '-p 2222' -ea -v node05 uptime", True),
+	("mssh -ea -v -ea '-p 2222' node05 uptime", False),
+	# behind the "--" it is a word of the command
+	("mssh -- node05 uptime -ea '-p 2222'", True),
+	# what the shell makes of it may name any route
+	('mssh node05 -ea "$OPTS" uptime', False),
+	('mssh node05 -ea="`cat opts`" uptime', False),
+])
+def test_the_ea_of_the_line(skipping, line, plain):
+	unavailable(skipping, 'node05')
+	assert [kind for _, kind, _ in warnings(skipping, line)[0] if kind == 'unreachable'] == (['unreachable'] if plain else [])
+
+
+@pytest.mark.parametrize('options, plain', [
+	('-pre 10.9', False),
+	('-pre=10.9', False),
+	('--interface_ip_prefix 10.9', False),
+	("-pre ''", True),
+	('-M -mpre 10.9', False),
+	('--ipmi --ipmi_interface_ip_prefix=10.9', False),
+	# without --ipmi the BMCs' prefix does nothing
+	('-mpre 10.9', True),
+])
+def test_nothing_is_said_down_where_a_prefix_makes_another_address(skipping, options, plain):
+	down_both_ways(skipping)
+	# (-pre's address is another name on mssh's list)
+	assert multiSSH3._listed_as('node05', '10.0.0.5', '10.9', None) == '10.9.0.5'
+	assert said_down(skipping, options) == (['node05', 'login1'] if plain else [])
+
+
+@pytest.mark.parametrize('name, options, given, plain', [
+	('DEFAULT_INTERFACE_IP_PREFIX', '', '10.9', False),
+	('DEFAULT_INTERFACE_IP_PREFIX', "-pre ''", '10.9', True),
+	('DEFAULT_IPMI_INTERFACE_IP_PREFIX', '-M', '10.9', False),
+	('DEFAULT_IPMI_INTERFACE_IP_PREFIX', '', '10.9', True),
+])
+def test_a_prefix_of_the_mssh_config(skipping, monkeypatch, name, options, given, plain):
+	monkeypatch.setattr(multiSSH3, name, given)
+	skipping.spec = mc.spec_from_parser(multiSSH3.get_parser())
+	unavailable(skipping, 'node05')
+	assert bool(warnings(skipping, 'mssh {} node05 uptime'.format(options))[0]) == plain
+
+
+def test_the_route_of_the_mssh_config_stands_where_the_line_gives_none(skipping):
+	down_both_ways(skipping)
+	# as the index holds what DEFAULT_EXTRA_ARGS names (test_complete_index)
+	skipping.route = frozenset(['port'])
+	assert said_down(skipping, '') == []
+	# -ea on the line stands in its place
+	assert said_down(skipping, '-ea -v') == ['node05', 'login1']
+
+
+def test_an_entry_by_another_way_is_no_plain_name(skipping):
+	entries = [multiSSH3._listed_as('node05', '10.0.0.5', None, '-J b'), multiSSH3._listed_as('node05', '10.0.0.5', '10.9', None)]
+	assert multiSSH3._listed_as('node05', '10.0.0.5', None, None) == 'node05' and 'node05' not in entries
+	unavailable(skipping, *entries)
+	assert warnings(skipping, 'mssh node05 uptime')[0] == []
+	assert warnings(skipping, 'mssh node[04-05] uptime')[0] == []
+
+
+def test_ea_route_reads_ea_as_mssh_does(tmp_path, monkeypatch):
+	monkeypatch.chdir(str(tmp_path))
+	(tmp_path / 'site.conf').write_text('')
+	def mssh_reads(value):
+		return {name for name, _ in multiSSH3._ea_route(value)}
+	table = ROUTES + NO_ROUTES + ['', ' ', '-', '--', '-J', '-p', '-o', '-F', '-Fsite.conf', '-Fnone', '-F none',
+		'-Fnofile', '-F nofile', '-FF', '-avFF', '-avFFP', '-aJv', '-abz', '-pogt', '-p2222', '-p2', '-p 2', '-P4', '-P 2222',
+		'-P2222', '-vP 2222', '-vp2222', '-P', '-P x', '-J -v', '-J bastion -p 22', '-vi key -J b', '-4C', '-6', '-vvv4', '-oPort=1',
+		'-o port=1', '-oProxyJump=b', '-o  HostName x', '-o AddressFamily=inet', '-o "ProxyCommand=ssh -W %h:%p b"', '-o BindInterface=eth0',
+		'-o BindAddress=10.0.0.1', '-o User=x', '-l root', '-e ssh', '-B eth0', '-B131072', '--port=2', '--rsh ssh -J b', 'J b',
+		'-J b "unclosed', "-o 'ProxyJump b'", '-zJ b', '-Jb', '-bx', '-b x', '-1p 22']
+	for value in table:
+		assert mc.ea_route(value) == mssh_reads(value), value
+	# and words of these letters in any order, the same ones at every run
+	rng = random.Random(3)
+	letters = 'pPJFbBo46vaz12'
+	parts = ['22', 'x', 'Port=2', 'ProxyJump=b', 'site.conf', 'none', '-', '--']
+	for _ in range(20000):
+		words = []
+		for _ in range(rng.randrange(1, 5)):
+			if rng.random() < 0.6:
+				words.append('-' + ''.join(rng.choice(letters) for _ in range(rng.randrange(1, 4))) + rng.choice(['', '', '', '2222', 'x', '=1']))
+			else:
+				words.append(rng.choice(parts))
+		value = ' '.join(words)
+		assert mc.ea_route(value) == mssh_reads(value), value
 
 
 def test_options_of_one_exclusive_group(skipping):
