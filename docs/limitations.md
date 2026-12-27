@@ -985,8 +985,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - What stands behind an option typed into the list (`-X 'web1 -q db3'`) may be a password, so mssh does not ask DNS for it, and leaves it out of its
     messages, the `Skipping hosts:` line too: it skips a host given by that very name, or by an address this machine knows without DNS. The option is
     reported; the command runs on db3 where the hosts name it by its address or another name (6.81 looked db3 up, and a password too).
-  - Another name of a host for which mssh finds no address (one behind a ProxyJump, or a name taken as typed, which no network or address
-    skips either): it is compared by the name typed alone, so `-X db1` does
+  - Another name of a host for which mssh finds no address (one behind a ProxyJump): it is compared by the name typed alone, so `-X db1` does
     not skip `db1.example.com`.
   - Another address of a host that has several: it is compared by the one mssh finds, the first IPv4 address before any IPv6 address. So `-X fd00::/64`
     does not skip a name that has an IPv4 address too.
@@ -1972,9 +1971,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: chief's decision C1465, 2026-12-25 (not the user's words; to undo: "ask the host only behind commands known to take paths").
 
-### A second main() in a program keeps three options of the first
+### A second main() in a program keeps settings of the first
 - Kind: deferred
-- What the operator sees: in a program that calls `main()` twice, a second call without `--host_file`, `-dt` or `--force_truecolor` takes what the
-  first one was given: a name may go to the address that the first call's host file gave it. As in 6.90.
-- Why: each of the three is written into the setting that the next call's parser takes as its default.
+- What the operator sees: in a program that calls `main()` twice, a second call that gives no `--config_file`, `-dt` or `--force_truecolor` of its own
+  keeps what the first was given by them, every setting of that config file among them (`DEFAULT_PASSWORD`, `DEFAULT_HOSTS`). It looks names up in the
+  hosts file that the first call read, also with a `--host_file` of its own: a name may go to the address that file gave it. As in 6.90.
+- Why: mssh keeps each as the setting that the next call starts from, and reads a hosts file once in a process.
 - Revisit when: the next version.
