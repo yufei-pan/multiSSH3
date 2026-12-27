@@ -1101,6 +1101,14 @@ def test_the_route_of_the_mssh_config_stands_where_the_line_gives_none(skipping)
 	assert said_down(skipping, '') == []
 
 
+@pytest.mark.parametrize('options', ['--config_file=site.json', '--config_file site.json', '-q --config_file="my site.json"'])
+def test_nothing_is_said_down_beside_a_config_file(skipping, options):
+	# the file may give a route or a prefix of its own: by that way mssh lists, and looks up, another name
+	down_both_ways(skipping)
+	assert said_down(skipping, '') == ['node05', 'login1']
+	assert said_down(skipping, options) == []
+
+
 def test_an_entry_by_another_way_is_no_plain_name(skipping):
 	entries = [multiSSH3._listed_as('node05', '10.0.0.5', None, '-J b'), multiSSH3._listed_as('node05', '10.0.0.5', '10.9', None)]
 	assert multiSSH3._listed_as('node05', '10.0.0.5', None, None) == 'node05' and 'node05' not in entries

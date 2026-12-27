@@ -4253,13 +4253,14 @@ class Engine(object):
 		(the route of this line's -ea, as ea_route names it: the line's last -ea, else DEFAULT_EXTRA_ARGS's, self.route; whether mssh's list
 		and ping say nothing of a host on this line). mssh takes another way to a host where -pre gives a prefix, --ipmi goes with one (-mpre),
 		or the line's own -ea names a route or stands for DEFAULT_EXTRA_ARGS's one. A line with no -ea takes the config's way, under which mssh
-		lists a host with its mark (listed). Of an -ea that the shell expands nothing is known: it counts as any route.
+		lists a host with its mark (listed). Of an -ea that the shell expands nothing is known: it counts as any route. A --config_file may
+		name a route or a prefix of its own, which nothing here reads: it counts as another way too.
 		'''
 		given = {}
 		for token, (role, option) in zip(words, roles):
 			if role == ROLE_SEPARATOR:
 				break
-			if option is not None and option.dest in ('extraargs', 'interface_ip_prefix', 'ipmi_interface_ip_prefix'):
+			if option is not None and option.dest in ('extraargs', 'interface_ip_prefix', 'ipmi_interface_ip_prefix', 'config_file'):
 				value = token.text if role == ROLE_VALUE else self.spec.lookup(token.text)[1]
 				if value is not None:
 					given[option.dest] = value, token.raw
@@ -4276,7 +4277,7 @@ class Engine(object):
 			route = ea_route(given['extraargs'][0])
 		ipmi = self.flag_defaults.get('ipmi') or any(option.dest == 'ipmi' for option in _flags_given(words, roles, self.spec))
 		prefix = setting('interface_ip_prefix') or ipmi and setting('ipmi_interface_ip_prefix')
-		return route, bool(prefix or not usual and (route or self.mark))
+		return route, bool(prefix or 'config_file' in given or not usual and (route or self.mark))
 
 	def listed(self, names):
 		'''mssh's unreachable list as it counts for a line that takes the config's own way: the names with its route's mark, without it.'''

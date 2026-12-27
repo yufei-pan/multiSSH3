@@ -848,7 +848,8 @@ def test_hosts_unreachable_recently_for_the_user_of_the_line_rank_last(tmp_path)
 	assert texts(query('mssh node0', knowledges=[], hosts=table)) == ['node04', 'node05']
 
 
-@pytest.mark.parametrize('options', ["-ea '-J b' ", "-ea='-p 2222' ", '-pre 10.9 ', '-M -mpre 10.9 '])
+@pytest.mark.parametrize('options', ["-ea '-J b' ", "-ea='-p 2222' ", '-pre 10.9 ', '-M -mpre 10.9 ', '--config_file=site.json ',
+	'--config_file site.json '])
 def test_no_host_is_last_or_labeled_where_mssh_takes_another_way(tmp_path, options):
 	# mssh looks such a line's hosts up under other names than the plain ones (test_complete_diagnose)
 	table = _host_table(tmp_path, ['node04', 'node05'], unavailable=['node04'])
