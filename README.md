@@ -1537,6 +1537,7 @@ In zsh, in fish, in bash with ble.sh and in mssh's line editor, a path on the ho
 - After a TAB on an mssh line, and at a new shell's first prompt, `kill $!` and `wait $!` still name your own background job ( bash, with ble.sh too ).
 - Where `PROMPT_COMMAND` is exported, a shell started from yours no longer prints `_mssh_complete_rearm: command not found` at every prompt.
 - zsh: the keys that take the grey text ( →, End, Ctrl-E, Ctrl-F, Alt-F ) work beside zsh-syntax-highlighting on zsh 5.8 and before, after `source ~/.zshrc` too, and where a widget of yours calls them. TAB on `mssh a mssh b ...` no longer takes a plugin's `compadd` away.
+- bash 4.4 and 5.0 ( EL8 has 4.4 ): where you bound Ctrl-R to a macro, it stays one on lines that are not mssh's. Its text ran as a shell command there.
 - In the line editor, what Ctrl-U or Ctrl-W cuts comes back with Ctrl-Y. Ctrl-W cuts inside the editor, so grey text and warnings go on, and its word comes back while the editor has the line.
 - A line typed in the line editor is no longer lost at Enter where the temporary directory is full.
 - On an overloaded machine, keys typed while TAB waits for a silent host no longer get a name of this machine or a word of your history in front of them.
