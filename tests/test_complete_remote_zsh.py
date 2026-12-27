@@ -338,7 +338,7 @@ def test_a_start_that_would_add_something_is_listed_too_in_front_of_blanks_in_an
 def test_an_enter_behind_tab_runs_nothing_here_with_blanks_behind_the_cursor(remote, line, blanks, command):   # noqa: F811
 	host = host_with(remote, ['srv/two/a.log', 'srv/two/b.log', 'srv/lo/log-a', 'srv/lo/log-b'])
 	mssh, rm = host.home / 'ran', host.home / 'removed'
-	session = zsh_of(host, extra='setopt complete_in_word\n' + MSSH + '\nrm() { printf "%s" "$*" > "$HOME/removed"; }')
+	session = zsh_of(host, extra='setopt complete_in_word\n' + MSSH + '\nrm() { [[ $1 == --* ]] && { command rm "$@"; return }; printf "%s" "$*" > "$HOME/removed"; }')
 	try:
 		session.send(line + ' ' * blanks + LEFT * blanks + '\t')
 		session.settle_down()
@@ -887,6 +887,8 @@ AS_TYPED = [(setting, line, rest, line + rest, closer) for setting, line, rest, 
 	# in $'...' zsh can have the cursor one character in front of where it is
 	('setopt complete_in_word', "mssh web1 $'rm -rf /srv/one/x", "'", ''),
 	('setopt complete_in_word', "mssh web1 $'rm -rf /srv/one/d", "'", ''),
+	# in $'...' with anything behind the cursor: before 5.3 zsh can have the cursor elsewhere there, at a TAB on expand-or-complete-prefix
+	(PREFIX_TAB, "mssh web1 $'rm -rf /srv/lo/l", "/y'", ''),
 ]]
 # with rc_quotes: a host is asked for no word with a ' behind its opening quote
 AS_TYPED += [('setopt rc_quotes', line, '', line, closer) for line, closer in [

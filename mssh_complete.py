@@ -9306,15 +9306,15 @@ _mssh() {
 	# /srv/{a,b). _mssh_complete_put_in writes the word back from zsh's copy of it (words), which zsh can have changed: inside another
 	# command's quotes, behind a \ and a line break in a $(...), at a TAB on expand-or-complete-prefix. So the copy, its quotes aside, stands on
 	# the line. rc_quotes reads two ' as one, which quotes set aside do not show: no host is asked then for a word with a ' behind its opening
-	# quote. In $'...' zsh can have the cursor one character off, and put a name in front of what was typed: there only with nothing behind the
-	# cursor in the word
+	# quote. In $'...' zsh can have the cursor one character off, and put a name or a blank in front of what was typed: there only with nothing
+	# at all behind the cursor on the line
 	_mssh_complete_item=${words[CURRENT]#"$compstate[quote]"}
 	_mssh_complete_value=$IPREFIX$PREFIX$SUFFIX$ISUFFIX$QISUFFIX
 	if [[ $$ == $_mssh_complete_shell && -z $compstate[mssh_asked] &&
 		( $KEYS == *$'\t' || $MENUMODE == interactive && $compstate[insert] == menu ) &&
 		$_mssh_complete_item == *"$SUFFIX$ISUFFIX$QISUFFIX" && ${_mssh_complete_item//[\\\'\"]/} == "${_mssh_complete_value//[\\\'\"]/}" &&
 		${BUFFER//[\'\"]/} == *"${${:-${QIPREFIX%"$compstate[quote]"}$_mssh_complete_item}//[\'\"]/}"* &&
-		( $compstate[quote] != \$\' || -z $SUFFIX ) &&
+		( $compstate[quote] != \$\' || -z $RBUFFER ) &&
 		( $_mssh_complete_compsys_options[rcquotes] != on || $_mssh_complete_item != *\'* ) ]]; then
 		compstate[mssh_asked]=1
 		_mssh_complete_flags+=" ask=$MSSH_COMPLETE_REMOTE_TIMEOUT"
