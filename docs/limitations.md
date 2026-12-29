@@ -1070,28 +1070,32 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### Some connections that a busy host turns away are not tried again
 - Kind: known limitation
-- What the operator sees: with OpenSSH 9.9 or later on this machine, a quarter to a third of the connections that a host's own `MaxStartups` turns away show only
+- What the operator sees: with OpenSSH 9.6 or later on this machine, a tenth to a third of the connections that a host's own `MaxStartups` turns away show only
   `Connection closed by ADDRESS port PORT`. mssh does not make those again: the host fails, with a hint to try fewer at once (`-m 10`). Those that name
   the banner exchange, as every one from OpenSSH 7.4 and 8.0 (CentOS 7, EL8) does, and those that a jump host turns away, are tried again as before; those
-  of a host behind a jump host are not where ssh says only `Connection closed by UNKNOWN port 65535`. No command whose ssh has no log of its own (`-y` in
+  of a host behind a jump host are not where ssh says only `Connection closed by UNKNOWN port 65535`, nor where the jump host's `Connection closed by ...`
+  alone stands in front of `banner exchange: ... Broken pipe`. No command whose ssh has no log of its own (`-y` in
   `-ea`, no runtime directory) is tried again.
 - Why: a host that takes the login and then refuses the user (PAM) looks the same, and the same login made four times can lock the account. Up to 6.88 a
   line that ssh printed for every host told them apart; with a known hosts file of mssh's own it comes for new hosts alone.
-- Revisit when: mssh can ask for ssh's `LogLevel VERBOSE` lines without overriding the ssh config's own `LogLevel`: OpenSSH 9.9 and 10.0 print the banner
-  exchange line there for `MaxStartups`, and none for a refusal.
+- Revisit when: mssh can ask for ssh's `LogLevel VERBOSE` lines without overriding the ssh config's own `LogLevel`: OpenSSH 9.6 to 10.0 print the banner
+  exchange line there for `MaxStartups`, and none for a refusal (on 10.0, 168 drops of 168). Each run that works prints three lines more there, and the
+  ssh to a jump host does not get the option.
 - Approved: chief's decision C1403, 2026-12-25, not the user's words. To undo, the user says: "try a dropped login again also where the host may have
   refused it". It ends the retry of a command without ssh's log, which the user had kept on 2026-10-24 ("Drop the check (Recommended)").
+  The version corrected on 2026-12-29: 9.6 behaves so already.
 
-### A jump host that refuses the user after the login is tried again, with OpenSSH 9.9 or later
+### A jump host that refuses the user after the login is tried again, with OpenSSH 9.6 or later
 - Kind: known limitation
-- What the operator sees: with OpenSSH 9.9 or later on this machine, where the first jump host takes the login and then refuses the user without a word
+- What the operator sees: with OpenSSH 9.6 or later on this machine, where the first jump host takes the login and then refuses the user without a word
   (PAM: an expired account, `pam_access`), mssh makes that login up to four times for each host behind it, a copy up to eight times (rsync, then scp),
   with the password of `-p` where there is one. The hint at the end names both causes. As in 6.88. With an older OpenSSH it is made once, by a copy twice.
 - The way out: mend the account on the jump host.
 - Why: ssh says the same of a jump host whose `MaxStartups` turns connections away, `Connection closed by ADDRESS port PORT` and no more. With many hosts
   behind one jump host that is the common case, and not trying again would fail scripts that work today.
-- Revisit when: ssh's lines tell the two apart.
+- Revisit when: ssh's lines tell the two apart, for the ssh to a jump host too (a `LogLevel` in `-ea` does not reach that one).
 - Approved: chief's decision C1419, 2026-12-25, not the user's words. To undo, the user says: "never try a login at a jump host twice".
+  The version corrected on 2026-12-29: 9.6 behaves so already.
 
 ### A sync of a directory whose name is a pattern can go to its neighbour
 - Kind: known limitation
@@ -1947,36 +1951,19 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").
 
-### A second jump host that refuses the user is asked up to four times, with OpenSSH 8.0 to 9.8
-- Kind: deferred
-- What the operator sees: with `-J a,b`, where b takes the login and then refuses the user without a word (PAM), mssh makes that login up to four
-  times for each host behind it, a copy up to eight times. As in 6.88. The first jump host, and the host itself, are asked once.
-- Why: the ssh in the middle names no address in its line, and mssh reads the lines together.
-- Revisit when: the next version, which goes by the first line alone.
-
-### A path on the host with a blank and a name with a glob and a `\` of its own finds nothing
-- Kind: deferred
-- What the operator sees: `mssh -G -f '/srv/x y\x2d*' web1 ./`, or `mnt-a\x2d*` beside `my app` in one copy, ends with exit code 1, and a push makes a folder
-  of that very name. 6.88 with an rsync of 2022 or later fetched them. Give the two an `-f` of their own, or a command of their own.
-- Why: with `-s` rsync reads the `\` as a quote, and without it an old rsync takes the blank for an end.
-- Revisit when: the next version, which asks rsync once how it reads paths.
-
-### Two small ones of scp and of a busy jump host
-- Kind: deferred
-- What the operator sees: a `[!x]` in a path to fetch by scp finds nothing (exit code 1; `[^x]` does). And 2 to 4% of the connections that a busy jump host turns
-  away end with `Broken pipe` and are not tried again. Both as in 6.88.
-- Why: scp quotes the `!` for the host's shell; and mssh does not know that line yet.
-- Revisit when: the next version.
-
 ### A pattern fetched by an old scp over a file that lies there keeps one of its files
 - Kind: deferred
 - What the operator sees: with an scp of OpenSSH before 9.0 here (CentOS 7, EL8), `mssh -G -f '/var/log/app*.log' nodes './logs/#HOST#'` from hosts
   without rsync, where `./logs/HOST` is a file, as a run leaves it that found one match, or a link of yours to nothing: each file is written over it,
-  the last one stays, and the exit code is 0. So it is with `-W`, and where this machine has no rsync. As in 6.89. The other way round, a run
+  the last one stays, and the exit code is 0. A `Note:` on stderr says after the run on which hosts that may be so; it comes with one match too, which is
+  right. So it is with `-W`, and where this machine has no rsync. As in 6.89. The other way round, a run
   that is stopped midway leaves `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there.
 - The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands.
-- Why: how many files a pattern matches is not known before scp has run, and for one of them a file is the right place.
-- Revisit when: the next version: scp into a folder beside it, and a look at what came.
+- Why: that scp does so by itself, and does not tell how many files came. For one, the common case, it is right. To look first, mssh would have to fetch into
+  a folder beside the file and write the file itself: a second copy, which can fail where scp does not (no room for both, a folder that cannot be written to,
+  `/dev/stdout`). To ask the host first is one login more each time.
+- Revisit when: 6.93, to settle whether it stays so.
+- Narrowed: 6.92: the note.
 - Narrowed: 6.91: with `-W`, and without rsync here, mssh makes a folder that is not there for a pattern too. Up to 6.90 one of the files was kept there as well.
 
 ### After a run, a typed list with a host that is down does not come first
@@ -2288,6 +2275,8 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - What the operator sees: in a program that calls `main()` twice, the second call keeps what the first was given by `--config_file`, `-dt` or
   `--force_truecolor` where it does not give that again: with its own `--config_file`, every setting of the first file that the new one does not set
   (`DEFAULT_PASSWORD`, `DEFAULT_HOSTS`). It looks names up in the hosts file that the first call read, also with a `--host_file` of its own: a name
-  may go to the address that file gave it. As in 6.90.
+  may go to the address that file gave it. As in 6.90. A library call (`getIP`, `run_command_on_hosts`) that has read /etc/hosts makes a later
+  `main(['--host_file', FILE])` look there and not in FILE, and with a second `_sshPath` the names that the first ssh answered for keep its answers
+  (`-X`, the list of unreachable hosts).
 - Why: mssh keeps each as the setting that the next call starts from, and reads a hosts file once in a process.
 - Revisit when: the next version.

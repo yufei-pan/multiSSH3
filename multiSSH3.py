@@ -413,16 +413,17 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 	Ask the user for a line, counting down `timeout` seconds. A question of several lines starts with
 	_drop_what_waits, before its first one: whoever answers that at once (expect) is heard.
 
-	Returns the line stripped, or None when the time is up or nobody can answer (stdin is not a
-	terminal), so the caller takes its default. Outside Windows nothing keeps reading stdin once it
-	returns: the TUI that may start next gets every key typed after the prompt.
+	Returns the line stripped, or None when the time is up or stdin is not a terminal, so the caller
+	takes its default. While mssh runs in the background of its terminal the time counts down without
+	reading; brought to the foreground, it hears the answer. Outside Windows nothing keeps reading stdin
+	once it returns: the TUI that may start next gets every key typed after the prompt.
 	"""
 	try:
-		interactive = sys.stdin.isatty()
+		terminal = sys.stdin.isatty()
 	except Exception:
 		# no stdin at all (None) or a closed one
-		interactive = False
-	if not interactive:
+		terminal = False
+	if not terminal:
 		# a pipe or file holds input for someone else (e.g. the hosts left in a `while read host` loop)
 		# and nobody is there to answer: take the default without reading any of it
 		eprint(f"{prompt}: stdin is not a terminal, taking the default")
@@ -448,6 +449,10 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 			if remaining != shown:
 				shown = remaining
 				eprint(f"\r{prompt} [{remaining}s]: ", end='', flush=True)
+			# in the background the terminal stops who reads it (mssh ... &, timeout in a script): sit the time out without reading (fg and Ctrl-C still work)
+			if _in_background_of_terminal():
+				time.sleep(int(elapsed) + 1 - elapsed)
+				continue
 			# wait for a line (a terminal in its usual line mode only shows complete lines), at most
 			# until the next whole second, when the countdown changes
 			if not select.select([fd], [], [], int(elapsed) + 1 - elapsed)[0]:
@@ -1333,6 +1338,7 @@ class Host:
 		self.unreachable = None # what the run's tries showed of the host's ssh, set as each try ends: True when the last try that told found it unreachable (_found_unreachable, or -t stopped it before anything came back), False when it showed the host answered; None while no try told (a failed ssh-copy-id, ipmitool or redfishtool run here; nothing started)
 		self.gathers_to = None # a gather by rsync: its local destination, unless that was a symbolic link before the run (see _take_off_sent_link)
 		self.links_aside = [] # a gather by scp in rsync's place: the local links that made way for it, (path, target) (see _put_back_links)
+		self.over_a_file = False # a gather whose legacy scp wrote what a pattern matches over a file here: how many came it does not tell (see _note_patterns_over_files)
 
 	def __iter__(self):
 		return zip(['name', 'command', 'returncode', 'stdout', 'stderr'], [self.name, self.command, self.returncode, self.stdout, self.stderr])
@@ -3445,8 +3451,10 @@ def _login_drop_backoff_seconds(retry):
 # the very first step. "Connection closed by ADDRESS port PORT" is an end of file met while connecting
 # or logging in (once logged in, ssh says "Connection to HOST closed by remote host."), naming the
 # address ssh connected to, or UNKNOWN port 65535 through a ProxyJump / ProxyCommand. A reset reads the
-# same before and after login: only the banner exchange line before it tells.
-_SSH_BANNER_DROP = re.compile(r'(?:kex|ssh)_exchange_identification: (read: Connection reset by peer|Connection closed by remote host)')
+# same before and after login: only the banner exchange line before it tells. A broken pipe is the banner exchange's too: ssh's own first
+# words found the connection gone (OpenSSH 7.4 writes the bare "write: Broken pipe", 8.0 kex_...: write: ..., 9.6 and later banner exchange: ...).
+_SSH_BANNER_BROKEN_PIPE = r'(?:(?:kex|ssh)_exchange_identification: )?write: Broken pipe|banner exchange: Connection to \S+ port \d+: Broken pipe'
+_SSH_BANNER_DROP = re.compile(r'(?:kex|ssh)_exchange_identification: (read: Connection reset by peer|Connection closed by remote host)|' + _SSH_BANNER_BROKEN_PIPE)
 _SSH_CONNECTION_DROP = re.compile(r'Connection (closed|reset) by (\S+) port \d+')
 _SSH_RESET_BANNER = 'read: Connection reset by peer'
 # what scp and rsync print when the ssh they run was dropped (their exit codes: _SSH_FAILED_RETURN_CODES)
@@ -3464,8 +3472,8 @@ _LoginDrop = namedtuple('_LoginDrop', ['banners', 'drops', 'nothing_received', '
 _LoginDrop.__doc__ = '''
 A run that ended with the server dropping ssh's connection before login, from _login_drop.
 
-banners holds each banner exchange line's reason ('read: Connection reset by peer' or 'Connection
-closed by remote host'); drops 'closed' or 'reset' for each "Connection closed / reset by" line, in
+banners holds each banner exchange line's reason ('read: Connection reset by peer', 'Connection
+closed by remote host', None for a broken pipe); drops 'closed' or 'reset' for each "Connection closed / reset by" line, in
 order; nothing_received is True when rsync said it received 0 bytes; told when the lines say that no host took a login
 (_login_drop_is_safe_to_retry).
 '''
@@ -3497,12 +3505,15 @@ def _login_drop(returncode, stdout, stderr, tool):
 	# the addresses of a "Connection closed / reset by" line with no line of the banner exchange right in front of it
 	lone = set()
 	explained = False
+	# whether the first line, of the ssh that was turned away, is one of the banner exchange: the ssh around it says such a line whatever ended the first
+	banner_first = False
 	for line in stderr:
 		line = line.strip()
 		if not line:
 			continue
 		match = _SSH_BANNER_DROP.fullmatch(line)
 		if match:
+			banner_first = banner_first or not banners and not drops
 			banners.append(match.group(1))
 			explained = True
 			continue
@@ -3520,8 +3531,8 @@ def _login_drop(returncode, stdout, stderr, tool):
 			nothing_received = True
 	if not banners and not drops:
 		return None
-	# (without any line of the banner exchange, a ProxyJump child's line on the jump host and ssh's own, through it: OpenSSH 9.9 and later)
-	return _LoginDrop(banners, drops, nothing_received, lone <= {'UNKNOWN'} if banners else 'UNKNOWN' in lone and len(lone) > 1)
+	# (without any line of the banner exchange, a ProxyJump child's line on the jump host and ssh's own, through it: OpenSSH 9.6 and later)
+	return _LoginDrop(banners, drops, nothing_received, banner_first and lone <= {'UNKNOWN'} if banners else 'UNKNOWN' in lone and len(lone) > 1)
 
 def _shows_dropped_login(drop):
 	'''Whether a _login_drop result shows the connection ended before login: a lone reset can come later too.'''
@@ -3547,9 +3558,9 @@ def _dropped_login_hint(count, max_connections):
 def _login_drop_is_safe_to_retry(drop, tool):
 	'''
 	Whether a run dropped before login (_login_drop) can be made again: where a line of the banner exchange says that each connection ended with ssh's and sshd's
-	first words, before any login. A lone "Connection closed by ADDRESS port PORT" does not tell: OpenSSH 9.9 and later say no more of some MaxStartups drops, and
+	first words, before any login. A lone "Connection closed by ADDRESS port PORT" does not tell: OpenSSH 9.6 and later say no more of some MaxStartups drops, and
 	every ssh from 8.0 on says it where the host took the login and its account rules (PAM) then turned the user away without a word. Made four times, such a login
-	can lock an account, or the address this machine comes from. From 9.9 on a jump host's reads the same both ways too, and is made again all the same: with many
+	can lock an account, or the address this machine comes from. From 9.6 on a jump host's reads the same both ways too, and is made again all the same: with many
 	hosts behind it, it is mostly MaxStartups. A reset reads the same before and after the login too: only the banner exchange line before it tells. rsync must
 	have received nothing.
 	'''
@@ -3986,8 +3997,8 @@ def _scp_shell_quoted(path, keep_globs):
 	special = _SHELL_SPECIAL_CHARACTERS if keep_globs else _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS
 	quoted = ''.join('\\' + char if char in special else char for char in path)
 	# a shell drops a line break behind a backslash, only quotes keep it (a source is read as a glob too, which knows no quotes: there a name that
-	# holds one is not found)
-	return quoted if keep_globs else quoted.replace('\\\n', "'\n'")
+	# holds one is not found). The ! of a [!x] is the glob's
+	return quoted.replace('[\\!', '[!') if keep_globs else quoted.replace('\\\n', "'\n'")
 
 # what a shell reads as one word: plain characters, globs and braces, quotes in pairs, a \ in front of anything but a letter or digit (mnt-a\x2db is a name),
 # $NAME and ${NAME}
@@ -4006,15 +4017,52 @@ def _rsync_remote_paths(paths, typed, words=()):
 	read anything in it; only a glob in it may still find another directory on the host ([ab] finds a).
 	'''
 	if typed:
-		# (with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: it goes as typed too)
-		read = [re.sub(r'(\\\W)|\\\w', r'\1', path) if any('\\' in name and re.search(r'[*?[]', name) for name in path.split('/')) else path for path in paths]
-		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, read)) or any(map(_SHELL_ONLY_RE.search, paths))
+		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, paths)) or any(map(_SHELL_ONLY_RE.search, paths))
 			or '--old-args' in words or os.environ.get('RSYNC_OLD_ARGS', '0') not in ('', '0'))
+		# (\\ is one \, written so for rsync, and nothing to the \ in front of a letter behind it)
+		if not as_it_is and any(re.search(r'\\\w', name.replace('\\\\', '')) and re.search(r'[*?[]', name) for path in paths for name in path.split('/')):
+			# with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: here the host's shell reads the globs
+			taken = _rsync_takes_paths_as_written(_binPaths.get('rsync'))
+			if taken is not None:
+				# (a path that is a word of the shell is written for it: my\ app, $DIR)
+				return (paths if taken else [path if _SHELL_WORD_RE.fullmatch(path) else _scp_shell_quoted(path, keep_globs=True) for path in paths]), []
+			# rsync does not say how it reads a path: as up to 6.91, where the \x of such a name made no path one to keep from the host's shell
+			as_it_is = all(_SHELL_WORD_RE.fullmatch(re.sub(r'(\\\W)|\\\w', r'\1', path) if any('\\' in name and re.search(r'[*?[]', name)
+				for name in path.split('/')) else path) for path in paths)
 	else:
 		as_it_is = not any(char in _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS for path in paths for char in path)
 	if as_it_is:
 		return paths, []
 	return ['./' + path[2:] if typed and path.startswith('~/') else path for path in paths], ['-s']
+
+_rsync_paths_lock = threading.Lock()
+# rsync -> (what it showed of its reading of a path, when)
+_rsync_paths_asked = {}
+
+def _rsync_takes_paths_as_written(rsync):
+	'''
+	Whether the program rsync keeps a path on the host from the host's shell: from 3.2.4 on, and distributions' older ones as updated since 2022, so its version
+	does not tell. With -vv rsync prints the command that it gives to ssh; with a stand-in for ssh that exits at once, nothing is connected to.
+
+	None where it does not say: it cannot be run, takes over 10 s, or shows no command with the path. Asked once, but for a None: that one is only for those
+	who waited while it was asked, so that an rsync which hangs does not cost them its 10 s one after the other.
+	'''
+	came = time.monotonic()
+	with _rsync_paths_lock:
+		answer, when = _rsync_paths_asked.get(rsync, (None, -1))
+		if answer is None and when < came:
+			try:
+				# (into a file: on Python 3.6 a process of rsync's that holds a pipe would be waited for)
+				with tempfile.TemporaryFile() as said:
+					subprocess.run([rsync, '-nvv', '--rsh', shutil.which('false'), os.devnull, 'mssh-rsync-paths.invalid:/a b'],
+						stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, timeout=10)
+					said.seek(0)
+					command = b''.join(re.findall(rb'opening connection using: .*', said.read()))
+				answer = True if b'/a\\ b' in command else False if b'/a b' in command else None
+			except Exception:
+				pass
+			_rsync_paths_asked[rsync] = (answer, time.monotonic())
+	return answer
 
 _scp_protocol_cache = {}
 _scp_protocol_lock = threading.Lock()
@@ -4206,6 +4254,10 @@ def _scp_cannot_copy_like_rsync(host):
 		return f'it would have to list the {len(sources)} entries of {directories} on its command line, more than a command line holds.'
 	return None
 
+def _is_pattern(path):
+	'''Whether a path to fetch may stand for several files. (Braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id}.)'''
+	return glob.has_magic(path) or _brace_alternatives(path) != [path]
+
 def _make_gather_directory(host, like_rsync):
 	'''
 	Before a gather's scp that stands in for rsync (like_rsync): make the destination, where it is missing, for several sources, a pattern, or where a / ends it,
@@ -4213,9 +4265,7 @@ def _make_gather_directory(host, like_rsync):
 	so for a pattern with --scp too, whose own rules hold for the rest.
 	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
-	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
-	pattern = glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
-	directory = pattern or like_rsync and host.command.endswith(('/', os.sep))
+	directory = _is_pattern(host.files[0]) or like_rsync and host.command.endswith(('/', os.sep))
 	if (len(host.files) == 1 or not like_rsync) and not (len(host.files) == 1 and directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
 		return False
 	try:
@@ -5374,6 +5424,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
 		if made:
 			_settle_gather_directory(host, returncode, scp_like_rsync)
+		elif (returncode == 0 and useScp and host.gatherMode and len(host.files) == 1 and _is_pattern(host.files[0]) and os.path.isfile(host.command)
+				and not host.command.startswith('/dev/') and _scp_uses_remote_shell(formatedCMD[formatedCMD.index(_binPaths['scp']):formatedCMD.index('--')])):
+			# (not /dev/stdout: that is scp's own, which shows all, and mssh's may be a file)
+			host.over_a_file = True
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
@@ -7071,7 +7125,7 @@ def _note_unasked_passwords(hosts, password):
 				break
 	if names:
 		# a key's passphrase it could not ask for leaves the same line: the key is skipped, password is next
-		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only on a terminal, when one command '
+		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only in the foreground of a terminal, when one command '
 			'runs at a time without the curses display. Use -p - to type it once{}, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
 			','.join(compact_hostnames_local(names)), '' if 'sshpass' in _binPaths else ' (it needs sshpass, which is not installed here)'))
 
@@ -7135,6 +7189,13 @@ def _note_rights_gathered(hosts, started):
 	elif waiting:
 		eprint('Note: other users can enter a folder that was fetched into, and mssh did not look at all that lies there for files that give rights to whoever uses them: it stops '
 			'when that has taken as long as the fetch. README says under -G how to find them.')
+
+def _note_patterns_over_files(hosts):
+	'''After a gather, say once where one file may be left of several (Host.over_a_file).'''
+	names = [host.name for host in hosts if host.over_a_file]
+	if names:
+		eprint('Note: a file lay at the destination of {}, and this scp writes every file that a pattern matches over it: of more than one, only the last is left. '
+			'To keep them all, move the file away and end the destination with a /.'.format(','.join(compact_hostnames_local(names))))
 
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''
@@ -7660,8 +7721,8 @@ _SSH_NO_ROUTE = 'Network is unreachable'
 _SSH_BANNER_TIMEOUT = 'Connection timed out during banner exchange'
 # ssh's own line when the connection ended before the host said a word, so no remote command ran and every stderr line of the
 # run is a ProxyJump / ProxyCommand child's. Through a proxy whose target never answered, OpenSSH 7.4 logs ssh_..., 8.0 kex_...,
-# 9.2 kex_... and then Connection closed by UNKNOWN port 65535, 10.0 the last alone
-_SSH_NEVER_SPOKE = re.compile(r'(?:kex|ssh)_exchange_identification: Connection closed by remote host|Connection closed by UNKNOWN port 65535')
+# 9.2 kex_... and then Connection closed by UNKNOWN port 65535, 10.0 the last alone; each says a broken pipe where the child was gone already
+_SSH_NEVER_SPOKE = re.compile(r'(?:kex|ssh)_exchange_identification: Connection closed by remote host|Connection closed by UNKNOWN port 65535|' + _SSH_BANNER_BROKEN_PIPE)
 # a ProxyJump host's line when it could not reach the target, the reason in the jump host's system's words; it names no host
 _SSH_JUMP_CONNECT_FAILED = re.compile(r'channel \d+: open failed: connect failed: (.+)')
 
@@ -7797,6 +7858,14 @@ def _stream_is_terminal(stream):
 		return False
 
 
+def _in_background_of_terminal():
+	'''Whether mssh runs in the background of the terminal that is its stdin (mssh ... &, timeout in a script): the terminal stops a job that draws or asks there.'''
+	try:
+		return os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp()
+	except (AttributeError, OSError, ValueError):
+		# (a terminal that is not the one of this session stops nobody)
+		return False
+
 def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinished, no_watch, json, no_output, greppable,
 					  unavailableHosts:dict,will_update_unreachable_hosts,window_width = DEFAULT_WINDOW_WIDTH, 
 					  window_height = DEFAULT_WINDOW_HEIGHT,single_window = DEFAULT_SINGLE_WINDOW,
@@ -7814,13 +7883,16 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 	# The TUI needs a screen and a keyboard. When stdin is not a terminal (< file, a pipe, a while-read loop,
 	# xargs) nobody can type: commands would wait forever on a stdin pipe, and curses would read what stdin
 	# holds (the loop's next lines) as key presses. Without the TUI, commands get /dev/null as stdin.
-	use_tui = bool(__curses_available and not no_watch and not return_unfinished and _stream_is_terminal(sys.stdout) and _stream_is_terminal(sys.stdin) and os.get_terminal_size() and os.get_terminal_size().columns > 10)
+	has_screen = bool(__curses_available and not no_watch and not return_unfinished and _stream_is_terminal(sys.stdout) and _stream_is_terminal(sys.stdin) and os.get_terminal_size() and os.get_terminal_size().columns > 10)
+	# in the background no TUI, which would stop mssh there (and a script's timeout would wait for it), and where the TUI would be, no question of ssh's
+	# either; without it ( -nw, no terminal on stdin or stdout ) a command run alone asks as plain ssh does, and waits for fg
+	use_tui = has_screen and not _in_background_of_terminal()
 	for host in hosts:
 		host.interactive_stdin = use_tui
 		# ssh asks for passwords, passphrases and new host keys on the terminal. With the TUI on it, or several
 		# commands asking at once, the questions hide behind the TUI or mix, and a typed password can echo.
 		# Only a command running alone without the TUI (one host, or -m 1) may ask; the others fail at once.
-		host.use_terminal = not use_tui and not return_unfinished and (len(hosts) == 1 or max_connections == 1)
+		host.use_terminal = not has_screen and not return_unfinished and (len(hosts) == 1 or max_connections == 1)
 	global _commands_started
 	_commands_started = True
 	# each command's run shares its lines, the end of the one before switched it off (see _reset_shared_lines)
@@ -7882,6 +7954,7 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 			_stream_output(hosts,json,greppable=greppable)
 			_note_unasked_passwords(ran, password)
 			_note_rights_gathered(ran, started)
+			_note_patterns_over_files(ran)
 		# every reader has ended: the hosts hold their lines, the pool would keep them past the hosts
 		_reset_shared_lines(sharing=False)
 	else:
@@ -8217,7 +8290,8 @@ def record_command_history(kwargs):
 		# the commands run can be private too: readable by the owner only. Under sudo keeping HOME the user's own file is written with their rights,
 		# as their config is: one that root made there their own runs could not write. (Not beside other threads, a program's: they would run so too)
 		user = _sudo_user_of(history_file) if threading.active_count() == 1 else None
-		with _as_user(user), os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as f:
+		# (a byte that is no character here, as Python has it from the command line, goes in as that byte)
+		with _as_user(user), os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a', errors='surrogateescape') as f:
 			# it follows <timestamp>\t<strCommand>\n
 			f.write(f'{int(time.time())}\t{strCommand}\n')
 			f.flush()
