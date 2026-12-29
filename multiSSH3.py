@@ -8260,7 +8260,8 @@ def record_command_history(kwargs):
 		# the commands run can be private too: readable by the owner only. Under sudo keeping HOME the user's own file is written with their rights,
 		# as their config is: one that root made there their own runs could not write. (Not beside other threads, a program's: they would run so too)
 		user = _sudo_user_of(history_file) if threading.active_count() == 1 else None
-		with _as_user(user), os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as f:
+		# (a byte that is no character here, as Python has it from the command line, goes in as that byte)
+		with _as_user(user), os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a', errors='surrogateescape') as f:
 			# it follows <timestamp>\t<strCommand>\n
 			f.write(f'{int(time.time())}\t{strCommand}\n')
 			f.flush()

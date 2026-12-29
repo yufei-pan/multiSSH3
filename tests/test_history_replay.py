@@ -242,6 +242,18 @@ def test_mssh_complete_reads_every_recorded_option(options, config, hosts, comma
 	assert mc.parse_context(text + ' ', '', SPEC).hosts == hosts
 
 
+def test_a_byte_that_is_no_character_is_recorded_as_it_is(tmp_path, capsys):
+	# (as Python has the bytes of a command line, whatever the locale)
+	typed, history = b'echo caf\xe9 \xff', tmp_path / 'history'
+	multiSSH3.record_command_history({'hosts': 'web1', 'commands': [os.fsdecode(typed)], 'history_file': str(history)})
+
+	assert capsys.readouterr().err == ''
+	(line,) = history.read_bytes().splitlines()
+	assert typed in line
+	(read,), _, _ = mc.read_history(str(history), 0)
+	assert [os.fsencode(command) for command in mc.parse_history_line(read, SPEC).commands] == [typed]
+
+
 def test_script_timeout_is_recorded_as_the_timeout_it_chose(replay_env, capsys):
 	_run_main(_case_argv(['-T'], '127.0.0.1', ['true'], replay_env), capsys)
 	line = (replay_env / 'history').read_text().splitlines()[-1]
