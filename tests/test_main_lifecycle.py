@@ -316,7 +316,7 @@ def test_what_is_typed_while_mssh_is_in_the_background_is_not_its_to_throw_away(
 	assert _next_read(slave) == b"ls\n"
 
 
-def test_a_question_takes_its_default_at_once_in_the_background_of_the_terminal(terminal_stdin, monkeypatch, capsys):
+def test_a_question_counts_down_without_reading_in_the_background_of_the_terminal(terminal_stdin, monkeypatch, capsys):
 	# (mssh ... & and timeout in a script: reading the answer stops mssh, and the script's timeout waits for it)
 	master, slave = terminal_stdin
 	monkeypatch.setattr(multiSSH3.os, "tcgetpgrp", lambda fd: os.getpgrp() + 1)
@@ -324,9 +324,22 @@ def test_a_question_takes_its_default_at_once_in_the_background_of_the_terminal(
 	assert select.select([slave], [], [], WAIT)[0]
 	start = time.monotonic()
 
-	assert multiSSH3.input_with_timeout_and_countdown(int(WAIT)) is None
-	assert time.monotonic() - start < WAIT and _next_read(slave) == b"n\n"
-	assert "nobody can answer in the background, taking the default" in capsys.readouterr().err
+	assert multiSSH3.input_with_timeout_and_countdown(1) is None
+	# (the time is sat out, for Ctrl-C and fg, and what was typed is left alone)
+	assert time.monotonic() - start >= 1 and _next_read(slave) == b"n\n"
+	assert "Please enter your selection [1s]: " in capsys.readouterr().err
+
+
+def test_a_question_that_counts_in_the_background_hears_the_answer_once_in_the_foreground(terminal_stdin, monkeypatch):
+	# (mssh ... & and then fg, while it counts)
+	master, slave = terminal_stdin
+	in_background = [os.getpgrp() + 1]
+	monkeypatch.setattr(multiSSH3.os, "tcgetpgrp", lambda fd: in_background.pop() if in_background else os.getpgrp())
+	os.write(master, b"m\n")
+	assert select.select([slave], [], [], WAIT)[0]
+
+	assert multiSSH3.input_with_timeout_and_countdown(int(WAIT)) == "m"
+	assert not in_background
 
 
 def test_prompt_leaves_no_reader_behind_when_time_is_up(terminal_stdin, capsys):

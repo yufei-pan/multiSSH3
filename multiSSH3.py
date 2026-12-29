@@ -413,19 +413,20 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 	Ask the user for a line, counting down `timeout` seconds. A question of several lines starts with
 	_drop_what_waits, before its first one: whoever answers that at once (expect) is heard.
 
-	Returns the line stripped, or None when the time is up or nobody can answer (stdin is not a
-	terminal, or mssh runs in its background), so the caller takes its default. Outside Windows nothing
-	keeps reading stdin once it returns: the TUI that may start next gets every key typed after the prompt.
+	Returns the line stripped, or None when the time is up or stdin is not a terminal, so the caller
+	takes its default. While mssh runs in the background of its terminal the time counts down without
+	reading; brought to the foreground, it hears the answer. Outside Windows nothing keeps reading stdin
+	once it returns: the TUI that may start next gets every key typed after the prompt.
 	"""
 	try:
 		terminal = sys.stdin.isatty()
 	except Exception:
 		# no stdin at all (None) or a closed one
 		terminal = False
-	if not terminal or _in_background_of_terminal():
-		# a pipe or file holds input for someone else (e.g. the hosts left in a `while read host` loop), and in the background the terminal stops who
-		# reads it (mssh ... &, timeout in a script): nobody is there to answer, take the default without reading anything
-		eprint(f"{prompt}: {'nobody can answer in the background' if terminal else 'stdin is not a terminal'}, taking the default")
+	if not terminal:
+		# a pipe or file holds input for someone else (e.g. the hosts left in a `while read host` loop)
+		# and nobody is there to answer: take the default without reading any of it
+		eprint(f"{prompt}: stdin is not a terminal, taking the default")
 		return None
 	try:
 		fd = sys.stdin.fileno()
@@ -448,6 +449,10 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 			if remaining != shown:
 				shown = remaining
 				eprint(f"\r{prompt} [{remaining}s]: ", end='', flush=True)
+			# in the background the terminal stops who reads it (mssh ... &, timeout in a script): sit the time out without reading (fg and Ctrl-C still work)
+			if _in_background_of_terminal():
+				time.sleep(int(elapsed) + 1 - elapsed)
+				continue
 			# wait for a line (a terminal in its usual line mode only shows complete lines), at most
 			# until the next whole second, when the countdown changes
 			if not select.select([fd], [], [], int(elapsed) + 1 - elapsed)[0]:
