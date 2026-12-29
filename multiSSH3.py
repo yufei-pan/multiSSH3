@@ -1969,9 +1969,9 @@ def __findDiffIndex(token1, token2):
 		-1
 		>>> findDiffIndex(('Process', '-', 'C', '5', '-', '15'), ('Process', '-', 'C', '5', '-', '16'))
 		5
-		>>> findDiffIndex(tokenize_hostname('nebulahost3'), tokenize_hostname('nebulaleaf3'))
+		>>> findDiffIndex(tokenize_hostname('examplehost3'), tokenize_hostname('exampleleaf3'))
 		-1
-		>>> findDiffIndex(tokenize_hostname('nebulaleaf3'), tokenize_hostname('nebulaleaf4'))
+		>>> findDiffIndex(tokenize_hostname('exampleleaf3'), tokenize_hostname('exampleleaf4'))
 		1
 	"""
 	if len(token1) != len(token2):
