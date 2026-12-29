@@ -9766,8 +9766,11 @@ _LATER = 'A later version (February 2027 at the earliest) will '
 _OPTIONS_NOTE = ('Note: mssh takes {0} for its own. ' + _LATER + 'read {1} as part of the command. Meant for mssh: write {1} right behind the hosts '
 	'( mssh HOSTS OPTIONS -- COMMAND ). Meant for the command: put the whole command in quotes.')
 _COPY_NOTE = 'Note: mssh takes {0} for its own. ' + _LATER + 'stop there. Write {1} right behind the hosts ( mssh HOSTS -f FILE -- DESTINATION, mssh HOSTS -fs -- PATH ).'
-_SEVERAL_COMMANDS_NOTE = ('Note: mssh takes these words for {} commands. ' + _LATER + 'take them for one. Put them in quotes as one text: '
-	"'uptime; df -h' for two commands, " '"grep \'a b\' FILE" for one.')
+_SEVERAL = 'Note: mssh takes these words for {} commands. ' + _LATER + 'take them for one. '
+_SEVERAL_COMMANDS_NOTE = _SEVERAL + "Put them in quotes as one text: 'uptime; df -h' for two commands, " '"grep \'a b\' FILE" for one.'
+# where quotes are no way out: DEFAULT_ONE_ON_ONE counts the commands against the hosts, and ipmitool takes no ";"
+_ONE_ON_ONE_NOTE = _SEVERAL + "For a command on each host, as now, type -11: mssh web1,web2 -11 -- hostname 'echo b'."
+_IPMI_COMMANDS_NOTE = _SEVERAL + 'ipmitool takes no ";": run mssh once for each command.'
 _LEFT_OUT_NOTE = 'Note: mssh drops a --, or the quotes of an empty word or of a blank, from this command. ' + _LATER + 'keep them. Put the whole command in quotes.'
 # a word of a command that holds one of these reached mssh from quotes, as mssh up to 6.91 saw it: a -G behind it was not taken off
 _SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
@@ -9828,15 +9831,16 @@ def _as_up_to_6_91(typed, actions):
 		return None
 	if all(len(word.split()) < 2 for word in args.commands):
 		return None if ' '.join(args.commands) == _one_command(rule.commands) else _LEFT_OUT_NOTE
-	return None if any(map(_dash_part, args.commands)) else _SEVERAL_COMMANDS_NOTE.format(len(args.commands))
+	return None if any(map(_dash_part, args.commands)) else (_ONE_ON_ONE_NOTE if DEFAULT_ONE_ON_ONE else _SEVERAL_COMMANDS_NOTE).format(len(args.commands))
 
 def _is_one_command(args, one_on_one):
 	'''
 	Whether the words behind the hosts are the words of one remote command: more than one, the first not in quotes, and no paths. With a typed -11 (one_on_one)
-	each is the command of its host, but where one of them starts with a "-".
+	each is the command of its host, but where one of them starts with a "-". For ipmitool a word with a blank in it is a command of its own, as are the others:
+	ipmitool takes no ";" to write them apart in one text.
 	'''
 	return (len(args.commands) > 1 and not (args.file or args.file_sync or args.gather_mode) and not _in_quotes(args.commands[0])
-		and not (one_on_one and not any(map(_dash_part, args.commands))))
+		and not (one_on_one and not any(map(_dash_part, args.commands))) and not (args.ipmi and any(len(word.split()) > 1 for word in args.commands)))
 
 def _one_command(words):
 	'''
@@ -10065,7 +10069,7 @@ def process_commands(args):
 			eprint(f"\nRunning 1 command: {args.commands[0]!r} on all hosts")
 		elif inStr.lower().strip() in ('m', 'multiple'):
 			eprint(f"\nRunning multiple commands: {', '.join(args.commands)!r} on all hosts")
-			eprint(_SEVERAL_COMMANDS_NOTE.format(len(args.commands)))
+			eprint((_IPMI_COMMANDS_NOTE if args.ipmi else _ONE_ON_ONE_NOTE if DEFAULT_ONE_ON_ONE else _SEVERAL_COMMANDS_NOTE).format(len(args.commands)))
 		else:
 			_exit_with_code(0, "Aborted by user, no commands to run")
 	return args

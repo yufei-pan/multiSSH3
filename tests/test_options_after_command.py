@@ -101,6 +101,27 @@ def test_several_commands_by_the_answer_have_a_note(read, monkeypatch):
 	assert read(['web1', 'uptime', 'date']) == ('run uptime date', [option_lines.note('several 2')])
 
 
+def test_the_note_on_several_commands_names_a_way_out_that_runs_beside_default_one_on_one(read, monkeypatch):
+	# (quoted as one text, they are one command for two hosts)
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_ONE_ON_ONE', True)
+	made, notes = read(['web1,web2', 'hostname', 'echo b'])
+	assert notes == [multiSSH3._ONE_ON_ONE_NOTE.format(2)]
+	assert read(['web1,web2', '-11', '--', 'hostname', 'echo b']) == (made, [])
+	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: 'm')
+	assert read(['web1,web2', 'hostname', 'uptime'])[1] == [multiSSH3._ONE_ON_ONE_NOTE.format(2)]
+
+
+@pytest.mark.parametrize('argv, configured', [(['-M', 'web1', 'sdr', 'power status'], False), (['-M', 'web1', '--', 'sdr', 'power status'], False), (['web1', 'sdr', 'power status'], True)])
+def test_ipmitool_commands_with_a_blank_in_a_word_have_no_note(read, monkeypatch, argv, configured):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_IPMI', configured)
+	assert read(argv) == ("ipmi sdr 'power status'", [])
+
+
+def test_the_note_on_several_ipmitool_commands_names_one_run_for_each(read, monkeypatch):
+	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: 'm')
+	assert read(['-M', 'web1', 'sdr', 'sel']) == ('ipmi sdr sel', [multiSSH3._IPMI_COMMANDS_NOTE.format(2)])
+
+
 def test_a_word_like_c_is_no_command_of_its_own(read):
 	# (behind the --; on Python 3.6 also without it)
 	assert read(['web1', '--', 'sh', '-c', 'cd /srv && ls', 'x']) == ('''run "sh -c 'cd /srv && ls' x"''', [])
