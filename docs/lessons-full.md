@@ -817,19 +817,19 @@ entries go last, in the same commit as the change:
 - Lesson: when a line can be read in two ways, look at what the wrong reading does. Where it only shows something else, a note is enough; where it writes over somebody's data, stop.
 
 ## 2026-12-28 multiSSH3: rsync is asked how it reads a path on the host
-- Changed: a typed path with a glob and a `\` of its own in one name ( `mnt-a\x2d*` ) goes to rsync as typed, and all that stands beside it, where the rsync here takes paths as written; mssh asks it that once ( `rsync -nvv` with a stand-in for ssh that ends at once ). With an older one it is written for the host's shell, as for scp. It finds the names with the `\` with every rsync now.
+- Changed: a typed path with a glob and a `\` of its own in one name ( `mnt-a\x2d*` ) goes to rsync as typed, and all that stands beside it, where the rsync here takes paths as written; mssh asks it that once ( `rsync -nvv` with a stand-in for ssh that ends at once ). With an older one it is written for the host's shell, as for scp, but for a path that is written for the shell already. Where rsync does not say, and where the `\` are doubled, the paths go as up to 6.91.
 - Why we had to change: with `-s` rsync takes such a `\` for a quote, so beside a blank nothing was found, or, with an old rsync, another file ( `mnt-ax2dd` ) with exit code 0.
 - Original design was wrong because: how rsync reads a path was guessed from the path's own shape, and one shape needs both readings.
 - Lesson: where what another program does depends on its version and distributions move behaviour between versions, have that program show what it would do, in a run that reaches nothing.
 
 ## 2026-12-28 multiSSH3: a pattern fetched over a file writes one file or none
-- Changed: where an scp of OpenSSH before 9.0 fetches a pattern to a name that is a file, the files go into a folder beside it. One match takes the file's place; with more, or a directory, the file stays, and the host's code is 1. A device or a pipe is written to as before. And the `!` of a `[!x]` is no longer quoted.
+- Changed: where an scp of OpenSSH before 9.0 fetches a pattern to a name that is a file, the files go into a folder beside it. One match is written into the file; with more, or a directory, or where no folder can be made beside it, the file stays, and the host's code is 1. A device or a pipe is written to as before. And the `!` of a `[!x]` is no longer quoted.
 - Why we had to change: that scp wrote each match over the one before and ended with 0: one file was left of many. Later ones refuse it, and so does rsync.
 - Original design was wrong because: 6.91 made a missing folder for a pattern, and left out the case that its own run with one match leaves behind: a file.
 - Lesson: where what is right depends on what comes, let it come to a place of its own and look, and only then touch what lies there. After a mend, run the line a second time over what the first run left.
 
 ## 2026-12-28 multiSSH3: in the background of its terminal mssh has no display
-- Changed: an mssh that starts in the background of its terminal ( `mssh ... &`, `timeout 10 mssh ...` in a script ) runs as with `-nw`, but that ssh asks nothing. After `fg` the running command goes on without the display.
+- Changed: an mssh that starts in the background of its terminal ( `mssh ... &`, `timeout 10 mssh ...` in a script ) runs as with `-nw`, but that ssh asks nothing there, and a question of mssh's own takes its default. After `fg` the running command goes on without the display.
 - Why we had to change: the terminal stops a job in the background that sets its modes, and `timeout` waited for it: the script stood still for good.
 - Original design was wrong because: "stdin and stdout are a terminal" was taken for "somebody looks at us there".
 - Lesson: ask who is in the terminal's foreground too. Run each thing that draws or asks under `timeout` in a script, and with `&`.
