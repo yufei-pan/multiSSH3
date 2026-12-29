@@ -248,6 +248,15 @@ def test_a_glob_finds_the_names_with_the_backslash_in_front_of_it(real_host, scp
 	assert _tree(real_host.here / "new") == ["mnt-a\\x2db.mount", "my app", "x y\\x2dz"]
 
 
+def test_a_glob_that_leaves_a_name_out_is_the_host_s_with_scp_too(real_host):  # noqa: F811
+	# (up to 6.91 scp fetched what app[!2].log leaves out, and nothing else)
+	for name in ("app1.log", "app2.log", "app3.log"):
+		(real_host.srv / name).write_text(name)
+
+	assert real_host.fetch([real_host.srv / "app[!2].log"], str(real_host.here) + "/", scp=True).returncode == 0
+	assert _tree(real_host.here) == ["app1.log", "app3.log"]
+
+
 def test_a_push_goes_to_the_directory_that_a_glob_beside_a_backslash_finds(real_host):  # noqa: F811
 	for name in ("x y\\x2dz", "x yx2dz"):
 		(real_host.srv / name).mkdir()

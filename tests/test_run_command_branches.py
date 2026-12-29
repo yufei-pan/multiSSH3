@@ -917,14 +917,56 @@ def test_a_gather_of_a_pattern_with_scp_keeps_every_file(fake_host, monkeypatch,
 	_a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode, scp=True)
 
 
+@pytest.mark.parametrize("sources, returncode, kept", [
+	# up to 6.91 legacy scp wrote each file over the one that lay there: the last one was left, return code 0
+	(["app/*.log"], 1, "old"),
+	(["app/{a,b}.log"], 1, "old"),
+	(["ap*"], 1, "old"),
+	(["app/a*"], 0, "app/a.log"),
+	(["app/z*"], 1, "old"),
+	# (some came and not all: scp's code, and what lay there)
+	(["app/{a,gone}.log"], 1, "old"),
+])
+@pytest.mark.parametrize("target", [None, "mine", "nothing"], ids=["file", "link", "link-to-nothing"])
+@pytest.mark.parametrize("kwargs", [{}, {"scp": True}], ids=["takes over", "scp"])
+def test_a_pattern_fetched_over_a_file_by_legacy_scp_writes_one_file_or_none(fake_host, monkeypatch, tmp_path, sources, returncode, kept, target, kwargs):
+	old = tmp_path / "here" / "old"
+	old.parent.mkdir()
+	(old.parent / (target or "old")).write_text("old")
+	if target:
+		old.symlink_to(target)
+	if target == "nothing":
+		(old.parent / target).unlink()
+	names = [target] if target and (target == "mine" or not returncode) else []
+	host = _a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, "old", sorted(names + (["old"] if not target or names else [])), returncode, **kwargs)
+
+	# (a link of the operator's own is followed)
+	assert os.path.islink(str(old)) == bool(target)
+	assert (old.read_text() if old.exists() else "old") == kept
+	assert any(line.startswith("Error: nothing is written to ") for line in host.stderr) == (sources[0] in ("app/*.log", "app/{a,b}.log", "ap*"))
+
+
+@pytest.mark.parametrize("legacy, there", [(False, "file"), (True, "pipe"), (True, "directory")])
+def test_scp_fetches_a_pattern_to_what_is_no_file_as_the_operator_names_it(fake_host, monkeypatch, tmp_path, legacy, there):
+	# (from OpenSSH 9.0 on scp itself refuses several files for one, and brings none)
+	place = tmp_path / "new"
+	{"file": place.touch, "directory": place.mkdir, "pipe": lambda: os.mkfifo(str(place))}[there]()
+	monkeypatch.setattr(multiSSH3, "_scp_uses_remote_shell", lambda argv: legacy)
+	_, (argv,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/var/log/app*"], command=str(place), scp=True, gatherMode=True)
+
+	assert argv[-1] == str(place) and [path.name for path in tmp_path.iterdir()] == ["new"]
+
+
 def _a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode, **host_kwargs):
-	'''A gather that legacy scp runs, with host_kwargs scp=True, or takes over from rsync: the files below here afterwards, and the return code.'''
+	'''A gather that legacy scp runs, with host_kwargs scp=True, or takes over from rsync: the files below here afterwards, and the return code. Returns the host.'''
 	remote, here = tmp_path / "remote", tmp_path / "here"
 	(remote / "app" / "sub").mkdir(parents=True)
 	(remote / "{id}").mkdir()
 	for name in ("app/a.log", "app/b.log", "app/sub/c.log", "{id}/d.log"):
 		(remote / name).write_text(name)
 	(here / "there").mkdir(parents=True)
+	names = {path.name for path in here.iterdir()}
+	monkeypatch.setattr(multiSSH3, "_scp_uses_remote_shell", lambda argv: argv[0] == "scp")
 	start = multiSSH3.subprocess.Popen
 	calls = []
 
@@ -951,7 +993,8 @@ def _a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, destination, lai
 	assert calls == (["scp"] if host_kwargs else ["rsync", "scp"]) and host.returncode == returncode
 	assert sorted(str(path.relative_to(here)) for path in here.rglob("*") if path.is_file()) == laid_out
 	# no empty directory, and no name of mssh's own
-	assert sorted(path.name for path in here.iterdir()) == (["new", "there"] if laid_out and destination != "there" else ["there"])
+	assert {path.name for path in here.iterdir()} == names | {path.split("/")[0] for path in laid_out}
+	return host
 
 
 def test_one_gathered_file_stays_in_the_directory_that_another_host_uses(fake_host, monkeypatch, tmp_path):
@@ -965,7 +1008,7 @@ def test_one_gathered_file_stays_in_the_directory_that_another_host_uses(fake_ho
 		raise OSError(errno.ENOTEMPTY, "Directory not empty")
 
 	monkeypatch.setattr(multiSSH3.os, "rmdir", rmdir)
-	multiSSH3._settle_gather_directory(host, 0, True)
+	multiSSH3._settle_gather_directory(host, 0, True, host.command)
 
 	assert sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*")) == ["new", "new/a.log", "new/b.log"]
 	assert host.stderr == []
@@ -1449,10 +1492,12 @@ def test_ssh_command_gets_extraargs_as_given(fake_host, monkeypatch):
 	("/data/*.log", False, "/data/\\*.log"),  # a destination is a name
 	("/data/[ab]{1,2}?.log", True, "/data/[ab]{1,2}?.log"),  # sources stay globs, as for rsync and scp
 	("/var/log/my app/*.log", True, "/var/log/my\\ app/*.log"),
+	("/a!b/app[!2]!.log", True, "/a\\!b/app[!2]\\!.log"),
+	("/a[!2]", False, "/a\\[\\!2\\]"),
 	("~/my dir/", False, "~/my\\ dir/"),  # still the home directory
 	("/plain/path-1_2.txt", False, "/plain/path-1_2.txt"),
 	("/a\nb/", False, "/a'\n'b/"),
-], ids=["space", "quote_dollar", "shell_characters", "star_in_destination", "globs", "glob_and_space", "home", "plain", "line_break"])
+], ids=["space", "quote_dollar", "shell_characters", "star_in_destination", "globs", "glob_and_space", "glob_that_leaves_out", "that_in_a_name", "home", "plain", "line_break"])
 def test_scp_shell_quoted(path, keep_globs, quoted):
 	assert multiSSH3._scp_shell_quoted(path, keep_globs) == quoted
 

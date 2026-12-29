@@ -1942,21 +1942,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").
 
-### A `[!x]` in a path to fetch by scp finds nothing
+### A fetch of a pattern by scp that is stopped midway leaves a folder
 - Kind: deferred
-- What the operator sees: a `[!x]` in a path to fetch by scp finds nothing (exit code 1; `[^x]` does). As in 6.88.
-- Why: mssh quotes the `!` for the host's shell.
-- Revisit when: the next version.
-
-### A pattern fetched by an old scp over a file that lies there keeps one of its files
-- Kind: deferred
-- What the operator sees: with an scp of OpenSSH before 9.0 here (CentOS 7, EL8), `mssh -G -f '/var/log/app*.log' nodes './logs/#HOST#'` from hosts
-  without rsync, where `./logs/HOST` is a file, as a run leaves it that found one match, or a link of yours to nothing: each file is written over it,
-  the last one stays, and the exit code is 0. So it is with `-W`, and where this machine has no rsync. As in 6.89. The other way round, a run
-  that is stopped midway leaves `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there.
-- The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands.
+- What the operator sees: `mssh -W -G -f '/var/log/app*.log' nodes './logs/#HOST#'`, or without rsync on the hosts or here, that is stopped midway leaves
+  `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there.
+- The way out: a `/` at the end of the destination: every run then puts what it finds into the folder.
 - Why: how many files a pattern matches is not known before scp has run, and for one of them a file is the right place.
-- Revisit when: the next version: scp into a folder beside it, and a look at what came.
+- Revisit when: someone hits it.
+- Narrowed: 6.92: where a file lies there already, an scp of OpenSSH before 9.0 no longer writes each match over it with exit code 0: one match takes its
+  place, and with more the file stays and the host fails, as with a later scp.
 - Narrowed: 6.91: with `-W`, and without rsync here, mssh makes a folder that is not there for a pattern too. Up to 6.90 one of the files was kept there as well.
 
 ### After a run, a typed list with a host that is down does not come first
