@@ -4011,7 +4011,8 @@ def _rsync_remote_paths(paths, typed, words=()):
 	if typed:
 		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, paths)) or any(map(_SHELL_ONLY_RE.search, paths))
 			or '--old-args' in words or os.environ.get('RSYNC_OLD_ARGS', '0') not in ('', '0'))
-		if not as_it_is and any(re.search(r'\\\w', name) and re.search(r'[*?[]', name) for path in paths for name in path.split('/')):
+		# (\\ is one \, written so for rsync, and nothing to the \ in front of a letter behind it)
+		if not as_it_is and any(re.search(r'\\\w', name.replace('\\\\', '')) and re.search(r'[*?[]', name) for path in paths for name in path.split('/')):
 			# with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: here the host's shell reads the globs
 			taken = _rsync_takes_paths_as_written(_binPaths.get('rsync'))
 			if taken is not None:

@@ -154,6 +154,8 @@ def test_no_typed_path_is_written_anew(tmp_path, typed, scp):
 	("/data/$(a $(b $(c d)))/", ["/data/$(a $(b $(c d)))/"]),
 	("/data/${#RUN}/`a b`/$\"c d\"/", ["/data/${#RUN}/`a b`/$\"c d\"/"]),
 	("/data/$(date +%F)/my app/", ["/data/$(date +%F)/my app/"]),
+	# (\\ is one \ of a name to rsync -s: no \ in front of a letter, beside a blank too)
+	("/my app/mnt-a\\\\x2d*", ["-s", "/my app/mnt-a\\\\x2d*"]),
 ])
 def test_rsync_keeps_the_host_s_shell_from_a_typed_path_that_it_would_take_apart(fake_host, monkeypatch, typed, words):
 	_, (push,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/src/a"], command=typed)
@@ -344,6 +346,16 @@ def test_a_push_goes_to_the_directory_that_a_glob_beside_a_backslash_finds(real_
 	(real_host.here / "f").write_text("f")
 
 	assert real_host.copy([real_host.here / "f"], str(real_host.srv / "x y\\x2d*") + "/").returncode == 0
+	assert _tree(real_host.srv) == ["x y\\x2dz", "x y\\x2dz/f", "x yx2dz"]
+
+
+def test_a_push_with_a_doubled_backslash_beside_a_blank_goes_to_the_directory_that_is_there(real_host):  # noqa: F811
+	# (\\ is how rsync -s and a shell write one \ of a name: the push went into a new folder of a wrong name, return code 0)
+	for folder in ("x y\\x2dz", "x yx2dz"):
+		(real_host.srv / folder).mkdir()
+	(real_host.here / "f").write_text("f")
+
+	assert real_host.copy([real_host.here / "f"], str(real_host.srv / "x y\\\\x2d*") + "/").returncode == 0
 	assert _tree(real_host.srv) == ["x y\\x2dz", "x y\\x2dz/f", "x yx2dz"]
 
 
