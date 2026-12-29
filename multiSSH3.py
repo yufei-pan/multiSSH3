@@ -410,11 +410,11 @@ def _install_signal_handlers():
 
 def input_with_timeout_and_countdown(timeout, prompt='Please enter your selection'):
 	"""
-	Ask the user for a line, counting down `timeout` seconds. A question of several lines starts with
+	Ask the user for a line, for `timeout` seconds. A question of several lines starts with
 	_drop_what_waits, before its first one: whoever answers that at once (expect) is heard.
 
 	Returns the line stripped, or None when the time is up or stdin is not a terminal, so the caller
-	takes its default. While mssh runs in the background of its terminal the time counts down without
+	takes its default. While mssh runs in the background of its terminal the time passes without
 	reading; brought to the foreground, it hears the answer. Outside Windows nothing keeps reading stdin
 	once it returns: the TUI that may start next gets every key typed after the prompt.
 	"""
@@ -436,26 +436,22 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 		# select() cannot wait on a Windows console, nor on a stdin without a file descriptor
 		return _input_with_timeout_by_thread(timeout, prompt)
 	encoding = getattr(sys.stdin, 'encoding', None) or 'utf-8'
-	eprint(f"{prompt} [{timeout}s]: ", end='', flush=True)
+	_write_prompt(timeout, prompt)
 	typed = b''
-	shown = timeout
-	start_time = time.monotonic()
+	deadline = time.monotonic() + timeout
 	try:
 		while True:
-			elapsed = time.monotonic() - start_time
-			remaining = timeout - int(elapsed)
+			remaining = deadline - time.monotonic()
 			if remaining <= 0:
 				break
-			if remaining != shown:
-				shown = remaining
-				eprint(f"\r{prompt} [{remaining}s]: ", end='', flush=True)
+			# (a second at a time: after Ctrl-Z and fg Linux's select() goes on with what was left of its wait, and mssh can go to the background or come back)
+			wait = min(remaining, 1)
 			# in the background the terminal stops who reads it (mssh ... &, timeout in a script): sit the time out without reading (fg and Ctrl-C still work)
 			if _in_background_of_terminal():
-				time.sleep(int(elapsed) + 1 - elapsed)
+				time.sleep(wait)
 				continue
-			# wait for a line (a terminal in its usual line mode only shows complete lines), at most
-			# until the next whole second, when the countdown changes
-			if not select.select([fd], [], [], int(elapsed) + 1 - elapsed)[0]:
+			# wait for a line (a terminal in its usual line mode only shows complete lines)
+			if not select.select([fd], [], [], wait)[0]:
 				continue
 			# read the descriptor itself: sys.stdin would buffer whatever comes after the line
 			data = os.read(fd, 4096)
@@ -472,6 +468,11 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 	_drop_what_waits()
 	eprint()  # move to the next line
 	return None
+
+def _write_prompt(timeout, prompt):
+	'''Written once, with the time at which its default is taken: drawn again each second, it would put the cursor back onto what is being typed.'''
+	until = time.strftime('%H:%M:%S', time.localtime(time.time() + timeout))
+	eprint(f"{prompt} [{timeout} s, until {until}]: ", end='', flush=True)
 
 def _drop_what_waits():
 	'''Throw away what was typed at the terminal, if stdin is one, and not read yet: before a question it is no answer to it.'''
@@ -498,10 +499,8 @@ def _input_with_timeout_by_thread(timeout, prompt):
 	# Start a thread that will block on input()
 	input_thread = threading.Thread(target=read_input, daemon=True)
 	input_thread.start()
-	# Print the initial prompt
-	eprint(f"{prompt} [{timeout}s]: ", end='', flush=True)
-	# Countdown loop
-	start_time = time.monotonic()
+	_write_prompt(timeout, prompt)
+	deadline = time.monotonic() + timeout
 	while True:
 		# Check if the input thread has finished (i.e., user pressed Enter)
 		if not input_queue.empty():
@@ -509,15 +508,12 @@ def _input_with_timeout_by_thread(timeout, prompt):
 			user_input = input_queue.get().strip()
 			eprint()  # move to the next line
 			return user_input
-		elapsed = int(time.monotonic() - start_time)
-		remaining = timeout - elapsed
+		remaining = deadline - time.monotonic()
 		if remaining <= 0:
 			# Time is up, no input
 			eprint()  # move to the next line
 			return None
-		# Update prompt countdown
-		eprint(f"\r{prompt} [{remaining}s]: ", end='', flush=True)
-		time.sleep(1)
+		time.sleep(min(remaining, 1))
 
 def read_hosts_file(path):
 	'''

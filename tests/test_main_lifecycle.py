@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import select
 import signal
 import struct
@@ -227,6 +228,11 @@ def test_input_with_timeout_returns_none(monkeypatch):
 	assert multiSSH3.input_with_timeout_and_countdown(1) is None
 
 
+def _prompt_in(text):
+	"""The prompt in what mssh wrote, with its clock time as digits."""
+	return re.findall(r"\r?Please enter your selection \[.*?\]: ", re.sub(r"\d\d:\d\d:\d\d", "HH:MM:SS", text))
+
+
 @pytest.fixture
 def terminal_stdin(monkeypatch):
 	"""stdin on a fresh pty: returns (master, slave), what is written to master is what the user types."""
@@ -327,7 +333,7 @@ def test_a_question_counts_down_without_reading_in_the_background_of_the_termina
 	assert multiSSH3.input_with_timeout_and_countdown(1) is None
 	# (the time is sat out, for Ctrl-C and fg, and what was typed is left alone)
 	assert time.monotonic() - start >= 1 and _next_read(slave) == b"n\n"
-	assert "Please enter your selection [1s]: " in capsys.readouterr().err
+	assert _prompt_in(capsys.readouterr().err) == ["Please enter your selection [1 s, until HH:MM:SS]: "]
 
 
 def test_a_question_that_counts_in_the_background_hears_the_answer_once_in_the_foreground(terminal_stdin, monkeypatch):
@@ -352,9 +358,16 @@ def test_prompt_leaves_no_reader_behind_when_time_is_up(terminal_stdin, capsys):
 	assert _new_threads(before) == []
 	os.write(master, b"hi\n")
 	assert _next_read(slave) == b"hi\n"
-	err = capsys.readouterr().err
-	assert "Please enter your selection [2s]: " in err
-	assert "\rPlease enter your selection [1s]: " in err
+	# (written once, not drawn again under what is being typed)
+	assert _prompt_in(capsys.readouterr().err) == ["Please enter your selection [2 s, until HH:MM:SS]: "]
+
+
+def test_prompt_names_the_time_at_which_it_takes_the_default(terminal_stdin, monkeypatch, capsys):
+	monkeypatch.setattr(multiSSH3.time, "time", lambda: 1000000000.0)
+	monkeypatch.setattr(multiSSH3, "_in_background_of_terminal", lambda: False)
+	assert multiSSH3.input_with_timeout_and_countdown(1) is None
+	until = time.strftime("%H:%M:%S", time.localtime(1000000001))
+	assert f"[1 s, until {until}]: " in capsys.readouterr().err
 
 
 def test_prompt_drops_a_half_typed_answer_when_time_is_up(terminal_stdin, monkeypatch):
