@@ -45,6 +45,8 @@ web1 uptime -uroot	run uptime [username=root]	run uptime [username=root]	run 'up
 web1 chown joe /srv -R	run 'chown joe /srv' [error_only=True]	run 'chown joe /srv' [error_only=True]	run 'chown joe /srv -R'	takes -R
 web1 hostname -I	run hostname	run hostname	run 'hostname -I'	takes -I
 web1 uptime -ea '-p 2222'	run uptime [extraargs=-p 2222]	run uptime [extraargs=-p 2222]	run "uptime -ea '-p 2222'"	takes -ea
+web1 uptime -ea ' -p 2222 -v'	run uptime [extraargs= -p 2222 -v]	run uptime [extraargs= -p 2222 -v]	exit 2	takes -ea
+web1 uptime -ia ' -I lanplus -v'	run uptime [ipmi_args= -I lanplus -v]	run uptime [ipmi_args= -I lanplus -v]	exit 2	takes -ia
 web1 uptime -u root -- -x	run 'uptime -x' [username=root]	run 'uptime -x' [username=root]	run 'uptime -u root -- -x'	takes -u
 web1 uptime 'df -h' -q	run uptime 'df -h' [no_watch=True]	run uptime 'df -h' [no_watch=True]	run "uptime 'df -h' -q"	takes -q
 web1 python3 train.py --config_file none.json	run 'python3 train.py'	run 'python3 train.py'	run 'python3 train.py --config_file none.json'	takes --config_file

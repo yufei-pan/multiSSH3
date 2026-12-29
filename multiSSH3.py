@@ -9793,7 +9793,7 @@ def _as_up_to_6_91(typed, actions):
 	# (whether -11 is typed: a config's DEFAULT_ONE_ON_ONE says nothing of this line)
 	parser.set_defaults(oneonone=False)
 	try:
-		args, rule = _read_line(parser, typed, actions, True), _read_line(parser, typed, actions)
+		args = _read_line(parser, typed, actions, True)
 		_stop_at_ea_wanting_a_value(args, parser)
 	except SystemExit:
 		return None
@@ -9808,6 +9808,8 @@ def _as_up_to_6_91(typed, actions):
 	taken = list(dict.fromkeys(_shown_option_word(word, readings) for places, _, word, readings in taken if places > 1))
 	if taken:
 		return text.format(', '.join(taken), 'it' if len(taken) == 1 else 'them')
+	# (read here alone: where the command gets an option's value the rule's reading can stop, as at that of -ea ' -p 2222 -v', which mssh takes above)
+	rule = _read_line(parser, typed, actions)
 	if not _is_one_command(rule, rule.oneonone):
 		return None
 	if all(len(word.split()) < 2 for word in args.commands):
