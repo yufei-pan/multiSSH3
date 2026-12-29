@@ -1490,6 +1490,22 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr. Set to `true` in a config file, every run is one with `--debug`.
 
+## Upgrading to 6.92 from 6.91
+
+**Look at this first**
+
+- If you fetched a pattern with a `[!x]` in it by scp ( `mssh -W -G -f '/var/log/app[!2].log' nodes ./logs/`, or from hosts without rsync ): up to 6.91 it brought the files that the `[!2]` was to leave out, or none. Fetch those again.
+- If you fetch a pattern by an scp before OpenSSH 9.0 here ( CentOS 7, EL8 ) to a name where a file lies ( `./logs/HOST`, from a run that found one match ): with more than one match the host fails now, with 1, and the file stays. Each match was written over the one before, with exit code 0, and the last one was left. Move the file away, and end the destination with a `/`.
+- If a script runs `timeout 10 mssh ...`, or `mssh ... &`, at a terminal: it runs without the display now, as with `-nw`. The display stopped it, and `timeout` with it, until somebody brought it to the foreground.
+- If a program calls `main()` more than once: the second call no longer has what the first set for its own run ( `--config_file` with its `DEFAULT_PASSWORD`, `-dt`, `--force_truecolor`, `--debug`, the hosts file that it read ). Give those again. What the program itself sets in the module holds.
+
+**Better now**
+
+- With `-J a,b`, or such a `ProxyJump`, and OpenSSH 8.0 to 9.8 here, a second jump host that lets you log in and then refuses the user is asked once, not up to four times.
+- What a busy jump host turns away with `Broken pipe` is tried again too.
+- A path on the host with a glob and a `\` of its own in one name ( `mnt-a\x2d*`, as systemd writes its units ) is found beside a blank too, and with an rsync from before 2022 here.
+- A command line with a byte that is no UTF-8 is recorded in the history. So is every line with a letter beyond ASCII in the C locale on Python 3.6.
+
 ## Upgrading to 6.91 from 6.90
 
 In zsh, in fish, in bash with ble.sh and in mssh's line editor, a path on the host that starts with `/` now completes with the names that are there, as at bash's own TAB since 6.90: over a connection that ssh already holds open, and only there ( [more](#file-names-from-the-remote-host) ). Run `mssh --completion install` in each shell you use it in, then open a new shell: bash, ble.sh, zsh and fish have new glue.

@@ -815,3 +815,27 @@ entries go last, in the same commit as the change:
 - Why we had to change: mssh reads its options anywhere on the line, so `-f` and `-s` of an unquoted command were its own `--file` and `--file_sync`: LIST went over each host's /etc/passwd, this machine's bash over theirs, `du -s /etc` this machine's /etc over theirs, with a note on stderr and exit code 0. From 6.83 on, which stopped asking about single words in a sync, `du /etc -s` did so too.
 - Original design was wrong because: the note was written as if the worst were another output. `-f` and `-s` turn the command into a write to the hosts ( with a `-G`, to this machine ). Others that change what is done have the note alone still: `mssh web1 shutdown -r +5` runs `shutdown` five times, which powers the host off. The parser had what it took to tell (the option stands behind a program's name) and used it for the text alone.
 - Lesson: when a line can be read in two ways, look at what the wrong reading does. Where it only shows something else, a note is enough; where it writes over somebody's data, stop.
+
+## 2026-12-28 multiSSH3: rsync is asked how it reads a path on the host
+- Changed: a typed path with a glob and a `\` of its own in one name ( `mnt-a\x2d*` ) goes to rsync as typed, and all that stands beside it, where the rsync here takes paths as written; mssh asks it that once ( `rsync -nvv` with a stand-in for ssh that ends at once ). With an older one it is written for the host's shell, as for scp. It finds the names with the `\` with every rsync now.
+- Why we had to change: with `-s` rsync takes such a `\` for a quote, so beside a blank nothing was found, or, with an old rsync, another file ( `mnt-ax2dd` ) with exit code 0.
+- Original design was wrong because: how rsync reads a path was guessed from the path's own shape, and one shape needs both readings.
+- Lesson: where what another program does depends on its version and distributions move behaviour between versions, have that program show what it would do, in a run that reaches nothing.
+
+## 2026-12-28 multiSSH3: a pattern fetched over a file writes one file or none
+- Changed: where an scp of OpenSSH before 9.0 fetches a pattern to a name that is a file, the files go into a folder beside it. One match takes the file's place; with more, or a directory, the file stays, and the host's code is 1. A device or a pipe is written to as before. And the `!` of a `[!x]` is no longer quoted.
+- Why we had to change: that scp wrote each match over the one before and ended with 0: one file was left of many. Later ones refuse it, and so does rsync.
+- Original design was wrong because: 6.91 made a missing folder for a pattern, and left out the case that its own run with one match leaves behind: a file.
+- Lesson: where what is right depends on what comes, let it come to a place of its own and look, and only then touch what lies there. After a mend, run the line a second time over what the first run left.
+
+## 2026-12-28 multiSSH3: in the background of its terminal mssh has no display
+- Changed: an mssh that starts in the background of its terminal ( `mssh ... &`, `timeout 10 mssh ...` in a script ) runs as with `-nw`, but that ssh asks nothing. After `fg` it goes on without the display.
+- Why we had to change: the terminal stops a job in the background that sets its modes, and with it all that is in that job, `timeout` too: the script stood still for good.
+- Original design was wrong because: "stdin and stdout are a terminal" was taken for "somebody looks at us there".
+- Lesson: ask who is in the terminal's foreground too. Run each thing that draws or asks under `timeout` in a script, and with `&`.
+
+## 2026-12-28 multiSSH3: a second main() has no setting of the first
+- Changed: when a program calls `main()` again, the settings that the call before changed ( `--config_file`, `-dt`, `--force_truecolor`, `--debug`, the programs' paths, the hosts file read ) are put back first, each only where it is still as that call left it.
+- Why we had to change: the second call sent the password of the first one's config, and went to the address that the first one's hosts file gave.
+- Original design was wrong because: mssh was one command in one process, and options were written into the module's settings.
+- Lesson: what a command's options change belongs to that call. Take back only what is still as the call left it, so that what the program set itself holds.
