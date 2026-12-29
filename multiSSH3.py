@@ -3449,7 +3449,7 @@ def _login_drop_backoff_seconds(retry):
 # or logging in (once logged in, ssh says "Connection to HOST closed by remote host."), naming the
 # address ssh connected to, or UNKNOWN port 65535 through a ProxyJump / ProxyCommand. A reset reads the
 # same before and after login: only the banner exchange line before it tells. A broken pipe is the banner exchange's too: ssh's own first
-# words found the connection gone (OpenSSH 7.4 writes the bare "write: Broken pipe", 8.0 kex_...: write: ..., 9.9 banner exchange: ...).
+# words found the connection gone (OpenSSH 7.4 writes the bare "write: Broken pipe", 8.0 kex_...: write: ..., 9.6 and later banner exchange: ...).
 _SSH_BANNER_BROKEN_PIPE = r'(?:(?:kex|ssh)_exchange_identification: )?write: Broken pipe|banner exchange: Connection to \S+ port \d+: Broken pipe'
 _SSH_BANNER_DROP = re.compile(r'(?:kex|ssh)_exchange_identification: (read: Connection reset by peer|Connection closed by remote host)|' + _SSH_BANNER_BROKEN_PIPE)
 _SSH_CONNECTION_DROP = re.compile(r'Connection (closed|reset) by (\S+) port \d+')
@@ -7916,8 +7916,8 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 	# xargs) nobody can type: commands would wait forever on a stdin pipe, and curses would read what stdin
 	# holds (the loop's next lines) as key presses. Without the TUI, commands get /dev/null as stdin.
 	has_screen = bool(__curses_available and not no_watch and not return_unfinished and _stream_is_terminal(sys.stdout) and _stream_is_terminal(sys.stdin) and os.get_terminal_size() and os.get_terminal_size().columns > 10)
-	# in the background no TUI, which would stop mssh there (and a script's timeout would wait for it), and with a terminal on stdin and stdout no question of
-	# ssh's either; without one on stdout, a command run alone asks as plain ssh does, and waits for fg
+	# in the background no TUI, which would stop mssh there (and a script's timeout would wait for it), and where the TUI would be, no question of ssh's
+	# either; without it ( -nw, no terminal on stdin or stdout ) a command run alone asks as plain ssh does, and waits for fg
 	use_tui = has_screen and not _in_background_of_terminal()
 	for host in hosts:
 		host.interactive_stdin = use_tui
