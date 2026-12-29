@@ -3523,7 +3523,7 @@ def _login_drop(returncode, stdout, stderr, tool):
 			nothing_received = True
 	if not banners and not drops:
 		return None
-	# (without any line of the banner exchange, a ProxyJump child's line on the jump host and ssh's own, through it: OpenSSH 9.9 and later)
+	# (without any line of the banner exchange, a ProxyJump child's line on the jump host and ssh's own, through it: OpenSSH 9.6 and later)
 	return _LoginDrop(banners, drops, nothing_received, banner_first and lone <= {'UNKNOWN'} if banners else 'UNKNOWN' in lone and len(lone) > 1)
 
 def _shows_dropped_login(drop):
@@ -3550,9 +3550,9 @@ def _dropped_login_hint(count, max_connections):
 def _login_drop_is_safe_to_retry(drop, tool):
 	'''
 	Whether a run dropped before login (_login_drop) can be made again: where a line of the banner exchange says that each connection ended with ssh's and sshd's
-	first words, before any login. A lone "Connection closed by ADDRESS port PORT" does not tell: OpenSSH 9.9 and later say no more of some MaxStartups drops, and
+	first words, before any login. A lone "Connection closed by ADDRESS port PORT" does not tell: OpenSSH 9.6 and later say no more of some MaxStartups drops, and
 	every ssh from 8.0 on says it where the host took the login and its account rules (PAM) then turned the user away without a word. Made four times, such a login
-	can lock an account, or the address this machine comes from. From 9.9 on a jump host's reads the same both ways too, and is made again all the same: with many
+	can lock an account, or the address this machine comes from. From 9.6 on a jump host's reads the same both ways too, and is made again all the same: with many
 	hosts behind it, it is mostly MaxStartups. A reset reads the same before and after the login too: only the banner exchange line before it tells. rsync must
 	have received nothing.
 	'''

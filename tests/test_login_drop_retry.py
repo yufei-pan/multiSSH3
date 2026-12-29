@@ -48,7 +48,7 @@ SPLIT_DROPS = {
 	"openssh-9.9-broken-pipe": (b"kex_exchange_identification: read: Connection reset by peer\r\nConnection reset by 10.0.0.240 port 22\r\n",
 		b"banner exchange: Connection to UNKNOWN port 65535: Broken pipe\r\n"),
 }
-# no line of the banner exchange: OpenSSH 9.9 and later say no more of some MaxStartups drops, and OpenSSH from 8.0 on says the same where the host took the login and its
+# no line of the banner exchange: OpenSSH 9.6 and later say no more of some MaxStartups drops, and OpenSSH from 8.0 on says the same where the host took the login and its
 # account rules (PAM) then turned the user away without a word
 UNCLEAR = ("target-closed", "closed")
 SHAPES = {JUMP_RESET_10: "bastion-reset", JUMP_CLOSED_10: "bastion-closed", TARGET_BEHIND_JUMP_CLOSED_10: "target-closed",
@@ -275,8 +275,8 @@ def test_a_login_that_the_host_may_have_taken_is_made_once(monkeypatch, shape, p
 	b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n"], ids=["openssh-8.0", "openssh-9.6"])
 @pytest.mark.parametrize("scp", [None, True], ids=["command", "scp"])
 def test_a_login_that_the_jump_host_took_and_refused_is_made_once(monkeypatch, own, scp):
-	# up to OpenSSH 9.8 the jump host's own line of the banner exchange tells its MaxStartups from an account that it refuses (PAM) without a word: where
-	# only ssh's own is there, the jump host had spoken. (From 9.9 on the lines are JUMP_CLOSED_10 both ways)
+	# before OpenSSH 9.6 the jump host's own line of the banner exchange tells its MaxStartups from an account that it refuses (PAM) without a word: where
+	# only ssh's own is there, the jump host had spoken. (From 9.6 on the lines are JUMP_CLOSED_10 both ways)
 	refused = b"Connection closed by 10.0.0.240 port 22\r\n"
 	result = (b"", refused + own + b"lost connection\n", 1) if scp else (b"", refused, 255, own)
 	host, argvs, sleeps = run(monkeypatch, [result, OK], **(dict(command="/dest/", files=["/src/a"], scp=True) if scp else {}))
