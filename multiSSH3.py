@@ -3443,8 +3443,10 @@ def _login_drop_backoff_seconds(retry):
 # the very first step. "Connection closed by ADDRESS port PORT" is an end of file met while connecting
 # or logging in (once logged in, ssh says "Connection to HOST closed by remote host."), naming the
 # address ssh connected to, or UNKNOWN port 65535 through a ProxyJump / ProxyCommand. A reset reads the
-# same before and after login: only the banner exchange line before it tells.
-_SSH_BANNER_DROP = re.compile(r'(?:kex|ssh)_exchange_identification: (read: Connection reset by peer|Connection closed by remote host)')
+# same before and after login: only the banner exchange line before it tells. A broken pipe is the banner exchange's too: ssh's own first
+# words found the connection gone (OpenSSH 7.4 writes the bare "write: Broken pipe", 8.0 kex_...: write: ..., 9.9 banner exchange: ...).
+_SSH_BANNER_BROKEN_PIPE = r'(?:(?:kex|ssh)_exchange_identification: )?write: Broken pipe|banner exchange: Connection to \S+ port \d+: Broken pipe'
+_SSH_BANNER_DROP = re.compile(r'(?:kex|ssh)_exchange_identification: (read: Connection reset by peer|Connection closed by remote host)|' + _SSH_BANNER_BROKEN_PIPE)
 _SSH_CONNECTION_DROP = re.compile(r'Connection (closed|reset) by (\S+) port \d+')
 _SSH_RESET_BANNER = 'read: Connection reset by peer'
 # what scp and rsync print when the ssh they run was dropped (their exit codes: _SSH_FAILED_RETURN_CODES)
@@ -3462,8 +3464,8 @@ _LoginDrop = namedtuple('_LoginDrop', ['banners', 'drops', 'nothing_received', '
 _LoginDrop.__doc__ = '''
 A run that ended with the server dropping ssh's connection before login, from _login_drop.
 
-banners holds each banner exchange line's reason ('read: Connection reset by peer' or 'Connection
-closed by remote host'); drops 'closed' or 'reset' for each "Connection closed / reset by" line, in
+banners holds each banner exchange line's reason ('read: Connection reset by peer', 'Connection
+closed by remote host', None for a broken pipe); drops 'closed' or 'reset' for each "Connection closed / reset by" line, in
 order; nothing_received is True when rsync said it received 0 bytes; told when the lines say that no host took a login
 (_login_drop_is_safe_to_retry).
 '''
@@ -3495,12 +3497,15 @@ def _login_drop(returncode, stdout, stderr, tool):
 	# the addresses of a "Connection closed / reset by" line with no line of the banner exchange right in front of it
 	lone = set()
 	explained = False
+	# whether the first line, of the ssh that was turned away, is one of the banner exchange: the ssh around it says such a line whatever ended the first
+	banner_first = False
 	for line in stderr:
 		line = line.strip()
 		if not line:
 			continue
 		match = _SSH_BANNER_DROP.fullmatch(line)
 		if match:
+			banner_first = banner_first or not banners and not drops
 			banners.append(match.group(1))
 			explained = True
 			continue
@@ -3519,7 +3524,7 @@ def _login_drop(returncode, stdout, stderr, tool):
 	if not banners and not drops:
 		return None
 	# (without any line of the banner exchange, a ProxyJump child's line on the jump host and ssh's own, through it: OpenSSH 9.9 and later)
-	return _LoginDrop(banners, drops, nothing_received, lone <= {'UNKNOWN'} if banners else 'UNKNOWN' in lone and len(lone) > 1)
+	return _LoginDrop(banners, drops, nothing_received, banner_first and lone <= {'UNKNOWN'} if banners else 'UNKNOWN' in lone and len(lone) > 1)
 
 def _shows_dropped_login(drop):
 	'''Whether a _login_drop result shows the connection ended before login: a lone reset can come later too.'''
@@ -7658,8 +7663,8 @@ _SSH_NO_ROUTE = 'Network is unreachable'
 _SSH_BANNER_TIMEOUT = 'Connection timed out during banner exchange'
 # ssh's own line when the connection ended before the host said a word, so no remote command ran and every stderr line of the
 # run is a ProxyJump / ProxyCommand child's. Through a proxy whose target never answered, OpenSSH 7.4 logs ssh_..., 8.0 kex_...,
-# 9.2 kex_... and then Connection closed by UNKNOWN port 65535, 10.0 the last alone
-_SSH_NEVER_SPOKE = re.compile(r'(?:kex|ssh)_exchange_identification: Connection closed by remote host|Connection closed by UNKNOWN port 65535')
+# 9.2 kex_... and then Connection closed by UNKNOWN port 65535, 10.0 the last alone; each says a broken pipe where the child was gone already
+_SSH_NEVER_SPOKE = re.compile(r'(?:kex|ssh)_exchange_identification: Connection closed by remote host|Connection closed by UNKNOWN port 65535|' + _SSH_BANNER_BROKEN_PIPE)
 # a ProxyJump host's line when it could not reach the target, the reason in the jump host's system's words; it names no host
 _SSH_JUMP_CONNECT_FAILED = re.compile(r'channel \d+: open failed: connect failed: (.+)')
 

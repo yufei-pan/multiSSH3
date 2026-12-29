@@ -1941,13 +1941,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").
 
-### A second jump host that refuses the user is asked up to four times, with OpenSSH 8.0 to 9.8
-- Kind: deferred
-- What the operator sees: with `-J a,b`, where b takes the login and then refuses the user without a word (PAM), mssh makes that login up to four
-  times for each host behind it, a copy up to eight times. As in 6.88. The first jump host, and the host itself, are asked once.
-- Why: the ssh in the middle names no address in its line, and mssh reads the lines together.
-- Revisit when: the next version, which goes by the first line alone.
-
 ### A path on the host with a blank and a name with a glob and a `\` of its own finds nothing
 - Kind: deferred
 - What the operator sees: `mssh -G -f '/srv/x y\x2d*' web1 ./`, or `mnt-a\x2d*` beside `my app` in one copy, ends with exit code 1, and a push makes a folder
@@ -1955,11 +1948,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: with `-s` rsync reads the `\` as a quote, and without it an old rsync takes the blank for an end.
 - Revisit when: the next version, which asks rsync once how it reads paths.
 
-### Two small ones of scp and of a busy jump host
+### A `[!x]` in a path to fetch by scp finds nothing
 - Kind: deferred
-- What the operator sees: a `[!x]` in a path to fetch by scp finds nothing (exit code 1; `[^x]` does). And 2 to 4% of the connections that a busy jump host turns
-  away end with `Broken pipe` and are not tried again. Both as in 6.88.
-- Why: scp quotes the `!` for the host's shell; and mssh does not know that line yet.
+- What the operator sees: a `[!x]` in a path to fetch by scp finds nothing (exit code 1; `[^x]` does). As in 6.88.
+- Why: mssh quotes the `!` for the host's shell.
 - Revisit when: the next version.
 
 ### A pattern fetched by an old scp over a file that lies there keeps one of its files
