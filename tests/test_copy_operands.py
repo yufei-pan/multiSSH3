@@ -3,6 +3,8 @@ A path reaches rsync and scp as what it is, whatever its name holds: with the re
 words mssh gives them.
 '''
 import os
+import subprocess
+import threading
 import time
 
 import pytest
@@ -175,21 +177,98 @@ def test_a_glob_beside_a_backslash_is_the_host_s_shell_s_to_read(fake_host, monk
 	assert "-s" not in fetch and fetch[-1 - len(typed):] == ["mock-a:" + path for path in (typed if as_written else quoted)] + ["/new/"]
 
 
-@pytest.mark.parametrize("line, as_written", [
+@pytest.mark.parametrize("said, as_written", [
 	(b'opening connection using: /bin/false x.invalid rsync --server -vvne.LsfxCIvu . "/a\\ b"  (7 args)\n', True),  # 3.5.0, and CentOS 7's 3.1.2-12
 	(b'opening connection using: /bin/false x.invalid rsync --server -vvne.LsfxC . "/a b"  (7 args)\n', False),  # CentOS 7's 3.1.2-10
-	(b"rsync: unrecognized option\n", False),
-], ids=["new", "old", "refused"])
-def test_rsync_is_asked_how_it_reads_paths_by_the_command_that_it_gives_to_ssh(monkeypatch, line, as_written):
+	# no command with the path in it: with RSYNC_PROTECT_ARGS, as 3.1.2 and 3.5.0 print it, and an rsync that takes no -vv
+	(b'opening connection using: /bin/false x.invalid rsync --server -svvne.LsfxC  (5 args)\nprotected args: . "/a b"  (2 args)\n', None),
+	(b"rsync: unrecognized option\n", None),
+], ids=["new", "old", "protected", "refused"])
+def test_rsync_is_asked_how_it_reads_paths_by_the_command_that_it_gives_to_ssh(monkeypatch, said, as_written):
 	runs = []
 
-	class Ran:
-		stdout = line
-	monkeypatch.setattr(multiSSH3.subprocess, "run", lambda argv, **kwargs: runs.append(argv) or Ran)
+	def run(argv, stdout, **kwargs):
+		runs.append(argv)
+		stdout.write(said)
+	monkeypatch.setattr(multiSSH3.subprocess, "run", run)
+	monkeypatch.setattr(multiSSH3, "_rsync_paths_asked", {})
 
-	assert multiSSH3._rsync_takes_paths_as_written.__wrapped__("/bin/rsync") is as_written
+	answers = []
+	for _ in range(2):
+		answers.append(multiSSH3._rsync_takes_paths_as_written("/bin/rsync"))
+		time.sleep(0.05)
+	# (an answer is asked for once, and that there was none is not kept)
+	assert answers == [as_written] * 2 and len(runs) == (2 if as_written is None else 1)
 	# (nothing is connected to: its ssh is a program that exits at once)
 	assert runs[0][0] == "/bin/rsync" and os.path.basename(runs[0][runs[0].index("--rsh") + 1]) == "false"
+
+
+def test_who_waits_while_rsync_is_asked_takes_what_it_says_and_asks_no_more(monkeypatch):
+	# (an rsync that hangs costs its 10 s once, not once for each host in turn, and is asked again by who comes later)
+	asked, go_on, runs, came, answers = threading.Event(), threading.Event(), [], [], []
+
+	class Lock:
+		lock = threading.Lock()
+
+		def __enter__(self):
+			came.append(True)
+			self.lock.acquire()
+
+		def __exit__(self, *args):
+			self.lock.release()
+
+	def run(argv, **kwargs):
+		runs.append(argv)
+		asked.set()
+		go_on.wait(60)
+		raise subprocess.TimeoutExpired(argv, 10)
+	monkeypatch.setattr(multiSSH3.subprocess, "run", run)
+	monkeypatch.setattr(multiSSH3, "_rsync_paths_asked", {})
+	monkeypatch.setattr(multiSSH3, "_rsync_paths_lock", Lock())
+	threads = [threading.Thread(target=lambda: answers.append(multiSSH3._rsync_takes_paths_as_written("rsync")), daemon=True) for _ in range(5)]
+	threads[0].start()
+	assert asked.wait(60)
+	for thread in threads[1:]:
+		thread.start()
+	for _ in range(6000):
+		if len(came) == len(threads):
+			break
+		time.sleep(0.01)
+	time.sleep(0.05)
+	go_on.set()
+	for thread in threads:
+		thread.join(60)
+
+	assert answers == [None] * 5 and len(runs) == 1
+	time.sleep(0.05)
+	assert multiSSH3._rsync_takes_paths_as_written("rsync") is None and len(runs) == 2
+
+
+@pytest.mark.skipif(os.name != "posix", reason="sh")
+def test_what_rsync_leaves_running_does_not_hold_up_the_question(monkeypatch, tmp_path):
+	# (on Python 3.6 subprocess.run waits, after its timeout, for whoever still holds its pipe)
+	stuck = tmp_path / "rsync"
+	stuck.write_text("#!/bin/sh\nsleep 40 &\nwait\n")
+	stuck.chmod(0o755)
+	real = subprocess.run
+	monkeypatch.setattr(multiSSH3.subprocess, "run", lambda *args, **kwargs: real(*args, **dict(kwargs, timeout=1)))
+	monkeypatch.setattr(multiSSH3, "_rsync_paths_asked", {})
+	started = time.monotonic()
+
+	assert multiSSH3._rsync_takes_paths_as_written(str(stuck)) is None
+	assert time.monotonic() - started < 30
+
+
+@pytest.mark.parametrize("typed, words", [
+	(["/units/mnt-a\\x2d*.mount"], ["/units/mnt-a\\x2d*.mount"]),
+	(["/my app/a\\x2d*"], ["-s", "/my app/a\\x2d*"]),
+	(["/units/mnt-a\\x2d*.mount", "~/my app"], ["-s", "/units/mnt-a\\x2d*.mount", "./my app"]),
+], ids=repr)
+def test_where_rsync_does_not_say_how_it_reads_paths_they_go_as_up_to_6_91(fake_host, monkeypatch, typed, words):
+	monkeypatch.setattr(multiSSH3, "_rsync_takes_paths_as_written", lambda rsync: None)
+	_, (fetch,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], typed, command="/new/", gatherMode=True)
+
+	assert [word for word in fetch if word == "-s"] + fetch[-1 - len(typed):] == [word if word == "-s" else "mock-a:" + word for word in words] + ["/new/"]
 
 
 def test_a_path_that_is_the_host_s_shell_s_to_read_keeps_the_others_as_typed_too(fake_host, monkeypatch):

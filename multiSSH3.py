@@ -4013,25 +4013,46 @@ def _rsync_remote_paths(paths, typed, words=()):
 			or '--old-args' in words or os.environ.get('RSYNC_OLD_ARGS', '0') not in ('', '0'))
 		if not as_it_is and any(re.search(r'\\\w', name) and re.search(r'[*?[]', name) for path in paths for name in path.split('/')):
 			# with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: here the host's shell reads the globs
-			return (paths if _rsync_takes_paths_as_written(_binPaths.get('rsync')) else [_scp_shell_quoted(path, keep_globs=True) for path in paths]), []
+			taken = _rsync_takes_paths_as_written(_binPaths.get('rsync'))
+			if taken is not None:
+				return (paths if taken else [_scp_shell_quoted(path, keep_globs=True) for path in paths]), []
+			# rsync does not say how it reads a path: as up to 6.91, where the \x of such a name made no path one to keep from the host's shell
+			as_it_is = all(_SHELL_WORD_RE.fullmatch(re.sub(r'(\\\W)|\\\w', r'\1', path) if any('\\' in name and re.search(r'[*?[]', name)
+				for name in path.split('/')) else path) for path in paths)
 	else:
 		as_it_is = not any(char in _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS for path in paths for char in path)
 	if as_it_is:
 		return paths, []
 	return ['./' + path[2:] if typed and path.startswith('~/') else path for path in paths], ['-s']
 
-@functools.lru_cache(maxsize=None)
+_rsync_paths_lock = threading.Lock()
+# rsync -> (what it showed of its reading of a path, when)
+_rsync_paths_asked = {}
+
 def _rsync_takes_paths_as_written(rsync):
 	'''
 	Whether the program rsync keeps a path on the host from the host's shell: from 3.2.4 on, and distributions' older ones as updated since 2022, so its version
-	does not tell. With -vv rsync prints the command that it gives to ssh; with a stand-in for ssh that exits at once, nothing is connected to. Asked once.
+	does not tell. With -vv rsync prints the command that it gives to ssh; with a stand-in for ssh that exits at once, nothing is connected to.
+
+	None where it does not say: it cannot be run, takes over 10 s, or shows no command with the path. Asked once, but for a None: that one is only for those
+	who waited while it was asked, so that an rsync which hangs does not cost them its 10 s one after the other.
 	'''
-	try:
-		ran = subprocess.run([rsync, '-nvv', '--rsh', shutil.which('false'), os.devnull, 'mssh-rsync-paths.invalid:/a b'],
-			stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
-	except Exception:
-		return False
-	return b'/a\\ b' in ran.stdout
+	came = time.monotonic()
+	with _rsync_paths_lock:
+		answer, when = _rsync_paths_asked.get(rsync, (None, -1))
+		if answer is None and when < came:
+			try:
+				# (into a file: on Python 3.6 a process of rsync's that holds a pipe would be waited for)
+				with tempfile.TemporaryFile() as said:
+					subprocess.run([rsync, '-nvv', '--rsh', shutil.which('false'), os.devnull, 'mssh-rsync-paths.invalid:/a b'],
+						stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, timeout=10)
+					said.seek(0)
+					command = b''.join(re.findall(rb'opening connection using: .*', said.read()))
+				answer = True if b'/a\\ b' in command else False if b'/a b' in command else None
+			except Exception:
+				pass
+			_rsync_paths_asked[rsync] = (answer, time.monotonic())
+	return answer
 
 _scp_protocol_cache = {}
 _scp_protocol_lock = threading.Lock()
