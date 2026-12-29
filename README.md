@@ -1495,7 +1495,7 @@ __DEBUG_MODE = False
 **Look at this first**
 
 - If you fetched a pattern with a `[!x]` in it by scp ( `mssh -W -G -f '/var/log/app[!2].log' nodes ./logs/`, or from hosts without rsync ): up to 6.91 it brought the files that the `[!2]` was to leave out, or none. Fetch those again. ( With an scp before OpenSSH 9.0 here, from a host whose login shell is tcsh, write `[^2]`: tcsh reads the `!` for itself. )
-- If you fetch a pattern by an scp before OpenSSH 9.0 here ( CentOS 7, EL8 ) to a name where a file lies ( `./logs/HOST`, from a run that found one match ): with more than one match the host fails now, with 1, and the file stays. Each match was written over the one before, with exit code 0, and the last one was left. Where no folder can be made beside the file ( a folder you cannot write in, a name too long for 33 characters more ), a pattern fails, with one match too. Move the file away, and end the destination with a `/`, or fetch to another place.
+- If you fetch a pattern by an scp before OpenSSH 9.0 here ( CentOS 7, EL8 ) to a name where a file lies ( `./logs/HOST`, from a run that found one match ): with more than one match the host fails now, with 1, and the file stays. Each match was written over the one before, with exit code 0, and the last one was left. Move the file away, and end the destination with a `/`.
 - If a script runs `timeout 10 mssh ...`, or `mssh ... &`, at a terminal: it runs without the display now, as with `-nw`, and a question of its own ( `(1/m/n)`, a config file that is there ) takes its default at once. The display or the question stopped it, `timeout` waited for it, and the script got no result. `timeout --foreground 10 mssh ...` keeps the display.
 
 **Better now**

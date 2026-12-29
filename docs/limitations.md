@@ -1949,7 +1949,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: deferred
 - What the operator sees: `mssh -W -G -f '/var/log/app*.log' nodes './logs/#HOST#'`, or without rsync on the hosts or here, that is stopped midway leaves
   `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there. Where a file lies there, an old scp leaves a folder
-  `HOST.<32 hex digits>` beside it where mssh is killed (SIGTERM, a second Ctrl-C), or where it cannot be removed (a match that is a directory, with a
+  `HOST.<32 hex digits>` beside it (or one in the temporary directory, where none can be made beside it) where mssh is killed (SIGTERM, a second Ctrl-C), or where it cannot be removed (a match that is a directory, with a
   folder in it that its owner cannot write); it can be removed by hand.
 - The way out: a `/` at the end of the destination: every run then puts what it finds into the folder.
 - Why: how many files a pattern matches is not known before scp has run, and for one of them a file is the right place.

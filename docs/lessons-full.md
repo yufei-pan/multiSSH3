@@ -823,7 +823,7 @@ entries go last, in the same commit as the change:
 - Lesson: where what another program does depends on its version and distributions move behaviour between versions, have that program show what it would do, in a run that reaches nothing.
 
 ## 2026-12-28 multiSSH3: a pattern fetched over a file writes one file or none
-- Changed: where an scp of OpenSSH before 9.0 fetches a pattern to a name that is a file, the files go into a folder beside it. One match is written into the file; with more, or a directory, or where no folder can be made beside it, the file stays, and the host's code is 1. A device or a pipe is written to as before. And the `!` of a `[!x]` is no longer quoted.
+- Changed: where an scp of OpenSSH before 9.0 fetches a pattern to a name that is a file, the files go into a folder beside it. One match is written into the file, or renamed over it where there is no room to write it a second time; with more, or a directory, the file stays, and the host's code is 1. Where no folder can be made beside it, one in the temporary directory does. A device or a pipe is written to as before. And the `!` of a `[!x]` is no longer quoted.
 - Why we had to change: that scp wrote each match over the one before and ended with 0: one file was left of many. Later ones refuse it, and so does rsync.
 - Original design was wrong because: 6.91 made a missing folder for a pattern, and left out the case that its own run with one match leaves behind: a file.
 - Lesson: where what is right depends on what comes, let it come to a place of its own and look, and only then touch what lies there. After a mend, run the line a second time over what the first run left.

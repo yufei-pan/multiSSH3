@@ -4250,8 +4250,8 @@ def _make_gather_directory(host, like_rsync, scp_argv):
 	'''
 	Before a gather's scp that stands in for rsync (like_rsync): make the destination, where it is missing, for several sources, a pattern, or where a / ends it,
 	as rsync does. Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0:
-	so for a pattern with --scp too, whose own rules hold for the rest. Where a file has the name of a pattern's destination, a directory beside it for legacy scp (scp_argv, its options, tell).
-	Returns the one that it made, or None, and raises OSError where one beside a file cannot be made. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
+	so for a pattern with --scp too, whose own rules hold for the rest. Where a file has the name of a pattern's destination, a directory for legacy scp (scp_argv, its options, tell): beside it, or else in the temporary one.
+	Returns the one that it made, or None, and raises OSError where none can be made for a file that lies there. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
 	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
 	pattern = glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
@@ -4266,8 +4266,9 @@ def _make_gather_directory(host, like_rsync, scp_argv):
 		os.mkdir(made)
 	except OSError:
 		if made != host.command:
-			# no folder beside the file: scp would write each file that the pattern matches over that one, and end with 0
-			raise
+			# no folder can be made beside the file (that one cannot be written to, a name too long): one in the temporary directory does, the file is
+			# written into (scp would write each file that the pattern matches over that one, and end with 0)
+			return tempfile.mkdtemp()
 		# it is there, or scp says why it cannot be
 		return None
 	return made
@@ -4275,7 +4276,7 @@ def _make_gather_directory(host, like_rsync, scp_argv):
 def _settle_gather_directory(host, returncode, like_rsync, made):
 	'''
 	After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name. With --scp one
-	directory that a glob matched takes the name too, as scp gives it to that. From a directory made beside a file, one file is written into that one, and more
+	directory that a glob matched takes the name too, as scp gives it to that. From a directory made for a file that lies there, one file is written into that one, and more
 	are no copy, as with rsync and with scp from OpenSSH 9.0 on. Returns the try's code.
 	'''
 	if made != host.command:
@@ -5454,7 +5455,7 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		try:
 			made = _make_gather_directory(host, scp_like_rsync, formatedCMD[formatedCMD.index(_binPaths['scp']):formatedCMD.index('--')]) if useScp and host.gatherMode else None
 		except OSError as error:
-			_report(host, f'Error: nothing is written to {host.command}: no folder can be made beside it ({error.strerror}), which a pattern needs. Fetch to another place.')
+			_report(host, f'Error: nothing is written to {host.command}: a pattern needs a folder of its own here, and none can be made, beside it or in the temporary directory ({error.strerror}).')
 			return 1
 		if made:
 			formatedCMD[-1] = made

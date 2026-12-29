@@ -983,24 +983,39 @@ def test_one_match_that_its_owner_may_not_read_is_written_too(fake_host, monkeyp
 
 @pytest.mark.skipif(os.name != "posix", reason="modes and the length of a name")
 @pytest.mark.parametrize("name", ["h1", "x" * 240], ids=["folder_not_writable", "name_too_long"])
-@pytest.mark.parametrize("source", ["/var/log/app*.log", "/var/log/app1*.log"], ids=["several", "one"])
-def test_a_pattern_over_a_file_fails_where_no_folder_can_be_made_beside_it(fake_host, monkeypatch, tmp_path, name, source):
-	# (scp wrote each match over the file, the last one was left, return code 0)
+@pytest.mark.parametrize("matches, returncode, left", [(["app1.log"], 0, "app1.log"), (["app1.log", "app2.log"], 1, "old")], ids=["one", "several"])
+def test_a_pattern_over_a_file_with_no_folder_beside_it_is_fetched_by_one_in_the_temporary_directory(fake_host, monkeypatch, tmp_path, name, matches,
+		returncode, left):
+	# (one match is written into the file, as up to 6.91: a folder that cannot be written to, a name too long for 33 characters more)
 	if name == "h1" and os.geteuid() == 0:
 		pytest.skip("root writes into any folder")
-	there = tmp_path / "there"
+	there, temporary = tmp_path / "there", tmp_path / "temporary"
 	there.mkdir()
+	temporary.mkdir()
 	old = there / name
 	old.write_text("old")
+	monkeypatch.setattr(multiSSH3.tempfile, "tempdir", str(temporary))
 	monkeypatch.setattr(multiSSH3, "_scp_uses_remote_shell", lambda argv: True)
+	made = []
+
+	def scp(argv, **kwargs):
+		made.append(argv[-1])
+		for match in matches:
+			with open(os.path.join(argv[-1], match), "w") as file:
+				file.write(match)
+		return FakeProc()
+	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
+	_patch_popen(monkeypatch, scp)
+	host = fake_host("mock-a", str(old), files=["/var/log/app*.log"], scp=True, gatherMode=True)
 	there.chmod(0o555 if name == "h1" else 0o755)
 	try:
-		host, argvs = _copy_with_results(fake_host, monkeypatch, [], [source], command=str(old), scp=True, gatherMode=True)
+		multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
 	finally:
 		there.chmod(0o755)
 
-	assert (host.returncode, argvs, old.read_text()) == (1, [], "old")
-	assert any(line.startswith("Error: nothing is written to ") and "no folder can be made beside it" in line for line in host.stderr)
+	assert (host.returncode, old.read_text()) == (returncode, left)
+	# (and nothing of it stays behind, here or there)
+	assert os.path.dirname(made[0]) == str(temporary) and not os.path.exists(made[0]) and os.listdir(str(there)) == [name]
 
 
 def _a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode, **host_kwargs):
