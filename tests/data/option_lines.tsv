@@ -15,7 +15,8 @@ web1 python3 --version	help	run 'python3 --version'	run 'python3 --version'	-
 web1 ls -la	exit 2	run 'ls -la'	run 'ls -la'	-
 web1 ls --color=auto /srv	exit 2	run 'ls --color=auto /srv'	run 'ls --color=auto /srv'	-
 web1 kill -9 123	exit 2	run 'kill -9 123'	run 'kill -9 123'	-
-web1 mkdir -p	exit 2	run 'mkdir -p'	run 'mkdir -p'	-
+web1 mkdir -p	exit 2	run 'mkdir -p'	run 'mkdir -p'	warns -p
+web1 ./clean.sh --all -X web2	exit 2	run './clean.sh --all -X web2'	run './clean.sh --all -X web2'	tells -X
 web1 grep -c 'a b' a.txt	exit 2	run "grep -c 'a b' a.txt"	run "grep -c 'a b' a.txt"	-
 web1 bash -c 'cd /srv && ls'	exit 2	run "bash -c 'cd /srv && ls'"	run "bash -c 'cd /srv && ls'"	-
 web1 sed -n '/a b/p' a.txt	exit 2	run "sed -n '/a b/p' a.txt"	run "sed -n '/a b/p' a.txt"	-
@@ -31,7 +32,7 @@ web1 LANG=C grep -f a.txt b.txt	exit 66	run 'LANG=C grep -f a.txt b.txt'	run 'LA
 web1 ls -G	run ls	run 'ls -G'	run 'ls -G'	-
 web1 ls -Gq	run ls [no_watch=True]	run 'ls -Gq'	run 'ls -Gq'	-
 web1 usermod -aG wheel joe	run 'usermod wheel joe' [skip_unreachable=False]	run 'usermod -aG wheel joe'	run 'usermod -aG wheel joe'	-
-web1 'a$b' -G -X web2	exit 66	run 'a$b -G -X web2'	run 'a$b -G -X web2'	-
+web1 'a$b' -G -X web2	exit 66	run 'a$b -G -X web2'	run 'a$b -G -X web2'	tells -X
 web1 '$HOME/bin/x' start -v	exit 2	run '$HOME/bin/x start -v'	run '$HOME/bin/x start -v'	-
 -11 web1 rm -rf /srv/x	exit 2	run 'rm -rf /srv/x' [oneonone=True]	run 'rm -rf /srv/x' [oneonone=True]	-
 # mssh takes the option of a command, as up to 6.91

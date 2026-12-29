@@ -9772,6 +9772,12 @@ _SEVERAL_COMMANDS_NOTE = _SEVERAL + "Put them in quotes as one text: 'uptime; df
 _ONE_ON_ONE_NOTE = _SEVERAL + "For a command on each host, as now, type -11: mssh web1,web2 -11 -- hostname 'echo b'."
 _IPMI_COMMANDS_NOTE = _SEVERAL + 'ipmitool takes no ";": run mssh once for each command.'
 _LEFT_OUT_NOTE = 'Note: mssh drops a --, or the quotes of an empty word or of a blank, from this command. ' + _LATER + 'keep them. Put the whole command in quotes.'
+# Of a line that mssh up to 6.91 did nothing with, whose command has a word that is one of these options of mssh's: the first row that holds is said, in one line
+_WENT_TO_THE_COMMAND = (
+	(('password', 'ipmi_password'), "Warning: {0} went to the remote command, with what stands behind it: ps on the hosts, this output and mssh's history show it. "
+		"mssh's own {0} goes in front of the command."),
+	(('skip_hosts',), "Note: {0} went to the remote command: no host is left out by it. mssh's own {0} goes in front of the command."),
+)
 # a word of a command that holds one of these reached mssh from quotes, as mssh up to 6.91 saw it: a -G behind it was not taken off
 _SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
 
@@ -9832,6 +9838,15 @@ def _as_up_to_6_91(typed, actions):
 	if all(len(word.split()) < 2 for word in args.commands):
 		return None if ' '.join(args.commands) == _one_command(rule.commands) else _LEFT_OUT_NOTE
 	return None if any(map(_dash_part, args.commands)) else (_ONE_ON_ONE_NOTE if DEFAULT_ONE_ON_ONE else _SEVERAL_COMMANDS_NOTE).format(len(args.commands))
+
+def _refused_line_note(typed, actions):
+	'''
+	The line of _WENT_TO_THE_COMMAND for a line that has no note of _as_up_to_6_91, else None. It names the option word, never its value.
+	(As long as _as_up_to_6_91 is there.)
+	'''
+	found = [(readings[-1].dest, _shown_option_word(word, readings)) for word in _own_words(typed, actions)[1]
+		for verdict, readings, _ in [_read_word(word, actions)] if verdict == 'options']
+	return next((text.format(shown) for dests, text in _WENT_TO_THE_COMMAND for dest, shown in found if dest in dests), None)
 
 def _is_one_command(args, one_on_one):
 	'''
@@ -9926,8 +9941,9 @@ def process_args(args = None):
 	if note and not (args.file or args.file_sync):
 		# (a -G with no path, taken off as up to 6.91: _as_up_to_6_91)
 		args.gather_mode = False
-	if note and not args.no_output:
-		eprint(note)
+	said = note or _refused_line_note(typed, actions)
+	if said and not args.no_output:
+		eprint(said)
 	_one_on_one_given = args.oneonone is not _NOT_GIVEN
 	if not _one_on_one_given:
 		args.oneonone = one_on_one_default

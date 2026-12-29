@@ -13,7 +13,8 @@ import multiSSH3
 
 PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'option_lines.tsv')
 # how each note begins and goes on, by the name that the file has for it
-NOTES = {'takes': multiSSH3._OPTIONS_NOTE, 'copies': multiSSH3._COPY_NOTE, 'several': multiSSH3._SEVERAL_COMMANDS_NOTE, 'drops': multiSSH3._LEFT_OUT_NOTE}
+NOTES = {'takes': multiSSH3._OPTIONS_NOTE, 'copies': multiSSH3._COPY_NOTE, 'several': multiSSH3._SEVERAL_COMMANDS_NOTE, 'drops': multiSSH3._LEFT_OUT_NOTE,
+	'warns': multiSSH3._WENT_TO_THE_COMMAND[0][1], 'tells': multiSSH3._WENT_TO_THE_COMMAND[1][1]}
 
 
 def rows():

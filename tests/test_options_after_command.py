@@ -36,7 +36,8 @@ def read(tmp_path, monkeypatch, capsys):
 		with pytest.raises(SystemExit) as end:
 			multiSSH3.main(list(argv))
 		out, err = capsys.readouterr()
-		return option_lines.made_of(calls[0] if calls else None, end.value.code or 0, bool(out)), [line for line in err.splitlines() if line.startswith('Note: mssh')]
+		said = [line for line in err.splitlines() if line.startswith('Note: mssh') or 'went to the remote command' in line]
+		return option_lines.made_of(calls[0] if calls else None, end.value.code or 0, bool(out)), said
 	return made
 
 
@@ -44,8 +45,10 @@ def read(tmp_path, monkeypatch, capsys):
 def test_a_line_that_ran_runs_as_before_and_one_that_did_not_runs_by_the_rule(read, monkeypatch, line, before, now, rule, name):
 	argv, text = shlex.split(line), option_lines.note(name)
 	assert read(argv) == (now, [text] if text else [])
-	assert note(argv) == text
-	if text:
+	# a note of _as_up_to_6_91 is of a line that runs as before; the others are of a line that runs by the rule
+	as_before = bool(text) and not name.startswith(('warns', 'tells'))
+	assert note(argv) == (text if as_before else None)
+	if as_before:
 		assert now == before != rule
 	else:
 		assert now == rule
@@ -89,6 +92,27 @@ def test_the_note_repeats_no_typed_word_but_msshs_option_words(line, names):
 		return
 	assert 'CRET' not in text
 	assert names is None or text.startswith('Note: mssh takes {} for its own. '.format(names))
+
+
+@pytest.mark.parametrize('line, option', [
+	('web1 ls -la -p SECRET', '-p'), ('web1 ls -la -pSECRET', '-p'), ('web1 ls -la -qpSECRET', '-qp'), ('web1 ls -la --password=SECRET', '--password'),
+	('web1 ls -la -ip SECRET', '-ip'), ('web1 ls -la -ip=SECRET', '-ip'), ("web1 ls -la '-p SECRET'", '-p'), ('web1 ls -la -X web2 -p SECRET', '-p'),
+	('web1 ls -la -- -p SECRET', '-p'), ('web1 mkdir -p /srv/x -v', '-p'),
+])
+def test_a_line_that_gives_its_command_one_of_the_options_for_a_password_says_so(read, line, option):
+	said = read(shlex.split(line))[1]
+	assert said == [multiSSH3._WENT_TO_THE_COMMAND[0][1].format(option)]
+	assert 'SECRET' not in said[0]
+
+
+@pytest.mark.parametrize('line, option', [('web1 ls -la -X web2', '-X'), ('web1 ls -la -sh web2', '-sh'), ('web1 ls -la --skip_hosts=web2', '--skip_hosts'), ('web1 ls -la -Xweb2', '-X')])
+def test_a_line_that_gives_its_command_the_option_for_hosts_to_skip_says_so(read, line, option):
+	assert read(shlex.split(line))[1] == [multiSSH3._WENT_TO_THE_COMMAND[1][1].format(option)]
+
+
+@pytest.mark.parametrize('line', ['web1 ls -la', 'web1 -- ls -p SECRET -v', "web1 'ls -la -p SECRET'", 'web1 ls -la -t 5', '-Q web1 ls -la -p SECRET'])
+def test_there_is_no_such_line_behind_a_dash_dash_in_quotes_or_without_output(read, line):
+	assert read(shlex.split(line))[1] == []
 
 
 @pytest.mark.parametrize('line', ['-Q web1 uptime -u root', 'web1 uptime -u root -Q', "-Q web1 uptime 'df -h'"])
