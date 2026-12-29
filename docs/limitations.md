@@ -366,7 +366,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   command, except in the config (the second case below), and TAB and the grey text never offer one back, where mssh reads that option in the
   line's own words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
   - Typed behind a remote command without quotes that mssh up to 6.91 stopped at: it is the command's now, so it goes to the hosts, is shown and
-    recorded, with a warning (README, [Upgrading to 6.92](../README.md#upgrading-to-692-from-691)).
+    recorded, with a warning (none with `-Q`, for `--pass PW` or for `'-u root -p PW'`; README, [Upgrading to 6.92](../README.md#upgrading-to-692-from-691)).
   - Typed on mssh's own command line: other local users can see it in `ps`, and it lands in your shell history (README, [the `-p`
     option](../README.md#-p---password-password--default_password): `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off
     the line).
@@ -736,12 +736,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   to quote the remote command). On Python 3.6 such a word stays a command word, so it is run, shown and recorded (the Python 3.6
   entry above). From the shell's history a line with `--password$PW` or `--pass$PW` is not drawn and teaches TAB nothing (since
   6.80 it holds a word written like a password option); one with `-zhunter2` is drawn, and TAB offers the word where it stands
-  after the hosts word. All this is for a word with no whitespace. A word with text glued to a password option's whole name that also holds whitespace later (`'--passwordhunter2 more'`) stops mssh, before any
-  `--`, on every Python since 6.72, Python 3.6 included, named by the option alone (but as the value of `-ea` or `-ia`, ssh's and
-  ipmitool's words, which runs as before).
+  after the hosts word. All this is for a word with no whitespace. A word with text glued to a password option's whole name that also holds whitespace later (`'--passwordhunter2 more'`) stops mssh in front of
+  the remote command, behind one in quotes and on a copy's line, before any `--`, on every Python since 6.72, Python 3.6 included, named by the option
+  alone (but as the value of `-ea` or `-ia`, ssh's and ipmitool's words, which runs as before). Among the words of an unquoted command it goes to the host as
+  one of them, since 6.92.
   A cut-short name glued to text in a word that holds a space (`mssh web1 uptime '--passhunter2 more'`, a script's
-  `"--pass$PW more"`) does not stop: it is a command word on every Python, as in 6.71, so mssh runs it on the host as a
-  command of its own (`uptime`, then `--passhunter2 more`: a command word holding whitespace makes each word its own command),
+  `"--pass$PW more"`) does not stop: it is a command word on every Python, as in 6.71, so mssh runs it on the host among
+  the command's words (`uptime '--passhunter2 more'`; up to 6.91, and behind a command in quotes, as a command of its own),
   and the `>` echo, the `Running command:` line, the host's header and `~/.mssh_history` show it (with a tab or a newline in
   place of the space it is the glued word above: it stops on 3.7 and later, and is a command word on 3.6). From mssh's
   history TAB offers its first part, `--passhunter2`, as a command word; from the shell's it learns nothing.
