@@ -1952,7 +1952,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").
 
 ### A pattern fetched by an old scp over a file that lies there keeps one of its files
-- Kind: deferred
+- Kind: known limitation
 - What the operator sees: with an scp of OpenSSH before 9.0 here (CentOS 7, EL8), `mssh -G -f '/var/log/app*.log' nodes './logs/#HOST#'` from hosts
   without rsync, where `./logs/HOST` is a file, as a run leaves it that found one match, or a link of yours to nothing: each file is written over it,
   the last one stays, and the exit code is 0. A `Note:` on stderr says after the run on which hosts that may be so; it comes with one match too, which is
@@ -1962,9 +1962,19 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: that scp does so by itself, and does not tell how many files came. For one, the common case, it is right. To look first, mssh would have to fetch into
   a folder beside the file and write the file itself: a second copy, which can fail where scp does not (no room for both, a folder that cannot be written to,
   `/dev/stdout`). To ask the host first is one login more each time.
-- Revisit when: 6.93, to settle whether it stays so.
+- Revisit when: somebody loses files so and the line was no help.
+- Approved: 2026-12-29, chief's decision C1785 (not the user's words; the user is told). The user did not ask for it. Undo: "the login more".
 - Narrowed: 6.92: the note.
 - Narrowed: 6.91: with `-W`, and without rsync here, mssh makes a folder that is not there for a pattern too. Up to 6.90 one of the files was kept there as well.
+
+### A push by scp into a folder that is not there fails
+- Kind: known limitation
+- What the operator sees: `mssh nodes -f app.conf /srv/new/`, where a host has no rsync and mssh takes scp in its place, or with `-W`: with an scp before OpenSSH 9.0 here it fails with
+  exit code 1 where the folder is missing, unless one plain file goes to a name; from 9.0 on it fails for one folder, or for one file to `new/`. rsync makes the folder. So it is in every version.
+- The way out: `mssh nodes 'mkdir -p /srv/new'` first, or rsync on the host.
+- Why: to make it would take one login more for each such host, with the password of `-p`, for a folder that is mostly there.
+- Revisit when: somebody copies so to many hosts without rsync.
+- Approved: 2026-12-29, chief's decision C1783 (not the user's words). The user did not ask for it. Undo: "one mkdir over ssh before each such copy".
 
 ### After a run, a typed list with a host that is down does not come first
 - Kind: known limitation
@@ -2271,7 +2281,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Approved: chief's decision C1549, 2026-12-26 (not the user's words; to undo: "carry it through each call"). Asked for: no.
 
 ### A second main() in a program keeps settings of the first
-- Kind: deferred
+- Kind: known limitation
 - What the operator sees: in a program that calls `main()` twice, the second call keeps what the first was given by `--config_file`, `-dt` or
   `--force_truecolor` where it does not give that again: with its own `--config_file`, every setting of the first file that the new one does not set
   (`DEFAULT_PASSWORD`, `DEFAULT_HOSTS`). It looks names up in the hosts file that the first call read, also with a `--host_file` of its own: a name
@@ -2279,4 +2289,5 @@ Ctrl-R or during TAB's query losing the line's first letter).
   `main(['--host_file', FILE])` look there and not in FILE, and with a second `_sshPath` the names that the first ssh answered for keep its answers
   (`-X`, the list of unreachable hosts).
 - Why: mssh keeps each as the setting that the next call starts from, and reads a hosts file once in a process.
-- Revisit when: the next version.
+- Revisit when: somebody has such a program.
+- Approved: 2026-12-29, chief's decision C1784 (not the user's words). The user did not ask for it. Undo: "try again in a later version".
