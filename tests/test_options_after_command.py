@@ -146,6 +146,12 @@ def test_the_note_on_several_ipmitool_commands_names_one_run_for_each(read, monk
 	assert read(['-M', 'web1', 'sdr', 'sel']) == ('ipmi sdr sel', [multiSSH3._IPMI_COMMANDS_NOTE.format(2)])
 
 
+def test_a_config_file_between_an_option_and_its_value_leaves_the_value_to_the_option(read):
+	# (not the first word of the command: it is the key file)
+	made, notes = read(['web1', '-k', '--config_file=none.json', 'a.txt', 'ls', '-la'])
+	assert made.startswith("run 'ls -la' [") and 'identity_file=a.txt' in made and notes == []
+
+
 def test_a_word_like_c_is_no_command_of_its_own(read):
 	# (behind the --; on Python 3.6 also without it)
 	assert read(['web1', '--', 'sh', '-c', 'cd /srv && ls', 'x']) == ('''run "sh -c 'cd /srv && ls' x"''', [])

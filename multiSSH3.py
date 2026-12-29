@@ -9257,7 +9257,9 @@ def _own_words(argv, actions, anywhere=False):
 				return words, list(argv[index - 1:])
 		given.update(action.dest for action in readings)
 		words.append(word)
-		wanted = verdict == 'options' and attached is None and readings[-1].nargs != 0
+		# (_config_file_given takes --config_file=FILE out before the parse: what an option in front of it wants, it wants behind it too)
+		if not word.startswith('--config_file='):
+			wanted = verdict == 'options' and attached is None and readings[-1].nargs != 0
 	return words, []
 
 def _value_in_one_word(word, actions, value_place=False):
