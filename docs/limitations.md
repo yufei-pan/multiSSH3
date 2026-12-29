@@ -1063,7 +1063,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Why: a host that takes the login and then refuses the user (PAM) looks the same, and the same login made four times can lock the account. Up to 6.88 a
   line that ssh printed for every host told them apart; with a known hosts file of mssh's own it comes for new hosts alone.
 - Revisit when: mssh can ask for ssh's `LogLevel VERBOSE` lines without overriding the ssh config's own `LogLevel`: OpenSSH 9.9 and 10.0 print the banner
-  exchange line there for `MaxStartups`, and none for a refusal.
+  exchange line there for `MaxStartups`, and none for a refusal (on 10.0, 168 drops of 168). Each run that works prints three lines more there, and the
+  ssh to a jump host does not get the option.
 - Approved: chief's decision C1403, 2026-12-25, not the user's words. To undo, the user says: "try a dropped login again also where the host may have
   refused it". It ends the retry of a command without ssh's log, which the user had kept on 2026-10-24 ("Drop the check (Recommended)").
 
@@ -1075,7 +1076,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - The way out: mend the account on the jump host.
 - Why: ssh says the same of a jump host whose `MaxStartups` turns connections away, `Connection closed by ADDRESS port PORT` and no more. With many hosts
   behind one jump host that is the common case, and not trying again would fail scripts that work today.
-- Revisit when: ssh's lines tell the two apart.
+- Revisit when: ssh's lines tell the two apart, for the ssh to a jump host too (a `LogLevel` in `-ea` does not reach that one).
 - Approved: chief's decision C1419, 2026-12-25, not the user's words. To undo, the user says: "never try a login at a jump host twice".
 
 ### A sync of a directory whose name is a pattern can go to its neighbour
