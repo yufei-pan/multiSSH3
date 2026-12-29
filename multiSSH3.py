@@ -8152,8 +8152,9 @@ def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSepe
 	argsStr = __formCommandArgStr(shortend = shortend, **kwargs)
 	commands = format_commands(commands)
 	if (len(commands) > 1 and commands[0].strip() and not any(map(kwargs.get, ('oneonone', 'file', 'file_sync', 'gather_mode', 'ipmi'))) and not _in_quotes(commands[0])):
-		# (typed so they are one command: a ; behind the first keeps them apart)
-		commands = [commands[0] + ';'] + list(commands[1:])
+		# (typed so they are one command: a ; behind each word but the last keeps them apart, also where mssh asks and takes them for one. In the place of a line
+		# break at a word's end, which would leave the ; alone on its line)
+		commands = [command if _in_quotes(command) or not command.strip() else command.rstrip() + ';' for command in commands[:-1]] + list(commands[-1:])
 	commandStr = ' '.join(_shell_quote(command) for command in commands)
 	hostStr = _shell_quote(hostStr)
 	if any(command.startswith('-') for command in commands):
