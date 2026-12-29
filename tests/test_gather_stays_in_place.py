@@ -2,11 +2,13 @@
 What a fetch (-G) does with the links that a host has, and copies in general: with the real rsync and scp on both ends, a script in ssh's place running the host's side here, and with
 fake runs for the decisions in between.
 '''
+import errno
 import os
 import shutil
 import signal
 import stat
 import subprocess
+import tempfile
 import threading
 
 import pytest
@@ -503,3 +505,42 @@ def test_a_write_protected_file_stays_where_a_pattern_is_fetched_over_it(real_ho
 
 	assert (host.returncode, old.read_text(), stat.S_IMODE(old.stat().st_mode)) == (1, "old", 0o400)
 	assert _tree(real_host.here) == ["h1"]
+
+
+def _small_disk():
+	'''/dev/shm where it is small, as a container's 64 MB: a file system that a test can fill. None elsewhere.'''
+	try:
+		disk = os.statvfs("/dev/shm")
+	except (AttributeError, OSError):
+		return None
+	return "/dev/shm" if disk.f_blocks * disk.f_frsize <= 128 << 20 else None
+
+
+@pytest.mark.skipif(_small_disk() is None, reason="no file system here that is small enough to fill")
+@pytest.mark.parametrize("renamed", [True, False], ids=["one_file_system", "not_to_be_renamed_over"])
+def test_where_there_is_no_room_for_a_fetched_file_twice_it_takes_the_other_s_name(real_host, monkeypatch, renamed):
+	# (writing into the file needs room beside the copy that was fetched; up to 6.91 scp wrote it there once)
+	disk = os.statvfs(_small_disk())
+	data = b"n" * (disk.f_bavail * disk.f_frsize * 3 // 5)
+	(real_host.srv / "a1.log").write_bytes(data)
+	if not renamed:
+		def replace(source, target):
+			raise OSError(errno.EXDEV, "Invalid cross-device link")
+		monkeypatch.setattr(multiSSH3.os, "replace", replace)
+	with tempfile.TemporaryDirectory(dir=_small_disk()) as small:
+		old = os.path.join(small, "h1")
+		with open(old, "w") as file:
+			file.write("old")
+
+		host = real_host.fetch([real_host.srv / "a*.log"], old, scp=True, extraargs=_legacy_scp())
+
+		assert os.listdir(small) == ["h1"]
+		with open(old, "rb") as file:
+			got = file.read()
+
+	if renamed:
+		assert host.returncode == 0 and got == data
+		assert any(line.startswith("Warning: no room to write into ") for line in host.stderr)
+	else:
+		assert host.returncode == 1 and 0 < len(got) < len(data)
+		assert any(line.startswith("Error: ") and "the file is cut short" in line for line in host.stderr)

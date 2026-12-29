@@ -4287,7 +4287,17 @@ def _settle_gather_directory(host, returncode, like_rsync, made):
 				came = os.stat(got)
 				# (one that its owner may not read, as /etc/shadow)
 				os.chmod(got, came.st_mode | stat.S_IRUSR)
-				shutil.copyfile(got, there)
+				try:
+					shutil.copyfile(got, there)
+				except OSError as error:
+					if error.errno not in (errno.ENOSPC, errno.EDQUOT):
+						raise
+					# no room for the file a second time: what was fetched takes the name, where it can be renamed (on one file system)
+					try:
+						os.replace(got, there)
+					except OSError:
+						raise OSError('{}, and the file is cut short. Make room, and fetch it again'.format(error.strerror))
+					_report(host, f'Warning: no room to write into {host.command}, so what was fetched took its place as a new file (a hard link of the old one is cut short).')
 				# (its mode and times, as scp -p leaves them)
 				os.chmod(there, stat.S_IMODE(came.st_mode))
 				os.utime(there, ns=(came.st_atime_ns, came.st_mtime_ns))
