@@ -1941,13 +1941,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").
 
-### A path on the host with a blank and a name with a glob and a `\` of its own finds nothing
-- Kind: deferred
-- What the operator sees: `mssh -G -f '/srv/x y\x2d*' web1 ./`, or `mnt-a\x2d*` beside `my app` in one copy, ends with exit code 1, and a push makes a folder
-  of that very name. 6.88 with an rsync of 2022 or later fetched them. Give the two an `-f` of their own, or a command of their own.
-- Why: with `-s` rsync reads the `\` as a quote, and without it an old rsync takes the blank for an end.
-- Revisit when: the next version, which asks rsync once how it reads paths.
-
 ### A `[!x]` in a path to fetch by scp finds nothing
 - Kind: deferred
 - What the operator sees: a `[!x]` in a path to fetch by scp finds nothing (exit code 1; `[^x]` does). As in 6.88.

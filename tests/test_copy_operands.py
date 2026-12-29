@@ -3,8 +3,6 @@ A path reaches rsync and scp as what it is, whatever its name holds: with the re
 words mssh gives them.
 '''
 import os
-import shutil
-import subprocess
 import time
 
 import pytest
@@ -145,11 +143,8 @@ def test_no_typed_path_is_written_anew(tmp_path, typed, scp):
 	("/etc/systemd/system/mnt-a\\x2db.mount", ["-s", "/etc/systemd/system/mnt-a\\x2db.mount"]),
 	("/data/x$1/", ["-s", "/data/x$1/"]),
 	("/data/price$/", ["-s", "/data/price$/"]),
-	# (beside a glob rsync itself would take the \ for a quote with -s, and find nothing)
-	("/etc/systemd/system/mnt-a\\x2d*.mount", ["/etc/systemd/system/mnt-a\\x2d*.mount"]),
-	("/units/mnt-a\\\\x2d*.mount", ["/units/mnt-a\\\\x2d*.mount"]),
 	("/mnt-a\\x2db/*.log", ["-s", "/mnt-a\\x2db/*.log"]),
-	("/my app/a\\x2d*", ["-s", "/my app/a\\x2d*"]),
+	("/units/mnt-a\\\\x2d*.mount", ["/units/mnt-a\\\\x2d*.mount"]),
 	("/data/${RUN}/my app/", ["-s", "/data/${RUN}/my app/"]),
 	# (only a shell knows whose home it is, and reads any longer expansion, however deep: as typed, whatever else is there)
 	("~carol/my app/", ["~carol/my app/"]),
@@ -166,13 +161,44 @@ def test_rsync_keeps_the_host_s_shell_from_a_typed_path_that_it_would_take_apart
 	assert [word for word in fetch if word == "-s"] + fetch[-3:] == words[:-1] + ["mock-a:" + words[-1], "mock-a:/etc/hosts", "/new/"]
 
 
+@pytest.mark.parametrize("typed, quoted", [
+	(["/units/mnt-a\\x2d*.mount"], ["/units/mnt-a\\\\x2d*.mount"]),
+	(["/my app/a\\x2d*"], ["/my\\ app/a\\\\x2d*"]),
+	(["/units/mnt-a\\x2d[bc].mount", "~/my app"], ["/units/mnt-a\\\\x2d[bc].mount", "~/my\\ app"]),
+], ids=repr)
+@pytest.mark.parametrize("as_written", [True, False])
+def test_a_glob_beside_a_backslash_is_the_host_s_shell_s_to_read(fake_host, monkeypatch, typed, quoted, as_written):
+	# (with -s rsync itself would take the \ for a quote, and find nothing)
+	monkeypatch.setattr(multiSSH3, "_rsync_takes_paths_as_written", lambda rsync: as_written)
+	_, (fetch,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], typed, command="/new/", gatherMode=True)
+
+	assert "-s" not in fetch and fetch[-1 - len(typed):] == ["mock-a:" + path for path in (typed if as_written else quoted)] + ["/new/"]
+
+
+@pytest.mark.parametrize("line, as_written", [
+	(b'opening connection using: /bin/false x.invalid rsync --server -vvne.LsfxCIvu . "/a\\ b"  (7 args)\n', True),  # 3.5.0, and CentOS 7's 3.1.2-12
+	(b'opening connection using: /bin/false x.invalid rsync --server -vvne.LsfxC . "/a b"  (7 args)\n', False),  # CentOS 7's 3.1.2-10
+	(b"rsync: unrecognized option\n", False),
+], ids=["new", "old", "refused"])
+def test_rsync_is_asked_how_it_reads_paths_by_the_command_that_it_gives_to_ssh(monkeypatch, line, as_written):
+	runs = []
+
+	class Ran:
+		stdout = line
+	monkeypatch.setattr(multiSSH3.subprocess, "run", lambda argv, **kwargs: runs.append(argv) or Ran)
+
+	assert multiSSH3._rsync_takes_paths_as_written.__wrapped__("/bin/rsync") is as_written
+	# (nothing is connected to: its ssh is a program that exits at once)
+	assert runs[0][0] == "/bin/rsync" and os.path.basename(runs[0][runs[0].index("--rsh") + 1]) == "false"
+
+
 def test_a_path_that_is_the_host_s_shell_s_to_read_keeps_the_others_as_typed_too(fake_host, monkeypatch):
 	_, (fetch,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["~carol/x", "/my app"], command="/new/", gatherMode=True)
 
 	assert "-s" not in fetch and fetch[-3:] == ["mock-a:~carol/x", "mock-a:/my app", "/new/"]
 
 
-@pytest.mark.parametrize("path", ["$LONG_NAME/" * 7 + "my app", '"' + "a" * 5000, "'a'" * 2000 + " ", "\\x*[" * 1000 + " "], ids=["variables", "quote", "quotes", "globs"])
+@pytest.mark.parametrize("path", ["$LONG_NAME/" * 7 + "my app", '"' + "a" * 5000, "'a'" * 2000 + " ", "*[" * 1000 + "/\\x" * 1000 + " "], ids=["variables", "quote", "quotes", "globs"])
 def test_a_long_path_is_read_at_once(path):
 	# (each part in one way alone: in every way it can be cut, the time grows ninefold with each name, and doubles with each character in a quote left open)
 	started = time.process_time()
@@ -208,19 +234,27 @@ def test_a_typed_path_goes_to_that_name_and_not_to_the_one_beside_it(real_host, 
 
 
 @pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])
-def test_a_glob_finds_the_names_with_the_backslash_in_front_of_it(real_host, tmp_path, scp):  # noqa: F811
-	# (as systemd names its units. An rsync that leaves the path to the host's shell loses the \ there, as with every mssh: this one is asked what it hands on)
-	asks = tmp_path / "asks"
-	asks.write_text("#!/bin/sh\necho \"$*\" > '{}/asked'\n".format(tmp_path))
-	asks.chmod(0o755)
-	subprocess.run([shutil.which("rsync"), "--rsh", str(asks), str(asks), "h1:a b"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-	if not scp and "a\\ b" not in (tmp_path / "asked").read_text():
-		pytest.skip("this rsync leaves a path to the host's shell")
-	for name in ("mnt-a\\x2db.mount", "mnt-a\\x2dc.mount", "mnt-ax2dd.mount"):
+def test_a_glob_finds_the_names_with_the_backslash_in_front_of_it(real_host, scp):  # noqa: F811
+	# (as systemd names its units; with every rsync, one that leaves the path to the host's shell too)
+	for name in ("mnt-a\\x2db.mount", "mnt-a\\x2dc.mount", "mnt-ax2dd.mount", "x y\\x2dz", "x yx2dz", "my app"):
 		(real_host.srv / name).write_text(name)
 
 	assert real_host.fetch([real_host.srv / "mnt-a\\x2d*.mount"], str(real_host.here) + "/", scp=scp).returncode == 0
 	assert _tree(real_host.here) == ["mnt-a\\x2db.mount", "mnt-a\\x2dc.mount"]
+	# and beside a blank, in the name itself and in another path of the copy
+	(real_host.here / "new").mkdir()
+	sources = [real_host.srv / name for name in ("x y\\x2d*", "mnt-a\\x2d[b].mount", "my app")]
+	assert real_host.fetch(sources, str(real_host.here / "new") + "/", scp=scp).returncode == 0
+	assert _tree(real_host.here / "new") == ["mnt-a\\x2db.mount", "my app", "x y\\x2dz"]
+
+
+def test_a_push_goes_to_the_directory_that_a_glob_beside_a_backslash_finds(real_host):  # noqa: F811
+	for name in ("x y\\x2dz", "x yx2dz"):
+		(real_host.srv / name).mkdir()
+	(real_host.here / "f").write_text("f")
+
+	assert real_host.copy([real_host.here / "f"], str(real_host.srv / "x y\\x2d*") + "/").returncode == 0
+	assert _tree(real_host.srv) == ["x y\\x2dz", "x y\\x2dz/f", "x yx2dz"]
 
 
 # (without what a shell reads as a word written for it)

@@ -4009,15 +4009,29 @@ def _rsync_remote_paths(paths, typed, words=()):
 	read anything in it; only a glob in it may still find another directory on the host ([ab] finds a).
 	'''
 	if typed:
-		# (with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: it goes as typed too)
-		read = [re.sub(r'(\\\W)|\\\w', r'\1', path) if any('\\' in name and re.search(r'[*?[]', name) for name in path.split('/')) else path for path in paths]
-		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, read)) or any(map(_SHELL_ONLY_RE.search, paths))
+		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, paths)) or any(map(_SHELL_ONLY_RE.search, paths))
 			or '--old-args' in words or os.environ.get('RSYNC_OLD_ARGS', '0') not in ('', '0'))
+		if not as_it_is and any(re.search(r'\\\w', name) and re.search(r'[*?[]', name) for path in paths for name in path.split('/')):
+			# with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: here the host's shell reads the globs
+			return (paths if _rsync_takes_paths_as_written(_binPaths.get('rsync')) else [_scp_shell_quoted(path, keep_globs=True) for path in paths]), []
 	else:
 		as_it_is = not any(char in _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS for path in paths for char in path)
 	if as_it_is:
 		return paths, []
 	return ['./' + path[2:] if typed and path.startswith('~/') else path for path in paths], ['-s']
+
+@functools.lru_cache(maxsize=None)
+def _rsync_takes_paths_as_written(rsync):
+	'''
+	Whether the program rsync keeps a path on the host from the host's shell: from 3.2.4 on, and distributions' older ones as updated since 2022, so its version
+	does not tell. With -vv rsync prints the command that it gives to ssh; with a stand-in for ssh that exits at once, nothing is connected to. Asked once.
+	'''
+	try:
+		ran = subprocess.run([rsync, '-nvv', '--rsh', shutil.which('false'), os.devnull, 'mssh-rsync-paths.invalid:/a b'],
+			stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+	except Exception:
+		return False
+	return b'/a\\ b' in ran.stdout
 
 _scp_protocol_cache = {}
 _scp_protocol_lock = threading.Lock()
