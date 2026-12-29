@@ -316,6 +316,19 @@ def test_what_is_typed_while_mssh_is_in_the_background_is_not_its_to_throw_away(
 	assert _next_read(slave) == b"ls\n"
 
 
+def test_a_question_takes_its_default_at_once_in_the_background_of_the_terminal(terminal_stdin, monkeypatch, capsys):
+	# (mssh ... & and timeout in a script: reading the answer stops mssh, and the script's timeout waits for it)
+	master, slave = terminal_stdin
+	monkeypatch.setattr(multiSSH3.os, "tcgetpgrp", lambda fd: os.getpgrp() + 1)
+	os.write(master, b"n\n")
+	assert select.select([slave], [], [], WAIT)[0]
+	start = time.monotonic()
+
+	assert multiSSH3.input_with_timeout_and_countdown(int(WAIT)) is None
+	assert time.monotonic() - start < WAIT and _next_read(slave) == b"n\n"
+	assert "nobody can answer in the background, taking the default" in capsys.readouterr().err
+
+
 def test_prompt_leaves_no_reader_behind_when_time_is_up(terminal_stdin, capsys):
 	# the TUI starts right after the prompt: a reader left waiting on the terminal took its first line
 	master, slave = terminal_stdin

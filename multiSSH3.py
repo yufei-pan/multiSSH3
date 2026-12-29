@@ -414,18 +414,18 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 	_drop_what_waits, before its first one: whoever answers that at once (expect) is heard.
 
 	Returns the line stripped, or None when the time is up or nobody can answer (stdin is not a
-	terminal), so the caller takes its default. Outside Windows nothing keeps reading stdin once it
-	returns: the TUI that may start next gets every key typed after the prompt.
+	terminal, or mssh runs in its background), so the caller takes its default. Outside Windows nothing
+	keeps reading stdin once it returns: the TUI that may start next gets every key typed after the prompt.
 	"""
 	try:
-		interactive = sys.stdin.isatty()
+		terminal = sys.stdin.isatty()
 	except Exception:
 		# no stdin at all (None) or a closed one
-		interactive = False
-	if not interactive:
-		# a pipe or file holds input for someone else (e.g. the hosts left in a `while read host` loop)
-		# and nobody is there to answer: take the default without reading any of it
-		eprint(f"{prompt}: stdin is not a terminal, taking the default")
+		terminal = False
+	if not terminal or _in_background_of_terminal():
+		# a pipe or file holds input for someone else (e.g. the hosts left in a `while read host` loop), and in the background the terminal stops who
+		# reads it (mssh ... &, timeout in a script): nobody is there to answer, take the default without reading anything
+		eprint(f"{prompt}: {'nobody can answer in the background' if terminal else 'stdin is not a terminal'}, taking the default")
 		return None
 	try:
 		fd = sys.stdin.fileno()
