@@ -4015,7 +4015,8 @@ def _rsync_remote_paths(paths, typed, words=()):
 			# with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: here the host's shell reads the globs
 			taken = _rsync_takes_paths_as_written(_binPaths.get('rsync'))
 			if taken is not None:
-				return (paths if taken else [_scp_shell_quoted(path, keep_globs=True) for path in paths]), []
+				# (a path that is a word of the shell is written for it: my\ app, $DIR)
+				return (paths if taken else [path if _SHELL_WORD_RE.fullmatch(path) else _scp_shell_quoted(path, keep_globs=True) for path in paths]), []
 			# rsync does not say how it reads a path: as up to 6.91, where the \x of such a name made no path one to keep from the host's shell
 			as_it_is = all(_SHELL_WORD_RE.fullmatch(re.sub(r'(\\\W)|\\\w', r'\1', path) if any('\\' in name and re.search(r'[*?[]', name)
 				for name in path.split('/')) else path) for path in paths)

@@ -167,6 +167,8 @@ def test_rsync_keeps_the_host_s_shell_from_a_typed_path_that_it_would_take_apart
 	(["/units/mnt-a\\x2d*.mount"], ["/units/mnt-a\\\\x2d*.mount"]),
 	(["/my app/a\\x2d*"], ["/my\\ app/a\\\\x2d*"]),
 	(["/units/mnt-a\\x2d[bc].mount", "~/my app"], ["/units/mnt-a\\\\x2d[bc].mount", "~/my\\ app"]),
+	# beside them, a path that is written for the shell stays so
+	(["/units/mnt-a\\x2d*.mount", "/my\\ app/f", "'/my app/g'", "$LOGS/job.log"], ["/units/mnt-a\\\\x2d*.mount", "/my\\ app/f", "'/my app/g'", "$LOGS/job.log"]),
 ], ids=repr)
 @pytest.mark.parametrize("as_written", [True, False])
 def test_a_glob_beside_a_backslash_is_the_host_s_shell_s_to_read(fake_host, monkeypatch, typed, quoted, as_written):
