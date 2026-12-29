@@ -4246,71 +4246,30 @@ def _scp_cannot_copy_like_rsync(host):
 		return f'it would have to list the {len(sources)} entries of {directories} on its command line, more than a command line holds.'
 	return None
 
-def _make_gather_directory(host, like_rsync, scp_argv):
+def _make_gather_directory(host, like_rsync):
 	'''
 	Before a gather's scp that stands in for rsync (like_rsync): make the destination, where it is missing, for several sources, a pattern, or where a / ends it,
 	as rsync does. Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0:
-	so for a pattern with --scp too, whose own rules hold for the rest. Where a file has the name of a pattern's destination, a directory for legacy scp (scp_argv, its options, tell): beside it, or else in the temporary one.
-	Returns the one that it made, or None, and raises OSError where none can be made for a file that lies there. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
+	so for a pattern with --scp too, whose own rules hold for the rest.
+	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
 	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
 	pattern = glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
 	directory = pattern or like_rsync and host.command.endswith(('/', os.sep))
 	if (len(host.files) == 1 or not like_rsync) and not (len(host.files) == 1 and directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
-		return None
-	made = host.command
-	if len(host.files) == 1 and not made.endswith(('/', os.sep)) and (os.path.isfile(made) or os.path.islink(made) and not os.path.exists(made)) and _scp_uses_remote_shell(scp_argv):
-		# (not for a device, which stays one, nor a pipe)
-		made = '{}.{}'.format(os.path.realpath(made), uuid4().hex)
+		return False
 	try:
-		os.mkdir(made)
+		os.mkdir(host.command)
 	except OSError:
-		if made != host.command:
-			# no folder can be made beside the file (that one cannot be written to, a name too long): one in the temporary directory does, the file is
-			# written into (scp would write each file that the pattern matches over that one, and end with 0)
-			return tempfile.mkdtemp()
 		# it is there, or scp says why it cannot be
-		return None
-	return made
+		return False
+	return True
 
-def _settle_gather_directory(host, returncode, like_rsync, made):
+def _settle_gather_directory(host, returncode, like_rsync):
 	'''
 	After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name. With --scp one
-	directory that a glob matched takes the name too, as scp gives it to that. From a directory made for a file that lies there, one file is written into that one, and more
-	are no copy, as with rsync and with scp from OpenSSH 9.0 on. Returns the try's code.
+	directory that a glob matched takes the name too, as scp gives it to that.
 	'''
-	if made != host.command:
-		names = os.listdir(made)
-		try:
-			if returncode == 0 and len(names) == 1 and os.path.isfile(os.path.join(made, names[0])):
-				# into the file that is there, as that scp wrote one: its owner and other names stay, a mount is written, a write-protected one refuses
-				got, there = os.path.join(made, names[0]), os.path.realpath(host.command)
-				came = os.stat(got)
-				# (one that its owner may not read, as /etc/shadow)
-				os.chmod(got, came.st_mode | stat.S_IRUSR)
-				try:
-					shutil.copyfile(got, there)
-				except OSError as error:
-					if error.errno not in (errno.ENOSPC, errno.EDQUOT):
-						raise
-					# no room for the file a second time: what was fetched takes the name, where it can be renamed (on one file system)
-					try:
-						os.replace(got, there)
-					except OSError:
-						raise OSError('{}, and the file is cut short. Make room, and fetch it again'.format(error.strerror))
-					_report(host, f'Warning: no room to write into {host.command}, so what was fetched took its place as a new file (a hard link of the old one is cut short).')
-				# (its mode and times, as scp -p leaves them)
-				os.chmod(there, stat.S_IMODE(came.st_mode))
-				os.utime(there, ns=(came.st_atime_ns, came.st_mtime_ns))
-			elif returncode == 0:
-				_report(host, 'Error: nothing is written to {}: it is no directory, and {} came. Move it away, and run this again'.format(
-					host.command, 'a directory' if len(names) == 1 else '{} names'.format(len(names))))
-				returncode = 1
-		except OSError as error:
-			_report(host, f'Error: {host.command}: {error}')
-			returncode = 1
-		shutil.rmtree(made, ignore_errors=True)
-		return returncode
 	destination, slash = host.command.rstrip('/' + os.sep), host.command.endswith(('/', os.sep))
 	try:
 		names = os.listdir(destination)
@@ -4330,7 +4289,6 @@ def _settle_gather_directory(host, returncode, like_rsync, made):
 					os.rename(aside, destination)
 	except OSError as error:
 		host.stderr.append(f'Warning: {destination} may be a directory with the gathered file in it: {error}')
-	return returncode
 
 # the fields that make up one IPMI attempt: definitions equal in these are the same login
 _IPMI_ATTEMPT_KEYS = ('ipmi_method', 'interface_ip_prefix', 'username', 'password', 'args')
@@ -5452,16 +5410,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		tool = None
 		if not host.shell and (not host.ipmi or ipmi_definition.get('ipmi_method') == 'ssh_ipmitool'):
 			tool = ('scp' if useScp else 'rsync') if host.files else 'ssh'
-		try:
-			made = _make_gather_directory(host, scp_like_rsync, formatedCMD[formatedCMD.index(_binPaths['scp']):formatedCMD.index('--')]) if useScp and host.gatherMode else None
-		except OSError as error:
-			_report(host, f'Error: nothing is written to {host.command}: a pattern needs a folder of its own here, and none can be made, beside it or in the temporary directory ({error.strerror}).')
-			return 1
-		if made:
-			formatedCMD[-1] = made
+		made = useScp and host.gatherMode and _make_gather_directory(host, scp_like_rsync)
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
 		if made:
-			returncode = _settle_gather_directory(host, returncode, scp_like_rsync, made)
+			_settle_gather_directory(host, returncode, scp_like_rsync)
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)

@@ -1945,18 +1945,17 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone meets it.
 - Approved: chief's decision C1198, 2026-12-24 (not the user's words; to undo: "read host variables only from files I name").
 
-### A fetch of a pattern by scp that is stopped midway leaves a folder
+### A pattern fetched by an old scp over a file that lies there keeps one of its files
 - Kind: deferred
-- What the operator sees: `mssh -W -G -f '/var/log/app*.log' nodes './logs/#HOST#'`, or without rsync on the hosts or here, that is stopped midway leaves
-  `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there. Where a file lies there, an old scp leaves a folder
-  `HOST.<32 hex digits>` beside it (or one in the temporary directory, where none can be made beside it) where mssh is killed (SIGTERM, a second Ctrl-C), or where it cannot be removed (a match that is a directory, with a
-  folder in it that its owner cannot write); it can be removed by hand.
-- The way out: a `/` at the end of the destination: every run then puts what it finds into the folder.
-- Why: how many files a pattern matches is not known before scp has run, and for one of them a file is the right place.
-- Revisit when: 6.93.
-- Narrowed: 6.92: where a file lies there already, an scp of OpenSSH before 9.0 no longer writes each match over it with exit code 0: one match is written into
-  it, and with more the file stays and the host fails, as with a later scp. Matches of one name ( `/srv/*/app.log` ) land on one another and count
-  as one.
+- What the operator sees: with an scp of OpenSSH before 9.0 here (CentOS 7, EL8), `mssh -G -f '/var/log/app*.log' nodes './logs/#HOST#'` from hosts
+  without rsync, where `./logs/HOST` is a file, as a run leaves it that found one match, or a link of yours to nothing: each file is written over it,
+  the last one stays, and the exit code is 0. So it is with `-W`, and where this machine has no rsync. As in 6.89. The other way round, a run
+  that is stopped midway leaves `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there.
+- The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands.
+- Why: that scp does so by itself, and does not tell how many files came. For one, the common case, it is right. To look first, mssh would have to fetch into
+  a folder beside the file and write the file itself: a second copy, which can fail where scp does not (no room for both, a folder that cannot be written to,
+  `/dev/stdout`). To ask the host first is one login more each time.
+- Revisit when: 6.93, to settle whether it stays so.
 - Narrowed: 6.91: with `-W`, and without rsync here, mssh makes a folder that is not there for a pattern too. Up to 6.90 one of the files was kept there as well.
 
 ### After a run, a typed list with a host that is down does not come first

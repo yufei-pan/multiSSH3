@@ -2,13 +2,10 @@
 What a fetch (-G) does with the links that a host has, and copies in general: with the real rsync and scp on both ends, a script in ssh's place running the host's side here, and with
 fake runs for the decisions in between.
 '''
-import errno
 import os
 import shutil
 import signal
-import stat
 import subprocess
-import tempfile
 import threading
 
 import pytest
@@ -469,78 +466,16 @@ def test_a_stopped_copy_goes_on_from_the_folder_that_extraargs_names(real_host, 
 	assert (destination / "big").read_bytes() == data and not beside.exists()
 
 
-def _legacy_scp():
-	'''The word that has this scp hand paths to the host's shell, as one of OpenSSH before 9.0 does without it.'''
-	return "" if multiSSH3._scp_uses_remote_shell([shutil.which("scp"), "-rp"]) else "-O"
-
-
-def test_one_match_of_a_pattern_is_written_into_the_file_that_lies_there(real_host):
-	source = real_host.srv / "a1.log"
-	source.write_text("new")
-	source.chmod(0o640)
-	os.utime(str(source), (981173106, 981173106))
-	old = real_host.here / "h1"
+@pytest.mark.parametrize("pattern, left", [("a1*", "one"), ("a*.log", "two")], ids=["one_match", "two"])
+def test_what_a_pattern_matches_is_written_by_legacy_scp_into_the_file_that_lies_there(real_host, pattern, left):
+	(real_host.srv / "a1.log").write_text("one")
+	(real_host.srv / "a2.log").write_text("two")
+	old, other = real_host.here / "h1", real_host.here / "other"
 	old.write_text("old, and longer than what comes")
-	old.chmod(0o600)
-	os.link(str(old), str(real_host.here / "other"))
-	inode = old.stat().st_ino
+	os.link(str(old), str(other))
+	legacy = "" if multiSSH3._scp_uses_remote_shell([shutil.which("scp"), "-rp"]) else "-O"
 
-	host = real_host.fetch([real_host.srv / "a*.log"], old, scp=True, extraargs=_legacy_scp())
+	host = real_host.fetch([real_host.srv / pattern], old, scp=True, extraargs=legacy)
 
-	assert host.returncode == 0
-	# (the same file, with its other name, and mode and times as scp -p leaves them)
-	assert (real_host.here / "other").read_text() == "new" and old.stat().st_ino == inode
-	assert (stat.S_IMODE(old.stat().st_mode), int(old.stat().st_mtime)) == (0o640, 981173106)
-	assert _tree(real_host.here) == ["h1", "other"]
-
-
-@pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="root writes into any file")
-def test_a_write_protected_file_stays_where_a_pattern_is_fetched_over_it(real_host):
-	(real_host.srv / "a1.log").write_text("new")
-	old = real_host.here / "h1"
-	old.write_text("old")
-	old.chmod(0o400)
-
-	host = real_host.fetch([real_host.srv / "a*.log"], old, scp=True, extraargs=_legacy_scp())
-
-	assert (host.returncode, old.read_text(), stat.S_IMODE(old.stat().st_mode)) == (1, "old", 0o400)
-	assert _tree(real_host.here) == ["h1"]
-
-
-def _small_disk():
-	'''/dev/shm where it is small, as a container's 64 MB: a file system that a test can fill. None elsewhere.'''
-	try:
-		disk = os.statvfs("/dev/shm")
-	except (AttributeError, OSError):
-		return None
-	return "/dev/shm" if disk.f_blocks * disk.f_frsize <= 128 << 20 else None
-
-
-@pytest.mark.skipif(_small_disk() is None, reason="no file system here that is small enough to fill")
-@pytest.mark.parametrize("renamed", [True, False], ids=["one_file_system", "not_to_be_renamed_over"])
-def test_where_there_is_no_room_for_a_fetched_file_twice_it_takes_the_other_s_name(real_host, monkeypatch, renamed):
-	# (writing into the file needs room beside the copy that was fetched; up to 6.91 scp wrote it there once)
-	disk = os.statvfs(_small_disk())
-	data = b"n" * (disk.f_bavail * disk.f_frsize * 3 // 5)
-	(real_host.srv / "a1.log").write_bytes(data)
-	if not renamed:
-		def replace(source, target):
-			raise OSError(errno.EXDEV, "Invalid cross-device link")
-		monkeypatch.setattr(multiSSH3.os, "replace", replace)
-	with tempfile.TemporaryDirectory(dir=_small_disk()) as small:
-		old = os.path.join(small, "h1")
-		with open(old, "w") as file:
-			file.write("old")
-
-		host = real_host.fetch([real_host.srv / "a*.log"], old, scp=True, extraargs=_legacy_scp())
-
-		assert os.listdir(small) == ["h1"]
-		with open(old, "rb") as file:
-			got = file.read()
-
-	if renamed:
-		assert host.returncode == 0 and got == data
-		assert any(line.startswith("Warning: no room to write into ") for line in host.stderr)
-	else:
-		assert host.returncode == 1 and 0 < len(got) < len(data)
-		assert any(line.startswith("Error: ") and "the file is cut short" in line for line in host.stderr)
+	# (it stays the same file, with its other name, and nothing comes beside it; scp ends with 0 either way)
+	assert (host.returncode, other.read_text(), _tree(real_host.here)) == (0, left, ["h1", "other"])
