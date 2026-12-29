@@ -822,14 +822,14 @@ entries go last, in the same commit as the change:
 - Original design was wrong because: how rsync reads a path was guessed from the path's own shape, and one shape needs both readings.
 - Lesson: where what another program does depends on its version and distributions move behaviour between versions, have that program show what it would do, in a run that reaches nothing.
 
-## 2026-12-28 multiSSH3: a pattern fetched over a file writes one file or none
-- Changed: where an scp of OpenSSH before 9.0 fetches a pattern to a name that is a file, the files go into a folder beside it. One match is written into the file, or renamed over it where there is no room to write it a second time; with more, or a directory, the file stays, and the host's code is 1. Where no folder can be made beside it, one in the temporary directory does. A device or a pipe is written to as before. And the `!` of a `[!x]` is no longer quoted.
-- Why we had to change: that scp wrote each match over the one before and ended with 0: one file was left of many. Later ones refuse it, and so does rsync.
-- Original design was wrong because: 6.91 made a missing folder for a pattern, and left out the case that its own run with one match leaves behind: a file.
-- Lesson: where what is right depends on what comes, let it come to a place of its own and look, and only then touch what lies there. After a mend, run the line a second time over what the first run left.
-
 ## 2026-12-28 multiSSH3: in the background of its terminal mssh has no display
 - Changed: an mssh that starts in the background of its terminal ( `mssh ... &`, `timeout 10 mssh ...` in a script ) runs as with `-nw`, but that ssh asks nothing there, and a question of mssh's own takes its default. After `fg` the running command goes on without the display.
 - Why we had to change: the terminal stops a job in the background that sets its modes, and `timeout` waited for it: the script stood still for good.
 - Original design was wrong because: "stdin and stdout are a terminal" was taken for "somebody looks at us there".
 - Lesson: ask who is in the terminal's foreground too. Run each thing that draws or asks under `timeout` in a script, and with `&`.
+
+## 2026-12-29 multiSSH3: a pattern fetched over a file is scp's to write
+- Changed: nothing since 6.91 but a note after the run: an scp of OpenSSH before 9.0 writes each file that a pattern matches over the file that lies at the destination, and ends with 0. For 6.92 mssh fetched into a folder beside the file, looked at what came, and wrote the one match into the file itself. That was taken out again before the release.
+- Why we had to change: it ended a silent loss in a rare case ( more than one match ), and took over the write in the common one ( one match ), which was right before. Two reviews then found case after case where mssh's write was not scp's: a write-protected file, a mounted one, its owner and its other names, `/dev/stdout`, a folder that cannot be written to, no room for a second copy.
+- Original design was wrong because: it needed one fact ( how many came ), and to have it took on all that the write does.
+- Lesson: before mssh does itself what another program does for it, list what that deed holds: where it writes, what it keeps, what room it needs. All of it is mssh's from then on. Where the other program is wrong in a rare case and right in the common one, leave it the deed, and say what may be missing.
