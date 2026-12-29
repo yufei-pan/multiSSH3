@@ -1058,7 +1058,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: with OpenSSH 9.6 or later on this machine, a tenth to a third of the connections that a host's own `MaxStartups` turns away show only
   `Connection closed by ADDRESS port PORT`. mssh does not make those again: the host fails, with a hint to try fewer at once (`-m 10`). Those that name
   the banner exchange, as every one from OpenSSH 7.4 and 8.0 (CentOS 7, EL8) does, and those that a jump host turns away, are tried again as before; those
-  of a host behind a jump host are not where ssh says only `Connection closed by UNKNOWN port 65535`. No command whose ssh has no log of its own (`-y` in
+  of a host behind a jump host are not where ssh says only `Connection closed by UNKNOWN port 65535`, nor where the jump host's `Connection closed by ...`
+  alone stands in front of `banner exchange: ... Broken pipe`. No command whose ssh has no log of its own (`-y` in
   `-ea`, no runtime directory) is tried again.
 - Why: a host that takes the login and then refuses the user (PAM) looks the same, and the same login made four times can lock the account. Up to 6.88 a
   line that ssh printed for every host told them apart; with a known hosts file of mssh's own it comes for new hosts alone.

@@ -7148,7 +7148,7 @@ def _note_unasked_passwords(hosts, password):
 				break
 	if names:
 		# a key's passphrase it could not ask for leaves the same line: the key is skipped, password is next
-		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only on a terminal, when one command '
+		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only in the foreground of a terminal, when one command '
 			'runs at a time without the curses display. Use -p - to type it once{}, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
 			','.join(compact_hostnames_local(names)), '' if 'sshpass' in _binPaths else ' (it needs sshpass, which is not installed here)'))
 
@@ -7900,7 +7900,8 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 	# xargs) nobody can type: commands would wait forever on a stdin pipe, and curses would read what stdin
 	# holds (the loop's next lines) as key presses. Without the TUI, commands get /dev/null as stdin.
 	has_screen = bool(__curses_available and not no_watch and not return_unfinished and _stream_is_terminal(sys.stdout) and _stream_is_terminal(sys.stdin) and os.get_terminal_size() and os.get_terminal_size().columns > 10)
-	# in the background neither the TUI nor a question of ssh's, which would stop mssh there, and the timeout that started it
+	# in the background no TUI, which would stop mssh there (and a script's timeout would wait for it), and with a terminal on stdin and stdout no question of
+	# ssh's either; without one on stdout, a command run alone asks as plain ssh does, and waits for fg
 	use_tui = has_screen and not _in_background_of_terminal()
 	for host in hosts:
 		host.interactive_stdin = use_tui

@@ -375,7 +375,7 @@ def test_the_note_names_the_one_host_of_a_run_from_cron(fake_host, monkeypatch, 
 		monkeypatch.delenv(name, raising=False)
 	err = _run_and_note(fake_host, monkeypatch, capsys, {"bob@node1": _denied("bob", "node1")}, use_terminal=True)
 
-	assert "ssh could not ask for the password (or key passphrase) of bob@node1: it may ask only on a terminal, when one command runs at a time" in err
+	assert "ssh could not ask for the password (or key passphrase) of bob@node1: it may ask only in the foreground of a terminal, when one command runs at a time" in err
 
 
 @pytest.mark.skipif(os.name != "posix", reason="commands keep the console on Windows")

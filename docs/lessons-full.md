@@ -829,7 +829,7 @@ entries go last, in the same commit as the change:
 - Lesson: where what is right depends on what comes, let it come to a place of its own and look, and only then touch what lies there. After a mend, run the line a second time over what the first run left.
 
 ## 2026-12-28 multiSSH3: in the background of its terminal mssh has no display
-- Changed: an mssh that starts in the background of its terminal ( `mssh ... &`, `timeout 10 mssh ...` in a script ) runs as with `-nw`, but that ssh asks nothing. After `fg` it goes on without the display.
-- Why we had to change: the terminal stops a job in the background that sets its modes, and with it all that is in that job, `timeout` too: the script stood still for good.
+- Changed: an mssh that starts in the background of its terminal ( `mssh ... &`, `timeout 10 mssh ...` in a script ) runs as with `-nw`, but that ssh asks nothing. After `fg` the running command goes on without the display.
+- Why we had to change: the terminal stops a job in the background that sets its modes, and `timeout` waited for it: the script stood still for good.
 - Original design was wrong because: "stdin and stdout are a terminal" was taken for "somebody looks at us there".
 - Lesson: ask who is in the terminal's foreground too. Run each thing that draws or asks under `timeout` in a script, and with `&`.
