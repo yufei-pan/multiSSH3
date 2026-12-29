@@ -144,6 +144,32 @@ def test_commands_run_one_at_a_time_keep_the_terminal(tmp_path):
 	assert _probe_hosts_on_terminal(tmp_path, 2, max_connections=1) == [["terminal"], ["terminal"]]
 
 
+@_needs_pty
+@pytest.mark.parametrize("count", [1, 2])
+def test_in_the_background_of_its_terminal_mssh_runs_without_its_display(tmp_path, count):
+	# timeout 10 mssh ... in a script: timeout makes a job of its own, which is in the background. The display stopped that job, timeout with it, up to 6.91
+	code = (
+		"import os, signal, subprocess, sys\n"
+		"job = subprocess.Popen([sys.executable, {program!r}, '--no_history', '--no_skip_unreachable', '-ef', '/dev/null', '--host_file', {file!r}, {hosts!r}, 'cat; echo hi; sleep 0.5'], preexec_fn=os.setpgrp)\n"
+		"_, status = os.waitpid(job.pid, os.WUNTRACED)\n"
+		"if os.WIFSTOPPED(status): os.killpg(job.pid, signal.SIGKILL)\n"
+		"print('stopped' if os.WIFSTOPPED(status) else 'ended', os.WIFEXITED(status) and os.WEXITSTATUS(status))\n"
+	).format(program=multiSSH3.__file__, file=str(tmp_path / "hosts"), hosts=",".join("127.0.0.{}".format(number + 1) for number in range(count)))
+	returncode, shown = _run_on_new_terminal(code, dict(_cli_env_with_fake_ssh(tmp_path), TERM="xterm"))
+
+	assert returncode == 0 and shown.splitlines()[-1] == "ended 0", shown
+	# (cat found nothing to read, and nothing was drawn)
+	assert " hi" in shown and "\x1b[?1049h" not in shown
+
+
+def test_in_the_background_ssh_asks_nothing_as_beside_the_display(fake_host, monkeypatch):
+	# (its question would stop mssh too: a script's timeout then never ends. With -nw it asks, as plain ssh does, and waits for fg)
+	monkeypatch.setattr(multiSSH3, "_in_background_of_terminal", lambda: True)
+
+	assert _terminal_decisions(fake_host, monkeypatch, tui=True) == [False]
+	assert _terminal_decisions(fake_host, monkeypatch) == [True]
+
+
 def _terminal_decisions(fake_host, monkeypatch, count=1, max_connections=4, tui=False, return_unfinished=False):
 	import curses
 	seen = []
