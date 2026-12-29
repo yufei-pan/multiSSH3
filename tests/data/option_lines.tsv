@@ -124,6 +124,7 @@ web1 -M power status -iu operator	ipmi 'power status' [ipmi_username=operator]	i
 web1 -z uptime	exit 2	exit 2	exit 2	-
 web1 uptime ' -u root -x'	exit 2	exit 2	exit 2	-
 -G web1 /srv/x	exit 66	exit 66	exit 66	-
+-k --config_file=none.json web1 'a$b' -G	exit 66	exit 66	exit 66	-
 -G web1 ./clean.sh -X web2	exit 66	exit 66	exit 66	-
 web1 'df -h' -G -X web2	exit 66	exit 66	exit 66	-
 -h web1 uptime	help	help	help	-

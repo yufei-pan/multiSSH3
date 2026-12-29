@@ -9700,23 +9700,24 @@ def _shown_option_word(word, readings):
 def _options_typed(argv, actions):
 	'''
 	The options of argv as mssh up to 6.91 read them, anywhere on the line: a list of (how many words that are no option and no value stand in front of it, where the
-	word behind it and its value stands, the word, its readings), and where the last word stands that is no option and no value (-1: there is none). Of a line that
-	it did not stop at.
+	word behind it and its value stands, the word, its readings, whether it stands behind a word of a command that is in quotes), and where the last word stands that
+	is no option and no value (-1: there is none). Of a line that it did not stop at.
 	'''
 	words = _own_words(argv, actions, True)[0]
 	places, found = [], []
-	index = 0
+	index, quoted = 0, False
 	while index < len(words) and words[index] != '--':
 		word = words[index]
 		index += 1
 		verdict, readings, attached = _read_word(word, actions)
 		if verdict == 'positional':
 			places.append(index - 1)
+			quoted = quoted or len(places) > 1 and bool(_SHELL_CHARACTERS.intersection(word))
 		elif verdict == 'options':
 			if attached is None and readings[-1].nargs != 0 and index < len(words) and _read_word(words[index], actions)[0] == 'positional':
 				# its value
 				index += 1
-			found.append((len(places), index, word, readings))
+			found.append((len(places), index, word, readings, quoted))
 	return found, places[-1] if places else -1
 
 def _is_no_copy(args, argv, actions=None):
@@ -9742,7 +9743,7 @@ def _is_no_copy(args, argv, actions=None):
 	def bare(word):
 		return {'/', os.sep}.isdisjoint(word)
 	found, last = _options_typed(argv, actions or get_parser()._option_string_actions)
-	taken = [(at, word) for places, at, word, readings in found if places > 1 and any(action.dest in ('file', 'file_sync') for action in readings)]
+	taken = [(at, word) for places, at, word, readings, _ in found if places > 1 and any(action.dest in ('file', 'file_sync') for action in readings)]
 	if not taken:
 		return False
 	folder, place = os.path.split(first)
@@ -9819,18 +9820,18 @@ def _as_up_to_6_91(typed, actions):
 	# a -G with no path to fetch: 6.91 took off one behind a word of the command and ran the rest
 	fetchless = args.gather_mode and not (args.file or args.file_sync)
 	if fetchless:
-		behind = [(args.commands[:places - 1], readings) for places, _, _, readings in taken if places > 1]
-		if not any('gather_mode' in [action.dest for action in readings] and not any(map(_SHELL_CHARACTERS.intersection, words)) for words, readings in behind):
+		behind = [(readings, quoted) for places, _, _, readings, quoted in taken if places > 1]
+		if not any(not quoted and 'gather_mode' in [action.dest for action in readings] for readings, quoted in behind):
 			return None
 		# (ls -G, usermod -aG wheel joe)
-		if command and len(behind) == 1 and behind[0][1][-1].nargs == 0:
+		if command and len(behind) == 1 and behind[0][0][-1].nargs == 0:
 			return None
 	if not command:
 		# a command in quotes: mssh's options go on behind it, but those of a copy ('sudo rm' -f x would put x in the place of a file "sudo rm")
 		taken, text = [option for option in taken if any(action.dest in _COPY_OPTIONS for action in option[3])], _COPY_NOTE
 		if not fetchless and any(places < 2 for places, *_ in taken):
 			taken = []
-	taken = list(dict.fromkeys(_shown_option_word(word, readings) for places, _, word, readings in taken if places > 1))
+	taken = list(dict.fromkeys(_shown_option_word(word, readings) for places, _, word, readings, _ in taken if places > 1))
 	if taken:
 		return text.format(', '.join(taken), 'it' if len(taken) == 1 else 'them')
 	# (read here alone: where the command gets an option's value the rule's reading can stop, as at that of -ea ' -p 2222 -v', which mssh takes above)
