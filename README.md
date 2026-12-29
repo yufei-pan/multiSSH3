@@ -1497,7 +1497,6 @@ __DEBUG_MODE = False
 - If you fetched a pattern with a `[!x]` in it by scp ( `mssh -W -G -f '/var/log/app[!2].log' nodes ./logs/`, or from hosts without rsync ): up to 6.91 it brought the files that the `[!2]` was to leave out, or none. Fetch those again.
 - If you fetch a pattern by an scp before OpenSSH 9.0 here ( CentOS 7, EL8 ) to a name where a file lies ( `./logs/HOST`, from a run that found one match ): with more than one match the host fails now, with 1, and the file stays. Each match was written over the one before, with exit code 0, and the last one was left. Move the file away, and end the destination with a `/`.
 - If a script runs `timeout 10 mssh ...`, or `mssh ... &`, at a terminal: it runs without the display now, as with `-nw`. The display stopped it, and `timeout` with it, until somebody brought it to the foreground.
-- If a program calls `main()` more than once: the second call no longer has what the first set for its own run ( `--config_file` with its `DEFAULT_PASSWORD`, `-dt`, `--force_truecolor`, `--debug`, the hosts file that it read ). Give those again. What the program itself sets in the module holds.
 
 **Better now**
 
@@ -1554,7 +1553,7 @@ In zsh, in fish, in bash with ble.sh and in mssh's line editor, a path on the ho
 - An `--ipmi` host that fails shows what `ipmitool` said.
 - Where one host printed a line more than the others, the lines behind it are shown once for all of them, not once for each host.
 - In the display the `-t` countdown and a progress line stay in their row, and push no output out of a full window.
-- If you import multiSSH3: a host whose lookup failed once is in the next `run_command_on_hosts` call again ( it was left out of every later one ), `generate_output()` shows the results of each of several commands, `timeout=None` is no timeout, the dict of `expand_hostnames()` is your own to change, and a second `main()` counts its own failures alone ( what the first was given by `--config_file`, `-dt` and `--force_truecolor`, and the hosts file it read, carry over to it until 6.92 ).
+- If you import multiSSH3: a host whose lookup failed once is in the next `run_command_on_hosts` call again ( it was left out of every later one ), `generate_output()` shows the results of each of several commands, `timeout=None` is no timeout, the dict of `expand_hostnames()` is your own to change, and a second `main()` counts its own failures alone ( what the first was given by `--config_file`, `-dt` and `--force_truecolor`, and the hosts file it read, still carry over to it: [limitations](docs/limitations.md#a-second-main-in-a-program-keeps-settings-of-the-first) ).
 - ble.sh: `sudo mssh` and `nohup mssh` complete as in plain bash. A word that ble.sh keeps in the environment no longer reaches ssh under `set -a`.
 - zsh: with a quote open and only blanks behind the cursor, TAB no longer takes the opening quote off the line: it lists the names and puts nothing in ( [limitations](docs/limitations.md#in-zsh-in-a-quote-left-open-with-only-blanks-behind-the-cursor-tab-lists-the-names-and-puts-nothing-in) ).
 - A password in quotes with a blank in it, behind an option with `pass` in its name or behind `sshpass`, asks no host at TAB.

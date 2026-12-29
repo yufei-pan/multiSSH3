@@ -833,9 +833,3 @@ entries go last, in the same commit as the change:
 - Why we had to change: the terminal stops a job in the background that sets its modes, and with it all that is in that job, `timeout` too: the script stood still for good.
 - Original design was wrong because: "stdin and stdout are a terminal" was taken for "somebody looks at us there".
 - Lesson: ask who is in the terminal's foreground too. Run each thing that draws or asks under `timeout` in a script, and with `&`.
-
-## 2026-12-28 multiSSH3: a second main() has no setting of the first
-- Changed: when a program calls `main()` again, the settings that the call before changed ( `--config_file`, `-dt`, `--force_truecolor`, `--debug`, the programs' paths, the hosts file read ) are put back first, each only where it is still as that call left it.
-- Why we had to change: the second call sent the password of the first one's config, and went to the address that the first one's hosts file gave.
-- Original design was wrong because: mssh was one command in one process, and options were written into the module's settings.
-- Lesson: what a command's options change belongs to that call. Take back only what is still as the call left it, so that what the program set itself holds.
