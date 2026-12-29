@@ -261,7 +261,7 @@ def test_a_generator_of_commands_is_run_with_the_history_on(here, tmp_path):
 	hosts = multiSSH3.run_command_on_hosts("h1", (command for command in ("true", "date")), no_start=True, no_history=False, history_file=str(history))
 
 	assert [host.command for host in hosts] == ["true", "date"]
-	assert history.read_text().endswith("\ttrue date\n")
+	assert history.read_text().endswith("\t'true;' date\n")
 
 
 @pytest.mark.parametrize("path", [" ", "''", '" "'], ids=repr)

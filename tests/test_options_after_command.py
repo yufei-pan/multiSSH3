@@ -125,6 +125,22 @@ def test_a_lone_g_is_the_commands(read):
 	assert read(['web1', 'ls', '-G', '-a']) == ("run 'ls -G -a'", [])
 
 
+@pytest.mark.parametrize('commands, line', [
+	(['uptime', 'df -h'], "web1 'uptime;' 'df -h'"), (['df -h', 'uptime'], "web1 'df -h' uptime"), (['ls -la'], "web1 'ls -la'"), (["grep 'a b' f"], None),
+	(['uptime', 'date'], "web1 'uptime;' date"), (['-x', 'df -h'], None),
+])
+def test_the_line_kept_of_a_run_means_the_same_in_every_version(read, monkeypatch, commands, line):
+	kept = multiSSH3.getStrCommand('web1', commands, shortend=True, typed_hosts=True).split(' -su ')[-1].split(' -nsu ')[-1]
+	assert line is None or kept.split(None, 1)[1] == line.split(None, 1)[1]
+	argv = shlex.split(kept)
+	argv = argv[argv.index('web1'):]
+	# (one that starts with a ";" command behind a "--" too)
+	assert multiSSH3._as_up_to_6_91(argv, ACTIONS) is None
+	made, notes = read(argv)
+	assert notes == []
+	assert ' '.join(shlex.split(made)[1:]).replace(';', '') == ' '.join(commands)
+
+
 # ---------------------------------------------------------------- one on one
 
 @pytest.mark.parametrize('typed', [True, False])

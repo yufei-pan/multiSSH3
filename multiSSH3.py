@@ -8151,6 +8151,9 @@ def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSepe
 				if list(expand_hostnames(names.split(','), username=username)) == targets), ','.join(targets))
 	argsStr = __formCommandArgStr(shortend = shortend, **kwargs)
 	commands = format_commands(commands)
+	if (len(commands) > 1 and commands[0].strip() and not any(map(kwargs.get, ('oneonone', 'file', 'file_sync', 'gather_mode', 'ipmi'))) and not _in_quotes(commands[0])):
+		# (typed so they are one command: a ; behind the first keeps them apart)
+		commands = [commands[0] + ';'] + list(commands[1:])
 	commandStr = ' '.join(_shell_quote(command) for command in commands)
 	hostStr = _shell_quote(hostStr)
 	if any(command.startswith('-') for command in commands):
