@@ -725,7 +725,7 @@ mssh -f ./data/ allServers /tmp/data/
 ### `-W, --scp` | _`DEFAULT_SCP`_
 - Use scp for copying files by default instead of trying rsync.
 - Can speed up operation if we know rsync will not be available on remote hosts.
-- A pattern fetched into a folder that is not there makes that folder ( its last part alone ), so that all files come: `mssh -W -G -f '/var/log/app*.log' nodes './logs/#HOST#/'`. Keep the `/` at the end: without it one match is kept as the file `./logs/HOST`, and with an scp before OpenSSH 9.0 here a later fetch of several writes each over it, with exit code 0.
+- A pattern fetched into a folder that is not there makes that folder ( its last part alone ), so that all files come: `mssh -W -G -f '/var/log/app*.log' nodes './logs/#HOST#/'`. Keep the `/` at the end: without it one match is kept as the file `./logs/HOST`, and with an scp before OpenSSH 9.0 here a later fetch of several writes each over it, with exit code 0 and a `Note:` on stderr after the run.
 - scp's own rules apply to the rest: a trailing slash makes no difference, `./data/` copies the directory itself (to `/dest/data` when `/dest` exists).
 - Remote paths are taken as written, whatever version scp is: blanks, quotes, a `\` and a `$` belong to them; only a `~` at the start, and globs in a path to fetch ( `/var/log/*.log` ), are read on the host. scp's legacy protocol (the default before OpenSSH 9.0, or `-O`) hands remote paths to the host's shell, so mssh puts a backslash before each character the shell reads specially. To know which protocol the local scp uses, mssh runs it once with `-v` and a stand-in for ssh that connects nowhere.
 
@@ -1503,6 +1503,7 @@ __DEBUG_MODE = False
 - What a busy jump host turns away with `Broken pipe` is tried again too.
 - A path on the host with a glob and a `\` of its own in one name ( `mnt-a\x2d*`, as systemd writes its units ) is found beside a blank too, and with an rsync from before 2022 here. Up to 6.91 one without the `\` ( `mnt-ax2dd` ) could be taken for it, also as the folder to copy into, with exit code 0.
 - A command line with a byte that is no UTF-8 is recorded in the history. So is every line with a letter beyond ASCII in the C locale on Python 3.6.
+- Where you fetch a pattern by an scp before OpenSSH 9.0 here ( CentOS 7, EL8 ) to a name where a file lies, a `Note:` on stderr says so after the run, once: that scp writes every match over the file, and the last one alone is left, with exit code 0 ( as before; [more](docs/limitations.md#a-pattern-fetched-by-an-old-scp-over-a-file-that-lies-there-keeps-one-of-its-files) ). It comes with one match too.
 
 ## Upgrading to 6.91 from 6.90
 

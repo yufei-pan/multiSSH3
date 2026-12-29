@@ -1331,6 +1331,7 @@ class Host:
 		self.unreachable = None # what the run's tries showed of the host's ssh, set as each try ends: True when the last try that told found it unreachable (_found_unreachable, or -t stopped it before anything came back), False when it showed the host answered; None while no try told (a failed ssh-copy-id, ipmitool or redfishtool run here; nothing started)
 		self.gathers_to = None # a gather by rsync: its local destination, unless that was a symbolic link before the run (see _take_off_sent_link)
 		self.links_aside = [] # a gather by scp in rsync's place: the local links that made way for it, (path, target) (see _put_back_links)
+		self.over_a_file = False # a gather whose legacy scp wrote what a pattern matches over a file here: how many came it does not tell (see _note_patterns_over_files)
 
 	def __iter__(self):
 		return zip(['name', 'command', 'returncode', 'stdout', 'stderr'], [self.name, self.command, self.returncode, self.stdout, self.stderr])
@@ -4246,6 +4247,10 @@ def _scp_cannot_copy_like_rsync(host):
 		return f'it would have to list the {len(sources)} entries of {directories} on its command line, more than a command line holds.'
 	return None
 
+def _is_pattern(path):
+	'''Whether a path to fetch may stand for several files. (Braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id}.)'''
+	return glob.has_magic(path) or _brace_alternatives(path) != [path]
+
 def _make_gather_directory(host, like_rsync):
 	'''
 	Before a gather's scp that stands in for rsync (like_rsync): make the destination, where it is missing, for several sources, a pattern, or where a / ends it,
@@ -4253,9 +4258,7 @@ def _make_gather_directory(host, like_rsync):
 	so for a pattern with --scp too, whose own rules hold for the rest.
 	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
-	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
-	pattern = glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
-	directory = pattern or like_rsync and host.command.endswith(('/', os.sep))
+	directory = _is_pattern(host.files[0]) or like_rsync and host.command.endswith(('/', os.sep))
 	if (len(host.files) == 1 or not like_rsync) and not (len(host.files) == 1 and directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
 		return False
 	try:
@@ -5414,6 +5417,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
 		if made:
 			_settle_gather_directory(host, returncode, scp_like_rsync)
+		elif (returncode == 0 and useScp and host.gatherMode and len(host.files) == 1 and _is_pattern(host.files[0]) and os.path.isfile(host.command)
+				and not host.command.startswith('/dev/') and _scp_uses_remote_shell(formatedCMD[formatedCMD.index(_binPaths['scp']):formatedCMD.index('--')])):
+			# (not /dev/stdout: that is scp's own, which shows all, and mssh's may be a file)
+			host.over_a_file = True
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
@@ -7176,6 +7183,13 @@ def _note_rights_gathered(hosts, started):
 		eprint('Note: other users can enter a folder that was fetched into, and mssh did not look at all that lies there for files that give rights to whoever uses them: it stops '
 			'when that has taken as long as the fetch. README says under -G how to find them.')
 
+def _note_patterns_over_files(hosts):
+	'''After a gather, say once where one file may be left of several (Host.over_a_file).'''
+	names = [host.name for host in hosts if host.over_a_file]
+	if names:
+		eprint('Note: a file lay at the destination of {}, and this scp writes every file that a pattern matches over it: of more than one, only the last is left. '
+			'To keep them all, move the file away and end the destination with a /.'.format(','.join(compact_hostnames_local(names))))
+
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''
 	Print / generate the output of the hosts to the terminal: of every host, whether it failed or not, and however quiet the run was. (Those that failed
@@ -7933,6 +7947,7 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 			_stream_output(hosts,json,greppable=greppable)
 			_note_unasked_passwords(ran, password)
 			_note_rights_gathered(ran, started)
+			_note_patterns_over_files(ran)
 		# every reader has ended: the hosts hold their lines, the pool would keep them past the hosts
 		_reset_shared_lines(sharing=False)
 	else:

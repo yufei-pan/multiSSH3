@@ -466,16 +466,19 @@ def test_a_stopped_copy_goes_on_from_the_folder_that_extraargs_names(real_host, 
 	assert (destination / "big").read_bytes() == data and not beside.exists()
 
 
-@pytest.mark.parametrize("pattern, left", [("a1*", "one"), ("a*.log", "two")], ids=["one_match", "two"])
-def test_what_a_pattern_matches_is_written_by_legacy_scp_into_the_file_that_lies_there(real_host, pattern, left):
+@pytest.mark.parametrize("pattern, left, beside", [("a1*", "one", ["127.0.0.2"]), ("a*.log", "two", ["127.0.0.2", "127.0.0.2/a1.log", "127.0.0.2/a2.log"])], ids=["one_match", "two"])
+def test_a_pattern_over_a_file_is_legacy_scp_s_to_write_and_a_note_says_so_once(real_host, capsys, pattern, left, beside):
 	(real_host.srv / "a1.log").write_text("one")
 	(real_host.srv / "a2.log").write_text("two")
-	old, other = real_host.here / "h1", real_host.here / "other"
+	old, other = real_host.here / "127.0.0.1", real_host.here / "other"
 	old.write_text("old, and longer than what comes")
 	os.link(str(old), str(other))
 	legacy = "" if multiSSH3._scp_uses_remote_shell([shutil.which("scp"), "-rp"]) else "-O"
 
-	host = real_host.fetch([real_host.srv / pattern], old, scp=True, extraargs=legacy)
+	hosts = multiSSH3.run_command_on_hosts("127.0.0.1,127.0.0.2", str(real_host.here) + "/#HOST#", file=str(real_host.srv / pattern), gather_mode=True, scp=True, no_watch=True,
+		no_history=True, called=True, no_output=False, will_update_unreachable_hosts=False, extraargs="-S {} {}".format(real_host.ssh, legacy))
 
-	# (it stays the same file, with its other name, and nothing comes beside it; scp ends with 0 either way)
-	assert (host.returncode, other.read_text(), _tree(real_host.here)) == (0, left, ["h1", "other"])
+	# (scp ends with 0 either way; the file stays the same one, with its other name, and nothing of mssh's own is left)
+	assert [host.returncode for host in hosts] == [0, 0] and other.read_text() == left
+	assert _tree(real_host.here) == ["127.0.0.1"] + beside + ["other"]
+	assert [line.split(",")[0] for line in capsys.readouterr().err.splitlines() if line.startswith("Note: ")] == ["Note: a file lay at the destination of 127.0.0.1"]

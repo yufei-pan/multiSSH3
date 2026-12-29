@@ -1949,13 +1949,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: deferred
 - What the operator sees: with an scp of OpenSSH before 9.0 here (CentOS 7, EL8), `mssh -G -f '/var/log/app*.log' nodes './logs/#HOST#'` from hosts
   without rsync, where `./logs/HOST` is a file, as a run leaves it that found one match, or a link of yours to nothing: each file is written over it,
-  the last one stays, and the exit code is 0. So it is with `-W`, and where this machine has no rsync. As in 6.89. The other way round, a run
+  the last one stays, and the exit code is 0. A `Note:` on stderr says after the run on which hosts that may be so; it comes with one match too, which is
+  right. So it is with `-W`, and where this machine has no rsync. As in 6.89. The other way round, a run
   that is stopped midway leaves `./logs/HOST` a folder with a part of one file in it, and the next run puts its one match there.
 - The way out: a `/` at the end of the destination: mssh then makes the folder, or scp fails where a file stands.
 - Why: that scp does so by itself, and does not tell how many files came. For one, the common case, it is right. To look first, mssh would have to fetch into
   a folder beside the file and write the file itself: a second copy, which can fail where scp does not (no room for both, a folder that cannot be written to,
   `/dev/stdout`). To ask the host first is one login more each time.
 - Revisit when: 6.93, to settle whether it stays so.
+- Narrowed: 6.92: the note.
 - Narrowed: 6.91: with `-W`, and without rsync here, mssh makes a folder that is not there for a pattern too. Up to 6.90 one of the files was kept there as well.
 
 ### After a run, a typed list with a host that is down does not come first
