@@ -2,6 +2,23 @@
 
 The rows of docs/progress.md's "Questions waiting for the user" that were decided or answered, and the Calls to confirm of the releases before 6.72. They were moved here word for word on 2026-12-19, in the order they stood, newest first. Each decided known limitation's entry in docs/limitations.md carries its Approved line.
 
+- Answered 2026-12-28 at 21:24 PST by the user (a pick in chief's dialog, U909): "In two steps (Recommended)". The option as they saw it: "6.92: every line that mssh refuses today runs as typed; a line that works today stays as it is, with one line that says what to write instead. After four weekly cas-toolbox releases, as you chose for TSVZ, the rule holds for every line. The price: until then `shutdown -r +5` still powers off, with that warning line above it." The question as asked: **QBW (2026-12-28, for 6.92; the build of this part waits for it, the rest of 6.92 does not). mssh: your rule for a command without quotes. How should it come?** Your words of 2026-12-28: "maybe if they do not use quotes, we treat the first non option as inditcation that all later part as quoted with this nonoption?" In one sentence: **mssh's options stand in front of the command; from the command's first word on, the rest of the line is the command, as if it were in quotes.** ssh and pdsh work this way too. Tried on 778 lines made to break it.
+
+  | You type | Today | With the rule |
+  |---|---|---|
+  | `mssh nodes ls -la` (also `df -h`, `tail -f LOG`) | an error, or mssh's help | runs |
+  | `mssh nodes shutdown -r +5` | runs `shutdown` five times: power off | reboots in 5 minutes |
+  | `mssh nodes uptime -q` | mssh's quiet mode | `uptime -q`, which fails. Type `mssh -q nodes uptime` |
+  | `mssh nodes ./clean.sh -X head1` | head1 is left out | runs on head1 too. Type `mssh -X head1 nodes ./clean.sh` |
+  | `mssh nodes ./data -fs` | copies `./data` | tries to run `./data`. Type `mssh nodes -fs ./data` |
+
+  - Unchanged: options between the hosts and the command (`mssh all -fs /tmp/test.txt`), and options behind a command in quotes (`mssh all 'free -h' -j`).
+  - Also new: `mssh nodes uptime 'df -h'` is one command (type `'uptime; df -h'`), and the question "1/m/n" goes. One word in quotes (`'uptime' -q`) counts as without: your shell takes the quotes off.
+  - It reverses your pick of 2026-12-27 that `uptime -q` stays mssh's, and it breaks lines that work today; you said on 2026-12-02 "please keep cas working". Tried with 28 common commands: three in four refuse such an option, so a script sees an error. A script of your own mostly ignores it and runs (`-X`, `-m 1`).
+  - (a, recommended) **In two steps.** In 6.92 every line that mssh refuses today runs as typed. A line that works today stays as it is, with one line that says what to write instead. After four weekly cas-toolbox releases, as you chose for TSVZ, the rule holds for every line. The price: until then `shutdown -r +5` still goes wrong, with that line above it.
+  - (b) All at once in 6.92, with one line before each such run. Simpler, but a nightly job with `-X head1` behind its script runs on head1 right after the upgrade.
+  - (c) Not this rule, but the plan from your four earlier picks: `uptime -q` and most copies stay as they are, `hostname -I` still loses its `-I`, and there are more special cases.
+  - Whoever wants it now writes `--` in front of the command: `mssh nodes -- shutdown -r +5`.
 - Answered 2026-12-28 at about 20:36 PST by the user (a pick in chief's dialog, U888): "-R to the command (Recommended)": `-R` alone goes to the command; `-eo` and `--error_only` stay mssh's. (Outranked the same minute by the rule that the user typed: docs/progress.md, the row on the options of a remote command.) The question as asked: **QBU (2026-12-28, for 6.92). `mssh nodes chown joe /srv -R` changes /srv alone, not what is in it, and ends with 0:** a `-R` at the very end is mssh's own "show only errors". It is so today. The option you picked said that mssh's display options behind the last word stay mssh's (`uptime -q`).
   - (a, recommended) **`-R` alone goes to the command;** `-eo` and `--error_only` stay mssh's. The price: a script that ends in `uptime -R` fails, and mssh says why.
   - (b) It stays mssh's: README warns of it, and TAB marks it before Enter.
