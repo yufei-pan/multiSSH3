@@ -2,6 +2,7 @@ import glob
 import io
 import os
 import errno
+import stat
 import threading
 
 import pytest
@@ -955,6 +956,29 @@ def test_scp_fetches_a_pattern_to_what_is_no_file_as_the_operator_names_it(fake_
 	_, (argv,) = _copy_with_results(fake_host, monkeypatch, [FakeProc()], ["/var/log/app*"], command=str(place), scp=True, gatherMode=True)
 
 	assert argv[-1] == str(place) and [path.name for path in tmp_path.iterdir()] == ["new"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="modes")
+def test_one_match_that_its_owner_may_not_read_is_written_too(fake_host, monkeypatch, tmp_path):
+	# (as /etc/shadow, whose mode scp -p gives to what it fetches)
+	old = tmp_path / "h1"
+	old.write_text("old")
+	monkeypatch.setattr(multiSSH3, "_scp_uses_remote_shell", lambda argv: True)
+
+	def scp(argv, **kwargs):
+		came = os.path.join(argv[-1], "shadow")
+		with open(came, "w") as file:
+			file.write("new")
+		os.chmod(came, 0)
+		return FakeProc()
+	monkeypatch.setitem(multiSSH3._binPaths, "scp", "scp")
+	_patch_popen(monkeypatch, scp)
+	host = fake_host("mock-a", str(old), files=["/etc/shad*"], scp=True, gatherMode=True)
+	multiSSH3.run_command(host, threading.Semaphore(1), timeout=5)
+
+	assert host.returncode == 0 and stat.S_IMODE(old.stat().st_mode) == 0
+	old.chmod(0o600)
+	assert old.read_text() == "new"
 
 
 def _a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode, **host_kwargs):

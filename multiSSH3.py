@@ -4272,18 +4272,28 @@ def _make_gather_directory(host, like_rsync, scp_argv):
 def _settle_gather_directory(host, returncode, like_rsync, made):
 	'''
 	After that scp, as rsync leaves the directory: none where nothing came, and where a glob matched one file, that file under its name. With --scp one
-	directory that a glob matched takes the name too, as scp gives it to that. From a directory made beside a file, one file takes that one's place, and more
+	directory that a glob matched takes the name too, as scp gives it to that. From a directory made beside a file, one file is written into that one, and more
 	are no copy, as with rsync and with scp from OpenSSH 9.0 on. Returns the try's code.
 	'''
 	if made != host.command:
 		names = os.listdir(made)
 		try:
 			if returncode == 0 and len(names) == 1 and os.path.isfile(os.path.join(made, names[0])):
-				os.replace(os.path.join(made, names[0]), os.path.realpath(host.command))
+				# into the file that is there, as that scp wrote one: its owner and other names stay, a mount is written, a write-protected one refuses
+				got, there = os.path.join(made, names[0]), os.path.realpath(host.command)
+				came = os.stat(got)
+				# (one that its owner may not read, as /etc/shadow)
+				os.chmod(got, came.st_mode | stat.S_IRUSR)
+				shutil.copyfile(got, there)
+				# (its mode and times, as scp -p leaves them)
+				os.chmod(there, stat.S_IMODE(came.st_mode))
+				os.utime(there, ns=(came.st_atime_ns, came.st_mtime_ns))
 			elif returncode == 0:
-				raise OSError('it is no directory, and {} came. Move it away, and run this again'.format('a directory' if len(names) == 1 else '{} names'.format(len(names))))
+				_report(host, 'Error: nothing is written to {}: it is no directory, and {} came. Move it away, and run this again'.format(
+					host.command, 'a directory' if len(names) == 1 else '{} names'.format(len(names))))
+				returncode = 1
 		except OSError as error:
-			_report(host, f'Error: nothing is written to {host.command}: {error}')
+			_report(host, f'Error: {host.command}: {error}')
 			returncode = 1
 		shutil.rmtree(made, ignore_errors=True)
 		return returncode

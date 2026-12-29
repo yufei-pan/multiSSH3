@@ -5,6 +5,7 @@ fake runs for the decisions in between.
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import threading
 
@@ -464,3 +465,41 @@ def test_a_stopped_copy_goes_on_from_the_folder_that_extraargs_names(real_host, 
 	(destination / "big").unlink()
 	assert copy([source / "big"], str(destination) + "/").returncode == 0
 	assert (destination / "big").read_bytes() == data and not beside.exists()
+
+
+def _legacy_scp():
+	'''The word that has this scp hand paths to the host's shell, as one of OpenSSH before 9.0 does without it.'''
+	return "" if multiSSH3._scp_uses_remote_shell([shutil.which("scp"), "-rp"]) else "-O"
+
+
+def test_one_match_of_a_pattern_is_written_into_the_file_that_lies_there(real_host):
+	source = real_host.srv / "a1.log"
+	source.write_text("new")
+	source.chmod(0o640)
+	os.utime(str(source), (981173106, 981173106))
+	old = real_host.here / "h1"
+	old.write_text("old, and longer than what comes")
+	old.chmod(0o600)
+	os.link(str(old), str(real_host.here / "other"))
+	inode = old.stat().st_ino
+
+	host = real_host.fetch([real_host.srv / "a*.log"], old, scp=True, extraargs=_legacy_scp())
+
+	assert host.returncode == 0
+	# (the same file, with its other name, and mode and times as scp -p leaves them)
+	assert (real_host.here / "other").read_text() == "new" and old.stat().st_ino == inode
+	assert (stat.S_IMODE(old.stat().st_mode), int(old.stat().st_mtime)) == (0o640, 981173106)
+	assert _tree(real_host.here) == ["h1", "other"]
+
+
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="root writes into any file")
+def test_a_write_protected_file_stays_where_a_pattern_is_fetched_over_it(real_host):
+	(real_host.srv / "a1.log").write_text("new")
+	old = real_host.here / "h1"
+	old.write_text("old")
+	old.chmod(0o400)
+
+	host = real_host.fetch([real_host.srv / "a*.log"], old, scp=True, extraargs=_legacy_scp())
+
+	assert (host.returncode, old.read_text(), stat.S_IMODE(old.stat().st_mode)) == (1, "old", 0o400)
+	assert _tree(real_host.here) == ["h1"]
