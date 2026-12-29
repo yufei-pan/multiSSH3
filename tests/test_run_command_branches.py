@@ -981,6 +981,28 @@ def test_one_match_that_its_owner_may_not_read_is_written_too(fake_host, monkeyp
 	assert old.read_text() == "new"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="modes and the length of a name")
+@pytest.mark.parametrize("name", ["h1", "x" * 240], ids=["folder_not_writable", "name_too_long"])
+@pytest.mark.parametrize("source", ["/var/log/app*.log", "/var/log/app1*.log"], ids=["several", "one"])
+def test_a_pattern_over_a_file_fails_where_no_folder_can_be_made_beside_it(fake_host, monkeypatch, tmp_path, name, source):
+	# (scp wrote each match over the file, the last one was left, return code 0)
+	if name == "h1" and os.geteuid() == 0:
+		pytest.skip("root writes into any folder")
+	there = tmp_path / "there"
+	there.mkdir()
+	old = there / name
+	old.write_text("old")
+	monkeypatch.setattr(multiSSH3, "_scp_uses_remote_shell", lambda argv: True)
+	there.chmod(0o555 if name == "h1" else 0o755)
+	try:
+		host, argvs = _copy_with_results(fake_host, monkeypatch, [], [source], command=str(old), scp=True, gatherMode=True)
+	finally:
+		there.chmod(0o755)
+
+	assert (host.returncode, argvs, old.read_text()) == (1, [], "old")
+	assert any(line.startswith("Error: nothing is written to ") and "no folder can be made beside it" in line for line in host.stderr)
+
+
 def _a_gather_by_scp(fake_host, monkeypatch, tmp_path, sources, destination, laid_out, returncode, **host_kwargs):
 	'''A gather that legacy scp runs, with host_kwargs scp=True, or takes over from rsync: the files below here afterwards, and the return code. Returns the host.'''
 	remote, here = tmp_path / "remote", tmp_path / "here"

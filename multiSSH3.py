@@ -4251,7 +4251,7 @@ def _make_gather_directory(host, like_rsync, scp_argv):
 	Before a gather's scp that stands in for rsync (like_rsync): make the destination, where it is missing, for several sources, a pattern, or where a / ends it,
 	as rsync does. Without it scp fails for several sources, and legacy scp writes each file that a pattern matches over the one before, with return code 0:
 	so for a pattern with --scp too, whose own rules hold for the rest. Where a file has the name of a pattern's destination, a directory beside it for legacy scp (scp_argv, its options, tell).
-	Returns the one that it made, or None. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
+	Returns the one that it made, or None, and raises OSError where one beside a file cannot be made. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
 	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
 	pattern = glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
@@ -4265,6 +4265,9 @@ def _make_gather_directory(host, like_rsync, scp_argv):
 	try:
 		os.mkdir(made)
 	except OSError:
+		if made != host.command:
+			# no folder beside the file: scp would write each file that the pattern matches over that one, and end with 0
+			raise
 		# it is there, or scp says why it cannot be
 		return None
 	return made
@@ -5438,7 +5441,11 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		tool = None
 		if not host.shell and (not host.ipmi or ipmi_definition.get('ipmi_method') == 'ssh_ipmitool'):
 			tool = ('scp' if useScp else 'rsync') if host.files else 'ssh'
-		made = _make_gather_directory(host, scp_like_rsync, formatedCMD[formatedCMD.index(_binPaths['scp']):formatedCMD.index('--')]) if useScp and host.gatherMode else None
+		try:
+			made = _make_gather_directory(host, scp_like_rsync, formatedCMD[formatedCMD.index(_binPaths['scp']):formatedCMD.index('--')]) if useScp and host.gatherMode else None
+		except OSError as error:
+			_report(host, f'Error: nothing is written to {host.command}: no folder can be made beside it ({error.strerror}), which a pattern needs. Fetch to another place.')
+			return 1
 		if made:
 			formatedCMD[-1] = made
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
