@@ -181,6 +181,11 @@ def test_a_lone_g_is_the_commands(read):
 	assert read(['web1', 'ls', '-G']) == ("run 'ls -G'", [])
 
 
+def test_a_g_behind_a_command_in_quotes_runs_nothing(read):
+	# (as up to 6.91. A later version stops at it too, with 2: so it is no row of the table)
+	assert read(['web1', 'df -h', '-G', '-X', 'web2']) == ('exit 66', [])
+
+
 @pytest.mark.parametrize('commands, line', [
 	(['uptime', 'df -h'], "web1 'uptime;' 'df -h'"), (['df -h', 'uptime'], "web1 'df -h' uptime"), (['ls -la'], "web1 'ls -la'"), (["grep 'a b' f"], None),
 	(['uptime', 'date'], "web1 'uptime;' date"), (['uptime', 'date', 'hostname'], "web1 'uptime;' 'date;' hostname"), (['uptime', '', 'date'], "web1 'uptime;' '' date"),
