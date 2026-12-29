@@ -1814,6 +1814,37 @@ def test_a_second_main_starts_afresh(monkeypatch, tmp_path, capsys):
 	assert code == 1 and "failed_hosts: 127.0.0.2" in said
 
 
+def test_a_second_main_has_no_setting_of_the_first(monkeypatch, tmp_path, capsys):
+	# up to 6.91 it had the password, the hosts and the programs of the first one's --config_file, and the addresses of its hosts file
+	(tmp_path / "ssh").write_text("#!/bin/sh\n")
+	(tmp_path / "ssh").chmod(0o755)
+	for name, address in (("one", "127.0.0.1"), ("two", "127.0.0.2")):
+		(tmp_path / (name + ".hosts")).write_text(address + "\tnode1\n")
+	config = tmp_path / "one.json"
+	config.write_text(json.dumps({"DEFAULT_PASSWORD": "of-the-first", "DEFAULT_INTERVAL": 7, "_sshPath": str(tmp_path / "ssh"), "ERROR_MESSAGES_TO_IGNORE": ["x"]}))
+	config.chmod(0o600)
+	ssh = multiSSH3._binPaths.get("ssh")
+	names = ["DEFAULT_PASSWORD", "DEFAULT_INTERVAL", "ERROR_MESSAGES_TO_IGNORE", "__ERROR_MESSAGES_TO_IGNORE_REGEX", "FORCE_TRUECOLOR", "DEFAULT_DIFF_DISPLAY_THRESHOLD", "__DEBUG_MODE"]
+	before = [getattr(multiSSH3, name) for name in names]
+	configs = dict(getattr(multiSSH3, "__configs_from_file"))
+	ran = []
+	monkeypatch.setattr(multiSSH3, "processRunOnHosts", lambda hosts, password, **kwargs: ran.append(([host.ip for host in hosts], password, multiSSH3._binPaths.get("ssh"))))
+
+	def main(*argv):
+		with pytest.raises(SystemExit):
+			multiSSH3.main(["--no_history", "-ef", os.devnull] + list(argv) + ["node1", "true"])
+		return ran.pop()
+
+	assert main("--config_file", str(config), "-dt", "0.1", "--force_truecolor", "--debug", "--host_file", str(tmp_path / "one.hosts")) == (["127.0.0.1"], "of-the-first", str(tmp_path / "ssh"))
+	assert main("--host_file", str(tmp_path / "two.hosts")) == (["127.0.0.2"], before[0], ssh)
+	assert [getattr(multiSSH3, name) for name in names] == before
+	assert getattr(multiSSH3, "__configs_from_file") == configs
+	# what the program itself sets in between holds
+	main("--config_file", str(config), "--host_file", str(tmp_path / "one.hosts"))
+	multiSSH3.DEFAULT_PASSWORD = "of-the-program"
+	assert main("--host_file", str(tmp_path / "one.hosts"))[1] == "of-the-program"
+
+
 @pytest.mark.skipif(os.name != "posix", reason="sh")
 def test_a_timeout_of_none_is_no_timeout(fake_host, monkeypatch, tmp_path):
 	# up to 6.90 the command was started, and given up on with an error of mssh's own

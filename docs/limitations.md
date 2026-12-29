@@ -2257,11 +2257,3 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone has such a program.
 - Approved: chief's decision C1549, 2026-12-26 (not the user's words; to undo: "carry it through each call"). Asked for: no.
 
-### A second main() in a program keeps settings of the first
-- Kind: deferred
-- What the operator sees: in a program that calls `main()` twice, the second call keeps what the first was given by `--config_file`, `-dt` or
-  `--force_truecolor` where it does not give that again: with its own `--config_file`, every setting of the first file that the new one does not set
-  (`DEFAULT_PASSWORD`, `DEFAULT_HOSTS`). It looks names up in the hosts file that the first call read, also with a `--host_file` of its own: a name
-  may go to the address that file gave it. As in 6.90.
-- Why: mssh keeps each as the setting that the next call starts from, and reads a hosts file once in a process.
-- Revisit when: the next version.

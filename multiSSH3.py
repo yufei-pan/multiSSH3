@@ -10483,7 +10483,40 @@ def _closed_output_to_devnull():
 			except OSError:
 				pass
 
+# the settings that the last main() changed: name -> what it found, what it left (_settings_now)
+_changed_by_main = {}
+
+def _settings_now():
+	'''Every setting by its name, and what is worked out from them: (value, a copy of what a dict holds).'''
+	names = list(_BUILTIN_SETTINGS) + ['_binPaths', '__configs_from_file', '__config_file_of']
+	return {name: (globals()[name], dict(globals()[name]) if isinstance(globals()[name], dict) else None) for name in names}
+
 def main(args = None):
+	'''
+	The mssh command. A program may call it again: what an earlier call set for its own run (--config_file, --force_truecolor, the hosts file it read) is
+	taken back first, but for what the program has set itself since.
+	'''
+	global _changed_by_main
+	global __expansion_env_state
+	now = _settings_now()
+	for name, ((value, held), left) in _changed_by_main.items():
+		if now[name][0] is left[0] and now[name][1] == left[1]:
+			if held is not None:
+				value.clear()
+				value.update(held)
+			globals()[name] = value
+	if '_etc_hosts' in _changed_by_main:
+		# (an address may come from the hosts file; what DNS gave is kept)
+		_getIP.cache_clear()
+		__expansion_env_state = None
+	found = _settings_now()
+	try:
+		return _main(args)
+	finally:
+		left = _settings_now()
+		_changed_by_main = {name: (found[name], left[name]) for name in found if found[name][0] is not left[name][0] or found[name][1] != left[name][1]}
+
+def _main(args):
 	global __global_suppress_printout
 	global __mainReturnCode
 	global __failedHosts

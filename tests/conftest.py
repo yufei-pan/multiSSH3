@@ -366,6 +366,8 @@ def restore_module_globals():
 	# every setting a config file can set: a test running main() with --config_file sets them for good
 	settings = {name: _setting_copy(getattr(multiSSH3, name)) for name in multiSSH3._BUILTIN_SETTINGS if hasattr(multiSSH3, name)}
 	_clear_expand_caches()
+	# (what a test's main() changed is put back below, not by the main() of a later one)
+	multiSSH3._changed_by_main = {}
 	yield
 	for name, value in settings.items():
 		setattr(multiSSH3, name, value)
