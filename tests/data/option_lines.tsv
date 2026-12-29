@@ -16,6 +16,7 @@ web1 ls -la	exit 2	run 'ls -la'	run 'ls -la'	-
 web1 ls --color=auto /srv	exit 2	run 'ls --color=auto /srv'	run 'ls --color=auto /srv'	-
 web1 kill -9 123	exit 2	run 'kill -9 123'	run 'kill -9 123'	-
 web1 mkdir -p	exit 2	run 'mkdir -p'	run 'mkdir -p'	warns -p
+web1 du -sh	exit 2	run 'du -sh'	run 'du -sh'	-
 web1 ./clean.sh --all -X web2	exit 2	run './clean.sh --all -X web2'	run './clean.sh --all -X web2'	tells -X
 web1 grep -c 'a b' a.txt	exit 2	run "grep -c 'a b' a.txt"	run "grep -c 'a b' a.txt"	-
 web1 bash -c 'cd /srv && ls'	exit 2	run "bash -c 'cd /srv && ls'"	run "bash -c 'cd /srv && ls'"	-
@@ -54,6 +55,7 @@ web1 tool -G -M	ipmi tool	ipmi tool	run 'tool -G -M'	takes -G, -M
 web1 ls -G -q	run ls [no_watch=True]	run ls [no_watch=True]	run 'ls -G -q'	takes -G, -q
 web1 ls -G -a	run ls [skip_unreachable=False]	run ls [skip_unreachable=False]	run 'ls -G -a'	takes -G, -a
 web1,web2 ./run.sh date -G -11	run ./run.sh date [hosts=web1,web2 oneonone=True]	run ./run.sh date [hosts=web1,web2 oneonone=True]	run './run.sh date -G -11' [hosts=web1,web2]	takes -G, -11
+-11 web1,web2 ./run.sh date -G	run ./run.sh date [hosts=web1,web2 oneonone=True]	run ./run.sh date [hosts=web1,web2 oneonone=True]	run './run.sh date -G' [hosts=web1,web2 oneonone=True]	takes -G
 -G web1 ./x -G	run ./x	run ./x	exit 66	copies -G
 -M web1 sel list -G	ipmi 'sel list'	ipmi 'sel list'	exit 2	copies -G
 web1 ./deploy.sh -t 60 --no_env	run ./deploy.sh [no_env=True timeout=60]	run ./deploy.sh [no_env=True timeout=60]	run './deploy.sh -t 60 --no_env'	takes -t, --no_env

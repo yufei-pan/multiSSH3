@@ -9771,7 +9771,7 @@ _OPTIONS_NOTE = ('Note: mssh takes {0} for its own. ' + _LATER + 'read {1} as pa
 _COPY_NOTE = 'Note: mssh takes {0} for its own. ' + _LATER + 'stop there. Write {1} right behind the hosts ( mssh HOSTS -f FILE -- DESTINATION, mssh HOSTS -fs -- PATH ).'
 _SEVERAL = 'Note: mssh takes these words for {} commands. ' + _LATER + 'take them for one. '
 _SEVERAL_COMMANDS_NOTE = _SEVERAL + "Put them in quotes as one text: 'uptime; df -h' for two commands, " '"grep \'a b\' FILE" for one.'
-# where quotes are no way out: DEFAULT_ONE_ON_ONE counts the commands against the hosts, and ipmitool takes no ";"
+# where quotes are no way out: -11 and DEFAULT_ONE_ON_ONE count the commands against the hosts, and ipmitool takes no ";"
 _ONE_ON_ONE_NOTE = _SEVERAL + "For a command on each host, as now, type -11: mssh web1,web2 -11 -- hostname 'echo b'."
 _IPMI_COMMANDS_NOTE = _SEVERAL + 'ipmitool takes no ";": run mssh once for each command.'
 _LEFT_OUT_NOTE = 'Note: mssh drops a --, or the quotes of an empty word or of a blank, from this command. ' + _LATER + 'keep them. Put the whole command in quotes.'
@@ -9823,8 +9823,8 @@ def _as_up_to_6_91(typed, actions):
 		behind = [(readings, quoted) for places, _, _, readings, quoted in taken if places > 1]
 		if not any(not quoted and 'gather_mode' in [action.dest for action in readings] for readings, quoted in behind):
 			return None
-		# (ls -G, usermod -aG wheel joe)
-		if command and len(behind) == 1 and behind[0][0][-1].nargs == 0:
+		# (ls -G, usermod -aG wheel joe. Behind a typed -11 each word is a command of its own)
+		if command and not args.oneonone and len(behind) == 1 and behind[0][0][-1].nargs == 0:
 			return None
 	if not command:
 		# a command in quotes: mssh's options go on behind it, but those of a copy ('sudo rm' -f x would put x in the place of a file "sudo rm"). So does a -G with no
@@ -9841,7 +9841,7 @@ def _as_up_to_6_91(typed, actions):
 		return None
 	if all(len(word.split()) < 2 for word in args.commands):
 		return None if ' '.join(args.commands) == _one_command(rule.commands) else _LEFT_OUT_NOTE
-	return None if any(map(_dash_part, args.commands)) else (_ONE_ON_ONE_NOTE if DEFAULT_ONE_ON_ONE else _SEVERAL_COMMANDS_NOTE).format(len(args.commands))
+	return None if any(map(_dash_part, args.commands)) else (_ONE_ON_ONE_NOTE if args.oneonone or DEFAULT_ONE_ON_ONE else _SEVERAL_COMMANDS_NOTE).format(len(args.commands))
 
 def _refused_line_note(typed, actions):
 	'''
@@ -9849,7 +9849,7 @@ def _refused_line_note(typed, actions):
 	(As long as _as_up_to_6_91 is there.)
 	'''
 	found = [(readings[-1].dest, _shown_option_word(word, readings)) for word in _own_words(typed, actions)[1]
-		for verdict, readings, _ in [_read_word(word, actions)] if verdict == 'options']
+		for verdict, readings, _ in [_read_word(word, actions)] if verdict == 'options' and word != '-sh']   # (du -sh)
 	return next((text.format(shown) for dests, text in _WENT_TO_THE_COMMAND for dest, shown in found if dest in dests), None)
 
 def _is_one_command(args, one_on_one):

@@ -107,7 +107,7 @@ def test_a_line_that_gives_its_command_one_of_the_options_for_a_password_says_so
 	assert 'SECRET' not in said[0]
 
 
-@pytest.mark.parametrize('line, option', [('web1 uptime -t x -X web2', '-X'), ('web1 uptime -t x -sh web2', '-sh'), ('web1 uptime -t x --skip_hosts=web2', '--skip_hosts'), ('web1 uptime -t x -Xweb2', '-X')])
+@pytest.mark.parametrize('line, option', [('web1 uptime -t x -X web2', '-X'), ('web1 uptime -t x --skip_hosts=web2', '--skip_hosts'), ('web1 uptime -t x -Xweb2', '-X')])
 def test_a_line_that_gives_its_command_the_option_for_hosts_to_skip_says_so(read, line, option):
 	assert read(shlex.split(line))[1] == [multiSSH3._WENT_TO_THE_COMMAND[1][1].format(option)]
 
@@ -125,6 +125,12 @@ def test_a_run_without_output_has_no_note(read, line):
 def test_several_commands_by_the_answer_have_a_note(read, monkeypatch):
 	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: 'm')
 	assert read(['web1', 'uptime', 'date']) == ('run uptime date', [option_lines.note('several 2')])
+
+
+def test_the_note_on_several_commands_names_a_way_out_that_runs_beside_a_typed_11(read):
+	made, notes = read(['-11', 'web1,web2', 'hostname', '--', 'echo b'])
+	assert notes == [multiSSH3._ONE_ON_ONE_NOTE.format(2)]
+	assert read(['web1,web2', '-11', '--', 'hostname', 'echo b']) == (made, [])
 
 
 def test_the_note_on_several_commands_names_a_way_out_that_runs_beside_default_one_on_one(read, monkeypatch):
