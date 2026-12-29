@@ -10028,10 +10028,9 @@ def process_config_file(args):
 def process_commands(args):
 	# (the words behind the hosts are paths in a copy. An empty word, a script's "$SVC" with nothing in it, is one of the command's words, as it is to
 	# ssh; one on one it is the command of its host. A typed -11 says that each word is (run_command_on_hosts), so nothing is asked. A config that makes every
-	# run one on one does not say it of this line, `mssh web1,web2 sudo reboot`: reboot would run on web2, so mssh asks, as without it; beside such a config also
-	# where -11 is typed)
+	# run one on one does not say it of this line, `mssh web1,web2 sudo reboot`: reboot would run on web2, so mssh asks, as without it)
 	one_word = (1,) if args.oneonone else (0, 1)
-	if (not (args.oneonone and not DEFAULT_ONE_ON_ONE or args.file or args.file_sync) and len(args.commands) > 1
+	if (not (_one_on_one_given or args.file or args.file_sync) and len(args.commands) > 1
 			and all(len(command.split()) in one_word for command in args.commands)):
 		_drop_what_waits()
 		eprint("Multiple one word command detected, what to do? (1/m/n)")

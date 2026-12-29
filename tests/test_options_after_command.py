@@ -125,6 +125,18 @@ def test_a_lone_g_is_the_commands(read):
 	assert read(['web1', 'ls', '-G', '-a']) == ("run 'ls -G -a'", [])
 
 
+# ---------------------------------------------------------------- one on one
+
+@pytest.mark.parametrize('typed', [True, False])
+def test_a_typed_11_beside_a_config_with_one_is_taken_at_its_word(read, monkeypatch, capsys, typed):
+	# (up to 6.91 mssh asked there too, and nobody answers in a script)
+	asked = []
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_ONE_ON_ONE', True)
+	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: asked.append(1) or '')
+	made, _ = read((['-11'] if typed else []) + ['web1,web2', 'hostname', 'uptime'])
+	assert made.startswith('run hostname uptime ' if typed else "run 'hostname uptime' ") and bool(asked) is not typed
+
+
 # ---------------------------------------------------------------- a remote command whose -f or -s mssh up to 6.91 read as its own is no copy
 
 @pytest.fixture
