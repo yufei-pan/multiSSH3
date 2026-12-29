@@ -9916,8 +9916,8 @@ def process_args(args = None):
 	parser.set_defaults(oneonone=_NOT_GIVEN)
 	_install_signal_handlers()
 	if given_config_file:
-		# (asked again: the file may set DEFAULT_IPMI or DEFAULT_FILE_SYNC)
-		note = _as_up_to_6_91(typed, actions)
+		# (asked again: the file may set DEFAULT_IPMI or DEFAULT_FILE_SYNC. One named behind the command a later version does not read: the first note stays)
+		note = note if note and '--config_file' in note else _as_up_to_6_91(typed, actions)
 	args = _read_line(parser, typed, actions, bool(note))
 	if note and not (args.file or args.file_sync):
 		# (a -G with no path, taken off as up to 6.91: _as_up_to_6_91)

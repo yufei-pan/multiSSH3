@@ -118,6 +118,9 @@ def test_a_config_whose_words_are_no_command_is_seen(read, monkeypatch, tmp_path
 	monkeypatch.setattr(multiSSH3, '__configs_from_file', dict(getattr(multiSSH3, '__configs_from_file')))
 	(tmp_path / 'c.json').write_text('{"%s": true}' % setting)
 	assert read(['--config_file=c.json', 'web1', 'a.txt', '-q']) == (made, [])
+	# (named behind the words, a later version does not read it)
+	monkeypatch.setattr(multiSSH3, setting, False)
+	assert read(['web1', 'a.txt', '-q', '--config_file=c.json']) == (made, [option_lines.note('takes -q, --config_file')])
 
 
 def test_a_lone_g_is_the_commands(read):
