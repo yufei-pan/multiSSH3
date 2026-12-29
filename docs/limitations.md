@@ -341,19 +341,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### On Python 3.6, a word that starts none of mssh's options is a command word
 - Kind: known limitation
-- What the operator sees: on Python 3.6 only, a word with no space that starts none of mssh's options stays a command word
-  (not inside the value of `-ea` or `-ia`, where it is the value), with a warning (`Unknown arguments, treating all as
+- What the operator sees: on Python 3.6 only, a word with no space that starts none of mssh's options and stands in front of the remote command, behind one in quotes
+  or on the line of a copy is a command word (not inside the value of `-ea` or `-ia`, where it is the value), with a warning (`Unknown arguments, treating all as
   commands`) that prints it as typed, a value with it included:
-  - `mssh nohost.invalid ls -la` asks `Multiple one word command detected, what to do? (1/m/n)`, then runs `ls -la` on the
-    hosts that resolve. At a terminal the operator can answer `n` only within the question's 3-second countdown
-    (`input_with_timeout_and_countdown(3)`), then the default (`1`) runs it; without a terminal the default runs at once.
   - `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root` if `root` resolves, else stops with `'root' is
     not a valid hostname or IP address!` (exit 1).
-  - `mssh web1 ls -la -h` shows the help with exit 0.
+  - Among the words of an unquoted command it is the command's, as on every Python; but on 3.6 such a line ran up to 6.91, so there mssh's options beside it stay
+    mssh's, with the note of [this entry](#an-option-of-a-remote-command-typed-without-quotes-is-still-taken-for-msshs-own-where-the-line-ran-up-to-691) (`ls -la -q`
+    runs `ls -la` on 3.6, `ls -la -q` on 3.7+).
   The warnings before Enter do not mark such a word there. Python 3.7 and later stop at such a word with exit 2.
-- Why: Python 3.6 is kept only so that mssh still runs there. Stopping would fix the wrong host and the help with exit 0;
-  it would also make lines that run on 3.6 today exit 2 (`mssh web1 ls -la`, `sleep -1`, `kill -9 123`), breaking 3.6
-  scripts that work.
+- Why: Python 3.6 is kept only so that mssh still runs there. Stopping would fix the wrong host, for one more
+  rule that holds on that Python alone.
 - Revisit when: an operator on Python 3.6 reports it, or 3.6 support ends.
 - Approved: 2026-12-08, the user's answer, relayed by chief: "I actually more lean toward kl unless the stop is easy to
   implement and unlikely to cause more trouble."
@@ -364,9 +362,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Where a password can still be shown, recorded or offered back
 - Kind: a list of the entries below, adding no limitation of its own: the cases README's two password bullets name and the others
   they leave to this list, each with its own entry (a known limitation with its approval, or a deferral), or README's own text
-- What the operator sees: mssh never shows or stores a password given with its own password options (`-p`, `-ip`), except in the
-  config (the second case below), and TAB and the grey text never offer one back, where mssh reads that option in the line's own
-  words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
+- What the operator sees: mssh never shows or stores a password given with its own password options (`-p`, `-ip`) in front of the remote
+  command, except in the config (the second case below), and TAB and the grey text never offer one back, where mssh reads that option in the
+  line's own words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
+  - Typed behind a remote command without quotes that mssh up to 6.91 stopped at: it is the command's now, so it goes to the hosts, is shown and
+    recorded, with a warning (none with `-Q`, for `--pass PW` or for `'-u root -p PW'`; README, [Upgrading to 6.92](../README.md#upgrading-to-692-from-691)).
   - Typed on mssh's own command line: other local users can see it in `ps`, and it lands in your shell history (README, [the `-p`
     option](../README.md#-p---password-password--default_password): `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off
     the line).
@@ -405,7 +405,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
     shell's history there (README, [Upgrading to 6.78](../README.md#upgrading-to-678-from-677)).
 
   Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`):
-  the lines mssh stops at (exit 2) before anything is echoed, recorded or run, such as options quoted together in one word
+  the lines mssh stops at (exit 2) before anything is echoed, recorded or run, where the word stands in front of the remote command,
+  behind one in quotes or on a copy's line (among the words of an unquoted command that mssh up to 6.91 stopped at, it is the command's:
+  run, shown and recorded; a word with whitespace in front of a `-` and more parts stops mssh there too), such as options quoted together in one word
   before the `--` (`mssh '-u root -p hunter2' web1 uptime`; not one whose first option has its value written in the word,
   `'-uroot -phunter2'`, a case above), a word with whitespace in front of a `-` and more parts, a hosts word holding whitespace
   or one of `,` `;` `|` `/` `&` and a part of two characters or more that starts with `-` (README,
@@ -455,9 +457,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   marked: `mssh -ea=-p web1 uptime`, `-ea '-v -p'` and `mssh -ea=-p 2222 web1 uptime` (`-ea`'s words end in ssh's `-p`, which
   takes a value), and a word holding `$` (or `*`, `?`, `[`, `{`, `~`, a backtick), single quotes too, which is not read
   (`mssh -ea '-p$X' web1 uptime`; bash's way to type a tab, `mssh -ea $'-p\tSECRET' web1 uptime`, holds a `$`, where a tab
-  typed inside plain quotes is marked). A last word typed with no space after it (`mssh web1
-  sleep -1`) is marked once a space follows, on Python 3.7 and later (on 3.6 the line runs). An option last on the line with
-  no value (`mssh web1 journalctl -u slurmd -f`) is marked as mssh's (`-f is mssh's --file here — quote the command`),
+  typed inside plain quotes is marked). A last word typed with no space after it is marked once a space follows, on Python 3.7
+  and later (on 3.6 the line runs). An option last on the line with no value is marked as mssh's (`-f is mssh's --file here — quote the command`),
   without saying that mssh stops there. Since 6.71 a word told by its shape alone (options and more in one word, `'-u root -p
   hunter2'`; a hosts word holding a part that starts with `-`; whitespace in front of a `-` in an option's value) is marked
   with a text that names nothing typed, without saying that mssh stops there: the same shape takes some words mssh runs,
@@ -723,8 +724,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: known limitation
 - What the operator sees: a password glued to the end of an option's name with no `=` or space (`mssh web1 --password$PW
   uptime`, a typo of `--password=`; `--pass$PW`, a cut-short name; `-zhunter2`, a word that starts none of mssh's options, where
-  `-phunter2` is `-p` with its value, which mssh hides), stops mssh on Python 3.7 and later with exit 2, before anything is echoed,
-  run or recorded. For a password option's whole name, the error and the warning before Enter name the option alone
+  `-phunter2` is `-p` with its value, which mssh hides), in front of the remote command, behind one in quotes or on a copy's line, stops
+  mssh on Python 3.7 and later with exit 2, before anything is echoed, run or recorded. Among the words of an unquoted command that mssh up
+  to 6.91 stopped at, such a word is the command's on every Python: run, shown and recorded (`mssh web1 ls --passwordPW`).
+  For a password option's whole name, the error and the warning before Enter name the option alone
   (`unrecognized arguments: --password`; 6.69 named the word whole, the password with it). Any other such word is named whole,
   the password with it, in the error and in the
   warning, as in 6.69 (`unrecognized arguments: --passhunter2`). That holds whatever follows the whole name, a `-` too:
@@ -733,12 +736,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   to quote the remote command). On Python 3.6 such a word stays a command word, so it is run, shown and recorded (the Python 3.6
   entry above). From the shell's history a line with `--password$PW` or `--pass$PW` is not drawn and teaches TAB nothing (since
   6.80 it holds a word written like a password option); one with `-zhunter2` is drawn, and TAB offers the word where it stands
-  after the hosts word. All this is for a word with no whitespace. A word with text glued to a password option's whole name that also holds whitespace later (`'--passwordhunter2 more'`) stops mssh, before any
-  `--`, on every Python since 6.72, Python 3.6 included, named by the option alone (but as the value of `-ea` or `-ia`, ssh's and
-  ipmitool's words, which runs as before).
+  after the hosts word. All this is for a word with no whitespace. A word with text glued to a password option's whole name that also holds whitespace later (`'--passwordhunter2 more'`) stops mssh in front of
+  the remote command, behind one in quotes and on a copy's line, before any `--`, on every Python since 6.72, Python 3.6 included, named by the option
+  alone (but as the value of `-ea` or `-ia`, ssh's and ipmitool's words, which runs as before). Among the words of an unquoted command it goes to the host as
+  one of them, since 6.92.
   A cut-short name glued to text in a word that holds a space (`mssh web1 uptime '--passhunter2 more'`, a script's
-  `"--pass$PW more"`) does not stop: it is a command word on every Python, as in 6.71, so mssh runs it on the host as a
-  command of its own (`uptime`, then `--passhunter2 more`: a command word holding whitespace makes each word its own command),
+  `"--pass$PW more"`) does not stop: it is a command word on every Python, as in 6.71, so mssh runs it on the host among
+  the command's words (`uptime '--passhunter2 more'`; up to 6.91, and behind a command in quotes, as a command of its own),
   and the `>` echo, the `Running command:` line, the host's header and `~/.mssh_history` show it (with a tab or a newline in
   place of the space it is the glued word above: it stops on 3.7 and later, and is a command word on 3.6). From mssh's
   history TAB offers its first part, `--passhunter2`, as a command word; from the shell's it learns nothing.
@@ -881,7 +885,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### A fetch typed with `-G` behind the path, and no `-f`, runs the path as a command
 - Kind: known limitation
-- What the operator sees: `mssh web1 /path -G`, meant as a fetch, runs `/path` on web1, with a note that mssh took the `-G` for its own option.
+- What the operator sees: `mssh web1 /path -G`, meant as a fetch, runs `/path -G` on web1, without a note since 6.92. With another option of mssh's
+  behind the path too, it runs `/path`, with a note, as up to 6.91.
 - The way out: name the path with `-f` (`mssh -G -f /path web1 DIR`), or put the `-G` in front: `mssh -G web1 /path` stops with exit code 66 and
   says so.
 - Why: mssh cannot tell it from `mssh web1 ls -G`, a command with a `-G` of its own, which scripts may hold.
@@ -902,18 +907,28 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: the user, 2026-12-25: "As now"
 - Noted: 2026-12-25, found by a reading of the whole program for 6.89.
 
-### An option of a remote command typed without quotes can still be taken for mssh's own
+### An option of a remote command typed without quotes is still taken for mssh's own where the line ran up to 6.91
 - Kind: deferred
-- What the operator sees: mssh takes a word such as `-r`, `-u` or `-m` for its own option wherever it stands on the line, says so in a note on stderr, and goes on.
-  `mssh nodes shutdown -r +5` runs `shutdown` five times ( `-r` is `--repeat` ), which powers the hosts off; `mssh root@web1 crontab -u joe FILE` runs `crontab FILE`, root's;
-  `mssh nodes install -m 0600 FILE DIR` loses the mode. A `-f` or `-s` of a command that mssh can tell stops with exit code 66 and copies nothing. Not told, and still a copy:
-  a program that is not on this machine, by its path outside `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin` ( `mssh nodes /opt/app/bin/ctl -f /etc/app.conf` copies the file over it )
-  or its name ( `mssh nodes slurmd -f /etc/slurm.conf` makes a file `slurmd` in the home directory ); and a program here outside those folders with a `-s` as the last word, or with `-f` and
-  a file that can run ( `mssh nodes /opt/slurm/bin/sinfo -s` syncs that file ).
-- The way out: quote the command: `mssh nodes 'shutdown -r +5'`. The word is marked before Enter where the completion is installed.
-- Why: mssh's options may follow the command ( `mssh nodes uptime -q` ), and scripts use that. Which of them may, and what mssh does with the others, is a change of its own.
-- Revisit when: planned for the next version.
-- Noted: 2026-12-27.
+- What the operator sees: where each word with a `-` in an unquoted command is also an option that mssh can take, mssh takes it out of the command, as in every version, with a note
+  on stderr before the run. `mssh nodes shutdown -r +5` runs `shutdown` five times ( `-r` is `--repeat` ), which powers the hosts off; `mssh root@web1 crontab -u joe FILE` runs
+  `crontab FILE`, root's; `mssh nodes install -m 0600 FILE DIR` loses the mode, `hostname -I` and `df -P` their option; `usermod -a -G wheel joe` runs `usermod wheel joe`. `mssh nodes logger 'disk full' -p user.err` is two commands.
+  A `-f` or `-s` of a program that mssh does not know as one is a copy: one that is not on this machine, by its name ( `mssh nodes slurmd -f /etc/slurm.conf` makes a file `slurmd` in the
+  home directory ) or by its path outside `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin`; and one here outside those folders with a `-s` as the last word, or with `-f` and a file that can run.
+  Where the file is not on this machine either, nothing is copied and nothing runs ( 66 ).
+- The way out: quote the command, or put a `--` in front of it: `mssh nodes 'shutdown -r +5'`, `mssh nodes -- shutdown -r +5`. For an option of mssh's: in front of the command.
+- Why: scripts have mssh's options behind the command ( `mssh nodes uptime -q` ), and have to keep working until their owners have read the note.
+- Revisit when: four weekly cas-toolbox releases have had 6.92 or a later version, February 2027 at the earliest: every line is then read by the rule in README, "Remote commands with options".
+- Approved: the user, 2026-12-28, "In two steps (Recommended)": "until then `shutdown -r +5` still powers off, with that warning line above it."
+- Noted: 2026-12-27; narrowed 2026-12-28: a line that mssh refused runs as typed.
+
+### mssh cannot see the quotes around a command of one word
+- Kind: known limitation
+- What the operator sees: in `mssh "$HOSTS" "$COMMAND" -t 30` the `-t 30` is mssh's where `$COMMAND` holds a blank ( `df -h` ). Where it is one word ( `uptime` ), mssh takes the `-t 30` too, with a
+  note, but only until the later version of the entry above: then it is the command's.
+- The way out: mssh's options in front: `mssh -t 30 "$HOSTS" "$COMMAND"`.
+- Why: the shell takes the quotes off before mssh starts, so `'uptime'` and `uptime` are the same word.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1720, 2026-12-28 (not the user's words; to undo: a build of it). Asked for: no; it comes with the user's rule of that day.
 
 ### A copy with no hosts on the line goes to every host of `DEFAULT_HOSTS`
 - Kind: known limitation
@@ -1864,15 +1879,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: deferred
 - What the operator sees: `cannot create temp file for here-document: No space left on device` beside the line, as up to 6.90. The line stays as typed.
 - Why: the glue reads the engine's answer and this machine's file names by here-strings, for which that bash writes a file.
-- Revisit when: planned for the next version.
-- Noted: 2026-12-27.
-
-### Where a config file turns one on one on, mssh asks about single words beside a typed `-11` too
-- Kind: deferred
-- What the operator sees: with `DEFAULT_ONE_ON_ONE` in a config, `mssh -11 web1,web2 hostname uptime` asks whether the words are one command, as in 6.90; a script takes
-  them for one, so two hosts end with 255 and nothing runs.
-- The way out: leave `DEFAULT_ONE_ON_ONE` out of the config, and type `-11`.
-- Why: mssh does not know a typed `-11` from the config's.
 - Revisit when: planned for the next version.
 - Noted: 2026-12-27.
 

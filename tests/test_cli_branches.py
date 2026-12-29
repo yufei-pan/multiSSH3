@@ -23,7 +23,7 @@ def test_process_args_script_and_output_flags():
 @pytest.mark.parametrize("repeat", ["0", "-1"])
 def test_process_args_rejects_nonpositive_repeat(repeat):
 	with pytest.raises(SystemExit) as exc_info:
-		multiSSH3.process_args(["127.0.0.1", "true", "--repeat", repeat])
+		multiSSH3.process_args(["--repeat", repeat, "127.0.0.1", "true"])
 	assert exc_info.value.code == 2
 
 

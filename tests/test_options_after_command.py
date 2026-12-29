@@ -1,269 +1,227 @@
 '''
-mssh reads its options anywhere on the line, so an option of an unquoted remote command can be read as
-mssh's own ("mssh all df -h" prints mssh's help). mssh says so on stderr before it parses the line,
-unless the line shows the option was meant for mssh: the shell has removed the quotes by then, so a
-command word holding a space or a shell character was quoted, and a display flag at the end of the line
-(mssh web1 uptime -q) is most likely mssh's. The note repeats no typed word but mssh's option words, without
-their values.
+mssh's options stand in front of the remote command: from the first word of a command typed without quotes on, every word is the command's. In this version the rule
+holds where mssh up to 6.91 did nothing with the line (it stopped, or printed its help). A line that ran is run as before, with one note that says what will change.
 '''
 import argparse
-import re
+import shlex
 
 import pytest
 
 import multiSSH3
+import option_lines
 
 # Python 3.6 has no parse_intermixed_args: there a word that starts none of mssh's options is a command word
 INTERMIXED = hasattr(argparse.ArgumentParser, 'parse_intermixed_args')
+# so these lines did not stop there
+STOPS_FROM_3_7 = ('-q web1 -t 5 ls -la -q', '-z web1 uptime', 'web1 -z uptime', 'web1 ./clean.sh --all -X web2')
+ROWS = [row for row in option_lines.rows() if INTERMIXED or row[0] not in STOPS_FROM_3_7]
+ACTIONS = multiSSH3.get_parser()._option_string_actions
 
 
 def note(argv):
-	return multiSSH3._options_after_the_command_note(argv)
+	return multiSSH3._as_up_to_6_91(argv, ACTIONS)
 
 
-@pytest.mark.parametrize('argv, expected', [
-	(['all', 'df', '-h'],
-		"Note: mssh read -h after the remote command's first word as its own option (--help: mssh runs nothing). If it was "
-		"meant for the remote command, quote the command."),
-	# changes which hosts run
-	(['all', 'uname', '-a'],
-		"Note: mssh read -a after the remote command's first word as its own option (--no_skip_unreachable). If it was meant "
-		"for the remote command, quote the command."),
-	# two noted: the wording says so
-	(['web1', 'tail', '-a', '-f', '/var/log/x'],
-		"Note: mssh read -a, -f after the remote command's first word as its own options (--no_skip_unreachable, --file). If "
-		"they were meant for the remote command, quote the command."),
-	# a value attached: named without it
-	(['web1', 'id', '-uroot'],
-		"Note: mssh read -u after the remote command's first word as its own option (--username). If it was meant for the "
-		"remote command, quote the command."),
-	# a bare --config_file takes the word after it for its file only where mssh reads that word as a positional: a word mssh stops
-	# at is no file, mssh stops there, and the options after it are not read (6.67 took it for the file and read -x)
-	(['web1', 'uptime', '--config_file', '--pass hunter2', '-x'],
-		"Note: mssh read --config_file after the remote command's first word as its own option (--config_file). If it was meant "
-		"for the remote command, quote the command."),
-	(['web1', 'uptime', '--config_file', '-x y', '-x'],
-		"Note: mssh read --config_file after the remote command's first word as its own option (--config_file). If it was meant "
-		"for the remote command, quote the command."),
-	(['web1', 'uptime', '--config_file', 'lab.json', '-x'],
-		"Note: mssh read --config_file, -x after the remote command's first word as its own options (--config_file, "
-		"--skip_unreachable). If they were meant for the remote command, quote the command."),
-	# not a file: an option word of mssh's, a value given to -ea with "=" or --config_file=a b
-	(['web1', 'uptime', '--config_file', '-ea=-p 2222'],
-		"Note: mssh read --config_file, -ea after the remote command's first word as its own options (--config_file, "
-		"--extraargs). If they were meant for the remote command, quote the command."),
-	(['web1', 'uptime', '--config_file', '--config_file=a b'],
-		"Note: mssh read --config_file, --config_file after the remote command's first word as its own options (--config_file). "
-		"If they were meant for the remote command, quote the command."),
-])
-def test_an_mssh_option_after_the_command_is_noted(argv, expected):
-	assert note(argv) == expected
+@pytest.fixture
+def read(tmp_path, monkeypatch, capsys):
+	'''What mssh makes of the words behind it (option_lines.made_of), and the notes that it prints.'''
+	monkeypatch.setenv('PATH', option_lines.folder(tmp_path))
+	monkeypatch.chdir(str(tmp_path))
+	calls = []
+	monkeypatch.setattr(multiSSH3, 'run_command_on_hosts', lambda **run: calls.append(run) or [])
+	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: '')
+	monkeypatch.setattr(multiSSH3, 'record_command_history', lambda run: False)
+	def made(argv):
+		del calls[:]
+		with pytest.raises(SystemExit) as end:
+			multiSSH3.main(list(argv))
+		out, err = capsys.readouterr()
+		said = [line for line in err.splitlines() if line.startswith('Note: mssh') or 'went to the remote command' in line]
+		return option_lines.made_of(calls[0] if calls else None, end.value.code or 0, bool(out)), said
+	return made
 
 
-@pytest.mark.parametrize('argv', [
-	['all', 'df -h'],                                           # quoted: one command word
-	['gpu[01-16]', 'tail -n 50 /var/log/slurmd.log', '-q'],     # the README's own: quoted, then mssh's -q
-	['gpu[01-16]', 'tail -n 50 /var/log/slurmd.log', '-t', '30'],
-	['web1', 'echo $HOME', '-j'],                              # a shell character: it was quoted
-	['web1', 'grep x|wc', '-u', 'root'],
-	['web1', 'uptime', '-q'],                                   # display flags at the end: most likely mssh's
-	['web1', 'ps', '-qj'],
-	['web1', 'uptime', '-q', '-j', '-Z'],
-	['-u', 'root', 'all', 'uptime'],                            # mssh's options before the hosts
-	['all', 'uptime'],
-	['-h'],                                                     # no command: mssh's own help
-	['all', '--', 'df', '-h'],                                  # after "--" every word is the command's
-	['all', 'ls', '-la'],                                       # no mssh option: mssh stops with an error that says to quote
-	['-u', 'root', 'all'],
-	[],
-	# a value starting with '-' that argparse takes (a space, or '='): the hosts and the command come after it
-	['-ea', '-o ConnectTimeout=5', 'web1', 'uptime'],
-	# -ea and -ia take the next word whatever it looks like
-	['-ea', '-h', 'web1', 'uptime'],
-	['-ia', '-a', 'web1', 'uptime'],
-])
-def test_nothing_is_noted_where_mssh_reads_no_option_of_the_command(argv):
-	assert note(argv) is None
-
-
-@pytest.mark.parametrize('argv, noted, noted_on_3_6', [
-	# (argv, the options noted; on Python 3.6, where a word that starts none of mssh's options is a command word)
-	(['web1', 'ls', '-la', '-h'], None, '-h'),
-	(['web1', 'ls', '--bogus', '-u', 'root'], None, '-u'),
-	(['web1', 'ls', '-u', 'root', '-la', '-q', 'x'], '-u', '-u, -q'),
-	# mssh's -a, then a letter it does not have; a flag given a value; a word read two ways: mssh stops on every Python
-	(['web1', 'ls', '-al', '-u', 'root'], None, None),
-	(['web1', 'ls', '-q=x', '-u', 'root'], None, None),
-	(['web1', 'cp', '-pr', 'a', 'b', '-u', 'root'], None, None),
-])
-def test_nothing_is_noted_after_a_word_mssh_stops_at(argv, noted, noted_on_3_6):
-	# mssh reads no option after it (6.63 noted -h in 'ls -la -h', which mssh no longer reaches on Python 3.7 and later)
-	expected = noted if INTERMIXED else noted_on_3_6
-	text = note(argv)
-	if expected is None:
-		assert text is None, text
+@pytest.mark.parametrize('line, before, now, rule, name', ROWS, ids=[row[0] for row in ROWS])
+def test_a_line_that_ran_runs_as_before_and_one_that_did_not_runs_by_the_rule(read, monkeypatch, line, before, now, rule, name):
+	argv, text = shlex.split(line), option_lines.note(name)
+	assert read(argv) == (now, [text] if text else [])
+	# a note of _as_up_to_6_91 is of a line that runs as before; the others are of a line that runs by the rule
+	as_before = bool(text) and not name.startswith(('warns', 'tells'))
+	assert note(argv) == (text if as_before else None)
+	if as_before:
+		assert now == before != rule
 	else:
-		assert _NOTE.match(text).group(1) == expected, text
+		assert now == rule
+	if name.startswith('takes'):
+		monkeypatch.setattr(multiSSH3, '_as_up_to_6_91', lambda typed, actions: None)
+		assert read(argv)[0] == rule
 
 
-_NOTE = re.compile(r"Note: mssh read (.+) after the remote command's first word as its own options? \((.+)\)\. "
-	r"If (?:it was|they were) meant for the remote command, quote the command\.\Z")
-_C = ['web1', 'uptime', '-u', 'root']
+def test_the_note_is_there_or_not_for_a_line_that_is_still_being_typed(monkeypatch, tmp_path, capsys):
+	# (the completion asks for the words typed so far)
+	monkeypatch.setenv('PATH', option_lines.folder(tmp_path))
+	monkeypatch.chdir(str(tmp_path))
+	def settings():
+		return {name: repr(value) for name, value in vars(multiSSH3).items() if isinstance(value, (bool, int, str, list, dict, set, tuple))}
+	kept = settings()
+	for line in [row[0] for row in ROWS] + ['web1 uptime -', 'web1 uptime --', 'web1 uptime --us', 'web1 uptime --user', 'web1 uptime -u', 'web1 uptime -u r', 'web1 ls -k',
+			'web1 x -ea', 'web1 x -f', 'web1 x -t 5x', 'web1 x -e nosuch', "web1 x --config_file ''", 'web1 x --store_config_file=', 'web1 "a[" -s', 'web1 "[" "*" -fs']:
+		argv = shlex.split(line)
+		for count in range(len(argv)):
+			for end in range(len(argv[count]) + 1):
+				text = note(argv[:count] + [argv[count][:end]])
+				assert text is None or text.startswith('Note: mssh ') and '\n' not in text, (line, count, end)
+	assert tuple(capsys.readouterr()) == ('', '')
+	assert settings() == kept
 
 
-@pytest.mark.parametrize('argv, shown', [
-	# the common lines
-	(['all', 'df', '-h'], '-h'),
-	(['-ea', '-o ConnectTimeout=5', 'web1', 'uname', '-a'], '-a'),
-	(['-ea=-p 2222', 'web1', 'ls', '-u', 'x'], '-u'),
-	(['web1', 'journalctl', '-u', 'slurmd', '-q'], '-u'),          # the display flag at the end is mssh's
-	(['web1', 'ls', '-a', '/tmp', '-q'], '-a'),                     # -q, after the command's last word, is left out
-	(['web1', 'free', '-g', '-h'], '-h'),                           # -g, after the command's last word, is left out
-	(['web1', 'tail', '-f', '/var/log/x'], '-f'),
-	(['-q', '-t', '30', 'web1', 'uname', '-a'], '-a'),
-	(['web1', 'uptime', '-u', 'root', '--', 'extra', 'words'], '-u'),
-	(['web1', 'uname', '-a', '-q'], '-a'),
-	# -ea's quotes forgotten: -vp is its value, 2222 the hosts and web1 the command; mssh then stops with its hint to quote
-	# -ea's value (test_ea_forgotten_quote.py)
-	(['-ea', '-vp', '2222', 'web1', 'ls', '-u', 'x'], '-u'),
-	(['-ea', '--', 'web1', 'uname', '-a'], '-a'),
-	# the word after -ea is its value, not an option: -h there is ssh's
-	(['web1', 'uptime', '-ea', '-h'], '-ea'),
-	# a bare option needing a value after -ea is not its value: mssh stops at it
-	(['web1', 'mysql', '-ea', '-p', 'SECRET', 'db'], '-ea, -p'),
-	# mssh's own value options after the command, in every spelling: the value is never shown
-	(['web1', 'mysql', '-p', 'SECRET', 'db'], '-p'),
-	(['web1', 'mysql', '-pSECRET', 'db'], '-p'),
-	(['web1', 'mysql', '-qpSECRET', 'db'], '-qp'),
-	(['web1', 'mysql', '--password=SECRET', 'db'], '--password'),
-	(['web1', 'tool', '-ipSECRET', 'x'], '-i'),
-	(['web1', 'tool', '-ip', 'SECRET', 'x'], '-ip'),
-	(['web1', 'cmd', '-ip=SECRET'], '-ip'),
-	(['bmc1', 'power', '-ia=-P SECRET', 'status'], '-ia'),
-	(['bmc1', 'power', '-ia', '-P', 'SECRET', 'status'], '-ia, -P'),
-	# a flag given a value: since 6.64 mssh stops at it on every Python and reads no option there, so nothing is noted (6.63
-	# named the flag: older Pythons ran '-q=uroot' as -q -u root)
-	(['web1', 'tool', '--json=SECRET', 'x'], None),
-	(['web1', 'tool', '-q=SECRET', 'x'], None),
-	(['web1', 'grep', '-a=foo', 'f'], None),
-	(['web1', 'tool', '-u=SECRET', 'x'], '-u'),
-	(['web1', 'tool', '-uSECRET', 'x'], '-u'),
-	(['web1', 'tool', '-k=SECRET', 'x'], '-k'),
-	(['web1', 'tool', '-kSECRET', 'x'], '-k'),
-	(['web1', 'tool', '-ea=SECRET', 'x'], '-ea'),
-	(['web1', 'tool', '-eaSECRET', 'x'], '-e'),
-	(['web1', 'tool', '--extraargs=SECRET', 'x'], '--extraargs'),
-	(_C + ['-ia', '-P SECRET'], '-u, -ia'),
-	(_C + ['--ipmi_args=-P SECRET'], '-u, --ipmi_args'),
-	(_C + ['-ip', 'SECRET'], '-u, -ip'),
-	(_C + ['--ipmi_password', 'SECRET'], '-u, --ipmi_password'),
-	# abbreviations name no option of mssh's: nothing is noted
-	(['web1', 'mysql', '--passw=SECRET', 'db'], None),
-	(['web1', 'mysql', '--passw', 'SECRET', 'db'], None),
-	# mssh stops at a password option's name cut short and reads no option after it, on Python 3.6 too (since 6.66)
-	(['web1', 'ls', '--pass', 'SECRET', '-u', 'root'], None),
-	(['web1', 'tool', '--jso=SECRET', 'x'], None),
-	(['web1', 'tool', '--usern=SECRET', 'x'], None),
-	(['web1', 'tool', '--extraa=SECRET', 'x'], None),
-	# -ea's value after the command: spaced, after '=' and holding a space (read as -ea, as argparse reads it)
-	(['web1', 'uname', '-ea=-o ProxyCommand=sshpass -p SECRET', '-q'], '-ea'),
-	(['web1', 'uname', '-ea=-o ProxyCommand=sshpass -p SECRET', '-u', 'root'], '-ea, -u'),
-	(['web1', 'uname', '-ea', '-o ProxyCommand=sshpass -p SECRET', '-q'], '-ea'),
-	(['web1', 'uname', '-q', '-ea', '-o SetEnv=TOKEN=SECRET'], '-ea'),
-	# (-ea's quotes forgotten: mssh stops at -o, which starts none of its options, and reads nothing after it; on Python 3.6
-	# -o is a command word)
-	(['web1', 'uptime', '-ea', '-o', 'ProxyCommand=sshpass', '-p', 'SECRET', 'ssh', '-W', '%h:%p', 'j'], '-ea' if INTERMIXED else '-ea, -p, -W'),
-	# after a command word holding a space no option is noted, a password option included
-	(['web1', 'grep', '-q', 'foo bar', '/etc', '-p', 'SECRET'], '-q'),
-	(['web1', 'grep', '-q', 'foo bar', '/etc', '--password', 'SECRET'], '-q'),
-	(['web1', 'grep', '-q', 'foo bar', '/etc', '-pSECRET'], '-q'),
-	(['web1', 'grep', '-q', 'foo bar', '/etc', '--password=SECRET'], '-q'),
-	(['web1', 'grep', '-q', 'foo bar', '/etc', '-ipSECRET'], '-q'),
-	(['web1', 'grep', '-q', 'foo bar', '/etc', '-ia', '-P SECRET'], '-q'),
-	(['web1', 'uname -a', '-q'], None),
-	# a remote program's own secret, typed unquoted
-	(['web1', 'curl', '-u', 'admin:SECRET', 'http://x'], '-u'),
-	(['web1', 'ipmitool', '-P', 'SECRET', 'power', 'status', '-u', 'root'], '-P, -u'),
-	# the words after a "--" are the command's
-	(_C + ['--', 'sshpass', '-p', 'SECRET', 'x'], '-u'),
-	(_C + ['--', 'mysql', '-pSECRET'], '-u'),
-	(_C + ['--', 'curl', '-u', 'admin:SECRET'], '-u'),
-	(_C + ['--', 'env', 'PGPASSWORD=SECRET', 'psql'], '-u'),
-	(['-q', 'web1', 'grep', '-r', '--', '-x', 'SECRET'], '-r'),
-	(['web1', 'uptime', '-u', 'root', '--', '-p', 'SECRET'], '-u'),
-	# mssh's and ssh's passwords before the command, in every spelling
-	(['-p', 'SECRET'] + _C, '-u'),
-	(['-pSECRET'] + _C, '-u'),
-	(['--password=SECRET'] + _C, '-u'),
-	(['-qpSECRET'] + _C, '-u'),
-	(['web1', '-p', 'SECRET', 'uptime', '-u', 'root'], '-u'),
-	(['-ip', 'SECRET'] + _C, '-u'),
-	(['-ipSECRET'] + _C, '-u'),
-	(['-ip=SECRET'] + _C, '-u'),
-	(['--ipmi_password', 'SECRET'] + _C, '-u'),
-	(['--ipmi_password=SECRET'] + _C, '-u'),
-	(['-M', 'node1', '-ip', 'SECRET', 'chassis', 'power', 'status', '-a'], '-a'),
-	(['-ip=SECRET', '-M', 'node1', 'chassis', 'power', 'status', '-a'], '-a'),
-	(['--ipmi_password', 'SECRET', '-M', 'node1', 'chassis', 'power', 'status', '-a'], '-a'),
-	(['-p', '-t SECRET x'] + _C, '-u'),
-	(['--password', '-u SE CRET'] + _C, '-u'),
-	(['-ea', '-p', 'SECRET'] + _C, '-u'),
-	(['-u', '-p', 'SECRET'] + _C, '-u'),
-	# -ea's value (ssh's ProxyCommand or SetEnv, rsync's --rsh) and -ia's (ipmitool's -P) before the command
-	(['-ea', '-o ProxyCommand=sshpass -p SECRET ssh -W %h:%p j'] + _C, '-u'),
-	(['-ea=-o ProxyCommand=sshpass -p SECRET ssh -W %h:%p j'] + _C, '-u'),
-	(['-ea', '-o SetEnv=TOKEN=SECRET'] + _C, '-u'),
-	(['-ea', '--rsh=sshpass -p SECRET ssh'] + _C, '-u'),
-	(['-ia', '-P SECRET'] + _C, '-u'),
-	(['--ipmi_args', '-P SECRET'] + _C, '-u'),
-	(['-ia=-P SECRET'] + _C, '-u'),
-	(['--ipmi_args=-P SECRET'] + _C, '-u'),
-	# words the note cannot place before the command (quotes forgotten, mistyped options): mssh stops at the first that starts
-	# none of its options (-U, as -I is mssh's --no_history; -o, --usr, --passwd), and nothing is noted. In the first two rows
-	# argparse stops first ("expected one argument"): -ia and -ea do not take ipmitool's -I or ssh's -o, bare, as their value.
-	# On Python 3.6 those are command words: the "command" the note reads may be any typed word, which the note does not repeat
-	(['-ia', '-I', 'lanplus', '-U', 'admin', '-P', 'SECRET', 'bmc1', 'power', 'status', '-u', 'root'], None if INTERMIXED else '-P, -u'),
-	(['-ea', '-o', 'User=admin', '-o', 'SetEnv=TOKEN=SECRET', 'web1', 'uptime', '-u', 'root'], None if INTERMIXED else '-u'),
-	(['--usr', 'admin', '--passwd', 'SECRET', 'web1', 'uptime', '-u', 'root'], None if INTERMIXED else '-u'),
-	(['--passwd', 'SECRET', 'web1', 'uptime', '-u', 'root'], None if INTERMIXED else '-u'),
+@pytest.mark.parametrize('line, names', [
+	('web1 mysql -p SECRET db', '-p'), ('web1 mysql -pSECRET db', '-p'), ('web1 mysql -qpSECRET db', '-qp'), ('web1 mysql --password=SECRET db', '--password'),
+	("web1 mysql '-p SECRET' db", '-p'), ('web1 tool -ip SECRET x', '-ip'), ('web1 cmd -ip=SECRET', '-ip'), ("bmc1 power -ia '-P SECRET' status", '-ia'),
+	('web1 curl -u admin:SECRET http://x', '-u'), ('web1 tool -uSECRET x', '-u'), ('web1 tool -k=SECRET x', '-k'), ('web1 tool -eaSECRET x', '-e'),
+	("web1 uname -ea '-o ProxyCommand=sshpass -p SECRET' -q", '-ea, -q'), ('-p SECRET web1 uptime -u root', '-u'), ("--password='-u SE CRET' web1 uptime -u root", '-u'),
+	('web1 uptime -u root -- sshpass -p SECRET x', '-u'), ('web1 uptime -u root -u SECRET', '-u'),
+	# several commands, and one with an empty word
+	("web1 echo 'my SECRET'", None), ("web1 echo SECRET ''", None),
 ])
-def test_the_note_repeats_no_typed_word_but_mssh_s_option_words(argv, shown):
-	# every word of the note that is not its own text is an option word of mssh's, as typed, without its value, or the name of
-	# one of mssh's options
-	text = note(argv)
-	if shown is None:
-		assert text is None, text
+def test_the_note_repeats_no_typed_word_but_msshs_option_words(line, names):
+	text = note(shlex.split(line))
+	if '-eaSECRET' in line:
+		# (-e takes an encoding: mssh stopped)
+		assert text is None
 		return
-	match = _NOTE.match(text or '')
-	assert match and match.group(1) == shown, text
-	actions = multiSSH3.get_parser()._option_string_actions
-	for name in match.group(2).split(', '):
-		assert name.partition(':')[0] in actions, text
-	assert 'SECRET' not in text and 'CRET' not in text
+	assert 'CRET' not in text
+	assert names is None or text.startswith('Note: mssh takes {} for its own. '.format(names))
 
 
-@pytest.mark.parametrize('argv', [
-	# argparse reads '-t SECRET x' as -t's own option and stops at -p: the word may still be the password
-	['-p', '-t SECRET x', 'web1', 'uname', '-a'],
-	['--password', '-u SE CRET', 'web1', 'uname', '-a'],
-], ids=['short', 'long'])
-def test_a_password_option_whose_value_argparse_does_not_take_stops_mssh(argv):
-	assert 'CRET' not in note(argv)
-	with pytest.raises(SystemExit) as stop:
-		multiSSH3.process_args(argv)
-	assert stop.value.code == 2
+# ( -t x stops mssh up to 6.91 on every Python: an unknown word does not on 3.6)
+@pytest.mark.parametrize('line, option', [
+	('web1 uptime -t x -p SECRET', '-p'), ('web1 uptime -t x -pSECRET', '-p'), ('web1 uptime -t x -qpSECRET', '-qp'), ('web1 uptime -t x --password=SECRET', '--password'),
+	('web1 uptime -t x -ip SECRET', '-ip'), ('web1 uptime -t x -ip=SECRET', '-ip'), ("web1 uptime -t x '-p SECRET'", '-p'), ('web1 uptime -t x -X web2 -p SECRET', '-p'),
+	('web1 uptime -t x -- -p SECRET', '-p'),
+	pytest.param('web1 mkdir -p /srv/x -v', '-p', marks=pytest.mark.skipif(not INTERMIXED, reason='-v does not stop mssh on Python 3.6')),
+])
+def test_a_line_that_gives_its_command_one_of_the_options_for_a_password_says_so(read, line, option):
+	said = read(shlex.split(line))[1]
+	assert said == [multiSSH3._WENT_TO_THE_COMMAND[0][1].format(option)]
+	assert 'SECRET' not in said[0]
 
 
-def test_mssh_says_so_before_its_help(capsys):
-	with pytest.raises(SystemExit) as exit:
-		multiSSH3.main(['all', 'df', '-h'])
-	assert exit.value.code == 0
-	out, err = capsys.readouterr()
-	assert out.startswith('usage:')
-	assert "Note: mssh read -h after the remote command's first word as its own option" in err
+@pytest.mark.parametrize('line, option', [('web1 uptime -t x -X web2', '-X'), ('web1 uptime -t x --skip_hosts=web2', '--skip_hosts'), ('web1 uptime -t x -Xweb2', '-X')])
+def test_a_line_that_gives_its_command_the_option_for_hosts_to_skip_says_so(read, line, option):
+	assert read(shlex.split(line))[1] == [multiSSH3._WENT_TO_THE_COMMAND[1][1].format(option)]
 
 
-# ---------------------------------------------------------------- a remote command whose -f or -s mssh reads as its own is no copy
+@pytest.mark.parametrize('line', ['web1 uptime -t x', 'web1 -- ls -p SECRET -v', "web1 'ls -la -p SECRET'", '-Q web1 uptime -t x -p SECRET'])
+def test_there_is_no_such_line_behind_a_dash_dash_in_quotes_or_without_output(read, line):
+	assert read(shlex.split(line))[1] == []
+
+
+@pytest.mark.parametrize('line', ['-Q web1 uptime -u root', 'web1 uptime -u root -Q', "-Q web1 uptime 'df -h'"])
+def test_a_run_without_output_has_no_note(read, line):
+	assert read(shlex.split(line))[1] == []
+
+
+def test_several_commands_by_the_answer_have_a_note(read, monkeypatch):
+	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: 'm')
+	assert read(['web1', 'uptime', 'date']) == ('run uptime date', [option_lines.note('several 2')])
+
+
+def test_the_note_on_several_commands_names_a_way_out_that_runs_beside_a_typed_11(read):
+	made, notes = read(['-11', 'web1,web2', 'hostname', '--', 'echo b'])
+	assert notes == [multiSSH3._ONE_ON_ONE_NOTE.format(2)]
+	assert read(['web1,web2', '-11', '--', 'hostname', 'echo b']) == (made, [])
+
+
+def test_the_note_on_several_commands_names_a_way_out_that_runs_beside_default_one_on_one(read, monkeypatch):
+	# (quoted as one text, they are one command for two hosts)
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_ONE_ON_ONE', True)
+	made, notes = read(['web1,web2', 'hostname', 'echo b'])
+	assert notes == [multiSSH3._ONE_ON_ONE_NOTE.format(2)]
+	assert read(['web1,web2', '-11', '--', 'hostname', 'echo b']) == (made, [])
+	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: 'm')
+	assert read(['web1,web2', 'hostname', 'uptime'])[1] == [multiSSH3._ONE_ON_ONE_NOTE.format(2)]
+
+
+@pytest.mark.parametrize('argv, configured', [(['-M', 'web1', 'sdr', 'power status'], False), (['-M', 'web1', '--', 'sdr', 'power status'], False), (['web1', 'sdr', 'power status'], True)])
+def test_ipmitool_commands_with_a_blank_in_a_word_have_no_note(read, monkeypatch, argv, configured):
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_IPMI', configured)
+	assert read(argv) == ("ipmi sdr 'power status'", [])
+
+
+def test_the_note_on_several_ipmitool_commands_names_one_run_for_each(read, monkeypatch):
+	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: 'm')
+	assert read(['-M', 'web1', 'sdr', 'sel']) == ('ipmi sdr sel', [multiSSH3._IPMI_COMMANDS_NOTE.format(2)])
+
+
+def test_a_config_file_between_an_option_and_its_value_leaves_the_value_to_the_option(read):
+	# (not the first word of the command: it is the key file)
+	made, notes = read(['web1', '-k', '--config_file=none.json', 'a.txt', 'ls', '-la'])
+	assert made.startswith("run 'ls -la' [") and 'identity_file=a.txt' in made and notes == []
+
+
+def test_a_word_like_c_is_no_command_of_its_own(read):
+	# (behind the --; on Python 3.6 also without it)
+	assert read(['web1', '--', 'sh', '-c', 'cd /srv && ls', 'x']) == ('''run "sh -c 'cd /srv && ls' x"''', [])
+
+
+@pytest.mark.skipif(not INTERMIXED, reason='-abc does not stop mssh on Python 3.6')
+def test_a_config_file_behind_a_command_that_did_not_run_is_the_commands(read, tmp_path):
+	(tmp_path / 'c.json').write_text('{"DEFAULT_NO_WATCH": true}')
+	assert read(['web1', 'python3', 'train.py', '-abc', '--config_file', 'c.json']) == ("run 'python3 train.py -abc --config_file c.json'", [])
+
+
+@pytest.mark.parametrize('setting, made', [('DEFAULT_FILE_SYNC', 'copy a.txt [config_file=c.json file_sync=True no_watch=True]'), ('DEFAULT_IPMI', 'ipmi a.txt [config_file=c.json no_watch=True]')])
+def test_a_config_whose_words_are_no_command_is_seen(read, monkeypatch, tmp_path, setting, made):
+	monkeypatch.setattr(multiSSH3, setting, False)
+	monkeypatch.setattr(multiSSH3, '__configs_from_file', dict(getattr(multiSSH3, '__configs_from_file')))
+	(tmp_path / 'c.json').write_text('{"%s": true}' % setting)
+	assert read(['--config_file=c.json', 'web1', 'a.txt', '-q']) == (made, [])
+	# (named behind the words, a later version does not read it)
+	monkeypatch.setattr(multiSSH3, setting, False)
+	assert read(['web1', 'a.txt', '-q', '--config_file=c.json']) == (made, [option_lines.note('takes -q, --config_file')])
+
+
+def test_a_lone_g_is_the_commands(read):
+	# (up to 6.91 it was taken off the command, with a note)
+	assert read(['web1', 'ls', '-G']) == ("run 'ls -G'", [])
+
+
+def test_a_g_behind_a_command_in_quotes_runs_nothing(read):
+	# (as up to 6.91. A later version stops at it too, with 2: so it is no row of the table)
+	assert read(['web1', 'df -h', '-G', '-X', 'web2']) == ('exit 66', [])
+
+
+@pytest.mark.parametrize('commands, line', [
+	(['uptime', 'df -h'], "web1 'uptime;' 'df -h'"), (['df -h', 'uptime'], "web1 'df -h' uptime"), (['ls -la'], "web1 'ls -la'"), (["grep 'a b' f"], None),
+	(['uptime', 'date'], "web1 'uptime;' date"), (['uptime', 'date', 'hostname'], "web1 'uptime;' 'date;' hostname"), (['uptime', '', 'date'], "web1 'uptime;' '' date"),
+	(['uptime\n', 'df -h'], "web1 'uptime;' 'df -h'"), (['-x', 'df -h'], None),
+])
+def test_the_line_kept_of_a_run_means_the_same_in_every_version(read, monkeypatch, commands, line):
+	kept = multiSSH3.getStrCommand('web1', commands, shortend=True, typed_hosts=True).split(' -su ')[-1].split(' -nsu ')[-1]
+	assert line is None or kept.split(None, 1)[1] == line.split(None, 1)[1]
+	argv = shlex.split(kept)
+	argv = argv[argv.index('web1'):]
+	# (one that starts with a ";" command behind a "--" too)
+	assert multiSSH3._as_up_to_6_91(argv, ACTIONS) is None
+	made, notes = read(argv)
+	assert notes == []
+	assert ' '.join(shlex.split(made)[1:]).replace(';', '') == ' '.join(command.rstrip() for command in commands)
+
+
+# ---------------------------------------------------------------- one on one
+
+@pytest.mark.parametrize('typed', [True, False])
+def test_a_typed_11_beside_a_config_with_one_is_taken_at_its_word(read, monkeypatch, capsys, typed):
+	# (up to 6.91 mssh asked there too, and nobody answers in a script)
+	asked = []
+	monkeypatch.setattr(multiSSH3, 'DEFAULT_ONE_ON_ONE', True)
+	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: asked.append(1) or '')
+	made, _ = read((['-11'] if typed else []) + ['web1,web2', 'hostname', 'uptime'])
+	assert made.startswith('run hostname uptime ' if typed else "run 'hostname uptime' ") and bool(asked) is not typed
+
+
+# ---------------------------------------------------------------- a remote command whose -f or -s mssh up to 6.91 read as its own is no copy
 
 @pytest.fixture
 def copied(tmp_path, monkeypatch):
@@ -280,15 +238,16 @@ def copied(tmp_path, monkeypatch):
 	monkeypatch.setenv('PATH', str(tmp_path / 'bin'))
 	calls = []
 	def ran(hosts, commands, **more):
-		calls.append((commands, more.get('files') or more.get('file'), more.get('file_sync')))
+		calls.append((commands, more.get('file'), more.get('file_sync')))
 		return []
 	monkeypatch.setattr(multiSSH3, 'run_command_on_hosts', ran)
 	monkeypatch.setattr(multiSSH3, '__mainReturnCode', 0)
 	def run(*words):
 		del calls[:]
 		with pytest.raises(SystemExit) as end:
-			multiSSH3.main(['web1'] + [word.replace('BIN', str(tmp_path / 'bin')) for word in words] + ['--no_history', '-ef', str(tmp_path / 'none.env')])
-		return bool(calls), end.value.code
+			multiSSH3.main(['--no_history', '-ef', str(tmp_path / 'none.env'), 'web1'] + [word.replace('BIN', str(tmp_path / 'bin')) for word in words])
+		# (a run ends with the code of the hosts that have no name here: only a stop's is told)
+		return (calls[0], None) if calls else (None, end.value.code)
 	return run
 
 
@@ -307,19 +266,27 @@ def copied(tmp_path, monkeypatch):
 	['/usr/sbin/nosuch', '-f', 'a.txt'], ['/usr/bin/nosuch', '-f', './tool.sh'],
 	# with letters behind the s, or before it
 	['BIN/du', '-sk', './a.txt'], ['BIN/ln', '-sf', './a.txt', './b.txt'], ['BIN/ln', '-fs', './a.txt', './b.txt'], ['ln', '-fs', './a.txt', './b.txt'],
-	# behind a quoted word of the command
-	['grep', 'a b', '-f', 'a.txt', '/etc/passwd'], ['grep', 'a b', '-s', './a.txt'], ['du -h', '-s', './a.txt'], ['grep -v x', '-f', 'a.txt', '/etc/passwd'],
+	# with a quoted word
+	['grep', 'a b', '-f', 'a.txt', '/etc/passwd'], ['grep', 'a b', '-s', './a.txt'],
 	# with a variable set, and a program that is on the hosts alone
-	['LD_LIBRARY_PATH=/opt/lib', '/opt/app/bin/app', '-f', 'a.txt'], ['CC=ccache gcc', '/opt/app/bin/make', '-f', 'a.txt'], ['/opt/app/bin/ctl', 'start', '-f', './tool.sh'],
+	['LD_LIBRARY_PATH=/opt/lib', '/opt/app/bin/app', '-f', 'a.txt'], ['/opt/app/bin/ctl', 'start', '-f', './tool.sh'],
 	['a.txt', '-s', 'reload'],
 	# a fetch too: the first word would be a file here
 	['grep', '-G', '-f', '/etc/x', '/etc/passwd'], ['BIN/useradd', '-G', 'wheel', '-s', '/bin/bash', 'joe'], ['nosuch', '-G', 'wheel', '-s', '/bin/bash', 'joe'],
 ], ids=' '.join)
-def test_a_command_whose_f_or_s_mssh_reads_is_no_copy(copied, capsys, words):
+def test_a_command_with_an_f_or_s_of_its_own_runs(copied, tmp_path, words):
 	# (Up to 6.90 `grep -f LIST /etc/passwd` put LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in that of theirs.)
-	assert copied(*words) == (False, 66)
+	command = ' '.join("'a b'" if word == 'a b' else word for word in words).replace('BIN', str(tmp_path / 'bin'))
+	assert copied(*words) == (([command], None, False), None)
+
+
+@pytest.mark.parametrize('words', [
+	['du -h', '-s', './a.txt'], ['grep -v x', '-f', 'a.txt', '/etc/passwd'], ['CC=ccache gcc', '/opt/app/bin/make', '-f', 'a.txt'],
+], ids=' '.join)
+def test_behind_a_command_in_quotes_an_f_or_s_still_stops(copied, capsys, words):
+	assert copied(*words) == (None, 66)
 	assert 'Quote the command as a whole' in capsys.readouterr().err
-	assert copied(*(words + ['-Z'])) == (False, 0)
+	assert copied(*(words + ['-Z'])) == (None, 0)
 
 
 @pytest.mark.parametrize('words', [
@@ -336,11 +303,10 @@ def test_a_command_whose_f_or_s_mssh_reads_is_no_copy(copied, capsys, words):
 	['my dir', '-f', 'a.txt'], ['/a/', '/b c/', '-f', 'a.txt'],
 	# the option in front of the words is mssh's, whatever they are
 	['-f', 'a.txt', 'rm'], ['-s', './a.txt', './b.txt'],
-	# quoted
-	['rm -f a.txt'], ['du -s ./a.txt', '-q'], ['uptime'],
 ], ids=' '.join)
 def test_a_copy_with_its_option_behind_goes_on(copied, words):
-	assert copied(*words)[0]
+	_, files, synced = copied(*words)[0]
+	assert files or synced
 
 
 def test_on_windows_a_destination_with_a_slash_is_no_program(monkeypatch):
@@ -352,5 +318,4 @@ def test_on_windows_a_destination_with_a_slash_is_no_program(monkeypatch):
 def test_a_program_that_only_roots_path_has_is_one(monkeypatch):
 	# (a user's PATH may lack /usr/sbin: `useradd -f a.txt`)
 	monkeypatch.setattr(multiSSH3.shutil, 'which', lambda name, path=None: '/usr/sbin/' + name if path and '/usr/sbin' in path.split(':') else None)
-	line = ['web1', 'zzadd', '-f', 'a.txt']
-	assert multiSSH3._is_no_copy(multiSSH3.process_args(line), line)
+	assert multiSSH3.process_args(['web1', 'zzadd', '-f', 'a.txt']).commands == ['zzadd -f a.txt']

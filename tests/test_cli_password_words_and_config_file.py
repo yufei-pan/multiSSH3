@@ -29,7 +29,6 @@ PY36 = not hasattr(argparse.ArgumentParser, 'parse_intermixed_args')
 SPEC = mc.spec_from_parser(multiSSH3.get_parser())
 H = 'nohost.invalid'
 STOPS = ' (mssh stops with an error)'
-QUOTE = STOPS + ' — quote the command'
 VALUE_AFTER = '{} takes its value after = or as the next word'
 # since 6.70 a word mssh stops at is named up to its first whitespace (6.69 named '-w hunter2' and '--pass\tSECRET' whole), and
 # mssh's option(s) with more words in one word are told that options and values go one per word
@@ -43,24 +42,24 @@ ONE = "options and more in one word: mssh's options and their values go one per 
 ROWS = [
 	# a word holding a space that starts with a password option's name stops mssh
 	(['--pass=my SECRET', H, 'uptime'], ('SECRET',), 'stops', 'unrecognized arguments: --pass=', [("'--pass=my SECRET'", '--pass is not an mssh option' + STOPS)], False, None),
-	([H, 'uptime', '--pass=my SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass=', [("'--pass=my SECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
+	([H, 'ls /srv', '--pass=my SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass=', [("'--pass=my SECRET'", '--pass is not an mssh option' + STOPS)], False, None),
 	([H, '--pass hunter2'], ('hunter2',), 'stops', 'unrecognized arguments: --pass', [("'--pass hunter2'", '--pass is not an mssh option' + STOPS)], False, None),
 	([H, '--password hunter2'], ('hunter2',), 'stops', 'unrecognized arguments: --password', [("'--password hunter2'", VALUE_AFTER.format('--password') + STOPS)], False, None),
-	([H, 'uptime', '--ipmi_p x SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --ipmi_p', [("'--ipmi_p x SECRET'", '--ipmi_p is not an mssh option' + QUOTE)], False, None),
-	([H, 'echo', '--p is deprecated'], ('deprecated',), 'stops', 'unrecognized arguments: --p', [("'--p is deprecated'", '--p is not an mssh option' + QUOTE)], False, None),
-	([H, 'echo', '--password rotated today'], ('rotated today',), 'stops', 'unrecognized arguments: --password',
-		[("'--password rotated today'", VALUE_AFTER.format('--password') + QUOTE)], False, None),
+	([H, 'ls /srv', '--ipmi_p x SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --ipmi_p', [("'--ipmi_p x SECRET'", '--ipmi_p is not an mssh option' + STOPS)], False, None),
+	([H, 'ls /srv', '--p is deprecated'], ('deprecated',), 'stops', 'unrecognized arguments: --p', [("'--p is deprecated'", '--p is not an mssh option' + STOPS)], False, None),
+	([H, 'ls /srv', '--password rotated today'], ('rotated today',), 'stops', 'unrecognized arguments: --password',
+		[("'--password rotated today'", VALUE_AFTER.format('--password') + STOPS)], False, None),
 	([H, '--password a=b', 'uptime'], ('a=b',), 'stops', 'unrecognized arguments: --password', [("'--password a=b'", VALUE_AFTER.format('--password') + STOPS)], False, None),
-	([H, 'uptime', '--ipmi_password x SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --ipmi_password',
-		[("'--ipmi_password x SECRET'", VALUE_AFTER.format('--ipmi_password') + QUOTE)], False, None),
+	([H, 'ls /srv', '--ipmi_password x SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --ipmi_password',
+		[("'--ipmi_password x SECRET'", VALUE_AFTER.format('--ipmi_password') + STOPS)], False, None),
 	# ... and in an option's value place
 	(['-p', '--pass x', H, 'ls'], ('--pass x',), 'stops', 'argument -p/--password: expected one argument', [("'--pass x'", '-p needs a value' + STOPS)], False, None),
 	(['-u', '--pass x', H, 'ls'], ('--pass x',), 'stops', 'argument -u/--username: expected one argument', [("'--pass x'", '-u needs a value' + STOPS)], False, None),
 	# a tab ends a name as a space does (6.70): such a word stops mssh on every Python, also one holding a tab and a space (6.69
 	# ran '--pass\tSECRET' on Python 3.6, and '--pass\tmy SECRET' on every Python, and showed and recorded the secret)
-	([H, 'ls', '--pass\tSECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tSECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
-	([H, 'ls', '--pass\tmy SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tmy SECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
-	([H, 'ls', '--pass\xa0SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\xa0SECRET'", '--pass is not an mssh option' + QUOTE)], False, None),
+	([H, 'ls /srv', '--pass\tSECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tSECRET'", '--pass is not an mssh option' + STOPS)], False, None),
+	([H, 'ls /srv', '--pass\tmy SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\tmy SECRET'", '--pass is not an mssh option' + STOPS)], False, None),
+	([H, 'ls /srv', '--pass\xa0SECRET'], ('SECRET',), 'stops', 'unrecognized arguments: --pass', [("'--pass\xa0SECRET'", '--pass is not an mssh option' + STOPS)], False, None),
 	# words that start with no password option's name
 	([H, '--passive-ftp x'], (), 'runs', '', [], False, None),
 	([H, 'wget', '--passive-ftp x'], (), 'runs', '', [], False, None),
@@ -202,14 +201,11 @@ def test_store_config_file_before_config_file_writes_the_path_after_it(tmp_path,
 
 
 @pytest.mark.parametrize('word', ['--pass hunter2', '-x y'])
-def test_the_note_stops_at_a_word_after_a_bare_config_file_that_mssh_stops_at(tmp_path, word):
-	# mssh stops at the word, which is no file, so the note names no option after it (-x), and nothing runs
-	result = subprocess.run([sys.executable, str(MULTISSH3_PY), H, 'uptime', '--config_file', word, '-x'], stdin=subprocess.DEVNULL,
+def test_a_word_after_a_bare_config_file_that_mssh_stops_at_is_no_file(tmp_path, word):
+	# mssh stops at the word, and nothing runs
+	result = subprocess.run([sys.executable, str(MULTISSH3_PY), H, 'df -h', '--config_file', word, '-x'], stdin=subprocess.DEVNULL,
 		stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60, env=dict(os.environ, HOME=str(tmp_path)),
 		cwd=str(tmp_path), start_new_session=True)
-	notes = [text for text in result.stderr.split('\n') if text.startswith('Note: ')]
-	assert notes == ["Note: mssh read --config_file after the remote command's first word as its own option (--config_file). If it was "
-		"meant for the remote command, quote the command."], result.stderr
 	assert result.returncode == 2 and not any(text.startswith('> ') for text in result.stderr.split('\n')), result.stderr
 	assert 'hunter2' not in result.stderr and not (tmp_path / '.mssh_history').exists()
 

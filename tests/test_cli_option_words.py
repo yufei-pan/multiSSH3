@@ -1,7 +1,8 @@
 '''
 How mssh reads words starting with '-' (parsing only: nothing here runs a command).
 
-mssh takes its options anywhere on the line, also among the words of the remote command. A word is
+The words here stand where mssh reads its options: in front of the remote command, or behind one in quotes
+( 'ls /srv'; what it does among the words of a command without quotes: test_options_after_command.py ). A word is
 an mssh option by its full name ('-u', '--username', '-u=root', '-uroot') or as short flags written
 together ('-qj'); an abbreviation of an option name is not one: 'bash -c' must not turn on -ci.
 '''
@@ -29,7 +30,7 @@ def _process(argv, capsys):
 	return args, capsys.readouterr().err
 
 
-# remote command words, and the mssh option argparse used to read each as by a prefix of its name
+# words of other programs, and the mssh option argparse used to read each as by a prefix of its name
 ABBREVIATIONS = [
 	('-c', 'copy_id'),  # bash -c, python3 -c
 	('-1', 'oneonone'),  # ls -1
@@ -54,36 +55,33 @@ ABBREVIATIONS = [
 
 @pytest.mark.parametrize('word, dest', ABBREVIATIONS)
 def test_a_word_is_never_read_as_an_option_it_abbreviates(word, dest, capsys):
-	baseline = vars(multiSSH3.process_args(['web1', 'cmd']))
+	baseline = vars(multiSSH3.process_args(['web1', 'cmd /srv']))
 	capsys.readouterr()
-	args, err = _process(['web1', 'cmd', word, 'value'], capsys)
+	args, err = _process(['web1', 'cmd /srv', word, 'value'], capsys)
 	# Python 3.6 runs it as a command word, but a password option's name cut short ('--ipmi_p'), where it stops too (since 6.66)
 	if INTERMIXED or dest in ('password', 'ipmi_password'):
 		assert args is None
 		# named without what follows a "=" (since 6.64: --user=root as --user=)
 		assert 'unrecognized arguments: {}\n'.format(''.join(word.partition('=')[:2])) in err
 	else:
-		assert args.commands == ['cmd', word, 'value']
+		assert args.commands == ['cmd /srv', word, 'value']
 		assert dest is None or getattr(args, dest) == baseline[dest]
 		assert 'treating all as commands' in err
 
 
 def test_bash_dash_c_never_runs_ssh_copy_id(capsys):
 	args, err = _process(['web1', 'bash', '-c', 'echo hi'], capsys)
-	if INTERMIXED:
-		assert args is None
-	else:
-		assert (args.copy_id, args.commands) == (False, ['bash', '-c', 'echo hi'])
+	assert (args.copy_id, args.commands, err) == (False, ["bash -c 'echo hi'"], '')
 
 
 @pytest.mark.parametrize('argv', [
-	['web1', 'ls', '-la'],  # not an mssh option
-	['web1', 'ls', '-lh', '/data'],  # its first letter names no option: -h after it is never read
-	['web1', 'bash', '-c', 'echo hi'],  # was an abbreviation of -ci
-	['web1', 'ss', '-tulpn'],  # -t (timeout) with the value 'ulpn'
-	['web1', 'cp', '-pr', 'a', 'b'],  # -p (password) 'r', or -pre
+	['web1', 'ls /srv', '-la'],  # not an mssh option
+	['web1', 'ls /srv', '-lh', '/data'],  # its first letter names no option: -h after it is never read
+	['web1', '-c', 'bash', 'echo hi'],  # was an abbreviation of -ci
+	['web1', '-tulpn', 'ss'],  # -t (timeout) with the value 'ulpn'
+	['web1', 'cp /srv', '-pr', 'a', 'b'],  # -p (password) 'r', or -pre
 ])
-def test_errors_for_option_words_say_to_quote_the_remote_command(argv, capsys):
+def test_errors_for_option_words_say_where_options_go(argv, capsys):
 	args, err = _process(argv, capsys)
 	assert multiSSH3.REMOTE_OPTIONS_HINT in err
 	if not INTERMIXED and args is not None:
@@ -92,14 +90,14 @@ def test_errors_for_option_words_say_to_quote_the_remote_command(argv, capsys):
 
 
 def test_the_hint_names_quoting_as_the_way_to_pass_options():
-	assert "quote the whole command" in multiSSH3.REMOTE_OPTIONS_HINT
-	assert "mssh web1 'ls -la'" in multiSSH3.REMOTE_OPTIONS_HINT
+	assert "in quotes" in multiSSH3.REMOTE_OPTIONS_HINT
+	assert "mssh -q web1 'ls -la'" in multiSSH3.REMOTE_OPTIONS_HINT
 
 
 def test_a_word_read_two_ways_still_stops_mssh(capsys):
 	# -pr is -p with the value 'r', or an abbreviation of -pre: argparse called it ambiguous, and dropping the
 	# abbreviation must not make it a password. Since 6.64 mssh stops at it itself, with one message on every Python
-	args, err = _process(['web1', 'cp', '-pr', 'a', 'b'], capsys)
+	args, err = _process(['web1', 'cp /srv', '-pr', 'a', 'b'], capsys)
 	assert args is None
 	assert 'error: unrecognized arguments: -pr\n' in err
 
@@ -112,17 +110,17 @@ def test_a_word_read_two_ways_still_stops_mssh(capsys):
 # up to its first whitespace (6.64 named it whole: '-x y')
 LEFT_OVER = [
 	# (argv, the word named; on Python 3.6, where a word that starts none of mssh's options is a command word, if other)
-	(['web1', 'uname', '-x y'], '-x', None),  # read again: -x, and the command "uname '- y'"
-	(['web1', 'grep', '-w root', '/etc/passwd'], '-w', None),
+	(['web1', 'uname /srv', '-x y'], '-x', None),  # read again: -x, and the command "uname '- y'"
+	(['web1', 'grep /srv', '-w root', '/etc/passwd'], '-w', None),
 	(['web1', '-j web2', 'uname'], '-j', None),
-	(['web1', 'tar', '-C /opt', 'xf', 'a.tar'], '-C', None),
+	(['web1', 'tar /srv', '-C /opt', 'xf', 'a.tar'], '-C', None),
 	(['-x y', 'web1', 'uname'], '-x', None),  # read again: the hosts '- y'
-	(['web1', 'netstat', '-ano'], '-ano', None),  # read again: -a and --no_output
-	(['web1', 'ls', '-xci'], '-xci', None),  # read again: --copy_id, and ssh-copy-id ran (a word after it stopped the line)
-	(['web1', 'uname', '-x y', '--bogus'], '-x', None),  # only the first word mssh cannot take is named
-	(['web1', '--bogus', 'uname', '-x y'], '--bogus', '-x'),
-	(['web1', 'echo', '- y', '-x y'], '-x', None),  # a command word that equals the one argparse made
-	(['-u', '- y', 'web1', 'uname', '-x y'], '-x', None),
+	(['web1', 'netstat /srv', '-ano'], '-ano', None),  # read again: -a and --no_output
+	(['web1', 'ls /srv', '-xci'], '-xci', None),  # read again: --copy_id, and ssh-copy-id ran (a word after it stopped the line)
+	(['web1', 'uname /srv', '-x y', '--bogus'], '-x', None),  # only the first word mssh cannot take is named
+	(['web1', '--bogus', 'uname /srv', '-x y'], '--bogus', '-x'),
+	(['web1', 'echo /srv', '- y', '-x y'], '-x', None),  # a command word that equals the one argparse made
+	(['-u', '- y', 'web1', 'uname /srv', '-x y'], '-x', None),
 ]
 
 
@@ -135,12 +133,12 @@ def test_short_flags_up_to_a_letter_that_names_no_option_stop_mssh(argv, named, 
 
 
 @pytest.mark.parametrize('argv', [
-	['web1', 'uname', '-x y'],
+	['web1', 'uname /srv', '-x y'],
 	# since 6.64 also a flag given a value, and a word read two ways with one (Python 3.6 to 3.10, 3.11.8 and 3.12.2 ran ls
 	# as root, grep with a local file 'oo' copied; 3.6 to 3.11.18 ran cp with the password 'r=x')
-	['web1', 'ls', '-q=uroot'],
-	['web1', 'grep', '-a=foo', 'f'],
-	['web1', 'cp', '-pr=x', 'a', 'b'],
+	['web1', 'ls /srv', '-q=uroot'],
+	['web1', 'grep /srv', '-a=foo', 'f'],
+	['web1', 'cp /srv', '-pr=x', 'a', 'b'],
 ])
 def test_a_line_with_a_word_mssh_stops_at_runs_nothing(argv, capsys):
 	with pytest.raises(SystemExit) as stop:
@@ -158,27 +156,27 @@ def test_a_line_with_a_word_mssh_stops_at_runs_nothing(argv, capsys):
 # whitespace (6.64: '-h pat')
 HELP_FIRST = [
 	# (argv, the word named)
-	(['web1', 'ls', '-hl', '/data'], '-hl'),
-	(['web1', 'ls', '-qhl', '/data'], '-qhl'),
-	(['web1', 'cmd', '-Vz'], '-Vz'),
-	(['web1', 'grep', '-h pat', 'f'], '-h'),
-	(['web1', 'sort', '-V -k2'], '-V'),
+	(['web1', 'ls /srv', '-hl', '/data'], '-hl'),
+	(['web1', 'ls /srv', '-qhl', '/data'], '-qhl'),
+	(['web1', 'cmd /srv', '-Vz'], '-Vz'),
+	(['web1', 'grep /srv', '-h pat', 'f'], '-h'),
+	(['web1', 'sort /srv', '-V -k2'], '-V'),
 	(['-hl', 'web1', 'ls'], '-hl'),
-	(['web1', 'ls', '-hl', '-h'], '-hl'),  # the first of the two
-	(['web1', 'ls', '-hl', '--version'], '-hl'),
+	(['web1', 'ls /srv', '-hl', '-h'], '-hl'),  # the first of the two
+	(['web1', 'ls /srv', '-hl', '--version'], '-hl'),
 	# such a word without -h or -V, then the help or the version
-	(['web1', 'ls', '-al', '-h'], '-al'),
-	(['web1', 'ls', '-al', '/data', '-h'], '-al'),
-	(['web1', 'netstat', '-ano', '-V'], '-ano'),
-	(['web1', 'grep', '-w root', 'f', '--help'], '-w'),
-	(['web1', 'ls', '-xci', '-hq'], '-xci'),
-	(['web1', 'ls', '-ano', '-hl'], '-ano'),  # the first of the two
+	(['web1', 'ls /srv', '-al', '-h'], '-al'),
+	(['web1', 'ls /srv', '-al', '/data', '-h'], '-al'),
+	(['web1', 'netstat /srv', '-ano', '-V'], '-ano'),
+	(['web1', 'grep /srv', '-w root', 'f', '--help'], '-w'),
+	(['web1', 'ls /srv', '-xci', '-hq'], '-xci'),
+	(['web1', 'ls /srv', '-ano', '-hl'], '-ano'),  # the first of the two
 	# a value an option took hides no later such word, and an option whose value may be left out (-k) takes none
-	(['-p', 'SECRET', 'web1', 'ls', '-hl'], '-hl'),
-	(['web1', 'ls', '-k', '-hl'], '-hl'),
+	(['-p', 'SECRET', 'web1', 'ls /srv', '-hl'], '-hl'),
+	(['web1', 'ls /srv', '-k', '-hl'], '-hl'),
 	# a value typed for an option ('-p -hqSECRET') is never named, also where such a word comes before it
-	(['web1', 'ls', '-al', '-p', '-hqSECRET'], '-al'),
-	(['web1', 'ls', '-al', '-hq=x'], '-al'),
+	(['web1', 'ls /srv', '-al', '-p', '-hqSECRET'], '-al'),
+	(['web1', 'ls /srv', '-al', '-hq=x'], '-al'),
 ]
 
 
@@ -195,7 +193,7 @@ def test_help_or_version_before_a_letter_that_names_no_option_stops_mssh(argv, n
 
 def test_help_before_a_letter_that_names_no_option_runs_nothing(capsys):
 	with pytest.raises(SystemExit) as stop:
-		multiSSH3.main(['web1', 'ls', '-hl', '/data'])
+		multiSSH3.main(['web1', 'ls /srv', '-hl', '/data'])
 	assert stop.value.code == 2
 	out, err = capsys.readouterr()
 	assert out == ''
@@ -207,11 +205,11 @@ def test_help_before_a_letter_that_names_no_option_runs_nothing(capsys):
 # stops at the option on every Python: the message names the option, never a part of the word, which may be a password
 @pytest.mark.parametrize('argv, message', [
 	(['-p', '-hqSECRET', 'web1', 'ls'], 'argument -p/--password: expected one argument'),
-	(['web1', 'ls', '-p', '-hqSECRET'], 'argument -p/--password: expected one argument'),
+	(['web1', 'ls /srv', '-p', '-hqSECRET'], 'argument -p/--password: expected one argument'),
 	(['--password', '-hqSECRET', 'web1', 'ls'], 'argument -p/--password: expected one argument'),
 	(['-qp', '-h SECRET', 'web1', 'ls'], 'argument -p/--password: expected one argument'),
 	(['-ip', '-VqSECRET', 'web1', 'ls'], 'argument -ip/--ipmi_password: expected one argument'),
-	(['-p', '-qSECRET', 'web1', 'ls', '-h'], 'argument -p/--password: expected one argument'),
+	(['-p', '-qSECRET', 'web1', 'ls /srv', '-h'], 'argument -p/--password: expected one argument'),
 	(['--completion', '-hl'], 'argument --completion: expected at least one argument'),
 ])
 def test_a_value_typed_for_an_option_is_never_named(argv, message, capsys):
@@ -227,16 +225,16 @@ def test_a_value_typed_for_an_option_is_never_named(argv, message, capsys):
 # not a word made of the rest ('-=x', '--'), with one message on every Python. Since 6.64 what follows the '=' is left out
 # (it may be a secret), and an earlier '-h=x', which showed the help on older Pythons, is itself the word named
 @pytest.mark.parametrize('argv, word', [
-	(['web1', 'ls', '-hq=x'], '-hq='),
-	(['web1', 'ls', '-qh=x'], '-qh='),
-	(['web1', 'ls', '-Vq='], '-Vq='),
-	(['web1', 'ls', '-qj=x', '-h'], '-qj='),
-	(['-h=x', 'web1', 'ls', '-qh=l'], '-h='),
-	(['web1', 'ls', '-h-'], '-h-'),
-	(['web1', 'ls', '-h-x'], '-h-x'),
-	(['web1', 'ls', '-V-'], '-V-'),
-	(['web1', 'ls', '-h--x'], '-h--x'),
-	(['web1', 'ls', '-q-x', '-h'], '-q-x'),
+	(['web1', 'ls /srv', '-hq=x'], '-hq='),
+	(['web1', 'ls /srv', '-qh=x'], '-qh='),
+	(['web1', 'ls /srv', '-Vq='], '-Vq='),
+	(['web1', 'ls /srv', '-qj=x', '-h'], '-qj='),
+	(['-h=x', 'web1', 'ls /srv', '-qh=l'], '-h='),
+	(['web1', 'ls /srv', '-h-'], '-h-'),
+	(['web1', 'ls /srv', '-h-x'], '-h-x'),
+	(['web1', 'ls /srv', '-V-'], '-V-'),
+	(['web1', 'ls /srv', '-h--x'], '-h--x'),
+	(['web1', 'ls /srv', '-q-x', '-h'], '-q-x'),
 ])
 def test_flags_followed_by_an_equals_sign_or_a_dash_are_named_up_to_the_equals_sign(argv, word, capsys):
 	with pytest.raises(SystemExit) as stop:
@@ -247,23 +245,22 @@ def test_flags_followed_by_an_equals_sign_or_a_dash_are_named_up_to_the_equals_s
 
 
 @pytest.mark.parametrize('argv', [
-	['web1', 'cmd', '-hr'],  # argparse stops at -r, which wants a value
-	['web1', 'ls', '-t', 'x', '-h'],  # and at -t's value
+	['web1', 'cmd /srv', '-hr'],  # argparse stops at -r, which wants a value
+	['web1', 'ls /srv', '-t', 'x', '-h'],  # and at -t's value
 ])
-def test_the_note_on_a_help_word_promises_no_help(argv, capsys):
-	# the note is printed before the parse, which may stop the line at another word first
+def test_a_help_word_behind_a_command_in_quotes_waits_for_the_words_in_front_of_it(argv, capsys):
 	with pytest.raises(SystemExit) as stop:
 		multiSSH3.main(list(argv))
 	out, err = capsys.readouterr()
 	assert (stop.value.code, out) == (2, '')
-	assert "Note: mssh read " in err and '--help: mssh runs nothing' in err
-	assert 'prints its help' not in err
+	assert 'expected one argument' in err or 'must be a whole number' in err
+	assert 'Note:' not in err
 
 
 @pytest.mark.parametrize('argv', [
-	['web1', 'ls', '-al', '-h', '/data'],  # mssh stops at -al, on every Python
-	['web1', 'ls', '-hl', '-h'],
-	['web1', 'ls', '-al', '/data', '-h'],
+	['web1', 'ls /srv', '-al', '-h', '/data'],  # mssh stops at -al, on every Python
+	['web1', 'ls /srv', '-hl', '-h'],
+	['web1', 'ls /srv', '-al', '/data', '-h'],
 ])
 def test_no_note_names_a_help_word_after_a_word_mssh_stops_at(argv, capsys):
 	# mssh reads no option after that word, so the note names none (6.63 named the -h, with "mssh runs nothing")
@@ -275,28 +272,28 @@ def test_no_note_names_a_help_word_after_a_word_mssh_stops_at(argv, capsys):
 
 
 @pytest.mark.parametrize('argv, shown', [
-	# every letter mssh's: mssh's own help or version, after the command too (with the note)
-	(['web1', 'df', '-h'], 'help'),
-	(['web1', 'df', '-hT'], 'help'),
-	(['web1', 'sort', '-V'], 'version'),
-	(['web1', 'cmd', '-hfx'], 'help'),  # -h, then -f with the value x
+	# every letter mssh's: mssh's own help or version, behind a command in quotes too
+	(['web1', 'df /srv', '-h'], 'help'),
+	(['web1', 'df /srv', '-hT'], 'help'),
+	(['web1', 'sort /srv', '-V'], 'version'),
+	(['web1', 'cmd /srv', '-hfx'], 'help'),  # -h, then -f with the value x
 	(['-h'], 'help'),
 	(['--help'], 'help'),
 	(['-V'], 'version'),
 	(['--version'], 'version'),
 	(['-hq'], 'help'),
-	(['-h', 'web1', 'ls', '-la'], 'help'),
+	(['-h', 'web1', 'ls /srv', '-la'], 'help'),
 	# a word asking for the help or the version before such a word comes first, as on every Python before 6.63
-	(['-h', 'web1', 'ls', '-hl'], 'help'),
-	(['-h', 'web1', 'ls', '-al'], 'help'),
-	(['web1', 'ls', '-V', '-hl'], 'version'),
-	(['-hq', 'web1', 'ls', '-hl'], 'help'),
-	(['web1', 'cmd', '-hfx', '-hl'], 'help'),
+	(['-h', 'web1', 'ls /srv', '-hl'], 'help'),
+	(['-h', 'web1', 'ls /srv', '-al'], 'help'),
+	(['web1', 'ls /srv', '-V', '-hl'], 'version'),
+	(['-hq', 'web1', 'ls /srv', '-hl'], 'help'),
+	(['web1', 'cmd /srv', '-hfx', '-hl'], 'help'),
 	# also before a word read two ways (6.64; 3.6 to 3.11.18, 3.12.3 and 3.13.0 stopped there: ambiguous option)
-	(['-h', 'web1', 'cp', '-pr', 'a', 'b'], 'help'),
-	(['-V', 'web1', 'cp', '-pr=x', 'a', 'b'], 'version'),
+	(['-h', 'web1', 'cp /srv', '-pr', 'a', 'b'], 'help'),
+	(['-V', 'web1', 'cp /srv', '-pr=x', 'a', 'b'], 'version'),
 	# 'sort -hr' wants a value for -r and stops (exit 2, below); with one, -h comes first, as before
-	(['web1', 'sort', '-hr', 'f'], 'help'),
+	(['web1', 'sort /srv', '-hr', 'f'], 'help'),
 ])
 def test_the_help_and_the_version_asked_for_are_shown(argv, shown, capsys):
 	with pytest.raises(SystemExit) as stop:
@@ -313,10 +310,10 @@ def test_the_help_and_the_version_asked_for_are_shown(argv, shown, capsys):
 	# no such word reaches argparse: the line reads as in 6.62
 	(['web1', 'ls -hl /data'], ['ls -hl /data'], {}),  # quoted
 	(['web1', 'ls -hl /data', '-q'], ['ls -hl /data'], {'no_watch': True}),
-	(['web1', 'uptime', '-q'], ['uptime'], {'no_watch': True}),
+	(['web1', '-q', 'uptime'], ['uptime'], {'no_watch': True}),
 	(['-ea', '-hl', 'web1', 'true'], ['true'], {'extraargs': '-hl'}),
 	(['-ea=-Vz', 'web1', 'true'], ['true'], {'extraargs': '-Vz'}),
-	(['web1', '-q', '--', 'ls', '-hl'], ['ls', '-hl'], {'no_watch': True}),
+	(['web1', '-q', '--', 'ls', '-hl'], ['ls -hl'], {'no_watch': True}),
 ])
 def test_lines_without_such_a_word_read_as_before(argv, commands, expected, capsys):
 	args = multiSSH3.process_args(list(argv))
@@ -326,21 +323,20 @@ def test_lines_without_such_a_word_read_as_before(argv, commands, expected, caps
 
 
 @pytest.mark.parametrize('argv, commands', [
-	# a word holding a space that names no option of mssh's is a command word, as on every Python
-	(['web1', 'grep', '-v foo', '/etc/hosts'], ['grep', '-v foo', '/etc/hosts']),
-	(['web1', 'find', '/', '-name *.log'], ['find', '/', '-name *.log']),
-	(['web1', 'echo', '- y'], ['echo', '- y']),
+	# a word holding a space that names no option of mssh's is one of the command's words, quoted again, as on every Python
+	(['web1', 'grep', '-v foo', '/etc/hosts'], ["grep '-v foo' /etc/hosts"]),
+	(['web1', 'find', '/', '-name *.log'], ["find / '-name *.log'"]),
+	(['web1', 'echo -n', '- y'], ['echo -n', '- y']),
 	(['web1', 'uname -x y'], ['uname -x y']),
 ])
-def test_a_word_holding_a_space_and_naming_no_option_is_a_command_word(argv, commands, capsys):
+def test_a_word_holding_a_space_and_naming_no_option_is_one_of_the_command_s(argv, commands, capsys):
 	args, err = _process(argv, capsys)
 	assert (args.hosts, args.commands, err) == ('web1', commands, '')
 
 
 def test_help_says_how_to_pass_options_to_the_remote_command(capsys):
-	# mssh web1 df -h: -h is mssh's own help, so the help ends with how to quote the command
 	with pytest.raises(SystemExit) as stop:
-		multiSSH3.process_args(['web1', 'df', '-h'])
+		multiSSH3.process_args(['-h'])
 	assert stop.value.code == 0
 	out = capsys.readouterr().out
 	assert out.rstrip().endswith(multiSSH3.REMOTE_OPTIONS_HINT)
@@ -376,16 +372,15 @@ SCRIPT_FLAGS = {'no_watch': True, 'no_env': True, 'error_only': True, 'no_histor
 	(['--no_watch'], QUIET),
 ])
 def test_option_forms_mssh_reads(words, expected, capsys):
-	for argv in (words + ['web1', 'cmd'], ['web1', 'cmd'] + words):
+	for argv in (words + ['web1', 'cmd /srv'], ['web1', 'cmd /srv'] + words):
 		args = multiSSH3.process_args(argv)
 		assert {dest: getattr(args, dest) for dest in expected} == expected, argv
-		assert (args.hosts, args.commands) == ('web1', ['cmd']), argv
+		assert (args.hosts, args.commands) == ('web1', ['cmd /srv']), argv
 	assert capsys.readouterr().err == ''
 
 
 def test_an_option_name_after_the_command_is_still_an_mssh_option():
-	# owner decision: an exact option name is mssh's anywhere on the line ("mssh hosts cmd -q"),
-	# so "mssh web1 grep -q foo" runs "grep foo" without the curses window
+	# (until the later version that the note names)
 	args = multiSSH3.process_args(['web1', 'grep', '-q', 'foo'])
 	assert (args.commands, args.no_watch) == (['grep', 'foo'], True)
 
@@ -426,11 +421,11 @@ def test_an_option_name_after_the_command_is_still_an_mssh_option():
 def test_the_word_after_ea_and_ia_is_their_value(words, expected, capsys):
 	# Python 3.6 hands the words after an option between the hosts and the command to the commands with a
 	# warning, as for every option there
-	middle = [['web1'] + words + ['cmd']] if INTERMIXED else []
-	for argv in [words + ['web1', 'cmd'], ['web1', 'cmd'] + words] + middle:
+	middle = [['web1'] + words + ['cmd /srv']] if INTERMIXED else []
+	for argv in [words + ['web1', 'cmd /srv'], ['web1', 'cmd /srv'] + words] + middle:
 		args = multiSSH3.process_args(argv)
 		assert {dest: getattr(args, dest) for dest in expected} == expected, argv
-		assert (args.hosts, args.commands, args.no_watch) == ('web1', ['cmd'], False), argv
+		assert (args.hosts, args.commands, args.no_watch) == ('web1', ['cmd /srv'], False), argv
 	assert capsys.readouterr().err == ''
 
 
@@ -450,7 +445,7 @@ def test_a_double_dash_after_ea_is_its_value(words, capsys):
 @pytest.mark.parametrize('argv', [
 	['-ea', '-p', '2222', 'web1', 'uptime'],
 	['-ea', '-p', 'hunter2', 'web1', 'uptime'],
-	['web1', 'uptime', '-ea', '-p', 'hunter2'],
+	['web1', 'uptime /srv', '-ea', '-p', 'hunter2'],
 	['-ea', '-i', 'key', 'web1', 'cmd'],
 	['-ea', '-o', 'ConnectTimeout=5', 'web1', 'cmd'],
 	['-ea', '-J', 'jump', 'web1', 'cmd'],
@@ -467,7 +462,7 @@ def test_a_double_dash_after_ea_is_its_value(words, capsys):
 	['-ea', '--pass=hunter2', 'web1', 'cmd'],
 	['-ea', '--pass', 'hunter2', 'web1', 'cmd'],
 	['--extraargs', '--passw=hunter2', 'web1', 'cmd'],
-	['web1', 'uptime', '-ea', '--pass=hunter2'],
+	['web1', 'uptime /srv', '-ea', '--pass=hunter2'],
 	['-ea', '--ipmi_pass=hunter2', 'web1', 'cmd'],
 	['-M', '-ia', '--ipmi_pass=hunter2', 'bmc1', 'power'],
 	['-M', '-ia', '--ipmi_p', 'hunter2', 'bmc1', 'power'],
@@ -513,8 +508,8 @@ def test_a_bare_option_needing_a_value_after_ea_stops_mssh(argv, capsys):
 	(['--extraargs', ' \t--passw\thunter2', 'web1', 'cmd'], 'extraargs', ' \t--passw\thunter2'),
 	(['-ea', '--pass\nhunter2', 'web1', 'cmd'], 'extraargs', '--pass\nhunter2'),
 	(['-M', '-ia', '--ipmi_pass\thunter2', 'bmc1', 'power'], 'ipmi_args', '--ipmi_pass\thunter2'),
-	(['web1', 'uptime', '-ea=--pass=hunter2'], 'extraargs', '--pass=hunter2'),
-	(['web1', 'uptime', '-ea', '--pass hunter2'], 'extraargs', '--pass hunter2'),
+	(['web1', 'uptime /srv', '-ea=--pass=hunter2'], 'extraargs', '--pass=hunter2'),
+	(['web1', 'uptime /srv', '-ea', '--pass hunter2'], 'extraargs', '--pass hunter2'),
 	(['-f', '/etc/hostname', '-ea=--pass=hunter2', 'web1', 'cmd'], 'extraargs', '--pass=hunter2'),
 	(['-M', '-ia=--ipmi_pass=hunter2', 'bmc1', 'power'], 'ipmi_args', '--ipmi_pass=hunter2'),
 	(['-M', '--ipmi_args=--ipmi_p=hunter2', 'bmc1', 'power'], 'ipmi_args', '--ipmi_p=hunter2'),
@@ -553,8 +548,8 @@ def test_a_bare_option_needing_a_value_after_ea_stops_mssh(argv, capsys):
 	# a tab is no space: the word is read whole, and holds no mssh option (the -p, -ip and -qp tab words are the stops above)
 	(['-ea', '-l\tadmin', 'web1', 'uptime'], 'extraargs', '-l\tadmin'),
 	# the same after the hosts
-	(['web1', 'uptime', '-ea', '-qp 2222'], 'extraargs', '-qp 2222'),
-	(['web1', 'uptime', '-ea=-Cp2222'], 'extraargs', '-Cp2222'),
+	(['web1', 'uptime /srv', '-ea', '-qp 2222'], 'extraargs', '-qp 2222'),
+	(['web1', 'uptime /srv', '-ea=-Cp2222'], 'extraargs', '-Cp2222'),
 ])
 def test_a_value_given_to_ea_or_ia_is_taken_whole(argv, dest, value, capsys):
 	args, err = _process(argv, capsys)
@@ -609,7 +604,7 @@ def test_an_optional_value_before_config_file_takes_the_word_after_it(argv, read
 
 def test_ea_after_a_double_dash_is_a_command_word(capsys):
 	args = multiSSH3.process_args(['web1', '--', 'cmd', '-ea', '-v'])
-	assert (args.extraargs, args.commands) == (multiSSH3.DEFAULT_EXTRA_ARGS, ['cmd', '-ea', '-v'])
+	assert (args.extraargs, args.commands) == (multiSSH3.DEFAULT_EXTRA_ARGS, ['cmd -ea -v'])
 
 
 def test_the_passed_on_options_are_the_parser_s():
@@ -619,9 +614,9 @@ def test_the_passed_on_options_are_the_parser_s():
 
 
 @pytest.mark.parametrize('argv, hint', [
-	(['web1', 'cmd', '-ea'], "-ea='-p 2222'"),
-	(['web1', 'cmd', '--extraargs'], "-ea='-p 2222'"),
-	(['web1', 'cmd', '-ia'], "-ia='-I lanplus'"),
+	(['web1', 'cmd /srv', '-ea'], "-ea='-p 2222'"),
+	(['web1', 'cmd /srv', '--extraargs'], "-ea='-p 2222'"),
+	(['web1', 'cmd /srv', '-ia'], "-ia='-I lanplus'"),
 ])
 def test_ea_without_a_value_says_how_to_give_one(argv, hint, capsys):
 	args, err = _process(argv, capsys)
@@ -650,20 +645,20 @@ def test_each_word_has_one_reading(word, verdict):
 # traceback on 3.6 to 3.9); newer ones stopped (ignored explicit argument). Since 6.64 every Python stops, naming the
 # word up to the "="
 @pytest.mark.parametrize('argv, named', [
-	(['web1', 'ls', '-q=uroot'], '-q='),
-	(['web1', 'grep', '-a=foo', 'f'], '-a='),
-	(['web1', 'ls', '-q=j'], '-q='),
-	(['web1', 'ls', '-no=x'], '-no='),
-	(['web1', 'ls', '--json=x'], '--json='),
+	(['web1', 'ls /srv', '-q=uroot'], '-q='),
+	(['web1', 'grep /srv', '-a=foo', 'f'], '-a='),
+	(['web1', 'ls /srv', '-q=j'], '-q='),
+	(['web1', 'ls /srv', '-no=x'], '-no='),
+	(['web1', 'ls /srv', '--json=x'], '--json='),
 	(['-q=uroot', 'web1', 'ls'], '-q='),
-	(['web1', 'ls', '-q=pSECRET'], '-q='),
-	(['web1', 'ls', '-h=x'], '-h='),
-	(['web1', 'ls', '-V=x'], '-V='),
-	(['web1', 'ls', '-q=h'], '-q='),
-	(['web1', 'ls', '-h='], '-h='),
-	(['web1', 'ls', '-q='], '-q='),
-	(['web1', 'ls', '-V='], '-V='),
-	(['web1', 'ls', '--help=x'], '--help='),
+	(['web1', 'ls /srv', '-q=pSECRET'], '-q='),
+	(['web1', 'ls /srv', '-h=x'], '-h='),
+	(['web1', 'ls /srv', '-V=x'], '-V='),
+	(['web1', 'ls /srv', '-q=h'], '-q='),
+	(['web1', 'ls /srv', '-h='], '-h='),
+	(['web1', 'ls /srv', '-q='], '-q='),
+	(['web1', 'ls /srv', '-V='], '-V='),
+	(['web1', 'ls /srv', '--help=x'], '--help='),
 ])
 def test_a_flag_given_a_value_stops_mssh(argv, named, capsys):
 	with pytest.raises(SystemExit) as stop:
@@ -686,10 +681,10 @@ def test_a_flag_given_a_value_stops_mssh(argv, named, capsys):
 	('-xju=me', {'skip_unreachable': True, 'json': True, 'username': 'me'}),
 ])
 def test_short_options_with_a_value_after_an_equals_sign(word, expected, capsys):
-	for argv in ([word, 'web1', 'cmd'], ['web1', 'cmd', word]):
+	for argv in ([word, 'web1', 'cmd /srv'], ['web1', 'cmd /srv', word]):
 		args = multiSSH3.process_args(argv)
 		assert {dest: getattr(args, dest) for dest in expected} == expected, argv
-		assert (args.hosts, args.commands) == ('web1', ['cmd']), argv
+		assert (args.hosts, args.commands) == ('web1', ['cmd /srv']), argv
 	assert capsys.readouterr().err == ''
 
 
@@ -698,12 +693,12 @@ def test_short_options_with_a_value_after_an_equals_sign(word, expected, capsys)
 # ones stopped (ambiguous option); without, every Python stopped (ambiguous option). Since 6.64 every Python stops
 # with one message
 @pytest.mark.parametrize('argv, named', [
-	(['web1', 'cp', '-pr=x', 'a', 'b'], '-pr='),
+	(['web1', 'cp /srv', '-pr=x', 'a', 'b'], '-pr='),
 	(['-pr=10.0', 'web1', 'ls'], '-pr='),
-	(['web1', 'ls', '-uh=e'], '-uh='),
-	(['web1', 'cp', '-pr', 'a', 'b'], '-pr'),
-	(['web1', 'ls', '-uh'], '-uh'),
-	(['web1', 'ls', '-irl'], '-irl'),
+	(['web1', 'ls /srv', '-uh=e'], '-uh='),
+	(['web1', 'cp /srv', '-pr', 'a', 'b'], '-pr'),
+	(['web1', 'ls /srv', '-uh'], '-uh'),
+	(['web1', 'ls /srv', '-irl'], '-irl'),
 ])
 def test_a_word_that_also_starts_a_longer_name_stops_mssh(argv, named, capsys):
 	args, err = _process(argv, capsys)
@@ -717,10 +712,10 @@ def test_a_word_that_also_starts_a_longer_name_stops_mssh(argv, named, capsys):
 # Since 6.64 mssh stops at the first such word on every Python but 3.6, where it is a command word
 @pytest.mark.parametrize('argv, named, shown_on_3_6, named_on_3_6', [
 	# (argv, the word named; on Python 3.6: what it shows (the help, the version or an error), and the word named)
-	(['web1', 'ls', '-la', '-h'], '-la', 'help', None),
-	(['web1', 'ls', '-la', '/data', '--help'], '-la', 'help', None),
-	(['web1', 'ls', '--bogus', '-V'], '--bogus', 'version', None),
-	(['web1', 'ls', '-la', '-xyz', '-h'], '-la', 'error', '-xyz'),  # only the first is named; on 3.6, the first that stops there
+	(['web1', 'ls /srv', '-la', '-h'], '-la', 'help', None),
+	(['web1', 'ls /srv', '-la', '/data', '--help'], '-la', 'help', None),
+	(['web1', 'ls /srv', '--bogus', '-V'], '--bogus', 'version', None),
+	(['web1', 'ls /srv', '-la', '-xyz', '-h'], '-la', 'error', '-xyz'),  # only the first is named; on 3.6, the first that stops there
 ])
 def test_a_word_mssh_does_not_know_stops_before_a_later_help_word(argv, named, shown_on_3_6, named_on_3_6, capsys):
 	with pytest.raises(SystemExit) as stop:
@@ -740,16 +735,16 @@ def test_a_word_mssh_does_not_know_stops_before_a_later_help_word(argv, named, s
 # argument 'l'" for '-al'), and an error argparse gives at an earlier word comes first, as argparse words it (6.63 named a
 # later '-hl')
 @pytest.mark.parametrize('argv, message', [
-	(['web1', 'ls', '-al'], 'unrecognized arguments: -al'),
-	(['web1', 'ls', '-hl'], 'unrecognized arguments: -hl'),
-	(['web1', 'ls', '-al', '-hl'], 'unrecognized arguments: -al'),
-	(['web1', 'grep', '-w root', 'f'], 'unrecognized arguments: -w'),
-	(['web1', 'ls', '-qlx=y'], 'unrecognized arguments: -qlx='),
-	(['web1', 'ls', '-p', '-al', '-hl'], 'argument -p/--password: expected one argument'),
+	(['web1', 'ls /srv', '-al'], 'unrecognized arguments: -al'),
+	(['web1', 'ls /srv', '-hl'], 'unrecognized arguments: -hl'),
+	(['web1', 'ls /srv', '-al', '-hl'], 'unrecognized arguments: -al'),
+	(['web1', 'grep /srv', '-w root', 'f'], 'unrecognized arguments: -w'),
+	(['web1', 'ls /srv', '-qlx=y'], 'unrecognized arguments: -qlx='),
+	(['web1', 'ls /srv', '-p', '-al', '-hl'], 'argument -p/--password: expected one argument'),
 	# the value an option refuses is not repeated (since 6.64; argparse's own message was "invalid int value: 'hx'")
-	(['-ihx', 'web1', 'ls', '-hl'], 'argument -i/--interval: must be a whole number'),
-	(['web1', 'ls', '-t', 'abc', '-al'], 'argument -t/--timeout: must be a whole number'),
-	(['web1', 'sort', '-hr'], 'argument -r/--repeat: expected one argument'),
+	(['-ihx', 'web1', 'ls /srv', '-hl'], 'argument -i/--interval: must be a whole number'),
+	(['web1', 'ls /srv', '-t', 'abc', '-al'], 'argument -t/--timeout: must be a whole number'),
+	(['web1', 'sort /srv', '-hr'], 'argument -r/--repeat: expected one argument'),
 ])
 def test_one_message_names_the_first_word_mssh_cannot_take(argv, message, capsys):
 	args, err = _process(argv, capsys)
@@ -763,11 +758,11 @@ def test_one_message_names_the_first_word_mssh_cannot_take(argv, message, capsys
 # mssh stops at ('-ipSECRET web1 ls -hl')
 @pytest.mark.parametrize('argv, message', [
 	(['-ipSECRET', 'bmc1', 'power', 'status'], 'argument -i/--interval: must be a whole number'),
-	(['-ipSECRET', 'web1', 'ls', '-hl'], 'argument -i/--interval: must be a whole number'),
+	(['-ipSECRET', 'web1', 'ls /srv', '-hl'], 'argument -i/--interval: must be a whole number'),
 	(['-tSECRET', 'web1', 'ls'], 'argument -t/--timeout: must be a whole number'),
 	(['-rSECRET', 'web1', 'ls'], 'argument -r/--repeat: must be a whole number'),
 	(['-r', '0', 'web1', 'ls'], 'argument -r/--repeat: must be at least 1'),
-	(['web1', 'ls', '-mpSECRET'], 'argument -m/--max_connections: must be a whole number'),
+	(['web1', 'ls /srv', '-mpSECRET'], 'argument -m/--max_connections: must be a whole number'),
 	(['-dt', 'SECRET', 'web1', 'ls'], 'argument -dt/--diff_display_threshold: must be a number'),
 	(['-eaSECRET', 'web1', 'ls'], 'argument -e/--encoding: not an encoding mssh can decode output with'),
 ])
@@ -799,11 +794,11 @@ def test_the_number_types_take_what_int_and_float_take(text):
 
 
 @pytest.mark.parametrize('argv, named', [
-	(['web1', 'ls', '--user=root'], '--user='),
-	(['web1', 'ls', '--pasword=SECRET'], '--pasword='),
-	(['web1', 'ls', '-qlu=SECRET'], '-qlu='),
-	(['web1', 'cp', '-pr=SECRET', 'a', 'b'], '-pr='),
-	(['web1', 'ls', '-qp=SECRET', '-al'], '-al'),
+	(['web1', 'ls /srv', '--user=root'], '--user='),
+	(['web1', 'ls /srv', '--pasword=SECRET'], '--pasword='),
+	(['web1', 'ls /srv', '-qlu=SECRET'], '-qlu='),
+	(['web1', 'cp /srv', '-pr=SECRET', 'a', 'b'], '-pr='),
+	(['web1', 'ls /srv', '-qp=SECRET', '-al'], '-al'),
 ])
 def test_the_word_named_leaves_out_what_follows_an_equals_sign(argv, named, capsys):
 	# what follows a "=" may be a secret (6.63 named '--pasword=SECRET' whole on newer Pythons)
@@ -818,13 +813,13 @@ def test_the_word_named_leaves_out_what_follows_an_equals_sign(argv, named, caps
 
 
 @pytest.mark.parametrize('argv, named', [
-	(['web1', 'grep', '-w hunter2', 'f'], '-w'),
-	(['web1', 'ipmitool', '-P hunter2 -U admin', 'power'], '-P'),
+	(['web1', 'grep /srv', '-w hunter2', 'f'], '-w'),
+	(['web1', 'ipmitool /srv', '-P hunter2 -U admin', 'power'], '-P'),
 	(['-q hunter2', 'web1', 'ls'], '-q'),
-	(['web1', 'cmd', '-x\thunter2'], '-x'),
-	(['web1', 'cmd', '-x\nhunter2'], '-x'),
-	(['web1', 'cmd', '-q x=hunter2'], '-q'),
-	(['web1', 'cmd', '-qx=hunter2 y'], '-qx='),
+	(['web1', 'cmd /srv', '-x\thunter2'], '-x'),
+	(['web1', 'cmd /srv', '-x\nhunter2'], '-x'),
+	(['web1', 'cmd /srv', '-q x=hunter2'], '-q'),
+	(['web1', 'cmd /srv', '-qx=hunter2 y'], '-qx='),
 ])
 def test_the_word_named_ends_at_its_first_whitespace(argv, named, capsys):
 	# a word typed with a space (quoted) may hold a secret too: since 6.65 it is named up to its first whitespace, as up to
@@ -837,15 +832,15 @@ def test_the_word_named_ends_at_its_first_whitespace(argv, named, capsys):
 
 
 @pytest.mark.parametrize('argv, named, named_on_3_6', [
-	(['web1', 'ls', '--pass', 'SECRET', '-a'], '--pass', None),
-	(['web1', 'ls', '--passw=SECRET'], '--passw=', None),
-	(['web1', 'ls', '--p', 'SECRET'], '--p', None),
-	(['web1', 'ls', '--ipmi_pass=SECRET'], '--ipmi_pass=', None),
+	(['web1', 'ls /srv', '--pass', 'SECRET', '-a'], '--pass', None),
+	(['web1', 'ls /srv', '--passw=SECRET'], '--passw=', None),
+	(['web1', 'ls /srv', '--p', 'SECRET'], '--p', None),
+	(['web1', 'ls /srv', '--ipmi_pass=SECRET'], '--ipmi_pass=', None),
 	(['--pass', 'SECRET', 'web1', 'uptime'], '--pass', None),
 	# the first word mssh cannot take is named; on Python 3.6 '-la' is a command word, so the stop names --pass
-	(['web1', 'ls', '-la', '--pass', 'SECRET'], '-la', '--pass'),
+	(['web1', 'ls /srv', '-la', '--pass', 'SECRET'], '-la', '--pass'),
 	# a help word after it is never read, as on every Python
-	(['web1', 'ls', '--pass', 'SECRET', '-h'], '--pass', None),
+	(['web1', 'ls /srv', '--pass', 'SECRET', '-h'], '--pass', None),
 ])
 def test_a_password_option_s_name_cut_short_stops_mssh_on_every_python(argv, named, named_on_3_6, capsys):
 	# since 6.66 also on Python 3.6, where 6.65 ran it as a command word, printed it in its warning and wrote it to the history
@@ -862,9 +857,9 @@ def _cli(args, home):
 
 
 @pytest.mark.parametrize('words, named', [
-	(['ls', '--pass', 'SECRET', '-a'], '--pass'),
-	(['ls', '--pass=SECRET'], '--pass='),
-	(['ls', '--ipmi_p', 'SECRET'], '--ipmi_p'),
+	(['ls /srv', '--pass', 'SECRET', '-a'], '--pass'),
+	(['ls /srv', '--pass=SECRET'], '--pass='),
+	(['ls /srv', '--ipmi_p', 'SECRET'], '--ipmi_p'),
 ])
 def test_the_program_stops_at_a_password_option_s_name_cut_short_before_it_shows_or_records_it(words, named, tmp_path):
 	# the real program, to a made-up host: on Python 3.6 too since 6.66 (6.65 printed SECRET there, wrote it to the history
@@ -877,7 +872,7 @@ def test_the_program_stops_at_a_password_option_s_name_cut_short_before_it_shows
 	assert not history.exists()
 
 
-@pytest.mark.parametrize('words', [['ls', '-la'], ['sleep', '-1'], ['ls', '--Pass', 'x']])
+@pytest.mark.parametrize('words', [['ls /srv', '-la'], ['sleep 1', '-1'], ['ls /srv', '--Pass', 'x']])
 def test_other_words_that_start_none_of_mssh_s_options_run_on_python_3_6(words, tmp_path):
 	# the approved known limitation on Python 3.6 (docs/limitations.md): a command word there, with a warning; later Pythons stop
 	history = tmp_path / 'history'

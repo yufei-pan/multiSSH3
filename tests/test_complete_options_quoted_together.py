@@ -562,7 +562,7 @@ def test_the_hosts_and_command_tab_learns_from_a_plain_line_are_those_mssh_runs(
 	parser = _PARSER[0]
 	actions = parser._option_string_actions
 	with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-		_, rest = multiSSH3._config_file_given(multiSSH3._with_passed_on_values(shlex.split(line)[1:], actions), actions)
+		_, rest = multiSSH3._config_file_given(multiSSH3._own_words(shlex.split(line)[1:], actions, True)[0], actions)
 		namespace = multiSSH3._parse_command_line(parser, rest)
 	runs = sorted(['h:' + namespace.hosts] + (['c:' + ' '.join(namespace.commands)] if namespace.commands else []))
 	assert sorted(feature for feature in mc.history_features(line, SPEC) if feature[:2] in ('h:', 'c:')) == runs
@@ -762,7 +762,7 @@ def _mssh_stops(argv):
 	err = io.StringIO()
 	try:
 		with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-			_, rest = multiSSH3._config_file_given(multiSSH3._with_passed_on_values(list(argv), actions), actions)
+			_, rest = multiSSH3._config_file_given(multiSSH3._own_words(list(argv), actions, True)[0], actions)
 			multiSSH3._parse_command_line(parser, rest)
 	except SystemExit:
 		return err.getvalue()
