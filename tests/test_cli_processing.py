@@ -72,12 +72,19 @@ DOUBLE_DASH_LINES = [
 
 
 @pytest.mark.parametrize('line, hosts, commands, options', DOUBLE_DASH_LINES)
-def test_double_dash_reads_as_python_3_12_8_does(line, hosts, commands, options, capsys):
+def test_double_dash_reads_as_python_3_12_8_does(monkeypatch, line, hosts, commands, options, capsys):
+	# (and what stands behind the hosts is one command, but one on one and in a copy)
 	baseline = vars(multiSSH3.process_args([]))
 	args = multiSSH3.process_args(line.split())
+	err = capsys.readouterr().err
+	if not {'oneonone', 'file_sync'}.intersection(options):
+		monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *a, **k: '')
+		multiSSH3.process_commands(args)
+		commands = [' '.join(commands)] if commands else []
 	expected = dict(baseline, hosts=baseline['hosts'] if hosts is None else hosts, commands=commands, **options)
 	assert vars(args) == expected
-	assert capsys.readouterr().err == ''
+	# a "--" behind the command's first word is one of its words in a later version
+	assert err in (('', multiSSH3._LEFT_OUT_NOTE + '\n') if line.startswith('h c') else ('',)) or '-q' in line and 'Note: mssh takes -q' in err
 
 
 def test_option_without_its_value_before_double_dash(capsys):
@@ -94,10 +101,9 @@ def test_unknown_option_before_double_dash(capsys):
 		assert caught.value.code == 2
 		assert 'unrecognized arguments: -zz' in capsys.readouterr().err
 	else:
-		# Python 3.6 has no intermixed parsing: what it cannot place before the "--" becomes command words,
-		# in front of the words after it
+		# Python 3.6 has no intermixed parsing: what it cannot place before the "--" goes in front of the command
 		args = multiSSH3.process_args(['-zz', '--', 'h', 'c'])
-		assert (args.hosts, args.commands) == ('h', ['-zz', 'c'])
+		assert (args.hosts, args.commands) == ('h', ['-zz c'])
 		assert "Unknown arguments, treating all as commands: ['-zz']" in capsys.readouterr().err
 
 
@@ -143,7 +149,7 @@ def test_only_m_or_multiple_makes_several_commands(monkeypatch, answer, commands
 	(["systemctl", "restart", ""], ["systemctl restart "], True),
 	(["ls", "", "/etc"], ["ls  /etc"], True),
 	(["reboot", ""], ["reboot "], True),
-	(["", "uptime"], [" uptime"], True),
+	(["", "uptime"], [" uptime"], False),
 	(["ls", " "], ["ls  "], True),
 	# alone, and beside a command of several words, it is what it was
 	([""], [""], False),

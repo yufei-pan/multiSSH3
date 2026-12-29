@@ -153,11 +153,9 @@ def test_a_fetch_with_no_path_to_fetch_stops_before_anything_runs(here, monkeypa
 	assert _main(monkeypatch, capsys, ["-Z"] + argv)[:2] == (0, [])
 
 
-@pytest.mark.parametrize("argv, command", [(["h1", "ls", "-G", "/data"], "ls /data"), (["h1", "ls", "-G"], "ls")], ids=["among its words", "last"])
-def test_a_command_with_a_G_of_its_own_runs_as_before(here, monkeypatch, capsys, argv, command):
-	# (mssh takes the -G off it, with a note)
-	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args: "1")
-
+@pytest.mark.parametrize("argv, command", [(["h1", "ls", "-G", "/data"], "ls -G /data"), (["h1", "ls", "-G"], "ls -G")], ids=["among its words", "last"])
+def test_a_command_with_a_G_of_its_own_runs_as_typed(here, monkeypatch, capsys, argv, command):
+	# (up to 6.91 mssh took the -G off it, with a note)
 	assert _main(monkeypatch, capsys, argv) == (0, [("h1", command, None)], [])
 
 

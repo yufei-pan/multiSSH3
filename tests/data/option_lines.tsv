@@ -1,0 +1,106 @@
+# mssh, made of: up to 6.91, 6.92, the rule, the note of 6.92 (tests/option_lines.py says how to read it)
+# mssh's options in front of the hosts, and between them and the command
+web1 uptime	run uptime	run uptime	run uptime	-
+-u root web1 uptime	run uptime [username=root]	run uptime [username=root]	run uptime [username=root]	-
+web1 -q uptime	run uptime [no_watch=True]	run uptime [no_watch=True]	run uptime [no_watch=True]	-
+web1 -t 5 -q uptime	run uptime [no_watch=True timeout=5]	run uptime [no_watch=True timeout=5]	run uptime [no_watch=True timeout=5]	-
+web1 '-u root' uptime	run uptime [username=root]	run uptime [username=root]	run uptime [username=root]	-
+web1 -ea '-p 2222' uptime	run uptime [extraargs=-p 2222]	run uptime [extraargs=-p 2222]	run uptime [extraargs=-p 2222]	-
+web1 -u root -- uptime	run uptime [username=root]	run uptime [username=root]	run uptime [username=root]	-
+-q web1 -t 5 ls -la -q	exit 2	run 'ls -la -q' [no_watch=True timeout=5]	run 'ls -la -q' [no_watch=True timeout=5]	-
+-u root web1 crontab -u joe a.txt	run 'crontab a.txt' [username=joe]	run 'crontab a.txt' [username=joe]	run 'crontab -u joe a.txt' [username=root]	takes -u
+# mssh up to 6.91 did nothing: the options are the command's
+web1 df -h	help	run 'df -h'	run 'df -h'	-
+web1 python3 --version	help	run 'python3 --version'	run 'python3 --version'	-
+web1 ls -la	exit 2	run 'ls -la'	run 'ls -la'	-
+web1 ls --color=auto /srv	exit 2	run 'ls --color=auto /srv'	run 'ls --color=auto /srv'	-
+web1 kill -9 123	exit 2	run 'kill -9 123'	run 'kill -9 123'	-
+web1 mkdir -p	exit 2	run 'mkdir -p'	run 'mkdir -p'	-
+web1 grep -c 'a b' a.txt	exit 2	run "grep -c 'a b' a.txt"	run "grep -c 'a b' a.txt"	-
+web1 bash -c 'cd /srv && ls'	exit 2	run "bash -c 'cd /srv && ls'"	run "bash -c 'cd /srv && ls'"	-
+web1 sed -n '/a b/p' a.txt	exit 2	run "sed -n '/a b/p' a.txt"	run "sed -n '/a b/p' a.txt"	-
+web1 tar -xf a.txt -C /opt	exit 66	run 'tar -xf a.txt -C /opt'	run 'tar -xf a.txt -C /opt'	-
+web1 cp -pr a.txt /srv	exit 2	run 'cp -pr a.txt /srv'	run 'cp -pr a.txt /srv'	-
+web1 sleep -1	exit 2	run 'sleep -1'	run 'sleep -1'	-
+web1 rm -f a.txt	exit 66	run 'rm -f a.txt'	run 'rm -f a.txt'	-
+web1 grep -f a.txt /etc/passwd	exit 66	run 'grep -f a.txt /etc/passwd'	run 'grep -f a.txt /etc/passwd'	-
+web1 du -s /srv	exit 66	run 'du -s /srv'	run 'du -s /srv'	-
+web1 /usr/bin/tail -f /var/log/x	exit 66	run '/usr/bin/tail -f /var/log/x'	run '/usr/bin/tail -f /var/log/x'	-
+web1 sudo rm -f a.txt	exit 66	run 'sudo rm -f a.txt'	run 'sudo rm -f a.txt'	-
+web1 LANG=C grep -f a.txt b.txt	exit 66	run 'LANG=C grep -f a.txt b.txt'	run 'LANG=C grep -f a.txt b.txt'	-
+web1 ls -G	run ls	run 'ls -G'	run 'ls -G'	-
+web1 '$HOME/bin/x' start -v	exit 2	run '$HOME/bin/x start -v'	run '$HOME/bin/x start -v'	-
+-11 web1 rm -rf /srv/x	exit 2	run 'rm -rf /srv/x' [oneonone=True]	run 'rm -rf /srv/x' [oneonone=True]	-
+# mssh takes the option of a command, as up to 6.91
+web1 shutdown -r 5	run shutdown [repeat=5]	run shutdown [repeat=5]	run 'shutdown -r 5'	takes -r
+web1 crontab -u joe a.txt	run 'crontab a.txt' [username=joe]	run 'crontab a.txt' [username=joe]	run 'crontab -u joe a.txt'	takes -u
+web1,web2 ./clean.sh -X web2	run ./clean.sh [hosts=web1,web2 skip_hosts=web2]	run ./clean.sh [hosts=web1,web2 skip_hosts=web2]	run './clean.sh -X web2' [hosts=web1,web2]	takes -X
+web1 ./deploy.sh -t 60 --no_env	run ./deploy.sh [no_env=True timeout=60]	run ./deploy.sh [no_env=True timeout=60]	run './deploy.sh -t 60 --no_env'	takes -t, --no_env
+web1 install -m 0600 a.txt /srv	run 'install a.txt /srv' [max_connections=600]	run 'install a.txt /srv' [max_connections=600]	run 'install -m 0600 a.txt /srv'	takes -m
+web1 uname -a	run uname [skip_unreachable=False]	run uname [skip_unreachable=False]	run 'uname -a'	takes -a
+web1 uptime -q	run uptime [no_watch=True]	run uptime [no_watch=True]	run 'uptime -q'	takes -q
+web1 uptime -qj	run uptime [json=True no_watch=True]	run uptime [json=True no_watch=True]	run 'uptime -qj'	takes -qj
+web1 uptime --username=root	run uptime [username=root]	run uptime [username=root]	run 'uptime --username=root'	takes --username
+web1 uptime -uroot	run uptime [username=root]	run uptime [username=root]	run 'uptime -uroot'	takes -u
+web1 chown joe /srv -R	run 'chown joe /srv' [error_only=True]	run 'chown joe /srv' [error_only=True]	run 'chown joe /srv -R'	takes -R
+web1 hostname -I	run hostname	run hostname	run 'hostname -I'	takes -I
+web1 uptime -ea '-p 2222'	run uptime [extraargs=-p 2222]	run uptime [extraargs=-p 2222]	run "uptime -ea '-p 2222'"	takes -ea
+web1 uptime -u root -- -x	run 'uptime -x' [username=root]	run 'uptime -x' [username=root]	run 'uptime -u root -- -x'	takes -u
+web1 uptime 'df -h' -q	run uptime 'df -h' [no_watch=True]	run uptime 'df -h' [no_watch=True]	run "uptime 'df -h' -q"	takes -q
+web1 python3 train.py --config_file none.json	run 'python3 train.py'	run 'python3 train.py'	run 'python3 train.py --config_file none.json'	takes --config_file
+web1 power status -M	ipmi 'power status'	ipmi 'power status'	run 'power status -M'	takes -M
+web1,web2 hostname uptime -11	run hostname uptime [hosts=web1,web2 oneonone=True]	run hostname uptime [hosts=web1,web2 oneonone=True]	run 'hostname uptime -11' [hosts=web1,web2]	takes -11
+-11 web1,web2 hostname uptime -q	run hostname uptime [hosts=web1,web2 no_watch=True oneonone=True]	run hostname uptime [hosts=web1,web2 no_watch=True oneonone=True]	run 'hostname uptime -q' [hosts=web1,web2 oneonone=True]	takes -q
+# copies
+-f a.txt web1 /tmp/ -q	copy /tmp/ [file=['a.txt'] no_watch=True]	copy /tmp/ [file=['a.txt'] no_watch=True]	copy /tmp/ [file=['a.txt'] no_watch=True]	-
+web1 -f a.txt /tmp/ -u root	copy /tmp/ [file=['a.txt'] username=root]	copy /tmp/ [file=['a.txt'] username=root]	copy /tmp/ [file=['a.txt'] username=root]	-
+web1 -fs a.txt b.txt -q	copy b.txt [file=['a.txt'] file_sync=True no_watch=True]	copy b.txt [file=['a.txt'] file_sync=True no_watch=True]	copy b.txt [file=['a.txt'] file_sync=True no_watch=True]	-
+-G -f /var/log/x web1 ./logs/ -q	copy ./logs/ [file=['/var/log/x'] gather_mode=True no_watch=True]	copy ./logs/ [file=['/var/log/x'] gather_mode=True no_watch=True]	copy ./logs/ [file=['/var/log/x'] gather_mode=True no_watch=True]	-
+web1 /tmp/ -f a.txt	copy /tmp/ [file=['a.txt']]	copy /tmp/ [file=['a.txt']]	run '/tmp/ -f a.txt'	takes -f
+web1 a.txt b.txt -fs	copy a.txt b.txt [file_sync=True]	copy a.txt b.txt [file_sync=True]	run 'a.txt b.txt -fs'	takes -fs
+web1 ./logs/ -G -f /var/log/x	copy ./logs/ [file=['/var/log/x'] gather_mode=True]	copy ./logs/ [file=['/var/log/x'] gather_mode=True]	run './logs/ -G -f /var/log/x'	takes -G, -f
+web1 'my dir' -f a.txt	copy 'my dir' [file=['a.txt']]	copy 'my dir' [file=['a.txt']]	exit 2	copies -f
+web1 './my dir' a.txt -fs	copy './my dir' a.txt [file_sync=True]	copy './my dir' a.txt [file_sync=True]	exit 2	copies -fs
+web1 'sudo rm' -f a.txt	copy 'sudo rm' [file=['a.txt']]	copy 'sudo rm' [file=['a.txt']]	exit 2	copies -f
+# a command in quotes ends at its quotes
+web1 'df -h' -q	run 'df -h' [no_watch=True]	run 'df -h' [no_watch=True]	run 'df -h' [no_watch=True]	-
+web1 'df -h' -t 5 -u root	run 'df -h' [timeout=5 username=root]	run 'df -h' [timeout=5 username=root]	run 'df -h' [timeout=5 username=root]	-
+web1 'df -h' uptime	run 'df -h' uptime	run 'df -h' uptime	run 'df -h' uptime	-
+web1 'df -h' 'free -m' -j	run 'df -h' 'free -m' [json=True]	run 'df -h' 'free -m' [json=True]	run 'df -h' 'free -m' [json=True]	-
+web1 'date;uptime' -q	run 'date;uptime' [no_watch=True]	run 'date;uptime' [no_watch=True]	run 'date;uptime' [no_watch=True]	-
+web1 'uptime' -q	run uptime [no_watch=True]	run uptime [no_watch=True]	run 'uptime -q'	takes -q
+# words without an option of mssh's
+web1 uptime date	run 'uptime date'	run 'uptime date'	run 'uptime date'	-
+web1 systemctl restart nginx	run 'systemctl restart nginx'	run 'systemctl restart nginx'	run 'systemctl restart nginx'	-
+web1 echo '$HOSTNAME'	run 'echo $HOSTNAME'	run 'echo $HOSTNAME'	run 'echo $HOSTNAME'	-
+web1 uptime 'df -h'	run uptime 'df -h'	run uptime 'df -h'	run "uptime 'df -h'"	several 2
+web1 grep 'a b' a.txt	run grep 'a b' a.txt	run grep 'a b' a.txt	run "grep 'a b' a.txt"	several 3
+web1 mkdir ' -pv' /srv/x	run 'mkdir  -pv /srv/x'	run 'mkdir  -pv /srv/x'	run 'mkdir  -pv /srv/x'	-
+web1 '' reboot	run ' reboot'	run ' reboot'	run ' reboot'	-
+web1 uptime ''	run 'uptime '	run 'uptime '	run "uptime ''"	drops
+web1 find '' x	run 'find  x'	run 'find  x'	run "find '' x"	drops
+# a "--"
+web1 -- uptime -q	run 'uptime -q'	run 'uptime -q'	run 'uptime -q'	-
+-- web1 uptime -q	run 'uptime -q'	run 'uptime -q'	run 'uptime -q'	-
+web1 -- ls -la	run 'ls -la'	run 'ls -la'	run 'ls -la'	-
+web1 -- systemctl restart nginx	run 'systemctl restart nginx'	run 'systemctl restart nginx'	run 'systemctl restart nginx'	-
+web1 -- bash -c 'echo hi'	run bash -c 'echo hi'	run "bash -c 'echo hi'"	run "bash -c 'echo hi'"	-
+web1 -- uptime 'df -h'	run uptime 'df -h'	run uptime 'df -h'	run "uptime 'df -h'"	several 2
+web1 uptime -- -q	run 'uptime -q'	run 'uptime -q'	run 'uptime -- -q'	drops
+web1 git checkout -- a.txt	run 'git checkout a.txt'	run 'git checkout a.txt'	run 'git checkout -- a.txt'	drops
+web1 rm -- a.txt	run 'rm a.txt'	run 'rm a.txt'	run 'rm -- a.txt'	drops
+# one on one
+-11 web1,web2 hostname uptime	run hostname uptime [hosts=web1,web2 oneonone=True]	run hostname uptime [hosts=web1,web2 oneonone=True]	run hostname uptime [hosts=web1,web2 oneonone=True]	-
+-11 web1,web2 hostname 'echo b'	run hostname 'echo b' [hosts=web1,web2 oneonone=True]	run hostname 'echo b' [hosts=web1,web2 oneonone=True]	run hostname 'echo b' [hosts=web1,web2 oneonone=True]	-
+-11 web1 systemctl restart nginx	run systemctl restart nginx [oneonone=True]	run systemctl restart nginx [oneonone=True]	run systemctl restart nginx [oneonone=True]	-
+# ipmitool's words
+-M web1 power status -q	ipmi 'power status' [no_watch=True]	ipmi 'power status' [no_watch=True]	ipmi 'power status' [no_watch=True]	-
+web1 -M power status -iu operator	ipmi 'power status' [ipmi_username=operator]	ipmi 'power status' [ipmi_username=operator]	ipmi 'power status' [ipmi_username=operator]	-
+# stops
+-z web1 uptime	exit 2	exit 2	exit 2	-
+web1 -z uptime	exit 2	exit 2	exit 2	-
+web1 uptime ' -u root -x'	exit 2	exit 2	exit 2	-
+-G web1 /srv/x	exit 66	exit 66	exit 66	-
+-h web1 uptime	help	help	help	-
+web1 'df -h' -h	help	help	help	-
+web1 -h	help	help	help	-

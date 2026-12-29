@@ -346,8 +346,8 @@ def test_dash_commands_follow_a_double_dash_after_the_hosts(replay_env, capsys):
 	fields = (replay_env / 'history').read_text().splitlines()[-1].split('\t')
 	assert '--' not in shlex.split(fields[2])
 	assert shlex.split(fields[3]) == ['127.0.0.1', '--']
-	assert shlex.split(fields[4]) == ['-x', 'ls -l']
-	assert shlex.split(echo)[-4:] == ['127.0.0.1', '--', '-x', 'ls -l']
+	assert shlex.split(fields[4]) == ["-x 'ls -l'"]
+	assert shlex.split(echo)[-3:] == ['127.0.0.1', '--', "-x 'ls -l'"]
 
 
 def test_replaying_a_found_key_warns_of_nothing(replay_env, capsys):
