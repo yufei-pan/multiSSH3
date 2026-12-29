@@ -341,19 +341,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### On Python 3.6, a word that starts none of mssh's options is a command word
 - Kind: known limitation
-- What the operator sees: on Python 3.6 only, a word with no space that starts none of mssh's options stays a command word
-  (not inside the value of `-ea` or `-ia`, where it is the value), with a warning (`Unknown arguments, treating all as
+- What the operator sees: on Python 3.6 only, a word with no space that starts none of mssh's options and stands in front of the remote command, behind one in quotes
+  or on the line of a copy is a command word (not inside the value of `-ea` or `-ia`, where it is the value), with a warning (`Unknown arguments, treating all as
   commands`) that prints it as typed, a value with it included:
-  - `mssh nohost.invalid ls -la` asks `Multiple one word command detected, what to do? (1/m/n)`, then runs `ls -la` on the
-    hosts that resolve. At a terminal the operator can answer `n` only within the question's 3-second countdown
-    (`input_with_timeout_and_countdown(3)`), then the default (`1`) runs it; without a terminal the default runs at once.
   - `mssh --user root web1 uptime` runs `web1 uptime --user` on the host `root` if `root` resolves, else stops with `'root' is
     not a valid hostname or IP address!` (exit 1).
-  - `mssh web1 ls -la -h` shows the help with exit 0.
+  - Among the words of an unquoted command it is the command's, as on every Python; but mssh's options beside it are still mssh's, with the note of
+    [this entry](#an-option-of-a-remote-command-typed-without-quotes-is-still-taken-for-msshs-own-where-the-line-ran-up-to-691): `mssh web1 ls -la -q`.
   The warnings before Enter do not mark such a word there. Python 3.7 and later stop at such a word with exit 2.
-- Why: Python 3.6 is kept only so that mssh still runs there. Stopping would fix the wrong host and the help with exit 0;
-  it would also make lines that run on 3.6 today exit 2 (`mssh web1 ls -la`, `sleep -1`, `kill -9 123`), breaking 3.6
-  scripts that work.
+- Why: Python 3.6 is kept only so that mssh still runs there. Stopping would fix the wrong host, for one more
+  rule that holds on that Python alone.
 - Revisit when: an operator on Python 3.6 reports it, or 3.6 support ends.
 - Approved: 2026-12-08, the user's answer, relayed by chief: "I actually more lean toward kl unless the stop is easy to
   implement and unlikely to cause more trouble."
@@ -879,15 +876,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone meets it.
 - Approved: chief's decision C1169, 2026-12-23, not the user's words. To undo, the user says: "bound the whole host list". Asked for: no.
 
-### A fetch typed with `-G` behind the path, and no `-f`, runs the path as a command
-- Kind: known limitation
-- What the operator sees: `mssh web1 /path -G`, meant as a fetch, runs `/path` on web1, with a note that mssh took the `-G` for its own option.
-- The way out: name the path with `-f` (`mssh -G -f /path web1 DIR`), or put the `-G` in front: `mssh -G web1 /path` stops with exit code 66 and
-  says so.
-- Why: mssh cannot tell it from `mssh web1 ls -G`, a command with a `-G` of its own, which scripts may hold.
-- Revisit when: someone meets it.
-- Approved: chief's decision C1212, 2026-12-24 (not the user's words; to undo: "stop wherever -G stands without -f").
-
 ### A shared connection that mssh opened serves your own ssh too
 - Kind: known limitation
 - What the operator sees: with the block that `mssh --add_control_master_config` writes ( or a `ControlMaster` of your own ) and host keys unchecked, the
@@ -902,18 +890,27 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: the user, 2026-12-25: "As now"
 - Noted: 2026-12-25, found by a reading of the whole program for 6.89.
 
-### An option of a remote command typed without quotes can still be taken for mssh's own
+### An option of a remote command typed without quotes is still taken for mssh's own where the line ran up to 6.91
 - Kind: deferred
-- What the operator sees: mssh takes a word such as `-r`, `-u` or `-m` for its own option wherever it stands on the line, says so in a note on stderr, and goes on.
-  `mssh nodes shutdown -r +5` runs `shutdown` five times ( `-r` is `--repeat` ), which powers the hosts off; `mssh root@web1 crontab -u joe FILE` runs `crontab FILE`, root's;
-  `mssh nodes install -m 0600 FILE DIR` loses the mode. A `-f` or `-s` of a command that mssh can tell stops with exit code 66 and copies nothing. Not told, and still a copy:
-  a program that is not on this machine, by its path outside `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin` ( `mssh nodes /opt/app/bin/ctl -f /etc/app.conf` copies the file over it )
-  or its name ( `mssh nodes slurmd -f /etc/slurm.conf` makes a file `slurmd` in the home directory ); and a program here outside those folders with a `-s` as the last word, or with `-f` and
-  a file that can run ( `mssh nodes /opt/slurm/bin/sinfo -s` syncs that file ).
-- The way out: quote the command: `mssh nodes 'shutdown -r +5'`. The word is marked before Enter where the completion is installed.
-- Why: mssh's options may follow the command ( `mssh nodes uptime -q` ), and scripts use that. Which of them may, and what mssh does with the others, is a change of its own.
-- Revisit when: planned for the next version.
-- Noted: 2026-12-27.
+- What the operator sees: where each word with a `-` in an unquoted command is also an option that mssh can take, mssh takes it out of the command, as in every version, with a note
+  on stderr before the run. `mssh nodes shutdown -r +5` runs `shutdown` five times ( `-r` is `--repeat` ), which powers the hosts off; `mssh root@web1 crontab -u joe FILE` runs
+  `crontab FILE`, root's; `mssh nodes install -m 0600 FILE DIR` loses the mode, `hostname -I` and `df -P` their option. `mssh nodes logger 'disk full' -p user.err` is two commands.
+  A `-f` or `-s` of a program that mssh does not know as one is a copy: one that is not on this machine, by its name ( `mssh nodes slurmd -f /etc/slurm.conf` makes a file `slurmd` in the
+  home directory ) or by its path outside `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin`; and one here outside those folders with a `-s` as the last word, or with `-f` and a file that can run.
+  Where the file is not on this machine either, nothing is copied and nothing runs ( 66 ).
+- The way out: quote the command, or put a `--` in front of it: `mssh nodes 'shutdown -r +5'`, `mssh nodes -- shutdown -r +5`. For an option of mssh's: in front of the command.
+- Why: scripts have mssh's options behind the command ( `mssh nodes uptime -q` ), and have to keep working until their owners have read the note.
+- Revisit when: four weekly cas-toolbox releases have had 6.92 or a later version, February 2027 at the earliest: every line is then read by the rule in README, "Remote commands with options".
+- Noted: 2026-12-27; narrowed 2026-12-28: a line that mssh refused runs as typed.
+
+### mssh cannot see the quotes around a command of one word
+- Kind: known limitation
+- What the operator sees: in `mssh "$HOSTS" "$COMMAND" -t 30` the `-t 30` is mssh's where `$COMMAND` holds a blank ( `df -h` ). Where it is one word ( `uptime` ), mssh takes the `-t 30` too, with a
+  note, but only until the later version of the entry above: then it is the command's.
+- The way out: mssh's options in front: `mssh -t 30 "$HOSTS" "$COMMAND"`.
+- Why: the shell takes the quotes off before mssh starts, so `'uptime'` and `uptime` are the same word.
+- Revisit when: someone meets it.
+- Approved: chief's decision C1720, 2026-12-28 (not the user's words; to undo: "no display option counts behind a command"). Asked for: no; it comes with the user's rule of that day.
 
 ### A copy with no hosts on the line goes to every host of `DEFAULT_HOSTS`
 - Kind: known limitation
@@ -1864,15 +1861,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Kind: deferred
 - What the operator sees: `cannot create temp file for here-document: No space left on device` beside the line, as up to 6.90. The line stays as typed.
 - Why: the glue reads the engine's answer and this machine's file names by here-strings, for which that bash writes a file.
-- Revisit when: planned for the next version.
-- Noted: 2026-12-27.
-
-### Where a config file turns one on one on, mssh asks about single words beside a typed `-11` too
-- Kind: deferred
-- What the operator sees: with `DEFAULT_ONE_ON_ONE` in a config, `mssh -11 web1,web2 hostname uptime` asks whether the words are one command, as in 6.90; a script takes
-  them for one, so two hosts end with 255 and nothing runs.
-- The way out: leave `DEFAULT_ONE_ON_ONE` out of the config, and type `-11`.
-- Why: mssh does not know a typed `-11` from the config's.
 - Revisit when: planned for the next version.
 - Noted: 2026-12-27.
 
