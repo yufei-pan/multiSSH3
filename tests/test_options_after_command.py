@@ -122,7 +122,7 @@ def test_a_config_whose_words_are_no_command_is_seen(read, monkeypatch, tmp_path
 
 def test_a_lone_g_is_the_commands(read):
 	# (up to 6.91 it was taken off the command, with a note)
-	assert read(['web1', 'ls', '-G', '-a']) == ("run 'ls -G -a'", [])
+	assert read(['web1', 'ls', '-G']) == ("run 'ls -G'", [])
 
 
 @pytest.mark.parametrize('commands, line', [

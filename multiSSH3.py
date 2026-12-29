@@ -9768,6 +9768,8 @@ _COPY_NOTE = 'Note: mssh takes {0} for its own. ' + _LATER + 'stop there. Write 
 _SEVERAL_COMMANDS_NOTE = ('Note: mssh takes these words for {} commands. ' + _LATER + 'take them for one. Put them in quotes as one text: '
 	"'uptime; df -h' for two commands, " '"grep \'a b\' FILE" for one.')
 _LEFT_OUT_NOTE = 'Note: mssh drops a --, or the quotes of an empty word or of a blank, from this command. ' + _LATER + 'keep them. Put the whole command in quotes.'
+# a word of a command that holds one of these reached mssh from quotes, as mssh up to 6.91 saw it: a -G behind it was not taken off
+_SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
 
 def _read_line(parser, typed, actions, anywhere=False):
 	'''The line typed as parser reads it: mssh's own words (_own_words; anywhere until every line is read so), and the words of the remote command as they are.'''
@@ -9783,8 +9785,9 @@ def _read_line(parser, typed, actions, anywhere=False):
 def _as_up_to_6_91(typed, actions):
 	'''
 	What to say where mssh up to 6.91 did something with the line typed, and otherwise than the rule of _own_words has it: the line is run as up to now, with this
-	note. None where the two are one, and where 6.91 did nothing: it stopped, printed its help, saw that a -f was the command's (_is_no_copy), had a -G with no
-	path, or ran a word like -c as a command of its own. actions: the parser's _option_string_actions.
+	note. None where the two are one, and where 6.91 did nothing: it stopped (also at a -G with no path, in front of the command or behind one in quotes), printed
+	its help, saw that a -f was the command's (_is_no_copy), or ran a word like -c as a command of its own. None too where all that it took from the command is
+	one word of flags with a -G in it: that one is the command's now. actions: the parser's _option_string_actions.
 	It prints nothing and changes nothing: the completion asks it too, for a line that is still being typed. That it is there is the sign of the first step: the
 	second, where the rule holds for every line, takes it out.
 	'''
@@ -9797,13 +9800,23 @@ def _as_up_to_6_91(typed, actions):
 		_stop_at_ea_wanting_a_value(args, parser)
 	except SystemExit:
 		return None
-	if _is_no_copy(args, typed, actions) or args.gather_mode and not (args.file or args.file_sync):
+	if _is_no_copy(args, typed, actions):
 		return None
 	taken, text = _options_typed(typed, actions)[0], _OPTIONS_NOTE
-	if not _own_words(typed, actions)[1]:
+	command = _own_words(typed, actions)[1]
+	# a -G with no path to fetch: 6.91 took off one behind a word of the command and ran the rest
+	fetchless = args.gather_mode and not (args.file or args.file_sync)
+	if fetchless:
+		behind = [(args.commands[:places - 1], readings) for places, _, _, readings in taken if places > 1]
+		if not any('gather_mode' in [action.dest for action in readings] and not any(map(_SHELL_CHARACTERS.intersection, words)) for words, readings in behind):
+			return None
+		# (ls -G, usermod -aG wheel joe)
+		if command and len(behind) == 1 and behind[0][1][-1].nargs == 0:
+			return None
+	if not command:
 		# a command in quotes: mssh's options go on behind it, but those of a copy ('sudo rm' -f x would put x in the place of a file "sudo rm")
 		taken, text = [option for option in taken if any(action.dest in _COPY_OPTIONS for action in option[3])], _COPY_NOTE
-		if any(places < 2 for places, *_ in taken):
+		if not fetchless and any(places < 2 for places, *_ in taken):
 			taken = []
 	taken = list(dict.fromkeys(_shown_option_word(word, readings) for places, _, word, readings in taken if places > 1))
 	if taken:
@@ -9905,6 +9918,9 @@ def process_args(args = None):
 		# (asked again: the file may set DEFAULT_IPMI or DEFAULT_FILE_SYNC)
 		note = _as_up_to_6_91(typed, actions)
 	args = _read_line(parser, typed, actions, bool(note))
+	if note and not (args.file or args.file_sync):
+		# (a -G with no path, taken off as up to 6.91: _as_up_to_6_91)
+		args.gather_mode = False
 	if note and not args.no_output:
 		eprint(note)
 	_one_on_one_given = args.oneonone is not _NOT_GIVEN
