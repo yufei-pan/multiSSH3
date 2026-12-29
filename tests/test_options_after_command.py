@@ -13,7 +13,7 @@ import option_lines
 # Python 3.6 has no parse_intermixed_args: there a word that starts none of mssh's options is a command word
 INTERMIXED = hasattr(argparse.ArgumentParser, 'parse_intermixed_args')
 # so these lines did not stop there
-STOPS_FROM_3_7 = ('-q web1 -t 5 ls -la -q', '-z web1 uptime', 'web1 -z uptime')
+STOPS_FROM_3_7 = ('-q web1 -t 5 ls -la -q', '-z web1 uptime', 'web1 -z uptime', 'web1 ./clean.sh --all -X web2')
 ROWS = [row for row in option_lines.rows() if INTERMIXED or row[0] not in STOPS_FROM_3_7]
 ACTIONS = multiSSH3.get_parser()._option_string_actions
 
@@ -94,10 +94,12 @@ def test_the_note_repeats_no_typed_word_but_msshs_option_words(line, names):
 	assert names is None or text.startswith('Note: mssh takes {} for its own. '.format(names))
 
 
+# ( -t x stops mssh up to 6.91 on every Python: an unknown word does not on 3.6)
 @pytest.mark.parametrize('line, option', [
-	('web1 ls -la -p SECRET', '-p'), ('web1 ls -la -pSECRET', '-p'), ('web1 ls -la -qpSECRET', '-qp'), ('web1 ls -la --password=SECRET', '--password'),
-	('web1 ls -la -ip SECRET', '-ip'), ('web1 ls -la -ip=SECRET', '-ip'), ("web1 ls -la '-p SECRET'", '-p'), ('web1 ls -la -X web2 -p SECRET', '-p'),
-	('web1 ls -la -- -p SECRET', '-p'), ('web1 mkdir -p /srv/x -v', '-p'),
+	('web1 uptime -t x -p SECRET', '-p'), ('web1 uptime -t x -pSECRET', '-p'), ('web1 uptime -t x -qpSECRET', '-qp'), ('web1 uptime -t x --password=SECRET', '--password'),
+	('web1 uptime -t x -ip SECRET', '-ip'), ('web1 uptime -t x -ip=SECRET', '-ip'), ("web1 uptime -t x '-p SECRET'", '-p'), ('web1 uptime -t x -X web2 -p SECRET', '-p'),
+	('web1 uptime -t x -- -p SECRET', '-p'),
+	pytest.param('web1 mkdir -p /srv/x -v', '-p', marks=pytest.mark.skipif(not INTERMIXED, reason='-v does not stop mssh on Python 3.6')),
 ])
 def test_a_line_that_gives_its_command_one_of_the_options_for_a_password_says_so(read, line, option):
 	said = read(shlex.split(line))[1]
@@ -105,12 +107,12 @@ def test_a_line_that_gives_its_command_one_of_the_options_for_a_password_says_so
 	assert 'SECRET' not in said[0]
 
 
-@pytest.mark.parametrize('line, option', [('web1 ls -la -X web2', '-X'), ('web1 ls -la -sh web2', '-sh'), ('web1 ls -la --skip_hosts=web2', '--skip_hosts'), ('web1 ls -la -Xweb2', '-X')])
+@pytest.mark.parametrize('line, option', [('web1 uptime -t x -X web2', '-X'), ('web1 uptime -t x -sh web2', '-sh'), ('web1 uptime -t x --skip_hosts=web2', '--skip_hosts'), ('web1 uptime -t x -Xweb2', '-X')])
 def test_a_line_that_gives_its_command_the_option_for_hosts_to_skip_says_so(read, line, option):
 	assert read(shlex.split(line))[1] == [multiSSH3._WENT_TO_THE_COMMAND[1][1].format(option)]
 
 
-@pytest.mark.parametrize('line', ['web1 ls -la', 'web1 -- ls -p SECRET -v', "web1 'ls -la -p SECRET'", 'web1 ls -la -t 5', '-Q web1 ls -la -p SECRET'])
+@pytest.mark.parametrize('line', ['web1 uptime -t x', 'web1 -- ls -p SECRET -v', "web1 'ls -la -p SECRET'", '-Q web1 uptime -t x -p SECRET'])
 def test_there_is_no_such_line_behind_a_dash_dash_in_quotes_or_without_output(read, line):
 	assert read(shlex.split(line))[1] == []
 

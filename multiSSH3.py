@@ -9827,7 +9827,8 @@ def _as_up_to_6_91(typed, actions):
 		if command and len(behind) == 1 and behind[0][0][-1].nargs == 0:
 			return None
 	if not command:
-		# a command in quotes: mssh's options go on behind it, but those of a copy ('sudo rm' -f x would put x in the place of a file "sudo rm")
+		# a command in quotes: mssh's options go on behind it, but those of a copy ('sudo rm' -f x would put x in the place of a file "sudo rm"). So does a -G with no
+		# path where the rule leaves no word to a command ( --ipmi, a -G in front too)
 		taken, text = [option for option in taken if any(action.dest in _COPY_OPTIONS for action in option[3])], _COPY_NOTE
 		if not fetchless and any(places < 2 for places, *_ in taken):
 			taken = []

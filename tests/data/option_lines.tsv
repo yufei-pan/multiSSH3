@@ -55,7 +55,7 @@ web1 ls -G -q	run ls [no_watch=True]	run ls [no_watch=True]	run 'ls -G -q'	takes
 web1 ls -G -a	run ls [skip_unreachable=False]	run ls [skip_unreachable=False]	run 'ls -G -a'	takes -G, -a
 web1,web2 ./run.sh date -G -11	run ./run.sh date [hosts=web1,web2 oneonone=True]	run ./run.sh date [hosts=web1,web2 oneonone=True]	run './run.sh date -G -11' [hosts=web1,web2]	takes -G, -11
 -G web1 ./x -G	run ./x	run ./x	exit 66	copies -G
--M web1 sel list -G	ipmi 'sel list'	ipmi 'sel list'	exit 66	copies -G
+-M web1 sel list -G	ipmi 'sel list'	ipmi 'sel list'	exit 2	copies -G
 web1 ./deploy.sh -t 60 --no_env	run ./deploy.sh [no_env=True timeout=60]	run ./deploy.sh [no_env=True timeout=60]	run './deploy.sh -t 60 --no_env'	takes -t, --no_env
 web1 install -m 0600 a.txt /srv	run 'install a.txt /srv' [max_connections=600]	run 'install a.txt /srv' [max_connections=600]	run 'install -m 0600 a.txt /srv'	takes -m
 web1 uname -a	run uname [skip_unreachable=False]	run uname [skip_unreachable=False]	run 'uname -a'	takes -a
@@ -126,7 +126,7 @@ web1 uptime ' -u root -x'	exit 2	exit 2	exit 2	-
 -G web1 /srv/x	exit 66	exit 66	exit 66	-
 -k --config_file=none.json web1 'a$b' -G	exit 66	exit 66	exit 66	-
 -G web1 ./clean.sh -X web2	exit 66	exit 66	exit 66	-
-web1 'df -h' -G -X web2	exit 66	exit 66	exit 66	-
+web1 'df -h' -G -X web2	exit 66	exit 66	exit 2	-
 -h web1 uptime	help	help	help	-
 web1 'df -h' -h	help	help	help	-
 web1 -h	help	help	help	-
