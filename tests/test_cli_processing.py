@@ -145,11 +145,17 @@ def test_only_m_or_multiple_makes_several_commands(monkeypatch, answer, commands
 		assert multiSSH3.process_commands(args).commands == commands
 
 
+@pytest.mark.parametrize("argv", [["h", "--", "uptime", "date"], ["--", "h", "uptime", "date"], ["h", "-q", "--", "uptime", "date"]])
+def test_behind_a_dash_dash_without_an_option_mssh_asks_as_up_to_6_91(monkeypatch, argv):
+	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *a, **k: "m")
+	assert multiSSH3.process_commands(multiSSH3.process_args(argv)).commands == ["uptime", "date"]
+
+
 @pytest.mark.parametrize("words, commands, asked", [
 	(["systemctl", "restart", ""], ["systemctl restart "], True),
 	(["ls", "", "/etc"], ["ls  /etc"], True),
 	(["reboot", ""], ["reboot "], True),
-	(["", "uptime"], [" uptime"], False),
+	(["", "uptime"], [" uptime"], True),
 	(["ls", " "], ["ls  "], True),
 	# alone, and beside a command of several words, it is what it was
 	([""], [""], False),

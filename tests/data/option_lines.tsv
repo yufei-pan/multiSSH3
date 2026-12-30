@@ -82,6 +82,7 @@ web1,web2 hostname uptime -11	run hostname uptime [hosts=web1,web2 oneonone=True
 # copies
 -f a.txt web1 /tmp/ -q	copy /tmp/ [file=['a.txt'] no_watch=True]	copy /tmp/ [file=['a.txt'] no_watch=True]	copy /tmp/ [file=['a.txt'] no_watch=True]	-
 web1 -f a.txt /tmp/ -u root	copy /tmp/ [file=['a.txt'] username=root]	copy /tmp/ [file=['a.txt'] username=root]	copy /tmp/ [file=['a.txt'] username=root]	-
+-f a.txt web1 'x y' -f b.txt	copy 'x y' [file=['a.txt', 'b.txt']]	copy 'x y' [file=['a.txt', 'b.txt']]	copy 'x y' [file=['a.txt', 'b.txt']]	-
 web1 -fs a.txt b.txt -q	copy b.txt [file=['a.txt'] file_sync=True no_watch=True]	copy b.txt [file=['a.txt'] file_sync=True no_watch=True]	copy b.txt [file=['a.txt'] file_sync=True no_watch=True]	-
 -G -f /var/log/x web1 ./logs/ -q	copy ./logs/ [file=['/var/log/x'] gather_mode=True no_watch=True]	copy ./logs/ [file=['/var/log/x'] gather_mode=True no_watch=True]	copy ./logs/ [file=['/var/log/x'] gather_mode=True no_watch=True]	-
 web1 /tmp/ -f a.txt	copy /tmp/ [file=['a.txt']]	copy /tmp/ [file=['a.txt']]	run '/tmp/ -f a.txt'	takes -f

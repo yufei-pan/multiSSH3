@@ -10082,7 +10082,7 @@ def process_args(args = None):
 			setattr(args, dest, ipmi_option_defaults[dest])
 		else:
 			_ipmi_command_line[key] = getattr(args, dest)
-	if not note and ('--' in typed or any(map(_dash_part, args.commands))) and _is_one_command(args, _one_on_one_given):
+	if not note and any(map(_dash_part, args.commands)) and _is_one_command(args, _one_on_one_given):
 		# (process_commands asks about the others, until the rule holds for every line)
 		args.commands = [_one_command(args.commands)]
 	return args
