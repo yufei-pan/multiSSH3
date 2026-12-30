@@ -7815,13 +7815,15 @@ class LineEditor(object):
 		if not texts:
 			return
 		common = _shared_start(texts, word, self.icase)
+		if len(set(texts)) > 1 and all(len(text) == len(common) for text in texts):
+			# (names that differ in their case alone: as at bash's own TAB no space comes, and no "/". The next TAB opens the menu)
+			common = common.rstrip('/')
 		if _half_escaped(common):
 			# (names that go on in different marks share the backslash alone, which is neither's)
 			common = common[:-1]
 		if common != word:
 			self._go_on(word, common)
-			# (one word, or, as at bash's own TAB, some that differ in their case alone)
-			if all(len(text) == len(common) for text in texts) and self.cursor == len(self.text):
+			if len(set(texts)) == 1 and self.cursor == len(self.text):
 				self._insert(_completed_word_end(self.text, any(isinstance(text, _Folder) for text in texts)))
 		else:
 			self._pick(True)

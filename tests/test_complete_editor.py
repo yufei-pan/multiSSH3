@@ -256,8 +256,8 @@ def test_tab_with_nothing_to_insert_opens_the_slot_menu():
 	# one word: its own case; several: as the first that goes on from the text typed has it, else as the first, and no further than all of them go in
 	# any case
 	(['Storage-East'], 'storage-e', 'Storage-East '), (['node02', 'Node01'], 'N', 'Node0'), (['node02', 'Node01'], 'n', 'node0'), (['Data', 'dAta-old'], 'DA', 'Data'),
-	# (words that differ in their case alone: one of them goes in whole)
-	(['gpus', 'GPUS'], 'GP', 'GPUS '), (['gpus', 'GPUS'], 'Gp', 'gpus '),
+	# (words that differ in their case alone: no space, and no "/", as at bash's own TAB)
+	(['gpus', 'GPUS'], 'GP', 'GPUS'), (['gpus', 'GPUS'], 'Gp', 'gpus'), (['Data/', 'data/'], 'DA', 'Data'), (['"Data/', '"data/'], '"da', '"data'),
 	# a word that starts another, in the case typed
 	(['--no_watch'], '--NO', '--no_watch '), (['Sub/'], 'su', 'Sub/'),
 	# a file's quote is closed, and a past command's that ends in a "/"
