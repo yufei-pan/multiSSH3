@@ -13150,11 +13150,14 @@ switch "$FISH_VERSION"
 				test $placed = 1; and return
 				set ask
 			end
-			# (a name goes in only where fish leaves it inside the quote. With a $(...) in double quotes in the word and a quote right behind the
-			# cursor, fish 3.4 and later do not: nothing goes in there. The word is read from its start: a $( in single quotes is only text)
-			string match -qr -- "(?s)^.{$at}[\"']" "$whole_word" 2>/dev/null
+			# (with a $(...) in double quotes in the word, fish 3.4 and later take what stands behind it for text of no quote. The word is read from its start: a
+			# $( in single quotes is only text)
+			set -l parted 0
+			not string match -qr '^3\.[0-3]\.' -- "$FISH_VERSION"
 			and string match -qr -- '(?s)^(?:[^\'"\\\\]|\\\\.|\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\$]|\\\\.|\$(?!\())*")*"(?:[^"\\\\$]|\\\\.|\$(?!\())*\$\(' "$whole_word"
-			and not string match -qr '^3\.[0-3]\.' -- "$FISH_VERSION"
+			and set parted 1
+			# (so with a quote right behind the cursor a name would go in behind that quote: nothing goes in there)
+			test $parted = 1; and string match -qr -- "(?s)^.{$at}[\"']" "$whole_word" 2>/dev/null
 			and return
 			set -l lines (__mssh_complete_query "nul=0 lines=1 $ask" "$before" "$after" "$word")
 			or begin
@@ -13226,6 +13229,9 @@ switch "$FISH_VERSION"
 								and functions -q -- $parts[1]
 								test -e $parts[1]; or command -sq -- $parts[1]; or continue
 							end
+							# (behind a $(...) in the double quotes fish puts a backslash in front of each of these that the quote then keeps: k;r became k\\\;r, and
+							# the remote shell ran r)
+							test $parted = 1; and string match -qr -- '[][\'|&;<>()*?{}#\s]|^~' $parts[1]; and continue
 							# (a control character stands in for the backslash: fish 3.3 reads a backslash before $1 as quoting it). A
 							# ~ a name starts with too: the word went to complete -C escaped, so it is a local name's, which the remote
 							# shell would expand

@@ -2087,9 +2087,10 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - What the operator sees: on fish 3.7, 4.0 and 4.2, TAB in a quoted command with a `*` in it (on 3.7 a `?` too) can write the command anew without its
   quotes, the cursor outside them: what is typed next is this shell's. On 4.0 the cursor also goes behind the closing quote where a name goes in whose
   end stands behind the cursor already. With a `$(...)` in double quotes in the word and a quote right behind the cursor, TAB puts nothing in, from
-  fish 3.4 on.
+  fish 3.4 on; without that quote it leaves out there a name that fish would write otherwise (one with a blank, `;`, `&` or `|`).
 - The way out: read the line before typing on; Ctrl-_ (fish's undo) gives the quotes back.
-- Why: fish does the first to any command (`echo`, `ssh`) without asking mssh. In the second place it would put a name behind the closing quote.
+- Why: fish does the first to any command (`echo`, `ssh`) without asking mssh. In the second place it would put a name behind the closing quote, and such a name
+  with a backslash of its own that the double quote keeps.
 - Revisit when: an operator meets it.
 - Noted: 2026-12-29.
 - Approved: chief's decision C1795, 2026-12-29 (not the user's words; to undo: "report it to fish").

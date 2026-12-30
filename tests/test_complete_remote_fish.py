@@ -872,6 +872,20 @@ def test_a_name_goes_in_only_where_fish_leaves_it_inside_the_quote(remote, typed
 		session.close()
 
 
+@pytest.mark.parametrize('name, added', [('zz&x', None), ('zz x', None), ('zz$x', '\\\\\\$x'), ('zz-x', '-x')])
+def test_behind_a_substitution_in_double_quotes_no_name_goes_in_that_fish_would_write_otherwise(remote, name, added):   # noqa: F811
+	# (fish 3.4 and later put a backslash in front of the &, and the double quote keeps it: the remote shell ended the command there)
+	if fish_version() < (3, 4):
+		pytest.skip('fish before 3.4 has no $(...)')
+	host = host_with(remote, [], local=[name])
+	session = fish_of(host)
+	try:
+		line = 'mssh web1 "echo $(true) {}/zz'.format(host.local)
+		assert session.line_after(line) == line + (added + ' ' if added else '')
+	finally:
+		session.close()
+
+
 # ---------------------------------------------------------------- the line typed stays here
 def test_no_word_of_the_line_reaches_ssh(remote):   # noqa: F811
 	# (an operator who exports variables of the names that the glue has for the line)
