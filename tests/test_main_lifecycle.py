@@ -333,7 +333,7 @@ def test_a_question_counts_down_without_reading_in_the_background_of_the_termina
 	assert multiSSH3.input_with_timeout_and_countdown(1) is None
 	# (the time is sat out, for Ctrl-C and fg, and what was typed is left alone)
 	assert time.monotonic() - start >= 1 and _next_read(slave) == b"n\n"
-	assert _prompt_in(capsys.readouterr().err) == ["Please enter your selection [1 s, until HH:MM:SS]: "]
+	assert _prompt_in(capsys.readouterr().err) == ["Please enter your selection [1 s, until HH:MM:SS, no answer is read in the background]: "]
 
 
 def test_a_question_that_counts_in_the_background_hears_the_answer_once_in_the_foreground(terminal_stdin, monkeypatch):

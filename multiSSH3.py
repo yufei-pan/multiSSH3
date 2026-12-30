@@ -446,7 +446,7 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 				break
 			# (a second at a time: after Ctrl-Z and fg Linux's select() goes on with what was left of its wait, and mssh can go to the background or come back)
 			wait = min(remaining, 1)
-			# in the background the terminal stops who reads it (mssh ... &, timeout in a script): sit the time out without reading (fg and Ctrl-C still work)
+			# in the background the terminal stops who reads it (mssh ... &, timeout in a script): sit the time out without reading (fg still works; Ctrl-C too, but not under timeout)
 			if _in_background_of_terminal():
 				time.sleep(wait)
 				continue
@@ -472,7 +472,9 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 def _write_prompt(timeout, prompt):
 	'''Written once, with the time at which its default is taken: drawn again each second, it would put the cursor back onto what is being typed.'''
 	until = time.strftime('%H:%M:%S', time.localtime(time.time() + timeout))
-	eprint(f"{prompt} [{timeout} s, until {until}]: ", end='', flush=True)
+	# (a command runs over an answer typed there: timeout in a script)
+	unheard = ', no answer is read in the background' if _in_background_of_terminal() else ''
+	eprint(f"{prompt} [{timeout} s, until {until}{unheard}]: ", end='', flush=True)
 
 def _drop_what_waits():
 	'''Throw away what was typed at the terminal, if stdin is one, and not read yet: before a question it is no answer to it.'''

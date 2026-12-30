@@ -272,7 +272,7 @@ def test_a_login_that_the_host_may_have_taken_is_made_once(monkeypatch, shape, p
 
 
 @pytest.mark.parametrize("own", [b"kex_exchange_identification: Connection closed by remote host\r\n",
-	b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n"], ids=["openssh-8.0", "openssh-9.6"])
+	b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n"], ids=["openssh-8.0", "openssh-9.2"])
 @pytest.mark.parametrize("scp", [None, True], ids=["command", "scp"])
 def test_a_login_that_the_jump_host_took_and_refused_is_made_once(monkeypatch, own, scp):
 	# before OpenSSH 9.6 the jump host's own line of the banner exchange tells its MaxStartups from an account that it refuses (PAM) without a word: where
@@ -286,7 +286,7 @@ def test_a_login_that_the_jump_host_took_and_refused_is_made_once(monkeypatch, o
 
 @pytest.mark.parametrize("own", [b"kex_exchange_identification: Connection closed by remote host\r\n",
 	b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n",
-	b"kex_exchange_identification: write: Broken pipe\r\n"], ids=["openssh-8.0", "openssh-9.6", "broken-pipe"])
+	b"kex_exchange_identification: write: Broken pipe\r\n"], ids=["openssh-8.0", "openssh-9.2", "broken-pipe"])
 @pytest.mark.parametrize("scp", [None, True], ids=["command", "scp"])
 def test_a_login_that_the_second_jump_host_took_and_refused_is_made_once(monkeypatch, own, scp):
 	# -J a,b: the ssh to b goes through a, so its line names no address. It comes first, and it is the one that tells: ssh's own banner exchange line
