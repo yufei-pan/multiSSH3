@@ -8522,7 +8522,11 @@ _mssh_complete_unanswered() {
 		[[ ${COMP_WORDS[1]-} != -* ]] && _mssh_complete_names=1
 	else
 		[[ ${COMP_WORDS[_mssh_complete_at-1]} == '=' ]] && (( _mssh_complete_at-- ))
-		[[ " @FILE_OPTIONS@ " == *" ${COMP_WORDS[_mssh_complete_at-1]} "* && " ${COMP_WORDS[*]:1:_mssh_complete_at-1} " != *' -- '* ]] && _mssh_complete_names=1
+		# (nor behind two words side by side that are no options: the second one can be the remote command, whose option it is then. One that ends in a / is none:
+		# a copy's destination, mssh h /srv/ -f)
+		local _mssh_complete_two='( [[:alnum:]./~_][^ ]*) [[:alnum:]./~_]([^ ]*[^ /])?( |$)'
+		[[ " @FILE_OPTIONS@ " == *" ${COMP_WORDS[_mssh_complete_at-1]} "* && " ${COMP_WORDS[*]:1:_mssh_complete_at-1} " != *' -- '* &&
+			! " ${COMP_WORDS[*]:1:_mssh_complete_at-1}" =~ $_mssh_complete_two ]] && _mssh_complete_names=1
 	fi
 	if (( _mssh_complete_names )); then
 		_mssh_complete_resp=$'MSSHC1\nD files\nE'
@@ -11357,7 +11361,11 @@ _mssh_complete_local_word() {
 		[[ $words[2] != -* ]]
 		return
 	fi
-	(( ${_mssh_complete_named[(Ie)$_mssh_complete_word]} && ! ${${(@)words[2,CURRENT-1]}[(Ie)--]} ))
+	# (nor behind two words side by side that are no options: the second one can be the remote command, whose option it is then. One that ends in a / is none:
+	# a copy's destination, mssh h /srv/ -f)
+	local MATCH MBEGIN MEND
+	local -a match mbegin mend
+	(( ${_mssh_complete_named[(Ie)$_mssh_complete_word]} && ! ${${(@)words[2,CURRENT-1]}[(Ie)--]} )) && ! [[ " ${(j: :)words[2,CURRENT-1]}" =~ '( [[:alnum:]./~_][^ ]*) [[:alnum:]./~_]([^ ]*[^ /])?( |$)' ]]
 }
 
 _mssh_complete_blank() {
@@ -13078,7 +13086,9 @@ switch "$FISH_VERSION"
 				not string match -q -- '-*' "$word"
 				return
 			end
-			contains -- $words[-1] $named; and not contains -- -- $words[1..-2]
+			# (nor behind two words side by side that are no options: the second one can be the remote command, whose option it is then. One that ends in a / is
+			# none: a copy's destination, mssh h /srv/ -f)
+			contains -- $words[-1] $named; and not contains -- -- $words[1..-2]; and not string match -qr -- '( [[:alnum:]./~_][^ ]*) [[:alnum:]./~_]([^ ]*[^ /])?( |$)' " $words[1..-2]"
 		end
 		function __mssh_complete_under --argument-names word
 			# the names after word that start with its directories, which are the remote host's: fish completes each as the start of one of
