@@ -442,6 +442,8 @@ def test_mssh_is_not_asked_about_a_redirection_at_a_tab(spec, asked, after):
 	('$(grep -h web -f a/My', ('value', 'file')), ('$(cat x | grep -f a/My', ('value', 'file')),
 	# (as the command's first word it reads as what mssh gets, no command in quotes: with a blank inside its own quotes, and with none)
 	('web1 "$(echo /usr/bin)/env" rm -f sc/ol', ('command', None)), ('web1 $(which) rm -f sc/ol', ('command', None)),
+	# (a quote right behind it is one of its own, no $'...': the word is no option)
+	("web1 cat $(date +%F)'-f' /va", ('command', None)),
 ])
 def test_a_substitution_with_a_blank_in_it_is_one_word(spec, typed, reading):
 	context = mc.parse_context('mssh ' + typed, '', spec)

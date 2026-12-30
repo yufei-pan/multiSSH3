@@ -3610,8 +3610,9 @@ def _whole_substitutions(line, tokens, start, end):
 		words.append(token)
 	for word in words:
 		if word.text is None:
-			read = lex(_outer_view(word.raw)[0].replace(_SUBSTITUTED, '$'))
-			word.text, word.quoted = ''.join(piece.text for piece in read), any(piece.quoted for piece in read)
+			# (the "$" is put in after the reading: in front of a ' it would open a $'...')
+			read = lex(_outer_view(word.raw)[0])
+			word.text, word.quoted = ''.join(piece.text for piece in read).replace(_SUBSTITUTED, '$'), any(piece.quoted for piece in read)
 	return words
 
 # what ends a command of the shell, or starts a command inside one (a "$(" holds a "("): a line holding none of these is one command
