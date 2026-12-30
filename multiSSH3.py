@@ -9831,7 +9831,8 @@ def _is_no_copy(args, argv, actions=None):
 		return True
 	def goes_there(path):
 		name = os.path.basename(path)
-		return name == place or (args.gather_mode or runs(path)) and (not program or name.startswith(place))
+		# (the names first: /scratch of umount -f /scratch may be a dead mount here too, and a look at it never ends)
+		return name == place or (not program or name.startswith(place)) and (args.gather_mode or runs(path))
 	return (program or runs(first)) and not (all(at > last for at, _ in taken) and any(map(goes_there, files)))
 
 # (until every line is read by the rule of _own_words) What mssh says of a line that will then mean something else

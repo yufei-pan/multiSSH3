@@ -57,6 +57,14 @@ def test_a_line_that_ran_runs_as_before_and_one_that_did_not_runs_by_the_rule(re
 		assert read(argv)[0] == rule
 
 
+def test_the_file_of_a_program_s_own_f_is_not_looked_at(read, monkeypatch):
+	# (a dead mount here, umount -f /scratch, holds every look at it for good: mssh at Enter, and the line editor at a key)
+	looked, isfile = [], multiSSH3.os.path.isfile
+	monkeypatch.setattr(multiSSH3.os.path, 'isfile', lambda path: looked.append(path) or isfile(path))
+	assert read(['web1', 'rm', '-f', '/scratch/x'])[0] == "run 'rm -f /scratch/x'"
+	assert '/scratch/x' not in looked
+
+
 def test_the_note_is_there_or_not_for_a_line_that_is_still_being_typed(monkeypatch, tmp_path, capsys):
 	# (the completion asks for the words typed so far)
 	monkeypatch.setenv('PATH', option_lines.folder(tmp_path))
