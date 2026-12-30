@@ -12,10 +12,11 @@ import time
 import pytest
 
 import mssh_complete as mc
-from complete_shell_harness import ENGINE, REPO, WAIT, fish_complete, fish_session, glue_text, without_command
+from complete_shell_harness import ENGINE, REPO, WAIT, fish_complete, fish_session, glue_text, require_shell, without_command
 from test_complete_keys import screen
 from test_complete_remote import HISTORY, remote  # noqa: F401 (remote: the fixture)
 from test_complete_remote_shell import COMPLETED, IN_ZZ, JOBS, LIMIT, LINK, OLD_BACKUP, ONE, TREE, USED_JOBS, folders, holds, host_with
+from test_complete_shells import fish_version
 from waits import gone, wait_until
 
 LEFT = '\x1b[D'
@@ -309,7 +310,7 @@ def test_a_tab_inside_a_quoted_command_leaves_what_stands_behind(remote, front):
 		behind_shown = shows_behind(session, host.home)
 		asks = knows_the_place(session, host.home) or front != 'sudo '
 		# (with no blank behind it, an operator alone says that more words follow: each stands where the engine by itself would take the line's last
-		# path for the one to complete. A line break reaches the glue's check as a blank)
+		# path for the one to complete. A line break counts as a blank in the glue's check)
 		for behind in ('  && rm -rf /srv/linked"', ' /srv/li"', ';rm -rf /srv/li"', NEWLINE + 'rm -rf /srv/li"', ';/srv/li"', '|/srv/li"',
 				'&&/srv/li"', '<(/srv/li"', '>(/srv/li"', NEWLINE + '/srv/li"'):
 			host.forget()
@@ -325,6 +326,57 @@ def test_a_tab_inside_a_quoted_command_leaves_what_stands_behind(remote, front):
 		assert len(host.calls()) == (2 if asks else 0)
 		if asks:
 			assert went == line.replace(NEWLINE, '\\n') + 'z/'
+	finally:
+		session.close()
+
+
+@FRONTS
+def test_a_tab_inside_a_quoted_command_leaves_the_cursor_where_it_was(remote, front):   # noqa: F811
+	# (names of this machine: a name goes in at the cursor, or none, and the next key lands there)
+	host = host_of(remote)
+	for name in ('k/uniq', 'k/other'):
+		path = host.home / name
+		path.parent.mkdir(exist_ok=True)
+		path.write_text('')
+	session = fish_of(host, extra=WHOLE + '\ncd ' + str(host.home))
+	try:
+		behind = " | sort k/ot'"
+		typed = front + "mssh web1 'cat k/un"
+		line = session.line_after(typed + behind, LEFT * len(behind) + '\tZ')
+		assert line in [(typed + added + 'Z' + behind).replace(NEWLINE, '\\n') for added in ('', 'iq')]
+		cleared(session)
+		# (in front of the quote too)
+		typed, behind = front + 'mssh web1 ', '"cat k/un | sort k/ot"'
+		assert session.line_after(typed + behind, LEFT * len(behind) + '\tZ') == (typed + 'Z' + behind).replace(NEWLINE, '\\n')
+	finally:
+		session.close()
+
+
+def test_a_tab_behind_a_line_break_in_a_quoted_command_leaves_what_stands_behind(remote):   # noqa: F811
+	# (the glue's check of what stands behind the cursor reads over a line break in front of it: without that, fish 3.7 and 4.2 had the last
+	# path of the line completed, a lone link on the host got its "/", and rm -rf link/ empties what the link leads to)
+	host = host_of(remote)
+	session = fish_of(host, extra=WHOLE)
+	try:
+		behind = '; rm -rf /srv/linked"'
+		line = 'mssh web1 "echo a; \\' + NEWLINE + 'ls /srv/zz/' + behind
+		# (fish 3.3 and 4.0 give a completion the word up to the cursor: the host is asked there, and several names go on from it)
+		assert session.line_after(line, LEFT * len(behind) + '\t') == line.replace(NEWLINE, '\\n')
+	finally:
+		session.close()
+
+
+def test_an_option_on_the_next_line_behind_the_cursor_is_read(remote):   # noqa: F811
+	# (the line behind the cursor reaches the engine with its line break: as a blank, the "\" in front of it escaped a blank, -u was no
+	# option, and TAB asked the host as another user)
+	host = host_of(remote)
+	session = fish_of(host, extra=PROBE + '\n' + WHOLE)
+	try:
+		# (fish 3.7 and 4.2 tell a completion nothing of what stands behind the cursor's word, PROBE)
+		seen = shows_behind(session, host.home)
+		behind = ' \\' + NEWLINE + '-u bob'
+		session.line_after('mssh web1 cat /srv/zz/sy' + behind, LEFT * len(behind.replace(NEWLINE, ' ')) + '\t')
+		assert host.calls()[0][-1] == ('bob@web1' if seen else 'web1')
 	finally:
 		session.close()
 
@@ -368,69 +420,125 @@ def test_a_word_at_the_line_s_end_is_asked_about_where_the_cursor_s_place_is_kno
 		session.close()
 
 
-# fish reads "\\" and "\'" in single quotes as one character, and a "\" with a line break in double quotes as none; the engine reads
-# neither, and TAB wrote the word anew by what it read
-@pytest.mark.parametrize('line, keys', [
-	(r"mssh web1 'printf a\\b; tail /srv/zz/sy", '\t'),
-	(r"mssh web1 'printf a\\b; tail /srv/zz/sy'", LEFT + '\t'),
-	(r"mssh web1 'echo \'x\'; tail /srv/zz/sy", '\t'),
-	('mssh web1 "printf a; \\' + NEWLINE + 'tail /srv/zz/sy', '\t'),
-	('sudo mssh web1 "printf a; \\' + NEWLINE + 'tail /srv/zz/sy', '\t'),
-], ids=['a backslash pair', 'inside the quote', 'a quote', 'a line break', 'a line break behind sudo'])
-def test_a_quoted_word_that_fish_reads_otherwise_asks_no_host(remote, line, keys):   # noqa: F811
+def ran_after(session, home, line, keys='\t'):
+	'''(The line that keys leave behind line, a line break in it as \\n; what mssh gets of it at Enter, None where fish does not run it.) WHOLE, RUNS.'''
+	# (not line_after, which takes the cursor's line off once it has read it)
+	session.send(line + keys)
+	session.settle_down('the TAB')
+	session.send(session.print_key)
+	shown = session.read_until(b']@@').rpartition('@@LINE[')[2].partition(']@@')[0]
+	session.send('\r')
+	session.settle_down('the Enter')
+	ran = (home / 'ran').read_text() if (home / 'ran').exists() else None
+	if ran is not None:
+		(home / 'ran').unlink()
+	return shown, ran
+
+
+# (a "\\" and a "\'" in single quotes are one character to fish; a "\" and a line break are none, but in single quotes; a "\t" outside quotes is a
+# tab, a backtick a letter. What is typed stays as typed, and mssh gets the command that it is to fish, with the name)
+READ_AS_FISH = [
+	(r"mssh web1 'printf a\\b; tail /srv/zz/sy", "slog' ", r'printf a\b; tail /srv/zz/syslog'),
+	(r"mssh web1 'sed s/\\\\./_/ /srv/zz/sy", "slog' ", r'sed s/\\./_/ /srv/zz/syslog'),
+	(r"mssh web1 'echo \'x\'; tail /srv/zz/sy", "slog' ", "echo 'x'; tail /srv/zz/syslog"),
+	('mssh web1 "printf a; \\' + NEWLINE + 'tail /srv/zz/sy', 'slog" ', 'printf a; tail /srv/zz/syslog'),
+	("mssh web1 'cat /srv'\\" + NEWLINE + '/zz/sy', 'slog ', 'cat /srv/zz/syslog'),
+	('mssh web1 "cat /srv"\\' + NEWLINE + '/zz/sy', 'slog ', 'cat /srv/zz/syslog'),
+	('mssh web1 cat \\' + NEWLINE + '/srv/zz/sy', 'slog ', 'cat /srv/zz/syslog'),
+	("mssh web1 'cat /backup'\\ /srv/zz/sy", 'slog ', 'cat /backup /srv/zz/syslog'),
+	('mssh web1 "echo `cat /srv/zz/sy', 'slog" ', 'echo `cat /srv/zz/syslog'),
+	('mssh web1 echo `cat /srv/zz/sy', 'slog ', 'echo `cat /srv/zz/syslog'),
+]
+
+
+@pytest.mark.parametrize('line, rest, ran', READ_AS_FISH)
+def test_a_word_goes_on_as_fish_reads_it(remote, line, rest, ran):   # noqa: F811
 	host = host_of(remote)
-	session = fish_of(host, extra=WHOLE)
+	session = fish_of(host, extra=RUNS + '\n' + WHOLE)
 	try:
-		assert session.line_after(line, keys) == line.replace(NEWLINE, '\\n')
-		assert host.calls() == []
+		assert ran_after(session, host.home, line) == (line.replace(NEWLINE, '\\n') + rest, ran)
+		assert len(host.calls()) == 2
 	finally:
 		session.close()
 
 
-# outside quotes fish takes a "\" and a line break out and reads "\ " as a blank; the glue sends both as "\ ", which the engine reads as a blank:
-# between the quoted parts of a word TAB wrote the line break anew as that blank, an argument more for the command on the host
-@pytest.mark.parametrize('line, ran', [
-	("mssh web1 'cat /backup'\\" + NEWLINE + '/srv/zz/sy', 'cat /backup/srv/zz/sy'),
-	('mssh web1 "cat /backup"\\' + NEWLINE + '/srv/zz/sy', 'cat /backup/srv/zz/sy'),
-	("mssh web1 'cat /backup'\\ /srv/zz/sy", 'cat /backup /srv/zz/sy'),
-], ids=['a line break behind single quotes', 'a line break behind double quotes', 'a blank'])
-def test_a_backslash_outside_quotes_in_front_of_a_line_break_or_a_blank_asks_no_host(remote, line, ran):   # noqa: F811
+def test_a_quoted_word_goes_on_in_front_of_its_closing_quote(remote):   # noqa: F811
 	host = host_of(remote)
-	session = fish_of(host, extra=RUNS)
+	session = fish_of(host, extra=RUNS + '\n' + WHOLE)
 	try:
-		# (not line_after, which takes the cursor's line off once it has read it)
-		session.send(line + '\t')
-		session.settle_down('the TAB')
-		session.send('\r')
-		session.settle_down('the Enter')
-		assert (host.home / 'ran').read_text() == ran
-		assert host.calls() == []
+		line = r"mssh web1 'printf a\\b; tail /srv/zz/sy"
+		assert ran_after(session, host.home, line + "'", LEFT + '\t') == (line + "slog' ", r'printf a\b; tail /srv/zz/syslog')
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, ran', [
+	(r"mssh web1 'sed s/\\./_/ {}/zz", r'sed s/\./_/ {}/zzplain'), (r"mssh web1 'echo \'x\' {}/zz", "echo 'x' {}/zzplain"),
+	('mssh web1 "echo a \\' + NEWLINE + '{}/zz', 'echo a {}/zzplain'), ('mssh web1 echo a \\' + NEWLINE + '{}/zz', 'echo a {}/zzplain'),
+	# the word behind one that holds a quote
+	(r"mssh web1 echo 'it\'s' {}/zz", "echo it's {}/zzplain"), (r"mssh web1 echo 'a\\' 'b {}/zz", 'echo a\\ b {}/zzplain'),
+])
+def test_this_machine_s_names_go_on_from_the_word_as_fish_reads_it(remote, line, ran):   # noqa: F811
+	host = host_with(remote, [], local=['zzplain'])
+	line, ran = line.format(host.local), ran.format(host.local)
+	session = fish_of(host, extra=RUNS + '\n' + WHOLE)
+	try:
+		shown, got = ran_after(session, host.home, line)
+		assert shown.startswith(line.replace(NEWLINE, '\\n') + 'plain') and got == ran
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('command', [ENGINE, ['false']], ids=['an engine', 'no engine'])
+@pytest.mark.parametrize('line', ['mssh --file="{}/\\' + NEWLINE + 'zz', 'mssh -f "{}/\\' + NEWLINE + 'zz', 'mssh --file={}/\\' + NEWLINE + 'zz'])
+def test_a_file_option_s_name_behind_a_line_break(remote, line, command):   # noqa: F811
+	# (without an answer of the engine's the glue gives this machine's names itself, at a file option)
+	host = host_with(remote, [], local=['zzplain'])
+	# (asked of fish itself: through the glue, a fault of the glue's would skip the rows that are for it)
+	found = subprocess.run([require_shell('fish'), '-c', 'count (__fish_complete_path "$argv[1]")', host.local + '/\\\nzz'], env=host.env,
+		stdout=subprocess.PIPE, timeout=WAIT)
+	if found.stdout.strip() == b'0':
+		pytest.skip("this fish's own __fish_complete_path (3.3's) takes no line break")
+	session = fish_of(host, extra=WHOLE, command=command)
+	try:
+		assert session.line_after(line.format(host.local)).startswith(line.format(host.local).replace(NEWLINE, '\\n') + 'plain')
+	finally:
+		session.close()
+
+
+# a glue file from before 6.92 gives the engine a line break as a blank, and says so by no flag
+OLDER = [('set -l IFS\n', '\n'), (' lines=1', '')]
+
+
+def test_with_an_older_glue_a_word_with_a_line_break_in_it_stays(remote):   # noqa: F811
+	# (TAB would write it anew with the blank, which is another command; what holds no line break goes on)
+	host = host_of(remote)
+	older = glue_text('fish')
+	for new, old in OLDER:
+		assert new in older
+		older = older.replace(new, old)
+	(host.home / 'older.fish').write_text(older)
+	session = fish_of(host, extra=RUNS + '\n' + WHOLE + '\nsource ~/older.fish')
+	try:
+		for line, rest, ran in READ_AS_FISH:
+			host.forget()
+			if NEWLINE in line:
+				assert session.line_after(line) == line.replace(NEWLINE, '\\n') and host.calls() == []
+				cleared(session)
+			elif '\\ ' not in line:
+				assert ran_after(session, host.home, line) == (line + rest, ran)
 	finally:
 		session.close()
 
 
 @pytest.mark.parametrize('line, rest', [
-	# (another word's quotes; in single quotes a backslash that fish keeps as it is; in double quotes what both read alike)
-	(r"mssh web1 'a\\b' /srv/zz/sy", 'slog '),
+	# (in single quotes a backslash that fish keeps as it is; in double quotes what both read alike)
 	(r"mssh web1 'a\nb \"c\"; tail /srv/zz/sy", "slog' "),
-	(r'mssh web1 "printf a\\\\b \"c\"; tail /srv/zz/sy', 'slog" '),
 ])
 def test_a_quoted_word_that_both_read_alike_asks_the_host(remote, line, rest):   # noqa: F811
 	host = host_of(remote)
 	assert typed(host, line) == line + rest
 	assert len(host.calls()) == 2
-
-
-@pytest.mark.parametrize('word, otherwise', [
-	# a backslash pair or a quote behind a backslash in single quotes, also in a later span; a backslash in double quotes in front of a line
-	# break, which the glue sends as a blank; and outside quotes too in front of a line break or a blank, which the glue sends the same
-	(r"'a\\b", True), (r"'a\'b'", True), (r"""x'y'"z"'a\\""", True), ('"a\\\nb', True), (r'"a\ b"', True),
-	('\'a\'\\\n/b', True), (r"""'a'\ /b""", True), (r'a\ \\b\"c', True),
-	# alike: a backslash that fish keeps too, pairs and quotes in double quotes, other escapes outside quotes, a quote left open
-	(r"'a\nb'", False), (r'"a\\ b"', False), (r'"it\'s \\"', False), (r"\'a\\b", False), (r'a\;\\b\"c', False), (r""""a'b" 'c"d""", False), ('', False),
-])
-def test_which_words_fish_reads_otherwise_than_the_engine(word, otherwise):
-	assert mc._fish_reads_otherwise(word) == otherwise
 
 
 def test_a_script_s_complete_gets_the_host_s_names_and_prints_nothing(remote):   # noqa: F811
@@ -720,6 +828,46 @@ def test_a_terminal_closed_while_the_host_is_asked_leaves_nothing_behind(remote,
 			os.dup2(nothing.fileno(), session.fd)
 		assert wait_until(lambda: gone(ssh) and gone(engine) and gone(session.pid), 40)
 		assert os.listdir(str(folder)) == []
+	finally:
+		session.close()
+
+
+# what fish's own file completion is handed
+HANDED = r'''function __fish_complete_path; printf '%s\n' "$argv" > ~/handed; end'''
+
+
+def test_fish_s_file_completion_gets_quoted_text_with_its_quote(remote):   # noqa: F811
+	# what stands behind an option's = alone, where no quote and no backslash stands in front of that =: else the word as a whole
+	rows = [('mssh web1 -f=zz', 'zz'), ('mssh web1 --file="zz', '"zz'), ('mssh web1 -f"zz=q', '-f"zz=q'), ("mssh web1 -f'zz=q", "-f'zz=q"),
+		('mssh web1 --file"=q', '--file"=q'), (r'mssh web1 -f\=q', r'-f\=q')]
+	host = host_with(remote, TREE)
+	session = fish_of(host, extra=HANDED)
+	try:
+		went = []
+		for line, _ in rows:
+			session.line_after(line)
+			went.append((line, (host.home / 'handed').read_text().rstrip('\n')))
+			(host.home / 'handed').unlink()
+		assert went == rows
+	finally:
+		session.close()
+
+
+# (a | stands for the cursor) a name goes in only where fish leaves it inside the quote: not with a $(...) in double quotes in the word and a
+# quote right behind the cursor, on fish 3.4 and later. In single quotes a $( is only text
+@pytest.mark.parametrize('typed, completed, stays', [
+	('mssh web1 "echo $(hostname) /srv/zz/sy|"', 'mssh web1 "echo $(hostname) /srv/zz/syslog" ', True),
+	(r'mssh web1 "echo \"$(hostname)\" /srv/zz/sy|" x', r'mssh web1 "echo \"$(hostname)\" /srv/zz/syslog" x', True),
+	('mssh web1 "$(echo q)"\'; cat /srv/zz/sy|\'', 'mssh web1 "$(echo q)"\'; cat /srv/zz/syslog\' ', True),
+	('mssh web1 \'echo "$(hostname)" /srv/zz/sy|\'', 'mssh web1 \'echo "$(hostname)" /srv/zz/syslog\' ', False),
+	(r'mssh web1 "echo \$(date) /srv/zz/sy|"', r'mssh web1 "echo \$(date) /srv/zz/syslog" ', False),
+])
+def test_a_name_goes_in_only_where_fish_leaves_it_inside_the_quote(remote, typed, completed, stays):   # noqa: F811
+	before, after = typed.split('|')
+	session = fish_of(host_of(remote))
+	try:
+		expected = before + after if stays and fish_version() >= (3, 4) else completed
+		assert session.line_after(before + after, LEFT * len(after) + '\t') == expected
 	finally:
 		session.close()
 

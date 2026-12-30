@@ -13055,7 +13055,7 @@ switch "$FISH_VERSION"
 			set -e words[1]
 			set -l named @FILE_OPTIONS@
 			if string match -q -- '-*=*' "$word"
-				set -a words (string replace -r '=.*' '' -- "$word")
+				set -a words (string replace -r '(?s)=.*' '' -- "$word")
 			else if not set -q words[1]
 				not string match -q -- '-*' "$word"
 				return
@@ -13068,10 +13068,16 @@ switch "$FISH_VERSION"
 			string match -r -- '(?s)^'(string escape --style=regex -- (string replace -r '[^/]*$' '' -- "$word"))'.*' $argv[2..-1]
 		end
 		function __mssh_complete_file_names --argument-names word remote
-			# the file names word starts, after an option's = too: fish 3.3's __fish_complete_path takes the whole word for a path
+			# the file names word starts, after an option's = too: fish 3.3's __fish_complete_path takes the whole word for a path. An option's = is
+			# one with no quote and no backslash in front of it: what follows keeps the operator's quotes
 			set -l names
-			if string match -q -- '-*=*' "$word"
-				set names (__fish_complete_path (string replace -r '^[^=]*=' '' -- "$word") | string replace -r -- '^' (string replace -r '=.*' '=' -- "$word"))
+			if string match -qr -- '^-[^=\'"\\\\]*=' "$word"
+				set -l value
+				begin
+					set -l IFS
+					set value (string replace -r '^-[^=\'"\\\\]*=' '' -- "$word")
+				end
+				set names (__fish_complete_path "$value" | string replace -r -- '^' (string replace -r '(?s)=.*' '=' -- "$word"))
 			else
 				set names (__fish_complete_path "$word")
 			end
@@ -13084,10 +13090,20 @@ switch "$FISH_VERSION"
 			set -q names[1]; and printf '%s\n' $names
 		end
 		function __mssh_complete
-			set -l before (string join \n -- (commandline -cp))
-			set -l full (string join \n -- (commandline -p))
-			set -l after (string sub -s (math (string length -- "$before") + 1) -- "$full")
-			set -l word (commandline -ct)
+			# (each as one text, its line breaks in it, which the engine is told by the flag lines: with IFS empty a substitution is not split)
+			set -l before
+			set -l full
+			set -l after
+			set -l word
+			set -l whole_word
+			begin
+				set -l IFS
+				set before (commandline -cp)
+				set full (commandline -p)
+				set after (string sub -s (math (string length -- "$before") + 1) -- "$full")
+				set word (commandline -ct)
+				set whole_word (commandline -t)
+			end
 			set -l remote 0
 			# (a TAB: fish's own suggestions call no function. In a path on the remote host the engine may ask that host for its names. Not where
 			# more words of a quoted command stand behind the cursor in the word: fish 3.7 and 4.2 give the whole, as 3.3 and 4.0 do under another
@@ -13099,15 +13115,26 @@ switch "$FISH_VERSION"
 			# Seen in 3.3; 3.0 to 3.6 are taken to do as it does)
 			set -l cursor (commandline -C 2>/dev/null)
 			set -l upto (commandline -cb 2>/dev/null)
-			string match -qr '^3\.[0-6]\.' -- "$FISH_VERSION"; and test "$cursor" != (string length -- "$upto"); and set at 0
-			string match -qr -- "^.{$at}.*[\s;&|<>]" "$word" 2>/dev/null; and set ask
-			set -l lines (__mssh_complete_query "nul=0 $ask" "$before" "$after" "$word")
+			set -l placed 1
+			string match -qr '^3\.[0-6]\.' -- "$FISH_VERSION"; and test "$cursor" != (string length -- "$upto"); and set at 0; and set placed 0
+			if string match -qr -- "(?s)^.{$at}.*[\s;&|<>]" "$word" 2>/dev/null
+				# (nor would a name of this machine's go in at the cursor: fish 3.7 and 4.2 put it in at the command's end, and the cursor behind the quote)
+				test $placed = 1; and return
+				set ask
+			end
+			# (a name goes in only where fish leaves it inside the quote. With a $(...) in double quotes in the word and a quote right behind the
+			# cursor, fish 3.4 and later do not: nothing goes in there. The word is read from its start: a $( in single quotes is only text)
+			string match -qr -- "(?s)^.{$at}[\"']" "$whole_word" 2>/dev/null
+			and string match -qr -- '(?s)^(?:[^\'"\\\\]|\\\\.|\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\$]|\\\\.|\$(?!\())*")*"(?:[^"\\\\$]|\\\\.|\$(?!\())*\$\(' "$whole_word"
+			and not string match -qr '^3\.[0-3]\.' -- "$FISH_VERSION"
+			and return
+			set -l lines (__mssh_complete_query "nul=0 lines=1 $ask" "$before" "$after" "$word")
 			or begin
 				# no answer (slow, failing or missing engine): file names where they are right, as in the bash glue (with -G, -f's value, -fs's
 				# too, is the remote host's: the word behind the option or behind its =. Every other file option's is this machine's)
 				set -l given (commandline -opc)
 				set -l option $given[-1]
-				string match -q -- '-*=*' "$word"; and set option (string replace -r '=.*' '' -- "$word")
+				string match -q -- '-*=*' "$word"; and set option (string replace -r '(?s)=.*' '' -- "$word")
 				string match -qr -- '^(-G|-gm|--gather_mode)$' $given; and contains -- "$option" -f -s -fs --file --file_sync; and set remote 1
 				__mssh_complete_local_word "$word"; and __mssh_complete_file_names "$word" $remote
 				return
@@ -13211,25 +13238,23 @@ switch "$FISH_VERSION"
 ''' + _fish_nested(_FISH_QUERY, 3) + r'''
 			set -g __mssh_complete_start_script @START@
 			function __mssh_complete_is_mssh
-				string match -qr '^\s*(\S*/)?(mssh|mssh3|multissh|multissh3|multiSSH3)\s' -- "$argv[1]"
-			end
-			function __mssh_complete_as_text --no-scope-shadowing
-				# set the caller's variable named $argv[1] to the other arguments, the lines a command substitution gives, as one text
-				set $argv[1] "$argv[2]"
-				while set -q argv[3]
-					set $argv[1] "$$argv[1]"\n"$argv[3]"
-					set -e argv[3]
-				end
+				string match -qr '^\s*([^\s=]*/(\S*/)?)?(mssh|mssh3|multissh|multissh3|multiSSH3)\s' -- "$argv[1]"
 			end
 			function __mssh_complete_ctrl_r --argument-names mode
 				# Ctrl-R: the picker on mssh lines, else what Ctrl-R did before in this bind mode
-				set -l full
-				__mssh_complete_as_text full (commandline)
-				if __mssh_complete_is_mssh "$full"
+				# (the check reads the line as a list, its line breaks as blanks: fish takes long to hand a long line over as one text)
+				set -l typed (commandline)
+				if __mssh_complete_is_mssh "$typed"
+					set -l full
 					set -l before
-					__mssh_complete_as_text before (commandline -c)
 					set -l after
-					__mssh_complete_as_text after (string sub -s (math (string length -- "$before") + 1) -- "$full")
+					begin
+						# (each as one text: with IFS empty a substitution is not split at its line breaks)
+						set -l IFS
+						set full (commandline)
+						set before (commandline -c)
+						set after (string sub -s (math (string length -- "$before") + 1) -- "$full")
+					end
 					set -l keep 1000
 					set -q MSSH_COMPLETE_SHELL_HISTORY; and set keep $MSSH_COMPLETE_SHELL_HISTORY
 					# the history builtin: the operator's history function or alias (one showing times) would change the lines
@@ -13297,11 +13322,18 @@ switch "$FISH_VERSION"
 			end
 			function __mssh_complete_check
 				# after a space: the first warning about an mssh line, printed under it when it changes
-				set -l full (string join \n -- (commandline))
+				set -l typed (commandline)
 				set -l reason
-				if __mssh_complete_is_mssh "$full"
-					set -l before (string join \n -- (commandline -c))
-					set -l after (string sub -s (math (string length -- "$before") + 1) -- "$full")
+				if __mssh_complete_is_mssh "$typed"
+					set -l full
+					set -l before
+					set -l after
+					begin
+						set -l IFS
+						set full (commandline)
+						set before (commandline -c)
+						set after (string sub -s (math (string length -- "$before") + 1) -- "$full")
+					end
 					for line in (__mssh_complete_query 'diag=1 nul=0' "$before" "$after" '')
 						string match -q 'R *' -- $line; and set reason (string sub -s 3 -- $line)
 					end

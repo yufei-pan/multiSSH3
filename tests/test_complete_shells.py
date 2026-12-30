@@ -20,6 +20,7 @@ import mssh_complete as mc
 from complete_shell_harness import (ENGINE, GNU_TOOLS, LINUX_FILES, REPO, WITH_AND_WITHOUT_DEBUG_LOG, aged, bash_locale, bash_session, blesh_session, build_index,
 	debug_log_size, fish_complete, fish_session, gone, hold_lock, make_home, require_shell, run_in_a_session, WAIT, with_debug_log, without_command, zsh_session, zsh_version)
 from conftest import signal_pid
+from waits import wait_until
 
 HISTORY = [
 	'1790000000\t/x/multiSSH3.py\t-su\tgpu[01-16]\t"nvidia-smi"',
@@ -59,6 +60,27 @@ def test_bash_completes_in_a_real_shell(setup, bash_completion, debug):
 		session.close()
 	if debug == '0':
 		assert debug_log_size(env) == logged
+
+
+def test_bash_an_emptied_history_is_not_listed(tmp_path):
+	# bash 5.1 (RHEL 9, Debian 11, Ubuntu 22.04) dies of SIGSEGV in fc -l on a history that had lines and has none (history -c,
+	# HISTSIZE=0): every TAB, question of ble.sh and picker then left a core. fc runs in a subshell here, to see it die
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	crashed = home / 'crashed'
+	extra = 'fc() {{ ( builtin fc "$@" ); local r=$?; (( r < 128 )) || : >{}; return $r; }}'.format(shlex.quote(str(crashed)))
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra=extra)
+	try:
+		session.send('history -c\r')
+		session.read_until(b'@@READY@@')
+		assert session.line_after('mssh gp') == 'mssh gpu[01-16] '
+		# the picker's and ble.sh's request, on a history emptied by the line that asks
+		session.send('\x05\x15history -c; (_mssh_complete_request x "" "" >/dev/null)\r')
+		session.read_until(b'@@READY@@')
+		session.settle_down('the request')
+	finally:
+		session.close()
+	assert not crashed.exists()
 
 
 @pytest.mark.parametrize('left', ['heal', 'rearm', 'keys'])
@@ -841,12 +863,46 @@ def test_a_local_file_name_reaches_the_remote_shell_as_it_is_named(tmp_path, she
 	assert line.rstrip("'").endswith('/') and remote_args(line) == ['cat', 'zzq&x/']
 	# (typed as bash and zsh insert it: ble.sh's 'zzq\&x/' is a quoted word, which the engine takes for a quoted command)
 	line = remote_names_line(tmp_path, 'in', shell, 'mssh h cat zzq\\\\\\&x/i')
-	if shell == 'ble' and bash_version() < (4, 3):
-		# ble.sh before bash 4.3 keeps the typed zzq\\\&x/ inside the single quotes it puts the rest in: nothing is
-		# offered inside such a directory there, so nothing wrong goes in
-		assert line == 'mssh h cat zzq\\\\\\&x/i'
-	else:
-		assert line.endswith(' ') and remote_args(line) == ['cat', 'zzq&x/in&1']
+	assert line.endswith(' ') and remote_args(line) == ['cat', 'zzq&x/in&1']
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
+def test_a_name_is_written_for_the_hosts_beside_a_tab_in_another_word_too(tmp_path, shell):
+	# a tab typed as $'\t' in an earlier word: the name goes in as it does behind any other word there, written for the hosts
+	lines = []
+	for name, typed in (('tab', "mssh h cut -d$'\\t' -f1 it"), ('colon', 'mssh h cut -d: -f1 it')):
+		(tmp_path / name).mkdir()
+		lines.append(review_line(tmp_path / name, shell, typed, files=["it's.tsv"]))
+	(line, remote), (colon, colon_remote) = lines
+	assert line == colon.replace('-d:', "-d$'\\t'") and line.endswith(' ')
+	assert remote[-1] == colon_remote[-1] == "it's.tsv"
+
+
+def test_fish_offers_a_name_beside_a_tab_in_another_word_as_beside_any_other(tmp_path):
+	# (fish's \t, a tab outside quotes, and a tab pasted into quotes)
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	work = tmp_path / 'work'
+	work.mkdir()
+	(work / "it's.tsv").write_text('')
+	glue = glue_file(home, 'fish')
+	offered = [fish_complete(env, glue, 'mssh h cut {} -f1 it'.format(option), cwd=work) for option in ('-d:', '-d\\t', "-d'\t'")]
+	assert offered[0] and offered[1] == offered[2] == offered[0]
+
+
+@pytest.mark.parametrize('typed', ['mssh h ls core.$(id -u -n)*', 'mssh h ls core.$(id u n)*', 'mssh h cat $((N + 1))*.log'])
+def test_zsh_a_substitution_in_the_word_at_the_cursor_does_not_make_the_completion_call_itself(tmp_path, typed):
+	# zsh counts such a word as one and the engine as several: the command's words are not taken from mssh's own name on
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	calls = home / 'calls'
+	extra = 'functions[_zz_mssh]=$functions[_mssh]\n_mssh() { print x >> $HOME/calls; _zz_mssh "$@" }'
+	session = zsh_session(home, env, glue_file(home, 'zsh'), extra=extra)
+	try:
+		assert session.line_after(typed) == typed
+	finally:
+		session.close()
+	assert 1 <= len(calls.read_text().splitlines()) <= 3
 
 
 def bash_version():
@@ -1098,6 +1154,85 @@ def test_a_leading_tilde_or_variable_the_operator_typed_stays_as_typed(tmp_path,
 	assert remote == ['cat', str(tmp_path / 'home' / name)], line
 
 
+@pytest.mark.parametrize('shell, typed, names', [(shell, typed, names) for shell in ('readline', 'ble') for typed, names in (
+	('mssh h tail log/\\"', ['log/a']), ('mssh h "cat sub/\\"hi', ['sub/hiya']), ("mssh h tail log/\\'", ['log/a']))]
+	# (readline has this one stay without the glue's help)
+	+ [('ble', 'mssh h "cat sub/\'hi', ['sub/hiya'])])
+def test_bash_a_quote_that_the_word_opens_partway_stays_as_typed(tmp_path, shell, typed, names):
+	# compgen takes such a quote for one of its own and gives the names without it: what was typed stays
+	line, _ = review_line(tmp_path, shell, typed, files=names, read_remote=False)
+	assert line == typed
+
+
+def test_blesh_a_quote_that_is_a_letter_of_a_name_still_completes_it(tmp_path):
+	# (readline's: QUOTED_IN_THE_WORD)
+	if bash_version() < (4, 3):
+		pytest.skip("ble.sh's compgen on bash 4.2 gives no name for such a word, also without this")
+	line, remote = review_line(tmp_path, 'ble', 'mssh h tail log/\\"', files=['log/"a'])
+	assert line.endswith(' ') and remote == ['tail', 'log/"a']
+
+
+@pytest.mark.parametrize('shell, typed, stored', [(shell, typed, stored) for shell in ('readline', 'ble') for typed, stored in (
+	('mssh h rm -f s0/', 'rm -f s0/h#i'), ('mssh h rm -f s0/', 'rm -f s0/h\\#i'), ('mssh h "rm -f s0/', 'rm -f s0/h#i'))
+	# (ble.sh keeps the two apart behind the second of these without the glue's help)
+	if shell == 'readline' or stored == 'rm -f s0/h#i'])
+def test_bash_a_word_of_mssh_s_history_spelled_otherwise_than_the_file_it_names_gives_way_to_it(tmp_path, shell, typed, stored):
+	# h#i in mssh's history beside a file h#i, which goes in as h\\#i: readline put in what the two spellings share, which ended inside an escape. The
+	# file's spelling stands for both, and its name goes in whole
+	line, remote = review_line(tmp_path, shell, typed, files=['s0/h#i'], history=['"{}"'.format(stored.replace('\\', '\\\\'))])
+	assert line.endswith(('h\\\\#i ', 'h\\\\#i" ')) and remote == ['rm', '-f', 's0/h#i'], line
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
+@pytest.mark.parametrize('folder', ['$HOME/in/', '"$HOME/in/"', '/srv/$ZZ_D/'])
+def test_a_file_to_copy_goes_in_whole_behind_a_destination_that_a_variable_names(tmp_path, shell, folder):
+	line, _ = review_line(tmp_path, shell, 'mssh h ' + folder + ' -f zz', files=['zzMy File.txt'], extra='ZZ_D=me', read_remote=False)
+	assert line == 'mssh h ' + folder + ' -f zzMy\\ File.txt ', line
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
+@pytest.mark.parametrize('program', ['$ZZ_D/tool', '"$(echo tool)"', '$ZZ_QUIET $ZZ_D/tool'])
+def test_a_file_behind_a_program_that_only_the_shell_can_name_goes_in_for_the_hosts(tmp_path, shell, program):
+	line, _ = review_line(tmp_path, shell, 'mssh h ' + program + ' -f zz', files=['zza(1)'], extra='ZZ_D=me', environment={'ZZ_QUIET': '-q'}, read_remote=False)
+	assert line == 'mssh h ' + program + ' -f zza\\\\\\(1\\\\\\) ', line
+
+
+@pytest.mark.parametrize('opened, name', [(opened, name) for opened in ('"', "'") for name in ('zza;b', 'zza&b', "zza'b", 'zza$b')]
+	+ [('"log/', 'zza;b'), ('"', 'zzplain')])
+def test_bash_a_name_goes_in_inside_a_quote_opened_behind_the_equals_sign_of_an_option(tmp_path, opened, name):
+	# --file="zz in a remote command: readline's word starts behind the quote, and the name goes in there, written for the hosts' shell
+	folder = opened[1:]
+	line, remote = review_line(tmp_path, 'readline', 'mssh h tail --file=' + opened + 'zz', files=[folder + name])
+	assert remote == ['tail', '--file=' + folder + name] and line.endswith(opened[0] + ' '), line
+
+
+@pytest.mark.parametrize('typed, line, last', [('"\\$HOME/zzh', '"\\$HOME/zzhplain" ', '/zzhplain'), ('"\\${HOME}/zzh', '"\\${HOME}/zzhplain" ', '/zzhplain'),
+	("'$HOME/zzh", "'$HOME/zzhplain' ", '/zzhplain')])
+def test_bash_a_variable_of_the_hosts_in_a_quote_behind_an_equals_sign_stays_as_typed(tmp_path, typed, line, last):
+	got, remote = review_line(tmp_path, 'readline', 'mssh h tail --file=' + typed)
+	assert got == 'mssh h tail --file=' + line and remote == ['tail', '--file=' + str(REMOTE_HOME) + last]
+
+
+@pytest.mark.parametrize('opened', ['"', "'"])
+def test_bash_a_name_goes_on_behind_an_escape_in_a_quote_behind_an_equals_sign(tmp_path, opened):
+	line, remote = review_line(tmp_path, 'readline', 'mssh h tail --file=' + opened + 'zz', files=['zza;b', 'zza&c'], steps=[';\t'])
+	assert remote == ['tail', '--file=zza;b'], line
+
+
+def test_bash_a_name_that_the_hosts_would_split_stays_out_of_a_quote_behind_an_equals_sign(tmp_path):
+	line, _ = review_line(tmp_path, 'readline', 'mssh h tail --file="zz', files=['zza b'], read_remote=False)
+	assert line == 'mssh h tail --file="zz'
+
+
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('name, end', [(name, end) for name in ('d#', 'a&b') for end in ('', '/')])
+def test_bash_a_word_of_mssh_s_history_that_names_a_folder_there_is_written_as_the_folder_is(tmp_path, shell, name, end):
+	# s0/d# in mssh's history, with its / or without, beside a folder s0/d#: readline put in what the two spellings share, which ended inside an
+	# escape. The name goes in whole, and no space stands behind the folder's /
+	line, remote = review_line(tmp_path, shell, 'mssh h ls s0/', dirs=['s0/' + name], history=['"ls s0/{}{}"'.format(name, end)])
+	assert remote == ['ls', 's0/' + name + end] and not line.endswith(' '), line
+
+
 @pytest.mark.parametrize('typed', ['mssh h cat ~/zz', 'mssh h cat $HOME/zz'])
 def test_bash_the_common_start_of_names_stays_as_typed_and_the_next_tab_completes_it(tmp_path, typed):
 	# readline, two names, one of which changes for the remote shell: 6.41 before this fix wrote \~/zz (\$HOME/zz), whose
@@ -1274,6 +1409,113 @@ def test_bash_gets_posix_mode_back_after_a_ctrl_c_cut_a_tab_short(tmp_path, sett
 		assert 'posix=on= var=' in got and ('declare -x' in got) == setting.startswith('export'), got
 	finally:
 		session.close()
+
+
+# (every call of the glue that bash, readline or ble.sh makes goes through _mssh_complete_guard: what BASH_REMATCH holds behind each, one line a call)
+REMATCH_LOG = r'''eval "_zz_guard() $(declare -f _mssh_complete_guard | sed 1d)"
+_mssh_complete_guard() {{ _zz_guard "$@"; local rc=$?; {{ printf '%s ' "$1"; declare -p BASH_REMATCH; }} >> {} 2>&1; return $rc; }}'''
+
+
+@pytest.mark.parametrize('shell, way, through', [('readline', 'tab', '_mssh_complete_tab'), ('readline', 'ctrl-r', '_mssh_complete_ctrl_r_key'),
+	('ble', 'tab', '_mssh_complete_tab'), ('ble', 'grey', '_mssh_complete_ble_ghost'), ('ble', 'ctrl-r', '_mssh_complete_ble_ctrl_r')])
+def test_bash_no_match_of_the_glue_s_stays_in_the_shell(tmp_path, shell, way, through):
+	# a match stays in BASH_REMATCH until the next one: behind each call of the glue it holds nothing of the line, at TAB, at Ctrl-R and at the
+	# grey text (the value behind -p is made up; the shell's history holds such a line, which ble.sh's own search finds)
+	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\tstorage1\t"uptime"'])
+	build_index(env)
+	log = home / 'rematch'
+	extra = REMATCH_LOG.format(shlex.quote(str(log))) + "\nhistory -s 'mssh -p zzMadeUp9 storage1 df'"
+	if shell == 'ble':
+		import test_complete_blesh as ble
+		session = blesh_session(home, env, ble.glue_file(home), extra=extra)
+	else:
+		session = bash_session(home, env, glue_file(home, 'bash'), bash_completion=False, extra=extra)
+	calls = lambda: log.read_text().splitlines() if log.exists() else []
+	typed = 'mssh -p zzMadeUp9 sto'
+	try:
+		if way == 'tab':
+			session.line_after(typed)
+		else:
+			session.send(typed)
+			if way == 'ctrl-r':
+				session.settle_down(repr(typed))
+				session.send('\x12')
+				session.read_until(b'type to filter')
+				session.send('\x1b')
+		assert wait_until(lambda: any(call.startswith(through + ' ') for call in calls()), WAIT), calls()
+		session.settle_down(way)
+	finally:
+		session.close()
+	for call in calls():
+		assert not any(part in call.partition('BASH_REMATCH')[2] for part in ('zzMadeUp9', 'mssh ', ' -p')), call
+
+
+def test_bash_the_shell_holds_no_match_of_the_line_while_the_glue_waits_for_its_answer(tmp_path):
+	# (a Ctrl-C can end the call there)
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	log = home / 'rematch'
+	extra = 'eval "_zz_engine() $(declare -f _mssh_complete_engine | sed 1d)"\n_mssh_complete_engine() {{ declare -p BASH_REMATCH > {}; _zz_engine "$@"; }}'
+	session = bash_session(home, env, glue_file(home, 'bash'), bash_completion=False, extra=extra.format(shlex.quote(str(log))))
+	try:
+		session.line_after('mssh -p zzMadeUp9 storage1 "cat zz')
+	finally:
+		session.close()
+	assert 'zzMadeUp9' not in log.read_text()
+
+
+@pytest.mark.parametrize('way', ['space', 'ctrl-r'])
+def test_bash_the_operator_s_own_match_stays_behind_calls_of_the_glue_that_match_nothing(tmp_path, way):
+	# a match of the operator's own is there on the next command line: the line editor's space key calls the glue at every space, and the
+	# prompt behind a Ctrl-R calls it too
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	if way == 'space':
+		env = dict(env, MSSH_COMPLETE_EDITOR='1')
+	session = bash_session(home, env, glue_file(home, 'bash'), bash_completion=False, extra="history -s '[[ host42 =~ ([0-9]+) ]]'")
+	try:
+		session.settle_down('the first prompt')
+		if way == 'space':
+			session.send('[[ host42 =~ ([0-9]+) ]]\r')
+		else:
+			session.send('\x12')
+			session.settle_down('Ctrl-R')
+			session.send('host42')
+			session.settle_down('the search')
+			session.send('\r')
+		session.settle_down('the match')
+		session.send('echo "M<${BASH_REMATCH[1]}>"\r')
+		assert 'M<42>' in session.read_until(b'M<42>')
+	finally:
+		session.close()
+
+
+# (behind each call of the glue, the call's name and the variables of the glue's names that the shell then has)
+NAMES_LOG = r'''eval "_zz_guard() $(declare -f _mssh_complete_guard | sed 1d)"
+_mssh_complete_guard() {{ _zz_guard "$@"; local rc=$?; printf '%s ' "$1" $(compgen -v _mssh_complete_) >> {0}; echo >> {0}; return $rc; }}'''
+
+
+@pytest.mark.parametrize('shell, through, name', [('readline', '_mssh_complete_take_keys', '_mssh_complete_found'),
+	('ble', '_mssh_complete_ble_warn_asked', '_mssh_complete_fields')])
+def test_bash_a_call_of_the_glue_leaves_no_variable_of_its_own_in_the_shell(tmp_path, shell, through, name):
+	# the call that takes Ctrl-R at the first prompt, and the one that asks for ble.sh's warnings
+	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\tstorage1\t"uptime"'])
+	build_index(env)
+	log = home / 'names'
+	extra = NAMES_LOG.format(shlex.quote(str(log)))
+	if shell == 'ble':
+		import test_complete_blesh as ble
+		session = blesh_session(home, env, ble.glue_file(home), extra=extra)
+	else:
+		session = bash_session(home, env, glue_file(home, 'bash'), bash_completion=False, extra=extra)
+	calls = lambda: [call.split() for call in log.read_text().splitlines()] if log.exists() else []
+	try:
+		if shell == 'ble':
+			session.send('mssh nosuchhost uptime ')
+		assert wait_until(lambda: any(call[0] == through for call in calls()), WAIT), calls()
+	finally:
+		session.close()
+	assert not [call for call in calls() if call[0] == through and name in call[1:]], calls()
 
 
 def test_the_guard_turns_posix_mode_off_for_a_call_on_bash_before_5_1_only(tmp_path):
@@ -1837,7 +2079,8 @@ def walk_script(home, lines):
 	'''A script calling the glue's walk on each of lines, the text before the cursor: yes or no for each.'''
 	with open(glue_file(home, 'zsh'), encoding='utf-8') as glue:
 		text = glue.read()
-	functions = ''.join(re.search(r'^{}\(\) \{{.*?^\}}\n'.format(name), text, re.S | re.M).group(0).replace("'\\''", "'") for name in ('_mssh_complete_tick_open', '_mssh_complete_in_mssh'))
+	functions = ''.join(re.search(r'^{}\(\) \{{.*?^\}}\n'.format(name), text, re.S | re.M).group(0).replace("'\\''", "'")
+		for name in ('_mssh_complete_tick_open', '_mssh_complete_in_mssh'))
 	script = home / 'walk.zsh'
 	script.write_text(functions + 'one() { LBUFFER=$1; _mssh_complete_in_mssh && print yes || print no }\n' + ''.join("one $'{}'\n".format(line.replace('\\', '\\\\').replace("'", "\\'")) for line in lines))
 	return script
@@ -3485,6 +3728,27 @@ def test_zsh_a_history_word_that_goes_on_behind_the_quote_is_not_put_inside_it(t
 	assert line.startswith(typed + "local'"), line
 
 
+@pytest.mark.parametrize('typed, expected', [
+	("mssh h 'zzc", "mssh h 'zzc"),
+	('mssh h "zzc', 'mssh h "zzc'),
+	# (in $'...' \351 is the byte)
+	("mssh h $'zzc", "mssh h $'zzc /data/caf\\351' "),
+	("mssh h 'zzd", "mssh h 'zzd /data/cafe' "),
+], ids=['single', 'double', 'ansi-c', 'characters-alone'])
+def test_zsh_a_history_word_holding_a_byte_that_is_no_character_goes_in_no_plain_quote(tmp_path, typed, expected):
+	# written there as zsh writes it in ' or ", $'\351', the word was other text than the history holds
+	env, home = make_home(tmp_path, ['1790000000\t/x/multiSSH3.py\t-su\th\t"zzc /data/cafQQ"', '1790000001\t/x/multiSSH3.py\t-su\th\t"zzd /data/cafe"'])
+	history = home / '.mssh_history'
+	history.write_bytes(history.read_bytes().replace(b'QQ', b'\xe9'))
+	build_index(env)
+	session = zsh_session(home, env, glue_file(home, 'zsh'), pre='mssh() { :; }')
+	try:
+		session.settle = True
+		assert session.line_after(typed) == expected
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('opener', ['', '$('], ids=['line', 'dollar-paren'])
 @pytest.mark.parametrize('typed, expected', [
 	("mssh h $'cat sub/zz\\\\&", None),
@@ -3563,14 +3827,16 @@ def test_fish_offers_no_name_of_another_directory_for_a_remote_command(setup, tm
 def test_fish_offers_the_names_inside_the_directory_typed(setup, tmp_path, typed, offered):
 	if typed == 'mssh -f s/zz':
 		fish_writes_paths_out()
+	if '--output=' in typed and fish_version() >= (4, 2):
+		pytest.skip("this fish itself offers no file behind sort's --output=")
 	found = fish_offers(setup, tmp_path, typed, ['sub/zzlocal', 'my dir/zzf', 'zzd&x/zzf'])
 	assert offered in found, found
 
 
-@pytest.mark.parametrize('typed', ['mssh h tar --file=zz', 'mssh h /srv/ --file=zz'])
-def test_fish_offers_this_machine_s_name_behind_a_file_option_of_mssh_s_own(setup, tmp_path, typed):
-	# as fish's own text, which fish quotes for itself: nothing for the remote shell, whose word it is not
-	assert fish_offers(setup, tmp_path, typed, ['zza&b']) == ['--file=zza&b']
+@pytest.mark.parametrize('typed, offered', [('mssh h tar --env_file=zz', '--env_file=zza&b'), ('mssh h /srv/ --file=zz', '--file=zza&b'), ('mssh h tar --file=zz', '--file=zza\\&b')])
+def test_fish_offers_this_machine_s_name_behind_a_file_option_of_mssh_s_own(setup, tmp_path, typed, offered):
+	# as fish's own text, which fish quotes for itself: for the remote shell only where the option is the command's
+	assert fish_offers(setup, tmp_path, typed, ['zza&b']) == [offered]
 
 
 # --- a copy's path on the remote host, and a completer that corrects behind sudo (6.80)
@@ -3854,6 +4120,23 @@ def test_fish_tab_leaves_a_copy_s_path_on_the_remote_host_as_typed(setup, tmp_pa
 		session.close()
 
 
+def test_fish_puts_no_name_in_inside_a_quote_that_the_command_opens_itself(tmp_path):
+	# fish closes its own quote behind a name, which there is in the middle of the command's: nothing of this machine's goes in
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	work = tmp_path / 'work'
+	work.mkdir()
+	(work / 'zzone').write_text('')
+	session = fish_session(home, env, '', pre="cd '{}'; function mssh; end; source '{}'".format(work, glue_file(home, 'fish')))
+	try:
+		for typed in ('mssh h "sh -c \'cd /x; cat zz', 'mssh h \'sh -c "cd /x; cat zz'):
+			assert session.line_after(typed) == typed
+		# (a quote that the word itself opens is another matter: the name goes in inside it)
+		assert session.line_after('mssh h "cat \'zz') == 'mssh h "cat \'zzone\'" '
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('prefix', [pytest.param('mssh h tar --directory=', marks=GNU_TOOLS), 'mssh h sort --output=', pytest.param('mssh h tar --exclude-from=', marks=GNU_TOOLS),
 	'mssh h git --git-dir=', pytest.param('mssh h cp --target-directory=', marks=GNU_TOOLS), pytest.param('sudo mssh h tar --directory=', marks=GNU_TOOLS)])
 def test_zsh_a_quote_opened_after_a_remote_option_s_equals_sign_does_not_lose_what_was_typed(tmp_path, prefix):
@@ -3893,12 +4176,13 @@ def test_zsh_a_name_needing_quotes_after_a_remote_option_s_equals_sign_reaches_t
 @GNU_TOOLS
 @pytest.mark.parametrize('shell', ['bash', 'zsh'])
 @pytest.mark.parametrize('typed, expected', [
-	('mssh h tar --file=zza', 'mssh h tar --file=zza\\&b '),
+	('mssh h tar --env_file=zza', 'mssh h tar --env_file=zza\\&b '),
 	('mssh h /srv/ --file=zza', 'mssh h /srv/ --file=zza\\&b '),
-	('mssh h tar --file="zza', 'mssh h tar --file="zza&b" '),
-	# behind the "--" it is a word of the remote command: quoted for the remote shell too
+	('mssh h tar --env_file="zza', 'mssh h tar --env_file="zza&b" '),
+	# behind the "--", and where the line is no copy, it is a word of the remote command: quoted for the remote shell too
 	('mssh h -- tar --file=zza', 'mssh h -- tar --file=zza\\\\\\&b '),
-], ids=['a command', 'a path', 'a quote opened', 'behind the double dash'])
+	('mssh h tar --file=zza', 'mssh h tar --file=zza\\\\\\&b '),
+], ids=['a command', 'a path', 'a quote opened', 'behind the double dash', 'of the command'])
 def test_a_file_option_of_mssh_s_own_behind_the_hosts_is_quoted_for_this_shell(tmp_path, shell, typed, expected):
 	line, _ = review_line(tmp_path, shell, typed, files=['zza&b'], pre='mssh() { :; }', read_remote=False)
 	assert line == expected, line
@@ -4430,11 +4714,147 @@ def test_zsh_tab_goes_on_to_the_menu_through_the_widget(tmp_path, typed, steps, 
 	# an expansion elsewhere, as zsh does it: on another command's line, on an mssh line without a double quote
 	('ls "$PWD/zzd', '$PWD'),
 	('ls $PWD', '$PWD'),
+	('echo "it\'s $PWD/zzd', '$PWD'),
 	('mssh h ls $PWD', '$PWD'),
 ])
 def test_zsh_tab_expands_as_before_off_an_mssh_line_holding_a_double_quote(tmp_path, typed, gone):
 	line, remote = review_line(tmp_path, 'zsh', typed, dirs=['zzdir'])
 	assert gone not in line, line
+
+
+# the widgets TAB can be bound to
+ZSH_TAB_WIDGETS = ['expand-or-complete', 'complete-word', 'menu-complete']
+
+
+# mssh inside another command's double quotes that hold a $VAR or backticks, where those also hold a quote of the mssh command's: typed, then
+# what stands behind the cursor
+INSIDE_ANOTHER_S_QUOTES = [
+	('watch "mssh h \'cat $HOME; cat zzp', ''),
+	('bash -c "mssh h \'cat $HOME; cat zzp', ''),
+	('bash -c "mssh h \'cat $HOME; cat zzp', '\'"'),
+	('bash -c "mssh h \\"cat $HOME; cat zzp', ''),
+	('bash -c "mssh h \\"cat $HOME; cat zzp', '\\""'),
+	('bash -c "mssh h \'cat `pwd`; cat zzp', ''),
+	('bash -c "mssh h \'cat $HOME\'; cat zzp', ''),
+	('su --command="mssh h \'cat $HOME; cat zzp', ''),
+	('alias foo="mssh h \'cat $HOME; cat zzp', ''),
+	('export X="mssh h \'cat $HOME; cat zzp', ''),
+	# (mssh's name in quotes of its own)
+	('bash -c "\'mssh\' h \'cat $HOME; cat zzp', ''),
+	# (the cursor in front of the double quotes)
+	('bash -c ', '"mssh h \'cat $HOME; cat x\'"'),
+	('su --command=', '"mssh h \'cat $HOME; cat x\'"'),
+	# (a \$ or a \` typed in the mssh command's quotes)
+	('watch "mssh h \'echo \\$HOSTNAME; cat zzp', ''),
+	('bash -c "mssh h \'cat \\$HOME; cat zzp', ''),
+	('bash -c "mssh h \'cat \\`id\\`; cat zzp', ''),
+	# (a string quoted inside the double quotes)
+	('bash -c "sh -c \'mssh h \\"cat $HOME; cat zzp', ''),
+	# (the quotes closed, the cursor touching them)
+	('watch "mssh h \'cat $HOME; cat zzp\'"', ''),
+	# (zsh completes no command inside what echo is given)
+	('echo "mssh h \'cat $HOME; cat zzp', ''),
+]
+
+
+@pytest.mark.parametrize('widget', ZSH_TAB_WIDGETS)
+@pytest.mark.parametrize('typed, behind', INSIDE_ANOTHER_S_QUOTES)
+def test_zsh_tab_leaves_mssh_inside_another_command_s_double_quotes_as_typed(tmp_path, widget, typed, behind):
+	# zsh writes such a word again without its quotes, both where it expands it and where a name goes into it
+	line, _ = review_line(tmp_path, 'zsh', typed, files=['zzplain'], extra="bindkey '^I' " + widget, keys=behind + '\x02' * len(behind) + '\t',
+		read_remote=False)
+	assert line == typed + behind
+
+
+@pytest.mark.parametrize('widget', ZSH_TAB_WIDGETS)
+def test_zsh_a_second_tab_leaves_mssh_inside_another_command_s_double_quotes_too(tmp_path, widget):
+	typed = 'bash -c "mssh h \'cat $HOME; cat zzp'
+	line, _ = review_line(tmp_path, 'zsh', typed, files=['zzplain'], extra="bindkey '^I' " + widget, steps=['\t'], read_remote=False)
+	assert line == typed
+
+
+@pytest.mark.parametrize('typed, behind, setting', [
+	('bash -c "cat $HOME; mssh h \'cat zz\'; cat zzp', '', ''),
+	('bash -c "cat $HOME', '; mssh h \'cat zzp\'"', ''),
+	('su -c"mssh h \'cat $HOME; cat zzp', '', ''),
+	# (whatever options the operator's shell reads patterns with)
+	('watch "mssh h \'cd $HOME; cat zzp', '', 'setopt ksh_glob ksh_arrays sh_word_split'),
+	# (line breaks, which zsh writes with quotes of its own, $'\\n', and a value with quotes in it)
+	('bash -c "cd $HOME\nmssh h \'df x; cat zzp', '\'\n"', ''),
+	('watch "mssh h \'grep $PAT f; cat zzp', '', "PAT='\"err\"'"),
+	# (a file's name in front that is written as zsh writes such a string)
+	('cat mssh\\ notes; watch "mssh h \'cd $HOME; cat zzp', '', ''),
+	# (a tab character behind mssh)
+	('watch "mssh\th \'cd $HOME; cat zzp', '', ''),
+	# (mssh by a variable's name)
+	('watch "$MSSH h \'cd $HOME; cat zzp', '', 'MSSH=mssh'),
+])
+def test_zsh_default_tab_leaves_the_line_where_zsh_itself_would_take_the_mssh_command_s_quotes(tmp_path, typed, behind, setting):
+	# (the key typed behind TAB goes in at the cursor, which stays too)
+	# (\x16: the line break goes into the line)
+	line, _ = review_line(tmp_path, 'zsh', typed.replace('\n', '\x16\n').replace('\t', '\x16\t'), files=['zzplain'], extra=setting,
+		keys=behind.replace('\n', '\x16\n') + '\x02' * len(behind) + '\tX', read_remote=False)
+	assert line.replace('\r', '') == typed + 'X' + behind
+
+
+@pytest.mark.parametrize('typed, expected', [
+	("ls 'a b' old", "ls 'a b' old\\ mssh\\ backup/"),
+	("cat 'x' mssh", "cat 'x' mssh\\ notes.txt "),
+	("mssh -f 'x y' old", "mssh -f 'x y' old\\ mssh\\ backup/"),
+	("ls -d 'a b' *", "ls -d 'a b' mssh\\ notes.txt old\\ mssh\\ backup "),
+	("echo 'q' $CMD", "echo 'q' mssh\\ -q"),
+], ids=['directory', 'file', 'mssh-line', 'glob', 'variable'])
+def test_zsh_tab_keeps_what_it_wrote_where_a_word_beside_a_quoted_one_only_holds_mssh(tmp_path, typed, expected):
+	# the line goes back to what was typed only where zsh wrote an mssh command anew: here TAB did nothing
+	line, _ = review_line(tmp_path, 'zsh', typed, files=['mssh notes.txt'], dirs=['old mssh backup'], extra="CMD='mssh -q'", pre='mssh() { :; }',
+		read_remote=False)
+	assert line == expected
+
+
+@pytest.mark.parametrize('widget', ZSH_TAB_WIDGETS)
+@pytest.mark.parametrize('typed, expected', [
+	# no $VAR in the double quotes: the name goes in
+	('bash -c "mssh h \'cat srv; cat zzp', 'bash -c "mssh h \'cat srv; cat zzplain'),
+	# a substitution open in the double quotes: TAB completes in it
+	('echo "$(mssh h \'cat $PWD/zzp', 'echo "$(mssh h \'cat $PWD/zzplain'),
+	# a $ outside the double quotes does not count
+	('A=$HOME; bash -c "mssh h \'cat zzp', 'A=$HOME; bash -c "mssh h \'cat zzplain'),
+	('sudo -u $USER bash -c "mssh h \'cat zzp', 'sudo -u $USER bash -c "mssh h \'cat zzplain'),
+	('echo $(bash -c "mssh h \'cat zzp', 'echo $(bash -c "mssh h \'cat zzplain'),
+])
+def test_zsh_a_name_still_goes_in_inside_another_command_s_double_quotes(tmp_path, widget, typed, expected):
+	line, _ = review_line(tmp_path, 'zsh', typed, files=['zzplain'], extra="bindkey '^I' " + widget, read_remote=False)
+	assert line == expected
+
+
+@pytest.mark.parametrize('widget', ZSH_TAB_WIDGETS)
+@pytest.mark.parametrize('typed, behind', [
+	# an mssh command with quotes further on: the word at the cursor is not in it
+	('cat "zzp', '" | mssh h \'cat > $HOME/x\''),
+	('cat zzp', '; alias foo="mssh h \'cat $HOME\'"'),
+	('bash -c "mssh h cat zzp', '"; echo $HOME \'x\''),
+	# a \$ alone: zsh expands nothing there
+	('bash -c "mssh h \'echo \\$A\'; cat zzp', ''),
+])
+def test_zsh_a_name_still_goes_in_beside_an_mssh_command_in_quotes(tmp_path, widget, typed, behind):
+	line, _ = review_line(tmp_path, 'zsh', typed, files=['zzplain'], extra="bindkey '^I' " + widget, keys=behind + '\x02' * len(behind) + '\t',
+		read_remote=False)
+	assert line in (typed + 'lain' + behind, typed + 'lain ' + behind)
+
+
+@pytest.mark.parametrize('widget', ZSH_TAB_WIDGETS)
+def test_zsh_tab_goes_as_before_where_the_mssh_command_in_another_s_double_quotes_has_no_quote(tmp_path, widget):
+	# the default TAB expands the word, as zsh does it; the other widgets put the name in
+	line, _ = review_line(tmp_path, 'zsh', 'bash -c "mssh h cat $HOME; cat zzp', files=['zzplain'], extra="bindkey '^I' " + widget,
+		read_remote=False)
+	assert '$HOME' not in line if widget == 'expand-or-complete' else 'zzplain' in line, line
+
+
+@pytest.mark.parametrize('widget', ZSH_TAB_WIDGETS[1:])
+def test_zsh_a_name_goes_in_behind_a_typed_backslash_dollar_where_no_quote_is_around_it(tmp_path, widget):
+	typed = 'bash -c "mssh h cat \\$HOME; cat zzp'
+	line, _ = review_line(tmp_path, 'zsh', typed, files=['zzplain'], extra="bindkey '^I' " + widget, read_remote=False)
+	assert line == typed + 'lain'
 
 
 @pytest.mark.parametrize('plugin', ['/opt/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh', '/opt/zsh-autosuggestions/zsh-autosuggestions.zsh'])
@@ -4473,6 +4893,29 @@ def test_zsh_quoted_expansion_completes_with_compinit_after_the_first_prompt(tmp
 		session.close()
 
 
+# stands for zsh-autosuggestions loaded in front of the glue: at each prompt, a widget of its own around expand-or-complete, once
+WRAPS_AT_THE_PROMPT = ('_around() { zle _within -- "$@" }\n'
+	'_wraps() { [[ $widgets[expand-or-complete] == user:_around ]] && return; zle -A expand-or-complete _within; zle -N expand-or-complete _around }\n'
+	'autoload -Uz add-zsh-hook; add-zsh-hook precmd _wraps')
+
+
+def test_zsh_the_quotes_stay_after_the_rc_file_is_read_again_beside_a_plugin_wrapping_tab(tmp_path):
+	# the rc file read again, TAB was no longer the glue's: its compinit defines the widget anew, and the plugin wraps it at the prompt first
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	(home / 'zzdir').mkdir()
+	session = zsh_session(home, env, glue_file(home, 'zsh'), pre=WRAPS_AT_THE_PROMPT)
+	try:
+		session.settle = True
+		for reading in range(3):
+			if reading:
+				session.send('source $ZDOTDIR/.zshrc\r')
+				session.read_until(b'@@READY@@')
+			assert session.line_after('mssh h "ls $PWD/zzd') == 'mssh h "ls $PWD/zzdir/', reading
+	finally:
+		session.close()
+
+
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
 @pytest.mark.parametrize('typed, expected', [
 	('mssh h "ls $PWD/zzd', 'mssh h "ls $PWD/zzdir/'),
@@ -4496,10 +4939,9 @@ def test_a_typed_directory_the_remote_shell_reads_otherwise_is_written_as_its_wo
 	# a directory typed with this shell's quoting alone (zzq\&x/: mssh passes zzq&x/ on), or in a quoted command (a&b/),
 	# went in as typed, and the remote shell ran cat zzq (or cat a) in the background
 	line, remote = review_line(tmp_path, shell, typed, files=[name])
-	if shell == 'zsh' or shell == 'ble' and bash_version() < (4, 3):
+	if shell == 'zsh':
 		# zsh keeps a typed directory as typed and offers nothing in such a one (typed with this shell's quoting alone:
-		# approved 2026-11-03, "Accept (Recommended)"; in a quoted command zsh's glue is as before); ble.sh before bash 4.3
-		# offers nothing inside a directory whose name the remote shell reads otherwise, in a quoted command too
+		# approved 2026-11-03, "Accept (Recommended)"; in a quoted command zsh's glue is as before)
 		assert line == typed
 	else:
 		assert remote == ['cat', name], line
@@ -4516,9 +4958,9 @@ def test_a_typed_directory_holding_a_dollar_that_is_there_as_written_reaches_the
 	# the glue kept the $ as typed in front of its names, an expansion: this shell or the remote shell read the variable, and cat got
 	# zzd/zzin. The directory goes in written as the remote shell's word, as one holding a & does
 	line, remote = review_line(tmp_path, shell, typed, dirs=[name.split('/')[0]], files=[name])
-	if shell == 'zsh' or shell == 'ble' and (bash_version() < (4, 3) or typed.startswith('mssh h cat zzd$')):
+	if shell == 'zsh' or shell == 'ble' and typed.startswith('mssh h cat zzd$'):
 		# (zsh offers nothing in such a directory: the approved limitation "a directory the remote shell would read otherwise gets no
-		# names"; ble.sh before bash 4.3 neither (the test above); ble.sh hands the glue a bare $x read as this shell's variable)
+		# names"; ble.sh hands the glue a bare $x read as this shell's variable)
 		assert line == typed, line
 	else:
 		assert remote == ['cat', name], line
@@ -4537,6 +4979,16 @@ def test_a_typed_directory_holding_a_dollar_under_the_home_reaches_the_remote_sh
 		assert line == typed, line
 
 
+@pytest.mark.parametrize('shell', ['readline', 'ble'])
+@pytest.mark.parametrize('tilde', ['~+', '~-'])
+def test_a_typed_directory_holding_a_dollar_behind_the_tilde_of_a_shell_directory_is_looked_for_there(tmp_path, shell, tilde):
+	# ~+/ and ~-/ are directories of this shell, as ~/ is: zzd$x/ is looked for there. Its names went in behind the $ as typed, a path that
+	# is not there (zzd/zzin): readline writes the directory as the remote shell's word now, ble.sh leaves the line, both as for ./zzd$x/
+	typed = 'mssh h cat {}/zzd$x/zz'.format(tilde)
+	line, _ = review_line(tmp_path, shell, typed, dirs=['zzd$x'], files=['zzd$x/zzin'], extra='cd .', read_remote=False)
+	assert line == (typed if shell == 'ble' else 'mssh h cat {}/zzd\\\\\\$x/zzin '.format(tilde))
+
+
 @pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
 @pytest.mark.parametrize('typed, name', [('mssh h ls $HOME/zzq', 'zzq&x'), ('mssh h ls $HOME/zzd', 'zzdir')])
 def test_a_directory_under_a_typed_home_gets_its_slash(tmp_path, shell, typed, name):
@@ -4546,14 +4998,12 @@ def test_a_directory_under_a_typed_home_gets_its_slash(tmp_path, shell, typed, n
 
 
 @pytest.mark.parametrize('typed, files, home_files', [
-	('mssh h rm sub/zzb', ['sub/zzb{a,b}'], []),
 	('mssh h cat sub/zzm', ['sub/zzmy file'], []),
-	('mssh h rm ~/zzb', [], ['zzb{a,b}']),
 	('mssh h cat $HOME/zzm', [], ['zzmy file']),
 ])
 def test_blesh_offers_no_file_name_of_its_own_for_a_remote_command(tmp_path, typed, files, home_files):
-	# the glue leaves out a name holding a brace or whitespace; ble.sh asked again for an empty word and, finding nothing
-	# to leave out there, offered its own file names, quoted for this shell alone: rm sub/zzb{a,b} ran rm sub/zzba sub/zzbb
+	# the glue leaves out a name holding whitespace; ble.sh asked again for an empty word and, finding nothing to leave
+	# out there, offered its own file names, quoted for this shell alone
 	line, remote = review_line(tmp_path, 'ble', typed, files=files, home_files=home_files)
 	assert line == typed
 
@@ -4578,13 +5028,9 @@ def test_a_local_file_name_in_an_ansi_c_quoted_command_reaches_the_remote_shell_
 
 @pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
 def test_a_local_file_name_holding_braces_is_not_expanded_here(tmp_path, shell):
-	# ble.sh quotes no brace: zzb\{a,b\}, the remote shell's word, went in as zzb\\{a,b\\} and this shell made two words
-	# of it. Under ble.sh such a name is not offered; readline and zsh quote it
+	# a name goes in as one word, its braces quoted for both shells (ble.sh quotes a brace only where the glue tells it to)
 	line, remote = review_line(tmp_path, shell, 'mssh h rm zzb', files=['zzb{a,b}'])
-	if shell == 'ble':
-		assert line == 'mssh h rm zzb'
-	else:
-		assert remote == ['rm', 'zzb{a,b}'], line
+	assert remote == ['rm', 'zzb{a,b}'], line
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
@@ -4660,10 +5106,6 @@ def test_a_quoted_command_s_word_holding_the_remote_shell_s_quoting_completes(tm
 	if shell == 'zsh' and steps:
 		pytest.skip('zsh writes the common start differently')
 	line, got = review_line(tmp_path, shell, typed, files=files, steps=list(steps))
-	if shell == 'ble' and bash_version() < (4, 3) and '/' in typed:
-		# (ble.sh before bash 4.3 offers nothing inside a directory whose name the remote shell needs quoted)
-		assert line == typed
-		return
 	assert got == remote, line
 	if shell == 'zsh':
 		# (zsh leaves the quote open)
@@ -4707,6 +5149,514 @@ def test_bash_a_word_after_a_mark_inside_a_quote_of_the_remote_command_gets_name
 	line, got = review_line(tmp_path, shell, typed, files=['zzfile'], bash_completion=bash_completion)
 	assert line == typed + 'file' + typed[7] + ' ', line
 	assert got == words + ['zzfile'], got
+
+
+# a command's own words, which are no file names (git's, systemctl's): readline puts them in as they are, with the text in front of them
+TYPED_IN_FRONT = [
+	'"echo \\$HOME; fakecmd al', '"echo \\$(ls); fakecmd al', '"echo \\`ls\\`; fakecmd al', '"grep \\"a b\\" x; fakecmd al', '"echo a\\\\b; fakecmd al',
+	'"fakecmd \\$x al', "'echo it'\\''s; fakecmd al", 'x "\\$y; fakecmd al', '"date; echo $HOME; fakecmd al',
+]
+
+
+def test_bash_a_command_s_own_words_leave_the_text_in_front_of_them_as_typed(tmp_path):
+	# (the text typed in front of a command's own word stays as typed, its backslashes too)
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	extra = 'mssh() { printf "%s|" "$@" > "$HOME/ran.new"; mv "$HOME/ran.new" "$HOME/ran"; }'
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra=extra)
+	try:
+		lines = ['mssh h ' + typed for typed in TYPED_IN_FRONT]
+		assert [session.line_after(line) for line in lines] == [line + 'pha' + ("' " if "'" in line else '" ') for line in lines]
+		# (nothing to put in; and a list of two)
+		for keys in ('\t', '\t\t'):
+			assert session.line_after('mssh h "echo \\$(id); fakecmd ', keys) == 'mssh h "echo \\$(id); fakecmd '
+		session.send('mssh h "echo \\$HOME; fakecmd al\t\r')
+		assert wait_until((home / 'ran').exists)
+		assert (home / 'ran').read_text() == 'h|echo $HOME; fakecmd alpha|'
+	finally:
+		session.close()
+
+
+# what is typed of the word itself (a variable's name behind a \$ is what bash-completion's own functions complete), and what TAB adds
+TYPED_AT_THE_CURSOR = [
+	('"var \\$HO', 'ME" '), ('"echo \\$x; var \\$HO', 'ME" '), ('"var $HO', 'ME" '), ("'var $HO", "ME' "), ("'echo it'\\''s; var $HO", "ME' "),
+	('var \\$HO', 'ME '), ('var $HO', 'ME '), ('var \\\\\\$HO', 'ME '), ('"vars \\$HO', ''), ('vars \\$HO', ''), ('"amp zz\\\\&a', 'lpha" '), ('amp zz\\\\\\&a', 'lpha '),
+	# a quote that does not start the word; the last two: no completion of the command's own, and more than one variable
+	('ec"ho \\$x; var \\$HO', 'ME" '), ('ec"ho \\$x; vars \\$HO', ''), ('ec"ho \\$x; plain \\$ZZ', '_'), ('"plain \\$ZZ', '_'),
+	# a quoted argument of an unquoted command, the $ alone: a variable being typed there too
+	('var "\\$', 'HOME" '), ("var '$", "HOME' "), ('vars "\\$', 'HO'), ('var "\\${', ''),
+]
+# with completion-ignore-case: the letters go in as the command has them; where the names differ in case and one typed character is quoted, none
+TYPED_IN_ANY_CASE = [('"echo \\$x; low AL', '"echo \\$x; low alpha" '), ('low AL', 'low alpha '), ('"two a\\$HO', '"two a\\$HO'), ('two a\\$HO', 'two a\\$HO')]
+
+
+def test_bash_a_command_s_own_word_leaves_what_is_typed_of_it(tmp_path):
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	extra = 'ZZ_ONE=1 ZZ_TWO=2'
+	for name, words in (('low', 'alpha'), ('var', "'$HOME'"), ('vars', "'$HOME' '$HOSTNAME'"), ('amp', "'zz&alpha'"), ('two', "'a$HOME' 'A$HOMER'")):
+		extra += '\n_{0}() {{ COMPREPLY=({1}); }}; complete -F _{0} {0}'.format(name, words)
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra=extra)
+	try:
+		assert [session.line_after('mssh h ' + line) for line, _ in TYPED_AT_THE_CURSOR] == ['mssh h ' + line + added for line, added in TYPED_AT_THE_CURSOR]
+		session.send("bind 'set completion-ignore-case on'\r")
+		session.read_until(b'@@READY@@')
+		assert [session.line_after('mssh h ' + line) for line, _ in TYPED_IN_ANY_CASE] == ['mssh h ' + line for _, line in TYPED_IN_ANY_CASE]
+	finally:
+		session.close()
+
+
+# a " that the remote command opens itself: behind it file names alone go in there, of this machine, up to a character that is not plain: (what is typed, what
+# TAB adds). It closes no quote. Where the word holds more than plain text behind that ", or the " in another place, and behind an unquoted \", nothing goes in
+BEHIND_AN_INNER_QUOTE = [
+	('"cat \\"k/zz', ''), ('"cat \\"k/zzo', 'ne'), ('"cat \\"i/zz', ''), ('"cat \\"i/z', 'z'), ('"cat \\"p/o', 'ne'), ('"cat \\"n/My', ''), ('"cat \\"n/My Di', 'r/'),
+	('"cat \\"', ''), ('"cat \\"a b/zz', 'file'), ('"cat \\"k/zzone\\" \\"i/z', 'z'), ('"cd /; cat \\"k/zz', ''), ('"\\"k/zz', ''), ('"cat \\"k/no', ''),
+	("'cat \"i/z", 'z'), ("'cat \"p/one", ''), ('cat "\\"k/zz', ''), ('cat "\\"k/zzo', 'ne'), ('cat \\"k/zz', ''), ('cat \\"k/zzo', ''),
+	('"cat \\"\\$PWD/k/zz', ''), ('"cat \\"~', ''), ('"cat \\"k/zz\\"', ''), ('"cat a\\"k/zz', ''), ('"cat \'k/zz', ''), ('"cat \'i/zz', ''),
+	# (a command's own words do not come there)
+	('"fakecmd \\"al', ''), ("'fakecmd \"al", ''), ('"fakecmd \\"', ''), ('"two \\"a', ''), ('"esc \\"so', ''), ('"fakecmd \'al', ''), ('fakecmd \\"al', ''),
+	('"cat \\"zz:', 'one'),
+	# (nor is one closed behind the start of a name. In a folder whose name was typed there TAB goes on)
+	("'cat \"r/", 'it'), ("$'cat \\'a\\' \"r/", 'it'), ('"cat \\"~/k/zzo', ''), ('"cat \\"it', ''), ('"cat \\"it\'s/z', 'zfile'),
+	("$'cat \\'k/zzo", ''), ("$'cat \\'i/zz", ''), ("$'cat \"p/o", 'ne'),
+	# (a \ typed behind that ": the word stays)
+	('"cat \\"q\\\\\\"r/z', ''), ("'cat \"q\\\"r/z", ''),
+	# (mssh's history goes on as before)
+	('"sh -c \'cat zz', "-used'\" "),
+]
+
+
+def test_bash_what_is_typed_behind_a_quote_of_the_remote_command_s_own_stays(tmp_path):
+	env, home = make_home(tmp_path, HISTORY + ['1790002100\t/x/multiSSH3.py\t-su\th\t"sh -c \'cat zz-used\'"'])
+	for path in ['k/zzone', 'k/zztwo', 'i/zz one', 'i/zz two', 'p/one two', 'n/My Dir/x', 'n/My Data', 'a b/zzfile', "it's/zzfile", "r/it'", 'zz:one', 'q"r/zone']:
+		(home / path).parent.mkdir(parents=True, exist_ok=True)
+		(home / path).write_text('')
+	build_index(env)
+	extra = "_two() { COMPREPLY=(alpha alto); }; complete -F _two two\n_esc() { COMPREPLY=('so\\ lo'); }; complete -F _esc esc"
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra=extra)
+	try:
+		got = [session.line_after('mssh h ' + typed) for typed, _ in BEHIND_AN_INNER_QUOTE]
+		assert got == ['mssh h ' + typed + added for typed, added in BEHIND_AN_INNER_QUOTE]
+	finally:
+		session.close()
+
+
+# names that a shell reads as more than a name where they are not quoted for it, or are quoted for another one
+ODD_NAMES = ['zz b', 'zz&b', "zz'b", 'zz"b', 'zz;b', 'zz$b', 'zz`b', 'zz\\b', 'zz\\&b', "zz\\'b", 'zz(b', 'zz)b', 'zz}b', 'zz{a,b}', 'zz*b', 'zz#b', "zz'&'b", 'zz~b', 'zz=~', 'zz=a:~']
+# (where only a name's start goes in, these stand for all: a blank, a $, a \ with a quote, a ~ behind an =)
+ODD_NAMES_CUT = ['zz b', 'zz$b', "zz\\'b", 'zz=~']
+# (what is typed in front of the name, what closes the line behind it, whether the whole name goes in). Some substitutions hold a quote of their own (and
+# give nothing): what reads the line's quotes one behind the other takes another one for the quote that is open behind them, or in them
+QUOTED_WAYS = [
+	('"show ', '"', True), ("'show ", "'", True), ("$'show ", "'", True), ('"show $(: "$HOME" \'{print $1}\' ^# "${ZZ[@]}") ', '"', True), ('"show ${ZZNONE:-x} ', '"', True),
+	('"sh -c \'show x\'; show ', '"', True), ('show ', '', False), ('show "', '"', False),
+	('"show$(: "\'")" ', '', False), ('"show$(: "\'") ', '"', False), ('"show$(: "x$\'")" ', '', False), ('"show$(: "x$\'") ', '"', False), ('"show${ZZNONE#"\'"}" ', '', False),
+	('"show`: "\'"`" ', '', False), ('"show$(: "\'")" "', '"', False), ('"show$(: \'"\') ', '"', False),
+	('"show $(show ', ')"', False), ('"show `show ', '`"', False), ('"show ${ZZNONE:-', '}"', False), ("'show $(show ", ")'", False), ("'show \"$(show ", ")\"'", False),
+	('"show \\"', '\\""', False), ("'show \"", "\"'", False), ("$'show \"", "\"'", False), ('"sh -c \\"show ', '\\""', False), ("'sh -c \"show ", "\"'", False), ('"sh -c \'show ', "'\"", False),
+	('"sh -c \\"show x; show ', '\\""', False), ("'sh -c '\\''show x; show ", "'\\'''", False), ('sh -c \\"show x\\; show ', '\\"', False), ('"wrap --w=\\"show x; show ', '\\""', False),
+	('"ssh n2 show ', '"', False), ('ssh n2 show ', '', False),
+]
+# what stands for mssh and hands its command words on to the remote shell as mssh does, and for a command that writes down its words, whichever shell runs it
+STAND_INS = [
+	('mssh', 'shift; [ $# != 1 ] || exec bash -c "$1"; for word; do case $word in *" "*) exit;; esac; done; exec bash -c "$*"'), ('show', 'printf "<%s>" "$@" >> "$SHOWN"; echo >> "$SHOWN"'),
+	('ssh', 'shift; exec sh -c "$*"'), ('wrap', 'exec sh -c "${1#--w=}"'),
+]
+
+
+def test_bash_an_odd_name_is_read_as_that_name_or_its_start_whatever_quotes_and_shells_it_goes_through(tmp_path):
+	env, home = make_home(tmp_path, HISTORY)
+	for number, name in enumerate(ODD_NAMES):
+		(home / str(number)).mkdir()
+		(home / str(number) / name).write_text('')
+	build_index(env)
+	tools, shown = tmp_path / 'tools', tmp_path / 'shown'
+	tools.mkdir()
+	for tool, script in STAND_INS:
+		(tools / tool).write_text('#!/bin/sh\n' + script + '\n')
+		(tools / tool).chmod(0o755)
+	stands_in = dict(env, PATH='{}:{}'.format(tools, os.environ.get('PATH', '/usr/bin:/bin')), SHOWN=str(shown))
+
+	def read(line):
+		shown.write_text('')
+		subprocess.run([require_shell('bash'), '--norc', '--noprofile', '-c', line], cwd=str(home), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+			stderr=subprocess.DEVNULL, timeout=30, env=stands_in)
+		return shown.read_text()
+
+	def after_tab(typed):
+		# (hundreds of lines: the keys go in at once, and bash reads them one behind the other)
+		session.send(typed + '\t' + session.print_key + '\x15')
+		text = session.read_until(b']@@')
+		return text[text.rfind('@@LINE[') + 7:text.rfind(']@@')]
+
+	session = bash_session(home, env, glue_file(home, 'bash'), False)
+	wrong = []
+	try:
+		for front, closer, whole in QUOTED_WAYS:
+			before = read('mssh h {}N/zz{}'.format(front, closer))
+			assert '<N/zz>' in before, front
+			for number, name in enumerate(ODD_NAMES):
+				if not whole and name not in ODD_NAMES_CUT:
+					continue
+				typed = 'mssh h {}{}/zz'.format(front, number)
+				line = after_tab(typed)
+				start = re.match(r'[\w/.+,@%=:-]*', name).group()
+				# (behind a whole name TAB closes the quote)
+				got = read(line if line.endswith(' ') else line + closer)
+				if not line.startswith(typed) or got not in [before.replace('N/zz', '{}/{}'.format(number, read_as)) for read_as in ([name] if whole else [name, start, 'zz'])]:
+					wrong.append((line, got))
+	finally:
+		session.close()
+	assert not wrong, '{} lines: {}'.format(len(wrong), wrong[:9])
+
+
+# substitutions in front that hold more than plain quoted text: read one behind the other, their quotes may not give the one that is open
+_UNSURE, _UNSURE_U = '"$(echo "\\\\")" ', '-u "$(echo "\\\\")" '
+# (what is typed, what stands behind the cursor, what TAB adds)
+WHERE_THE_QUOTE_IS_NOT_SURE = [
+	# behind a substitution with quotes of its own, and in one: a plain name whole, of another one its start
+	('h "echo $(tr -d "\'" < f); cat k/zzo', '', 'ne'), ('h "cat $(ls k/zzo', '', 'ne'), ('h "cat `ls k/zzo', '', 'ne'), ('h "$(k/zzo', '', 'ne'), ('h "cat; $(k/zzo', '', 'ne'), ('h cat $(ls "k/zzo', '', 'ne" '), ('h cat `ls "k/zzo', '', 'ne" '), ('h "cat $(ls x) k/zzo', '', 'ne" '), ('h cat $\\( "k/zzo', '', 'ne" '), (_UNSURE + "'cat k/zzo", '', "ne' "), (_UNSURE + "'cat i/z", '', 'z'),
+	(_UNSURE + "'cat a\\ b/zz", '', "file' "), (_UNSURE + "'cat c/zz", '', ",one' "), (_UNSURE + '"cat "c/zz', '', ',one '),
+	# (so none looks alone beside another one)
+	(_UNSURE + '"rm -r j/jo', '', 'b'), (_UNSURE + '"rm -r j/job', '', ''),
+	# mssh's own words there
+	(_UNSURE_U + '-f k/zzo', '', 'ne '), (_UNSURE_U + '-f "i/z', '', 'z'), (_UNSURE_U + '-f a\\ b/zz', '', 'file '), (_UNSURE_U + 'web', '', '[1-5] '),
+	# a variable's name that is being typed is bash's own to complete; a glob is not, whose names bash would quote for the quote it reads
+	(_UNSURE_U + '-f $HOM', '', 'E/'), (_UNSURE_U + '-f ${HOM', '', 'E}/'), (_UNSURE_U + '-f c/zz*one', '', ''),
+	# where every substitution in front is closed, its quotes balanced and plain, the whole name goes in
+	('"$(echo "h")" \'cat i/z', '', "z\\ one' "), ('"$(cat "$HOSTFILE")" \'cat i/z', '', "z\\ one' "), ('"$(awk \'{print $1}\' f)" \'cat i/z', '', "z\\ one' "),
+	('"$(grep -v ^# f)" \'cat i/z', '', "z\\ one' "), ('"${NODES[@]}" \'cat i/z', '', "z\\ one' "), ('"node$((N+1))" \'cat i/z', '', "z\\ one' "), ('-u "$(echo "u")" -f "i/z', '', 'z one" '),
+	# what another shell reads once more
+	('h "wrap --w=\\"cd /; cat i/z', '', 'z'), ('h "ssh n2 cat i/z', '', 'z'), ('h "sh -c i/z', '', 'z'), ('h "cat i/z', '', 'z\\\\ one" '),
+	# the quote behind the cursor stays where the names there share nothing
+	('h "cat \\"', '"', ''), ('h "cat \\"k/zzo', '"', 'ne'),
+	('h "show zz', '', '=\\\\~" '),
+	# a " that is a letter of the name typed: no name without it
+	('h "rm k/\\\\\\"zz', '', ''), ('h rm k/\\\\\\"zz', '', ''), ("h 'rm k/\\\"y", '', "q' "),
+	# this shell's $'...'
+	("-f $'l/zz", '', "\\\\\\'b' "), ("-f $'k/zzo", '', "ne' "),
+	# a name that holds a line break, also where the command's own completion gives nothing
+	("h 'none b/zz", '', "two' "), ("h 'none \"b/zz", '', 'two'), ('-f b/zz', '', 'two '),
+]
+
+
+def test_bash_where_it_is_not_sure_which_quote_is_open_plain_names_go_in(tmp_path):
+	env, home = make_home(tmp_path, HISTORY + ['1790002400\t/x/multiSSH3.py\t-su\tweb[1-5]\tuptime'])
+	for path in ('k/zzone', 'k/zztwo', 'k/"yq', 'i/zz one', 'a b/zzfile', 'c/zz,one', 'j/job old/x', 'j/job-new/x', "l/zz\\'b", 'b/zz\nb/x', 'b/zztwo', 'zz=~'):
+		(home / path).parent.mkdir(parents=True, exist_ok=True)
+		(home / path).write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra='_none() { COMPREPLY=(); }; complete -F _none none')
+	try:
+		# (Ctrl-E: what the line before left behind the cursor goes too)
+		got = [session.line_after('\x05\x15mssh ' + typed + behind, '\x02' * len(behind) + '\t') for typed, behind, _ in WHERE_THE_QUOTE_IS_NOT_SURE]
+		assert got == ['mssh ' + typed + added + behind for typed, behind, added in WHERE_THE_QUOTE_IS_NOT_SURE]
+	finally:
+		session.close()
+
+
+# menu-complete and insert-completions (M-*) put a word in as a finished one: (the key, what is typed behind _UNSURE, what it adds). Beside a name that
+# would be cut, menu-complete cycles the whole ones, where two or more are there
+PUT_IN_AS_FINISHED = [
+	('\t', "'rm -r j/jo", ''), ('\t\t', "'rm -r j/jo", ''), ('\t', "'cat m/My", ''), ('\t', '"cat m/My', ''), ('\t', "'cat k/zzo", "ne' "),
+	('\x1b*', "'rm -r j/jo", ''), ('\x1b*', "'cat m/My", ''),
+	('\t', "'cat e/", "notes.txt' "), ('\t\t', "'cat e/", "readme' "), ('\t\t\t', "'cat e/", ''), ('\t', 'cat e/', 'notes.txt '), ('\x1b*', "'cat e/", ''),
+	('\t\t\t', "'rm -r j/jo", ''),
+]
+
+
+def test_bash_a_key_that_puts_whole_words_in_puts_no_cut_name_and_none_that_would_look_alone(tmp_path):
+	env, home = make_home(tmp_path, HISTORY)
+	for path in ('j/job old/x', 'j/job-new/x', 'm/My Data', 'k/zzone', 'e/notes.txt', 'e/notes.txt~', 'e/readme'):
+		(home / path).parent.mkdir(parents=True, exist_ok=True)
+		(home / path).write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra="bind 'TAB: menu-complete'")
+	try:
+		front = 'mssh ' + _UNSURE
+		got = [session.line_after('\x05\x15' + front + typed, key) for key, typed, _ in PUT_IN_AS_FINISHED]
+		assert got == [front + typed + added for _, typed, added in PUT_IN_AS_FINISHED]
+	finally:
+		session.close()
+
+
+def test_bash_menu_complete_shows_both_of_two_names_that_differ_in_case_alone_beside_a_cut_one(tmp_path):
+	env, home = make_home(tmp_path, HISTORY)
+	(home / 'c').mkdir()
+	for name in ('Abc', 'abc', 'abc x'):
+		(home / 'c' / name).write_text('')
+	if len(os.listdir(str(home / 'c'))) < 3:
+		pytest.skip('a file system that takes both for one name')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra="bind 'TAB: menu-complete'; bind 'set completion-ignore-case on'")
+	try:
+		typed = 'mssh ' + _UNSURE + "'cat c/"
+		assert {session.line_after('\x05\x15' + typed, key) for key in ('\t', '\t\t')} == {typed + "Abc' ", typed + "abc' "}
+	finally:
+		session.close()
+
+
+def test_bash_a_listing_shows_whole_names_where_tab_puts_in_their_start(tmp_path):
+	env, home = make_home(tmp_path, HISTORY)
+	for path in ('l/job old/x', 'l/job new/x', 'l/job-x', 'm/My Data', 'm/My Docs', 'm/My-x', 'n/My Data', 'n/my Data'):
+		(home / path).parent.mkdir(parents=True, exist_ok=True)
+		(home / path).write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False)
+	try:
+		front = 'mssh ' + _UNSURE
+		assert {'old/', 'new/', 'l/job-x'} <= set(listed_after(session, front + "'rm -r l/job"))
+		assert {'Data', 'Docs', 'm/My-x'} <= set(listed_after(session, front + "'cat m/My"))
+		# (two names that differ only in case, ignoring it, are made one word: cut there, so that neither is shown whole as if it were alone)
+		session.send("bind 'set completion-ignore-case on'\r")
+		session.read_until(b'@@READY@@')
+		assert 'Data' not in listed_after(session, front + "'cat n/My")
+	finally:
+		session.close()
+
+
+def test_bash_with_direxpand_a_cut_name_takes_no_typed_text_off(tmp_path):
+	# (the glue writes such a word anew, what a ~ or a $ stands for in place of the text typed: cut, only the start of that would be left)
+	env, home = make_home(tmp_path, HISTORY)
+	for path in ('dir x/My Data', 'p(1)/My Data', 'sub d/inside', 'plain/zz'):
+		(home / path).parent.mkdir(parents=True, exist_ok=True)
+		(home / path).write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra='shopt -s direxpand')
+	try:
+		front = 'mssh ' + _UNSURE + '-f '
+		typed = ['~/dir\\ x/My', '$HOME/p\\(1\\)/My', '$PWD/sub\\ d/in']
+		got = [session.line_after('\x05\x15' + front + word) for word in typed]
+		assert got == [front + word for word in typed]
+		# (a plain name goes in as before)
+		assert session.line_after('\x05\x15' + front + '$HOME/plain/z') == '{}{}/plain/zz '.format(front, home)
+	finally:
+		session.close()
+
+
+def test_bash_with_no_answer_a_name_behind_a_substitution_with_quotes_goes_in_as_far_as_it_is_plain(tmp_path):
+	env, home = make_home(tmp_path)
+	(home / 'zz b').write_text('')
+	session = bash_session(home, env, glue_file(home, 'bash', ['false']), False)
+	try:
+		front = 'mssh ' + _UNSURE_U
+		assert [session.line_after(typed) for typed in (front + '-f z', 'mssh -f z')] == [front + '-f zz', 'mssh -f zz\\ b ']
+	finally:
+		session.close()
+
+
+# behind a quote of the command's own a name of this machine too goes in without closing this shell's quote: (what is typed, what TAB adds)
+LOCAL_BEHIND_AN_OPEN_QUOTE = [('"sh -c \'cd k && cat o/', 'only'), ('\'sh -c "cd k && cat o/', 'only'), ('"sh -c \'cd k | grep x o/on', 'ly'), ('"cd k && cat o/', 'only" ')]
+
+
+@pytest.mark.parametrize('shell', ['bash', 'ble'])
+def test_a_quote_of_the_command_s_own_keeps_this_shell_s_open_behind_a_name_of_this_machine(tmp_path, shell):
+	env, home = make_home(tmp_path, HISTORY)
+	(home / 'o').mkdir()
+	(home / 'o/only').write_text('')
+	build_index(env)
+	if shell == 'ble':
+		session = blesh_session(home, env, glue_file(home, 'bash'))
+		session.settle = True
+	else:
+		session = bash_session(home, env, glue_file(home, 'bash'), False)
+	try:
+		went = []
+		for typed, _ in LOCAL_BEHIND_AN_OPEN_QUOTE:
+			if shell == 'ble':
+				session.settle_down('the line before')
+			went.append(session.line_after('mssh h ' + typed))
+		assert went == ['mssh h ' + typed + added for typed, added in LOCAL_BEHIND_AN_OPEN_QUOTE]
+	finally:
+		session.close()
+
+
+def test_bash_no_word_of_mssh_s_history_goes_in_behind_a_closed_quote(tmp_path):
+	env, home = make_home(tmp_path, HISTORY + ['1790002200\t/x/multiSSH3.py\t-su\th\t"echo zq-three"', '1790002201\t/x/multiSSH3.py\t-su\th\t"htpasswd -b f u zqqfive"',
+		'1790002202\t/x/multiSSH3.py\t-su\th\t"cat k/zz-used"', '1790002203\t/x/multiSSH3.py\t-su\th\techo zq-word'])
+	(home / 'k').mkdir()
+	(home / 'k/zzone').write_text('')
+	(home / 'k/zztwo').write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False)
+	try:
+		lines = ['mssh h ' + typed for typed in ('echo "zq"', "echo 'zq'", "echo 'z'q", 'htpasswd -b f u "z"q', 'echo ""zq')]
+		assert [session.line_after(line) for line in lines] == lines
+		# (a word that readline takes whole gets the names of this machine, not of mssh's history)
+		assert session.line_after('mssh h cat "k/zz"') == 'mssh h cat k/zz'
+		assert session.line_after('mssh h cat "k"/zz') == 'mssh h cat k/zz'
+		assert session.line_after('mssh h echo "zq') == 'mssh h echo "zq-three" '
+	finally:
+		session.close()
+
+
+def test_bash_menu_complete_puts_no_name_behind_a_quote_of_the_command_s_own(tmp_path):
+	# (it would close this shell's quote behind the name, with the command's own still open)
+	env, home = make_home(tmp_path, HISTORY + ['1790002300\t/x/multiSSH3.py\t-su\th\t"sh -c \'cat zz-used\'"'])
+	for path in ('k/zzone', 'i/zz one', 'i/zz two'):
+		(home / path).parent.mkdir(parents=True, exist_ok=True)
+		(home / path).write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra="bind 'TAB: menu-complete'")
+	try:
+		lines = ['mssh h ' + typed for typed in ('"cat \\"k/zzo', "'cat \"i/zz", '"cat \\"i/zz', '"fakecmd \\"al', '"cd k; cat \\"k/zzo', '"sh -c \'cd k && cat k/zzo')]
+		assert [session.line_after(line) for line in lines] == lines
+		assert session.line_after('mssh h cat k/zzo') == 'mssh h cat k/zzone '
+		# (a command typed before still goes in whole)
+		assert session.line_after('mssh h "sh -c \'cat zz') == 'mssh h "sh -c \'cat zz-used\'" '
+	finally:
+		session.close()
+
+
+# a word of this machine's names that holds a quote, which readline replaces whole, or in which the quote is a letter of the name: it gets its name, as in
+# bash itself, where no quote of the remote command's own is left behind the cursor. (what is typed, the line after TAB)
+QUOTED_IN_THE_WORD = [
+	('ls "k"/zzo', 'ls k/zzone '), ('ls "k/zzo"', 'ls k/zzone '), ('ls k/"zzo"', 'ls k/zzone '), ('"ls \\"a b\\"/zz', '"ls a\\\\ b/zzfile" '),
+	('cat a/"b"/zz', 'cat a/b/zzab '), ('cat "w"/w/', 'cat w/w/inw '), ("cat 'w'/w/", 'cat w/w/inw '), ('cat d/"My"/', 'cat d/My/inmy '),
+	('cat w/""w/', 'cat w/w/inw '), ('cat "o/on"', 'cat o/only '), ('cat "o"/on', 'cat o/only '), ("cat 'o'/on", 'cat o/only '),
+	("cat $'o'/on", 'cat o/only '), ('cat "o/on"ly', 'cat o/only '), ("cat it\\'", "cat it\\\\\\'s/"), ("cat q2/it\\'", "cat q2/it\\\\\\'s "),
+	('cat "it\'s/z', 'cat "it\\\\\'s/zfile" '), ('cat q/a\\"', 'cat q/a\\\\\\"b '), ('cat \'q/a"', 'cat \'q/a\\"b\' '), ('"cat don\'', '"cat don\\\\\'t.txt" '),
+	('"cat w/it\'s', '"cat w/it\\\\\'s" '), ('"cat w/a\'b/', '"cat w/a\\\\\'b/in" '), ('\'cat do"', '\'cat do\\"x\' '), ("cat 'k'/zzo", 'cat k/zzone '),
+	("cat w/'key'", 'cat w/key '), ('cat "cat \\"a b\\"/zz', 'cat "cat a\\\\ b/zzfile" '),
+	# (the command's first word quoted and closed, the word behind it)
+	('"cat "k/zzo', '"cat "k/zzone '), ("'cat 'zzf", "'cat 'zzfile "), ('"cat "$HOME/zzf', '"cat "$HOME/zzfile '), ('"cd /srv; cat "k/zzo', '"cd /srv; cat "k/zzone '),
+	# (a $ in front of a backslash or of a quote of its own opens no quote)
+	('cat $\\( "k/zzo', 'cat $\\( "k/zzone" '), ("cat $$'b' \"k/zzo", "cat $$'b' \"k/zzone\" "),
+]
+# with more of the word behind the cursor: (in front of it, behind it, the line after TAB)
+QUOTE_BEHIND_THE_CURSOR = [('cat o/on', '"x y"', 'cat o/only"x y"'), ('cat o/on', '"ly"', 'cat o/only"ly"'), ('cat o/on', '"', 'cat o/only"'), ('cat "o/on', '"', 'cat "o/only"')]
+# and these stay as typed: the folder would come twice, or a typed quote would go for nothing
+QUOTED_AND_LEFT = ['cat w/"k', 'cat o"/on', 'cat x"', 'cat k/zzo"', "cat w/'k", '"cat \\"k/zz\\"', 'cat \\"o/on', 'cat "k"/"zzo', "cat 'k'/'zzo"]
+
+
+@pytest.mark.parametrize('bash_completion', [False, True], ids=['no-bash-completion', 'bash-completion'])
+def test_bash_a_word_with_a_quote_in_it_gets_its_name(tmp_path, bash_completion):
+	if bash_completion and not os.path.exists('/usr/share/bash-completion/bash_completion'):
+		pytest.skip('bash-completion is not installed')
+	env, home = make_home(tmp_path, HISTORY)
+	for path in ['k/zzone', 'k/zztwo', 'a b/zzfile', 'a/b/zzab', 'w/w/inw', 'd/My/inmy', 'o/only', "it's/zfile", 'q/a"b', "q2/it's", "don't.txt",
+			"w/it's", "w/a'b/in", 'do"x', 'w/key', 'x"y', 'p/a b/rep$ort 1.txt', 'zzfile']:
+		(home / path).parent.mkdir(parents=True, exist_ok=True)
+		(home / path).write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), bash_completion)
+	try:
+		assert [session.line_after('mssh h ' + typed) for typed, _ in QUOTED_IN_THE_WORD] == ['mssh h ' + line for _, line in QUOTED_IN_THE_WORD]
+		assert [session.line_after('mssh h ' + typed) for typed in QUOTED_AND_LEFT] == ['mssh h ' + typed for typed in QUOTED_AND_LEFT]
+		# (a path of mssh's own stays one word: it was written for the closed quote, and fell into two)
+		assert [session.line_after('mssh -f ' + typed) for typed in ('"p/a b"/', "'p/a b'/rep")] == ['mssh -f p/a\\ b/rep\\$ort\\ 1.txt '] * 2
+		went = []
+		for front, rest, _ in QUOTE_BEHIND_THE_CURSOR:
+			went.append(session.line_after('mssh h ' + front + rest, '\x1b[D' * len(rest) + '\t'))
+			session.send('\x05\x15')
+		assert went == ['mssh h ' + line for _, _, line in QUOTE_BEHIND_THE_CURSOR]
+	finally:
+		session.close()
+
+
+# a command written in two quoted pieces of different kinds: the names are written for the quote that is open. (what is typed, the line after TAB, what
+# closes the quotes it leaves open, the words the remote shell then reads)
+TWO_PIECES = [
+	('"cat "\'n/My', '"cat "\'n/My\\ Data\' ', '', ['cat', 'n/My Data']),
+	('"cat "\'sc3/r', '"cat "\'sc3/r\\;id\' ', '', ['cat', 'sc3/r;id']),
+	('\'cat \'"x/a', '\'cat \'"x/a\\\\\\$b" ', '', ['cat', 'x/a$b']),
+	('"echo "\'"x/', '"echo "\'"x/a', '"\'', ['echo', 'x/a']),
+	('"cd $HERE; "\'cat "x/', '"cd $HERE; "\'cat "x/a', '"\'', None),
+	('$\'cat \'"x/a', '$\'cat \'"x/a\\\\\\$b" ', '', ['cat', 'x/a$b']),
+	# (no quote is open behind a piece that is closed: the name is quoted as a word of its own)
+	('"cat "n/My', '"cat "n/My\\\\\\ Data ', '', ['cat', 'n/My Data']),
+	# (nor does a backslash in front of a blank)
+	('echo a\\ "n/My', 'echo a\\ "n/My\\\\ Data" ', '', None),
+]
+
+
+# which quote is open at the end of a line, as the glue reads it (a line as bash gets it, that quote)
+OPEN_QUOTES = [
+	(b'cat k', ''), (b'cat "k', '"'), (b"cat 'k", "'"), (b"cat $'k", "$'"), (b'cat $"k', '"'), (b'cat "a" k', ''), (b"cat $'a\\' k", "$'"), (b'cat $"a" k', ''), (b"cat 'a' \"k", '"'),
+	(b'cat a\\"k', ''), (b'cat a\\ "k', '"'), (b'cat $\\( "k', '"'), (b'cat "a\\"k', '"'), (b"cat 'a\\' \"k", '"'), (b'cat $x $$ "k', '"'),
+	# (a byte that is no character of UTF-8)
+	(b'cat a\xff "k', '"'), (b'cat "a\xff" k', ''),
+]
+
+
+def open_quotes(tmp_path, lines, **variables):
+	'''What bash prints where the glue reads the quote open at the end of each of lines.'''
+	script = ('source "$1"; shift; exec 2>&1; _mssh_complete_read_locale; for line; do _mssh_complete_open_quote "$line"; printf "%s\\n" "<$_mssh_complete_opener>"; done')
+	return subprocess.run([require_shell('bash'), '--norc', '--noprofile', '-c', script, 'probe', str(glue_file(tmp_path, 'bash'))] + lines,
+		env=dict({'PATH': os.environ.get('PATH', '/usr/bin:/bin')}, **variables), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30).stdout.decode().splitlines()
+
+
+@pytest.mark.parametrize('lang', ['UTF-8', 'C', 'xx_XX.UTF-8'])
+def test_bash_which_quote_is_open_at_the_end_of_a_line(tmp_path, lang):
+	# (xx_XX: a locale that ssh passes on and this machine lacks. No warning of bash's about it comes at TAB, which prints on the line typed)
+	assert open_quotes(tmp_path, [line for line, _ in OPEN_QUOTES], LC_ALL=utf8_locale() if lang == 'UTF-8' else lang) == ['<{}>'.format(quote) for _, quote in OPEN_QUOTES]
+
+
+def test_bash_which_quote_is_open_where_a_character_s_second_byte_is_a_backslash(tmp_path):
+	if bash_locale({'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'LANG': 'zh_CN.GB18030'}, multibyte=True) != (False, False, True):
+		pytest.skip('no zh_CN.GB18030 locale here')
+	assert open_quotes(tmp_path, [b'cat \x81\\"k', b'cat "\x81\\" k'], LC_ALL='zh_CN.GB18030') == ['<">', '<>']
+
+
+def test_bash_names_are_written_for_the_open_quote_of_a_command_in_two_pieces(tmp_path):
+	env, home = make_home(tmp_path, HISTORY)
+	for path in ('n/My Data', 'sc3/r;id', 'x/a$b'):
+		(home / path).parent.mkdir(parents=True, exist_ok=True)
+		(home / path).write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False)
+	try:
+		for typed, line, closer, words in TWO_PIECES:
+			got = session.line_after('mssh h ' + typed)
+			assert got == 'mssh h ' + line
+			assert words is None or remote_shell_args(local_words('bash', got + closer, home)[2]) == words, got
+	finally:
+		session.close()
+
+
+# a quote opened inside the word, or behind an option's letter or =, which bash gives in different ways to a completion: (the line, what TAB adds)
+OPENED_IN_THE_WORD = [
+	('mssh --key="w/a\\$b ', 'My Dir/'), ('mssh --key="w/a\\$b My', ' Dir/'), ('mssh --file="$HERE/w/My Di', 'r/'), ('mssh -f"$HERE/w/My Di', 'r/'), ('mssh -f"w/a\\$b My Di', 'r/'),
+	('mssh -f "w/a\\$b My Di', 'r/'), ('mssh --key="w/ke', 'y" '), ('mssh -f"w/ke', 'y" '), ("mssh -f'w/ke", "y' "),
+	('mssh h cat w/"ke', ''), ("mssh h cat w/'ke", ''), ('mssh h ls w/"My', ''), ('mssh h cat w"/ke', ''), ('mssh h cat "w/ke', 'y" '), ('mssh h "cat w/ke', 'y" '),
+]
+
+
+def test_bash_a_quote_opened_inside_a_word_stays_and_its_names_are_written_for_it(tmp_path):
+	env, home = make_home(tmp_path, HISTORY)
+	for path in ('w/My Dir/x', 'w/a$b My Dir/x', 'w/key'):
+		(home / path).parent.mkdir(parents=True, exist_ok=True)
+		(home / path).write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False, extra='HERE=$PWD')
+	try:
+		assert [session.line_after(line) for line, _ in OPENED_IN_THE_WORD] == [line + added for line, added in OPENED_IN_THE_WORD]
+	finally:
+		session.close()
+
+
+# a path of mssh's own, whose names of this machine stand beside words of mssh's history: (the line, the line after TAB)
+OWN_PATHS = [
+	('mssh -G web1 w/My\\ Di', 'mssh -G web1 w/My\\ Dir/'),
+	('mssh -G web1 "w/a\\$b My Di', 'mssh -G web1 "w/a\\$b My Dir/'),
+	('mssh -G web1 w/Old\\ Go', 'mssh -G web1 w/Old\\ Go'),
+	# (mssh's past words come where nothing that this shell takes out is typed in front)
+	('mssh -G web1 "w/Old Go', 'mssh -G web1 "w/Old Gone/x" '),
+]
+
+
+def test_bash_a_path_of_mssh_s_own_stays_as_typed_beside_a_history_word(tmp_path):
+	used = ['179000020{}\t/x/multiSSH3.py\t-su -G\tweb1\t"w/{}"'.format(number, path) for number, path in enumerate(('My Dir/file', 'a$b My Dir/file', 'Old Gone/x'))]
+	env, home = make_home(tmp_path, HISTORY + used)
+	for path in ('w/My Dir/file', 'w/a$b My Dir/file'):
+		(home / path).parent.mkdir(parents=True)
+		(home / path).write_text('')
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), False)
+	try:
+		assert [session.line_after(line) for line, _ in OWN_PATHS] == [expected for _, expected in OWN_PATHS]
+	finally:
+		session.close()
 
 
 @CLOSED_QUOTE_ROWS
@@ -4870,11 +5820,7 @@ def test_bash_completion_s_names_in_a_quoted_command_complete(tmp_path, shell, t
 	# bash-completion quotes the word again for compgen (zz\&a1), which readline's open quote dequotes by its own rules (\&
 	# stays in "..."), and ble.sh's delegate got the remote shell's text: nothing came for a word naming zz&a1
 	line, got = review_line(tmp_path, shell, typed, files=files, bash_completion=True)
-	if shell == 'ble' and bash_version() < (4, 3) and '/' in typed:
-		# (ble.sh before bash 4.3 offers nothing inside a directory whose name the remote shell needs quoted)
-		assert line == typed
-	else:
-		assert line == completed
+	assert line == completed
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
@@ -4938,11 +5884,13 @@ def test_bash_a_variable_other_names_start_with_is_listed_with_them(tmp_path):
 	('mssh h "cat \'sub/zz', ['sub/zzin'], 'mssh h "cat sub/zzin" '),
 ], ids=['two', 'two-double-in-single', 'two-below', 'command-s-own', 'command-s-own-argument', 'one', 'one-double-in-single', 'one-below'])
 def test_bash_a_quote_opened_inside_a_quoted_command_gets_no_names(tmp_path, shell, bash_completion, typed, names, by_ble):
-	# the approved entry (limitations, "readline: a quote opened inside a quoted command gets no names"): the text typed stays, letter for
+	# the approved entry (limitations, "readline: a single quote opened inside a quoted command gets no name of this machine"): the text typed stays, letter for
 	# letter. Names that go in without that quote take it off the line where several fit (mssh h "cat zz) and nothing else goes in. ble.sh puts
 	# in one that stands alone, without it, from bash 4.3 on
 	line, _ = review_line(tmp_path, shell, typed, files=names, bash_completion=bash_completion, extra="complete -W 'zzalpha zzbeta zzbravo' zzsvc")
-	assert line == (by_ble if by_ble and shell == 'ble' and bash_version() >= (4, 3) else typed)
+	# (behind a " the names go in under readline too, behind what is typed)
+	alone = 'file' if shell == 'readline' and names == ['zzfile'] else ''
+	assert line == (by_ble if by_ble and shell == 'ble' and bash_version() >= (4, 3) else typed + alone)
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble'])
@@ -5004,11 +5952,7 @@ def test_bash_a_default_value_expansion_in_a_remote_word_is_handed_to_no_complet
 def test_a_local_directory_named_tilde_completes_its_own_names(tmp_path, shell, typed):
 	# compgen read the word naming the local directory ~ (\~/zz as the remote shell reads it) as the home's: \\~/zzhplain
 	line, got = review_line(tmp_path, shell, typed, dirs=['~'], files=['~/zzinside'])
-	if shell == 'ble' and bash_version() < (4, 3):
-		# (ble.sh before bash 4.3 offers nothing inside a directory whose name the remote shell needs quoted: \~)
-		assert line == typed
-	else:
-		assert got == ['cat', '~/zzinside'], line
+	assert got == ['cat', '~/zzinside'], line
 
 
 @needs_bash_completion
@@ -5027,6 +5971,20 @@ def test_bash_completion_s_names_for_the_command_after_sudo_nohup_or_time_comple
 	# glue's own file names the common start zzamp\ went in
 	line, got = review_line(tmp_path, shell, typed, files=files, bash_completion=True)
 	assert got == remote and line.endswith(end), line
+
+
+@needs_bash_completion
+@pytest.mark.parametrize('wrapper', ['sudo', 'nohup'])
+def test_bash_tab_prints_nothing_where_the_shell_has_a_variable_named_cand_count(tmp_path, wrapper):
+	# (ble.sh's own count of names has that name: in plain bash it is the operator's)
+	env, home = make_home(tmp_path, [])
+	build_index(env)
+	session = bash_session(home, env, glue_file(home, 'bash'), bash_completion=True, extra='cand_count=3')
+	try:
+		assert session.line_after(wrapper + ' mssh -f zzz') == wrapper + ' mssh -f zzz'
+		assert b'compopt' not in session.output
+	finally:
+		session.close()
 
 
 @pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
@@ -6465,9 +7423,12 @@ def test_bash_glue_has_no_comment_inside_a_command_or_process_substitution():
 GLUE_LOCAL_EXCEPTIONS = {
 	# bash's completion interface, handed to a command's completion function; a locale for one function
 	# (its whole point); ble.sh's conventions: its functions return in ret, layer:{selection}/update
-	# reads sel and gflags, its bash-completion integration steps aside while BLE_ATTACHED is empty, and what quotes a word reads comp_opts
+	# reads sel and gflags, its bash-completion integration steps aside while BLE_ATTACHED is empty, what quotes a word reads comp_opts, COMPS,
+	# COMPV and quote_action, what ends one CAND and DATA, what takes many names at once cands and INSERT, what gives one candidate the two
+	# filter flags
 	'bash': {'COMP_WORDS', 'COMP_CWORD', 'COMP_LINE', 'COMP_POINT', 'COMPREPLY', 'LC_ALL', 'IFS', 'ret', 'sel', 'gflags',
-		'BLE_ATTACHED', 'comp_opts'},
+		'BLE_ATTACHED', 'comp_opts', 'COMPS', 'COMPV', 'quote_action', 'CAND', 'DATA', 'cands', 'INSERT', 'flag_source_filter',
+		'flag_force_fignore'},
 	# what zsh's pattern matching sets, kept from the shell's own; the setting that keeps zsh-autosuggestions' completion strategy from one text
 	'zsh': {'MATCH', 'MBEGIN', 'MEND', 'match', 'mbegin', 'mend', 'ZSH_AUTOSUGGEST_COMPLETION_IGNORE'},
 }
@@ -6597,13 +7558,16 @@ def test_no_answer_offers_file_names_only_where_they_are_right(setup, shell, eng
 
 @pytest.mark.parametrize('engine', [ENGINE, ['false']], ids=['answer', 'no-answer'])
 @pytest.mark.parametrize('shell', ['readline', 'zsh'])
-def test_a_file_option_among_a_remote_command_s_words_takes_a_name_quoted_for_this_shell_with_an_answer_or_none(tmp_path, shell, engine):
-	# mssh reads that -f as its own and copies the file (README, "Remote commands with options"): the name goes to mssh, not to the remote shell
-	import multiSSH3
-	line, _ = review_line(tmp_path, shell, 'mssh h tail -f zz', files=['zz&b'], engine=engine, read_remote=False)
-	assert line == 'mssh h tail -f zz\\&b ', line
-	args = multiSSH3._parse_command_line(multiSSH3.get_parser(), ['h', 'tail', '-f', 'zz&b'])
-	assert (args.file, args.commands) == (['zz&b'], ['tail'])
+def test_a_file_option_behind_a_destination_takes_a_name_quoted_for_this_shell_with_an_answer_or_none(tmp_path, shell, engine):
+	# mssh takes that -f for its own and copies the file (README, "Remote commands with options"): the name goes to mssh, not to the remote shell
+	line, _ = review_line(tmp_path, shell, 'mssh h /srv/ -f zz', files=['zz&b'], engine=engine, read_remote=False)
+	assert line == 'mssh h /srv/ -f zz\\&b ', line
+
+
+@pytest.mark.parametrize('shell', ['readline', 'zsh'])
+def test_a_command_s_own_option_takes_a_name_quoted_for_the_remote_shell(tmp_path, shell):
+	line, _ = review_line(tmp_path, shell, 'mssh h tail -f zz', files=['zz&b'], read_remote=False)
+	assert line == 'mssh h tail -f zz\\\\\\&b ', line
 
 
 @pytest.mark.parametrize('engine', ['sleep 5', 'exit 1'], ids=['slow', 'failing'])
