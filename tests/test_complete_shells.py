@@ -1653,6 +1653,21 @@ def test_zsh_a_name_after_an_expansion_in_a_double_quote_reaches_the_remote_shel
 	assert remote[0] == 'rm' and len(remote) == 2 and remote[1].endswith('/' + name), (line, remote)
 
 
+@pytest.mark.parametrize('typed', ["mssh h cat 'zz", "mssh h rm -v 'zz", 'mssh h rm -v "zz', "mssh h rm -v $'zz", 'mssh h rm -v zz'])
+@pytest.mark.parametrize('name', ["zz'y", 'zz\\w', "zz\\'z", 'zz"r'])
+def test_zsh_a_name_in_a_quoted_word_reaches_the_remote_shell_as_it_is_named(tmp_path, typed, name):
+	# (the words that _files writes for a single quote were read as written for none: rm 'zz removed zzw for zz\\w)
+	line, remote = review_line(tmp_path, 'zsh', typed, files=[name])
+	assert line.startswith(typed) and remote[-1] == name, (line, remote)
+
+
+@pytest.mark.parametrize('name, added', [('in&b', ''), ("in'b", ''), ('inner', 'ner ')])
+def test_zsh_behind_a_typed_blank_no_name_goes_in_that_the_remote_shell_reads_otherwise(tmp_path, name, added):
+	# (mssh quotes the word cat -v gets here once more, 'zz dir/in\\&b', and the \\ was a part of the name)
+	typed = 'mssh h cat -v zz\\ dir/in'
+	assert review_line(tmp_path, 'zsh', typed, files=['zz dir/' + name], read_remote=False)[0] == typed + added
+
+
 @pytest.mark.parametrize('typed, dirname', [('mssh h "ls $PWD/zzd', 'zzd$x'), ('mssh h "ls $PWD/zzd', 'zzd&x'), ('mssh h "ls $PWD/zzd', 'zzd`x'),
 	('mssh h ls "$PWD/zzd', 'zzd$x'), ('mssh h ls "$PWD/zzd', 'zzd"x')])
 def test_zsh_a_directory_whose_name_changes_after_an_expansion_in_a_double_quote_leaves_the_quote_open(tmp_path, typed, dirname):

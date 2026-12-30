@@ -11884,13 +11884,20 @@ _mssh_complete_compadd() {
 	# to an array in time that grows with its length, and 40,000 names took 15 s one by one, 1.15 s through chunks of 200, 1.23 and 1.34 s
 	# through chunks of 50 and 1000. 200 is the square root of 40,000, the size measured)
 	local -a _mssh_complete_out_chunk _mssh_complete_kept_chunk _mssh_complete_changed_chunk _mssh_complete_dirs_chunk _mssh_complete_closing_chunk
+	local _mssh_complete_wrote=
+	(( _mssh_complete_quoted && _mssh_complete_remoting && ! _mssh_complete_dq )) && _mssh_complete_wrote=$compstate[quote]
+	# (a word with a blank in it, my\ dir/in, mssh quotes for the hosts by itself since 6.92: a backslash written for them would be read as a part of the name)
+	local -i _mssh_complete_spaced=0
+	(( _mssh_complete_remoting && ! _mssh_complete_filter )) && _mssh_complete_blank "$PREFIX" && _mssh_complete_spaced=1
 	for (( _mssh_complete_index = 1; _mssh_complete_index <= _mssh_complete_count; _mssh_complete_index++ )); do
 		_mssh_complete_word=$_mssh_complete_in[_mssh_complete_index]
 		_mssh_complete_name=$_mssh_complete_word
 		(( _mssh_complete_quoted )) && _mssh_complete_name=${(Q)_mssh_complete_word}
+		# (in a quote that zsh keeps _files writes the word for that quote, zz'\''q in ' for zz'q, and zz\g as it is: read as in it, not as in none)
+		[[ $_mssh_complete_wrote == \' ]] && _mssh_complete_name=${(Q):-\'$_mssh_complete_word\'}
 		# (where zsh keeps the double quote the word is written for it, \!, \", \$ and \` read as the quote reads them: (Q) stops at a ' that
 		# is not closed, and zz'\!x went in as zz'\\\!x)
-		(( _mssh_complete_quoted && ${_mssh_complete_qkept:-0} )) && _mssh_complete_name=${_mssh_complete_word//(#m)\\[\\\!\$\`\"]/${MATCH[2]}}
+		{ (( _mssh_complete_quoted && ${_mssh_complete_qkept:-0} )) || [[ $_mssh_complete_wrote == \" ]] } && _mssh_complete_name=${_mssh_complete_word//(#m)\\[\\\!\$\`\"]/${MATCH[2]}}
 		[[ ${_mssh_complete_name//[\\\'\"]/} == "$_mssh_complete_under"* ]] || continue
 		# (in a word the command split itself, above, that the second pass does not take: a name that (q) changes has a spelling for each
 		# level, and went in written twice, sub/zz\\\\\\\\\\\\ x for a directory "zz x": it is left out)
@@ -11964,6 +11971,7 @@ _mssh_complete_compadd() {
 			# (and a ~ a local name starts with, which the remote shell would expand)
 			[[ $_mssh_complete_value == '~'* ]] && _mssh_complete_value=\\$_mssh_complete_value
 			if [[ $_mssh_complete_value != "$_mssh_complete_name" ]]; then
+				(( _mssh_complete_spaced )) && continue
 				_mssh_complete_word=$_mssh_complete_value
 				if (( _mssh_complete_quoted || _mssh_complete_dq )); then
 					_mssh_complete_quote_in "$_mssh_complete_value"
