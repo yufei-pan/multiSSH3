@@ -13,7 +13,7 @@ import option_lines
 # Python 3.6 has no parse_intermixed_args: there a word that starts none of mssh's options is a command word
 INTERMIXED = hasattr(argparse.ArgumentParser, 'parse_intermixed_args')
 # so these lines did not stop there
-STOPS_FROM_3_7 = ('-q web1 -t 5 ls -la -q', '-z web1 uptime', 'web1 -z uptime', 'web1 ./clean.sh --all -X web2')
+STOPS_FROM_3_7 = ('-q web1 -t 5 ls -la -q', '-z web1 uptime', 'web1 -z uptime', 'web1 ./clean.sh --all -X web2', "web1 grep -c ' 500' a.txt")
 ROWS = [row for row in option_lines.rows() if INTERMIXED or row[0] not in STOPS_FROM_3_7]
 ACTIONS = multiSSH3.get_parser()._option_string_actions
 

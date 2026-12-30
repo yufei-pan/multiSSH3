@@ -919,7 +919,7 @@ def _one_command(texts):
 
 def _requoted(text):
 	'''A word of such a command as the remote shell gets it.'''
-	if text.split() == [text.lstrip()]:
+	if text.split() == [text] or text.split() == [text.lstrip()] and _dash_led(text.lstrip()):
 		return text
 	import shlex
 	return shlex.quote(text)

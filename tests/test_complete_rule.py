@@ -208,8 +208,10 @@ def test_an_option_that_waits_for_its_value_is_marked_where_mssh_will_take_it(sp
 
 
 def test_the_tests_of_quotes_and_of_one_command_are_mssh_s(spec):
-	words = ['uptime', 'a b', ' a', 'a ', ' ', '', '-q', ' -pv', 'a;b', 'a|b', 'x&', '<x', '(', "it's", '$HOME/x', '-n 5', '\ta', 'a\nb', '--', '-', '*']
+	words = ['uptime', 'a b', ' a', 'a ', ' ', '', '-q', ' -pv', ' -x y', ' 500', 'a;b', 'a|b', 'x&', '<x', '(', "it's", '$HOME/x', '-n 5', '\ta', 'a\nb', '--', '-', '*']
 	assert [word for word in words if mc._in_quotes(word) != multiSSH3._in_quotes(word)] == []
+	# (a blank in front keeps the quotes; one word alone that is an option goes as it is)
+	assert [multiSSH3._one_command(['c', word]) for word in (' 500', ' -x y', ' -pv')] == ["c ' 500'", "c ' -x y'", 'c  -pv']
 	for first in words:
 		for second in words:
 			for texts in ([first, second], [first, '-x', second], [first, second, '-x']):

@@ -9939,9 +9939,10 @@ def _is_one_command(args, one_on_one):
 def _one_command(words):
 	'''
 	The words of a remote command typed without quotes as one command, as if they stood in quotes: joined with blanks, as ssh does, but a word with a blank in
-	it, and an empty one, is quoted again (grep 'a b' f; find "$D" -delete with D empty, where `find -delete` would empty the home directory).
+	it, and an empty one, is quoted again (grep 'a b' f; find "$D" -delete with D empty, where `find -delete` would empty the home directory). A blank only in
+	front keeps its quotes too (grep -c ' 500' f); but one word alone that is an option, ' -pv' (a script's flags built from empty), goes as it is.
 	'''
-	return ' '.join(words[:1] + [word if word.split() == [word.lstrip()] else shlex.quote(word) for word in words[1:]])
+	return ' '.join(words[:1] + [word if word.split() == [word] or word.split() == [word.lstrip()] and _dash_after_whitespace(word) else shlex.quote(word) for word in words[1:]])
 
 # the IPMI options: argparse dest -> IPMI definition key
 _IPMI_OPTIONS = (
