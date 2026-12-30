@@ -365,7 +365,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: mssh never shows or stores a password given with its own password options (`-p`, `-ip`) in front of the remote
   command, except in the config (the second case below), and TAB and the grey text never offer one back, where mssh reads that option in the
   line's own words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
-  - Typed behind a remote command without quotes that mssh up to 6.91 stopped at: it is the command's now, so it goes to the hosts, is shown and
+  - Typed behind a remote command without quotes that mssh up to 6.91 stopped at: it is the command's now, so it goes to the hosts, is shown, offered back and
     recorded, with a warning (none with `-Q`, for `--pass PW` or for `'-u root -p PW'`; README, [Upgrading to 6.92](../README.md#upgrading-to-692-from-691)).
   - Typed on mssh's own command line: other local users can see it in `ps`, and it lands in your shell history (README, [the `-p`
     option](../README.md#-p---password-password--default_password): `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off
@@ -921,6 +921,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Approved: the user, 2026-12-28, "In two steps (Recommended)": "until then `shutdown -r +5` still powers off, with that warning line above it."
 - Noted: 2026-12-27; narrowed 2026-12-28: a line that mssh refused runs as typed.
 
+### The mark before Enter can be wrong where a number option behind a remote command has a variable as its value
+- Kind: deferred
+- What the operator sees: in `mssh web1,web2 ./clean.sh -t $T -X web2` the mark before Enter says that `-X` goes to the remote command. Where `$T` is a number, mssh
+  takes `-t` and `-X` for its own, as up to 6.91, and leaves web2 out; its note at Enter says so. TAB on `mssh web1 /srv/ -t $T -f pa<TAB>` likewise reads a word of a
+  remote command where the run copies the file.
+- Why: the engine cannot know what a variable holds, and hands mssh the text `$T`, which is no number, so it reads a line that 6.91 refused. A whole number in its
+  place, as it has in front of the command, would be wrong in `cp -r $SRC /dst`, where the variable is a path.
+- The way out: go by the note at Enter, or put the option in front of the command.
+- Revisit when: 6.93.
+- Noted: 2026-12-30, in 6.92's final review.
+
 ### mssh cannot see the quotes around a command of one word
 - Kind: known limitation
 - What the operator sees: in `mssh "$HOSTS" "$COMMAND" -t 30` the `-t 30` is mssh's where `$COMMAND` holds a blank ( `df -h` ). Where it is one word ( `uptime` ), mssh takes the `-t 30` too, with a
@@ -1360,7 +1371,8 @@ Found while confirming and reviewing 6.40's items (the user's words are in each 
   the remote shell (`'zz\&b'`), but no word holding whitespace, and nothing from history but the words that followed the
   command's other words. Once the quoted text holds whitespace (`mssh h cat 'my f<TAB>`), TAB reads it as a whole quoted
   command: it completes `f` as an argument of a command `my`, and history's whole commands come. Typing the whole command
-  in quotes (`mssh h 'cat my<TAB>`) completes names holding whitespace.
+  in quotes (`mssh h 'cat my<TAB>`) completes names holding whitespace. A word typed without quotes behind a command's own option gets no such name either
+  (`mssh h rm -f My<TAB>`; up to 6.91 one went in there, and mssh then stopped at the line).
 - Why: in a command with no word that starts with a `-`, mssh runs each argument holding whitespace as a command of its
   own, so `mssh h cat 'my file'` cannot run as meant whatever completion inserts (with such a word, `mssh h cat --number
   'my file'`, it keeps the argument one word since 6.92, and TAB puts no such name in there yet); a quoted argument
@@ -1460,8 +1472,8 @@ each entry).
   quote left open. insert-completions (`M-*`) puts in nothing where a name would be cut; menu-complete leaves such names out and cycles the whole ones where two or more are
   there, else puts in nothing. So it is (1) in a `$(...)`, backticks or a `${X:-...}` still open; (2) behind a closed one that holds one quote inside the other kind
   (`$(tr -d "'" < f)`), quotes in a `${...}` or in a substitution inside it (`${X:-"y"}`), a `$` in a `${...}` of its own (`$(echo ${N[$i]})`), a `\` in front of a quote, a `$`, a backtick or another `\`, a `$?`, `$$`, `$#`
-  or the like outside quotes, a `$(` inside `'...'` (`awk '{print $(NF-1)}'`), backticks in a `$(...)`, parentheses more than two deep, a `case` or a comment; (3) in a quote
-  that the remote command opens itself (`"sudo sh -c 'cat My<TAB>`), right behind a shell's `-c`, and in what `ssh HOST`, `eval`, `watch`, `pdsh`, `clush` or an
+  or the like outside quotes, a `$(` inside `'...'` (`awk '{print $(NF-1)}'`), backticks in a `$(...)`, parentheses more than two deep, a `case` or a comment; (3) behind a `"`
+  that the remote command opens in front of the word (`"cat \"My<TAB>`), right behind a shell's `-c`, and in what `ssh HOST`, `eval`, `watch`, `pdsh`, `clush` or an
   `mssh` there runs. A listing
   of more than one name shows them whole, but under show-all-if-ambiguous or show-all-if-unmodified the first TAB's shows the starts. A word of mssh's own history with such
   a character (a blank is one) is left out in (1) and (2).
