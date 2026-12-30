@@ -36,7 +36,7 @@ def read(tmp_path, monkeypatch, capsys):
 		with pytest.raises(SystemExit) as end:
 			multiSSH3.main(list(argv))
 		out, err = capsys.readouterr()
-		said = [line for line in err.splitlines() if line.startswith('Note: mssh') or 'went to the remote command' in line]
+		said = [line for line in err.splitlines() if line.startswith('Note: mssh') or 'goes to the remote command' in line]
 		return option_lines.made_of(calls[0] if calls else None, end.value.code or 0, bool(out)), said
 	return made
 
@@ -97,7 +97,7 @@ def test_the_note_repeats_no_typed_word_but_msshs_option_words(line, names):
 # ( -t x stops mssh up to 6.91 on every Python: an unknown word does not on 3.6)
 @pytest.mark.parametrize('line, option', [
 	('web1 uptime -t x -p SECRET', '-p'), ('web1 uptime -t x -pSECRET', '-p'), ('web1 uptime -t x -qpSECRET', '-qp'), ('web1 uptime -t x --password=SECRET', '--password'),
-	('web1 uptime -t x -ip SECRET', '-ip'), ('web1 uptime -t x -ip=SECRET', '-ip'), ("web1 uptime -t x '-p SECRET'", '-p'), ('web1 uptime -t x -X web2 -p SECRET', '-p'),
+	('web1 uptime -t x -ip SECRET', '-ip'), ('web1 uptime -t x -ip=SECRET', '-ip'), ("web1 uptime -t x '-p SECRET'", '-p'),
 	('web1 uptime -t x -- -p SECRET', '-p'),
 	pytest.param('web1 mkdir -p /srv/x -v', '-p', marks=pytest.mark.skipif(not INTERMIXED, reason='-v does not stop mssh on Python 3.6')),
 ])
@@ -112,8 +112,17 @@ def test_a_line_that_gives_its_command_the_option_for_hosts_to_skip_says_so(read
 	assert read(shlex.split(line))[1] == [multiSSH3._WENT_TO_THE_COMMAND[1][1].format(option)]
 
 
-@pytest.mark.parametrize('line', ['web1 uptime -t x', 'web1 -- ls -p SECRET -v', "web1 'ls -la -p SECRET'", '-Q web1 uptime -t x -p SECRET'])
-def test_there_is_no_such_line_behind_a_dash_dash_in_quotes_or_without_output(read, line):
+@pytest.mark.parametrize('line', ['web1,web2 rm x -t x -X web2 -p SECRET', 'web1,web2 rm x -t x -p SECRET -p SECRET -X web2 -X web1'])
+def test_beside_a_password_the_hosts_that_are_not_left_out_have_their_line_too(read, line):
+	assert read(shlex.split(line))[1] == [multiSSH3._WENT_TO_THE_COMMAND[0][1].format('-p'), multiSSH3._WENT_TO_THE_COMMAND[1][1].format('-X')]
+
+
+@pytest.mark.parametrize('line', [
+	'web1 uptime -t x', 'web1 -- ls -p SECRET -v', "web1 'ls -la -p SECRET'", '-Q web1 uptime -t x -p SECRET',
+	# with nothing behind the option there is nothing to show (uptime -p, sysctl -p, ss -ip), and find's own words are no -p
+	'web1 uptime -p', 'web1 uptime -t x -p', 'web1 ss -ip', 'web1 uptime -t x -X', 'web1 find /srv -t x -perm -4000 -print', 'web1 find /srv -t x -path /srv/x -prune -o -print0',
+])
+def test_there_is_no_such_line_behind_a_dash_dash_in_quotes_without_output_or_without_a_value(read, line):
 	assert read(shlex.split(line))[1] == []
 
 

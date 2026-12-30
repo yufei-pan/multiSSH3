@@ -1463,7 +1463,7 @@ def takes(names):
 
 def went(name):
 	'''The mark where the command got an option of its own that is mssh's for a password: what mssh's own warning says of it.'''
-	return name + ' went to the remote command, with what stands behind it'
+	return name + " goes to the remote command: ps, this output and the history show its value"
 
 
 # a word of an unquoted command that is an option of mssh's: mssh takes it, as up to 6.91, or the command has it; mssh itself says which
@@ -1521,7 +1521,7 @@ def test_an_option_that_goes_to_the_command_has_no_mark(engine, line):
 	('mssh web1 ls -la -pSECRET -X web2', [('-pSECRET', 'command', went('-p'))]),
 	('mssh web1 ls -la -ip SECRET', [('-ip', 'command', went('-ip'))]),
 	('mssh web1 ls -la --password=SECRET', [('--password=SECRET', 'command', went('--password'))]),
-	('mssh web1 ./clean.sh --all -X web2', [('-X', 'command', '-X went to the remote command')]),
+	('mssh web1 ./clean.sh --all -X web2', [('-X', 'command', '-X goes to the remote command: no host is left out by it')]),
 	('mssh web1 ls -la -q -u root', []),
 ])
 def test_an_option_for_a_password_or_for_hosts_that_goes_to_the_command_is_marked(engine, line, expected):

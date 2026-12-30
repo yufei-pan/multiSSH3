@@ -15,7 +15,8 @@ web1 python3 --version	help	run 'python3 --version'	run 'python3 --version'	-
 web1 ls -la	exit 2	run 'ls -la'	run 'ls -la'	-
 web1 ls --color=auto /srv	exit 2	run 'ls --color=auto /srv'	run 'ls --color=auto /srv'	-
 web1 kill -9 123	exit 2	run 'kill -9 123'	run 'kill -9 123'	-
-web1 mkdir -p	exit 2	run 'mkdir -p'	run 'mkdir -p'	warns -p
+web1 uptime -t x -p PW	exit 2	run 'uptime -t x -p PW'	run 'uptime -t x -p PW'	warns -p
+web1 mkdir -p	exit 2	run 'mkdir -p'	run 'mkdir -p'	-
 web1 du -sh	exit 2	run 'du -sh'	run 'du -sh'	-
 web1 ./clean.sh --all -X web2	exit 2	run './clean.sh --all -X web2'	run './clean.sh --all -X web2'	tells -X
 web1 grep -c 'a b' a.txt	exit 2	run "grep -c 'a b' a.txt"	run "grep -c 'a b' a.txt"	-

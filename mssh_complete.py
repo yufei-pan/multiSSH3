@@ -5257,7 +5257,8 @@ class Engine(object):
 				# its value is typed next: nothing but blanks stands behind it on the line (no |, ; or & of the shell's, where none can come). The shells ask
 				# behind a blank, so not again before an Enter behind that value (shutdown -r +5)
 				if not typing(taken[-1]) and not line[taken[-1].start + len(taken[-1].raw):].strip():
-					said = _mssh_says('_as_up_to_6_91', texts + [_whole_value(option)], self.spec)
+					texts.append(_whole_value(option))
+					said = _mssh_says('_as_up_to_6_91', texts, self.spec)
 					lead = 'with a {} behind it, '.format('number' if _wants_a_number(option) else 'value')
 			if said is None:
 				lead = ''
@@ -5274,8 +5275,9 @@ class Engine(object):
 			# (and where the note says the other way too: the option meant for mssh. Not ahead of a value, where the mark is long already)
 			if 'behind the hosts' in said and not lead:
 				advice += ', or put {} in front'.format('them' if 'write them ' in said else 'it')
-		# (of a -- that mssh drops, the note's first words: the line editor cuts the line under the prompt at the terminal's width)
-		message = lead + _in_short(said).partition(', or ')[0] + (_punctuation(self.unicode)[0] + advice if advice else '')
+		# (of a -- that mssh drops, the note's first words: the line editor cuts the line under the prompt at the terminal's width. Of an option that goes to the
+		# command, the whole first sentence: where its value will be seen, before Enter)
+		message = lead + (_in_short(said).partition(', or ')[0] + _punctuation(self.unicode)[0] + advice if advice else said.partition(': ')[2].partition('. ')[0])
 		return [Diagnostic(token.start, token.start + len(token.raw), 'command', message) for token in marked]
 
 	def _on_by_default(self, string):

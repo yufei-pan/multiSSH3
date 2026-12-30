@@ -9845,11 +9845,11 @@ _SEVERAL_COMMANDS_NOTE = _SEVERAL + "Put them in quotes as one text: 'uptime; df
 _ONE_ON_ONE_NOTE = _SEVERAL + "For a command on each host, as now, type -11: mssh web1,web2 -11 -- hostname 'echo b'."
 _IPMI_COMMANDS_NOTE = _SEVERAL + 'ipmitool takes no ";": run mssh once for each command.'
 _LEFT_OUT_NOTE = 'Note: mssh drops a --, or the quotes of an empty word or of a blank, from this command. ' + _LATER + 'keep them. Put the whole command in quotes.'
-# Of a line that mssh up to 6.91 did nothing with, whose command has a word that is one of these options of mssh's: the first row that holds is said, in one line
+# Of a line that mssh up to 6.91 did nothing with, whose command has a word that is one of these options of mssh's: each row that holds says its line, once
 _WENT_TO_THE_COMMAND = (
-	(('password', 'ipmi_password'), "Warning: {0} went to the remote command, with what stands behind it: ps on the hosts, this output and mssh's history show it. "
+	(('password', 'ipmi_password'), "Warning: {0} goes to the remote command: ps, this output and the history show its value. "
 		"mssh's own {0} goes in front of the command."),
-	(('skip_hosts',), "Note: {0} went to the remote command: no host is left out by it. mssh's own {0} goes in front of the command."),
+	(('skip_hosts',), "Note: {0} goes to the remote command: no host is left out by it. mssh's own {0} goes in front of the command."),
 )
 # a word of a command that holds one of these reached mssh from quotes, as mssh up to 6.91 saw it: a -G behind it was not taken off
 _SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
@@ -9913,14 +9913,19 @@ def _as_up_to_6_91(typed, actions):
 		return None if ' '.join(args.commands) == _one_command(rule.commands) else _LEFT_OUT_NOTE
 	return None if any(map(_dash_part, args.commands)) else (_ONE_ON_ONE_NOTE if args.oneonone or DEFAULT_ONE_ON_ONE else _SEVERAL_COMMANDS_NOTE).format(len(args.commands))
 
+# words that read as such an option of mssh's and are nearly always the command's own: du -sh, and those of find (-print is no -p with the value rint)
+_NOT_MEANT_FOR_MSSH = frozenset(('-sh', '-path', '-perm', '-print', '-print0', '-printf', '-prune'))
+
 def _refused_line_note(typed, actions):
 	'''
-	The line of _WENT_TO_THE_COMMAND for a line that has no note of _as_up_to_6_91, else None. It names the option word, never its value.
+	The lines of _WENT_TO_THE_COMMAND for a line that has no note of _as_up_to_6_91, else None. They name the option word, never its value. An option with
+	no value, as nothing stands behind it (uptime -p, ss -ip), is none of them.
 	(As long as _as_up_to_6_91 is there.)
 	'''
-	found = [(readings[-1].dest, _shown_option_word(word, readings)) for word in _own_words(typed, actions)[1]
-		for verdict, readings, _ in [_read_word(word, actions)] if verdict == 'options' and word != '-sh']   # (du -sh)
-	return next((text.format(shown) for dests, text in _WENT_TO_THE_COMMAND for dest, shown in found if dest in dests), None)
+	command = _own_words(typed, actions)[1]
+	found = [(readings[-1].dest, _shown_option_word(word, readings)) for place, word in enumerate(command, 1)
+		for verdict, readings, value in [_read_word(word, actions)] if verdict == 'options' and (value is not None or place < len(command)) and word not in _NOT_MEANT_FOR_MSSH]
+	return '\n'.join(text.format(shown[0]) for dests, text in _WENT_TO_THE_COMMAND for shown in [[shown for dest, shown in found if dest in dests]] if shown) or None
 
 def _is_one_command(args, one_on_one):
 	'''

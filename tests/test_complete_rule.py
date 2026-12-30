@@ -90,14 +90,14 @@ def test_the_marks_say_what_mssh_says(spec, line, now, name):
 	found = [(word, message) for word, message in marks(spec, 'mssh ' + line) if message != mc.ONE_WORD_MARK and 'given twice' not in message]
 	kind, _, names = name.partition(' ')
 	if now.startswith('exit'):
-		assert not [message for _, message in found if 'mssh takes' in message or 'went to' in message]
+		assert not [message for _, message in found if 'mssh takes' in message or 'goes to the remote command' in message]
 	elif kind == 'takes':
 		several = len(names.split(', ')) > 1
 		assert [message for _, message in found] == ['mssh takes {} for its own - quote the command, or put {} in front'.format(names, 'them' if several else 'it')] * len(names.split(', '))
 		assert all(word.lstrip("'").startswith(option) for (word, _), option in zip(found, names.split(', ')))
 	elif kind in ('warns', 'tells'):
 		assert [word for word, _ in found] == [names]
-		assert found[0][1].startswith(names + ' went to the remote command') and option_lines.note(name).split(': ', 1)[1].startswith(found[0][1])
+		assert found[0][1].startswith(names + ' goes to the remote command: ') and option_lines.note(name).split(': ', 1)[1].startswith(found[0][1])
 	elif kind == 'drops' and '--' in line:
 		assert [word for word, _ in found] == ['--'] and found[0][1].startswith('mssh drops a --')
 	else:
@@ -192,6 +192,8 @@ def test_where_mssh_cannot_be_asked_the_line_is_read_as_before(spec, monkeypatch
 	('mssh web1 rm -r ~/tmp/old ', []), ('mssh web1 ls -t *.log ', []), ('mssh web1 grep -i "$USER" /etc/passwd ', []), ('mssh web1 rm -r $DIR ', []),
 	('mssh web1 shutdown -r now ', []), ('mssh web1 shutdown -r', []), ('mssh web1 tail -f ', []),
 	('mssh web1 uptime -k ', [('-k', 'mssh takes -k for its own - quote the command, or put it in front')]),
+	# (before the value of one that goes to the command is typed: a password's)
+	('mssh web1 uptime -t x -p ', [('-p', '-p goes to the remote command: ps, this output and the history show its value')]), ('mssh web1 uptime -t x -p', []), ('mssh web1 find /srv -t x -print ', []),
 	# (no value can come in front of what the shell reads for itself, and grep -e is seldom given an encoding)
 	('mssh web1 uname -r | sort', []), ('echo $(mssh web1 uname -r)', []), ('mssh web1 ls -t; echo done', []), ('mssh web1 ps -ef |grep x ', []), ('mssh web1 ss -t && date', []),
 	('mssh web1 uname -r &', []), ('mssh web1 uname -r > out', []), ('mssh web1 grep -e ', []), ('mssh web1 rm -r /srv/x', []),
