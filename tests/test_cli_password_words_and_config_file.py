@@ -29,6 +29,7 @@ PY36 = not hasattr(argparse.ArgumentParser, 'parse_intermixed_args')
 SPEC = mc.spec_from_parser(multiSSH3.get_parser())
 H = 'nohost.invalid'
 STOPS = ' (mssh stops with an error)'
+DROPS = 'mssh drops a -- — quote the command'
 VALUE_AFTER = '{} takes its value after = or as the next word'
 # since 6.70 a word mssh stops at is named up to its first whitespace (6.69 named '-w hunter2' and '--pass\tSECRET' whole), and
 # mssh's option(s) with more words in one word are told that options and values go one per word
@@ -63,8 +64,8 @@ ROWS = [
 	# words that start with no password option's name
 	([H, '--passive-ftp x'], (), 'runs', '', [], False, None),
 	([H, 'wget', '--passive-ftp x'], (), 'runs', '', [], False, None),
-	# mssh runs it (a word of the remote command), and the warnings mark it by its shape alone, a mark that claims no stop (since 6.71)
-	([H, 'rsync', '--partial --progress', 'a', 'b'], (), 'runs', '', [("'--partial --progress'", ONE + ' — quote the command')], False, None),
+	# mssh runs it (a word of the remote command), and the warnings leave it alone
+	([H, 'rsync', '--partial --progress', 'a', 'b'], (), 'runs', '', [], False, None),
 	([H, 'ls --pass x'], (), 'runs', '', [], False, None),
 	# the real option written with "=", and a short option's word
 	([H, '--password=my SECRET', 'uptime'], ('SECRET',), 'runs', '', [], False, None),
@@ -81,8 +82,8 @@ ROWS = [
 	(['--config_file', 'CFG', '--generate_config_file'], (), 'exit 0', '', [], False, None),
 	(['--generate_config_file', '--config_file=CFG'], (), 'exit 0', '', [], False, None),
 	(['--config_file=CFG', H, 'uptime'], (), 'runs', '', [], False, None),
-	([H, 'uptime', '--config_file', 'CFG'], (), 'runs', '', [('--config_file', '--config_file is an mssh option here — quote the command')], False, None),
-	([H, 'uptime', '--', '--config_file=CFG'], (), 'runs', '', [], False, None),
+	([H, 'uptime', '--config_file', 'CFG'], (), 'runs', '', [('--config_file', 'mssh takes --config_file for its own — quote the command, or put it in front')], False, None),
+	([H, 'uptime', '--', '--config_file=CFG'], (), 'runs', '', [('--', DROPS)], False, None),
 	(['--config_file', H, 'uptime'], (), 'runs', '', [], False, None),
 	(['-ea', '--config_file=CFG', H, 'uptime'], (), 'runs', '', [], False, None),
 	# a bare --config_file takes the word after it for its file only where mssh reads that word as a positional: a word mssh stops

@@ -1,4 +1,6 @@
 '''The plain-bash mssh line editor as a state machine and its drawing.'''
+import subprocess
+
 import pytest
 
 import multiSSH3
@@ -197,14 +199,14 @@ def test_editor_file_names_follow_bash(tmp_path, monkeypatch):
 	assert texts('mssh -f ~/my') == ['~/my\\ file.txt']
 
 
-@pytest.mark.parametrize('typed', ['mssh {}', 'mssh -G {}', 'mssh -f a.conf h /dst {}', 'mssh -G -f /r/a h . {}', 'mssh h grep {}', 'mssh -f a.conf h -- /dst {}'])
+@pytest.mark.parametrize('typed', ['mssh {}', 'mssh -G {}', 'mssh -f a.conf h /dst {}', 'mssh -G -f /r/a h . {}', 'mssh h /srv/ {}', 'mssh -f a.conf h -- /dst {}'])
 def test_editor_lists_files_behind_an_equals_sign_wherever_mssh_reads_a_path(tmp_path, monkeypatch, typed):
 	(tmp_path / 'sub').mkdir()
 	for name in ('sub/a b=c', 'sub/zz', 'surplus'):
 		(tmp_path / name).write_text('')
 	monkeypatch.chdir(tmp_path)
 	engine = mc.Engine(mc.spec_from_parser(multiSSH3.get_parser()), [])
-	# (mssh reads its own options behind a remote command's words too, up to the "--")
+	# (mssh takes its own options behind a destination too, up to the "--")
 	mine = '--' not in typed
 	for option in ('-f', '--file', '-k', '--key', '-qf', '-Gf', '-qk', '-qGs'):
 		for path, names in (('su', ['sub/', 'surplus']), ('sub/', ['sub/a\\ b=c', 'sub/zz']), ('"sub/a', ['"sub/a b=c']), ('sub/a\\ b=', ['sub/a\\ b=c']), ('zq', [])):
@@ -214,6 +216,8 @@ def test_editor_lists_files_behind_an_equals_sign_wherever_mssh_reads_a_path(tmp
 	# no name of this directory for a password, nor for an option of another kind
 	for option in ('-p', '--password', '-qp', '-pk', '-Gp', '-ip', '-u', '-qu', '-qfx'):
 		assert mc.editor_completions(engine, typed.format(option + '=su'))[0] == []
+	# nor for an option that is the command's
+	assert mc.editor_completions(engine, 'mssh h grep --file=su')[0] == [] and mc.editor_completions(engine, 'mssh h tail -f su')[0] == []
 
 
 def test_editor_tab_inside_an_ansi_c_quote_keeps_the_command():
@@ -248,12 +252,145 @@ def test_tab_with_nothing_to_insert_opens_the_slot_menu():
 	assert opened == [True, False]
 
 
+@pytest.mark.parametrize('texts, typed, expected', [
+	# one word: its own case; several: as the first that goes on from the text typed has it, else as the first, and no further than all of them go in
+	# any case
+	(['Storage-East'], 'storage-e', 'Storage-East '), (['node02', 'Node01'], 'N', 'Node0'), (['node02', 'Node01'], 'n', 'node0'), (['Data', 'dAta-old'], 'DA', 'Data'),
+	# (words that differ in their case alone: one of them goes in whole)
+	(['gpus', 'GPUS'], 'GP', 'GPUS '), (['gpus', 'GPUS'], 'Gp', 'gpus '),
+	# a word that starts another, in the case typed
+	(['--no_watch'], '--NO', '--no_watch '), (['Sub/'], 'su', 'Sub/'),
+	# a file's quote is closed, and a past command's that ends in a "/"
+	(['"My File'], '"my', '"My File" '), (['"du -sh scratch/'], '"du -s', '"du -sh scratch/" '), (["'du -sh scratch/"], "'du -s", "'du -sh scratch/' "),
+])
+def test_tab_writes_the_letters_typed_in_the_word_s_case_where_the_case_is_ignored(texts, typed, expected):
+	edit = editor(complete=lambda before: (texts, typed), icase=mc.UNICODE_CASE, pick=lambda *given: pytest.fail('the menu'))
+	keys(edit, *(list(typed) + ['tab']))
+	assert (edit.text, edit.cursor) == ('mssh ' + expected, 5 + len(expected))
+
+
+@pytest.mark.parametrize('typed, expected', [('-f "su', '-f "Sub/'), ("-f 'Su", "-f 'Sub/"), ('-f su', '-f Sub/'), ('-f "my', '-f "My File" ')])
+def test_tab_closes_no_quote_behind_a_directory_of_this_machine(tmp_path, monkeypatch, typed, expected):
+	# as at bash's own TAB
+	(tmp_path / 'Sub').mkdir()
+	(tmp_path / 'My File').write_text('')
+	monkeypatch.chdir(tmp_path)
+	engine = mc.Engine(mc.spec_from_parser(multiSSH3.get_parser()), [])
+	edit = editor(complete=lambda before: mc.editor_completions(engine, before, ANY_CASE), icase=mc.UNICODE_CASE, pick=lambda *given: pytest.fail('the menu'))
+	keys(edit, *(list(typed) + ['tab']))
+	assert edit.text == 'mssh ' + expected
+
+
+def test_tab_that_changes_a_letter_s_case_leaves_what_stands_behind_the_cursor():
+	edit = editor(complete=lambda before: (['Storage-East'], 'st'), icase=mc.UNICODE_CASE)
+	keys(edit, 's', 't', ' ', 'x', 'left', 'left', 'tab')
+	assert (edit.text, edit.cursor) == ('mssh Storage-East x', 17)
+
+
+def test_the_menu_opens_where_tab_has_no_letter_to_add_and_none_to_change():
+	opened = []
+	edit = editor(complete=lambda before: (['node02', 'Node01'], before[5:]), icase=mc.UNICODE_CASE, pick=lambda *given: opened.append(given))
+	keys(edit, *'NODE0')
+	keys(edit, 'tab')
+	assert (edit.text, opened) == ('mssh node0', [])
+	keys(edit, 'tab')
+	assert (edit.text, opened) == ('mssh node0', [('mssh node0', 10, True)])
+
+
+# as bash's glue sends them where readline ignores the case (completion-ignore-case)
+ANY_CASE = {'icase': '1', 'utf8': '1', 'turkic': '0'}
+
+
+def test_the_editor_s_words_in_any_case(tmp_path, monkeypatch):
+	(tmp_path / 'Sub').mkdir()
+	for name in ('Sub/My File', 'other'):
+		(tmp_path / name).write_text('')
+	monkeypatch.chdir(tmp_path)
+	memory = mc.MemoryKnowledge()
+	spec = mc.spec_from_parser(multiSSH3.get_parser())
+	memory.add_history(['1790000000\t/x/multiSSH3.py\t-su\tStorage-East\t"cat /var/Log/Used"'], spec, 1790000000)
+	engine = mc.Engine(spec, [memory])
+	rows = [
+		('mssh stor', ['Storage-East']), ('mssh --NO_WA', ['--no_watch']), ('mssh -f su', ['Sub/']), ('mssh -f Sub/my', ['Sub/My\\ File']), ('mssh -f "Sub/my f', ['"Sub/My File']),
+		('mssh --file=su', ['--file=Sub/']), ('mssh h cat /var/Log/u', ['/var/Log/Used']), ('mssh h "cat /var/Log/u', ['"cat /var/Log/Used']),
+		('mssh -f Sub/"my', ['Sub/"My File']),
+		# (a directory in front, and the words in front of the last one, count in the case typed; so do letters with a quote or a backslash among them)
+		('mssh -f sub/m', []), ('mssh h "CAT /var/Log/u', []), ('mssh -f Sub/m"y', []), ('mssh -f Sub/m\\y', []),
+	]
+	if (tmp_path / 'sub').exists():
+		# (a file system that ignores case: Sub is sub there)
+		rows = [row for row in rows if row[0] != 'mssh -f sub/m']
+	assert [(before, mc.editor_completions(engine, before, ANY_CASE)[0]) for before, _ in rows] == rows
+	# (and with the setting off, or a glue file from before, every one)
+	for flags in (dict(ANY_CASE, icase='0'), {}, None):
+		assert [mc.editor_completions(engine, before, flags)[0] for before, _ in rows] == [[]] * len(rows)
+	assert mc.editor_completions(engine, 'mssh -f Sub/M"y', ANY_CASE)[0] == ['Sub/M"y File']
+
+
+def words_in_bash(text):
+	'''The words that bash reads in text, no file's name put in the place of one.'''
+	script = 'set -f; eval "set -- $1"; printf "%s\\0" "$@"'
+	return subprocess.run(['bash', '--norc', '--noprofile', '-c', script, 'sh', text], stdout=subprocess.PIPE, check=True, timeout=30).stdout.decode().split('\0')[:-1]
+
+
+def local_tabs(tmp_path, monkeypatch, names, typed, behind='', icase=False):
+	'''The editor after three TABs behind typed, in a folder that holds names, with behind standing behind the cursor. Its menu chooses nothing.'''
+	for name in names:
+		if name.endswith('/'):
+			(tmp_path / name).mkdir()
+		else:
+			(tmp_path / name).write_text('')
+	monkeypatch.chdir(tmp_path)
+	engine = mc.Engine(mc.spec_from_parser(multiSSH3.get_parser()), [])
+	edit = editor(complete=lambda before: mc.editor_completions(engine, before, ANY_CASE if icase else {}), icase=mc.UNICODE_CASE if icase else None,
+		pick=lambda *given: None)
+	keys(edit, *(list(typed + behind) + ['left'] * len(behind) + ['tab'] * 3))
+	return edit
+
+
+@pytest.mark.parametrize('names, icase, typed, word, name', [
+	# what names share ends in no half escape, however often TAB is pressed: in the case typed, in another, and behind a part that they share
+	(['my file', 'my$log'], False, 'my', 'my', 'my'), (['my file', 'My&log'], True, 'my', 'my', 'my'),
+	(['my file;a', 'my file&b'], False, 'my', 'my\\ file', 'my file'),
+	# a backslash typed last: the name goes in with its own escape
+	(['My Documents/'], False, 'My\\', 'My\\ Documents/', 'My Documents/'), (['my;log'], False, 'my\\', 'my\\;log ', 'my;log'),
+	([';log'], False, '\\', '\\;log ', ';log'), (['my-log'], False, 'my\\', 'my-log ', 'my-log'), (['My;log'], True, 'my\\', 'My\\;log ', 'My;log'),
+	(['my file;a', 'my file&b'], False, 'my\\', 'my\\ file', 'my file'),
+	# inside a quote a backslash is a letter of the name
+	(['a\\b'], False, "'a\\", "'a\\b' ", 'a\\b'), (['a\\b', 'ab'], False, "'a\\", "'a\\b' ", 'a\\b'), (['my file', 'my$log'], False, '"my', '"my file" ', 'my file'),
+])
+def test_what_tab_puts_in_ends_in_no_half_escape(tmp_path, monkeypatch, names, icase, typed, word, name):
+	edit = local_tabs(tmp_path, monkeypatch, names, '-f ' + typed, icase=icase)
+	assert (edit.text, edit.cursor) == ('mssh -f ' + word, len('mssh -f ' + word))
+	assert words_in_bash(word) == [name]
+
+
+@pytest.mark.parametrize('names, typed, behind', [
+	# nothing to add: the line stays as it is, the typed backslash too
+	(['my file', 'my;log'], 'my\\', ''), (['my'], 'my\\', ''), (['my'], 'zz\\', ''),
+	# the cursor between a backslash and what it takes
+	(['my-log'], 'my\\', ' x'),
+])
+def test_tab_keeps_a_typed_backslash_where_nothing_goes_in(tmp_path, monkeypatch, names, typed, behind):
+	edit = local_tabs(tmp_path, monkeypatch, names, '-f ' + typed, behind)
+	assert (edit.text, edit.cursor) == ('mssh -f ' + typed + behind, len('mssh -f ' + typed))
+
+
 def test_a_directory_that_tab_puts_in_takes_the_grey_text_of_the_old_line_away():
 	edit = editor(suggest=lambda before: mc.Ghost('word', 'ff.txt', 0.9) if before == 'mssh -f di' else None, complete=lambda before: (['dir/'], 'di'))
 	keys(edit, '-', 'f', ' ', 'd', 'i')
 	assert edit.ghost == 'ff.txt'
 	keys(edit, 'tab')
 	assert (edit.text, edit.ghost) == ('mssh -f dir/', '')
+
+
+def test_a_tab_that_changes_a_letter_s_case_asks_for_the_grey_text_anew():
+	# (the grey text was of the text as it stood: typing along would keep its rest for the other letters)
+	edit = editor(suggest=lambda before: mc.Ghost('word', 'orage/01', 0.9) if before == 'mssh st' else None, complete=lambda before: (['Storage/'], 'st'), icase=mc.UNICODE_CASE)
+	keys(edit, 's', 't')
+	assert edit.ghost == 'orage/01'
+	keys(edit, 'tab')
+	assert (edit.text, edit.ghost) == ('mssh Storage/', '')
 
 
 def host_tab(text, behind, names, typed, choice=None, ahead=False, **kwargs):
@@ -289,9 +426,23 @@ def host_tab(text, behind, names, typed, choice=None, ahead=False, **kwargs):
 	# several: what they share, also where that is one of them; none: nothing
 	('mssh h ls /srv/s', '', {'syslog': True, 'sysctl.d/': False}, 's', 'mssh h ls /srv/sys'), ('mssh h ls /srv/j', '', {'job': True, 'job-new/': False}, 'j', 'mssh h ls /srv/job'),
 	('mssh h ls /srv/x', '', {}, 'x', 'mssh h ls /srv/x'), ('mssh h ls /srv/', '', {}, '', 'mssh h ls /srv/'),
+	# a backslash typed last goes where a name adds to what was typed, and stays where none does, with no space behind it
+	('mssh h ls /srv/my\\', '', {'my-dir/': False}, 'my', 'mssh h ls /srv/my-dir/'), ('mssh h ls /srv/my\\', '', {'my': True}, 'my', 'mssh h ls /srv/my\\'),
+	('mssh h ls /srv/my\\', '', {}, 'my', 'mssh h ls /srv/my\\'),
 ])
 def test_tab_puts_the_host_s_names_in(text, behind, names, typed, expected):
 	assert host_tab(text, behind, names, typed) == (expected, behind, [])
+
+
+@pytest.mark.parametrize('text, behind, names, typed, choice, expected', [
+	('mssh h ls /srv/da', '', {'Data/': False}, 'da', None, 'mssh h ls /srv/Data/'), ('mssh h "ls /srv/SY', '', {'syslog': True}, 'SY', None, 'mssh h "ls /srv/syslog" '),
+	('mssh h ls /srv/da', '/x', {'Data': False}, 'da', None, 'mssh h ls /srv/Data'), ('mssh h ls /srv/D', '', {'Data': True, 'data-old/': False}, 'D', None, 'mssh h ls /srv/Data'),
+	# the menu: the chosen name in its own case
+	('mssh h ls /srv/data', '', {'Data': True, 'data-old/': False}, 'data', ('Data', ''), 'mssh h ls /srv/Data'),
+	('mssh h ls /srv/x', '', {}, 'x', None, 'mssh h ls /srv/x'),
+])
+def test_tab_puts_the_host_s_names_in_in_any_case(text, behind, names, typed, choice, expected):
+	assert host_tab(text, behind, names, typed, choice, icase=mc.UNICODE_CASE) == (expected, behind, [(names, 'web1:/srv/')] if choice else [])
 
 
 @pytest.mark.parametrize('text, names, typed, expected', [

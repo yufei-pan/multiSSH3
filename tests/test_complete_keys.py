@@ -285,6 +285,56 @@ def test_bash_ctrl_r_on_other_lines_is_a_previous_macro(home, before):
 		session.close()
 
 
+# a setting whose value ends in mssh's name, in front of mssh or of another program, makes no mssh line of it for Ctrl-R, which was mssh's menu
+# there (Enter took the setting off the first line)
+SETTING_LINES = ['MSSH_HOME=/opt/mssh mssh gp', 'MSSH_HOME=/opt/mssh mssh ', 'LOG=/x/mssh ./run.sh ']
+
+
+@pytest.mark.parametrize('typed', SETTING_LINES)
+def test_bash_ctrl_r_is_the_shells_own_behind_a_setting_that_ends_in_mssh_s_name(home, typed):
+	env, home = home
+	session = bash_session(home, env, glue_file(home, 'bash'), pre='bind \'"\\C-r": "MACRO"\'')
+	try:
+		assert printed(session, typed + '\x12') == typed + 'MACRO'
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('typed', SETTING_LINES)
+def test_zsh_ctrl_r_is_the_shells_own_behind_a_setting_that_ends_in_mssh_s_name(home, typed):
+	env, home = home
+	session = zsh_with(env, home, rc_before="_mine() { BUFFER+=MINE; CURSOR=$#BUFFER }; zle -N _mine; bindkey '^R' _mine")
+	try:
+		assert printed(session, typed + '\x12') == typed + 'MINE'
+	finally:
+		session.close()
+
+
+def test_fish_ctrl_r_is_the_shells_own_behind_a_setting_that_ends_in_mssh_s_name(home):
+	env, home = home
+	session = fish_session(home, env, mc.render_glue('fish-keys', ENGINE), pre="bind \\cr 'commandline -i MINE'")
+	try:
+		assert printed(session, SETTING_LINES[0] + '\x12') == SETTING_LINES[0] + 'MINE'
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('shell, path', [('bash', '/opt/a=b/mssh'), ('zsh', './os=linux/mssh'), ('fish', './os=linux/mssh')])
+def test_ctrl_r_opens_the_picker_for_mssh_typed_by_a_path_that_holds_an_equals_sign(home, shell, path):
+	env, home = home
+	if shell == 'fish':
+		session = fish_session(home, env, mc.render_glue('fish-keys', ENGINE))
+	else:
+		session = bash_session(home, env, glue_file(home, 'bash')) if shell == 'bash' else zsh_with(env, home)
+	try:
+		session.send(path + ' gpu[01-16] ')
+		time.sleep(0.5)
+		session.send('\x12')
+		assert 'commands for gpu[01-16]' in session.read_until(b'commands for')
+	finally:
+		session.close()
+
+
 # Ctrl-R as fzf's key-bindings.bash binds it from bash 4 on (atuin and mcfly bind it with bind -x too)
 FZF_CTRL_R = r'''_fakefzf() { READLINE_LINE=FZF; READLINE_POINT=3; }
 bind -m emacs-standard -x '"\C-r": _fakefzf'
@@ -344,6 +394,46 @@ def test_bash_the_first_prompt_takes_its_keys_where_the_temporary_directory_take
 		assert b'here-document' not in session.output
 	finally:
 		session.close()
+
+
+@pytest.mark.parametrize('options', ['', 'shopt -s nullglob failglob; IFS=:', 'set -f', 'set -o posix; set -u'],
+	ids=['plain', 'nullglob-IFS', 'noglob', 'posix-nounset'])
+def test_bash_tab_completes_where_the_temporary_directory_takes_no_write(home, options):
+	# bash up to 5.0 writes a here string to a file there, 5.1 and later a long one (zzbig's words are over a pipe's 64 KiB): TAB said
+	# "cannot create temp file" beside the line and put in nothing
+	env, home = home
+	(home / 'zzfile').write_text('')
+	words = "complete -W alpha zzcmd\ncomplete -W \"$(printf 'beta%080d ' {1..1000})\" zzbig"
+	session = bash_session(home, env, glue_file(home, 'bash'), extra='\n'.join([words, options, FULL_TMP, 'true & job=$!']))
+	try:
+		assert session.line_after('mssh gp') == 'mssh gpu[01-16] '
+		assert session.line_after('mssh -f zzf') == 'mssh -f zzfile '
+		assert session.line_after('mssh h zzcmd al') == 'mssh h zzcmd alpha '
+		assert session.line_after('mssh h zzbig be') == 'mssh h zzbig beta' + '0' * 76
+		assert b'temp file' not in session.output
+		# the operator's noglob, nullglob, IFS and $! are as they were
+		session.send('printf \'@@[%s][%s][%q][%s]@@\\n\' "${-//[!f]/}" "$(shopt -p nullglob)" "$IFS" $(($! - job))\r')
+		plain = "@@[][shopt -u nullglob][$' \\t\\n'][0]@@"
+		expected = {'': plain, 'set -o posix; set -u': plain, 'set -f': "@@[f][shopt -u nullglob][$' \\t\\n'][0]@@"}
+		assert expected.get(options, '@@[][shopt -s nullglob][:][0]@@') in session.read_until(b']@@\r\n')
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('options', ['', 'set -o posix; set -u'], ids=['plain', 'posix-nounset'])
+def test_bash_the_split_without_a_file_gives_each_name_as_it_is_written(home, options):
+	# each name comes out as it is written: no glob and no expansion of it; without -O the array is emptied first
+	env, home = home
+	(home / 'probe_a').write_text('')
+	names = ['a b', '*', 'probe_?', '~', 'x=~', '[0]=y', '{a,b}', '$(touch ran)', '`touch ran`', ';touch ran', "it's", '"q"', "$'x'", 'a\\', '  lead', 'a\tb', '#c']
+	with open(glue_file(home, 'bash'), encoding='utf-8') as glue:
+		function = re.search(r'^_mssh_complete_unfiled\(\) \{.*?^\}\n', glue.read(), re.S | re.M).group(0)
+	script = function + options + ('\nnames=$(printf \'%s\\n\' "$@")\ngot=(stale)\n_mssh_complete_unfiled "$names" got\nmore=(first)\n_mssh_complete_unfiled "$names" -O 1 more\n'
+		'printf \'%s\\0\' "${got[@]}" "${more[@]}" "${-//[!f]/}"')
+	done = subprocess.run([require_shell('bash'), '--norc', '--noprofile', '-c', script, 'bash'] + names, cwd=str(home), env=env,
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WAIT)
+	assert done.stderr == b'' and done.stdout.decode().split('\0') == names + ['first'] + names + ['', ''], done
+	assert not (home / 'ran').exists()
 
 
 def test_bash_picker_leaves_keys_typed_after_the_choice(home):
@@ -874,7 +964,7 @@ def test_editor_marks_a_remote_command_word_mssh_reads_as_its_own_option(home):
 	session = editor_session(env, home)
 	try:
 		session.send('mssh node01 journalctl -u slurmd')
-		reason = "⚠ -u is mssh's --username here — quote the command"
+		reason = '⚠ mssh takes -u for its own — quote the command, or put it in front'
 		assert reason in plain(session.read_until(b'quote the command'))
 		assert underlined(session, '-u')
 	finally:
@@ -886,10 +976,10 @@ def test_editor_marks_an_mssh_option_ending_the_line_before_enter(home):
 	env, home = home
 	session = editor_session(env, home)
 	try:
-		session.send('mssh node01 df -h')
-		reason = "⚠ -h is mssh's --help here — quote the command"
+		session.send('mssh node01 uname -a')
+		reason = '⚠ mssh takes -a for its own — quote the command, or put it in front'
 		assert reason in plain(session.read_until(b'quote the command'))
-		assert underlined(session, '-h')
+		assert underlined(session, '-a')
 	finally:
 		session.close()
 
@@ -1352,7 +1442,8 @@ def ble_query(tmp_path, engine, setup='', limit=ENGINE_LIMIT * 1000, timeout=WAI
 	path = tmp_path / 'engine'
 	path.write_text(engine.replace('RUN', str(tmp_path)) + '\n')
 	command = ['/bin/sh', str(path)]
-	script = '\n'.join([glue_function('bash', '_mssh_complete_request'), glue_function('bash', '_mssh_complete_ble_query', '\t', command),
+	script = '\n'.join([glue_function('bash', '_mssh_complete_fetch_lines'), glue_function('bash', '_mssh_complete_request'),
+		glue_function('bash', '_mssh_complete_ble_query', '\t', command),
 		glue_function('bash', '_mssh_complete_ble_wait', '\t')]) + r'''
 ble/util/clock() { ret=$((SECONDS * 1000)); }
 ble/util/msleep() { sleep "0.00$1"; }
@@ -1457,7 +1548,8 @@ echo "lost=$_test_lost"
 
 
 def test_blesh_question_gives_the_engine_the_request(tmp_path):
-	ble_query(tmp_path, r"cat > RUN/asked; printf 'MSSHC1\nE\n'")
+	# (a line of history: the glue calls no fc on an empty one)
+	ble_query(tmp_path, r"cat > RUN/asked; printf 'MSSHC1\nE\n'", 'history -s x')
 	fields = (tmp_path / 'asked').read_bytes().decode().split('\0')
 	assert (fields[0], fields[4], fields[7]) == ('MSSHC1', 'mssh gp', 'TAIL\n')
 
@@ -1981,10 +2073,10 @@ def test_zsh_marks_a_remote_command_word_mssh_reads_as_its_own_option(home):
 	env, home = home
 	session = zsh_with(env, home)
 	try:
-		session.send('mssh node01 df -h ')
+		session.send('mssh node01 uname -a ')
 		output = session.read_until(b'quote the command')
-		assert "⚠ -h is mssh's --help here — quote the command" in plain(output)
-		assert underlined(session, '-h')
+		assert '⚠ mssh takes -a for its own — quote the command, or put it in front' in plain(output)
+		assert underlined(session, '-a')
 	finally:
 		session.close()
 
@@ -2538,10 +2630,13 @@ def test_zsh_marks_stay_with_zsh_syntax_highlighting(home, line, move, keys):
 		session.send(line)
 		session.read_until('unknown host'.encode())
 		session.send(move)
-		time.sleep(1)
+		session.settle_down(window=0.5)
 		session.send(keys)
-		time.sleep(0.5)
-		session.read_for(0.2)
+		# (not a fixed sleep: on a loaded machine the redraw takes longer)
+		session.settle_down(window=0.5)
+		deadline = time.monotonic() + WAIT
+		while not underlined(session, 'gpu017') and time.monotonic() < deadline:
+			session.read_for(0.2)
 		assert underlined(session, 'gpu017'), screen(session)[:2]
 	finally:
 		session.close()
@@ -2604,6 +2699,64 @@ def test_zsh_the_accept_keys_work_after_an_rc_file_that_defines_one_of_the_widge
 		session.send('\x15source $ZDOTDIR/.zshrc\r')
 		session.read_until(b'@@READY@@')
 		accept_keys_work(session)
+	finally:
+		session.close()
+
+
+# the operator's widget on an accept key, as the rc file defines it: once (a guard here; a system file does it too), at every reading, or under
+# a wrapper named as the key, as zsh-syntax-highlighting before 0.5 named them
+MINE = '_mine() { zle .end-of-line; BUFFER+=Z; CURSOR=$#BUFFER }'
+DEFINED = {'once': '(( ${+functions[_mine]} )) || { ' + MINE + '; zle -N end-of-line _mine }', 'again': MINE + '; zle -N end-of-line _mine',
+	'named-as-the-key': MINE + '; zle -N orig-end-of-line _mine; _zsh_highlight_widget_end-of-line() { zle orig-end-of-line }; '
+		'zle -N end-of-line _zsh_highlight_widget_end-of-line'}
+
+
+@pytest.mark.parametrize('zas, highlighting, defined', [(False, 'rc', 'once'), (False, 'late', 'once'), (True, 'rc', 'once'),
+	(False, 'rc', 'again'), (False, None, 'named-as-the-key')],
+	ids=['own', 'zsh-syntax-highlighting-loaded-after', 'zsh-autosuggestions', 'defined-again', 'wrapper-named-as-the-key'])
+def test_zsh_a_widget_of_the_operators_on_an_accept_key_stays_after_the_rc_file_is_read_again(home, zas, highlighting, defined):
+	require_zsh_5_3()
+	# set up again, the glue took zsh-syntax-highlighting's wrapper around its own function for what the key did before, and a widget of
+	# the operator's that the file did not define again ran no more
+	env, home = home
+	load = zsh_syntax_highlighting() if highlighting else ''
+	session = zsh_with(env, home, zas, rc_before=DEFINED[defined], extra=load if highlighting == 'rc' else '')
+	try:
+		if highlighting == 'late':
+			session.send(load + '\r')
+			session.read_until(b'@@READY@@')
+		# as the shell started, then with the file read again three times
+		for again in range(4):
+			if again:
+				session.send('\x15source $ZDOTDIR/.zshrc\r')
+				session.read_until(b'@@READY@@')
+			assert printed(session, '\x15echo ab' + LEFT * 2 + '\x05X') == 'echo abZX', again
+			assert printed(session, '\x15echo ab' + LEFT * 2 + RIGHT + 'X') == 'echo aXb', again
+			# the keys take the grey text all the same (zsh-autosuggestions runs the key's own widget behind what it takes)
+			for key in (RIGHT,) if zas else (RIGHT, '\x05'):
+				session.send('\x15mssh gp')
+				session.read_until(b'nvidia-smi')
+				session.settle_down()
+				assert words(printed(session, key)) == PICKED, (again, key)
+		for message in (b'maximum nested', b'No such widget'):
+			assert message not in session.output, session.output[-2000:]
+	finally:
+		session.close()
+
+
+def test_zsh_two_accept_keys_whose_wrappers_name_each_other_leave_the_shell_answering(home):
+	require_zsh_5_3()
+	# zsh-syntax-highlighting before 0.5 names a key's wrapper as the key: with two accept keys swapped by zle -A, the walk down the
+	# wrappers went from one to the other for ever, and no prompt came
+	env, home = home
+	swapped = ('_zsh_highlight_widget_forward-char() { zle .forward-char }; zle -N forward-char _zsh_highlight_widget_forward-char\n'
+		'_zsh_highlight_widget_end-of-line() { zle .end-of-line }; zle -N end-of-line _zsh_highlight_widget_end-of-line\n'
+		'zle -A forward-char kept; zle -A end-of-line forward-char; zle -A kept end-of-line; zle -D kept')
+	session = zsh_with(env, home, rc_before=swapped)
+	try:
+		# Right goes to the end and Ctrl-E one on, as swapped
+		assert printed(session, '\x15echo ab' + LEFT * 2 + RIGHT + 'X') == 'echo abX'
+		assert printed(session, '\x15echo ab' + LEFT * 2 + '\x05X') == 'echo aXb'
 	finally:
 		session.close()
 

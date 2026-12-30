@@ -373,6 +373,65 @@ def test_a_choice_takes_the_place_of_the_whole_word_at_the_cursor(typed, chosen,
 	assert line[:cursor] + '|' + line[cursor:] == expected
 
 
+def chosen_on(shell, typed, chosen):
+	'''What a slot's choice makes of typed, a | in it for the cursor, sent as shell's glue sends it: the new line, a | for the cursor.'''
+	before, after = typed.split('|')
+	req = mc.parse_request('\0'.join(['MSSHC1', shell, '4', 'pick=1 nul=0 lines=1', before, after, '', '']).encode())
+	context = mc.parse_context(req.before, req.after, SPEC, shell)
+	line, cursor = mc.apply_pick(req, mc.Picker(items(chosen), [], 'hosts'), context.prefix, context)
+	return line[:cursor] + '|' + line[cursor:]
+
+
+# fish's "\\" and "\'" in single quotes are one character, and the engine rewrites the line to read it so: a choice puts back what stands
+# behind the cursor as it was typed, and cuts the rest of the word there by fish's quotes
+@pytest.mark.parametrize('typed, chosen, expected', [
+	(r"mssh web7 'u|p\\b' x", 'uptime', r"mssh web7 'uptime' |x"),
+	(r"mssh web7 'u| p; echo a\\b' x", 'uptime', r"mssh web7 'uptime' |x"),
+	('mssh web7 "u| `date` x" y', 'uptime', 'mssh web7 "uptime" |y'),
+	(r"mssh -u 'ro|o\\t' web1", 'root', r"mssh -u 'root' |web1"),
+	('mssh -u "ro|o`t" web1', 'root', 'mssh -u "root" |web1'),
+	(r"mssh w|eb1 printf a\nb 'c\'d'", 'web7', r"mssh web7 |printf a\nb 'c\'d'"),
+	(r'mssh web| "echo $(printf "a\nb")"', 'web7', r'mssh web7 |"echo $(printf "a\nb")"'),
+])
+def test_a_choice_in_fish_leaves_what_stands_behind_the_cursor_as_typed(typed, chosen, expected):
+	assert chosen_on('fish', typed, chosen) == expected
+
+
+def test_a_choice_behind_a_typed_backslash_brings_its_own():
+	assert chosen_on('bash', 'mssh h \\|', '\\&log') == 'mssh h \\&log |'
+
+
+# a word goes on behind a quote that it holds itself: '\'' and '"'"' (as mssh writes one into its history) for bash, zsh and fish, \' in single
+# quotes for fish
+@pytest.mark.parametrize('shell, typed, chosen, expected', [
+	('bash', """mssh web7 'cd| /srv && grep '"'"'x y'"'"' log' z""", 'cd /var/log', "mssh web7 'cd /var/log' |z"),
+	('zsh', """mssh web7 'cd| /srv && grep '"'"'x y'"'"' log' z""", 'cd /var/log', "mssh web7 'cd /var/log' |z"),
+	('fish', """mssh web7 'cd| /srv && grep '"'"'x y'"'"' log' z""", 'cd /var/log', "mssh web7 'cd /var/log' |z"),
+	('bash', r"mssh web7 'u|p'\''b' x", 'uptime', r"mssh web7 'uptime' |x"),
+	('zsh', r"mssh web7 'u|p'\''b' x", 'uptime', r"mssh web7 'uptime' |x"),
+	('fish', r"mssh web7 'u|p'\''b' x", 'uptime', r"mssh web7 'uptime' |x"),
+	('fish', r"mssh web7 'u|p\'b' x", 'uptime', r"mssh web7 'uptime' |x"),
+	('fish', r"mssh -u ro|'it\'s' web1", 'root', r"mssh -u root |web1"),
+])
+def test_a_choice_takes_the_rest_of_a_word_that_holds_a_quote(shell, typed, chosen, expected):
+	assert chosen_on(shell, typed, chosen) == expected
+
+
+# a quote that is not closed yet, in front of a later word in the other kind of quote: what stands behind the word at the cursor stays. A quote
+# in a comment closes and opens none
+@pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
+@pytest.mark.parametrize('typed, expected', [
+	("""mssh web7 'u|p; grep '"x y" z' f""", """mssh web7 'uptime' |grep '"x y" z' f"""),
+	("""mssh web7 "u|p; grep "'x y' z" f""", """mssh web7 "uptime" |grep "'x y' z" f"""),
+	("""mssh web7 'u|p' # it's""", """mssh web7 'uptime' |# it's"""),
+	# (a later quote that is open says nothing of the one at the cursor)
+	("""mssh web7 'u|p' "err""", """mssh web7 'uptime' |"err"""), ("""mssh web7 "u|p" && echo 'err""", """mssh web7 "uptime" |&& echo 'err"""),
+	("""(mssh web7 'u|p')#it's""", """(mssh web7 'uptime' |)#it's"""),
+])
+def test_a_choice_in_a_quote_that_is_not_closed_takes_no_later_word(shell, typed, expected):
+	assert chosen_on(shell, typed, 'uptime') == expected
+
+
 def test_a_choice_inside_an_open_quote_closes_it():
 	req = request('mssh gpu[01-16] "nv')
 	slot, title, history, word = mc.picker_items(req, engine(), HISTORY, NOW)

@@ -2,6 +2,7 @@ import os
 import shlex
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -1013,6 +1014,37 @@ def test_protocol_round_trip():
 	assert mc.format_response(response, nul=False).endswith(b'E\n')
 
 
+@pytest.mark.parametrize('before, delegation', [
+	# the answer's fields are split at tabs and its lines at line breaks: a blank stands for either in another word of the command than the one
+	# completed, so that the command's completion is asked and its names are written for the hosts there too
+	("mssh h cut -d$'\\t' -f1 hb", "X 3\t\tcut\t'-d '\t-f1\thb"),
+	("mssh h sort -t$'\\t' -k2 hb", "X 3\t\tsort\t'-t '\t-k2\thb"),
+	('mssh h cut -d"\t" -f1 hb', "X 3\t\tcut\t'-d '\t-f1\thb"),
+	("mssh h cut -d$'\\n' -f1 hb", "X 3\t\tcut\t'-d '\t-f1\thb"),
+	("mssh h sort -t'\n' hb", "X 2\t\tsort\t'-t '\thb"),
+])
+def test_a_tab_or_a_line_break_in_another_word_keeps_the_delegation(before, delegation):
+	lines = mc.format_response(query(before), nul=False).decode().split('\n')
+	assert [line for line in lines if line.startswith('X ')] == [delegation]
+	assert not any('nodefault' in line.split() for line in lines if line.startswith('D '))
+
+
+@pytest.mark.parametrize('before', [
+	# in the word completed
+	"mssh h ls $'my\\tfi",
+	"mssh h 'ls my\\\tfi",
+	# in front of it in a quoted command
+	"mssh h 'cut -d\t -f1 hb",
+	"mssh h \"cut -d'\t' -f1 hb",
+	"mssh h 'echo a\ntail hb",
+])
+def test_a_tab_or_a_line_break_in_the_word_or_in_front_of_it_in_a_quoted_command_offers_no_name_of_this_machine(before):
+	# the command's completion is not asked, and the shell's own file names do not stand in (nodefault)
+	lines = mc.format_response(query(before), nul=False).decode().split('\n')
+	assert not any(line.startswith('X ') for line in lines)
+	assert any('nodefault' in line.split() for line in lines if line.startswith('D '))
+
+
 @pytest.mark.parametrize('data', [b'', b'MSSHC2\0bash\0\0\0a\0\0\0', b'MSSHC1\0bash'])
 def test_bad_requests_are_rejected(data):
 	with pytest.raises(ValueError):
@@ -1095,9 +1127,31 @@ def test_a_dash_m_among_short_options_gives_a_copy_no_ipmi_command_of_the_histor
 	# (no word of them at all: the empty word behind the hosts would get their first one, "user")
 	knowledges = [memory([line(NOW - 100 * number, '-M', 'h', '"user set password 2 hunter2"') for number in range(3)])]
 	for before, word in (('mssh -f a.conf -qM h "user set', 'user set'), ('mssh -f a.conf -qM h user set password 2 ', ''),
-			('mssh -fa.conf -qM h ', '')):
+			('mssh -fa.conf -qM h ', ''), ('mssh -M -f a.conf h "user set', 'user set'), ('mssh -M -f a.conf h user set password 2 ', ''),
+			('mssh -fa.conf -M h ', '')):
 		for shell in ('bash', 'zsh', 'fish'):
 			assert texts(query(before, word=word, shell=shell, knowledges=knowledges)) == [], (shell, before)
+
+
+def test_no_grey_text_behind_half_an_escape():
+	# (it brings its own)
+	past = [memory([line(NOW - 100 * number, "-f='my&log'", 'h', '/srv') for number in range(5)])]
+	ghosts = [mc.Engine(SPEC, past).suggest(mc.Request('bash', typed, '', '')) for typed in ('mssh -f my', 'mssh -f my\\')]
+	assert (ghosts[0].text, ghosts[1]) == ('\\&log', None)
+
+
+def test_a_copy_beside_dash_m_is_a_copy_and_teaches_no_words():
+	# mssh copies no files to a BMC: with -f, -M says nothing, and what a history holds of copies is offered there too. A line with both
+	# teaches none of its words itself: up to 6.90 mssh ran them by ipmitool
+	features = mc.line_features(mc.lex('-M -f fw h /srv/dest'), SPEC)
+	assert 'm:push' in features and not [feature for feature in features if feature.startswith(('f:', 'c:', 'p:', 's:'))]
+	beside = [memory([line(NOW - 100 * number, '-M -f fw', 'h', '"/srv/dest"') for number in range(3)])]
+	for typed in ('mssh -f fw h ', 'mssh -M -f fw h ', 'mssh -M h ', 'mssh h '):
+		assert '/srv/dest' not in texts(query(typed + '/sr', knowledges=beside)), typed
+		assert mc.Engine(SPEC, beside).suggest(mc.Request('bash', typed, '', '')) is None, typed
+	copies = [memory([line(NOW - 100 * number, '-f fw', 'h', '"/srv/dest"') for number in range(3)])]
+	assert texts(query('mssh -M -f fw h /sr', knowledges=copies)) == ['/srv/dest']
+	assert texts(query('mssh -M h /sr', knowledges=copies)) == []
 
 
 # --config_file values mssh 6.43 to 6.68 wrote to its history after the folder it ran in (6.69 records one only for a file it
@@ -1444,3 +1498,75 @@ def test_a_hosts_text_too_long_to_be_offered_is_not_offered_when_just_used(tmp_p
 	assert len(longest) > mc.MAX_HOSTS_TEXT
 	table = _host_table(tmp_path, names)
 	assert longest not in texts(at(tmp_path, NOW, SESSION + [line(NOW - 1, '-su', longest, '"uptime"')], 'mssh ', table, flags=MENU))
+
+
+# (a line up to the cursor, whether the quote read as the open one there may be another, or none)
+QUOTES_MAY_NEST = [
+	('"kill $(cat p); cat z', False), ('"cat `date` z', False), ('$(<hosts) "cat z', False), ('"${X:-y} ${Y} $X $$ z', False), ('a >b 2>&1 z', False), ('"diff <(sort a) z', False),
+	('"cat \\$(ls z', False), ('a\\`b/z', False), ('${NAM', False), ('"cat $NAM', False),
+	# (closed, and its quotes balanced and plain: '...' with no ", "..." of text, variables and substitutions without quotes; parentheses, two levels; a "#" in a word)
+	('"$(cat "$HOSTFILE")" \'cat z', False), ('"$(scontrol show hostnames "$SLURM_JOB_NODELIST")" "cat z', False), ('$(sinfo -h -o "%n") \'z', False),
+	('"$(awk \'{print $1}\' f)" z', False), ("$(grep -v '^#' f) z", False), ('"$(grep -v ^# f)" z', False), ('"$(grep -v "^$" f)" z', False), ("$(date +'%F') z", False),
+	('$(nodeset -e -S, node[1-4]) z', False), ('"$(basename "$(pwd)")" z', False), ('"$(echo ${HOSTS// /,})" z', False), ('"$( (cat f; echo a) | sort)" z', False), ('"$(ls "\\"")" z', True), ("'$(' $(echo ')' z", True), ('node$((N+1)) z', False), ('"${NODES[@]}" z', False), ('"${NODES[@]/#/root@}" z', False), ('"$(cat ${F})" `cat "$f"` z', False),
+	('"cat $(ls z', True), ('"cat `ls z', True), ('"cat ${X:-z', True), ('"cat ${X#', True), ('"diff <(ls z', True), ('"cat $((1 + z', True), ('"cat $[1 + z', True), ('"\\\\`ls z', True),
+	('"echo $(tr -d "\'" < f)" z', True), ('"echo ${X#"\'"}" z', True), ('"echo `cut -d "\'" f` z', True), ('"$(echo \'"\')" z', True), ('"$(ls $(pwd)) z', False),
+	('"$(case x in a) z', True), ('"$(ls # it\'s\n) z', True), ('"${X:-$(ls } z', True), ('"$(echo $[1) z', True), ('"$(ls a\\) z', True),
+	('"$(printf "%s\\n" a)" z', False), ('"$(echo "it\'s")" z', True), ('"$(ls a;#)" z', True), ('"$(echo $ \'x\')" z', True), ("$$'a' z", True), ('\'`\'\\\' `ls z', True),
+	("'$(' <(echo ')' z", True), ('\'$(\'<(]\')\'" z', True),
+]
+
+
+@pytest.mark.parametrize('line, nest', QUOTES_MAY_NEST)
+def test_whether_a_substitution_on_the_line_may_hide_which_quote_is_open(line, nest):
+	assert mc._quotes_may_nest(line) == nest
+
+
+@pytest.mark.parametrize('line', ['mssh "$(echo ' + '$HOME ' * 12, 'mssh $(echo "' + '$HOME ' * 11, 'mssh $((' + '$HOME+' * 13, 'mssh "`echo ' + '$HOME ' * 12],
+	ids=['substitution', 'quoted-in-substitution', 'arithmetic', 'backticks'])
+def test_a_long_substitution_that_is_open_is_read_at_once(line):
+	# (a pattern that can read a $name in parts takes four to five times as long with each name. With these counts such a one took 3 to 5 s, so that the row
+	# fails and does not hang. CPU time, as a busy machine is no fault of the pattern)
+	started = time.process_time()
+	assert mc._quotes_may_nest(line)
+	assert time.process_time() - started < 2
+
+
+# (a remote command up to the cursor, whether more than the remote shell reads the word there)
+READ_AGAIN = [
+	('cat z', False), ('cat "a b" z', False), ("sh -c 'cat x'; cat z", False), ('tar -c z', False), ('ssh z', False), ('ls /etc/ssh/z', False), ('ssh n2 ls; cat z', False),
+	# (in a quote that the word itself opens: the glue sees that one)
+	('cat "z', False), ('cat "a z', False),
+	('sh -c "cd x; cat z', True), ('sbatch --wrap="cd x; cat z', True), ("a 'b; cat z", True), ('sh -c z', True), ('sudo su - joe -c z', True),
+	('ssh n2 z', True), ('ssh -p 22 n2 cat z', True), ("ssh n2 'a; b' z", True), ('cat $(ls z', True), ('cat $(ls "a") z', False), ('cat $(ls "a b\'") z', True),
+	# (a word with a "/" behind ssh is no host's name)
+	('grep -i ssh /var/log/secure z', False), ('rsync -e ssh ./out z', False), ('ssh ssh://n2 cat z', True), ('ssh -i /k/id n2 cat z', True),
+	# (they hand their words to a shell once more)
+	('eval cat z', True), ('cd /x && eval cat z', True), ('watch -n1 cat z', True), ('sudo /usr/bin/watch cat z', True), ('pdsh -w n2 cat z', True),
+	('clush -w n2 cat z', True), ('cat /etc/watch.d/z', False), ('evaluate z', False), ('eval x; cat z', False),
+	('mssh n2 cat z', True),
+]
+
+
+@pytest.mark.parametrize('line, again', [
+	# (mssh takes the option for its own, and what stays is handed on all the same)
+	('mssh h ssh -q n2 cat z', True), ('mssh h ssh -p 22 n2 cat z', True), ('mssh h mssh -q n2 cat z', True), ('mssh h mssh -u root n2 cat z', True),
+	# (mssh named, none run; and one run behind another command)
+	('mssh h grep mssh z', False), ('mssh h which mssh z', False), ('mssh h nohup mssh n2 cat z', True),
+])
+def test_bash_s_tab_is_told_what_is_read_once_more_in_a_command_typed_as_words(line, again):
+	assert ('plain' in query(line).directives) == again
+
+
+@pytest.mark.parametrize('command, again', READ_AGAIN)
+def test_bash_s_tab_is_told_where_a_word_of_a_remote_command_is_read_more_than_once(command, again):
+	for typed in ("mssh h '" + command.replace("'", "'\\''"), 'mssh h "' + command.replace('\\', '\\\\').replace('"', '\\"').replace('$', '\\$')):
+		assert ('plain' in query(typed).directives) == again, typed
+		assert 'plain' not in query(typed, shell='zsh').directives and 'plain' not in query(typed, flags={'ble': '1'}).directives
+
+
+def test_bash_a_word_of_the_history_goes_in_behind_quotes_that_may_nest_where_it_is_plain():
+	known = [memory([line(NOW - 1, '-su', 'web1', '"tr z\\;y"'), line(NOW - 2, '-su', 'web1', '"tr zplain"'), line(NOW - 3, '-su', 'web[1-5]', 'uptime')])]
+	assert texts(query('mssh h tr z', knowledges=known)) == ['z\\\\\\;y', 'zplain']
+	assert texts(query('mssh h "$(echo "it\'s") it\'s; tr z', knowledges=known)) == ['zplain']
+	# (a word of mssh's own stands)
+	assert sorted(texts(query('mssh -u "$(echo "u")" web', knowledges=known))) == ['web1', 'web[1-5]']
