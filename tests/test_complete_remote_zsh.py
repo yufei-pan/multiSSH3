@@ -11,8 +11,8 @@ import mssh_complete as mc
 from complete_shell_harness import ENGINE, WAIT, glue_text, zsh_session, zsh_version
 from test_complete_keys import ZAS, runtime, screen
 from test_complete_remote import HISTORY, remote  # noqa: F401 (remote: the fixture)
-from test_complete_remote_shell import (COMPLETED, CUT, IN_ZZ, JOBS, LIMIT, LINK, OLD_BACKUP, ONE, TREE, USED_JOBS, folders,
-	holds, host_with, session_of)
+from test_complete_remote_shell import (COMPLETED, CUT, GIVEN, IN_ZZ, INNER, JOBS, LIMIT, LINK, MORE_LINES, OLD_BACKUP, ONE, RUN_LINES, TREE, USED_JOBS, as_typed,
+	folders, holds, host_with, keyed, session_of)
 from waits import gone, wait_until
 
 LEFT = '\x1b[D'
@@ -62,7 +62,9 @@ OF_ZSH = [
 	# the text typed, spelled as it was
 	('mssh web1 "echo hi\\!; tail /srv/zz/sy', 'mssh web1 "echo hi\\!; tail /srv/zz/syslog" '),
 	('mssh web1 "echo \\"$HOME\\" \\$HOME; tail /srv/zz/sy', 'mssh web1 "echo \\"$HOME\\" \\$HOME; tail /srv/zz/syslog" '),
-	("mssh web1 'echo it'\\''s; tail /srv/zz/sy", "mssh web1 'echo it'\\''s; tail /srv/zz/syslog' "),
+	("mssh web1 'echo it'\\''s so'\\''; tail /srv/zz/sy", "mssh web1 'echo it'\\''s so'\\''; tail /srv/zz/syslog' "),
+	# (behind an apostrophe that nothing closes, where the remote shell reads an open quote, nobody is asked)
+	("mssh web1 'echo it'\\''s; tail /srv/zz/sy", "mssh web1 'echo it'\\''s; tail /srv/zz/sy"),
 	('mssh web1 cat /srv/\\zz/sy', 'mssh web1 cat /srv/\\zz/syslog '),
 	# (in the name itself too, as bash writes 0000\\:3b)
 	('mssh web1 cat /srv/zz/\\sy', 'mssh web1 cat /srv/zz/\\syslog '),
@@ -100,21 +102,159 @@ OF_ZSH = [
 	('mssh -G web1 --file="/srv/zz/sy', 'mssh -G web1 --file="/srv/zz/syslog" '),
 	# in the case typed, as here
 	('mssh web1 ls /SRV/z', 'mssh web1 ls /SRV/z'),
-	('mssh web1 ls /srv/zz/Sys', 'mssh web1 ls /srv/zz/Sys'),
 ]
+# (and a name so too, but where a matcher of the operator's takes any case: it gets its space at the next TAB)
+SYS = 'mssh web1 ls /srv/zz/Sys'
 
 
 @pytest.mark.parametrize('settings', ['', STYLES, 'setopt complete_in_word always_to_end', "setopt sh_word_split ksh_arrays all_export; IFS=e; zstyle ':completion:*' menu select",
 	'functions[compadd]=$functions[_mssh_complete_compadd]'], ids=['stock', 'matchers', 'complete-in-word', 'options', 'left-by-a-Ctrl-C'])
 def test_the_host_s_names_complete_the_path(remote, settings):   # noqa: F811
 	host = host_of(remote)
-	rows = COMPLETED + OF_ZSH
+	rows = COMPLETED + [(line, line + added) for line, added in INNER] + OF_ZSH + [(SYS, 'mssh web1 ls /srv/zz/syslog' if settings == STYLES else SYS)]
+	if (host.home / 'root' / 'SRV').exists():
+		# (a file system that ignores case: the host's /SRV is its /srv there)
+		rows = [row for row in rows if '/SRV' not in row[0]]
 	session = zsh_of(host, extra=settings)
 	try:
 		went = [(line, session.line_after(line)) for line, _ in rows]
 	finally:
 		session.close()
 	assert [pair for pair in zip(went, rows) if pair[0] != pair[1]] == []
+
+
+# the cursor inside a path in a quote of the command's own (complete_in_word), where TAB TAB wrote another path: the end that stands behind the cursor
+# holds the names to it, as in a quoted command. (in front of the cursor, behind it, the keys, what the line is then)
+INSIDE_AN_INNER_QUOTE = [
+	('mssh web1 "sudo sh -c \'ls /srv/', 'zz/conf.d\'"', '\t\t', ''),
+	('mssh web1 "sh -c \'ls /srv/zz/', 'secure.2\'"', '\t\t', ''),
+	('mssh web1 "sudo sh -c \'cd /srv; ls /srv/', 'zz/conf.d\'"', '\t\t', ''),
+	('mssh web1 "sudo sh -c \'cat /srv/zz/se', 'cure.1\'"', '\t\t\t', ''),
+	('mssh web1 "sudo sh -c \'tail /srv/zz/s', 'log\'"', '\t', 'ys'),
+	('mssh web1 "sudo sh -c \'cat /srv/zz/secure', '.1\'"', '\t\t\t', ''),
+]
+
+
+def test_the_end_behind_the_cursor_holds_in_a_quote_of_the_command_s_own(remote):   # noqa: F811
+	session = zsh_of(host_of(remote), extra='setopt complete_in_word')
+	try:
+		went = [session.line_after(line + rest, LEFT * len(rest) + keys) for line, rest, keys, _ in INSIDE_AN_INNER_QUOTE]
+	finally:
+		session.close()
+	assert went == [line + added + rest for line, rest, _, added in INSIDE_AN_INNER_QUOTE]
+
+
+# names that end as what stands behind the cursor go in alone, by the whole name as the host has it, also one that goes in only in part ("cut zz": cut). Where
+# none ends so, all count, and one that goes in whole is not alone beside one that does not. (a folder's names, in front of the cursor, behind it, the
+# keys, what then stands there)
+BY_THEIR_ENDS = [
+	(['cut me/', 'dir/', 'zz/conf.d/'], '', 'zz/conf.d', '\t\t', 'zz/conf.d'),
+	# (the list, the menu's first name, its second)
+	(['cut zz/', 'dir/', 'zz/conf.d/'], '', 'zz/conf.d', '\t\t\t', 'zz/conf.d'), (['x zz', 'y zz', 'q'], '', 'zz', '\t\t', 'xzz'),
+	(['ab cd', 'other'], '', 'zz', '\t', 'zz'), (['run', 'run-in'], 'run', 'n', '\t', 'run-in'),
+]
+
+
+@pytest.mark.parametrize('opener, closer', [('"', '"'), ('"sudo sh -c \'', '\'"')], ids=['quoted', 'inner-quote'])
+def test_names_that_end_as_what_stands_behind_the_cursor_go_in_alone(remote, opener, closer):   # noqa: F811
+	host = host_with(remote, ['srv/{}/{}'.format(number, name) for number, row in enumerate(BY_THEIR_ENDS) for name in row[0]])
+	session = zsh_of(host, extra='setopt complete_in_word')
+	went = []
+	try:
+		for number, (_, front, behind, keys, _) in enumerate(BY_THEIR_ENDS):
+			line = 'mssh web1 {}ls /srv/{}/{}'.format(opener, number, front)
+			went.append(session.line_after(line + behind + closer, LEFT * len(behind + closer) + keys))
+	finally:
+		session.close()
+	assert went == ['mssh web1 {}ls /srv/{}/{}'.format(opener, number, row[-1]) + closer for number, row in enumerate(BY_THEIR_ENDS)]
+
+
+# zsh's compset -q writes such a word wrong (ccat for cat): it stays as typed, and the host's names still go in
+def test_a_word_that_compset_q_writes_wrong_stays_as_typed(remote):   # noqa: F811
+	host = host_with(remote, ['srv/zz/syslog'], ['k/zzone', 'k/zztwo'])
+	session = zsh_of(host, extra='cd ' + host.local)
+	try:
+		lines = ['mssh web1 ' + typed for typed in ('"sh -c \'cat \\"k/zzo', '"sh -c \'grep \\"a b\\" k/zzo', '"sh -c \'cat \\"k/zzo\\" k/zzt')]
+		assert [session.line_after(line) for line in lines] == lines
+		assert session.line_after('mssh web1 "sh -c \'cat \\"/srv/zz/sy') == 'mssh web1 "sh -c \'cat \\"/srv/zz/syslog'
+	finally:
+		session.close()
+
+
+# zsh keeps no quote for a word with a $ in double quotes: a name behind a quote of the command's own landed behind the closing one. Nothing goes in
+def test_nothing_goes_in_behind_a_quote_of_the_command_s_own_where_zsh_keeps_none_of_its_own(remote):   # noqa: F811
+	lines = ['mssh web1 "sh -c \'cat $HOME; ls /srv/z', 'mssh web1 "sh -c \'ls $(id) /srv/zz/sy', 'mssh web1 "cat $HOME \'/srv/zz/sy']
+	session = zsh_of(host_of(remote))
+	try:
+		assert [session.line_after(line + '"', '\x1b[D\t') for line in lines] == [line + '"' for line in lines]
+		assert [session.line_after(line + '"') for line in lines] == [line + '"' for line in lines]
+		# (TAB does complete the same path where no quote of the command's own stands in front of it)
+		assert session.line_after('mssh web1 "cat /srv/zz/sy"', '\x1b[D\t') == 'mssh web1 "cat /srv/zz/syslog"'
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('settings, expected', [('', ['alpha ', '', 'only ', 'link']), ('setopt glob_dots', ['', '.only ', 'only ', '']),
+	('_comp_options+=(globdots)', ['', '.only ', 'only ', ''])])
+def test_the_host_s_dot_files_come_where_zsh_takes_its_own(remote, settings, expected):   # noqa: F811
+	# (glob_dots; a folder of hidden names alone gives nothing without it, as here)
+	host = host_with(remote, ['srv/d/.hid', 'srv/d/alpha', 'srv/h/.only', 'srv/k/.hid'], ['h/.only'])
+	# (a lone link to a directory among hidden names: alone where those are none, so no / and no space)
+	os.symlink('../d', str(host.home / 'root/srv/k/link'))
+	session = zsh_of(host, extra=settings)
+	try:
+		texts = ('d/', 'h/', 'h/.', 'k/')
+		assert [session.line_after('mssh web1 ls /srv/' + text) for text in texts] == ['mssh web1 ls /srv/' + text + added for text, added in zip(texts, expected)]
+		assert session.line_after('ls {}/h/'.format(host.local)) == 'ls {}/h/{}'.format(host.local, expected[1])
+	finally:
+		session.close()
+
+
+def cleared(session):
+	'''All lines of the command line taken off: the key with which line_after clears it takes the last one alone.'''
+	session.settle_down('the line was read')
+	session.send('\x03')
+	session.settle_down('the Ctrl-C')
+
+
+@pytest.mark.parametrize('settings', ['', STYLES, "setopt sh_word_split ksh_arrays all_export; IFS=e; zstyle ':completion:*' menu select"], ids=['stock', 'matchers', 'options'])
+def test_the_host_s_names_go_in_behind_a_line_break(remote, settings):   # noqa: F811
+	# (a line above that zsh reads otherwise than typed: "echo \\$HOME; it is put back as it stands)
+	rows = MORE_LINES + [('mssh web1 "echo \\$HOME \\"a b\\"\ncat /srv/zz/sy', 'slog" '), ('mssh web1 "echo $(id); cat \\$X\nls /srv/z', 'z/')]
+	host = host_of(remote)
+	went = []
+	session = zsh_of(host, extra=settings)
+	try:
+		for line, _ in rows:
+			went.append(as_typed(session.line_after(keyed(line))))
+			cleared(session)
+	finally:
+		session.close()
+	assert went == [line + put_in for line, put_in in rows]
+	assert len(host.calls()) == 2 * len(rows)
+
+
+@pytest.mark.parametrize('line, ran', RUN_LINES, ids=['double', 'single'])
+def test_enter_behind_a_name_on_a_second_line_runs_the_command_as_typed(remote, line, ran):   # noqa: F811
+	host = host_of(remote)
+	session = zsh_of(host, extra=GIVEN)
+	try:
+		session.send(keyed(line) + '\t')
+		session.settle_down()
+		session.send('\r')
+		assert wait_until((host.home / 'ran').exists), screen(session)
+		assert (host.home / 'ran').read_text() == 'web1|' + ran + '|'
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, rest, expected', [
+	('mssh web1 "cat x\nls /srv/z', '; id\nuptime"', 'mssh web1 "cat x\nls /srv/zz; id\nuptime"'),
+	('mssh web1 "cat /srv/a/b/c\nrm /srv/two/', '.log', 'mssh web1 "cat /srv/a/b/c\nrm /srv/two/run-.log'),
+])
+def test_a_name_on_a_line_with_more_lines_behind_the_cursor(remote, line, rest, expected):   # noqa: F811
+	host = host_with(remote, TREE + ['srv/two/run-a.log', 'srv/two/run-b.log'])
+	assert as_typed(typed(host, keyed(line + rest), LEFT * len(rest) + '\t', extra='setopt complete_in_word')) == expected
 
 
 @pytest.mark.parametrize('opener', ['', "'", '"', '"cd $HOME; '])
@@ -124,8 +264,8 @@ def test_tab_puts_in_what_bash_s_own_does(remote, opener):   # noqa: F811
 	host = host_with(remote, folders(rows), history=HISTORY + [used.replace('/scratch', '/{}/scratch'.format(number)) for number in range(len(JOBS)) for used in USED_JOBS])
 	lines = ['mssh web1 {}ls /{}/scratch/{}'.format(opener, number, text) for number, (_, text) in enumerate(rows)]
 	went = []
-	for opens in (session_of, zsh_of):
-		session = opens(host)
+	for opens, extra in ((session_of, ''), (zsh_of, 'setopt glob_dots')):
+		session = opens(host, extra)
 		try:
 			went.append([session.line_after(line) for line in lines])
 		finally:
@@ -182,6 +322,237 @@ def test_the_next_tab_goes_on_inside_the_directory(remote, opener, extra):   # n
 ])
 def test_a_path_with_the_cursor_inside_the_line(remote, settings, line, keys, expected):   # noqa: F811
 	assert typed(host_of(remote, TREE + ONE), line, keys + '\t', extra=settings) == expected
+
+
+# TAB where no name of the host's goes on in the case typed, as zsh completes its own files there by the same matchers: (the names of a folder, the text
+# typed)
+ANY_CASE = [
+	(['Data/', 'x'], 'da'), (['syslog', 'Other'], 'SY'), (['Data', 'Data-old'], 'da'), (['Data-old/', 'Data-new'], 'DATA'),
+	# (one that takes the two letters only by both matchers of 'added-later' together)
+	(['Da', 'x'], 'dA'),
+	# (one that starts with the capital typed as a small letter and has the capital further on, where a later matcher of 'one-way-first' takes it)
+	(['myModule', 'x'], 'M'),
+	# (nothing goes in behind the letters typed)
+	(['Da-x', 'Dab', 'x'], 'DA'),
+]
+FOLDS = {
+	'exact-first': "'' 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*' 'l:|=* r:|=*'",
+	'folding-first': "'m:{[:lower:][:upper:]}={[:upper:][:lower:]}' 'r:|=*' 'l:|=* r:|=*'",
+	'anchors-first': "'r:|[._-]=* r:|=*' 'm:{a-zA-Z}={A-Za-z}'",
+	'one-way': "'' 'm:{a-z}={A-Z}'",
+	'one-way-first': "'m:{a-z}={A-Za-z}' 'r:|=*' 'l:|=* r:|=*'",
+	'added-up': "'' '+m:{a-zA-Z}={A-Za-z}' '+r:|[._-]=* r:|=*'",
+	'added-later': "'' 'm:{a-z}={A-Z}' '+m:{A-Z}={a-z}'",
+	'with-anchors': "'m:{a-zA-Z}={A-Za-z} r:|[._-]=* r:|=*'",
+	'no-case': "'' 'r:|[._-]=* r:|=*'",
+}
+
+
+def matching(matchers, *settings):
+	'''An operator's settings with a matcher-list of FOLDS.'''
+	return '\n'.join(("zstyle ':completion:*' matcher-list " + FOLDS[matchers],) + settings)
+
+
+@pytest.mark.parametrize('opener', ['', '"', '"cd $HOME; '], ids=['bare', 'quoted', 'expansion'])
+@pytest.mark.parametrize('matchers', sorted(FOLDS))
+def test_the_host_s_names_go_in_in_another_case_where_the_operator_s_matchers_say_so(remote, matchers, opener):   # noqa: F811
+	# (with a matcher that has anchors zsh takes letters typed off the line where several of its own names share a start with a "." or a "-" in it)
+	anchored = (['a.b-Data.x', 'a.b-Data.y'], 'a.b-DA')
+	host = host_with(remote, folders(ANY_CASE + [anchored]))
+	session = zsh_of(host, extra=matching(matchers))
+	went, own = [], []
+	try:
+		for number, (names, text) in enumerate(ANY_CASE):
+			front = 'mssh web1 {}df /etc -; ls /{}/scratch/'.format(opener or "'", number)
+			line = session.line_after(front + text)
+			assert line.startswith(front), (names, line)
+			cleared(session)
+			went.append((names, text, line[len(front):].rstrip('"\' ')))
+			line = session.line_after('ls {}/{}/scratch/{}'.format(host.home / 'root', number, text))
+			own.append((names, text, line.rpartition('/scratch/')[2].rstrip()))
+		front = 'mssh web1 {}df /etc -; ls /{}/scratch/'.format(opener or "'", len(ANY_CASE))
+		assert session.line_after(front + anchored[1]) == front + ('a.b-DA' if matchers in ('one-way', 'one-way-first', 'no-case') else 'a.b-Data.')
+	finally:
+		session.close()
+	assert went == own
+	# (each TAB asked once, ssh -G and the listing)
+	assert len(host.calls()) == 2 * (len(ANY_CASE) + 1)
+
+
+# (the names of a folder, a link to a directory with an @ behind it; the text typed, the text behind the cursor, the line's end behind TAB and a Z)
+BESIDE = [
+	(['SparkJobs/', 'sparkjobs.old/'], 'Spa', '', 'SparkJobs/Z'), (['SparkJobs/', 'sparkjobs.old/'], 'spa', '', 'sparkjobs.old/Z'),
+	(['DATA/', 'data.txt/'], 'DAT', '', 'DATA/Z'), (['SysLog@', 'syslog.1/'], 'Sys', '', 'SysLogZ'), (['JavaScript', 'javascript.d'], 'ja', '', 'javascript.d Z'),
+	# a link to a directory typed whole gets its /
+	(['logs@', 'Logs.old'], 'logs', '', 'logs/Z'), (['X11@', 'x11-common'], 'X11', '', 'X11/Z'),
+	# a file its space, beside a name that goes in only in part
+	(['README', 'release notes.txt'], 'R', '', 'README Z'), (['data', 'Da x'], 'da', '', 'data Z'),
+	# the cursor stands behind what went in, in front of the rest of the word and of more words
+	(['Data@', 'data.txt', 'Da x/'], 'Dat', '"', 'DataZ"'), (['Logs/', 'logs.old/'], 'Lo', '"', 'LogsZ"'), (['SysLog', 'syslog.1'], 'Sys', ' /tmp/x', 'SysLogZ /tmp/x'),
+	(['logs@', 'Logs.old', 'LOcal/'], 'lo', 'gs', 'loZgs'), (['MyApp/', 'myapp.log'], 'My', '/x', 'MyAppZ/x'),
+]
+
+
+@pytest.mark.parametrize('matchers', ['', 'folding-first', 'one-way-first', 'anchors-first', 'exact-first'])
+def test_beside_a_name_in_the_case_typed_one_in_another_changes_nothing(remote, matchers):   # noqa: F811
+	# (whatever matchers the operator has, or none)
+	host = host_with(remote, ['srv/{}/{}'.format(number, name) for number, row in enumerate(BESIDE) for name in row[0] if name[-1] != '@'] + ['srv/dir/'])
+	for number, row in enumerate(BESIDE):
+		for name in row[0]:
+			if name[-1] == '@':
+				os.symlink('../dir', str(host.home / 'root/srv' / str(number) / name[:-1]))
+	session = zsh_of(host, extra='setopt complete_in_word\n' + (matchers and matching(matchers)))
+	went = []
+	try:
+		for number, (names, text, rest, _) in enumerate(BESIDE):
+			front = 'mssh web1 {}ls /srv/{}/'.format('"' if rest == '"' else '', number)
+			session.send(front + text + rest + LEFT * len(rest) + '\t')
+			session.settle_down()
+			line = session.line_after('Z', '')
+			assert line.startswith(front), line
+			went.append((names, text, rest, line[len(front):]))
+			cleared(session)
+	finally:
+		session.close()
+	assert went == BESIDE
+
+
+@pytest.mark.parametrize('settings', ['', "zstyle ':completion:*' menu select", "zstyle ':completion:*' menu no\nzstyle ':completion:*' completer _oldlist _complete"],
+	ids=['auto_menu', 'menu-select', 'old-list'])
+@pytest.mark.parametrize('matchers', ['folding-first', 'exact-first'])
+@pytest.mark.parametrize('names, text, rest', [
+	(['SparkJobs/', 'sparkjobs.old/'], 'SPA', ''), (['DATA/', 'data.txt'], 'DaT', ''), (['Makefile', 'MANIFEST.in'], 'ma', ''), (['Logs/', 'logs.old/'], 'LO', '"'), (['Logs/', 'logs.old/'], 'LO', ' -l'),
+	(['Logs/', 'logs.old/'], 'LO', '  '),
+])
+def test_where_names_have_the_letters_typed_in_several_cases_the_line_stays(remote, names, text, rest, matchers, settings):   # noqa: F811
+	# (zsh writes a start of its own files there that none of them has: Sparkjobs)
+	host = host_with(remote, ['srv/' + name for name in names])
+	session = zsh_of(host, extra=matching(matchers, 'setopt complete_in_word', settings))
+	line = 'mssh web1 {}ls /srv/{}'.format('' if rest in ('', ' -l') else '"', text)
+	try:
+		for count in (1, 2, 3):
+			session.send(line + rest + LEFT * len(rest))
+			for _ in range(count):
+				session.send('\t')
+				session.settle_down()
+			assert session.line_after('Z', '').rstrip(' ') == (line + 'Z' + rest).rstrip(' '), count
+			cleared(session)
+	finally:
+		session.close()
+
+
+# (the text behind the cursor)
+@pytest.mark.parametrize('rest', ['', '"', ' -l', '/x'])
+@pytest.mark.parametrize('names, text, start', [(['Data-old/', 'Data-new'], 'da', 'Data-'), (['Data/'], 'DA', 'Data'), (['Data'], 'da', 'Data')])
+def test_keys_typed_on_go_behind_what_went_in_in_another_case(remote, names, text, start, rest):   # noqa: F811
+	host = host_with(remote, ['srv/' + name for name in names])
+	session = zsh_of(host, extra=matching('folding-first', 'setopt complete_in_word'))
+	front = 'mssh web1 {}ls /srv/'.format('"' if rest == '"' else '')
+	try:
+		session.send(front + text + rest + LEFT * len(rest) + '\t')
+		session.settle_down()
+		assert session.line_after('Z', '') == front + start + '/' * (names == ['Data/'] and not rest) + 'Z' + rest
+	finally:
+		session.close()
+
+
+def test_the_cursor_goes_behind_the_slash_of_a_directory_typed_in_another_case_in_front_of_blanks(remote):   # noqa: F811
+	# (in a quote left open)
+	session = zsh_of(host_with(remote, ['srv/Data/']), extra=matching('folding-first', 'setopt complete_in_word'))
+	try:
+		session.send('mssh web1 "cat /srv/da  ' + LEFT * 2 + '\t')
+		session.settle_down()
+		assert session.line_after('Z', '').rstrip(' ') == 'mssh web1 "cat /srv/Data/Z'
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, rest, expected', [
+	# what stands behind the cursor, and in front of the last part, stays; no / and no space goes in in front of it
+	('mssh web1 "ls /srv/da', '; id"', 'mssh web1 "ls /srv/Data; id"'), ('mssh web1 rm -rf /srv/da', '/*', 'mssh web1 rm -rf /srv/Data/*'),
+	# behind the one name, a file here, no space either, and its quote stays open: the host has not said whether it is a link to a directory
+	("mssh web1 cat '/srv/'\\zz/SY", '', "mssh web1 cat '/srv/'\\zz/syslog"), ('mssh web1 "x \\$HOME\ncat /srv/zz/SY', '', 'mssh web1 "x \\$HOME\ncat /srv/zz/syslog'),
+	# with more of the name behind the cursor the line stays, whatever its case
+	('mssh web1 ls /srv/da', 'ta', 'mssh web1 ls /srv/data'), ('mssh web1 ls /srv/da', 'TA', 'mssh web1 ls /srv/daTA'), ('mssh web1 rm /srv/b/da', 'a', 'mssh web1 rm /srv/b/daa'),
+	('mssh web1 cat /srv/e/sy', 'slog', 'mssh web1 cat /srv/e/syslog'), ('mssh web1 cat /srv/f/da', 'ta', 'mssh web1 cat /srv/f/data'),
+	('mssh web1 cat /srv/g/REA', '.md', 'mssh web1 cat /srv/g/REA.md'),
+	# the start of a name that cannot stand there whole
+	('mssh web1 cat /opt/m', '', 'mssh web1 cat /opt/My'), ('mssh web1 "cat /opt/m', '', 'mssh web1 "cat /opt/My'),
+	# a directory in front in another case, and letters with a quote among them: as typed
+	('mssh web1 ls /SRV/da', '', 'mssh web1 ls /SRV/da'), ('mssh web1 cat /srv/zz/S"Y', '', 'mssh web1 cat /srv/zz/S"Y'),
+])
+def test_a_name_in_another_case_changes_its_own_letters_alone(remote, line, rest, expected):   # noqa: F811
+	host = host_with(remote, TREE + ['srv/Data/', 'srv/b/Da', 'srv/e/SysLog', 'srv/f/DATA', 'srv/g/readme.MD'])
+	if '/SRV' in line and (host.home / 'root' / 'SRV').exists():
+		pytest.skip("a file system that ignores case: the host's /SRV is its /srv there")
+	assert as_typed(typed(host, keyed(line + rest), LEFT * len(rest) + '\t', extra='setopt complete_in_word\n' + STYLES)) == expected
+
+
+# (the typed text behind /srv/, the line's end behind TAB)
+LONE_LINKS = [
+	# typed in its case beside a name in another one, which a matcher that takes no capital typed as a small letter leaves out
+	('a/Lo', 'a/Logs'), ('b/Py', 'b/Python'),
+	# typed whole: its /
+	('c/Logs', 'c/Logs/'),
+	# typed in another case, alone
+	('d/cur', 'd/Current'),
+	# of two that go on in any case, the one that the matcher takes
+	('e/Lo', 'e/LOgs'),
+]
+
+
+@pytest.mark.parametrize('matchers', ["'m:{a-z}={A-Za-z}' 'r:|[._-]=* r:|=*'", "'' 'm:{a-z}={A-Z}'"], ids=['one-way-first', 'empty-first'])
+def test_a_lone_link_gets_no_space_whatever_other_cases_stand_beside_it(remote, matchers):   # noqa: F811
+	host = host_with(remote, ['srv/dir/', 'srv/a/logfile', 'srv/b/python-libs', 'srv/c/', 'srv/d/', 'srv/e/lOgs2'])
+	if not (host.home / 'root' / 'SRV').exists():
+		# (a file system that ignores case holds one of logs and Logs alone)
+		(host.home / 'root' / 'srv' / 'c' / 'logs').write_text('')
+	for link in ('a/Logs', 'b/Python', 'c/Logs', 'd/Current', 'e/LOgs'):
+		os.symlink('../dir', str(host.home / 'root' / 'srv' / link))
+	session = zsh_of(host, extra="zstyle ':completion:*' matcher-list " + matchers)
+	went = []
+	try:
+		for text, _ in LONE_LINKS:
+			went.append((text, session.line_after('mssh web1 ls /srv/' + text)[len('mssh web1 ls /srv/'):]))
+			cleared(session)
+	finally:
+		session.close()
+	assert went == LONE_LINKS
+
+
+# (what one TAB gives, and what the next one, now in the name's own case, puts behind it)
+@pytest.mark.parametrize('line, once, twice', [
+	('mssh web1 ls /srv/LIN', 'mssh web1 ls /srv/linked', '/'), ('mssh web1 cat /srv/zz/SY', 'mssh web1 cat /srv/zz/syslog', ' '),
+	('mssh web1 "cat /srv/zz/SY', 'mssh web1 "cat /srv/zz/syslog', '" '),
+])
+def test_a_second_tab_ends_a_name_typed_in_another_case(remote, line, once, twice):   # noqa: F811
+	# (where the first matcher ignores the case both ways)
+	session = zsh_of(host_of(remote), extra=matching('folding-first'))
+	try:
+		assert session.line_after(line) == once
+		cleared(session)
+		assert session.line_after(line, '\t\t') == once + twice
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('settings, keys', [('', '\t\t\t'), ("zstyle ':completion:*' menu select", '\t\t\t\r')], ids=['auto_menu', 'menu-select'])
+def test_a_name_in_another_case_is_listed_and_chosen_in_the_menu(remote, settings, keys):   # noqa: F811
+	host = host_with(remote, ['srv/two/Log-a', 'srv/two/Log-B/'])
+	session = zsh_of(host, extra=STYLES + '\n' + settings)
+	try:
+		session.send('mssh web1 "ls /srv/two/lo')
+		for number, key in enumerate(keys):
+			session.settle_down()
+			if number == 2:
+				# (the second TAB lists both)
+				rows = ' '.join(screen(session))
+				assert 'Log-a' in rows and 'Log-B' in rows, rows
+			session.send(key)
+		session.settle_down()
+		assert session.line_after('', '') in ('mssh web1 "ls /srv/two/Log-B', 'mssh web1 "ls /srv/two/Log-B/', 'mssh web1 "ls /srv/two/Log-a"')
+	finally:
+		session.close()
 
 
 # several names, and one, that end in what stands behind the cursor; a link to a directory beside a directory, a name cut short beside a whole one
@@ -244,13 +615,14 @@ def test_a_name_chosen_in_the_menu_goes_in_front_of_the_end_that_stands_there(re
 		session.close()
 
 
-def test_a_name_chosen_beside_a_cut_one_gets_its_end_once(remote):   # noqa: F811
-	# (one of several is cut short, "a x", so those that end in b are not offered alone: the end still stays out of what goes in)
-	session = zsh_of(host_with(remote, ['srv/cut/a x', 'srv/cut/a1b', 'srv/cut/a2b']), extra='setopt complete_in_word')
+# "a xb" is cut short and ends in the b that stands there: that end stays out of what goes in of all three (the list, the menu's first name, its second).
+# "a x" does not end so and is left out, which leaves one TAB fewer
+@pytest.mark.parametrize('cut, keys', [('a xb', '\t\t\t'), ('a x', '\t\t')])
+def test_a_name_chosen_beside_a_cut_one_gets_its_end_once(remote, cut, keys):   # noqa: F811
+	session = zsh_of(host_with(remote, ['srv/cut/' + cut, 'srv/cut/a1b', 'srv/cut/a2b']), extra='setopt complete_in_word')
 	try:
 		session.send('mssh web1 rm /srv/cut/ab' + LEFT)
-		# (the list, the menu's first name, its second)
-		for key in '\t\t\t':
+		for key in keys:
 			session.settle_down()
 			session.send(key)
 		session.settle_down()
@@ -616,7 +988,8 @@ def test_a_host_that_gives_no_names_is_asked_once_a_tab(remote):   # noqa: F811
 	# behind sudo zsh asks mssh's function again for each matcher and completer, while nothing goes in: each would wait for the host again
 	host = host_with(remote, [])
 	(host.log / 'L').write_text('echo MSSH-LIST; echo MSSH-END 2\n')
-	line = 'sudo mssh web1 cat /srv/zz/no'
+	# (a path that starts in no folder of this machine's, or one of the matchers here completes it: /srv to /private, where there is no /srv)
+	line = 'sudo mssh web1 cat /nowhere-of-ours/zz/no'
 	session = zsh_of(host, extra=STYLES)
 	try:
 		for asked in (2, 4):   # (and again at the next TAB)
@@ -744,6 +1117,14 @@ def meanwhile(host, line, keys, then='', which='L', **how):
 		return session.line_after('', '')
 	finally:
 		session.close()
+
+
+@pytest.mark.parametrize('line, keys, expected', [
+	('mssh web1 "ls\nrm -rf /srv/one/', '*"', 'mssh web1 "ls\nrm -rf /srv/one/data"*"'),
+	("mssh web1 'ls\nrm -rf /srv/one/", '', "mssh web1 'ls\nrm -rf /srv/one/data' "),
+])
+def test_keys_typed_while_the_host_is_asked_for_a_name_on_a_second_line(remote, line, keys, expected):   # noqa: F811
+	assert as_typed(meanwhile(host_with(remote, TREE + ONE), keyed(line), keys)) == expected
 
 
 @pytest.mark.parametrize('line, keys, expected', [
@@ -929,6 +1310,16 @@ AS_TYPED += [('setopt rc_quotes', line, '', line + 'og-', closer) for line, clos
 AS_TYPED += [('setopt complete_in_word', "mssh web1 $'rm -rf /srv/lo/l", '', "mssh web1 $'rm -rf /srv/lo/log-", "'")]
 
 
+# the double quotes of the other command hold a $VAR or backticks, and a quote of the mssh command's: TAB leaves them, however it is bound
+AS_TYPED += [(setting, line, rest, line + rest, closer) for setting in ('', "bindkey '^I' complete-word", "bindkey '^I' menu-complete")
+	for line, rest, closer in [
+		('bash -c "mssh web1 \'cat $HOME; cat /srv/lo/l', '', '\'"'),
+		('bash -c "mssh web1 \'cat $HOME; cat /srv/lo/l', '\'"', ''),
+		('watch "mssh web1 \\"cat $HOME; cat /srv/lo/l', '', '\\""'),
+		('su root -c "mssh web1 \'cat `echo /etc`; cat /srv/lo/l', '', '\'"'),
+	]]
+
+
 def as_it_stands(session):
 	'''The line as zsh has it, which stays.'''
 	session.send(session.print_key)
@@ -1050,6 +1441,66 @@ def test_a_directory_s_slash_goes_at_keys_typed_while_the_host_is_asked(remote, 
 	assert (host.home / 'ran').read_text() == ran
 
 
+def test_an_expansion_typed_escaped_inside_another_command_s_quotes_keeps_the_host_s_names(remote):   # noqa: F811
+	host = host_of(remote)
+	(host.home / 'zzlocal1').write_text('')
+	# (the line, what goes in: the host's names do, this machine's leave the line as typed)
+	rows = [('bash -c "mssh web1 \'echo \\$HOSTNAME; cat /srv/zz/sy', 'slog\' '), ('sh -c "mssh web1 \'echo \\`date\\`; cat /srv/zz/sy', 'slog\' '),
+		('bash -c "mssh web1 \'echo \\$HOSTNAME; cat zzlo', ''), ('bash -c "mssh web1 \'cat \\$HOME; cat zzlo', '')]
+	session = zsh_of(host)
+	try:
+		assert [session.line_after(line) for line, _ in rows] == [line + added for line, added in rows]
+	finally:
+		session.close()
+
+
+def test_with_the_cursor_inside_a_word_quoted_twice_the_line_stays_as_typed(remote):   # noqa: F811
+	# complete_in_word: in a quote inside another command's quotes zsh writes the line wrongly at an insert in front of text of the word.
+	# (another command's quotes alone, the last row, complete there)
+	host = host_of(remote)
+	(host.home / 'zzlocal1').write_text('')
+	# (the line up to the cursor, what stands behind it, what the line is then)
+	rows = [(line, rest, line + rest) for line, rest in (('bash -c \'mssh web1 "echo \\$HOME; cat x', ' && y"\''), ('sh -c \'mssh web1 "echo; cat x', ' && y"\''),
+		('bash -c "mssh web1 \'ls --al', 'l\'"'))]
+	rows.append(('bash -c "mssh --file zzlo', 'al1 -su web1"', 'bash -c "mssh --file zzlocal1 -su web1"'))
+	session = zsh_of(host, extra='setopt complete_in_word')
+	try:
+		went = [key_by_key(session, line, rest, ['\t', '\t']) for line, rest, _ in rows]
+	finally:
+		session.close()
+	assert went == [expected for _, _, expected in rows]
+
+
+def key_by_key(session, line, rest, keys):
+	'''The line after keys, each pressed when the shell has done with the one before, the cursor in front of rest.'''
+	session.send(line + rest + LEFT * len(rest))
+	for key in keys:
+		session.settle_down()
+		session.send(key)
+	return session.line_after('', '')
+
+
+@pytest.mark.parametrize('settings', ["zstyle ':completion:*' menu no", 'unsetopt auto_menu', ''], ids=['menu-no', 'no-auto-menu', 'default'])
+def test_with_oldlist_a_later_tab_leaves_the_quotes_of_the_word(remote, settings):   # noqa: F811
+	# the completer _oldlist used the list of the TAB before once more, and zsh wrote the word from it without its quotes
+	host = host_of(remote)
+	for name in ('zzlocal1', 'zzlocal2'):
+		(host.home / name).write_text('')
+	# (the line up to the cursor, what stands behind it, the keys: Ctrl-D lists)
+	rows = [(line, '', keys) for line in ('mssh web1 "ls /srv/zz/se', "mssh web1 'cat /srv/zz/se", 'mssh web1 "ls zzl', 'mssh "we')
+		for keys in (['\t', '\t'], ['\t', '\t', '\t'], ['\t', '\x04'])]
+	rows += [('mssh web1 "ls /srv/zz/se', '  ', ['\t'] * tabs) for tabs in (2, 3)]
+	went = []
+	for extra in (settings, "zstyle ':completion:*' completer _oldlist _complete\n" + settings):
+		session = zsh_of(host, extra=extra)
+		try:
+			went.append([key_by_key(session, line, rest, keys) for line, rest, keys in rows])
+		finally:
+			session.close()
+	assert [got for got, (line, _, _) in zip(went[1], rows) if not got.startswith(line)] == []
+	assert went[1] == went[0]
+
+
 # ---------------------------------------------------------------- the line typed stays here
 def pipes_of(pid):
 	'''The pipes that process pid holds.'''
@@ -1109,3 +1560,50 @@ def test_with_all_export_no_word_of_the_line_reaches_ssh(remote):   # noqa: F811
 	finally:
 		session.close()
 	assert len(host.calls()) == 4 and 'hunter2' not in (host.log / 'environment').read_text()
+
+
+def test_with_all_export_the_lines_that_the_glue_keeps_stay_unexported(remote):   # noqa: F811
+	# looked at by a program that a completion starts: after TAB, and after a fetch of zsh-autosuggestions' that runs in the operator's
+	# options, as its key autosuggest-fetch does (two functions here stand for the plugin)
+	host = host_with(remote, ['srv/zz/syslog'],
+		history=['17900000{:02d}\t/x/multiSSH3.py\t-su\tweb1\t"envcmd alpha beta"'.format(number) for number in range(6)])
+	# (warn_nested_var, zsh 5.4 and later: nothing is said of the glue's variable for the grey text)
+	extra = ('setopt all_export\nsetopt warn_nested_var 2>/dev/null\n_envcmd() { env >> $HOME/env; compadd alpha }\ncompdef _envcmd envcmd\n'
+		# (with this set the fetch gets the time a TAB does, not 80 ms)
+		'typeset -g ZSH_AUTOSUGGEST_USE_ASYNC=\n'
+		'_zsh_autosuggest_start() { }\n_zsh_autosuggest_fetch_suggestion() { typeset -g suggestion; _zsh_autosuggest_strategy_mssh "$1" }\n'
+		'_fetch() { local suggestion; _zsh_autosuggest_fetch_suggestion "$BUFFER"; print -r -- $#suggestion > $HOME/fetched }\n'
+		'zle -N _fetch; bindkey "^X^F" _fetch')
+	line = 'mssh -p hunter2 web1 envcmd al'
+	session = zsh_of(host, extra=extra)
+	try:
+		assert session.line_after('envcmd hunter2 al').rstrip() == 'envcmd hunter2 alpha'
+		session.send(line)
+		session.settle_down()
+		session.send('\x18\x06')
+		session.settle_down()
+		assert int((host.home / 'fetched').read_text()) > len(line)
+		assert session.line_after('').rstrip() == line + 'pha'
+		shown = session.output
+	finally:
+		session.close()
+	assert b'_mssh_complete_own' not in shown
+	seen = (host.home / 'env').read_text()
+	assert 'PATH=' in seen and 'hunter2' not in seen
+
+
+@pytest.mark.parametrize('line', ['mssh -p hunter2 web1 "envcmd al', 'mssh web1 "mysql -phunter2; envcmd al', 'mssh web1 "echo hunter2 $HOME; envcmd al',
+	"mssh -p hunter2 web1 'envcmd al"])
+def test_with_all_export_zsh_s_completion_parameters_stay_unexported_in_mssh_s_completion(remote, line):   # noqa: F811
+	# all_export, and a completion that starts a program inside the quote of a quoted command: looked at by that program
+	host = host_with(remote, ['srv/zz/syslog'])
+	extra = 'setopt all_export\n_envcmd() { env >> $HOME/env; compadd alpha; env >> $HOME/env }\ncompdef _envcmd envcmd'
+	session = zsh_of(host, extra=extra)
+	try:
+		assert session.line_after(line).rstrip(' "\'').endswith('alpha')
+		shown = session.output
+	finally:
+		session.close()
+	seen = (host.home / 'env').read_text()
+	assert 'PATH=' in seen and not [row for row in seen.splitlines() if 'hunter2' in row or 'envcmd' in row]
+	assert b'_mssh:' not in shown
