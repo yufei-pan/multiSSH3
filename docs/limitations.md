@@ -932,6 +932,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: 6.93.
 - Noted: 2026-12-30, in 6.92's final review.
 
+### With `-M` in front, a `-f` or `-G` behind the words for ipmitool has no mark before Enter
+- Kind: deferred
+- What the operator sees: `mssh -M bmc1 power -f a` copies `a` over ssh in place of running ipmitool, as up to 6.91, and mssh's note at Enter says that it took `-f`.
+  The mark under `-f` before Enter, which 6.91 drew, is gone; so are those of `-fs`, `-s` and `-G`.
+- Why: by the rule no command starts behind `-M`, so the completion does not ask mssh about such a line.
+- The way out: write mssh's options in front of the hosts.
+- Revisit when: 6.93.
+- Noted: 2026-12-30, in 6.92's final review.
+
 ### mssh cannot see the quotes around a command of one word
 - Kind: known limitation
 - What the operator sees: in `mssh "$HOSTS" "$COMMAND" -t 30` the `-t 30` is mssh's where `$COMMAND` holds a blank ( `df -h` ). Where it is one word ( `uptime` ), mssh takes the `-t 30` too, with a
@@ -2226,14 +2235,15 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: the next version.
 
 ### TAB takes a copy's destination that only the shell can name for a program
-- Kind: deferred
+- Kind: known limitation
 - What the operator sees: in `mssh web1 $DEST -f a<TAB>` (`-fs` too) with `DEST` not exported, or set to anything but a plain path from `/` on, and behind `$(pwd)`, a pattern or braces, all with no `/`
   at the end, and behind a variable in front of the destination, TAB completes the file as it does behind a program, and the marks before Enter read the line so. Plain names go in as
   before. A name with a blank does not come. One with a `(`, a `;` or a quote in it goes in with more backslashes: mssh says `no source files` and does not copy it (the file of another
   `-f` it does copy). With a `-G` behind the destination no host is asked. No file comes in the line editor, nor in zsh behind `--file=`.
 - The way out: the options in front of the hosts: `mssh -f FILE web1 $DEST`. Or `$DEST/`, where nothing stands in front of it.
 - Why: `$DEST -f FILE` and `$TOOL -f FILE` look alike to TAB, but mssh copies behind the one and runs the other, where the hosts read the name once more.
-- Revisit when: the second step of the rule for options (README, "Remote commands with options"): the `-f` on such a line is then always the command's.
+- Revisit when: an operator misses such names. (From the second step of the rule for options on, README "Remote commands with options", the `-f` on such a line is the command's at Enter too.)
+- Approved: chief's decision C1869, 2026-12-30 (not the user's words; to undo: "TAB reads such a line as a copy, as up to 6.91").
 
 ### zsh: TAB can take the outer quotes off a command written in two quoted pieces
 - Kind: deferred
