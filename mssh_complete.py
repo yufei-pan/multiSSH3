@@ -1245,6 +1245,11 @@ def line_roles(words, spec, current=None):
 		if role == ROLE_VALUE and '$' in text and _wants_a_number(wants):
 			# (a number that only the shell knows, -t $T: a whole one in its place)
 			text = _whole_value(wants)
+		elif index < rule.end and '$' in text:
+			# (in the option's own word too: --timeout=$T, -t$T)
+			option, value = (read_option_word(text, spec)[1] or [(None, None)])[-1][:2]
+			if value and '$' in value and _wants_a_number(option):
+				text = text[:-len(value)] + _whole_value(option)
 		if index == rule.end and index != current:
 			# (whether a -f behind a program is mssh's hangs on which program it is: $HOME/bin/tool. One that only the shell can name, $(which tool), counts as a program,
 			# so that a file's name goes in as the hosts read it: where the word is a copy's destination after all, $DEST, mssh finds no file of a name with a ; in it,

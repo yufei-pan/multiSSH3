@@ -494,7 +494,7 @@ def test_a_copy_s_destination_that_is_known_or_ends_in_a_slash_leaves_mssh_its_o
 	assert (context.slot, context.option.dest) == ('value', 'file')
 
 
-@pytest.mark.parametrize('front', ['-t 5', '-t $T', '-t "$T"', '-t $(cat n)', '-t ${T:-5}'])
+@pytest.mark.parametrize('front', ['-t 5', '-t $T', '-t "$T"', '-t $(cat n)', '-t ${T:-5}', '-t=$T', '-t$T', '--timeout=$T', '--timeout="$T"', '-qt$T'])
 def test_a_number_that_the_shell_makes_is_asked_about_as_one(spec, front):
 	# (tool: no program here, so its -f is mssh's)
 	context = mc.parse_context('mssh {} web1 tool -f a/My'.format(front), '', spec)
