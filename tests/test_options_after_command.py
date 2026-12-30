@@ -158,6 +158,10 @@ def test_ipmitool_commands_with_a_blank_in_a_word_have_no_note(read, monkeypatch
 	assert read(argv) == ("ipmi sdr 'power status'", [])
 
 
+def test_the_line_kept_of_several_ipmitool_commands_has_no_semicolon():
+	assert multiSSH3.getStrCommand('web1', ['sdr', 'power status'], ipmi=True, typed_hosts=True).endswith(" web1 sdr 'power status'")
+
+
 def test_the_note_on_several_ipmitool_commands_names_one_run_for_each(read, monkeypatch):
 	monkeypatch.setattr(multiSSH3, 'input_with_timeout_and_countdown', lambda *args, **more: 'm')
 	assert read(['-M', 'web1', 'sdr', 'sel']) == ('ipmi sdr sel', [multiSSH3._IPMI_COMMANDS_NOTE.format(2)])

@@ -9883,7 +9883,8 @@ def _as_up_to_6_91(typed, actions):
 		_stop_at_ea_wanting_a_value(args, parser)
 	except SystemExit:
 		return None
-	if _is_no_copy(args, typed, actions):
+	# (an empty word in front of a command, a script's "$SUDO" with nothing in it: `'' rm -f FILE` is no copy to it)
+	if _is_no_copy(args, typed, actions) or len(args.commands) > 1 and _empty_destination(args.file, args.commands[:1], args.file_sync, args.gather_mode):
 		return None
 	taken, text = _options_typed(typed, actions)[0], _OPTIONS_NOTE
 	command = _own_words(typed, actions)[1]

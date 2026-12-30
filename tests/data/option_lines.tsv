@@ -32,6 +32,8 @@ web1 grep -f a.txt /etc/passwd	exit 66	run 'grep -f a.txt /etc/passwd'	run 'grep
 web1 du -s /srv	exit 66	run 'du -s /srv'	run 'du -s /srv'	-
 web1 /usr/bin/tail -f /var/log/x	exit 66	run '/usr/bin/tail -f /var/log/x'	run '/usr/bin/tail -f /var/log/x'	-
 web1 sudo rm -f a.txt	exit 66	run 'sudo rm -f a.txt'	run 'sudo rm -f a.txt'	-
+web1 '' rm -f a.txt	exit 66	run ' rm -f a.txt'	run ' rm -f a.txt'	-
+web1 ssh -ea -vp	exit 2	run 'ssh -ea -vp'	run 'ssh -ea -vp'	-
 web1 LANG=C grep -f a.txt b.txt	exit 66	run 'LANG=C grep -f a.txt b.txt'	run 'LANG=C grep -f a.txt b.txt'	-
 web1 ls -G	run ls	run 'ls -G'	run 'ls -G'	-
 web1 ls -Gq	run ls [no_watch=True]	run 'ls -Gq'	run 'ls -Gq'	-
@@ -82,6 +84,7 @@ web1,web2 hostname uptime -11	run hostname uptime [hosts=web1,web2 oneonone=True
 # copies
 -f a.txt web1 /tmp/ -q	copy /tmp/ [file=['a.txt'] no_watch=True]	copy /tmp/ [file=['a.txt'] no_watch=True]	copy /tmp/ [file=['a.txt'] no_watch=True]	-
 web1 -f a.txt /tmp/ -u root	copy /tmp/ [file=['a.txt'] username=root]	copy /tmp/ [file=['a.txt'] username=root]	copy /tmp/ [file=['a.txt'] username=root]	-
+web1 -f a.txt /tmp/ -f b.txt	copy /tmp/ [file=['a.txt', 'b.txt']]	copy /tmp/ [file=['a.txt', 'b.txt']]	copy /tmp/ [file=['a.txt', 'b.txt']]	-
 -f a.txt web1 'x y' -f b.txt	copy 'x y' [file=['a.txt', 'b.txt']]	copy 'x y' [file=['a.txt', 'b.txt']]	copy 'x y' [file=['a.txt', 'b.txt']]	-
 web1 -fs a.txt b.txt -q	copy b.txt [file=['a.txt'] file_sync=True no_watch=True]	copy b.txt [file=['a.txt'] file_sync=True no_watch=True]	copy b.txt [file=['a.txt'] file_sync=True no_watch=True]	-
 -G -f /var/log/x web1 ./logs/ -q	copy ./logs/ [file=['/var/log/x'] gather_mode=True no_watch=True]	copy ./logs/ [file=['/var/log/x'] gather_mode=True no_watch=True]	copy ./logs/ [file=['/var/log/x'] gather_mode=True no_watch=True]	-
