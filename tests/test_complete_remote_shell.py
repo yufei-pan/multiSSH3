@@ -103,11 +103,109 @@ COMPLETED = [
 	("mssh web1 'ls /srv/li", "mssh web1 'ls /srv/linked"),
 	('mssh web1 ls "/srv/li', 'mssh web1 ls "/srv/linked'),
 	('mssh -f x web1 /srv/li', 'mssh -f x web1 /srv/linked'),
+	# behind an option of a command without quotes that is the command's, where mssh up to 6.91 took it for its own and did nothing
+	('mssh web1 tail -f /srv/zz/sy', 'mssh web1 tail -f /srv/zz/syslog '),
+	('mssh web1 rm -rf /srv/zz/c', 'mssh web1 rm -rf /srv/zz/conf.d/'),
+	('mssh web1 ls -G /srv/z', 'mssh web1 ls -G /srv/zz/'),
+	# in the place of a password of mssh's, now or up to 6.91: nothing goes in and nobody is asked
+	('mssh web1 uptime -p /srv/zz/sy', 'mssh web1 uptime -p /srv/zz/sy'),
+	('mssh web1 tail -f /x -p /srv/zz/sy', 'mssh web1 tail -f /x -p /srv/zz/sy'),
 	# typed whole: its "/", as bash does it
 	('mssh web1 ls /srv/linked', 'mssh web1 ls /srv/linked/'),
 	("mssh web1 'ls /srv/linked", "mssh web1 'ls /srv/linked/"),
 	('mssh -f x web1 /srv/linked', 'mssh -f x web1 /srv/linked/'),
 ]
+
+
+@pytest.mark.parametrize('setting, expected', [('on', ['', '.only ', '', '']), ('off', ['alpha ', '', 'a', 'link'])])
+@pytest.mark.parametrize('where', ['readline', 'editor', 'ble'])
+def test_the_host_s_dot_files_come_where_readline_takes_its_own(remote, where, setting, expected):   # noqa: F811
+	# (match-hidden-files; without it a hidden name comes behind a "." alone)
+	host = host_with(remote, ['srv/d/.hid', 'srv/d/alpha', 'srv/h/.only', 'srv/s/.b', 'srv/s/ab', 'srv/s/ac', 'srv/k/.hid'])
+	# (a lone link to a directory among hidden names: alone where those are none, so no / and no space)
+	os.symlink('../d', str(host.home / 'root/srv/k/link'))
+	extra = "bind 'set match-hidden-files {}'".format(setting)
+	session = blesh_of(host, extra) if where == 'ble' else editor_of(host, extra) if where == 'editor' else session_of(host, extra)
+	lines = ['mssh web1 ls /srv/' + folder for folder in ('d/', 'h/', 's/', 'k/')]
+	try:
+		went = [tabbed(session, line) if where == 'ble' else edited(host, session, line) if where == 'editor' else session.line_after(line) for line in lines]
+		assert went == [line + added for line, added in zip(lines, expected)]
+		if where == 'readline':
+			assert session.line_after('mssh web1 ls /srv/h/.') == 'mssh web1 ls /srv/h/.only '
+	finally:
+		session.close()
+
+
+# in a quote that the command opens itself (a command for sudo sh -c): what is new of the name goes in, no quote is closed and no space comes. (the line, what TAB adds)
+INNER = [
+	('mssh web1 "sudo sh -c \'tail /srv/zz/sy', 'slog'), ('mssh web1 \'sudo sh -c "tail /srv/zz/sy', 'slog'), ('mssh web1 \'cat "/srv/zz/sy', 'slog'),
+	('mssh web1 "cat \\"/srv/zz/sy', 'slog'), ('mssh web1 "cat \'/srv/zz/sy', 'slog'), ('mssh web1 "sudo sh -c \'cat \\"/srv/zz/sy', 'slog'),
+	('mssh web1 "cd /; sh -c \'id; tail /srv/zz/sy', 'slog'), ("mssh web1 'sh -c '\\''tail /srv/zz/sy", 'slog'), ('mssh web1 cat "\\"/srv/zz/sy', 'slog'),
+	('mssh web1 "sudo sh -c \'ls /srv/z', 'z/'), ('mssh web1 "sudo sh -c \'tail /srv/zz/se', 'cure.'), ('mssh web1 "cat \\"/srv/zz/se', 'cure.'), ('mssh web1 "sudo sh -c \'ls /srv/li', 'nked'),
+	('mssh web1 "sudo sh -c \'cat /opt/M', 'y'), ('mssh web1 "sudo sh -c \'cat /srv/zz/no', ''), ('mssh web1 "mysql -p\'x /srv/z', ''),
+]
+
+
+@pytest.mark.parametrize('bash_completion', [False, True], ids=['no-bash-completion', 'bash-completion'])
+def test_the_host_s_names_go_in_in_a_quote_of_the_command_s_own(remote, bash_completion):   # noqa: F811
+	if bash_completion and not os.path.exists('/usr/share/bash-completion/bash_completion'):
+		pytest.skip('bash-completion is not installed')
+	host = host_with(remote, TREE)
+	os.symlink(LINK[1], str(host.home / 'root' / LINK[0]))
+	session = session_of(host, bash_completion=bash_completion)
+	try:
+		assert [session.line_after(line) for line, _ in INNER] == [line + added for line, added in INNER]
+		# (one written \' in this shell's $'...'. More TABs add nothing; and with the rest of the command behind the cursor)
+		assert session.line_after("mssh web1 $'cat \\'/srv/zz/sy") == "mssh web1 $'cat \\'/srv/zz/syslog"
+		assert session.line_after(INNER[0][0], '\t\t\t') == ''.join(INNER[0])
+		rest = '; id\'"'
+		assert session.line_after(INNER[0][0] + rest, '\x1b[D' * len(rest) + '\t') == ''.join(INNER[0]) + rest
+	finally:
+		session.close()
+
+
+def test_menu_complete_puts_no_name_in_behind_a_quote_of_the_command_s_own(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = session_of(host, extra="bind 'TAB: menu-complete'")
+	try:
+		assert [session.line_after(line) for line, _ in INNER] == [line for line, _ in INNER]
+		assert session.line_after('mssh web1 tail /srv/zz/sy') == 'mssh web1 tail /srv/zz/syslog '
+	finally:
+		session.close()
+	# (nobody was asked for them)
+	assert len(host.calls()) == 2
+
+
+@pytest.mark.parametrize('key, extra', [('\t', "bind 'TAB: menu-complete'"), ('\x1b*', '')], ids=['menu-complete', 'insert-completions'])
+def test_a_key_that_puts_whole_words_in_puts_none_where_a_host_s_name_is_cut(remote, key, extra):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = session_of(host, extra=extra)
+	try:
+		lines = ['mssh web1 rm -rf /srv/cut/jo', "mssh web1 'rm -rf /srv/cut/jo", 'mssh web1 cat /opt/My', "mssh web1 'cat /opt/My"]
+		assert [session.line_after('\x05\x15' + line, key) for line in lines] == lines
+	finally:
+		session.close()
+
+
+def test_menu_complete_cycles_the_host_s_whole_names_beside_a_cut_one(remote):   # noqa: F811
+	host = host_with(remote, ['srv/e/notes.txt', 'srv/e/notes.txt~', 'srv/e/readme', 'srv/cut/job old/', 'srv/cut/job-new/'])
+	session = session_of(host, extra="bind 'TAB: menu-complete'")
+
+	def after(line, times):
+		# (one TAB at a time: a key that waits while the host is asked takes the space off)
+		session.send('\x05\x15' + line)
+		for _ in range(times):
+			session.send('\t')
+			session.settle_down()
+		return session.line_after('', '')
+
+	try:
+		front = 'mssh web1 cat /srv/e/'
+		assert [after(front, times) for times in (1, 2, 3)] == [front + 'notes.txt ', front + 'readme ', front]
+		# (one whole name beside a cut one: none, as it would look like the only one)
+		assert after('mssh web1 rm -rf /srv/cut/jo', 3) == 'mssh web1 rm -rf /srv/cut/jo'
+	finally:
+		session.close()
 
 
 @pytest.mark.parametrize('bash_completion', [False, True], ids=['no-bash-completion', 'bash-completion'])
@@ -118,6 +216,7 @@ def test_the_host_s_names_complete_the_path(remote, bash_completion, line, expec
 	host = host_with(remote, TREE + ['etc/passwd'])
 	os.symlink(LINK[1], str(host.home / 'root' / LINK[0]))
 	assert typed(host, line, bash_completion=bash_completion) == expected
+	assert ' -p ' not in line or host.calls() == []
 
 
 @pytest.mark.parametrize('opener', ['', "'", '"'])
@@ -289,6 +388,8 @@ def test_names_in_any_case_where_readline_ignores_it(remote):   # noqa: F811
 	host = host_with(remote, ['srv/Data/', 'srv/x'])
 	assert typed(host, 'mssh web1 ls /srv/da', extra="bind 'set completion-ignore-case on'") == 'mssh web1 ls /srv/Data/'
 	assert typed(host, 'mssh web1 ls /srv/da') == 'mssh web1 ls /srv/da'
+	# (the one name, a file: its space, and the end of the quote)
+	assert typed(host, 'mssh web1 "cat /srv/X', extra="bind 'set completion-ignore-case on'") == 'mssh web1 "cat /srv/x" '
 
 
 def test_a_thousand_names_insert_the_start_all_of_them_share(remote):   # noqa: F811
@@ -557,6 +658,157 @@ def test_the_other_shells_the_menu_and_typing_in_the_editor_ask_no_host(remote, 
 	assert host.calls() == []
 
 
+# ---------------------------------------------------------------- a quoted command of more than one line
+# (a line break as an operator types one, behind Ctrl-V; it comes into the line with a paste or from the history as well)
+def keyed(text):
+	return text.replace('\n', '\x16\n')
+
+
+# (the line in front of TAB, and what goes in behind it)
+MORE_LINES = [
+	# one name, several, none; a directory; a link to one; a name that cannot stand there whole
+	('mssh web1 "cat x\ncat /srv/zz/sy', 'slog" '),
+	("mssh web1 'cat x\ncat /srv/zz/sy", "slog' "),
+	('mssh web1 "cat x\ncat /srv/zz/s', ''),
+	('mssh web1 "cat x\ncat /srv/zz/se', 'cure.'),
+	('mssh web1 "cat x\ncat /srv/zz/no', ''),
+	('mssh web1 "cat x\nls /srv/z', 'z/'),
+	("mssh web1 'cat x\nls /srv/z", 'z/'),
+	('mssh web1 "cat x\nls /srv/li', 'nked'),
+	('mssh web1 "cat x\ncat /opt/M', 'y'),
+	# two line breaks, one behind the other too; one right in front of the path; a path in a line above, and blanks at the start of the line
+	('mssh web1 "cd /srv/zz\n\nls -l\ncat /srv/zz/sy', 'slog" '),
+	('mssh web1 "cat\n/srv/zz/sy', 'slog" '),
+	('mssh web1 "\n/srv/zz/sy', 'slog" '),
+	("mssh web1 'for n in 1 2; do\n   cat /srv/zz/sy", "slog' "),
+	('mssh web1 "ls /srv/other/ /opt/a/b\n  ls /srv/z', 'z/'),
+	# a quoted argument behind another word, and a copy's path in front
+	('mssh web1 cat "x\n/srv/zz/sy', 'slog" '),
+	# a line that goes on behind a backslash
+	("mssh web1 'cat x \\\n  /srv/zz/sy", "slog' "),
+	# what a quote of this shell's holds above stays as typed
+	("mssh web1 'awk \"{print \\$1}\" x\ncat /srv/zz/sy", "slog' "),
+	('mssh web1 "echo $HOME\ncat /srv/zz/sy', 'slog" '),
+]
+# and in bash, whose word is the text as typed, whatever backslashes stand in the lines above
+AS_TYPED_ABOVE = [
+	('mssh web1 "cat x \\\n/srv/zz/sy', 'slog" '),
+	('mssh web1 "echo \\$HOME \\"a b\\"\ncat /srv/zz/sy', 'slog" '),
+	("mssh web1 $'echo it\\n\ncat /srv/zz/sy", "slog' "),
+]
+
+
+def as_typed(text):
+	'''The command line that line_after gives, its line breaks as they were typed (the terminal writes a carriage return in front of each).'''
+	return text.replace('\r\n', '\n')
+
+
+def test_the_host_s_names_go_in_behind_a_line_break(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	os.symlink(LINK[1], str(host.home / 'root' / LINK[0]))
+	rows = MORE_LINES + AS_TYPED_ABOVE
+	session = session_of(host)
+	try:
+		assert [as_typed(session.line_after(keyed(line))) for line, _ in rows] == [line + put_in for line, put_in in rows]
+	finally:
+		session.close()
+	# (each asked the host once, those too that put nothing in)
+	assert len(host.calls()) == 2 * len(rows)
+
+
+# and in bash behind something on the same line that this shell takes out: a backslash, in double quotes or in $'...', and a tab between words
+TAKEN_IN_FRONT = [
+	('mssh web1 "awk \'{print \\$1}\' /srv/zz/sy', 'slog" '),
+	('mssh web1 "echo \\$HOME; cat /srv/zz/sy', 'slog" '),
+	('mssh web1 "grep \\"a b\\" /srv/zz/sy', 'slog" '),
+	('mssh web1 "for f in a; do cat \\$f /srv/zz/sy', 'slog" '),
+	("mssh web1 $'echo a\\tb; cat /srv/zz/sy", "slog' "),
+	('mssh web1 "echo \\$x;\tls\t/srv/z', 'z/'),
+]
+
+
+def test_a_backslash_typed_earlier_keeps_no_name_away(remote):   # noqa: F811
+	used = '1790000050\t/x/multiSSH3.py\t-su\tweb1\t"echo $HOME; zzdeploy now"'
+	host = host_with(remote, TREE, history=HISTORY + [used])
+	session = session_of(host)
+	try:
+		# (Ctrl-V in front of a tab typed as it is)
+		went = [session.line_after(line.replace('\t', '\x16\t')) for line, _ in TAKEN_IN_FRONT]
+		assert went == [line + put_in for line, put_in in TAKEN_IN_FRONT]
+		assert len(host.calls()) == 2 * len(TAKEN_IN_FRONT)
+		# (mssh's past commands that go on from the line, behind the text as typed)
+		assert session.line_after('mssh web1 "echo \\$HOME; zzdep') == 'mssh web1 "echo \\$HOME; zzdeploy now" '
+		host.forget()
+		# (behind a password option's name nothing is asked for: the word may be the password)
+		line = 'mssh web1 "echo \\$HOME; mysql --password /srv/zz/sy'
+		assert session.line_after(line) == line
+		assert host.calls() == []
+	finally:
+		session.close()
+
+
+# (mssh gets the bytes typed, and the name)
+GIVEN = 'mssh() { printf "%s|" "$@" > "$HOME/ran.new"; mv "$HOME/ran.new" "$HOME/ran"; }'
+RUN_LINES = [
+	('mssh web1 "cd /srv/zz\n\n  cat /srv/zz/sy', 'cd /srv/zz\n\n  cat /srv/zz/syslog'),
+	("mssh web1 'cat x\ncat /srv/zz/sy", 'cat x\ncat /srv/zz/syslog'),
+]
+
+
+@pytest.mark.parametrize('line, ran', RUN_LINES, ids=['double', 'single'])
+def test_enter_behind_a_name_on_a_second_line_runs_the_command_as_typed(remote, line, ran):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = session_of(host, extra=GIVEN)
+	try:
+		session.send(keyed(line) + '\t')
+		session.settle_down()
+		session.send('\r')
+		assert wait_until((host.home / 'ran').exists), screen(session)
+		assert (host.home / 'ran').read_text() == 'web1|' + ran + '|'
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('line, keys, expected', [
+	('mssh web1 "ls\nrm -rf /srv/one/', '*"', 'mssh web1 "ls\nrm -rf /srv/one/data"*"'),
+	('mssh web1 "cat x\nls /srv/z', 'x"', 'mssh web1 "cat x\nls /srv/zz/x"'),
+	("mssh web1 'ls\nrm -rf /srv/one/", '', "mssh web1 'ls\nrm -rf /srv/one/data' "),
+])
+def test_keys_typed_while_the_host_is_asked_for_a_name_on_a_second_line(remote, line, keys, expected):   # noqa: F811
+	assert as_typed(typed_meanwhile(host_with(remote, TREE + ONE), keyed(line), keys)) == expected
+
+
+def test_a_second_tab_lists_the_names_alone_behind_a_line_break(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	session = session_of(host)
+	try:
+		session.send(keyed('mssh web1 "ls /srv/other/\ncat /srv/zz/\t'))
+		session.settle_down()
+		mark = len(session.output)
+		session.send('\t')
+		session.settle_down('the second TAB')
+		session.read_for(0.3)
+		assert sorted(session.output[mark:].decode().split('@@READY@@')[0].split()) == sorted(IN_ZZ)
+	finally:
+		session.close()
+
+
+def test_a_name_on_a_second_line_in_any_case(remote):   # noqa: F811
+	host = host_with(remote, ['srv/Data/', 'srv/x'])
+	line = 'mssh web1 "cat x\nls /srv/'
+	assert as_typed(typed(host, keyed(line + 'da'), extra="bind 'set completion-ignore-case on'")) == line + 'Data/'
+
+
+def test_a_lone_link_in_another_case_gets_no_space(remote):   # noqa: F811
+	host = host_with(remote, TREE)
+	os.symlink(LINK[1], str(host.home / 'root' / LINK[0]))
+	session = session_of(host, extra="bind 'set completion-ignore-case on'")
+	try:
+		assert session.line_after('mssh web1 ls /srv/LIN') == 'mssh web1 ls /srv/linked'
+	finally:
+		session.close()
+
+
 # ---------------------------------------------------------------- mssh's line editor
 LEFT = '\x1b[D'
 # (of a glue file from before, whose editor is not told what MSSH_COMPLETE_REMOTE_TIMEOUT says)
@@ -618,6 +870,7 @@ def test_the_editor_puts_the_host_s_names_in(remote):   # noqa: F811
 	session = editor_of(host)
 	try:
 		assert [edited(host, session, line) for line, _ in COMPLETED] == [expected for _, expected in COMPLETED]
+		assert [edited(host, session, line) for line, _ in INNER[:-1]] == [line + added for line, added in INNER[:-1]]
 	finally:
 		session.close()
 
@@ -631,6 +884,76 @@ def test_the_editor_s_tab_puts_in_what_bash_s_own_does(remote, opener):   # noqa
 		for number, (names, text) in enumerate(rows):
 			line = 'mssh web1 {}ls /{}/scratch/{}'.format(opener, number, text)
 			assert ' ' + edited(host, session, line) == session.line_after(' ' + line), (names, text)
+	finally:
+		session.close()
+
+
+# (mssh's history: the time, the program, the run's options, its hosts, its command) a past command that ends in a "/", a path of a file option's
+# that is no directory here, and one that is
+ENDING_IN_A_SLASH = [('-su', '"du -sh scratch/"'), ('-su -f /no-such-place/dir/', '"x"'), ('-su -f Sub/deeper/', '"x"')]
+
+
+def test_the_editor_s_tab_closes_the_quote_behind_a_slash_where_bash_s_own_does(remote):   # noqa: F811
+	used = ['1790000100\t/x/multiSSH3.py\t{}\tweb1\t{}'.format(*one) for one in ENDING_IN_A_SLASH]
+	host = host_with(remote, ['srv/other/'], local=['Sub/deeper/'], history=HISTORY + used)
+	rows = [
+		('mssh web1 "du -s', 'mssh web1 "du -sh scratch/" '), ("mssh web1 'du -s", "mssh web1 'du -sh scratch/' "), ('mssh -f "/no-such-place/d', 'mssh -f "/no-such-place/dir/" '),
+		# (a directory of the host's)
+		('mssh web1 "ls /srv/o', 'mssh web1 "ls /srv/other/'),
+	]
+	session = editor_of(host, extra='cd {}'.format(host.local))
+	try:
+		assert [edited(host, session, line) for line, _ in rows] == [expected for _, expected in rows]
+		assert [session.line_after(' ' + line) for line, _ in rows] == [' ' + expected for _, expected in rows]
+		# (a directory of this machine that is mssh's own word too: bash's TAB stops in front of the "/" there)
+		assert edited(host, session, 'mssh -f "Sub/dee') == 'mssh -f "Sub/deeper/'
+	finally:
+		session.close()
+
+
+IGNORES_CASE = "bind 'set completion-ignore-case on'"
+
+
+@pytest.mark.parametrize('opener', ['', "'", '"'])
+def test_the_editor_s_tab_ignores_the_case_as_bash_s_own_does(remote, opener):   # noqa: F811
+	host = host_with(remote, folders(ICASE) + folders([(['syslog', 'Other'], 'SY')]))
+	session = editor_of(host, extra=IGNORES_CASE)
+	try:
+		for number, (names, text) in list(enumerate(ICASE)) + [(0, (['syslog'], 'SY'))]:
+			line = 'mssh web1 {}ls /{}/scratch/{}'.format(opener, number, text)
+			assert ' ' + edited(host, session, line) == session.line_after(' ' + line), (names, text)
+	finally:
+		session.close()
+
+
+@pytest.mark.parametrize('setting, expected', [(IGNORES_CASE, ['mssh Storage-East ', 'mssh --no_watch ', 'mssh -f Sub/', 'mssh -f "Sub/', 'mssh web1 ls /srv/Data/', 'mssh web1 "ls /srv/Data/']),
+	('', ['mssh storage-e', 'mssh --NO_WA', 'mssh -f su', 'mssh -f "su', 'mssh web1 ls /srv/da', 'mssh web1 "ls /srv/da'])], ids=['on', 'off'])
+def test_the_editor_s_tab_goes_by_readline_s_setting(remote, setting, expected):   # noqa: F811
+	# hosts, options, names of this machine and the host's
+	host = host_with(remote, ['srv/Data/'], known='web1,Storage-East ssh-rsa AAAA\n', local=['Sub/'])
+	lines = ['mssh storage-e', 'mssh --NO_WA', 'mssh -f su', 'mssh -f "su', 'mssh web1 ls /srv/da', 'mssh web1 "ls /srv/da']
+	session = editor_of(host, extra='cd {}\n{}'.format(host.local, setting))
+	try:
+		assert [edited(host, session, line) for line in lines] == expected
+		# (bash's own does the same)
+		assert [session.line_after(' ' + line) for line in lines] == [' ' + line for line in expected]
+	finally:
+		session.close()
+
+
+def test_the_editor_s_tab_menu_ignores_the_case_as_its_tab_does(remote):   # noqa: F811
+	# TAB has no letter to add to two hosts that differ in the case of their first one: the menu it opens has both
+	host = host_with(remote, TREE, known='web1,NodeA,nodeB ssh-rsa AAAA\n')
+	session = editor_of(host, extra=IGNORES_CASE)
+	try:
+		open_editor(host, session)
+		session.send('node\t')
+		assert session.wait_idle(pid=editors(host)[-1]), screen(session)
+		rows, title = menu(session)
+		assert sorted(row.split()[0] for row in rows) == ['NodeA', 'nodeB'], screen(session)
+		session.send('\x1b')
+		assert session.wait_idle(pid=editors(host)[-1]), screen(session)
+		assert handed_back(session) == 'mssh node'
 	finally:
 		session.close()
 
@@ -1070,11 +1393,56 @@ def test_ble_sh_s_tab_puts_the_host_s_names_in(remote):   # noqa: F811
 	os.symlink(LINK[1], str(host.home / 'root' / LINK[0]))
 	session = blesh_of(host)
 	try:
-		assert [tabbed(session, line) for line, _ in COMPLETED] == [expected for _, expected in COMPLETED]
+		assert [tabbed(session, line) for line, _ in COMPLETED + INNER[::3]] == [expected for _, expected in COMPLETED] + [line + added for line, added in INNER[::3]]
 	finally:
 		session.close()
 	# (each TAB asks once, ssh -G and the listing, whatever ble.sh tries besides)
-	assert len(host.calls()) == 2 * len([line for line, _ in COMPLETED if 'web1' in line])
+	assert len(host.calls()) == 2 * (len([line for line, _ in COMPLETED if 'web1' in line and ' -p ' not in line]) + len([line for line, _ in INNER[::3] if 'mysql' not in line]))
+
+
+def test_ble_sh_s_tab_puts_the_host_s_names_in_behind_a_line_break(remote):   # noqa: F811
+	# (a few rows: ble.sh takes seconds for each; a directory in the line above holds a / more in ble.sh's value of the word than typed)
+	rows = [
+		('mssh web1 "cat x\ncat /srv/zz/sy', 'slog" '), ("mssh web1 'cat x\ncat /srv/zz/se", 'cure.'), ('mssh web1 "cat x\ncat /srv/zz/no', ''),
+		('mssh web1 "ls $HOME/a\n  ls /srv/z', 'z/'), ('mssh web1 "echo \\$HOME \\"a b\\"\n\ncat /srv/zz/sy', 'slog" '),
+	]
+	host = host_with(remote, TREE)
+	went = []
+	session = blesh_of(host)
+	try:
+		for line, _ in rows:
+			# (Ctrl-Q: ble.sh's key for a character as it is; and a Ctrl-C takes all lines away)
+			went.append(as_typed(tabbed(session, line.replace('\n', '\x11\n'))))
+			session.settle_down('the line was read')
+			session.send('\x03')
+	finally:
+		session.close()
+	assert went == [line + put_in for line, put_in in rows]
+	assert len(host.calls()) == 2 * len(rows)
+
+
+def test_ble_sh_asks_for_a_word_whole_where_its_value_of_it_has_no_line_break(remote):   # noqa: F811
+	# (a \ and a line break typed in double quotes are no part of ble.sh's value of the word: it is asked for whole there, and what was typed
+	# stays in front of the past command that goes on from it)
+	host = host_with(remote, TREE, history=HISTORY + ['1790000050\t/x/multiSSH3.py\t-su\tweb1\t"echo zzdeploy now"'])
+	session = blesh_of(host)
+	try:
+		line = 'mssh web1 "echo \\\nzzd'
+		assert as_typed(tabbed(session, line.replace('\n', '\x11\n'))) == line + 'eploy now" '
+	finally:
+		session.close()
+
+
+def test_ble_sh_writes_the_start_that_names_share_in_the_case_typed_behind_a_line_break(remote):   # noqa: F811
+	# (a / in a line above: ble.sh's value of the word holds those lines, which come off each name before the folders typed do, and it writes what
+	# several share as the first name has it)
+	host = host_with(remote, ['srv/mix/Secure.1', 'srv/mix/secure.2', 'srv/other/'])
+	session = blesh_of(host, extra="bind 'set completion-ignore-case on'")
+	try:
+		line = 'mssh web1 "ls /srv/other/\ncat /srv/mix/se'
+		assert as_typed(tabbed(session, line.replace('\n', '\x11\n'))) == line + 'cure.'
+	finally:
+		session.close()
 
 
 @pytest.mark.parametrize('opener', ['', "'", '"'])
