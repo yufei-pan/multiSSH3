@@ -941,6 +941,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: 6.93.
 - Noted: 2026-12-30, in 6.92's final review.
 
+### A TAB that gets no answer can put a name of this machine behind an option of the remote command
+- Kind: deferred
+- What the operator sees: where the completion's own program fails, or needs longer than `MSSH_COMPLETE_TIMEOUT` ( 0.3 s ), `mssh web1 -q rm -f kp<TAB>` beside a file `kp&q` here writes
+  `rm -f kp\&q`, quoted for this shell alone, and the hosts run `rm -f kp` and `q`. So it is with an option of mssh's that takes no value right in front of the command, and with a command that
+  is typed with a `\` in front ( `\rm` ). A name of plain characters goes in right.
+- Why: the shell's part of the completion goes by the words alone there, and `-q rm` looks like `-u root`.
+- The way out: mssh's options in front of the hosts, or the command in quotes.
+- Revisit when: 6.93: with no answer, only names of plain characters behind an option.
+- Noted: 2026-12-30, in 6.92's last review.
+
 ### mssh cannot see the quotes around a command of one word
 - Kind: known limitation
 - What the operator sees: in `mssh "$HOSTS" "$COMMAND" -t 30` the `-t 30` is mssh's where `$COMMAND` holds a blank ( `df -h` ). Where it is one word ( `uptime` ), mssh takes the `-t 30` too, with a

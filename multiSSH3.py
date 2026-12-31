@@ -9805,8 +9805,9 @@ def _is_no_copy(args, argv, actions=None):
 	name begins with that program's: /bin/rm -f ./oldtool). Nor a -fs with no word behind it but its path (web1 tool notes -fs), which is mssh's own, but where
 	a program is named and not all of the words are here.
 	'''
-	first, files = args.commands[0] if args.commands else '', args.file or []
-	if not first or not (files or args.file_sync):
+	# (empty words in front, a script's "$SUDO" with nothing in it, are none of the command's: `'' du -s /srv`. Alone they name a destination)
+	commands, files = list(itertools.dropwhile(operator.not_, args.commands)), args.file or []
+	if not commands or not (files or args.file_sync):
 		return False
 	def named(path):
 		return os.path.lexists(path) or any(True for _ in glob.iglob(path, recursive=True))
@@ -9814,8 +9815,9 @@ def _is_no_copy(args, argv, actions=None):
 		return os.path.isfile(path) and os.access(path, os.X_OK)
 	def bare(word):
 		return {'/', os.sep}.isdisjoint(word)
+	first, empty = commands[0], len(args.commands) - len(commands)
 	found, last = _options_typed(argv, actions or get_parser()._option_string_actions)
-	taken = [(at, word) for places, at, word, readings, _ in found if places > 1 and any(action.dest in ('file', 'file_sync') for action in readings)]
+	taken = [(at, word) for places, at, word, readings, _ in found if places > empty + 1 and any(action.dest in ('file', 'file_sync') for action in readings)]
 	if not taken:
 		return False
 	folder, place = os.path.split(first)
@@ -9823,13 +9825,13 @@ def _is_no_copy(args, argv, actions=None):
 		else bool(place) and folder in ('/bin', '/sbin', '/usr/bin', '/usr/sbin'))
 	if args.file_sync:
 		if all(at > last and word.partition('=')[0] in ('-fs', '--file_sync') for at, word in taken):
-			return program and not args.gather_mode and not all(map(named, args.commands))
+			return program and not args.gather_mode and not all(map(named, commands))
 		if program or runs(first) and files:
 			return True
 		if args.gather_mode:
-			return bool(files) and any(map(bare, args.commands))
+			return bool(files) and any(map(bare, commands))
 		return not all(map(named, [first] + [path for path in files if path]))
-	if re.match(r'[A-Za-z_]\w*=', first) or len(args.commands) > 1 and any(map(bare, args.commands)):
+	if re.match(r'[A-Za-z_]\w*=', first) or len(commands) > 1 and any(map(bare, commands)):
 		return True
 	def goes_there(path):
 		name = os.path.basename(path)

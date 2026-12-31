@@ -33,6 +33,9 @@ web1 du -s /srv	exit 66	run 'du -s /srv'	run 'du -s /srv'	-
 web1 /usr/bin/tail -f /var/log/x	exit 66	run '/usr/bin/tail -f /var/log/x'	run '/usr/bin/tail -f /var/log/x'	-
 web1 sudo rm -f a.txt	exit 66	run 'sudo rm -f a.txt'	run 'sudo rm -f a.txt'	-
 web1 '' rm -f a.txt	exit 66	run ' rm -f a.txt'	run ' rm -f a.txt'	-
+web1 '' du -s /srv	copy '' du [file=['/srv'] file_sync=True]	run ' du -s /srv'	run ' du -s /srv'	-
+web1 '' useradd -s /bin/bash joe	copy '' useradd joe [file=['/bin/bash'] file_sync=True]	run ' useradd -s /bin/bash joe'	run ' useradd -s /bin/bash joe'	-
+web1 '' rsync -s x y	copy '' rsync y [file=['x'] file_sync=True]	run ' rsync -s x y'	run ' rsync -s x y'	-
 web1 ssh -ea -vp	exit 2	run 'ssh -ea -vp'	run 'ssh -ea -vp'	-
 web1 LANG=C grep -f a.txt b.txt	exit 66	run 'LANG=C grep -f a.txt b.txt'	run 'LANG=C grep -f a.txt b.txt'	-
 web1 ls -G	run ls	run 'ls -G'	run 'ls -G'	-
@@ -94,6 +97,10 @@ web1 ./logs/ -G -f /var/log/x	copy ./logs/ [file=['/var/log/x'] gather_mode=True
 web1 'my dir' -f a.txt	copy 'my dir' [file=['a.txt']]	copy 'my dir' [file=['a.txt']]	exit 2	copies -f
 web1 './my dir' a.txt -fs	copy './my dir' a.txt [file_sync=True]	copy './my dir' a.txt [file_sync=True]	exit 2	copies -fs
 web1 'sudo rm' -f a.txt	copy 'sudo rm' [file=['a.txt']]	copy 'sudo rm' [file=['a.txt']]	exit 2	copies -f
+-s a.txt web1	copy [file=['a.txt'] file_sync=True]	copy [file=['a.txt'] file_sync=True]	copy [file=['a.txt'] file_sync=True]	-
+web1 '' -s a.txt	copy '' [file=['a.txt'] file_sync=True]	copy '' [file=['a.txt'] file_sync=True]	run ' -s a.txt'	takes -s
+web1 '' -s a.txt none.txt	copy '' none.txt [file=['a.txt'] file_sync=True]	copy '' none.txt [file=['a.txt'] file_sync=True]	run ' -s a.txt none.txt'	takes -s
+web1 '' b.txt -s a.txt	copy '' b.txt [file=['a.txt'] file_sync=True]	copy '' b.txt [file=['a.txt'] file_sync=True]	run ' b.txt -s a.txt'	takes -s
 # a command in quotes ends at its quotes
 web1 'df -h' -q	run 'df -h' [no_watch=True]	run 'df -h' [no_watch=True]	run 'df -h' [no_watch=True]	-
 web1 'df -h' -t 5 -u root	run 'df -h' [timeout=5 username=root]	run 'df -h' [timeout=5 username=root]	run 'df -h' [timeout=5 username=root]	-

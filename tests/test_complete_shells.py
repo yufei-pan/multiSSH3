@@ -7524,9 +7524,11 @@ def test_bash_cursor_in_the_middle_of_a_line_with_multibyte_text(setup):
 # zzamp\\&b, and the remote shell read cat zzamp&b), or a password
 NO_ANSWER_NOTHING = ['mssh h zzf', 'mssh h cat zzf', 'mssh -u root h cat zzf', 'mssh h "cat zzf', 'mssh h cat "zzf', 'mssh -p zzf', 'mssh --password zzf',
 	'mssh --password=zzf', 'mssh -pzzf', 'mssh -qp zzf', 'mssh -ip zzf', 'mssh h --ipmi_password zzf', 'mssh h -- -f zzf', 'mssh -- -f zzf',
-	'mssh -p=zzf', 'mssh -u=zzf', 'mssh -q=zzf', 'mssh -- -f=zzf', 'mssh h cat -f zzf', 'mssh h grep --file=zzf', 'mssh -u root h rm -f zzf']
+	'mssh -p=zzf', 'mssh -u=zzf', 'mssh -q=zzf', 'mssh -- -f=zzf', 'mssh h cat -f zzf', 'mssh h grep --file=zzf', 'mssh -u root h rm -f zzf',
+	'mssh "h[1-2]" rm -f zzf', 'mssh $HOME rm -f zzf', "mssh h 'rm' -f zzf"]
 NO_ANSWER_NAMES = [('mssh zzf', 'mssh zzfile_unique '), ('mssh -f zzf', 'mssh -f zzfile_unique '), ('mssh --file zzf', 'mssh --file zzfile_unique '),
 	('mssh --file=zzf', 'mssh --file=zzfile_unique '), ('mssh -u root --key zzf', 'mssh -u root --key zzfile_unique '), ('mssh h -f zzf', 'mssh h -f zzfile_unique '), ('mssh h /srv/ -f zzf', 'mssh h /srv/ -f zzfile_unique '),
+	('mssh root@h -f zzf', 'mssh root@h -f zzfile_unique '), ('mssh -ea "-p 22" -f zzf', 'mssh -ea "-p 22" -f zzfile_unique '), ('mssh "h" "/srv/" -f zzf', 'mssh "h" "/srv/" -f zzfile_unique '),
 	('mssh -f=zzf', 'mssh -f=zzfile_unique '), ('mssh -k=zzf', 'mssh -k=zzfile_unique '), ('mssh -s=zzf', 'mssh -s=zzfile_unique '),
 	('mssh -ef=zzf', 'mssh -ef=zzfile_unique '), ('mssh -hf=zzf', 'mssh -hf=zzfile_unique ')]
 

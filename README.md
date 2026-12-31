@@ -1536,6 +1536,7 @@ If a script or a cron job of yours runs mssh:
 
 **Look at this too**
 
+- If a script puts a variable that can be empty in front of a remote command with a `-s`: `mssh nodes "$SUDO" useradd -s /bin/bash joe` with nothing in `SUDO` copied this machine's `/bin/bash` over the hosts', up to 6.91, with a warning and exit code 0. The command runs now. Compare such files on the hosts.
 - If you fetched a pattern with a `[!x]` in it by scp ( `mssh -W -G -f '/var/log/app[!2].log' nodes ./logs/`, or from hosts without rsync ): up to 6.91 it brought the files that the `[!2]` was to leave out, or none. Fetch those again. ( With an scp before OpenSSH 9.0 here, from a host whose login shell is tcsh, write `[^2]`: tcsh reads the `!` for itself. )
 - If a script runs `timeout 10 mssh ...` at a terminal: it runs without the display now, its ssh asks for no password, and a question of its own waits its time out without reading an answer, as it says, then takes its default, also over a typed `n` ( `(1/m/n)`, after 3 s: one command; a config file that is there, after 10 s: it goes to `.bak` and the new one is written, so a `timeout` of 10 s or less ends mssh with 124 first, as before ). The display stopped it, as an answer typed at the question did, `timeout` waited for it, and the script got no result. `timeout --foreground 10 mssh ...` keeps the display.
 - If a script of yours answers a question of mssh's by its `[3s]` ( `expect` ), it needs the new form: `[3 s, until 14:03:20]`.
