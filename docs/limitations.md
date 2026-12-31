@@ -1399,7 +1399,7 @@ Found while confirming and reviewing 6.40's items (the user's words are in each 
   without whitespace mssh joins with the command's other words, and the remote shell reads them again.
 - Revisit when: mssh passes a quoted argument to the remote shell as one quoted word.
 - Approved: 2026-11-02, the user chose "Known limitation (Recommended)"; updated 2026-11-03, "Update the entry
-  (Recommended)".
+  (Recommended)". Its words of 6.92: chief's decision C1904, 2026-12-31.
 
 ## Found in 6.41's review
 
@@ -1428,7 +1428,7 @@ each entry).
   (Recommended)". The further characters (an expansion such as `$`, a backtick, a brace, a parenthesis, a redirect, a pattern character
   unless `glob_complete` is set): 2026-11-17, chief's decision C86 (the user's desk session; not the user's words). ble.sh's bare `$`:
   2026-11-25, chief's decision C248; for mssh's own file options too, from 6.92 on: 2026-12-28, chief's decision C1771 (neither the user's
-  words; to undo: "search for such names again").
+  words; to undo: "search for such names again"). Its words of 6.92: chief's decision C1904, 2026-12-31.
 
 ### ble.sh: an expansion partway through a quoted command's word gets no file names
 - Kind: known limitation
@@ -1502,7 +1502,7 @@ each entry).
 - Why: a name is written for one reading of the line. Which quote is open behind such a `$(...)` takes a shell's own parser to say, and what a quote inside the command holds may be
   read by one more shell, or not. The host's own names go in the same way.
 - Revisit when: an operator misses such names behind such a `$(...)`: a reader of the nested quotes would bring (2) back.
-- Approved: chief's decision C1807, 2026-12-29 (not the user's words; to undo: "a reader of nested quotes, so the whole names come back behind a $(...)").
+- Approved: chief's decision C1807, 2026-12-29 (not the user's words; to undo: "a reader of nested quotes, so the whole names come back behind a $(...)"). Its words of 6.92: chief's decision C1904, 2026-12-31.
 
 ### bash itself completes some words of an mssh line, and quotes a name for this shell alone
 - Kind: known limitation
@@ -1519,7 +1519,7 @@ each entry).
 - Why: bash looks for the command that a word belongs to before it asks any completion, and takes such a mark for the end of one. No completion function is called then, for any command,
   so mssh has no say.
 - Revisit when: a bash calls the completion there.
-- Approved: chief's decision C1808, 2026-12-29 (not the user's words; to undo: "report it to bash's authors" or "look again for a way to take those words over").
+- Approved: chief's decision C1808, 2026-12-29 (not the user's words; to undo: "report it to bash's authors" or "look again for a way to take those words over"). Its words of 6.92: chief's decision C1904, 2026-12-31.
 
 ### A name holding `;`, `|` or `(` in a quoted command cannot be continued
 - Kind: known limitation
@@ -2114,7 +2114,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
   with a backslash of its own that the double quote keeps.
 - Revisit when: an operator meets it.
 - Noted: 2026-12-29.
-- Approved: chief's decision C1795, 2026-12-29 (not the user's words; to undo: "report it to fish").
+- Approved: chief's decision C1795, 2026-12-29 (not the user's words; to undo: "report it to fish"). Its words of 6.92: chief's decision C1904, 2026-12-31.
 
 ### In fish, keys typed ahead can end up behind fish's space or a closing quote
 - Kind: known limitation
