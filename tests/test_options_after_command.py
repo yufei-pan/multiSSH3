@@ -65,6 +65,17 @@ def test_the_file_of_a_program_s_own_f_is_not_looked_at(read, monkeypatch):
 	assert '/scratch/x' not in looked
 
 
+@pytest.mark.parametrize('line, made', [
+	("web1 '' /srv/run.sh -f a.txt", 'exit 66'), ("web1 /srv/run.sh '' -f a.txt", 'exit 66'), ("web1 /srv/run.sh -f a.txt ''", 'exit 66'), ("web1 '' /srv/a/ /srv/run.sh -f a.txt", 'exit 66'),
+	("web1 ' ' /srv/run.sh -f a.txt", 'exit 66'), ("web1 '' ./x -G -f /srv/x", 'exit 66'), ("web1 '' -f a.txt", 'exit 66'),
+	# a word with no / tells a command, as behind sudo
+	("web1 '' mkfs.xfs -f /dev/none", "run ' mkfs.xfs -f /dev/none'"), ("web1 '' /srv/run.sh start -f a.txt", "run ' /srv/run.sh start -f a.txt'"), ("web1 '' /usr/bin/tail -f x", "run ' /usr/bin/tail -f x'"),
+])
+def test_an_empty_word_beside_a_copy_s_destination_starts_nothing(read, line, made):
+	# (a script's "$OPTS" with nothing in it: the hosts would start the program that the file is to replace)
+	assert read(shlex.split(line))[0] == made
+
+
 def test_the_note_is_there_or_not_for_a_line_that_is_still_being_typed(monkeypatch, tmp_path, capsys):
 	# (the completion asks for the words typed so far)
 	monkeypatch.setenv('PATH', option_lines.folder(tmp_path))

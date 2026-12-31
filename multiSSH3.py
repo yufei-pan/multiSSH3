@@ -9831,7 +9831,8 @@ def _is_no_copy(args, argv, actions=None):
 		if args.gather_mode:
 			return bool(files) and any(map(bare, commands))
 		return not all(map(named, [first] + [path for path in files if path]))
-	if re.match(r'[A-Za-z_]\w*=', first) or len(commands) > 1 and any(map(bare, commands)):
+	# (an empty one of several destinations tells no command: `"$OPTS" /usr/local/bin/tool -f ./tool` would start the tool on every host)
+	if re.match(r'[A-Za-z_]\w*=', first) or len(args.commands) > 1 and any(bare(word) for word in commands if not _is_empty_word(word)):
 		return True
 	def goes_there(path):
 		name = os.path.basename(path)
@@ -9888,8 +9889,7 @@ def _as_up_to_6_91(typed, actions):
 		_stop_at_ea_wanting_a_value(args, parser)
 	except SystemExit:
 		return None
-	# (an empty word in front of a command, a script's "$SUDO" with nothing in it: `'' rm -f FILE` is no copy to it)
-	if _is_no_copy(args, typed, actions) or len(args.commands) > 1 and _empty_destination(args.file, args.commands[:1], args.file_sync, args.gather_mode):
+	if _is_no_copy(args, typed, actions):
 		return None
 	taken, text = _options_typed(typed, actions)[0], _OPTIONS_NOTE
 	command = _own_words(typed, actions)[1]
