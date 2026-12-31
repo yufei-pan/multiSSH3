@@ -43,7 +43,7 @@ for name in "${images[@]}"; do
 		start=$SECONDS
 		# the repository is read-only inside, but for __pycache__ (in memory), where mssh_complete.py and multiSSH3.py are compiled once
 		# before the tests, as an installed mssh has them: with no bytecode there python compiled mssh_complete.py anew at every start of
-		# the engine, several in most tests (on CentOS 7 a start took a quarter of the CPU time with it). HOME is a fresh directory, which holds pytest's cache for the rerun. Each
+		# the engine, several in most tests (on CentOS 7 a start with the bytecode takes a quarter of the CPU time). HOME is a fresh directory, which holds pytest's cache for the rerun. Each
 		# run is capped (memory, with swap as Docker allows it: swap off let the host kill a VM on 2026-11-07; pids) and runs as nobody, so a runaway test stays inside its own container.
 		# The rerun (pytest --lf) runs what the cache lists as failed; the ids the run left failed after it are the ones that fail alone,
 		# the others passed only on the rerun (the ids come from the cache, whole: the FAILED lines cut them at a " - ")

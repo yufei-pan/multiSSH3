@@ -74,14 +74,18 @@ def pytest_configure(config):
 
 # The shell matrix sets MSSH_TESTS_BLE_FIRST where the image's pytest-xdist has no worksteal (CentOS 7's, for Python 3.6): a test handed to
 # a process stays in its queue there, and the run waited for whichever had long ones left (in one measured run the last process was still
-# busy for a tenth of the run after the other eleven were done). So the rows with ble.sh, the longest by far, go first.
-# Within a file the rows go in the order of their ids' hashes, the same in every process: processes are handed one row each in turn,
-# and in the order as written the rows of one shell or parameter all went to the same ones. (A file's rows stay together, for its
-# module fixtures.) Nothing is left out or added
+# busy for about a tenth of the run after ten of the other eleven were done). So the rows with ble.sh, the longest by far, go first.
+# Within a completion test file the rows go in the order of their ids' hashes, the same in every process: processes are handed one row
+# each in turn, and in the order as written the rows of one shell or parameter fell to the same ones. (A file's rows stay together, for
+# its module fixtures.) Nothing is left out or added
+def _ble_first(item):
+	name = item.nodeid.partition('::')[0]
+	scattered = hashlib.md5(item.nodeid.encode('utf-8', 'backslashreplace')).hexdigest() if 'test_complete_' in name else ''
+	return not re.search(r'blesh|ble_sh|[\[-]ble[\]-]', item.nodeid), name, scattered
+
 def pytest_collection_modifyitems(items):
 	if os.environ.get('MSSH_TESTS_BLE_FIRST'):
-		items.sort(key=lambda item: (not re.search(r'blesh|ble_sh|[\[-]ble[\]-]', item.nodeid), item.nodeid.partition('::')[0],
-			hashlib.md5(item.nodeid.encode('utf-8', 'backslashreplace')).hexdigest()))
+		items.sort(key=_ble_first)
 
 
 def pytest_terminal_summary(terminalreporter):
