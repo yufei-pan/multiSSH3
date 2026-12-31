@@ -7362,10 +7362,9 @@ def runtime_dir(create=True):
 	return None
 
 # the unreachable list's file in mssh's runtime directory: hosts with when each stops being skipped, on the wall clock, after a
-# line saying when it was written. The name says the format: 6.55 and earlier keep theirs (on the monotonic clock) under the old
-# name and never read this one; this mssh reads theirs only where it has no file of its own yet (_read_6_55_unavailable_hosts)
+# line saying when it was written. The name says the format: 6.55 and earlier keep theirs (on the monotonic clock) under
+# another name (unavailable_hosts.csv), which this mssh does not read
 _UNAVAILABLE_HOSTS_FILE = 'unavailable_hosts.v2.csv'
-_UNAVAILABLE_HOSTS_FILE_6_55 = 'unavailable_hosts.csv'
 
 def _unavailable_hosts_file_path(create=True):
 	'''
@@ -7622,48 +7621,6 @@ def _read_unavailable_hosts_file(path, now=None):
 		eprint("Warning: Unable to read unavailable hosts from {!r}: {}".format(path, exc))
 	shift = max(0, written - current_time) if written is not None else 0
 	return {host: int(expiry - shift) for host, expiry in entries.items() if expiry - shift > current_time}
-
-# CPython 3.7 to 3.9 on macOS count time.monotonic() from the process's first call (pytime.c subtracts a "time zero" from
-# mach_absolute_time(); 3.6 and 3.10 to 3.14 do not): there a time.monotonic() another process wrote means nothing
-_MONOTONIC_FROM_PROCESS_START = sys.platform == 'darwin' and (3, 7) <= sys.version_info[:2] < (3, 10)
-
-def _read_6_55_unavailable_hosts(path, max_ttl):
-	'''
-	6.55's unreachable list (_UNAVAILABLE_HOSTS_FILE_6_55), on the wall clock: read by each run that finds no list of its own,
-	until one writes that, so the hosts 6.55 listed stay skipped across the upgrade (a skipped host does not count toward the exit
-	code: 6.51). Where the system has a boot id, only a file that records this boot's counts (its time.monotonic() expiries mean
-	nothing in another); one with no #boot_id line, which 6.55 kept within -uhe, gives nothing: an older mssh wrote it only where
-	it could not read /proc, and trying those hosts is the safe error. Where the system has none (macOS), 6.55's rule there:
-	nothing if an entry lies more than max_ttl (this run's -uhe) away, which only a clock that has since started again gives
-	(6.55 then dropped the file), and nothing where this Python's clock counts from the process's start
-	(_MONOTONIC_FROM_PROCESS_START). Each host keeps the time it had left. The file is never written or removed: a 6.55 beside
-	this mssh keeps its own.
-	'''
-	try:
-		with open('/proc/sys/kernel/random/boot_id') as handle:
-			boot_id = handle.read().strip()
-	except OSError:
-		boot_id = None
-	try:
-		with open(path) as handle:
-			lines = [line.strip().split(',') for line in handle]
-	except FileNotFoundError:
-		return {}
-	except (OSError, ValueError) as exc:
-		# a byte the locale cannot decode: 6.55 warned and went on too
-		eprint("Warning: Unable to read unavailable hosts from {!r}: {}".format(path, exc))
-		return {}
-	now_wall, now_monotonic = time.time(), time.monotonic()
-	entries = {parts[0]: int(parts[1]) for parts in lines
-		if len(parts) == 2 and parts[0] and parts[0][0] != '#' and parts[1].isdecimal()}
-	if boot_id:
-		if ['#boot_id', boot_id] not in lines:
-			return {}
-	elif _MONOTONIC_FROM_PROCESS_START:
-		return {}
-	elif max_ttl and max_ttl > 0 and any(expiry - now_monotonic > max_ttl for expiry in entries.values()):
-		return {}
-	return {host: int(now_wall + expiry - now_monotonic) for host, expiry in entries.items() if expiry > now_monotonic}
 
 
 def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), now=None):
@@ -8588,19 +8545,13 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		__global_suppress_printout = True
 	unavailable_path = _unavailable_hosts_file_path()
 	if unavailable_path:
-		read_from = unavailable_path
+		# (a host that another mssh took off since this program's last run is off here too)
 		if os.path.exists(unavailable_path):
-			loaded_unavailable = _read_unavailable_hosts_file(unavailable_path)
-			# (a host that another mssh took off since this program's last run is off here too)
 			__globalUnavailableHosts.clear()
-		else:
-			# after an upgrade from 6.55 a run reads its list, until one writes ours (with the hosts it read, as any list it read):
-			# from then on ours is the list (a host this mssh takes off stays off)
-			read_from = os.path.join(os.path.dirname(unavailable_path), _UNAVAILABLE_HOSTS_FILE_6_55)
-			loaded_unavailable = _read_6_55_unavailable_hosts(read_from, unavailable_host_expiry)
+		loaded_unavailable = _read_unavailable_hosts_file(unavailable_path)
 		__globalUnavailableHosts.update(loaded_unavailable)
 		if loaded_unavailable and not __global_suppress_printout:
-			eprint("Read unavailable hosts from the file {}".format(read_from))
+			eprint("Read unavailable hosts from the file {}".format(unavailable_path))
 	max_connections = _normalize_max_connections(max_connections)
 	this_run_only = False
 	if called and skip_unreachable is None:

@@ -1515,6 +1515,7 @@ __DEBUG_MODE = False
 ## Upgrading to 6.93 from 6.92
 
 - Fix: with several empty words in front of it, as a script's `mssh nodes "$A" "$B" rm -f FILE` with nothing in `A` and `B` gives, a command runs. In 6.92 the shell of the hosts found no program to start, and ended with an error.
+- From 6.55 or older: the first run waits once for each host that is down, as the list of such hosts that the old version kept is no longer read.
 
 ## Upgrading to 6.92 from 6.91
 
