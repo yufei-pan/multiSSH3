@@ -925,7 +925,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred
 - What the operator sees: in `mssh web1,web2 ./clean.sh -t $T -X web2` the mark before Enter says that `-X` goes to the remote command. Where `$T` is a number, mssh
   takes `-t` and `-X` for its own, as up to 6.91, and leaves web2 out; its note at Enter says so. TAB on `mssh web1 /srv/ -t $T -f pa<TAB>` likewise reads a word of a
-  remote command where the run copies the file.
+  remote command where the run copies the file. And `mssh web1 "$SUDO" /usr/local/bin/tool -s CONF` has no mark, though with nothing in `SUDO` the run copies the tool that lies here, with its note.
 - Why: the engine cannot know what a variable holds, and hands mssh the text `$T`, which is no number, so it reads a line that 6.91 refused. A whole number in its
   place, as it has in front of the command, would be wrong in `cp -r $SRC /dst`, where the variable is a path.
 - The way out: go by the note at Enter, or put the option in front of the command.
