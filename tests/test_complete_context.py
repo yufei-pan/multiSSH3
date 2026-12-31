@@ -1,6 +1,7 @@
 import argparse
 import random
 import shlex
+import sys
 
 import pytest
 
@@ -645,7 +646,8 @@ def test_path_modes_make_path_features():
 	# no copy
 	('mssh h cat sub/zz', '', 'plain', False),
 	('mssh -G sub/zz', '', 'gather', False),
-	('mssh -M -f a h sub/zz', '', 'ipmi', False),
+	('mssh -M web1 ls -G sub/zz', '', 'ipmi', False),
+	('mssh -M -G h sub/zz', '', 'ipmi', False),
 	# (short options written together behind the command's first word are the command's, rpm's -qa)
 	('mssh h rpm -qG sub/zz', '', 'plain', False),
 	('mssh h rpm -qf sub/zz', '', 'plain', False),
@@ -658,6 +660,11 @@ def test_path_modes_make_path_features():
 	# (a -M written so ends no copy: read as ipmi's, its words were a command's, with the passwords its history holds)
 	('mssh -f a -qM h sub/zz', '', 'push', True),
 	('mssh -fa -qM h sub/zz', '', 'push', True),
+	# (nor does one as a word of its own: mssh copies no files to a BMC, so a copy beside -M goes over ssh)
+	('mssh -M -f a h sub/zz', '', 'push', True),
+	('mssh -f a -M h sub/zz', '', 'push', True),
+	('mssh -M -fs a h sub/zz', '', 'sync', False),
+	('mssh -M -G -f sub/zz', ' h .', 'gather', True),
 	# -f's and -fs's value behind the = of short options written together, and behind the copy's paths (the mode is that of the other words)
 	('mssh -Gf=sub/zz', ' h .', 'plain', True),
 	('mssh -G -qf=sub/zz', '', 'gather', True),
@@ -702,15 +709,18 @@ def test_the_glue_gets_file_names_behind_an_equals_sign_where_mssh_reads_a_copy_
 		assert not read or ('remote' in response.directives) == remote, typed
 
 
-@pytest.mark.parametrize('line', ['mssh h tar --file=zz', 'mssh h /srv/ --file=zz', 'mssh h tar -f=zz', 'mssh h tar --env_file=zz'])
+@pytest.mark.parametrize('line', ['mssh h /srv/ --file=zz', 'mssh h /srv/ -f=zz', 'mssh h tar --env_file=zz'])
 def test_a_file_option_of_mssh_s_own_behind_the_hosts_takes_this_machine_s_names(line):
 	# mssh reads the option also behind the hosts, where the line is no copy: this shell reads the name, not the host's
 	response = mc.Engine(SPEC).query(mc.Request('zsh', line, '', line.split()[-1]))
 	assert ('files' in response.directives, response.delegate, 'remote' in response.directives) == (True, None, False)
 
 
-def test_behind_the_double_dash_a_file_option_of_mssh_s_is_a_word_of_the_command():
-	response = mc.Engine(SPEC).query(mc.Request('zsh', 'mssh h -- tar --file=zz', '', '--file=zz'))
+@pytest.mark.parametrize('line', ['mssh h -- tar --file=zz', 'mssh h rm --file=zz', 'mssh h rm -f=zz', 'mssh h ls -la --file=zz'])
+def test_behind_the_double_dash_and_in_a_command_that_is_no_copy_a_file_option_of_mssh_s_is_a_word_of_the_command(line):
+	if 'ls -la' in line and sys.version_info < (3, 7):
+		pytest.skip('there -la is a word of a copy')
+	response = mc.Engine(SPEC).query(mc.Request('zsh', line, '', line.split()[-1]))
 	assert 'files' not in response.directives and response.delegate is not None
 
 
@@ -871,3 +881,15 @@ def test_a_password_attached_with_an_equals_sign_is_never_learned():
 	tokens = mc.lex('-pS3c=t host uptime')
 	assert mc._sets_password(tokens, SPEC)
 	assert not [feature for feature in mc.line_features(tokens, SPEC) if 'S3c' in feature]
+
+
+@pytest.mark.parametrize('line, words', [
+	('mssh $(cat a) x ', ['mssh', '$(cat a)', 'x']), ('mssh -u$(id -u -n)@$(cat b),c x ', ['mssh', '-u$(id -u -n)@$(cat b),c', 'x']), ('mssh "$(echo "a b")" x ', ['mssh', '"$(echo "a b")"', 'x']),
+	('mssh `cat a <b` x >out ', ['mssh', '`cat a <b`', 'x', '>out']), ('mssh $(echo $(cat a) b) x ', ['mssh', '$(echo $(cat a) b)', 'x']),
+	# (one that is open: the cursor stands in it)
+	('mssh x $(cat a ', ['mssh', 'x', '$(cat', 'a']), ("mssh '$(cat a)' \\$(cat ", ['mssh', "'$(cat a)'", '\\$(cat']),
+])
+def test_a_closed_substitution_is_one_word_of_the_line(line, words):
+	cursor = mc.split_at_cursor(line, ' $(cat a) z', True)
+	assert [word.raw for word in cursor.before] == words and [word.raw for word in cursor.after] == ['$(cat a)', 'z']
+	assert all(word.text for word in cursor.before)

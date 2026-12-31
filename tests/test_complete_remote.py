@@ -35,7 +35,7 @@ HISTORY = [
 # the options with which ssh may go elsewhere than the index knows, or that run nothing on a host: TAB asks no host on such a line
 OTHER_DESTS = {
 	'extraargs': "ssh's own options: another port, user, jump host, socket",
-	'interface_ip_prefix': 'another address of the host', 'ipmi': "the host's BMC",
+	'interface_ip_prefix': 'another address of the host',
 	'skip_hosts': 'takes hosts out', 'oneonone': 'each host has a command of its own',
 	'no_env': 'what an alias stands for', 'env_file': 'what an alias stands for', 'env_files': 'what an alias stands for',
 	'config_file': 'any of these', 'script': 'short for --no_env and others', 'add_control_master_config': 'writes the ssh config first',
@@ -118,10 +118,10 @@ class Remote(object):
 			return []
 		return [line.split('\x1f')[:-1] for line in (self.log / 'calls').read_text(encoding='utf-8', errors='surrogateescape').split('\n')[:-1]]
 
-	def query(self, before, after='', word=None, flags='ask=30', wanted=0):
-		'''The answers of `mssh-complete query` to bash's TAB at before, each as its lines.'''
+	def query(self, before, after='', word=None, flags='ask=30', wanted=0, shell='bash'):
+		'''The answers of `mssh-complete query` to bash's TAB at before (shell: another's), each as its lines.'''
 		word = before.rsplit(' ', 1)[-1] if word is None else word
-		request = '\0'.join(('MSSHC1', 'bash', '5.2', flags, before, after, word, '')).encode('utf-8', 'surrogateescape')
+		request = '\0'.join(('MSSHC1', shell, '5.9' if shell == 'zsh' else '5.2', flags, before, after, word, '')).encode('utf-8', 'surrogateescape')
 		done = subprocess.run(ENGINE + ['query'], input=request, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WAIT)
 		assert (done.returncode, done.stderr) == (wanted, b'')
 		answers = done.stdout.split(b'\0')
@@ -224,8 +224,8 @@ def test_the_two_calls_of_ssh(remote):
 	host.query('mssh -u ops web1 tail /var/log/s')
 	assert host.calls() == [['-G', '--', 'ops@web1'], ['-F', 'none', '-o', 'ControlMaster=no', '-o', 'ProxyCommand=false', '-o', 'BatchMode=yes',
 		'-S', host.socket.replace('%', '%%'), '--', 'x.invalid',
-		'env LC_ALL=C QUOTING_STYLE=literal sh -c \'echo; echo MSSH-LIST; ls -1Ap -- "$0"; s=$?; set -- "$0$1"*; '
-		'[ $# = 1 ] && [ -d "$1" ] && s="$s /"; echo MSSH-END $s\' /var/log/ s']]
+		'env LC_ALL=C QUOTING_STYLE=literal sh -c \'echo; echo MSSH-LIST; ls -1Ap -- "$0"; s=$?; set -- "$0"$1*; '
+		'[ $# = 1 ] && [ -d "$1" ] && s="$s /"; echo MSSH-END $s\' /var/log/ \'s\'']]
 	environment = (host.log / 'environment').read_text().split('\n')
 	# (the config's Match exec commands run by the operator's shell, as in the run; what starts `false` reads no startup file)
 	assert [line for line in environment if line.startswith('SHELL=')] == ['SHELL=/bin/zzshell', 'SHELL=/bin/sh']
@@ -246,6 +246,10 @@ ASKED = [
 	('mssh -p hunter2 web1 tail /var/log/', '', 'web1', '/var/log/'),
 	('mssh -q -t 5 web1 -j tail /var/log/', '', 'web1', '/var/log/'),
 	("mssh web1 'tail -f /var/log/", '', 'web1', '/var/log/'),
+	# (an option of a command without quotes that mssh up to 6.91 took for its own, or stopped at, is the command's where 6.91 did nothing with the line)
+	('mssh web1 tail -f /var/log/', '', 'web1', '/var/log/'), ('mssh web1 sudo rm -f /var/log/', '', 'web1', '/var/log/'), ('mssh web1 ls -t /var/log/', '', 'web1', '/var/log/'),
+	('mssh web1 ls -G /var/log/', '', 'web1', '/var/log/'), ('mssh web1 grep -f LIST /var/log/', '', 'web1', '/var/log/'), ("mssh web1 ls -I '*.gz' -f /var/log/", '', 'web1', '/var/log/'),
+	('mssh -p hunter2 web1 tail -f /var/log/', '', 'web1', '/var/log/'),
 	('mssh 10.0.0.7 tail /var/log/', '', '10.0.0.7', '/var/log/'),
 	# an alias's first member (mssh's reading sorts them), as its user where it has one
 	('mssh webs tail /var/log/', '', 'web1', '/var/log/'),
@@ -288,6 +292,7 @@ ASKED = [
 	('mssh web1 "echo $(dirname $(date)) $((1+2)); cat /var/lo', '', 'web1', '/var/'),
 	('mssh web1 "echo `date`; cat /var/lo', '', 'web1', '/var/'),
 	('mssh web1 echo "$(date)" /var/lo', '', 'web1', '/var/'),
+	('mssh web1 $ZZ_D/tool -x /var/lo', '', 'web1', '/var/'), ('mssh web1 "$(which tool)" -f conf /var/lo', '', 'web1', '/var/'),
 	# a quoted argument with a blank in it behind a word that speaks of no password
 	('mssh web1 mysql --db-password x diff --label \'a b /var/lo', '', 'web1', '/var/'),
 	('mssh web1 cat \'a b /var/lo', '', 'web1', '/var/'),
@@ -295,18 +300,89 @@ ASKED = [
 	('mssh web1 -- grep -r \'x /etc/pas', '', 'web1', '/etc/'),
 	# mssh's own password option right in front of the command is none of the command's words
 	('mssh web1 --password=x "ls /var/lo', '', 'web1', '/var/'), ('mssh web1 --password=x /var/lo', '', 'web1', '/var/'), ('mssh web1 --ipmi_password=x "ls /var/lo', '', 'web1', '/var/'),
+	# in a quote that the command opens itself: what stands behind its last blank or mark
+	('mssh web1 "sudo sh -c \'tail /var/lo', '', 'web1', '/var/'), ('mssh web1 \'sudo bash -lc "cd /x && tail /var/lo', '', 'web1', '/var/'), ('mssh web1 "sh -c \'cd /x;ls /var/lo', '', 'web1', '/var/'),
+	("mssh web1 'tail \"/var/lo", '', 'web1', '/var/'), ('mssh web1 "tail \'/var/lo', '', 'web1', '/var/'), ('mssh web1 "ssh n2 \'tail /var/lo', '\'"', 'web1', '/var/'),
+	('mssh web1 "sh -c \'cat \\"/var/lo', '', 'web1', '/var/'), ('mssh web1 cat "\'/var/lo', '', 'web1', '/var/'), ("mssh web1 'sh -c \"echo $(cat /var/lo", '', 'web1', '/var/'),
+	# ... a command there is what stands behind a -c, or behind ssh with its options and a host
+	('mssh web1 "bash -lc \'tail /var/lo', '', 'web1', '/var/'),
+	# (&& ends a command there, with no blank beside it too)
+	('mssh web1 "sh -c \'cd /x&&/var/lo', '', 'web1', '/var/'),
+	('mssh web1 "su - joe -c \'tail /var/lo', '', 'web1', '/var/'), ('mssh web1 "docker exec x sh -c \'ls /var/lo', '', 'web1', '/var/'), ('mssh web1 "find . -exec sh -c \'ls /var/lo', '', 'web1', '/var/'),
+	('mssh web1 "sudo runuser -u joe -- /bin/bash -c \'cat /var/lo', '', 'web1', '/var/'), ('mssh web1 -- sh -c "tail \'/var/lo', '', 'web1', '/var/'), ('mssh web1 -- bash -lc "\'/var/lo', '', 'web1', '/var/'),
+	('mssh web1 "ssh ssh://ops@n2 \'tail /var/lo', '', 'web1', '/var/'), ('mssh web1 "ssh -p 22 ops@n2 \'tail /var/lo', '', 'web1', '/var/'), ('mssh web1 "ssh -qt -o Port=22 n2 \'tail /var/lo', '', 'web1', '/var/'), ('mssh web1 -- ssh n2 "cat \'/var/lo', '', 'web1', '/var/'),
+	# ... in any other quote a path that starts right behind it: - and -- take no value
+	('mssh web1 "echo x > \'/var/lo', '', 'web1', '/var/'), ('mssh web1 "for f in \'/var/lo', '', 'web1', '/var/'), ('mssh web1 "cp -r \'/a\' \'/var/lo', '', 'web1', '/var/'),
+	('mssh web1 "rm -rf -- \'/var/lo', '', 'web1', '/var/'), ('mssh web1 "cat - \'/var/lo', '', 'web1', '/var/'), ('mssh web1 -- "runuser -u bob -- \'/var/lo', '', 'web1', '/var/'),
+	# (a path with "pass" in it is no such word, nor one that stands further in front)
+	('mssh web1 "diff /etc/passwd \'/var/lo', '', 'web1', '/var/'), ('mssh web1 "grep -c pass x; cat \'/var/lo', '', 'web1', '/var/'),
+	# ... this shell's own quote in $'...', with a ' of its own in '...', and behind options of mssh's own
+	("mssh web1 $'sudo sh -c \"tail /var/lo", '', 'web1', '/var/'), ("mssh web1 'sudo sh -c '\\''tail /var/lo", '', 'web1', '/var/'),
+	('mssh web1 -qj "sudo sh -c \'tail /var/lo', '', 'web1', '/var/'), ('mssh web1 --password=x "sudo sh -c \'tail /var/lo', '', 'web1', '/var/'),
+	# a copy beside -M goes over ssh: its destination's names are the host's, not its BMC's
+	('mssh -M -f fw web1 /var/lo', '', 'web1', '/var/'), ('mssh -f fw -M web1 /var/lo', '', 'web1', '/var/'), ('mssh -Mf fw web1 /var/lo', '', 'web1', '/var/'),
+	('mssh -M -G web1 -f /var/lo', ' .', 'web1', '/var/'), ('mssh --ipmi --file fw web1 /var/lo', '', 'web1', '/var/'),
+	('mssh -M -G web1 --file=/var/lo', ' .', 'web1', '/var/'), ('mssh -M -G web1 -fs=/var/lo', '', 'web1', '/var/'),
 ]
 NOT_ASKED = [
+	# the file of a -f behind what may be a program or a copy's destination: of this machine, if it is a copy
+	('mssh web1 $ZZ_D -f /var/lo', ''), ('mssh web1 "$(which tool)" -f /var/lo', ''), ('mssh web1 $ZZ_D/tool -x -fs /var/lo', ''),
+	# a quoted word that starts with a "-" and holds more may be options of mssh's, a password among them
+	("mssh web1 ls '-p /se/cr", ''), ("mssh web1 ls '-u root -p /se/cr", ''), ("mssh web1 ls -h '-p /se/cr", ''), ("mssh web1 ls '-k /se/cr", ''),
+	# such a quote behind other text of its word, or behind an option that is no -c: a password with a blank in it, or a part of one
+	('mssh web1 "mysql -p\'x /se/cr', ''), ("mssh web1 'mysql -p\"x /se/cr", ''), ('mssh web1 "mysql --password=\'a /se/cr', ''), ('mssh web1 "mysql --password \'a /se/cr', ''),
+	('mssh web1 "redis-cli -a \'x /se/cr', ''), ('mssh web1 "redis-cli -a \'/se/cr', ''), ('mssh web1 "PW=\'x /se/cr', ''), ('mssh web1 "PW=\'/se/cr', ''),
+	('mssh web1 "sh -c \'mysql -p\\"x /se/cr', ''), ('mssh web1 "sh -c \'redis-cli -a \\"x /se/cr', ''), ('mssh web1 "sudo sh -c \'mysql --password /se/cr', ''),
+	('mssh web1 "mssh -p x b \'tail /se/cr', ''), ('mssh web1 "mysql --password=x -e \'a\'; cat \'/se/cr', ''),
+	# (a -c is a shell's or su's: any other program's is an option as others are)
+	('mssh web1 snmpget -v2c -c "\'/se/cr', ''), ('mssh web1 "ssh n2 snmpget -c \'/se/cr', ''), ('mssh web1 "snmpget -v2c -c \'x /se/cr', ''), ('mssh web1 "snmpget -v2c -c \'/se/cr', ''), ('mssh web1 "psql -c \'copy t to \\"/var/lo', ''), ('mssh web1 "sh x; zip -ec \'/se/cr', ''),
+	# (nor behind a ; | or ( in such a quote, which the engine takes for a command's end; the price: none behind an apostrophe that nothing closes)
+	('mssh web1 "mysql -p\\"x; /se/cr', ''), ("mssh web1 'redis-cli -a \"x|/se/cr", ''), ('mssh web1 "curl -u root:\\"(/se/cr', ''), ("mssh web1 'PW=\"x; /se/cr", ''),
+	('mssh web1 "echo it\'s; tail /var/lo', ''),
+	# (a plain word with "pass" in it in front, in the same command, in any case; the price: no names behind passwd there)
+	('mssh web1 "psql -c \\"SET PASSWORD = \'/se/cr', ''), ('mssh web1 "SET PASSWORD FOR joe = \'/se/cr', ''), ('mssh web1 "echo password: \'/se/cr', ''), ('mssh web1 "ls; echo pass=\'/se/cr', ''),
+	('mssh web1 "psql -c \\"ALTER USER joe PASSWORD \'/se/cr', ''), ('mssh web1 "SET PASSWORD \'/se/cr', ''), ('mssh web1 "sh -c \'passwd \\"/se/cr', ''),
+	# (a & alone inside a word of such a quote is a part of that word, as in a command with no such quote, and no path starts behind it)
+	('mssh web1 "sh -c \'tail a&/se/cr', ''), ('mssh web1 "ssh n2 \'ls /x/a&/se/cr', ''),
+	# (a name with a blank in front of its /, no path; and one that this shell's own substitution holds)
+	("mssh web1 'cat \"a\\ /var/lo", ''), ('mssh web1 "sh -c \'cat $(ls /var/lo', ''), ('mssh web1 "sh -c \'cat `ls /var/lo', ''),
+	# (an option of the line's own in front of the word counts too, and nothing in such a word is a command)
+	('mssh web1 -- redis-cli -a "\'/se/cr', ''), ('mssh web1 -- redis-cli -a \'"/se/cr', ''), ('mssh web1 -- redis-cli -a "\'x /se/cr', ''), ('mssh web1 redis-cli -a "\'/se/cr', ''),
+	('mssh web1 -- ipmitool -P "\'/se/cr', ''), ('mssh web1 -- redis-cli -a "x \'/se/cr', ''),
+	# (an mssh's password option in front, on the line)
+	('mssh web1 -- mssh b -p x tail "\'/var/lo', ''),
+	# (in a quote that holds no command, a word behind a blank may be the end of a password, or all of one)
+	('mssh web1 "echo \'x /se/cr', ''), ('mssh web1 "printf %s \'x /se/cr', ''), ('mssh web1 "htpasswd -b f u \'x /se/cr', ''), ('mssh web1 "openssl passwd \'x /se/cr', ''),
+	('mssh web1 "chpasswd <<< \'x /se/cr', ''), ('mssh web1 "passwd --stdin joe <<< \'x /se/cr', ''), ('mssh web1 "echo \'joe:x /se/cr', ''), ('mssh web1 "mysqladmin password \'x /se/cr', ''),
+	('mssh web1 "psql -c \\"ALTER USER joe PASSWORD \'x /se/cr', ''), ('mssh web1 "expect -c \'send \\"x /se/cr', ''), ('mssh web1 "smbclient //a/b \'x /se/cr', ''),
+	('mssh web1 "net user bob \'x /se/cr', ''), ('mssh web1 "vault login \'x /se/cr', ''), ('mssh web1 "nmcli c modify x wifi-sec.psk \'x /se/cr', ''),
+	# (this shell's quote behind other text of its word)
+	('mssh web1 -- mysql -p"my pass \'/se/cr', ''), ('mssh web1 -- redis-cli -a"x y \'/se/cr', ''), ('mssh web1 -- export PW="x \'/se/cr', ''),
+	# (... or around that text too, behind a closed piece of the word, and around an argument with a blank in it)
+	('mssh web1 -- mysql "-pmy pass \'/se/cr', ''), ('mssh web1 -- mysql "-p""my pass \'/se/cr', ''), ('mssh web1 "mysql -p""my pass \'/se/cr', ''),
+	('mssh web1 "mysql -p"\'my pass "/se/cr', ''),
+	('mssh web1 -- export "PW=x \'/se/cr', ''), ('mssh web1 -- mysqladmin password "x \'/se/cr', ''),
+	# (a path that the quote reads otherwise than it stands there)
+	('mssh web1 "tail $\'/v\\141r/lo', ''),
+	# (not the quote further on behind ssh HOST, nor one behind other text there; a -c is a word of its own)
+	('mssh web1 "ssh n2 redis-cli -a \'x /se/cr', ''), ('mssh web1 "ssh n2 PW=\'x /se/cr', ''), ('mssh web1 "my-doc \'x /se/cr', ''),
+	# (no ssh and its host: a word with a "/" behind it)
+	('mssh web1 "grep -i ssh /var/log/secure \'x /se/cr', ''),
+	# (the price: a command behind no -c and no ssh is not known as one)
+	('mssh web1 "watch \'cd /x; ls /var/lo', ''), ('mssh web1 "vault login \'x; /se/cr', ''), ('mssh web1 "echo \'x|/se/cr', ''),
+	('mssh web1 "watch \'ls /var/lo', ''), ('mssh web1 "eval \'tail /var/lo', ''), ('mssh web1 "mssh n2 \'tail /var/lo', ''),
 	('mssh web1 "x=1;sshpass -p \'a;/x/y', ''),
 	# no path that starts with "/", or one holding more than plain characters
 	('mssh web1 tail var/lo', ''), ('mssh web1 tail ~/lo', ''), ("mssh web1 'tail ~/lo", ''), ('mssh web1 dd if=/var/lo', ''), ('mssh web1 tail ', ''),
 	('mssh web1 tail /var/$X/', ''), ('mssh web1 tail /srv/a\\ b/', ''), ("mssh web1 'tail /srv/a\\ b/", ''), ('mssh web1 tail "/srv/a b/', ''),
 	('mssh web1 tail /var/lo*/', ''), ("mssh web1 'tail /srv/$(id)/", ''), ("mssh web1 'tail /srv/`id`/", ''), ('mssh web1 tail /srv/#HOST#/', ''),
-	("mssh web1 'tail >/var/lo", ''), ('mssh web1 tail /srv/a;b/', ''), ("mssh web1 'tail /srv/{a,b}/", ''), ("mssh web1 'tail \"/var/lo", ''),
+	("mssh web1 'tail >/var/lo", ''), ('mssh web1 tail /srv/a;b/', ''), ("mssh web1 'tail /srv/{a,b}/", ''),
 	# this machine's paths: a push's source, a gather's destination, a sync, a redirection, mssh's own file options
 	('mssh -f /etc/ap', ' web1 /etc/'), ('mssh -G -f x web1 /tm', ''), ('mssh -fs /etc/ap', ' web1'), ('mssh web1 uptime > /tm', ''), ('mssh -k /root/.ss', ' web1 uptime'),
-	# (mssh reads its own options among the words of a command: this -f names a file of this machine)
-	('mssh web1 tail -f /var/log/', ''),
+	# (where mssh takes an option of the command for its own, as up to 6.91: this -f names a file of this machine, this -p mssh's password)
+	('mssh web1 /srv/ -f /var/log/', ''), ('mssh web1 uptime -u /var/log/', ''), ('mssh web1 mkdir -p /srv/', ''),
+	# (a password's place up to 6.91: nothing goes to the host from there, also where the command has that option now)
+	('mssh web1 ls -la -p /se/cr', ''), ('mssh web1 ls -la -ip /se/cr', ''), ('mssh web1 ls -la -qp /se/cr', ''), ('mssh web1 ls -la --password /se/cr', ''),
 	('mssh web1 tail /var/log/', None),
 	# a host that is not known, or that the shell writes
 	('mssh typo1 tail /var/log/', ''), ('mssh $X tail /var/log/', ''), ("mssh '$webs' tail /var/log/", ''), ('mssh {web1,web2} tail /var/log/', ''),
@@ -326,7 +402,7 @@ NOT_ASKED = [
 	('mssh -quroot web1 tail /var/log/', ''),
 	# the options outside ASK_DESTS, wherever mssh reads them
 	('mssh -ea -p2222 web1 tail /var/log/', ''), ("mssh -ea '-p 2222' web1 tail /var/log/", ''), ("mssh '-ea -p2222' web1 tail /var/log/", ''),
-	('mssh -pre 10.1. web1 tail /var/log/', ''), ('mssh -M web1 tail /var/log/', ''), ('mssh -qM web1 tail /var/log/', ''), ('mssh -X web1 web1,web2 tail /var/log/', ''),
+	('mssh -pre 10.1. web1 tail /var/log/', ''), ('mssh -M web1 tail /var/log/', ''), ('mssh -qM web1 tail /var/log/', ''), ('mssh -M web1 ls -G /var/log/', ''), ('mssh -M -G web1 /var/log/', ''), ('mssh -M -ea -p2222 -f fw web1 /var/log/', ''), ('mssh -X web1 web1,web2 tail /var/log/', ''),
 	('mssh web1,web2 tail /var/log/', ' -X web1'), ('mssh -11 web1 tail /var/log/', ''), ('mssh --config_file=x.json web1 tail /var/log/', ''),
 	('mssh -ef x.env web1 tail /var/log/', ''), ('mssh -efs x.env web1 tail /var/log/', ''), ('mssh --host_file x web1 tail /var/log/', ''), ('mssh web1 tail /var/log/', ' --host_file=x'), ('mssh -C web1 tail /var/log/', ''), ('mssh --script web1 tail /var/log/', ''),
 	# mssh stops at the line before its hosts word
@@ -342,6 +418,8 @@ NOT_ASKED = [
 	# (refused before that: mssh reads this -p as its own, so the path is its password's value)
 	('mssh web1 mysql -p /se/cr', ''),
 	("mssh web1 '/usr/bin/sshpass -p /se/cr", ''),
+	# (and where such a word stands right behind the $' of a command in there)
+	('mssh web1 "bash -c \\$\'sshpass -p /se/cr', ''), ('mssh web1 "ssh n2 $\'sshpass -p /se/cr', ''), ('mssh web1 "mysql $\'--password\' /se/cr', ''),
 	# the same where the word typed is a quoted argument with a blank in it, which may be the password or hold its end
 	("mssh web1 mysql --db-password 'x /se/cr", ''), ('mssh web1 mysql --db-password "x /se/cr', ''), ("mssh web1 -- mysql --pass 'a b /se/cr", ''),
 	("mssh web1 -- sshpass 'a b /se/cr", ''),
@@ -353,6 +431,8 @@ NOT_ASKED = [
 	('mssh web1 "echo `cat /var/lo', ''), ('mssh web1 echo `cat /var/lo', ''), ('mssh web1 echo <(cat /var/lo', ''), ('mssh web1 echo >(cat /var/lo', ''),
 	('mssh web1 "echo $(diff $(date) /var/lo', ''), ('mssh web1 "cat $(ls /etc) $(cat /var/lo', ''),
 	('mssh web1 "$(grep ")" /etc/pas', ''), ('mssh web1 "$(grep -v \')\' /etc/pas', ''), ('mssh web1 "$(echo \')\' && ls /etc/pas', ''),
+	# ... also behind a "#" that an escaped blank stands in front of, which starts no comment
+	('mssh web1 echo a\\ #b $(cat /var/lo', ''),
 ]
 
 
@@ -382,7 +462,7 @@ def as_the_engine_s_process(host, monkeypatch):
 def question(host, monkeypatch, before, after='', flags='ask=30', shell='bash'):
 	'''What a TAB at before asks and of which host, or None where it asks nobody.'''
 	as_the_engine_s_process(host, monkeypatch)
-	word = before.rsplit(' ', 1)[-1].lstrip('"\'')
+	word = before.rsplit(' ', 1)[-1].lstrip('"\'\\')
 	request = mc.Request(shell, before, after, word, flags=mc.parse_flags(flags))
 	asked = mc.answer(request).question
 	destination = asked and mc._remote_destination(asked.engine, *asked.hosts)
@@ -396,12 +476,68 @@ def test_a_line_that_asks(lines, monkeypatch, before, after, destination, direct
 	assert (asked.destination, asked.path[:asked.path.rfind('/') + 1], asked.limit) == (destination, directory, 30.0)
 
 
+@pytest.mark.parametrize('before', ['mssh web1 $ZZ_BIN/env -f /var/lo', 'mssh web1 "$ZZ_BIN/env" -f /var/lo', 'mssh web1 $ZZ_BIN/env -x -f /var/lo',
+	'mssh web1 [ -f /var/lo', 'mssh web1 { tail -f /var/lo'])
+def test_the_file_of_a_program_that_is_known_is_the_host_s(lines, monkeypatch, before):
+	monkeypatch.setenv('ZZ_BIN', '/usr/bin')
+	asked = question(lines, monkeypatch, before)
+	assert asked is not None and asked.destination == 'web1', before
+
+
 @pytest.mark.parametrize('before, after', NOT_ASKED)
 def test_a_line_that_asks_nobody(lines, monkeypatch, before, after):
 	# (None: the line asks, but not for a request without the flag, nor with a limit of 0 or one that is no number)
 	for flags in ('ask=30',) if after is not None else ('', 'ask=0', 'ask=0.0', 'ask=-1', 'ask=x', 'ask=inf', 'ask=nan', 'ask=1e3'):
 		assert question(lines, monkeypatch, before, after or '', flags) is None, flags
 	assert after is not None or question(lines, monkeypatch, before, '', 'ask=').limit == mc.REMOTE_LIMIT
+
+
+def test_behind_a_name_in_a_quote_of_the_command_s_own_no_quote_is_closed(remote):
+	# (the directive keeps every shell from closing its quote and from a space. fish closes its own all the same: nobody is asked there)
+	host = remote()
+	for line in ("mssh web1 'tail \"/var/log/sy", 'mssh web1 "cd /; sh -c \'id; tail /var/log/sy'):
+		first, second = host.query(line, word='/var/log/sy')
+		assert words(second) == ['/var/log/syslog'] and 'unfinished' in directives(second)
+	assert 'unfinished' not in directives(host.query("mssh web1 'tail /var/log/sy")[1])
+
+
+def test_under_ble_sh_nobody_is_asked_where_a_name_goes_on_behind_the_cursor_in_a_quote_of_the_command_s_own(remote):
+	# (it would put a name of its menu in front of that end)
+	host = remote()
+	line = "mssh web1 'tail \"/var/log/sy"
+	for flags, after, answers in [('ask=30 ble=1', 'log"\'', 1), ('ask=30 ble=1', '"\'', 2), ('ask=30', 'log"\'', 2)]:
+		assert len(host.query(line, after, word='/var/log/sy', flags=flags)) == answers, (flags, after)
+
+
+def test_zsh_alone_is_given_the_names_that_end_as_what_stands_behind_the_cursor(remote):
+	# (by the whole name as the host has it: "cut zz" goes in in part)
+	host = remote()
+	host.lists('cut zz/', 'dir/', 'zz/')
+	went = [words(host.query('mssh web1 ls /srv/', 'zz/x', word='/srv/', shell=shell)[1]) for shell in ('zsh', 'bash')]
+	assert went == [['/srv/cut', '/srv/zz/'], ['/srv/cut', '/srv/dir/', '/srv/zz/']]
+
+
+@pytest.mark.parametrize('dots', ['1', '0'])
+def test_the_host_s_dot_files_come_as_the_shell_takes_its_own(remote, dots):
+	# (0: zsh without glob_dots, readline with match-hidden-files off)
+	host = remote()
+	host.lists('.hid', '.one', 'alpha')
+	flags = 'ask=30 dots=' + dots
+	assert words(host.query('mssh web1 ls /srv/', flags=flags)[1]) == (['/srv/.hid', '/srv/.one'] if dots == '1' else []) + ['/srv/alpha']
+	assert words(host.query('mssh web1 ls /srv/.', flags=flags)[1]) == ['/srv/.hid', '/srv/.one']
+	# a folder of hidden names alone: the host answered, and nothing goes in
+	host.lists('.hid')
+	second = host.query('mssh web1 ls /srv/', flags=flags)[1]
+	assert words(second) == (['/srv/.hid'] if dots == '1' else []) and 'listed' in directives(second)
+	# the one name beside a hidden one, a link to a directory: alone where the hidden one is none
+	host.lists('.hid', 'link', status='0 /')
+	assert ('unfinished' in directives(host.query('mssh web1 ls /srv/', flags=flags)[1])) == (dots == '0')
+	assert words(host.query('mssh web1 ls /srv/link', flags=flags)[1]) == ['/srv/link/']
+
+
+def test_fish_asks_nobody_in_a_quote_of_the_command_s_own(lines, monkeypatch):
+	assert question(lines, monkeypatch, 'mssh web1 "sudo sh -c \'tail /var/lo', shell='fish') is None
+	assert question(lines, monkeypatch, 'mssh web1 "sudo sh -c \'tail /var/lo', shell='zsh') is not None
 
 
 @pytest.mark.parametrize('shell', ['bash', 'zsh'])
@@ -649,6 +785,13 @@ def test_without_sharing_or_with_another_way_to_the_host_no_process_is_started(r
 	line = 'mssh web1 tail /var/log/s'
 	assert host.query(line) == host.query(line, flags='')
 	assert host.calls() == []
+
+
+def test_with_ipmi_in_the_config_a_copy_s_destination_is_the_host_s(remote):
+	# (a command goes to the BMC then, and asks nobody: OTHER_WAY)
+	host = remote(mssh_config={'DEFAULT_IPMI': True})
+	assert len(host.query('mssh -f fw web1 /var/log/s')) == 2
+	assert host.calls()[0][-1].endswith('web1')
 
 
 def test_a_controlpath_in_an_included_file_counts_and_other_settings_change_nothing(remote):
@@ -999,14 +1142,27 @@ def test_the_engine_ends_within_the_limit_and_a_tenth_of_a_second(remote, monkey
 	host = remote()
 	(host.log / 'L').write_text('exec sleep 300\n')
 	host.says(more='sleep 0.4')
-	asked = question(host, monkeypatch, 'mssh web1 tail /var/log/s', '', 'ask=0.6')
+	as_the_engine_s_process(host, monkeypatch)
+	first = mc.answer(mc.Request('bash', 'mssh web1 tail /var/log/s', '', '/var/log/s', flags={'ask': '0.6'}))
 	took = []
 	for _ in range(3):
 		host.connects()
 		began = time.monotonic()
-		assert asked.answer(mc.Response()).directives == {'vain'}
+		assert first.question.answer(first).directives == {'vain'}
 		took.append(time.monotonic() - began)
 	assert min(took) >= 0.6 and min(took) <= 0.7, took
+
+
+def test_an_ssh_that_ends_as_the_limit_passes_is_late_where_its_group_can_no_longer_be_ended(remote, monkeypatch):
+	# (macOS refuses a signal to a group whose last process has ended and is not reaped yet; Linux takes it)
+	host = remote()
+	as_the_engine_s_process(host, monkeypatch)
+	refused = []
+	def as_on_macos(group, sent):
+		refused.append(group)
+		raise PermissionError(1, 'Operation not permitted')
+	monkeypatch.setattr(os, 'killpg', as_on_macos)
+	assert mc._run_ssh(('-G', '--', 'web1'), time.monotonic())[0] is None and refused
 
 
 def test_the_time_mssh_takes_to_say_whom_to_ask_is_not_the_host_s(remote, monkeypatch):
@@ -1070,6 +1226,19 @@ def test_names_in_another_case_come_where_readline_takes_them(remote):
 
 HOSTILE = ['a b', 'a\tb', "a'b", 'a"b', 'a`id`', 'a$(id)', '$HOME', 'a;id', 'a|b', 'a&b', 'a>b', 'a<b', 'a\\b', 'a*', 'a?', 'a[1]', 'a{b}', 'a#b', 'a!b', 'a~', '~root',
 	'a\x1b[31mb', 'a\x07b', 'a\rb', 'a\x7fb', 'a\x00b', 'a\u202eb', 'a\u200bb', 'a\u00a0b', 'a\udcffb', 'a/b', '/', '//', '/etc', 'a//', '(a)', 'a^b', 'E', 'D nosort', 'MSSH-END 0', 'x\nMSSH-END 0']
+
+
+@pytest.mark.parametrize('names, typed, expected', [
+	(' names=1', 'da', ['data']), (' names=1', 'dA', ['DATA', 'data', 'Data/']), (' names=1', 'x', []), (' names=1', '', ['DATA', 'Data/', 'data', 'log']),
+	('', 'da', ['data']), ('', 'dA', []),
+])
+def test_the_host_s_names_alone_come_in_another_case_where_none_goes_on_and_a_glue_asks_so(remote, names, typed, expected):
+	# (zsh's, where the operator's matchers say which go in; the words of the first answer, hosts, options and history, are in the case typed)
+	host = remote()
+	host.lists('data', 'Data/', 'DATA', 'log')
+	first, second = host.query('mssh web1 cat /var/' + typed, flags='ask=30 icase=0 utf8=1 turkic=0' + names)
+	assert words(second) == ['/var/' + name for name in expected] and 'icase' not in directives(first) + directives(second)
+	assert without_more(first) == host.query('mssh web1 cat /var/' + typed, flags='icase=0 utf8=1 turkic=0')[0]
 
 
 def test_no_name_a_host_makes_up_reaches_the_line_with_anything_but_plain_characters(remote):
@@ -1138,6 +1307,14 @@ def test_a_long_list_keeps_the_start_that_all_its_names_share(remote):
 	assert mc._common_prefix(got) == '/srv/n'
 
 
+def test_a_long_list_in_another_case_keeps_the_start_that_all_its_names_share(remote):
+	# (zsh's glue asks so: names in two cases, more than go in an answer)
+	host = remote()
+	host.lists(*['Data{:04d}'.format(number) for number in range(mc.REMOTE_CANDIDATES)] + ['data_q', 'daX'])
+	got = answered(host, 'mssh web1 ls /srv/DA', flags='ask=30 icase=0 utf8=1 turkic=0 names=1')
+	assert len(got) == mc.REMOTE_CANDIDATES and got[-1] == '/srv/daX'
+
+
 # words of mssh's history of every shape, beside a folder or for one that the host has not: none is offered where the host lists the folder
 USED_AND_TYPED = [
 	('"tail /data/log"', 'mssh web1 tail /data/log'),   # the text typed itself
@@ -1187,7 +1364,8 @@ def link_tree(folder, entries):
 
 # (the directory's entries, the text typed behind it, the names offered with icase=1, whether the one name is left unfinished)
 LINKS = {
-	'a link beside a name in another case': (['target/', 'Data2', 'data -> target'], 'da', ['data', 'Data2'], True),
+	'a link beside a name in another case': (['target/', 'Data2', 'data -> target'], 'da', ['data', 'Data2'], False),
+	'a link typed whole beside a name in another case': (['target/', 'Data2', 'data -> target'], 'data', ['data', 'Data2'], False),
 	'a lone link to a directory': (['etc/', 'target/', 'bin -> target'], 'bi', ['bin'], True),
 	'typed whole': (['target/', 'bin -> target'], 'bin', ['bin/'], False),
 	'two names go on': (['target/', 'bin -> target', 'bin.usr-is-merged/'], 'bin', ['bin', 'bin.usr-is-merged/'], False),
@@ -1199,7 +1377,7 @@ LINKS = {
 	'a hidden link, the only entry, nothing typed': (['.ssh -> /tmp'], '', ['.ssh'], False),
 	'a hidden entry beside, a "." typed': (['only -> /tmp', '.x'], '.', ['.x'], False),
 	'another case beside': (['target/', 'Data -> target', 'data1'], 'da', ['Data', 'data1'], False),
-	'another case alone': (['target/', 'Data -> target'], 'da', ['Data'], False),
+	'another case alone': (['target/', 'Data -> target'], 'da', ['Data'], True),
 	'a link that is no plain name beside another name': (['target/', 'a b -> target', 'ab'], 'a', ['a', 'ab'], True),
 	'a lone link that is no plain name, all of its start typed': (['target/', 'a b -> target'], 'a', ['a'], True),
 	'a directory': (['target/'], 'ta', ['target/'], False),
@@ -1216,6 +1394,37 @@ def test_a_lone_link_to_a_directory_gets_its_slash_only_where_it_is_typed_whole(
 		folder = link_tree(tmp_path / 't{}'.format(number), entries)
 		first, second = host.query('mssh web1 ls ' + folder + typed, flags='ask=30 icase=1 utf8=1')
 		assert (words(second), 'unfinished' in directives(second)) == ([folder + name for name in expected], unfinished), why
+
+
+# (what is typed, the names offered, whether the one name is left unfinished)
+@pytest.mark.parametrize('typed, expected, unfinished', [
+	# a name in another case beside it changes nothing at a link in the case typed
+	('da', ['data'], True), ('data', ['data/'], False),
+	# one in another case is not looked at: behind such a name the glue puts no space, whatever it is
+	('Li', ['link'], False),
+])
+def test_for_zsh_a_lone_link_is_looked_at_in_the_case_typed(remote, tmp_path, typed, expected, unfinished):
+	host = remote()
+	(host.log / 'L').write_text('for last; do :; done\nexec sh -c "$last"\n')
+	folder = link_tree(tmp_path / 't', ['target/', 'data -> target', 'Data2', 'link -> target'])
+	first, second = host.query('mssh web1 ls ' + folder + typed, flags='ask=30 icase=0 utf8=1 names=1')
+	assert (words(second), 'unfinished' in directives(second)) == ([folder + name for name in expected], unfinished)
+
+
+@pytest.mark.parametrize('flags', ['icase=0', 'icase=1', 'icase=0 names=1'])
+@pytest.mark.parametrize('typed, looked_at', [('', []), ('d', []), ('dep', ['depot']), ('o', ['other'])])
+def test_no_name_is_looked_at_beside_others(remote, tmp_path, flags, typed, looked_at):
+	# (one of them may be a mount whose server is gone: a look at it does not come back) the host's sh says each test it runs
+	host = remote()
+	folder = link_tree(tmp_path / 't', ['dead/', 'depot/', 'other'])
+	(tmp_path / 'there').mkdir()
+	(tmp_path / 'there' / 'sh').write_text('#!/bin/sh\nexec /bin/sh -x "$@" 2>> {}/trace\n'.format(tmp_path))
+	(tmp_path / 'there' / 'sh').chmod(0o755)
+	(host.log / 'L').write_text('for last; do :; done\nPATH={}:$PATH\nexport PATH\nexec /bin/sh -c "$last"\n'.format(tmp_path / 'there'))
+	first, second = host.query('mssh web1 ls ' + folder + typed, flags='ask=30 utf8=1 ' + flags)
+	assert words(second) == [folder + name for name in ('dead/', 'depot/', 'other') if name.startswith(typed)]
+	tests = [line for line in (tmp_path / 'trace').read_text().split('\n') if line.lstrip('+ \'')[:1] == '[']
+	assert tests and [line.rpartition(folder)[2].split()[0].strip("'") for line in tests if folder in line] == looked_at
 
 
 def test_output_with_no_line_end_in_front_of_the_list_hides_no_name(remote, tmp_path):

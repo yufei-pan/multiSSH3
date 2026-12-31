@@ -12,6 +12,11 @@ ENV LANG=C.UTF-8
 ADD --checksum=sha256:7a2445f138e7f099dd5dee749391a8b045646d1b8a605975885be5b34b6b5f7e \
     https://github.com/akinomyoga/ble.sh/releases/download/nightly/ble-nightly-20260908%2Bd81fd54.tar.xz /tmp/blesh.tar.xz
 RUN mkdir -p /opt/blesh && tar -xJf /tmp/blesh.tar.xz -C /opt/blesh --strip-components=1 && rm /tmp/blesh.tar.xz
+# ble.sh's conditional-sync waits for its job by kill -0, and bash 5.2's timed read sets the signal mask from a variable it has not set when its
+# time is up before it looks (mended in bash 5.3): with SIGCHLD in what stood there, the job stays a zombie, kill -0 finds it for ever, and TAB
+# waited for the next key, which cancelled it. A zombie counts as ended here; grep fails the build if the line moved
+RUN sed -i 's|builtin kill -0 "\$__ble_pid" &>/dev/null|{ builtin kill -0 "$__ble_pid" \&\& ! { IFS= builtin read -r __ble_stat < "/proc/$__ble_pid/stat" \&\& [[ ${__ble_stat##*)} == " Z "* ]]; }; } \&>/dev/null|' /opt/blesh/ble.sh \
+ && grep -q '{ builtin kill -0 "\$__ble_pid" && ! { IFS= builtin read -r __ble_stat' /opt/blesh/ble.sh
 ENV MSSH_TEST_BLESH=/opt/blesh/ble.sh
 # zsh-autosuggestions, pinned: the grey-text tests also run with it
 ADD --checksum=sha256:0df7affff21cd87ed298e6a3970ed08a1dd66a6efa676454ee5b091ad503badf \

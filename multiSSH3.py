@@ -48,10 +48,10 @@ except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made wit
 	fcntl = None
 
 
-version = '6.91'
+version = '6.92'
 VERSION = version
 __version__ = version
-COMMIT_DATE = '2026-12-27'
+COMMIT_DATE = '2026-12-30'
 
 # no current-directory entry: a cloned repo or unpacked archive could set a setting or a program path
 # (e.g. _sshPath), use --config_file to load one
@@ -410,19 +410,20 @@ def _install_signal_handlers():
 
 def input_with_timeout_and_countdown(timeout, prompt='Please enter your selection'):
 	"""
-	Ask the user for a line, counting down `timeout` seconds. A question of several lines starts with
+	Ask the user for a line, for `timeout` seconds. A question of several lines starts with
 	_drop_what_waits, before its first one: whoever answers that at once (expect) is heard.
 
-	Returns the line stripped, or None when the time is up or nobody can answer (stdin is not a
-	terminal), so the caller takes its default. Outside Windows nothing keeps reading stdin once it
-	returns: the TUI that may start next gets every key typed after the prompt.
+	Returns the line stripped, or None when the time is up or stdin is not a terminal, so the caller
+	takes its default. While mssh runs in the background of its terminal the time passes without
+	reading; brought to the foreground, it hears the answer. Outside Windows nothing keeps reading stdin
+	once it returns: the TUI that may start next gets every key typed after the prompt.
 	"""
 	try:
-		interactive = sys.stdin.isatty()
+		terminal = sys.stdin.isatty()
 	except Exception:
 		# no stdin at all (None) or a closed one
-		interactive = False
-	if not interactive:
+		terminal = False
+	if not terminal:
 		# a pipe or file holds input for someone else (e.g. the hosts left in a `while read host` loop)
 		# and nobody is there to answer: take the default without reading any of it
 		eprint(f"{prompt}: stdin is not a terminal, taking the default")
@@ -435,22 +436,22 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 		# select() cannot wait on a Windows console, nor on a stdin without a file descriptor
 		return _input_with_timeout_by_thread(timeout, prompt)
 	encoding = getattr(sys.stdin, 'encoding', None) or 'utf-8'
-	eprint(f"{prompt} [{timeout}s]: ", end='', flush=True)
+	_write_prompt(timeout, prompt)
 	typed = b''
-	shown = timeout
-	start_time = time.monotonic()
+	deadline = time.monotonic() + timeout
 	try:
 		while True:
-			elapsed = time.monotonic() - start_time
-			remaining = timeout - int(elapsed)
+			remaining = deadline - time.monotonic()
 			if remaining <= 0:
 				break
-			if remaining != shown:
-				shown = remaining
-				eprint(f"\r{prompt} [{remaining}s]: ", end='', flush=True)
-			# wait for a line (a terminal in its usual line mode only shows complete lines), at most
-			# until the next whole second, when the countdown changes
-			if not select.select([fd], [], [], int(elapsed) + 1 - elapsed)[0]:
+			# (a second at a time: after Ctrl-Z and fg Linux's select() goes on with what was left of its wait, and mssh can go to the background or come back)
+			wait = min(remaining, 1)
+			# in the background the terminal stops who reads it (mssh ... &, timeout in a script): sit the time out without reading (fg still works; Ctrl-C too, but not under timeout)
+			if _in_background_of_terminal():
+				time.sleep(wait)
+				continue
+			# wait for a line (a terminal in its usual line mode only shows complete lines)
+			if not select.select([fd], [], [], wait)[0]:
 				continue
 			# read the descriptor itself: sys.stdin would buffer whatever comes after the line
 			data = os.read(fd, 4096)
@@ -467,6 +468,13 @@ def input_with_timeout_and_countdown(timeout, prompt='Please enter your selectio
 	_drop_what_waits()
 	eprint()  # move to the next line
 	return None
+
+def _write_prompt(timeout, prompt):
+	'''Written once, with the time at which its default is taken: drawn again each second, it would put the cursor back onto what is being typed.'''
+	until = time.strftime('%H:%M:%S', time.localtime(time.time() + timeout))
+	# (a command runs over an answer typed there: timeout in a script)
+	unheard = ', no answer is read in the background' if _in_background_of_terminal() else ''
+	eprint(f"{prompt} [{timeout} s, until {until}{unheard}]: ", end='', flush=True)
 
 def _drop_what_waits():
 	'''Throw away what was typed at the terminal, if stdin is one, and not read yet: before a question it is no answer to it.'''
@@ -493,10 +501,8 @@ def _input_with_timeout_by_thread(timeout, prompt):
 	# Start a thread that will block on input()
 	input_thread = threading.Thread(target=read_input, daemon=True)
 	input_thread.start()
-	# Print the initial prompt
-	eprint(f"{prompt} [{timeout}s]: ", end='', flush=True)
-	# Countdown loop
-	start_time = time.monotonic()
+	_write_prompt(timeout, prompt)
+	deadline = time.monotonic() + timeout
 	while True:
 		# Check if the input thread has finished (i.e., user pressed Enter)
 		if not input_queue.empty():
@@ -504,15 +510,12 @@ def _input_with_timeout_by_thread(timeout, prompt):
 			user_input = input_queue.get().strip()
 			eprint()  # move to the next line
 			return user_input
-		elapsed = int(time.monotonic() - start_time)
-		remaining = timeout - elapsed
+		remaining = deadline - time.monotonic()
 		if remaining <= 0:
 			# Time is up, no input
 			eprint()  # move to the next line
 			return None
-		# Update prompt countdown
-		eprint(f"\r{prompt} [{remaining}s]: ", end='', flush=True)
-		time.sleep(1)
+		time.sleep(min(remaining, 1))
 
 def read_hosts_file(path):
 	'''
@@ -1153,6 +1156,8 @@ _apply_config(__configs_from_file)
 _ipmi_command_line = {}
 # whether the command line gives -ea, also one repeating DEFAULT_EXTRA_ARGS, set by process_args
 _extraargs_given = False
+# whether the line typed gives -11 (process_args)
+_one_on_one_given = False
 __global_suppress_printout = False
 __mainReturnCode = 0
 __failedHosts = set()
@@ -1331,6 +1336,7 @@ class Host:
 		self.unreachable = None # what the run's tries showed of the host's ssh, set as each try ends: True when the last try that told found it unreachable (_found_unreachable, or -t stopped it before anything came back), False when it showed the host answered; None while no try told (a failed ssh-copy-id, ipmitool or redfishtool run here; nothing started)
 		self.gathers_to = None # a gather by rsync: its local destination, unless that was a symbolic link before the run (see _take_off_sent_link)
 		self.links_aside = [] # a gather by scp in rsync's place: the local links that made way for it, (path, target) (see _put_back_links)
+		self.over_a_file = False # a gather whose legacy scp wrote what a pattern matches over a file here: how many came it does not tell (see _note_patterns_over_files)
 
 	def __iter__(self):
 		return zip(['name', 'command', 'returncode', 'stdout', 'stderr'], [self.name, self.command, self.returncode, self.stdout, self.stderr])
@@ -3443,8 +3449,10 @@ def _login_drop_backoff_seconds(retry):
 # the very first step. "Connection closed by ADDRESS port PORT" is an end of file met while connecting
 # or logging in (once logged in, ssh says "Connection to HOST closed by remote host."), naming the
 # address ssh connected to, or UNKNOWN port 65535 through a ProxyJump / ProxyCommand. A reset reads the
-# same before and after login: only the banner exchange line before it tells.
-_SSH_BANNER_DROP = re.compile(r'(?:kex|ssh)_exchange_identification: (read: Connection reset by peer|Connection closed by remote host)')
+# same before and after login: only the banner exchange line before it tells. A broken pipe is the banner exchange's too: ssh's own first
+# words found the connection gone (OpenSSH 7.4 writes the bare "write: Broken pipe", 8.0 kex_...: write: ..., 9.6 and later banner exchange: ...).
+_SSH_BANNER_BROKEN_PIPE = r'(?:(?:kex|ssh)_exchange_identification: )?write: Broken pipe|banner exchange: Connection to \S+ port \d+: Broken pipe'
+_SSH_BANNER_DROP = re.compile(r'(?:kex|ssh)_exchange_identification: (read: Connection reset by peer|Connection closed by remote host)|' + _SSH_BANNER_BROKEN_PIPE)
 _SSH_CONNECTION_DROP = re.compile(r'Connection (closed|reset) by (\S+) port \d+')
 _SSH_RESET_BANNER = 'read: Connection reset by peer'
 # what scp and rsync print when the ssh they run was dropped (their exit codes: _SSH_FAILED_RETURN_CODES)
@@ -3462,8 +3470,8 @@ _LoginDrop = namedtuple('_LoginDrop', ['banners', 'drops', 'nothing_received', '
 _LoginDrop.__doc__ = '''
 A run that ended with the server dropping ssh's connection before login, from _login_drop.
 
-banners holds each banner exchange line's reason ('read: Connection reset by peer' or 'Connection
-closed by remote host'); drops 'closed' or 'reset' for each "Connection closed / reset by" line, in
+banners holds each banner exchange line's reason ('read: Connection reset by peer', 'Connection
+closed by remote host', None for a broken pipe); drops 'closed' or 'reset' for each "Connection closed / reset by" line, in
 order; nothing_received is True when rsync said it received 0 bytes; told when the lines say that no host took a login
 (_login_drop_is_safe_to_retry).
 '''
@@ -3495,12 +3503,15 @@ def _login_drop(returncode, stdout, stderr, tool):
 	# the addresses of a "Connection closed / reset by" line with no line of the banner exchange right in front of it
 	lone = set()
 	explained = False
+	# whether the first line, of the ssh that was turned away, is one of the banner exchange: the ssh around it says such a line whatever ended the first
+	banner_first = False
 	for line in stderr:
 		line = line.strip()
 		if not line:
 			continue
 		match = _SSH_BANNER_DROP.fullmatch(line)
 		if match:
+			banner_first = banner_first or not banners and not drops
 			banners.append(match.group(1))
 			explained = True
 			continue
@@ -3518,8 +3529,8 @@ def _login_drop(returncode, stdout, stderr, tool):
 			nothing_received = True
 	if not banners and not drops:
 		return None
-	# (without any line of the banner exchange, a ProxyJump child's line on the jump host and ssh's own, through it: OpenSSH 9.9 and later)
-	return _LoginDrop(banners, drops, nothing_received, lone <= {'UNKNOWN'} if banners else 'UNKNOWN' in lone and len(lone) > 1)
+	# (without any line of the banner exchange, a ProxyJump child's line on the jump host and ssh's own, through it: OpenSSH 9.6 and later)
+	return _LoginDrop(banners, drops, nothing_received, banner_first and lone <= {'UNKNOWN'} if banners else 'UNKNOWN' in lone and len(lone) > 1)
 
 def _shows_dropped_login(drop):
 	'''Whether a _login_drop result shows the connection ended before login: a lone reset can come later too.'''
@@ -3545,9 +3556,9 @@ def _dropped_login_hint(count, max_connections):
 def _login_drop_is_safe_to_retry(drop, tool):
 	'''
 	Whether a run dropped before login (_login_drop) can be made again: where a line of the banner exchange says that each connection ended with ssh's and sshd's
-	first words, before any login. A lone "Connection closed by ADDRESS port PORT" does not tell: OpenSSH 9.9 and later say no more of some MaxStartups drops, and
+	first words, before any login. A lone "Connection closed by ADDRESS port PORT" does not tell: OpenSSH 9.6 and later say no more of some MaxStartups drops, and
 	every ssh from 8.0 on says it where the host took the login and its account rules (PAM) then turned the user away without a word. Made four times, such a login
-	can lock an account, or the address this machine comes from. From 9.9 on a jump host's reads the same both ways too, and is made again all the same: with many
+	can lock an account, or the address this machine comes from. From 9.6 on a jump host's reads the same both ways too, and is made again all the same: with many
 	hosts behind it, it is mostly MaxStartups. A reset reads the same before and after the login too: only the banner exchange line before it tells. rsync must
 	have received nothing.
 	'''
@@ -3984,8 +3995,8 @@ def _scp_shell_quoted(path, keep_globs):
 	special = _SHELL_SPECIAL_CHARACTERS if keep_globs else _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS
 	quoted = ''.join('\\' + char if char in special else char for char in path)
 	# a shell drops a line break behind a backslash, only quotes keep it (a source is read as a glob too, which knows no quotes: there a name that
-	# holds one is not found)
-	return quoted if keep_globs else quoted.replace('\\\n', "'\n'")
+	# holds one is not found). The ! of a [!x] is the glob's
+	return quoted.replace('[\\!', '[!') if keep_globs else quoted.replace('\\\n', "'\n'")
 
 # what a shell reads as one word: plain characters, globs and braces, quotes in pairs, a \ in front of anything but a letter or digit (mnt-a\x2db is a name),
 # $NAME and ${NAME}
@@ -4004,15 +4015,52 @@ def _rsync_remote_paths(paths, typed, words=()):
 	read anything in it; only a glob in it may still find another directory on the host ([ab] finds a).
 	'''
 	if typed:
-		# (with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: it goes as typed too)
-		read = [re.sub(r'(\\\W)|\\\w', r'\1', path) if any('\\' in name and re.search(r'[*?[]', name) for name in path.split('/')) else path for path in paths]
-		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, read)) or any(map(_SHELL_ONLY_RE.search, paths))
+		as_it_is = (all(map(_SHELL_WORD_RE.fullmatch, paths)) or any(map(_SHELL_ONLY_RE.search, paths))
 			or '--old-args' in words or os.environ.get('RSYNC_OLD_ARGS', '0') not in ('', '0'))
+		# (\\ is one \, written so for rsync, and nothing to the \ in front of a letter behind it)
+		if not as_it_is and any(re.search(r'\\\w', name.replace('\\\\', '')) and re.search(r'[*?[]', name) for path in paths for name in path.split('/')):
+			# with -s rsync takes a \ in a name with a glob for a quote, and mnt-a\x2d* finds nothing: here the host's shell reads the globs
+			taken = _rsync_takes_paths_as_written(_binPaths.get('rsync'))
+			if taken is not None:
+				# (a path that is a word of the shell is written for it: my\ app, $DIR)
+				return (paths if taken else [path if _SHELL_WORD_RE.fullmatch(path) else _scp_shell_quoted(path, keep_globs=True) for path in paths]), []
+			# rsync does not say how it reads a path: as up to 6.91, where the \x of such a name made no path one to keep from the host's shell
+			as_it_is = all(_SHELL_WORD_RE.fullmatch(re.sub(r'(\\\W)|\\\w', r'\1', path) if any('\\' in name and re.search(r'[*?[]', name)
+				for name in path.split('/')) else path) for path in paths)
 	else:
 		as_it_is = not any(char in _SHELL_SPECIAL_CHARACTERS | _GLOB_CHARACTERS for path in paths for char in path)
 	if as_it_is:
 		return paths, []
 	return ['./' + path[2:] if typed and path.startswith('~/') else path for path in paths], ['-s']
+
+_rsync_paths_lock = threading.Lock()
+# rsync -> (what it showed of its reading of a path, when)
+_rsync_paths_asked = {}
+
+def _rsync_takes_paths_as_written(rsync):
+	'''
+	Whether the program rsync keeps a path on the host from the host's shell: from 3.2.4 on, and distributions' older ones as updated since 2022, so its version
+	does not tell. With -vv rsync prints the command that it gives to ssh; with a stand-in for ssh that exits at once, nothing is connected to.
+
+	None where it does not say: it cannot be run, takes over 10 s, or shows no command with the path. Asked once, but for a None: that one is only for those
+	who waited while it was asked, so that an rsync which hangs does not cost them its 10 s one after the other.
+	'''
+	came = time.monotonic()
+	with _rsync_paths_lock:
+		answer, when = _rsync_paths_asked.get(rsync, (None, -1))
+		if answer is None and when < came:
+			try:
+				# (into a file: on Python 3.6 a process of rsync's that holds a pipe would be waited for)
+				with tempfile.TemporaryFile() as said:
+					subprocess.run([rsync, '-nvv', '--rsh', shutil.which('false'), os.devnull, 'mssh-rsync-paths.invalid:/a b'],
+						stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, timeout=10)
+					said.seek(0)
+					command = b''.join(re.findall(rb'opening connection using: .*', said.read()))
+				answer = True if b'/a\\ b' in command else False if b'/a b' in command else None
+			except Exception:
+				pass
+			_rsync_paths_asked[rsync] = (answer, time.monotonic())
+	return answer
 
 _scp_protocol_cache = {}
 _scp_protocol_lock = threading.Lock()
@@ -4204,6 +4252,10 @@ def _scp_cannot_copy_like_rsync(host):
 		return f'it would have to list the {len(sources)} entries of {directories} on its command line, more than a command line holds.'
 	return None
 
+def _is_pattern(path):
+	'''Whether a path to fetch may stand for several files. (Braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id}.)'''
+	return glob.has_magic(path) or _brace_alternatives(path) != [path]
+
 def _make_gather_directory(host, like_rsync):
 	'''
 	Before a gather's scp that stands in for rsync (like_rsync): make the destination, where it is missing, for several sources, a pattern, or where a / ends it,
@@ -4211,9 +4263,7 @@ def _make_gather_directory(host, like_rsync):
 	so for a pattern with --scp too, whose own rules hold for the rest.
 	Returns whether it made one. One plain source may be a file, which takes the name of a destination without a /; a source ending with / gives its contents.
 	'''
-	# (braces are a pattern too to the host's shell, which legacy scp gives the path to: {a,b}.log, but not {id})
-	pattern = glob.has_magic(host.files[0]) or _brace_alternatives(host.files[0]) != [host.files[0]]
-	directory = pattern or like_rsync and host.command.endswith(('/', os.sep))
+	directory = _is_pattern(host.files[0]) or like_rsync and host.command.endswith(('/', os.sep))
 	if (len(host.files) == 1 or not like_rsync) and not (len(host.files) == 1 and directory and host.files[0].rsplit('/', 1)[-1] not in ('', '.', '..')):
 		return False
 	try:
@@ -5372,6 +5422,10 @@ def _run_tries(host, sem, timeout, passwds, retry_limit, ipmi_definitions_list):
 		stop, retry_limit, attempt_line_starts, returncode = _execute_command(host, formatedCMD, sem, timeout, retry_limit, (passwds, ipmi_definition.get('password')), tool)
 		if made:
 			_settle_gather_directory(host, returncode, scp_like_rsync)
+		elif (returncode == 0 and useScp and host.gatherMode and len(host.files) == 1 and _is_pattern(host.files[0]) and os.path.isfile(host.command)
+				and not host.command.startswith('/dev/') and _scp_uses_remote_shell(formatedCMD[formatedCMD.index(_binPaths['scp']):formatedCMD.index('--')])):
+			# (not /dev/stdout: that is scp's own, which shows all, and mssh's may be a file)
+			host.over_a_file = True
 		if gather_links:
 			# the links' second copy is the host's last attempt
 			_put_back_gathered_links(host, gather_link_copies)
@@ -7069,7 +7123,7 @@ def _note_unasked_passwords(hosts, password):
 				break
 	if names:
 		# a key's passphrase it could not ask for leaves the same line: the key is skipped, password is next
-		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only on a terminal, when one command '
+		eprint('Note: ssh could not ask for the password (or key passphrase) of {}: it may ask only in the foreground of a terminal, when one command '
 			'runs at a time without the curses display. Use -p - to type it once{}, an ssh key (ssh-agent), or -nw -m 1 to type each one.'.format(
 			','.join(compact_hostnames_local(names)), '' if 'sshpass' in _binPaths else ' (it needs sshpass, which is not installed here)'))
 
@@ -7133,6 +7187,13 @@ def _note_rights_gathered(hosts, started):
 	elif waiting:
 		eprint('Note: other users can enter a folder that was fetched into, and mssh did not look at all that lies there for files that give rights to whoever uses them: it stops '
 			'when that has taken as long as the fetch. README says under -G how to find them.')
+
+def _note_patterns_over_files(hosts):
+	'''After a gather, say once where one file may be left of several (Host.over_a_file).'''
+	names = [host.name for host in hosts if host.over_a_file]
+	if names:
+		eprint('Note: a file lay at the destination of {}, and this scp writes every file that a pattern matches over it: of more than one, only the last is left. '
+			'To keep them all, move the file away and end the destination with a /.'.format(','.join(compact_hostnames_local(names))))
 
 def print_output(hosts,usejson = False,quiet = False,greppable = False):
 	'''
@@ -7658,8 +7719,8 @@ _SSH_NO_ROUTE = 'Network is unreachable'
 _SSH_BANNER_TIMEOUT = 'Connection timed out during banner exchange'
 # ssh's own line when the connection ended before the host said a word, so no remote command ran and every stderr line of the
 # run is a ProxyJump / ProxyCommand child's. Through a proxy whose target never answered, OpenSSH 7.4 logs ssh_..., 8.0 kex_...,
-# 9.2 kex_... and then Connection closed by UNKNOWN port 65535, 10.0 the last alone
-_SSH_NEVER_SPOKE = re.compile(r'(?:kex|ssh)_exchange_identification: Connection closed by remote host|Connection closed by UNKNOWN port 65535')
+# 9.2 kex_... and then Connection closed by UNKNOWN port 65535, 10.0 the last alone; each says a broken pipe where the child was gone already
+_SSH_NEVER_SPOKE = re.compile(r'(?:kex|ssh)_exchange_identification: Connection closed by remote host|Connection closed by UNKNOWN port 65535|' + _SSH_BANNER_BROKEN_PIPE)
 # a ProxyJump host's line when it could not reach the target, the reason in the jump host's system's words; it names no host
 _SSH_JUMP_CONNECT_FAILED = re.compile(r'channel \d+: open failed: connect failed: (.+)')
 
@@ -7795,6 +7856,14 @@ def _stream_is_terminal(stream):
 		return False
 
 
+def _in_background_of_terminal():
+	'''Whether mssh runs in the background of the terminal that is its stdin (mssh ... &, timeout in a script): the terminal stops a job that draws or asks there.'''
+	try:
+		return os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp()
+	except (AttributeError, OSError, ValueError):
+		# (a terminal that is not the one of this session stops nobody)
+		return False
+
 def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinished, no_watch, json, no_output, greppable,
 					  unavailableHosts:dict,will_update_unreachable_hosts,window_width = DEFAULT_WINDOW_WIDTH, 
 					  window_height = DEFAULT_WINDOW_HEIGHT,single_window = DEFAULT_SINGLE_WINDOW,
@@ -7812,13 +7881,16 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 	# The TUI needs a screen and a keyboard. When stdin is not a terminal (< file, a pipe, a while-read loop,
 	# xargs) nobody can type: commands would wait forever on a stdin pipe, and curses would read what stdin
 	# holds (the loop's next lines) as key presses. Without the TUI, commands get /dev/null as stdin.
-	use_tui = bool(__curses_available and not no_watch and not return_unfinished and _stream_is_terminal(sys.stdout) and _stream_is_terminal(sys.stdin) and os.get_terminal_size() and os.get_terminal_size().columns > 10)
+	has_screen = bool(__curses_available and not no_watch and not return_unfinished and _stream_is_terminal(sys.stdout) and _stream_is_terminal(sys.stdin) and os.get_terminal_size() and os.get_terminal_size().columns > 10)
+	# in the background no TUI, which would stop mssh there (and a script's timeout would wait for it), and where the TUI would be, no question of ssh's
+	# either; without it ( -nw, no terminal on stdin or stdout ) a command run alone asks as plain ssh does, and waits for fg
+	use_tui = has_screen and not _in_background_of_terminal()
 	for host in hosts:
 		host.interactive_stdin = use_tui
 		# ssh asks for passwords, passphrases and new host keys on the terminal. With the TUI on it, or several
 		# commands asking at once, the questions hide behind the TUI or mix, and a typed password can echo.
 		# Only a command running alone without the TUI (one host, or -m 1) may ask; the others fail at once.
-		host.use_terminal = not use_tui and not return_unfinished and (len(hosts) == 1 or max_connections == 1)
+		host.use_terminal = not has_screen and not return_unfinished and (len(hosts) == 1 or max_connections == 1)
 	global _commands_started
 	_commands_started = True
 	# each command's run shares its lines, the end of the one before switched it off (see _reset_shared_lines)
@@ -7880,6 +7952,7 @@ def processRunOnHosts(timeout, password, max_connections, hosts, return_unfinish
 			_stream_output(hosts,json,greppable=greppable)
 			_note_unasked_passwords(ran, password)
 			_note_rights_gathered(ran, started)
+			_note_patterns_over_files(ran)
 		# every reader has ended: the hosts hold their lines, the pool would keep them past the hosts
 		_reset_shared_lines(sharing=False)
 	else:
@@ -8149,6 +8222,10 @@ def getStrCommand(hosts = DEFAULT_HOSTS,commands = None,shortend = False,tabSepe
 				if list(expand_hostnames(names.split(','), username=username)) == targets), ','.join(targets))
 	argsStr = __formCommandArgStr(shortend = shortend, **kwargs)
 	commands = format_commands(commands)
+	if (len(commands) > 1 and commands[0].strip() and not any(map(kwargs.get, ('oneonone', 'file', 'file_sync', 'gather_mode', 'ipmi'))) and not _in_quotes(commands[0])):
+		# (typed so they are one command: a ; behind each word but the last keeps them apart, also where mssh asks and takes them for one. In the place of a line
+		# break at a word's end, which would leave the ; alone on its line)
+		commands = [command if _in_quotes(command) or not command.strip() else command.rstrip() + ';' for command in commands[:-1]] + list(commands[-1:])
 	commandStr = ' '.join(_shell_quote(command) for command in commands)
 	hostStr = _shell_quote(hostStr)
 	if any(command.startswith('-') for command in commands):
@@ -8211,7 +8288,8 @@ def record_command_history(kwargs):
 		# the commands run can be private too: readable by the owner only. Under sudo keeping HOME the user's own file is written with their rights,
 		# as their config is: one that root made there their own runs could not write. (Not beside other threads, a program's: they would run so too)
 		user = _sudo_user_of(history_file) if threading.active_count() == 1 else None
-		with _as_user(user), os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as f:
+		# (a byte that is no character here, as Python has it from the command line, goes in as that byte)
+		with _as_user(user), os.fdopen(os.open(history_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a', errors='surrogateescape') as f:
 			# it follows <timestamp>\t<strCommand>\n
 			f.write(f'{int(time.time())}\t{strCommand}\n')
 			f.flush()
@@ -9110,8 +9188,8 @@ def _password_shown(password):
 	'''What -h says about a default password: whether there is one, never the password.'''
 	return 'set, not shown' if password else 'none'
 
-REMOTE_OPTIONS_HINT = ("mssh reads words starting with '-' as its own options, also after the hosts. "
-	"To pass options to the remote command, quote the whole command: mssh web1 'ls -la'")
+REMOTE_OPTIONS_HINT = ("mssh's own options go in front of the remote command: mssh -q web1 'ls -la'. "
+	"Put a command that has options in quotes, as here.")
 # what mssh's error adds for a word it stops at that starts with its option(s) and holds more after whitespace (before
 # REMOTE_OPTIONS_HINT, for a word meant for the remote command)
 _QUOTED_TOGETHER_HINT = "The word starting with it holds more words: mssh's options and their values go one per word, not quoted together."
@@ -9206,18 +9284,31 @@ def _cut_short_option(word, actions):
 	options = {actions[string] for string in actions if string.startswith(name)} if name.startswith('--') and len(name) > 2 else set()
 	return options.pop() if len(options) == 1 else None
 
-def _with_passed_on_values(argv, actions=None):
+def _in_quotes(word):
+	'''Whether word was typed in quotes and holds more than a program's name: a blank between two parts, or what ends a word in every shell ('date;uptime').'''
+	return len(word.split()) > 1 or not {'|', '&', ';', '<', '>', '(', ')'}.isdisjoint(word)
+
+# options that, in front of them, say that the words behind the hosts are paths, ipmitool's or --completion's: mssh's options count anywhere on such a line
+_COPY_OPTIONS = frozenset(('file', 'file_sync', 'gather_mode'))
+_NO_REMOTE_COMMAND = _COPY_OPTIONS | {'ipmi', 'completion'}
+
+def _own_words(argv, actions, anywhere=False):
 	'''
-	argv with each option passing options on to another program (-ea to ssh, rsync and scp, -ia to
-	ipmitool) written together with the word after it ("-ea=-v"): that word is its value, as getopt reads
+	(mssh's own words of argv, the words of the remote command). mssh's options stand in front of a command typed without quotes: from its first word on, the
+	first one behind the hosts that is no option and no option's value, each word is the command's (web1 shutdown -r +5; ssh reads its line so). None are, and
+	mssh's options count anywhere, where that word is in quotes (web1 'df -h' -t 5), behind a "--", and where _NO_REMOTE_COMMAND says so.
+	anywhere (until every line is read so: _as_up_to_6_91): mssh's options count anywhere on every line, as up to 6.91.
+
+	Each option passing options on to another program (-ea to ssh, rsync and scp, -ia to
+	ipmitool) is written together with the word after it ("-ea=-v"): that word is its value, as getopt reads
 	ssh's own -o (except as _takes_passed_on_value says). argparse took a word starting with '-' for an
 	option: "-ea -v" stopped with an error, and in "-ea '-p 2222'" it read mssh's -p. Each other word
 	that is one option and its value after whitespace is written NAME=VALUE (_value_in_one_word), but for one standing where an
 	option before it takes its value. The words after "--" are the command's.
 	'''
-	actions = actions if actions is not None else get_parser()._option_string_actions
 	words = []
 	index = 0
+	given, places = set(), 0
 	# the option before the word wants its value (not written in its own word): the word is that value where mssh reads it as a
 	# positional ('-p', '-dt 5'), as in 6.69, and no option and value in one word
 	wanted = False
@@ -9231,10 +9322,18 @@ def _with_passed_on_values(argv, actions=None):
 			word = '{}={}'.format(word, argv[index])
 			index += 1
 		word = _value_in_one_word(word, actions, wanted)
-		words.append(word)
 		verdict, readings, attached = _read_word(word, actions)
-		wanted = verdict == 'options' and attached is None and readings[-1].nargs != 0
-	return words
+		if verdict == 'positional' and not wanted:
+			places += 1
+			# (the first word that is not empty tells whether the command is in quotes: "$SUDO" 'df -h' -q)
+			if places == 2 and not anywhere and not _in_quotes(next((said for said in argv[index - 1:] if not _is_empty_word(said)), word)) and given.isdisjoint(_NO_REMOTE_COMMAND) and not (DEFAULT_IPMI or DEFAULT_FILE_SYNC):
+				return words, list(argv[index - 1:])
+		given.update(action.dest for action in readings)
+		words.append(word)
+		# (_config_file_given takes --config_file=FILE out before the parse: what an option in front of it wants, it wants behind it too)
+		if not word.startswith('--config_file='):
+			wanted = verdict == 'options' and attached is None and readings[-1].nargs != 0
+	return words, []
 
 def _value_in_one_word(word, actions, value_place=False):
 	'''
@@ -9308,6 +9407,13 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	mssh's command line reaches it only as words every Python's argparse reads alike: mssh reads each
 	word itself first and stops at the first it cannot take (_parse_command_line, _read_word).
 	'''
+	# a parser that is only asked how it reads a line prints nothing (_as_up_to_6_91)
+	quiet = False
+
+	def _print_message(self, message, file=None):
+		if not self.quiet:
+			super(_MsshArgumentParser, self)._print_message(message, file)
+
 	def _get_option_tuples(self, option_string):
 		# argparse's readings of a word that is no option name, as (action, option string, ...):
 		# abbreviations alone do not count, and with a full-name reading argparse's answer stands
@@ -9526,7 +9632,7 @@ def _parse_command_line(parser, argv = None):
 	# the reader lets through runs as typed there too, as before the "--"
 	if any(_dash_after_whitespace(word) and _read_word(word, actions)[0] == 'stops' for word in after or ()):
 		parser.error(_WHITESPACE_IN_FRONT_ERROR)
-	if leftovers:
+	if leftovers and not parser.quiet:
 		eprint(f"Warning: Unknown arguments, treating all as commands: {leftovers!r}\n{REMOTE_OPTIONS_HINT}")
 	namespace.commands = commands
 	return namespace
@@ -9664,94 +9770,30 @@ def _shown_option_word(word, readings):
 		return word[:1 + len(readings)]
 	return word
 
-def _looks_like_option(word, actions):
+def _options_typed(argv, actions, empty=True):
 	'''
-	Whether mssh reads word as an option word, its own or one it stops at, not as a positional or a value (_read_word;
-	actions: the parser's _option_string_actions): a word holding a space only where it starts one of mssh's options
-	(-ea=-p 2222, -uroot me, '-x y').
+	The options of argv as mssh up to 6.91 read them, anywhere on the line: a list of (how many words that are no option and no value stand in front of it, where the
+	word behind it and its value stands, the word, its readings, whether it stands behind a word of a command that is in quotes), and where the last word stands that
+	is no option and no value (-1: there is none). Of a line that it did not stop at. empty: whether an empty word behind the hosts counts as a word.
 	'''
-	return _read_word(word, actions)[0] != 'positional'
-
-# characters the shell takes for itself: a word holding one (or a space) reached mssh from quotes
-_SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
-# flags that only change how mssh shows its output or whether it records the line in its history: at the
-# end of a line, most likely mssh's own (mssh web1 uptime -q), and taking one wrongly changes nothing that runs
-_DISPLAY_FLAGS = frozenset(('no_watch', 'json', 'greppable', 'no_output', 'error_only', 'success_hosts',
-	'single_window', 'return_zero', 'no_history', 'debug', 'force_truecolor'))
-
-def _options_after_the_command(argv, parser=None):
-	'''
-	The words of argv mssh reads as its own options after the first word of the remote command: a list of (where the word behind it and its value stands, the
-	word, its readings, whether it takes a value, whether it stands behind a quoted word), and where the last word stands that is no option and no value (-1:
-	there is none). mssh reads its options anywhere on the line, so a remote command typed unquoted loses them: `mssh all df -h` prints mssh's help, `mssh all
-	uname -a` runs uname without -a. Words after "--" are the command's, and mssh reads no option after a word it stops at.
-
-	The shell has removed the quotes, so `mssh web1 'uptime' -q` reads as `mssh web1 uptime -q`.
-	A command word that the shell could not have given unquoted holds a space or a shell character: behind one the option was most likely meant for mssh.
-	It reads the words as mssh does (_with_passed_on_values: '-p hunter2' is -p=hunter2).
-	'''
-	parser = parser or get_parser()
-	actions = parser._option_string_actions
-	intermixed = hasattr(parser, 'parse_intermixed_args')
-	words = _with_passed_on_values(list(argv), actions)
-	positionals = []
-	found = []
-	quoted = False
-	index = 0
-	while index < len(words):
+	words = _own_words(argv, actions, True)[0]
+	places, found = [], []
+	index, quoted = 0, False
+	while index < len(words) and words[index] != '--':
 		word = words[index]
 		index += 1
-		if word == '--':
-			break
-		if not _looks_like_option(word, actions):
-			positionals.append(index - 1)
-			if len(positionals) >= 2 and _SHELL_CHARACTERS.intersection(word):
-				# a quoted command: the options after it are mssh's, as meant
-				quoted = True
-			continue
 		verdict, readings, attached = _read_word(word, actions)
-		if verdict == 'stops' or (verdict == 'unknown' and (intermixed or _names_password(word, actions))):
-			# mssh stops at it (_parse_command_line) and reads no option after it ('ls -la -h' shows no help)
-			break
-		if verdict != 'options':
-			# on Python 3.6 a word that starts none of mssh's options is a command word
-			continue
-		takes_next = attached is None and readings[-1].nargs != 0
-		if takes_next and index < len(words) and ((word in _PASSED_ON_OPTIONS and _takes_passed_on_value(word, words[index], actions))
-				or not _looks_like_option(words[index], actions)):
-			# its value (the word after -ea or -ia even when it starts with '-': _with_passed_on_values)
-			index += 1
-		if len(positionals) >= 2:
-			found.append((index, word, readings, takes_next or readings[-1].nargs != 0, quoted))
-	return found, positionals[-1] if positionals else -1
+		if verdict == 'positional' and (empty or not places or not _is_empty_word(word)):
+			places.append(index - 1)
+			quoted = quoted or len(places) > 1 and bool(_SHELL_CHARACTERS.intersection(word))
+		elif verdict == 'options':
+			if attached is None and readings[-1].nargs != 0 and index < len(words) and _read_word(words[index], actions)[0] == 'positional':
+				# its value
+				index += 1
+			found.append((len(places), index, word, readings, quoted))
+	return found, places[-1] if places else -1
 
-def _options_after_the_command_note(argv, parser=None):
-	'''
-	A note for the options that _options_after_the_command lists, or None. Not behind a quoted word, nor for display flags (_DISPLAY_FLAGS) at the end of the
-	line, which were meant for mssh. The note repeats no typed word but the option words, without their values (_shown_option_word).
-	'''
-	found, last = _options_after_the_command(argv, parser)
-	# a display flag is noted only among the command's words, not after the last of them
-	found = [(word, readings) for at, word, readings, takes_value, quoted in found
-		if not quoted and (takes_value or at <= last or not all(action.dest in _DISPLAY_FLAGS for action in readings))]
-	if not found:
-		return None
-	names = []
-	for _, readings in found:
-		for action in readings:
-			long_name = max(action.option_strings, key=len)
-			if action.dest in ('help', 'version'):
-				# printed before the parse, which may stop at an earlier option's value or a later letter first ('ls -t x -h',
-				# 'cmd -hr'): no help promised
-				long_name += ': mssh runs nothing'
-			if long_name not in names:
-				names.append(long_name)
-	several = len(found) > 1
-	return ("Note: mssh read {} after the remote command's first word as its own option{} ({}). If {} meant for the remote "
-		"command, quote the command.").format(', '.join(_shown_option_word(word, readings) for word, readings in found),
-		's' if several else '', ', '.join(names), 'they were' if several else 'it was')
-
-def _is_no_copy(args, argv):
+def _is_no_copy(args, argv, actions=None, empty=True):
 	'''
 	Whether the words behind the hosts are a remote command whose own -f or -s mssh read as its --file or --file_sync. As a copy, `grep -f LIST /etc/passwd` puts
 	LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in the place of theirs, and the exit code is 0. A copy with the
@@ -9763,37 +9805,156 @@ def _is_no_copy(args, argv):
 	No command: a file that goes to its own name, or a program that goes to a program's place (/usr/local/bin/tool -f ./new.sh; for the first kind only where its
 	name begins with that program's: /bin/rm -f ./oldtool). Nor a -fs with no word behind it but its path (web1 tool notes -fs), which is mssh's own, but where
 	a program is named and not all of the words are here.
+	empty: whether an empty word (a script's "$SUDO" or "$OPTS" with nothing in it) counts as a word. Up to 6.91 it did, and main() stops what that stopped. A line runs
+	where it is a command without them: `"$SUDO" du -s /srv`, not `/usr/local/bin/tool -f ./tool "$OPTS"`, by which the hosts would start the tool that ./tool is to replace.
+	Nor does one whose -f or -s has an empty path, which would have told.
 	'''
-	first, files = args.commands[0] if args.commands else '', args.file or []
-	if not first or not (files or args.file_sync):
+	commands, files = [word for word in args.commands if empty or not _is_empty_word(word)], args.file or []
+	first = commands[0] if commands else ''
+	if not first or not (files or args.file_sync) or not empty and any(map(_is_empty_word, files)):
 		return False
 	def named(path):
-		return os.path.lexists(path) or bool(glob.glob(path, recursive=True))
+		return os.path.lexists(path) or any(True for _ in glob.iglob(path, recursive=True))
 	def runs(path):
 		return os.path.isfile(path) and os.access(path, os.X_OK)
 	def bare(word):
 		return {'/', os.sep}.isdisjoint(word)
-	found, last = _options_after_the_command(argv)
-	taken = [(at, word) for at, word, readings, _, _ in found if any(action.dest in ('file', 'file_sync') for action in readings)]
+	found, last = _options_typed(argv, actions or get_parser()._option_string_actions, empty)
+	taken = [(at, word) for places, at, word, readings, _ in found if places > 1 and any(action.dest in ('file', 'file_sync') for action in readings)]
 	if not taken:
 		return False
 	folder, place = os.path.split(first)
 	program = (bool(shutil.which(first) or shutil.which(first, path='/usr/sbin:/sbin')) if bare(first)  # (a user's PATH may lack these two)
 		else bool(place) and folder in ('/bin', '/sbin', '/usr/bin', '/usr/sbin'))
 	if args.file_sync:
+		# (up to 6.91 `"$OPTS" /usr/local/bin/tool -s CONF` copied the tool that lies here: it stays a copy)
+		if not (empty or args.commands[0] or program) and named(first):
+			return False
 		if all(at > last and word.partition('=')[0] in ('-fs', '--file_sync') for at, word in taken):
-			return program and not args.gather_mode and not all(map(named, args.commands))
+			return program and not args.gather_mode and not all(map(named, commands))
 		if program or runs(first) and files:
 			return True
 		if args.gather_mode:
-			return bool(files) and any(map(bare, args.commands))
+			return bool(files) and any(map(bare, commands))
 		return not all(map(named, [first] + [path for path in files if path]))
-	if re.match(r'[A-Za-z_]\w*=', first) or len(args.commands) > 1 and any(map(bare, args.commands)):
+	if re.match(r'[A-Za-z_]\w*=', first) or len(commands) > 1 and any(map(bare, commands)):
 		return True
 	def goes_there(path):
 		name = os.path.basename(path)
-		return name == place or (args.gather_mode or runs(path)) and (not program or name.startswith(place))
+		# (the names first: /scratch of umount -f /scratch may be a dead mount here too, and a look at it never ends)
+		return name == place or (not program or name.startswith(place)) and (args.gather_mode or runs(path))
 	return (program or runs(first)) and not (all(at > last for at, _ in taken) and any(map(goes_there, files)))
+
+# (until every line is read by the rule of _own_words) What mssh says of a line that will then mean something else
+_LATER = 'A later version (February 2027 at the earliest) will '
+_OPTIONS_NOTE = ('Note: mssh takes {0} for its own. ' + _LATER + 'read {1} as part of the command. Meant for mssh: write {1} right behind the hosts '
+	'( mssh HOSTS OPTIONS -- COMMAND ). Meant for the command: put the whole command in quotes.')
+_COPY_NOTE = 'Note: mssh takes {0} for its own. ' + _LATER + 'stop there. Write {1} right behind the hosts ( mssh HOSTS -f FILE -- DESTINATION, mssh HOSTS -fs -- PATH ).'
+_SEVERAL = 'Note: mssh takes these words for {} commands. ' + _LATER + 'take them for one. '
+_SEVERAL_COMMANDS_NOTE = _SEVERAL + "Put them in quotes as one text: 'uptime; df -h' for two commands, " '"grep \'a b\' FILE" for one.'
+# where quotes are no way out: -11 and DEFAULT_ONE_ON_ONE count the commands against the hosts, and ipmitool takes no ";"
+_ONE_ON_ONE_NOTE = _SEVERAL + "For a command on each host, as now, type -11: mssh web1,web2 -11 -- hostname 'echo b'."
+_IPMI_COMMANDS_NOTE = _SEVERAL + 'ipmitool takes no ";": run mssh once for each command.'
+_LEFT_OUT_NOTE = 'Note: mssh drops a --, or the quotes of an empty word or of a blank, from this command. ' + _LATER + 'keep them. Put the whole command in quotes.'
+# Of a line that mssh up to 6.91 did nothing with, whose command has a word that is one of these options of mssh's: each row that holds says its line, once
+_WENT_TO_THE_COMMAND = (
+	(('password', 'ipmi_password'), "Warning: {0} goes to the remote command: ps, this output and the history show its value. "
+		"mssh's own {0} goes in front of the command."),
+	(('skip_hosts',), "Note: {0} goes to the remote command: no host is left out by it. mssh's own {0} goes in front of the command."),
+)
+# a word of a command that holds one of these reached mssh from quotes, as mssh up to 6.91 saw it: a -G behind it was not taken off
+_SHELL_CHARACTERS = frozenset(' \t\n|&;<>()$`\'"\\')
+
+def _read_line(parser, typed, actions, anywhere=False):
+	'''The line typed as parser reads it: mssh's own words (_own_words; anywhere until every line is read so), and the words of the remote command as they are.'''
+	words, command = _own_words(typed, actions, anywhere)
+	args = _parse_command_line(parser, _config_file_given(words, actions)[1] + (['--'] + command if command else []))
+	# -fs's default, then what each -fs gave: a path, or True for none. An empty path (a script's variable with nothing in it) makes a sync
+	# too: without one, the words behind the hosts, which are paths, would run on them as a command
+	configured, *synced = args.file_sync
+	args.file = (args.file or []) + [path for path in synced if path is not True] or None
+	args.file_sync = bool(configured or synced)
+	return args
+
+def _as_up_to_6_91(typed, actions):
+	'''
+	What to say where mssh up to 6.91 did something with the line typed, and otherwise than the rule of _own_words has it: the line is run as up to now, with this
+	note. None where the two are one, and where 6.91 did nothing: it stopped (also at a -G with no path, in front of the command or behind one in quotes), printed
+	its help, saw that a -f was the command's (_is_no_copy), or ran a word like -c as a command of its own. None too where all that it took from the command is
+	one word of flags with a -G in it: that one is the command's now. actions: the parser's _option_string_actions.
+	It prints nothing and changes nothing: the completion asks it too, for a line that is still being typed. That it is there is the sign of the first step: the
+	second, where the rule holds for every line, takes it out.
+	'''
+	parser = get_parser()
+	parser.quiet = True
+	# (whether -11 is typed: a config's DEFAULT_ONE_ON_ONE says nothing of this line)
+	parser.set_defaults(oneonone=False)
+	try:
+		args = _read_line(parser, typed, actions, True)
+		_stop_at_ea_wanting_a_value(args, parser)
+	except SystemExit:
+		return None
+	command = _own_words(typed, actions)[1]
+	# (a line with no command by the rule either, as one with -M in front, stays 6.91's, empty words and all)
+	if _is_no_copy(args, typed, actions, empty=not command):
+		return None
+	taken, text = _options_typed(typed, actions)[0], _OPTIONS_NOTE
+	# a -G with no path to fetch: 6.91 took off one behind a word of the command and ran the rest
+	fetchless = args.gather_mode and not (args.file or args.file_sync)
+	if fetchless:
+		behind = [(readings, quoted) for places, _, _, readings, quoted in taken if places > 1]
+		if not any(not quoted and 'gather_mode' in [action.dest for action in readings] for readings, quoted in behind):
+			return None
+		# (ls -G, usermod -aG wheel joe. Behind a typed -11 each word is a command of its own)
+		if command and not args.oneonone and len(behind) == 1 and behind[0][0][-1].nargs == 0:
+			return None
+	if not command:
+		# a command in quotes: mssh's options go on behind it, but those of a copy ('sudo rm' -f x would put x in the place of a file "sudo rm"). So does a -G with no
+		# path where the rule leaves no word to a command ( --ipmi, a -G in front too)
+		taken, text = [option for option in taken if any(action.dest in _COPY_OPTIONS for action in option[3])], _COPY_NOTE
+		if not fetchless and any(places < 2 for places, *_ in taken):
+			taken = []
+	taken = list(dict.fromkeys(_shown_option_word(word, readings) for places, _, word, readings, _ in taken if places > 1))
+	if taken:
+		return text.format(', '.join(taken), 'it' if len(taken) == 1 else 'them')
+	# (read here alone: where the command gets an option's value the rule's reading can stop, as at that of -ea ' -p 2222 -v', which mssh takes above)
+	rule = _read_line(parser, typed, actions)
+	if not _is_one_command(rule, rule.oneonone):
+		return None
+	if all(len(word.split()) < 2 for word in args.commands):
+		return None if ' '.join(args.commands) == _one_command(rule.commands) else _LEFT_OUT_NOTE
+	return None if any(map(_dash_part, args.commands)) else (_ONE_ON_ONE_NOTE if args.oneonone or DEFAULT_ONE_ON_ONE else _SEVERAL_COMMANDS_NOTE).format(len(args.commands))
+
+# words that read as such an option of mssh's and are nearly always the command's own: du -sh, and those of find (-print is no -p with the value rint)
+_NOT_MEANT_FOR_MSSH = frozenset(('-sh', '-path', '-perm', '-print', '-print0', '-printf', '-prune'))
+
+def _refused_line_note(typed, actions):
+	'''
+	The lines of _WENT_TO_THE_COMMAND for a line that has no note of _as_up_to_6_91, else None. They name the option word, never its value. An option with
+	no value, as nothing stands behind it (uptime -p, ss -ip), is none of them.
+	(As long as _as_up_to_6_91 is there.)
+	'''
+	command = _own_words(typed, actions)[1]
+	found = [(readings[-1].dest, _shown_option_word(word, readings)) for place, word in enumerate(command, 1)
+		for verdict, readings, value in [_read_word(word, actions)] if verdict == 'options' and (value is not None or place < len(command)) and word not in _NOT_MEANT_FOR_MSSH]
+	return '\n'.join(text.format(shown[0]) for dests, text in _WENT_TO_THE_COMMAND for shown in [[shown for dest, shown in found if dest in dests]] if shown) or None
+
+def _is_one_command(args, one_on_one):
+	'''
+	Whether the words behind the hosts are the words of one remote command: more than one, the first not in quotes, and no paths. With a typed -11 (one_on_one)
+	each is the command of its host, but where one of them starts with a "-". For ipmitool a word with a blank in it is a command of its own, as are the others:
+	ipmitool takes no ";" to write them apart in one text.
+	'''
+	return (len(args.commands) > 1 and not (args.file or args.file_sync or args.gather_mode) and not _in_quotes(args.commands[0])
+		and not (one_on_one and not any(map(_dash_part, args.commands))) and not (args.ipmi and any(len(word.split()) > 1 for word in args.commands)))
+
+def _one_command(words):
+	'''
+	The words of a remote command typed without quotes as one command, as if they stood in quotes: joined with blanks, as ssh does, but a word with a blank in
+	it, and an empty one, is quoted again (grep 'a b' f; find "$D" -delete with D empty, where `find -delete` would empty the home directory). A blank only in
+	front keeps its quotes too (grep -c ' 500' f); but one word alone that is an option, ' -pv' (a script's flags built from empty), goes as it is.
+	'''
+	return ' '.join(words[:1] + [word if word.split() == [word] or word.split() == [word.lstrip()] and _dash_after_whitespace(word) else shlex.quote(word) for word in words[1:]])
 
 # the IPMI options: argparse dest -> IPMI definition key
 _IPMI_OPTIONS = (
@@ -9811,10 +9972,14 @@ def process_args(args = None):
 	global __configs_from_file
 	global _ipmi_command_line
 	global _extraargs_given
+	global _one_on_one_given
 	global __cli_option_defaults
 	# the options' names, before --config_file's settings become the parser's defaults
 	actions = get_parser()._option_string_actions
-	given_config_file, args = _config_file_given(_with_passed_on_values(sys.argv[1:] if args is None else args, actions), actions)
+	typed = list(sys.argv[1:] if args is None else args)
+	note = _as_up_to_6_91(typed, actions)
+	# (one among the words of a remote command is the command's: python3 train.py --config_file cfg.yaml)
+	given_config_file, _ = _config_file_given(_own_words(typed, actions, bool(note))[0], actions)
 	if given_config_file == '':
 		# (a script's "$CONF" with nothing in it. As a name that no file has, it does not stop the run)
 		eprint('Warning: --config_file has an empty path: only the default config files are read.')
@@ -9857,8 +10022,23 @@ def process_args(args = None):
 	# and whether -t is: it goes before -T, a 0 (never) too
 	timeout_default = parser.get_default('timeout')
 	parser.set_defaults(extraargs=_NOT_GIVEN, skip_hosts=_NOT_GIVEN, timeout=_NOT_GIVEN, **{dest: _NOT_GIVEN for dest in ipmi_option_defaults})
+	# and whether -11 is: it says that each word is the command of its host, which a config that makes every run one on one does not say of this line
+	one_on_one_default = parser.get_default('oneonone')
+	parser.set_defaults(oneonone=_NOT_GIVEN)
 	_install_signal_handlers()
-	args = _parse_command_line(parser, args)
+	if given_config_file:
+		# (asked again: the file may set DEFAULT_IPMI or DEFAULT_FILE_SYNC. One named behind the command a later version does not read: the first note stays)
+		note = note if note and '--config_file' in note else _as_up_to_6_91(typed, actions)
+	args = _read_line(parser, typed, actions, bool(note))
+	if note and not (args.file or args.file_sync):
+		# (a -G with no path, taken off as up to 6.91: _as_up_to_6_91)
+		args.gather_mode = False
+	said = note or _refused_line_note(typed, actions)
+	if said and not args.no_output:
+		eprint(said)
+	_one_on_one_given = args.oneonone is not _NOT_GIVEN
+	if not _one_on_one_given:
+		args.oneonone = one_on_one_default
 	_extraargs_given = args.extraargs is not _NOT_GIVEN
 	if not _extraargs_given:
 		args.extraargs = extraargs_default
@@ -9903,11 +10083,6 @@ def process_args(args = None):
 		args.greppable = True
 		args.error_only = True
 	
-	# -fs's default, then what each -fs gave: a path, or True for none. An empty path (a script's variable with nothing in it) makes a sync
-	# too: without one, the words behind the hosts, which are paths, would run on them as a command
-	configured, *synced = args.file_sync
-	args.file = (args.file or []) + [path for path in synced if path is not True] or None
-	args.file_sync = bool(configured or synced)
 	if args.unavailable_host_expiry <= 0:
 		eprint(f"Warning: The unavailable host expiry time {args.unavailable_host_expiry} is less than 0, setting it to 10 seconds.")
 		args.unavailable_host_expiry = 10
@@ -9919,9 +10094,12 @@ def process_args(args = None):
 			setattr(args, dest, ipmi_option_defaults[dest])
 		else:
 			_ipmi_command_line[key] = getattr(args, dest)
+	if not note and any(map(_dash_part, args.commands)) and _is_one_command(args, _one_on_one_given):
+		# (process_commands asks about the others, until the rule holds for every line)
+		args.commands = [_one_command(args.commands)]
 	return args
 
-def _stop_at_ea_wanting_a_value(args):
+def _stop_at_ea_wanting_a_value(args, parser=None):
 	'''
 	Stop with argparse's exit 2 where the line runs a command by ssh and -ea's words (DEFAULT_EXTRA_ARGS too) end in an option
 	of ssh's still wanting its value: ssh would take mssh's own -o after them (_ssh_timeout_options) for that value and fail on
@@ -9942,7 +10120,7 @@ def _stop_at_ea_wanting_a_value(args):
 	if not letter:
 		return
 	problem = "ssh's -{} takes a value, and {!r} ends without one".format(letter, words[-1])
-	parser = get_parser()
+	parser = parser or get_parser()
 	if _extraargs_given:
 		parser.error("argument -ea/--extraargs: " + problem)
 	# no -ea given: the value to fix is DEFAULT_EXTRA_ARGS (a config file's, or a library caller's), where -ea's hint does not fit;
@@ -9984,10 +10162,9 @@ def process_config_file(args):
 def process_commands(args):
 	# (the words behind the hosts are paths in a copy. An empty word, a script's "$SVC" with nothing in it, is one of the command's words, as it is to
 	# ssh; one on one it is the command of its host. A typed -11 says that each word is (run_command_on_hosts), so nothing is asked. A config that makes every
-	# run one on one does not say it of this line, `mssh web1,web2 sudo reboot`: reboot would run on web2, so mssh asks, as without it; beside such a config also
-	# where -11 is typed)
+	# run one on one does not say it of this line, `mssh web1,web2 sudo reboot`: reboot would run on web2, so mssh asks, as without it)
 	one_word = (1,) if args.oneonone else (0, 1)
-	if (not (args.oneonone and not DEFAULT_ONE_ON_ONE or args.file or args.file_sync) and len(args.commands) > 1
+	if (not (_one_on_one_given or args.file or args.file_sync) and len(args.commands) > 1
 			and all(len(command.split()) in one_word for command in args.commands)):
 		_drop_what_waits()
 		eprint("Multiple one word command detected, what to do? (1/m/n)")
@@ -10000,6 +10177,7 @@ def process_commands(args):
 			eprint(f"\nRunning 1 command: {args.commands[0]!r} on all hosts")
 		elif inStr.lower().strip() in ('m', 'multiple'):
 			eprint(f"\nRunning multiple commands: {', '.join(args.commands)!r} on all hosts")
+			eprint((_IPMI_COMMANDS_NOTE if args.ipmi else _ONE_ON_ONE_NOTE if DEFAULT_ONE_ON_ONE else _SEVERAL_COMMANDS_NOTE).format(len(args.commands)))
 		else:
 			_exit_with_code(0, "Aborted by user, no commands to run")
 	return args
@@ -10454,17 +10632,8 @@ def main(args = None):
 	if sigpipe is not None:
 		previous_sigpipe = signal.signal(sigpipe, signal.SIG_DFL)
 	try:
-		try:
-			# before the parse: -h there prints mssh's help and exits
-			typed = sys.argv[1:] if args is None else list(args)
-			note = _options_after_the_command_note(typed)
-		except Exception as e:
-			note = None
-			if __DEBUG_MODE:
-				eprint(f"Warning: cannot check the options after the command: {e!r}")
-		if note:
-			eprint(note)
-		args = process_args(args)
+		typed = list(sys.argv[1:] if args is None else args)
+		args = process_args(typed)
 		if args.completion:
 			_exit_with_code(_completion_command(args.completion))
 		if _is_no_copy(args, typed):
@@ -10473,11 +10642,8 @@ def main(args = None):
 		# all three before -p - asks for the password, a config file is written and the line is echoed or recorded
 		_stop_at_ea_wanting_a_value(args)
 		if args.gather_mode and not (args.file or args.file_sync):
-			# no path to fetch: the words behind the hosts are meant as paths, and would run on them as a command. Not where the -G was the command's
-			# own, as in `mssh web1 ls -G` (the note says that mssh took it): that is no fetch, and a line recorded as one would not run again
-			if '--gather_mode' not in (note or ''):
-				_exit_with_code(0 if args.return_zero else 66, '-G with no path to fetch: name it with -f (or -fs)')
-			args.gather_mode = False
+			# no path to fetch: the words behind the hosts are meant as paths, and would run on them as a command
+			_exit_with_code(0 if args.return_zero else 66, '-G with no path to fetch: name it with -f (or -fs)')
 		problem = _empty_destination(args.file, args.commands, args.file_sync, args.gather_mode)
 		if problem:
 			_exit_with_code(0 if args.return_zero else 66, problem)

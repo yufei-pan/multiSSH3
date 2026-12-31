@@ -73,7 +73,7 @@ def test_ssh_s_option_behind_its_flags_stops_a_command(run, letter):
 	(['--extraargs', '-vp', '2222', 'web1', 'uptime'], 'p', '-vp'),
 	# the hosts first, and nothing after
 	(['web1', '-ea', '-vp', '2222', 'uptime'], 'p', '-vp'),
-	(['web1', 'uptime', '-ea', '-vi'], 'i', '-vi'),
+	(['web1', 'df -h', '-ea', '-vi'], 'i', '-vi'),
 	(['-ea', '-vi', 'web1'], 'i', '-vi'),
 	# given with '=', a lone option included (6.59 took it for -ea's value)
 	(['-ea=-vp', '2222', 'web1', 'uptime'], 'p', '-vp'),
@@ -92,14 +92,11 @@ def test_a_forgotten_quote_stops_a_command(run, argv, letter, word):
 	_assert_stopped(run(*argv), letter, word)
 
 
-def test_the_note_printed_before_the_stop_names_only_the_option(run):
-	# the note on -u among the words mssh took for the command comes before the stop, which says to quote -ea's value. 6.60
-	# suggested mssh 2222 'web1 ls -u x', a line on a host named 2222; the note now repeats no typed word but -u
+def test_no_note_comes_before_the_stop(run):
+	# mssh takes nothing here, so there is nothing to say of the -u. 6.60 suggested mssh 2222 'web1 ls -u x', a line on a host named 2222
 	result = run('-ea', '-vp', '2222', 'web1', 'ls', '-u', 'x')
 	_assert_stopped(result, 'p', '-vp')
-	notes = [line for line in result[2].splitlines() if line.startswith('Note: ')]
-	assert notes == ["Note: mssh read -u after the remote command's first word as its own option (--username). If it was meant "
-		"for the remote command, quote the command."], result[2]
+	assert 'Note: ' not in result[2]
 
 
 def test_a_config_file_stored_with_a_command_is_not_written(run, tmp_path):

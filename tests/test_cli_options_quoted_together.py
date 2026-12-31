@@ -43,8 +43,7 @@ S = 'hunter2'
 # command; -ea's and -ia's errors end in their own line, about their value) is no hint of these. Any other line stays as printed,
 # so a row that expects no hint fails on one
 HINTS = {"The word starting with it holds more words: mssh's options and their values go one per word, not quoted together.": 'more',
-	"mssh reads words starting with '-' as its own options, also after the hosts. To pass options to the remote command, quote the "
-	"whole command: mssh web1 'ls -la'": ''}
+	"mssh's own options go in front of the remote command: mssh -q web1 'ls -la'. Put a command that has options in quotes, as here.": ''}
 # mssh's error for a host to skip that nothing knows
 NOT_SKIPPED = "Error: -X, --skip_hosts: hosts NOT skipped for {0!r}: {0!r} is not a valid hostname or IP address!"
 # 6.71's errors for a word with whitespace in front of a "-" and for a hosts word holding a part that starts with "-": no typed text
@@ -115,7 +114,7 @@ ROWS = [
 	(['--user root -p hunter2', H, 'uptime'], stops('--user')),
 	(['-q', '--user root -p hunter2', H, 'uptime'], stops('--user')),
 	(['--pass hunter2 -u root', H, 'uptime'], stops('--pass')),
-	([H, 'uptime', '--user root -p hunter2'], stops('--user')),
+	([H, 'ls /srv', '--user root -p hunter2'], stops('--user')),
 	# not quoted together: no later word starting with "-", or no one option of that name ('--us' starts several). As the hosts, each
 	# stops mssh since 6.71 (the hosts word holds a part starting with "-"): 6.70 read it as the hosts and reported each part as not a
 	# valid hostname ('--us root -p hunter2' showed and recorded the password there)
@@ -193,10 +192,10 @@ ROWS = [
 	# a tab ends a name as a space does (6.69 ran these on Python 3.6, or showed and recorded the secret on every Python)
 	(['--pass\thunter2', H, 'uptime'], stops('--pass', '')),
 	([' --pass\thunter2', H, 'uptime'], refused('whitespace')),
-	([H, 'uptime', '--pass\tmy hunter2'], stops('--pass', '')),
-	# among the command's words: 6.69 ran uptime, then a command named '--username root -p hunter2' (a command word holding
-	# whitespace makes each word a command of its own), and showed and recorded it
-	([H, 'uptime', '--username root -p hunter2'], stops('--username')),
+	([H, 'ls /srv', '--pass\tmy hunter2'], stops('--pass', '')),
+	# behind a command in quotes ( up to 6.91 among the words of one without quotes too: 6.69 ran uptime, then a command named '--username root -p hunter2' (a command word holding
+	# whitespace makes each word a command of its own), and showed and recorded it )
+	([H, 'ls /srv', '--username root -p hunter2'], stops('--username')),
 	# ordinary lines
 	(['-u root', H, 'uptime'], runs('---', ran('root@' + H))),
 	(['-t 5', H, 'uptime'], runs('---', ran(H))),
@@ -228,9 +227,10 @@ ROWS = [
 	(['-ea', ' -o A=b -o C=d', H, 'uptime'], runs('---', ran(H, extra=['-o', 'A=b', '-o', 'C=d']))),
 	(['-ea', '-i key -p 2222', H, 'uptime'], runs('---', ran(H, extra=['-i', 'key', '-p', '2222']))),
 	(['-u', 'john smith', H, 'uptime'], runs('---', ran('john smith@' + H))),
-	([H, 'ls', '--file x'], runs('---', ran(H, ('ls',)), ran(H, ('--file x',)))),
-	([H, 'ls', '--username root'], runs('---', ran(H, ('ls',)), ran(H, ('--username root',)))),
-	([H, 'ls', '-l y'], runs('---', ran(H, ('ls',)), ran(H, ('-l y',)))),
+	# (one command, each word of it as typed; up to 6.91 each of the two was a command of its own)
+	([H, 'ls', '--file x'], runs('---', ran(H, ("ls '--file x'",)))),
+	([H, 'ls', '--username root'], runs('---', ran(H, ("ls '--username root'",)))),
+	([H, 'ls', '-l y'], runs('---', ran(H, ("ls '-l y'",)))),
 	([H, 'ls -la /tmp'], runs('---', ran(H, ('ls -la /tmp',)))),
 	(['-u', 'root', '-p', S, H, 'uptime'], runs('---', ran('root@' + H, password=S))),
 	(['-q', '--', H, 'uptime', '-a'], runs('---', ran(H, ('uptime -a',)))),
@@ -242,12 +242,13 @@ ROWS = [
 	(['-uhe 5', H, 'uptime'], runs('---', ran(H))),
 	# 6.69 gave -p the password ' -secret hunter2', with its leading space
 	(['-p -secret hunter2', H, 'uptime'], stops('-p')),
-	# a command word that starts with a long name of mssh's and holds a later dash word: 6.69 ran tar alone, then a command
-	# named '--file x.tar -C /tmp'; mssh's error says to quote the whole command
-	([H, 'tar', '--file x.tar -C /tmp'], stops('--file')),
+	# one that starts with a long name of mssh's and holds a later dash word is the command's too (mssh stopped at it from 6.70 to 6.91)
+	([H, 'tar', '--file x.tar -C /tmp'], runs('---', ran(H, ("tar '--file x.tar -C /tmp'",)))),
+	([H, 'ls /srv', '--file x.tar -C /tmp'], stops('--file')),
 	# 6.69 had ssh log in as the user 'root -o pid' (the > line showed it with its leading space; ssh got it stripped), so ps never ran
-	([H, 'ps', '-u root -o pid'], stops('-u')),
-	([H, 'ls', '--color=auto -l'], runs('---', ran(H, ('ls',)), ran(H, ('--color=auto -l',)))),
+	([H, 'ps', '-u root -o pid'], runs('---', ran(H, ("ps '-u root -o pid'",)))),
+	([H, 'ls /srv', '-u root -o pid'], stops('-u')),
+	([H, 'ls', '--color=auto -l'], runs('---', ran(H, ("ls '--color=auto -l'",)))),
 	# a long name and its value in one word is left as it is: as the hosts it stops mssh (6.70 reported each part as not a valid hostname)
 	(['--username root', H, 'uptime'], refused('hosts')),
 	# beside the narrowing: a number exempts only itself, and "-" is no number ('-p -' gave -p the password ' -')
@@ -363,15 +364,13 @@ ROWS = [
 		else runs('YYY', ran(H, ('--ipmi_password' + S + ' uptime',)))),
 	# ... whatever follows the name, a "-" too: '--password-hunter2' may be a password that starts with "-", and nothing in the word tells
 	# it from another program's option (rsync's --password-file=x, docker's --password-stdin), so each is named by the option alone
-	# (6.69 named such a word whole, the password with it). After the "--" they are the remote command's words
+	# (6.69 named such a word whole, the password with it). After the "--", and behind the first word of a command, they are the remote command's words
 	([H, '--password-' + S, 'uptime'], stops('--password', '') if sys.version_info >= (3, 7)
 		else runs('YYY', ran(H, ('--password-' + S + ' uptime',)))),
 	([H, '--ipmi_password-' + S, 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)
 		else runs('YYY', ran(H, ('--ipmi_password-' + S + ' uptime',)))),
-	([H, 'rsync', '--password-file=x', 'a', 'b'], stops('--password', '') if sys.version_info >= (3, 7)
-		else runs('---', ran(H, ('rsync --password-file=x a b',)))),
-	([H, 'docker', 'login', '--password-stdin'], stops('--password', '') if sys.version_info >= (3, 7)
-		else runs('---', ran(H, ('docker login --password-stdin',)))),
+	([H, 'rsync', '--password-file=x', 'a', 'b'], runs('---', ran(H, ('rsync --password-file=x a b',)))),
+	([H, 'docker', 'login', '--password-stdin'], runs('---', ran(H, ('docker login --password-stdin',)))),
 	([H, '--ipmi_password-file=x', 'uptime'], stops('--ipmi_password', '') if sys.version_info >= (3, 7)
 		else runs('---', ran(H, ('--ipmi_password-file=x uptime',)))),
 	([H, '--', 'rsync', '--password-file=x'], runs('---', ran(H, ('rsync --password-file=x',)))),
@@ -380,15 +379,15 @@ ROWS = [
 	# as a command word, rsync's option as meant; the same words without whitespace stop on 3.7 and later since 6.71, on 3.6 they are command
 	# words); in an option's value place it is no value, and the error is the option's; after the "--"
 	# they are the remote command's, and -ea's value is ssh's, taken whole, as in 6.71
-	([H, 'uptime', '--password' + S + ' more'], stops('--password', '')),
-	([H, 'uptime', '--password' + S + '\tmore'], stops('--password', '')),
+	([H, 'ls /srv', '--password' + S + ' more'], stops('--password', '')),
+	([H, 'ls /srv', '--password' + S + '\tmore'], stops('--password', '')),
 	([H, '--password' + S + ' more'], stops('--password', '')),
 	(['--password' + S + ' more', H, 'uptime'], stops('--password', '')),
 	(['-u', '--password' + S + ' more', H, 'uptime'], (2, 'argument -u/--username: expected one argument', '', '---', (), ())),
-	([H, 'uptime', '--ipmi_password' + S + ' more'], stops('--ipmi_password', '')),
-	([H, 'uptime', '--password-file=x more'], stops('--password', '')),
-	([H, 'echo', '--passwordless login'], stops('--password', '')),
-	([H, '--', 'echo', '--password' + S + ' more'], runs('YYY', ran(H, ('echo',)), ran(H, ('--password' + S + ' more',)))),
+	([H, 'ls /srv', '--ipmi_password' + S + ' more'], stops('--ipmi_password', '')),
+	([H, 'ls /srv', '--password-file=x more'], stops('--password', '')),
+	([H, 'echo', '--passwordless login'], runs('---', ran(H, ("echo '--passwordless login'",)))),
+	([H, '--', 'echo', '--password' + S + ' more'], runs('YYY', ran(H, ("echo '--password" + S + " more'",)))),
 	(['-ea', '--password' + S + ' more', H, 'uptime'], runs('-YY', ran(H, extra=['--password' + S, 'more']))),
 ]
 

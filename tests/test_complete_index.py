@@ -822,6 +822,15 @@ def test_a_flag_that_the_mssh_config_turns_on_teaches_no_option(home, monkeypatc
 	assert [[text for _, text in knowledge.feature_range('o:')] for knowledge in engine.knowledges] == [['o:--greppable'], ['o:--greppable']]
 
 
+@pytest.mark.parametrize('name, dest', [('DEFAULT_IPMI', 'ipmi'), ('DEFAULT_FILE_SYNC', 'file_sync')])
+def test_the_index_says_what_the_mssh_config_gives_every_line(home, monkeypatch, name, dest):
+	# (with these no word behind the hosts is a command of its own)
+	monkeypatch.setattr(multiSSH3, name, True)
+	monkeypatch.setattr(mc, 'spawn_rebuild', lambda directory: False)
+	_, directory = build()
+	assert mc.engine_for(mc.Request('bash', 'mssh ', '', ''), directory, NOW).spec.given == frozenset((dest,))
+
+
 def test_a_relative_env_or_hosts_file_of_the_config_starts_no_rebuild_in_its_folder(home, monkeypatch):
 	# mssh reads such a path from the folder it runs in; the index is built from "/"
 	(home / 'hosts').write_text('10.1.2.3 relhost\n')

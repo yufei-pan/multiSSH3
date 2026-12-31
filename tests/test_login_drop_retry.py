@@ -42,8 +42,13 @@ SPLIT_DROPS = {
 	# OpenSSH 7.4 (EL7) through the bastion: ssh_ in place of kex_
 	"openssh-7.4": (b"ssh_exchange_identification: read: Connection reset by peer\r\n",
 		b"ssh_exchange_identification: Connection closed by remote host\r\n"),
+	# the same, and ssh's own first words found the jump host's ssh gone (a real sshd with MaxStartups 3:60:6, 20 ssh at once: 1 to 3 of about 145 drops)
+	"openssh-7.4-broken-pipe": (b"ssh_exchange_identification: Connection closed by remote host\r\n", b"write: Broken pipe\r\n"),
+	"openssh-8.0-broken-pipe": (b"kex_exchange_identification: read: Connection reset by peer\r\n", b"kex_exchange_identification: write: Broken pipe\r\n"),
+	"openssh-9.9-broken-pipe": (b"kex_exchange_identification: read: Connection reset by peer\r\nConnection reset by 10.0.0.240 port 22\r\n",
+		b"banner exchange: Connection to UNKNOWN port 65535: Broken pipe\r\n"),
 }
-# no line of the banner exchange: OpenSSH 9.9 and later say no more of some MaxStartups drops, and OpenSSH from 8.0 on says the same where the host took the login and its
+# no line of the banner exchange: OpenSSH 9.6 and later say no more of some MaxStartups drops, and OpenSSH from 8.0 on says the same where the host took the login and its
 # account rules (PAM) then turned the user away without a word
 UNCLEAR = ("target-closed", "closed")
 SHAPES = {JUMP_RESET_10: "bastion-reset", JUMP_CLOSED_10: "bastion-closed", TARGET_BEHIND_JUMP_CLOSED_10: "target-closed",
@@ -267,16 +272,38 @@ def test_a_login_that_the_host_may_have_taken_is_made_once(monkeypatch, shape, p
 
 
 @pytest.mark.parametrize("own", [b"kex_exchange_identification: Connection closed by remote host\r\n",
-	b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n"], ids=["openssh-8.0", "openssh-9.6"])
+	b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n"], ids=["openssh-8.0", "openssh-9.2"])
 @pytest.mark.parametrize("scp", [None, True], ids=["command", "scp"])
 def test_a_login_that_the_jump_host_took_and_refused_is_made_once(monkeypatch, own, scp):
-	# up to OpenSSH 9.8 the jump host's own line of the banner exchange tells its MaxStartups from an account that it refuses (PAM) without a word: where
-	# only ssh's own is there, the jump host had spoken. (From 9.9 on the lines are JUMP_CLOSED_10 both ways)
+	# before OpenSSH 9.6 the jump host's own line of the banner exchange tells its MaxStartups from an account that it refuses (PAM) without a word: where
+	# only ssh's own is there, the jump host had spoken. (From 9.6 on the lines are JUMP_CLOSED_10 both ways)
 	refused = b"Connection closed by 10.0.0.240 port 22\r\n"
 	result = (b"", refused + own + b"lost connection\n", 1) if scp else (b"", refused, 255, own)
 	host, argvs, sleeps = run(monkeypatch, [result, OK], **(dict(command="/dest/", files=["/src/a"], scp=True) if scp else {}))
 
 	assert len(argvs) == 1 and sleeps == [] and host.dropped_before_login is True
+
+
+@pytest.mark.parametrize("own", [b"kex_exchange_identification: Connection closed by remote host\r\n",
+	b"kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n",
+	b"kex_exchange_identification: write: Broken pipe\r\n"], ids=["openssh-8.0", "openssh-9.2", "broken-pipe"])
+@pytest.mark.parametrize("scp", [None, True], ids=["command", "scp"])
+def test_a_login_that_the_second_jump_host_took_and_refused_is_made_once(monkeypatch, own, scp):
+	# -J a,b: the ssh to b goes through a, so its line names no address. It comes first, and it is the one that tells: ssh's own banner exchange line
+	# comes after it whatever ended b's ssh
+	refused = b"Connection closed by UNKNOWN port 65535\r\n"
+	result = (b"", refused + own + b"lost connection\n", 1) if scp else (b"", refused, 255, own)
+	host, argvs, sleeps = run(monkeypatch, [result, OK], **(dict(command="/dest/", files=["/src/a"], scp=True) if scp else {}))
+
+	assert len(argvs) == 1 and sleeps == [] and host.dropped_before_login is True
+
+
+def test_a_busy_second_jump_host_is_tried_again(monkeypatch):
+	# -J a,b with OpenSSH 8.0: b's MaxStartups turned the ssh to it away, which says so in its first line
+	host, argvs, _ = run(monkeypatch, [(b"", b"kex_exchange_identification: Connection closed by remote host\r\n", 255,
+		b"kex_exchange_identification: Connection closed by remote host\r\n"), OK])
+
+	assert len(argvs) == 2 and host.returncode == 0
 
 
 @pytest.mark.parametrize("scp", [False, True], ids=["rsync", "scp"])

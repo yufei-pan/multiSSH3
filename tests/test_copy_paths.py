@@ -153,11 +153,9 @@ def test_a_fetch_with_no_path_to_fetch_stops_before_anything_runs(here, monkeypa
 	assert _main(monkeypatch, capsys, ["-Z"] + argv)[:2] == (0, [])
 
 
-@pytest.mark.parametrize("argv, command", [(["h1", "ls", "-G", "/data"], "ls /data"), (["h1", "ls", "-G"], "ls")], ids=["among its words", "last"])
-def test_a_command_with_a_G_of_its_own_runs_as_before(here, monkeypatch, capsys, argv, command):
-	# (mssh takes the -G off it, with a note)
-	monkeypatch.setattr(multiSSH3, "input_with_timeout_and_countdown", lambda *args: "1")
-
+@pytest.mark.parametrize("argv, command", [(["h1", "ls", "-G", "/data"], "ls -G /data"), (["h1", "ls", "-G"], "ls -G")], ids=["among its words", "last"])
+def test_a_command_with_a_G_of_its_own_runs_as_typed(here, monkeypatch, capsys, argv, command):
+	# (up to 6.91 mssh took the -G off it, with a note)
 	assert _main(monkeypatch, capsys, argv) == (0, [("h1", command, None)], [])
 
 
@@ -263,7 +261,7 @@ def test_a_generator_of_commands_is_run_with_the_history_on(here, tmp_path):
 	hosts = multiSSH3.run_command_on_hosts("h1", (command for command in ("true", "date")), no_start=True, no_history=False, history_file=str(history))
 
 	assert [host.command for host in hosts] == ["true", "date"]
-	assert history.read_text().endswith("\ttrue date\n")
+	assert history.read_text().endswith("\t'true;' date\n")
 
 
 @pytest.mark.parametrize("path", [" ", "''", '" "'], ids=repr)

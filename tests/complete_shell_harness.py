@@ -532,6 +532,10 @@ class Session(object):
 		text = self.read_until(b']@@', timeout)
 		start = text.rfind('@@LINE[')
 		end = text.find(']@@', start)
+		if start < 0:
+			# what the shell hangs in, while it is there to ask. On bash 4.2 "call 202" (futex) is bash's own fault: a timed read (ble.sh sleeps by
+			# them) whose alarm comes inside its malloc never comes back, no key or signal but SIGKILL ends it (mended in bash 4.3)
+			pytest.fail('no line within {:g} s after {!r}: {}'.format(timeout, typed, self.state()))
 		self.send('\x15')   # clear the line for the next case
 		return text[start + 7:end] if start >= 0 and end > start else None
 
