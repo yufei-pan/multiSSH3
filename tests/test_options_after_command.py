@@ -66,20 +66,24 @@ def test_the_file_of_a_program_s_own_f_is_not_looked_at(read, monkeypatch):
 
 
 @pytest.mark.parametrize('line, made', [
+	# (a script's "$SUDO" or "$OPTS" with nothing in it, or two such with a blank between them) A command runs, wherever the word stands
+	("web1 '' /srv/run.sh start -f a.txt", "run ' /srv/run.sh start -f a.txt'"), ("web1 '' /usr/bin/tail -f x", "run ' /usr/bin/tail -f x'"), ("web1 ' ' du -s /srv", "run '  du -s /srv'"),
+	("web1 rm -f a.txt ''", "run \"rm -f a.txt ''\""), ("web1 rm '' -f a.txt", "run \"rm '' -f a.txt\""), ("web1 ./tool.sh -f a.txt ''", "run \"./tool.sh -f a.txt ''\""),
+	# what stops without the word, or is a copy, stops as up to 6.91: the hosts would start the program that the file is to replace
 	("web1 '' /srv/run.sh -f a.txt", 'exit 66'), ("web1 /srv/run.sh '' -f a.txt", 'exit 66'), ("web1 /srv/run.sh -f a.txt ''", 'exit 66'), ("web1 '' /srv/a/ /srv/run.sh -f a.txt", 'exit 66'),
-	("web1 ' ' /srv/run.sh -f a.txt", 'exit 66'), ("web1 '' ./x -G -f /srv/x", 'exit 66'), ("web1 '' -f a.txt", 'exit 66'),
-	# nor where the program is here too (a copy whose file is an empty path ends with 66, in the run)
-	("web1 ./tool.sh -f tool.sh ''", 'exit 66'), ("web1 ./tool.sh -f tool.sh ' '", 'exit 66'), ("web1 '' ./tool.sh -f tool.sh", 'exit 66'), ("web1 ./tool.sh -G -f /srv/tool.sh ''", 'exit 66'),
-	("web1 ./tool.sh -f ''", "copy ./tool.sh [file=['']]"), ("web1 ./tool.sh -s ''", "copy ./tool.sh [file=[''] file_sync=True]"), ("web1 ' ' ./tool.sh -s", "copy ' ' ./tool.sh [file_sync=True]"),
-	("web1 tool.sh -f ./tool.sh ''", 'exit 66'), ("web1 /srv/run.sh '' -G -s /srv/x", "copy /srv/run.sh '' [file=['/srv/x'] file_sync=True gather_mode=True]"),
-	("web1 ./tool.sh -f x/tool.sh ''", 'exit 66'), ("web1 /usr/bin/tail -f a/tail ' '", 'exit 66'),
-	("web1 ./tool.sh -f a.txt ''", "run \"./tool.sh -f a.txt ''\""), ("web1 rm -f a.txt ''", "run \"rm -f a.txt ''\""), ("web1 ' ' du -s /srv", "run '  du -s /srv'"),
-	# a word with no / tells a command, as behind sudo
-	("web1 '' mkfs.xfs -f /dev/none", "run ' mkfs.xfs -f /dev/none'"), ("web1 '' /srv/run.sh start -f a.txt", "run ' /srv/run.sh start -f a.txt'"), ("web1 '' /usr/bin/tail -f x", "run ' /usr/bin/tail -f x'"),
+	("web1 ' ' /srv/run.sh -f a.txt", 'exit 66'), ("web1 '' ./x -G -f /srv/x", 'exit 66'), ("web1 '' -f a.txt", 'exit 66'), ("web1 '' mkfs.xfs -f /dev/none", 'exit 66'),
+	("web1 ./tool.sh -f tool.sh ''", 'exit 66'), ("web1 ./tool.sh -f tool.sh ' '", 'exit 66'), ("web1 ./tool.sh -f x/tool.sh ''", 'exit 66'), ("web1 '' ./tool.sh -f tool.sh", 'exit 66'), ("web1 ./tool.sh -G -f /srv/tool.sh ''", 'exit 66'),
+	("web1 tool.sh -f ./tool.sh ''", 'exit 66'), ("web1 '' tool.sh -f ./tool.sh", 'exit 66'), ("web1 /usr/bin/tail -f a/tail ' '", 'exit 66'), ("web1 /usr/bin/tail '' -fs", 'exit 66'),
+	("web1 ' ' ./tool.sh -s", 'exit 66'), ("web1 ./tool.sh -fs a.txt ''", 'exit 66'), ("web1 /srv/run.sh '' -G -s /srv/x", 'exit 66'),
+	# so does a -f or a -s with an empty path
+	("web1 ./tool.sh -f ''", 'exit 66'), ("web1 ./tool.sh -s ''", 'exit 66'), ("web1 ./tool.sh -G -s ''", 'exit 66'), ("web1 ./tool.sh -s '' a.txt", 'exit 66'), ("web1 /usr/bin/tail -f ''", 'exit 66'),
+	("web1 rm -f ''", 'exit 66'), ("web1 ./nosuch -s ' '", 'exit 66'),
+	# with no command by the rule either, a copy of 6.91's stays one
+	("-M web1 '' du -s /srv", "copy '' du [file=['/srv'] file_sync=True]"),
 ])
-def test_an_empty_word_beside_a_copy_s_destination_starts_nothing(read, line, made):
-	# (a script's "$OPTS" with nothing in it: the hosts would start the program that the file is to replace)
-	assert read(shlex.split(line))[0] == made
+def test_an_empty_word_changes_nothing_but_where_a_line_stopped_or_was_a_copy_for_it(read, line, made):
+	now, notes = read(shlex.split(line))
+	assert now == made and bool(notes) is not made.startswith('run')
 
 
 def test_the_note_is_there_or_not_for_a_line_that_is_still_being_typed(monkeypatch, tmp_path, capsys):

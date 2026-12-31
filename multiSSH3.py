@@ -9769,11 +9769,11 @@ def _shown_option_word(word, readings):
 		return word[:1 + len(readings)]
 	return word
 
-def _options_typed(argv, actions):
+def _options_typed(argv, actions, empty=True):
 	'''
 	The options of argv as mssh up to 6.91 read them, anywhere on the line: a list of (how many words that are no option and no value stand in front of it, where the
 	word behind it and its value stands, the word, its readings, whether it stands behind a word of a command that is in quotes), and where the last word stands that
-	is no option, no value and not empty (-1: there is none). Of a line that it did not stop at.
+	is no option and no value (-1: there is none). Of a line that it did not stop at. empty: whether an empty word behind the hosts counts as a word.
 	'''
 	words = _own_words(argv, actions, True)[0]
 	places, found = [], []
@@ -9782,7 +9782,7 @@ def _options_typed(argv, actions):
 		word = words[index]
 		index += 1
 		verdict, readings, attached = _read_word(word, actions)
-		if verdict == 'positional':
+		if verdict == 'positional' and (empty or not places or not _is_empty_word(word)):
 			places.append(index - 1)
 			quoted = quoted or len(places) > 1 and bool(_SHELL_CHARACTERS.intersection(word))
 		elif verdict == 'options':
@@ -9790,9 +9790,9 @@ def _options_typed(argv, actions):
 				# its value
 				index += 1
 			found.append((len(places), index, word, readings, quoted))
-	return found, max((at for at in places if not _is_empty_word(words[at])), default=-1)
+	return found, places[-1] if places else -1
 
-def _is_no_copy(args, argv, actions=None):
+def _is_no_copy(args, argv, actions=None, empty=True):
 	'''
 	Whether the words behind the hosts are a remote command whose own -f or -s mssh read as its --file or --file_sync. As a copy, `grep -f LIST /etc/passwd` puts
 	LIST in the place of each host's /etc/passwd, `useradd -s /bin/bash joe` this machine's bash in the place of theirs, and the exit code is 0. A copy with the
@@ -9804,11 +9804,13 @@ def _is_no_copy(args, argv, actions=None):
 	No command: a file that goes to its own name, or a program that goes to a program's place (/usr/local/bin/tool -f ./new.sh; for the first kind only where its
 	name begins with that program's: /bin/rm -f ./oldtool). Nor a -fs with no word behind it but its path (web1 tool notes -fs), which is mssh's own, but where
 	a program is named and not all of the words are here.
+	empty: whether an empty word (a script's "$SUDO" or "$OPTS" with nothing in it) counts as a word. Up to 6.91 it did, and main() stops what that stopped. A line runs
+	where it is a command without them: `"$SUDO" du -s /srv`, not `/usr/local/bin/tool -f ./tool "$OPTS"`, by which the hosts would start the tool that ./tool is to replace.
+	Nor does one whose -f or -s has an empty path, which would have told.
 	'''
-	# (empty words, a script's "$SUDO" or "$OPTS" with nothing in it, tell no command: `/usr/local/bin/tool -f ./tool "$OPTS"` would start the tool on every host.
-	# Those in front are none of the command's: `'' du -s /srv`. Alone they name a destination)
-	words, files = [[word for word in given if not _is_empty_word(word)] for given in (args.commands, args.file or [])]
-	if not words or not (args.file or args.file_sync):
+	commands, files = [word for word in args.commands if empty or not _is_empty_word(word)], args.file or []
+	first = commands[0] if commands else ''
+	if not first or not (files or args.file_sync) or not empty and any(map(_is_empty_word, files)):
 		return False
 	def named(path):
 		return os.path.lexists(path) or any(True for _ in glob.iglob(path, recursive=True))
@@ -9816,30 +9818,31 @@ def _is_no_copy(args, argv, actions=None):
 		return os.path.isfile(path) and os.access(path, os.X_OK)
 	def bare(word):
 		return {'/', os.sep}.isdisjoint(word)
-	first, empty = words[0], args.commands.index(words[0])
-	found, last = _options_typed(argv, actions or get_parser()._option_string_actions)
-	taken = [(at, word) for places, at, word, readings, _ in found if places > empty + 1 and any(action.dest in ('file', 'file_sync') for action in readings)]
+	found, last = _options_typed(argv, actions or get_parser()._option_string_actions, empty)
+	taken = [(at, word) for places, at, word, readings, _ in found if places > 1 and any(action.dest in ('file', 'file_sync') for action in readings)]
 	if not taken:
 		return False
 	folder, place = os.path.split(first)
 	program = (bool(shutil.which(first) or shutil.which(first, path='/usr/sbin:/sbin')) if bare(first)  # (a user's PATH may lack these two)
 		else bool(place) and folder in ('/bin', '/sbin', '/usr/bin', '/usr/sbin'))
 	if args.file_sync:
+		# (up to 6.91 `"$OPTS" /usr/local/bin/tool -s CONF` copied the tool that lies here: it stays a copy)
+		if not (empty or args.commands[0] or program) and named(first):
+			return False
 		if all(at > last and word.partition('=')[0] in ('-fs', '--file_sync') for at, word in taken):
-			return program and not args.gather_mode and not all(map(named, words))
-		if program or files and runs(first):
+			return program and not args.gather_mode and not all(map(named, commands))
+		if program or runs(first) and files:
 			return True
 		if args.gather_mode:
-			return bool(files) and any(map(bare, words))
-		return not all(map(named, [first] + files))
-	# (behind an empty word one with no / is a program by itself: `'' mkfs.xfs -f /dev/sdb1`)
-	if re.match(r'[A-Za-z_]\w*=', first) or (empty or len(words) > 1) and any(map(bare, words)):
+			return bool(files) and any(map(bare, commands))
+		return not all(map(named, [first] + [path for path in files if path]))
+	if re.match(r'[A-Za-z_]\w*=', first) or len(commands) > 1 and any(map(bare, commands)):
 		return True
 	def goes_there(path):
 		name = os.path.basename(path)
 		# (the names first: /scratch of umount -f /scratch may be a dead mount here too, and a look at it never ends)
 		return name == place or (not program or name.startswith(place)) and (args.gather_mode or runs(path))
-	return (program or bool(files) and runs(first)) and not (all(at > last for at, _ in taken) and any(map(goes_there, files)))
+	return (program or runs(first)) and not (all(at > last for at, _ in taken) and any(map(goes_there, files)))
 
 # (until every line is read by the rule of _own_words) What mssh says of a line that will then mean something else
 _LATER = 'A later version (February 2027 at the earliest) will '
@@ -9890,10 +9893,11 @@ def _as_up_to_6_91(typed, actions):
 		_stop_at_ea_wanting_a_value(args, parser)
 	except SystemExit:
 		return None
-	if _is_no_copy(args, typed, actions):
+	command = _own_words(typed, actions)[1]
+	# (a line with no command by the rule either, as one with -M in front, stays 6.91's, empty words and all)
+	if _is_no_copy(args, typed, actions, empty=not command):
 		return None
 	taken, text = _options_typed(typed, actions)[0], _OPTIONS_NOTE
-	command = _own_words(typed, actions)[1]
 	# a -G with no path to fetch: 6.91 took off one behind a word of the command and ran the rest
 	fetchless = args.gather_mode and not (args.file or args.file_sync)
 	if fetchless:

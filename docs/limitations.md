@@ -914,7 +914,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   `crontab FILE`, root's; `mssh nodes install -m 0600 FILE DIR` loses the mode, `hostname -I` and `df -P` their option; `usermod -a -G wheel joe` runs `usermod wheel joe`. `mssh nodes logger 'disk full' -p user.err` is two commands.
   A `-f` or `-s` of a program that mssh does not know as one is a copy: one that is not on this machine, by its name ( `mssh nodes slurmd -f /etc/slurm.conf` makes a file `slurmd` in the
   home directory ) or by its path outside `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin`; and one here outside those folders with a `-s` as the last word, or with `-f` and a file that can run.
-  Where the file is not on this machine either, nothing is copied and nothing runs ( 66 ).
+  Where the file is not on this machine either, nothing is copied and nothing runs ( 66 ). Nor does any command whose `-f` or `-s` has an empty path ( `mssh nodes rm -f "$F"` ).
 - The way out: quote the command, or put a `--` in front of it: `mssh nodes 'shutdown -r +5'`, `mssh nodes -- shutdown -r +5`. For an option of mssh's: in front of the command.
 - Why: scripts have mssh's options behind the command ( `mssh nodes uptime -q` ), and have to keep working until their owners have read the note.
 - Revisit when: four weekly cas-toolbox releases have had 6.92 or a later version, February 2027 at the earliest: every line is then read by the rule in README, "Remote commands with options".
