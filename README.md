@@ -1512,6 +1512,10 @@ __DEBUG_MODE = False
 
 > `__DEBUG_MODE` is used to control whether to print host thread execution debug information to its stderr. Set to `true` in a config file, every run is one with `--debug`.
 
+## Upgrading to 6.93 from 6.92
+
+- Fix: with several empty words in front of it, as a script's `mssh nodes "$A" "$B" rm -f FILE` with nothing in `A` and `B` gives, a command runs. In 6.92 the shell of the hosts found no program to start, and ended with an error.
+
 ## Upgrading to 6.92 from 6.91
 
 **mssh's options go in front of the remote command now, and the command runs as you type it:** `mssh nodes ls -la`, `mssh nodes rm -f /tmp/x` and `mssh nodes grep -c 'a b' FILE` need no quotes. Up to 6.91 such lines stopped with an error or showed mssh's help. As with ssh, the shell of the hosts reads a word without a blank as its own: `mssh nodes grep -E 'shutdown|reboot' FILE` pipes into `reboot` on every host, and `mssh nodes grep -n '>' FILE` empties FILE there. Quote the whole command then: `mssh nodes "grep -n '>' FILE"`.
