@@ -627,7 +627,7 @@ def blesh_session(home, env, glue=None, pre='', extra=''):
 		warm.read_until(b'@@READY@@', timeout=240)
 		warm.close()
 		# where ble.sh can write in its own folder (the matrix's images) it keeps them there, for every home, not under HOME: one first
-		# start a setup is then enough (one more for each of some 640 sessions of a run cost 0.3 s of CPU on CentOS 7)
+		# start a setup is then enough (on CentOS 7 a start takes 0.3 s of CPU, and one for each of a run's sessions made some 690 more)
 		if os.path.isdir(os.path.join(os.path.dirname(blesh), 'cache.d', str(os.getuid()))):
 			_BLESH_WARMED.add(setup)
 	session = Session(argv, env, cwd=home, print_key='\x14', settle=True)
