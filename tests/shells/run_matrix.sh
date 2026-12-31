@@ -25,6 +25,8 @@ jobs=${MSSH_MATRIX_JOBS:-$(( 3 * $(nproc) / ${#images[@]} ))}
 [ -n "${MSSH_MATRIX_JOBS:-}" ] || (( jobs <= 24 )) || jobs=24
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
+# where each run keeps the bytecode of the two modules, in memory: the one folder of the repository it can write in
+mkdir -p "$repo/__pycache__"
 required=()
 pids=()
 for name in "${images[@]}"; do
@@ -39,15 +41,18 @@ for name in "${images[@]}"; do
 	(
 		docker build -q -t "mssh-shell-test-$name" -f "$here/Dockerfile.$name" "$here" >/dev/null
 		start=$SECONDS
-		# the repository is read-only inside: no bytecode; HOME is a fresh directory, which holds pytest's cache for the rerun. Each
+		# the repository is read-only inside, but for __pycache__ (in memory), where mssh_complete.py and multiSSH3.py are compiled once
+		# before the tests, as an installed mssh has them: with no bytecode there python compiled mssh_complete.py anew at every start of
+		# the engine, several in most tests (on CentOS 7 a start took a quarter of the CPU time with it). HOME is a fresh directory, which holds pytest's cache for the rerun. Each
 		# run is capped (memory, with swap as Docker allows it: swap off let the host kill a VM on 2026-11-07; pids) and runs as nobody, so a runaway test stays inside its own container.
 		# The rerun (pytest --lf) runs what the cache lists as failed; the ids the run left failed after it are the ones that fail alone,
 		# the others passed only on the rerun (the ids come from the cache, whole: the FAILED lines cut them at a " - ")
 		status=0
 		docker run --rm --init --memory=8g --pids-limit=4096 --user 65534:65534 \
-			-v "$repo":/repo:ro -w /repo -e MSSH_REQUIRE_SHELLS="${required[-1]}" -e PYTHONDONTWRITEBYTECODE=1 \
+			-v "$repo":/repo:ro --tmpfs /repo/__pycache__:mode=1777 -w /repo -e MSSH_REQUIRE_SHELLS="${required[-1]}" -e PYTHONDONTWRITEBYTECODE=1 \
 			-e MSSH_MATRIX_TESTS="$tests" -e MSSH_MATRIX_JOBS_RUN="$jobs" \
 			"mssh-shell-test-$name" sh -c 'export HOME=$(mktemp -d); python3 -V
+				python3 -m compileall -q multiSSH3.py mssh_complete.py
 				failed_ids() { python3 -c "import json, sys; print(*sorted(json.load(open(sys.argv[1]))), sep=chr(10))" "$HOME/.pc/v/cache/lastfailed" 2>/dev/null || :; }
 				workers=; [ "$MSSH_MATRIX_JOBS_RUN" -le 1 ] || workers="-n $MSSH_MATRIX_JOBS_RUN"
 				if [ -n "$workers" ] && python3 -c "import xdist.scheduler.worksteal" 2>/dev/null; then workers="$workers --dist worksteal"; fi
