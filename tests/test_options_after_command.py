@@ -68,6 +68,12 @@ def test_the_file_of_a_program_s_own_f_is_not_looked_at(read, monkeypatch):
 @pytest.mark.parametrize('line, made', [
 	("web1 '' /srv/run.sh -f a.txt", 'exit 66'), ("web1 /srv/run.sh '' -f a.txt", 'exit 66'), ("web1 /srv/run.sh -f a.txt ''", 'exit 66'), ("web1 '' /srv/a/ /srv/run.sh -f a.txt", 'exit 66'),
 	("web1 ' ' /srv/run.sh -f a.txt", 'exit 66'), ("web1 '' ./x -G -f /srv/x", 'exit 66'), ("web1 '' -f a.txt", 'exit 66'),
+	# nor where the program is here too (a copy whose file is an empty path ends with 66, in the run)
+	("web1 ./tool.sh -f tool.sh ''", 'exit 66'), ("web1 ./tool.sh -f tool.sh ' '", 'exit 66'), ("web1 '' ./tool.sh -f tool.sh", 'exit 66'), ("web1 ./tool.sh -G -f /srv/tool.sh ''", 'exit 66'),
+	("web1 ./tool.sh -f ''", "copy ./tool.sh [file=['']]"), ("web1 ./tool.sh -s ''", "copy ./tool.sh [file=[''] file_sync=True]"), ("web1 ' ' ./tool.sh -s", "copy ' ' ./tool.sh [file_sync=True]"),
+	("web1 tool.sh -f ./tool.sh ''", 'exit 66'), ("web1 /srv/run.sh '' -G -s /srv/x", "copy /srv/run.sh '' [file=['/srv/x'] file_sync=True gather_mode=True]"),
+	("web1 ./tool.sh -f x/tool.sh ''", 'exit 66'), ("web1 /usr/bin/tail -f a/tail ' '", 'exit 66'),
+	("web1 ./tool.sh -f a.txt ''", "run \"./tool.sh -f a.txt ''\""), ("web1 rm -f a.txt ''", "run \"rm -f a.txt ''\""), ("web1 ' ' du -s /srv", "run '  du -s /srv'"),
 	# a word with no / tells a command, as behind sudo
 	("web1 '' mkfs.xfs -f /dev/none", "run ' mkfs.xfs -f /dev/none'"), ("web1 '' /srv/run.sh start -f a.txt", "run ' /srv/run.sh start -f a.txt'"), ("web1 '' /usr/bin/tail -f x", "run ' /usr/bin/tail -f x'"),
 ])

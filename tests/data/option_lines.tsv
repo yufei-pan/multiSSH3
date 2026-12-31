@@ -101,6 +101,7 @@ web1 'sudo rm' -f a.txt	copy 'sudo rm' [file=['a.txt']]	copy 'sudo rm' [file=['a
 web1 '' -s a.txt	copy '' [file=['a.txt'] file_sync=True]	copy '' [file=['a.txt'] file_sync=True]	run ' -s a.txt'	takes -s
 web1 '' -s a.txt none.txt	copy '' none.txt [file=['a.txt'] file_sync=True]	copy '' none.txt [file=['a.txt'] file_sync=True]	run ' -s a.txt none.txt'	takes -s
 web1 '' b.txt -s a.txt	copy '' b.txt [file=['a.txt'] file_sync=True]	copy '' b.txt [file=['a.txt'] file_sync=True]	run ' b.txt -s a.txt'	takes -s
+web1 '' ./tool.sh -s ''	copy '' ./tool.sh [file=[''] file_sync=True]	copy '' ./tool.sh [file=[''] file_sync=True]	run " ./tool.sh -s ''"	takes -s
 # a command in quotes ends at its quotes
 web1 'df -h' -q	run 'df -h' [no_watch=True]	run 'df -h' [no_watch=True]	run 'df -h' [no_watch=True]	-
 web1 'df -h' -t 5 -u root	run 'df -h' [timeout=5 username=root]	run 'df -h' [timeout=5 username=root]	run 'df -h' [timeout=5 username=root]	-

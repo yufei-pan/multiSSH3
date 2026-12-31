@@ -945,7 +945,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred
 - What the operator sees: where the completion's own program fails, or needs longer than `MSSH_COMPLETE_TIMEOUT` ( 0.3 s ), TAB offers no names of this machine behind a `-f`, `-s` or `-k` that has
   two plain words in front ( `mssh -u root h -f <TAB>`, `mssh h /srv -f <TAB>`; up to 6.91 it did ), as the second can be the remote command. And behind a command typed with a `\` in front
-  ( `mssh web1 \rm -f kp<TAB>` beside a file `kp&q` here ) a name still goes in quoted for this shell alone: the hosts run `rm -f kp` and `q`.
+  ( `mssh web1 \rm -f kp<TAB>` beside a file `kp&q` here ), or hosts that start with a `[` or, in zsh and fish, are a `$(nodes)`, a name still goes in quoted for this shell alone: the hosts run
+  `rm -f kp` and `q`.
 - Why: a name for a copy is quoted for one shell, one for a remote command for two, and only the program can say which of them the line is.
 - The way out: press TAB again; mssh's options in front of the hosts; the command in quotes.
 - Revisit when: 6.93: with no answer, names of plain characters alone, behind any option.
@@ -1511,7 +1512,8 @@ each entry).
   behind a setting in front of mssh (`A=1 mssh ...`), or behind a `$(...)` or `$((...))` outside double quotes; there, in quotes nothing comes, not even a plain name.
   Nor does it ask for any word of an `mssh` line that it takes for no command of its own: behind `if`, `while`, `until` or `!`, in backticks, from 4.4 on in `$(...)` or
   `<(...)`, and without bash-completion behind `time`, `sudo`, `nohup`, `then` or `do`. There bash's own file names go in, where it has any to offer; inside quotes none.
-  From 5.2 it does not ask for a word right behind backticks either (``mssh web1 echo `id` My<TAB>``).
+  From 5.2 it does not ask for a word right behind backticks either (``mssh web1 echo `id` My<TAB>``). Before 5.1 it does not behind braces outside quotes (`mssh node{1..3} rm -f My<TAB>`): write
+  `node[1-3]`.
 - The way out: put the whole command in quotes, `"..."` or `'...'`: `mssh web1 'cat a 2>&1 My<TAB>`. On 4.2, `export` a setting on a line of its own (`export A=1`) and put a
   `$(...)` or `$((...))` in double quotes. For an `mssh` behind one of those words or inside a substitution: type the `mssh` line first, and what goes around it afterwards.
 - Why: bash looks for the command that a word belongs to before it asks any completion, and takes such a mark for the end of one. No completion function is called then, for any command,
