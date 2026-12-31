@@ -7,7 +7,7 @@
 # pytest-xdist workers: three a processor (a test keeps one busy about 0.3 of its time, see pytest.ini), divided by the images started,
 # at least 1 (so 12 on CI's 4 processors) and at most 24: with 24 the modern image took a third less time than with 12 and a quarter of
 # its 8 GB (MSSH_MATRIX_JOBS sets it; 1 runs the tests one after the other). Where the image's xdist has worksteal (3.2 or later) they
-# are handed out by it, as in CI. Each one's output is shown when all are done.
+# are handed out by it, as in CI; where it has not, the rows with ble.sh go first (tests/conftest.py). Each one's output is shown when all are done.
 # A test that fails in the parallel run is run again alone (pytest --lf). The first run's FAILED lines stay in the log. A rerun
 # that passes is NOT evidence that the test is fine: a race that fails under load can pass alone. So the exit status tells: 0
 # when every image passed the first time, 1 when something fails on the rerun too, 3 when all passed but some test needed the
@@ -25,6 +25,8 @@ jobs=${MSSH_MATRIX_JOBS:-$(( 3 * $(nproc) / ${#images[@]} ))}
 [ -n "${MSSH_MATRIX_JOBS:-}" ] || (( jobs <= 24 )) || jobs=24
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
+# where each run keeps the bytecode of the two modules, in memory: the one folder of the repository it can write in
+mkdir -p "$repo/__pycache__"
 required=()
 pids=()
 for name in "${images[@]}"; do
@@ -39,18 +41,22 @@ for name in "${images[@]}"; do
 	(
 		docker build -q -t "mssh-shell-test-$name" -f "$here/Dockerfile.$name" "$here" >/dev/null
 		start=$SECONDS
-		# the repository is read-only inside: no bytecode; HOME is a fresh directory, which holds pytest's cache for the rerun. Each
+		# the repository is read-only inside, but for __pycache__ (in memory), where mssh_complete.py and multiSSH3.py are compiled once
+		# before the tests, as an installed mssh has them: with no bytecode there python compiled mssh_complete.py anew at every start of
+		# the engine, several in most tests (on CentOS 7 a start with the bytecode takes a quarter of the CPU time). HOME is a fresh directory, which holds pytest's cache for the rerun. Each
 		# run is capped (memory, with swap as Docker allows it: swap off let the host kill a VM on 2026-11-07; pids) and runs as nobody, so a runaway test stays inside its own container.
 		# The rerun (pytest --lf) runs what the cache lists as failed; the ids the run left failed after it are the ones that fail alone,
 		# the others passed only on the rerun (the ids come from the cache, whole: the FAILED lines cut them at a " - ")
 		status=0
 		docker run --rm --init --memory=8g --pids-limit=4096 --user 65534:65534 \
-			-v "$repo":/repo:ro -w /repo -e MSSH_REQUIRE_SHELLS="${required[-1]}" -e PYTHONDONTWRITEBYTECODE=1 \
+			-v "$repo":/repo:ro --tmpfs /repo/__pycache__:mode=1777 -w /repo -e MSSH_REQUIRE_SHELLS="${required[-1]}" -e PYTHONDONTWRITEBYTECODE=1 \
 			-e MSSH_MATRIX_TESTS="$tests" -e MSSH_MATRIX_JOBS_RUN="$jobs" \
 			"mssh-shell-test-$name" sh -c 'export HOME=$(mktemp -d); python3 -V
+				python3 -m compileall -q multiSSH3.py mssh_complete.py
 				failed_ids() { python3 -c "import json, sys; print(*sorted(json.load(open(sys.argv[1]))), sep=chr(10))" "$HOME/.pc/v/cache/lastfailed" 2>/dev/null || :; }
 				workers=; [ "$MSSH_MATRIX_JOBS_RUN" -le 1 ] || workers="-n $MSSH_MATRIX_JOBS_RUN"
-				if [ -n "$workers" ] && python3 -c "import xdist.scheduler.worksteal" 2>/dev/null; then workers="$workers --dist worksteal"; fi
+				if python3 -c "import xdist.scheduler.worksteal" 2>/dev/null; then [ -z "$workers" ] || workers="$workers --dist worksteal"
+				else export MSSH_TESTS_BLE_FIRST=1; fi
 				python3 -m pytest -q -o cache_dir=$HOME/.pc $workers $MSSH_MATRIX_TESTS > $HOME/first.log 2>&1 && status=0 || status=$?
 				cat $HOME/first.log
 				if [ $status -ne 0 ]; then

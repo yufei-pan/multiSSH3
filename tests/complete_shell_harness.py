@@ -604,6 +604,9 @@ complete -F _fakecmd fakecmd
 [[ ${{BLE_VERSION-}} ]] && ble-attach
 '''
 
+# the setups (rc file, terminal, locale) whose first start this process has made, where ble.sh keeps its caches in its own folder
+_BLESH_WARMED = set()
+
 def blesh_session(home, env, glue=None, pre='', extra=''):
 	'''
 	An interactive bash running ble.sh, with the glue unless glue is None (ble.sh caches warmed first);
@@ -616,11 +619,17 @@ def blesh_session(home, env, glue=None, pre='', extra=''):
 	rc.write_text(BLESH_TEST_RC.format(blesh=blesh, glue_line=glue_line, pre=pre, extra=extra))
 	env = dict(env, USER=env.get('USER') or 'mssh-test')
 	argv = ['bash', '--noprofile', '--rcfile', str(rc), '-i']
-	if not (home / '.cache' / 'blesh').exists():
+	# (the same setup for every home: its own paths taken out of the rc file)
+	setup = (rc.read_text().replace(str(home.parent), ''),) + tuple(env.get(name) for name in ('TERM', 'LANG', 'LC_ALL', 'LC_CTYPE'))
+	if setup not in _BLESH_WARMED and not (home / '.cache' / 'blesh').exists():
 		# the first start builds ble.sh's caches and says so: keep that out of the session
 		warm = Session(argv, env, cwd=home, print_key='\x14', settle=True)
 		warm.read_until(b'@@READY@@', timeout=240)
 		warm.close()
+		# where ble.sh can write in its own folder (the matrix's images) it keeps them there, for every home, not under HOME: one first
+		# start a setup is then enough (on CentOS 7 a start takes 0.3 s of CPU, and one for each of a run's sessions made some 690 more)
+		if os.path.isdir(os.path.join(os.path.dirname(blesh), 'cache.d', str(os.getuid()))):
+			_BLESH_WARMED.add(setup)
 	session = Session(argv, env, cwd=home, print_key='\x14', settle=True)
 	session.read_until(b'@@READY@@', timeout=240)
 	return session
