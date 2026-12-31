@@ -7,7 +7,7 @@
 # pytest-xdist workers: three a processor (a test keeps one busy about 0.3 of its time, see pytest.ini), divided by the images started,
 # at least 1 (so 12 on CI's 4 processors) and at most 24: with 24 the modern image took a third less time than with 12 and a quarter of
 # its 8 GB (MSSH_MATRIX_JOBS sets it; 1 runs the tests one after the other). Where the image's xdist has worksteal (3.2 or later) they
-# are handed out by it, as in CI. Each one's output is shown when all are done.
+# are handed out by it, as in CI; where it has not, the rows with ble.sh go first (tests/conftest.py). Each one's output is shown when all are done.
 # A test that fails in the parallel run is run again alone (pytest --lf). The first run's FAILED lines stay in the log. A rerun
 # that passes is NOT evidence that the test is fine: a race that fails under load can pass alone. So the exit status tells: 0
 # when every image passed the first time, 1 when something fails on the rerun too, 3 when all passed but some test needed the
@@ -55,7 +55,8 @@ for name in "${images[@]}"; do
 				python3 -m compileall -q multiSSH3.py mssh_complete.py
 				failed_ids() { python3 -c "import json, sys; print(*sorted(json.load(open(sys.argv[1]))), sep=chr(10))" "$HOME/.pc/v/cache/lastfailed" 2>/dev/null || :; }
 				workers=; [ "$MSSH_MATRIX_JOBS_RUN" -le 1 ] || workers="-n $MSSH_MATRIX_JOBS_RUN"
-				if [ -n "$workers" ] && python3 -c "import xdist.scheduler.worksteal" 2>/dev/null; then workers="$workers --dist worksteal"; fi
+				if python3 -c "import xdist.scheduler.worksteal" 2>/dev/null; then [ -z "$workers" ] || workers="$workers --dist worksteal"
+				else export MSSH_TESTS_BLE_FIRST=1; fi
 				python3 -m pytest -q -o cache_dir=$HOME/.pc $workers $MSSH_MATRIX_TESTS > $HOME/first.log 2>&1 && status=0 || status=$?
 				cat $HOME/first.log
 				if [ $status -ne 0 ]; then
