@@ -25,7 +25,7 @@ def note(argv):
 @pytest.fixture
 def read(tmp_path, monkeypatch, capsys):
 	'''What mssh makes of the words behind it (option_lines.made_of), and the notes that it prints.'''
-	monkeypatch.setenv('PATH', option_lines.folder(tmp_path))
+	option_lines.own_path(monkeypatch, option_lines.folder(tmp_path))
 	monkeypatch.chdir(str(tmp_path))
 	calls = []
 	monkeypatch.setattr(multiSSH3, 'run_command_on_hosts', lambda **run: calls.append(run) or [])
@@ -92,7 +92,7 @@ def test_an_empty_word_changes_nothing_but_where_a_line_stopped_or_was_a_copy_fo
 
 def test_the_note_is_there_or_not_for_a_line_that_is_still_being_typed(monkeypatch, tmp_path, capsys):
 	# (the completion asks for the words typed so far)
-	monkeypatch.setenv('PATH', option_lines.folder(tmp_path))
+	option_lines.own_path(monkeypatch, option_lines.folder(tmp_path))
 	monkeypatch.chdir(str(tmp_path))
 	def settings():
 		return {name: repr(value) for name, value in vars(multiSSH3).items() if isinstance(value, (bool, int, str, list, dict, set, tuple))}
@@ -281,7 +281,7 @@ def copied(tmp_path, monkeypatch):
 		(tmp_path / 'bin' / name).write_text('#!/bin/sh\n')
 		(tmp_path / 'bin' / name).chmod(0o755)
 	monkeypatch.chdir(str(tmp_path))
-	monkeypatch.setenv('PATH', str(tmp_path / 'bin'))
+	option_lines.own_path(monkeypatch, str(tmp_path / 'bin'))
 	calls = []
 	def ran(hosts, commands, **more):
 		calls.append((commands, more.get('file'), more.get('file_sync')))

@@ -8,6 +8,7 @@ nobody answers a question.
 '''
 import os
 import shlex
+import shutil
 
 import multiSSH3
 
@@ -50,3 +51,13 @@ def folder(tmp_path):
 		path.write_text('#!/bin/sh\n')
 		path.chmod(0o644 if path.suffix == '.txt' else 0o755)
 	return str(programs)
+
+
+def own_path(monkeypatch, path):
+	'''
+	Makes path the PATH, and what it holds the only programs that mssh finds by a bare name: it looks in /usr/sbin and /sbin too, and what
+	lies there (mkfs.xfs) differs from machine to machine.
+	'''
+	which = shutil.which
+	monkeypatch.setenv('PATH', path)
+	monkeypatch.setattr(shutil, 'which', lambda cmd, mode=os.F_OK | os.X_OK, path=None: None if path else which(cmd, mode))
