@@ -3274,7 +3274,7 @@ def test_zsh_inside_backticks_a_directory_tab_wrote_with_backslashes_gets_its_hi
 	('mssh h "sh -c ls\\\\ sub/zzr', '"sh -c ls\\\\ sub/zzremote"', 'mssh h "sh -c ls\\\\ sub/zzremote" '),
 ], ids=['make-zz', 'make-letter', 'sh-c-zz', 'sh-c-letter'])
 def test_zsh_outside_backticks_a_value_split_at_an_escaped_blank_gets_its_history_name_after_one_more_letter(tmp_path, typed, history, expected):
-	# (README, Upgrading to 6.52) in a double-quoted command, without the backticks above: the local name goes in alone, as in 6.51, and the
+	# (docs/upgrading.md, Upgrading to 6.52) in a double-quoted command, without the backticks above: the local name goes in alone, as in 6.51, and the
 	# history name after one more letter (6.51: nothing then)
 	line, _ = review_line(tmp_path, 'zsh', typed, pre='mssh() { :; }', dirs=['sub/zzlocal'], history=[history])
 	assert line == expected, line
@@ -3315,7 +3315,7 @@ def test_zsh_a_quoted_command_s_name_holding_a_mark_behind_a_backslash_lists_its
 
 @pytest.mark.parametrize('typed', ['mssh h "zzc zz\\\\;1 --zzal', "mssh h 'zzc zz\\;1 --zzal"], ids=['double-quote', 'single-quote'])
 def test_zsh_an_option_after_a_name_holding_a_mark_behind_a_backslash_gets_the_command_s_options(tmp_path, typed):
-	# (README, Upgrading to 6.52: mssh h "ls zz\\;1 --al<TAB> lists ls's options; a command of the test's own, as BSD ls has no --all)
+	# (docs/upgrading.md, Upgrading to 6.52: mssh h "ls zz\\;1 --al<TAB> lists ls's options; a command of the test's own, as BSD ls has no --all)
 	# 6.50 and 6.51 read the ; as the start of a command 1, and --zzal got nothing
 	listed = ['--zzall', '--zzalmost-all']
 	line, _, shown = zsh_listed(tmp_path, typed, listed, typed, pre='mssh() { :; }', files=['zz;1', 'zz;2'],
