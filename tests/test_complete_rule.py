@@ -23,7 +23,7 @@ NOW = 1766000000.0
 @pytest.fixture
 def spec(tmp_path, monkeypatch):
 	'''The options, with nothing asked yet, in the folder that the lines of the table are read in.'''
-	monkeypatch.setenv('PATH', option_lines.folder(tmp_path))
+	option_lines.own_path(monkeypatch, option_lines.folder(tmp_path))
 	monkeypatch.chdir(str(tmp_path))
 	return mc.spec_from_parser(multiSSH3.get_parser())
 
