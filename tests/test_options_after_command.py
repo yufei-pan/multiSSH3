@@ -80,6 +80,8 @@ def test_the_file_of_a_program_s_own_f_is_not_looked_at(read, monkeypatch):
 	("web1 rm -f ''", 'exit 66'), ("web1 ./nosuch -s ' '", 'exit 66'),
 	# with no command by the rule either, a copy of 6.91's stays one
 	("-M web1 '' du -s /srv", "copy '' du [file=['/srv'] file_sync=True]"),
+	# (a command in quotes stays one behind an empty word: mssh's options count behind it, as without the word)
+	("web1 '' '/usr/bin/my tool' -f a.txt", 'exit 66'), ("web1 '' 'df -h' -s a.txt", "copy '' 'df -h' [file=['a.txt'] file_sync=True]"),
 ])
 def test_an_empty_word_changes_nothing_but_where_a_line_stopped_or_was_a_copy_for_it(read, line, made):
 	now, notes = read(shlex.split(line))

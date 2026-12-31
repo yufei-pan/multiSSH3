@@ -9325,7 +9325,8 @@ def _own_words(argv, actions, anywhere=False):
 		verdict, readings, attached = _read_word(word, actions)
 		if verdict == 'positional' and not wanted:
 			places += 1
-			if places == 2 and not anywhere and not _in_quotes(word) and given.isdisjoint(_NO_REMOTE_COMMAND) and not (DEFAULT_IPMI or DEFAULT_FILE_SYNC):
+			# (the first word that is not empty tells whether the command is in quotes: "$SUDO" 'df -h' -q)
+			if places == 2 and not anywhere and not _in_quotes(next((said for said in argv[index - 1:] if not _is_empty_word(said)), word)) and given.isdisjoint(_NO_REMOTE_COMMAND) and not (DEFAULT_IPMI or DEFAULT_FILE_SYNC):
 				return words, list(argv[index - 1:])
 		given.update(action.dest for action in readings)
 		words.append(word)
