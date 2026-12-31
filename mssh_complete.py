@@ -915,8 +915,8 @@ def _one_command(texts):
 	'''
 	if len(texts) < 2 or _in_quotes(texts[0]) or not any(map(_dash_led, texts)):
 		return None
-	# (empty words in front stay unquoted)
-	start = next((at for at, text in enumerate(texts) if text), 0) or 1
+	# (words in front that are empty or blank stay unquoted)
+	start = next((at for at, text in enumerate(texts) if text.strip()), 0) or 1
 	return ' '.join(texts[:start] + [_requoted(text) for text in texts[start:]])
 
 def _requoted(text):

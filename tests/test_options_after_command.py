@@ -69,7 +69,7 @@ def test_the_file_of_a_program_s_own_f_is_not_looked_at(read, monkeypatch):
 	# (a script's "$SUDO" or "$OPTS" with nothing in it, or two such with a blank between them) A command runs, wherever the word stands
 	("web1 '' /srv/run.sh start -f a.txt", "run ' /srv/run.sh start -f a.txt'"), ("web1 '' /usr/bin/tail -f x", "run ' /usr/bin/tail -f x'"), ("web1 ' ' du -s /srv", "run '  du -s /srv'"),
 	# (of several in front none is quoted: the first would be the program's name to the hosts)
-	("web1 '' '' rm -f a.txt", "run '  rm -f a.txt'"), ("web1 '' '' '' rm '' -f a.txt", "run \"   rm '' -f a.txt\""), ("web1 '' '' reboot", "run '  reboot'"),
+	("web1 '' '' rm -f a.txt", "run '  rm -f a.txt'"), ("web1 '' ' ' rm -f a.txt", "run '   rm -f a.txt'"), ("web1 ' ' '' rm -f a.txt", "run '   rm -f a.txt'"), ("web1 '' '' '' rm '' -f a.txt", "run \"   rm '' -f a.txt\""), ("web1 '' '' reboot", "run '  reboot'"),
 	("web1 rm -f a.txt ''", "run \"rm -f a.txt ''\""), ("web1 rm '' -f a.txt", "run \"rm '' -f a.txt\""), ("web1 ./tool.sh -f a.txt ''", "run \"./tool.sh -f a.txt ''\""),
 	# what stops without the word, or is a copy, stops as up to 6.91: the hosts would start the program that the file is to replace
 	("web1 '' /srv/run.sh -f a.txt", 'exit 66'), ("web1 /srv/run.sh '' -f a.txt", 'exit 66'), ("web1 /srv/run.sh -f a.txt ''", 'exit 66'), ("web1 '' /srv/a/ /srv/run.sh -f a.txt", 'exit 66'),

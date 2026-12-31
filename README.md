@@ -1514,7 +1514,7 @@ __DEBUG_MODE = False
 
 ## Upgrading to 6.93 from 6.92
 
-- Fix: with several empty words in front of it, as a script's `mssh nodes "$A" "$B" rm -f FILE` with nothing in `A` and `B` gives, a command runs. In 6.92 the shell of the hosts found no program to start, and ended with an error.
+- Fix: a command with an option runs behind several words with nothing, or blanks alone, in them too, as a script's `mssh nodes "$A" "$B" rm -f FILE` gives. In 6.92 the shell of the hosts found no program to start, and ended with an error.
 - From 6.55 or older: the first run waits once for each host that is down, as the list of such hosts that the old version kept is no longer read.
 - Better: mssh starts sooner, by 8 to 16 ms of 60 to 90: it loads two modules of Python only where it needs them, and one no more. A program that took `pformat`, `hashlib` or `typing` from `multiSSH3` imports them itself now.
 
@@ -1757,4 +1757,4 @@ Other files are read as before. The completion's glue files did not change: noth
 
 ## Upgrading from 6.85 or older
 
-The notes of 6.39 to 6.86 are in [docs/upgrading.md](docs/upgrading.md): read each one from your version on, and those above.
+The notes of 6.39 to 6.86 are in [docs/upgrading.md](https://github.com/yufei-pan/multiSSH3/blob/main/docs/upgrading.md): read each one from your version on, and those above.

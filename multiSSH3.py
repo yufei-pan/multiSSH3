@@ -9914,9 +9914,9 @@ def _one_command(words):
 	The words of a remote command typed without quotes as one command, as if they stood in quotes: joined with blanks, as ssh does, but a word with a blank in
 	it, and an empty one, is quoted again (grep 'a b' f; find "$D" -delete with D empty, where `find -delete` would empty the home directory). A blank only in
 	front keeps its quotes too (grep -c ' 500' f); but one word alone that is an option, ' -pv' (a script's flags built from empty), goes as it is.
-	Empty words in front (a script's "$A" "$B" with nothing in them) stay unquoted: in quotes the first would be the program's name.
+	Words in front with nothing or blanks alone in them (a script's "$A" "$B") stay unquoted: in quotes the first would be the program's name.
 	'''
-	start = next((at for at, word in enumerate(words) if word), 0) or 1
+	start = next((at for at, word in enumerate(words) if word.strip()), 0) or 1
 	return ' '.join(words[:start] + [word if word.split() == [word] or word.split() == [word.lstrip()] and _dash_after_whitespace(word) else shlex.quote(word) for word in words[start:]])
 
 # the IPMI options: argparse dest -> IPMI definition key
