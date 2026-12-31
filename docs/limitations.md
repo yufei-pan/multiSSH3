@@ -366,7 +366,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   command, except in the config (the second case below), and TAB and the grey text never offer one back, where mssh reads that option in the
   line's own words. A password can still be shown, recorded, offered back, looked up or kept in a file in these cases, each told in its own entry:
   - Typed behind a remote command without quotes that mssh up to 6.91 stopped at: it is the command's now, so it goes to the hosts, is shown, offered back and
-    recorded, with a warning (none with `-Q`, for `--pass PW` or for `'-u root -p PW'`; README, [Upgrading to 6.92](../README.md#upgrading-to-692-from-691)).
+    recorded, with a warning (none with `-Q`, for `--pass PW`, `--passwordPW`, `-ipPW` or for `'-u root -p PW'`; README, [Upgrading to 6.92](../README.md#upgrading-to-692-from-691)).
   - Typed on mssh's own command line: other local users can see it in `ps`, and it lands in your shell history (README, [the `-p`
     option](../README.md#-p---password-password--default_password): `-p -`, `MSSH_PASSWORD` or `DEFAULT_PASSWORD` keep it off
     the line).
@@ -1412,7 +1412,7 @@ each entry).
   the remote shell would read `a` and `b/...`), and, in a quoted command, one typed bare (`mssh h "cat a&b/zz<TAB>`) or
   holding an expansion the remote shell makes (`mssh h "cat zzd\$x/zz<TAB>`, where the remote shell reads the variable `x`;
   also a backtick, a brace, a parenthesis, a redirect or, unless `glob_complete` is set, a pattern character). In zsh, in single quotes
-  (`mssh h cat 'a&b/<TAB>`), the names do go in, and the line runs as it reads. bash (readline) writes a
+  (`mssh h cat 'a&b/<TAB>`), the names do go in, but the hosts read the `&` themselves: `cat a` runs in the background there, then `b/...` runs as a command (deferred, 6.93). bash (readline) writes a
   directory holding a `$` or a backtick that is there by that name as the remote shell's word.
   Typed as the remote shell's word (`a\\\&b/`, `"cat a\\&b/`, `"cat zzd\\\$x/`), the names inside it complete, outside backticks. A directory
   completed by TAB goes on completing, except one whose name holds a `\` ([the backslash entry](#zsh-no-names-inside-a-directory-whose-name-holds-a-backslash)).
