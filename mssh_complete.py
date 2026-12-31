@@ -756,9 +756,9 @@ def assign_roles(words, spec, current=None, rule=False):
 			after_separator = True
 			continue
 		if rule and have_hosts and not after_separator and (not dashed or not is_current and read_option_word(text, spec)[0] == 'positional'):
-			# the command's first word, which alone says whether the command stands in quotes
+			# the command's first word, which alone says whether the command stands in quotes: the first that is not empty ("$SUDO" 'df -h' -q)
 			rule = False
-			if not _in_quotes(text) and _NO_REMOTE_COMMAND.isdisjoint(spec.given | _given_dests(words[:index], roles, spec, None)):
+			if not _in_quotes(next((word.text for word in words[index:] if word.text.strip(' \t\r\n\'"')), text)) and _NO_REMOTE_COMMAND.isdisjoint(spec.given | _given_dests(words[:index], roles, spec, None)):
 				own = True
 				roles.end = index
 				roles.append((ROLE_COMMAND, None))
