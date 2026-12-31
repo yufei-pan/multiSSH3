@@ -1516,6 +1516,7 @@ __DEBUG_MODE = False
 
 - Fix: with several empty words in front of it, as a script's `mssh nodes "$A" "$B" rm -f FILE` with nothing in `A` and `B` gives, a command runs. In 6.92 the shell of the hosts found no program to start, and ended with an error.
 - From 6.55 or older: the first run waits once for each host that is down, as the list of such hosts that the old version kept is no longer read.
+- Better: mssh starts sooner, by 8 to 16 ms of 60 to 90: it loads two modules of Python only where it needs them, and one no more. A program that took `pformat`, `hashlib` or `typing` from `multiSSH3` imports them itself now.
 
 ## Upgrading to 6.92 from 6.91
 

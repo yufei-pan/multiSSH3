@@ -11,7 +11,6 @@ import errno
 import functools
 import getpass
 import glob
-import hashlib
 import io
 import ipaddress
 import itertools
@@ -35,13 +34,13 @@ import tempfile
 import textwrap
 import threading
 import time
-import typing
 from contextlib import contextmanager
 import unicodedata
 from uuid import uuid4
 from collections import Counter, defaultdict, deque, ChainMap, namedtuple
+from collections.abc import Mapping
 from itertools import count, product
-from pprint import pformat
+# hashlib and pprint are imported where they are used, and typing is not: most starts need none of them (tests/test_start_imports.py)
 try:
 	import fcntl
 except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made without a lock (see _ssh_log_folder)
@@ -205,7 +204,7 @@ def _setting_type(name):
 #%% ------------ Pre Helper Functions ----------------
 def cache_decorator(user_function):
 	def _make_hashable(item):
-		if isinstance(item, typing.Mapping):
+		if isinstance(item, Mapping):
 			# Sort items so that {'a':1, 'b':2} and {'b':2, 'a':1} hash the same
 			return tuple(
 				( _make_hashable(k), _make_hashable(v) )
@@ -1341,8 +1340,10 @@ class Host:
 	def __iter__(self):
 		return zip(['name', 'command', 'returncode', 'stdout', 'stderr'], [self.name, self.command, self.returncode, self.stdout, self.stderr])
 	def __repr__(self):
+		from pprint import pformat
 		return f"Host(\n{pformat(self.__dict__)}\n)"
 	def __str__(self):
+		from pprint import pformat
 		return f"Host(\n{pformat(dict(self))}\n)"
 	def get_output_hash(self):
 		return hash((
@@ -4845,8 +4846,10 @@ def _listed_as(name, ip, prefix, extraargs):
 	'''A host's name on the list of unreachable hosts: _reached_as, and, where -ea names a route (_ea_route), a mark of that route behind a blank.'''
 	# (a digest, as a ProxyCommand can hold a password; 12 hex digits put two routes alike with a chance of 1 in 2^48; of two -p, ssh takes the first)
 	route = sorted(_ea_route(extraargs), key=lambda item: item[0])
-	mark = ' ' + hashlib.sha256(repr(route).encode()).hexdigest()[:12] if route else ''
-	return _reached_as(name, ip, prefix) + mark
+	if not route:
+		return _reached_as(name, ip, prefix)
+	import hashlib
+	return _reached_as(name, ip, prefix) + ' ' + hashlib.sha256(repr(route).encode()).hexdigest()[:12]
 
 def _interface_prefix_warning(prefix, names):
 	'''The warning for hosts an interface IP prefix cannot apply to: mssh connects to them by name.'''
@@ -9361,6 +9364,19 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	# a parser that is only asked how it reads a line prints nothing (_as_up_to_6_91)
 	quiet = False
 
+	def format_help(self):
+		# (not in get_parser: each run makes parsers, and the help alone needs pprint)
+		from pprint import pformat
+		self.epilog = (
+			f"Terminal color capability: {get_terminal_color_capability()}\n"
+			f"Found bins: \n{pformat(set(_binPaths.values()))}\n"
+			f"Missing bins: \n{pformat(_binCalled - set(_binPaths.keys()))}\n"
+			f"Config file chain: \n{pformat(CONFIG_FILE_CHAIN)}\n"
+			f"Hosts Env files searched:\n{pformat(DEFAULT_ENV_FILES)}\n\n"
+			f"{REMOTE_OPTIONS_HINT}"
+		)
+		return super(_MsshArgumentParser, self).format_help()
+
 	def _print_message(self, message, file=None):
 		if not self.quiet:
 			super(_MsshArgumentParser, self)._print_message(message, file)
@@ -9401,16 +9417,10 @@ class _AddHosts(argparse._AppendAction):
 		setattr(namespace, self.dest, values)
 
 def get_parser():
+	# (kept for the process: asked before the curses display's fallback changes TERM)
+	get_terminal_color_capability()
 	parser = _MsshArgumentParser(
 		description='Run a command on multiple hosts, Use #HOST# or #HOSTNAME# to replace the host name in the command.',
-		epilog=(
-			f"Terminal color capability: {get_terminal_color_capability()}\n"
-			f"Found bins: \n{pformat(set(_binPaths.values()))}\n"
-			f"Missing bins: \n{pformat(_binCalled - set(_binPaths.keys()))}\n"
-			f"Config file chain: \n{pformat(CONFIG_FILE_CHAIN)}\n"
-			f"Hosts Env files searched:\n{pformat(DEFAULT_ENV_FILES)}\n\n"
-			f"{REMOTE_OPTIONS_HINT}"
-		),
 		formatter_class=argparse.RawTextHelpFormatter,
 	)
 	parser.add_argument('hosts', metavar='hosts', type=str, nargs='?', help=_plain_help(f'Hosts to run the command on, use "," to seperate hosts. (default: {DEFAULT_HOSTS})'),default=DEFAULT_HOSTS)
