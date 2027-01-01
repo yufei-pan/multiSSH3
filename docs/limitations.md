@@ -2468,3 +2468,12 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - The way out: quote the variable, `"$DIR"/`.
 - Why: ble.sh looks for names by the first word of the value alone.
 - Revisit when: the next version.
+
+### zsh: a second TAB behind a start that two names share inside an escape writes a name that is not there
+- Kind: deferred
+- What the operator sees: in zsh, with files `zz$x` and `zz&y`, `mssh h rm -f z<TAB>` gives `zz\\\` and a second TAB `zz\\\\\\\* ` with a blank: at Enter the hosts are
+  asked for a file `zz\*`. The same in 6.92.
+- The way out: after the first TAB type the rest of the name, or press Ctrl-_ to undo the second.
+- Why: behind the `\` that ends the word, zsh's `_path_files` looks for `zz\*` and hands on that text as a name. Leaving out such a name was tried for 6.93: it also
+  lets a name of mssh's history go in two TABs sooner beside a file here, which a test pins.
+- Revisit when: the next version.
