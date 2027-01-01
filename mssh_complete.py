@@ -8773,7 +8773,8 @@ _mssh_complete_write() {
 			(( ! _mssh_complete_ble )) || [[ -e $_mssh_complete_head_path$_mssh_complete_name || -L $_mssh_complete_head_path$_mssh_complete_name ]] || return 1
 			local _mssh_complete_local=1
 		else
-			return 1
+			# (it is left out there, and counts for what the others share)
+			(( _mssh_complete_ble && _mssh_complete_plainly )) || return 1
 		fi
 	fi
 	# (behind a " of the remote command's own that is open, what the remote shell reads in one)
@@ -8787,7 +8788,7 @@ _mssh_complete_write() {
 	(( _mssh_complete_local )) || _mssh_complete_remote_quote "$_mssh_complete_name" "$_mssh_complete_chars"
 	# (behind a folder of a variable that holds a blank mssh quotes the whole word for the hosts, so a name written for their shell, zza\&b, would be
 	# another one there. It is left out)
-	[[ $_mssh_complete_value != "$_mssh_complete_name" ]] && (( ! _mssh_complete_qcommand )) && _mssh_complete_blank "$_mssh_complete_head_path" && return 1
+	[[ $_mssh_complete_value != "$_mssh_complete_name" ]] && (( ! _mssh_complete_qcommand )) && _mssh_complete_blank "$_mssh_complete_head_path" && _mssh_complete_plainly=1
 	if (( _mssh_complete_ble )) && [[ ${2-} != text ]]; then
 		:
 	elif (( _mssh_complete_inquote )); then
@@ -9741,6 +9742,20 @@ _mssh_complete_ble_cuts() {
 }
 
 _mssh_complete_ble_words() {
+	# the words of _mssh_complete_ble_yield, and where names were left out beside them what those share with the text typed (_mssh_complete_left) for
+	# what TAB puts in: among the words that ble.sh takes the common start from (cand_word) and not among those of its menu and of M-* (cand_pack). The
+	# menu is shown but not kept (update-items, without init): a later TAB would finish a name from it alone, where one left out goes on from the text too
+	local _mssh_complete_left=
+	_mssh_complete_ble_yield
+	if [[ ${comp_type-} == *:mssh-left* && :$comp_type: != *:auto:* && ${WIDGET-} != *insert_braces* ]] && (( cand_count )); then
+		# (in front: where case is ignored ble.sh writes the common start as the first word has it, and this one has the text typed)
+		cand_word=("$_mssh_complete_left" "${cand_word[@]}")
+		(( cand_count++ ))
+		[[ -z ${menu_show_opts-} ]] || menu_show_opts=update-items _ble_complete_state=complete
+	fi
+}
+
+_mssh_complete_ble_yield() {
 	# hand COMPREPLY to ble.sh, by an action of the glue's own: it keeps the text typed in front of the part that changes, a $NAME in it as typed,
 	# and shows no value in the menu or the grey text. It does all else as ble.sh's own
 	local _mssh_complete_expanded=0 _mssh_complete_kind=progcomp _mssh_complete_item _mssh_complete_one _mssh_complete_option=
@@ -9767,6 +9782,8 @@ _mssh_complete_ble_words() {
 	(( ! _mssh_complete_files && ${#COMPREPLY[@]} )) || { (( ! _mssh_complete_expanded )) && [[ $COMPS != *\{*,*\}* ]]; } || _mssh_complete_valued=1
 	# (behind an expansion ble.sh's own search does not follow, nor where a name that is not plain stays out: one left out here stays out)
 	(( ! _mssh_complete_expanded && ! _mssh_complete_plainly )) || compopt +o default +o dirnames -o ble/no-default 2>/dev/null || :
+	# (nor where ble.sh, for want of a name, looks on for any that holds the letters typed: it would write that one over them)
+	[[ ${comp_type-} != *:mssh-left* ]] || { COMPREPLY=(); return 0; }
 	function ble/complete/action:mssh_word/initialize {
 		local _mssh_complete_one _mssh_complete_at= _mssh_complete_shown
 		[[ -z $_mssh_complete_option ]] ||
@@ -9801,7 +9818,14 @@ _mssh_complete_ble_words() {
 		# (one that ble.sh takes as it is, a noquote command's, goes behind the text typed too)
 		[[ -z $_mssh_complete_at || $INSERT != "$CAND" ]] || INSERT=$COMPS${CAND:${#COMPV}}
 		# (plain, but for mssh's own words: a name with a character that a shell may read, behind what the word holds of typed text, stays out)
-		(( ! _mssh_complete_plainly )) || [[ $DATA == :ble/no-mark-directories:* || ${CAND#"$COMPV"} != *[![:alnum:]/._+,@%=:-]* ]]
+		if (( _mssh_complete_plainly )) && [[ $DATA != :ble/no-mark-directories:* && ${CAND#"$COMPV"} == *[![:alnum:]/._+,@%=:-]* ]]; then
+			_mssh_complete_one=${CAND:${#COMPV}}
+			_mssh_complete_one=$COMPS${_mssh_complete_one%%[![:alnum:]/._+,@%=:-]*}
+			# (comp_type: ble.sh's own, one for each TAB)
+			[[ ${comp_type-} == *:mssh-left* ]] || { comp_type=${comp_type-}:mssh-left; _mssh_complete_left=$_mssh_complete_one; }
+			while [[ $_mssh_complete_one != "$_mssh_complete_left"* ]]; do _mssh_complete_left=${_mssh_complete_left%?}; done
+			return 1
+		fi
 	}
 	# (500 names and more, ble.sh's number: quoted in one go, as ble.sh does its own, where the line then reads as one by one.
 	# Every name goes on from what is typed, none from the text of a cut in front of it, and none goes in unquoted:
@@ -11632,7 +11656,7 @@ _mssh_complete_compadd() {
 	local -i _mssh_complete_at=1 _mssh_complete_char _mssh_complete_quoted=0 _mssh_complete_arrays=0 _mssh_complete_filter=0
 	local -i _mssh_complete_plain=0 _mssh_complete_file=0 _mssh_complete_shown_at=0 _mssh_complete_shown_bare=0 _mssh_complete_hidden_at=0 _mssh_complete_index
 	local -i _mssh_complete_hidden_bare=0 _mssh_complete_rc=1 _mssh_complete_keys=0 _mssh_complete_suffixed=0 _mssh_complete_listing=0 _mssh_complete_atcommand=0
-	local -i _mssh_complete_at_equals=0 _mssh_complete_unmatched=0 _mssh_complete_ipre_given=0
+	local -i _mssh_complete_at_equals=0 _mssh_complete_unmatched=0 _mssh_complete_ipre_given=0 _mssh_complete_left=0
 	[[ $curcontext == *:-command-:* ]] && _mssh_complete_atcommand=1
 	# (how the words of this call reach the line: written for it already, with -Q, or raw, which zsh writes: _mssh_complete_tick)
 	local _mssh_complete_tickas=raw
@@ -12108,9 +12132,9 @@ _mssh_complete_compadd() {
 			# (and a ~ a local name starts with, which the remote shell would expand)
 			[[ $_mssh_complete_value == '~'* ]] && _mssh_complete_value=\\$_mssh_complete_value
 			if (( ! _mssh_complete_single )) && [[ $_mssh_complete_value != "$_mssh_complete_name" ]]; then
-				(( _mssh_complete_spaced )) && continue
+				(( _mssh_complete_spaced )) && _mssh_complete_left=1 && continue
 				# (behind a folder of a variable that holds a blank mssh quotes the whole word for the hosts: such a name is left out)
-				(( ! _mssh_complete_filter && ! ${_mssh_complete_qcommand:-0} )) && _mssh_complete_blank "$_mssh_complete_prefix" && continue
+				(( ! _mssh_complete_filter && ! ${_mssh_complete_qcommand:-0} )) && _mssh_complete_blank "$_mssh_complete_prefix" && _mssh_complete_left=1 && continue
 				_mssh_complete_word=$_mssh_complete_value
 				if (( _mssh_complete_quoted || _mssh_complete_dq )); then
 					_mssh_complete_quote_in "$_mssh_complete_value"
@@ -12214,8 +12238,30 @@ _mssh_complete_compadd() {
 		(( _mssh_complete_index )) && [[ -d $_mssh_complete_name && ! -L $_mssh_complete_name ]] && _mssh_complete_dirs[_mssh_complete_index]+=/
 	fi
 	(( $#_mssh_complete_dirs )) && _mssh_complete_next_compadd "${_mssh_complete_bare[@]}" "${_mssh_complete_closing_opts[@]}" - "${_mssh_complete_dirs[@]}" && _mssh_complete_rc=0
+	(( ( ${_mssh_complete_plainly:-0} || _mssh_complete_left ) && ! _mssh_complete_filter )) && _mssh_complete_share
 	(( _mssh_complete_rc )) || for _mssh_complete_index in $_mssh_complete_described; do _mssh_complete_led[_mssh_complete_index]=1; done
 	return $_mssh_complete_rc
+}
+
+_mssh_complete_share() {
+	# the names that the call of _mssh_complete_compadd this runs in left out count all the same for what TAB puts in: beside other matches goes one more, in
+	# a group behind theirs and not listed, which holds what those of them that go on from the text typed share up to their first character that is not plain.
+	# So a name beside them does not go in as the only one. One match for them all: with one each zsh 5.0.2 took 30 s for 20,000
+	# (and a function of its own: in that call zsh 5.0.2 took 5 s for them in place of 2)
+	(( compstate[nmatches] + ${#_mssh_complete_texts} )) || return
+	# (a menu of several is the operator's choice among them, and would come to that start as well)
+	(( compstate[nmatches] > 1 )) && [[ $compstate[insert] == (auto|)menu ]] && return
+	_mssh_complete_in=("${(@)${(@M)_mssh_complete_in:#*[^[:alnum:]/._+,@%=:-]*}%%[^[:alnum:]/._+,@%=:-]*}")
+	builtin compadd "${_mssh_complete_bare[@]}" -O _mssh_complete_in -a _mssh_complete_in
+	(( $#_mssh_complete_in )) || return
+	_mssh_complete_name=$_mssh_complete_in[1]
+	while [[ -n ${_mssh_complete_in:#"$_mssh_complete_name"*} ]]; do _mssh_complete_name=${_mssh_complete_name%?}; done
+	# (zsh would not list one name, and the menu of a second TAB would put it in)
+	[[ -z $compstate[list] ]] || compstate[list]+=' force'
+	(( compstate[nmatches] > 1 )) || compstate[insert]=${compstate[insert]/#automenu*/unambiguous}
+	# (zsh writes what several names share without a quote that is closed in the word, "pp"/M as "pp/M: nothing goes in there)
+	[[ -n $QISUFFIX || ${words[CURRENT]//\\?/} != *[\"\']*[\"\']* ]] || compstate[insert]=
+	_mssh_complete_next_compadd -J mssh-left -n -S '' "${_mssh_complete_bare[@]}" - "$_mssh_complete_name"
 }
 
 _mssh_complete_keep_head() {

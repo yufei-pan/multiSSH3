@@ -1729,7 +1729,9 @@ NO_NAMES_WITH_A_BLANK = [('cat zz', 'zz Data'), ('ssh -q n2 rm -f zz', 'zz Data'
 @pytest.mark.parametrize('shell', ['readline', 'ble', 'zsh'])
 @pytest.mark.parametrize('typed, files, expected', [
 	# where this shell keeps the variable's blank in the word mssh quotes the word for the hosts: zza\&b would be another name there
-	('mssh h rm -f "$ZZ_D/zza', ['zz dir/zzabc', 'zz dir/zza&b'], 'mssh h rm -f "$ZZ_D/zzabc" '),
+	# (it counts for what TAB puts in: the one beside it is not the only name)
+	('mssh h rm -f "$ZZ_D/zz', ['zz dir/zzabc', 'zz dir/zza&b'], 'mssh h rm -f "$ZZ_D/zza'),
+	('mssh h rm -f "$ZZ_D/zzab', ['zz dir/zzabc', 'zz dir/zza&b'], 'mssh h rm -f "$ZZ_D/zzabc" '),
 	('mssh h rm -f "$ZZ_D"/zza', ['zz dir/zza&b'], 'mssh h rm -f "$ZZ_D"/zza'),
 	# (a folder with a blank typed by hand: the name is written for this shell alone)
 	('mssh h rm -f zz\\ dir/zza', ['zz dir/zza&b'], 'mssh h rm -f zz\\ dir/zza\\&b '),
@@ -6301,11 +6303,11 @@ def test_a_name_with_a_character_a_shell_may_read_stays_out_where_the_line_is_re
 @pytest.mark.parametrize('shell', ['zsh', 'ble'])
 def test_the_plain_names_alone_come_where_the_line_is_read_once_more(tmp_path, shell):
 	history = ['"ssh n2 cat r/a\\;b"']
-	# (typed, the files here, what TAB adds: a plain name among others goes in whole; nothing where the text typed holds such a character; a word of mssh's
-	# history stands as it was typed there)
+	# (typed, the files here, what TAB adds: of a plain name among others what they share; nothing where the text typed holds such a character; a word of
+	# mssh's history stands as it was typed there)
 	rows = [
-		('mssh h ssh n2 zzc s/', ['s/zz;1', 's/zz (2)', 's/zz-3'], 'zz-3 '),
-		('mssh h "ssh n2 zzc s/', ['s/zz;1', 's/zz-3'], 'zz-3" '),
+		('mssh h ssh n2 zzc s/', ['s/zz;1', 's/zz (2)', 's/zz-3'], 'zz'),
+		('mssh h "ssh n2 zzc s/', ['s/zz;1', 's/zz-3'], 'zz'),
 		('mssh h ssh n2 zzc s/zz\\;', ['s/zz;1', 's/zz;2'], ''),
 		('mssh h ssh n2 cat s/', ['s/zz;1', 's/zz;2'], ''),
 		('mssh h "ssh n2 cat r/', [], 'a\\\\;b" '),
@@ -6332,7 +6334,71 @@ def test_the_plain_names_alone_come_where_the_line_is_read_once_more(tmp_path, s
 		shown = []
 		line, _ = review_line(tmp_path / 'list', 'ble', 'mssh h ssh n2 zzc s/', files=files, read_remote=False, terminal=shown)
 		shown = re.sub(r'\x1b(\[[0-9;?]*[A-Za-z]|\(B)|\\', '', shown[0])
-	assert line == 'mssh h ssh n2 zzc s/zz-' and 'zz-3' in shown and 'zz-4' in shown and 'zz;1' not in shown, (line, shown)
+	assert line == 'mssh h ssh n2 zzc s/zz' and 'zz-3' in shown and 'zz-4' in shown and 'zz;1' not in shown, (line, shown)
+
+
+# where the line is read once more TAB puts in what all names that start as typed share, those left out too, and no more: a plain name beside one of them is not
+# the only one. (fronts, @ where the name stands; files; what is typed, and with a TAB in between what is typed behind it; the name on the line after TAB,
+# and after two where it is not finished, and whether it is)
+SHARED_START_FRONTS = ['h ssh n2 zzc @', 'h "ssh n2 zzc @', "h 'ssh n2 zzc @"]
+SHARED_START = [
+	(SHARED_START_FRONTS, ['data1', 'data old'], 'da', 'data', False),
+	(SHARED_START_FRONTS, ['data1', 'data old'], 'data1', 'data1', True),
+	(['h "ssh n2 zzc @"\x02', "h 'ssh n2 zzc @'\x02"], ['data1', 'data old'], 'data', 'data', False),
+	(['h eval zzc @', 'h "watch zzc @', 'h ssh n2 zzc "@'], ['data1', 'data old'], 'da', 'data', False),
+	(SHARED_START_FRONTS, ['My Data', 'Makefile'], 'M', 'M', False),
+	(['h "ssh n2 zzc @'], ['data old'], 'da', 'da', False),
+	(['h ssh n2 zzc @'], ['data1a', 'data1b', 'data;1'], 'da', 'data', False),
+	(["h 'ssh n2 zzc @"], ['s/job;old', 's/job;new', 's/jobs'], 's/', 's/job', False),
+	(['h "ssh n2 zzc @'], ['data1', '(x)'], '', '', False),
+	# (ble.sh looks on for names that hold the letters typed)
+	(SHARED_START_FRONTS, ['una&b', 'lunar'], 'una', 'una', False),
+	# (typed on behind the first TAB: of the names left out one more goes on so, or none)
+	(SHARED_START_FRONTS, ['ab;1', 'ac;1', 'ab1'], 'a\tb', 'ab', False),
+	(['h ssh n2 zzc @'], ['ab;1', 'ac;1', 'ab1'], 'a\tb1', 'ab1', True),
+	(["h 'ssh n2 zzc @"], ['data1', 'data old'], 'da\tX', 'dataX', False),
+	(['h "ssh n2 zzc @'], ['data1', 'data old'], 'data\t\x7f', 'data', False),
+]
+
+
+@pytest.mark.parametrize('shell', ['zsh', 'ble'])
+@pytest.mark.parametrize('fronts, names, typed, name, finished', SHARED_START)
+def test_a_name_left_out_counts_for_what_tab_puts_in_where_the_line_is_read_once_more(tmp_path, shell, fronts, names, typed, name, finished):
+	for number, front in enumerate(fronts):
+		(tmp_path / str(number)).mkdir()
+		front, _, behind = front.partition('@')
+		# (one key after the other, each TAB answered before the next)
+		steps = re.findall(r'[^\t]*\t', typed + behind + ('\t' if finished else '\t\t'))
+		given = dict(steps=steps[1:]) if steps[1:] else {}
+		line, _ = review_line(tmp_path / str(number), shell, 'mssh ' + front + steps[0][:-1], files=names, read_remote=False, **given)
+		right = 'mssh ' + front + name
+		assert line == right + behind.strip('\x02') or finished and line.startswith(right) and line[len(right):].strip('"\' ') == '', line
+
+
+@pytest.mark.parametrize('shell', ['zsh', 'ble'])
+def test_the_plain_names_are_listed_beside_one_left_out(tmp_path, shell):
+	# one alone too, and a second TAB lists them again (ble.sh) or goes through them (zsh), never through what the others share
+	rows = [
+		(['l/data1', 'l/data old'], 'data', ['data1'], 'data'),
+		(['l/a b'] + ['l/p{:02d}'.format(number) for number in range(50)], '', ['p00', 'p27', 'p49'], '' if shell == 'ble' else 'p00'),
+	]
+	for number, (files, typed, listed, name) in enumerate(rows):
+		where = tmp_path / str(number)
+		where.mkdir()
+		typed = 'mssh h "ssh n2 zzc l/' + typed
+		if shell == 'zsh':
+			line, _, shown = zsh_listed(where, typed, listed, steps=['\t'], files=files, read_remote=False)
+		else:
+			shown = []
+			line, _ = review_line(where, 'ble', typed, steps=['\t'], files=files, read_remote=False, terminal=shown)
+			shown = re.sub(r'\x1b(\[[0-9;?]*[A-Za-z]|\(B)|\\', '', shown[0])
+		assert line == 'mssh h "ssh n2 zzc l/' + name and [one for one in listed if one not in shown] == [], (line, shown)
+
+
+def test_zsh_a_quote_closed_in_the_word_stays_beside_a_name_left_out(tmp_path):
+	# zsh writes what two names share without it, ls "pp"/M as ls "pp/M, with or without mssh
+	line, _ = review_line(tmp_path, 'zsh', 'mssh h ssh n2 cat "pp"/M', files=['pp/My Data', 'pp/Makefile'], read_remote=False)
+	assert line == 'mssh h ssh n2 cat "pp"/M'
 
 
 _B = '\\'
@@ -8685,10 +8751,10 @@ def test_no_answer_behind_words_that_can_be_a_command_only_plain_names_go_in(set
 				continue
 			assert [session.line_after(typed[:-2] + folder + 'zz') for folder in ('n/', 'm/')] == [typed[:-2] + 'n/zz', typed[:-2] + 'm/zzplain ']
 		# (as where the line is read once more: bash up to a name's first character that is not plain; in zsh and ble.sh such a name stays out, and a plain
-		# one beside it goes in)
+		# one beside it does not go in as the only one)
 		assert session.line_after('mssh h cat -f n/z') == 'mssh h cat -f n/z' + ('z' if shell == 'bash' else '')
 		assert session.line_after('mssh -f n/zz') == 'mssh -f n/zz\\&b '
-		assert session.line_after('mssh h cat -f l/zz') == 'mssh h cat -f l/zz' + ('' if shell == 'bash' else '1 ')
+		assert session.line_after('mssh h cat -f l/zz') == 'mssh h cat -f l/zz'
 	finally:
 		session.close()
 
