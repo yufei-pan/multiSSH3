@@ -1526,13 +1526,11 @@ __DEBUG_MODE = False
 - zsh: in front of a closing quote nothing goes in behind a name but a directory's `/`, and the cursor stays there: `"rm -rf old|"` is ready for `/x`, a blank or Enter. Behind a directory that your history names the next TAB puts the `/` in, behind a link none.
 - Fixed, zsh: what you typed stays on the line, quotes and values too, where TAB took some of it off: in front of the closing quote of `"df "` or `"umount "`, in `make CFLAGS="-I<TAB>`, beside a history name, and where a command's completion mixes matchers. A second TAB behind a character such as `à` or `文` in front of a closing quote could end the shell.
 - zsh and ble.sh: where one more shell reads the remote command ( behind `ssh HOST`, `eval`, `watch` or `bash -c`, or an `mssh` in it ), a name with a character that a shell may read ( `My Data`, `it's` ) is not offered, as it went in quoted for one shell alone: type it. Plain names come ( [which lines](docs/limitations.md#zsh-and-blesh-a-name-with-a-character-that-a-shell-may-read-stays-out-where-the-line-is-read-once-more) ).
-- Fixed, ble.sh: TAB in a long quoted command takes about half the time that it took in 6.92 ( 3,500 characters, bash 4.2 ).
-- Fixed, bash: TAB puts in no half of a `\` and its character where two names go on: with `zz$x` and `zz&y` here `mssh web1 rm zz<TAB>` gave `zz\\\`. To go on, type the `\` and the character, as at a prompt ( `zz\&` ), and press TAB.
+- Fixed, bash: TAB puts in no half of a `\` and its character where two names go on from a word typed as TAB writes it: with `zz$x` and `zz&y` here `mssh web1 rm zz<TAB>` gave `zz\\\`. To go on, type the `\` and the character, as at a prompt ( `zz\&` ), and press TAB.
 - Fixed, bash: TAB completes a name right behind the closed quote of an option's value again ( `mssh web1 tail --file="log/sy"<TAB>` ), as up to 6.91. Behind a word such as `$'a\'b'` it puts nothing in, where it took typed words off the line.
 - Where the completion gives no answer in time, no name goes in behind `-f` and the like that is quoted for this shell alone ( what comes then: `MSSH_COMPLETE_TIMEOUT` under [Warnings before Enter](#warnings-before-enter) ).
 - A `-f`, `-s` or `-G` with which mssh copies is marked before Enter behind words for ipmitool and behind a command in quotes too, also in one word with flags ( `-qf` ).
 - A host group of an env file whose list has blanks in it, or breaks over lines, is offered before its first use where all its hosts are known or addresses. With another `HOME` than your account's ( `sudo -E` ), TAB offers the hosts of the files that ssh itself reads, the account's.
-- A command that ends in `/`, chosen with Ctrl-R in front of a word, gets a blank behind it.
 
 ## Upgrading to 6.92 from 6.91
 
@@ -1587,7 +1585,7 @@ New:
 
 Otherwise than before:
 
-- TAB behind an option of a remote command takes more processor time, some 90 ms for 26. On a very busy machine the answer can come too late, and TAB then offers no names there: press it again.
+- TAB behind an option of a remote command takes more processor time ( from 6.93 on only behind a `-f`, `-s` and the like: [figures](docs/limitations.md#behind-a--f--s-and-the-like-of-an-unquoted-remote-command-tab-takes-longer-than-in-691) ). On a very busy machine the answer can come too late, and TAB then offers no names there: press it again.
 - What you typed stays as you typed it: a backslash in front of the word in bash, the whole word under ble.sh ( a `$NAME` in it too, whose value no menu and no grey text shows; but a directory that the remote shell would read otherwise is written for it, `amp&d/` as `amp\\&d/`, and a quote opened inside a quoted command is dropped ), in zsh the quotes of an mssh command inside another command's ( `watch "mssh web1 'df $DIR'"`; [but for some keys and completers](docs/limitations.md#zsh-with-some-keys-and-completers-tab-still-takes-the-quotes-off-an-mssh-command-inside-another-commands-quotes) ), in fish a quote with a `\\` or a `\'` in it ( [what fish itself can still change](docs/limitations.md#in-fish-tab-can-take-the-quotes-off-a-quoted-command) ).
 - ble.sh: a bare `$` is your shell's, for TAB too. For one that is part of a name here (`only$dir/`), type `\$`.
 - bash: where a name of this machine may be read otherwise than TAB can write it ( in a `$(...)`, behind a `"` that the command opens in front of the word, right behind a shell's `-c`, in what `ssh HOST`, `eval` or `watch` there runs ), it goes in up to its first character that is not plain, and you type the rest and close the quotes ( [which characters](docs/limitations.md#bash-a-name-of-this-machine-can-go-in-only-up-to-its-first-character-that-is-not-plain) ).

@@ -1398,7 +1398,7 @@ Found while confirming and reviewing 6.40's items (the user's words are in each 
   command's other words. Once the quoted text holds whitespace (`mssh h cat 'my f<TAB>`), TAB reads it as a whole quoted
   command: it completes `f` as an argument of a command `my`, and history's whole commands come. Typing the whole command
   in quotes (`mssh h 'cat my<TAB>`) completes names holding whitespace. A word typed without quotes gets such a name
-  only behind a word of the command that starts with a `-` (`mssh h rm -f My<TAB>`, from 6.93 on; not `mssh h cat My<TAB>`). Behind a folder from a variable that holds a blank (`mssh h rm -f "$DIR/a<TAB>`) a name
+  only behind a word of the command that starts with a `-` (`mssh h rm -f My<TAB>`, from 6.93 on; not `mssh h cat My<TAB>`, nor in a folder typed for two shells, `mssh h rm -s d\\\&e/zz<TAB>`). Behind a folder from a variable that holds a blank (`mssh h rm -f "$DIR/a<TAB>`) a name
   with a character that the hosts' shell reads does not come from 6.93 on, as it would name another file there, and a plain name beside it goes in as if it were the only one (open).
 - Why: in a command with no word that starts with a `-`, mssh runs each argument holding whitespace as a command of its
   own, so `mssh h cat 'my file'` cannot run as meant whatever completion inserts (with such a word, `mssh h cat --number
@@ -1421,7 +1421,7 @@ each entry).
   the remote shell would read `a` and `b/...`), and, in a quoted command, one typed bare (`mssh h "cat a&b/zz<TAB>`) or
   holding an expansion the remote shell makes (`mssh h "cat zzd\$x/zz<TAB>`, where the remote shell reads the variable `x`;
   also a backtick, a brace, a parenthesis, a redirect or, unless `glob_complete` is set, a pattern character). In zsh, in single quotes
-  (`mssh h cat 'a&b/<TAB>`), the names do go in, but the hosts read the `&` themselves: `cat a` runs in the background there, then `b/...` runs as a command (deferred, 6.93). bash (readline) writes a
+  (`mssh h cat 'a&b/<TAB>`), the names do go in, but the hosts read the `&` themselves: `cat a` runs in the background there, then `b/...` runs as a command (deferred to the next version). bash (readline) writes a
   directory holding a `$` or a backtick that is there by that name as the remote shell's word.
   Typed as the remote shell's word (`a\\\&b/`, `"cat a\\&b/`, `"cat zzd\\\$x/`), the names inside it complete, outside backticks. A directory
   completed by TAB goes on completing, except one whose name holds a `\` ([the backslash entry](#zsh-no-names-inside-a-directory-whose-name-holds-a-backslash)).
@@ -1503,7 +1503,7 @@ each entry).
   (`$(tr -d "'" < f)`), quotes in a `${...}` or in a substitution inside it (`${X:-"y"}`), a `$` in a `${...}` of its own (`$(echo ${N[$i]})`), a `\` in front of a quote, a `$`, a backtick or another `\`, a `$?`, `$$`, `$#`
   or the like outside quotes, a `$(` inside `'...'` (`awk '{print $(NF-1)}'`), backticks in a `$(...)`, parentheses more than two deep, a `case` or a comment; (3) behind a `"`
   that the remote command opens in front of the word (`"cat \"My<TAB>`), right behind a shell's `-c`, and in what `ssh HOST`, `eval`, `watch`, `pdsh`, `clush`, `rsh`, `dsh`, `pssh`, `parallel` or an
-  `mssh` there runs. A listing
+  `mssh` there runs. In a word typed without quotes a name with a blank stays out, and a plain one beside it goes in as if it were the only one. A listing
   of more than one name shows them whole, but under show-all-if-ambiguous or show-all-if-unmodified the first TAB's shows the starts. A word of mssh's own history with such
   a character (a blank is one) is left out in (1) and (2).
 - The way out: in (2), write the substitution with plain quotes, or as `"$(<nodes)"`.
@@ -1528,7 +1528,7 @@ each entry).
   whose quotes read two ways (`$(tr -d "'" < f)`) and in one of the command's that is still open, TAB offers only names of letters, digits and `/ . _ + , @ % = : -`. A name with any other character
   (`My Data`, `it's`, an emoji, an accent that is a character of its own) does not come, also not in a list, and a plain name beside it goes in as if it were the only one: with
   `data1` and `data old` here `"ssh n2 rm -rf data<TAB>` gives `data1`. So too in ble.sh behind a `;`, `|` or `&` in a quote of the command's (`"sh -c 'cd /x; cat NAME`), and in zsh
-  in a quoted command behind a substitution that holds a blank in quotes (`'echo "$(date "+%F %T")" > NAME`). In zsh nothing comes once the name being typed holds such a character.
+  in a quoted command behind a substitution that holds a blank in quotes (`'echo "$(date "+%F %T")" > NAME`). In zsh nothing comes once the name being typed holds such a character; in a folder typed with one, its plain names still come, and the further shell reads that folder otherwise.
   Plain names come as on other lines.
 - The way out: type the name, quoted once more for the further shell.
 - Why: a name is written for one reading of the line, and half a name handed to zsh's or ble.sh's list took typed text off the line.
@@ -2452,3 +2452,19 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Why: mssh keeps each as the setting that the next call starts from, and reads a hosts file once in a process.
 - Revisit when: somebody has such a program.
 - Approved: 2026-12-29, chief's decision C1784 (not the user's words). The user did not ask for it. Undo: "try again in a later version".
+
+### ble.sh with bash-completion: rsync's completion of a folder can give another name
+- Kind: deferred
+- What the operator sees: with ble.sh and bash-completion, `mssh web1 rsync -v My<TAB>` for a folder `My&Data/` puts in `My\\\\\\\&Data/`, which the hosts read as
+  `My\&Data/`, another name; for a folder `My Data/` it puts nothing in, where bash without ble.sh gives `My\ Data/`. As in 6.92.
+- The way out: type the name, quoted once more for the hosts.
+- Why: rsync's completion hands a folder on already escaped, and the glue takes that text for the name (read from the code, not traced).
+- Revisit when: the next version.
+
+### ble.sh: behind a `$NAME` with a blank, a file of mssh's own can go in as one that is not there
+- Kind: deferred
+- What the operator sees: with ble.sh, `DIR="my dir"` and `mssh -f $DIR/a<TAB>` can put in `a\ dir/`, a name of another place (the line itself is already two words for this
+  shell). The same in 6.92. A remote command's word gets none (from 6.93 on).
+- The way out: quote the variable, `"$DIR"/`.
+- Why: ble.sh looks for names by the first word of the value alone.
+- Revisit when: the next version.
