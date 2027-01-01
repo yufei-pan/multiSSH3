@@ -746,6 +746,7 @@ def test_an_index_without_the_row_is_read_hosts_and_all_and_asks_nobody(remote, 
 	write = mc.write_nsv
 	monkeypatch.setattr(mc, 'write_nsv', lambda path, header, sections: write(path, header,
 		[(name, [row for row in rows if name != 'config' or row[:1] != ['asks']]) for name, rows in sections]))
+	monkeypatch.setattr(multiSSH3, '_ssh_expanded_path', os.path.expanduser)
 	mc.build_index(mc.cache_dir(), mssh=multiSSH3)
 	assert mc.INDEX_FORMAT == '3'
 	engine = mc.engine_for(mc.Request('bash', 'mssh ', '', ''))
@@ -836,6 +837,7 @@ def test_a_match_exec_line_of_the_system_s_config_counts_too(remote, monkeypatch
 		monkeypatch.setenv(name, host.env[name])
 	# (mssh looked for its ssh before this PATH, and TAB asks only where that is the one the PATH finds)
 	monkeypatch.setitem(multiSSH3._binPaths, 'ssh', shutil.which('ssh'))
+	monkeypatch.setattr(multiSSH3, '_ssh_expanded_path', os.path.expanduser)
 	read = mc.read_ssh_config
 	monkeypatch.setattr(mc, 'read_ssh_config', lambda path, *rest: read(str(system) if path == '/etc/ssh/ssh_config' else path, *rest))
 	for text, asks in (('Host system1\n', True), ('Match exec "nc -z %h 22"\n', False)):
@@ -1154,8 +1156,10 @@ def test_the_engine_ends_within_the_limit_and_a_tenth_of_a_second(remote, monkey
 
 
 def test_an_ssh_that_ends_as_the_limit_passes_is_late_where_its_group_can_no_longer_be_ended(remote, monkeypatch):
-	# (macOS refuses a signal to a group whose last process has ended and is not reaped yet; Linux takes it)
+	# (macOS refuses a signal to a group whose last process has ended and is not reaped yet; Linux takes it. The stand-in for ssh is there still at the first
+	# look: one that had ended by then was no late one)
 	host = remote()
+	host.says(more='sleep 0.4')
 	as_the_engine_s_process(host, monkeypatch)
 	refused = []
 	def as_on_macos(group, sent):

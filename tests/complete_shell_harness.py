@@ -23,6 +23,15 @@ from waits import WAIT, gone  # noqa: F401 (gone: for the shell tests)
 REPO = Path(__file__).resolve().parents[1]
 # what the glue runs when mssh-complete is not on PATH: this python, the file from its bytecode cache
 ENGINE = mssh_complete.module_command(str(REPO / 'mssh_complete.py'))
+# ssh's files are the account's, not HOME's: in these tests the account's home is HOME, for the engine and the rebuild that it starts
+ACCOUNT_IS_HOME = '''import os, pwd
+def account(uid, read=pwd.getpwuid):
+	entry = read(uid)
+	return pwd.struct_passwd(entry[:5] + (os.environ.get("HOME", entry[5]), entry[6]))
+pwd.getpwuid = account
+'''
+ENGINE[-2] = ACCOUNT_IS_HOME + mssh_complete.MODULE_LOADER.replace(
+	'sys.exit(module', 'module.MODULE_LOADER = {!r} + module.MODULE_LOADER\nsys.exit(module'.format(ACCOUNT_IS_HOME))
 # 2026-10-13 00:00 UTC, when the histories these tests write were given their fixed times (1790000000 on)
 WRITTEN = 1791849600
 # the time the glue gives the engine in these tests, in seconds: longer than WAIT, so an engine that is late fails a wait by name and is

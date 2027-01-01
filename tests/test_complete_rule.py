@@ -98,6 +98,8 @@ def test_the_marks_say_what_mssh_says(spec, line, now, name):
 	elif kind in ('warns', 'tells'):
 		assert [word for word, _ in found] == [names]
 		assert found[0][1].startswith(names + ' goes to the remote command: ') and option_lines.note(name).split(': ', 1)[1].startswith(found[0][1])
+	elif kind == 'copies':
+		assert found == [(names, 'mssh takes {} for its own'.format(names))]
 	elif kind == 'drops' and '--' in line:
 		assert [word for word, _ in found] == ['--'] and found[0][1].startswith('mssh drops a --')
 	else:
@@ -304,7 +306,8 @@ def test_a_tab_never_gives_the_command_a_value_that_mssh_takes_once_it_is_whole(
 def test_at_a_tab_mssh_is_asked_about_the_line_whole(spec, asked, before, after):
 	context = mc.parse_context(before, after, spec)
 	assert (context.slot, context.mode, context.files, context.remote) == (mc.SLOT_COMMAND, 'plain', None, False)
-	assert len(asked) == 1
+	# (and once more about the line with a blank in the word typed, where a name with one may go in)
+	assert 1 <= len(asked) <= 2
 
 
 @pytest.mark.parametrize('before, after, expected', [
@@ -315,7 +318,8 @@ def test_at_a_tab_mssh_is_asked_about_the_line_whole(spec, asked, before, after)
 ])
 def test_what_mssh_is_asked_at_a_tab(spec, asked, before, after, expected):
 	mc.parse_context(before, after, spec)
-	assert asked == [expected]
+	# (the first question; one more may follow, about the line with a blank in the word typed)
+	assert asked[:1] == [expected] and len(asked) <= 2
 
 
 def test_a_word_behind_a_mark_of_the_shell_s_is_not_asked_about(spec, asked):

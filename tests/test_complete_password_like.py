@@ -112,6 +112,25 @@ done
 	assert [line for line, answer in zip(lines, got) if answer != ('hidden' if line in HIDDEN else 'drawn')] == []
 
 
+# (made secrets)
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+def test_the_glue_s_own_test_hides_a_line_of_mssh_s_that_holds_a_web_address_with_a_password(tmp_path, shell):
+	hidden = ['mssh web1 "curl https://joe:[REDACTED:url-password]@web.example/a"', 'mssh web1 curl https://s3cr3t@web.example/b', 'mssh web1 curl ftp://joe:[REDACTED:url-password]@web.example/c',
+		'mssh -ea "-o ProxyCommand=HTTP://:s3cr3t@web.example:3128" web1 uptime']
+	drawn = ['mssh web1 curl https://web.example:8443/x@y', 'mssh web1 curl ssh://joe@web.example/g', 'mssh web1 git clone git@web.example:x', 'curl https://s3cr3t@web.example/b']
+	script = glue_function('bash', '_mssh_complete_hides', '\t') if shell == 'bash' else 'source ' + shlex.quote(str(glue_file(tmp_path, 'zsh')))
+	script += '''
+while IFS= read -r line; do
+	_mssh_complete_hides "$line" && echo hidden || echo drawn
+done
+'''
+	path = tmp_path / 'read-lines'
+	path.write_text(script)
+	done = subprocess.run([require_shell(shell), '-f' if shell == 'zsh' else '--norc', str(path)], input=''.join(line + '\n' for line in hidden + drawn).encode(), stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, timeout=60)
+	assert done.stdout.decode().split() == ['hidden'] * len(hidden) + ['drawn'] * len(drawn) and done.stderr == b'', done
+
+
 def test_the_rule_knows_each_password_option_of_mssh_s_and_each_flag_that_may_stand_in_front():
 	# the flags' letters stand in the pattern: a new flag of mssh's goes there too
 	flags = {string[1] for option in SPEC.options if option.nargs == '0' for string in option.strings if len(string) == 2}

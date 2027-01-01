@@ -1499,6 +1499,30 @@ def test_each_word_that_mssh_takes_is_marked_and_the_reason_counts_one(engine):
 	assert mc.picker_warnings(engine, mc.Request('bash', 'mssh web1 uptime -u root -q')) == [takes('-u, -q')]
 
 
+# (the words are ipmitool's or a command in quotes, and yet a -f, -s or -G behind them makes a copy, with mssh's note)
+@pytest.mark.parametrize('line, marked', [
+	('mssh -M web1 power -f a', ['-f']), ('mssh -M web1 power -G', ['-G']), ('mssh -Mq web1 power -fs a', ['-fs']), ('mssh -M web1 power -f a -q', ['-f']),
+	("mssh web1 'df -h' -q -f a", ['-f']), ("mssh -t 5 web1 'df -h' -fs", ['-fs']), ("mssh web1 2>/dev/null 'df -h' -f a", ['-f']),
+	# written together with flags, and behind a command in quotes that holds a variable
+	("mssh web1 'df -h' -qf a", ['-qf']), ('mssh -M web1 power -Gq', ['-Gq']), ('mssh -M web1 power -Mf a', ['-Mf']),
+	('mssh web1 "ls $DIR" -f a', ['-f']), ('mssh -M web1 "$WHAT" -f a', ['-f']),
+	# mssh has no note where a copy stands in front already, and none of its other options
+	('mssh -M web1 power -G -i', []), ('mssh -M web1 power -q', []), ('mssh -M web1 power status', []), ("mssh web1 'df -h' -q -u root", []), ("mssh -f a web1 '/x y/' -f b", []),
+	('mssh -M web1 power -- -f a', []), ('mssh -M web1 -- power -f a', []),
+])
+def test_an_option_that_makes_a_copy_of_other_words_is_marked(engine, line, marked):
+	assert warnings(engine, line + ' ', probe=False)[0] == [(word, 'command', 'mssh takes {} for its own'.format(word)) for word in marked]
+
+
+def test_a_copy_option_written_with_flags_and_its_file_is_named_without_the_file(engine):
+	assert warnings(engine, 'mssh -M web1 power -Gfa ', probe=False)[0] == [('-Gfa', 'command', 'mssh takes -Gf for its own')]
+
+
+def test_an_option_that_makes_a_copy_of_other_words_is_marked_before_its_file_is_typed(engine):
+	for line in ('mssh -M web1 power -f ', "mssh web1 'df -h' -f "):
+		assert warnings(engine, line, probe=False)[0] == [('-f', 'command', 'with a value behind it, mssh takes -f for its own')]
+
+
 @pytest.mark.parametrize('line', ['mssh web1 git checkout -- f ', 'mssh web1 uptime -- -q '])
 def test_a_double_dash_that_mssh_drops_from_the_command_is_marked(engine, line):
 	assert warnings(engine, line, probe=False)[0] == [('--', 'command',

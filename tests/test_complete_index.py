@@ -36,6 +36,8 @@ def home(tmp_path, monkeypatch):
 	env_file.write_text("racks='rack[1-3]'\nPATH=/usr/bin:/bin\nEDITOR=vim\n")
 	monkeypatch.setenv('HOME', str(home))
 	monkeypatch.setenv('XDG_RUNTIME_DIR', str(runtime))
+	# (the account's home, where ssh has its files, is this one too)
+	monkeypatch.setattr(multiSSH3, '_ssh_expanded_path', os.path.expanduser)
 	monkeypatch.setattr(multiSSH3, 'DEFAULT_HISTORY_FILE', '~/.mssh_history')
 	monkeypatch.setattr(multiSSH3, '_env_files', [str(env_file)])
 	monkeypatch.setattr(multiSSH3, '_explicit_env_files', {str(env_file)})
@@ -113,6 +115,24 @@ def test_build_index_collects_every_source(home):
 	assert ('rack[1-3]', ['rack1', 'rack2', 'rack3']) in hosts.groups()
 	assert index.row('config', 0) == ['users', 'ops']
 	assert index.header['history_offset'] == str(os.path.getsize(str(home / '.mssh_history')))
+
+
+def test_ssh_s_files_are_those_of_the_account_and_what_its_config_includes_is_home_s(home, tmp_path, monkeypatch):
+	# (HOME is another one under sudo -E, say. ssh -G of 7.4, 9.9 and 10.0 looks for both kinds of Include under HOME)
+	account = tmp_path / 'account'
+	(account / '.ssh').mkdir(parents=True)
+	(account / '.ssh' / 'config').write_text('Host theirs\nInclude extra.conf\nInclude ~/.ssh/more.conf\n')
+	(account / '.ssh' / 'extra.conf').write_text('Host unread\n')
+	(home / '.ssh' / 'more.conf').write_text('Host more\n')
+	(account / '.ssh' / 'known_hosts').write_text('theirs2 ssh-ed25519 AAAA\n')
+	(account / '.ssh' / 'mssh_known_hosts').write_text('theirs3 ssh-ed25519 AAAA\n')
+	monkeypatch.setattr(multiSSH3, '_ssh_expanded_path', lambda path: path.replace('~', str(account), 1))
+	index, _ = build()
+	names = set(mc.HostTable(index).names)
+	assert {'theirs', 'theirs2', 'theirs3', 'bastion', 'more'} <= names
+	assert not {'unread', 'jump1', 'kh1', 'own1'} & names
+	sources = [index.row('sources', number)[0] for number in range(index.count('sources'))]
+	assert [path for path in sources if path.startswith(str(account))] == [str(account / '.ssh' / name) for name in ('config', 'known_hosts', 'mssh_known_hosts')]
 
 
 def test_the_index_holds_the_hosts_file_names_mssh_resolves(home, tmp_path, monkeypatch):
@@ -239,6 +259,51 @@ def test_a_variable_named_as_a_secret_gives_no_hosts_until_it_was_used_as_one(ho
 		f.write('1789990400\t/x/multiSSH3.py\t-su\tcompass\t"uptime"\n')
 	hosts = mc.HostTable(build()[0])
 	assert hosts.alias_names == sorted(list(groups) + ['compass']) and 'cp1' in hosts.names and 'hunter2' not in hosts.names
+
+
+def test_a_group_of_an_env_file_whose_list_breaks_between_two_hosts_is_offered(home):
+	# (the reader joins such a break with a blank, and one behind a comma with none. With blanks, a list counts where all its hosts are known)
+	(home / 'hosts.env').write_text('front="\nweb1\nweb2\n"\nmixed="web1,web2\nweb3"\nranges="web[1-2] \\\nweb[4-5]"\nadded="$mixed,kh1"\nnamed=ranges,kh1\nknown="kh1 kh2"\nboth="front known"\n'
+		# (secrets are none, nor is a network)
+		'MYPASS="hunter2,x9 x8"\nlab="10.0.0.0/24 10.0.1.0/24"\n'
+		# (nor, before their first use, lists with a host that is not known)
+		"rack='node[1, 3]'\npair='n8 ,n9'\nlater='web1,web2 web9'\n")
+	with open(str(home / '.ssh' / 'known_hosts'), 'a') as f:
+		f.write('web1,web2,web3,web4,web5 ssh-ed25519 AAAA\n')
+	def groups():
+		hosts = mc.HostTable(build()[0])
+		return {name: hosts.alias_members(number) for number, name in enumerate(hosts.alias_names)}
+	offered = {'front': ['web1', 'web2'], 'mixed': ['web1', 'web2', 'web3'], 'ranges': ['web1', 'web2', 'web4', 'web5'], 'added': ['kh1', 'web1', 'web2', 'web3'],
+		'named': ['kh1', 'web1', 'web2', 'web4', 'web5'], 'known': ['kh1', 'kh2'], 'both': ['kh1', 'kh2', 'web1', 'web2']}
+	assert {name: sorted(members) for name, members in groups().items()} == offered
+	# once used as a host such a list is a group, and so is a secret's name. A network's is offered by its name alone
+	with open(str(home / '.mssh_history'), 'a') as f:
+		f.write(''.join('1789990400\t/x/multiSSH3.py\t-su\t{}\t"uptime"\n'.format(name) for name in ('rack', 'pair', 'later', 'MYPASS', 'lab')))
+	assert {name: sorted(members) for name, members in groups().items() if name not in offered} == {
+		'rack': ['node1', 'node3'], 'pair': ['n8', 'n9'], 'later': ['web1', 'web2', 'web9'], 'MYPASS': ['hunter2', 'x8', 'x9']}
+
+
+@pytest.mark.parametrize('nodes', ['root:Made9pw@kh1 root:Made9pw@kh2', 'root:Made9pw@kh1,root:Made9pw@kh2'])
+def test_a_group_written_with_a_user_and_a_password_is_stored_without_the_password(home, nodes):
+	(home / 'hosts.env').write_text('NODES="{}"\n'.format(nodes))
+	index, directory = build()
+	hosts = mc.HostTable(index)
+	assert (hosts.alias_members(0), hosts.alias_member_users(0)) == (['kh1', 'kh2'], ['root', 'root'])
+	with open(os.path.join(directory, mc.INDEX_NAME), 'rb') as f:
+		assert b'Made9pw' not in f.read()
+
+
+# (a program's options and a line of text hold blanks, and a "," or a "[" often enough: no host, and a password among them is neither offered nor stored)
+@pytest.mark.parametrize('setting', ['MPI_OPTS="--mca btl self,sm,tcp --bind-to core"', 'LDFLAGS="-Wl,-O1 -Wl,-z"', 'RSYNC_ARGS="-az --skip-compress gz,jpg,mp4"',
+	'IPMI_OPTS="-I lanplus -U admin -P Made9pw,x1"', 'LOGIN="hunter2,x9 a,b"', 'LOGIN="\nhunter2,x9\n"', 'BANNER="[INFO] loading site environment"', 'MOTD="Welcome, user"'])
+def test_a_value_with_blanks_and_a_host_that_is_not_known_is_no_group(home, setting):
+	(home / 'hosts.env').write_text(setting + '\n')
+	index, directory = build()
+	hosts = mc.HostTable(index)
+	assert hosts.alias_names == [] and not {'--mca', '-Wl', 'gz', 'admin', 'hunter2', 'loading', 'user'} & set(hosts.names)
+	with open(os.path.join(directory, mc.INDEX_NAME), 'rb') as f:
+		data = f.read()
+	assert b'Made9pw' not in data and b'hunter2' not in data
 
 
 def test_index_never_holds_passwords(home):

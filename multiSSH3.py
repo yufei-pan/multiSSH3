@@ -1543,7 +1543,7 @@ def readEnvFromFile():
 				else:
 					inside.add(name)
 					values.append((name, enumerate(environemnt.get(name) or variable_re.split(of_environment(piece)))))
-		# (a list whose last quote stands on a line of its own ends in a blank, and TAB offers no value with one in it)
+		# (a list whose last quote stands on a line of its own ends in a blank, and TAB offers a value with one in it before its first use only where all its hosts are known)
 		return ''.join(text).rstrip()
 	return {name: fill_in(name) for name in environemnt}
 

@@ -91,6 +91,33 @@ def test_a_value_starting_with_a_dash_completes_once_it_holds_a_space():
 	assert texts(query('mssh -ea "-o Str', word='-o Str', knowledges=[knowledge])) == ['-o StrictHostKeyChecking=no']
 
 
+# (made secrets: a URL with a password in front of its host, or an http or https one with anything there, where a token stands alone; and ones without)
+SECRET_URLS = ('https://joe:s3cr3t@web.example/a', 'https://s3cr3t@web.example/b', 'HTTP://:s3cr3t@web.example/c', 'ftp://joe:s3cr3t@web.example/d',
+	'git+https://s3cr3t@web.example/e', 'postgres://joe:s3cr3t@db.example:5432/f')
+PLAIN_URLS = ('ssh://joe@web.example/g', 'rsync://joe@web.example/h', 'https://web.example:8443/x@y', 'https://web.example/?to=joe@web.example', 'joe@web.example')
+URL_HISTORY = [line(NOW - number, '-su', 'web1', '"curl {}"'.format(url)) for number, url in enumerate(SECRET_URLS + PLAIN_URLS)]
+
+
+@pytest.mark.parametrize('before', ['mssh web1 "curl ', "mssh web1 'curl ", 'mssh web1 curl '], ids=['double-quote', 'single-quote', 'words'])
+@pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
+def test_no_url_of_the_history_that_holds_a_password_is_offered(shell, before):
+	offered = [text.replace('\\', '') for text in texts(query(before, shell=shell, knowledges=[memory(URL_HISTORY)]))]
+	assert not [text for text in offered if 's3cr3t' in text], offered
+	assert all(any(url in text for text in offered) for url in PLAIN_URLS), offered
+
+
+def test_the_editor_s_tab_offers_no_url_that_holds_a_password_and_the_ctrl_r_menu_keeps_it_in_its_first_tab():
+	engine = mc.Engine(SPEC, [memory(URL_HISTORY)])
+	assert not [text for text in mc.editor_completions(engine, 'mssh web1 "curl ')[0] if 's3cr3t' in text]
+	slot, _, past, _ = mc.picker_items(mc.Request('bash', 'mssh web1 "curl ', '', None), engine, URL_HISTORY)
+	assert any('s3cr3t' in item.text for item in slot)
+	# (also where such addresses are all that fits: with nothing in its first tab the menu would open on the whole history)
+	only = [line(NOW, '-su', 'web1', '"curl {}"'.format(SECRET_URLS[0]))]
+	assert mc.picker_items(mc.Request('bash', 'mssh web1 curl ', '', None), mc.Engine(SPEC, [memory(only)]), only)[0]
+	# (a whole past command shows as it is)
+	assert len([item for item in past if 's3cr3t' in item.text]) == len(SECRET_URLS)
+
+
 def test_passwords_are_never_completed():
 	response = query('mssh -p ')
 	assert texts(response) == [] and 'nodefault' in response.directives
@@ -1265,6 +1292,30 @@ def test_command_words_never_complete_to_a_word_mssh_would_run_alone(monkeypatch
 			assert len(mssh_runs(before + text, monkeypatch)) == 1, before + text
 
 
+@pytest.mark.parametrize('before, handed', [
+	# behind a word that starts with a "-" mssh keeps a word with a blank in it one and quotes it for the hosts: the glues put such a name in for this shell alone.
+	# The word goes to them as typed, as this shell alone reads it then
+	('mssh h rm -f My', 'My'), ('mssh h tool --log=My', '--log=My'), ('mssh h rm -f ', ''), ('mssh h rm -f ~/My', '~/My'), ('mssh h rm -f $PWD/My', '$PWD/My'),
+	('mssh h rm -f My\\ D\\&a', 'My\\ D\\&a'), ('mssh -t 5 h -- rm -f My', 'My'),
+	# no such word, or it is mssh's own; a word typed for two shells; one in quotes; a command in quotes; a command whose words are read once more
+	('mssh h cat My', None), ('mssh h du -sh My', None), ('mssh h rm -f a\\\\\\&b', None), ('mssh h rm -f "My', None), ('mssh h "rm -f My', None), ('mssh h "df -h" x --file=My', None),
+	('mssh h ssh -q n2 rm -f My', None), ('mssh h eval rm -f My', None), ('mssh h bash -c My', None), ('mssh h --ipmi sel -v My', None),
+	# a word that starts with a "-": with a blank in it argparse takes it for no option, and mssh, which stopped at the word as typed, then runs the line's words apart
+	('mssh h rm -f --log=My', '--log=My'), ('mssh h rsync -a --exclude=My', None), ('mssh h sort -u --output=My', None), ('mssh h ps -u --log=My', None),
+])
+def test_a_name_with_a_blank_goes_in_where_mssh_quotes_it_for_the_hosts(before, handed):
+	for shell in ('bash', 'zsh', 'fish'):
+		response = query(before, shell=shell)
+		assert ('spaced' in response.directives) == (handed is not None), shell
+		assert handed is None or response.delegate[2][-1] == handed, shell
+
+
+def test_mssh_quotes_a_word_with_a_blank_for_the_hosts_behind_an_option_of_the_command(monkeypatch):
+	# (the lines that TAB writes in the four shells)
+	for typed, command in (('rm -f My\\ Data', "rm -f 'My Data'"), ('tool --log=My\\ Data\\;x', "tool '--log=My Data;x'"), ('tar -xf t/a\\ \\$b', "tar -xf 't/a $b'")):
+		assert mssh_runs('mssh h ' + typed, monkeypatch) == [command]
+
+
 def test_a_past_command_s_option_is_offered_once_a_dash_is_typed(monkeypatch):
 	# mssh reads its options among unquoted command words: tail -f FILE copies this machine's FILE to the hosts
 	knowledges = [memory([recorded(NOW - number, 'web1', 'tail -f /var/log/messages') for number in range(3)] + [recorded(NOW - 10, 'web1', 'tail /etc/hosts')])]
@@ -1531,19 +1582,32 @@ def test_a_long_substitution_that_is_open_is_read_at_once(line):
 	assert time.process_time() - started < 2
 
 
+# the shells whose TAB is told: bash's own, ble.sh, zsh
+TOLD = [{}, {'flags': {'ble': '1'}}, {'shell': 'zsh'}]
 # (a remote command up to the cursor, whether more than the remote shell reads the word there)
 READ_AGAIN = [
 	('cat z', False), ('cat "a b" z', False), ("sh -c 'cat x'; cat z", False), ('tar -c z', False), ('ssh z', False), ('ls /etc/ssh/z', False), ('ssh n2 ls; cat z', False),
 	# (in a quote that the word itself opens: the glue sees that one)
 	('cat "z', False), ('cat "a z', False),
 	('sh -c "cd x; cat z', True), ('sbatch --wrap="cd x; cat z', True), ("a 'b; cat z", True), ('sh -c z', True), ('sudo su - joe -c z', True),
-	('ssh n2 z', True), ('ssh -p 22 n2 cat z', True), ("ssh n2 'a; b' z", True), ('cat $(ls z', True), ('cat $(ls "a") z', False), ('cat $(ls "a b\'") z', True),
+	('ssh n2 z', True), ('ssh -p 22 n2 cat z', True), ("ssh n2 'a; b' z", True), ('cat $(ls z', True), ('cat $(ls "a") z', False),
+	# (a closed substitution is a word of the command that it stands in: what hands its words on in front of it does so behind it too)
+	('ssh $(echo n2) cat z', True), ('ssh n$(echo 2) cat z', True), ('watch -n $(echo 1) cat z', True), ('mssh $(echo n2) cat z', True), ('eval $(cat f); cat z', False),
+	('ssh -- n2 cat z', True),
+	# (in a subshell still open behind a closed one, and one that holds a closed one)
+	('x=$(id); (ssh n2 cat z', True), ('echo $(date) | (ssh n2 cat z', True), ('for n in $(cat f); do (ssh $n cat z', True), ('(ls); (eval cat z', True),
+	('(ls); (ssh $(echo n2) cat z', True), ('(ssh n2 cat $(ls) z', True), ('x=$(id); (cat z', False), ('x=$(id); (cd /x; cat z', False), ('(ssh n2 id); (cat z', False),
+	('(ssh n2 id; cat z', False),
+	# (a "(" alone brings no quotes of its own: a pattern of zsh's, a subshell)
+	('cat zz(a|b)z', False), ('(cd /x; cat z', False),
 	# (a word with a "/" behind ssh is no host's name)
 	('grep -i ssh /var/log/secure z', False), ('rsync -e ssh ./out z', False), ('ssh ssh://n2 cat z', True), ('ssh -i /k/id n2 cat z', True),
 	# (they hand their words to a shell once more)
 	('eval cat z', True), ('cd /x && eval cat z', True), ('watch -n1 cat z', True), ('sudo /usr/bin/watch cat z', True), ('pdsh -w n2 cat z', True),
 	('clush -w n2 cat z', True), ('cat /etc/watch.d/z', False), ('evaluate z', False), ('eval x; cat z', False),
 	('mssh n2 cat z', True),
+	# (what stands in a quote that the word at the cursor opens itself: a command for the shell of the -c, which may hand its words on in its turn)
+	("sh -c 'cat z", False), ('sudo su - joe -c "cat z', False), ("sh -c 'eval cat z", True), ("sudo sh -c 'ssh n2 cat z", True), ("ssh n2 cat 'a z", True),
 ]
 
 
@@ -1553,15 +1617,29 @@ READ_AGAIN = [
 	# (mssh named, none run; and one run behind another command)
 	('mssh h grep mssh z', False), ('mssh h which mssh z', False), ('mssh h nohup mssh n2 cat z', True),
 ])
-def test_bash_s_tab_is_told_what_is_read_once_more_in_a_command_typed_as_words(line, again):
-	assert ('plain' in query(line).directives) == again
+def test_tab_is_told_what_is_read_once_more_in_a_command_typed_as_words(line, again):
+	for given in TOLD:
+		assert ('plain' in query(line, **given).directives) == again
+
+
+def test_a_quote_inside_the_other_kind_in_a_substitution_is_bash_s_alone_to_be_told():
+	# (bash's glue reads the line's quotes one behind the other; zsh and ble.sh read them as their shell does)
+	typed = 'mssh h "cat \\$(ls \\"a b\'\\") z'
+	assert ['plain' in query(typed, **given).directives for given in TOLD] == [True, False, False]
+
+
+# (as typed, the line's own substitution in front)
+@pytest.mark.parametrize('typed', ['mssh "$(awk "{print \\$1}" hosts)" \'cat z', 'mssh h \'x=$(awk "{print \\$1}" f); cat z', 'mssh "${H:-"web1"}" \'cat z'])
+def test_zsh_and_blesh_are_not_told_behind_plain_quotes_inside_the_same_kind(typed):
+	assert ['plain' in query(typed, **given).directives for given in TOLD] == [True, False, False]
 
 
 @pytest.mark.parametrize('command, again', READ_AGAIN)
-def test_bash_s_tab_is_told_where_a_word_of_a_remote_command_is_read_more_than_once(command, again):
+def test_tab_is_told_where_a_word_of_a_remote_command_is_read_more_than_once(command, again):
 	for typed in ("mssh h '" + command.replace("'", "'\\''"), 'mssh h "' + command.replace('\\', '\\\\').replace('"', '\\"').replace('$', '\\$')):
-		assert ('plain' in query(typed).directives) == again, typed
-		assert 'plain' not in query(typed, shell='zsh').directives and 'plain' not in query(typed, flags={'ble': '1'}).directives
+		for given in TOLD:
+			assert ('plain' in query(typed, **given).directives) == again, (typed, given)
+		assert 'plain' not in query(typed, shell='fish').directives
 
 
 def test_bash_a_word_of_the_history_goes_in_behind_quotes_that_may_nest_where_it_is_plain():

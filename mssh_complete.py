@@ -278,6 +278,8 @@ USER_DESTS = frozenset(('username', 'ipmi_username'))
 # gives no answer. The glues have no spec to read, and a test holds this to mssh's parser
 FILE_OPTION_WORDS = ('-f', '--file', '-s', '-fs', '--file_sync', '-ef', '--env_file', '-efs', '--env_files', '--config_file', '--store_config_file',
 	'--host_file', '-hf', '--history_file', '-k', '--identity_file', '--key', '--identity')
+# and for the same case: two words of a line's, each behind a blank, with nothing but options between them, neither starting with a - and the second not ending in a /
+_TWO_WORDS = '( [^] @=:-][^ ]*)( -[^ ]*| )* [^] @=:-]([^ ]*[^ /])?( |$)'
 
 def _one_line(text):
 	'''text on one line, with NUL, tabs and newlines turned into single spaces.'''
@@ -685,7 +687,8 @@ class Roles(list):
 	__slots__ = ('end',)
 
 # options that, in front of them, make the words behind the hosts paths, ipmitool's or --completion's (multiSSH3._NO_REMOTE_COMMAND)
-_NO_REMOTE_COMMAND = frozenset(('file', 'file_sync', 'gather_mode', 'ipmi', 'completion'))
+_COPY_OPTIONS = frozenset(('file', 'file_sync', 'gather_mode'))
+_NO_REMOTE_COMMAND = _COPY_OPTIONS | {'ipmi', 'completion'}
 
 def _in_quotes(word):
 	'''Whether a word was typed in quotes and holds more than a program's name, as far as mssh can see: multiSSH3._in_quotes, which a test holds this to.'''
@@ -1303,6 +1306,7 @@ class Context(object):
 		cursor, the index of the current one, and the text in front of them inside a quoted word
 	whole: whether the current word is a quoted command, which mssh hands on whole (False for a quoted
 		argument, which mssh joins with the command words before it)
+	once: the current word as typed, where a name with a blank in it that goes on from it is read by this shell alone: mssh quotes it for the hosts; else None
 	separated: whether a "--" stands before the word, behind which mssh reads no option of its own
 	mode: plain, push, sync, gather or ipmi; features: features of every other slot
 	remote: whether the word is a path on the remote host, in a copy (_remote_path)
@@ -1317,7 +1321,7 @@ class Context(object):
 	apart: in a command, whether each of its words is a command of its own (each_apart)
 	'''
 	__slots__ = ('slot', 'option', 'prefix', 'value_start', 'open_quote', 'quoted', 'hosts', 'options', 'separated',
-		'command_words', 'command_word_index', 'command_prefix', 'whole', 'mode', 'remote', 'files', 'features', 'fold_start', 'icase',
+		'command_words', 'command_word_index', 'command_prefix', 'whole', 'once', 'mode', 'remote', 'files', 'features', 'fold_start', 'icase',
 		'words', 'roles', 'dests', 'apart')
 
 	def __init__(self, **values):
@@ -1414,7 +1418,7 @@ def parse_context(before, after, spec, shell=None, apart=None, ask=True):
 		return None
 	words = cursor.before[1:] + [cursor.current] + cursor.after
 	current = len(cursor.before) - 1
-	roles = line_roles(words, spec, current)[0] if ask else assign_roles(words, spec, current)
+	roles, said = line_roles(words, spec, current) if ask else (assign_roles(words, spec, current), '')
 	role, option = roles[current]
 	if role == ROLE_REDIRECTION:
 		return None
@@ -1434,14 +1438,15 @@ def parse_context(before, after, spec, shell=None, apart=None, ask=True):
 	else:
 		slot = SLOT_COMMAND
 	skip = {current}
-	command_words = command_word_index = command_prefix = whole = None
+	command_words = command_word_index = command_prefix = whole = once = None
 	alone = False
 	if slot == SLOT_COMMAND:
 		# the command words without whitespace the current word continues, all of them where mssh makes them one command; argparse drops a "--" between
 		# them up to 6.91 (one on one on several hosts, where each word is the command of its host, it continues none)
 		alone = bool(apart and apart(words, roles))
 		start = min(_command_start(words, roles, spec), current)
-		one = _one_command([token.text for token, (role, _) in zip(words[start:current], roles[start:current]) if role == ROLE_COMMAND]) is not None
+		front = [token.text for token, (role, _) in zip(words[start:current], roles[start:current]) if role == ROLE_COMMAND]
+		one = _one_command(front) is not None
 		def joins(index):
 			if alone:
 				return False
@@ -1480,6 +1485,15 @@ def parse_context(before, after, spec, shell=None, apart=None, ask=True):
 			command_words = typed + [prefix]
 			command_word_index = len(typed)
 			command_prefix = ''
+			# (where a word up to this one starts with a "-", mssh quotes one with a blank in it for the hosts by itself (_one_command). Not known behind a word that
+			# is written for two shells and has no blank yet: zz\\\&a)
+			raw = lex(before + CURSOR)[-1].raw[:-1]
+			if (said is None and not (alone or cursor.current.quoted) and (raw == prefix or prefix.split() != [prefix]) and _one_command(front + [prefix])
+					and roles == assign_roles(words, spec, current, True)
+					# (and, for a word that starts with a "-", mssh reads the line the same once the word holds a blank: argparse then takes it for no option. Asked for
+					# such a word alone, as mssh is asked about a line once)
+					and (not _dash_led(prefix) or line_roles(words[:current] + [Token(prefix + ' x', raw + '\\ x')] + words[current + 1:], spec, current) == (roles, None))):
+				once = raw
 	options, hosts, commands = _collect(words, roles, spec, skip)
 	mode = _mode(option.dest for option, _ in options)
 	dests = _given_dests(words, roles, spec, current)
@@ -1499,7 +1513,7 @@ def parse_context(before, after, spec, shell=None, apart=None, ask=True):
 			dests.update(reading[0].dest for reading in readings)
 	return Context(slot=slot, option=option, prefix=prefix, value_start=value_start, separated=(ROLE_SEPARATOR, None) in roles[:current],
 		open_quote=cursor.open_quote, quoted=cursor.current.quoted, hosts=hosts, options=options,
-		command_words=command_words, command_word_index=command_word_index, command_prefix=command_prefix, whole=whole,
+		command_words=command_words, command_word_index=command_word_index, command_prefix=command_prefix, whole=whole, once=once,
 		mode=mode, remote=_remote_path(SLOT_VALUE if files else slot, files or option, mode, dests), files=files,
 		words=words, roles=roles, dests=dests, apart=alone,
 		features=make_features(options, hosts, [text for text, _ in commands] if alone else _join_commands(commands)),
@@ -2616,7 +2630,7 @@ def _in_environ(name):
 	except UnicodeEncodeError:
 		return False
 
-_ALIAS_VALUE_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-,[]@*?:$')
+_ALIAS_VALUE_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-,[]@*?:$ \t')
 # An alias of more hosts than this, a /16 network's, is left out of the index. With that many the build takes 1.4 s, with four times as
 # many 29 s (mssh's compaction takes the most), with a million minutes, each time the env file changes; and each TAB reads them all
 ALIAS_HOSTS_LIMIT = 1 << 16
@@ -2625,25 +2639,24 @@ def collect_aliases(mssh, history_tokens, known):
 	'''
 	Host aliases: env file variables that look like host lists, and environment variables used as hosts.
 
-	An env file variable counts when it was used as a host, when its value holds a "," or a
-	range, or when everything it expands to is an IP address or a known host. Values with other
-	characters (paths, prompts, ...) never count, but for the blanks of a list once it was used as
-	a host, nor does a network: a no_proxy's or a SUBNET's addresses would stand at TAB in place of
-	the few hosts known in it. A variable whose name says that it holds a secret
-	(MYPASS='hunter2,x9') counts only once it was used as a host.
+	An env file variable counts when it was used as a host, when its value, of one word, holds a ","
+	or a range, or when everything it expands to is an IP address or a known host. Values with other
+	characters (paths, prompts, ...) never count, nor does a network: a no_proxy's or a SUBNET's
+	addresses would stand at TAB in place of the few hosts known in it. A variable whose name says
+	that it holds a secret (MYPASS='hunter2,x9') counts only once it was used as a host.
 
 	Returns:
 		dict: name -> (source, member host names, the user each member is written with or '')
 	'''
 	import re
 	def expand(name):
-		'''(member host names, their users): mssh keeps a member's user@ over -u. None of an alias past ALIAS_HOSTS_LIMIT.'''
+		'''(member host names, their users, no password behind a ":"): mssh keeps a member's user@ over -u. None of an alias past ALIAS_HOSTS_LIMIT.'''
 		members, users = [], []
 		expanded = mssh.expand_hostnames_local([name])[0]
 		for member in expanded if len(expanded) <= ALIAS_HOSTS_LIMIT else ():
 			user, _, host = member.rpartition('@')
 			members.append(host)
-			users.append(user)
+			users.append(user.partition(':')[0])
 		return members, users
 	aliases = {}
 	try:
@@ -2658,20 +2671,15 @@ def collect_aliases(mssh, history_tokens, known):
 		members, users = expand(name)
 		if not members or members == [name]:
 			continue
-		if name in history_tokens or ',' in value or '[' in value or all(_is_ip(member) or member in known for member in members):
+		# (with a blank in it, a value is as often a program's options or a line of text as a list: it says nothing by its "," or "[")
+		if name in history_tokens or value.split() == [value] and (',' in value or '[' in value) or all(_is_ip(member) or member in known for member in members):
 			aliases[name] = ('env_file', members, users)
 	for name in history_tokens:
-		if name in aliases or not name.isidentifier():
-			continue
-		exported = _in_environ(name)
-		# (an env file's list with blanks in it, rack="web1 web2", is none of the loop's above, and mssh runs its hosts apart. Not one with
-		# a "/": a network's addresses would stand at TAB)
-		value = variables.get(name) or ''
-		if not (exported or value and '/' not in value and set(value) <= _ALIAS_VALUE_CHARS.union(' \t')):
+		if name in aliases or not name.isidentifier() or not _in_environ(name):
 			continue
 		members, users = expand(name)
 		if members and members != [name]:
-			aliases[name] = ('env' if exported else 'env_file', members, users)
+			aliases[name] = ('env', members, users)
 	return aliases
 
 def file_signature(path):
@@ -2798,12 +2806,13 @@ def build_index(directory, now=None, mssh=None):
 	for name, address in mssh.read_hosts_file(mssh.DEFAULT_HOST_FILE).items():
 		add(name, SRC_HOSTS_FILE, address)
 	ssh_names, users, ssh_paths, controls, execs = set(), set(), [], set(), set()
-	read_ssh_config('~/.ssh/config', os.path.expanduser('~/.ssh'), ssh_names, users, ssh_paths, controls, execs)
+	# (ssh finds the user's config and the known hosts by the account, not by HOME, and what that config includes by HOME. The last is mssh's own, where
+	# ssh puts each host that mssh connects to while host keys are not checked)
+	user_config, *known_hosts = map(mssh._ssh_expanded_path, ('~/.ssh/config', '~/.ssh/known_hosts', mssh._KNOWN_HOSTS_FILE))
+	read_ssh_config(user_config, os.path.expanduser('~/.ssh'), ssh_names, users, ssh_paths, controls, execs)
 	read_ssh_config('/etc/ssh/ssh_config', '/etc/ssh', ssh_names, users, ssh_paths, controls, execs)
 	for name in ssh_names:
 		add(name, SRC_SSH_CONFIG)
-	# (the user's, and mssh's own, where ssh puts each host that mssh connects to while host keys are not checked)
-	known_hosts = [os.path.expanduser(path) for path in ('~/.ssh/known_hosts', mssh._KNOWN_HOSTS_FILE)]
 	for path in known_hosts:
 		for name in read_known_hosts(path):
 			add(name, SRC_KNOWN_HOSTS)
@@ -2842,7 +2851,7 @@ def build_index(directory, now=None, mssh=None):
 			if len(members) > 1:
 				group_rows.append([text] + [str(number) for number in sorted(members)])
 	env_files = [os.path.expanduser(os.path.expandvars(path)) for path in (mssh._env_files or mssh.DEFAULT_ENV_FILES)]
-	sources = [history_path, mssh.DEFAULT_HOST_FILE, os.path.expanduser('~/.ssh/config'), '/etc/ssh/ssh_config'
+	sources = [history_path, mssh.DEFAULT_HOST_FILE, user_config, '/etc/ssh/ssh_config'
 		] + known_hosts + ssh_paths + env_files + [os.path.expanduser(path) for path in mssh.CONFIG_FILE_CHAIN]
 	sources += [os.path.abspath(mssh.__file__), os.path.abspath(__file__)]
 	seen = set()
@@ -3790,6 +3799,14 @@ def password_like(line):
 	import re
 	return _names_mssh(line) and re.search(PASSWORD_WORD, line) is not None
 
+# a URL with a user and a password in front of its host, or an http or https URL with anything there, where a token stands alone. A word of mssh's
+# history that holds one is offered nowhere, at TAB or as the grey text of a word; a whole past command shows as it is (Ctrl-R, the grey rest of a line)
+_URL_SECRET = r'(?i)https?://[^\s/]*@|://[^\s/:]*:[^\s/]*@'
+
+def _holds_url_secret(text):
+	import re
+	return re.search(_URL_SECRET, text) is not None
+
 # words the shell may expand into other words: what mssh gets from them is not known here
 _EXPANDED = frozenset('$`*?[{~')
 
@@ -4698,9 +4715,10 @@ class Engine(object):
 			return response
 		context = parse_context(request.before, request.after, self.spec, request.shell, self._apart)
 		response = Response(context)
-		# (bash's own TAB: what goes in is written for one reading of the line. Where that may not be the one it gets, plain characters alone go in)
-		written = request.shell == 'bash' and request.flags.get('ble') != '1'
-		if written and _quotes_may_nest(request.before):
+		# (what goes in is written for one reading of the line. Where that may not be the one it gets, plain characters alone go in. Not told in fish yet.
+		# zsh and ble.sh read their line themselves: what misleads them is less than what misleads the flat reading of bash's glue)
+		unsure = _reads_two_ways if request.shell == 'zsh' or request.flags.get('ble') == '1' else _quotes_may_nest
+		if request.shell != 'fish' and unsure(request.before):
 			response.directives.add('plain')
 		if context is None:
 			return response
@@ -4722,6 +4740,9 @@ class Engine(object):
 		# (those that a group would hide are listed for the picker's menu alone, which asks with the flag menu: at TAB one more name can shorten
 		# what is inserted)
 		candidates = self._slot_candidates(context, deadline, request.shell, response, just_used if request.flags.get('menu') == '1' else ())
+		# (but for Ctrl-R's menu: with nothing in its first tab it opens on the whole history, with whatever else stands there)
+		if request.flags.get('menu') != '1':
+			candidates = [candidate for candidate in candidates if candidate.group != 'history' or not _holds_url_secret(candidate.text)]
 		if just_used and candidates:
 			best = max(candidate.score for candidate in candidates)
 			for candidate in candidates:
@@ -4739,19 +4760,24 @@ class Engine(object):
 		response.candidates = self._frame(candidates, context, request, base, response.directives)
 		# (behind a quote that the command itself opens, this shell's stays open behind a name of this machine too, and no space comes. bash's menu-complete,
 		# cycle=1, closes it all the same: no name there)
-		if written and response.delegate is not None:
+		if response.delegate is not None and (request.shell != 'fish' or context.once is not None):
 			ahead = ' '.join(context.command_words[:-1])
 			if not context.command_prefix:
 				# (with the words mssh takes for itself from among them: behind ssh -q HOST what follows is read once more all the same)
 				typed = split_at_cursor(request.before, '', True).before[1:]
 				ahead = ' '.join(word.text for word in typed[_command_start(context.words, context.roles, self.spec):]) or ahead
-			if _is_read_again(context.command_prefix or ahead, ahead):
+			if unsure(context.command_prefix or ahead) or _is_read_again(context.command_prefix or ahead, ahead, context.command_words[-1]):
 				# (this machine's names alone: a word of mssh's history stands as it was typed there)
-				response.directives.add('plain')
+				if request.shell != 'fish':
+					response.directives.add('plain')
+			elif context.once is not None and 'plain' not in response.directives and not self._to_bmcs(context.words, context.roles):
+				# (a name with a blank in it goes in as well, written for this shell alone: so the word typed is handed on as it stands)
+				response.directives.add('spaced')
+				response.delegate[2][-1] = context.once
 			# (in a substitution of this shell's that is still open, a name closes no quote that stands around it: the operator goes on inside. One that the
 			# substitution opened itself is the name's to close: $(cat "My)
 			_, inner, texts = _outer_view(request.before)
-			if context.open_quote and len(inner) > len(texts) and not any(word.open_quote for word in lex(inner[-1])[-1:]):
+			if request.shell != 'fish' and context.open_quote and len(inner) > len(texts) and not any(word.open_quote for word in lex(inner[-1])[-1:]):
 				response.directives.add('unfinished')
 		if request.shell == 'fish' and response.delegate is not None and [word for word in lex(context.command_prefix)[-1:] if word.open_quote]:
 			# (inside a quote that the command itself has open, "sh -c 'cd /x; cat FILE: fish closes its own quote behind a name, in the middle of the
@@ -5243,10 +5269,17 @@ class Engine(object):
 		an option, never a value or another word of the command. A word being typed is marked at the line's end alone, as Enter would run the line so, and a
 		"--" that is being typed is not marked: it may go on to be a long option.
 		'''
+		copies = start == len(words)
+		if copies:
+			# (the rule starts no command here: behind -M, one in quotes. A -f, -s or -G behind such words still makes a copy, as up to 6.91)
+			start = next((index for index, (role, _) in enumerate(roles) if role == ROLE_COMMAND), start)
 		if (ROLE_SEPARATOR, None) in roles[:start]:
 			return []
 		taken = []
 		for token, (role, _) in zip(words[start:], roles[start:]):
+			# (the copy option may be written together with flags, -qf FILE)
+			if copies and _COPY_OPTIONS.isdisjoint(option.dest for option, _, _ in read_option_word(token.text, self.spec)[1]):
+				continue
 			if role == ROLE_SEPARATOR:
 				# (what stands behind it is the command's. It is marked itself where mssh drops it and takes no option)
 				taken = taken or [token]
@@ -5255,13 +5288,15 @@ class Engine(object):
 				taken.append(token)
 		lead = ''
 		if said is None and taken:
-			# (the command's first word as line_roles tells mssh of it: the two say one thing)
-			texts = [_program_text(token, _as_mssh_gets(token)) if index == start else _as_mssh_gets(token)
+			# (the command's first word as line_roles tells mssh of it: the two say one thing. A command in quotes stays one: "ls $DIR")
+			texts = [_program_text(token, _as_mssh_gets(token)) if index == start and not copies else _as_mssh_gets(token)
 				for index, (token, (role, _)) in enumerate(zip(words, roles)) if role != ROLE_REDIRECTION]
+			if copies:
+				said = _mssh_says('_as_up_to_6_91', texts, self.spec)
 			readings = read_option_word(taken[-1].text, self.spec)[1]
 			option = readings[-1][0] if readings and readings[-1][1] is None and readings[-1][0].nargs != '0' else None
 			# (no mark ahead of an encoding: what is typed there is seldom one, grep -e)
-			if option is not None and option.dest != 'encoding':
+			if said is None and option is not None and option.dest != 'encoding':
 				# its value is typed next: nothing but blanks stands behind it on the line (no |, ; or & of the shell's, where none can come). The shells ask
 				# behind a blank, so not again before an Enter behind that value (shutdown -r +5)
 				if not typing(taken[-1]) and not line[taken[-1].start + len(taken[-1].raw):].strip():
@@ -5460,7 +5495,8 @@ class Engine(object):
 		continuation, rest_share = self._continuation(context, top, request.shell, deadline)
 		if continuation and rest_share >= T_LINE:
 			return Ghost('line', rest + continuation, min(share, rest_share))
-		if not rest:
+		# (a web address with a password only in a whole past command, which a quoted command is: not as one word, in a quoted argument either)
+		if not rest or not context.whole and _holds_url_secret(top):
 			return None
 		return Ghost('word', rest, share)
 
@@ -5470,7 +5506,8 @@ class Engine(object):
 		insert it, once they were used often enough between them. Never closes a quote.
 		'''
 		common = _common_prefix(list(values))
-		if len(common) <= len(typed):
+		# (the start that several past commands share is none of them: none where one of them holds a URL's password)
+		if len(common) <= len(typed) or any(map(_holds_url_secret, values)):
 			return None
 		uses = 0
 		for value in values:
@@ -5514,7 +5551,7 @@ class Engine(object):
 		if more and share >= T_LINE and all(_stays_a_command_word(extra, context.separated) for extra in top[len(typed) - 1:]):
 			return Ghost('line', rest + more, share)
 		word_rest = _shell_escape(shell, word[len(typed[-1]):], True)
-		if word_rest and word_share >= T_WORD and _stays_a_command_word(word, context.separated):
+		if word_rest and word_share >= T_WORD and _stays_a_command_word(word, context.separated) and not _holds_url_secret(word):
 			return Ghost('word', word_rest, word_share)
 		return None
 
@@ -6120,7 +6157,7 @@ def remote_question(engine, request, context, base):
 		request.flags.get('cycle') == '1')
 
 # ssh with its options and the host: a word with a "/" in it, but for a URI, is no host's name (grep -i ssh /var/log/secure)
-_SSH_AND_HOST = r'(?:^|[\s;|&(/])ssh(?: -[{}]*(?:[{}] ?\S+)?)* (?:ssh://\S+|[^\s-][^\s/]*)'.format(_SSH_FLAG_LETTERS, _SSH_VALUE_LETTERS)
+_SSH_AND_HOST = r'(?:^|[\s;|&(/])ssh(?: -[{}]*(?:[{}] ?\S+)?)*(?: --)? (?:ssh://\S+|[^\s-][^\s/]*)'.format(_SSH_FLAG_LETTERS, _SSH_VALUE_LETTERS)
 
 def _runs_what_follows(ahead):
 	'''Whether what stands ahead of a word says that it is a command: a shell's or su's -c (-lc), or ssh with its options and the host.'''
@@ -6155,15 +6192,25 @@ def _in_open_quotes(words):
 	found = re.search(r'(?:^|(?<!\\)(?:[\s;|(]|&&))((?:(?!&&)[^\s;|(])*)$', text)
 	return found.group(1) if found else ''
 
-def _is_read_again(ahead, command):
+def _is_read_again(ahead, command, word):
 	'''
-	Whether a word behind the text ahead, a remote command's, is read by more than the remote shell, or not as a word of its own: in a quote that is open
-	there (what it holds may be a command for another shell), right behind a shell's -c, in what ssh HOST runs, and behind eval, watch, pdsh, clush and
-	mssh itself, which hand their words to a shell once more. command: of ahead, the command it ends in.
+	Whether word, at the cursor behind the text ahead of a remote command, is read by more than the remote shell, or not as a word of its own: in a quote that
+	is open there (what it holds may be a command for another shell), right behind a shell's -c, in what ssh HOST runs, and behind eval, watch, pdsh, clush and
+	mssh itself, which hand their words to a shell once more. command: of ahead, the command it ends in. What word holds in a quote that it opens itself
+	counts to that: behind sh -c 'cat no shell reads the name once more than the quotes say, behind sh -c 'eval cat one does.
 	'''
 	import re
 	words = lex(ahead)
-	return bool(words and words[-1].open_quote or _quotes_may_nest(ahead) or _runs_what_follows(command) or re.search(_SSH_AND_HOST + r'\s', command)
+	# (a closed $(...) is a word of the command that it stands in, as the outer view has it, and starts none: "ssh $(cat node) cat NAME)
+	view, inner, texts = _outer_view(ahead)
+	# (in a subshell that is still open, what it holds: x=$(id); (ssh n2 cat NAME)
+	while len(inner) > len(texts):
+		view, inner, texts = _outer_view(inner[-1])
+	if texts:
+		command = view.rpartition('\n')[2].rstrip()
+	if _opens_a_quote(word):
+		command = (command + ' ' + re.sub('["\']', ' ', word).rpartition(' ')[0]).rstrip()
+	return bool(words and words[-1].open_quote or _runs_what_follows(command) or re.search(_SSH_AND_HOST + r'\s', command)
 		or re.search(r'(?:^|[\s(/])(?:eval|watch|pdsh|clush)(?!\S)', command)
 		# (mssh with a word behind it, its hosts: grep mssh FILE and which mssh FILE run none)
 		or re.search(r'(?:^|[\s(/])(?:{})\s+\S'.format('|'.join(MSSH_NAMES)), command))
@@ -6197,6 +6244,17 @@ def _quotes_may_nest(line):
 	import re
 	# ($$' is the shell's process number and a quote, which lex reads as the start of a $'...')
 	return "$$'" in line or bool(re.search(r'[$<>]\(|\$[{\[]|`', re.sub(_NO_NESTED_QUOTE, '', line)))
+
+def _reads_two_ways(line):
+	'''
+	Whether a substitution on the line is open at its end, or the line's quotes, read one behind the other, leave another one open there than those outside
+	its substitutions: what zsh and ble.sh, which read their line themselves, are told by.
+	'''
+	view, inner, texts = _outer_view(line)
+	if len(inner) > len(texts):
+		# (left open: a substitution, or a "(" alone, which brings no quotes of its own, as in the pattern zz(a|b)x)
+		return _quotes_may_nest(line)
+	return "$$'" in line or [word.open_quote for word in lex(line)[-1:]] != [word.open_quote for word in lex(view)[-1:]]
 
 def _opens_a_quote(text):
 	'''Whether the last word of a remote command's text starts with a quote that is open there: one that the command opens itself.'''
@@ -7507,7 +7565,8 @@ def apply_pick(request, picker, word, context):
 		suffix = ',' if after[:1].strip(' \t\n,;|/&"\'') else ''
 	elif context.open_quote:
 		suffix = ('"' if context.open_quote == '"' else "'") + ' '
-	elif text.endswith('/'):
+	elif text.endswith('/') and not after[:1].strip():
+		# (a folder may be typed deeper; right in front of a word it would join it)
 		suffix = ''
 	if suffix and not picker.typed_after and after[:1] == ' ':
 		# (one blank is enough)
@@ -13483,8 +13542,10 @@ def render_glue(shell, command=None):
 	command = engine_command() if command is None else command
 	quote = _fish_quote if shell.startswith('fish') else shlex.quote
 	text = _GLUES[shell].replace('@VERSION@', version).replace('@ENGINE@', ' '.join(quote(word) for word in command))
-	text = text.replace('@START@', quote(START_SCRIPT)).replace('@FILE_OPTIONS@', ' '.join(FILE_OPTION_WORDS))
-	text = text.replace('@MSSH_NAME@', quote(MSSH_NAME)).replace('@PASSWORD_WORD@', quote(PASSWORD_WORD))
+	text = text.replace('@START@', quote(START_SCRIPT)).replace('@FILE_OPTIONS@', ' '.join(FILE_OPTION_WORDS)).replace('@TWO_WORDS@', _TWO_WORDS)
+	# (and a web address with a password, _URL_SECRET as the shells' [[ =~ ]] reads it: a shell's own suggestion draws no such line of mssh's)
+	text = text.replace('@MSSH_NAME@', quote(MSSH_NAME)).replace('@PASSWORD_WORD@', quote(PASSWORD_WORD
+		+ '|[hH][tT][tT][pP][sS]?://[^[:space:]/]*@|://[^[:space:]/:]*:[^[:space:]/]*@'))
 	return _zsh_guard(text) if shell == 'zsh' else text
 
 #%% ------------ Printing to a reader that may go ----------------
@@ -14537,6 +14598,9 @@ def _cmd_edit(args):
 		asked = flags if slot_only else {}
 		request = Request('bash', text[:cursor], text[cursor:], None, flags=asked, history=history)
 		slot, title, items, word = picker_items(request, engine, cache['history'])
+		if slot_only:
+			# (the menu of a TAB offers what TAB does)
+			slot = [item for item in slot if not _holds_url_secret(item.text)]
 		if not slot and (slot_only or not items):
 			return None
 		picker = menu(request, slot, [] if slot_only else items, title)

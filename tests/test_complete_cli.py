@@ -153,7 +153,7 @@ def test_the_glue_is_printed_whole_when_it_is_read(tmp_path, shell):
 	# what eval "$(mssh --completion bash)" and sourcing it read
 	env, _ = make_home(tmp_path)
 	expected = (mc.render_glue(shell) + (mc.render_glue('fish-keys') if shell == 'fish' else '')).encode()
-	for argv in (ENGINE + ['glue', shell], MSSH + ['--completion', shell]):
+	for argv in (mc.module_command(str(REPO / 'mssh_complete.py')) + ['glue', shell], MSSH + ['--completion', shell]):
 		result = subprocess.run(argv, env=env, cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
 
 		assert (result.returncode, result.stderr.decode('utf-8', 'replace')) == (0, '')

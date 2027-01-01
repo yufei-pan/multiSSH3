@@ -348,6 +348,9 @@ def test_keys_typed_right_after_the_choice_are_in_the_new_line():
 	('mssh --skip_hosts=|web3 all uptime', '--skip_hosts=gpu02', 'mssh --skip_hosts=gpu02,|web3 all uptime'),
 	('mssh -u ro|ot web1', 'root', 'mssh -u root |web1'),
 	('mssh -f di|r/x web1 /tmp', 'dir/', 'mssh -f dir/| web1 /tmp'),
+	('mssh web1 l|', 'ls /srv/', 'mssh web1 ls /srv/|'),
+	# (right in front of a word a blank stands between, behind a / too)
+	('mssh web1 |"uptime"', 'ls /srv/', 'mssh web1 ls /srv/ |"uptime"'),
 	# one host of a list: the others stay
 	('mssh web1,gpu0|1,web3 uptime', 'web1,gpu02', 'mssh web1,gpu02|,web3 uptime'),
 	('mssh "web1,gpu0|1,web3" uptime', 'web1,gpu02', 'mssh "web1,gpu02|,web3" uptime'),

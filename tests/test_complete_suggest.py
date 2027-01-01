@@ -55,6 +55,34 @@ def test_nothing_when_the_word_itself_is_unclear():
 	assert suggest('mssh x') is None
 
 
+# (made secrets)
+@pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
+def test_the_grey_text_of_a_word_holds_no_url_that_holds_a_password(shell):
+	used = [line(NOW - number, '-su', 'web1', '"curl https://joe:s3cr3t@web.example/a"') for number in range(3)]
+	assert suggest('mssh web1 curl h', shell=shell, history=used) is None
+	# (nor of one word in a quoted argument, also where the address stands in the history as a command of its own, which makes it sure)
+	address = used[0].split(' ')[-1].rstrip('"')
+	alone = used + [line(NOW - 20 - number, '-su', 'web1', '"{}"'.format(address)) for number in range(3)]
+	assert suggest("mssh web1 curl 'h", shell=shell, history=alone) is None
+	# a whole past command shows as it is: the rest of a quoted one, and the rest of the line
+	assert suggest('mssh web1 "curl h', shell=shell, history=used).text == 'ttps://joe:s3cr3t@web.example/a"'
+	ghost = suggest('mssh web1 cur', shell=shell, history=used)
+	assert (ghost.kind, ghost.text.replace('\\', '')) == ('line', 'l https://joe:s3cr3t@web.example/a')
+	# the start that several past commands share is none of them
+	both = used + [line(NOW - 10 - number, '-su', 'web1', '"curl https://joe:s3cr3t@web.example/b"') for number in range(3)]
+	assert suggest('mssh web1 "curl h', shell=shell, history=both) is None
+
+
+@pytest.mark.parametrize('typed', ['mssh -ea "h', 'mssh -ea "-o ProxyCommand=h'])
+@pytest.mark.parametrize('shell', ['bash', 'zsh', 'fish'])
+def test_the_grey_text_of_an_option_s_value_holds_no_url_that_holds_a_password(shell, typed):
+	value = typed.partition('"')[2][:-1] + 'http://joe:[REDACTED:url-password]@web.example:3128'
+	# (the hosts and commands behind it differ, so the grey text is of the word alone)
+	used = [line(NOW - number, '-su -ea "{}"'.format(value), 'web{}'.format(number), '"{}"'.format(command)) for number, command in enumerate(('uptime', 'date', 'w'))]
+	ghost = suggest(typed, shell=shell, history=used)
+	assert ghost is None, (ghost.kind, ghost.text)
+
+
 SPLIT = [line(NOW - number, '-su', 'cloud', '"date"') for number in range(3)]
 SPLIT += [line(NOW - 10 - number, '-su', 'cloud,la,localhost,rtr', '"uptime"') for number in range(3)]
 
