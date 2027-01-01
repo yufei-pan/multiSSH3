@@ -6415,6 +6415,17 @@ def test_zsh_every_name_left_out_at_a_tab_counts(tmp_path, style, files, typed, 
 	assert line == 'mssh h "ssh n2 cat ' + name
 
 
+def test_zsh_a_word_that_stands_on_the_line_counts_beside_a_name_left_out(tmp_path):
+	# (rm's completion offers no word a second time)
+	line, _ = review_line(tmp_path, 'zsh', 'mssh h ssh n2 rm data da', files=['data', 'data1', 'data;old'], read_remote=False)
+	assert line == 'mssh h ssh n2 rm data data'
+
+
+def test_zsh_a_list_beside_a_name_left_out_has_each_heading_once(tmp_path):
+	line, _, shown = zsh_listed(tmp_path, 'mssh h ssh n2 rm -rf data', ['data1'], files=['data1', 'data;old'], extra="zstyle ':completion:*:descriptions' format '<%d>'", read_remote=False)
+	assert line == 'mssh h ssh n2 rm -rf data' and shown.count('<file>') == 1, (line, shown)
+
+
 def test_ble_a_list_beside_a_name_left_out_leaves_no_menu_of_the_tab_before(tmp_path):
 	# (a list in two/, one in two/da/, and back to two/: nothing of that second one goes in there)
 	line, _ = review_line(tmp_path, 'ble', 'mssh h ssh n2 zzc two/', steps=['da/', '\t', '\x7f' * 5, '\t'], files=['two/aa1', 'two/aa2', 'two/da/da;1', 'two/da/da2', 'two/da/da3'],

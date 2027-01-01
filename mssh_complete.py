@@ -12253,7 +12253,8 @@ _mssh_complete_share() {
 	# (but for a name with a blank where the command is typed as words: none goes in there, and bash does not count it)
 	(( _mssh_complete_remoting )) && _mssh_complete_in=("${(@)_mssh_complete_in:#*[[:space:]]*}")
 	_mssh_complete_in=("${(@)${(@M)_mssh_complete_in:#*[^[:alnum:]/._+,@%=:-]*}%%[^[:alnum:]/._+,@%=:-]*}")
-	builtin compadd "${_mssh_complete_bare[@]}" -O _mssh_complete_in -a _mssh_complete_in
+	# (without the words that the command's completion leaves out as they stand on the line, as rm's does: rm data da)
+	builtin compadd -F '()' "${_mssh_complete_bare[@]}" -O _mssh_complete_in -a _mssh_complete_in
 	# (those of every call of this TAB: _files gives the files of a pattern and the folders in two)
 	_mssh_complete_lefts+=("${_mssh_complete_in[@]}")
 	(( $#_mssh_complete_lefts && compstate[nmatches] + ${#_mssh_complete_texts} )) || return
@@ -12265,7 +12266,8 @@ _mssh_complete_share() {
 	(( compstate[nmatches] > 1 )) || compstate[insert]=${compstate[insert]/#automenu*/unambiguous}
 	# (zsh writes what several names share without a quote that is closed in the word, "pp"/M as "pp/M: nothing goes in there)
 	[[ -n $QISUFFIX || ${words[CURRENT]//\\?/} != *[\"\']*[\"\']* ]] || compstate[insert]=
-	_mssh_complete_next_compadd -J mssh-left -n -S '' "${_mssh_complete_bare[@]}" - "$_mssh_complete_name"
+	# (and no heading of its own: the names' stands over nothing there)
+	_mssh_complete_next_compadd -J mssh-left -n -S '' -X '' -F '()' "${_mssh_complete_bare[@]}" - "$_mssh_complete_name"
 }
 
 _mssh_complete_keep_head() {
