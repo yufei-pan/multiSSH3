@@ -9680,8 +9680,9 @@ _mssh_complete_tab() {
 	(( ! _mssh_complete_ble )) || { _mssh_complete_ble_words; return 0; }
 	# readline puts in what the words share as they are written, which can end inside an escape: zz\\\ of zz\\\$x and zz\\\&y. One word more, that start without
 	# the backslashes at its end, but never less than what is typed, ends it at a whole character, as at a prompt. Not at a listing (63), nor where whole words
-	# go in: menu-complete (37) and insert-completions (42)
-	if (( ${#COMPREPLY[@]} > 1 && ${COMP_TYPE:-9} != 63 && ${COMP_TYPE:-9} != 37 && ${COMP_TYPE:-9} != 42 )); then
+	# go in: menu-complete (37) and insert-completions (42); nor of an mssh that is the remote command: the outer one, which may leave the names out, would
+	# take that start for a whole name
+	if (( ${#COMPREPLY[@]} > 1 && ${COMP_TYPE:-9} != 63 && ${COMP_TYPE:-9} != 37 && ${COMP_TYPE:-9} != 42 )) && [[ ${FUNCNAME[*]} != *_mssh_complete_delegate* ]]; then
 		# (under completion-ignore-case readline shares the start whatever the case of the letters: so it is looked for, and written as the first word has it)
 		_mssh_complete_lead=${COMPREPLY[0]} _mssh_complete_one=$_mssh_complete_cur
 		(( ! _mssh_complete_icase )) || { _mssh_complete_lead=${_mssh_complete_lead,,}; _mssh_complete_one=${_mssh_complete_one,,}; }

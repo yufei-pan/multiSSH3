@@ -6373,6 +6373,9 @@ BLE_READ_ONCE_MORE_TYPED_ON = [
 	('h ssh n2 cat d-f', ['data-file.txt'], {}, 'h ssh n2 cat data-file.txt ', True),
 	('h ssh n2 cat my', ['My;x'], {'extra': "bind 'set completion-ignore-case on'"}, 'h ssh n2 cat my', True),
 	('h ssh n2 cat d-f', ['data f;x'], {}, 'h ssh n2 cat d-f', True),
+	# (what two names of an inner mssh's share is no name)
+	('h mssh n2 rm zz', ['zz$x', 'zz&y'], {}, 'h mssh n2 rm zz', True),
+	("h 'mssh n2 rm zz", ['zz$x', 'zz&y'], {}, "h 'mssh n2 rm zz", True),
 ]
 
 
