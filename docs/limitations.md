@@ -1525,14 +1525,11 @@ each entry).
 
 ### zsh and ble.sh: a name with a character that a shell may read stays out where the line is read once more
 - Kind: known limitation
-- What the operator sees: in a remote command behind `ssh HOST`, `eval`, `watch`, `pdsh`, `clush` or an `mssh` there, right behind a shell's `-c`, behind a substitution
-  whose quotes read two ways (`$(tr -d "'" < f)`) and in one of the command's that is still open, TAB offers only names of letters, digits and `/ . _ + , @ % = : -`. A name with any other character
-  (`My Data`, `it's`, an emoji, an accent that is a character of its own) does not come, also not in a list. It counts for what TAB puts in: that is what all names here that start as typed share,
-  and no more. With `data1` and `data old` here `"ssh n2 rm -rf da<TAB>` gives `data` and the next TAB lists `data1`; with `My Data` beside `Makefile` `M<TAB>` stays. Type on for the plain one. Beside
-  such a name TAB in ble.sh lists the plain ones and opens no menu of them, and zsh with `menu_complete` set still puts the first plain one in. Not counted are a name with a blank
-  behind an `mssh` in the command in ble.sh, as in bash, and a name in a value that the command splits itself in zsh (`make CFLAGS="-Ipp/a<TAB>`). Names with such a character stay out too in ble.sh behind a `;`, `|` or `&` in a quote of the command's (`"sh -c 'cd /x; cat NAME`), and in zsh
-  in a quoted command behind a substitution that holds a blank in quotes (`'echo "$(date "+%F %T")" > NAME`). In zsh nothing comes once the name being typed holds such a character.
-  Plain names come as on other lines.
+- What the operator sees: where one more shell reads the remote command (behind `ssh HOST`, `eval`, `watch`, `pdsh`, `clush`, an `mssh` there, right behind a shell's `-c`), where its
+  quotes read two ways (`$(tr -d "'" < f)`, in zsh also a blank in quotes in a substitution), and where no answer comes in time, TAB puts in only names of letters, digits and
+  `/ . _ + , @ % = : -`. Any other name (`My Data`, `it's`) is not listed and does not go in. It still counts beside the plain ones: TAB stops where they part, at `data` for `data1`
+  and `data old`. Type on for the plain one. (A name with a blank does not count in a command typed as words, as in bash: none goes in there.) Beside such a name ble.sh lists the plain
+  names and past commands but opens no menu of them; zsh with `menu_complete` or `menu yes` puts the first plain one in all the same.
 - The way out: type the name, quoted once more for the further shell.
 - Why: a name is written for one reading of the line, and half a name handed to zsh's or ble.sh's list took typed text off the line.
 - Revisit when: an operator misses such names there.

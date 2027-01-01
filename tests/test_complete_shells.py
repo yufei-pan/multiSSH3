@@ -6342,11 +6342,14 @@ def test_the_plain_names_alone_come_where_the_line_is_read_once_more(tmp_path, s
 # and after two where it is not finished, and whether it is)
 SHARED_START_FRONTS = ['h ssh n2 zzc @', 'h "ssh n2 zzc @', "h 'ssh n2 zzc @"]
 SHARED_START = [
-	(SHARED_START_FRONTS, ['data1', 'data old'], 'da', 'data', False),
+	(SHARED_START_FRONTS, ['data1', 'data;old'], 'da', 'data', False),
+	(SHARED_START_FRONTS[1:], ['data1', 'data old'], 'da', 'data', False),
 	(SHARED_START_FRONTS, ['data1', 'data old'], 'data1', 'data1', True),
 	(['h "ssh n2 zzc @"\x02', "h 'ssh n2 zzc @'\x02"], ['data1', 'data old'], 'data', 'data', False),
-	(['h eval zzc @', 'h "watch zzc @', 'h ssh n2 zzc "@'], ['data1', 'data old'], 'da', 'data', False),
-	(SHARED_START_FRONTS, ['My Data', 'Makefile'], 'M', 'M', False),
+	(['h eval zzc @', 'h "watch zzc @', 'h ssh n2 zzc "@'], ['data1', 'data;old'], 'da', 'data', False),
+	(SHARED_START_FRONTS[1:], ['My Data', 'Makefile'], 'M', 'M', False),
+	# (a name with a blank goes in nowhere in a command typed as words, and does not count there, as in bash)
+	(SHARED_START_FRONTS[:1], ['My Data', 'Makefile'], 'M', 'Makefile', True),
 	(['h "ssh n2 zzc @'], ['data old'], 'da', 'da', False),
 	(['h ssh n2 zzc @'], ['data1a', 'data1b', 'data;1'], 'da', 'data', False),
 	(["h 'ssh n2 zzc @"], ['s/job;old', 's/job;new', 's/jobs'], 's/', 's/job', False),
@@ -6397,8 +6400,26 @@ def test_the_plain_names_are_listed_beside_one_left_out(tmp_path, shell):
 
 def test_zsh_a_quote_closed_in_the_word_stays_beside_a_name_left_out(tmp_path):
 	# zsh writes what two names share without it, ls "pp"/M as ls "pp/M, with or without mssh
-	line, _ = review_line(tmp_path, 'zsh', 'mssh h ssh n2 cat "pp"/M', files=['pp/My Data', 'pp/Makefile'], read_remote=False)
+	line, _ = review_line(tmp_path, 'zsh', 'mssh h ssh n2 cat "pp"/M', files=['pp/My;Data', 'pp/Makefile'], read_remote=False)
 	assert line == 'mssh h ssh n2 cat "pp"/M'
+
+
+@pytest.mark.parametrize('style, files, typed, name', [
+	# (folders and files in calls of their own)
+	("list-dirs-first true", ['data old/f', 'data1'], 'da', 'data'),
+	# (names that start alike only where the case counts for nothing)
+	("matcher-list 'm:{a-zA-Z}={A-Za-z}'", ['My Documents/f', 'my notes', 'myfile'], 'my', 'my'),
+], ids=['folders-first', 'any-case'])
+def test_zsh_every_name_left_out_at_a_tab_counts(tmp_path, style, files, typed, name):
+	line, _ = review_line(tmp_path, 'zsh', 'mssh h "ssh n2 cat ' + typed, files=files, extra="zstyle ':completion:*' " + style, read_remote=False)
+	assert line == 'mssh h "ssh n2 cat ' + name
+
+
+def test_ble_a_list_beside_a_name_left_out_leaves_no_menu_of_the_tab_before(tmp_path):
+	# (a list in two/, one in two/da/, and back to two/: nothing of that second one goes in there)
+	line, _ = review_line(tmp_path, 'ble', 'mssh h ssh n2 zzc two/', steps=['da/', '\t', '\x7f' * 5, '\t'], files=['two/aa1', 'two/aa2', 'two/da/da;1', 'two/da/da2', 'two/da/da3'],
+		read_remote=False)
+	assert line == 'mssh h ssh n2 zzc two/'
 
 
 _B = '\\'
