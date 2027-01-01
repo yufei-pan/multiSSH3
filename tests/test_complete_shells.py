@@ -8717,16 +8717,20 @@ def test_no_answer_behind_words_that_can_be_a_command_only_plain_names_go_in(set
 		session.close()
 
 
-@pytest.mark.parametrize('front', ['"$(touch ran)"', '"$(touch ran)/x"', '"a(touch ran)"'])
-def test_fish_what_the_hosts_run_in_front_of_the_word_is_plain_text_to_a_completion(tmp_path, front):
-	# a completion that evaluates the words in front of the one typed, as those that some programs write for themselves do
+@pytest.mark.parametrize('command', ['zzwords', 'env zzwords', 'env A=1 zzwords'])
+@pytest.mark.parametrize('front, stands', [('"$(id)"', True), ('"$(id)/x"', True), ('"a (b)"', True), ('"a b"', False), ('plain', False)])
+def test_fish_a_plain_word_stands_for_what_the_hosts_run_in_front_of_the_word(tmp_path, command, front, stands):
+	# (zzwords: a completion that offers the words it was given. fish's own one of env hands it the command behind it)
 	env, home = make_home(tmp_path, HISTORY)
 	build_index(env)
-	work = tmp_path / 'work'
-	work.mkdir()
-	glue = "{}; complete -c zzeval -f -a '(eval echo (commandline -opc)[2..-1] > /dev/null; echo zzlist)'".format(glue_file(home, 'fish'))
-	found = [text for text, _ in fish_complete(env, glue, "mssh h 'zzeval " + front + ' zzl', cwd=work)]
-	assert found == ['zzeval ' + front + ' zzlist'] and not (work / 'ran').exists()
+	(tmp_path / 'work').mkdir()
+	(tmp_path / 'bin').mkdir()
+	(tmp_path / 'bin' / 'zzwords').write_text('#!/bin/sh\n')
+	(tmp_path / 'bin' / 'zzwords').chmod(0o755)
+	env['PATH'] = str(tmp_path / 'bin') + os.pathsep + env.get('PATH', os.environ['PATH'])
+	glue = '{}; source $__fish_data_dir/completions/env.fish; complete -c zzwords -f -a "zz:(string join : -- (string escape -- (commandline -opc)[2..-1]))"'.format(glue_file(home, 'fish'))
+	found = [text.rpartition(' ')[2] for text, _ in fish_complete(env, glue, "mssh h '" + command + ' ' + front + ' z', cwd=tmp_path / 'work')]
+	assert len(found) == 1 and (found == ['zz:_']) == stands, found
 
 
 @pytest.mark.parametrize('engine', [ENGINE, ['false']], ids=['answer', 'no-answer'])

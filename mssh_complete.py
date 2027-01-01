@@ -13319,10 +13319,11 @@ switch "$FISH_VERSION"
 						set -l opened (string match -r -- '^["\'](?=[^~"\'\\\\$`][^"\'\\\\$`]*$)' "$words[-1]")
 						test -n "$opened"; and set words[-1] (string sub -s 2 -- "$words[-1]")
 						test -n "$words[-1]"; and set words[-1] (string replace -ra '\\\\(.)' '$1' -- $words[-1])
-						# (a word in front that holds a command of the hosts' goes quoted, as plain text, as in the bash glue: some completions evaluate the words)
+						# (a plain word stands for one in front that holds a command of the hosts': some completions evaluate the words, and behind sudo, env
+						# and the like they get them with one quoting less)
 						set -l front
 						for name in $words[1..-2]
-							string match -q -- '*(*' $name; and set name (string escape -- $name)
+							string match -q -- '*(*' $name; and set name _
 							set -a front $name
 						end
 						set -l cmdline (string join ' ' -- (string escape -- $front))
