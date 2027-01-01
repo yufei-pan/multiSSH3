@@ -8717,6 +8717,18 @@ def test_no_answer_behind_words_that_can_be_a_command_only_plain_names_go_in(set
 		session.close()
 
 
+@pytest.mark.parametrize('front', ['"$(touch ran)"', '"$(touch ran)/x"', '"a(touch ran)"'])
+def test_fish_what_the_hosts_run_in_front_of_the_word_is_plain_text_to_a_completion(tmp_path, front):
+	# a completion that evaluates the words in front of the one typed, as those that some programs write for themselves do
+	env, home = make_home(tmp_path, HISTORY)
+	build_index(env)
+	work = tmp_path / 'work'
+	work.mkdir()
+	glue = "{}; complete -c zzeval -f -a '(eval echo (commandline -opc)[2..-1] > /dev/null; echo zzlist)'".format(glue_file(home, 'fish'))
+	found = [text for text, _ in fish_complete(env, glue, "mssh h 'zzeval " + front + ' zzl', cwd=work)]
+	assert found == ['zzeval ' + front + ' zzlist'] and not (work / 'ran').exists()
+
+
 @pytest.mark.parametrize('engine', [ENGINE, ['false']], ids=['answer', 'no-answer'])
 @pytest.mark.parametrize('shell', ['readline', 'zsh'])
 def test_a_file_option_behind_a_destination_takes_a_name_quoted_for_this_shell_with_an_answer_or_none(tmp_path, shell, engine):

@@ -13319,7 +13319,13 @@ switch "$FISH_VERSION"
 						set -l opened (string match -r -- '^["\'](?=[^~"\'\\\\$`][^"\'\\\\$`]*$)' "$words[-1]")
 						test -n "$opened"; and set words[-1] (string sub -s 2 -- "$words[-1]")
 						test -n "$words[-1]"; and set words[-1] (string replace -ra '\\\\(.)' '$1' -- $words[-1])
-						set -l cmdline (string join ' ' -- (string escape -- $words[1..-2]))
+						# (a word in front that holds a command of the hosts' goes quoted, as plain text, as in the bash glue: some completions evaluate the words)
+						set -l front
+						for name in $words[1..-2]
+							string match -q -- '*(*' $name; and set name (string escape -- $name)
+							set -a front $name
+						end
+						set -l cmdline (string join ' ' -- (string escape -- $front))
 						if test -n "$words[-1]"
 							set cmdline "$cmdline "(string escape -- $words[-1])
 						else
