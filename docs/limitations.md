@@ -1527,10 +1527,10 @@ each entry).
 - Kind: known limitation
 - What the operator sees: where one more shell reads the remote command (behind `ssh HOST`, `eval`, `watch`, `pdsh`, `clush`, `rsh`, `dsh`, `pssh`, `parallel`, an `mssh` there, right behind a shell's `-c`), where its
   quotes read two ways (`$(tr -d "'" < f)`, in zsh also a blank in quotes in a substitution), and where no answer comes in time, TAB puts in only names of letters, digits and
-  `/ . _ + , @ % = : -`. Any other name (`My Data`, `it's`) is not listed and does not go in. It still counts beside the plain ones: TAB stops where they part, at `data` for `data1`
-  and `data old`. Type on for the plain one. (A name with a blank does not count in a command typed as words, as in bash: none goes in there.) Beside such a name ble.sh lists the plain
-  names and past commands but opens no menu of them; zsh with `menu_complete` or `menu yes` puts the first plain one in all the same. In a folder
-  typed with such a character its plain names still come, and the further shell reads that folder otherwise.
+  `/ . _ + , @ % = : -`. Any other name (`My Data`, `it's`) is not listed and does not go in. It still counts beside the plain ones: TAB stops where they part: `"ssh n2 rm -rf da<TAB>`
+  gives `data` for `data1` and `data old`. Type on for the plain one. (A name with a blank does not count in a command typed as words, as in bash: none goes in there.) Beside such a name
+  ble.sh lists the plain names and past commands but opens no menu of them, and the list stays until Enter; zsh goes through the plain ones from a later TAB, as on any line, with
+  `menu_complete` or `menu yes` from the first. In a folder typed with such a character its plain names still come, and the further shell reads that folder otherwise.
 - The way out: type the name, quoted once more for the further shell.
 - Why: a name is written for one reading of the line, and half a name handed to zsh's or ble.sh's list took typed text off the line.
 - Revisit when: an operator misses such names there.
