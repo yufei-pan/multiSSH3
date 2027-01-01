@@ -1188,6 +1188,10 @@ def test_bash_a_word_of_mssh_s_history_spelled_otherwise_than_the_file_it_names_
 	('mssh h rm zz', ['zz$x', 'zz&y'], (), ''), ('mssh h "rm zz', ['zz$x', 'zz&y'], (), ''), ("mssh h 'rm zz", ['zz$x', 'zz&y'], (), ''), ('mssh h rm "zz', ['zz$x', 'zz&y'], (), ''),
 	('mssh -f zz', ['zz$x', 'zz&y'], (), ''), ('mssh h rm s/zz', ['s/zzab$1', 's/zzab&2'], (), 'ab'), ('mssh h rm -f zz', ['zzMy Data', 'zzMy&x'], (), 'My'),
 	('mssh h rm zz\\\\\\', ['zz$x', 'zz&y'], (), ''), ('mssh h rm h', ['h#ij'], ["\"rm h'#'x\""], ''), ('mssh h rm zz', ['zzab', 'zzac'], (), 'a'),
+	# (the backslashes of names that differ right behind one go in whole, and what is typed next completes them)
+	('mssh h rm zz', ['zz\\a', 'zz\\b'], (), '\\\\\\\\'), ('mssh h "rm zz', ['zz\\a', 'zz\\b'], (), '\\\\\\\\'),
+	# (words that printf %q writes as $'...' shared one that is not closed, and the word typed was gone)
+	('mssh h rm -f zz', ['zz\tA', 'zz\tB'], (), ''), ('mssh h rm -f zz', ['zz\udce9 a', 'zz\udce9 b'], (), ''),
 ])
 def test_bash_the_start_that_names_share_ends_at_a_whole_character(tmp_path, typed, names, history, expected):
 	# readline put in what the written words share, zz\\\ of zz\\\$x and zz\\\&y (what is typed so stays)

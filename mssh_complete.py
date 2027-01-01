@@ -9690,10 +9690,19 @@ _mssh_complete_tab() {
 			while [[ $_mssh_complete_item != "$_mssh_complete_lead"* ]]; do _mssh_complete_lead=${_mssh_complete_lead%?}; done
 			[[ $_mssh_complete_lead == "$_mssh_complete_one"*\\* ]] || break
 		done
-		if [[ $_mssh_complete_lead == "$_mssh_complete_one"*\\ ]]; then
-			_mssh_complete_lead=${_mssh_complete_lead%"${_mssh_complete_lead##*[!\\]}"}
-			(( ${#_mssh_complete_lead} >= ${#_mssh_complete_cur} )) && _mssh_complete_lead=${COMPREPLY[0]:0:${#_mssh_complete_lead}} || _mssh_complete_lead=$_mssh_complete_cur
-			COMPREPLY+=("$_mssh_complete_lead")
+		# (words that printf %q writes as $'...', for a tab or a byte that is no character, share one that is not closed, $'zz\t : there the word added is
+		# what is typed, which stays. Nor is a \ cut off where every word goes on behind it with a letter, a digit or one of ._-, which no writing here
+		# puts a \ in front of: the \ are a name's own then, whole, zz\\\\ of zz\\\\a and zz\\\\b)
+		if [[ $COMPREPLY == *\$\'* && $COMPREPLY != "$_mssh_complete_cur"* ]]; then
+			COMPREPLY+=("$_mssh_complete_cur")
+		elif [[ $_mssh_complete_lead == "$_mssh_complete_one"*\\ ]]; then
+			for _mssh_complete_item in "${COMPREPLY[@]}"; do
+				[[ ${_mssh_complete_item:${#_mssh_complete_lead}} == [[:alnum:]._-]* ]] && continue
+				_mssh_complete_lead=${_mssh_complete_lead%"${_mssh_complete_lead##*[!\\]}"}
+				(( ${#_mssh_complete_lead} >= ${#_mssh_complete_cur} )) && _mssh_complete_lead=${COMPREPLY[0]:0:${#_mssh_complete_lead}} || _mssh_complete_lead=$_mssh_complete_cur
+				COMPREPLY+=("$_mssh_complete_lead")
+				break
+			done
 		fi
 	fi
 	return 0
