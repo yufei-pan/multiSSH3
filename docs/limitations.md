@@ -402,7 +402,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   - Typed among the hosts beside a jump host or a proxy in `-ea`: it goes there as a host's name, and into its log:
     [its entry](#a-password-typed-among-the-hosts-beside-a-jump-host-in--ea-goes-to-that-jump-host).
   - Kept in files in ble.sh's run folder by a glue file from before 6.78, which writes the line as typed and up to 1,000 lines of the
-    shell's history there (README, [Upgrading to 6.78](../README.md#upgrading-to-678-from-677)).
+    shell's history there ([Upgrading to 6.78](upgrading.md#upgrading-to-678-from-677)).
 
   Not cases of this list, as far as mssh shows anything (what TAB learns from some lines mssh stops at is a case above: `-zhunter2`):
   the lines mssh stops at (exit 2) before anything is echoed, recorded or run, where the word stands in front of the remote command,
@@ -411,7 +411,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   before the `--` (`mssh '-u root -p hunter2' web1 uptime`; not one whose first option has its value written in the word,
   `'-uroot -phunter2'`, a case above), a word with whitespace in front of a `-` and more parts, a hosts word holding whitespace
   or one of `,` `;` `|` `/` `&` and a part of two characters or more that starts with `-` (README,
-  [Upgrading to 6.71](../README.md#upgrading-to-671-from-669) and [to 6.72](../README.md#upgrading-to-672-from-671)), and, before the
+  [Upgrading to 6.71](upgrading.md#upgrading-to-671-from-669) and [to 6.72](upgrading.md#upgrading-to-672-from-671)), and, before the
   `--`, a word holding whitespace that goes on after a password option's whole name with no `=` (`'--passwordhunter2 more'`:
   [its entry](#a-password-glued-to-an-options-name-with-no--or-space-is-named-in-msshs-error-and-run-shown-and-recorded-on-python-36)).
   None of them stops the value of `-ea` or `-ia`, which is taken whole, whitespace in front too.

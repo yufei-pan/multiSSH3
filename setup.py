@@ -21,7 +21,7 @@ setup(
     name='multiSSH3',
     version=version,
     description='Run commands on multiple hosts via SSH',
-    long_description=open('README.md', encoding='utf-8').read(),
+    long_description=open('README.md', encoding='utf-8').read().replace('](docs/', '](https://github.com/yufei-pan/multiSSH3/blob/main/docs/'),  # (PyPI's page cannot follow a relative link)
     long_description_content_type='text/markdown',
     author='Yufei Pan',
     author_email='pan@zopyr.us',

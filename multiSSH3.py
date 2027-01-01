@@ -11,7 +11,6 @@ import errno
 import functools
 import getpass
 import glob
-import hashlib
 import io
 import ipaddress
 import itertools
@@ -35,13 +34,13 @@ import tempfile
 import textwrap
 import threading
 import time
-import typing
 from contextlib import contextmanager
 import unicodedata
 from uuid import uuid4
 from collections import Counter, defaultdict, deque, ChainMap, namedtuple
+from collections.abc import Mapping
 from itertools import count, product
-from pprint import pformat
+# hashlib and pprint are imported where they are used, and typing is not: most starts need none of them (tests/test_start_imports.py)
 try:
 	import fcntl
 except ImportError:  # not POSIX (Windows): the folder of ssh's logs is made without a lock (see _ssh_log_folder)
@@ -205,7 +204,7 @@ def _setting_type(name):
 #%% ------------ Pre Helper Functions ----------------
 def cache_decorator(user_function):
 	def _make_hashable(item):
-		if isinstance(item, typing.Mapping):
+		if isinstance(item, Mapping):
 			# Sort items so that {'a':1, 'b':2} and {'b':2, 'a':1} hash the same
 			return tuple(
 				( _make_hashable(k), _make_hashable(v) )
@@ -1341,8 +1340,10 @@ class Host:
 	def __iter__(self):
 		return zip(['name', 'command', 'returncode', 'stdout', 'stderr'], [self.name, self.command, self.returncode, self.stdout, self.stderr])
 	def __repr__(self):
+		from pprint import pformat
 		return f"Host(\n{pformat(self.__dict__)}\n)"
 	def __str__(self):
+		from pprint import pformat
 		return f"Host(\n{pformat(dict(self))}\n)"
 	def get_output_hash(self):
 		return hash((
@@ -4845,8 +4846,10 @@ def _listed_as(name, ip, prefix, extraargs):
 	'''A host's name on the list of unreachable hosts: _reached_as, and, where -ea names a route (_ea_route), a mark of that route behind a blank.'''
 	# (a digest, as a ProxyCommand can hold a password; 12 hex digits put two routes alike with a chance of 1 in 2^48; of two -p, ssh takes the first)
 	route = sorted(_ea_route(extraargs), key=lambda item: item[0])
-	mark = ' ' + hashlib.sha256(repr(route).encode()).hexdigest()[:12] if route else ''
-	return _reached_as(name, ip, prefix) + mark
+	if not route:
+		return _reached_as(name, ip, prefix)
+	import hashlib
+	return _reached_as(name, ip, prefix) + ' ' + hashlib.sha256(repr(route).encode()).hexdigest()[:12]
 
 def _interface_prefix_warning(prefix, names):
 	'''The warning for hosts an interface IP prefix cannot apply to: mssh connects to them by name.'''
@@ -7362,10 +7365,9 @@ def runtime_dir(create=True):
 	return None
 
 # the unreachable list's file in mssh's runtime directory: hosts with when each stops being skipped, on the wall clock, after a
-# line saying when it was written. The name says the format: 6.55 and earlier keep theirs (on the monotonic clock) under the old
-# name and never read this one; this mssh reads theirs only where it has no file of its own yet (_read_6_55_unavailable_hosts)
+# line saying when it was written. The name says the format: 6.55 and earlier keep theirs (on the monotonic clock) under
+# another name (unavailable_hosts.csv), which this mssh does not read
 _UNAVAILABLE_HOSTS_FILE = 'unavailable_hosts.v2.csv'
-_UNAVAILABLE_HOSTS_FILE_6_55 = 'unavailable_hosts.csv'
 
 def _unavailable_hosts_file_path(create=True):
 	'''
@@ -7622,48 +7624,6 @@ def _read_unavailable_hosts_file(path, now=None):
 		eprint("Warning: Unable to read unavailable hosts from {!r}: {}".format(path, exc))
 	shift = max(0, written - current_time) if written is not None else 0
 	return {host: int(expiry - shift) for host, expiry in entries.items() if expiry - shift > current_time}
-
-# CPython 3.7 to 3.9 on macOS count time.monotonic() from the process's first call (pytime.c subtracts a "time zero" from
-# mach_absolute_time(); 3.6 and 3.10 to 3.14 do not): there a time.monotonic() another process wrote means nothing
-_MONOTONIC_FROM_PROCESS_START = sys.platform == 'darwin' and (3, 7) <= sys.version_info[:2] < (3, 10)
-
-def _read_6_55_unavailable_hosts(path, max_ttl):
-	'''
-	6.55's unreachable list (_UNAVAILABLE_HOSTS_FILE_6_55), on the wall clock: read by each run that finds no list of its own,
-	until one writes that, so the hosts 6.55 listed stay skipped across the upgrade (a skipped host does not count toward the exit
-	code: 6.51). Where the system has a boot id, only a file that records this boot's counts (its time.monotonic() expiries mean
-	nothing in another); one with no #boot_id line, which 6.55 kept within -uhe, gives nothing: an older mssh wrote it only where
-	it could not read /proc, and trying those hosts is the safe error. Where the system has none (macOS), 6.55's rule there:
-	nothing if an entry lies more than max_ttl (this run's -uhe) away, which only a clock that has since started again gives
-	(6.55 then dropped the file), and nothing where this Python's clock counts from the process's start
-	(_MONOTONIC_FROM_PROCESS_START). Each host keeps the time it had left. The file is never written or removed: a 6.55 beside
-	this mssh keeps its own.
-	'''
-	try:
-		with open('/proc/sys/kernel/random/boot_id') as handle:
-			boot_id = handle.read().strip()
-	except OSError:
-		boot_id = None
-	try:
-		with open(path) as handle:
-			lines = [line.strip().split(',') for line in handle]
-	except FileNotFoundError:
-		return {}
-	except (OSError, ValueError) as exc:
-		# a byte the locale cannot decode: 6.55 warned and went on too
-		eprint("Warning: Unable to read unavailable hosts from {!r}: {}".format(path, exc))
-		return {}
-	now_wall, now_monotonic = time.time(), time.monotonic()
-	entries = {parts[0]: int(parts[1]) for parts in lines
-		if len(parts) == 2 and parts[0] and parts[0][0] != '#' and parts[1].isdecimal()}
-	if boot_id:
-		if ['#boot_id', boot_id] not in lines:
-			return {}
-	elif _MONOTONIC_FROM_PROCESS_START:
-		return {}
-	elif max_ttl and max_ttl > 0 and any(expiry - now_monotonic > max_ttl for expiry in entries.values()):
-		return {}
-	return {host: int(now_wall + expiry - now_monotonic) for host, expiry in entries.items() if expiry > now_monotonic}
 
 
 def _write_unavailable_hosts_file(path, unavailable_hosts, available_hosts=(), now=None):
@@ -8588,19 +8548,13 @@ def run_command_on_hosts(hosts = DEFAULT_HOSTS,commands = None,oneonone = DEFAUL
 		__global_suppress_printout = True
 	unavailable_path = _unavailable_hosts_file_path()
 	if unavailable_path:
-		read_from = unavailable_path
+		# (a host that another mssh took off since this program's last run is off here too)
 		if os.path.exists(unavailable_path):
-			loaded_unavailable = _read_unavailable_hosts_file(unavailable_path)
-			# (a host that another mssh took off since this program's last run is off here too)
 			__globalUnavailableHosts.clear()
-		else:
-			# after an upgrade from 6.55 a run reads its list, until one writes ours (with the hosts it read, as any list it read):
-			# from then on ours is the list (a host this mssh takes off stays off)
-			read_from = os.path.join(os.path.dirname(unavailable_path), _UNAVAILABLE_HOSTS_FILE_6_55)
-			loaded_unavailable = _read_6_55_unavailable_hosts(read_from, unavailable_host_expiry)
+		loaded_unavailable = _read_unavailable_hosts_file(unavailable_path)
 		__globalUnavailableHosts.update(loaded_unavailable)
 		if loaded_unavailable and not __global_suppress_printout:
-			eprint("Read unavailable hosts from the file {}".format(read_from))
+			eprint("Read unavailable hosts from the file {}".format(unavailable_path))
 	max_connections = _normalize_max_connections(max_connections)
 	this_run_only = False
 	if called and skip_unreachable is None:
@@ -9410,6 +9364,19 @@ class _MsshArgumentParser(argparse.ArgumentParser):
 	# a parser that is only asked how it reads a line prints nothing (_as_up_to_6_91)
 	quiet = False
 
+	def format_help(self):
+		# (not in get_parser: each run makes parsers, and the help alone needs pprint)
+		from pprint import pformat
+		self.epilog = (
+			f"Terminal color capability: {get_terminal_color_capability()}\n"
+			f"Found bins: \n{pformat(set(_binPaths.values()))}\n"
+			f"Missing bins: \n{pformat(_binCalled - set(_binPaths.keys()))}\n"
+			f"Config file chain: \n{pformat(CONFIG_FILE_CHAIN)}\n"
+			f"Hosts Env files searched:\n{pformat(DEFAULT_ENV_FILES)}\n\n"
+			f"{REMOTE_OPTIONS_HINT}"
+		)
+		return super(_MsshArgumentParser, self).format_help()
+
 	def _print_message(self, message, file=None):
 		if not self.quiet:
 			super(_MsshArgumentParser, self)._print_message(message, file)
@@ -9450,16 +9417,10 @@ class _AddHosts(argparse._AppendAction):
 		setattr(namespace, self.dest, values)
 
 def get_parser():
+	# (kept for the process: asked before the curses display's fallback changes TERM)
+	get_terminal_color_capability()
 	parser = _MsshArgumentParser(
 		description='Run a command on multiple hosts, Use #HOST# or #HOSTNAME# to replace the host name in the command.',
-		epilog=(
-			f"Terminal color capability: {get_terminal_color_capability()}\n"
-			f"Found bins: \n{pformat(set(_binPaths.values()))}\n"
-			f"Missing bins: \n{pformat(_binCalled - set(_binPaths.keys()))}\n"
-			f"Config file chain: \n{pformat(CONFIG_FILE_CHAIN)}\n"
-			f"Hosts Env files searched:\n{pformat(DEFAULT_ENV_FILES)}\n\n"
-			f"{REMOTE_OPTIONS_HINT}"
-		),
 		formatter_class=argparse.RawTextHelpFormatter,
 	)
 	parser.add_argument('hosts', metavar='hosts', type=str, nargs='?', help=_plain_help(f'Hosts to run the command on, use "," to seperate hosts. (default: {DEFAULT_HOSTS})'),default=DEFAULT_HOSTS)
@@ -9953,8 +9914,10 @@ def _one_command(words):
 	The words of a remote command typed without quotes as one command, as if they stood in quotes: joined with blanks, as ssh does, but a word with a blank in
 	it, and an empty one, is quoted again (grep 'a b' f; find "$D" -delete with D empty, where `find -delete` would empty the home directory). A blank only in
 	front keeps its quotes too (grep -c ' 500' f); but one word alone that is an option, ' -pv' (a script's flags built from empty), goes as it is.
+	Words in front with nothing or blanks alone in them (a script's "$A" "$B") stay unquoted: in quotes the first would be the program's name.
 	'''
-	return ' '.join(words[:1] + [word if word.split() == [word] or word.split() == [word.lstrip()] and _dash_after_whitespace(word) else shlex.quote(word) for word in words[1:]])
+	start = next((at for at, word in enumerate(words) if word.strip()), 0) or 1
+	return ' '.join(words[:start] + [word if word.split() == [word] or word.split() == [word.lstrip()] and _dash_after_whitespace(word) else shlex.quote(word) for word in words[start:]])
 
 # the IPMI options: argparse dest -> IPMI definition key
 _IPMI_OPTIONS = (

@@ -1,4 +1,3 @@
-import locale
 import os
 import re
 import stat
@@ -228,19 +227,13 @@ def test_mssh_complete_reads_the_list_mssh_writes_by_the_same_rule(tmp_path, mon
 
 
 # a process whose time.monotonic() counts from its own start, as CPython 3.7 to 3.9 on macOS count it (plus MONO_AT seconds, as if
-# that far into its run), on a system with no boot id (macOS has none)
+# that far into its run)
 _PER_PROCESS_CLOCK = (
-	"import builtins, os, time\n"
+	"import os, time\n"
 	"_real = time.monotonic\n"
 	"_start = _real()\n"
 	"_at = float(os.environ.get('MONO_AT', '0.004'))\n"
 	"time.monotonic = lambda: _real() - _start + _at\n"
-	"_open = builtins.open\n"
-	"def _no_boot_id(file, *args, **kwargs):\n"
-	"	if file == '/proc/sys/kernel/random/boot_id':\n"
-	"		raise FileNotFoundError(2, 'No such file or directory', file)\n"
-	"	return _open(file, *args, **kwargs)\n"
-	"builtins.open = _no_boot_id\n"
 )
 # an ssh whose connect times out: its line to the file after -E, as OpenSSH writes it, and 255
 _TIMED_OUT_SSH = (
@@ -559,26 +552,6 @@ def test_a_longer_expiry_than_this_run_s_is_kept(monkeypatch, tmp_path):
 	assert 3600 - WAIT < multiSSH3._read_unavailable_hosts_file(str(path))["mock-a"] - multiSSH3.time.time() <= 3600
 
 
-def _boot_id():
-	try:
-		with open("/proc/sys/kernel/random/boot_id") as handle:
-			return handle.read().strip()
-	except OSError:
-		return None
-
-
-needs_boot_id = pytest.mark.skipif(not _boot_id(), reason="6.55's list counts only with the boot id it records (Linux)")
-
-
-def _6_55_list(boot, names, left=300):
-	'''6.55's unavailable_hosts.csv in the runtime directory, as it writes it: the boot's id, then monotonic expiries.'''
-	path = os.path.join(os.path.dirname(multiSSH3._unavailable_hosts_file_path()), "unavailable_hosts.csv")
-	text = "#boot_id,{}\n".format(boot) + "".join("{},{}\n".format(name, int(multiSSH3.time.monotonic() + left)) for name in names)
-	with open(path, "w") as handle:
-		handle.write(text)
-	return path, text
-
-
 def _main_ran(monkeypatch, argv):
 	'''main(argv) with every command succeeding; returns (exit code, hosts run on).'''
 	monkeypatch.setattr(multiSSH3, "__globalUnavailableHosts", {})
@@ -592,176 +565,25 @@ def _main_ran(monkeypatch, argv):
 	return exc_info.value.code, ran
 
 
-@needs_boot_id
-def test_after_an_upgrade_the_hosts_6_55_listed_stay_listed(monkeypatch, capsys):
-	# the first 6.56 run has no list of its own: it reads 6.55's by 6.55's rule (this boot's id), skips its hosts (exit 0, as
-	# the user's 6.51 words ask) and writes them to its own list; 6.55's file stays as it was, for a 6.55 beside this one
-	old, text = _6_55_list(_boot_id(), ["mock-a"])
+def test_after_an_upgrade_from_6_55_its_list_is_not_read(monkeypatch, capsys):
+	# (its times are on another clock.) The first run tries each host, and the old file stays as it was, for a 6.55 beside this one
 	path = multiSSH3._unavailable_hosts_file_path()
-	assert os.path.basename(path) == "unavailable_hosts.v2.csv" and not os.path.exists(path)
-
-	code, ran = _main_ran(monkeypatch, ["mock-a,mock-b", "true"])
-
-	assert code == 0 and ran == ["mock-b"]
-	assert "Skipping unavailable host: mock-a" in capsys.readouterr().err
-	assert 300 - WAIT < multiSSH3._read_unavailable_hosts_file(path)["mock-a"] - multiSSH3.time.time() <= 300
-	with open(old) as handle:
-		assert handle.read() == text
-
-
-@needs_boot_id
-def test_6_55_s_list_of_another_boot_gives_nothing(monkeypatch):
-	# as 6.55 read it: its monotonic expiries mean nothing in another boot
-	old, text = _6_55_list("another-boot", ["mock-a"])
+	old = os.path.join(os.path.dirname(path), "unavailable_hosts.csv")
+	try:
+		with open("/proc/sys/kernel/random/boot_id") as handle:
+			boot = "#boot_id,{}".format(handle.read())
+	except OSError:
+		boot = ""
+	text = "{}mock-a,{}\n".format(boot, int(multiSSH3.time.monotonic() + 300))
+	with open(old, "w") as handle:
+		handle.write(text)
 
 	code, ran = _main_ran(monkeypatch, ["mock-a,mock-b", "true"])
 
 	assert code == 0 and sorted(ran) == ["mock-a", "mock-b"]
+	assert "unavailable" not in capsys.readouterr().err and not multiSSH3._read_unavailable_hosts_file(path)
 	with open(old) as handle:
 		assert handle.read() == text
-
-
-@needs_boot_id
-def test_beside_its_own_list_6_55_s_is_not_read(monkeypatch):
-	# a 6.55 run on the same machine since the upgrade: this mssh has its own list, and reads only that
-	old, text = _6_55_list(_boot_id(), ["mock-a"])
-	now = multiSSH3.time.time()
-	with open(multiSSH3._unavailable_hosts_file_path(), "w") as handle:
-		handle.write("#written,{}\nmock-b,{}\n".format(int(now), int(now + 300)))
-
-	code, ran = _main_ran(monkeypatch, ["mock-a,mock-b", "true"])
-
-	assert code == 0 and ran == ["mock-a"]
-	with open(old) as handle:
-		assert handle.read() == text
-
-
-@needs_boot_id
-def test_6_55_s_list_is_read_by_its_own_rule(tmp_path, monkeypatch):
-	# the boot id must match; an entry past its time is dropped, the others keep their time left on the wall clock. Where the
-	# system has no boot id, the rows below (test_without_a_boot_id_...) give 6.55's rule there
-	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 1000.0)
-	monkeypatch.setattr(multiSSH3.time, "time", lambda: 1800000000.0)
-	path = tmp_path / "unavailable_hosts.csv"
-	path.write_text("#boot_id,{}\nlive,1300\npast,999\nbad,x\n".format(_boot_id()))
-
-	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == {"live": 1800000300}
-	# no #boot_id line on a system with one: only a 6.55 that could not read /proc wrote it; nothing comes (6.55 kept it within
-	# -uhe): those hosts are tried, the safe error
-	path.write_text("live,1300\n")
-	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == {}
-	assert multiSSH3._read_6_55_unavailable_hosts(str(tmp_path / "none.csv"), 600) == {}
-
-
-@needs_boot_id
-@pytest.mark.parametrize("first, ran", [(["-a", "mock-a", "true"], ["mock-a"]), (["-ci", "-a", "mock-a"], [])],
-	ids=["-a", "copy_id"])
-def test_a_host_this_mssh_took_off_does_not_come_back_from_6_55_s_list(monkeypatch, capsys, first, ran):
-	# 6.55 listed mock-a; the first run here reads that, tries mock-a under -a (a command, or a copy of the id on the terminal),
-	# finds it up and takes it off. The next plain run reads only this mssh's list, where it is off (it came back from 6.55's,
-	# skipped with exit 0). The copy runs alone: a command after it would take mock-a off by itself under -a
-	_6_55_list(_boot_id(), ["mock-a"])
-	monkeypatch.setattr(multiSSH3, "_run_on_terminal", lambda command: 0)
-	monkeypatch.setattr(multiSSH3, "_binPaths", dict(multiSSH3._binPaths, **{"ssh-copy-id": "/bin/ssh-copy-id"}))
-
-	assert _main_ran(monkeypatch, first) == (0, ran)
-	assert _main_ran(monkeypatch, ["mock-a", "true"]) == (0, ["mock-a"])
-	assert "Skipping unavailable host" not in capsys.readouterr().err
-
-
-@needs_boot_id
-def test_a_list_of_its_own_with_no_live_host_is_this_mssh_s_list(monkeypatch):
-	# its file is there (its last run listed none): 6.55's beside it is not read
-	_6_55_list(_boot_id(), ["mock-a"])
-	with open(multiSSH3._unavailable_hosts_file_path(), "w") as handle:
-		handle.write("#written,{}\n".format(int(multiSSH3.time.time())))
-
-	code, ran = _main_ran(monkeypatch, ["mock-a,mock-b", "true"])
-
-	assert code == 0 and sorted(ran) == ["mock-a", "mock-b"]
-
-
-def _no_boot_id(monkeypatch):
-	'''The system has no boot id (macOS): its file cannot be opened.'''
-	import builtins
-	real_open = builtins.open
-
-	def no_boot_id(file, *args, **kwargs):
-		if file == "/proc/sys/kernel/random/boot_id":
-			raise FileNotFoundError(2, "No such file or directory", file)
-		return real_open(file, *args, **kwargs)
-
-	monkeypatch.setattr(builtins, "open", no_boot_id)
-
-
-@pytest.mark.parametrize("text, max_ttl, expected", [
-	# what 6.55's next run kept: the live entries, each with the time it had left
-	("live,1300\npast,999\n", 600, {"live": 1800000300}),
-	# an entry more than -uhe away can only come from a clock that started again: 6.55 dropped the file, nothing comes
-	("live,1300\nfar,1700\n", 600, {}),
-	("live,1300\nfar,1700\n", 3600, {"live": 1800000300, "far": 1800000700}),
-	("live,1300\nfar,1700\n", 0, {"live": 1800000300, "far": 1800000700}),
-	# the file's boot id says nothing where the system has none (6.55 did not read it there)
-	("#boot_id,x\nlive,1300\n", 600, {"live": 1800000300}),
-])
-def test_without_a_boot_id_6_55_s_list_is_read_by_6_55_s_rule_there(tmp_path, monkeypatch, text, max_ttl, expected):
-	_no_boot_id(monkeypatch)
-	monkeypatch.setattr(multiSSH3, "_MONOTONIC_FROM_PROCESS_START", False)
-	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 1000.0)
-	monkeypatch.setattr(multiSSH3.time, "time", lambda: 1800000000.0)
-	path = tmp_path / "unavailable_hosts.csv"
-	path.write_text(text)
-
-	assert multiSSH3._read_6_55_unavailable_hosts(str(path), max_ttl) == expected
-
-
-@pytest.mark.parametrize("written_at, read_at, from_process_start", [
-	# 6.55 on a clock counting from the boot (3.10 and later on macOS: 86400 s up), this one from its own start (3.7 to 3.9)
-	(86400.0, 0.011, True),
-	# the other way round: 6.55's entry (5 s into its run) is far behind this clock, so it is past
-	(5.0, 86400.0, False),
-])
-def test_without_a_boot_id_an_entry_of_another_kind_of_clock_is_not_live(tmp_path, monkeypatch, written_at, read_at,
-		from_process_start):
-	# even under a -uhe long enough for 6.55's rule to keep it
-	_no_boot_id(monkeypatch)
-	monkeypatch.setattr(multiSSH3, "_MONOTONIC_FROM_PROCESS_START", from_process_start)
-	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: read_at)
-	path = tmp_path / "unavailable_hosts.csv"
-	path.write_text("node1,{}\n".format(int(written_at + 600)))
-
-	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 10 ** 8) == {}
-
-
-@pytest.mark.parametrize("text, expected", [
-	# a line int() cannot read though isdigit() takes it: skipped, the rest read
-	("#boot_id,{boot}\nsquared,1²\nlive,1300\n", {"live": 1800000300}),
-	# a byte the locale cannot decode: a warning, nothing read, and the run goes on (6.55 warned too)
-	(b"#boot_id,{boot}\nlive,1300\n\xff\xfejunk\n", {}),
-])
-def test_a_6_55_list_that_cannot_be_read_gives_a_warning_not_a_traceback(tmp_path, monkeypatch, capsys, text, expected):
-	monkeypatch.setattr(multiSSH3, "_MONOTONIC_FROM_PROCESS_START", False)
-	monkeypatch.setattr(multiSSH3.time, "monotonic", lambda: 1000.0)
-	monkeypatch.setattr(multiSSH3.time, "time", lambda: 1800000000.0)
-	path = tmp_path / "unavailable_hosts.csv"
-	boot = _boot_id() or "none"
-	# mssh reads the file in the locale's encoding
-	encoding = locale.getpreferredencoding(False)
-	if isinstance(text, bytes):
-		try:
-			b"\xff\xfe".decode(encoding)
-			pytest.skip("this locale's encoding decodes every byte")
-		except UnicodeDecodeError:
-			pass
-		path.write_bytes(text.replace(b"{boot}", boot.encode()))
-	else:
-		try:
-			path.write_bytes(text.format(boot=boot).encode(encoding))
-		except UnicodeEncodeError:
-			pytest.skip("this locale's encoding has no such digit (ASCII: Python 3.6 under the C locale)")
-
-	assert multiSSH3._read_6_55_unavailable_hosts(str(path), 600) == expected
-	assert ("Warning: Unable to read unavailable hosts from" in capsys.readouterr().err) is (expected == {})
 
 
 def _unreachable_after_run(monkeypatch, tmp_path, host, cached=()):

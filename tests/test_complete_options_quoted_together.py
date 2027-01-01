@@ -721,7 +721,7 @@ def test_the_engine_s_own_suggestion_comes_first():
 	assert [line for line in text.split('\n') if line.startswith('G ')] == ['G line\tu\\[01-16\\] "nvidia-smi"']
 
 
-# ~/.mssh_history lines an older mssh wrote, still listed by the Ctrl-R tab and TAB: the approved old-lines limitation (README,
+# ~/.mssh_history lines an older mssh wrote, still listed by the Ctrl-R tab and TAB: the approved old-lines limitation (docs/upgrading.md,
 # "Upgrading to 6.69"; docs/limitations.md), unchanged in 0.36. The third is also what mssh writes today for a quoted remote command
 # ('ls --pass hunter2 -a' is the remote program's own word, no password option of mssh's), and is listed as any command is
 OLD_LINES = [

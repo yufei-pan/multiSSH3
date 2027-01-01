@@ -915,7 +915,9 @@ def _one_command(texts):
 	'''
 	if len(texts) < 2 or _in_quotes(texts[0]) or not any(map(_dash_led, texts)):
 		return None
-	return ' '.join(texts[:1] + [_requoted(text) for text in texts[1:]])
+	# (words in front that are empty or blank stay unquoted)
+	start = next((at for at, text in enumerate(texts) if text.strip()), 0) or 1
+	return ' '.join(texts[:start] + [_requoted(text) for text in texts[start:]])
 
 def _requoted(text):
 	'''A word of such a command as the remote shell gets it.'''
