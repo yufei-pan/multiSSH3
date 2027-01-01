@@ -3923,8 +3923,8 @@ def test_zsh_a_folder_typed_whole_gets_its_slash_and_tab_goes_into_it(tmp_path):
 	lines = zsh_cursor_lines(tmp_path, rows, ['cat zzd', 'make LDFLAGS=-Llib'], ['sub/my dir/inner', 'am/a&b/inner', "ap/a'b/inner", 'zzd/y', 'two/my dir/x',
 		'two/my dir2/x', 'lib/libx.a'])
 	into = lambda front, name, inner, end: [front + name + end, front + name + '/' + end, front + name + '/' + inner + end]
-	assert lines == [into('mssh h "ls sub/', 'my\\\\ dir', 'inner ', '|"'), into('mssh h "ls am/', 'a\\\\&b', 'inner ', '|"'),
-		into('mssh h "ls ap/', "a\\\\'b", 'inner ', '|"'), into('mssh h "cat ', 'zzd', 'y ', '|"'), into('mssh h cat ', 'zzd', 'y ', '|'),
+	assert lines == [into('mssh h "ls sub/', 'my\\\\ dir', 'inner', '|"'), into('mssh h "ls am/', 'a\\\\&b', 'inner', '|"'),
+		into('mssh h "ls ap/', "a\\\\'b", 'inner', '|"'), into('mssh h "cat ', 'zzd', 'y', '|"'), into('mssh h cat ', 'zzd', 'y ', '|'),
 		['mssh h "ls two/my\\\\ dir|"'] * 2, ['mssh h make LDFLAGS="-Llib/|', 'mssh h make LDFLAGS="-Llib/libx.a|']], lines
 
 
