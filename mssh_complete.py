@@ -13179,9 +13179,7 @@ switch "$FISH_VERSION"
 				not string match -q -- '-*' "$word"
 				return
 			end
-			# (nor behind two words side by side that are no options: the second one can be the remote command, whose option it is then. One that ends in a / is
-			# none: a copy's destination, mssh h /srv/ -f)
-			contains -- $words[-1] $named; and not contains -- -- $words[1..-2]; and not string match -qr -- '( \$?[[:alnum:]./~_{][^ ]*)( -[^ ]*| )* \$?[[:alnum:]./~_{]([^ ]*[^ /])?( |$)' " $words[1..-2]"
+			contains -- $words[-1] $named; and not contains -- -- $words[1..-2]
 		end
 		function __mssh_complete_under --argument-names word
 			# the names after word that start with its directories, which are the remote host's: fish completes each as the start of one of
@@ -13260,11 +13258,17 @@ switch "$FISH_VERSION"
 				set -l option $given[-1]
 				string match -q -- '-*=*' "$word"; and set option (string replace -r '(?s)=.*' '' -- "$word")
 				string match -qr -- '^(-G|-gm|--gather_mode)$' $given; and contains -- "$option" -f -s -fs --file --file_sync; and set remote 1
-				__mssh_complete_local_word "$word"; and __mssh_complete_file_names "$word" $remote
+				# (behind two words side by side that are no options plain names alone, as in the bash glue)
+				set -l out '^$'
+				string match -qr -- '@TWO_WORDS@' " $given[2..-1]"; and set out '^[^\t]*[^\t[:alnum:]/._+,@%=:-]'
+				# (none where one of them is not plain: the plain ones alone would go in as if they were all, zz1 beside zz&c)
+				set -l names (__mssh_complete_local_word "$word"; and __mssh_complete_file_names "$word" $remote)
+				set -q names[1]; and not string match -qr -- $out $names; and printf '%s\n' $names
 				return
 			end
 			set -l files 0
 			set -l whole 0
+			set -l spaced 0
 			for line in $lines
 				set -l rest (string sub -s 3 -- "$line")
 				switch (string sub -l 1 -- "$line")
@@ -13272,6 +13276,7 @@ switch "$FISH_VERSION"
 						for item in (string split ' ' -- "$rest")
 							contains -- $item files; and set files 1
 							contains -- $item whole; and set whole 1
+							contains -- $item spaced; and set spaced 1
 							contains -- $item remote; and set remote 1
 						end
 					case C
@@ -13313,7 +13318,12 @@ switch "$FISH_VERSION"
 						set -l items (string match -q -- '-*' "$typed"; or complete -C "$typed")
 						for item in (__mssh_complete_under "$words[-1]" $items)
 							set -l parts (string split -m 1 \t -- $item)
-							string match -qr -- $blank $parts[1]; and continue
+							# (D spaced: behind an option of the command mssh quotes a word with a blank in it for the hosts, so it goes in for this shell alone)
+							set -l once 0
+							if string match -qr -- $blank $parts[1]
+								test $spaced = 1; and not string match -qr -- '[\t\n\x{01}]|^\s|\s$' $parts[1]; or continue
+								set once 1
+							end
 							# a function of this shell's own is no command on the remote host, as in the bash glue
 							# (_mssh_complete_delegate): by name, a leading underscore (the glue's, fish's __fish_*) or
 							# fish's own that only make sense in fish, unless a file here or a command on PATH has the
@@ -13328,7 +13338,9 @@ switch "$FISH_VERSION"
 							# (a control character stands in for the backslash: fish 3.3 reads a backslash before $1 as quoting it). A
 							# ~ a name starts with too: the word went to complete -C escaped, so it is a local name's, which the remote
 							# shell would expand
-							if test -z "$opened"
+							if test $once = 1
+								:
+							else if test -z "$opened"
 								set parts[1] (string replace -ra -- $chars \x01'$1' $parts[1] | string replace -r -- '^~' \x01'~' | string replace -a \x01 '\\')
 							else
 								# (inside the quote opened, which ends behind a name, not behind a directory; none that it would not keep as it is)
