@@ -1399,7 +1399,8 @@ Found while confirming and reviewing 6.40's items (the user's words are in each 
   command: it completes `f` as an argument of a command `my`, and history's whole commands come. Typing the whole command
   in quotes (`mssh h 'cat my<TAB>`) completes names holding whitespace. A word typed without quotes gets such a name
   only behind a word of the command that starts with a `-` (`mssh h rm -f My<TAB>`, from 6.93 on; not `mssh h cat My<TAB>`, nor in a folder typed for two shells, `mssh h rm -s d\\\&e/zz<TAB>`). Behind a folder from a variable that holds a blank (`mssh h rm -f "$DIR/a<TAB>`) a name
-  with a character that the hosts' shell reads does not come from 6.93 on, as it would name another file there, and a plain name beside it goes in as if it were the only one (open).
+  with a character that the hosts' shell reads does not go in whole from 6.93 on, as it would name another file there. It counts for what TAB puts in beside others: with `zza&b` and
+  `zzac` there `zz<TAB>` gives `zza` (open).
 - Why: in a command with no word that starts with a `-`, mssh runs each argument holding whitespace as a command of its
   own, so `mssh h cat 'my file'` cannot run as meant whatever completion inserts (with such a word, `mssh h cat --number
   'my file'`, it keeps the argument one word since 6.92; but a quote with a blank in it may as well hold a command there,
@@ -1524,12 +1525,12 @@ each entry).
 
 ### zsh and ble.sh: a name with a character that a shell may read stays out where the line is read once more
 - Kind: known limitation
-- What the operator sees: in a remote command behind `ssh HOST`, `eval`, `watch`, `pdsh`, `clush`, `rsh`, `dsh`, `pssh`, `parallel` or an `mssh` there, right behind a shell's `-c`, behind a substitution
-  whose quotes read two ways (`$(tr -d "'" < f)`) and in one of the command's that is still open, TAB offers only names of letters, digits and `/ . _ + , @ % = : -`. A name with any other character
-  (`My Data`, `it's`, an emoji, an accent that is a character of its own) does not come, also not in a list, and a plain name beside it goes in as if it were the only one: with
-  `data1` and `data old` here `"ssh n2 rm -rf data<TAB>` gives `data1`. So too in ble.sh behind a `;`, `|` or `&` in a quote of the command's (`"sh -c 'cd /x; cat NAME`), and in zsh
-  in a quoted command behind a substitution that holds a blank in quotes (`'echo "$(date "+%F %T")" > NAME`). In zsh nothing comes once the name being typed holds such a character; in a folder typed with one, its plain names still come, and the further shell reads that folder otherwise.
-  Plain names come as on other lines.
+- What the operator sees: where one more shell reads the remote command (behind `ssh HOST`, `eval`, `watch`, `pdsh`, `clush`, `rsh`, `dsh`, `pssh`, `parallel`, an `mssh` there, right behind a shell's `-c`), where its
+  quotes read two ways (`$(tr -d "'" < f)`, in zsh also a blank in quotes in a substitution), and where no answer comes in time, TAB puts in only names of letters, digits and
+  `/ . _ + , @ % = : -`. Any other name (`My Data`, `it's`) is not listed and does not go in. It still counts beside the plain ones: TAB stops where they part, at `data` for `data1`
+  and `data old`. Type on for the plain one. (A name with a blank does not count in a command typed as words, as in bash: none goes in there.) Beside such a name ble.sh lists the plain
+  names and past commands but opens no menu of them; zsh with `menu_complete` or `menu yes` puts the first plain one in all the same. In a folder
+  typed with such a character its plain names still come, and the further shell reads that folder otherwise.
 - The way out: type the name, quoted once more for the further shell.
 - Why: a name is written for one reading of the line, and half a name handed to zsh's or ble.sh's list took typed text off the line.
 - Revisit when: an operator misses such names there.
