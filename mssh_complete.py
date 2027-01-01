@@ -6195,8 +6195,8 @@ def _in_open_quotes(words):
 def _is_read_again(ahead, command, word):
 	'''
 	Whether word, at the cursor behind the text ahead of a remote command, is read by more than the remote shell, or not as a word of its own: in a quote that
-	is open there (what it holds may be a command for another shell), right behind a shell's -c, in what ssh HOST runs, and behind eval, watch, pdsh, clush and
-	mssh itself, which hand their words to a shell once more. command: of ahead, the command it ends in. What word holds in a quote that it opens itself
+	is open there (what it holds may be a command for another shell), right behind a shell's -c, in what ssh HOST runs, and behind eval, watch, pdsh, clush, rsh, dsh,
+	pssh, parallel and mssh itself, which hand their words to a shell once more. command: of ahead, the command it ends in. What word holds in a quote that it opens itself
 	counts to that: behind sh -c 'cat no shell reads the name once more than the quotes say, behind sh -c 'eval cat one does.
 	'''
 	import re
@@ -6211,7 +6211,7 @@ def _is_read_again(ahead, command, word):
 	if _opens_a_quote(word):
 		command = (command + ' ' + re.sub('["\']', ' ', word).rpartition(' ')[0]).rstrip()
 	return bool(words and words[-1].open_quote or _runs_what_follows(command) or re.search(_SSH_AND_HOST + r'\s', command)
-		or re.search(r'(?:^|[\s(/])(?:eval|watch|pdsh|clush)(?!\S)', command)
+		or re.search(r'(?:^|[\s(/])(?:eval|watch|pdsh|clush|rsh|dsh|pssh|parallel-ssh|parallel)(?!\S)', command)
 		# (mssh with a word behind it, its hosts: grep mssh FILE and which mssh FILE run none)
 		or re.search(r'(?:^|[\s(/])(?:{})\s+\S'.format('|'.join(MSSH_NAMES)), command))
 

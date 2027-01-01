@@ -1299,7 +1299,7 @@ def test_command_words_never_complete_to_a_word_mssh_would_run_alone(monkeypatch
 	('mssh h rm -f My\\ D\\&a', 'My\\ D\\&a'), ('mssh -t 5 h -- rm -f My', 'My'),
 	# no such word, or it is mssh's own; a word typed for two shells; one in quotes; a command in quotes; a command whose words are read once more
 	('mssh h cat My', None), ('mssh h du -sh My', None), ('mssh h rm -f a\\\\\\&b', None), ('mssh h rm -f "My', None), ('mssh h "rm -f My', None), ('mssh h "df -h" x --file=My', None),
-	('mssh h ssh -q n2 rm -f My', None), ('mssh h eval rm -f My', None), ('mssh h bash -c My', None), ('mssh h --ipmi sel -v My', None),
+	('mssh h ssh -q n2 rm -f My', None), ('mssh h eval rm -f My', None), ('mssh h parallel rm -f My', None), ('mssh h rsh n2 rm -f My', None), ('mssh h dsh -m n2 rm -f My', None), ('mssh h pssh -h f rm -f My', None), ('mssh h bash -c My', None), ('mssh h --ipmi sel -v My', None),
 	# a word that starts with a "-": with a blank in it argparse takes it for no option, and mssh, which stopped at the word as typed, then runs the line's words apart
 	('mssh h rm -f --log=My', '--log=My'), ('mssh h rsync -a --exclude=My', None), ('mssh h sort -u --output=My', None), ('mssh h ps -u --log=My', None),
 ])
@@ -1604,7 +1604,7 @@ READ_AGAIN = [
 	('grep -i ssh /var/log/secure z', False), ('rsync -e ssh ./out z', False), ('ssh ssh://n2 cat z', True), ('ssh -i /k/id n2 cat z', True),
 	# (they hand their words to a shell once more)
 	('eval cat z', True), ('cd /x && eval cat z', True), ('watch -n1 cat z', True), ('sudo /usr/bin/watch cat z', True), ('pdsh -w n2 cat z', True),
-	('clush -w n2 cat z', True), ('cat /etc/watch.d/z', False), ('evaluate z', False), ('eval x; cat z', False),
+	('clush -w n2 cat z', True), ('rsh n2 cat z', True), ('dsh -m n2 cat z', True), ('pssh -H n2 cat z', True), ('parallel-ssh -H n2 cat z', True), ('parallel -j4 cat z', True), ('cat /opt/parallel/z', False), ('cat /etc/watch.d/z', False), ('evaluate z', False), ('eval x; cat z', False),
 	('mssh n2 cat z', True),
 	# (what stands in a quote that the word at the cursor opens itself: a command for the shell of the -c, which may hand its words on in its turn)
 	("sh -c 'cat z", False), ('sudo su - joe -c "cat z', False), ("sh -c 'eval cat z", True), ("sudo sh -c 'ssh n2 cat z", True), ("ssh n2 cat 'a z", True),

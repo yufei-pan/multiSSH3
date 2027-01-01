@@ -1502,7 +1502,7 @@ each entry).
   there, else puts in nothing. So it is (1) in a `$(...)`, backticks or a `${X:-...}` still open; (2) behind a closed one that holds one quote inside the other kind
   (`$(tr -d "'" < f)`), quotes in a `${...}` or in a substitution inside it (`${X:-"y"}`), a `$` in a `${...}` of its own (`$(echo ${N[$i]})`), a `\` in front of a quote, a `$`, a backtick or another `\`, a `$?`, `$$`, `$#`
   or the like outside quotes, a `$(` inside `'...'` (`awk '{print $(NF-1)}'`), backticks in a `$(...)`, parentheses more than two deep, a `case` or a comment; (3) behind a `"`
-  that the remote command opens in front of the word (`"cat \"My<TAB>`), right behind a shell's `-c`, and in what `ssh HOST`, `eval`, `watch`, `pdsh`, `clush` or an
+  that the remote command opens in front of the word (`"cat \"My<TAB>`), right behind a shell's `-c`, and in what `ssh HOST`, `eval`, `watch`, `pdsh`, `clush`, `rsh`, `dsh`, `pssh`, `parallel` or an
   `mssh` there runs. A listing
   of more than one name shows them whole, but under show-all-if-ambiguous or show-all-if-unmodified the first TAB's shows the starts. A word of mssh's own history with such
   a character (a blank is one) is left out in (1) and (2).
@@ -1524,7 +1524,7 @@ each entry).
 
 ### zsh and ble.sh: a name with a character that a shell may read stays out where the line is read once more
 - Kind: known limitation
-- What the operator sees: in a remote command behind `ssh HOST`, `eval`, `watch`, `pdsh`, `clush` or an `mssh` there, right behind a shell's `-c`, behind a substitution
+- What the operator sees: in a remote command behind `ssh HOST`, `eval`, `watch`, `pdsh`, `clush`, `rsh`, `dsh`, `pssh`, `parallel` or an `mssh` there, right behind a shell's `-c`, behind a substitution
   whose quotes read two ways (`$(tr -d "'" < f)`) and in one of the command's that is still open, TAB offers only names of letters, digits and `/ . _ + , @ % = : -`. A name with any other character
   (`My Data`, `it's`, an emoji, an accent that is a character of its own) does not come, also not in a list, and a plain name beside it goes in as if it were the only one: with
   `data1` and `data old` here `"ssh n2 rm -rf data<TAB>` gives `data1`. So too in ble.sh behind a `;`, `|` or `&` in a quote of the command's (`"sh -c 'cd /x; cat NAME`), and in zsh
