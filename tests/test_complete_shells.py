@@ -1748,6 +1748,18 @@ def test_blesh_behind_an_option_a_completion_s_description_stays_out(tmp_path):
 	assert review_line(tmp_path, 'ble', 'mssh h zzk -n kube de', extra=extra, keys='\t\t', read_remote=False)[0] == 'mssh h zzk -n kube de'
 
 
+# (a variable typed bare whose value holds a blank is two words in this shell, and ble.sh looked for names by the first of them alone: $ZZ_D/in got
+# \ dir/ behind it. Where the value holds no blank the names go in)
+@pytest.mark.parametrize('typed, files, folder, expected', [
+	('mssh h rm -rf $ZZ_D/in', ['zz dir/inner'], 'zz dir', 'mssh h rm -rf $ZZ_D/in'),
+	('mssh h rm -f $ZZ_D/', ['dir sp/ac'], 'dir sp', 'mssh h rm -f $ZZ_D/'),
+	('mssh h rm -f $ZZ_D/a', ['dir sp/ac'], 'dir sp', 'mssh h rm -f $ZZ_D/a'),
+	('mssh h rm -f $ZZ_D/a', ['dir/ac d'], 'dir', 'mssh h rm -f $ZZ_D/ac\\ d '),
+])
+def test_blesh_behind_a_bare_variable_that_holds_a_blank_no_name_of_another_place_goes_in(tmp_path, typed, files, folder, expected):
+	assert review_line(tmp_path, 'ble', typed, files=files, environment={'ZZ_D': folder}, read_remote=False)[0] == expected
+
+
 # (and a name that is a file here still goes in where the command's completion does not say that it gives file names: bash-completion 2's rsync)
 @needs_bash_completion
 @pytest.mark.skipif(not os.path.exists('/usr/share/bash-completion/completions/rsync'), reason='no rsync completion')

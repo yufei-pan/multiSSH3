@@ -8769,8 +8769,9 @@ _mssh_complete_write() {
 	elif (( ! _mssh_complete_local )) && _mssh_complete_blank "$_mssh_complete_name"; then
 		if (( _mssh_complete_spaced )); then
 			[[ $_mssh_complete_name != *$'\n'* && $_mssh_complete_name == [![:space:]]*[![:space:]] ]] || return 1
-			# (ble.sh quotes every word as a name, also a completion's description, delete (Delete resources): under it only what is a file here goes in)
-			(( ! _mssh_complete_ble )) || [[ -e $_mssh_complete_head_path$_mssh_complete_name || -L $_mssh_complete_head_path$_mssh_complete_name ]] || return 1
+			# (ble.sh quotes every word as a name, also a completion's description, delete (Delete resources): under it only what is a file here goes in.
+			# And none behind a $NAME typed bare whose value holds a blank: COMPV holds its words then, and ble.sh looked for names by the first alone)
+			(( ! _mssh_complete_ble )) || { (( ${#COMPV[@]} < 2 )) && [[ -e $_mssh_complete_head_path$_mssh_complete_name || -L $_mssh_complete_head_path$_mssh_complete_name ]]; } || return 1
 			local _mssh_complete_local=1
 		else
 			return 1
