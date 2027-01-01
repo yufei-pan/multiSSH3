@@ -11732,7 +11732,9 @@ _mssh_complete_compadd() {
 	(( ${_mssh_complete_qkept:-0} )) && _mssh_complete_close=
 	[[ ${_mssh_complete_inner-} == \' ]] && _mssh_complete_close=\'$_mssh_complete_close
 	[[ ${_mssh_complete_inner-} == \" ]] && _mssh_complete_close=\\\"$_mssh_complete_close
-	(( _mssh_complete_dq )) && [[ -z $QISUFFIX ]] && _mssh_complete_closing_opts=(-S "$_mssh_complete_close")
+	(( _mssh_complete_dq )) && _mssh_complete_closing_opts=(-S "$_mssh_complete_close")
+	# (in front of a closing quote nothing goes in behind a name, and the cursor stays there: with no -S zsh puts a blank in, inside the quote)
+	(( _mssh_complete_dq )) && [[ -n $QISUFFIX ]] && { _mssh_complete_closing_opts=(-S ''); compstate[to_end]= }
 	# (in a quoted command's double quote zsh writes a word of -Q for that quote still: a \ is doubled, and the word is raw)
 	(( _mssh_complete_quoted || _mssh_complete_dq )) && _mssh_complete_tickas=written
 	(( ${_mssh_complete_qcommand:-0} && ! _mssh_complete_dq )) && [[ $_mssh_complete_open == \" ]] && _mssh_complete_tickas=raw

@@ -3667,7 +3667,7 @@ CURSOR_PLACES = {
 	'double-quote': ('mssh h "', '', NOTHING, CLOSED, NOTHING, NOTHING),
 	'single-quote': ("mssh h '", '', NOTHING, ("' ", "'"), NOTHING, NOTHING),
 	'ansi-c-quote': ("mssh h $'", '', NOTHING, ("' ", "'"), NOTHING, NOTHING),
-	'double-quote-closed': ('mssh h "', '"', BLANK, BLANK, BLANK, NOTHING),
+	'double-quote-closed': ('mssh h "', '"', NOTHING, BLANK, NOTHING, NOTHING),
 	'single-quote-closed': ("mssh h '", "'", NOTHING, BLANK, NOTHING, NOTHING),
 	'expansion': ('mssh h "echo $USER; ', '', CLOSED, CLOSED, CLOSED, NOTHING),
 	'dollar-paren': ('$(mssh h "', '', NOTHING, CLOSED, NOTHING, NOTHING),
@@ -3795,7 +3795,12 @@ BESIDE_HISTORY = {
 		('mssh h "cat sub/f', 'a"', ['\t'], ['~~aa|"']), ('mssh h "cat sub/g', 'b"', ['\t'], ['~~farb|"'])]),
 	# (the closing quote behind the cursor stays at a second TAB, where a menu is to come)
 	'second-tab': ([], ['sub/bsame', 'sub/other'], '', [
-		('mssh h "cd /tmp; rsync -a sub/bs', '"', ['\t'], ['~~ame |"']), ('mssh h "umount ', '"', ['\t'], ['~~|"'])]),
+		('mssh h "cd /tmp; rsync -a sub/bs', '"', ['\t'], ['~~ame|"']), ('mssh h "umount ', '"', ['\t'], ['~~|"'])]),
+	# (no blank goes in inside the closing quote behind a name that the command gives: a * typed behind rm -rf sub/other took everything in the folder)
+	'behind-a-name': ([], ['sub/other', 'sub/fst'], '', [
+		('mssh h "ls; rm -rf sub/oth', '"', ['\t', '*'], ['~~er|"', '~~er*|"']), ('mssh h "rm sub/fs', '"', ['\t', '.bak'], ['~~t|"', '~~t.bak|"'])]),
+	'behind-a-name-menu': ([], ['sub/other', 'sub/fst'], 'setopt menu_complete always_to_end', [
+		('mssh h "cat sub/oth', '"', ['\t', '\t', '*'], ['~~er|"', '~~er|"', '~~er*|"'])]),
 }
 
 
@@ -3858,7 +3863,7 @@ def test_zsh_a_tab_in_front_of_a_closing_quote_leaves_the_quotes(tmp_path, typed
 	(['zzc --color -la x', 'zzc --human-readable'], [], "_zzc() { _arguments -s '--color=-[x]:when:(auto never)' '(-h --human-readable)'{-h,--human-readable}'[y]' }; compdef _zzc zzc", [
 		('mssh h "zzc --co', '', ['\t'], 'mssh h "zzc --color|'),
 		('mssh h zzc --color', '', ['\t'], 'mssh h zzc --color|'),
-		('mssh h "zzc --hum', '"', ['\t'], 'mssh h "zzc --human-readable |"'),
+		('mssh h "zzc --hum', '"', ['\t'], 'mssh h "zzc --human-readable|"'),
 	]),
 	# (matchers of the operator's own)
 	(['cat Sub/zzr'], ['sub/zzl'], "zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'", [('mssh h "cat Sub/zz', '', ['\t'], 'mssh h "cat Sub/zzr" |')]),
