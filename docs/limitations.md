@@ -1399,7 +1399,8 @@ Found while confirming and reviewing 6.40's items (the user's words are in each 
   command: it completes `f` as an argument of a command `my`, and history's whole commands come. Typing the whole command
   in quotes (`mssh h 'cat my<TAB>`) completes names holding whitespace. A word typed without quotes gets such a name
   only behind a word of the command that starts with a `-` (`mssh h rm -f My<TAB>`, from 6.93 on; not `mssh h cat My<TAB>`). Behind a folder from a variable that holds a blank (`mssh h rm -f "$DIR/a<TAB>`) a name
-  with a character that the hosts' shell reads does not come from 6.93 on, as it would name another file there, and a plain name beside it goes in as if it were the only one (open).
+  with a character that the hosts' shell reads does not go in whole from 6.93 on, as it would name another file there. It counts for what TAB puts in beside others: with `zza&b` and
+  `zzac` there `zz<TAB>` gives `zza` (open).
 - Why: in a command with no word that starts with a `-`, mssh runs each argument holding whitespace as a command of its
   own, so `mssh h cat 'my file'` cannot run as meant whatever completion inserts (with such a word, `mssh h cat --number
   'my file'`, it keeps the argument one word since 6.92; but a quote with a blank in it may as well hold a command there,
@@ -1526,8 +1527,10 @@ each entry).
 - Kind: known limitation
 - What the operator sees: in a remote command behind `ssh HOST`, `eval`, `watch`, `pdsh`, `clush` or an `mssh` there, right behind a shell's `-c`, behind a substitution
   whose quotes read two ways (`$(tr -d "'" < f)`) and in one of the command's that is still open, TAB offers only names of letters, digits and `/ . _ + , @ % = : -`. A name with any other character
-  (`My Data`, `it's`, an emoji, an accent that is a character of its own) does not come, also not in a list, and a plain name beside it goes in as if it were the only one: with
-  `data1` and `data old` here `"ssh n2 rm -rf data<TAB>` gives `data1`. So too in ble.sh behind a `;`, `|` or `&` in a quote of the command's (`"sh -c 'cd /x; cat NAME`), and in zsh
+  (`My Data`, `it's`, an emoji, an accent that is a character of its own) does not come, also not in a list. It counts for what TAB puts in: that is what all names here that start as typed share,
+  and no more. With `data1` and `data old` here `"ssh n2 rm -rf da<TAB>` gives `data` and the next TAB lists `data1`; with `My Data` beside `Makefile` `M<TAB>` stays. Type on for the plain one. Beside
+  such a name TAB in ble.sh lists the plain ones and opens no menu of them, and zsh with `menu_complete` set still puts the first plain one in. Not counted are a name with a blank
+  behind an `mssh` in the command in ble.sh, as in bash, and a name in a value that the command splits itself in zsh (`make CFLAGS="-Ipp/a<TAB>`). Names with such a character stay out too in ble.sh behind a `;`, `|` or `&` in a quote of the command's (`"sh -c 'cd /x; cat NAME`), and in zsh
   in a quoted command behind a substitution that holds a blank in quotes (`'echo "$(date "+%F %T")" > NAME`). In zsh nothing comes once the name being typed holds such a character.
   Plain names come as on other lines.
 - The way out: type the name, quoted once more for the further shell.
