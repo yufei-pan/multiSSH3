@@ -1492,7 +1492,7 @@ def parse_context(before, after, spec, shell=None, apart=None, ask=True):
 					and roles == assign_roles(words, spec, current, True)
 					# (and, for a word that starts with a "-", mssh reads the line the same once the word holds a blank: argparse then takes it for no option. Asked for
 					# such a word alone, as mssh is asked about a line once)
-					and (not _dash_led(prefix) or line_roles(words[:current] + [Token(prefix + ' x', raw + '\\ x')] + words[current + 1:], spec, current) == (roles, None))):
+					and (not _dash_led(prefix) or line_roles(words[:current] + [Token(prefix + ' x', raw + '\\ x' + cursor.current.raw[len(raw):])] + words[current + 1:], spec, current) == (roles, None))):
 				once = raw
 	options, hosts, commands = _collect(words, roles, spec, skip)
 	mode = _mode(option.dest for option, _ in options)

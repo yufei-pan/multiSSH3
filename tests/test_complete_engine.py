@@ -1310,6 +1310,12 @@ def test_a_name_with_a_blank_goes_in_where_mssh_quotes_it_for_the_hosts(before, 
 		assert handed is None or response.delegate[2][-1] == handed, shell
 
 
+def test_a_name_with_a_blank_does_not_go_in_in_front_of_a_mark_that_ends_the_command():
+	# (a mark of the shell's glued to the word behind the cursor ends the command for mssh there: --exclude=My| ; ls -l)
+	assert 'spaced' not in query('mssh h rsync -a --exclude=My', '; ls -l').directives
+	assert 'spaced' in query('mssh h rm -f --log=My', '; ls -l').directives
+
+
 def test_mssh_quotes_a_word_with_a_blank_for_the_hosts_behind_an_option_of_the_command(monkeypatch):
 	# (the lines that TAB writes in the four shells)
 	for typed, command in (('rm -f My\\ Data', "rm -f 'My Data'"), ('tool --log=My\\ Data\\;x', "tool '--log=My Data;x'"), ('tar -xf t/a\\ \\$b', "tar -xf 't/a $b'")):
