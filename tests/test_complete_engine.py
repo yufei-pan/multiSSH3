@@ -1316,6 +1316,14 @@ def test_a_name_with_a_blank_does_not_go_in_in_front_of_a_mark_that_ends_the_com
 	assert 'spaced' in query('mssh h rm -f --log=My', '; ls -l').directives
 
 
+@pytest.mark.parametrize('ipmi', [False, True])
+def test_a_name_with_a_blank_stays_out_where_the_words_go_to_a_bmc(ipmi):
+	# (for ipmitool mssh keeps no word with a blank one: with IPMI on by default mssh h rm -f My\ Data runs rm alone)
+	engine = mc.Engine(SPEC, [memory(HISTORY)])
+	engine.flag_defaults = {'ipmi': ipmi}
+	assert ('spaced' in engine.query(mc.Request('bash', 'mssh h rm -f My', '', 'My')).directives) is not ipmi
+
+
 def test_mssh_quotes_a_word_with_a_blank_for_the_hosts_behind_an_option_of_the_command(monkeypatch):
 	# (the lines that TAB writes in the four shells)
 	for typed, command in (('rm -f My\\ Data', "rm -f 'My Data'"), ('tool --log=My\\ Data\\;x', "tool '--log=My Data;x'"), ('tar -xf t/a\\ \\$b', "tar -xf 't/a $b'")):
