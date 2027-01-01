@@ -922,35 +922,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Noted: 2026-12-27; narrowed 2026-12-28: a line that mssh refused runs as typed.
 
 ### The mark before Enter can be wrong where a number option behind a remote command has a variable as its value
-- Kind: deferred
+- Kind: known limitation
 - What the operator sees: in `mssh web1,web2 ./clean.sh -t $T -X web2` the mark before Enter says that `-X` goes to the remote command. Where `$T` is a number, mssh
   takes `-t` and `-X` for its own, as up to 6.91, and leaves web2 out; its note at Enter says so. TAB on `mssh web1 /srv/ -t $T -f pa<TAB>` likewise reads a word of a
   remote command where the run copies the file. And `mssh web1 "$SUDO" /usr/local/bin/tool -s CONF` has no mark, though with nothing in `SUDO` the run copies the tool that lies here, with its note.
 - Why: the engine cannot know what a variable holds, and hands mssh the text `$T`, which is no number, so it reads a line that 6.91 refused. A whole number in its
   place, as it has in front of the command, would be wrong in `cp -r $SRC /dst`, where the variable is a path.
 - The way out: go by the note at Enter, or put the option in front of the command.
-- Revisit when: 6.93.
+- Revisit when: every line is read by the rule in README, "Remote commands with options": nothing is guessed then.
 - Noted: 2026-12-30, in 6.92's final review.
-
-### With `-M` in front, a `-f` or `-G` behind the words for ipmitool has no mark before Enter
-- Kind: deferred
-- What the operator sees: `mssh -M bmc1 power -f a` copies `a` over ssh in place of running ipmitool, as up to 6.91, and mssh's note at Enter says that it took `-f`.
-  The mark under `-f` before Enter, which 6.91 drew, is gone; so are those of `-fs`, `-s` and `-G`.
-- Why: by the rule no command starts behind `-M`, so the completion does not ask mssh about such a line.
-- The way out: write mssh's options in front of the hosts.
-- Revisit when: 6.93.
-- Noted: 2026-12-30, in 6.92's final review.
-
-### Where the completion gives no answer, TAB goes by the words alone behind an option that takes a file
-- Kind: deferred
-- What the operator sees: where the completion's own program fails, or needs longer than `MSSH_COMPLETE_TIMEOUT` ( 0.3 s ), TAB offers no names of this machine behind a `-f`, `-s` or `-k` that has
-  two plain words in front ( `mssh -u root h -f <TAB>`, `mssh h /srv -f <TAB>`; up to 6.91 it did ), as the second can be the remote command. And behind a command typed with a `\` in front
-  ( `mssh web1 \rm -f kp<TAB>` beside a file `kp&q` here ), or hosts that start with a `[` or, in zsh and fish, are a `$(nodes)`, a name still goes in quoted for this shell alone: the hosts run
-  `rm -f kp` and `q`.
-- Why: a name for a copy is quoted for one shell, one for a remote command for two, and only the program can say which of them the line is.
-- The way out: press TAB again; mssh's options in front of the hosts; the command in quotes.
-- Revisit when: 6.93: with no answer, names of plain characters alone, behind any option.
-- Noted: 2026-12-30, in 6.92's last review.
+- Approved: chief's decision C1984, 2027-01-01 (not the user's words; to undo: "read a variable behind a number option as a number").
 
 ### mssh cannot see the quotes around a command of one word
 - Kind: known limitation
@@ -1184,19 +1165,44 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone misses a `-I` run in the menu.
 - Approved: 2026-10-28, the user chose "mssh's history only (Recommended)".
 
-### A command that ends in `/`, chosen in the Ctrl-R menu right in front of a word, joins it
-- Kind: deferred
-- What the operator sees: in `mssh web1 |"uptime"` (cursor at `|`), a past command chosen in the menu that ends in `/` gets no blank behind it:
-  `ls /srv/` and `uptime` become one word. As in 6.91.
-- Why: behind a `/` the blank is left out, for a folder that is typed deeper.
-- Revisit when: the next version: leave it out only where nothing but a blank follows the cursor.
+### Behind a `-f`, `-s` and the like of an unquoted remote command TAB takes longer than in 6.91
+- Kind: known limitation
+- What the operator sees: nothing, on a quiet machine. On a loaded one TAB in `mssh web1 rm -f My<TAB>` reaches its limit of 0.3 s (`MSSH_COMPLETE_TIMEOUT`) more often than in
+  `mssh web1 cat My<TAB>`. It then offers only names without a special character, or nothing behind an option that takes no file (`-q`). An option that mssh does not have (`tail -n`, `ls -la`) costs nothing more.
+- The way out: press TAB again; the command in quotes; a higher `MSSH_COMPLETE_TIMEOUT`.
+- Why: only mssh itself can say whether it or the command gets such an option, so TAB loads it there: 83 ms of CPU in place of the 53 that another TAB takes on Python 3.11,
+  115 in place of 71 on 3.14 (on a busy machine; 6.92 took 89 and 121). A second reading of the options in the completion could differ from mssh's own.
+- Revisit when: every line is read by the rule in README, "Remote commands with options": TAB loads nothing then.
+- Approved: chief's decision C1982, 2027-01-01 (not the user's words; to undo: "a reading of the options of its own in the completion").
 
-### bash: in a quoted command the word behind a closed backtick is completed as a command
-- Kind: deferred
-- What the operator sees: in ``mssh web1 "cat `hostname` o<TAB>`` TAB takes `o` for the start of a command and offers programs (`od`), not files; on bash 4.2 nothing comes.
-  As in 6.91.
-- Why: a quoted command is split at its last mark by a plain search, in which a backtick that closes counts like one that opens.
-- Revisit when: the next version, which tells the two apart.
+
+### TAB offers no hosts behind a `$(...)` in the hosts word
+- Kind: known limitation
+- What the operator sees: `mssh $(cat nodes),we<TAB>` offers no hosts, as in 6.92. In zsh they come where the `$(...)` holds neither a blank nor a `<`.
+- The way out: type these hosts in front of the `$(...)`, or put it into a variable: `mssh $NODES,we<TAB>` completes.
+- Why: the word being typed is read from its last blank. Read whole (built and taken out again in 6.93's reviews), it lost hosts in `-X $(cat bad),we<TAB>` and in the Ctrl-R menu.
+- Revisit when: an operator misses hosts there.
+- Approved: chief's decision C1986, 2027-01-01 (not the user's words; to undo: "hosts behind a $(...) with a blank, with the losses of that mend").
+
+
+### In a quoted command the word behind a closed backtick is completed as a command
+- Kind: known limitation
+- What the operator sees: in ``mssh web1 "cat `hostname` o<TAB>`` TAB takes `o` for the start of a command: the programs that start so come (`od`), and files only where there is none.
+  As in 6.91. Under ble.sh nothing comes where a substitution stands in double quotes.
+- The way out: `$(hostname)` in the place of the backticks ( under ble.sh in single quotes only ).
+- Why: a quoted command is split at its last mark by a plain search, in which a backtick that closes counts like one that opens. Cut at the backtick instead, the word behind is
+  taken for a file also where it is a command (``sudo -u `id -un` ech``), and the command in front loses its own completion (``sudo -u `id -un` ls --col``).
+- Revisit when: the completion reads a quoted command's words as a shell does.
+- Approved: chief's decision C1985, 2027-01-01 (not the user's words; to undo: "a shell's own reading of the command behind a backtick")
+
+### With the cursor in the middle of a line, options behind a `|` or `;` of the shell are read as mssh's
+- Kind: known limitation
+- What the operator sees: in zsh and the line editor TAB in `mssh web1 cat /va<TAB> | grep -f pat` reads a copy, for the `-f`, and in front of `&& mssh -M web2 ...` words for ipmitool: names of the host or
+  of files do not come, or for the wrong side. As in 6.91. Enter is not concerned.
+- The way out: press TAB before the rest of the line is typed.
+- Why: the two hand over the whole line, and TAB ends mssh's part at the mark only for the question to mssh itself.
+- Revisit when: someone completes in the middle of such a line.
+- Approved: chief's decision C1987, 2027-01-01 (not the user's words; to undo: "that mend, with a security look of its own")
 
 ### The rule that keeps back password-shaped old values also hides some ordinary names
 - Kind: known limitation
@@ -1391,11 +1397,13 @@ Found while confirming and reviewing 6.40's items (the user's words are in each 
   the remote shell (`'zz\&b'`), but no word holding whitespace, and nothing from history but the words that followed the
   command's other words. Once the quoted text holds whitespace (`mssh h cat 'my f<TAB>`), TAB reads it as a whole quoted
   command: it completes `f` as an argument of a command `my`, and history's whole commands come. Typing the whole command
-  in quotes (`mssh h 'cat my<TAB>`) completes names holding whitespace. A word typed without quotes behind a command's own option gets no such name either
-  (`mssh h rm -f My<TAB>`; up to 6.91 one went in there, and mssh then stopped at the line).
+  in quotes (`mssh h 'cat my<TAB>`) completes names holding whitespace. A word typed without quotes gets such a name
+  only behind a word of the command that starts with a `-` (`mssh h rm -f My<TAB>`, from 6.93 on; not `mssh h cat My<TAB>`). Behind a folder from a variable that holds a blank (`mssh h rm -f "$DIR/a<TAB>`) a name
+  with a character that the hosts' shell reads does not come from 6.93 on, as it would name another file there, and a plain name beside it goes in as if it were the only one (open).
 - Why: in a command with no word that starts with a `-`, mssh runs each argument holding whitespace as a command of its
   own, so `mssh h cat 'my file'` cannot run as meant whatever completion inserts (with such a word, `mssh h cat --number
-  'my file'`, it keeps the argument one word since 6.92, and TAB puts no such name in there yet); a quoted argument
+  'my file'`, it keeps the argument one word since 6.92; but a quote with a blank in it may as well hold a command there,
+  `mssh h sbatch -n1 --wrap='python tr<TAB>`, and TAB reads it as one); a quoted argument
   without whitespace mssh joins with the command's other words, and the remote shell reads them again.
 - Revisit when: mssh passes a quoted argument to the remote shell as one quoted word.
 - Approved: 2026-11-02, the user chose "Known limitation (Recommended)"; updated 2026-11-03, "Update the entry
@@ -1503,6 +1511,29 @@ each entry).
   read by one more shell, or not. The host's own names go in the same way.
 - Revisit when: an operator misses such names behind such a `$(...)`: a reader of the nested quotes would bring (2) back.
 - Approved: chief's decision C1807, 2026-12-29 (not the user's words; to undo: "a reader of nested quotes, so the whole names come back behind a $(...)"). Its words of 6.92: chief's decision C1904, 2026-12-31.
+
+### bash: behind a `$'...'` with a `\'` in it TAB puts nothing in
+- Kind: known limitation
+- What the operator sees: in `mssh web1 echo $'it\'s' /var/li<TAB>` nothing goes in. Up to 6.92 a directory's name came on bash 5.2, but a file's with a quote too many, and on bash 4.2
+  typed words could go. With ble.sh and in zsh it completes.
+- The way out: write `"it's"`.
+- Why: readline ends the `$'...'` at the `\'`, so the word it hands on is not the one typed.
+- Revisit when: an operator hits it.
+- Approved: chief's decision C1983, 2027-01-01 (not the user's words; to undo: "bash: a reading of the line of our own behind a $-quote").
+
+
+### zsh and ble.sh: a name with a character that a shell may read stays out where the line is read once more
+- Kind: known limitation
+- What the operator sees: in a remote command behind `ssh HOST`, `eval`, `watch`, `pdsh`, `clush` or an `mssh` there, right behind a shell's `-c`, behind a substitution
+  whose quotes read two ways (`$(tr -d "'" < f)`) and in one of the command's that is still open, TAB offers only names of letters, digits and `/ . _ + , @ % = : -`. A name with any other character
+  (`My Data`, `it's`, an emoji, an accent that is a character of its own) does not come, also not in a list, and a plain name beside it goes in as if it were the only one: with
+  `data1` and `data old` here `"ssh n2 rm -rf data<TAB>` gives `data1`. So too in ble.sh behind a `;`, `|` or `&` in a quote of the command's (`"sh -c 'cd /x; cat NAME`), and in zsh
+  in a quoted command behind a substitution that holds a blank in quotes (`'echo "$(date "+%F %T")" > NAME`). In zsh nothing comes once the name being typed holds such a character.
+  Plain names come as on other lines.
+- The way out: type the name, quoted once more for the further shell.
+- Why: a name is written for one reading of the line, and half a name handed to zsh's or ble.sh's list took typed text off the line.
+- Revisit when: an operator misses such names there.
+- Approved: (open)
 
 ### bash itself completes some words of an mssh line, and quotes a name for this shell alone
 - Kind: known limitation
@@ -1713,53 +1744,63 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: someone hits it.
 - Approved: 2026-11-06, the user chose "Known limitation (Recommended)".
 
-### zsh: in a quoted word holding a `/`, no history name beside a command's names that are no file names
+### zsh: after a quote at the `=`, a command's options are not listed beside a history name
 - Kind: known limitation
-- What the operator sees: in zsh, in a quoted command whose word at the cursor holds a `/`, and in a double-quoted word holding an
-  expansion or after a quote at an `=` with a `/` in the word, when the command's completion offers names that are no file names,
-  mssh's history names are not offered beside them: with a completion offering `feature/a` and `feature/b` (a command's branches, say) and
-  `zzc feature/zz` in history, `mssh h "zzc feature/<TAB>` lists the command's names alone, and the history name comes only once the letters
-  typed match it alone (`z<TAB>`). A `/` in an earlier word does not stop them (6.50: `mssh h "ls /etc --col<TAB>` offers `--colzz` from history beside `ls`'s `--color=`), and beside file
-  names they are offered part by part. Beside a directory a command gives with an option's text,
-  see [the entry below](#zsh-no-history-name-beside-a-directory-a-command-gives-with-an-options-text-after-a-quote-at-the-).
-- Why: zsh works out the start all matches share from each match's whole line, cut at the anchors of its call's matcher, and drops what
-  calls with other matchers or prefixes do not pair: a history name goes in right whole and first with no matcher, or in the command's own
-  file call. Whole and first in a word holding a directory, zsh cut the line back; in a call of their own after the command's names, `ps` and
-  `rsync` lost the quote and `df` the typed words (6.48).
-- Revisit when: zsh pairs calls with different matchers, or an operator asks, with [the entry on a directory's `/`](#zsh-a-history-name-beside-a-directory-stops-tab-before-its-).
-  The word added after the command's calls takes the typed `/` off the line where a call's matcher is anchored at `/` (30 of 260 rows on zsh
-  5.0.2, 6 of 36 on 5.9 with some options); a wait inside the calls, tried in 6.50, lost the closing quote in `'zzc feature/zz<TAB>` and
-  `"zzc zzdi<TAB>`, and is out again.
-- Noted: 2026-11-16; moved to 6.49 on 2026-11-25; moved to 6.50 on 2026-11-26; narrowed to the word at the cursor and moved to 6.51 on 2026-11-28; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
-- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
-
-### zsh: no history name beside a directory a command gives with an option's text after a quote at the `=`
-- Kind: known limitation
-- What the operator sees: in zsh, beside a directory that the command's completion gives with an option's text after a quote at the `=`,
-  a history name is not offered: `mssh h make CFLAGS="-Isub/zz<TAB>` with a directory `sub/zzlocal` and `mssh h "make CFLAGS=-Isub/zzhist"`
-  in history gives `-Isub/zzlocal/` alone (as in 6.46). Without the quote at the `=` (`make CFLAGS=-Isub/zz<TAB>`,
-  `"make CFLAGS=-Isub/zz<TAB>`) it is offered.
-- Why: after a quote at the `=` the command's completion splits the value itself (compset -q), and the glue puts its names in the quote typed
-  in a call of their own (`_mssh_complete_add_split`): no file call is there for the history name's parts to go in. A history entry typed
-  as words (`mssh h make CFLAGS=-Isub/zzhist`, `mssh h cat sub/zzremote`) is no issue: mssh records a command typed as words as one quoted
-  command, so its history holds no such line.
-- Revisit when: an operator asks: the history names would go beside such a call in a call of their own, with its `-P` and `-p`.
+- What the operator sees: in zsh, after a quote at the `=`, where the command's completion splits the value itself, its options are not
+  listed beside a name of mssh's history: with `mssh h "make CFLAGS=-O2"` in history, `mssh h make CFLAGS="-O<TAB>` writes `-O2"` and lists
+  no other `-O` of gcc's, as since 6.46. Without the quote (`make CFLAGS=-O<TAB>`, `"make CFLAGS=-O<TAB>`), and where no history name starts
+  so, they are listed. Files and directories (`CFLAGS="-Isub/zz<TAB>`) stand beside the history names.
+- Why: beside gcc's own `-O` names TAB would stop before the one used last time.
+- Revisit when: an operator asks: it is one condition in `_mssh_complete_compadd`.
 - Noted: 2026-11-16; narrowed and moved to 6.49 on 2026-11-23; moved to 6.50 on 2026-11-26; the clauses on a history entry typed as words closed and the rest moved to 6.51 on 2026-11-28.
-- Approved: chief's decision, 2026-11-30 (C302).
+- Narrowed: 2026-12-27 (6.93): up to 6.92 a history name was not offered beside a directory there.
+- Approved: chief's decision C1670, 2026-12-27 (not the user's words; to undo: "list both behind a quote at an =").
 
 ### zsh: a history name beside a directory stops TAB before its `/`
 - Kind: known limitation
-- What the operator sees: in zsh, with a directory `zzd&x` here and `mssh h "cat zzd\\&x/zzremote"` in history, `mssh h "cat zzd<TAB>` gives
-  `zzd\\&x`, without the `/` the directory alone gets, and `zz<TAB>` after it finds nothing: type the `/` first. The same for every directory
-  whose name TAB writes with a backslash; behind mssh's own file options (`mssh -f zzd<TAB>`); for a directory that a command offers as a
-  plain word too (`make` with a target `zzdir`); and where another history name starts as the directory does and does not go on below it
-  (`zzdirs`). Any other directory gets its `/` at the first TAB (6.90; before, none did).
-- Why: zsh writes a directory's `/` only when it is the one name left, and the history name is a second one. Where every history name goes on
-  below the one directory the command offers, mssh tells zsh to write that directory. Holding the history name back was tried twice (6.48,
-  6.50) and wrote wrong lines elsewhere.
+- What the operator sees: in zsh, with a directory `zzdir` here and `mssh h "make zzdir/zzremote"` in history, `mssh h make zzd<TAB>` can
+  give `zzdir` without the `/` that the directory alone gets, and `zz<TAB>` after it finds nothing: type the `/` first. So where the command
+  offers the directory as a plain word too (`make` with a target `zzdir`), where another history name starts as the directory does and does
+  not go on below it (`zzdirs`), and behind the file option of an `mssh` in the remote command (`"mssh -f zzd<TAB>`). Beside a history name
+  that is not here (in a word with no `/`, also one that is a directory here), TAB stops behind a `~`, a `^` or a `#` of a name, a file's too, that you typed without a backslash, as zsh would write one there; the
+  next TABs go through the names (before zsh 5.3 they are listed, and you type on). A directory that the history names itself goes in without a `/` at
+  the TAB that completes its name; TAB again puts the `/` in (not where another name starts so beside it, `zzdirs`), and the next one goes on into it.
+- Why: zsh writes a directory's `/` only when it is the one name left. A history name that goes on below a directory which the command offers,
+  both written alike, is left to the command's name; in these cases both names stay.
 - Revisit when: an operator asks.
 - Noted: 2026-11-16; narrowed in 6.90.
-- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
+- Narrowed: 2026-12-28 (6.93): up to 6.92 also where TAB writes the directory's name with a backslash, and behind mssh's own file options.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)". The sentences on a mark typed without a backslash, where up
+  to 6.92 TAB wrote the backslash, and on the directory that the history names, whose `/` comes at a further TAB:
+  chief's decision C1981, 2027-01-01 (not the user's words; to undo: "zsh: the / at the first TAB where it is no link").
+
+### zsh: names that TAB offered up to 6.92 and no longer does
+- Kind: deferred
+- What the operator sees: in zsh, from 6.93 on, TAB does not offer
+  - a name of mssh's history beside the names of `git`, `tar` and other completions that go through a path part by part (zsh's `_multi_parts`
+    and `_sep_parts`, which its `module`, `sysctl` and `zip` completions use too), in a word with a `/`: with branches `feature/a` and
+    `feature/b` and `git checkout feature/old` in history, `git checkout feature/<TAB>` lists the two. The history's comes where the command
+    has none (`feature/o<TAB>`).
+  - with `complete_in_word` (oh-my-zsh and others set it) and the cursor inside a word (`cat sub/f<TAB>b`): a history name, while a name here
+    fits.
+  - with `complete_in_word` and the cursor inside a quoted command: any history name where a `\` stands in front of the cursor, or where a
+    double-quoted command holds a `!` (`"cat sub/g<TAB> | grep !x"`); and a history name whose rest holds a blank, a quote or another character
+    that a shell reads (`"rm -rf '/data/old runs/tm<TAB>'"`).
+  - a name that only a matcher finds, one of your own or a completion's: with `l:|=* r:|=*` `nginx.conf` for `conf`, where a name of the
+    history starts with `conf` (that one goes in at once), or where a path stands behind the cursor in a quoted command (`"cat conf<TAB> /etc/x"`).
+  - with `complete_in_word`, the directory with the cursor inside its name, in a quoted command with another path behind it
+    (`"cat su<TAB>/fst /etc/x"`): TAB does nothing.
+  - a history name that is also a file here which zsh hides (`ignored-patterns`, `fignore`), where the list has descriptions (the
+    `file-list` style): with `rm -rf old~` in history and `old~` and `old.c` here, `rm -rf o<TAB>` writes `old.c`, as zsh does with no
+    history, where up to 6.92 it stopped at `old` and offered `old~`.
+- Why: zsh cuts the lines it compares at the anchors of the matchers, and beside a history name, or with a path behind the cursor, that took
+  text typed off the line or moved it. So the command's names go in without anchors there, which only names that start with the text typed do
+  without. `_multi_parts` hands zsh its own, past the glue, and with the cursor inside a word they are what finds the names. zsh writes a quoted
+  command with a `\` or a `!` anew where a name goes in at its middle, and a quote or a blank of the history's ended up in a quote of the command's.
+  A call with descriptions stays whole, so whether zsh takes one of its names is not known, and the history's is left to the command's.
+- Revisit when: the next version, in which TAB in zsh leaves the text typed as it is and adds only what comes behind it: all but the names that only a
+  matcher finds are to come back with that.
+- Noted: 2026-12-30.
 
 ### zsh: TAB inside a command substitution expands a bare `!b` from history
 - Kind: known limitation
@@ -1827,47 +1868,29 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - What the operator sees: in zsh, in a double-quoted command, two names whose written words share a start that ends inside an escape go in
   to that start: with files `zz$x` and `zz&y`, `mssh h "echo $USER zz<TAB>` and `mssh h "cat zz<TAB>` give `zz\\`, the remote shell's
   `zz\`. The `&` typed next and a TAB complete `zz\\&y`, but a `$x` typed next is read by this shell as its variable. As in 6.46.
+  From 6.93 also behind a command's own option, with no quote: `zz M` beside `zz&M` goes in as `zz\`, and a `&` typed next and a TAB put nothing in.
 - Why: zsh takes the start the words share as they are written (`-Q`), `zz\\\$x` and `zz\\&y`, not as the names they stand for. Writing
   nothing there (tried in 6.50) leaves `zz`, and the `&` typed next then ends the remote shell's word: TAB after it offers
   nothing, where it now completes `zz\\&y`.
 - Revisit when: an operator hits it with real names. A completion function cannot shorten what zsh inserts, only stop it, and stopping it
   leaves `zz`, after which a typed `&` ends the remote word.
 - Noted: 2026-11-23; moved to 6.50 on 2026-11-26; moved to 6.51 on 2026-11-28; no route without new trades found in the zsh design, 2026-11-30; moved to 6.52 on 2026-12-01, as 6.51 became a hotfix.
-- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
-- In bash: the next entry.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)". The sentence on a command's own option: chief's decision C1988, 2027-01-01 (not the user's words).
+- In ble.sh: the next entry.
 
-### bash: right behind a closed quote of an option's value TAB puts nothing in
-- Kind: deferred
-- What the operator sees: in `mssh web1 tail --file="log/sy"<TAB>`, with the quote closed in front of the cursor, no name of this machine goes in. Up to 6.91 it did, and
-  the quotes went off. With the quote open (`--file="log/sy<TAB>`), without one, and in a word with no `=` in front of the quote (`"log/sy"<TAB>`) it goes in.
-- The way out: take the closing quote away and press TAB.
-- Why: the names behind an `=` are looked for behind an open quote or none; the glue takes the closed one for the start of the word.
-- Revisit when: the next version.
-
-### bash: the start two names share can end inside an escape
-- Kind: deferred
-- What the operator sees: where the written words of two names share a start that ends inside an escape, bash and ble.sh put that start in: with files `zz$x` and `zz&y`,
-  `mssh h "rm zz<TAB>` gives `zz\\`, and without the quote `zz\\\`. The same up to 6.91. A word of mssh's history
-  that names one of the files with quotes in it (`h'#'i` beside a file `h#i`) can do the same.
-- The way out: take the backslashes off and type the name on, and read the line before Enter.
-- Why: readline and ble.sh take the start that the words share as they are written.
-- Revisit when: the next version.
-
-### zsh: TAB in a quoted command whose completion mixes matchers can take the quote off the line
+### ble.sh: the start two names share can end inside an escape
 - Kind: known limitation
-- What the operator sees: in zsh, in a quoted command whose completion adds names with a matcher and then without one, TAB can take the
-  opening quote (or the words typed) off the line, as zsh does without mssh: `mssh h "zzc /etc --col<TAB>` gives `mssh h zzc /etc --col`.
-  Before zsh 5.3 (5.0.2 on EL7) it always does; the second TAB leaves the line, the third gives `--color` and the fourth `--colother` (with
-  zsh's default options). On zsh 5.3 and later it does only with `auto_list` off and `auto_menu` on, with `bash_auto_list`, or with
-  `glob_complete`; with the other option sets tried, 6.50 and later keep the quote.
-- Why: the cause is zsh's own, still there in 5.9.2 and in its source of 2026-11-25; the report to the zsh maintainers was sent on
-  2026-12-01 (drafted in docs/progress/zsh-mixed-matcher-quote-report.md). The check that keeps the quote elsewhere (`_mssh_complete_keep_head`) is off there, as
-  zsh starts no menu after a TAB that wrote nothing: kept, the line stayed as typed TAB after TAB. With `glob_complete` a pattern may
-  replace the word. Starting the menu from the list of the TAB before (`compstate[old_list]`) lost the quote one TAB later with `_oldlist`
-  among the completers, and each try to cover the options added state that the reviews found faults in.
-- Revisit when: zsh changes this, or an operator asks.
-- Noted: 2026-11-29. Two entries up to 6.89.
-- Approved: before zsh 5.3, 2026-12-02, the user chose "Known limitation (Recommended)"; with those options, chief's decision, 2026-11-30 (C304).
+- What the operator sees: where the written words of two names share a start that ends inside an escape, ble.sh puts that start in: with files `zz$x` and `zz&y`,
+  `mssh h "rm zz<TAB>` gives `zz\\`, and without the quote `zz\\\`. The same up to 6.92. A word of mssh's history
+  that names one of the files with quotes in it (`h'#'i` beside a file `h#i`) can do the same, and from 6.93 so can `zz M` beside `zz&M` behind a command's own option.
+  In bash without ble.sh TAB stops in front of the escape (6.93); under `show-all-if-ambiguous` or `show-all-if-unmodified` the first TAB's list then shows
+  what stands there, `zz`, as one more name.
+- The way out: choose the name in ble.sh's menu, or type its next character as it is, `&`, and press TAB. In a double quote a `$` typed there is read by
+  this shell: choose that name in the menu.
+- Why: ble.sh takes the start that the words share as they are written, for any command: `rm zz<TAB>` gives `rm zz\`. Cut back as in bash (tried for 6.93), the
+  character typed next then completed nothing without a quote, where it now completes the name.
+- Revisit when: an operator hits it.
+- Approved: chief's decision C1988, 2027-01-01 (not the user's words).
 
 ### zsh: a name holding `!` in a double quote that the remote command opens in a quoted command is not offered
 - Kind: known limitation
@@ -1997,7 +2020,7 @@ Ctrl-R or during TAB's query losing the line's first letter).
 
 ### TAB offers a variable of an env file that holds a network only once you have used it
 - Kind: known limitation
-- What the operator sees: with `lab='10.0.0.0/24'` or `rack='node[1, 3]'` (a list with a blank) in an env file, `mssh lab uptime` works, but TAB does not offer
+- What the operator sees: with `lab='10.0.0.0/24'` or `rack='node[1, 3]'` (a list with a blank whose hosts are not all known) in an env file, `mssh lab uptime` works, but TAB does not offer
   `lab` before its first use.
 - The way out: type the name once.
 - Why: `no_proxy` and `SUBNET` hold networks too, and their addresses would stand at TAB in place of the few hosts known in them: `mssh 192.` and TAB
@@ -2236,14 +2259,13 @@ Ctrl-R or during TAB's query losing the line's first letter).
   without end. (Behind zsh-autosuggestions alone, which wraps it at the prompt, TAB stays mssh's.)
 - Revisit when: the next version.
 
-### zsh, ble.sh and fish: behind `ssh HOST`, `eval`, `watch` and the like, a name of this machine's is written for one shell
+### fish: behind `ssh HOST`, `watch` and the like, a name of this machine's is written for one shell
 - Kind: deferred
-- What the operator sees: in a remote command, behind `ssh HOST`, `eval`, `watch` and the like (`mssh web1 'ssh n2 cat My<TAB>`; fish not behind `eval`), these
-  shells quote a file name for one further shell, where bash's TAB stops in front of the first character that needs quoting. The same up to 6.91. So too in zsh behind a
-  `$(...)` with one quote inside the other kind (`"$(tr -d "'" < f)"`), and in bash, ble.sh and zsh behind an option with its `=` right behind a program in quotes
-  (`"$HOME/bin/tool" --log=a<TAB>`).
+- What the operator sees: in a remote command, behind `ssh HOST`, `watch` and the like (`mssh web1 'ssh n2 cat My<TAB>`; not behind `eval`), fish
+  quotes a file name for one further shell, where TAB in bash stops in front of the first character that needs quoting and in zsh and ble.sh leaves such a name out. The same up to 6.91. So too in bash, ble.sh
+  and zsh behind an option with its `=` right behind a program in quotes (`"$HOME/bin/tool" --log=a<TAB>`).
 - The way out: quote such a name once more; for the last one leave the program's quotes off.
-- Why: only bash's TAB is told where it is not sure how a name is read.
+- Why: fish's TAB is not told where it is not sure how a name is read.
 - Revisit when: the next version.
 
 ### TAB takes a copy's destination that only the shell can name for a program
@@ -2310,15 +2332,6 @@ Ctrl-R or during TAB's query losing the line's first letter).
 - Revisit when: an operator meets it.
 - Noted: 2026-12-27.
 - Approved: chief's decision C1684, 2026-12-27 (not the user's words; to undo: "mssh offers nothing there").
-
-### Where `HOME` is not your account's home, TAB reads ssh's files under `HOME`
-- Kind: deferred
-- What the operator sees: in a shell with another `HOME` than the account's (`sudo -E`, `sudo` that keeps it, `HOME=/x`), TAB offers the hosts of `HOME`'s
-  `.ssh/config`, `.ssh/known_hosts` and `.ssh/mssh_known_hosts`; ssh reads and writes the ones in the account's home. Hosts that only those know are not offered.
-- The way out: type the host's name.
-- Why: the completion expands `~` as the shell does, ssh by the account.
-- Revisit when: planned for the next version, for all three files at once, as mssh does it for its own runs (`_ssh_expanded_path`).
-- Noted: 2026-12-28.
 
 ### TAB asks the host of a group as this shell has it, not as the line sets it
 - Kind: known limitation
