@@ -3817,6 +3817,9 @@ BESIDE_HISTORY = {
 		('mssh h "ls; rm -rf sub/oth', '"', ['\t', '*'], ['~~er|"', '~~er*|"']), ('mssh h "rm sub/fs', '"', ['\t', '.bak'], ['~~t|"', '~~t.bak|"'])]),
 	'behind-a-name-menu': ([], ['sub/other', 'sub/fst'], 'setopt menu_complete always_to_end', [
 		('mssh h "cat sub/oth', '"', ['\t', '\t', '*'], ['~~er|"', '~~er|"', '~~er*|"'])]),
+	# (two names that part inside an escape: at a second TAB zsh looked for zz\* and wrote that text, a name that is not there)
+	'parted-in-an-escape': ([], ['zz$x', 'zz&y'], '', [('mssh h rm -f z', '', ['\t', '\t'], ['~~z\\\\\\|', '~~z\\\\\\|'])]),
+	'parted-behind-a-backslash': ([], ['zz\\a', 'zz\\b'], '', [('mssh h rm -f z', '', ['\t', '\t'], ['~~z\\\\\\\\|', '~~z\\\\\\\\|'])]),
 }
 
 

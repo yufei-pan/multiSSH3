@@ -12040,6 +12040,8 @@ _mssh_complete_compadd() {
 		# is not closed, and zz'\!x went in as zz'\\\!x)
 		{ (( _mssh_complete_quoted && ${_mssh_complete_qkept:-0} )) || [[ $_mssh_complete_wrote == \" ]] } && _mssh_complete_name=${_mssh_complete_word//(#m)\\[\\\!\$\`\"]/${MATCH[2]}}
 		[[ ${_mssh_complete_name//[\\\'\"]/} == "$_mssh_complete_under"* ]] || continue
+		# (behind a \ that ends the word, where two names part in an escape, _path_files looks for zz\* and hands on that text itself: no name)
+		(( ! _mssh_complete_filter )) && [[ $_mssh_complete_name == *\\\* && ! -e $_mssh_complete_prefix$_mssh_complete_name ]] && continue
 		# (plain, where the line may be read otherwise or once more: a name with a character that a shell may read stays out. zsh's default names come
 		# behind it, through here too: the names of commands, where "[" is one, are no files)
 		(( ${_mssh_complete_plainly:-0} && ! _mssh_complete_filter )) && [[ $_mssh_complete_name == *[^[:alnum:]/._+,@%=:-]* ]] && continue
