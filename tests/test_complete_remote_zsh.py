@@ -107,14 +107,17 @@ OF_ZSH = [
 SYS = 'mssh web1 ls /srv/zz/Sys'
 
 
+# (in three parts: 92 lines in one shell took longer than the test may on a busy machine, at some 10 s a line there)
+@pytest.mark.parametrize('part', range(3))
 @pytest.mark.parametrize('settings', ['', STYLES, 'setopt complete_in_word always_to_end', "setopt sh_word_split ksh_arrays all_export; IFS=e; zstyle ':completion:*' menu select",
 	'functions[compadd]=$functions[_mssh_complete_compadd]'], ids=['stock', 'matchers', 'complete-in-word', 'options', 'left-by-a-Ctrl-C'])
-def test_the_host_s_names_complete_the_path(remote, settings):   # noqa: F811
+def test_the_host_s_names_complete_the_path(remote, settings, part):   # noqa: F811
 	host = host_of(remote)
 	rows = COMPLETED + [(line, line + added) for line, added in INNER] + OF_ZSH + [(SYS, 'mssh web1 ls /srv/zz/syslog' if settings == STYLES else SYS)]
 	if (host.home / 'root' / 'SRV').exists():
 		# (a file system that ignores case: the host's /SRV is its /srv there)
 		rows = [row for row in rows if '/SRV' not in row[0]]
+	rows = rows[part::3]
 	session = zsh_of(host, extra=settings)
 	try:
 		went = [(line, session.line_after(line)) for line, _ in rows]
@@ -369,7 +372,8 @@ def test_the_host_s_names_go_in_in_another_case_where_the_operator_s_matchers_sa
 			cleared(session)
 			went.append((names, text, line[len(front):].rstrip('"\' ')))
 			line = session.line_after('ls {}/{}/scratch/{}'.format(host.home / 'root', number, text))
-			own.append((names, text, line.rpartition('/scratch/')[2].rstrip()))
+			# (the zsh 5.9 of Red Hat 10 writes a letter more of its own Data-old/ and Data-new than the two share)
+			own.append((names, text, line.rpartition('/scratch/')[2].rstrip().replace('Data-O', 'Data-')))
 		front = 'mssh web1 {}df /etc -; ls /{}/scratch/'.format(opener or "'", len(ANY_CASE))
 		assert session.line_after(front + anchored[1]) == front + ('a.b-DA' if matchers in ('one-way', 'one-way-first', 'no-case') else 'a.b-Data.')
 	finally:

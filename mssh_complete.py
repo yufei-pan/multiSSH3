@@ -10649,8 +10649,8 @@ _mssh() {
 	local -i _mssh_complete_remaining _mssh_complete_files=0 _mssh_complete_nodefault=0 _mssh_complete_delegating=0 _mssh_complete_qcommand=0 _mssh_complete_inquote=0
 	local -i _mssh_complete_dcword _mssh_complete_offset _mssh_complete_matches=$compstate[nmatches] _mssh_complete_remoting=0
 	# (1 where the directories of the word at the cursor are the remote host's: a word of a remote command, or a copy's path there)
-	local -i _mssh_complete_theirs=0
-	local -a _mssh_complete_fields _mssh_complete_texts _mssh_complete_listed _mssh_complete_textopts _mssh_complete_dq_parts _mssh_complete_split _mssh_complete_split_seen
+	local -i _mssh_complete_theirs=0 _mssh_complete_once=0
+	local -a _mssh_complete_fields _mssh_complete_texts _mssh_complete_listed _mssh_complete_textopts _mssh_complete_dq_parts _mssh_complete_split
 	# a double-quoted word holding an expansion: zsh keeps no quote for it (compstate[quote] empty, PREFIX the whole text with
 	# its spaces backslashed), and what goes in replaces the word from its opening quote. The word is read from the line as
 	# typed: the quote goes in IPREFIX, so it stays there, and every word goes in as in an open quote
@@ -10658,19 +10658,19 @@ _mssh() {
 	# (after the = of an option too: mssh --file="$PWD/zz, the option its own part of the line)
 	# (inside backticks zsh gives the backtick as the open quote, also for a word of no quote of its own: it is the command's, not the word's)
 	local _mssh_complete_open=${compstate[quote]:#\`} _mssh_complete_lead= _mssh_complete_word=$words[CURRENT]
-	local -i _mssh_complete_dq=0 _mssh_complete_dq_ipre=0 _mssh_complete_ticked=0 _mssh_complete_texts_in=$compstate[nmatches] _mssh_complete_qkept=0
-	local -i _mssh_complete_texts_beside=0
-	# (what each of mssh's own words has behind the text typed, in a word holding no /, and not 0 where the command's first names have a
-	# directory here that every one of those words goes on below: _mssh_complete_compadd)
-	local -a _mssh_complete_rests
-	local -i _mssh_complete_below=0
-	local _mssh_complete_texts_typed= _mssh_complete_texts_read= _mssh_complete_tilde= _mssh_complete_split_typed= _mssh_complete_typed_last=
-	# (the word at the cursor of the text typed, as the remote shell splits it: _mssh_complete_add_texts)
-	local _mssh_complete_texts_last=
+	local -i _mssh_complete_dq=0 _mssh_complete_dq_ipre=0 _mssh_complete_ticked=0 _mssh_complete_qkept=0
+	# (1 where the engine says plain, and in an mssh that is the remote command of such a line: _mssh_complete_compadd)
+	local -i _mssh_complete_plainly=${_mssh_complete_plainly:-0}
+	local _mssh_complete_tilde= _mssh_complete_split_typed= _mssh_complete_typed_last=
+	# (the text typed of the word as its quote and the backticks read it: each of mssh's own words starts with it. _mssh_complete_rests: what
+	# each has behind it. _mssh_complete_stem: that text as it stands on the line, in front of each. _mssh_complete_led: 1 for each word that
+	# a match of the command's stands for: the same name, or the directory it lies in. _mssh_complete_beside: not 0 while the command's calls go in
+	# without the anchored parts of their matchers, also those of an mssh that is the remote command: _mssh_complete_compadd)
+	local _mssh_complete_asked_read _mssh_complete_stem _mssh_complete_anew=
+	(( ${+_mssh_complete_beside} )) || local -i _mssh_complete_beside=0 _mssh_complete_parted=0
+	local -a _mssh_complete_rests _mssh_complete_led
+	local -i _mssh_complete_alone _mssh_complete_deep=0
 	local _mssh_complete_dq_quote= _mssh_complete_dq_typed=
-	# (1 where the loop below has written mssh's names for the double quote, the text typed in front as typed: _mssh_complete_dq does not
-	# say, a quote at an = clears it before the command's completion runs, and the compadd wrapper reads this one)
-	local -i _mssh_complete_dq_ran=0
 	# (a quote the command opened in the word at the cursor, in a double-quoted command holding an expansion: ' or ", _mssh_complete_in_word)
 	local _mssh_complete_inner=
 	# (a word of a quoted command that the command's completion splits itself, or that holds an escaped blank: 1 after the first pass, 2
@@ -10679,7 +10679,7 @@ _mssh() {
 	# (the word at the cursor in the spelling the second pass gives zsh, when it may take it: _mssh_complete_in_word)
 	local _mssh_complete_pass2=
 	# (inside backticks a line is read once more than in $( ): see _mssh_complete_tick)
-	_mssh_complete_tick_open "$LBUFFER" && _mssh_complete_ticked=1
+	_mssh_complete_tick_open "${BUFFER[1,CURSOR]}" && _mssh_complete_ticked=1
 	local _mssh_complete_was_ipre=$IPREFIX _mssh_complete_was_pre=$PREFIX
 	# (a quote at the = of an option, --format="pid, or of a plain name, dd if="zz, make VAR="x)
 	_mssh_complete_name=${_mssh_complete_word%%=*}
@@ -10695,6 +10695,7 @@ _mssh() {
 		PREFIX=${_mssh_complete_word#\"}
 		_mssh_complete_textopts=(-Q -S '" ')
 	else
+		_mssh_complete_textopts=(-Q)
 		_mssh_complete_lead=
 	fi
 	# (zsh 5.0.2 keeps the backslash of a \! typed in a double quote it keeps in PREFIX, where 5.5.1 and later read it as ! with bang_hist
@@ -10704,13 +10705,13 @@ _mssh() {
 	# (inside $( ) with bang_hist on, a ! that goes in a double quote goes in outside it: _mssh_complete_banged. Not when the text typed
 	# holds one: zsh writes such a word again from its quote on, as it reads it)
 	local -i _mssh_complete_bang=0
-	[[ $_mssh_complete_compsys_options[banghist] == on && $PREFIX != *\!* ]] && _mssh_complete_paren_open "$LBUFFER" && _mssh_complete_bang=1
+	[[ $_mssh_complete_compsys_options[banghist] == on && $PREFIX != *\!* ]] && _mssh_complete_paren_open "${BUFFER[1,CURSOR]}" && _mssh_complete_bang=1
 	# (a word typed so, its ! outside the double quote, "zz"\!"x, as a TAB before wrote it: zsh reads it zz!x, and wrote it again from its
 	# quote on as zz\!x, whose backslash stays inside $( ). Its names are written so too, and zsh matches them with PREFIX as typed
 	# (_mssh_complete_compadd). Not in a quoted command, nor in a word holding a /)
 	local _mssh_complete_bang_typed=
 	if (( ! _mssh_complete_bang && ! _mssh_complete_dq )) && [[ $_mssh_complete_compsys_options[banghist] == on && $_mssh_complete_open == \" &&
-		-z $SUFFIX && $_mssh_complete_word == \"*\"\\\!\"* && $_mssh_complete_word != */* ]] && _mssh_complete_paren_open "$LBUFFER"; then
+		-z $SUFFIX && $_mssh_complete_word == \"*\"\\\!\"* && $_mssh_complete_word != */* ]] && _mssh_complete_paren_open "${BUFFER[1,CURSOR]}"; then
 		_mssh_complete_bang=1
 		_mssh_complete_bang_typed=${_mssh_complete_word#\"}
 	fi
@@ -10722,6 +10723,15 @@ _mssh() {
 		_mssh_complete_asked=$_mssh_complete_read
 		_mssh_complete_before="${(j: :)words[1,CURRENT-1]} $_mssh_complete_lead${_mssh_complete_open}$_mssh_complete_asked"
 	fi
+	# (less any \ at its end, which goes in again with what follows it. A $'...' word is closed by its ' alone)
+	_mssh_complete_asked_read=${(M)_mssh_complete_asked##*[^\\]}
+	_mssh_complete_asked_read=${(Q):-$_mssh_complete_open$_mssh_complete_asked_read${_mssh_complete_open#\$}}
+	# (a $'...' word from the line: zsh gives each \ of it doubled, and a \n would go in as the \n of a name)
+	[[ $_mssh_complete_open != \$\' ]] || (( _mssh_complete_ticked )) || _mssh_complete_asked_read=${(Q):-${(M)${_mssh_complete_word%"$SUFFIX$ISUFFIX$QISUFFIX"}##*[^\\]}\'}
+	[[ ${_mssh_complete_asked_read##*[[:blank:]]} == */* ]] && _mssh_complete_deep=1
+	# (nor any word there where zsh writes the command anew after its compset -q: with a \ typed in front, in a double quote with a !, or with a \
+	# inside a quote of the command's own, and with any in $'...')
+	[[ $PREFIX == *\\* || $_mssh_complete_open$SUFFIX$PREFIX == (\$\'*\\*|\"*\!*) ]] || { [[ $_mssh_complete_open == \" ]] && _mssh_complete_qfault "$PREFIX$SUFFIX" } && _mssh_complete_anew=\\
 	# (with the cursor in front of a closing quote, that quote is in QISUFFIX: without it the engine read the options behind as words in the quote)
 	_mssh_complete_after="$SUFFIX$QISUFFIX ${(j: :)words[CURRENT+1,-1]}"
 	_mssh_complete_read_locale
@@ -10824,15 +10834,26 @@ _mssh() {
 					[[ $_mssh_complete_item == nodefault ]] && _mssh_complete_nodefault=1
 					[[ $_mssh_complete_item == quoted ]] && _mssh_complete_inquote=1
 					[[ $_mssh_complete_item == whole ]] && _mssh_complete_qcommand=1
+					[[ $_mssh_complete_item == plain ]] && _mssh_complete_plainly=1
 					[[ $_mssh_complete_item == remote ]] && _mssh_complete_theirs=1
+					[[ $_mssh_complete_item == spaced ]] && _mssh_complete_once=1
 				done
 				;;
 			(C)
 				_mssh_complete_fields=("${(@ps:\t:)_mssh_complete_rest}")
+				# (one that does not start with the text typed as read here would go in behind it whole: left out)
+				[[ $_mssh_complete_fields[1] == "$_mssh_complete_asked_read"* ]] || continue
+				# (a word that is the directory typed adds nothing: as a match it kept the names below it from going in at this TAB)
+				[[ $_mssh_complete_fields[1] == "$_mssh_complete_asked_read" && $_mssh_complete_asked_read == */ ]] && continue
+				# (with complete_in_word more of a quoted command can stand behind the cursor. There a word goes in alone (_mssh_complete_add_texts), and
+				# only what no shell reads: a quote or a blank of the history's would end up in a quote of the command's)
+				(( _mssh_complete_qcommand )) && [[ -n $SUFFIX && $_mssh_complete_anew${_mssh_complete_fields[1]#"$_mssh_complete_asked_read"} == *[^[:alnum:]_.,:=+@%/-]* ]] && continue
 				# (a byte that is no character, as a name in the history can hold: in ' or " zsh writes it $'\351', which there is other
 				# text. In $'...' it is the byte)
 				[[ $_mssh_complete_open == [\'\"] && ${(q)_mssh_complete_fields[1]} == *\$\'\\[0-3][0-7][0-7]\'* ]] && continue
 				_mssh_complete_texts+=("$_mssh_complete_fields[1]")
+				# (2: a #HOST# or one of its like, mssh's own word and no name of a file: it stays out beside a name of the command's, below)
+				[[ ${_mssh_complete_fields[3]-} != magic ]] || _mssh_complete_led[$#_mssh_complete_texts]=2
 				if [[ -n $_mssh_complete_fields[2] ]]; then
 					_mssh_complete_listed+=("$_mssh_complete_fields[1]  -- $_mssh_complete_fields[2]")
 				else
@@ -10872,11 +10893,8 @@ _mssh() {
 	# the completion reads the word as written for it, and the quote stays open after a name, as compset -q left it. Not with the
 	# cursor inside the word. Not when the command's own word at the cursor is inside a quote it opened (mssh h "cat 'zz, "cat \"zz,
 	# "echo \`cat zz): that stays with compset -q, which reads that quote
-	_mssh_complete_texts_read=$PREFIX
 	# (what the second pass puts back: see below)
 	local -i _mssh_complete_was_bang=$_mssh_complete_bang
-	local -a _mssh_complete_was_texts
-	_mssh_complete_was_texts=("${_mssh_complete_texts[@]}")
 	if (( _mssh_complete_delegating && _mssh_complete_qcommand && ! _mssh_complete_dq )) && [[ $_mssh_complete_open == \" && -z $SUFFIX ]]; then
 		_mssh_complete_read=$PREFIX
 		(( _mssh_complete_ticked )) && _mssh_complete_tick_read "$PREFIX"
@@ -10884,60 +10902,52 @@ _mssh() {
 		if ! _mssh_complete_inner_quote "$_mssh_complete_read"; then
 			_mssh_complete_dq=1
 			_mssh_complete_qkept=1
-			_mssh_complete_textopts=(-Q -S '" ')
+			# (closed as it was opened: inside another command's double quote, mssh h "mssh h2 \"cat, by a \")
+			_mssh_complete_textopts=(-Q -S "${${(M)QIPREFIX%\\\"}:-\"} ")
 			# (with bang_hist on zsh gives PREFIX with each \! read as !, zsh 5.5.1 and later: the words before the one at the cursor go back
-			# into the line from it, so they are taken from the line as typed, and the engine's words are compared with PREFIX as it read it.
-			# A \! typed stays; the bang fix inside $( ) does not wait for a text with none)
+			# into the line from it, so they are taken from the line as typed. A \! typed stays; the bang fix inside $( ) does not wait for a
+			# text with none)
 			# (only where backslashes are the one difference: a word that closes and reopens the quote, "zz"\!"x, zsh writes again itself)
-			if [[ $_mssh_complete_compsys_options[banghist] == on && $_mssh_complete_word == \"* && ${${_mssh_complete_word#\"}//\\/} == "${PREFIX//\\/}" ]]; then
-				PREFIX=${_mssh_complete_word#\"}
-				(( _mssh_complete_bang )) || ! _mssh_complete_paren_open "$LBUFFER" || _mssh_complete_bang=1
+			# (the word up to the cursor: a closing quote behind it is left off)
+			_mssh_complete_item=${_mssh_complete_word%"$QISUFFIX"}
+			if [[ $_mssh_complete_compsys_options[banghist] == on && $_mssh_complete_item == \"* && ${${_mssh_complete_item#\"}//\\/} == "${PREFIX//\\/}" ]]; then
+				PREFIX=${_mssh_complete_item#\"}
+				(( _mssh_complete_bang )) || ! _mssh_complete_paren_open "${BUFFER[1,CURSOR]}" || _mssh_complete_bang=1
 			fi
 		fi
 	fi
-	# (mssh's own words go in as the double quote has them, as zsh does where it keeps the quote and this goes in with -Q: the
-	# part typed (PREFIX) as it was, its $PWD this shell's, and the rest quoted: a history word's " or $HOME is the remote command's)
-	_mssh_complete_texts_typed=$PREFIX
-	# (the word at the cursor: in a quoted command and after a quote at an =, the last word of the text typed as the remote shell splits it,
-	# an escaped blank inside its word, none after a blank; in a word of its own the whole text)
-	_mssh_complete_texts_last=$PREFIX
-	if (( _mssh_complete_qcommand )) || [[ -n $_mssh_complete_lead ]]; then
-		_mssh_complete_read=$PREFIX
-		(( _mssh_complete_ticked )) && _mssh_complete_tick_read "$_mssh_complete_read"
-		[[ $_mssh_complete_open == \" ]] && _mssh_complete_dq_read "$_mssh_complete_read"
-		_mssh_complete_fields=("${(z)_mssh_complete_read}")
-		_mssh_complete_texts_last=$_mssh_complete_fields[-1]
-		[[ $_mssh_complete_read == *[[:space:]] && $_mssh_complete_texts_last != *[[:space:]] ]] && _mssh_complete_texts_last=
-	fi
-	if [[ -z $_mssh_complete_lead && -z $SUFFIX && $_mssh_complete_texts_last != */* ]]; then
-		_mssh_complete_read=$_mssh_complete_asked
-		[[ -n $_mssh_complete_open ]] || _mssh_complete_read=${(Q)_mssh_complete_read}
-		_mssh_complete_rests=("${(@)_mssh_complete_texts#"$_mssh_complete_read"}")
-	fi
-	if (( _mssh_complete_dq )); then
-		_mssh_complete_dq_ran=1
-		for (( _mssh_complete_offset = 1; _mssh_complete_offset <= $#_mssh_complete_texts; _mssh_complete_offset++ )); do
-			_mssh_complete_item=$_mssh_complete_texts[_mssh_complete_offset]
-			_mssh_complete_name=
-			if [[ $_mssh_complete_item == "$_mssh_complete_texts_read"* ]]; then
-				_mssh_complete_name=$PREFIX
-				_mssh_complete_item=${_mssh_complete_item[$#_mssh_complete_texts_read+1,-1]}
-			else
-				# (the engine answers for the text as the double quote reads it, zzd\&x/ for a typed zzd\\&x/, inside backticks read once
-				# more first: compared so, the text typed stays in front as typed. As typed, a word went in written anew, a $USER typed as \$USER)
-				_mssh_complete_read=$_mssh_complete_texts_read
-				(( _mssh_complete_ticked )) && _mssh_complete_tick_read "$_mssh_complete_read"
-				_mssh_complete_dq_read "$_mssh_complete_read"
-				if [[ $_mssh_complete_item == "$_mssh_complete_read"* ]]; then
-					_mssh_complete_name=$PREFIX
-					_mssh_complete_item=${_mssh_complete_item[$#_mssh_complete_read+1,-1]}
-				fi
+	# (mssh's own words: the text typed as it stands on the line in front of the cursor, a closing quote behind it left off, its $PWD this
+	# shell's, and behind it what goes in, written for the quote open:
+	# a history word's " or $HOME is the remote command's. Where more than backslashes differ from PREFIX, a word that closes and reopens the
+	# quote or goes on behind the cursor, the text is PREFIX. With bang_hist on each ! of that, and one the text typed ends with, goes in as \!,
+	# inside $( ) outside the double quote (_mssh_complete_banged): with a letter behind it a bare one is a history event at Enter)
+	_mssh_complete_stem=${${_mssh_complete_word%"$SUFFIX$ISUFFIX$QISUFFIX"}#"$_mssh_complete_open"}
+	if [[ ${_mssh_complete_stem//\\/} != "${PREFIX//\\/}" || $_mssh_complete_stem == (|*[^\\])\! ]]; then
+		[[ ${_mssh_complete_stem//\\/} == "${PREFIX//\\/}" ]] || _mssh_complete_stem=$PREFIX
+		if [[ $_mssh_complete_compsys_options[banghist] == on && $_mssh_complete_open != *\' ]]; then
+			_mssh_complete_stem=${${_mssh_complete_stem//\\\!/\!}//\!/\\!}
+			if [[ $_mssh_complete_open == \" && $_mssh_complete_stem == *\!* ]] && _mssh_complete_paren_open "${BUFFER[1,CURSOR]}"; then
+				_mssh_complete_inq=$_mssh_complete_stem
+				_mssh_complete_banged
+				_mssh_complete_stem=$_mssh_complete_inq
 			fi
-			(( $#_mssh_complete_rests )) && _mssh_complete_rests[_mssh_complete_offset]=$_mssh_complete_item
-			_mssh_complete_quote_in "$_mssh_complete_item"
-			_mssh_complete_texts[_mssh_complete_offset]=$_mssh_complete_name$_mssh_complete_inq
-		done
+		fi
 	fi
+	# (a * ? [ { and the like typed with no quote is the remote command's, as in the names behind it: this shell is not to read it)
+	[[ -n $_mssh_complete_open ]] || _mssh_complete_unpattern
+	local _mssh_complete_whole=$QIPREFIX$IPREFIX$_mssh_complete_stem
+	_mssh_complete_stem=${(M)_mssh_complete_stem##*[^\\]}
+	_mssh_complete_rests=("${(@)_mssh_complete_texts#"$_mssh_complete_asked_read"}")
+	for (( _mssh_complete_offset = 1; _mssh_complete_offset <= $#_mssh_complete_rests; _mssh_complete_offset++ )); do
+		_mssh_complete_item=$_mssh_complete_rests[_mssh_complete_offset]
+		if [[ -z $_mssh_complete_open && -n $_mssh_complete_stem ]]; then
+			# (as the middle of a word, where zsh writes a = as it is)
+			_mssh_complete_inq=${${(q):-x$_mssh_complete_item}#x}
+		else
+			_mssh_complete_quote_in "$_mssh_complete_item"
+		fi
+		_mssh_complete_texts[_mssh_complete_offset]=$_mssh_complete_stem$_mssh_complete_inq
+	done
 	# (an option's value in a quote, mssh --file="$PWD/zz, is mssh's own word. The word of a remote command that starts with one,
 	# sort --output="zz, is the command's, and its completion reads the option off PREFIX: back as it was. What it adds goes in that
 	# quote (_mssh_complete_compadd), and is a word of a line, whose whitespace mssh would run as a command of its own, whatever the quote)
@@ -10955,7 +10965,7 @@ _mssh() {
 	# any in a double quote (_mssh_complete_banged), compadd is _mssh_complete_compadd, which hands on to the compadd there was
 	# (fzf-tab's, the builtin). Left in place by a completion cut short, it hands on as it is outside _mssh
 	local -i _mssh_complete_wrap=0
-	(( _mssh_complete_theirs || _mssh_complete_dq || _mssh_complete_ticked )) && _mssh_complete_wrap=1
+	(( _mssh_complete_theirs || _mssh_complete_dq || _mssh_complete_ticked || _mssh_complete_plainly || $#_mssh_complete_texts )) && _mssh_complete_wrap=1
 	(( _mssh_complete_bang )) && [[ $_mssh_complete_open == \" ]] && _mssh_complete_wrap=1
 	if (( _mssh_complete_wrap )) && [[ $functions[compadd] != $functions[_mssh_complete_compadd] ]]; then
 		unfunction _mssh_complete_saved_compadd 2>/dev/null
@@ -10967,41 +10977,53 @@ _mssh() {
 		_mssh_complete_wrap=0
 	fi
 	{
-		# mssh's own words go in before the completions' names (after them, in a quoted command mssh h "ls --co became mssh h ls --co),
-		# in a word holding a / behind the directory typed (_mssh_complete_add_texts)
-		(( ${#_mssh_complete_texts} )) && _mssh_complete_add_texts first
-		# (how many names there are with mssh's own words in: _mssh_complete_compadd leaves out a split value's beside them)
-		_mssh_complete_texts_in=$compstate[nmatches]
+		# mssh's own words are listed first, and go in last: what the command has of them is known then
+		(( $#_mssh_complete_texts )) && compgroups mssh
+		local _mssh_complete_insert=$compstate[insert]
 		_mssh_complete_in_word names
 		# (a word of a quoted command whose quote zsh keeps, which the command's completion splits itself with its own compset -q (_gcc's for
 		# make CFLAGS=, _cmdstring's for sh -c), or which holds an escaped blank: zsh then holds two quote levels, the command's and the double
 		# quote, and the remote shell's, which the glue stands for, would lie between them. Where the second pass may take the word
 		# (_mssh_complete_pass2) the first pass adds nothing there; with nothing else in, the word goes through compset -q in a second pass,
 		# as in 6.46, the words before it as the glue split them, so zsh reads and writes every level itself (_mssh_complete_in_word))
-		if (( _mssh_complete_resplit == 1 && compstate[nmatches] == _mssh_complete_texts_in )); then
+		if (( _mssh_complete_resplit == 1 && compstate[nmatches] == _mssh_complete_matches )); then
 			_mssh_complete_resplit=2
 			_mssh_complete_dq_parts=()
 			_mssh_complete_in_word names
 		fi
 		(( $#_mssh_complete_split )) && _mssh_complete_add_split
-		# (in a word holding a /, where the command's completion offered nothing, zsh's default file names first: mssh's history names then
-		# stand beside them part by part (_mssh_complete_compadd), where in a call of their own they hid them and went in whole. nodefault
-		# only spares the call below a second _default where this one found nothing)
-		if (( _mssh_complete_delegating && ${#_mssh_complete_texts} && compstate[nmatches] == _mssh_complete_matches && ! _mssh_complete_nodefault )) &&
-			[[ $_mssh_complete_texts_last == */* ]]; then
+		# nothing offered: what zsh offers for a command it has no completion for, file names (bash's -o default), unless the engine said there is
+		# nothing to offer here (nodefault: a password). Beside mssh's own words only in a word of a remote command that holds a /
+		(( compstate[nmatches] > _mssh_complete_matches || _mssh_complete_nodefault || ${#_mssh_complete_texts} && ! ( _mssh_complete_delegating && _mssh_complete_deep ) )) ||
 			_mssh_complete_in_word default "$@"
-			_mssh_complete_nodefault=1
+		# (names of the command's that went in with their matchers whole, _mssh_complete_compadd, stand alone. In a word with no / mssh's own stay
+		# beside the ones of zsh's own _multi_parts, git's and module's, as up to 6.92: _mssh_complete_parted, set where those took the whole ones' place)
+		(( ! _mssh_complete_beside && ( _mssh_complete_deep || ! _mssh_complete_parted ) && compstate[nmatches] > _mssh_complete_matches )) && _mssh_complete_texts=()
+		if (( $#_mssh_complete_texts )); then
+			# (a word that a match of the command's stands for is left to that match, which zsh writes in its own way: a name with its blank or its
+			# quote left open, a directory with its /. In a word holding a / each such word, also one of an mssh that is the remote command, which the
+			# match writes to the letter; with no /, where the last command stands first in the list, only where one match is there for all of them)
+			(( _mssh_complete_alone = compstate[nmatches] == _mssh_complete_matches + 1 ))
+			if (( _mssh_complete_deep || _mssh_complete_alone && ${#${(@M)_mssh_complete_led:#1}} == $#_mssh_complete_texts )); then
+				for (( _mssh_complete_offset = $#_mssh_complete_texts; _mssh_complete_offset > 0; _mssh_complete_offset-- )); do
+					[[ $_mssh_complete_led[_mssh_complete_offset] == 1 || $_mssh_complete_led[_mssh_complete_offset] == 2 && compstate[nmatches] -gt _mssh_complete_matches || $_mssh_complete_alone$QIPREFIX$IPREFIX$_mssh_complete_texts[_mssh_complete_offset]$QISUFFIX == 1${compstate[unambiguous]%"$QISUFFIX"}"$QISUFFIX" ]] &&
+						_mssh_complete_texts[_mssh_complete_offset]=() && _mssh_complete_listed[_mssh_complete_offset]=()
+				done
+			fi
 		fi
-		(( ${#_mssh_complete_texts} )) && _mssh_complete_add_texts after
-		# (zsh writes a directory's / for one match only, and mssh's words are others: where the command's one name is such a directory, that
-		# match goes in, by its number, as the directory alone does, and the next TAB offers the words below it)
-		if (( _mssh_complete_below && ! _mssh_complete_matches && compstate[nmatches] == _mssh_complete_texts_in + 1 )) && [[ $compstate[insert] == *unambiguous* ]]; then
-			compstate[insert]=$(( _mssh_complete_below == 1 ? 1 : compstate[nmatches] ))
-			compstate[list]=
+		if (( $#_mssh_complete_texts )); then
+			# (beside words of mssh's own all of the text typed stays on the line: _mssh_complete_keep_head)
+			unset _mssh_complete_kept_word
+			typeset -g _mssh_complete_kept_head=$_mssh_complete_whole _mssh_complete_kept_line=$CURSOR:$BUFFER; comppostfuncs+=(_mssh_complete_keep_head)
+			# (one picked beside the command's names leaves the quote of a quoted command open where those do: what is typed next is the command's)
+			(( _mssh_complete_deep && _mssh_complete_qcommand && ( _mssh_complete_qkept || ! _mssh_complete_dq ) && compstate[nmatches] > _mssh_complete_matches )) &&
+				[[ -z $SUFFIX ]] && _mssh_complete_textopts=(-Q -S '')
+			# (in front of a closing quote nothing goes in behind any, as behind the host's own names, _mssh_complete_put_in, and the cursor stays there)
+			[[ -z $QISUFFIX ]] || { _mssh_complete_textopts=(-Q -S ''); compstate[to_end]= }
+			# (a completion with a hint and no name yet, tail -n's, has told zsh to write nothing)
+			: ${compstate[insert]:=$_mssh_complete_insert}
+			_mssh_complete_add_texts
 		fi
-		# nothing offered: what zsh offers for a command it has no completion for, file names (bash's
-		# -o default), unless the engine said there is nothing to offer here (nodefault: a password)
-		(( compstate[nmatches] > _mssh_complete_matches || _mssh_complete_nodefault )) || _mssh_complete_in_word default "$@"
 	} always {
 		if (( _mssh_complete_wrap )); then
 			if (( ${+functions[_mssh_complete_saved_compadd]} )); then
@@ -11108,89 +11130,28 @@ _mssh_complete_put_in() {
 }
 
 _mssh_complete_add_texts() {
-	# mssh's own words of _mssh, in the word they are for (zsh puts back the word as it was when this returns). zsh writes what all
-	# matches share as worked out from each one's whole line, cut at the anchors of its call's matcher, and drops what calls with other
-	# matchers or prefixes do not pair: a word goes in right only whole and first, with no matcher, or in the command's own file call
-	# (_mssh_complete_compadd). $1 first: the words whole, before the completions' names, where the word at the cursor holds no /
-	# (_mssh_complete_texts_last: a / in an earlier word of a quoted command is none). after: in a word holding a /, the words no file
-	# call took (the command's file names: there each goes in part by part, _mssh_complete_compadd). Each word that starts with the text
-	# typed up to its last / or blank goes in as _files puts in its names, that text as typed in front (-p), the rest written for the
-	# quote open, -Q, and its matcher, so zsh finds what they and the command's names start with alike (whole beside a name of _files,
-	# which stands behind its directory, they shared nothing, and TAB cut the line back: mssh h cat ~/.zz became mssh h cat ). Not in a
-	# quoted command (the completion reads the word in it: compset -q), a double quote zsh keeps no quote for (_mssh_complete_dq) or
-	# after a quote at an =: there zsh cut the line back again. The other words, and every word there, go in whole when nothing was
-	# added. Inside backticks each word gets the level they read (_mssh_complete_tick): the rest of a word zsh writes before it does,
-	# a word of -Q (the double quote's of _mssh_complete_dq, the rest written here) as it goes in
-	if (( _mssh_complete_delegating )) && [[ -n $_mssh_complete_lead ]]; then
-		IPREFIX=$_mssh_complete_lead\"
-		PREFIX=$_mssh_complete_value
-	fi
-	local _mssh_complete_head=${(M)PREFIX##*[/[:blank:]]} _mssh_complete_read _mssh_complete_text _mssh_complete_word _mssh_complete_inq
-	local -a _mssh_complete_shown _mssh_complete_behind _mssh_complete_whole _mssh_complete_whole_shown _mssh_complete_bwords _mssh_complete_bshown
-	local -i _mssh_complete_at _mssh_complete_split=0
-	if [[ $1 == first ]]; then
-		[[ $_mssh_complete_texts_last == */* ]] && return 0
-		_mssh_complete_whole_shown=("${_mssh_complete_listed[@]}")
-		_mssh_complete_whole=("${_mssh_complete_texts[@]}")
+	# mssh's own words of _mssh, whole, in the word they are for (zsh puts back the word as it was when this returns), behind the command's names.
+	# zsh works out what all matches share from each one's whole line, cut at the anchors of the matchers so far: beside these words no call has any,
+	# or mssh h "cat sub/zz became mssh h " (_mssh_complete_compadd).
+	# Inside backticks what goes in behind the text typed gets the level they read (_mssh_complete_tick)
+	(( _mssh_complete_delegating )) && [[ -n $_mssh_complete_lead ]] && IPREFIX=$_mssh_complete_lead\"
+	if (( _mssh_complete_qcommand )) && [[ -n $SUFFIX ]]; then
+		compset -q
+		_mssh_complete_texts=("$PREFIX${(@)^_mssh_complete_texts#"$_mssh_complete_stem"}")
 	else
-		# (the words a file call of the command's took, part by part, are in: _mssh_complete_compadd)
-		(( _mssh_complete_texts_beside )) && return 0
-		[[ $_mssh_complete_texts_last == */* ]] || return 0
-		# (mssh's own file option after its =: the completion reads the name alone, compset -P of _mssh_complete_in_word; with nothing
-		# beside them nothing is cut back, and the directory typed stays as typed there too, a ~/ this shell's, as without TAB)
-		(( ! _mssh_complete_qcommand && ! _mssh_complete_dq )) && [[ -z $_mssh_complete_lead ]] &&
-			[[ _mssh_complete_delegating -eq 1 || $PREFIX != -*=* || compstate[nmatches] -eq _mssh_complete_matches ]] && _mssh_complete_split=1
-		# (a word zsh writes itself is the name, which starts with the text typed as this shell reads it; one of -Q with it as typed;
-		# inside backticks the text typed is read once more first, as the engine's words are)
-		_mssh_complete_read=$_mssh_complete_head
-		(( _mssh_complete_ticked )) && _mssh_complete_tick_read "$_mssh_complete_head"
-		(( _mssh_complete_dq )) || _mssh_complete_read=${(Q)_mssh_complete_read}
-		for (( _mssh_complete_at = 1; _mssh_complete_at <= $#_mssh_complete_texts; _mssh_complete_at++ )); do
-			_mssh_complete_text=$_mssh_complete_texts[_mssh_complete_at]
-			if (( _mssh_complete_split )) && [[ -n $_mssh_complete_head && $_mssh_complete_text == "$_mssh_complete_read"* ]]; then
-				_mssh_complete_text=${_mssh_complete_text#"$_mssh_complete_read"}
-				if (( ! _mssh_complete_dq )); then
-					_mssh_complete_quote_in "$_mssh_complete_text"
-					_mssh_complete_text=$_mssh_complete_inq
-				fi
-				(( _mssh_complete_ticked )) && _mssh_complete_tick written "$_mssh_complete_text" && _mssh_complete_text=$_mssh_complete_word
-				_mssh_complete_behind+=("$_mssh_complete_text")
-				_mssh_complete_shown+=("$_mssh_complete_listed[_mssh_complete_at]")
-			else
-				_mssh_complete_whole+=("$_mssh_complete_text")
-				_mssh_complete_whole_shown+=("$_mssh_complete_listed[_mssh_complete_at]")
-			fi
-		done
-		# (in one call: as a call each, after a call of the command's that adds no name but has a matcher of its own and the option's name
-		# for its prefix (_arguments' for --output=zzdir/s, sort's, ls's, grep's), they left zsh an empty start, and TAB wrote it over the word)
-		(( $#_mssh_complete_behind )) && _mssh_complete_next_compadd -V mssh -l -d _mssh_complete_shown -Q "${_mssh_complete_textopts[@]}" -M 'r:|/=* r:|=*' -p "$_mssh_complete_head" -- "${_mssh_complete_behind[@]}"
-		(( $#_mssh_complete_whole && compstate[nmatches] == _mssh_complete_matches )) || return 0
+		PREFIX=$_mssh_complete_stem
 	fi
+	local _mssh_complete_word
+	local -i _mssh_complete_at
 	if (( _mssh_complete_ticked )); then
-		# (in a single quote zsh writes a word as it is: written, zzd\&x, as the command's own names are, behind the text typed as typed. As
-		# zzd\\&x, which reads the same, TAB stopped at the zzd\ the two shared)
-		_mssh_complete_text=raw
-		(( $#_mssh_complete_textopts )) && _mssh_complete_text=written
-		[[ $_mssh_complete_open == \' ]] && _mssh_complete_text=written && _mssh_complete_whole=("${(@)_mssh_complete_whole/#"$_mssh_complete_asked"/$PREFIX}")
-		for (( _mssh_complete_at = 1; _mssh_complete_at <= $#_mssh_complete_whole; _mssh_complete_at++ )); do
-			_mssh_complete_tick $_mssh_complete_text "$_mssh_complete_whole[_mssh_complete_at]"
-			_mssh_complete_whole[_mssh_complete_at]=$_mssh_complete_word
+		for (( _mssh_complete_at = 1; _mssh_complete_at <= $#_mssh_complete_texts; _mssh_complete_at++ )); do
+			_mssh_complete_tick written "$_mssh_complete_texts[_mssh_complete_at]"
+			_mssh_complete_texts[_mssh_complete_at]=$_mssh_complete_word
 		done
 	fi
-	# (with bang_hist on, a ! that goes in a double quote goes in outside it, _mssh_complete_banged: the words zsh would write for the
-	# quote that hold one are written here, in a call of their own)
-	if (( _mssh_complete_bang && ! $#_mssh_complete_textopts )) && [[ $_mssh_complete_open == \" ]]; then
-		for (( _mssh_complete_at = $#_mssh_complete_whole; _mssh_complete_at >= 1; _mssh_complete_at-- )); do
-			[[ $_mssh_complete_whole[_mssh_complete_at] == *\!* ]] || continue
-			_mssh_complete_quote_in "$_mssh_complete_whole[_mssh_complete_at]"
-			_mssh_complete_bwords=("$_mssh_complete_inq" "${_mssh_complete_bwords[@]}")
-			_mssh_complete_bshown=("$_mssh_complete_whole_shown[_mssh_complete_at]" "${_mssh_complete_bshown[@]}")
-			_mssh_complete_whole[_mssh_complete_at]=()
-			_mssh_complete_whole_shown[_mssh_complete_at]=()
-		done
-		(( $#_mssh_complete_bwords )) && _mssh_complete_next_compadd -V mssh -l -d _mssh_complete_bshown -Q -- "${_mssh_complete_bwords[@]}"
-	fi
-	_mssh_complete_next_compadd -V mssh -l -d _mssh_complete_whole_shown "${_mssh_complete_textopts[@]}" -- "${_mssh_complete_whole[@]}"
+	# (with complete_in_word the text behind the cursor of a word with no quote can be a middle of the name, sub/fst|ab: any end may follow it)
+	[[ -z $SUFFIX || -n $_mssh_complete_open ]] || _mssh_complete_textopts+=(-M 'r:|=*')
+	_mssh_complete_next_compadd -V mssh -l -d _mssh_complete_listed "${_mssh_complete_textopts[@]}" -- "${_mssh_complete_texts[@]}"
 }
 
 _mssh_complete_add_split() {
@@ -11239,10 +11200,12 @@ _mssh_complete_in_word() {
 		# (zsh's own compset -q (5.0.2 to 5.9) writes outside its memory for a double-quoted word that holds a backslash inside a quote of
 		# its own, "grep 'a\.b or "cat \"a\\b, with or without mssh, and the shell can end there (5.9: malloc(): invalid size). Nothing is
 		# offered there: _mssh_complete_qfault)
-		[[ $_mssh_complete_open == \" ]] && _mssh_complete_qfault "$PREFIX" && return 0
+		[[ $_mssh_complete_open == \" ]] && _mssh_complete_qfault "$PREFIX$SUFFIX" && return 0
 		# (and for any backslash in a $'...' word, $'cat a\nb: the word as typed, zsh gives PREFIX with it read)
 		[[ $_mssh_complete_open == \$\' && $_mssh_complete_word == *\\* ]] && return 0
 		compset -q
+		# (nor where the command's own completion will run it once more, sh -c's, for a " that the command opens with a backslash in a quote of its own)
+		[[ $compstate[quote] == \" ]] && _mssh_complete_qfault "$PREFIX$SUFFIX" && return 0
 		# (nor where the directories of the word hold a command for the remote shell, 'cat $(command)/x: only the remote host has its answer. A
 		# ${(FLAGS)NAME} can read the text of NAME as one)
 		[[ $PREFIX == */* && ${${PREFIX%/*}//\\?} == *(\$(|\{)\(*\)|\`*\`)* ]] && return 0
@@ -11278,6 +11241,9 @@ _mssh_complete_in_word() {
 	fi
 	# (the text behind the cursor, which a call has in SUFFIX, for _mssh_complete_compadd)
 	local _mssh_complete_suffix=$SUFFIX
+	# (the anchored parts of the matchers go beside mssh's own words, and with a / behind the cursor in a quoted command, which zsh holds in QISUFFIX
+	# and counts to the line: cat sub/zz| /etc/x lost its blank. Else, with the cursor inside the word, they are what finds the names)
+	[[ $QISUFFIX == */* || -z $SUFFIX && $_mssh_complete_beside$#_mssh_complete_texts != 00 ]] && _mssh_complete_beside=1 || _mssh_complete_beside=0
 	[[ $_mssh_complete_what == names ]] && (( _mssh_complete_files )) && _files
 	if (( _mssh_complete_delegating )); then
 		if (( _mssh_complete_dq )); then
@@ -11343,9 +11309,6 @@ _mssh_complete_in_word() {
 					_mssh_complete_dq=0
 					_mssh_complete_qkept=0
 					_mssh_complete_bang=$_mssh_complete_was_bang
-					_mssh_complete_textopts=()
-					_mssh_complete_texts=("${_mssh_complete_was_texts[@]}")
-					_mssh_complete_dq_ran=0
 				fi
 				# (a quote the command opens at the start of the word at the cursor, in a double-quoted command holding an expansion,
 				# "echo $USER 'zz: into IPREFIX, and the completion reads the text after it as the remote shell does inside it. The names go in
@@ -11433,7 +11396,7 @@ _mssh_complete_in_word() {
 			(( CURRENT = CURRENT - _mssh_complete_offset + 1 ))
 			if [[ $_mssh_complete_what == names ]]; then
 				# (what goes in must keep the words typed before the word at the cursor, and its quote: _mssh_complete_keep_head, once the
-				# completion system has decided)
+				# completion system has decided. Beside mssh's own words the whole text typed is kept: _mssh)
 				if [[ -n $QIPREFIX$IPREFIX ]]; then
 					typeset -g _mssh_complete_kept_head=$QIPREFIX$IPREFIX _mssh_complete_kept_word=$PREFIX _mssh_complete_kept_line=$CURSOR:$BUFFER
 					(( ${comppostfuncs[(Ie)_mssh_complete_keep_head]} )) || comppostfuncs+=(_mssh_complete_keep_head)
@@ -11470,11 +11433,11 @@ _mssh_complete_local_word() {
 		[[ $words[2] != -* ]]
 		return
 	fi
-	# (nor behind two words side by side that are no options, whatever quotes they stand in: the second one can be the remote command, whose option it is then. One
-	# that ends in a / is none: a copy's destination, mssh h /srv/ -f)
+	# (behind two words side by side that are no options: a name with a character that is not plain stays out)
 	local MATCH MBEGIN MEND
 	local -a match mbegin mend
-	(( ${_mssh_complete_named[(Ie)$_mssh_complete_word]} && ! ${${(@)words[2,CURRENT-1]}[(Ie)--]} )) && ! [[ " ${${(j: :)words[2,CURRENT-1]}//[\"\']/}" =~ '( \$?[[:alnum:]./~_{][^ ]*)( -[^ ]*| )* \$?[[:alnum:]./~_{]([^ ]*[^ /])?( |$)' ]]
+	[[ " ${${(j: :)words[2,CURRENT-1]}//[\"\']/}" =~ '@TWO_WORDS@' ]] && _mssh_complete_plainly=1
+	(( ${_mssh_complete_named[(Ie)$_mssh_complete_word]} && ! ${${(@)words[2,CURRENT-1]}[(Ie)--]} ))
 }
 
 _mssh_complete_blank() {
@@ -11589,25 +11552,21 @@ _mssh_complete_quote_in() {
 			(( ${_mssh_complete_banging-${_mssh_complete_bang:-0}} )) && [[ $_mssh_complete_inq == *\!* ]] && _mssh_complete_banged
 			;;
 		(\') _mssh_complete_inq=${${(qq)1}[2,-2]} ;;
+		(\$\') _mssh_complete_inq=${${(qqqq)1}[3,-2]} ;;
 		(*) _mssh_complete_inq=${(q)1} ;;
 	esac
 }
 
 _mssh_complete_split_keep() {
 	# for _mssh_complete_compadd, one call's names of a value the command split after a quote at an =, for _mssh_complete_add_split: $1 the
-	# suffix they get (- for the call's own), $2 and $3 the names of the arrays of its names and of their descriptions. Each set once: a
-	# command's completion that asks for the same names again, _files for another tag, gave them twice, and zsh then found no start they share
+	# suffix they get (- for the call's own), $2 and $3 the names of the arrays of its names and of their descriptions
 	local -a _mssh_complete_kept_given _mssh_complete_kept_names _mssh_complete_kept_shown
-	local _mssh_complete_kept_key
 	_mssh_complete_kept_names=("${(@P)2}")
 	_mssh_complete_kept_shown=("${(@P)3}")
 	(( $#_mssh_complete_kept_names )) || return 0
 	_mssh_complete_kept_given=("${_mssh_complete_bare[@]}")
 	(( _mssh_complete_hidden_bare )) && _mssh_complete_kept_given[_mssh_complete_hidden_bare]=
 	[[ $1 == - ]] || _mssh_complete_kept_given+=(-S "$1")
-	_mssh_complete_kept_key=${(pj:\1:)_mssh_complete_kept_given}$'\1'${(pj:\1:)_mssh_complete_kept_names}
-	(( ${_mssh_complete_split_seen[(Ie)$_mssh_complete_kept_key]} )) && return 0
-	_mssh_complete_split_seen+=("$_mssh_complete_kept_key")
 	_mssh_complete_split+=("$_mssh_complete_shown_bare" "$#_mssh_complete_kept_given" "${_mssh_complete_kept_given[@]}" "$#_mssh_complete_kept_names"
 		"${_mssh_complete_kept_names[@]}" "$#_mssh_complete_kept_shown" "${_mssh_complete_kept_shown[@]}")
 }
@@ -11629,7 +11588,7 @@ _mssh_complete_compadd() {
 	# mssh's own names too. The words of -a and -k are taken from their arrays. A call storing its matches (-O, -A)
 	# goes on as it came, as every call does outside _mssh: what it stores reaches the line only through another call
 	# (compadd -a), which comes here. Then the compadd there was: fzf-tab's, the builtin
-	if (( ! ${_mssh_complete_theirs:-0} && ! ${_mssh_complete_dq:-0} && ! ${_mssh_complete_ticked:-0} )) &&
+	if (( ! ${#_mssh_complete_texts} && ! ${_mssh_complete_beside:-0} && ! ${_mssh_complete_theirs:-0} && ! ${_mssh_complete_plainly:-0} && ! ${_mssh_complete_dq:-0} && ! ${_mssh_complete_ticked:-0} )) &&
 		[[ ${_mssh_complete_bang:-0} == 0 || ${_mssh_complete_open-} != \" ]]; then
 		_mssh_complete_next_compadd "$@"
 		return
@@ -11639,6 +11598,12 @@ _mssh_complete_compadd() {
 	local MATCH MBEGIN MEND
 	local -i _mssh_complete_dq=${_mssh_complete_dq:-0} _mssh_complete_ticked=${_mssh_complete_ticked:-0}
 	local _mssh_complete_open=${_mssh_complete_open-}
+	# (zsh's own _multi_parts and _sep_parts, git's and tar's, filter their names by the builtin itself, whose anchors stay for the whole TAB: calls
+	# without them then lost the line's last part)
+	(( ${funcstack[(I)_(multi|sep)_parts]} && ${_mssh_complete_beside:-0} )) && _mssh_complete_beside=0 _mssh_complete_parted=1
+	# (nor any in the file names of a value after a quote at an =, split by the command's completion, below: with a directory and a file that go on, the
+	# start they share left the value typed off the line, make CFLAGS="-I)
+	[[ -n ${_mssh_complete_lead-} && $IPREFIX != *"$_mssh_complete_lead"* ]] && (( ${funcstack[(I)_path_files]} )) && _mssh_complete_beside=1
 	# (a compset -q of the command's own, _gcc's for make CFLAGS=, _cmdstring's for sh -c, where zsh keeps the quote of a quoted command
 	# and the glue split it (_mssh_complete_qkept): QIPREFIX has grown since the split. zsh then holds two quote levels, the command's and
 	# the double quote's, and the remote shell's, which the glue stands for, lies between them: only text that reads the same at every level
@@ -11661,13 +11626,13 @@ _mssh_complete_compadd() {
 		return 1
 	fi
 	local -a _mssh_complete_opts _mssh_complete_bare _mssh_complete_in _mssh_complete_out _mssh_complete_changed _mssh_complete_dirs
-	local -a _mssh_complete_shown _mssh_complete_kept _mssh_complete_parts _mssh_complete_typed
+	local -a _mssh_complete_shown _mssh_complete_kept _mssh_complete_parts _mssh_complete_typed _mssh_complete_heads _mssh_complete_named _mssh_complete_had _mssh_complete_described
 	local _mssh_complete_arg _mssh_complete_letter _mssh_complete_name _mssh_complete_value _mssh_complete_prefix= _mssh_complete_word
-	local _mssh_complete_flags _mssh_complete_plainflags _mssh_complete_inq _mssh_complete_moved
+	local _mssh_complete_flags _mssh_complete_plainflags _mssh_complete_inq _mssh_complete_moved _mssh_complete_ends=
 	local -i _mssh_complete_at=1 _mssh_complete_char _mssh_complete_quoted=0 _mssh_complete_arrays=0 _mssh_complete_filter=0
 	local -i _mssh_complete_plain=0 _mssh_complete_file=0 _mssh_complete_shown_at=0 _mssh_complete_shown_bare=0 _mssh_complete_hidden_at=0 _mssh_complete_index
 	local -i _mssh_complete_hidden_bare=0 _mssh_complete_rc=1 _mssh_complete_keys=0 _mssh_complete_suffixed=0 _mssh_complete_listing=0 _mssh_complete_atcommand=0
-	local -i _mssh_complete_at_equals=0 _mssh_complete_took=0 _mssh_complete_unmatched=0 _mssh_complete_ipre_given=0 _mssh_complete_grouped=0
+	local -i _mssh_complete_at_equals=0 _mssh_complete_unmatched=0 _mssh_complete_ipre_given=0
 	[[ $curcontext == *:-command-:* ]] && _mssh_complete_atcommand=1
 	# (how the words of this call reach the line: written for it already, with -Q, or raw, which zsh writes: _mssh_complete_tick)
 	local _mssh_complete_tickas=raw
@@ -11697,6 +11662,9 @@ _mssh_complete_compadd() {
 					(( _mssh_complete_at++ ))
 					_mssh_complete_value=${argv[_mssh_complete_at]}
 				fi
+				# (_mssh_complete_beside: every call, one that filters too, goes in with the m: and M: parts of its matcher alone. At the anchors of the
+				# others zsh cuts the lines it compares, and a name that starts with the text typed needs none of them)
+				[[ $_mssh_complete_letter == M ]] && (( ${_mssh_complete_beside:-0} )) && _mssh_complete_value=${(j: :)${(M)${(s: :)_mssh_complete_value}:#[mM]:*}}
 				_mssh_complete_opts+=("$_mssh_complete_flags$_mssh_complete_letter" "$_mssh_complete_value")
 				_mssh_complete_bare+=("$_mssh_complete_plainflags$_mssh_complete_letter" "$_mssh_complete_value")
 				_mssh_complete_flags=
@@ -11714,10 +11682,9 @@ _mssh_complete_compadd() {
 				[[ $_mssh_complete_letter == [Pp] && -n ${_mssh_complete_handed-} && $_mssh_complete_value == "$_mssh_complete_handed"* ]] && _mssh_complete_ipre_given=1
 				case $_mssh_complete_letter in
 					(D) _mssh_complete_filter=1 ;;
-					(S) _mssh_complete_suffixed=1 ;;
+					(S) _mssh_complete_suffixed=1; _mssh_complete_ends=$_mssh_complete_value ;;
 					([OA]) _mssh_complete_plain=1 ;;
 					(W) _mssh_complete_prefix=$_mssh_complete_value ;;
-					([JV]) _mssh_complete_grouped=1 ;;
 				esac
 				break
 			fi
@@ -11759,20 +11726,13 @@ _mssh_complete_compadd() {
 		_mssh_complete_open=\"
 		_mssh_complete_at_equals=1
 	fi
-	# (a value after a quote at an = that the command's completion split into words of its own, compset -q as _gcc does for
-	# make CFLAGS="-O: its names reach here without the lead and the quote, and beside mssh's own words, which have them, zsh cut the
-	# line back to CFLAGS=. Beside those words they are left out; with none they go in as in 6.45. A call that filters or stores
-	# adds nothing; what it stores goes in through another call, which comes here. With no lead *""* matches any IPREFIX)
-	if (( ${_mssh_complete_texts_in:-0} > ${_mssh_complete_matches:-0} )) && [[ $IPREFIX != *"${_mssh_complete_lead-}"* ]]; then
-		return 1
-	fi
 	# (what closes a word of the double quote: the quote and a space, or nothing where zsh keeps the quote of a quoted command; a quote the
 	# command opened inside it first, _mssh_complete_inner of _mssh, as typed: ' or \")
 	local _mssh_complete_close='" '
 	(( ${_mssh_complete_qkept:-0} )) && _mssh_complete_close=
 	[[ ${_mssh_complete_inner-} == \' ]] && _mssh_complete_close=\'$_mssh_complete_close
 	[[ ${_mssh_complete_inner-} == \" ]] && _mssh_complete_close=\\\"$_mssh_complete_close
-	(( _mssh_complete_dq )) && _mssh_complete_closing_opts=(-S "$_mssh_complete_close")
+	(( _mssh_complete_dq )) && [[ -z $QISUFFIX ]] && _mssh_complete_closing_opts=(-S "$_mssh_complete_close")
 	# (in a quoted command's double quote zsh writes a word of -Q for that quote still: a \ is doubled, and the word is raw)
 	(( _mssh_complete_quoted || _mssh_complete_dq )) && _mssh_complete_tickas=written
 	(( ${_mssh_complete_qcommand:-0} && ! _mssh_complete_dq )) && [[ $_mssh_complete_open == \" ]] && _mssh_complete_tickas=raw
@@ -11781,7 +11741,9 @@ _mssh_complete_compadd() {
 	local -i _mssh_complete_banging=0
 	(( ${_mssh_complete_bang:-0} && ! ( ${_mssh_complete_qcommand:-0} && ! _mssh_complete_dq ) )) && [[ $_mssh_complete_open == \" ]] && _mssh_complete_banging=1
 	if (( _mssh_complete_plain )); then
-		_mssh_complete_next_compadd "$@"
+		(( _mssh_complete_arrays )) && _mssh_complete_opts+=(-a)
+		(( _mssh_complete_keys )) && _mssh_complete_opts+=(-k)
+		_mssh_complete_next_compadd "${_mssh_complete_opts[@]}" - "${(@)argv[_mssh_complete_at,-1]}"
 		return
 	fi
 	if (( _mssh_complete_keys )); then
@@ -11795,16 +11757,6 @@ _mssh_complete_compadd() {
 		done
 	else
 		_mssh_complete_in=("${(@)argv[_mssh_complete_at,-1]}")
-	fi
-	# (beside mssh's own words, which are in, whole and first: whether this call, the command's first with names, offers a directory here that
-	# every one of them goes on below, named with the characters no rule reads. _mssh has zsh write it, by its number: zsh counts the matches of
-	# a call that names no group before mssh's, and those of any other behind them)
-	if (( _mssh_complete_file && ! _mssh_complete_filter && ${#_mssh_complete_rests} )) &&
-		(( _mssh_complete_texts_in > _mssh_complete_matches && compstate[nmatches] == _mssh_complete_texts_in )); then
-		_mssh_complete_typed=("${(Q)PREFIX}${(@)^_mssh_complete_rests}")
-		_mssh_complete_name=${_mssh_complete_typed[1]%%/*}
-		[[ $_mssh_complete_name == [[:alnum:]_.,:=+@%-]## && -z ${_mssh_complete_typed:#"$_mssh_complete_name"/*} && -d $_mssh_complete_prefix$_mssh_complete_name ]] &&
-			(( ${_mssh_complete_in[(Ie)$_mssh_complete_name]} )) && _mssh_complete_below=$(( 1 + _mssh_complete_grouped ))
 	fi
 	# only names that start with the directories typed: those are the remote host's, and zsh's completion of file names takes each one for
 	# the start of a name of this machine, and wrote that name over it (mssh h rm sub/zz with subx/zzother here gave subx/zzother, and
@@ -11839,13 +11791,64 @@ _mssh_complete_compadd() {
 			[[ $#_mssh_complete_in -eq 0 || -n ${(M)${(@)_mssh_complete_in//[\\\'\"]/}:#"$_mssh_complete_under"*} ]] || return 1
 		fi
 	fi
+	local -i _mssh_complete_splitting=0
+	[[ -n ${_mssh_complete_lead-} && $IPREFIX != *"$_mssh_complete_lead"* ]] && (( ! _mssh_complete_filter && ${+_mssh_complete_split} )) && _mssh_complete_splitting=1
+	# (mssh's own words that this call has too, or has the directory of, here: each such name goes in by a call of its own, and where that call says
+	# that zsh took it (fignore and ignored-patterns hide names, the rules below leave some out), _mssh leaves the word to that match. A call with
+	# descriptions, laid out together, stays whole. Only a word that means the name: the history's zz&x or zz* is another command than the file. In a
+	# quote of the command's own that is the name as it is, and the word ends with that quote. Not in a call with a suffix of its own, --color=. Where
+	# a call of no files, make's targets, has the directory's name, the word below stays. The calls made here look for no words themselves:
+	# _mssh_complete_per_name is set, their options can be none, a plain compadd's. A function, as zsh 5.0.2 walks over all the memory a function
+	# holds at each step of its loops: with copies of 40,000 names in it the loop below took three times as long at some counts)
+	(( ${#_mssh_complete_rests} && ! ${+_mssh_complete_per_name} && ! _mssh_complete_filter )) && [[ $_mssh_complete_ends == (|*' ') ]] && () {
+		_mssh_complete_item=${${(Q)PREFIX}#"${(Q)_mssh_complete_opts[_mssh_complete_hidden_at]}"}
+		(( _mssh_complete_remoting )) && _mssh_complete_item=${(Q)_mssh_complete_item}
+		_mssh_complete_typed=("${_mssh_complete_rests[@]}")
+		_mssh_complete_inner_quote "$_mssh_complete_asked_read" && _mssh_complete_typed=("${(@q)${(@)_mssh_complete_rests%[\'\"]}}")
+		local _mssh_complete_per_name=
+		local -a _mssh_complete_own _mssh_complete_taken
+		_mssh_complete_heads=("${_mssh_complete_typed[@]}")
+		(( _mssh_complete_file )) && _mssh_complete_heads=("${(@)_mssh_complete_typed%%/*}")
+		_mssh_complete_named=("$_mssh_complete_item${(@Q)^_mssh_complete_heads}")
+		_mssh_complete_had=("${(@)_mssh_complete_named:*_mssh_complete_in}" "${(@Q)${(@)${(@q)_mssh_complete_named}:*_mssh_complete_in}}")
+		for (( _mssh_complete_index = 1; _mssh_complete_index <= $#_mssh_complete_typed; _mssh_complete_index++ )); do
+			_mssh_complete_value=$_mssh_complete_heads[_mssh_complete_index]
+			_mssh_complete_name=$_mssh_complete_named[_mssh_complete_index]
+			if (( ! ${_mssh_complete_had[(Ie)$_mssh_complete_name]} )) || [[ ${_mssh_complete_value//\\?/} == *[[:space:]\*\?\[\{\"\'\$\`\|\&\;\<\>\(\)\!]* ]]; then
+				(( ! _mssh_complete_file && ${_mssh_complete_in[(Ie)$_mssh_complete_item${_mssh_complete_value%%/*}]} )) && _mssh_complete_led[_mssh_complete_index]=0
+			elif [[ $_mssh_complete_typed[_mssh_complete_index] == "$_mssh_complete_value" || $_mssh_complete_led[_mssh_complete_index] != 0 && -d $_mssh_complete_prefix$_mssh_complete_name ]]; then
+				(( _mssh_complete_shown_at )) && _mssh_complete_described+=($_mssh_complete_index) && continue
+				_mssh_complete_word=$_mssh_complete_name
+				(( ${_mssh_complete_in[(Ie)$_mssh_complete_name]} )) || _mssh_complete_word=${(q)_mssh_complete_name}
+				_mssh_complete_own=("${_mssh_complete_opts[@]}")
+				# (a directory that is itself such a word goes in as that word, with nothing behind it: a / would stay where a quote is closed, and behind a
+				# link's name it means the folder that the link leads to. A word below it stays beside it then. Where mssh's words stand first, with no /
+				# typed, only as the one name of the call: else the / is on none of the two. One typed whole goes in as the command's, with zsh's /)
+				if (( _mssh_complete_file && ${_mssh_complete_typed[(Ie)$_mssh_complete_value]} && ( _mssh_complete_deep || $#_mssh_complete_in == 1 ) )) &&
+					[[ ( -n $_mssh_complete_value || -L $_mssh_complete_prefix$_mssh_complete_name ) && -d $_mssh_complete_prefix$_mssh_complete_name ]]; then
+					[[ $_mssh_complete_typed[_mssh_complete_index] == "$_mssh_complete_value"(|/) ]] || continue
+					_mssh_complete_own=(-S '' "${_mssh_complete_own[@]}")
+					[[ -z $QISUFFIX ]] || compstate[to_end]=
+				fi
+				# (with a / typed it is listed where mssh's own words are, in front of them, so the name used last stands first again: compadd takes the first
+				# group that it is given. A call that names no group keeps it, as zsh lists the names of no group in front of every group)
+				(( _mssh_complete_deep )) && [[ -n ${(M)_mssh_complete_own:#-*[JV]} ]] && _mssh_complete_own=(-V mssh "${_mssh_complete_own[@]}")
+				# (once a name: 1,500 names of the history below one directory here took twice the time of a first TAB on 5.0.2)
+				{ (( ${_mssh_complete_taken[(Ie)$_mssh_complete_name]} )) || _mssh_complete_compadd "${_mssh_complete_own[@]}" - "$_mssh_complete_word" } &&
+					_mssh_complete_led[_mssh_complete_index]=1 && _mssh_complete_taken+=("$_mssh_complete_name" "$_mssh_complete_word")
+			fi
+		done
+		(( $#_mssh_complete_taken )) && _mssh_complete_rc=0 && _mssh_complete_in=("${(@)_mssh_complete_in:|_mssh_complete_taken}")
+	}
+	(( _mssh_complete_rc || $#_mssh_complete_in )) || return 0
 	# (a value after a quote at an = that the command's completion split into words of its own (compset -q, as _gcc does for make
 	# CFLAGS="-O): its names reach here without the lead and the quote, and zsh would write them CFLAGS=-ggdb, the quote gone, and
 	# quote them again for the double quote. Each call is kept for _mssh (_mssh_complete_add_split), which puts the names in the quote
 	# typed, with its own options (its matcher: -M of _gcc makes -Wno-unused-par -Wunused-parameter; its suffix: -qS= of -march=): the
-	# names written for the remote shell, as a word typed as words is (the blank and the quoting below), and for the quote. Beside
-	# mssh's own words the names are left out, above)
-	if (( ! _mssh_complete_filter && ${+_mssh_complete_split} )) && [[ -n ${_mssh_complete_lead-} && $IPREFIX != *"$_mssh_complete_lead"* ]]; then
+	# names written for the remote shell, as a word typed as words is (the blank and the quoting below), and for the quote)
+	if (( _mssh_complete_splitting )); then
+		# (beside mssh's own words file names alone: gcc's options, -O0 and the others for CFLAGS="-O, stopped TAB before the one used last time)
+		(( $#_mssh_complete_texts && ! _mssh_complete_file )) && return 1
 		# (a call whose IPREFIX and PREFIX are not the end of the value typed, _arguments': IPREFIX -march= for the typed -marc, gave names
 		# that zsh does not match to the word, native: they stay out, as for zsh, and not as -march=native, which they would be here)
 		[[ $_mssh_complete_split_typed == *"${(Q)IPREFIX}$PREFIX" ]] || return 1
@@ -11862,6 +11865,7 @@ _mssh_complete_compadd() {
 			_mssh_complete_unwritten=$_mssh_complete_word
 			_mssh_complete_name=$_mssh_complete_ipre$_mssh_complete_dirpart$_mssh_complete_word
 			_mssh_complete_blank "$_mssh_complete_name" && continue
+			(( ${_mssh_complete_plainly:-0} )) && [[ $_mssh_complete_name == *[^[:alnum:]/._+,@%=:-]* ]] && _mssh_complete_nodefault=1 && continue
 			_mssh_complete_remote=${_mssh_complete_name//(#m)[][\"\'\\\$\`\|\&\;\<\>\(\)\!\*\?\{\}\#]/\\$MATCH}
 			[[ $_mssh_complete_remote == '~'* ]] && _mssh_complete_remote=\\$_mssh_complete_remote
 			_mssh_complete_quote_in "$_mssh_complete_remote"
@@ -11878,7 +11882,7 @@ _mssh_complete_compadd() {
 		(( _mssh_complete_suffixed )) && _mssh_complete_name=- || _mssh_complete_name=
 		_mssh_complete_split_keep "$_mssh_complete_name" _mssh_complete_written _mssh_complete_written_shown
 		_mssh_complete_split_keep / _mssh_complete_subdirs _mssh_complete_subdirs_shown
-		return 1
+		return $(( _mssh_complete_rc && ! $#_mssh_complete_written && ! $#_mssh_complete_subdirs ))
 	fi
 	# directories read from the double quote (_mssh_complete_dq_parts of _mssh) and left as they are: their text as typed goes in front,
 	# for this call (zsh puts both back when this function returns). -p must start the word, which holds them as read: written for the
@@ -11916,7 +11920,7 @@ _mssh_complete_compadd() {
 			_mssh_complete_item=${_mssh_complete_item[_mssh_complete_index+1,-1]}
 		fi
 		IPREFIX+=$_mssh_complete_item/
-		PREFIX=${(j:/:)${(@s:/:)PREFIX}[$#_mssh_complete_parts,-1]}
+		repeat $(( $#_mssh_complete_parts - 1 )); do PREFIX=${PREFIX#*/}; done
 		_mssh_complete_opts[_mssh_complete_hidden_at]=
 		_mssh_complete_bare[_mssh_complete_hidden_bare]=
 	elif (( _mssh_complete_hidden_at && ( _mssh_complete_remoting && _mssh_complete_quoted || _mssh_complete_dq && ! _mssh_complete_remoting ) )); then
@@ -11962,7 +11966,7 @@ _mssh_complete_compadd() {
 			PREFIX=
 			_mssh_complete_tick written "$_mssh_complete_value"
 			PREFIX=$_mssh_complete_value
-			[[ $_mssh_complete_typed_last == "$_mssh_complete_word" ]] && PREFIX=$_mssh_complete_word
+			[[ ${_mssh_complete_typed_last##*/} == "$_mssh_complete_word" ]] && PREFIX=$_mssh_complete_word
 		fi
 	fi
 	(( _mssh_complete_shown_at )) && _mssh_complete_shown=("${(@P)_mssh_complete_opts[_mssh_complete_shown_at]}")
@@ -11988,11 +11992,12 @@ _mssh_complete_compadd() {
 	fi
 	# (where no rule below reads anything of the names, they go on as they came, with no loop: zsh 5.0.2 appends to an array in time that
 	# grows with its length, about 15 s for 40,000 names; 5.5.1 and later take under a second. Such are the calls for a command typed as
-	# words or after compset -q, outside backticks, where no name holds a character any rule reads, and those for a copy's path on the
-	# remote host, where no rule but the directories' reads a name, whatever it holds)
+	# words or after compset -q, outside backticks, where no name holds a character any rule reads, those for a copy's path on the
+	# remote host, where no rule but the directories' reads a name, whatever it holds, and those that filter in a double quote's word, which
+	# compare with the text read from that quote, the names as they are)
 	local -i _mssh_complete_count=$#_mssh_complete_in
-	if (( ! _mssh_complete_dq && ! _mssh_complete_ticked && ! _mssh_complete_banging && ! _mssh_complete_nested && ! _mssh_complete_listing && ! _mssh_complete_atcommand )) &&
-		[[ ( ${_mssh_complete_delegating:-0} -eq 0 || -z ${(M)_mssh_complete_in:#(\~*|*[^[:alnum:]_.,:=+@%/-]*)} ) && -z ${_mssh_complete_in:#"$_mssh_complete_under"*} ]]; then
+	if (( _mssh_complete_dq ? _mssh_complete_filter : ! _mssh_complete_ticked && ! _mssh_complete_banging && ! _mssh_complete_nested && ! _mssh_complete_listing && ! _mssh_complete_atcommand )) &&
+		[[ ( ${_mssh_complete_delegating:-0}${_mssh_complete_plainly:-0} == 00 || _mssh_complete_dq -eq 1 || -z ${(M)_mssh_complete_in:#(\~*|*[^[:alnum:]_.,:=+@%/-]*)} ) && -z ${_mssh_complete_in:#"$_mssh_complete_under"*} ]]; then
 		_mssh_complete_out=("${_mssh_complete_in[@]}")
 		(( _mssh_complete_shown_at )) && _mssh_complete_kept=("${(@)_mssh_complete_shown[1,$#_mssh_complete_in]}")
 		_mssh_complete_count=0
@@ -12006,16 +12011,25 @@ _mssh_complete_compadd() {
 	# (a word with a blank in it, my\ dir/in, mssh quotes for the hosts by itself since 6.92: a backslash written for them would be read as a part of the name)
 	local -i _mssh_complete_spaced=0
 	(( _mssh_complete_remoting && ! _mssh_complete_filter )) && _mssh_complete_blank "$PREFIX" && _mssh_complete_spaced=1
+	# (D spaced: behind an option of the command mssh quotes any word with a blank in it so, which then goes in as zsh writes it)
+	local -i _mssh_complete_once=${_mssh_complete_once:-0} _mssh_complete_single
+	local _mssh_complete_ahead=
+	(( _mssh_complete_once )) && _mssh_complete_ahead=$PREFIX
 	for (( _mssh_complete_index = 1; _mssh_complete_index <= _mssh_complete_count; _mssh_complete_index++ )); do
 		_mssh_complete_word=$_mssh_complete_in[_mssh_complete_index]
 		_mssh_complete_name=$_mssh_complete_word
 		(( _mssh_complete_quoted )) && _mssh_complete_name=${(Q)_mssh_complete_word}
 		# (in a quote that zsh keeps _files writes the word for that quote, zz'\''q in ' for zz'q, and zz\g as it is: read as in it, not as in none)
 		[[ $_mssh_complete_wrote == \' ]] && _mssh_complete_name=${(Q):-\'$_mssh_complete_word\'}
+		# (and in a $'...', where \n is a line break)
+		[[ $_mssh_complete_wrote == \$\' ]] && _mssh_complete_name=${(Q):-\$\'$_mssh_complete_word\'}
 		# (where zsh keeps the double quote the word is written for it, \!, \", \$ and \` read as the quote reads them: (Q) stops at a ' that
 		# is not closed, and zz'\!x went in as zz'\\\!x)
 		{ (( _mssh_complete_quoted && ${_mssh_complete_qkept:-0} )) || [[ $_mssh_complete_wrote == \" ]] } && _mssh_complete_name=${_mssh_complete_word//(#m)\\[\\\!\$\`\"]/${MATCH[2]}}
 		[[ ${_mssh_complete_name//[\\\'\"]/} == "$_mssh_complete_under"* ]] || continue
+		# (plain, where the line may be read otherwise or once more: a name with a character that a shell may read stays out. zsh's default names come
+		# behind it, through here too: the names of commands, where "[" is one, are no files)
+		(( ${_mssh_complete_plainly:-0} && ! _mssh_complete_filter )) && [[ $_mssh_complete_name == *[^[:alnum:]/._+,@%=:-]* ]] && continue
 		# (in a word the command split itself, above, that the second pass does not take: a name that (q) changes has a spelling for each
 		# level, and went in written twice, sub/zz\\\\\\\\\\\\ x for a directory "zz x": it is left out)
 		if (( _mssh_complete_nested && ! _mssh_complete_filter )) && [[ ${(q)_mssh_complete_name} != "$_mssh_complete_name" ]]; then
@@ -12079,16 +12093,24 @@ _mssh_complete_compadd() {
 				continue
 			fi
 		fi
-		# (a filter in a double quote's word compares with the text read from that quote, the names as they are)
-		if (( _mssh_complete_remoting && ! ( _mssh_complete_dq && _mssh_complete_filter ) )); then
-			if _mssh_complete_blank "$_mssh_complete_name" && (( ! _mssh_complete_filter )); then
-				continue
+		if (( _mssh_complete_remoting )); then
+			_mssh_complete_single=0
+			if (( _mssh_complete_once || ! _mssh_complete_filter )) && _mssh_complete_blank "$_mssh_complete_ahead$_mssh_complete_name"; then
+				# (a call that filters keeps every name, in step with the array it filters: left out there, a name took another one with it)
+				# (the word that mssh gets: the folders typed, their quoting off, and the name. A blank in front of it, typed as \ too, keeps it out)
+				if (( _mssh_complete_once )) && [[ ${(M)${(Q)_mssh_complete_ahead}##*/}$_mssh_complete_name == [^[:space:]]*[^[:space:]] ]]; then
+					_mssh_complete_single=1
+				else
+					(( _mssh_complete_filter )) || continue
+				fi
 			fi
 			_mssh_complete_value=${_mssh_complete_name//(#m)[][\"\'\\\$\`\|\&\;\<\>\(\)\!\*\?\{\}\#]/\\$MATCH}
 			# (and a ~ a local name starts with, which the remote shell would expand)
 			[[ $_mssh_complete_value == '~'* ]] && _mssh_complete_value=\\$_mssh_complete_value
-			if [[ $_mssh_complete_value != "$_mssh_complete_name" ]]; then
+			if (( ! _mssh_complete_single )) && [[ $_mssh_complete_value != "$_mssh_complete_name" ]]; then
 				(( _mssh_complete_spaced )) && continue
+				# (behind a folder of a variable that holds a blank mssh quotes the whole word for the hosts: such a name is left out)
+				(( ! _mssh_complete_filter && ! ${_mssh_complete_qcommand:-0} )) && _mssh_complete_blank "$_mssh_complete_prefix" && continue
 				_mssh_complete_word=$_mssh_complete_value
 				if (( _mssh_complete_quoted || _mssh_complete_dq )); then
 					_mssh_complete_quote_in "$_mssh_complete_value"
@@ -12163,7 +12185,7 @@ _mssh_complete_compadd() {
 	(( _mssh_complete_dq && ! _mssh_complete_quoted && ! _mssh_complete_filter )) && _mssh_complete_opts=(-Q "${_mssh_complete_opts[@]}")
 	# (a call with descriptions keeps its words in one call, which closes the quote as the others: its words left open the quote,
 	# with a space after it. Not with a suffix of its own, nor file names, some of which are directories)
-	(( _mssh_complete_dq && _mssh_complete_shown_at && ! _mssh_complete_suffixed && ! _mssh_complete_file && ! _mssh_complete_filter )) && _mssh_complete_opts=("${_mssh_complete_opts[@]}" -S "$_mssh_complete_close")
+	(( _mssh_complete_dq && _mssh_complete_shown_at && ! _mssh_complete_suffixed && ! _mssh_complete_file && ! _mssh_complete_filter )) && _mssh_complete_opts=("${_mssh_complete_opts[@]}" "${_mssh_complete_closing_opts[@]}")
 	# a filter's call runs even for no words (it empties the array); the others add only what they have
 	if (( _mssh_complete_dq )); then
 		_mssh_complete_bare+=(-Q)
@@ -12176,82 +12198,23 @@ _mssh_complete_compadd() {
 		_mssh_complete_next_compadd "${_mssh_complete_opts[@]}" - "${_mssh_complete_out[@]}" && _mssh_complete_rc=0
 	fi
 	(( $#_mssh_complete_changed )) && _mssh_complete_next_compadd "${_mssh_complete_bare[@]}" "${_mssh_complete_closing_opts[@]}" - "${_mssh_complete_changed[@]}" && _mssh_complete_rc=0
-	(( $#_mssh_complete_dirs )) && _mssh_complete_next_compadd "${_mssh_complete_bare[@]}" -S / - "${_mssh_complete_dirs[@]}" && _mssh_complete_rc=0
-	# mssh's history names beside the command's file names, in the first call that adds file names and takes them, once a TAB: in a word
-	# holding a / (_mssh_complete_texts_last). Each less the text typed up to its last / or blank, which the call's IPREFIX, PREFIX and -p
-	# stand for, part by part. zsh writes a directory's / only where the names left are equal in every field, cut the line back beside
-	# them where a name went in whole (mssh h "/.zzr), and wrote a start the history name lacks in a call of its own with a matcher of its
-	# own (_mssh_complete_add_texts after). So a directory part goes in as the call's own directory where the call offers it, the same
-	# name, one that is none here with a / of its own, and the last part with the call's IPREFIX, PREFIX and -p, as 6.47 put the rest.
-	# A directory here that the call does not offer, a second name for it, stopped TAB before its /: there the rest goes in whole.
-	# They are written for the quote already (_mssh), or after compset -q the remote shell's text; a command typed as words has them as
-	# its names are, which start with the text typed as this shell reads it, and quoted here
-	if (( _mssh_complete_file && ! _mssh_complete_filter && $#_mssh_complete_in && ${_mssh_complete_delegating:-0} && ! ${_mssh_complete_texts_beside-1} )) &&
-		[[ -z ${_mssh_complete_lead-} || _mssh_complete_dq -eq 1 || ${_mssh_complete_qcommand:-0} -eq 1 ]] &&
-		[[ ${_mssh_complete_texts_last-} == */* ]]; then
-		local _mssh_complete_head=${(M)_mssh_complete_texts_typed##*[/[:blank:]]} _mssh_complete_headread _mssh_complete_rest
-		local -a _mssh_complete_beside _mssh_complete_beside_shown _mssh_complete_here _mssh_complete_there
-		local -i _mssh_complete_raw=0 _mssh_complete_part
-		(( _mssh_complete_dq || ${_mssh_complete_qcommand:-0} )) || _mssh_complete_raw=1
-		_mssh_complete_headread=$_mssh_complete_head
-		# (inside backticks the engine's words start with the text typed read once more: _mssh; not where _mssh's double-quote loop ran: its
-		# names start with the text typed as typed, `mssh h "cat zzd\\&x/zz<TAB> and `mssh h dd if="zzd\\&x/zz<TAB> beside a history name)
-		if (( _mssh_complete_ticked && ! ${_mssh_complete_dq_ran:-0} )); then
-			local _mssh_complete_read
-			_mssh_complete_tick_read "$_mssh_complete_head"
-			_mssh_complete_headread=$_mssh_complete_read
-		fi
-		(( _mssh_complete_raw )) && _mssh_complete_headread=${(Q)_mssh_complete_headread}
-		# (a quote the command opened, "cat 'sub/zz, is closed behind the name, by zsh or by this call's suffix: a history name goes in less its
-		# own closing quote, which came twice, "cat 'sub/zzremote'', and one that goes on behind that quote has no place there)
-		local _mssh_complete_closes=${_mssh_complete_close%\" }
-		[[ $compstate[quote] == [\'\"] && $compstate[quote] != "$_mssh_complete_open" ]] && _mssh_complete_closes=$compstate[quote]
-		for (( _mssh_complete_index = 1; _mssh_complete_index <= $#_mssh_complete_texts; _mssh_complete_index++ )); do
-			[[ $_mssh_complete_texts[_mssh_complete_index] == "$_mssh_complete_headread"?* ]] || continue
-			_mssh_complete_rest=${_mssh_complete_texts[_mssh_complete_index]#"$_mssh_complete_headread"}
-			if [[ -n $_mssh_complete_closes ]]; then
-				_mssh_complete_rest=${_mssh_complete_rest%"$_mssh_complete_closes"}
-				[[ $_mssh_complete_rest == *"$_mssh_complete_closes"* ]] && continue
-			fi
-			_mssh_complete_word=$_mssh_complete_rest
-			_mssh_complete_part=0
-			if [[ $_mssh_complete_rest == [^/]##/* ]]; then
-				_mssh_complete_value=${_mssh_complete_rest%%/*}
-				if [[ $_mssh_complete_value == [[:alnum:]_.,:=+@%-]## && -d $_mssh_complete_prefix$_mssh_complete_value ]]; then
-					# (a directory here, named with the characters no rule reads (as above, where the names go on as they came): where the call
-					# offers it, with no descriptions to keep in step (-d), the call's own name; else the rest whole, as 6.47 put it, a second name
-					# for the directory stopping TAB before its /)
-					if (( ! _mssh_complete_shown_at && ${_mssh_complete_in[(Ie)$_mssh_complete_value]} )); then
-						(( ${_mssh_complete_here[(Ie)$_mssh_complete_value]} )) || _mssh_complete_here+=("$_mssh_complete_value")
-						continue
-					fi
-				else
-					_mssh_complete_word=$_mssh_complete_value
-					_mssh_complete_part=1
-				fi
-			fi
-			if (( _mssh_complete_raw )); then
-				_mssh_complete_quote_in "$_mssh_complete_word"
-				_mssh_complete_word=$_mssh_complete_inq
-			fi
-			(( _mssh_complete_ticked )) && _mssh_complete_tick written "$_mssh_complete_word"
-			if (( _mssh_complete_part )); then
-				(( ${_mssh_complete_there[(Ie)$_mssh_complete_word]} )) || _mssh_complete_there+=("$_mssh_complete_word")
-			else
-				_mssh_complete_beside+=("$_mssh_complete_word")
-				_mssh_complete_beside_shown+=("$_mssh_complete_listed[_mssh_complete_index]")
-			fi
-		done
-		# (taken where zsh took them as matches, a directory the same as the command's too: a call whose PREFIX they do not match, compadd -f
-		# zzdir for zzdir/zz, leaves them to the next one, or to the call of their own)
-		(( $#_mssh_complete_beside )) && _mssh_complete_next_compadd "${_mssh_complete_bare[@]}" -Q "${_mssh_complete_closing_opts[@]}" -l -d _mssh_complete_beside_shown - "${_mssh_complete_beside[@]}" && _mssh_complete_took=1
-		(( $#_mssh_complete_here )) && _mssh_complete_next_compadd "${_mssh_complete_opts[@]}" - "${_mssh_complete_here[@]}" && _mssh_complete_took=1
-		(( $#_mssh_complete_there )) && _mssh_complete_next_compadd "${_mssh_complete_bare[@]}" -Q -qS / - "${_mssh_complete_there[@]}" && _mssh_complete_took=1
-		if (( _mssh_complete_took )); then
-			_mssh_complete_texts_beside=1
-			_mssh_complete_rc=0
-		fi
+	# (-q takes the / back at a blank whatever auto_remove_slash says: only with that option on. In front of a closing quote nothing goes in behind the
+	# name, and the cursor stays there: a / took the cursor behind the quote, and the quote with it when it went)
+	_mssh_complete_closing_opts=(-${${(M)_mssh_complete_compsys_options[autoremoveslash]:#on}:+q}S /)
+	if (( $#_mssh_complete_dirs )) && [[ -n $QISUFFIX ]]; then
+		_mssh_complete_closing_opts=(-S '')
+		compstate[to_end]=
+		# (but for one typed whole, so that TAB goes into it: its / is a part of the name, as zsh cannot mark a word written so. Not a link's, where the /
+		# would stay and rm -rf would take the files of the folder behind. The word typed is matched with its \! as the words have it, and the name of the
+		# match read back as the double quote and the remote shell read it)
+		_mssh_complete_value=${PREFIX#"$_mssh_complete_bare[_mssh_complete_hidden_bare]"}$SUFFIX
+		_mssh_complete_index=${_mssh_complete_dirs[(Ie)${_mssh_complete_value//\\\!/!}]}
+		_mssh_complete_dq_read "$_mssh_complete_dirs[_mssh_complete_index]"
+		_mssh_complete_name=$_mssh_complete_prefix${(Q)_mssh_complete_read}
+		(( _mssh_complete_index )) && [[ -d $_mssh_complete_name && ! -L $_mssh_complete_name ]] && _mssh_complete_dirs[_mssh_complete_index]+=/
 	fi
+	(( $#_mssh_complete_dirs )) && _mssh_complete_next_compadd "${_mssh_complete_bare[@]}" "${_mssh_complete_closing_opts[@]}" - "${_mssh_complete_dirs[@]}" && _mssh_complete_rc=0
+	(( _mssh_complete_rc )) || for _mssh_complete_index in $_mssh_complete_described; do _mssh_complete_led[_mssh_complete_index]=1; done
 	return $_mssh_complete_rc
 }
 
@@ -12261,23 +12224,44 @@ _mssh_complete_keep_head() {
 	# the line. zsh works that start out from each match's whole line, its quote and IPREFIX in, cut at the anchors of its call's
 	# matcher, and drops what calls with other matchers or prefixes do not pair: the words typed before the word at the cursor (mssh h
 	# "df /etc - became mssh h "df ), or the opening quote (a call with a matcher, then one without: mssh h "zzc /etc --col became mssh h
-	# zzc /etc --col). Stock zsh does both, with no mssh. Only on zsh 5.3 and later, which start the menu themselves at the next TAB
-	# (before, the line stayed); only where no menu is to come or zsh shows the list (else zsh drops its track of the TAB, and the next
-	# one started nothing, for good); never for a pattern glob_complete replaces (compstate[pattern_match]). Only for its own line: a
-	# Ctrl-C can leave it registered (zsh 5.5.1 to 5.9)
+	# zzc /etc --col). Stock zsh does both, with no mssh. Where a menu is to come (automenu) and zsh shows no list, the list is shown (else
+	# zsh drops its track of the TAB, and the next one started nothing, for good); never for a typed pattern that glob_complete replaces
+	# (compstate[pattern_match]). Only for its own line: a Ctrl-C can leave it registered (zsh 5.5.1 to 5.9)
+	# (the characters that start a pattern, ^ and # where the operator has extended_glob: the completion system turns it on in here itself)
+	local _mssh_complete_globs='*?[(<'
+	[[ ${_comp_caller_options[extendedglob]-} != on ]] || _mssh_complete_globs+='^#'
 	emulate -L zsh
 	# (in a quote left open, with blanks alone behind the cursor, zsh puts the old word back without its quotes where the new text is shorter
-	# than that word with the blanks, after compset -q and without mssh too. $compstate does not say how long that word is, so where several
-	# names go on, nothing goes in there, and they are listed)
+	# than that word with the blanks, after compset -q and without mssh too. So it does with a \ and a line break in the word, which it leaves out
+	# of its copy of it (words). $compstate does not say how long that word is, so where several names go on, nothing goes in there, and they
+	# are listed)
 	[[ $compstate[insert] == *unambiguous* && $compstate[all_quotes] == *[\'\"\$]* && -z $QISUFFIX && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} &&
-		$BUFFER[CURSOR+1,-1] == [[:blank:]]* && $BUFFER[CURSOR+1,-1] != *[^[:blank:]]* ]] && (( compstate[nmatches] > 1 )) && compstate[insert]=
-	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] && (( compstate[nmatches] > 1 )) &&
-		[[ $compstate[insert] != automenu* || $compstate[list] == (list|autolist|ambiguous)* ]] &&
-		[[ -z $compstate[pattern_match] && $ZSH_VERSION != (4.*|5.[0-2](|.*)) ]] &&
-		[[ $compstate[unambiguous] != "$_mssh_complete_kept_head"* || $_mssh_complete_kept_head$_mssh_complete_kept_word == "$compstate[unambiguous]"?* ]]; then
+		( $BUFFER[CURSOR+1,-1] == [[:blank:]]* && $BUFFER[CURSOR+1,-1] != *[^[:blank:]]* ||
+		${BUFFER[1,CURSOR]} == *\\$'\n'* && ${BUFFER[1,CURSOR]} != *"${words[CURRENT]#[\"\']}" ) ]] && (( compstate[nmatches] > 1 )) && compstate[insert]=
+	# (beside mssh's own words, where no _mssh_complete_kept_word is set, the head is the whole text typed: a name of the command's that writes a
+	# character of it otherwise, zz\\~x for a typed zz~ in a quote, left zz of it. Before 5.3 the next TAB starts no menu there: the names are listed,
+	# and the operator types on)
+	if [[ $compstate[insert] == *unambiguous* && -n ${_mssh_complete_kept_head-} && $CURSOR:$BUFFER == ${_mssh_complete_kept_line-} ]] &&
+		[[ -z $compstate[pattern_match] || ${words[CURRENT]//\\?/} != *[$_mssh_complete_globs]* ]] && (( compstate[nmatches] > 1 )) &&
+		[[ $compstate[unambiguous] != "$_mssh_complete_kept_head"*"$QISUFFIX" || $_mssh_complete_kept_head${_mssh_complete_kept_word-} == "$compstate[unambiguous]"?* ]]; then
+		[[ $compstate[insert] != automenu* || $compstate[list] == (list|autolist|ambiguous)* ]] || compstate[list]='list force'
 		compstate[insert]=
 	fi
 	unset _mssh_complete_kept_head _mssh_complete_kept_word _mssh_complete_kept_line
+}
+
+_mssh_complete_unpattern() {
+	# _mssh_complete_stem of _mssh, the text typed of a word with no quote, which stays on the line in front of a name: each character this
+	# shell would read there as a pattern (* ? [ ( ) | < >, with extended_glob ^ and # too), as braces ({ }) or, at the word's start, as a
+	# command's path (=) gets a backslash, so that the word means what the history's does. What expands in the word stays as typed: $name[1],
+	# ${...}, $(...), <(...), `...` (a quoted part is none: zsh gives such a word with its quotes read, its characters escaped)
+	local _mssh_complete_more=
+	# (the operator's extended_glob: the completion system turns it on in here itself)
+	[[ ${_comp_caller_options[extendedglob]-} != on ]] || _mssh_complete_more='^#'
+	emulate -L zsh; setopt extended_glob
+	# (the names (#m) sets stay this function's: stock zsh leaves none in the shell)
+	local MATCH MBEGIN MEND
+	_mssh_complete_stem=${_mssh_complete_stem//(#m)(\\?|[\$\<\>=]\(([^\(\)]|\(([^\(\)]|\([^\(\)]#\))#\))#\)|\`[^\`]#\`|\$\{([^\{\}]|\{[^\{\}]#\})#\}|\$[[:alnum:]_]##\[[^\]]#\]|\$?|[\*\?\[\(\)\|\<\>\{\}$_mssh_complete_more]|(#s)=)/${${(M)MATCH:#?}:+\\}$MATCH}
 }
 
 _mssh_complete_banged() {
@@ -12625,7 +12609,7 @@ _zsh_autosuggest_strategy_mssh() {
 
 _mssh_complete_hides() {
 	# whether zsh-autosuggestions must not draw line $1: it names mssh and holds a word written like one of mssh's password options
-	# (the engine's password_like, which says what the two patterns read)
+	# (the engine's password_like, which says what the two patterns read), or a web address with a password (render_glue)
 	emulate -L zsh
 	local MATCH MBEGIN MEND _mssh_complete_name=@MSSH_NAME@ _mssh_complete_word=@PASSWORD_WORD@
 	local -a match mbegin mend

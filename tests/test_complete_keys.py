@@ -827,6 +827,27 @@ def test_editor_needs_bash_4_4(home):
 		session.close()
 
 
+def test_editor_the_menu_of_a_tab_holds_no_web_address_with_a_password(tmp_path):
+	env, home = make_home(tmp_path, ['179000000{}\t/x/multiSSH3.py\t-su\tweb1\t"curl {}"'.format(number, url)
+		for number, url in enumerate(('https://s3cr3t@web.example/a', 'https://web.example/b', 'https://other.example/c'))])
+	build_index(env)
+	session = editor_session(env, home)
+	try:
+		# (the first TAB puts in what the other two share, the second opens the menu)
+		session.send('mssh web1 "curl \t')
+		read_until_shown(session, 'https://')
+		time.sleep(0.5)
+		start = len(session.output)
+		session.send('\t')
+		session.read_until(b'type to filter')
+		session.read_for(1)
+		menu = plain(session.output[start:].decode('utf-8', 'replace'))
+		assert 'web.example/b' in menu and 's3cr3t' not in menu, menu
+		session.send('\x1b')
+	finally:
+		session.close()
+
+
 def test_editor_keys_after_ctrl_r_go_to_the_picker_then_the_editor(home):
 	env, home = home
 	session = editor_session(env, home)
