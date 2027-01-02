@@ -1400,7 +1400,7 @@ Found while confirming and reviewing 6.40's items (the user's words are in each 
   in quotes (`mssh h 'cat my<TAB>`) completes names holding whitespace. A word typed without quotes gets such a name
   only behind a word of the command that starts with a `-` (`mssh h rm -f My<TAB>`, from 6.93 on; not `mssh h cat My<TAB>`, nor in a folder typed for two shells, `mssh h rm -s d\\\&e/zz<TAB>`). Behind a folder from a variable that holds a blank (`mssh h rm -f "$DIR/a<TAB>`) a name
   with a character that the hosts' shell reads does not go in whole from 6.93 on, as it would name another file there. It counts for what TAB puts in beside others: with `zza&b` and
-  `zzac` there `zz<TAB>` gives `zza` (open).
+  `zzac` there `zz<TAB>` gives `zza`.
 - Why: in a command with no word that starts with a `-`, mssh runs each argument holding whitespace as a command of its
   own, so `mssh h cat 'my file'` cannot run as meant whatever completion inserts (with such a word, `mssh h cat --number
   'my file'`, it keeps the argument one word since 6.92; but a quote with a blank in it may as well hold a command there,
@@ -1408,7 +1408,8 @@ Found while confirming and reviewing 6.40's items (the user's words are in each 
   without whitespace mssh joins with the command's other words, and the remote shell reads them again.
 - Revisit when: mssh passes a quoted argument to the remote shell as one quoted word.
 - Approved: 2026-11-02, the user chose "Known limitation (Recommended)"; updated 2026-11-03, "Update the entry
-  (Recommended)". Its words of 6.92: chief's decision C1904, 2026-12-31.
+  (Recommended)". Its words of 6.92: chief's decision C1904, 2026-12-31. The sentences on a folder from a variable: with the user's choice
+  of 2027-01-01, "TAB stops at the shared start (Recommended)".
 
 ## Found in 6.41's review
 
@@ -1534,7 +1535,8 @@ each entry).
 - The way out: type the name, quoted once more for the further shell.
 - Why: a name is written for one reading of the line, and half a name handed to zsh's or ble.sh's list took typed text off the line.
 - Revisit when: an operator misses such names there.
-- Approved: (open)
+- Approved: 2027-01-01, the user chose "TAB stops at the shared start (Recommended)", whose text named the price: one more letter to type, a file `My Data` that holds `Makefile` back, and a plain
+  name that is finished less often on a loaded machine.
 
 ### bash itself completes some words of an mssh line, and quotes a name for this shell alone
 - Kind: known limitation
