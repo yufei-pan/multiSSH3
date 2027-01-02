@@ -8815,9 +8815,24 @@ def test_no_answer_behind_words_that_can_be_a_command_only_plain_names_go_in(set
 		session.close()
 
 
-@pytest.mark.parametrize('command', ['zzwords', 'env zzwords', 'env A=1 zzwords'])
-@pytest.mark.parametrize('front, stands', [('"$(id)"', True), ('"$(id)/x"', True), ('"a (b)"', True), ('"a b"', False), ('plain', False)])
-def test_fish_a_plain_word_stands_for_what_the_hosts_run_in_front_of_the_word(tmp_path, command, front, stands):
+@pytest.mark.parametrize('typed, given', [
+	# as typed: a word that is one quoted text, and a redirection that starts the word, which bash-completion takes out of the words
+	('"zzc \'a;b\' ', "'a;b'"), ('"zzc \'{print; next}\' ', "'{print; next}'"), ("'zzc \"a|b\" ", '"a|b"'), ('"zzc 2>&1 ', '2>&1'), ('"zzc <&3 ', '<&3'),
+	('"zzc &>x ', '&>x'), ('"zzc 2>x ', '2>x'), ('"zzc >x ', '>x'),
+	# quoted
+	('"zzc a>x ', 'a\\>x'), ('"zzc a<x ', 'a\\<x'), ("zzc 'http://x/?a&b' ", 'http://x/\\?a\\&b'),
+	('zzc a\\;b ', 'a\\;b'), ('zzc a\\|b ', 'a\\|b'), ('zzc \\>\\|x ', '>|x'),
+	# (an escaped character in front counts as a letter, and one digit alone is a redirection's, in front of its < or >)
+	('"zzc \\~>x ', '\\\\~\\>x'), ("'zzc \\a>x ", '\\\\a\\>x'), ('"zzc 10>x ', '10\\>x'), ('"zzc 12>x ', '12\\>x'), ('"zzc 1&>x ', '1\\&\\>x'),
+])
+def test_bash_the_word_a_command_s_completion_is_given(tmp_path, typed, given):
+	extra = 'zzc() { :; }; _zzc() { printf %s "${COMP_WORDS[1]}" >given; COMPREPLY=(--title); }; complete -F _zzc zzc'
+	line, _ = review_line(tmp_path, 'readline', 'mssh h ' + typed + '--t', extra=extra, read_remote=False)
+	assert line.startswith('mssh h ' + typed + '--title')
+	assert (tmp_path / 'work' / 'given').read_text() == given
+
+
+def zzwords_in_fish(tmp_path):
 	# (zzwords: a completion that offers the words it was given. fish's own one of env hands it the command behind it)
 	env, home = make_home(tmp_path, HISTORY)
 	build_index(env)
@@ -8827,8 +8842,23 @@ def test_fish_a_plain_word_stands_for_what_the_hosts_run_in_front_of_the_word(tm
 	(tmp_path / 'bin' / 'zzwords').chmod(0o755)
 	env['PATH'] = str(tmp_path / 'bin') + os.pathsep + env.get('PATH', os.environ['PATH'])
 	glue = '{}; source $__fish_data_dir/completions/env.fish; complete -c zzwords -f -a "zz:(string join : -- (string escape -- (commandline -opc)[2..-1]))"'.format(glue_file(home, 'fish'))
+	return env, glue
+
+
+@pytest.mark.parametrize('command', ['zzwords', 'env zzwords', 'env A=1 zzwords'])
+@pytest.mark.parametrize('front, stands', [('"$(id)"', '_'), ('"$(id)/x"', '_'), ('"a (b)"', '_'), ('"a; b"', '_'), ('"a | b"', '_'), ('"a & b"', '_'), ('"a > b"', '_'), ('"a < b"', '_'),
+	('--x="$(id)"', '--x=_'), ('--x="a; b"', '--x=_'), ('A="$(id)"', 'A=_'), ('"X=a(b)"', 'X=_'), ('url.a:b/c.z="(y)"', 'url.a:b/c.z=_'), ('"a b"', None), ('plain', None)])
+def test_fish_a_plain_word_stands_for_a_word_with_a_mark_in_front_of_the_word(tmp_path, command, front, stands):
+	env, glue = zzwords_in_fish(tmp_path)
 	found = [text.rpartition(' ')[2] for text, _ in fish_complete(env, glue, "mssh h '" + command + ' ' + front + ' z', cwd=tmp_path / 'work')]
-	assert len(found) == 1 and (found == ['zz:_']) == stands, found
+	assert len(found) == 1 and (found == ['zz:' + stands] if stands else '_' not in found[0]), found
+
+
+@pytest.mark.parametrize('assigned', ['PATH="$(pwd):$PATH"', 'KUBECONFIG="$(id)"', '"X=a(b)"', '--unset="$(id)"', 'x.y="(z)"'])
+def test_fish_env_hands_on_its_command_behind_such_a_word(tmp_path, assigned):
+	env, glue = zzwords_in_fish(tmp_path)
+	found = [text.rpartition(' ')[2] for text, _ in fish_complete(env, glue, "mssh h 'env " + assigned + ' zzwords q z', cwd=tmp_path / 'work')]
+	assert found == ['zz:q'], found
 
 
 @pytest.mark.parametrize('engine', [ENGINE, ['false']], ids=['answer', 'no-answer'])

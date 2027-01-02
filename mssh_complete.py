@@ -8250,6 +8250,18 @@ _mssh_complete_may_run() {
 	return 1
 }
 
+_mssh_complete_has_mark() {
+	# whether the word $1 holds ; & | < or >, each escaped character counting as a letter. Not in a word that is one quoted text, nor in a
+	# redirection that starts the word (>f, 2>&1, &>f, with one digit in front at most), which bash-completion takes out of the words
+	local _mssh_complete_in=${1//\\?/x}
+	[[ $1 == \'*\' && ${1:1:${#1}-2} != *\'* || $_mssh_complete_in == \"*\" && ${_mssh_complete_in:1:${#_mssh_complete_in}-2} != *\"* ]] && return 1
+	[[ $_mssh_complete_in == [0-9][\<\>]* ]] && _mssh_complete_in=${_mssh_complete_in:1}
+	_mssh_complete_in=${_mssh_complete_in//&>/>}
+	_mssh_complete_in=${_mssh_complete_in//>[&|]/>}
+	_mssh_complete_in=${_mssh_complete_in//<&/<}
+	[[ ${_mssh_complete_in#"${_mssh_complete_in%%[!<>]*}"} == *[\;\&\|\<\>]* ]]
+}
+
 _mssh_complete_dequote() {
 	# the name that the text $1 stands for, behind the open quote $2 (a ' or a ", or none), into _mssh_complete_value: its quotes and backslashes
 	# off, its $ and backticks as they are
@@ -8433,9 +8445,11 @@ _mssh_complete_delegate() {
 			# and the line are the remote command's, a function and a command read them: each is the remote shell's text, the one
 			# at the cursor in a quote too, with its backslashes, as bash hands a word. One that holds a command for the remote shell
 			# goes quoted, as plain text: some completions evaluate the words
+			# (so does a word beside the one at the cursor that holds ; & | < or >)
 			(( ${_mssh_complete_inquote:-0} )) && _mssh_complete_words[_mssh_complete_cword]=${_mssh_complete_xfields[_mssh_complete_xfields[0]+2]-}
 			for (( _mssh_complete_item = 0; _mssh_complete_item < ${#_mssh_complete_words[@]}; _mssh_complete_item++ )); do
-				if _mssh_complete_may_run "${_mssh_complete_words[_mssh_complete_item]//\\?/}"; then
+				if _mssh_complete_may_run "${_mssh_complete_words[_mssh_complete_item]//\\?/}" ||
+					{ (( _mssh_complete_item != _mssh_complete_cword )) && _mssh_complete_has_mark "${_mssh_complete_words[_mssh_complete_item]}"; }; then
 					_mssh_complete_remote_quote "${_mssh_complete_words[_mssh_complete_item]}"
 					_mssh_complete_words[_mssh_complete_item]=$_mssh_complete_value
 				fi
@@ -13371,11 +13385,10 @@ switch "$FISH_VERSION"
 						set -l opened (string match -r -- '^["\'](?=[^~"\'\\\\$`][^"\'\\\\$`]*$)' "$words[-1]")
 						test -n "$opened"; and set words[-1] (string sub -s 2 -- "$words[-1]")
 						test -n "$words[-1]"; and set words[-1] (string replace -ra '\\\\(.)' '$1' -- $words[-1])
-						# (a plain word stands for one in front that holds a command of the hosts': some completions evaluate the words, and behind sudo, env
-						# and the like they get them with one quoting less)
+						# (a plain word stands for one in front that holds a ( or one of ; | & < >. What it has in front of its = stays: A=_ for env)
 						set -l front
 						for name in $words[1..-2]
-							string match -q -- '*(*' $name; and set name _
+							string match -qr -- '[(;|&<>]' $name; and set name (string replace -r -- '(?s)^["\']?([^=(;|&<>"\']*=|).*' '$1_' $name)
 							set -a front $name
 						end
 						set -l cmdline (string join ' ' -- (string escape -- $front))
