@@ -1398,7 +1398,7 @@ Found while confirming and reviewing 6.40's items (the user's words are in each 
   command's other words. Once the quoted text holds whitespace (`mssh h cat 'my f<TAB>`), TAB reads it as a whole quoted
   command: it completes `f` as an argument of a command `my`, and history's whole commands come. Typing the whole command
   in quotes (`mssh h 'cat my<TAB>`) completes names holding whitespace. A word typed without quotes gets such a name
-  only behind a word of the command that starts with a `-` (`mssh h rm -f My<TAB>`, from 6.93 on; not `mssh h cat My<TAB>`, nor in a folder typed for two shells, `mssh h rm -s d\\\&e/zz<TAB>`). Behind a folder from a variable that holds a blank (`mssh h rm -f "$DIR/a<TAB>`) a name
+  only behind a word of the command that starts with a `-` (`mssh h rm -f My<TAB>`, from 6.93 on; not `mssh h cat My<TAB>`, nor in a folder typed for two shells, `mssh h rm -f d\\\&e/zz<TAB>`). Behind a folder from a variable that holds a blank (`mssh h rm -f "$DIR/a<TAB>`) a name
   with a character that the hosts' shell reads does not go in whole from 6.93 on, as it would name another file there. It counts for what TAB puts in beside others: with `zza&b` and
   `zzac` there `zz<TAB>` gives `zza`.
 - Why: in a command with no word that starts with a `-`, mssh runs each argument holding whitespace as a command of its
@@ -1531,7 +1531,7 @@ each entry).
   `/ . _ + , @ % = : -`. Any other name (`My Data`, `it's`) is not listed and does not go in. It still counts beside the plain ones: TAB stops where they part: `"ssh n2 rm -rf da<TAB>`
   gives `data` for `data1` and `data old`. Type on for the plain one. (A name with a blank does not count in a command typed as words, as in bash: none goes in there.) Beside such a name
   ble.sh lists the plain names and past commands but opens no menu of them, and the list stays until Enter; zsh goes through the plain ones from a later TAB, as on any line, with
-  `menu_complete` or `menu yes` from the first. In a folder typed with such a character its plain names still come, and the further shell reads that folder otherwise.
+  `menu_complete` from the first. In a folder typed with such a character its plain names still come, and the further shell reads that folder otherwise.
 - The way out: type the name, quoted once more for the further shell.
 - Why: a name is written for one reading of the line, and half a name handed to zsh's or ble.sh's list took typed text off the line.
 - Revisit when: an operator misses such names there.

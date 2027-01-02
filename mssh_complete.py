@@ -8801,7 +8801,7 @@ _mssh_complete_write() {
 	_mssh_complete_value=$_mssh_complete_name
 	(( _mssh_complete_local )) || _mssh_complete_remote_quote "$_mssh_complete_name" "$_mssh_complete_chars"
 	# (behind a folder of a variable that holds a blank mssh quotes the whole word for the hosts, so a name written for their shell, zza\&b, would be
-	# another one there. It is left out)
+	# another one there: names go in up to such a character, as where the word is read once more)
 	[[ $_mssh_complete_value != "$_mssh_complete_name" ]] && (( ! _mssh_complete_qcommand )) && _mssh_complete_blank "$_mssh_complete_head_path" && _mssh_complete_plainly=1
 	if (( _mssh_complete_ble )) && [[ ${2-} != text ]]; then
 		:
