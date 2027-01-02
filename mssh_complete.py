@@ -12293,8 +12293,11 @@ _mssh_complete_share() {
 	(( compstate[nmatches] > 1 )) || compstate[insert]=${compstate[insert]/#automenu*/unambiguous}
 	# (zsh writes what several names share without a quote that is closed in the word, "pp"/M as "pp/M: nothing goes in there)
 	[[ -n $QISUFFIX || ${words[CURRENT]//\\?/} != *[\"\']*[\"\']* ]] || compstate[insert]=
-	# (and no heading of its own: the names' stands over nothing there)
-	_mssh_complete_next_compadd -J mssh-left -n -S '' -X '' -F '()' "${_mssh_complete_bare[@]}" - "$_mssh_complete_name"
+	# (and no heading of its own: the names' stands over nothing there. In front of a closing quote one more, that goes on: where all matches are the same,
+	# logs beside logs old, zsh takes the cursor behind the quote. Not beside several, nor in a menu, which would put it in)
+	_mssh_complete_in=("$_mssh_complete_name")
+	[[ -n $QISUFFIX && $compstate[insert] != menu ]] && (( compstate[nmatches] < 2 )) && _mssh_complete_in+=("$_mssh_complete_name.")
+	_mssh_complete_next_compadd -J mssh-left -n -S '' -X '' -F '()' "${_mssh_complete_bare[@]}" - "${_mssh_complete_in[@]}"
 }
 
 _mssh_complete_keep_head() {

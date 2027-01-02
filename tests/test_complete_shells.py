@@ -3817,6 +3817,12 @@ BESIDE_HISTORY = {
 	# (no blank goes in inside the closing quote behind a name that the command gives: a * typed behind rm -rf sub/other took everything in the folder)
 	'behind-a-name': ([], ['sub/other', 'sub/fst'], '', [
 		('mssh h "ls; rm -rf sub/oth', '"', ['\t', '*'], ['~~er|"', '~~er*|"']), ('mssh h "rm sub/fs', '"', ['\t', '.bak'], ['~~t|"', '~~t.bak|"'])]),
+	# (so too behind a name that one left out goes on from, logs beside logs old)
+	'name-left-out-goes-on': ([], ['sub/oth', 'sub/oth;er', 'logs/y', 'logs old/x'], '', [
+		('mssh h "ssh n2 rm -rf lo', '"', ['\t', '*'], ['~~gs|"', '~~gs*|"']), ("mssh h 'ssh n2 rm -rf sub/o", "'", ['\t', '\t', '*'], ["~~th|'", "~~th|'", "~~th*|'"])]),
+	# (a menu puts in the plain names and the start they share with one left out, no more: beside one plain name, and beside two)
+	'name-left-out-menu': ([], ['data1', 'data old'], 'setopt menu_complete', [('mssh h "ssh n2 rm -rf da', '"', ['\t', '\t', '\t'], ['~~ta1|"', '~~ta|"', '~~ta1|"'])]),
+	'name-left-out-menu-of-two': ([], ['pa1', 'pa2', 'pa;3'], "zstyle ':completion:*' menu yes", [('mssh h "ssh n2 rm -rf pa', '"', ['\t', '\t', '\t', '\t'], ['~~1|"', '~~2|"', '~~|"', '~~1|"'])]),
 	'behind-a-name-menu': ([], ['sub/other', 'sub/fst'], 'setopt menu_complete always_to_end', [
 		('mssh h "cat sub/oth', '"', ['\t', '\t', '*'], ['~~er|"', '~~er|"', '~~er*|"'])]),
 }
